@@ -459,7 +459,9 @@ export type OpenReason = 'question'
  *  they attached to, an Orca pane they focused, a thread they opened in the ChatGPT app, a VS Code or Cursor terminal
  *  they focused, or a WezTerm pane or kitty window they focused. The outcome's log line is the cause's own. */
 export type FollowCause = 'prompt' | 'tab' | 'attach' | 'focus' | 'thread' | 'vscode' | 'pane'
-/** What a send answers. `message` is a sentence for the dial, shown in place of the generic one. */
+/** What a send answers. `message` is a sentence for the dial, shown in place of the generic one. `queued`: held for its
+ *  agent, which the dial takes as sent: by the core for a Harness pane (paneDelivery.ts, #5173), or for a busy agent's
+ *  turn to end outside one (outsideHolds.ts, #5177). */
 export type SendOutcome = { ok: true; queued?: true } | { ok: false; machine?: string; reason?: string; message?: string }
 /** What a Clarify answers: the agent it reached, whose app then comes forward. */
 export type ClarifyOutcome = SendOutcome & { agentId?: string }
@@ -477,7 +479,8 @@ import type { VoiceEnd } from './dialUsage.js'
 import type { DialVoiceFailure } from '../lib/dialUsageContract.js'
 import { APP_IDS, appDisplayName, hostDisplayName } from './hosts/hostDetect.js'
 import { RING_PLACES } from './hosts/select.js'
-import type { AppList, AppPick } from './hosts/types.js'
+import type { AppList, AppPick, SendKind } from './hosts/types.js'
+import type { DeviceTell } from './outsideHolds.js'
 
 export interface RouteDecision {
   agentId: string
@@ -543,8 +546,9 @@ export interface CableHost {
   activitySnapshot?(agentId: string): Promise<ActivitySnapshot | null>
   /** Every session the library can page through, in the order to show them. Absent: no library. */
   playerLibrary?(): Promise<PlayerSession[]>
-  /** Async for an agent outside Harness, whose source answers only once the words are delivered or refused. */
-  sendTurn(agentId: string, text: string): void | SendOutcome | Promise<void | SendOutcome>
+  /** Async for an agent outside Harness, whose source answers only once the words are delivered or refused. [tell] is the
+   *  dial told later what came of words held for a busy agent. */
+  sendTurn(agentId: string, text: string, what?: SendKind, tell?: DeviceTell): void | SendOutcome | Promise<void | SendOutcome>
   stopTurn(agentId: string): void
   /**
    * The user answered a `question`. `answers` is keyed by the QUESTION keys the daemon itself asked with
@@ -595,9 +599,9 @@ export interface CableHost {
    *  that refuses it. */
   replyPin?(id: string, agentId: string): { ok: true; pin: ReplyPin; name: string } | { ok: false; message: string }
   /** Sends the words that answer a pinned card. Ok once they reached its agent, the card gone by then. */
-  sendReply?(pin: ReplyPin, words: string): Promise<SendOutcome>
+  sendReply?(pin: ReplyPin, words: string, tell?: DeviceTell): Promise<SendOutcome>
   /** Clarify, pressed on that card: its agent is asked to say it again. Ok once that reached it, the card gone by then. */
-  clarify?(id: string): Promise<ClarifyOutcome>
+  clarify?(id: string, tell?: DeviceTell): Promise<ClarifyOutcome>
   /** Brings that agent's app forward and nothing else: no tap, no count, and no dial moves. False when it did not come,
    *  `superseded` when a later open replaced it before it acted. */
   bringAgent?(agentId: string): Promise<boolean | 'superseded'>
@@ -888,6 +892,9 @@ type VoiceTurn = { agentId?: string; cmd?: string; lang: string; rate: number; b
 /** Words for a draft, a question, a field or a search: use of the dial, not voice to an agent's turn (its usage counts). */
 const otherVoice = (turn: VoiceTurn) => !!(turn.draft || turn.question || turn.form || turn.search)
 
+/** Numbers each session, for a key of its own that its port and greeting cannot change. */
+let sessions = 0
+
 export class CableSession {
   private link: CablePort | null = null
   private decoder = new CableDecoder()
@@ -966,6 +973,9 @@ export class CableSession {
   private readonly clarifies = new Map<string, Promise<{ frame: Message; agentId?: string }>>()
   /** When the host was last asked for one, by performance.now(). Never, at first. */
   private clarifiedAt = -Infinity
+  /** This dial, told by its toast what came of its words held for a busy agent outside a pane, keyed by a number of its own
+   *  for its share of them (outsideHolds.ts). */
+  private readonly tell: DeviceTell = { device: `dial-${++sessions}`, say: (text) => { void this.toast(text) } }
   private playerOffset = 0
   private playerRequest = 0
   private playerLibraryKey = ''
@@ -2196,7 +2206,7 @@ export class CableSession {
       }
       case 'turn.send':
         // Not awaited: the dial asks for no answer, and a send that waits on its agent must not hold the next frame.
-        if (str('agentId') && str('text')) void Promise.resolve(this.host.sendTurn(str('agentId')!, str('text')!))
+        if (str('agentId') && str('text')) void Promise.resolve(this.host.sendTurn(str('agentId')!, str('text')!, undefined, this.tell))
           .catch((error) => this.log(`cable: turn.send → failed · ${errorKind(error)}`))
         return
       case 'turn.stop': {
@@ -2981,7 +2991,7 @@ export class CableSession {
     this.clarifiedAt = now
     let sent: ClarifyOutcome | undefined
     try {
-      sent = await this.host.clarify?.(id)
+      sent = await this.host.clarify?.(id, this.tell)
     } catch (error) {
       // It may have reached its agent.
       this.log(`cable: clarify → failed · ${errorKind(error)}`)
@@ -3316,7 +3326,8 @@ export class CableSession {
             : selection?.ok && selection.text ? withSelectedPassage(edited, selection.text) : edited
           // Taken before, as a voice's is below.
           const since = Date.now()
-          const result = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text) : this.host.sendTurn(recipient, text))
+          const result = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text, this.tell)
+            : this.host.sendTurn(recipient, text, undefined, this.tell))
           if (result && !result.ok) return { ok: false, error: result.message ?? 'Could not reach that harness. Check its connection.' }
           this.voiceEnded({ outcome: 'draft_sent', agentId: recipient, since, ...(turn.reply && { card: true }) })
           if (!turn.reply) this.spoke(recipient)
@@ -3339,7 +3350,8 @@ export class CableSession {
     // Taken before: a send can return after its words started the turn (`codex queue` exits after an idle Codex began it).
     const since = Date.now()
     try {
-      const submitted = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text) : this.host.sendTurn(agentId, text))
+      const submitted = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text, this.tell)
+        : this.host.sendTurn(agentId, text, undefined, this.tell))
       if (submitted && !submitted.ok) {
         decide({ outcome: 'failed', code: 'refused', agentId })
         await reply({ t: 'voice.error', message: submitted.message ?? (carried

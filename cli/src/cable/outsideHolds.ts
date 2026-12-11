@@ -1,0 +1,190 @@
+// A device's words to an agent outside a Harness pane that its source refused only as busy: held in memory and sent once
+// its prompt shows (#5177). Pushed by the source's own changes, never polled, and the source's own checks run again
+// before anything is typed. Nothing is written to disk.
+
+import type { SendOutcome } from './cableSession.js'
+import type { HostEntry } from './hosts/registry.js'
+import type { HostAgent, HostSource, SendKind, SendResult } from './hosts/types.js'
+
+/** Held words per agent: newer words replace older ones, which the person has taken back by speaking again. */
+export const HOLDS_PER_AGENT = 1
+/** Held words per device, so one dial cannot fill the process's memory. */
+export const HOLDS_PER_DEVICE = 3
+/** How long words wait for a busy agent before the device is told they were not sent. */
+export const HOLD_MS = 10 * 60_000
+
+/** The device that spoke, told later what came of its words. `device` keys its share of holds. */
+export interface DeviceTell {
+  device: string
+  say(text: string): void
+}
+
+export interface OutsideHoldsDeps {
+  now(): number
+  /** Runs `run` once after `ms` and returns its cancel: one timer for every hold, armed for the earliest deadline. */
+  after(ms: number, run: () => void): () => void
+  log(line: string): void
+  /** Marks words on their way to that agent around a held send, as around the first; returns its end. */
+  sending?(entry: HostEntry, what: SendKind): () => void
+}
+
+interface Hold {
+  agentId: string
+  source: HostSource
+  /** The session the source listed it with: another session in its place takes nothing. None when it named none. */
+  session?: string
+  name: string
+  text: string
+  what?: SendKind
+  device: string
+  tell?: DeviceTell
+  deadline: number
+  /** Its time ran out while its send was under way: what that send answers decides. */
+  expired?: true
+  /** Newer words took its place while its send was under way. */
+  replaced?: true
+}
+
+export class OutsideHolds {
+  private holds: Hold[] = []
+  /** The hold whose send is under way, by agent: at most one each, so a change during it sends nothing more. */
+  private readonly sending = new Map<string, Hold>()
+  private readonly watching = new Map<HostSource, () => void>()
+  private timer?: { at: number; cancel: () => void }
+
+  constructor(private readonly deps: OutsideHoldsDeps) {}
+
+  /** Whether words wait for that agent: newer words join or replace them, and never go ahead of them. */
+  has(agentId: string): boolean {
+    return this.holds.some((h) => h.agentId === agentId)
+  }
+
+  /** Holds the words its source refused as busy, and answers queued at once; a device past its share is refused. */
+  hold({ agent, source }: HostEntry, text: string, what: SendKind | undefined, tell?: DeviceTell): SendOutcome {
+    const device = tell?.device ?? ''
+    const mine = this.holds.filter((h) => h.agentId === agent.id)
+    // A retry of the same words: they are sent once.
+    if (mine.some((h) => h.text === text && (h.what ?? 'plain') === (what ?? 'plain'))) {
+      this.log('held', agent.id, text.length, 'again')
+      tell?.say(`Queued. Sent when ${agent.name} is done.`)
+      return { ok: true, queued: true }
+    }
+    const replaced = mine.slice(0, Math.max(0, mine.length + 1 - HOLDS_PER_AGENT))
+    const held = this.holds.filter((h) => h.device === device && !replaced.includes(h)).length
+    if (held >= HOLDS_PER_DEVICE) {
+      this.log('full', agent.id, text.length)
+      const message = `${held} answers are waiting already.`
+      return { ok: false, machine: '', reason: message, message }
+    }
+    for (const old of replaced) {
+      this.remove(old)
+      this.log('replaced', old.agentId, old.text.length)
+      // One under way is told once its send answers: it may have been typed.
+      if (this.sending.get(old.agentId) === old) old.replaced = true
+      else old.tell?.say(`Replaced by your newer words to ${old.name}.`)
+    }
+    this.holds.push({ agentId: agent.id, source, session: agent.sessionId, name: agent.name, text, what, device, tell,
+      deadline: this.deps.now() + HOLD_MS })
+    this.watch(source)
+    this.arm()
+    this.log('held', agent.id, text.length, 'queued')
+    tell?.say(`Queued. Sent when ${agent.name} is done.`)
+    return { ok: true, queued: true }
+  }
+
+  private watch(source: HostSource): void {
+    if (this.watching.has(source) || !source.onChange) return
+    this.watching.set(source, source.onChange(() => this.changed(source)))
+  }
+
+  /** Stops listening to a source once nothing of it is held or under way. */
+  private unwatch(source: HostSource): void {
+    if (this.holds.some((h) => h.source === source) || [...this.sending.values()].some((h) => h.source === source)) return
+    this.watching.get(source)?.()
+    this.watching.delete(source)
+  }
+
+  /** The source's list changed: each hold whose agent is at its prompt is sent; one whose agent left is dropped. */
+  private changed(source: HostSource): void {
+    const listed = new Map(source.list().map((a) => [a.id, a]))
+    for (const hold of this.holds.filter((h) => h.source === source)) {
+      if (this.sending.has(hold.agentId) || !this.holds.includes(hold)) continue
+      const agent = listed.get(hold.agentId)
+      if (!agent || agent.ended || (hold.session !== undefined && agent.sessionId !== hold.session)) {
+        this.end(hold, 'dropped', 'gone', `Not sent: ${hold.name} is no longer there.`)
+        continue
+      }
+      if (agent.state === 'working' || agent.state === 'needs-you') continue
+      void this.deliver(hold, agent)
+    }
+    this.unwatch(source)
+  }
+
+  private async deliver(hold: Hold, agent: HostAgent): Promise<void> {
+    this.sending.set(hold.agentId, hold)
+    const done = this.deps.sending?.({ agent, source: hold.source }, hold.what ?? 'plain')
+    let sent: SendResult
+    try {
+      sent = await hold.source.send!(agent, hold.text, hold.what)
+    } catch {
+      // It may have reached the agent: never sent again.
+      sent = { ok: false, reason: `${hold.name} did not answer.` }
+    } finally {
+      done?.()
+      this.sending.delete(hold.agentId)
+    }
+    if (sent.ok) {
+      this.end(hold, 'sent', 'ok', `Sent to ${hold.name}.`)
+    } else if (hold.replaced) {
+      hold.tell?.say(`Replaced by your newer words to ${hold.name}.`)
+    } else if (hold.expired) {
+      this.end(hold, 'expired', undefined, this.busyTooLong(hold))
+    } else if (!sent.busy) {
+      this.end(hold, 'dropped', 'refused', `Not sent: ${sent.reason}`)
+    }
+    this.unwatch(hold.source)
+    this.arm()
+    // The newer words that replaced these go at once if the agent is still at its prompt.
+    if (hold.replaced && this.has(hold.agentId)) this.changed(hold.source)
+  }
+
+  private expire(at: number): void {
+    this.timer = undefined
+    for (const hold of this.holds.filter((h) => h.deadline <= at)) {
+      if (this.sending.get(hold.agentId) === hold) hold.expired = true
+      else this.end(hold, 'expired', undefined, this.busyTooLong(hold))
+    }
+    this.arm()
+  }
+
+  private busyTooLong(hold: Hold): string {
+    return `Not sent: ${hold.name} stayed busy ${HOLD_MS / 60_000} minutes.`
+  }
+
+  /** The one timer, for the earliest deadline of the holds not yet expired. */
+  private arm(): void {
+    const next = Math.min(...this.holds.filter((h) => !h.expired).map((h) => h.deadline))
+    if (this.timer?.at === next) return
+    this.timer?.cancel()
+    this.timer = undefined
+    if (next === Infinity) return
+    this.timer = { at: next, cancel: this.deps.after(Math.max(0, next - this.deps.now()), () => this.expire(next)) }
+  }
+
+  private end(hold: Hold, event: string, outcome: string | undefined, say: string): void {
+    this.remove(hold)
+    this.log(event, hold.agentId, hold.text.length, outcome)
+    hold.tell?.say(say)
+    this.unwatch(hold.source)
+    this.arm()
+  }
+
+  private remove(hold: Hold): void {
+    this.holds = this.holds.filter((h) => h !== hold)
+  }
+
+  /** The agent's id, the words' length and what came of them: never the words. */
+  private log(event: string, agentId: string, length: number, outcome?: string): void {
+    this.deps.log(`cable: outside hold · ${event} ${agentId} · ${length} chars${outcome ? ` · ${outcome}` : ''}`)
+  }
+}

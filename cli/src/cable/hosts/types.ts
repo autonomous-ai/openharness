@@ -92,8 +92,10 @@ export interface Caps {
  *  are not the person's. */
 export type SendKind = 'plain' | 'card' | 'clarify'
 
-/** What a source's send answers: `reason` is the sentence the dial shows when it refused. */
-export type SendResult = { ok: true } | { ok: false; reason: string }
+/** What a source's send answers: `reason` is the sentence the dial shows when it refused. `busy`: refused only because the
+ *  agent is in a turn, so the words may wait for its prompt (cable/outsideHolds.ts). Never for a prompt open in the
+ *  terminal, where Enter would answer it. */
+export type SendResult = { ok: true } | { ok: false; reason: string; busy?: true }
 
 /** Why a terminal tab's words were not sent (docs/plans/2026-11-25-dial-voice-codex-terminals-design.md): the log's
  *  word for each, while the dial says only "did not answer". `busy`: the agent left its prompt during the checks. */
@@ -119,6 +121,8 @@ export interface HostSource {
    *  `claude-app`, `codex-app`). */
   readonly id: string
   list(): HostAgent[]
+  /** Told whenever its list may have changed; returns the unsubscribe. A source without it tells nothing. */
+  onChange?(listener: () => void): () => void
   capabilities(agent: HostAgent): Caps
   /** The dial turned to the agent: its finished answer has been seen. A source that keeps no unseen answers has none. */
   markSeen?(agentId: string): void
