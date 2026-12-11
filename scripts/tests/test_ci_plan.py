@@ -1579,9 +1579,11 @@ class SelectionTests(unittest.TestCase):
 
     def test_the_files_directories_list_harness_from_select_the_website_suite(self):
         # website/scripts/listings.spec.ts checks the root's server.json, glama.json and the two marketplaces, and from
-        # each marketplace's plugin its manifests, MCP servers, logo and skill; agents-site.spec.ts reads server.json.
+        # each marketplace's plugin its manifests, MCP servers, logo and skill; agents-site.spec.ts reads server.json and
+        # the CLI's verbs, and checks that the repository pages the agents page and llms.txt link to exist.
         # The scan sees none of them (a root file's name has no folder; the rest are joined from parts).
-        full_checkout(self, ".claude-plugin/marketplace.json", ".cursor-plugin/marketplace.json")
+        pages = ("website/public/agents/index.html", "website/public/llms.txt")
+        full_checkout(self, ".claude-plugin/marketplace.json", ".cursor-plugin/marketplace.json", *pages)
         marketplace = lambda name: json.loads((REPOSITORY / name / "marketplace.json").read_text())
         cursor, claude = marketplace(".cursor-plugin"), marketplace(".claude-plugin")
         sources = {posixpath.normpath(entry["source"]) for entry in cursor["plugins"]} | {
@@ -1592,11 +1594,21 @@ class SelectionTests(unittest.TestCase):
                  *(f"{source}/{name}" for source in sources
                    for name in (".cursor-plugin/plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json",
                                 "mcp.json", ".mcp.json", posixpath.normpath(logo), "skills/harness/SKILL.md"))]
-        # listings.spec.ts also holds the bundle's tools to the CLI's MCP server and Glama's image to its Dockerfile;
-        # agents-site.spec.ts reads the CLI's verbs, and checks the repository pages its agents page links to exist.
-        paths += ["cli/src/agentClient/mcp.ts", "cli/docker/harness-mcp/Dockerfile", "cli/src/cli.ts", "README.md",
-                  "cli/README.md", "docs/design/2026-10-11-agent-client.md"]
-        for path in paths:
+        # listings.spec.ts also holds the bundle's tools to the CLI's MCP server and Glama's image to its Dockerfile.
+        paths += ["cli/src/agentClient/mcp.ts", "cli/docker/harness-mcp/Dockerfile", "cli/src/cli.ts"]
+        # The pages' links, by the spec's own pattern ("links the skill where it is in this repository"): a link to a
+        # folder is covered by the files declared in it.
+        link = re.compile(r"https://(?:raw\.githubusercontent\.com/autonomous-ai/openharness/main"
+                          r"|github\.com/autonomous-ai/openharness/(?:blob|tree)/main)/([^\s\")]+)")
+        linked = {target for page in pages for target in link.findall((REPOSITORY / page).read_text())}
+        self.assertTrue(linked)
+        for target in sorted(linked):
+            with self.subTest(link=target):
+                if (REPOSITORY / target).is_dir():
+                    self.assertTrue(any(path.startswith(target.rstrip("/") + "/") for path in paths))
+                else:
+                    paths.append(target)
+        for path in dict.fromkeys(paths):
             with self.subTest(path=path):
                 self.assertTrue((REPOSITORY / path).is_file())
                 self.assertIn("website", planner.select([path])[0])
@@ -2414,7 +2426,7 @@ class GitPlanTests(unittest.TestCase):
                 self.assertEverySuite(self.ci_file_plan(path), path)
 
     def test_a_change_to_a_root_git_file_runs_every_suite(self):
-        # Every job's checkout reads the root's Git files (line endings, what is ignored, the submodules); a nested one
+        # The root's Git files change what every job's checkout holds or counts as untracked; a nested one
         # selects its folder's suites as any of its files does.
         self.ci_files_base()
         for path in (".gitattributes", ".gitignore", ".gitmodules"):
