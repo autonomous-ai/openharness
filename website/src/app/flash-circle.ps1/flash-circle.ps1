@@ -195,15 +195,26 @@ function Test-EsptoolUnpacked([string]$Zip, [string]$Dir) {
   } finally { $archive.Dispose() }
 }
 
-# Windows PowerShell 5.1's Remove-Item -Recurse can delete through a junction, into its target. A link, $Dir itself or
-# one in it, goes as a link: .NET Framework's Directory.Delete removes a nested one without entering it.
+# Windows PowerShell 5.1's Remove-Item -Recurse can delete through a junction, into its target, and .NET Framework's
+# Directory.Delete($Dir, $true) throws on a folder holding one (it calls DeleteVolumeMountPoint, which a junction
+# refuses). So the folder is taken apart by hand: a link goes as itself, never entered; RemoveDirectory on a junction
+# removes the link whatever its target holds. A read-only file goes too, as Remove-Item -Force took it: kept, it would
+# fail every run's delete.
+function Remove-EsptoolItem([IO.FileSystemInfo]$Item) {
+  $link = [bool]($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+  if ($Item.PSIsContainer) {
+    if (-not $link) { foreach ($child in @(Get-ChildItem -LiteralPath $Item.FullName -Force)) { Remove-EsptoolItem $child } }
+    [IO.Directory]::Delete($Item.FullName)
+  } else {
+    if (-not $link -and ($Item.Attributes -band [IO.FileAttributes]::ReadOnly)) {
+      $Item.Attributes = $Item.Attributes -band -bnot [IO.FileAttributes]::ReadOnly
+    }
+    [IO.File]::Delete($Item.FullName)
+  }
+}
+
 function Remove-EsptoolFolder([string]$Dir) {
-  if (-not (Test-Path -LiteralPath $Dir)) { return }
-  $item = Get-Item -LiteralPath $Dir -Force
-  # A file in the folder's place goes as a file: Directory.Delete refuses one.
-  if (-not $item.PSIsContainer) { [IO.File]::Delete($Dir) }
-  elseif ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($Dir) }
-  else { [IO.Directory]::Delete($Dir, $true) }
+  if (Test-Path -LiteralPath $Dir) { Remove-EsptoolItem (Get-Item -LiteralPath $Dir -Force) }
 }
 
 # Check the zip against the pinned sha256 and hand back the esptool.exe in $Dir, as unpacked from it, for the cache and
