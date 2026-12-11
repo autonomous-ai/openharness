@@ -152,7 +152,7 @@ def windows_yml_suite_command(workflow):
     """The Python program windows.yml's contract suite step runs to list its specs, and REAL_BUILD_SPECS, the two real
     builds' specs it leaves out."""
     builds = re.search(r"(?m)^      REAL_BUILD_SPECS: (.+)$", workflow)
-    program = re.search(r"""(?m)^ +\$paths = @\(python -c "([^"]+)" \.\./scripts/ci-plan\.py \$env:REAL_BUILD_SPECS\)$""",
+    program = re.search(r"""(?m)^ +\$paths = @\(python -I -c "([^"]+)" \.\./scripts/ci-plan\.py \$env:REAL_BUILD_SPECS\)$""",
                         workflow)
     return program.group(1), builds.group(1)
 
@@ -161,7 +161,7 @@ def windows_yml_paths(root):
     """The cli/-relative filters each `npx vitest run @paths` in windows.yml gives vitest: the contract suite's from the
     checkout's scripts/ci-plan.py, run as the step runs it, and the two real builds' REAL_BUILD_SPECS."""
     program, builds = windows_yml_suite_command((root / ".github/workflows/windows.yml").read_text())
-    suite = subprocess.run([sys.executable, "-c", program, "../scripts/ci-plan.py", builds], cwd=root / "cli",
+    suite = subprocess.run([sys.executable, "-I", "-c", program, "../scripts/ci-plan.py", builds], cwd=root / "cli",
                            check=True, capture_output=True, text=True).stdout.splitlines()
     return [suite, builds.split(" ")]
 
