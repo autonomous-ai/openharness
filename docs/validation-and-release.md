@@ -133,7 +133,8 @@ rest of their path lists), and on a change to `scripts/ci-plan.py`, `scripts/tes
 `scripts/record-ci-validation.py` (the desktop's inputs the planner's tables take), `scripts/local-checks.py` (the scan's
 `CliNodeRangeTests` hold its Node guard to `ci.yml`'s `CLI_NODE_VERSION`) or the CLI lists those tables copy
 (`cli/e2e/harness/dialHosts.ts`, `cli/vitest.e2e.ci.config.ts`), and on a change to the value of `ci.yml`'s top-level
-`CLI_NODE_VERSION` (`ENV_READS` in `scripts/ci-plan.py`). Other files alone do not select it: docs outside the
+`CLI_NODE_VERSION` (`ENV_READS` in `scripts/ci-plan.py`), and on an edit to the `firmware-checks` or `store-checks` job,
+whose blocks its tests read from `ci.yml` (`JOB_READS`). Other files alone do not select it: docs outside the
 components, the rest of `ci.yml` (a comment, another variable no job names), other scripts. It runs the
 `test_ci_plan.py` tests that need every file (`FullCheckoutTests.NAMES`), the repository-wide cross-read scan among them, on a full checkout with
 `CROSS_READ_SCAN_REQUIRED=1`: a skipped test fails, and so does a run of other than those tests. `process-checks`' sparse

@@ -5,9 +5,10 @@ A PR runs the unit suite of each component it changes and of each suite that rea
 end-to-end suite (E2E: windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop,
 device-app-install) whose own path list names a changed file; linux-e2e runs the CLI e2e files the PR adds or modifies.
 A change to a component, to a file an end-to-end suite runs as its own, to this planner, its test, the tables it reads,
-scripts/local-checks.py or the CLI lists they copy, or to the value of ci.yml's top-level CLI_NODE_VERSION (ENV_READS),
-runs the repository-wide cross-read scan and the planner's other full-checkout tests on a full checkout. A ci.yml
-comment or another script alone runs neither.
+scripts/local-checks.py or the CLI lists they copy, or to what of ci.yml the scan's tests read from the file (the
+value of its top-level CLI_NODE_VERSION, ENV_READS; the firmware-checks or store-checks job, JOB_READS), runs the
+repository-wide cross-read scan and the planner's other full-checkout tests on a full checkout. A ci.yml comment or
+another script alone runs neither.
 Merge groups run only the plan and process checks: the PR run already covered the code.
 After GitHub merges main into a PR head whose ci/required passed, a component whose
 inputs main's new commits left untouched reuses that run's result instead of running
@@ -57,9 +58,13 @@ JOBS = {
     **{name: {name} for name in ("dial-hosts", "device-app-update", "device-app-desktop", "device-app-install",
                                  "cross-read-scan")},
 }
-# ci.yml's top-level env variables a suite reads from the file itself, not through a job that names it: test_ci_plan's
-# CliNodeRangeTests (the cross-read scan) read CLI_NODE_VERSION from ci.yml, so a change to its value runs them.
+# What of ci.yml a suite's tests read from the file itself, not by running a job, so a change to it runs that suite
+# too. ENV_READS: top-level env variables (CliNodeRangeTests read CLI_NODE_VERSION). JOB_READS: job blocks
+# (test_the_maxs_hello_flip_runs_the_upload_guards_test reads firmware-checks,
+# test_store_tools_files_are_its_own_exactly_when_store_checks_runs_or_reads_them store-checks). All are test_ci_plan's,
+# run by the cross-read scan.
 ENV_READS = {"CLI_NODE_VERSION": {"cross-read-scan"}}
+JOB_READS = {"firmware-checks": {"cross-read-scan"}, "store-checks": {"cross-read-scan"}}
 # all: every component's suite and the cross-read scan. The end-to-end suites cost far more runner time; each runs by
 # its own scope.
 MANUAL = {"full": CORE, "all": SUITES - E2E, "process": set(), **{name: {name} for name in SUITES}}
@@ -921,7 +926,8 @@ def edited_job_suites(root, base, head):
     """The suites whose ci.yml jobs head edits, adds or removes: a job's definition is part of what its suite tests, with
     what it takes from the rest of the file (the env variables it names, the permissions, defaults and concurrency, the
     anchors it names). device-app-build's are the Device suites that install its packages; the plan, process and gate
-    jobs run none. An env variable whose value head changes also runs the suites that read it from the file (ENV_READS)."""
+    jobs run none. An env variable whose value head changes, or an edited job, also runs the suites that read it from the
+    file (ENV_READS, JOB_READS)."""
     def top(commit):
         try:
             return yaml_entries(git(root, "show", f"{commit}:{CI_WORKFLOW}") + "\n")
@@ -950,7 +956,8 @@ def edited_job_suites(root, base, head):
         edited |= reached
     return ({suite for suite, names in JOBS.items() if names & edited}
             | (set(DEVICE_APP_BUILDS) if "device-app-build" in edited else set())
-            | {suite for name in variables for suite in ENV_READS.get(name, ())})
+            | {suite for name in variables for suite in ENV_READS.get(name, ())}
+            | {suite for job in edited for suite in JOB_READS.get(job, ())})
 
 
 def covers(entry, path):
