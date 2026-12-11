@@ -57,6 +57,12 @@ enum ConnectedInputCheck {
     expect(steps.allSatisfy { up ? $0.delta >= 0 : $0.delta <= 0 }, "\(name) deltas are all of one sign")
     expect(steps.filter { $0.phase == .changed || $0.momentum == .continuous }.allSatisfy { $0.delta != 0 },
            "\(name) moves on every changed and continuous step")
+    // flutterScrollSteps (connected_benchmark_signed_out_test.dart, "the screen-free
+    // scroll drive...") mirrors these values: change both together.
+    let changed = steps.filter { $0.phase == .changed }
+    expect(changed.count == 29, "\(name) has 29 changed steps")
+    expect(changed.reduce(0) { $0 + $1.delta } == (up ? 580 : -580), "\(name) pans 580 points")
+    expect(changed.last?.atMs == 242, "\(name) changes last at 242 ms")
   }
 
   static func checkWheel(up: Bool) {
@@ -72,15 +78,16 @@ enum ConnectedInputCheck {
     // A scroll CGEvent keeps no window-under-pointer field, so AppKit makes it a
     // windowless event: its locationInWindow must already be the window point.
     let point = CGPoint(x: 320, y: 240)
-    let pan = ConnectedInput.ScrollStep(phase: .began, momentum: .none, delta: 12, atMs: 0)
+    // A fling's step, as flutterScrollSteps (connected_benchmark_signed_out_test.dart) mirrors it.
+    let pan = ConnectedInput.trackpadFling(up: true)[0]
     if let event = ConnectedInput.scrollEvent(pan, lines: false, at: point), let cg = event.cgEvent {
       expect(event.type == .scrollWheel && event.window == nil, "a trackpad step is a windowless scroll event")
       expect(event.locationInWindow == point, "a scroll event sits at its window point")
       expect(event.phase == .began && event.momentumPhase == [] && event.hasPreciseScrollingDeltas,
              "AppKit reads a trackpad step as a precise began pan")
       expect(cg.getIntegerValueField(.scrollWheelEventIsContinuous) == 1, "a trackpad step is continuous")
-      expect(cg.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == 12, "a trackpad step moves in pixels")
-      expect(event.scrollingDeltaY > 0, "a positive step scrolls up")
+      expect(cg.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == 20, "a trackpad step moves in pixels")
+      expect(event.scrollingDeltaY == 20, "a fling step scrolls up 20 points")
     } else {
       expect(false, "a trackpad step makes an event")
     }
@@ -90,12 +97,14 @@ enum ConnectedInputCheck {
     } else {
       expect(false, "a momentum step makes an event")
     }
-    let notch = ConnectedInput.ScrollStep(phase: nil, momentum: .none, delta: -3, atMs: 0)
+    // The embedder scales a line to 40 points and inverts it: flutterScrollSteps
+    // (connected_benchmark_signed_out_test.dart) sends this notch as +3 x 40, an up one as -3 x 40.
+    let notch = ConnectedInput.wheelSteps(up: false)[0]
     if let event = ConnectedInput.scrollEvent(notch, lines: true, at: point), let cg = event.cgEvent {
       expect(cg.getIntegerValueField(.scrollWheelEventIsContinuous) == 0, "a wheel notch is not continuous")
       expect(cg.getIntegerValueField(.scrollWheelEventDeltaAxis1) == -3, "a wheel notch moves in lines")
       expect(event.phase == [] && event.momentumPhase == [] && !event.hasPreciseScrollingDeltas
-               && event.scrollingDeltaY < 0,
+               && event.scrollingDeltaY == -3,
              "AppKit reads a wheel notch down as a coarse downward scroll")
     } else {
       expect(false, "a wheel notch makes an event")
