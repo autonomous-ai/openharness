@@ -2,8 +2,8 @@
 
 -I leaves this folder and the environment's paths off sys.path; this folder then goes after the standard library, so the
 tests import only the standard library and their own named modules. The folder holds only those, as source files: its
-tests, this runner and the fixtures the tests import. unittest's discover finds the folder already on sys.path and leaves
-it where it is."""
+tests, this runner and the fixtures the tests import. discover runs from this folder alone, under the path sys.path
+holds, so it leaves the folder where it is."""
 import atexit
 import os
 import shutil
@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.realpath(os.path.dirname(os.path.abspath(__file__)))
 RULE = "these tests import only the standard library and their own named modules"
 FIXTURES = ("desktop_publication_fixture.py", "desktop_vm_fixture.py")
 # The files Python imports a module from.
@@ -30,6 +30,17 @@ def strangers(folder):
                       else entry.name.lower().endswith(IMPORTABLE) and not own(entry.name)))
 
 
+class Program(unittest.TestProgram):
+    def createTests(self, from_discovery=False, Loader=None):
+        if from_discovery:
+            if self.top is not None or os.path.realpath(self.start) != HERE:
+                sys.exit(f"run_tests.py: {RULE}; it discovers its own folder alone, with no -t")
+            self.start = HERE
+        super().createTests(from_discovery, Loader)
+
+
+if not sys.flags.isolated:
+    sys.exit(f"run_tests.py: {RULE}; run it as python3 -I")
 refused = strangers(HERE)
 if refused:
     sys.exit(f"run_tests.py: {RULE}; {HERE} holds {', '.join(refused)}")
@@ -38,4 +49,4 @@ sys.pycache_prefix = tempfile.mkdtemp()
 sys.dont_write_bytecode = True
 atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 sys.path.append(HERE)
-unittest.main(module=None)
+Program(module=None)
