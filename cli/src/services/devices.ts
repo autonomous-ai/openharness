@@ -451,9 +451,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const notifyMode = new NotifyModeStore(join(core.dataDir, NOTIFY_MODE_FILE))
   let listenerOpen = false
   // The Eye (cable/eye/, docs/plans/2026-12-11-eye-host-design.md) is asked only on the devices' own listener: with none
-  // nothing could ask, so there is no module, and until one has opened its port is never opened. Its state and Activity (who asked, their lab,
-  // when) go to the windows on this computer alone, in the dial's status: never into the device list or a revision of it,
-  // which the owner's other computers and the phone read.
+  // nothing could ask, so there is no module, and its port is opened only once the listener has opened. Its state and
+  // Activity (who asked, their lab, when) go to the windows on this computer alone, in the dial's status: never into the
+  // device list or a revision of it, which the owner's other computers and the phone read.
   const eye = deps.listen ? createEye({
     dataDir: core.dataDir,
     agents: () => core.agents.advertised(),

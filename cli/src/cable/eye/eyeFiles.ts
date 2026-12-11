@@ -116,7 +116,8 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
         log(`[eye] files · write failed · ${errorKind(error)}`)
         // Only a folder this write made: a name it collided with is not its own. One its cleanup cannot delete
         // (Windows' antivirus holding the `.part` refuses the rename, then the delete) is listed as a held file, tried
-        // again in 10 min as one is, so the retry and the cap delete it: unlisted, it stayed on disk until the next start.
+        // again in 10 min as one is, so the retry and the cap delete it: unlisted, it stayed on disk until the next
+        // start.
         if (made) {
           try { removePath(folder) } catch (cleanupError) {
             written.push({ folder, path, bytes: size, ...dueIn(EYE_FILE_LIFE_MS) })
