@@ -114,6 +114,9 @@ PET_FIELDS = ('engine', 'w', 'h', 'frames', 'loops', 'step_ms', 'working', 'list
 SCENE_FIELDS = ('w', 'h', 'frames', 'loop', 'steps', 'step_ms', 'overlay', 'dx', 'dy', 'bars', 'waves', 'step_dy',
                 'count_at', 'shapes')
 SLOTS = ('working', 'listening', 'sending', 'alert', 'relaxing', 'working_alt')
+# Codex's relaxing plane laps behind the robot from the step after the throw to half its lap (gen_pets.py
+# relax_loop_at: depth sin(pi + 2 pi k) < 0, k = (step - 3) / 16), steps 4-11.
+BEHIND = range(4, 12)
 
 
 def pets(c, table):
@@ -152,6 +155,15 @@ def blobs(cols, rows, px, colour):
                     todo.append(k)
         out.append(blob)
     return out
+
+
+def overlay_ink(c, sc, i):
+    """A scene's overlay at step i as {glass (x, y): panel colour}, from the scene's origin."""
+    ov = c.get(sc['overlay'])
+    cols, _, cell, px = c.frames(ov[0])[c.get(ov[1])[i]]
+    (ax, ay), (ox, oy) = c.get(ov[2])[i], origin(sc)
+    return {(ox + ax + j % cols * cell + a, oy + ay + j // cols * cell + b): p
+            for j, p in enumerate(px) if p is not None for a in range(cell) for b in range(cell)}
 
 
 def todays_mask(frame, xcols, pad):
@@ -265,7 +277,15 @@ class ChristmasPets(unittest.TestCase):
     def assert_moved(self, where, sc, xs, pad):
         """What is drawn after the frame (props, bubbles, bars, waves, balls) is today's, at today's glass place."""
         self.assertEqual(sc['overlay'] is None, xs['overlay'] is None, where)
-        if sc['overlay']:
+        if where == 'codex relaxing':
+            # The plane is cut by the robot while it laps behind it: the twin's by the dressed robot, hat and all.
+            # So at every step it is today's plane at today's place, less what the hat hides, and only behind.
+            for i in range(xs['steps']):
+                old, new = overlay_ink(self.today, sc, i), overlay_ink(self.xmas, xs, i)
+                self.assertLessEqual(new.items(), old.items(), f'{where} step {i}: plane not today\'s')
+                if old.keys() - new.keys():
+                    self.assertIn(i, BEHIND, f'{where} step {i}: plane cut while in front')
+        elif sc['overlay']:
             ov, xov = self.today.get(sc['overlay']), self.xmas.get(xs['overlay'])
             self.assertEqual(self.xmas.get(xov[1]), self.today.get(ov[1]), f'{where}: overlay loop')
             self.assertEqual(self.xmas.frames(xov[0]), self.today.frames(ov[0]), f'{where}: overlay frames')
@@ -350,9 +370,8 @@ class ChristmasPets(unittest.TestCase):
             self.fail('snow under an overlay:\n' + '\n'.join(clash))
 
     def test_codex_plane_behind_the_robot_is_behind_its_hat(self):
-        """Codex's relaxing plane laps behind the robot from the step after the throw to half its lap (gen_pets.py
-        relax_loop_at: depth sin(pi + 2 pi k) < 0, steps 4-11), cut where the robot is: the dressed robot, so it
-        never covers the hat (or anything else of look A) there."""
+        """Codex's relaxing plane, while it laps behind the robot (BEHIND), is cut where the robot is: the dressed
+        robot, so it never covers the hat (or anything else of look A) there."""
         self.need_xmas()
         xs = scene(self.xmas, self.xpets['codex']['relaxing'])
         frames, loop = self.xmas.frames(xs['frames']), self.xmas.get(xs['loop'])
@@ -360,7 +379,7 @@ class ChristmasPets(unittest.TestCase):
         oframes, oloop, oat = self.xmas.frames(ov[0]), self.xmas.get(ov[1]), self.xmas.get(ov[2])
         look_a = {RED, RED_D, WHITE, GREEN, GREEN_D}
         over = []
-        for step in range(4, 12):
+        for step in BEHIND:
             cols, rows, _, px = frames[loop[step]]
             ocols, _, cell, opx = oframes[oloop[step]]
             ax, ay = oat[step]

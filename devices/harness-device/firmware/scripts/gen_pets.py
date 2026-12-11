@@ -926,20 +926,22 @@ def relax_loop_at(k):
     return XHAND[0] + (ex - XHAND[0]) * w, XHAND[1] + (ey - XHAND[1]) * w, math.sin(a)
 
 
-def codex_relax_step(n, wave, idle):
-    """The robot frame and the plane's overlay image (both glass-sized) at step n."""
+def codex_relax_robot(n, wave, idle):
+    """The robot frame at step n."""
     if n < XTHROW:
-        robot = wave[1]
-    elif n == XTHROW:
-        robot = wave[2]
-    elif n < XCATCH - 1:
-        robot = idle[1 if 8 <= n <= 12 else 0]
-    elif n == XCATCH - 1:
-        robot = wave[2]
-    else:
-        robot = wave[1]
-    body = Image.new('RGBA', (466, 466), (0, 0, 0, 0))
-    body.alpha_composite(robot, XROBOT_AT)
+        return wave[1]
+    if n == XTHROW:
+        return wave[2]
+    if n < XCATCH - 1:
+        return idle[1 if 8 <= n <= 12 else 0]
+    if n == XCATCH - 1:
+        return wave[2]
+    return wave[1]
+
+
+def codex_relax_plane(n, body):
+    """The plane's overlay image (glass-sized) at step n; `body` (glass-sized) is the robot it hides behind, the
+    Christmas twin's dressed one with its hat."""
     props = Image.new('RGBA', (466, 466), (0, 0, 0, 0))
     d = ImageDraw.Draw(props)
     if XTHROW < n < XCATCH:
@@ -960,21 +962,28 @@ def codex_relax_step(n, wave, idle):
     else:                                              # in the hand, nose up and out
         relax_plane(d, XHAND[0] - 2, XHAND[1] - 14, -1.1, 1.25)
     props.putalpha(props.getchannel('A').point(lambda v: 255 if v >= 128 else 0))
-    return robot, props
+    return props
 
 
 def generate_codex_relax(prefix, xmas=False):
     wave, idle = pack_frames('waving', 4), pack_frames('idle', 6)
-    steps = [codex_relax_step(n, wave, idle) for n in range(RELAX_N)]
     robots = [wave[1], wave[2], idle[0], idle[1]]
     ink = [f.getchannel('A').getbbox() for f in robots]
     box = (min(b[0] for b in ink), min(b[1] for b in ink), max(b[2] for b in ink), max(b[3] for b in ink))
-    which = [next(i for i, r in enumerate(robots) if r is robot) for robot, _ in steps]
+    which = [next(i for i, r in enumerate(robots) if r is codex_relax_robot(n, wave, idle)) for n in range(RELAX_N)]
+    shown = [(r, XROBOT_AT) for r in robots]
     if xmas:
         dressed, pad = xmas_dress('codex', 'relax', [f.crop(box) for f in robots])
         box = (box[0] - pad[0], box[1] - pad[1], box[2] + pad[2], box[3] + pad[3])
         gx, gy = XROBOT_AT[0] + box[0], XROBOT_AT[1] + box[1]          # the grown frame's top-left on the glass
-        xmas_snow(dressed, 'codex', 'relax', RELAX_N * XRELAX_MS, clear=set().union(*(x_ink(p, -gx, -gy) for _, p in steps)))
+        shown = [(f, (gx, gy)) for f in dressed]                         # the plane goes behind the hat too
+    bodies = []
+    for im, at in shown:
+        bodies.append(Image.new('RGBA', (466, 466), (0, 0, 0, 0)))
+        bodies[-1].alpha_composite(im, at)
+    props = [codex_relax_plane(n, bodies[i]) for n, i in enumerate(which)]
+    if xmas:
+        xmas_snow(dressed, 'codex', 'relax', RELAX_N * XRELAX_MS, clear=set().union(*(x_ink(p, -gx, -gy) for p in props)))
     w, h = box[2] - box[0], box[3] - box[1]
     assert w < 256 and h < 256
     grids, palette = quantise_pieces(dressed, XMAS_COLOURS) if xmas else quantise_robot(robots, box)
@@ -985,7 +994,7 @@ def generate_codex_relax(prefix, xmas=False):
     out.append(f'static const uint8_t {prefix}_loop[{len(loop)}] = {{' + ','.join(map(str, loop)) + '};\n')
     out.append(f'_Static_assert(sizeof {prefix}_loop == {RELAX_N}, "{prefix}: steps");\n')
     x0, y0 = XROBOT_AT[0] + box[0], XROBOT_AT[1] + box[1]       # the scene's origin on the glass
-    shapes, opal = exact_overlay([p for _, p in steps])
+    shapes, opal = exact_overlay(props)
     ov = prefix + '_ov'
     out.append(f'static const uint16_t {ov}_pal[{len(opal)}] = {{' + ','.join(str(0 if k == 0 else rgb565_panel(c)) for k, c in enumerate(opal)) + '};\n')
     ocode, oorder, on, obytes = cell_frames(ov, [(c, r, g) for c, r, g, _ in shapes], f'{ov}_pal')
