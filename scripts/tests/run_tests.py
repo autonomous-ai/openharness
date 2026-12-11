@@ -24,10 +24,11 @@ def own(name):
 
 def strangers(folder):
     """What Python could import from the folder besides its own sources: any folder but __pycache__, whose files it
-    does not read here, and any other module file."""
+    does not read here, and any other module file. A name whose stem is no identifier, no import can take."""
     return sorted(entry.name for entry in os.scandir(folder)
-                  if (entry.name != "__pycache__" if entry.is_dir()
-                      else entry.name.lower().endswith(IMPORTABLE) and not own(entry.name)))
+                  if (entry.name.isidentifier() and entry.name != "__pycache__" if entry.is_dir()
+                      else entry.name.split(".")[0].isidentifier() and entry.name.lower().endswith(IMPORTABLE)
+                      and not own(entry.name)))
 
 
 class Program(unittest.TestProgram):
