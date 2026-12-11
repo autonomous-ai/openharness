@@ -20,14 +20,16 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   one required check is `ci/required`. Push work in progress as a draft; mark it ready, then keep the head stable while
   CI and review run. Review independently of implementation. Base the branch on current `main`.
 - Never start extra runs: no manual CI run beside the automatic one, no pushes to retrigger. Read the failure, fix it,
-  push once. Rerun only a [recorded flaky test](#recorded-flaky-tests).
+  push once. Rerun only a [recorded flaky test](#recorded-flaky-tests), or `process-checks` after adding its receipts
+  (below).
 - Checks PR CI does not run are yours when you touch their area: the CLI coverage gates (`npm run test:core`,
   `test:harnessd`, `test:resume`, `test:orchestrator`, `test:sharing`, `test:remote-viewers`, `test:portability`,
   `test:local-models`), serial and PTY specs, and Desktop tests on macOS for macOS code. Run them with
   `python3 scripts/local-checks.py --run` from a clean tree at the final commit: it runs the ones your paths need and
   prints their receipts; paste its output into the PR body. CI reads the body live, so after adding a receipt to an
-  open PR rerun the failed `process-checks` job (`gh run rerun <run-id> --failed`, which reruns `ci/required` too):
-  no close and reopen, no new push. `test:core` (`cli-core`, macOS only) covers every file the
+  open PR rerun the failed jobs of its head's run (`gh run rerun <run-id> --failed`: `process-checks` and
+  `ci/required`): no close and reopen, no new push. A receipt counts only for the head it names. `test:core`
+  (`cli-core`, macOS only) covers every file the
   core loads (`cli/src/architecture.coreFiles.txt`) and runs the specs in `cli/src/architecture.coreSpecs.txt`
   (regenerate: `npx tsx scripts/gen-core-specs.ts` in `cli/`); each file is at 100% or at most at its uncovered counts
   in `cli/coverage-baseline.core.json`, which only shrinks. The CLI checks run on Node 24 (CI's `CLI_NODE_VERSION`)
