@@ -84,8 +84,8 @@ describe('the Eye\'s words', () => {
       { t: 'pong' },
       { t: 'eye.frame.begin', ask: ASK, bytes: EYE_IMAGE_MAX_BYTES, sha256: SHA, w: 640, h: 480, mime: 'image/jpeg' },
       { t: 'eye.frame.end', ask: ASK },
-      { t: 'eye.sound.begin', ask: ASK, bytes: 30 * EYE_PCM_BYTES_PER_S, sha256: SHA, rate: 16000, bits: 16, ch: 1 },
-      { t: 'eye.sound.end', ask: ASK },
+      { t: 'eye.sound.begin', ask: ASK, bytes: 30 * EYE_PCM_BYTES_PER_S, rate: 16000, bits: 16, ch: 1 },
+      { t: 'eye.sound.end', ask: ASK, sha256: SHA },
       { t: 'eye.fail', ask: ASK, why: 'dark' },
       { t: 'eye.fail', ask: ASK, why: 'busy' },
       { t: 'eye.state', lens: 'covered', aimed: false, on: true },
@@ -93,6 +93,9 @@ describe('the Eye\'s words', () => {
       { t: 'eye.state', lens: 'unknown', aimed: false, on: true },
     ]
     for (const message of good) expect(readEyeMessage(json(message))).toEqual(message)
+    // The Eye streams sound as it records, so its hash comes at the end, lowered as the image's is.
+    expect(readEyeMessage(json({ t: 'eye.sound.end', ask: ASK, sha256: SHA.toUpperCase() })))
+      .toEqual({ t: 'eye.sound.end', ask: ASK, sha256: SHA })
     // `caps` is the Eye's to add to; the host reads no field it does not use, and hands none on.
     expect(readEyeMessage(json({ t: 'hello', product: 'eye', fw: '1', proto: 1, boot: 7, caps: ['look'] })))
       .toEqual({ t: 'hello', product: 'eye', fw: '1', proto: 1, boot: 7 })
@@ -100,7 +103,7 @@ describe('the Eye\'s words', () => {
 
   it('reads each Eye message only with its fields in bounds', () => {
     const frameBegin = { t: 'eye.frame.begin', ask: ASK, bytes: 1000, sha256: SHA, w: 640, h: 480, mime: 'image/jpeg' }
-    const soundBegin = { t: 'eye.sound.begin', ask: ASK, bytes: 32_000, sha256: SHA, rate: 16000, bits: 16, ch: 1 }
+    const soundBegin = { t: 'eye.sound.begin', ask: ASK, bytes: 32_000, rate: 16000, bits: 16, ch: 1 }
     const hello = { t: 'hello', product: 'eye', fw: '0.1.0', proto: 1, boot: 1 }
     const bad: unknown[] = [
       { ...frameBegin, bytes: 262_145 },
@@ -119,6 +122,8 @@ describe('the Eye\'s words', () => {
       { t: 'eye.state', lens: 'clear', aimed: 1, on: true },
       { t: 'eye.state', lens: 'dirty', aimed: false, on: true },
       { t: 'eye.frame.end' },
+      { t: 'eye.sound.end', ask: ASK },
+      { t: 'eye.sound.end', ask: ASK, sha256: 'a'.repeat(63) },
       { t: 'hello', product: 'eye', fw: '0.1.0', proto: 1 },
       { ...hello, boot: -1 },
       { ...hello, boot: 2 ** 32 },
