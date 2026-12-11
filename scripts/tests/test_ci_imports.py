@@ -49,6 +49,26 @@ class ModuleNameTests(unittest.TestCase):
         self.assertEqual(taken, [])
 
 
+def tracked():
+    """The repository's tracked paths. CI checks the git index; elsewhere, a copy that is no checkout skips the test."""
+    try:
+        listed = subprocess.run(["git", "ls-files", "-z"], cwd=SCRIPTS.parent, capture_output=True, text=True,
+                                timeout=60, check=True).stdout
+    except (OSError, subprocess.CalledProcessError) as error:
+        if os.environ.get("CI"):
+            raise AssertionError(f"CI checks the tracked files, and git ls-files failed: {error}") from None
+        raise unittest.SkipTest(f"the tracked files are not checked: git ls-files failed ({error})") from None
+    return [path for path in listed.split("\0") if path]
+
+
+COMPILED = (".pyc", ".pyo", ".so", ".pyd")
+
+
+def compiled(paths):
+    """The paths that hold compiled or extension module files: only reviewed source is tracked."""
+    return [path for path in paths if "__pycache__" in path.split("/") or path.lower().endswith(COMPILED)]
+
+
 class TrackedFileTests(unittest.TestCase):
     def test_the_repository_tracks_no_compiled_or_extension_module(self):
         listed = ["scripts/__pycache__/ci-plan.cpython-312.pyc", "scripts/ci-plan.pyc", "scripts/tests/x.PYC",

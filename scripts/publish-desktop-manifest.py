@@ -5,13 +5,20 @@ Builds may overlap. A late older build, incomplete platform set, corrupt live
 manifest or concurrent writer must fail without replacing the live manifest.
 """
 import argparse
+import atexit
 import importlib.util
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 
 # Use the same nine-entry/schema contract as public download verification.
 spec = importlib.util.spec_from_file_location("desktop_verification", Path(__file__).with_name("verify-desktop-release.py"))

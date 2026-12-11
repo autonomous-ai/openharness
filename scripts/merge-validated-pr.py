@@ -5,6 +5,7 @@ The caller selects required checks and completes code/native review first.
 Only --merge writes to GitHub; this command never publishes a product release.
 """
 import argparse
+import atexit
 import contextlib
 from datetime import datetime, timezone
 import importlib.util
@@ -12,13 +13,20 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import unicodedata
 
-spec = importlib.util.spec_from_file_location("ci_evidence", Path(__file__).with_name("record-ci-validation.py"))
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
+
+spec =importlib.util.spec_from_file_location("ci_evidence", Path(__file__).with_name("record-ci-validation.py"))
 ci = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci)
 

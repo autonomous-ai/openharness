@@ -5,14 +5,23 @@ The exact reviewed head is bound to GitHub's enqueue mutation. Main may advance;
 the required merge-group CI tests that combined candidate. No mutation is retried
 after an uncertain response, and this command never publishes a release.
 """
+import atexit
 import importlib.util
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
+import tempfile
 import time
 
-spec = importlib.util.spec_from_file_location("queue_ci_evidence", Path(__file__).with_name("record-ci-validation.py"))
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
+
+spec =importlib.util.spec_from_file_location("queue_ci_evidence", Path(__file__).with_name("record-ci-validation.py"))
 ci = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci)
 

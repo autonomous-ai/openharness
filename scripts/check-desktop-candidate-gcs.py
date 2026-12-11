@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise candidate sealing/promotion using one tiny run-owned GCS object per release artifact."""
+import atexit
 from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
@@ -7,10 +8,16 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import sys
 import tempfile
 
-spec = importlib.util.spec_from_file_location('candidate', Path(__file__).with_name('desktop-release-candidate.py'))
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
+
+spec =importlib.util.spec_from_file_location('candidate', Path(__file__).with_name('desktop-release-candidate.py'))
 candidate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(candidate)
 sys.path.insert(0, str(Path(__file__).with_name('tests')))

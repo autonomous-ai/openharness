@@ -24,6 +24,7 @@ the rest of .github/ and scripts/, in any letter case), whether main or the PR c
 Checks outside PR CI are listed in docs/validation-and-release.md#what-pr-ci-does-not-run.
 """
 import argparse
+import atexit
 import fnmatch
 import importlib.util
 import json
@@ -31,11 +32,19 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import subprocess
+import sys
+import tempfile
 import time
 import zipfile
 
-_spec = importlib.util.spec_from_file_location("ci_evidence", Path(__file__).with_name("record-ci-validation.py"))
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
+
+_spec =importlib.util.spec_from_file_location("ci_evidence", Path(__file__).with_name("record-ci-validation.py"))
 ci = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ci)
 
@@ -1382,7 +1391,6 @@ def verify_reuse(root, receipt, base, evidence):
 
 def main_planner(root, base):
     """main's copy of this planner, loaded from the reviewed base commit rather than the PR checkout."""
-    import tempfile
     try:
         with tempfile.TemporaryDirectory(prefix="main-ci-plan-") as folder:
             names = ["ci-plan.py", "record-ci-validation.py"]
