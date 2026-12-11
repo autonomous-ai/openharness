@@ -1892,8 +1892,12 @@ export class CableSession {
         // ring there. Its Recents and the time not after a new greeting either, which has said them. Nor its lists while it
         // greets: the greeting's push sends them all after the welcome this ask answers. A Pro asks as it greets (pro_cable.c
         // session_up), and with the attach reads held, this push's lists went ahead of the greeting's, which could not join
-        // them: machines, swarms, agents and the library went twice (#5215).
-        if (this.greeting) return
+        // them: machines, swarms, agents and the library went twice (#5215). Unless it greeted again since: one that rebooted
+        // after the greeting's lists went greets as a keepalive, and only this push says them to it.
+        if (this.greeting) {
+          if (this.keptAlive) await this.pushAgents()
+          return
+        }
         this.needsDial.greeted(performance.now())
         await this.pushAgents()
         if (!this.keptAlive) return
@@ -1905,13 +1909,14 @@ export class CableSession {
         await this.syncAgents(true)
         return
       case 'machines.list':
+        // While a dial greets, its push sends the list after the welcome this ask answers, unless it greeted again since, as
+        // agents.list says.
+        if (this.greeting && !this.keptAlive) return
         // A Pro or Max asks for it only at a new session (pro_cable.c session_up), which drops the list it was building:
         // after a keepalive-looking hello, this is its reboot, and a list in flight stops. Not after a greeting anew, whose
         // epoch moved at its welcome and whose own push must go on. Rows written between that welcome and this ask land
         // without a begin: the one torn list the Pro then resyncs.
         if (this.seqOn && this.keptAlive) this.epoch++
-        // While a dial greets, its push sends the list after the welcome this ask answers, as agents.list's does.
-        else if (this.greeting) return
         await this.syncMachines(true)
         return
       case 'machine.select':
