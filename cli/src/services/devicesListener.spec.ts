@@ -982,6 +982,85 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       expect(reasons()).toEqual(['gone', 'gone', 'gone', 'stalled', 'replaced', 'closed'])
     })
 
+    it('finish writes the last line after an undrained one, ends the response, and ends the stream \'finished\'', async () => {
+      const live = streamHandler()
+      const { path } = await open({ live: live.handler })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const stopped = bare(path, post(LIVE))
+      stopped.socket.pause()
+      await live.handed(1)
+      const [stream] = live.opened
+      expect(stream!.write(UNDRAINABLE)).toBe(true)
+      stream!.finish({ done: true })
+      // The last line waits behind the undrained one: the stream is not over until its connection has taken it.
+      expect(stream!.ended.aborted).toBe(false)
+      stopped.socket.resume()
+      const read = await stopped.read
+      expect(stream!.ended.reason).toBe('finished')
+      // The last line, then the end of the chunked body: the response ended, not cut.
+      expect(read.endsWith('{"done":true}\n\r\n0\r\n\r\n')).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('a client gone before the last line is taken ends it \'gone\'', async () => {
+      const live = streamHandler()
+      const { path } = await open({ live: live.handler })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const stopped = bare(path, post(LIVE))
+      stopped.socket.pause()
+      await live.handed(1)
+      const [stream] = live.opened
+      stream!.finish(UNDRAINABLE)
+      stopped.socket.destroy()
+      await endOf(stream!)
+      await stopped.read
+      expect(stream!.ended.reason).toBe('gone')
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('a last line not read in 2 s ends it \'stalled\' and closes its connection', async () => {
+      const live = streamHandler()
+      const { path } = await open({ live: live.handler })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const stopped = bare(path, post(LIVE))
+      stopped.socket.pause()
+      await live.handed(1)
+      const [stream] = live.opened
+      stream!.finish(UNDRAINABLE)
+      vi.advanceTimersByTime(1_999)
+      expect(stream!.ended.aborted).toBe(false)
+      vi.advanceTimersByTime(1)
+      expect(stream!.ended.reason).toBe('stalled')
+      stopped.socket.resume()
+      await stopped.read
+      expect(stream!.ended.reason).toBe('stalled')
+    })
+
+    it('write is false after finish, and a second finish writes nothing', async () => {
+      let runs = 0
+      const live = streamHandler((message, stream) => {
+        if (!message.early) return
+        // Inside open: the last line goes once the stream has opened, and the stream is never writable.
+        stream.onWritable(() => { runs++ })
+        stream.finish({ only: true })
+      })
+      const { path } = await open({ live: live.handler })
+      const client = await asked(path, LIVE)
+      const [stream] = live.opened
+      stream!.finish({ n: 1 })
+      expect(stream!.write({ n: 2 })).toBe(false)
+      stream!.finish({ n: 3 })
+      await Promise.all([client.closed, endOf(stream!)])
+      expect(client.lines()).toEqual(['{"n":1}'])
+      expect(stream!.ended.reason).toBe('finished')
+
+      const early = await asked(path, '{"type":"live","early":true}')
+      await Promise.all([early.closed, endOf(live.opened[1]!)])
+      expect(early.lines()).toEqual(['{"only":true}'])
+      expect(live.opened[1]!.ended.reason).toBe('finished')
+      expect(runs).toBe(0)
+    })
+
     it('a stream whose open refused or threw is aborted as closed', async () => {
       let runs = 0
       const live = streamHandler((message, stream) => {
@@ -1077,6 +1156,19 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       expect(reasons(opened)).toEqual([['a', undefined], ['b', 'gone'], ['c', undefined], ['d', undefined]])
       expect(opened[3]!.stream.write({ n: 1 })).toBe(true)
       expect(await d.got(1)).toEqual(['{"n":1}'])
+    })
+
+    it('a finished keyed stream frees its key: a new key past the limit opens', async () => {
+      const opened: Array<{ key: string; stream: ListenerStream }> = []
+      const { path } = await open({ win: keyed(opened) })
+      const clients: Asked[] = []
+      for (const k of ['a', 'b', 'c']) clients.push(await asked(path, win(k)))
+      opened[1]!.stream.finish({ bye: true })
+      await Promise.all([clients[1]!.closed, endOf(opened[1]!.stream)])
+      expect(clients[1]!.lines()).toEqual(['{"bye":true}'])
+      const d = await asked(path, win('d'))
+      expect(d.status).toBe(200)
+      expect(reasons(opened)).toEqual([['a', undefined], ['b', 'finished'], ['c', undefined], ['d', undefined]])
     })
 
     it('a message with no key is 400 and counted refused, and nothing is opened', async () => {
