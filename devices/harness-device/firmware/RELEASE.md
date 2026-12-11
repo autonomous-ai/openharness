@@ -127,7 +127,8 @@ bash flash-circle.sh --version 0.0.21
 Requires only `curl`, `tar` and `bash`. If esptool is missing it **installs it itself** — a
 standalone binary, checked against a sha256 the script carries, from our mirror when reachable and
 otherwise straight from the vendor's release. So an operations laptop needs **no Python, no pip, no
-ESP-IDF and no repo**. Developers can use `make flash-circle` from the repo instead — same script.
+ESP-IDF and no repo**. Developers can run the same script from the repo:
+`bash website/src/app/flash-circle.sh/flash-circle.sh`.
 
 What it does, and why each step is there:
 
@@ -150,16 +151,12 @@ no partition table), so a virgin board still needs one `idf.py flash` from the r
 
 ### Shipping the flasher
 
-⚠️ **THE FLASHER DID NOT MOVE WITH THE FIRMWARE.** It lives at
-`apps/web/src/app/flash-circle.sh/flash-circle.sh` in **`autonomous-code`**, because the web app serves
-it at `/flash-circle.sh` — exactly like `/cli/install.sh` — and the web app stayed there. It therefore
-still goes live with a **web deploy**, with no separate publish step to forget, and `no-cache` so an
-operator can never be handed a stale flasher.
+The flasher is `website/src/app/flash-circle.sh/flash-circle.sh` in this repository, not under the
+firmware: the website serves it at `/flash-circle.sh`, exactly like `/cli/install.sh`. It goes live
+with a **website deploy**, with no separate publish step to forget, and `no-cache` so an operator can
+never be handed a stale flasher. There is no `make flash-circle` target; run the script directly.
 
-That split is worth knowing before you go looking: the thing that PUTS firmware on a virgin board is
-in a different repo from the firmware itself, and `make flash-circle` only exists over there.
-
-`make mirror-esptool` (also in `autonomous-code`) is optional: the flasher already installs a **pinned** esptool from the vendor
+`scripts/upload-flasher.sh` (run from this directory, no make target) is optional: the flasher already installs a **pinned** esptool from the vendor
 by itself. Mirroring only helps laptops on networks that block that download, and it prints the
 sha256 block to paste back into `esptool_pinned_sha()` when `ESPTOOL_VERSION` is bumped. It does not
 touch `metadata.json`.
