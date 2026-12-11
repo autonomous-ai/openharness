@@ -58,7 +58,7 @@ function fixture(extra: Partial<CableFleetOptions> = {}, Log: typeof DialLog = D
     canUseUsb: vi.fn((_dialHere: boolean) => true),
     // Nobody else holds these ports. The default asks `lsof`, a process per port per scan, which on a
     // loaded machine outlasts the second a test waits for both dials.
-    inUse: vi.fn(async () => false),
+    inUse: vi.fn(async (_path: string) => false),
     discover: vi.fn(async () => present), intervalMs: 60_000,
     open: vi.fn(async (path: string, onData: (chunk: Buffer) => void, onClosed: (why: string) => void) => {
       const port = new Peer(path, onData, onClosed); ports.push(port); return port
