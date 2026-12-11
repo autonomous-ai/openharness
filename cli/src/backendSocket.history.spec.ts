@@ -14,14 +14,12 @@ import { bindHistory } from './testing/socketCore.js'
 import { cl, claude, claudeScenario, codexScenario } from './testing/transcriptScenarios.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './lib/registryPersistence.js'
 
+// A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
+// to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
 const deadline = await vi.hoisted(() => import('./testing/registryDeadline.js'))
-// A loaded runner's disk (#5240): a registry image sync outlives every real wait, the write deadline too.
-const disk = vi.hoisted(() => ({ held: undefined as undefined | { deadlines(): number, expire(): void } }))
-vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original, { afterSync: async () => {
-  if (disk.held?.deadlines()) disk.held.expire()
-} }))
-beforeEach(() => { disk.held = deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
+beforeEach(() => { deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
 
 // Transcripts are only served from the engines' own folders. Those default to this computer's real
 // ~/.claude and ~/.codex, so they are pointed at throwaway ones before the config is read.
