@@ -1564,7 +1564,7 @@ static void listening_view(void)
         got += CHUNKS[i];
         CHECK(view()->secs_left == (BYTES - got + EYE_PCM_BYTES_PER_S - 1) / EYE_PCM_BYTES_PER_S);
         for (int b = 0; b < EYE_WAVE_BARS; b++) {
-            const int chunk = (int)i + 1 - (EYE_WAVE_BARS - b);   // the bar's chunk, 1-based; 0 or less: none yet
+            const int chunk = (int)i + 1 - (EYE_WAVE_BARS - 1 - b);   // the bar's chunk, 1-based; 0 or less: none yet
             CHECK(view()->level[b] == (chunk > 0 ? 10 * chunk : 0));
         }
     }

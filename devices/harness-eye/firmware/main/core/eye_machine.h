@@ -7,6 +7,7 @@
 #include "core/eye_lens.h"
 #include "core/eye_view.h"
 #include "core/eye_wire.h"
+#include "hello_pace.h"
 #include "mbedtls/sha256.h"
 
 enum { EYE_TICK_MS = 50, EYE_HOLD_MS = 3000, EYE_AIMED_MS = 2000, EYE_SENT_MS = 2000, EYE_PASS_LED_MS = 3000,
@@ -68,12 +69,31 @@ typedef enum { EYE_IDLE, EYE_AIM, EYE_LOOK_WARMING, EYE_LOOK_SAMPLING, EYE_LOOK_
 
 // Fixed size, no allocation: callers keep it in static storage. Its fields are the machine's own.
 typedef struct eye_machine {
-    eye_view_t view;
-    bool off, aimed, host;
+    eye_view_t view;                // what the screen shows, by the priority rule
+    eye_view_t drawn;               // what the last DRAW showed: an unchanged screen is not drawn again
+    bool off, aimed, host, session;
     eye_lens_t lens;
     struct { eye_lens_t lens; bool aimed, on; } told;   // what eye.state last said; at boot, the state it starts in
     uint32_t boot;
     const char *fw;
+    uint32_t now;                   // the time of the event being stepped
+    hello_pace_t pace;
+    int64_t clock_us;               // hello_pace's clock, summed from the ticks, so it runs past uint32 ms (49 days)
+    uint32_t clock_ms;
+    uint32_t heard;                 // the last host frame, read or dropped: 20 s past it the session ends
+    uint32_t unknown, unknown_at;   // host frames dropped, and when their count last went out
+    eye_led_t led;                  // the LED as last set
+    bool pass;                      // a ✓ show's green LED runs from pass_at
+    uint32_t pass_at;
+    eye_screen_t result;            // the last result (EYE_SCR_READY: none) and when it came
+    uint32_t result_at;
+    uint16_t *sent_frame;           // the Sent screen's frame, the look's preview, freed when the result goes
+    char agent[EYE_NAME_MAX], lab[EYE_NAME_MAX], engine[EYE_NAME_MAX];   // the asker
+    char next[EYE_NAME_MAX];        // the pill's agent
+    struct { char agent[EYE_NAME_MAX], text[EYE_TEXT_BYTES]; eye_ring_t ring; } verdict;
+    uint8_t level[EYE_WAVE_BARS];   // a listen's last chunk levels, oldest first
+    uint32_t started, shot;         // a capture's start; a look's frame
+    uint16_t encode_ms;             // the look's frame's own
     bool wheel_down, wheel_held;    // held: this press already toggled on or off, so its release is no press
     uint32_t wheel_since;
     eye_capture_t capture;
