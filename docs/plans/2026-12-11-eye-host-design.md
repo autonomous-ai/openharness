@@ -227,7 +227,7 @@ proto:1}`, and one with the same `boot` with nothing. `ping` is answered by `{t:
 | Eye → host | `eye.frame.begin {ask, bytes, sha256, w, h, mime}`, `Img` frames, `eye.frame.end {ask}` | the image |
 | Eye → host | `eye.sound.begin {ask, bytes, sha256, rate, bits, ch}`, `Pcm` frames, `eye.sound.end {ask}` | the sound |
 | Eye → host | `eye.fail {ask, why:'dark'\|'empty'\|'blurry'\|'covered'\|'off'\|'busy'}` | why there is none |
-| Eye → host | `eye.state {lens:'clear'\|'covered', aimed, on}` | right after `welcome`, then on each change |
+| Eye → host | `eye.state {lens:'clear'\|'covered'\|'unknown', aimed, on}` | right after `welcome`, then on each change. The camera has no power at rest, so `lens` is what the last look or Aim saw, and `unknown` before the first |
 
 The host's whole vocabulary is `welcome`, `ping`, `eye.look`, `eye.close`, `eye.queue` and `eye.show`. `eye.ask`,
 `eye.answer` and `eye.close`'s `denied` are gone.
@@ -271,7 +271,8 @@ Firmware rules (#5153; M1's firmware tests cover the first four):
   `boot` changes nothing.
 
 Still open on #5153: the sharpness of a Pro's screen at 0.3, 0.5 and 1 m, and the Pro's beep in a 5 s sample. The
-image bound stays 256 KiB, far above the measured 10 KB.
+image bound stays 256 KiB, far above the measured 10 KB; the Eye itself sends at most 64 KiB per image. A cold Himax that
+does not answer in 5 s is `eye.fail {why:'empty'}` (#5153).
 
 ### The Desktop (M3)
 
