@@ -206,9 +206,12 @@ const APP_SWITCH_REPAINT_MS = 1_000
 /** What a `voice.begin` without an `sr` is assumed to be — firmware old enough not to say. */
 const DEFAULT_VOICE_RATE = 16_000
 
-/** How long after Done the retry of an empty transcript may run until: the dial waits 65 s for its answer (the Pro's
- *  `pro_voice.c`), and the words the retry finds still have to reach their agent within it. */
-const VOICE_RETRY_BY_MS = 55_000
+/** How long the dial waits after Done for its voice's answer (the Pro's `pro_voice.c`). */
+const VOICE_WAIT_MS = 65_000
+
+/** How long after Done the retry of an empty transcript may run until: the words it finds still have to reach their
+ *  agent within the dial's wait. */
+const VOICE_RETRY_BY_MS = VOICE_WAIT_MS - 10_000
 
 /** A voice turn longer than this is a stuck dial, not a person talking. Both dials stop at 600 s on a tick after the
  *  600 s have passed, so a recording run to that stop passes 600 s by up to a tick; 15 s leaves room for it and still
@@ -1192,6 +1195,9 @@ export class CableSession {
    *  which `voice.end` clears at once, so an abort, a new recording or the port closing still stops what is in flight. */
   private voiceSegments?: VoiceSegments
   private voiceUploadId = ''
+  /** The last frame a voice was answered with, and when, by performance.now(): a resync sends it once more (resync).
+   *  Cleared by the next voice.begin, so it never answers a newer voice. */
+  private voiceAnswer?: { frame: Message; at: number }
   /** A recording refused at `voice.begin` (its agent has no `v`, the card it answers is gone), said on `voice.end`: today's
    *  firmware drops a voice error that arrives before the person lets go. Any later turn, abort or close moves the
    *  generation on and drops it. `rows`: the desk did not pin its card, so the dial's rows are said first (rowsFirst). */
@@ -2204,6 +2210,7 @@ export class CableSession {
         await this.needsText(msg.id)
         return
       case 'voice.begin': {
+        this.voiceAnswer = undefined
         this.dropRecording()
         this.abortVoiceSegments()
         this.cancelFormVoice()
@@ -2936,7 +2943,10 @@ export class CableSession {
     const reply = (message: Message, logged = `"${String(message.message)}"`) => {
       // Every way a turn ends in an error is logged, with the words the dial shows: several ended silently (Diego, 2026-11-04).
       if (message.t === 'voice.error' && current()) this.log(`cable: voice → error ${logged}`)
-      return current() ? this.send({ ...message, ...(uploadId ? { uploadId } : {}) }) : Promise.resolve(false)
+      if (!current()) return Promise.resolve(false)
+      const frame = { ...message, ...(uploadId ? { uploadId } : {}) }
+      this.voiceAnswer = { frame, at: performance.now() }
+      return this.send(frame)
     }
     this.voice = null
     const refusal = this.voiceRefusal?.generation === generation ? this.voiceRefusal : undefined
@@ -3772,6 +3782,11 @@ export class CableSession {
    * and only they, off the critical path. A lost restore summary left the Pro showing "z z z" for that agent until it
    * re-entered the ring or the cable was replugged (#4771). Before the rate limit: a few agents' restore is cheap, and a
    * range dropped inside the window would never be asked for again.
+   *
+   * The last voice answer, once, sent within the dial's 65 s wait and with no voice begun since: lost, it left the Pro on
+   * "Sending" for 65 s and then "No response yet", though the words had reached the agent (#5173). Whatever `lost` says,
+   * as the frames that carried it may have been the ones the Pro could not number, and before the rate limit for the
+   * same reason as `lost`. The Pro drops an answer no open voice of that upload waits for (`pro_app_voice_result`).
    */
   private async resync(lost?: [number, number]): Promise<void> {
     if (lost) {
@@ -3782,6 +3797,11 @@ export class CableSession {
         any = this.restored.delete(agentId) || any
       }
       if (any) this.restoreInBackground()
+    }
+    const answer = this.voiceAnswer
+    this.voiceAnswer = undefined
+    if (answer && performance.now() - answer.at < VOICE_WAIT_MS && await this.send(answer.frame)) {
+      this.log('cable: voice result replayed')
     }
     const now = Date.now()
     if (now - this.resyncAt < 2_000) return
