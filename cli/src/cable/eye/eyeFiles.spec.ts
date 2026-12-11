@@ -139,6 +139,22 @@ describe('eye files', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('a file is gone 10 min after it is written by the wall clock too, as a sleeping computer stops the other', () => {
+    const eye = make()
+    const first = look(eye)!
+    vi.advanceTimersByTime(MINUTE)
+    const second = look(eye)!
+    // Asleep for 20 min: the wall clock moves, the timers and performance.now() do not (macOS, Linux).
+    const awake = performance.now()
+    vi.setSystemTime(Date.now() + 20 * MINUTE)
+    expect(performance.now()).toBe(awake)
+    vi.advanceTimersByTime(9 * MINUTE)
+    expect(existsSync(dirname(first))).toBe(false)
+    // Written 21 min ago by the wall clock, 9 min by the clock that slept.
+    expect(existsSync(dirname(second))).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('past 20 files the oldest goes first', () => {
     const eye = make()
     const paths = Array.from({ length: EYE_FILES_MAX + 1 }, () => look(eye)!)
