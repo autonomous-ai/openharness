@@ -1273,6 +1273,9 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     expect(restarted.asked('who')).toEqual([['m2', ['builder']]])
     expect(notes(restarted, '%1')).toEqual([])
     expect(notes(restarted, '%2')).toEqual([])
+    // Nor does a message meanwhile carry the note held.
+    const sent = await restarted.ask({ action: 'send', pane: '%2', to: 'lead-lead', text: 'x' })
+    expect(restarted.delivered.at(-1)).toEqual(['lead', expect.stringMatching(new RegExp(`^\\[${sent.id} from api-api`)), expect.any(String)])
     answer()
     await look(restarted)
     await look(restarted)
