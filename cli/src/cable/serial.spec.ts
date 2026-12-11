@@ -1,6 +1,9 @@
 import type { ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { constants } from 'node:fs'
+import { constants, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const io = vi.hoisted(() => ({ open: vi.fn(), close: vi.fn(), configure: vi.fn(), stream: vi.fn(), readdir: vi.fn(), lstat: vi.fn(), read: vi.fn(), access: vi.fn() }))
@@ -9,7 +12,10 @@ vi.mock('./portStream.js', () => ({ portStream: io.stream }))
 vi.mock('./portAccess.js', () => ({ portAccessProblem: io.access }))
 vi.mock('node:child_process', () => ({ execFile: io.configure }))
 
-import { SerialLink, SerialToolTimeoutError, createDarwinDialFinder, findDialPorts, spawnBundledDevWatch, watchDialArrivals } from './serial.js'
+import {
+  EYE_BAUD, SerialLink, SerialToolTimeoutError, createDarwinDialFinder, findDialPorts, findLinuxPorts, isEyePort, parseDarwinDialPorts,
+  spawnBundledDevWatch, watchDialArrivals,
+} from './serial.js'
 
 function port(nativeFd = 43) {
   const stream = Object.assign(new EventEmitter(), {
@@ -106,6 +112,23 @@ describe('event-driven serial link', () => {
       expect(io.close).toHaveBeenCalledExactlyOnceWith(41)
     } else expect(io.open).not.toHaveBeenCalled()
     expect(io.stream).not.toHaveBeenCalled()
+  })
+
+  it('opens at a baud only when asked', async () => {
+    port()
+    await SerialLink.open('/dev/fake', vi.fn(), vi.fn())
+    port()
+    await SerialLink.open('/dev/fake', vi.fn(), vi.fn(), { baud: EYE_BAUD })
+    const flag = process.platform === 'darwin' ? '-f' : '-F'
+    const [plain, fast] = io.configure.mock.calls.filter(([cmd]) => cmd === 'stty').map(([, args]) => args as string[])
+    expect(plain).toEqual([flag, '/dev/fake', 'raw', 'clocal', '-echo', '-echoe', '-echok', '-echoctl', '-echoke', 'min', '1', 'time', '0'])
+    expect(fast).toEqual([flag, '/dev/fake', '460800', 'cs8', '-parenb', '-cstopb', ...plain!.slice(2)])
+  })
+
+  it('on Windows, open with a baud runs harness-serial open COMn 460800', async () => {
+    const command = vi.fn(() => null)
+    await expect(SerialLink.openWindows('COM7', vi.fn(), vi.fn(), command, { baud: EYE_BAUD })).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(command).toHaveBeenCalledExactlyOnceWith(['open', 'COM7', '460800'])
   })
 
   it('refuses a port the account may not open before claiming it or running stty', async () => {
@@ -280,6 +303,71 @@ describe('macOS dial discovery wiring', () => {
     io.configure.mockImplementation((_c, _a, _o, cb) => cb(null, { stdout: dump, stderr: '' }))
     await expect(findDialPorts()).resolves.toHaveLength(1)
     expect(io.configure).toHaveBeenCalledTimes(3)
+  })
+})
+
+// The Watcher's CH342 (1a86:55d2) carries two channels under one USB serial number: MI_00, likely the Himax's, and
+// MI_02, the ESP32-S3's. Only MI_02 is the Eye; its sibling is never returned. The serial number here is made up.
+describe('the Eye\'s port', () => {
+  const ch342 = readFileSync(fileURLToPath(new URL('./__fixtures__/ioregCh342.txt', import.meta.url)), 'utf8')
+  const dial = readFileSync(fileURLToPath(new URL('./__fixtures__/ioregSerialClients.txt', import.meta.url)), 'utf8')
+  const eye = { path: '/dev/cu.usbmodemA1B2C3D0103', vendorId: 0x1a86, productId: 0x55d2, serialNumber: 'A1B2C3D010', session: '26004684572539', iface: 2 }
+
+  it('macOS: a CH342 gives the callout under interface 3 alone', () => {
+    const ports = parseDarwinDialPorts(ch342)
+    expect(ports).toEqual([eye])
+    expect(ports.map(({ path }) => path)).not.toContain('/dev/cu.usbmodemA1B2C3D0101')
+    expect(isEyePort(ports[0]!)).toBe(true)
+  })
+
+  it('macOS: a dial beside the Eye is returned as today, and a CH342 callout with no interface read is skipped', () => {
+    const ports = parseDarwinDialPorts(dial + ch342)
+    expect(ports).toEqual([{ path: '/dev/cu.usbmodem21101', vendorId: 0x303a, productId: 0x1001, serialNumber: 'AA:BB:CC:DD:EE:01', session: '26004684572539' }, eye])
+    expect(isEyePort(ports[0]!)).toBe(false)
+    expect(parseDarwinDialPorts(ch342.replace(/^.*"bInterfaceNumber".*$/gm, ''))).toEqual([])
+  })
+
+  describe('Linux', () => {
+    let root = ''
+    beforeEach(async () => {
+      const fs = await vi.importActual<typeof import('node:fs')>('node:fs')
+      io.readdir.mockImplementation(fs.readdirSync)
+      root = mkdtempSync(join(tmpdir(), 'serial-sys-'))
+    })
+    afterEach(() => { vi.resetAllMocks(); if (root) rmSync(root, { recursive: true, force: true }) })
+
+    // The kernel's layout: /sys/class/tty/ttyACMn links into the USB device's tree, and its `device` is the interface
+    // cdc_acm bound, the control interface (`…:1.0`, `…:1.2`), with the ids one level up on the USB device.
+    function usbDevice(name: string, ids: { vendor: string; product: string; serial: string; devnum: string }) {
+      const dir = join(root, 'devices', 'usb1', name)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'idVendor'), `${ids.vendor}\n`)
+      writeFileSync(join(dir, 'idProduct'), `${ids.product}\n`)
+      writeFileSync(join(dir, 'serial'), `${ids.serial}\n`)
+      writeFileSync(join(dir, 'busnum'), '1\n')
+      writeFileSync(join(dir, 'devnum'), `${ids.devnum}\n`)
+      return (iface: string, tty: string) => {
+        const intf = join(dir, `${name}:1.${Number.parseInt(iface, 16)}`)
+        mkdirSync(join(intf, 'tty', tty), { recursive: true })
+        writeFileSync(join(intf, 'bInterfaceNumber'), `${iface}\n`)
+        symlinkSync('../..', join(intf, 'tty', tty, 'device'))
+        mkdirSync(join(root, 'class', 'tty'), { recursive: true })
+        symlinkSync(join(intf, 'tty', tty), join(root, 'class', 'tty', tty))
+      }
+    }
+
+    it.skipIf(process.platform === 'win32')('Linux: interface 02 of 1a86:55d2 is the Eye and 00 is not', () => {
+      const ch342Device = usbDevice('1-1', { vendor: '1a86', product: '55d2', serial: 'A1B2C3D010', devnum: '7' })
+      ch342Device('00', 'ttyACM0')
+      ch342Device('02', 'ttyACM1')
+      usbDevice('1-2', { vendor: '303a', product: '1001', serial: 'AA:BB:CC:DD:EE:01', devnum: '8' })('00', 'ttyACM2')
+      const ports = findLinuxPorts(join(root, 'class', 'tty')).sort((a, b) => a.path.localeCompare(b.path))
+      expect(ports).toEqual([
+        { path: '/dev/ttyACM1', vendorId: 0x1a86, productId: 0x55d2, serialNumber: 'A1B2C3D010', session: '1:7', iface: 2 },
+        { path: '/dev/ttyACM2', vendorId: 0x303a, productId: 0x1001, serialNumber: 'AA:BB:CC:DD:EE:01', session: '1:8' },
+      ])
+      expect(ports.map(isEyePort)).toEqual([true, false])
+    })
   })
 })
 

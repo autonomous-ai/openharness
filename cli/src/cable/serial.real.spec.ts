@@ -98,3 +98,44 @@ it.skipIf(!hasPty).each(['gone', 'early', 'raced'])('opens a port whose far end 
     await rm(scratch, { recursive: true, force: true })
   }
 }, 15_000)
+
+// The Eye's link runs at 460800 8N1, set on open. A pty takes any rate, so the rate is read back from the kernel with
+// stty: bytes alone would cross a pty at any rate and prove nothing about it.
+it.skipIf(!hasPty)('a pty opened at 460800 carries bytes both ways', async () => {
+  const scratch = await mkdtemp(join(tmpdir(), 'serial-baud-'))
+  const python = spawn('python3', ['-u', '-c',
+    'import os, pty, sys\nmaster, slave = pty.openpty()\nprint(os.ttyname(slave), flush=True)\nheard = b""\n' +
+    'while b"ping" not in heard:\n    heard += os.read(master, 64)\nos.write(master, b"pong")\nsys.stdin.read()\n',
+  ], { stdio: ['pipe', 'pipe', 'pipe'] })
+  const lines = createInterface({ input: python.stdout })
+  try {
+    const [path] = await once(lines, 'line')
+    const worker = join(scratch, 'serial-baud.mjs')
+    await build({
+      stdin: {
+        resolveDir: fileURLToPath(new URL('.', import.meta.url)), loader: 'ts', contents: `
+          import { execFile } from 'node:child_process'
+          import { promisify } from 'node:util'
+          import { SerialLink } from './serial.js'
+          const path = process.argv[2]
+          let heard = ''
+          let done
+          const pong = new Promise((resolve) => { done = resolve })
+          const link = await SerialLink.open(path, (chunk) => { heard += chunk.toString(); if (heard.includes('pong')) done() }, () => {}, { baud: 460800 })
+          await link.write(Buffer.from('ping'))
+          await pong
+          const { stdout } = await promisify(execFile)('stty', [process.platform === 'darwin' ? '-f' : '-F', path])
+          await link.close()
+          process.stdout.write(JSON.stringify({ heard, speed: /speed (\\d+) baud/.exec(stdout)?.[1] }))
+        `,
+      },
+      outfile: worker, bundle: true, platform: 'node', format: 'esm', target: 'node20',
+    })
+    const { stdout } = await promisify(execFile)(process.execPath, [worker, path], { timeout: 10_000 })
+    expect(JSON.parse(stdout)).toEqual({ heard: 'pong', speed: '460800' })
+  } finally {
+    lines.close()
+    python.kill()
+    await rm(scratch, { recursive: true, force: true })
+  }
+}, 15_000)
