@@ -119,11 +119,12 @@ describe("/flash-circle.sh boot-version verification", () => {
 // The circle flash's own esptool install (#5155), offline: --detect-only with a given port installs esptool and probes
 // no board. A fake uname names an Apple Silicon Mac, the mirror is a folder over file:// serving a tarball that is not
 // the vendor's with its own .sha256 matching it, the vendor release is a folder that does not exist, and a curl wrapper
-// records every URL. The local fallback is a fake esptool on PATH.
+// records every URL. The local fallback is a fake esptool on PATH. A cached esptool is one an older flasher installed on
+// the mirror's own .sha256.
 describe("/flash-circle.sh esptool install for a circle flash", () => {
   const realCurl = spawnSync("bash", ["-c", "command -v curl"], { encoding: "utf8" }).stdout.trim();
 
-  function circleFlash(version: string) {
+  function circleFlash(version: string, { cached = false } = {}) {
     const root = mkdtempSync(join(tmpdir(), "harness-flash-esptool-"));
     const asset = `esptool-v${version}-macos-arm64.tar.gz`;
     const mirror = join(root, "mirror", "esptool", version);
@@ -143,6 +144,11 @@ describe("/flash-circle.sh esptool install for a circle flash", () => {
     expect(spawnSync("tar", ["-czf", tarball, "-C", join(root, "src"), "esptool-macos-arm64"]).status).toBe(0);
     const sha = createHash("sha256").update(readFileSync(tarball)).digest("hex");
     writeFileSync(`${tarball}.sha256`, `${sha}  ${asset}\n`);
+    if (cached) {
+      const folder = join(root, "cache", `esptool-v${version}-macos-arm64`, "esptool-macos-arm64");
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "esptool"), "#!/bin/sh\necho cached\n", { mode: 0o755 });
+    }
     try {
       const result = spawnSync("bash", [script, "--detect-only", "--port", "/dev/null"], {
         encoding: "utf8",
@@ -171,6 +177,15 @@ describe("/flash-circle.sh esptool install for a circle flash", () => {
     expect(requests).toBe("");
     expect(result.stderr).toContain("no pinned sha256 for esptool 9.9.9");
     // The circle flash goes on with the machine's own esptool.
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it("runs no cached esptool for a version with no pin", () => {
+    const { result, requests } = circleFlash("9.9.9", { cached: true });
+
+    // The cache is passed over, as a download would be: the run goes on with the machine's own esptool.
+    expect(result.stderr, result.stdout).toContain("no pinned sha256 for esptool 9.9.9");
+    expect(requests).toBe("");
     expect(result.status, result.stderr).toBe(0);
   });
 

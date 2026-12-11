@@ -302,6 +302,18 @@ if ($script:Requests.Count) { throw ('downloaded with no pin: ' + ($script:Reque
 `, mirrorEnvironment);
   }, 25_000);
 
+  windowsIt("runs no cached esptool for a version with no pin", () => {
+    // One an older flasher installed on the mirror's own .sha256.
+    expectFixture(`${mirrorFixture}
+$script:Pin = ''
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+Set-Content -LiteralPath (Join-Path $installDir 'esptool.exe') -Value 'cached' -Encoding ascii
+Invoke-Install
+if ($script:ESPTOOL) { throw ('ran a cached esptool with no pin: ' + $script:ESPTOOL) }
+if ($script:Requests.Count) { throw ('downloaded with no pin: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
   windowsIt("quotes Unicode, spaces, punctuation, quotes and trailing backslashes as individual child arguments", () => {
     expectFixture(`
 $script:ESPTOOL = (Get-Process -Id $PID).Path
