@@ -15645,10 +15645,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       const ends = () => logs.filter((line) => line.startsWith('[device] notice · '))
       const left = (listener: Listener) =>
         (listener.noticeList({ engine: 'claude', sessionId: 'sess-1' }) as { cards: Array<{ line: string }> }).cards.map(({ line }) => line)
-      /** Every door to an agent, watched: its route (an outside agent's words and a pane's alike), a Reply, a Clarify, an
-       *  answer to its question, and the core's input. */
+      /** Every door to an agent, watched: its route (an outside agent's words and a pane's alike), a Reply, a Clarify and
+       *  the app it brings forward, an answer to its question, reviewed or not, and the core's input and stop. */
       const doors = (core: CoreApi) => [vi.spyOn(host(), 'sendTurn'), vi.spyOn(host(), 'sendReply'), vi.spyOn(host(), 'clarify'),
-        vi.spyOn(host(), 'answer'), core.turns.send, core.turns.deliver, core.questions.answer]
+        vi.spyOn(host(), 'bringAgent'), vi.spyOn(host(), 'answer'), core.turns.send, core.turns.deliver, core.turns.stop,
+        core.questions.answer, core.questions.answerReviewed]
 
       it('a card goes from every dial and the store as ignored, its question closed, its wait gone, and nothing reaches its agent', async () => {
         const { core, port, listener } = devices()

@@ -452,6 +452,8 @@ describe('the Needs you rows of a round dial', () => {
     expect(said(pro, id, 'ring')).toHaveLength(1)
     expect(said(dial, id, 'ring')).toHaveLength(1)
     expect(questions(dial, engine.id)).toEqual([])
+    // Nothing came forward.
+    expect(d.opens()).toEqual([])
     logHolds(d, id, engine.sessionId)
   })
 
