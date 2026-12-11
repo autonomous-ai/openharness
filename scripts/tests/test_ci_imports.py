@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import pkgutil
 import posixpath
+import py_compile
 import re
 import shlex
 import shutil
@@ -46,6 +47,15 @@ class ModuleNameTests(unittest.TestCase):
                  for entry in folders + [name for name in files if name.endswith(IMPORTABLE)]
                  if entry.split(".")[0] in names]
         self.assertEqual(taken, [])
+
+
+class TrackedFileTests(unittest.TestCase):
+    def test_the_repository_tracks_no_compiled_or_extension_module(self):
+        listed = ["scripts/__pycache__/ci-plan.cpython-312.pyc", "scripts/ci-plan.pyc", "scripts/tests/x.PYC",
+                  ".github/actions/a/b.pyo", "scripts/x.cpython-312-x86_64-linux-gnu.so", "scripts/x.pyd",
+                  "cli/__pycache__/notes.txt", "scripts/ci-plan.py", "docs/so.md", "scripts/tests/test_x.py"]
+        self.assertEqual(compiled(listed), listed[:7])
+        self.assertEqual(compiled(tracked()), [])
 
 
 def steps(workflow):
@@ -240,6 +250,70 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stderr)
         self.assertIn("test_renamed", run.stderr)
         self.assertIn("FAILED (errors=1)", run.stderr)
+
+
+class CompiledFileTests(unittest.TestCase):
+    """CI's commands, the scripts and the runner run only the reviewed source of what they load, never a compiled file
+    from the repository."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.scripts = self.root / "scripts"
+        shutil.copytree(SCRIPTS, self.scripts, ignore=shutil.ignore_patterns("__pycache__"))
+        (self.scripts / "tests/test_compiled.py").write_text(textwrap.dedent("""\
+            import unittest
+
+            import desktop_vm_fixture
+
+
+            class Tests(unittest.TestCase):
+                def test_reads(self):
+                    self.assertTrue(desktop_vm_fixture.LOADER)
+            """))
+        self.ran = self.root / "ran"
+        self.ran.mkdir()
+        programs = self.root / "programs"
+        programs.mkdir()
+        for path in [*self.scripts.glob("*.py"), *self.scripts.glob("tests/*.py")]:
+            program = programs / path.name
+            program.write_text(f"open({str(self.ran / path.name)!r}, 'w').close()\nraise SystemExit(97)\n")
+            cache = path.parent / "__pycache__" / f"{path.stem}.{sys.implementation.cache_tag}.pyc"
+            py_compile.compile(str(program), cfile=str(cache), dfile=str(path), doraise=True,
+                               invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+
+    def python(self, *args, cwd):
+        return subprocess.run([sys.executable, *args], cwd=cwd, capture_output=True, text=True, timeout=120)
+
+    def assertSourceRan(self):
+        self.assertEqual(sorted(path.name for path in self.ran.iterdir()), [])
+
+    def test_ci_runs_the_scripts_source(self):
+        for script in ("ci-plan.py", "ci-source-inputs.py", "test-desktop.py"):
+            with self.subTest(script=script):
+                run = self.python("-I", f"scripts/{script}", "--help", cwd=self.root)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn("usage:", run.stdout)
+        self.assertSourceRan()
+
+    def test_every_script_runs_the_source_of_what_it_loads(self):
+        for script in sorted(self.scripts.glob("*.py")):
+            with self.subTest(script=script.name):
+                run = self.python("-I", "-c", "import runpy, sys; runpy.run_path(sys.argv[1], run_name='loaded')",
+                                  str(script), cwd=self.root)
+                self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertSourceRan()
+
+    def test_ci_runs_the_tests_source(self):
+        # process-checks' discover from the root, and the named tests desktop-tests and cross-read-scan run.
+        for args, cwd in (((RUNNER, "discover", "-s", "scripts/tests", "-p", "test_compiled.py", "-v"), self.root),
+                          (("run_tests.py", "-v", "test_compiled.Tests.test_reads"), self.scripts / "tests")):
+            with self.subTest(args=args):
+                run = self.python("-I", *args, cwd=cwd)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn("Ran 1 test", run.stderr)
+        self.assertSourceRan()
 
 
 class IsolatedModeTests(unittest.TestCase):
