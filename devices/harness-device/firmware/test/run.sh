@@ -22,6 +22,7 @@ python3 "$here/test_needs_bubble.py"
 python3 "$here/test_needs_glow.py"
 python3 "$here/test_ring_raster.py"
 python3 "$here/test_pets_season.py"
+python3 "$here/test_pets_layout.py"
 python3 "$here/test_pets_golden.py"
 
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
