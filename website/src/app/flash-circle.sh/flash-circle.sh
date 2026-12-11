@@ -35,7 +35,7 @@
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
-FLASHER_VERSION="1.3.1"
+FLASHER_VERSION="1.3.2"
 
 # --- Where things live (all overridable; names match scripts/upload-firmware.sh) ---
 GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
@@ -171,16 +171,16 @@ esptool_unpacked() (  # <tgz> <dir>
   tar -xzf "$1" -C "$fresh" && diff -r -q "$fresh" "$2" >/dev/null 2>&1
 )
 
-# Check the archive <tgz> against the pinned <want-sha> and hand back the esptool in <dir>, as unpacked from it, for the
-# cache and a download alike. The pin is the archive's sha256, not the binary's: the archive stays in the cache, and the
-# esptool that runs is byte for byte one in an archive checked on this run, never one something else could have changed
-# since. <from> names the archive and <then> what follows a mismatch, in its warning. Returns 1 on any miss.
-esptool_unpack_checked() {  # <tgz> <want-sha> <asset> <dir> <from> <then>
+# Check the cached archive <tgz> against the pinned <want-sha> and print the esptool in <dir>, as unpacked from it. The
+# pin is the archive's sha256, not the binary's: the archive stays in the cache, and the esptool that runs is byte for
+# byte one in an archive checked on this run, never one something else could have changed since. Under the lock only.
+# Returns 1 on any miss.
+esptool_unpack_checked() {  # <tgz> <want-sha> <asset> <dir>
   local tgz="$1" want="$2" asset="$3" dir="$4" got found
   got="$(sha256_of "$tgz")"
   if [ "$got" != "$want" ]; then
     rm -f "$tgz"; rm -rf "$dir"
-    warn "   sha256 mismatch for $asset $5 (pinned ${want:0:12}, got ${got:0:12}) — $6"
+    warn "   sha256 mismatch for $asset in the cache (pinned ${want:0:12}, got ${got:0:12}) — fetching again"
     return 1
   fi
   # Unpacked afresh only when <dir> differs from the archive: another run may be running the esptool in it (a second
@@ -194,40 +194,120 @@ esptool_unpack_checked() {  # <tgz> <want-sha> <asset> <dir> <from> <then>
   # binary with a message operations cannot act on. curl does not set it; strip it anyway.
   [ "$(uname -s)" = Darwin ] && xattr -dr com.apple.quarantine "$dir" 2>/dev/null || true
   found="$(find "$dir" -maxdepth 2 -name esptool -type f 2>/dev/null | head -1 || true)"
-  [ -n "$found" ] || return 1
-  chmod +x "$found"
-  ESPTOOL="$found"
-  return 0
+  [ -n "$found" ] && chmod +x "$found" && printf '%s\n' "$found"
 }
 
-# Download <url> into the cache and check and unpack it. Returns 1 on any miss so the caller can try
-# the next source.
-esptool_install_from() {  # <url> <want-sha> <asset> <dir>
-  local url="$1" tgz="$CACHE_DIR/$3"
-  curl -q -fsL --retry 2 -o "$tgz" "$url" || { rm -f "$tgz"; return 1; }
-  esptool_unpack_checked "$tgz" "$2" "$3" "$4" "from $url" "not installing"
+# Whether process <pid> is running. Another user's answers kill -0 with EPERM, and is running too.
+running() {  # <pid>
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1
+}
+
+# Take the lock <lock>: a link whose target names its holder, "<pid>:<token>". ln -s makes the link and its target in
+# one step, so no lock is ever seen without its holder. A lock whose holder is no longer running (killed with -9) is
+# removed under a second lock, <lock>.break, by one waiter at a time, and only while it still names that same holder: of
+# two waiters that saw it, one removes it, and the other then finds it gone or taken anew. Then all compete again.
+# A .break whose own holder is no longer running is removed as it is: that holder held it for milliseconds and was
+# killed with -9, and two waiters removing it at once is the one race left. Polls for about 120 s, then says so and
+# returns 75. A lock that cannot be made where there is none (a cache folder the run cannot write) is no other flash
+# to wait for: ln's own error is said, and it returns 1.
+esptool_lock() {  # <lock> <me>
+  local lock="$1" me="$2" polls=600 holder error
+  until ln -s "$me" "$lock" 2>/dev/null; do
+    if [ ! -L "$lock" ]; then
+      # Once more, to have ln's error: a lock let go a moment ago is taken by this try, or another run's, and waited for.
+      error="$(ln -s "$me" "$lock" 2>&1)" && return 0
+      [ -L "$lock" ] || { warn "$error"; return 1; }
+    fi
+    if [ "$polls" -eq 0 ]; then
+      # A holder's pid that another program has since taken holds the lock for ever: name it, to delete by hand.
+      warn "error: another flash is unpacking esptool — wait for it to finish, then run this again (none running? delete $lock)"
+      return 75
+    fi
+    polls=$((polls - 1))
+    holder="$(readlink "$lock" 2>/dev/null || true)"
+    if [ -n "$holder" ] && ! running "${holder%%:*}"; then
+      if ln -s "$me" "$lock.break" 2>/dev/null; then
+        [ "$(readlink "$lock" 2>/dev/null || true)" != "$holder" ] || rm -f "$lock"
+        rm -f "$lock.break"
+        continue
+      fi
+      holder="$(readlink "$lock.break" 2>/dev/null || true)"
+      [ -z "$holder" ] || running "${holder%%:*}" || rm -f "$lock.break"
+    fi
+    sleep 0.2
+  done
+}
+
+# This run's temp download and its locks, if still its own.
+esptool_let_go() {  # <part> <lock> <me>
+  [ -z "$1" ] || rm -f "$1"
+  [ "$(readlink "$2.break" 2>/dev/null || true)" != "$3" ] || rm -f "$2.break"
+  [ "$(readlink "$2" 2>/dev/null || true)" != "$3" ] || rm -f "$2"
+}
+
+# The pinned esptool for <asset> in <dir>, from the cached archive, or with <url> from a download: printed, or 1 on any
+# miss, or 75 when another run held the lock past the wait. A download is fetched to a name of this run's own beside the
+# cache's archive and checked there, so one killed midway leaves only a .part file that nothing reads. One run at a
+# time, under the lock <dir>.lock: a checked download moved onto the archive (one rename in one folder), the archive's
+# pin check, the compare and any unpack or delete. A second flash waits, then finds the folder unchanged. A subshell,
+# so its EXIT trap removes the temp file and lets go of the lock however it ends: bash runs it on a Ctrl-C or TERM too,
+# then dies of that signal (an INT or TERM trap would run and then carry on), and leaves the script's own traps alone.
+esptool_cached() (  # <asset> <dir> <want-sha> [<url>]
+  tgz="$CACHE_DIR/$1" lock="$2.lock" part="" got="" found=""
+  me="$(exec sh -c 'echo $PPID'):$RANDOM$RANDOM"   # bash 3.2 has no $BASHPID: this subshell's own pid
+  trap 'esptool_let_go "$part" "$lock" "$me"' EXIT
+  if [ -n "${4:-}" ]; then
+    part="$(mktemp "$tgz.part.XXXXXX")" || exit 1
+    curl -q -fsL --retry 2 -o "$part" "$4" || exit 1
+    got="$(sha256_of "$part")"
+    if [ "$got" != "$3" ]; then
+      warn "   sha256 mismatch for $1 from $4 (pinned ${3:0:12}, got ${got:0:12}) — not installing"
+      exit 1
+    fi
+  fi
+  esptool_lock "$lock" "$me" || exit
+  # A run killed with -9 mid-download leaves its .part file: one over a day old has no download still writing it.
+  find "$CACHE_DIR" -maxdepth 1 -type f -name "$1.part.*" -mmin +1440 -exec rm -f {} + 2>/dev/null || true
+  [ -z "$part" ] || mv -f "$part" "$tgz" || exit 1
+  if [ -f "$tgz" ]; then
+    found="$(esptool_unpack_checked "$tgz" "$3" "$1" "$2")" || exit 1
+    # Let go before the path is printed: a run whose own process alone was ended has no reader for it, and the print
+    # then ends this subshell before its EXIT trap can. The trap lets go again, of nothing: the lock no longer names it.
+    esptool_let_go "$part" "$lock" "$me"
+    printf '%s\n' "$found"
+  elif [ -e "$2" ]; then
+    # Every cache a flasher before #5167 left: the folder alone, with nothing to check it against.
+    rm -rf "$2"
+    warn "   cached esptool $2 has no archive to check — fetching again"
+    exit 1
+  else
+    exit 1
+  fi
+)
+
+# Sets ESPTOOL from esptool_cached. A lock held past the wait ends the run there, its error said: every source needs it.
+# So does a signal (a Ctrl-C, a kill): a flash traps INT to end esptool and goes on, and the next source downloads.
+esptool_take() {  # <asset> <dir> <want-sha> [<url>]
+  local found rc=0
+  found="$(esptool_cached "$@")" || rc=$?
+  [ "$rc" -lt 128 ] || exit "$rc"
+  [ "$rc" -ne 75 ] || exit 1
+  [ "$rc" -eq 0 ] && [ -n "$found" ] || return 1
+  ESPTOOL="$found"
 }
 
 ESPTOOL=""
 # The pinned esptool for <asset>: from the cached archive, else the mirror, else the vendor release,
 # each checked against its pin. Sets ESPTOOL and returns 0, or returns 1 when none can be had.
 pinned_esptool() {  # <asset>
-  local asset="$1" dir tgz pinned
+  local asset="$1" dir pinned
   dir="$CACHE_DIR/${asset%.tar.gz}"
-  tgz="$CACHE_DIR/$asset"
   pinned="$(esptool_pinned_sha "$asset")"
   # Only the pin vouches for an esptool, never the mirror's own .sha256: whoever can write the bucket,
   # or export GCS_BUCKET or FLASHER_BASE, could vouch for their own. With no pin, nothing is
   # downloaded and nothing cached runs: an older flasher installed one on the mirror's word.
-  if [ -n "$pinned" ]; then
-    if [ -f "$tgz" ]; then
-      esptool_unpack_checked "$tgz" "$pinned" "$asset" "$dir" "in the cache" "fetching again" && return 0
-    elif [ -e "$dir" ]; then
-      # Every cache a flasher before #5167 left: the folder alone, with nothing to check it against.
-      rm -rf "$dir"
-      warn "   cached esptool $dir has no archive to check — fetching again"
-    fi
-  fi
+  if [ -n "$pinned" ] && esptool_take "$asset" "$dir" "$pinned"; then return 0; fi
 
   say ">> installing esptool $ESPTOOL_VERSION ($asset)"
   if [ -z "$pinned" ]; then
@@ -236,13 +316,13 @@ pinned_esptool() {  # <asset>
   fi
 
   # 1. Our mirror first: it is reachable from networks that block GitHub.
-  if esptool_install_from "${FLASHER_BASE%/}/esptool/${ESPTOOL_VERSION}/${asset}" "$pinned" "$asset" "$dir"; then
+  if esptool_take "$asset" "$dir" "$pinned" "${FLASHER_BASE%/}/esptool/${ESPTOOL_VERSION}/${asset}"; then
     say "   installed from the mirror ✓"; return 0
   fi
 
   # 2. Vendor release, checked against the same pin. This is what makes the tool self-sufficient
   #    before the mirror exists — no pip, no Python, no toolchain.
-  if esptool_install_from "${ESPTOOL_RELEASE_BASE}/v${ESPTOOL_VERSION}/${asset}" "$pinned" "$asset" "$dir"; then
+  if esptool_take "$asset" "$dir" "$pinned" "${ESPTOOL_RELEASE_BASE}/v${ESPTOOL_VERSION}/${asset}"; then
     say "   installed from the esptool release ✓ (sha256 pinned)"; return 0
   fi
   return 1

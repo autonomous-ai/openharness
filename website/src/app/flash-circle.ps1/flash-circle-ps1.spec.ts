@@ -434,6 +434,99 @@ Assert-PinnedInstalled
 `, mirrorEnvironment);
   }, 25_000);
 
+  // A download lands under a name of its own and one run at a time unpacks (#5237). The lock is <folder>.lock, opened
+  // with no sharing; Windows lets it go when its process ends.
+  windowsIt("fetches under a name of its own, so a download cut short is never read as the cache's zip", () => {
+    const result = expectFixture(`${mirrorFixture}
+$script:Outs = New-Object 'Collections.Generic.List[string]'
+$script:Cut = $true
+function Save-Url([string]$Url, [string]$OutFile) {
+  $script:Requests.Add($Url); $script:Outs.Add($OutFile)
+  $bytes = [IO.File]::ReadAllBytes($pinnedZip)
+  if ($script:Cut) {
+    [IO.File]::WriteAllBytes($OutFile, [byte[]]$bytes[0..([int]($bytes.Length / 2))])
+    throw 'fixture: the download was cut short'
+  }
+  [IO.File]::WriteAllBytes($OutFile, $bytes)
+  return $true
+}
+try { Install-Esptool; throw 'a cut download was ignored' } catch { if ($_.Exception.Message -ne 'fixture: the download was cut short') { throw } }
+if (Test-Path -LiteralPath $cacheZip) { throw 'a cut download was left at the cache zip name' }
+if (@(Get-ChildItem -LiteralPath $CACHE_DIR -Filter '*.part.*').Count) { throw 'a cut download left its temp file' }
+$script:Cut = $false
+Invoke-Install
+Assert-PinnedInstalled
+if (@($script:Outs | Where-Object { $_ -eq $cacheZip }).Count) { throw 'downloaded straight to the cache zip name' }
+if (@(Get-ChildItem -LiteralPath $CACHE_DIR -Filter '*.part.*').Count) { throw 'a download left its temp file' }
+`, mirrorEnvironment);
+    expect(result.stderr).not.toContain("sha256 mismatch");
+  }, 25_000);
+
+  // The holder is another Windows PowerShell; the run's polls for the lock go through a Start-Sleep that lets the
+  // holder go on the first one, by a file it waits for, or by ending it.
+  windowsIt.each(["released", "ended"])("waits for a lock another process holds until it is %s, then uses the cached zip", (how) => {
+    expectFixture(`${mirrorFixture}
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $installDir) | Out-Null
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+$held = Join-Path $CACHE_DIR 'held'
+$release = Join-Path $CACHE_DIR 'release'
+$code = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("\`$f = [IO.File]::Open('$installDir.lock', 'OpenOrCreate', 'ReadWrite', 'None'); [IO.File]::WriteAllText('$held', 'held'); \`$i = 0; while (-not (Test-Path -LiteralPath '$release') -and \`$i -lt 300) { Start-Sleep -Milliseconds 50; \`$i++ }; \`$f.Dispose()"))
+$holder = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-EncodedCommand', $code -PassThru -WindowStyle Hidden
+[IO.File]::WriteAllText((Join-Path $CACHE_DIR 'child-pid'), [string]$holder.Id)
+for ($i = 0; -not (Test-Path -LiteralPath $held) -and $i -lt 200; $i++) { Microsoft.PowerShell.Utility\\Start-Sleep -Milliseconds 50 }
+if (-not (Test-Path -LiteralPath $held)) { throw 'the holder never took the lock' }
+$script:Polls = 0
+function Start-Sleep([int]$Seconds, [int]$Milliseconds) {
+  $script:Polls++
+  if ($script:Polls -eq 1) { ${how === "released" ? "[IO.File]::WriteAllText($release, 'go')" : "Stop-Process -Id $holder.Id -Force"} }
+  Microsoft.PowerShell.Utility\\Start-Sleep -Milliseconds ($Milliseconds + 1000 * $Seconds)
+}
+Invoke-Install
+if ($script:Polls -lt 1) { throw 'did not wait for the held lock' }
+Assert-PinnedInstalled
+if ($script:Requests.Count) { throw ('downloaded with a pinned zip in the cache: ' + ($script:Requests -join ' ')) }
+[void]$holder.WaitForExit(5000)
+`, mirrorEnvironment);
+  }, 25_000);
+
+  // The wait is counted in polls, so a Start-Sleep that returns at once and adds up each poll shows the bound in full.
+  windowsIt("waits about 120 s for a held lock, then stops with what to do", () => {
+    const result = runFixture(`${mirrorFixture}
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $installDir) | Out-Null
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+$script:Files[$mirror] = $pinnedZip
+$script:Slept = 0
+function Start-Sleep([int]$Seconds, [int]$Milliseconds) { $script:Slept += $Milliseconds + 1000 * $Seconds }
+$held = [IO.File]::Open("$installDir.lock", [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+try { Install-Esptool; throw 'a held lock was ignored' }
+catch { if ($_.Exception.Message -ne $StopMarker) { throw } }
+finally { $held.Dispose() }
+if ($script:Slept -lt 119800 -or $script:Slept -gt 120200) { throw ('waited ' + $script:Slept + ' ms') }
+if ($script:ESPTOOL -or $script:Requests.Count) { throw 'went on without the lock' }
+exit $script:ExitCode
+`, mirrorEnvironment);
+    expect(result.error, result.stderr).toBeUndefined();
+    expect(result.status, result.stderr || result.stdout).toBe(1);
+    expect(result.stderr).toContain("error: another flash is unpacking esptool");
+    expect(result.stderr).toContain("wait for it to finish, then run this again");
+  }, 25_000);
+
+  // A run ended mid-download with no finally (taskkill /F, a power cut) leaves its .part file: a day on, no download is
+  // still writing it. A fresh one may be another run's, and a file of another name is not the flasher's.
+  windowsIt("deletes a download a run left over a day ago, and keeps a fresh one another run may be writing", () => {
+    expectFixture(`${mirrorFixture}
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+$old = "$cacheZip.part.old123"; $fresh = "$cacheZip.part.new123"; $other = Join-Path $CACHE_DIR 'other.zip.part.old123'
+foreach ($file in @($old, $fresh, $other)) { Set-Content -LiteralPath $file -Value 'part of a download' -Encoding ascii }
+foreach ($file in @($old, $other)) { (Get-Item -LiteralPath $file).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-2) }
+Invoke-Install
+Assert-PinnedInstalled
+if (Test-Path -LiteralPath $old) { throw 'a download left two days ago was kept' }
+if (-not (Test-Path -LiteralPath $fresh)) { throw 'a fresh download was deleted' }
+if (-not (Test-Path -LiteralPath $other)) { throw 'a file of another name was deleted' }
+`, mirrorEnvironment);
+  }, 25_000);
+
   windowsIt("quotes Unicode, spaces, punctuation, quotes and trailing backslashes as individual child arguments", () => {
     expectFixture(`
 $script:ESPTOOL = (Get-Process -Id $PID).Path
