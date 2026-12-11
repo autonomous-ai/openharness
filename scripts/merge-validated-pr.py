@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import time
+import unicodedata
 
 spec = importlib.util.spec_from_file_location("ci_evidence", Path(__file__).with_name("record-ci-validation.py"))
 ci = importlib.util.module_from_spec(spec)
@@ -91,6 +92,10 @@ def fetched(root, main):
     return has_commit(root, main)
 
 
+def fold(path):
+    return unicodedata.normalize("NFC", path).casefold()
+
+
 def compare_with_main(root, head, base, main):
     """The files main's new commits and the PR both changed, each side from the newest main the head contains.
 
@@ -117,7 +122,9 @@ def compare_with_main(root, head, base, main):
     if max(len(main_files), len(pr_files)) > FILES_MAX:
         raise ValueError(f"main moved since review and the change is over {FILES_MAX} files; no direct path. "
                          "Update branch, then CI reruns the affected checks.")
-    overlap = sorted(set(main_files) & set(pr_files))
+    # A case-insensitive or normalizing file system holds paths that differ only so as one file: they overlap too.
+    folded = {fold(path) for path in main_files}
+    overlap = sorted(path for path in pr_files if fold(path) in folded)
     components = 0
     if overlap:
         try:
