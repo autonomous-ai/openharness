@@ -1,0 +1,5 @@
+# Partition table for the Harness Eye (32 MB flash). No OTA: the Eye is flashed with esptool, and no radio is started,
+# so no otadata or phy_init. nvs holds the one stored byte, `off`; the factory app has room to grow past the image.
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+factory,  app,  factory, 0x10000,  0x400000

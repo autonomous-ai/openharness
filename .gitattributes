@@ -23,3 +23,7 @@ plugins/harness-device/hooks/start text eol=lf
 plugins/harness-device/hooks/stop text eol=lf
 plugins/harness-device/hooks/codex-start text eol=lf
 plugins/harness-device/hooks/codex-stop text eol=lf
+
+# The Eye's vendored Seeed parts: check_seeed.py holds each to the sha256 in SEEED.md, so core.autocrlf must never
+# rewrite a line end.
+devices/harness-eye/firmware/components/seeed/** -text

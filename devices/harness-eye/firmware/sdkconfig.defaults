@@ -1,0 +1,46 @@
+# Harness Eye: the SenseCAP Watcher (ESP32-S3 rev 0.2, 32 MB flash, 8 MB octal PSRAM). Radios are never started.
+CONFIG_IDF_TARGET="esp32s3"
+
+# --- Flash (32 MB) and partitions ---
+# The Watcher's flash size, and the one factory app of partitions.csv.
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# --- PSRAM (octal, 80 MHz) ---
+# A capture, the preview and the strips live in PSRAM; the scenes' large buffers may go there too.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+
+# --- Tasks ---
+# A 1 ms tick for the 50 ms machine tick and the wheel's timings; a main task stack for the boot sequence.
+CONFIG_FREERTOS_HZ=1000
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# Seeed's PCA95xx driver uses the legacy I2C driver, which IDF otherwise refuses beside the new one.
+CONFIG_I2C_SKIP_LEGACY_CONFLICT_CHECK=y
+
+# --- Console and logs ---
+# The cable is UART0 at 921600, the rate #5153 measured clean; the console and eye_link share it. IDF takes a console
+# baud rate only for a custom console UART, so UART0 is named as custom on its default pins (TX 43, RX 44).
+CONFIG_ESP_CONSOLE_UART_CUSTOM=y
+CONFIG_ESP_CONSOLE_UART_CUSTOM_NUM_0=y
+CONFIG_ESP_CONSOLE_UART_TX_GPIO=43
+CONFIG_ESP_CONSOLE_UART_RX_GPIO=44
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=921600
+# Every log line goes out as a framed Log message: a silent bootloader and no colour codes keep the link to frames.
+CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+CONFIG_LOG_COLORS=n
+
+# --- Failures reboot ---
+# A wedged task panics after 10 s, and a panic prints and reboots, never halts.
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
+CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
+
+# --- Speed ---
+# The decode, turn and encode of a frame run on the CPU.
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
