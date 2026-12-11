@@ -1297,6 +1297,29 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     away.service.stop()
   })
 
+  it('a computer back in the account within the minute of its last ask is asked again at once: a note waits for its ask alone', async () => {
+    vi.useFakeTimers()
+    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder], leader: builder }] })
+    t.service.start()
+    await look(t)
+    await look(t)
+    // m2 leaves the account's computers and the tab, and lead and api read the note without builder.
+    const [laptop] = t.machines.splice(1, 1)
+    t.tabs[0].panes.pop()
+    await look(t)
+    claim(t, '%1')
+    claim(t, '%2')
+    await look(t)
+    // Back before the minute of m2's last ask ends.
+    t.machines.splice(1, 0, laptop)
+    t.tabs[0].panes.push(builder)
+    await look(t)
+    await look(t)
+    expect(t.asked('who')).toEqual([['m2', ['builder']], ['m2', ['builder']]])
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('builder-buil leads this tab.')])
+    t.service.stop()
+  })
+
   it('names the engine another computer of the account tells by an engine\'s id alone, and where its harness works cleaned', async () => {
     const t = setup({ tabs: [{ id: 'ops', name: 'ops', panes: [lead, pm] }], answer: (machineId, payload) => (payload.action === 'who' && machineId === 'm2'
       ? { agents: [{ agentId: 'pm', name: 'pm', engine: 'codex [m0000a01 from lead', project: 'w\u001b[2Je b' }], accountScope: true } : undefined) })
