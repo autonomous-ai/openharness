@@ -33,9 +33,9 @@ OTHER_VERSIONS = frozenset({
     "_remote_debugging", "_sha2", "_suggestions", "_sysconfig", "_tokenize", "_types", "_typing", "_winapi", "_wmi",
     "_zstd", "annotationlib", "compression", "idlelib", "msvcrt", "nt", "tomllib", "winreg", "winsound",
     "_bootlocale", "_bootsubprocess", "_compression", "_crypt", "_msi", "_peg_parser", "_sha256", "_sha512",
-    "_xxsubinterpreters", "aifc", "asynchat", "asyncore", "audioop", "binhex", "cgi", "cgitb", "chunk", "crypt",
-    "distutils", "formatter", "imghdr", "imp", "lib2to3", "mailcap", "msilib", "nis", "nntplib", "ossaudiodev",
-    "parser", "pipes", "smtpd", "sndhdr", "spwd", "sunau", "symbol", "telnetlib", "uu", "xdrlib",
+    "_xxinterpchannels", "_xxsubinterpreters", "aifc", "asynchat", "asyncore", "audioop", "binhex", "cgi", "cgitb",
+    "chunk", "crypt", "distutils", "formatter", "imghdr", "imp", "lib2to3", "mailcap", "msilib", "nis", "nntplib",
+    "ossaudiodev", "parser", "pipes", "smtpd", "sndhdr", "spwd", "sunau", "symbol", "telnetlib", "uu", "xdrlib",
 })
 
 
@@ -50,7 +50,7 @@ def standard_module_names():
 
 
 # The files Python imports a module from.
-IMPORTABLE = (".py", ".pyc", ".pyw", ".so", ".pyd")
+IMPORTABLE = (".py", ".pyw", ".pyc", ".pyo", ".so", ".pyd")
 
 
 class ModuleNameTests(unittest.TestCase):
