@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/measurement/terminal_measure.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/terminal/terminal_session.dart';
+import 'package:xterm/xterm.dart';
 
 // #5138: each key typed into a session is timed from the key to its echo on
 // screen, through the session's own input and output paths.
@@ -60,12 +61,12 @@ void main() {
   late TerminalMeasure measure;
   late TerminalSession session;
 
-  TerminalSession build({bool disposeAfter = true}) {
+  TerminalSession build({bool disposeAfter = true, String engine = 'claude'}) {
     final built = TerminalSession(
       machineId: 'machine-1',
       agentId: 'agent-1',
       agentName: 'backend-api',
-      engineId: 'claude',
+      engineId: engine,
       now: () => clock,
       send: (type, payload) async {
         sent.add((type: type, payload: Map<String, dynamic>.from(payload)));
@@ -211,6 +212,116 @@ void main() {
       session.measure.flush();
 
       expect(lines, isEmpty);
+    });
+  });
+
+  test('a urxvt mouse report is not a key', () {
+    fakeAsync((async) {
+      ready(async, session);
+      session.handleBinary(
+        _binary(TerminalBinaryKind.output, 1, '\x1b[?1000h\x1b[?1015h'),
+      );
+      async.flushMicrotasks();
+      now = 1000;
+      session.terminal.mouseInput(
+        TerminalMouseButton.left,
+        TerminalMouseButtonState.down,
+        const CellOffset(4, 4),
+      );
+      async.elapse(const Duration(milliseconds: 5));
+      expect(utf8.decode(inputs.last.bytes), '\x1b[32;5;5M');
+
+      now = 2000;
+      session.handleBinary(_binary(TerminalBinaryKind.output, 2, 'x'));
+      async.flushMicrotasks();
+      session.measure.frameTimings([_frame(1, rasterWall: 2500 + _wall)]);
+      now = 3000;
+      session.measure.flush();
+
+      expect(lines, isEmpty);
+    });
+  });
+
+  test('arrow keys while a pane scrolls are scroll moves; an arrow typed '
+      'after it is a key', () {
+    fakeAsync((async) {
+      ready(async, session);
+      // A full-screen program without mouse mode (less, vim) gets each wheel
+      // line as an arrow key, in either cursor key mode.
+      now = 1000;
+      measure.scrollInput();
+      now = 200000;
+      session.terminal.keyInput(TerminalKey.arrowDown);
+      session.handleBinary(
+        _binary(TerminalBinaryKind.output, 1, '\x1b[?1h\x1b='),
+      );
+      async.flushMicrotasks();
+      now = 400000;
+      session.terminal.keyInput(TerminalKey.arrowDown);
+      now = 600000;
+      session.terminal.keyInput(TerminalKey.arrowUp);
+      async.elapse(const Duration(milliseconds: 5));
+      expect(
+        inputs.map((frame) => utf8.decode(frame.bytes)).join(),
+        '\x1b[B\x1bOB\x1bOA',
+      );
+      // Each one keeps the gesture open: a frame 200 ms after the last
+      // counts, one 300 ms after ends it.
+      measure.frameTimings([
+        _frame(0, rasterWall: 800000 + _wall),
+        _frame(0, rasterWall: 900000 + _wall),
+      ]);
+
+      // Once the pane is still, an arrow is a person's key.
+      now = 2000000;
+      session.terminal.keyInput(TerminalKey.arrowUp);
+      async.elapse(const Duration(milliseconds: 5));
+      now = 2005000;
+      session.handleBinary(_binary(TerminalBinaryKind.output, 2, 'x'));
+      async.flushMicrotasks();
+      measure.frameTimings([_frame(1, rasterWall: 2006000 + _wall)]);
+      now = 3000000;
+      measure.flush();
+
+      expect(lines, hasLength(2));
+      expect(lines.first, startsWith('typing keys=1 unmatched=0 '));
+      expect(lines.last, startsWith('scroll gestures=1 frames=1 '));
+    });
+  });
+
+  test('a wheel report and a tmux scroll keep an open gesture open', () {
+    fakeAsync((async) {
+      // Grok's pane scrolls through tmux copy mode.
+      final grok = build(engine: 'grok');
+      ready(async, grok);
+      grok.handleBinary(
+        _binary(TerminalBinaryKind.output, 1, '\x1b[?1000h\x1b[?1006h'),
+      );
+      async.flushMicrotasks();
+      now = 1000;
+      measure.scrollInput();
+      // A fling goes on after the fingers lift, as wheel reports and
+      // scroll commands only.
+      now = 200000;
+      grok.terminal.mouseInput(
+        TerminalMouseButton.wheelDown,
+        TerminalMouseButtonState.down,
+        const CellOffset(0, 0),
+      );
+      now = 400000;
+      grok.sendScrollCommand(false, 1);
+      async.elapse(const Duration(milliseconds: 100));
+      expect(utf8.decode(inputs.last.bytes), '\x1b[<65;1;1M');
+      expect(sent.map((frame) => frame.type), contains('terminal_scroll'));
+      measure.frameTimings([
+        _frame(0, rasterWall: 600000 + _wall),
+        _frame(0, rasterWall: 700000 + _wall),
+      ]);
+      now = 1000000;
+      measure.flush();
+
+      expect(lines, hasLength(1));
+      expect(lines.single, startsWith('scroll gestures=1 frames=1 '));
     });
   });
 

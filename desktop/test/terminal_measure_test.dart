@@ -350,6 +350,31 @@ void main() {
     expect(rig.lines, hasLength(1));
   });
 
+  test('a flush carries a key drawn but waiting for its frame timing to the '
+      'next batch', () {
+    // Release delivers frame timings in batches, up to a second apart: a key
+    // drawn just before the app hides gets its timing after the flush.
+    final drawn = rig.measure.typing();
+    rig.at(0, drawn.key);
+    rig.at(100, () => drawn.framed()!.sent());
+    rig.at(1100, drawn.received);
+    rig.at(1200, drawn.written);
+    // A key still waiting for its echo is unmatched at the flush, as ever.
+    final waiting = rig.measure.typing();
+    rig.at(1500, waiting.key);
+    rig.at(1600, () => waiting.framed()!.sent());
+    rig.at(2000, rig.measure.flush);
+    expect(rig.lines, ['typing keys=0 unmatched=1']);
+
+    rig.at(500000, () => rig.raster(1, 3000));
+    rig.at(600000, rig.measure.flush);
+    expect(rig.lines, hasLength(2));
+    final line = _fields(rig.lines.last);
+    expect(line['keys'], 1);
+    expect(line['unmatched'], 0);
+    expect(line['total_max_us'], 3000);
+  });
+
   testWidgets('a frame number that cannot be read reaches no error handler; '
       'its key is unmatched', (tester) async {
     final lines = <String>[];
@@ -464,6 +489,24 @@ void main() {
     expect(rig.attached, 1);
   });
 
+  test('scrolling holds from a scroll input to 250 ms after its last input '
+      'or move', () {
+    // A move with no gesture open is output keeping a pane at its tail.
+    rig.at(0, rig.measure.scrollMoved);
+    expect(rig.measure.scrolling, isFalse);
+
+    rig.at(1000000, rig.measure.scrollInput);
+    expect(rig.measure.scrolling, isTrue);
+    rig.at(1200000, rig.measure.scrollMoved);
+    rig.now = 1449999;
+    expect(rig.measure.scrolling, isTrue);
+    rig.now = 1450000;
+    expect(rig.measure.scrolling, isFalse);
+    // Its frames still come: scrolling ends on the clock, not on a timing.
+    rig.measure.frameTimings([_drawn(_wall + 1300000)]);
+    expect(rig.measure.scrolling, isFalse);
+  });
+
   test('the scroll window closes at a hundred gestures', () {
     for (var i = 0; i < TerminalMeasure.windowMostGestures; i++) {
       final start = i * 290000;
@@ -517,8 +560,6 @@ void main() {
     now = 100;
     probe.framed()!.sent();
     now = 1000;
-    probe.received();
-    probe.written();
     measure.scrollInput();
     expect(lines, isEmpty);
 
