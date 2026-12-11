@@ -287,6 +287,60 @@ void main() {
     },
   );
 
+  test(
+    'a row moved after a reorder elsewhere lands where the rows say',
+    () async {
+      final (app, api, p) = await _onDesk(3);
+      final tab = app.activeSwarm;
+      await app.handleMachineEventForTest('m', {
+        'type': 'agent_synced',
+        'payload': {
+          'agent': _agentFrame('a0', viewerUrl: 'http://127.0.0.1:4179/'),
+        },
+      });
+      final web = app.panes.singleWhere((pane) => pane.isWeb);
+      app.setPreset(app.panes.length, PanePreset.list);
+      await _settle(app);
+      expect(app.panes, [web, p[0], p[1], p[2]]);
+
+      // Another computer put a2 first. Only the agent panes move, so a0's
+      // viewer keeps its slot in front of a2.
+      final onDesk = api.tab(tab.id)!;
+      api.doc = DeskDoc(
+        revision: api.doc.revision + 1,
+        tabs: [
+          onDesk.copyWith(
+            panes: [onDesk.panes[2], onDesk.panes[0], onDesk.panes[1]],
+          ),
+        ],
+      );
+      await app.deskFetchForTest();
+      expect(paneListRows(app.panes).map((row) => row.agentId), [
+        'a2',
+        'a0',
+        'a1',
+      ]);
+      api.batches.clear();
+
+      // ⇧⌘↑ on a1: one row up, past a0 and its viewer.
+      app.focusPane(p[1].id);
+      app.movePaneDirection(dx: 0, dy: -1);
+      await _settle(app);
+
+      expect(paneListRows(app.panes).map((row) => row.agentId), [
+        'a2',
+        'a1',
+        'a0',
+      ]);
+      expect(paneListGroup(app.panes, p[0]), [web, p[0]]);
+      expect(api.tab(tab.id)!.panes.map((ref) => ref.agentId), [
+        'a2',
+        'a1',
+        'a0',
+      ]);
+    },
+  );
+
   test('List survives a restart', () async {
     final store = MemoryStore();
     final app = createApp(store: store);

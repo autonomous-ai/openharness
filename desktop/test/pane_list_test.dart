@@ -85,6 +85,18 @@ void main() {
     expect(paneListMoved(order, a3, 2), order);
   });
 
+  test('a move lands next to its row even when that row\'s viewer sits '
+      'apart from it', () {
+    final a3 = _agent(3, 'a3');
+    // A reorder from another computer moves agent panes only, so a1's viewer
+    // can stay in front of a2: the rows read a2, a1, a3.
+    final order = [web, a2, a1, a3];
+    expect(paneListMoved(order, a3, 1), [web, a2, a3, a1]);
+    expect(paneListRows(paneListMoved(order, a3, 1)), [a2, a3, a1]);
+    // Before a row whose viewer is right in front of it: before the viewer.
+    expect(paneListMoved([a2, web, a1, a3], a3, 1), [a2, a3, web, a1]);
+  });
+
   test(
     'group tiles: the viewers share the left 70%, the pane the right 30%',
     () {
