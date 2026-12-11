@@ -206,6 +206,10 @@ const APP_SWITCH_REPAINT_MS = 1_000
 /** What a `voice.begin` without an `sr` is assumed to be — firmware old enough not to say. */
 const DEFAULT_VOICE_RATE = 16_000
 
+/** How long after Done the retry of an empty transcript may run until: the dial waits 65 s for its answer (the Pro's
+ *  `pro_voice.c`), and the words the retry finds still have to reach their agent within it. */
+const VOICE_RETRY_BY_MS = 55_000
+
 /** A voice turn longer than this is a stuck dial, not a person talking. Both dials stop at 600 s on a tick after the
  *  600 s have passed, so a recording run to that stop passes 600 s by up to a tick; 15 s leaves room for it and still
  *  bounds a stuck dial. */
@@ -3017,6 +3021,14 @@ export class CableSession {
     }
     logTurn(String(transcript.length))
     if (!current()) return
+    // Speech the gate heard and the transcriber returned nothing for: sent once more as the dial recorded it, unraised
+    // (#5173: Diego's 6 s Vietnamese Reply, heard=1 gain=4 transcript=0). Lengths only in the log.
+    const retry = !transcript && level.heard ? segments.again(VOICE_RETRY_BY_MS - (performance.now() - arrived)) : undefined
+    if (retry) {
+      transcript = await retry
+      this.log(`cable: voice retry · transcript=${transcript.length}`)
+      if (!current()) return
+    }
     if (!transcript) {
       // Speech by the dial's own gate with no word in the transcript is the transcriber's miss (language, noise,
       // clipping), not a press with nothing said.

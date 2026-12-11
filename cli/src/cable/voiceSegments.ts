@@ -53,6 +53,8 @@ export class VoiceSegments {
   private waiting?: { resolve(text: string): void; reject(error: unknown): void }
   /** Set by a failure that is not retried, or by abort(): nothing more is sent. */
   private stopped?: { error: unknown }
+  /** A recording sent as one segment, as the dial sent it: what again() sends. */
+  private asSent?: Buffer
 
   constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer }) {
     // The backend's WAV range; it also bounds the segment count whatever rate the dial states.
@@ -107,6 +109,28 @@ export class VoiceSegments {
     return { ...this.runningLevel.read(), ...voiceOf(this.frameLevels), gain: decibels(this.gain) }
   }
 
+  /**
+   * Once, after finish() gave no words: the recording sent again as the dial sent it, with no gain, so a raise that hurt
+   * cannot miss twice (#5173). Its words, or '' when it has none, fails, is aborted or takes over `ms`. Undefined, and
+   * nothing sent, for a recording of several segments, a second call, or no time left.
+   */
+  again(ms: number): Promise<string> | undefined {
+    const pcm = this.asSent
+    this.asSent = undefined
+    if (!pcm || this.stopped || ms <= 0) return undefined
+    const controller = new AbortController()
+    const attempt: Attempt = { controller, timeout: undefined }
+    this.attempt = attempt
+    return new Promise<string>(resolve => {
+      // abort() and the timeout both abort it: no words.
+      controller.signal.addEventListener('abort', () => resolve(''), { once: true })
+      attempt.timeout = this.timer.set(() => { this.end(attempt); controller.abort() }, ms)
+      this.transcribe(pcm, controller.signal)
+        .then(text => resolve(typeof text === 'string' ? text.trim() : ''), () => resolve(''))
+        .finally(() => { if (this.attempt === attempt) this.end(attempt) })
+    })
+  }
+
   counts(): SegmentCounts {
     return { ...this.count }
   }
@@ -145,6 +169,9 @@ export class VoiceSegments {
     if (this.finishing && this.count.segments === 0 && pcm.length < this.secondBytes && !this.runningLevel.read().heard) {
       return this.next()
     }
+    // The whole recording, no segment cut before it: at most 60 s, which pending held already. A longer one is not kept,
+    // as sending it all again would not fit in the dial's wait.
+    if (this.finishing && this.count.segments === 0 && this.queue.length === 0) this.asSent = pcm
     const gain = gainFor(levels)
     this.gain = Math.max(this.gain, gain)
     // Raised once, so a retry sends the same bytes.

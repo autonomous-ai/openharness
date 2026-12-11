@@ -5568,6 +5568,8 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       '{"t":"voice.error","message":"Could not send. Check the terminal before trying again.","uploadId":"u20"}',
       '-- u21',
       'transcribe',
+      // Heard, with no words: transcribed once more, unraised (#5173).
+      'transcribe',
       'voiceEnded {"outcome":"failed","code":"no_words","agentId":"a2"}',
       'cable: voice → error "Didn\'t catch that"',
       '{"t":"voice.error","message":"Didn\'t catch that","uploadId":"u21"}',
