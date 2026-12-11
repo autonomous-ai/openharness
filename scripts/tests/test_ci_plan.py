@@ -1391,9 +1391,10 @@ class SelectionTests(unittest.TestCase):
 
     def test_the_planner_its_tables_and_every_suites_own_files_run_the_cross_read_scan(self):
         # process-checks' checkout is sparse, where the repository-wide scan skips: two undeclared reads slipped in so.
+        # The jobs that run the planner's scripts outside planning run too (GitPlanTests).
         for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py", "scripts/record-ci-validation.py"):
             with self.subTest(path=path):
-                self.assertEqual(planner.select([path])[0], {"cross-read-scan"})
+                self.assertIn("cross-read-scan", planner.select([path])[0])
         # The CLI's lists the planner's tables mirror (DIAL_HOST_FILES, the CI config's exclude): the job's full-checkout
         # tests hold the two sides together, so a change to either side runs them.
         for path in ("cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.ci.config.ts"):
@@ -1412,7 +1413,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("cross-read-scan", planner.select([path])[0])
         # The scan's CliNodeRangeTests hold local-checks.py's Node guard to ci.yml's CLI_NODE_VERSION: a change to the
         # guard alone runs them.
-        self.assertEqual(planner.select(["scripts/local-checks.py"])[0], {"cross-read-scan"})
+        self.assertIn("cross-read-scan", planner.select(["scripts/local-checks.py"])[0])
         for path in ("scripts/whatever.py", "scripts/tests/test_pr_e2e_jobs.py", ".github/workflows/ci.yml",
                      "docs/guide.md"):
             with self.subTest(path=path):
@@ -2333,11 +2334,13 @@ class GitPlanTests(unittest.TestCase):
         self.assertEqual(set(plan["suites"]), {"cli", "companions", "cross-read-scan", "pty"})
         self.assertEqual(plan["reasons"], planner.select(changed)[1])
 
-    # What a head changes, one file at a time: files under .github/ or scripts/, the Makefile, the planner's own scripts,
-    # a test of the scripts and a component's file.
+    # What a head changes, one file at a time: files under .github/workflows/, .github/actions/ or scripts/, the make
+    # files, other files under .github/, the planner's own scripts, tests of the scripts and a component's file.
     CI_FILES = (".github/actions/x/action.yml", ".github/workflows/other.yml", "scripts/some-tool.sh", "scripts/e2e/x.sh",
-                "Makefile", "scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py",
-                "scripts/tests/test_x.py", "cli/x.ts")
+                "Makefile", "GNUmakefile", ".github/pull_request_template.md", ".github/assets/apps/x.png",
+                "scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py",
+                "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py", "scripts/tests/desktop_vm_fixture.py",
+                "cli/x.ts")
 
     def ci_files_base(self):
         """A base with ci.yml, what a run of every suite reads, and each of CI_FILES."""
@@ -2358,14 +2361,21 @@ class GitPlanTests(unittest.TestCase):
     def test_a_change_under_github_or_scripts_or_to_the_makefile_runs_every_suite(self):
         self.ci_files_base()
         for path in (".github/actions/x/action.yml", ".github/workflows/other.yml", "scripts/some-tool.sh",
-                     "scripts/e2e/x.sh", "Makefile"):
+                     "scripts/e2e/x.sh", "Makefile", "GNUmakefile"):
             with self.subTest(path=path):
                 self.assertEverySuite(self.ci_file_plan(path), path)
+
+    def test_a_mode_change_under_scripts_runs_every_suite(self):
+        self.ci_files_base()
+        (self.root / "scripts/some-tool.sh").chmod(0o755)
+        self.commit()
+        self.assertEverySuite(self.plan(), "scripts/some-tool.sh")
 
     def test_deleting_or_renaming_a_file_under_scripts_runs_every_suite(self):
         # Its path is among the PR's paths but not its present ones; a rename into scripts/ counts by its new path.
         self.ci_files_base()
         for change, path in ((("rm", "-q", "scripts/some-tool.sh"), "scripts/some-tool.sh"),
+                             (("rm", "-q", ".github/workflows/other.yml"), ".github/workflows/other.yml"),
                              (("mv", "scripts/some-tool.sh", "tools/some-tool.sh"), "scripts/some-tool.sh"),
                              (("mv", "README.md", "scripts/README.md"), "scripts/README.md")):
             with self.subTest(change=change):
@@ -2379,12 +2389,45 @@ class GitPlanTests(unittest.TestCase):
     def test_the_planners_own_scripts_a_scripts_test_and_a_component_file_plan_what_select_gives_them(self):
         self.ci_files_base()
         for path in ("scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py",
-                     "scripts/tests/test_x.py", "cli/x.ts"):
+                     "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py",
+                     "scripts/tests/desktop_vm_fixture.py", ".github/pull_request_template.md",
+                     ".github/assets/apps/x.png", "cli/x.ts"):
             with self.subTest(path=path):
                 plan = self.ci_file_plan(path)
                 self.assertEqual((set(plan["suites"]), plan["reasons"]), planner.select([path]))
-                if path.startswith("scripts/") and not path.startswith("scripts/tests/"):
-                    self.assertEqual(plan["suites"], ["cross-read-scan"])
+
+    def test_what_ci_runs_of_the_scripts_selects_the_jobs_that_run_it(self):
+        # windows-e2e loads ci-plan.py, and with it the other two, for its spec list (x64: none is Windows-only code);
+        # desktop-tests checks its checkout against record-ci-validation.py's source inputs and runs the Desktop
+        # runner's tests.
+        self.ci_files_base()
+        for path, suites in (("scripts/ci-plan.py", ["cross-read-scan", "windows-e2e"]),
+                             ("scripts/local-checks.py", ["cross-read-scan", "windows-e2e"]),
+                             ("scripts/record-ci-validation.py", ["cross-read-scan", "desktop", "windows-e2e"]),
+                             ("scripts/tests/test_desktop_tests.py", ["cross-read-scan", "desktop"]),
+                             ("scripts/tests/desktop_vm_fixture.py", ["cross-read-scan", "desktop"]),
+                             ("scripts/tests/test_x.py", []),
+                             (".github/pull_request_template.md", []),
+                             (".github/assets/apps/x.png", ["firmware", "max"])):
+            with self.subTest(path=path):
+                plan = self.ci_file_plan(path)
+                self.assertEqual(plan["suites"], suites)
+                self.assertFalse(plan["e2e"]["windows_arm64"])
+
+    def test_what_runs_every_suite(self):
+        # The planner compares paths exactly elsewhere: a case variant of the folders, the make files or the exceptions
+        # runs every suite.
+        for path, expected in {
+                "scripts/x": True, "scripts/e2e/ci-plan.py": True, "scripts/tests-old/x": True, "scripts/Tests/x": True,
+                "scripts/testsX/x": True, "scripts/tests": True, "Scripts/x": True, "Scripts/tests/x": True,
+                "scripts/CI-plan.py": True, "scripts/tests/x": False, "scripts/ci-plan.py": False,
+                "scripts/local-checks.py": False, "scripts/record-ci-validation.py": False, "cli/scripts/x": False,
+                "Makefile": True, "makefile": True, "MAKEFILE": True, "GNUmakefile": True, "os/Makefile": False,
+                ".github/workflows/x.yml": True, ".github/actions/a/action.yml": True,
+                ".GitHub/workflows/x.yml": True, ".github/Actions/a/action.yml": True, ".github-x/y": False,
+                ".github/pull_request_template.md": False, ".github/assets/x.png": False}.items():
+            with self.subTest(path=path):
+                self.assertEqual(planner.runs_every_suite(path), expected)
 
     def test_the_planner_reads_no_ci_yml_job_by_job(self):
         # Any change to ci.yml runs every suite: none of the job-by-job reading is left to select fewer.
