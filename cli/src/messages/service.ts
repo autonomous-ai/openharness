@@ -191,8 +191,9 @@ export const SETTING_FRESH_MS = 2_000
 export const MACHINE_KEY_MS = 10 * 60_000
 /** The requests about tabs shared with other accounts: answered only while it is awake. */
 const ACTIVITY_STATES = new Set<ActivityState>(['working', 'idle', 'unknown'])
+// An older window's `share_leader` is none: no tab has a leader (#5165), and it hears UNKNOWN_ACTION.
 const SHARE_ACTIONS = ['shares', 'share_tab', 'share_invite', 'share_revoke', 'share_accept', 'share_add', 'share_remove',
-  'share_leader', 'share_remove_member', 'share_leave', 'share_stop', 'share_retrust_check', 'share_retrust', 'share_move', 'share_tasks', 'share_who', 'share_notice_dismiss']
+  'share_remove_member', 'share_leave', 'share_stop', 'share_retrust_check', 'share_retrust', 'share_move', 'share_tasks', 'share_who', 'share_notice_dismiss']
 /** How long People waits for a machine of the tab to say its harnesses' repo and branch. */
 export const WHO_WAIT_MS = 4_000
 /** How long `harness send` alone waits for the tasks before it gives the roster without them. */
@@ -421,7 +422,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (response.status !== 200 || response.body.success !== true) throw new Error('directory unavailable')
       return response.body.data
     },
-    changed: () => { forgetLeft(); mailbox.refuseAll(); notesPump(); followLeaders(); options.changed?.() },
+    changed: () => { forgetLeft(); mailbox.refuseAll(); notesPump(); options.changed?.() },
     // The shared tabs this computer holds, once it knows its account: which rosters are its own depends on it, and which
     // machines are its own, this one always (as sharedTabs.ts `checkOwn` takes them). This machine's harnesses are in
     // another account's tab only as it asked (`consent`). Every tab of another account's it is in, as the shares read
@@ -2733,31 +2734,6 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return read && [...read.machines.keys()]
   }
 
-  /** The leader the account's tab setting names for a desk tab, as the directory lists it (null for none, or one that may
-   *  lead it no more). Undefined before the tabs were first read (a failed read keeps the last good listing), from a
-   *  backend that lists no setting, or for a tab the listing does not have: the roster this computer signs then keeps its
-   *  own leader (sharedTabs.ts `ownLeader`). */
-  async function ownLeader(tabId: string): Promise<{ machineId: string; agentId: string } | null | undefined> {
-    return (await directory.refresh())?.tabs.find((t) => t.id === tabId)?.leader
-  }
-
-  /**
-   * The directory changed: when it lists, for a tab this computer shares, another leader than the roster it holds names,
-   * the shares are read again, and that signs the setting's leader (sharedTabs.ts `reshare`). The `desk_changed` the
-   * setting's change causes does this already; this catches one this computer missed (its socket was down as it was
-   * sent), at the next read of the tabs, so the members are not left with the old leader until something else changes.
-   */
-  function followLeaders(): void {
-    if (!shared || !rosters) return
-    const held = rosters
-    const behind = (directory.current()?.tabs ?? []).some((t) => {
-      const roster = t.sharedTabId && t.leader !== undefined ? held.current(t.sharedTabId)?.roster : undefined
-      return !!roster && roster.owner.machineId === self()
-        && (roster.leader?.machineId !== t.leader?.machineId || roster.leader?.agentId !== t.leader?.agentId)
-    })
-    if (behind) void shared.refresh().catch(() => {})
-  }
-
   /** The owner's panes in a desk tab, named as its teammates see them; null while the tabs cannot be read. */
   async function ownPanes(tabId: string): Promise<Array<{ machineId: string; agentId: string; name: string; engine: string }> | null> {
     const tabs = await directory.refresh()
@@ -2829,7 +2805,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       })
     } catch { return }
     const tabs = new SharedTabs({ key: core.account.tabKey, relay: core.account.tabRelay, store: rosters,
-      backend: (method, path, body) => core.account.backend(method, path, body), self: signedInAs, ownPanes, ownLeader, machineKey, askMachine, ownMachines, consent,
+      backend: (method, path, body) => core.account.backend(method, path, body), self: signedInAs, ownPanes, machineKey, askMachine, ownMachines, consent,
       requests: new RequestStore(join(stateDir, 'shared-tabs-requests.json'), now), changed: () => directory.rebuild(),
       ...(notices ? { notices } : {}), announce: tellShares, answer: answerTab,
       // A session with another account's machine opened: what waits for it goes now, not at its next try.
@@ -2879,8 +2855,6 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       case 'share_accept': return shared.accept(String(payload.inviteId), typeof payload.ownerPub === 'string' ? payload.ownerPub : undefined)
       case 'share_add': return shared.addHarness(String(payload.sharedTabId), payload.harness as { machineId: string; agentId: string; name: string; engine: string }, payload.forwarded === true)
       case 'share_remove': return shared.removeHarness(String(payload.sharedTabId), String(payload.machineId), String(payload.agentId), payload.forwarded === true)
-      // Written to the owner's tab setting, from any computer of the account; the computer that shares the tab signs it.
-      case 'share_leader': return shared.setLeader(String(payload.sharedTabId), (payload.leader ?? null) as { machineId: string; agentId: string } | null).then(() => ({ ok: true }))
       case 'share_remove_member': return shared.removeMember(String(payload.sharedTabId), String(payload.accountId)).then(() => ({ ok: true }))
       case 'share_notice_dismiss': {
         const id = String(payload.id ?? '')

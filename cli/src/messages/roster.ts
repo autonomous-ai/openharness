@@ -27,6 +27,8 @@ export type RosterHarness = { accountId: string; machineId: string; machinePubli
 export type Roster = {
   sharedTabId: string; version: number; name: string
   owner: { accountId: string; email: string; machineId: string; machinePublicKey: string }
+  /** No tab has a leader (#5165): written null (sharedTabsRoster.ts `composeCut`), and one an older owner's computer
+   *  signed is read by no one. Kept, as the schema below and a member's older release refuse a roster without it. */
   leader: { machineId: string; agentId: string } | null
   members: Array<{ accountId: string; email: string; name: string; acceptedAt: string }>
   harnesses: RosterHarness[]
