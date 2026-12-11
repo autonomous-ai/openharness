@@ -271,8 +271,8 @@ Firmware rules (#5153; M1's firmware tests cover the first four):
   `boot` changes nothing.
 
 Still open on #5153: the sharpness of a Pro's screen at 0.3, 0.5 and 1 m, and the Pro's beep in a 5 s sample. The
-image bound stays 256 KiB, far above the measured 10 KB; the Eye itself sends at most 64 KiB per image. A cold Himax that
-does not answer in 5 s is `eye.fail {why:'empty'}` (#5153).
+image bound is 256 KiB on both sides, far above the measured 10 KB. A Himax that does not start, or a JPEG over the bound,
+is `eye.fail {why:'frame'}` (agreed with M1, #5162).
 
 ### The Desktop (M3)
 
