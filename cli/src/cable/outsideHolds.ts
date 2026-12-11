@@ -146,10 +146,11 @@ export class OutsideHolds {
       this.end(hold, 'sent', 'ok', `Sent to ${hold.name}.`)
     } else if (hold.replaced) {
       this.say(hold.tell, `Replaced by your newer words to ${hold.name}.`)
-    } else if (hold.expired) {
-      this.end(hold, 'expired', undefined, this.busyTooLong(hold))
     } else if (!sent.busy) {
       this.end(hold, 'dropped', 'refused', `Not sent: ${sent.reason}`)
+    } else if (hold.expired) {
+      // Still busy as its time ran out.
+      this.end(hold, 'expired', undefined, this.busyTooLong(hold))
     }
     this.unwatch(hold.source)
     this.arm()

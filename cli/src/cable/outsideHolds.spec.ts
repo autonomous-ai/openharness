@@ -311,6 +311,20 @@ it('expiry while a send is under way that another refusal answers says that refu
   expect([r.holds.has('a1'), s.listeners.size, r.live()]).toEqual([false, 0, []])
 })
 
+it('expiry while a send is under way that is still busy says so', async () => {
+  const r = rig()
+  const s = fakeSource('herdr')
+  r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+  const open = s.hold()
+  s.set({ state: 'idle' })
+  r.live()[0].run()
+  s.answers.push({ ok: false, reason: BUSY, busy: true })
+  open()
+  await settle()
+  expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api stayed busy 10 minutes.')
+  expect([r.holds.has('a1'), s.listeners.size, r.live()]).toEqual([false, 0, []])
+})
+
 // A source tells its listeners unguarded (observed.ts emit), and a held send's answer is awaited by no one: a throw out of
 // either would stop the source's other listeners, or end the devices process as an unhandled rejection (lib/log.ts
 // exitOnFatal).
