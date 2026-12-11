@@ -322,7 +322,7 @@ describe('eyeLink', () => {
     expect(opens).toHaveLength(2)
   })
 
-  it('a port with no attachment id (Windows) is opened once per plug-in, also once its stored 10 min have passed', async () => {
+  it('a port with no attachment id is opened once per plug-in, with a store too: nothing says when its board changed', async () => {
     let now = 1_000_000
     const { eye, link, open, opens } = make(undefined, new DialVerdicts(undefined, () => now))
     const port: DialPort = { ...eyePort(), session: undefined }
@@ -330,12 +330,16 @@ describe('eyeLink', () => {
     await settle()
     eye.hello('harness')
     await settle()
-    now += 11 * 60_000
+    // Unplugged and listed again a minute later: opened once more.
+    link.seen([], open)
+    now += 60_000
     link.seen([port], open)
     await settle()
-    expect(opens).toHaveLength(1)
-    // Unplugged and listed again: opened once more.
-    link.seen([], open)
+    expect(opens).toHaveLength(2)
+    eye.hello('harness')
+    await settle()
+    // Listed on, past any pause: left alone while it stays plugged in.
+    now += 11 * 60_000
     link.seen([port], open)
     await settle()
     expect(opens).toHaveLength(2)

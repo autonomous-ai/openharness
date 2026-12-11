@@ -211,17 +211,17 @@ describe('verdicts on USB boards', () => {
     expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(true)
   })
 
-  it('a board not an Eye holds 6 h on its attachment, and 10 min when nothing identifies the attachment', () => {
+  it('a board not an Eye holds 6 h on its attachment, and is not stored when nothing identifies the attachment', () => {
     let now = 1_000_000
     const verdicts = new DialVerdicts(undefined, () => now)
     verdicts.markNotEye(board('1', 'EE:01'))
-    verdicts.markNotEye(board(undefined, 'EE:02'))
+    // Nothing says when that board changed: the Eye's link judges it once per plug-in, in memory.
+    expect(verdicts.markNotEye(board(undefined, 'EE:02'))).toBe(false)
+    expect(verdicts.isNotEye(board(undefined, 'EE:02'))).toBe(false)
     now += 9 * 60_000
-    expect(verdicts.isNotEye(board(undefined, 'EE:02'))).toBe(true)
-    // A verdict with an attachment, asked about a port listed without one (Windows), is only a pause too.
+    // A verdict with an attachment, asked about a port listed without one, is only a pause.
     expect(verdicts.isNotEye(board(undefined, 'EE:01'))).toBe(true)
     now += 2 * 60_000
-    expect(verdicts.isNotEye(board(undefined, 'EE:02'))).toBe(false)
     expect(verdicts.isNotEye(board(undefined, 'EE:01'))).toBe(false)
     expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(true)
     now += 6 * 60 * 60_000
