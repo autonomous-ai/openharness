@@ -2,6 +2,7 @@
 module under scripts/ takes a standard library name, ci.yml and the workflows and actions it calls run scripts/ only as
 `python3 -I <file>`, and run these tests through scripts/tests/run_tests.py, which puts this folder after the standard
 library."""
+import ast
 import bisect
 import json
 import os
@@ -65,7 +66,13 @@ class ModuleNameTests(unittest.TestCase):
     def test_the_standard_library_names_are_those_of_every_version(self):
         # Added in 3.14, added in 3.10 to 3.13 or kept for Windows (past the list before 3.10), removed since 3.9.
         self.assertLessEqual({"annotationlib", "compression", "_colorize", "tomllib", "msvcrt", "winreg", "cgi",
-                              "distutils"}, standard_module_names())
+                              "distutils", "_xxinterpchannels"}, standard_module_names())
+
+    def test_the_module_files_are_those_the_runner_refuses(self):
+        runner = ast.parse((SCRIPTS / "tests/run_tests.py").read_text())
+        refused = next(ast.literal_eval(node.value) for node in runner.body if isinstance(node, ast.Assign)
+                       and [target.id for target in node.targets] == ["IMPORTABLE"])
+        self.assertEqual(sorted(IMPORTABLE), sorted(refused))
 
 
 def git(*args, stdin=None):
