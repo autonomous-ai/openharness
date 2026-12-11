@@ -152,7 +152,9 @@ A usage counter per row kind, `dial_needs_ignored_card|wait|pane`. It follows th
 
 ## Design (docs/feature-design-rules.md)
 
-Reviewed revision: ______  Reviewer: ______
+Reviewed revision: fba2f0debd (spec approved by Diego-lead, 2026-12-11) and b97a9d66c9 (the final review's fixes,
+including the too-fast press change: no answer of its own, one list when the rate window ends, which Diego-lead
+accepted). Reviewers: Diego-lead (spec); the final review (two find-only reviewers + a fix-reviewer).
 
 1. **Growth:** a card ignored leaves the store, as a done one does. The hidden mark sits on its `Wait` or `Pane` entry
    and is deleted with it, or cleared by the next prompt. The Pro keeps nothing new.
