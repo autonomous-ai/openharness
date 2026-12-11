@@ -38,9 +38,12 @@ Each says what to do once. Never ask again in a loop.
     `harness eye show "Need light on the device"`, tell the person, and look once more after they say it is done.
   - `No photo came through. Ask again.` or `No sound came through. Ask again.`: ask once more. The same again: tell
     the person.
-- **exit 5, no Eye for you here** (`No Eye on this computer.`, `Update Harness.`): tell the person and go on without it.
-  - `Run it in a Harness agent.`: the Eye answers only this computer's own agents in a Harness pane, of an engine it
-    can name. Tell the person; never borrow another session's id.
+- **exit 5, no Eye for you here:** the Eye answers only this computer's own agents, run in the agent's own Harness
+  pane, of an engine it can name. Never set TMUX_PANE or HARNESS_PANE yourself.
+  - `No Eye on this computer.`, `Update Harness.`, `The Eye is for this computer's own agents.` or
+    `The Eye can't name this engine.`: tell the person and go on without it.
+  - `Run it in a Harness agent.` or `This command names a pane…`: run it from your own Harness pane, as given.
+  - `Harness could not tell which pane…`: your sandbox refused ps or tmux. Run it once more outside the sandbox.
 - **exit 6, busy:** the line is full, or you asked too soon. Wait a minute (2 s after `One line every 2 s.`), then
   try once. Busy again: tell the person and go on without it.
 

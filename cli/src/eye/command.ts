@@ -133,7 +133,7 @@ export async function runEye(args: string[], deps: EyeCommandDeps): Promise<numb
   // prints the proof's own words, as `harness browser` does, so the agent runs it again outside the sandbox.
   if (proven.refused) {
     deps.out(proven.refused)
-    return 5
+    return EYE_EXIT.noEye
   }
   // Nearest first: the pane's own process is among the first few, so the cut keeps the proof. No pane, or one the
   // module would refuse, is no agent.
