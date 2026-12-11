@@ -25,7 +25,6 @@ enum {
     PILL_H = 30, PILL_Y = HT_HEIGHT - 52 - PILL_H, PILL_PAD = 12,
     SENT_Y = 328, SENT_SMALL_Y = 360,
     WAVE_TOP = 132, WAVE_H = 96, BAR_W = 7, BAR_GAP = 6, BAR_MIN = 4, COUNT_Y = 252,
-    VERDICT_Y = 194,             // one line of the Verdict's text centred on the glass; two straddle it
     OFF_ICON_Y = 120, ICON_BIG_Y = 200, OFF_SECOND_Y = 244,   // Eye off, as the mockup draws it
     SUN_Y = FACE_Y + 140 - 32,   // Too dark's sun (32 px) in place of the errors' face (140 px), its foot where it ends
     SHUTTER_MS = 300, SHUTTER_PEAK = 217,   // the mockup's flash: .85 white, gone by 300 ms
@@ -187,34 +186,48 @@ static void press_hint(ht_scene_t *s, const char *word, uint16_t ink)
     ht_pro_text(s, x + ICON + GAP, HINT_Y, HT_WIDTH, f, ink, word);
 }
 
-// The Verdict's text in at most two lines, the first broken after a word when one fits; what a third line would
-// hold is cut with … on the second.
-static void verdict_text(ht_scene_t *s, const char *text, uint16_t ink)
+// The longest start of shown no wider than width, broken after a word when one fits, into first; the rest after it.
+static const char *split(const char *shown, const ht_pro_font_t *f, int width, char first[HT_TEXT_BYTES])
 {
-    const ht_pro_font_t *f = &ey_17;
-    char shown[EYE_TEXT_BYTES + 8], first[HT_TEXT_BYTES];
-    ht_display_text_ex(shown, sizeof shown, text, f);
-    if (ht_pro_width(f, shown) <= MID_W) {
-        line(s, VERDICT_Y, f, ink, MID_W, shown);
-        return;
-    }
     size_t end = 0, space = 0;
-    for (size_t k = 1; shown[k - 1]; k++) {   // the longest start that fits, by whole characters
+    for (size_t k = 1; shown[k - 1]; k++) {   // by whole characters
         if (((unsigned char)shown[k] & 0xc0) == 0x80) continue;
-        if (k >= sizeof first) break;
+        if (k >= HT_TEXT_BYTES) break;
         memcpy(first, shown, k);
         first[k] = 0;
-        if (ht_pro_width(f, first) > MID_W) break;
+        if (ht_pro_width(f, first) > width) break;
         end = k;
         if (shown[k] == ' ') space = k;
     }
     if (space) end = space;
     memcpy(first, shown, end);
     first[end] = 0;
-    const char *rest = shown + end;
-    while (*rest == ' ') rest++;
-    line(s, VERDICT_Y - f->height / 2, f, ink, MID_W, first);
-    line(s, VERDICT_Y + f->height / 2, f, ink, MID_W, rest);
+    while (shown[end] == ' ') end++;
+    return shown + end;
+}
+
+// The Verdict's text, centred on the glass, in the largest Eye face that holds it in at most two lines inside the
+// ring: a short "✓ Pass" reads from across the bench, a long text still fits. One face for the whole text, as a show
+// is one text. Sixty wide letters fit no face: ey_14 then cuts what a third line would hold with … on the second.
+static void verdict_text(ht_scene_t *s, const char *text, uint16_t ink)
+{
+    static const ht_pro_font_t *const faces[] = {&ey_30, &ey_24, &ey_17, &ey_14};
+    char shown[EYE_TEXT_BYTES + 8], first[HT_TEXT_BYTES];
+    const ht_pro_font_t *f = NULL;
+    const char *rest = "";
+    for (size_t i = 0; i < sizeof faces / sizeof faces[0]; i++) {
+        f = faces[i];
+        int h = f->height;
+        ht_display_text_ex(shown, sizeof shown, text, f);
+        if (ht_pro_width(f, shown) <= chord(MID - h / 2, h)) {
+            line(s, MID - h / 2, f, ink, HT_WIDTH, shown);
+            return;
+        }
+        rest = split(shown, f, chord(MID - h, h), first);
+        if (ht_pro_width(f, rest) <= chord(MID, h)) break;
+    }
+    line(s, MID - f->height, f, ink, HT_WIDTH, first);
+    line(s, MID, f, ink, HT_WIDTH, rest);
 }
 
 void eye_screens_build(ht_scene_t *s, const eye_view_t *v, uint32_t now_ms)
