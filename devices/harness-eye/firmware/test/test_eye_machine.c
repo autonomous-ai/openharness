@@ -1,4 +1,5 @@
-// eye_machine: the PM's terms, checked by the order of the machine's actions (spec tests 1-5 and 9).
+// eye_machine: the PM's terms, checked by the order of the machine's actions (spec tests 1-5 and 9), then the host,
+// the screens, the results and the measures over the same executor.
 //
 // A recording executor runs every batch as the device would: a fake allocator (real memory, so a sanitizer sees a
 // touch after FREE), a fake camera and mic that post events back with the gens their actions gave, and a fake store
@@ -9,7 +10,9 @@
 //   - an Img or Pcm slice goes out only between its ask's begin and end lines, from a live buffer of its kind, and
 //     the end line's byte count and sha256 match what went out;
 //   - FREE takes the start of a live buffer, so each is freed once; the screen never shows a freed frame.
-// LOG actions are measure lines, not effects: the checks of "exactly this" skip them.
+// LOG actions are measure lines, not effects: the checks of "exactly this" skip them. Every one, in every test, is a
+// line of fixed words and numbers that holds none of the names, texts or asks the tests send.
+#include <ctype.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -119,6 +122,7 @@ static struct {
     char ended[ENDED_MAX][EYE_ASK_LEN + 1];   // closed, failed or ended: never data again
     int nended;
     int reds, cam_ons, mic_starts, saves, begins, slices;
+    int ends;                      // measure lines of a capture's end (a busy answer is not one)
 } sim;
 
 static void hex(const uint8_t d[32], char out[65])
@@ -187,6 +191,35 @@ static void run_json(const char *text)
         end_ask(ask);
     }
     cJSON_Delete(j);
+}
+
+// Every name, lab, engine, show text and ask the tests send: none may reach a log line.
+static const char *const SECRETS[] = { "Ann", "Bench", "opus", "Vic", "Bo", "Cy", "golden", "hat", "fine",
+                                       A, B, C, D, E, Z };
+
+// `^eye [a-z]+( [a-z0-9_=-]+)*$`: printable by its shape, and no room for a name.
+static bool log_shape(const char *t)
+{
+    if (strncmp(t, "eye ", 4) || !islower((unsigned char)t[4])) return false;
+    const char *p = t + 4;
+    while (islower((unsigned char)*p)) p++;
+    while (*p == ' ') {
+        const char *w = ++p;
+        while (islower((unsigned char)*p) || isdigit((unsigned char)*p) || *p == '_' || *p == '=' || *p == '-') p++;
+        if (p == w) return false;
+    }
+    return *p == 0;
+}
+
+static void check_log(const char *t)
+{
+    const size_t n = strlen(t);
+    CHECK(n >= 1 && n <= EYE_LOG_MAX);
+    CHECK(log_shape(t));
+    for (size_t i = 0; i < COUNT(SECRETS); i++) CHECK(!strstr(t, SECRETS[i]));
+    if ((!strncmp(t, "eye look ", 9) || !strncmp(t, "eye listen ", 11) || !strncmp(t, "eye aim ", 8)) &&
+        !strstr(t, "fail-busy"))
+        sim.ends++;
 }
 
 static void execute(const eye_action_t *a, const eye_view_t *v)
@@ -269,6 +302,7 @@ static void execute(const eye_action_t *a, const eye_view_t *v)
         sim.saves++;
         break;
     case EYE_ACT_LOG:
+        check_log(a->text);
         break;
     }
 }
@@ -425,8 +459,8 @@ static uint8_t *frame_of(uint32_t gen, eye_seen_t seen, uint32_t jpeg_len)
 
 static uint8_t *frame(eye_seen_t seen, uint32_t jpeg_len) { return frame_of(sim.sample_gen, seen, jpeg_len); }
 
-// The next len bytes the mic records into its MIC_START buffer, posted as one chunk. Returns where they are.
-static const uint8_t *pcm(uint32_t len)
+// The next len bytes the mic records into its MIC_START buffer, posted as one chunk at a level. Returns where they are.
+static const uint8_t *pcm_level(uint32_t len, uint8_t level)
 {
     CHECK(sim.mic_buf && len <= sim.mic_bytes - sim.mic_fill);
     if (!sim.mic_buf || len > sim.mic_bytes - sim.mic_fill) return NULL;
@@ -436,10 +470,12 @@ static const uint8_t *pcm(uint32_t len)
     eye_event_t ev = { .kind = EYE_EV_PCM, .gen = sim.mic_gen };
     ev.u.pcm.data = d;
     ev.u.pcm.len = len;
-    ev.u.pcm.level = 100;
+    ev.u.pcm.level = level;
     step(ev);
     return d;
 }
+
+static const uint8_t *pcm(uint32_t len) { return pcm_level(len, 100); }
 
 // A chunk the mic posted before MIC_STOP, taken after it: it points into the freed buffer, which must not be read.
 static void late_pcm(void)
@@ -1101,6 +1137,548 @@ static void hold_boundary(void)
     CHECK(sim.saves == 3 && sim.cam_ons == 1);
 }
 
+// ── the host, the screens, the results and the measures ─────────────────────────────────────────────
+
+#define PASS "\xe2\x9c\x93 golden matches"
+#define FAIL "\xe2\x9c\x97 hat cut off"
+#define PONG "{\"t\":\"pong\"}"
+#define QUEUE_TWO "{\"t\":\"eye.queue\",\"next\":[{\"agent\":\"Bo\",\"lab\":\"Bench\"},{\"agent\":\"Cy\",\"lab\":\"Bench\"}]}"
+
+static const eye_view_t *view(void) { return eye_machine_view(&m); }
+
+static void host(bool present)
+{
+    eye_event_t ev = { .kind = EYE_EV_HOST, .u.present = present };
+    step(ev);
+}
+
+static void welcome(void) { msg("{\"t\":\"welcome\",\"proto\":1}"); }
+
+static void show(const char *text)
+{
+    char j[256];
+    snprintf(j, sizeof j, "{\"t\":\"eye.show\",\"agent\":\"Vic\",\"text\":\"%s\"}", text);
+    msg(j);
+}
+
+static void tick_at(uint32_t t)
+{
+    now = t;
+    event(EYE_EV_TICK, 0);
+}
+
+static int find_log(const char *text)
+{
+    for (int i = 0; i < acts.n; i++)
+        if (acts.a[i].kind == EYE_ACT_LOG && !strcmp(acts.a[i].text, text)) return i;
+    return -1;
+}
+
+static const char *hello_line(void)
+{
+    static char s[EYE_JSON_MAX];
+    CHECK(eye_wire_hello(s, sizeof s, "0.1.0", 7) > 0);
+    return s;
+}
+
+static uint32_t hat[64];   // when each hello went out, since the caller last zeroed nh
+static int nh;
+
+// Ticks for ms, recording each hello, every one of them the bytes of the vector file's hello with init's boot id.
+static void hellos(uint32_t ms)
+{
+    for (const uint32_t end = now + ms; now < end;) {
+        now += EYE_TICK_MS;
+        event(EYE_EV_TICK, 0);
+        const int n = count_t("hello");
+        CHECK(n <= 1);
+        if (!n) continue;
+        CHECK(find_json(hello_line()) >= 0);
+        if (nh < (int)COUNT(hat)) hat[nh++] = now;
+    }
+}
+
+// hello_pace's cadence: a burst while the host has just arrived and no session is open, then 2 s alone, 15 s in a
+// session; none while VBUS is gone, and a burst again when it is back.
+static void hello_paced(void)
+{
+    test_name = __func__;
+    boot(false);   // VBUS at boot: the host has just arrived
+    nh = 0;
+    hellos(6000);
+    CHECK(nh == 14 && hat[0] == 1000 + EYE_TICK_MS);
+    for (int i = 1; i < 13 && i < nh; i++) CHECK(hat[i] - hat[i - 1] == 250);
+    if (nh == 14) CHECK(hat[13] - hat[12] == 2000);
+    nh = 0;
+    hellos(10000);
+    CHECK(nh == 5);
+    for (int i = 1; i < nh; i++) CHECK(hat[i] - hat[i - 1] == 2000);
+
+    welcome();
+    const uint32_t last = nh ? hat[nh - 1] : 0;
+    nh = 0;
+    for (int i = 0; i < 5; i++) {   // a ping every 10 s keeps the session
+        hellos(10000);
+        msg("{\"t\":\"ping\"}");
+    }
+    CHECK(nh == 3 && hat[0] - last == 15000);
+    for (int i = 1; i < nh; i++) CHECK(hat[i] - hat[i - 1] == 15000);
+
+    host(false);
+    nh = 0;
+    hellos(10000);
+    CHECK(nh == 0);
+    host(true);
+    hellos(1000);
+    CHECK(nh >= 3);   // alone or in a session, a second has one at most
+    for (int i = 1; i < nh; i++) CHECK(hat[i] - hat[i - 1] == 250);
+}
+
+// welcome opens a session and gets eye.state at once, every time; ping gets pong.
+static void welcome_opens_and_reports(void)
+{
+    test_name = __func__;
+    boot(false);
+    welcome();
+    CHECK(only(state_line(EYE_LENS_UNKNOWN, false, true)));
+    msg("{\"t\":\"ping\"}");
+    CHECK(only(PONG));
+    welcome();
+    CHECK(only(state_line(EYE_LENS_UNKNOWN, false, true)));
+    boot(true);
+    welcome();
+    CHECK(only(state_line(EYE_LENS_UNKNOWN, false, false)));
+    msg("{\"t\":\"ping\"}");
+    CHECK(only(PONG));
+}
+
+// A new welcome drops a look or a listen with no line, frees its buffers, takes the signal down, clears the asker and
+// the pill, and reports. Aim, which has no asker, goes on.
+static void welcome_stops_capture(void)
+{
+    test_name = __func__;
+    static const char *const KINDS[] = { "a look warming", "a look mid-slices", "a listen" };
+    for (size_t k = 0; k < COUNT(KINDS); k++) {
+        path_name = KINDS[k];
+        boot(false);
+        msg(QUEUE_TWO);
+        if (k == 2) {
+            ask_listen(A, 5); pcm(4096);
+        } else {
+            ask_look(A);
+            if (k == 1) { ready(); frame(EYE_SEEN_CLEAR, 20000); sent(); }
+        }
+        end_ask(A);   // from the welcome on, nothing more for A
+        welcome();
+        CHECK(count_t("eye.fail") == 0 && count_t("eye.frame.end") == 0 && count_t("eye.sound.end") == 0);
+        CHECK(count_t("eye.state") == 1);
+        CHECK(find_log(k == 2 ? "eye listen dropped secs=5" : "eye look dropped") >= 0);
+        CHECK(!sim.cam && !sim.mic && sim.led == EYE_LED_OFF && !sim.dot);
+        CHECK(view()->screen == EYE_SCR_READY && !view()->next[0] && !view()->agent[0]);
+        sent();
+        late_pcm();
+        CHECK(effects() == 0);
+        settle();
+        all_freed();
+    }
+
+    path_name = "a Sent screen";
+    boot(false);
+    ask_look(A); ready(); frame(EYE_SEEN_CLEAR, 20000); send_all();
+    CHECK(view()->screen == EYE_SCR_SENT);
+    welcome();
+    CHECK(view()->screen == EYE_SCR_READY && !view()->frame && count(EYE_ACT_FREE) == 1);
+    all_freed();
+
+    path_name = "Aim";
+    boot(false);
+    press(); ready(); frame(EYE_SEEN_CLEAR, 0);
+    welcome();
+    CHECK(count(EYE_ACT_CAM_POWER) == 0 && count(EYE_ACT_CAM_STOP) == 0 && count(EYE_ACT_FREE) == 0);
+    CHECK(find_json(state_line(EYE_LENS_UNKNOWN, false, true)) >= 0);   // what was told; Aim's lens waits for its end
+    CHECK(view()->screen == EYE_SCR_AIM && sim.cam && sim.led == EYE_LED_RED);
+    press();
+    CHECK(find_json(state_line(EYE_LENS_CLEAR, true, true)) >= 0);
+    settle();
+    all_freed();
+    path_name = "";
+}
+
+// 20 s with no host frame (a message or a dropped one) ends the session: a listen stops with nothing sent, the pill
+// clears and hello goes back to 2 s. At 19,999 ms nothing changes.
+static void silence_ends_session(void)
+{
+    test_name = __func__;
+    boot(false);
+    welcome();
+    msg(QUEUE_TWO);
+    ask_listen(A, 30);
+    now += 10000;
+    pcm(4096);
+    event(EYE_EV_DROPPED, 0);
+    const uint32_t heard = now;
+    now += 5000;
+    pcm(4096);
+    tick_at(heard + EYE_SILENCE_MS - 1);
+    CHECK(effects() <= 1 && count(EYE_ACT_MIC_STOP) == 0 && view()->screen == EYE_SCR_LISTENING && sim.mic);
+    end_ask(A);
+    tick_at(heard + EYE_SILENCE_MS);
+    CHECK(count(EYE_ACT_MIC_STOP) == 1 && count_t("eye.fail") == 0 && count_t("eye.sound.end") == 0);
+    CHECK(find_log("eye listen dropped secs=30") >= 0);
+    CHECK(view()->screen == EYE_SCR_READY && !view()->next[0] && sim.led == EYE_LED_OFF);
+    nh = 0;
+    hellos(7000);
+    CHECK(nh >= 3);
+    for (int i = 1; i < nh; i++) CHECK(hat[i] - hat[i - 1] == 2000);
+    settle();
+    all_freed();
+}
+
+// VBUS gone shows Unplugged and stops a look, a listen or Aim at once with nothing sent; the session ends. While it
+// is gone nothing starts a capture. VBUS back shows the screen below.
+static void vbus_gone(void)
+{
+    test_name = __func__;
+    static const char *const KINDS[] = { "a look mid-slices", "a listen", "Aim" };
+    static const char *const LOGS[] = { "eye look dropped", "eye listen dropped secs=5", "eye aim secs=2" };
+    for (size_t k = 0; k < COUNT(KINDS); k++) {
+        path_name = KINDS[k];
+        boot(false);
+        welcome();
+        if (k == 0) { ask_look(A); ready(); frame(EYE_SEEN_CLEAR, 20000); }
+        if (k == 1) { ask_listen(A, 5); pcm(4096); }
+        if (k == 2) { press(); ready(); frame(EYE_SEEN_CLEAR, 0); now += 2500; }
+        end_ask(A);
+        host(false);
+        CHECK(count(EYE_ACT_SEND_JSON) == 0 && find_log(LOGS[k]) >= 0);
+        CHECK(!sim.cam && !sim.mic && sim.led == EYE_LED_OFF && !sim.dot && view()->screen == EYE_SCR_UNPLUGGED);
+        sent();
+        CHECK(effects() == 0);
+        const int ons = sim.cam_ons, starts = sim.mic_starts;
+        press();
+        CHECK(effects() == 0);
+        ask_look(B);
+        CHECK(effects() == 0);
+        ask_listen(C, 3);
+        CHECK(effects() == 0 && sim.cam_ons == ons && sim.mic_starts == starts);
+        host(true);
+        CHECK(view()->screen == EYE_SCR_READY);
+        nh = 0;
+        hellos(1000);
+        CHECK(nh >= 3);   // a burst: the session ended with VBUS
+        settle();
+        all_freed();
+    }
+    path_name = "the screen below";
+    boot(false);
+    show("looks fine");
+    host(false);
+    CHECK(view()->screen == EYE_SCR_UNPLUGGED);
+    host(true);
+    CHECK(view()->screen == EYE_SCR_VERDICT);
+    path_name = "";
+}
+
+// off > unplugged > capture > last result > Ready, in every pair.
+static void screen_priority(void)
+{
+    test_name = __func__;
+    boot(false);
+    CHECK(view()->screen == EYE_SCR_READY);
+    host(false);
+    CHECK(view()->screen == EYE_SCR_UNPLUGGED);                 // unplugged over Ready
+    hold();
+    CHECK(view()->screen == EYE_SCR_OFF);                       // off over unplugged
+    host(true);
+    CHECK(view()->screen == EYE_SCR_OFF);                       // off over Ready
+    hold();
+    CHECK(view()->screen == EYE_SCR_READY);
+    show("looks fine");
+    CHECK(view()->screen == EYE_SCR_VERDICT);                   // a result over Ready
+    press();
+    CHECK(view()->screen == EYE_SCR_AIM);                       // a capture over a result
+    host(false);
+    CHECK(view()->screen == EYE_SCR_UNPLUGGED);                 // unplugged over a capture (it stops it)
+    host(false);
+    CHECK(view()->screen == EYE_SCR_UNPLUGGED);
+    show("looks fine");
+    CHECK(view()->screen == EYE_SCR_UNPLUGGED);                 // unplugged over a result
+    host(true);
+    CHECK(view()->screen == EYE_SCR_VERDICT);
+    hold();
+    CHECK(view()->screen == EYE_SCR_OFF);                       // off over a result
+    hold();
+    CHECK(view()->screen == EYE_SCR_VERDICT);
+    ask_look(A);
+    CHECK(view()->screen == EYE_SCR_LOOKING);
+    hold();
+    CHECK(view()->screen == EYE_SCR_OFF);                       // off over a capture
+    hold();
+    CHECK(view()->screen == EYE_SCR_READY);                     // the look ended the Verdict
+    settle();
+    all_freed();
+}
+
+// Sent and Aimed last 2 s; Too dark and Lens covered stay until the next look or show; a Verdict until the next look.
+static void results(void)
+{
+    test_name = __func__;
+    path_name = "Sent";
+    boot(false);
+    ask_look(A); ready(); frame(EYE_SEEN_CLEAR, 20000); send_all();
+    uint32_t t = now;
+    CHECK(view()->screen == EYE_SCR_SENT && view()->frame == last_preview && !strcmp(view()->agent, "Ann"));
+    tick_at(t + EYE_SENT_MS - 1);
+    CHECK(view()->screen == EYE_SCR_SENT && count(EYE_ACT_DRAW) == 0 && count(EYE_ACT_FREE) == 0);
+    tick_at(t + EYE_SENT_MS);
+    CHECK(view()->screen == EYE_SCR_READY && !view()->frame && count(EYE_ACT_DRAW) == 1 && count(EYE_ACT_FREE) == 1);
+    all_freed();
+
+    path_name = "Aimed";
+    boot(false);
+    press(); ready(); frame(EYE_SEEN_CLEAR, 0); press();
+    t = now;
+    CHECK(view()->screen == EYE_SCR_AIMED && find_json(state_line(EYE_LENS_CLEAR, true, true)) >= 0);
+    tick_at(t + EYE_AIMED_MS - 1);
+    CHECK(view()->screen == EYE_SCR_AIMED);
+    tick_at(t + EYE_AIMED_MS);
+    CHECK(view()->screen == EYE_SCR_READY && count(EYE_ACT_DRAW) == 1);
+    settle();
+    all_freed();
+
+    static const struct { eye_seen_t seen; eye_screen_t screen; const char *name; } ERRORS[] = {
+        { EYE_SEEN_DARK, EYE_SCR_DARK, "Too dark" }, { EYE_SEEN_COVERED, EYE_SCR_COVERED, "Lens covered" },
+    };
+    for (size_t i = 0; i < COUNT(ERRORS); i++) {
+        for (int by_show = 0; by_show < 2; by_show++) {
+            path_name = ERRORS[i].name;
+            boot(false);
+            ask_look(A); ready(); frame(ERRORS[i].seen, 0);
+            CHECK(view()->screen == ERRORS[i].screen && !view()->frame);
+            ticks(30000);
+            CHECK(view()->screen == ERRORS[i].screen);
+            if (by_show) {
+                show("looks fine");
+                CHECK(view()->screen == EYE_SCR_VERDICT);
+            } else {
+                ask_look(B);
+                CHECK(view()->screen == EYE_SCR_LOOKING);
+                ready(); cam_fail();
+                CHECK(view()->screen == EYE_SCR_READY);
+            }
+            settle();
+            all_freed();
+        }
+    }
+
+    path_name = "Verdict";
+    boot(false);
+    show("looks fine");
+    ticks(30000);
+    CHECK(view()->screen == EYE_SCR_VERDICT && !strcmp(view()->text, "looks fine"));
+    show(FAIL);
+    CHECK(view()->screen == EYE_SCR_VERDICT && !strcmp(view()->text, FAIL) && !strcmp(view()->agent, "Vic"));
+    ask_look(A);
+    CHECK(view()->screen == EYE_SCR_LOOKING);
+    ready(); cam_fail();
+    CHECK(view()->screen == EYE_SCR_READY);
+    settle();
+    all_freed();
+    path_name = "";
+}
+
+// A leading ✓ is a green ring and a green LED for 3 s; ✗ an amber ring; anything else white. Red is capture's alone.
+static void verdict_rings(void)
+{
+    test_name = __func__;
+    boot(false);
+    show(PASS);
+    const uint32_t t = now;
+    CHECK(view()->screen == EYE_SCR_VERDICT && view()->ring == EYE_RING_PASS && !strcmp(view()->text, PASS));
+    CHECK(count(EYE_ACT_LED) == 1 && sim.led == EYE_LED_GREEN);
+    tick_at(t + EYE_PASS_LED_MS - 1);
+    CHECK(count(EYE_ACT_LED) == 0);
+    tick_at(t + EYE_PASS_LED_MS);
+    CHECK(count(EYE_ACT_LED) == 1 && sim.led == EYE_LED_OFF);
+    show(FAIL);
+    CHECK(view()->ring == EYE_RING_FAIL && count(EYE_ACT_LED) == 0);
+    show("looks fine");
+    CHECK(view()->ring == EYE_RING_PLAIN && count(EYE_ACT_LED) == 0);
+
+    // During a capture the LED stays red; green for what is left of the 3 s once the capture ends.
+    ask_look(A);
+    show(PASS);
+    CHECK(count(EYE_ACT_LED) == 0 && sim.led == EYE_LED_RED && view()->screen == EYE_SCR_LOOKING);
+    now += 1000;
+    ready(); cam_fail();
+    CHECK(sim.led == EYE_LED_GREEN && view()->screen == EYE_SCR_VERDICT && view()->ring == EYE_RING_PASS);
+    settle();
+    CHECK(sim.led == EYE_LED_OFF);
+    all_freed();
+}
+
+// The pill is the first agent waiting, on Ready and Looking only; an empty queue clears it.
+static void queue_pill(void)
+{
+    test_name = __func__;
+    boot(false);
+    msg(QUEUE_TWO);
+    CHECK(view()->screen == EYE_SCR_READY && !strcmp(view()->next, "Bo") && count(EYE_ACT_DRAW) == 1);
+    ask_look(A);
+    CHECK(view()->screen == EYE_SCR_LOOKING && !strcmp(view()->next, "Bo"));
+    ready(); frame(EYE_SEEN_CLEAR, 20000); send_all();
+    CHECK(view()->screen == EYE_SCR_SENT && !view()->next[0]);
+    ticks(EYE_SENT_MS);
+    CHECK(view()->screen == EYE_SCR_READY && !strcmp(view()->next, "Bo"));
+    ask_listen(B, 1);
+    CHECK(view()->screen == EYE_SCR_LISTENING && !view()->next[0]);
+    for (int i = 0; i < 7; i++) pcm(4096);
+    pcm(EYE_PCM_BYTES_PER_S - 7 * 4096);
+    press();
+    CHECK(view()->screen == EYE_SCR_AIM && !view()->next[0]);
+    press();
+    CHECK(view()->screen == EYE_SCR_AIMED && !view()->next[0]);
+    show("looks fine");
+    CHECK(view()->screen == EYE_SCR_VERDICT && !view()->next[0]);
+    msg("{\"t\":\"eye.queue\",\"next\":[]}");
+    ask_look(C); ready(); cam_fail();
+    CHECK(view()->screen == EYE_SCR_READY && !view()->next[0]);
+    settle();
+    all_freed();
+}
+
+// Listening counts down from secs by the bytes recorded, rounded up, and keeps the last 10 chunks' levels.
+static void listening_view(void)
+{
+    test_name = __func__;
+    enum { BYTES = 3 * EYE_PCM_BYTES_PER_S };
+    boot(false);
+    ask_listen(A, 3);
+    CHECK(view()->secs_left == 3);
+    for (int i = 0; i < EYE_WAVE_BARS; i++) CHECK(view()->level[i] == 0);
+    static const uint32_t CHUNKS[] = { 4096, 4096, 4096, 4096, 4096, 4096, 4096, 3328, 1, 4095, 4096, 4096,
+                                       4096, 4096, 4096, 4096, 4096, 4096, 4095 };
+    uint32_t got = 0;
+    for (size_t i = 0; i < COUNT(CHUNKS); i++) {
+        pcm_level(CHUNKS[i], (uint8_t)(10 * (i + 1)));
+        got += CHUNKS[i];
+        CHECK(view()->secs_left == (BYTES - got + EYE_PCM_BYTES_PER_S - 1) / EYE_PCM_BYTES_PER_S);
+        for (int b = 0; b < EYE_WAVE_BARS; b++) {
+            const int chunk = (int)i + 1 - (EYE_WAVE_BARS - b);   // the bar's chunk, 1-based; 0 or less: none yet
+            CHECK(view()->level[b] == (chunk > 0 ? 10 * chunk : 0));
+        }
+    }
+    CHECK(got > 2 * EYE_PCM_BYTES_PER_S && view()->secs_left == 1);
+    ask_close(A);
+    settle();
+    all_freed();
+}
+
+// The shutter: a DRAW on each tick while the flash runs from the frame's time, then none until something changes.
+static void shutter_redraws(void)
+{
+    test_name = __func__;
+    boot(false);
+    ask_look(A); ready();
+    const uint32_t t = now;
+    frame(EYE_SEEN_CLEAR, 20000);   // its first slice is out; its EV_SENT is held, so Looking stays
+    CHECK(view()->screen == EYE_SCR_LOOKING && view()->shot_ms == t && count(EYE_ACT_DRAW) == 1);
+    for (uint32_t ms = EYE_TICK_MS; ms <= EYE_SHUTTER_MS + 500; ms += EYE_TICK_MS) {
+        tick_at(t + ms);
+        CHECK(count(EYE_ACT_DRAW) == (ms < EYE_SHUTTER_MS));
+    }
+    send_all();
+    settle();
+    all_freed();
+}
+
+// The measure lines, word for word. Every path of test 1 ends in exactly one line of its own; the executor checks the
+// shape of every line in every test.
+static void measures(void)
+{
+    test_name = __func__;
+    for (size_t i = 0; i < COUNT(PATHS); i++) {
+        path_name = PATHS[i].name;
+        boot(false);
+        PATHS[i].run();
+        settle();
+        CHECK(sim.ends == 1);
+    }
+
+    path_name = "a look sent";
+    boot(false);
+    ask_look(A); now += 1200; ready(); now += 800; frame(EYE_SEEN_CLEAR, 20000);
+    for (int i = 0; i < 3; i++) { now += 30; sent(); }
+    CHECK(find_log("eye look sent capture_ms=2000 encode_ms=250 send_ms=90 size16k=2") >= 0);
+    ask_look(B); ready(); frame(EYE_SEEN_CLEAR, 16384); send_all();
+    CHECK(find_log("eye look sent capture_ms=0 encode_ms=250 send_ms=0 size16k=1") >= 0);
+
+    path_name = "a look fails";
+    boot(false);
+    ask_look(A); now += 2500; ready(); frame(EYE_SEEN_DARK, 0);
+    CHECK(find_log("eye look fail-dark capture_ms=2500") >= 0);
+    ask_look(B); now += 1500; ready(); frame(EYE_SEEN_COVERED, 0);
+    CHECK(find_log("eye look fail-covered capture_ms=1500") >= 0);
+    ask_look(C); ticks(EYE_CAM_READY_MS);
+    CHECK(find_log("eye look fail-frame capture_ms=5000") >= 0);
+    ask_look(D);
+    ask_look(Z);
+    CHECK(find_log("eye look fail-busy capture_ms=0") >= 0);
+    ask_listen(Z, 3);
+    CHECK(find_log("eye listen fail-busy secs=3") >= 0);
+    hold_fires();
+    CHECK(find_log("eye look fail-off capture_ms=3000") >= 0 && find_log("eye off") >= 0);
+    wheel(false);
+    ask_look(E);
+    CHECK(find_log("eye look fail-off capture_ms=0") >= 0);
+    ask_listen(Z, 4);
+    CHECK(find_log("eye listen fail-off secs=4") >= 0);
+    hold_fires();
+    CHECK(find_log("eye on") >= 0);
+    wheel(false);
+
+    path_name = "a look ends";
+    boot(false);
+    ask_look(A); ask_close(A);
+    CHECK(find_log("eye look closed") >= 0);
+    ask_look(B); end_ask(B); welcome();
+    CHECK(find_log("eye look dropped") >= 0);
+
+    path_name = "a listen";
+    boot(false);
+    ask_listen(A, 1);
+    for (int i = 0; i < 7; i++) pcm(4096);
+    pcm(EYE_PCM_BYTES_PER_S - 7 * 4096);
+    CHECK(find_log("eye listen sent secs=1") >= 0);
+    ask_listen(B, 2); ask_close(B);
+    CHECK(find_log("eye listen closed secs=2") >= 0);
+    ask_listen(C, 5); pcm(4096); mic_fail();
+    CHECK(find_log("eye listen fail-frame secs=5") >= 0);
+    ask_listen(D, 30); hold_fires();
+    CHECK(find_log("eye listen fail-off secs=30") >= 0);
+    wheel(false);
+
+    path_name = "Aim";
+    boot(false);
+    press(); ready(); now += 2800; press();   // Done let go at 2,900 ms
+    CHECK(find_log("eye aim secs=2") >= 0);
+    press(); now += 61000; hold_fires();
+    CHECK(find_log("eye aim secs=64") >= 0 && find_log("eye off") >= 0);
+    wheel(false);
+
+    path_name = "unknown";
+    boot(false);
+    event(EYE_EV_DROPPED, 0);
+    CHECK(find_log("eye unknown n=1") >= 0);
+    now += EYE_UNKNOWN_LOG_MS - 1;
+    event(EYE_EV_DROPPED, 0);
+    CHECK(acts.n == 0);
+    now += 1;
+    event(EYE_EV_DROPPED, 0);
+    CHECK(find_log("eye unknown n=3") >= 0);
+    path_name = "";
+}
+
 int main(void)
 {
     signal_covers_every_capture();
@@ -1120,6 +1698,18 @@ int main(void)
     pcm_past_begin_fails_frame();
     lens_from_frames();
     hold_boundary();
+    hello_paced();
+    welcome_opens_and_reports();
+    welcome_stops_capture();
+    silence_ends_session();
+    vbus_gone();
+    screen_priority();
+    results();
+    verdict_rings();
+    queue_pill();
+    listening_view();
+    shutter_redraws();
+    measures();
     boot(false);   // frees what a failed test left
 
     printf("test_eye_machine: %s: %d checks, %d failure(s)\n", failures ? "FAILED" : "ok", checks, failures);
