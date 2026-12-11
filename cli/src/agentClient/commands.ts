@@ -903,7 +903,7 @@ async function psMachines(s: Setup, all: boolean, json: boolean): Promise<number
  *  [sentence]: what a held one tells the person. */
 function showNext(env: NodeJS.ProcessEnv, state: State, yours: boolean, at: string, canTell: boolean, background: number | null, sentence?: string): NextStep[] {
   if (state === 'held') return [{ tell: `tell the person: ${sentence}` }]
-  if (state === 'needs-input') return [{ tell: "tell the person (it waits on a question or a permission), or answer it with harness keys from any harness of your account." }]
+  if (state === 'needs-input') return [{ tell: "tell the person (it waits on a question or a permission), or answer it with harness keys." }]
   if (state === 'working' || state === 'unknown' || state === 'starting' || state === 'installing') return [{ run: step(env, 'wait', at), when: 'until it stops working' }]
   // It keeps what it learned: more work for it costs less than a new harness told everything again.
   const tell: NextStep[] = canTell ? [{ run: tellStep(env, at), when: 'to give it more work in the same conversation' }] : []
@@ -1483,7 +1483,7 @@ function pushedBy(s: Setup) {
 function waitNext(state: string, run: { read: string; again: string; list: string }, sentence?: string): NextStep[] {
   switch (state) {
     case 'idle': return [{ run: run.read, when: 'to read its answer' }]
-    case 'needs-input': return [{ tell: "tell the person (it waits on a question or a permission), or answer it with harness keys from any harness of your account." }]
+    case 'needs-input': return [{ tell: "tell the person (it waits on a question or a permission), or answer it with harness keys." }]
     case 'held': return [{ tell: `tell the person: ${sentence}` }]
     case 'timeout': case 'installing': case 'starting': return [{ run: run.again, when: 'to keep waiting' }]
     case 'stopped': return [{ run: run.read, when: 'its answer is kept' }]
@@ -1698,7 +1698,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         if (r.state === 'closed') { s.out(`${r.name}: closed (you closed it)`); continue }
         const read = step(s.env, 'show', onAway(addressOf({ machineId: '', agentId: r.id, name: r.name, engine: '' }), away))
         const next = r.state === 'idle' ? `read it: ${read}`
-          : r.state === 'needs-input' ? "it waits on a question or a permission; tell the person, or answer it with harness keys from any harness of your account"
+          : r.state === 'needs-input' ? "it waits on a question or a permission; tell the person, or answer it with harness keys"
           : r.state === 'held' ? `${r.namedState} Only the person can fix this.`
           : r.state === 'timeout' && r.backgroundCommands ? `${backgroundSaid(r.backgroundCommands)}; wait again or read it: ${read}`
           // Recovering by itself (a live view rebuilding): what it says replaces "still working".
