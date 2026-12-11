@@ -1,6 +1,7 @@
 """The planner, the CI gate scripts and their tests import only the standard library and their own named modules: no
 module under scripts/ takes a standard library name, CI runs scripts/ only as `python3 -I <file>`, and runs these tests
 through scripts/tests/run_tests.py, which puts this folder after the standard library."""
+import bisect
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,6 @@ import pkgutil
 import posixpath
 import py_compile
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -16,8 +16,6 @@ import sysconfig
 import tempfile
 import textwrap
 import unittest
-
-from test_cli_e2e_workflow import jobs
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 CI = SCRIPTS.parent / ".github/workflows/ci.yml"
@@ -101,95 +99,418 @@ class TrackedFileTests(unittest.TestCase):
         self.assertIn("usage:", run.stdout)
 
 
-def steps(workflow):
-    """Each step of a workflow's jobs that runs a script: (job, its working folder from the repository's root, the
-    script)."""
-    for job, text in jobs(workflow).items():
-        listed = re.search(r"(?m)^    steps:\n", text)
-        if not listed:
-            continue
-        default = re.search(r"(?m)^    defaults:\n      run:\n(?:        .*\n)*?"
-                            r"        working-directory: (.+)\n", text)
-        for step in re.split(r"(?m)^      - ", text[listed.end():])[1:]:
-            step = "        " + step
-            run = re.search(r"(?m)^        run: *(.*)\n((?:(?: {10,}.*)?\n)*)", step)
-            if not run:
-                continue
-            folder = re.search(r"(?m)^        working-directory: (.+)$", step) or default
-            style, block = run.group(1).strip(), textwrap.dedent(run.group(2))
-            # A folded block (>) is one line, a literal one (|) keeps its lines, and a plain value is the line itself.
-            script = {">": block.replace("\n", " "), "|": block}.get(style[:1], style)
-            yield job, posixpath.normpath(folder.group(1) if folder else "."), script.replace("\\\n", " ")
+class Flow(str):
+    """A flow collection, [...] or {...}, kept as its text."""
 
 
-PYTHON = re.compile(r"(?<![\w.-])python3?(?=[ \t])")
-WORKSPACE = re.compile(r"^\$(?:GITHUB_WORKSPACE|\{GITHUB_WORKSPACE\})/")
+class Key(str):
+    """A mapping's key, which knows its line."""
+
+    def __new__(cls, text, line):
+        key = super().__new__(cls, text)
+        key.line = line
+        return key
 
 
-def arguments(rest):
-    """The words of a command line up to its first shell operator."""
-    lexer = shlex.shlex(rest, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    try:
-        words = list(lexer)
-    except ValueError:  # A quote the line does not close: its words, unquoted.
-        words = rest.split()
-    return words[:next((i for i, word in enumerate(words) if set(word) <= set("();<>|&")), len(words))]
+ESCAPES = {"0": "\0", "a": "\a", "b": "\b", "t": "\t", "\t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r",
+           "e": "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", "N": "\x85", "_": "\xa0", "L": "\u2028",
+           "P": "\u2029"}
+QUOTED = {"'": re.compile(r"'((?:[^']|'')*)'"), '"': re.compile(r'"((?:[^"\\]|\\[\s\S])*)"')}
+# A quoted scalar's line breaks fold to a space, or to one line break fewer than its empty lines; a double-quoted one's
+# escapes, an escaped line break among them, are read too.
+BREAK = r"[ \t]*\n[ \t]*(?:\n[ \t]*)*"
+ESCAPE = r"\\(?:\n[ \t]*|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)"
+FOLDS = {"'": re.compile(BREAK), '"': re.compile(f"{ESCAPE}|{BREAK}")}
 
 
-def interpreter(words):
-    """python3's one-letter options, and the file it runs: None for -c, -m or standard input."""
-    options, words = "", iter(words)
-    for word in words:
-        if word == "-" or not word.startswith("-"):
-            return options, None if word == "-" else word
-        for index, letter in enumerate(word[1:] if not word.startswith("--") else ""):
-            if letter in "cm":
-                return options, None
-            if letter in "WX":
-                if index == len(word) - 2:
-                    next(words, None)
+def read_yaml(source):
+    """A workflow's YAML: block mappings (dicts keyed by Key), sequences (lists), scalars (str) and flow collections
+    (Flow). Raises ValueError for what it does not read: indenting tabs, anchors, aliases, tags, complex
+    keys and a second document."""
+    lines = source.split("\n")
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line) + 1)
+
+    def fail(number, why):
+        raise ValueError(f"line {number + 1}: {why}")
+
+    def indent(number):
+        if lines[number].lstrip(" ").startswith("\t"):
+            fail(number, "a tab indents it")
+        return len(lines[number]) - len(lines[number].lstrip(" "))
+
+    def significant(number):
+        while number < len(lines) and (not lines[number].strip() or lines[number].lstrip().startswith("#")):
+            number += 1
+        return number
+
+    def item(number, column):
+        rest = lines[number][column:]
+        return rest == "-" or rest.startswith(("- ", "-\t"))
+
+    def key(number, column):
+        """The key at the column and the column its value starts at, or None."""
+        rest = lines[number][column:]
+        if rest[:1] in QUOTED:
+            name, (end, after) = quoted(number, column)
+            match = end == number and re.match(r"[ \t]*:(?=[ \t]|$)", lines[number][after:])
+            return match and (Key(name, number), after + match.end())
+        match = re.match(r"([^\s#'\"{}\[\],&*!|>%@`?][^#]*?)[ \t]*:(?=[ \t]|$)", rest)
+        return match and (Key(match.group(1), number), column + match.end())
+
+    def node(number, column, parent):
+        if item(number, column):
+            return sequence(number, column)
+        if key(number, column):
+            return mapping(number, column)
+        return scalar(number, column, parent)
+
+    def sequence(number, column):
+        found = []
+        while True:
+            body = lines[number][column + 1:].lstrip(" \t")
+            if not body or body.startswith("#"):
+                entry, number = below(number, column, False)
+            else:
+                entry, number = node(number, len(lines[number]) - len(body), column)
+            found.append(entry)
+            number = significant(number)
+            if number < len(lines) and indent(number) > column:
+                fail(number, "indented more than the sequence before it")
+            if number >= len(lines) or indent(number) < column or not item(number, column):
+                return found, number
+
+    def mapping(number, column):
+        found = {}
+        while True:
+            entry = key(number, column)
+            if not entry:
+                fail(number, "not a key")
+            name, start = entry
+            if name in found:
+                fail(number, f"{name} again")
+            body = lines[number][start:].lstrip(" \t")
+            if not body or body.startswith("#"):
+                found[name], number = below(number, column, True)
+            else:
+                found[name], number = scalar(number, len(lines[number]) - len(body), column)
+            number = significant(number)
+            if number < len(lines) and indent(number) > column:
+                fail(number, "indented more than the mapping before it")
+            if number >= len(lines) or indent(number) < column or item(number, column):
+                return found, number
+
+    def below(number, column, compact):
+        """The block node on the lines below a key or an item at the column (compact: a key, whose sequence may start
+        at its own column), or nothing."""
+        following = significant(number + 1)
+        if following < len(lines):
+            depth = indent(following)
+            if depth > column or (compact and depth == column and item(following, depth)):
+                return node(following, depth, column)
+        return None, number + 1
+
+    def scalar(number, start, parent):
+        """The scalar or flow collection from the column start, whose lines go on while indented past parent."""
+        body = lines[number][start:]
+        if body[0] in "|>":
+            return block(number, body, parent)
+        if body[0] in QUOTED:
+            found, (end, after) = quoted(number, start)
+            close(end, after)
+            return found, end + 1
+        if body[0] in "[{":
+            return flow(number, start)
+        if body[0] in "&*!%@`" or body.startswith(("? ", ": ")):
+            fail(number, f"{body[0]} is not read here")
+        parts, following = [body], number + 1
+        while following < len(lines) and not (lines[following].strip() and (
+                indent(following) <= parent or lines[following].lstrip().startswith("#"))):
+            parts.append(lines[following])
+            following += 1
+        parts = [re.split(r"[ \t]#", part, maxsplit=1)[0].strip() for part in parts]
+        return re.sub(r"\n(\n*)", lambda match: match.group(1) or " ", "\n".join(parts).rstrip("\n")), following
+
+    def close(number, column):
+        rest = lines[number][column:].strip()
+        if rest and not rest.startswith("#"):
+            fail(number, f"{rest} follows a value")
+
+    def block(number, header, parent):
+        match = re.fullmatch(r"([|>])([1-9][+-]?|[+-][1-9]?)?[ \t]*(?:#.*)?", header)
+        if not match:
+            fail(number, "not a block scalar's header")
+        explicit = re.sub(r"[+-]", "", match.group(2) or "")
+        depth = parent + int(explicit) if explicit else None
+        found, following = [], number + 1
+        while following < len(lines):
+            line = lines[following]
+            spaces = len(line) - len(line.lstrip(" "))
+            if line.strip() and depth is None:
+                if spaces <= parent:
+                    break
+                depth = spaces
+            if line.strip() and spaces < depth:
+                if spaces > parent:
+                    fail(following, "indented less than its block scalar")
                 break
-            options += letter
-    return options, None
+            found.append(line[depth or 0:] if line.strip() else "")
+            following += 1
+        kept = 0
+        while found and not found[-1]:
+            found.pop()
+            kept += 1
+        text, previous, empty = "", None, 0
+        for line in found:
+            if not line:
+                empty += 1
+                continue
+            # A folded block joins two lines, neither indented further, with a space, or with its empty lines between.
+            folds = match.group(1) == ">" and previous is not None and previous[0] not in " \t" and line[0] not in " \t"
+            text += (("\n" * empty or " ") if folds else "\n" * (empty + (previous is not None))) + line
+            previous, empty = line, 0
+        # Chomping: - drops the final line breaks, + keeps them all, and no indicator keeps one.
+        chomp = re.sub(r"[1-9]", "", match.group(2) or "")
+        return text + {"-": "", "+": "\n" * (bool(found) + kept)}.get(chomp, "\n" * bool(found)), following
+
+    def quoted(number, start):
+        """A quoted scalar from the column start: its value, and the line and column after its closing quote."""
+        offset = offsets[number] + start
+        quote = source[offset]
+        match = QUOTED[quote].match(source, offset)
+        if not match:
+            fail(number, "a quoted value that does not end")
+
+        def fold(part):
+            text = part.group()
+            if text[0] != "\\":
+                return "\n" * (text.count("\n") - 1) or " "
+            escape = text[1:]
+            if escape[0] == "\n":
+                return ""
+            if escape[0] in "xuU" and len(escape) > 1:
+                return chr(int(escape[1:], 16))
+            if escape not in ESCAPES:
+                fail(number, f"an escape it does not read: \\{escape}")
+            return ESCAPES[escape]
+
+        found = FOLDS[quote].sub(fold, match.group(1))
+        end = bisect.bisect_right(offsets, match.end()) - 1
+        return found.replace("''", "'") if quote == "'" else found, (end, match.end() - offsets[end])
+
+    def flow(number, start):
+        depth, column, first, quote = 0, start, number, None
+        while number < len(lines):
+            line = lines[number]
+            while column < len(line):
+                char = line[column]
+                if quote:
+                    if char == "\\" and quote == '"':
+                        column += 1
+                    elif char == quote:
+                        quote = None
+                elif char in QUOTED:
+                    quote = char
+                elif char in "[{":
+                    depth += 1
+                elif char in "]}":
+                    depth -= 1
+                    if not depth:
+                        close(number, column + 1)
+                        return Flow(source[offsets[first] + start:offsets[number] + column + 1]), number + 1
+                elif char == "#" and line[column - 1:column] in ("", " ", "\t"):
+                    break
+                column += 1
+            number, column = number + 1, 0
+        fail(first, "a flow collection that does not end")
+
+    first = significant(0)
+    if first < len(lines) and lines[first].rstrip() == "---":
+        first = significant(first + 1)
+    if first >= len(lines):
+        return {}
+    if indent(first):
+        fail(first, "the document does not start at the first column")
+    tree, end = node(first, 0, -1)
+    if significant(end) < len(lines):
+        fail(significant(end), "follows the document")
+    return tree
 
 
-def python_runs(workflow):
-    """Each python3 run of a workflow: (job, the command, its one-letter options, the file it runs from the repository's
-    root or None, and the places it reaches there: its working folder and the paths it names)."""
-    for job, folder, script in steps(workflow):
-        for line in script.splitlines():
-            for match in PYTHON.finditer(line):
-                words = arguments(line[match.end():])
-                options, file = interpreter(words)
-                places = [folder] + [place(folder, word) for word in words if not word.startswith("-")]
-                yield job, line[match.start():].strip(), options, file and place(folder, file), places
+# The folder whose Python CI runs only as `python3 -I <file>`.
+GUARDED = "scripts"
+PYTHON = re.compile(r"(?<![\w-])python[0-9.]*(?![\w-])")
+# A run key, in block or flow style.
+RUN_KEY = re.compile(r"""^(?:[ \t]*-)*[ \t]*["']?run["']?[ \t]*:(?:[ \t]|$)|[{,][ \t]*["']?run["']?[ \t]*:""")
+# After a change of folder, a relative path may start anywhere.
+MOVES = re.compile(r"(?<![\w-])(?:cd|pushd|popd|chdir|Set-Location|Push-Location|Pop-Location)(?![\w-])")
+# A shell word, its quotes and escapes included (an unclosed quote runs to the line's end), or an operator.
+WORD = re.compile(r"""(?:[^\s'"\\;&|()`]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+|['"].*|(?P<operator>[;&|()`]+)""")
+PATH = re.compile(r"""[^\s'"`;&|()<>=,@]+""")
+# A command inside a quoted word: it runs before the command the word is given to.
+SUBSTITUTION = re.compile(r"\$\(|`")
+# What a step's expressions and variables name: the checkout's root, or somewhere unknown.
+ROOT, UNKNOWN = "\0root", "\0unknown"
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+VARIABLE = re.compile(r"\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%")
 
 
-def place(folder, word):
-    """A path a command names, from the repository's root."""
-    rooted = WORKSPACE.sub("", word)
-    return posixpath.normpath(rooted if rooted != word else posixpath.join(folder, word))
+def expand(text, env):
+    """The text with ROOT for what names the checkout's root and UNKNOWN for any other expression or variable; a
+    variable of the step's env that holds the root is the root."""
+    def expression(match):
+        return ROOT if re.sub(r"\s", "", match.group(1)) == "github.workspace" else UNKNOWN
+
+    def variable(match):
+        name = next(group for group in match.groups() if group)
+        held = EXPRESSION.sub(expression, str(env.get(name) or "")).strip()
+        return ROOT if name == "GITHUB_WORKSPACE" or held == ROOT else UNKNOWN
+
+    return VARIABLE.sub(variable, EXPRESSION.sub(expression, text))
 
 
-def within(places, folder):
-    return any(path == folder or path.startswith(folder + "/") for path in places)
+def unquoted(text):
+    return re.sub(r"""['"]""", "", text)
 
 
-def unisolated(workflow):
-    """The python3 runs that reach scripts/ but not as `python3 -I <file>`, or reach scripts/tests/ through a file other
-    than its runner: (job, command)."""
-    return [(job, command) for job, command, options, file, places in python_runs(workflow)
-            if within(places, "scripts")
-            and ("I" not in options or file is None or (within(places, "scripts/tests") and file != RUNNER))]
+def place(word, folder):
+    """Where a path a step names is, from the repository's root; None if it may start anywhere (folder None: the step's
+    folder is unknown, or the step changes folder)."""
+    word = word.replace("\\", "/")
+    if word.startswith(ROOT):
+        path = word[len(ROOT):].lstrip("/")
+    elif folder is None or word.startswith(("/", "~")):
+        return None
+    else:
+        path = posixpath.join(folder, word)
+    path = posixpath.normpath(path)
+    return None if "\0" in path or "$" in path or path == ".." or path.startswith("../") else path
+
+
+def within(path, folder):
+    return path is not None and (path == folder or path.startswith(folder + "/"))
+
+
+def reaches(text, folder, moved):
+    """Whether a step may name the GUARDED folder: its folder is in it or unknown, or it names a path into it, or a
+    path through a folder of its name from somewhere unknown (moved: the step changes folder)."""
+    if folder is None or within(folder, GUARDED):
+        return True
+    for word in PATH.findall(unquoted(text)):
+        path = place(word, None if moved else folder)
+        if within(path, GUARDED) or (path is None and GUARDED in word.replace("\\", "/").split("/")):
+            return True
+    return False
+
+
+def names_a_script(text, folder):
+    """Whether the text names a .py file that may be in the GUARDED folder."""
+    paths = [place(word, folder) for word in PATH.findall(unquoted(text)) if word.endswith(".py")]
+    return any(path is None or within(path, GUARDED) for path in paths)
+
+
+def commands(line):
+    """A shell line's simple commands, comments included: lists of words, their quotes and escapes kept."""
+    found = [[]]
+    for match in WORD.finditer(line):
+        if match.group("operator"):
+            found.append([])
+        else:
+            found[-1].append(match.group())
+    return [command for command in found if command]
+
+
+def isolated(command, folder):
+    """`python3 -I <file>`, the file in the GUARDED folder and, in scripts/tests/, the runner, and no command in its
+    words."""
+    if command[0] not in ("python3", "python") or command[1:2] != ["-I"] or len(command) < 3:
+        return False
+    path = place(unquoted(command[2]), folder)
+    return (within(path, GUARDED) and path.endswith(".py") and (path == RUNNER or not within(path, "scripts/tests"))
+            and not any(SUBSTITUTION.search(word) for word in command[3:]))
+
+
+def entries(value):
+    """A mapping's entries; an expression or a flow collection in its place is one entry, its text."""
+    return dict(value) if isinstance(value, dict) else {"": value} if value else {}
+
+
+def defaults(node, read):
+    """A workflow's or a job's defaults.run; read gets its key's line."""
+    found = node.get("defaults") or {}
+    if not isinstance(found, dict) or not isinstance(found.get("run") or {}, dict):
+        raise ValueError(f"defaults it does not read: {found}")
+    read.update(key.line for key in found if key == "run")
+    return found.get("run") or {}
+
+
+def check(step, settings, env):
+    """Whether a step reaches the GUARDED folder, and what in it runs Python there other than as `python3 -I <file>`.
+    Each line counts alone: a command a line continues is checked from its own line on."""
+    if "run" not in step:
+        return False, []
+    env = {**env, **entries(step.get("env"))}
+    values = {name: expand(str(value or ""), env) for name, value in env.items()}
+    folder = place(expand(str(step.get("working-directory") or settings.get("working-directory") or "."), env), ".")
+    run = str(step["run"] or "")
+    script = expand(run, env)
+    moved = bool(MOVES.search(script))
+    if not reaches("\n".join([script, *values.values()]), folder, moved):
+        return False, []
+    if moved:
+        folder = None
+    found = [f"{name}: {env[name]}" for name, value in values.items()
+             if PYTHON.search(value) or names_a_script(value, folder)]
+    shell = str(step.get("shell") or settings.get("shell") or "")
+    if PYTHON.search(shell):
+        return True, found + [f"shell: {shell}"]
+    for line in run.split("\n"):
+        if any(not isolated(command, folder)
+               and (any(PYTHON.search(word) for word in command) or names_a_script(" ".join(command), folder))
+               for command in commands(expand(line, env))):
+            found.append(line.strip())
+    return True, found
+
+
+def checked_steps(source):
+    """Each step of a workflow: (job, whether it reaches the GUARDED folder, what in it runs Python there other than as
+    `python3 -I <file>`). Raises ValueError for a run key of the workflow it did not read."""
+    tree = read_yaml(source)
+    jobs = tree.get("jobs") if isinstance(tree, dict) else None
+    if not isinstance(jobs, dict):
+        raise ValueError("no jobs it reads")
+    read = set()
+    top, env = defaults(tree, read), entries(tree.get("env"))
+    found = []
+    for job, body in jobs.items():
+        steps = (body.get("steps") or []) if isinstance(body, dict) else None
+        if not isinstance(steps, list):
+            raise ValueError(f"{job}'s steps are not read")
+        settings = {**top, **defaults(body, read)}
+        for step in steps:
+            if not isinstance(step, dict):
+                raise ValueError(f"a step of {job} is not read: {step}")
+            read.update(key.line for key in step if key == "run")
+            found.append((job, *check(step, settings, {**env, **entries(body.get("env"))})))
+    keys = {number for number, line in enumerate(source.split("\n"))
+            if not line.lstrip().startswith("#") and RUN_KEY.search(line)}
+    if keys - read:
+        raise ValueError(f"no step reads the run keys on lines {sorted(number + 1 for number in keys - read)}")
+    return found
+
+
+def unisolated(source):
+    """What runs Python in the GUARDED folder other than as `python3 -I <file>`: (job, its line or setting)."""
+    return [(job, problem) for job, _, problems in checked_steps(source) for problem in problems]
 
 
 class WorkflowTests(unittest.TestCase):
     def test_ci_runs_scripts_isolated_and_their_tests_through_the_runner(self):
-        workflow = CI.read_text()
-        reaching = {job for job, _, _, _, places in python_runs(workflow) if within(places, "scripts")}
+        checked = checked_steps(CI.read_text())
+        reaching = {job for job, reached, _ in checked if reached}
         self.assertLessEqual({"plan", "process-checks", "required", "cross-read-scan", "desktop-tests"}, reaching)
-        self.assertEqual(unisolated(workflow), [])
+        self.assertEqual([(job, problem) for job, _, problems in checked for problem in problems], [])
 
     def test_a_step_that_runs_scripts_any_other_way_is_found(self):
         workflow = textwrap.dedent("""\
@@ -304,6 +625,7 @@ class WorkflowTests(unittest.TestCase):
             ("reach", "python3 -I -c \"import runpy; runpy.run_path('scripts/gate.py')\""),
             ("reach", "python3 - <<'PY'"),
             ("reach", "runpy.run_path('scripts/gate.py')"),
+            ("reach", "GATE: scripts/gate.py"),
             ("reach", 'python3 -I "$GATE"'),
             ("reach", "PY: python3"),
             ("reach", "$PY -I scripts/gate.py"),
