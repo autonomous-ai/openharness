@@ -7,9 +7,6 @@ import { assertCoreSpecsCurrent } from './src/testing/coreSpecs.js'
 import base from './vitest.config.js'
 
 const cliDir = fileURLToPath(new URL('.', import.meta.url))
-// Here, as the config loads: a stale spec list stops the gate before vitest starts, with only the fix's message. A
-// global setup's throw came last, after vitest's coverage of no specs, some 3,200 lines (#5200).
-assertCoreSpecsCurrent(join(cliDir, 'src'))
 const { specs, files, thresholds, baseline } = coreGate(cliDir)
 
 /** Every file the daemon core's process loads (src/architecture.coreFiles.txt), with the specs that guard them
@@ -18,6 +15,10 @@ const { specs, files, thresholds, baseline } = coreGate(cliDir)
  *  which the gate's reporter, not a threshold, holds to their uncovered counts (#4903). There is no global threshold: vitest holds every measured
  *  file to it, baselined ones too, so a percentage would fail them; each 100% is a per-file threshold on a glob. */
 export default defineConfig({
+  // A stale spec list stops the gate as vitest starts, with only the fix's message: a global setup's throw came last,
+  // after vitest's coverage of no specs, some 3,200 lines. A hook, not a call as this file loads: coreGate.spec.ts and
+  // coreGateReporter.spec.ts import it, and each paid the check's parse of every spec, some 3 s (#5200).
+  plugins: [{ name: 'core-specs-current', config: () => assertCoreSpecsCurrent(join(cliDir, 'src')) }],
   test: {
     ...base.test,
     include: ['src/core/**/*.spec.ts', 'src/services/**/*.spec.ts', ...specs],
