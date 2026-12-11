@@ -225,8 +225,8 @@ proto:1}`, and one with the same `boot` with nothing. `ping` is answered by `{t:
 | host → Eye | `eye.queue {next:[{agent, lab}]}` | who waits (≤ 4) |
 | host → Eye | `eye.show {agent, text}` | the agent's line (printable ASCII, ✓ and ✗; ≤ 60 characters) |
 | Eye → host | `eye.frame.begin {ask, bytes, sha256, w, h, mime}`, `Img` frames, `eye.frame.end {ask}` | the image |
-| Eye → host | `eye.sound.begin {ask, bytes, sha256, rate, bits, ch}`, `Pcm` frames, `eye.sound.end {ask}` | the sound |
-| Eye → host | `eye.fail {ask, why:'dark'\|'empty'\|'blurry'\|'covered'\|'off'\|'busy'}` | why there is none |
+| Eye → host | `eye.sound.begin {ask, bytes, rate, bits, ch}`, `Pcm` frames as it records, `eye.sound.end {ask, sha256}` | the sound |
+| Eye → host | `eye.fail {ask, why:'dark'\|'empty'\|'blurry'\|'covered'\|'off'\|'busy'\|'frame'}` | why there is none |
 | Eye → host | `eye.state {lens:'clear'\|'covered'\|'unknown', aimed, on}` | right after `welcome`, then on each change. The camera has no power at rest, so `lens` is what the last look or Aim saw, and `unknown` before the first |
 
 The host's whole vocabulary is `welcome`, `ping`, `eye.look`, `eye.close`, `eye.queue` and `eye.show`. `eye.ask`,
