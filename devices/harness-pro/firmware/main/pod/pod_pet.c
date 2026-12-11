@@ -516,18 +516,19 @@ void pod_pet_draw_on(ht_scene_t *s, int x, int y, int side, const char *engine, 
 
 // ---- snow -----------------------------------------------------------------------------------------------
 
-// The #5140 mockup's snow: a fixed set of flakes, each falling SNOW_FALL px over SNOW_MS (about 45 px a second, a whole number of
-// beats) with a small sway (two swings a fall), then starting over where it began; most are big (2 x 2 cells) in mid-fall, every one
-// is small (1 cell) as it comes and goes. Cells of 2 px, the 2x pets' own grid. The positions come from a fixed LCG seed, so the same
-// clock draws the same flakes on every device.
-enum { SNOW_MS = 60 * POD_PH_ANIM_MS, SNOW_FALL = 180, SNOW_SWAY = 5, SNOW_CELL = 2 };
+// The #5140 mockup's snow: a fixed set of flakes, each falling SNOW_FALL px over SNOW_MS (about 45 px a second, 20 steps) with a small
+// sway (two swings a fall), then starting over where it began; most are big (2 x 2 cells) in mid-fall, every one is small (1 cell) as it
+// comes and goes. Cells of 2 px, the 2x pets' own grid. The positions come from a fixed LCG seed, so the same clock draws the same flakes
+// on every device. It steps every SNOW_STEP_MS (3 beats, 198 ms, as the asleep Claude's 200 ms and on the beat grid the room's wake keeps
+// to, so a step costs no extra wake): ~5 redraws a second for the snow, not the beat's 15; a flake falls 9 px a step.
+enum { SNOW_STEP_MS = 3 * POD_PH_ANIM_MS, SNOW_MS = 20 * SNOW_STEP_MS, SNOW_FALL = 180, SNOW_SWAY = 5, SNOW_CELL = 2 };
 static float snow_rand(uint32_t *seed) { *seed = *seed * 1664525u + 1013904223u; return (float)(*seed >> 8) / 16777216.0f; }
 void pod_pet_snow(ht_scene_t *s, int x, int y, int side, uint32_t clock_ms)
 {
     if (!s_xmas) return;
     const int box = 2 * side;
     x -= side / 2; y -= side / 2;
-    const uint32_t t = (clock_ms - clock_ms % POD_PH_ANIM_MS) % SNOW_MS;   // moves on the beat
+    const uint32_t t = (clock_ms - clock_ms % SNOW_STEP_MS) % SNOW_MS;   // moves on its step
     const uint16_t white = ht_rgb(0xF6F3EE);
     uint32_t seed = 5141u;
     for (int i = 0; i < POD_SNOW_FLAKES; i++) {
@@ -542,4 +543,4 @@ void pod_pet_snow(ht_scene_t *s, int x, int y, int side, uint32_t clock_ms)
         ht_pro_rect(s, x + fx_px, y + fy_px, d, d, 0, white);
     }
 }
-uint32_t pod_pet_snow_next_ms(uint32_t clock_ms) { return s_xmas ? POD_PH_ANIM_MS - clock_ms % POD_PH_ANIM_MS : UINT32_MAX; }
+uint32_t pod_pet_snow_next_ms(uint32_t clock_ms) { return s_xmas ? SNOW_STEP_MS - clock_ms % SNOW_STEP_MS : UINT32_MAX; }
