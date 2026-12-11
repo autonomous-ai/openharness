@@ -302,6 +302,45 @@ static void shutter(void)
     CHECK(glow[0] < luma(ht_rgb(0xffffff)));   // soft: never a full white
 }
 
+// The PM's term: the screen names the asker and lab for the whole capture, the shutter included. In every shutter
+// frame the header (the asker line, the engine under it, the red dot) is drawn after the flash in its normal ink, on
+// black: no run drawn before it under its box is lit, so the flash never washes it out. The red ring and the dot's halo
+// are the signal's own, drawn with it.
+static void shutter_keeps_header_readable(void)
+{
+    static const uint32_t after[] = {0, 60, 120, 200, 280};
+    for (size_t i = 0; i < sizeof after / sizeof after[0]; i++) {
+        view(EYE_SCR_LOOKING);
+        V.frame = frame;
+        V.shot_ms = 1000;
+        build(1000 + after[i]);
+        int flash = -1;   // the flash: the first lit plain rect
+        for (int r = 0; r < S.count && flash < 0; r++)
+            if (S.runs[r].pro_kind == K_RECT && S.runs[r].fg) flash = r;
+        CHECK(flash >= 0);
+        const ht_run_t *head[3] = {text("Builder08 \xc2\xb7 Anthropic is looking"), text("Claude Code"),
+                                   kind_in(K_RECT_AA, ht_pro_over(red(), 0, 56))};
+        const uint16_t ink[3] = {ht_rgb(0xf5f5f7), ht_rgb(0x8e8e93), ht_pro_over(red(), 0, 56)};
+        const ht_run_t *dot = kind_in(K_RECT_AA, red());
+        CHECK(dot && head[2] && dot > head[2]);
+        for (int k = 0; k < 3; k++) {
+            CHECK(head[k] && head[k]->fg == ink[k] && head[k] - S.runs > flash);
+            ht_rect_t b = ht_run_bounds(head[k]);
+            for (const ht_run_t *r = S.runs; r < head[k]; r++) {
+                if (r->pro_kind == POD_ARC && r->fg == red()) continue;
+                ht_rect_t o = ht_run_bounds(r);
+                bool overlap = o.x < b.x + b.w && b.x < o.x + o.w && o.y < b.y + b.h && b.y < o.y + o.h;
+                if (overlap && r->fg) fprintf(stderr, "shutter@%u: run %d is lit under \"%s\"\n", (unsigned)after[i],
+                                              (int)(r - S.runs), head[k]->pro_kind == K_TEXT ? head[k]->text : "dot");
+                CHECK(!overlap || !r->fg);
+            }
+        }
+        raster();
+        const ht_run_t *who = head[0];
+        CHECK(at(who->x - 3, who->y + who->pro_height / 2) == 0);   // beside the asker line: the glass's black
+    }
+}
+
 // The level wave (10 bars of 7 px in the accent, 96 px at most, in the box from y 132) and the seconds left in ey_30.
 static void listening_wave_and_count(void)
 {
@@ -332,6 +371,7 @@ int main(void)
     long_names_stay_on_glass();
     frame_drawn_whole();
     shutter();
+    shutter_keeps_header_readable();
     listening_wave_and_count();
     printf("test_eye_screens: %d checks passed\n", checks);
     return 0;
