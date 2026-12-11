@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -477,6 +478,18 @@ class LocalRunTests(GitFixture, unittest.TestCase):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         self.marker = Path(outside.name) / "marker"
+        # The CLI's checks refuse a Node CI does not run, so each run gets a fake node of CI's version, not the machine's.
+        self.node_bin = Path(outside.name) / "node-bin"
+        self.node("v24.22.2")
+        path = mock.patch.dict(os.environ, PATH=f"{self.node_bin}{os.pathsep}{os.environ['PATH']}")
+        path.start()
+        self.addCleanup(path.stop)
+
+    def node(self, version):
+        """Makes the fake node on PATH report version."""
+        self.node_bin.mkdir(exist_ok=True)
+        (self.node_bin / "node").write_text(f"#!{sys.executable}\nprint({version!r})\n")
+        (self.node_bin / "node").chmod(0o755)
 
     def change(self, *areas):
         for area in areas:
@@ -599,6 +612,39 @@ class LocalRunTests(GitFixture, unittest.TestCase):
             code = checks.run(self.root, self.base, out, err)
         self.assertEqual((code, out.getvalue(), err.getvalue()),
                          (1, "", "Local checks not run: cli-core needs macos; this is linux.\n"))
+
+    # A Homebrew Node first on PATH (v26 on the MacBook) ran test:core, where two specs fail on every run (#5170).
+    def test_the_cli_checks_are_refused_on_a_node_ci_does_not_run(self):
+        self.change("a")
+        node = self.node_bin / "node"
+        self.node("v26.8.1")
+        self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
+                         (1, "", f"Local checks not run: node v26.8.1 at {node} is not Node 22 or 24, which CI runs"
+                                 " the CLI on; put the pinned Node's bin first on PATH.\n"))
+        self.assertFalse(self.marker.exists())
+        for version in ("v22.23.5", "v24.22.2"):
+            with self.subTest(version=version):
+                self.node(version)
+                code, out, err = self.run_checks({"fake-a": fake("pass 2")})
+                self.assertEqual((code, json.loads(checks.FENCE.findall(out)[0])[0]["passed"]), (0, 2), err)
+
+    def test_the_cli_checks_are_refused_without_node(self):
+        self.change("a")
+        tools = self.marker.parent / "git-only"
+        tools.mkdir()
+        (tools / "git").symlink_to(shutil.which("git"))
+        with mock.patch.dict(os.environ, PATH=str(tools)):
+            self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
+                             (1, "", "Local checks not run: the CLI's checks need node on PATH; put the pinned Node's"
+                                     " bin first on PATH.\n"))
+        self.assertFalse(self.marker.exists())
+
+    def test_a_check_outside_the_cli_runs_on_any_node(self):
+        self.change("a")
+        self.node("v26.8.1")
+        outside = dict(fake("pass 3"), command=f'"{sys.executable}" cli/fake.py pass 3', cwd=".")
+        code, out, err = self.run_checks({"fake-a": outside})
+        self.assertEqual((code, json.loads(checks.FENCE.findall(out)[0])[0]["passed"]), (0, 3), err)
 
     def test_a_run_that_moves_head_or_dirties_the_tree_is_void(self):
         self.change("a")
