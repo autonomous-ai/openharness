@@ -36,14 +36,15 @@ int ph_room_pet(ht_scene_t *s, const pod_model_t *m, const pod_agent_t *a, pod_s
 }
 
 // A thought bubble whose bottom sits above the head at (hx, head_top), with its two dots trailing to it. `hat`: in season, the holiday
-// art's reach ({0, 0} for none). Where it rises over the ink block, head_top is its top: a bubble held at the top of the glass whose dots
-// would land on it is one row (cut with the ellipsis), and if its dots still would, they trail beside it. Out of season nothing changes.
+// art's reach ({0, 0} for none). Where it rises over the ink block, head_top is its top: a bubble held at the top of the glass that, with
+// its dots, would reach the hat is one row (cut with the ellipsis), and if its dots still would, they trail beside it. Out of season
+// nothing changes.
 static void thought(ht_scene_t *s, const char *text, const ht_pro_font_t *font, int bx, int w, int max_rows, int hx, int head_top, pod_xmas_reach_t hat)
 {
     const int hat_left = hat.rise > 0 ? hat.left : 0;   // a hat inside the ink block (Claude's toque) is where today's art was
     int h_est = ph_bubble_height(font, w, text, max_rows, false);   // placed by the bubble's own wrapping
     int by = head_top - 90 - h_est;
-    if (hat_left && max_rows > 1 && (by < BUBBLE_TOP ? BUBBLE_TOP : by) + h_est + 56 > head_top) {   // with its dots, onto the hat
+    if (hat_left && max_rows > 1 && (by < BUBBLE_TOP ? BUBBLE_TOP : by) + h_est + 56 > head_top) {   // the bubble or its dots would reach the hat
         max_rows = 1;
         h_est = ph_bubble_height(font, w, text, max_rows, false);
         by = head_top - 90 - h_est;
