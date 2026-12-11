@@ -24,6 +24,7 @@ idf_component_register(
         "${PRO_FW}/main/display/terminal.c"
         "${PRO_FW}/main/display/pro_canvas.c"
         "${PRO_FW}/main/pod/pod_draw.c"
+        "${PRO_FW}/main/display/pro_frame.c"
     # Sources include each other from main/ ("core/eye_machine.h"), and the shared ones from their own roots.
     INCLUDE_DIRS
         "."
