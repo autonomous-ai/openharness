@@ -28,6 +28,7 @@ set(BOARD_SRCS
     "cable_scroll.c"
     "cable_json_guard.c"
     "cable_features.c"
+    "dial_clock.c"
     "last_words.c"
     "fw_update.c"
     "pet_store.c"
