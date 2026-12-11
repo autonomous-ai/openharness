@@ -2269,15 +2269,18 @@ class GitPlanTests(unittest.TestCase):
     CI_YML = ("name: CI\non:\n  pull_request:\n{note}\njobs:\n  cli-tests:\n    runs-on: ubuntu-24.04\n    steps:\n"
               "      - run: echo {step}\n")
 
-    def ci_yml_plan(self, **head):
-        """The plan of a head whose one change is to ci.yml. The base holds what a run of every suite reads: linux-e2e,
-        with no file of its own, runs the canary by its hints."""
-        values = dict(note="# The jobs.", step="base")
-        self.write(".github/workflows/ci.yml", self.CI_YML.format(**values))
+    def ci_yml_base(self):
+        """A base whose ci.yml a head then changes. It holds what a run of every suite reads: linux-e2e, with no file of
+        its own, runs the canary by its hints."""
+        self.write(".github/workflows/ci.yml", self.CI_YML.format(note="# The jobs.", step="base"))
         self.write(planner.LINUX_E2E_CANARY)
         self.hints({})
         self.base = self.commit()
-        self.write(".github/workflows/ci.yml", self.CI_YML.format(**{**values, **head}))
+
+    def ci_yml_plan(self, **head):
+        """The plan of a head whose one change is to ci.yml."""
+        self.ci_yml_base()
+        self.write(".github/workflows/ci.yml", self.CI_YML.format(**{"note": "# The jobs.", "step": "base", **head}))
         self.commit()
         return self.plan()
 
@@ -2285,12 +2288,29 @@ class GitPlanTests(unittest.TestCase):
         self.assertEqual(set(plan["suites"]), planner.SUITES)
         self.assertEqual(plan["reasons"][".github/workflows/ci.yml"], sorted(planner.SUITES))
         self.assertEqual(set(plan["required_jobs"]), {"process-checks"} | set().union(*planner.JOBS.values()))
+        # linux-e2e runs its canary, the Device suites build all four packages, windows-e2e runs x64 alone.
+        self.assertEqual(plan["e2e"]["linux_files"], [planner.LINUX_E2E_CANARY.removeprefix("cli/")])
+        self.assertEqual(plan["e2e"]["device_app_builds"], FOUR_BUILDS)
+        self.assertFalse(plan["e2e"]["windows_arm64"])
 
     def test_a_comment_in_ci_yml_runs_every_suite(self):
         self.assertEverySuite(self.ci_yml_plan(note="# The CLI's jobs."))
 
     def test_an_edit_to_one_job_in_ci_yml_runs_every_suite(self):
         self.assertEverySuite(self.ci_yml_plan(step="edited"))
+
+    def test_deleting_or_renaming_ci_yml_runs_every_suite(self):
+        # ci.yml is among the PR's paths but not its present ones.
+        self.ci_yml_base()
+        for change in (("rm", "-q", ".github/workflows/ci.yml"),
+                       ("mv", ".github/workflows/ci.yml", ".github/workflows/checks.yml")):
+            with self.subTest(change=change[0]):
+                self.git("checkout", "-q", "--detach", self.base)
+                self.git(*change)
+                self.commit()
+                plan = self.plan()
+                self.assertIn(".github/workflows/ci.yml", plan["paths"])
+                self.assertEverySuite(plan)
 
     def test_a_pr_that_leaves_ci_yml_alone_runs_what_its_paths_select(self):
         # Another workflow is no ci.yml: it and a CLI file run what select() picks for them, nothing more.
