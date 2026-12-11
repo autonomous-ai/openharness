@@ -1,23 +1,27 @@
 """The typing and scrolling scenario: its options, its checks and what its result may hold."""
 import contextlib
+import http.server
 import io
 import json
 import os
 from pathlib import Path
 import pwd
 import shlex
+import shutil
 import socket
+import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 import uuid
 
 import claude_session
 import connected_interaction
-from connected_interaction import (app_cpu_percent, check_drew, check_measure_lines, check_quiet, check_scrolled,
-                                   claude_command, content_free, display_summary, measure_lines,
-                                   parse_interaction_args, variant_name, worker_modes)
+from connected_interaction import (PanePipes, app_cpu_percent, check_drew, check_measure_lines, check_quiet,
+                                   check_scrolled, claude_command, content_free, core_probe, display_summary,
+                                   measure_lines, parse_interaction_args, tmux_panes, variant_name, worker_modes)
 import connected_run
 from interaction_results import parse_terminal_lines
 
@@ -254,13 +258,17 @@ class PreflightTest(unittest.TestCase):
         flutter = self.args('flutter')
         with patch.object(connected_run, 'validate_benchmark_bundle'), \
                 patch.object(connected_run, 'console_session_state', return_value={'screenLocked': True}), \
-                patch.object(connected_run.subprocess, 'Popen', side_effect=RuntimeError('stack held by the test')):
+                patch.object(connected_run.subprocess, 'Popen', side_effect=RuntimeError('stack held by the test')) as spawn:
             with self.assertRaisesRegex(RuntimeError, 'stack held by the test'):
                 connected_interaction.run_interaction(flutter)
+            # The scenario measures the daemon core: the stack loads its test probe.
+            self.assertIn('--core-perf=1', spawn.call_args.args[0])
+            self.assertIn('--typing-trace=1', spawn.call_args.args[0])
             result = {}
             with self.assertRaisesRegex(RuntimeError, 'stack held by the test'):
                 with connected_run.owned_fixture(flutter, result, HERE, locked_error=None):
                     pass
+            self.assertNotIn('--core-perf=1', spawn.call_args.args[0])
         self.assertTrue(result['consoleSession']['screenLocked'])
         self.assertFalse(flutter.root.with_name(flutter.root.name + '.preflight.json').exists())
 
@@ -293,6 +301,100 @@ class RpcTest(unittest.TestCase):
         done.set()
         self.assertEqual(connected_run.rpc(path, {'operation': 'type'}, timeout=5)['postedWallUs'], [1])
         thread.join(5)
+
+
+class CoreProbeTest(unittest.TestCase):
+    def serve(self):
+        """A stand-in for the core's test probe: its token, its two commands."""
+        calls = []
+
+        class Probe(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers['content-length'])))
+                calls.append((self.path, body, self.headers['x-harness-perf-token']))
+                status = 200 if self.headers['x-harness-perf-token'] == 'probe-token' else 403
+                answer = json.dumps({'pid': 41, 'label': body['label']}).encode()
+                self.send_response(status)
+                self.send_header('content-length', str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+
+            def log_message(self, *_):
+                pass
+        server = http.server.HTTPServer(('127.0.0.1', 0), Probe)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_address[1], calls
+
+    def test_the_probe_is_asked_with_its_token_and_label(self):
+        port, calls = self.serve()
+        perf = {'port': port, 'token': 'probe-token'}
+        self.assertEqual(core_probe(perf, 'start', 'typing'), {'pid': 41, 'label': 'typing'})
+        core_probe(perf, 'end', 'typing')
+        self.assertEqual(calls, [('/start', {'label': 'typing'}, 'probe-token'),
+                                 ('/end', {'label': 'typing'}, 'probe-token')])
+
+    def test_a_failed_probe_fails_the_run_by_name(self):
+        port, _ = self.serve()
+        with self.assertRaisesRegex(RuntimeError, 'the daemon core probe refused start scroll: HTTP 403'):
+            core_probe({'port': port, 'token': 'wrong'}, 'start', 'scroll')
+        with socket.socket() as closed:
+            closed.bind(('127.0.0.1', 0))
+            free = closed.getsockname()[1]
+        with self.assertRaisesRegex(RuntimeError, 'the daemon core probe failed at end typing'):
+            core_probe({'port': free, 'token': 'probe-token'}, 'end', 'typing')
+        with self.assertRaisesRegex(RuntimeError, 'the stack runs without the daemon core probe'):
+            core_probe(None, 'start', 'typing')
+
+
+class PanePipesTest(unittest.TestCase):
+    def test_every_pane_but_pane_1_is_found_by_its_workers_pid(self):
+        listing = '%0 100 0\n%1 201 1\n%2 202 0\n%3 203 0\n'  # %0: the keeper's shell; %1: pane 1, piped
+        self.assertEqual(tmux_panes(listing, {202: 1, 203: 2}), {'%2': 1, '%3': 2})
+        with self.assertRaisesRegex(RuntimeError, 'pane 1 is not the one piped tmux pane'):
+            tmux_panes('%1 201 1\n%2 202 1\n', {202: 1})
+        with self.assertRaisesRegex(RuntimeError, 'no tmux pane runs the worker of pane 3'):
+            tmux_panes(listing, {202: 1, 999: 2})
+
+    @unittest.skipUnless(os.environ.get('HARNESS_BENCH_TMUX') or shutil.which('tmux'), 'needs tmux')
+    def test_each_panes_output_is_counted_for_the_drive_then_deleted(self):
+        tmux = str(Path(os.environ.get('HARNESS_BENCH_TMUX') or shutil.which('tmux')).resolve())
+        folder = Path(tempfile.mkdtemp(prefix='harness-pipes-', dir='/private/tmp'))
+        self.addCleanup(shutil.rmtree, folder)
+        server = [tmux, '-S', str(folder / 'tmux.sock')]
+        fifos = [folder / 'one.fifo', folder / 'two.fifo']
+        for fifo in fifos:
+            os.mkfifo(fifo)
+        loop = "while :; do cat {}; done"
+        subprocess.run([*server, '-f', '/dev/null', 'new-session', '-d', '-x', '80', '-y', '24',
+                        '/bin/sh', '-c', loop.format(shlex.quote(str(fifos[0])))], check=True, timeout=10)
+        self.addCleanup(subprocess.run, [*server, 'kill-server'], timeout=10)
+        subprocess.run([*server, 'new-window', '-d', '/bin/sh', '-c', loop.format(shlex.quote(str(fifos[1])))],
+                       check=True, timeout=10)
+        ids = subprocess.run([*server, 'list-panes', '-a', '-F', '#{pane_id}'], capture_output=True, text=True,
+                             check=True, timeout=10).stdout.split()
+        pane1 = folder / 'pane1-output.bin'
+        pane1.write_bytes(b'x' * 100)  # Pane 1's own pipe, before the drive
+        pipes = PanePipes(tmux, folder / 'tmux.sock', folder / 'pane-pipes', {ids[0]: 1, ids[1]: 2}, pane1, visible=2)
+        pipes.start()
+        with pane1.open('ab') as output:
+            output.write(b'x' * 500)
+        for fifo, size in zip(fifos, (1000, 3000)):
+            with fifo.open('wb') as writer:
+                writer.write(b'y' * size)
+        deadline = time.monotonic() + 10
+        while sum(part.stat().st_size for part in (folder / 'pane-pipes').glob('*.part')) < 4000:
+            self.assertLess(time.monotonic(), deadline, 'the panes printed what they were sent')
+            time.sleep(0.05)
+        counted = pipes.stop()
+        self.assertEqual((counted['panes'], counted['bytes'], counted['visibleBytes'], counted['hiddenBytes']),
+                         (3, 4500, 1500, 3000))
+        self.assertGreater(counted['seconds'], 0)
+        self.assertFalse((folder / 'pane-pipes').exists())
+        piped = subprocess.run([*server, 'list-panes', '-a', '-F', '#{pane_pipe}'], capture_output=True, text=True,
+                               check=True, timeout=10).stdout.split()
+        self.assertEqual(piped, ['0', '0'])
 
 
 if __name__ == '__main__':

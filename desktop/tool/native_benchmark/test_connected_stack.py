@@ -216,6 +216,36 @@ class ConnectedStackTests(unittest.TestCase):
         traced.stdin.close()
         self.assert_stopped(traced, had_daemon=True)
 
+    def test_the_core_probe_answers_inside_the_sandbox_only_when_asked(self):
+        plain = self.start()
+        stack = json.loads(self.wait_for('stack.json', plain).read_text())
+        self.assertIsNone(stack['corePerf'])
+        plain.stdin.close()
+        self.assert_stopped(plain, had_daemon=True)
+        self.root = self.root.with_name(self.root.name[:-8] + 'probed00')
+        self.command[2] = '--root=' + str(self.root)
+        self.command.append('--core-perf=1')
+        probed = self.start()
+        stack = json.loads(self.wait_for('stack.json', probed).read_text())
+        perf = stack['corePerf']
+        # The probe's settings reach the core alone: never the app's or a pane's environment.
+        env = json.loads((self.root / 'environment.json').read_text())
+        for name in ('NODE_OPTIONS', 'HARNESS_E2E_PERF_DIR', 'HARNESS_E2E_PERF_TOKEN'):
+            self.assertNotIn(name, env)
+        self.assertNotIn(perf['token'], probed.stdout.readline())
+        from connected_interaction import core_probe
+        started = core_probe(perf, 'start', 'typing')
+        self.assertEqual((started['pid'], started['label']), (stack['corePid'], 'typing'))
+        ended = core_probe(perf, 'end', 'typing')
+        self.assertEqual(ended['pid'], stack['corePid'])
+        self.assertGreaterEqual(ended['cpu']['percent'], 0)
+        self.assertGreater(ended['eventLoop']['delaySamples'], -1)
+        self.assertIn('p99Ms', ended['eventLoop'])
+        with self.assertRaisesRegex(RuntimeError, 'refused start scroll: HTTP 403'):
+            core_probe({**perf, 'token': 'not-the-token'}, 'start', 'scroll')
+        probed.stdin.close()
+        self.assert_stopped(probed, had_daemon=True)
+
     def test_the_policy_keeps_claude_code_off_the_persons_own_claude_and_keychain(self):
         # A pane runs Claude Code under this policy, and a sandbox cannot be nested inside it, so the
         # stack's own carries claude_pty.py's rules. Checked without reading the person's ~/.claude.

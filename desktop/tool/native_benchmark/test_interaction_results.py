@@ -2,8 +2,8 @@
 from pathlib import Path
 import unittest
 
-from interaction_results import (check_typing, distribution, key_to_raster, markdown, native_stage,
-                                 parse_terminal_lines, parse_typing_trace, pool, scroll_frames)
+from interaction_results import (check_typing, core_phase, distribution, forwarded_bytes, key_to_raster, markdown,
+                                 native_stage, parse_terminal_lines, parse_typing_trace, pool, scroll_frames)
 
 GOLDEN = Path(__file__).parent / 'fixtures' / 'terminal_measure_lines.txt'
 STAMP = '[2026-12-10 10:00:00.000] '
@@ -107,6 +107,41 @@ class JoinsTest(unittest.TestCase):
         })
 
 
+def probe_end(cpu, p99, maximum, utilization):
+    """The daemon core probe's /end reply (cli/e2e/harness/corePerf.cjs)."""
+    return {
+        'pid': 41, 'label': 'typing', 'startUs': 1, 'endUs': 10_000_001, 'durationSeconds': 10.0,
+        'cpu': {'userUs': 1, 'systemUs': 1, 'percent': cpu},
+        'memory': {'start': {'rss': 1}, 'end': {'rss': 2}, 'rssMin': 90_000_000, 'rssMax': 120_000_000,
+                   'rssMean': 100_000_000, 'samples': 11},
+        'eventLoop': {'utilization': utilization, 'delaySamples': 900, 'meanMs': 10.4, 'p50Ms': 10.1,
+                      'p95Ms': 11.0, 'p99Ms': p99, 'maxMs': maximum},
+    }
+
+
+class DaemonTest(unittest.TestCase):
+    def test_core_phase_keeps_cpu_loop_delay_and_utilization(self):
+        self.assertEqual(core_phase(probe_end(23.5, 14.2, 31.0, 0.21)), {
+            'seconds': 10.0, 'cpuPercent': 23.5, 'loopUtilization': 0.21, 'loopDelaySamples': 900,
+            'loopMeanMs': 10.4, 'loopP50Ms': 10.1, 'loopP95Ms': 11.0, 'loopP99Ms': 14.2, 'loopMaxMs': 31.0,
+            'rssMaxBytes': 120_000_000,
+        })
+
+    def test_a_probe_reply_without_its_numbers_fails_by_name(self):
+        reply = probe_end(1, 1, 1, 0.1)
+        del reply['eventLoop']
+        with self.assertRaisesRegex(RuntimeError, 'the daemon core probe answered without eventLoop'):
+            core_phase(reply)
+
+    def test_forwarded_bytes_split_the_visible_tab_from_the_hidden_ones(self):
+        # Panes 1-3 (indices 0-2) are the visible tab; 3 and 4 are hidden.
+        self.assertEqual(forwarded_bytes({0: 6000, 1: 2000, 2: 0, 3: 1500, 4: 500}, visible=3, seconds=2.0), {
+            'seconds': 2.0, 'panes': 5, 'bytes': 10000, 'bytesPerSecond': 5000.0,
+            'visibleBytes': 8000, 'hiddenBytes': 2000,
+            'visibleBytesPerSecond': 4000.0, 'hiddenBytesPerSecond': 1000.0,
+        })
+
+
 def run(label, variant, success=True, scale=1):
     result = {'label': label, 'variant': variant, 'success': success, 'typed': 2}
     if not success:
@@ -120,6 +155,11 @@ def run(label, variant, success=True, scale=1):
         'keyToRaster': {'values': [20000 * scale, 30000 * scale], 'unmatched': 0},
         'scrollFrames': {'over8': 1, 'over16': 0, 'slowFramePanes': {'2': 1},
                          'values': [6000 * scale, 9000 * scale]},
+        'corePerf': {'typing': core_phase(probe_end(20 * scale, 12.5 * scale, 30 * scale, 0.2 * scale)),
+                     'scroll': core_phase(probe_end(40 * scale, 15 * scale, 50 * scale, 0.4 * scale))},
+        'forwardedBytes': {
+            'typing': forwarded_bytes({0: 30_000 * scale, 1: 10_000 * scale, 2: 2000}, visible=2, seconds=10.0),
+            'scroll': forwarded_bytes({0: 90_000 * scale, 1: 10_000 * scale, 2: 2000}, visible=2, seconds=20.0)},
     }
 
 
@@ -138,6 +178,16 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(claude['firstOutputMs'], {'count': 2, 'p50': 40, 'p95': 80, 'p99': 80, 'max': 80})
         self.assertEqual(claude['scrollFrameUs']['max'], 18000)
         self.assertEqual((claude['over8'], claude['over16'], claude['slowFramePanes']), (2, 0, {'2': 2}))
+        # The daemon's numbers are one per run and drive, pooled across the successful runs only.
+        typing, scroll = claude['daemon']['typing'], claude['daemon']['scroll']
+        self.assertEqual(typing['cpuPercent'], {'count': 2, 'p50': 20, 'p95': 40, 'p99': 40, 'max': 40})
+        self.assertEqual(typing['loopP99Ms'], {'count': 2, 'p50': 12.5, 'p95': 25.0, 'p99': 25.0, 'max': 25.0})
+        self.assertEqual(scroll['loopMaxMs']['max'], 100)
+        self.assertEqual(scroll['loopUtilization']['p50'], 0.4)
+        self.assertEqual(typing['bytesPerSecond'], {'count': 2, 'p50': 4200.0, 'p95': 8200.0, 'p99': 8200.0,
+                                                    'max': 8200.0})
+        self.assertEqual(scroll['visibleBytesPerSecond']['max'], 10000.0)
+        self.assertEqual(scroll['hiddenBytesPerSecond']['max'], 100.0)
 
     def test_markdown_has_a_row_per_run_and_variant(self):
         text = markdown(pool([run('replay-1', 'replay'), run('claude-2', 'claude', success=False)]))
@@ -145,6 +195,19 @@ class PoolTest(unittest.TestCase):
         self.assertIn('| claude-2 | claude | failed: too few keys reached a raster |', text)
         self.assertIn('| replay | 1 | 0 | 0.5 / 0.7 / 0.7 | 20.0 / 30.0 / 30.0 | 0 |', text)
         self.assertIn('| replay | 2 | 6.0 / 9.0 / 9.0 / 9.0 | 1 | 0 | 2: 1 |', text)
+        # The daemon core beside the Desktop's UI thread, per run and drive: stage e for typing, frames
+        # for scrolling. kB/s is the PTY output the daemon read: all (visible tab / hidden tabs).
+        self.assertIn('| replay-1 | replay | typing | 20.0 | 10.1 / 11.0 / 12.5 / 30.0 | 0.20 | 4.2 (4.0 / 0.2) | '
+                      'raster (e) 6.5 / 9.6 / 9.6 |', text)
+        self.assertIn('| replay-1 | replay | scroll | 40.0 | 10.1 / 11.0 / 15.0 / 50.0 | 0.40 | 5.1 (5.0 / 0.1) | '
+                      'frame 12.0 / 22.0 / 22.0 |', text)
+
+    def test_a_run_before_the_daemon_numbers_shows_none(self):
+        old = run('replay-1', 'replay')
+        del old['corePerf'], old['forwardedBytes']
+        pooled = pool([old])
+        self.assertEqual(pooled['variants']['replay']['daemon']['typing']['cpuPercent'], {'count': 0})
+        self.assertIn('| replay-1 | replay | typing | - | - | - | - | raster (e) 6.5 / 9.6 / 9.6 |', markdown(pooled))
 
 
 if __name__ == '__main__':
