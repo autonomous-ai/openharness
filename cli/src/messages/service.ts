@@ -895,7 +895,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     for (const there of [guestsThere, theirTabsThere]) for (const k of there) if (!listed.has(k)) there.delete(k)
     const machines = new Set([...read.machines.keys(), ...panes.map((p) => p.machineId)])
     for (const machineId of scopes.keys()) if (!machines.has(machineId)) scopes.delete(machineId)
-    for (const machineId of answeredOnce) if (!machines.has(machineId)) answeredOnce.delete(machineId)
+    // One back is asked at once: a note held for it waits for that ask alone (`noteHeld`), not the minute of the last.
+    for (const machineId of answeredOnce) if (!machines.has(machineId)) { answeredOnce.delete(machineId); asked.delete(machineId) }
     for (const machineId of lastTold.keys()) if (!directory.ownMachine(machineId)) lastTold.delete(machineId)
   }
 
