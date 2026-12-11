@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 
 import type { RegisteredSession } from '../lib/registry.js'
-import { loadImage, readRelease, shouldOffer, type FirmwareRelease } from './fwPush.js'
+import { loadImage, readRelease, shouldOffer, type FirmwareRelease, type ReleaseRead } from './fwPush.js'
 import { routeVoiceTask, type RouterAgent, type RouterContinuity } from '../lib/voiceRouter.js'
 import { env } from '../config/env.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
@@ -287,6 +287,18 @@ const RELEASE_KEEP_MS = 30 * 60_000
  */
 const MISSING_KEEP_MS = 30 * 60_000
 /**
+ * How long a release whose image could not be used (failed download, HTTP error, wrong size or sha256) is not
+ * downloaded again — see firmwareFor. Each greeting used to download it again: up to 2.7 MB every 15 s per linked
+ * device (#5171). Bounded so a fixed upload at the same URL reaches the device within it.
+ */
+const IMAGE_RETRY_HOLD_MS = 15 * 60_000
+
+/** Whether a held failure is this very release of this key (its sha256 is the hold's own key). */
+function isRelease(hold: { key: string; version: string; url: string; size: number }, key: string, release: FirmwareRelease): boolean {
+  return hold.key === key && hold.version === release.version && hold.url === release.url && hold.size === release.size
+}
+
+/**
  * The wait before trying the plug-in's lane again, doubling to the cap: the same backoff as the lane's own reconnect
  * (deviceLink.ts reconnectLater). Diego, 11-01: a first open lost to a refresh that failed in a network blip was
  * never tried again, and the wheel had no other Mac until the dial was replugged.
@@ -339,6 +351,13 @@ export class DaemonCableHost implements CableHost {
 
   /** The last good manifest read per OTA key, for keepalives; its release is null when it had no entry — see firmwareFor. */
   private readonly releases = new Map<string, { release: FirmwareRelease | null; at: number }>()
+  /** Manifest reads started, and per OTA key the newest one whose answer `releases` holds — see firmwareFor. */
+  private releaseReads = 0
+  private readonly releaseApplied = new Map<string, number>()
+  /** Per OTA key, the refused entry last logged (its JSON), so each bad entry is logged once — see firmwareFor. */
+  private readonly refusedLogged = new Map<string, string>()
+  /** Releases whose image could not be used, by sha256, not downloaded again for IMAGE_RETRY_HOLD_MS — see firmwareFor. */
+  private readonly failedImages = new Map<string, { key: string; at: number; version: string; url: string; size: number }>()
 
   /**
    * `fleet` is a bare lane to the other machines for this host's own router — its tests give it one. A
@@ -1782,15 +1801,52 @@ export class DaemonCableHost implements CableHost {
     if (keepalive && kept && age >= 0 && age < keep) {
       release = kept.release
     } else {
+      // Greetings from several dials read at once, and an older read can finish last (#5171): what is kept is the
+      // answer of the read that started last. This greeting still offers from its own read.
+      const seq = ++this.releaseReads
       const read = await readRelease(env.CABLE_FW_MANIFEST_URL, key)
       release = read?.release ?? null
-      if (read) this.releases.set(key, { release, at: Date.now() })
-      else this.releases.delete(key)
+      if (seq > (this.releaseApplied.get(key) ?? 0)) {
+        this.releaseApplied.set(key, seq)
+        if (read) this.keepRead(key, read)
+        else this.releases.delete(key)
+      }
     }
     if (!release || !shouldOffer(runningVersion, release.version)) return null
-    const image = await loadImage(release, join(env.ADAPTER_DATA_DIR, 'firmware'), key)
-    if (!image) return null
-    return { version: release.version, image, sha256: release.sha256 }
+    // An image that could not be used is not downloaded again at the next greeting, 15 s later (#5171).
+    const hold = this.failedImages.get(release.sha256)
+    if (hold) {
+      const since = Date.now() - hold.at
+      // A negative age is a clock set back since the failure, as for the kept read above: tried again.
+      if (isRelease(hold, key, release) && since >= 0 && since < IMAGE_RETRY_HOLD_MS) return null
+      this.failedImages.delete(release.sha256)
+    }
+    const loaded = await loadImage(release, join(env.ADAPTER_DATA_DIR, 'firmware'), key)
+    if (!loaded.image) {
+      const { version, url, size } = release
+      this.failedImages.set(release.sha256, { key, at: Date.now(), version, url, size })
+      // No URL: its query can be a signature.
+      this.wiring.log(`cable: firmware ${key} ${version} image unusable (${loaded.reason}); next try in ${IMAGE_RETRY_HOLD_MS / 60_000} min`)
+      return null
+    }
+    return { version: release.version, image: loaded.image, sha256: release.sha256 }
+  }
+
+  /** Keep a manifest read that answered: the kept release, the holds it ends, and the log of a refused entry. */
+  private keepRead(key: string, read: ReleaseRead): void {
+    const { release } = read
+    this.releases.set(key, { release, at: Date.now() })
+    // A manifest that moved off a failed release ends its hold, so going back to it later tries it at once.
+    for (const [sha256, hold] of this.failedImages) {
+      if (hold.key === key && !(release?.sha256 === sha256 && isRelease(hold, key, release))) this.failedImages.delete(sha256)
+    }
+    // Once per distinct entry: the same bad entry is read again every half hour and at every new connection.
+    if (!read.refused) {
+      this.refusedLogged.delete(key)
+    } else if (this.refusedLogged.get(key) !== read.entry) {
+      this.refusedLogged.set(key, read.entry ?? '')
+      this.wiring.log(`cable: firmware ${key} entry refused (${read.refused})`)
+    }
   }
 
   /**

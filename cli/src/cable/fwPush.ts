@@ -93,6 +93,8 @@ export function otaKeyFor(hw: string | undefined, board: string | undefined, ota
  *    by publishing, not by whichever daemon happens to be plugged in.
  */
 export function shouldOffer(running: string, published: string): boolean {
+  // The manifest and the hello are both outside JSON: a version that is no string is no offer, not a throw.
+  if (typeof running !== 'string' || typeof published !== 'string') return false
   const clean = /^v?(\d+)\.(\d+)\.(\d+)$/
   const a = clean.exec(running.trim())
   const b = clean.exec(published.trim())
@@ -107,12 +109,45 @@ export function shouldOffer(running: string, published: string): boolean {
 }
 
 /**
- * Read the manifest for one key: `{ release }` when it was read, with `release: null` when it has no usable
- * entry for the key (none, or one missing a field), and null when it is unreachable or its answer is bad.
- * The two nulls differ for the host: a manifest that has no entry yet is an answer it may keep, a failed read
- * is not (see DaemonCableHost.firmwareFor).
+ * A manifest read that answered: its release for the key, or `release: null` when it has none. `refused` says
+ * which field of an entry that is there failed its shape, and `entry` is that entry as read (its JSON), so the
+ * host logs each distinct bad entry once.
  */
-export async function readRelease(manifestUrl: string, key = CIRCLE_OTA_KEY): Promise<{ release: FirmwareRelease | null } | null> {
+export type ReleaseRead = { release: FirmwareRelease; refused?: undefined; entry?: undefined }
+  | { release: null; refused?: string; entry?: string }
+
+/** The sha256 the image's digest is compared with: `digest('hex')` is lowercase, so an upper-case one never matches. */
+const SHA256_HEX = /^[0-9a-f]{64}$/
+
+/** A value's kind for a refusal: JSON's own words, with null and an array told apart from an object. */
+function kindOf(v: unknown): string {
+  if (v === null) return 'null'
+  return Array.isArray(v) ? 'array' : typeof v
+}
+
+/** Why an entry cannot be offered, by the shape of every field the offer path reads, or null when it can. */
+function refuseEntry(entry: unknown): string | null {
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return `entry: ${kindOf(entry)}`
+  const e = entry as Record<string, unknown>
+  for (const field of ['version', 'url'] as const) {
+    if (typeof e[field] !== 'string') return `${field}: ${kindOf(e[field])}`
+    if (!e[field]) return `${field}: empty`
+  }
+  if (typeof e.sha256 !== 'string') return `sha256: ${kindOf(e.sha256)}`
+  if (!SHA256_HEX.test(e.sha256)) return 'sha256: not 64 lowercase hex'
+  if (typeof e.size !== 'number') return `size: ${kindOf(e.size)}`
+  if (!Number.isSafeInteger(e.size) || e.size <= 0) return 'size: not a positive integer'
+  return null
+}
+
+/**
+ * Read the manifest for one key: a ReleaseRead when it was read, with `release: null` when it has no entry for
+ * the key or refuses the one there, and null when it is unreachable or its answer is bad.
+ * The two nulls differ for the host: a manifest that has no entry yet is an answer it may keep, a failed read
+ * is not (see DaemonCableHost.firmwareFor). A refused entry is an answer too: reading it again changes nothing
+ * until someone publishes again.
+ */
+export async function readRelease(manifestUrl: string, key = CIRCLE_OTA_KEY): Promise<ReleaseRead | null> {
   try {
     // A cached copy is exactly the thing that makes a release look like it did not happen, and this
     // runtime's fetch has no `cache` option — so the URL carries the buster instead.
@@ -122,9 +157,13 @@ export async function readRelease(manifestUrl: string, key = CIRCLE_OTA_KEY): Pr
     const all: unknown = await res.json()
     // A body that parses but is no manifest (null, an array, a string) is as bad as one that does not parse.
     if (!all || typeof all !== 'object' || Array.isArray(all)) return null
-    const entry = (all as Record<string, Partial<FirmwareRelease> | undefined>)[key]
-    if (!entry?.version || !entry.url || !entry.sha256 || !entry.size) return { release: null }
-    return { release: { version: entry.version, url: entry.url, sha256: entry.sha256, size: entry.size } }
+    const entry = (all as Record<string, unknown>)[key]
+    // A key set to null says "nothing published" as plainly as a key left out.
+    if (entry === undefined || entry === null) return { release: null }
+    const refused = refuseEntry(entry)
+    if (refused) return { release: null, refused, entry: JSON.stringify(entry) }
+    const { version, url, sha256, size } = entry as FirmwareRelease
+    return { release: { version, url, sha256, size } }
   } catch {
     return null
   }
@@ -141,23 +180,31 @@ export async function fetchRelease(manifestUrl: string, key = CIRCLE_OTA_KEY): P
  * The hash is checked on every load, not only after a download: a truncated file on disk (a laptop that
  * slept mid-download) would otherwise be pushed to the dial, which would then reject it after spending
  * three minutes and an erase cycle receiving it.
+ *
+ * A failure says why, for the host's log line: never the URL, whose query can be a signature.
  */
-export async function loadImage(release: FirmwareRelease, cacheDir: string, key = CIRCLE_OTA_KEY): Promise<Buffer | null> {
+export async function loadImage(release: FirmwareRelease, cacheDir: string, key = CIRCLE_OTA_KEY): Promise<{ image: Buffer } | { image: null; reason: string }> {
   const path = join(cacheDir, `${key}-${release.version}.bin`)
-  const verify = (buf: Buffer) =>
-    buf.length === release.size && createHash('sha256').update(buf).digest('hex') === release.sha256
+  const failure = (buf: Buffer): string | null => {
+    if (buf.length !== release.size) return `size mismatch (${buf.length} B, expected ${release.size} B)`
+    return createHash('sha256').update(buf).digest('hex') === release.sha256 ? null : 'sha256 mismatch'
+  }
 
   const cached = await readFile(path).catch(() => null)
-  if (cached && verify(cached)) return cached
+  if (cached && !failure(cached)) return { image: cached }
 
   const res = await fetch(release.url).catch(() => null)
-  if (!res?.ok) return null
-  const fresh = Buffer.from(await res.arrayBuffer())
-  if (!verify(fresh)) return null
+  if (!res) return { image: null, reason: 'download failed' }
+  if (!res.ok) return { image: null, reason: `HTTP ${res.status}` }
+  // A body that breaks off mid-download is the same failure as one that never started.
+  const fresh = await res.arrayBuffer().then((body) => Buffer.from(body), () => null)
+  if (!fresh) return { image: null, reason: 'download failed' }
+  const bad = failure(fresh)
+  if (bad) return { image: null, reason: bad }
 
   await mkdir(cacheDir, { recursive: true }).catch(() => {})
   await writeFile(path, fresh).catch(() => {})
-  return fresh
+  return { image: fresh }
 }
 
 /**
