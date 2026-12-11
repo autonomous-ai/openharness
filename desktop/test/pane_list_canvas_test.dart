@@ -1,6 +1,8 @@
 // The List layout drawn in the pane area (#5144): the column at the left and
 // only the selected row's pane on the right, the others mounted offstage at
 // the size they are shown at, in the same canvas as the grid.
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +12,8 @@ import 'package:harness/state/pane_list.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_binary.dart';
+import 'package:harness/terminal/terminal_font_store.dart';
+import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/widgets/pane_list.dart';
 import 'package:xterm/xterm.dart';
@@ -45,6 +49,68 @@ AppNotifier _listApp(int count, {List<List<TerminalBinaryFrame>>? input}) {
   }
   app.setPreset(count, PanePreset.list);
   return app;
+}
+
+/// A List tab of [count] harnesses `a0`…, each `terminal_resize` they send
+/// written into [resizes] as `<agent> <cols>x<rows>`.
+AppNotifier _sizedListApp(int count, List<String> resizes) {
+  final app = createApp();
+  app.machineStates['m']!.nodeOnline = true;
+  for (var i = 0; i < count; i++) {
+    final id = 'a$i';
+    app.adoptSessionForTest(
+      TerminalSession(
+          machineId: 'm',
+          agentId: id,
+          agentName: 'Session $id',
+          engineId: 'codex',
+          send: (type, payload) async {
+            if (type == 'terminal_resize') {
+              resizes.add('$id ${payload['cols']}x${payload['rows']}');
+            }
+            return true;
+          },
+          sendBinary: (_) async => true,
+        )
+        ..status = TerminalSessionStatus.controlling
+        ..streamId = 'stream-$id',
+    );
+  }
+  app.setPreset(count, PanePreset.list);
+  return app;
+}
+
+/// The frame, then past the 50 ms a session coalesces its resizes in.
+Future<void> _settle(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 100));
+}
+
+/// A click on row 7 shows its pane and sends no `terminal_resize`.
+Future<void> _expectSwitchResizesNothing(
+  WidgetTester tester,
+  AppNotifier app,
+  List<String> resizes,
+) async {
+  final next = app.panes[7];
+  expect(app.paneListSelected, isNot(next));
+  resizes.clear();
+  await tester.tap(_row(next));
+  await _settle(tester);
+  expect(_frame(next), findsOneWidget);
+  expect(resizes, isEmpty);
+}
+
+/// Every harness's terminal has the size of the shown one.
+void _expectShownSize(AppNotifier app) {
+  final shown = app.paneListSelected!.session!;
+  for (final pane in app.panes) {
+    expect(
+      (pane.session!.cols, pane.session!.rows),
+      (shown.cols, shown.rows),
+      reason: pane.agentId,
+    );
+  }
 }
 
 Future<void> _mount(
@@ -192,6 +258,98 @@ void main() {
     }
     await _unmount(tester, app);
   });
+
+  testWidgets('a row switch sends no terminal_resize', (tester) async {
+    final resizes = <String>[];
+    final app = _sizedListApp(20, resizes);
+    await _mount(tester, app);
+    await _settle(tester);
+
+    await _expectSwitchResizesNothing(tester, app, resizes);
+    _expectShownSize(app);
+    await _unmount(tester, app);
+  });
+
+  testWidgets('after a window resize a row switch sends no terminal_resize', (
+    tester,
+  ) async {
+    final resizes = <String>[];
+    final app = _sizedListApp(20, resizes);
+    await _mount(tester, app);
+    await _settle(tester);
+    final shown = app.paneListSelected!.session!;
+    final before = (shown.cols, shown.rows);
+
+    tester.view.physicalSize = const Size(1200, 800);
+    await _settle(tester);
+    expect((shown.cols, shown.rows), isNot(before));
+    await _expectSwitchResizesNothing(tester, app, resizes);
+    _expectShownSize(app);
+    await _unmount(tester, app);
+  });
+
+  testWidgets(
+    'after a terminal font change a row switch sends no terminal_resize',
+    (tester) async {
+      final font = terminalFontStore.value;
+      addTearDown(() => terminalFontStore.value = font);
+      final resizes = <String>[];
+      final app = _sizedListApp(20, resizes);
+      await _mount(tester, app);
+      await _settle(tester);
+      final shown = app.paneListSelected!.session!;
+      final before = (shown.cols, shown.rows);
+
+      terminalFontStore.value = font.copyWith(fontSize: font.fontSize + 4);
+      await _settle(tester);
+      expect((shown.cols, shown.rows), isNot(before));
+      await _expectSwitchResizesNothing(tester, app, resizes);
+      _expectShownSize(app);
+      await _unmount(tester, app);
+    },
+  );
+
+  testWidgets(
+    'a hidden pane resized in List keeps its size through a reconnect',
+    (tester) async {
+      final resizes = <String>[];
+      final app = _sizedListApp(4, resizes);
+      final pane = app.panes[1];
+      app.focusPane(pane.id);
+      await _mount(tester, app);
+      await _settle(tester);
+      // Measured while shown, then hidden and resized with the window.
+      await tester.tap(_row(app.panes[2]));
+      await _settle(tester);
+      tester.view.physicalSize = const Size(1200, 800);
+      await _settle(tester);
+      final session = pane.session!;
+      final size = (session.cols, session.rows);
+      resizes.clear();
+
+      // A reconnect's keyframe carries the size the pty has.
+      await session.handleBinary(
+        TerminalBinaryFrame(
+          kind: TerminalBinaryKind.keyframe,
+          streamId: session.streamId!,
+          seq: 0,
+          bytes: utf8.encode('after the reconnect'),
+          compressed: false,
+          cols: session.cols,
+          rows: session.rows,
+        ),
+      );
+      await _settle(tester);
+      expect(resizes, isEmpty);
+      expect((session.cols, session.rows), size);
+
+      await tester.tap(_row(pane));
+      await _settle(tester);
+      expect(_frame(pane), findsOneWidget);
+      expect(resizes, isEmpty);
+      await _unmount(tester, app);
+    },
+  );
 
   testWidgets(
     'a row with a viewer draws it on the left at 70/30, and the viewer has no row',
