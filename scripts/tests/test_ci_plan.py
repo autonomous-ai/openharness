@@ -1654,6 +1654,11 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(planner.select([path])[0], {"cross-read-scan", "desktop"})
         self.assertEqual(planner.select(["scripts/desktop-test-durations.py"])[0], set())
 
+    def test_the_test_runner_selects_the_jobs_that_run_their_checks_through_it(self):
+        # desktop-tests' split guard and the cross-read scan run through scripts/tests/run_tests.py: a change to the
+        # runner runs both, so one that breaks them cannot merge on process checks alone.
+        self.assertEqual(planner.select(["scripts/tests/run_tests.py"])[0], {"cross-read-scan", "desktop"})
+
     def test_the_shared_terminal_crate_selects_both_the_pty_host_and_the_tui(self):
         # term/ is a dependency of the PTY host and of the shipped TUI (`hn`): both suites run (and os-checks, which packages
         # the TUI).
