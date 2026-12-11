@@ -243,7 +243,9 @@ def check(plan, event, read_body):
         return []
     body = read_body()
     # Anything but one fence of JSON in a bounded body is no receipt: validate_receipts names what is missing.
-    blocks = FENCE.findall(body) if isinstance(body, str) and len(body) <= 65536 else []
+    bounded = isinstance(body, str) and len(body) <= 65536
+    # GitHub keeps a body edited on the web with CRLF line ends, which FENCE does not match.
+    blocks = FENCE.findall(body.replace("\r\n", "\n")) if bounded else []
     try:
         receipts = json.loads(blocks[0]) if len(blocks) == 1 else None
     except (ValueError, RecursionError):
@@ -484,7 +486,7 @@ def main():
                           for name in required_checks(args.list)}, indent=2))
         return
     if args.run:
-        # A Windows text stdout writes "\n" as "\r\n", and CI's FENCE takes no "\r" before the closing line.
+        # A Windows text stdout writes "\n" as "\r\n": the fence keeps "\n", the line end FENCE reads, everywhere.
         sys.stdout.reconfigure(newline="\n")
         # A SIGTERM, or a closed terminal's SIGHUP, ends --run as an exit, as Ctrl+C does as KeyboardInterrupt, so the
         # check under way is stopped with it (attempt) instead of running on alone.

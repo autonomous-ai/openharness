@@ -323,6 +323,31 @@ class LocalProcessTests(unittest.TestCase):
         self.assertIn("cli-core", result.stderr)
         self.assertEqual(output, "")
 
+    # #5194: GitHub keeps a body edited on the web with CRLF line ends.
+    def test_a_live_body_with_crlf_line_ends_holds_its_receipt(self):
+        crlf = self.body([receipt()]).replace("\n", "\r\n")
+        result, output = self.run_check("Opened without a receipt", live=crlf)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(output.removeprefix("local_receipts=")), [receipt()])
+        result, output = self.run_check("Opened without a receipt",
+                                        live=self.body([receipt(head="d" * 40)]).replace("\n", "\r\n"))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(result.stderr.startswith("Missing or invalid local check receipts: cli-core"), result.stderr)
+        self.assertEqual(output, "")
+        # The 64 KiB bound is on the body as read: CRLF prose under it only once normalized is still too long.
+        long = "x\r\n" * 22000 + crlf
+        self.assertGreater(len(long), 65536)
+        self.assertLessEqual(len(long.replace("\r\n", "\n")), 65536)
+        result, output = self.run_check("Opened without a receipt", live=long)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(result.stderr.startswith("Missing or invalid local check receipts: cli-core"), result.stderr)
+        self.assertEqual(output, "")
+        # Only "\r\n" becomes "\n": a lone "\r" ends no line for FENCE, so a body with "\r" line ends holds no receipt.
+        result, output = self.run_check("Opened without a receipt", live=self.body([receipt()]).replace("\n", "\r"))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(result.stderr.startswith("Missing or invalid local check receipts: cli-core"), result.stderr)
+        self.assertEqual(output, "")
+
     def test_an_unreadable_live_body_fails_closed_without_the_event_s(self):
         secret = "private-pr-text-do-not-echo"
         good = self.body([receipt()])
@@ -901,8 +926,8 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
             checks.run(self.root, self.base, out, io.StringIO())
         self.assertEqual(out.getvalue(), "")
 
-    # Windows writes "\n" on a text stdout as "\r\n", and CI's FENCE takes no "\r" before the closing line, so main()
-    # sets the line end itself. This stream does on every platform what a Windows stdout does.
+    # Windows writes "\n" on a text stdout as "\r\n", so main() sets the line end itself: the fence ends its lines in
+    # "\n", as FENCE reads them, on every platform. This stream does on every platform what a Windows stdout does.
     def test_the_fence_on_stdout_ends_its_lines_as_ci_reads_them(self):
         self.change("a")
         raw = io.BytesIO()
