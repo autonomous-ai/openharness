@@ -156,6 +156,45 @@ describe('verdicts on USB boards', () => {
     expect(verdicts.isP4(board('1', 'BB:02'))).toBeUndefined()
   })
 
+  it("remembers a board that is not an Eye across restarts, apart from the dial verdicts", () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'verdicts-')), 'dial-ports.json')
+    const verdicts = new DialVerdicts(file)
+    expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(false)
+    verdicts.markNotEye(board('1', 'EE:01'))
+    expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(true)
+    const next = new DialVerdicts(file)
+    expect(next.isNotEye(board('1', 'EE:01'))).toBe(true)
+    // Plugged again: the board may be an Eye now.
+    expect(next.isNotEye(board('2', 'EE:01'))).toBe(false)
+    expect(next.isNotEye(board('1', 'BB:02'))).toBe(false)
+    // Not a verdict about dials: not foreign, not a dial, not a P4 board.
+    expect(next.isForeign(board('1', 'EE:01'))).toBe(false)
+    expect(next.isP4(board('1', 'EE:01'))).toBeUndefined()
+    expect(greetedAsDial(file)).toBe(false)
+    // A board that greeted as a dial keeps that mark.
+    next.markDial(board('1', 'DD:01'), 'pro')
+    next.markNotEye(board('1', 'DD:01'))
+    expect(new DialVerdicts(file).isP4(board('1', 'DD:01'))).toBe('pro')
+    expect(greetedAsDial(file)).toBe(true)
+  })
+
+  it('a board not an Eye holds 6 h on its attachment, and 10 min when nothing identifies the attachment', () => {
+    let now = 1_000_000
+    const verdicts = new DialVerdicts(undefined, () => now)
+    verdicts.markNotEye(board('1', 'EE:01'))
+    verdicts.markNotEye(board(undefined, 'EE:02'))
+    now += 9 * 60_000
+    expect(verdicts.isNotEye(board(undefined, 'EE:02'))).toBe(true)
+    // A verdict with an attachment, asked about a port listed without one (Windows), is only a pause too.
+    expect(verdicts.isNotEye(board(undefined, 'EE:01'))).toBe(true)
+    now += 2 * 60_000
+    expect(verdicts.isNotEye(board(undefined, 'EE:02'))).toBe(false)
+    expect(verdicts.isNotEye(board(undefined, 'EE:01'))).toBe(false)
+    expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(true)
+    now += 6 * 60 * 60_000
+    expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(false)
+  })
+
   it('tells whether any board ever greeted here as a dial', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'verdicts-')), 'dial-ports.json')
     expect(greetedAsDial(file)).toBe(false)
