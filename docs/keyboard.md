@@ -30,7 +30,7 @@ The defaults, in the workspace:
 | ⌃⌘S | Harness Store |
 | ⌘M | Machines — connect another computer or set this computer's password |
 | ⌘I | Models — subscriptions, local models, shared models, and APIs |
-| ⇧⌘L | Layout palette: grid shapes and List. ⇧⌘L again steps it; a card's digit (1–7) applies |
+| ⇧⌘L / Alt+Shift+L (Linux, Windows) | Layout palette: grid shapes and List. The same key again steps it; a card's digit (1–7) applies |
 | In List: ⌘↑ ⌘↓ · ⌘K ⌘J / Alt+↑ Alt+↓ · Alt+K Alt+J (Linux) / Alt+↑ Alt+↓ · Ctrl+Shift+K Ctrl+Shift+J (Windows) | Select the previous · next row, wrapping. While zoomed, the zoom follows |
 | In List: ⇧⌘↑ ⇧⌘↓ / Alt+Shift+↑ Alt+Shift+↓ (Linux, Windows) | Move the selected row up · down, stopping at the ends |
 | ⌘F · ⌘G · ⇧⌘G | Find in terminal · next · previous match |
@@ -51,7 +51,8 @@ Delete the prefix to return to harness search. These fields use a thin caret and
 no separate prompt character.
 
 In List, ⌘← and ⌘→ (Alt+← and Alt+→ on Linux and Windows) walk the shown pane, its viewers, then the rail;
-they never switch rows. A focused text field (a composer, Find) keeps its own ⌘arrows. Split and divider resizing are
+they never switch rows. On a Mac, a focused text field (a composer, Find) that holds text keeps its own ⌘arrows; on Linux
+and Windows, Alt+arrows from a composer switch rows as anywhere else. Split and divider resizing are
 off in List, and zoom hides the column.
 
 Use **⌘R / ⌘D** or **File → Split Right / Split Down** to open the pane picker. The split is applied after choosing or creating a harness; Escape leaves the layout unchanged. A pane header reveals its `x` close action on hover; **⇧⌘W** closes the focused pane and **⌘W** closes the tab.

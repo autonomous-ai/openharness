@@ -263,7 +263,7 @@ const List<AppShortcut> kAppShortcuts = [
       meta: true,
       shift: true,
     ),
-    label: 'Choose the grid layout',
+    label: 'Choose the layout',
     group: ShortcutGroup.panes,
   ),
 

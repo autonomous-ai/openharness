@@ -577,15 +577,16 @@ tab does so when it is first shown, and when it is shown again at another window
 size.
 
 **Layout palette** (`showLayoutPalette`, `LayoutChoiceCard`; gallery
-`pane-list`) — ⇧⌘L opens it on a tab of 2 panes or more; one pane says `Add
-another pane to choose a layout.` Shapes are drawn, never listed: each card is
-its diagram, its label and its digit, the current one in the accent wash with a
-check, the arrow keys' cursor a 2-point accent ring. At most seven cards: the
+`pane-list`) — ⇧⌘L (Alt+Shift+L on Linux and Windows) opens it on a tab of 2
+panes or more; one pane says `Add another pane to choose a layout.` Shapes are
+drawn, never listed: each card is its diagram, its label and its digit, the
+current one in the accent wash with a check, the arrow keys' cursor a 2-point
+accent ring. At most seven cards: the
 count's grid shapes (`PanePreset.paletteFor`), then List, always last, its
 diagram up to five short rows in a column 30% wide beside one full-height tile.
 Seven cards sit four over three; at large text a card narrows, never below 108
 points, so the lines stay. Click, Enter or a card's digit (1–7) applies; the
-arrows and hjkl move the cursor and wrap; ⇧⌘L again steps it.
+arrows and hjkl move the cursor and wrap; the same key again steps it.
 
 **List layout** (`PaneListColumn`, `widgets/pane_list.dart`; gallery
 `pane-list`) — a tab in List draws its rows in a column on the left of the pane
@@ -611,13 +612,15 @@ own pane frame: `AppPalette.windowBg`, the pane radius and rim.
 - The selected row is the focused pane's (an owned viewer's focus selects its
   owner's row), else the first, in the soft selection tint
   (`DesktopChrome.selection`) at the row radius; the shown pane is that row's.
-  A click selects a row.
+  A click selects a row. The column scrolls the least that keeps the selected
+  row in view, whatever selected or moved it.
 - Ages (`now`, `5m`, `2h`, `3d`) move at whole minutes from one clock all rows
   share, running only while a column is on screen and the app is in front; no
   row has a timer.
 - A drag starts on the handle only and moves the row (remove and insert, never a
   swap); a drag from the name does nothing. The new order is the tab's, synced,
-  and a grid card shows the panes in it.
+  and a grid card shows the panes in it. A row added or closed elsewhere
+  mid-drag ends the drag, and nothing moves.
 - List shows from 2 rows: a one-row tab draws its pane full, as a grid does,
   and List comes back with a second pane. Zoom wins: the zoomed pane fills the
   area and the column hides. Split and divider resizing are off in List, as
@@ -634,8 +637,9 @@ own pane frame: `AppPalette.windowBg`, the pane radius and rim.
 | Move the selected row up · down, stopping at the ends | ⇧⌘↑ ⇧⌘↓ | Alt+Shift+↑ Alt+Shift+↓ | Alt+Shift+↑ Alt+Shift+↓ |
 
 ⌘← and ⌘→ (Alt+← and Alt+→ on Linux and Windows) walk the shown pane, its
-viewers, then the rail; they never switch rows. A focused text field (a
-composer, Find) keeps its own ⌘arrows.
+viewers, then the rail; they never switch rows. On a Mac, a focused text field
+(a composer, Find) that holds text keeps its own ⌘arrows; on Linux and Windows,
+Alt+arrows from a composer switch rows as anywhere else.
 
 While a Desktop older than this release is signed in to the account, it reads
 List as the default grid and writes that back, so List turns back into the
