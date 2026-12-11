@@ -323,8 +323,8 @@ class LocalProcessTests(unittest.TestCase):
         self.assertIn("cli-core", result.stderr)
         self.assertEqual(output, "")
 
-    # #5194: GitHub keeps a body edited on the web with CRLF line ends.
-    def test_a_live_body_with_crlf_line_ends_holds_its_receipt(self):
+    # #5194: GitHub keeps a body edited on the web with CRLF line ends; #5221: it renders a lone CR as a line end too.
+    def test_a_live_body_with_crlf_or_cr_line_ends_holds_its_receipt(self):
         crlf = self.body([receipt()]).replace("\n", "\r\n")
         result, output = self.run_check("Opened without a receipt", live=crlf)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -342,11 +342,40 @@ class LocalProcessTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertTrue(result.stderr.startswith("Missing or invalid local check receipts: cli-core"), result.stderr)
         self.assertEqual(output, "")
-        # Only "\r\n" becomes "\n": a lone "\r" ends no line for FENCE, so a body with "\r" line ends holds no receipt.
+        # A lone "\r" ends a line on GitHub, so a body with "\r" line ends holds the receipt a person sees there.
         result, output = self.run_check("Opened without a receipt", live=self.body([receipt()]).replace("\n", "\r"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(output.removeprefix("local_receipts=")), [receipt()])
+
+    def test_a_forged_receipt_with_mixed_line_ends_is_refused(self):
+        forged = json.dumps([receipt(head="d" * 40)])
+        live = "Unrelated PR prose\r\n```harness-local-checks\r" + forged + "\n```\r\n"
+        result, output = self.run_check("Opened without a receipt", live=live)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertTrue(result.stderr.startswith("Missing or invalid local check receipts: cli-core"), result.stderr)
         self.assertEqual(output, "")
+
+    def test_a_second_fence_with_cr_line_ends_makes_two_fences_and_no_receipt(self):
+        live = self.body([receipt()]) + self.body([receipt()]).replace("\n", "\r")
+        result, output = self.run_check("Opened without a receipt", live=live)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(result.stderr.startswith("Missing or invalid local check receipts: cli-core"), result.stderr)
+        self.assertEqual(output, "")
+
+    def test_line_ends_github_does_not_break_on_hold_no_receipt(self):
+        for end in (" ", "\x85", "\f"):
+            with self.subTest(end=end):
+                result, output = self.run_check("Opened without a receipt", live=self.body([receipt()]).replace("\n", end))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertTrue(result.stderr.startswith("Missing or invalid local check receipts: cli-core"),
+                                result.stderr)
+                self.assertEqual(output, "")
+                self.assertEqual(checks.github_lines(f"a{end}b"), f"a{end}b")
+
+    def test_github_lines_ends_a_line_at_each_crlf_cr_and_lf(self):
+        self.assertEqual(checks.github_lines("a\n\rb"), "a\n\nb")
+        self.assertEqual(checks.github_lines("a\r\r\nb"), "a\n\nb")
+        self.assertEqual(checks.github_lines("a\r\nb\rc\nd"), "a\nb\nc\nd")
 
     def test_an_unreadable_live_body_fails_closed_without_the_event_s(self):
         secret = "private-pr-text-do-not-echo"
