@@ -2290,6 +2290,51 @@ class GitPlanTests(unittest.TestCase):
                 self.assertEqual("linux-e2e" in plan["suites"], bool(files))
                 self.assertEqual(plan["e2e"]["linux_files"], files)
 
+    CI_YML = ("name: CI\non:\n  pull_request:\n{note}\njobs:\n  cli-tests:\n    runs-on: ubuntu-24.04\n    steps:\n"
+              "      - run: echo {step}\n")
+
+    def ci_yml_plan(self, **head):
+        """The plan of a head whose one change is to ci.yml. The base holds what a run of every suite reads: linux-e2e,
+        with no file of its own, runs the canary by its hints."""
+        values = dict(note="# The jobs.", step="base")
+        self.write(".github/workflows/ci.yml", self.CI_YML.format(**values))
+        self.write(planner.LINUX_E2E_CANARY)
+        self.hints({})
+        self.base = self.commit()
+        self.write(".github/workflows/ci.yml", self.CI_YML.format(**{**values, **head}))
+        self.commit()
+        return self.plan()
+
+    def assertEverySuite(self, plan):
+        self.assertEqual(set(plan["suites"]), planner.SUITES)
+        self.assertEqual(plan["reasons"][".github/workflows/ci.yml"], sorted(planner.SUITES))
+        self.assertEqual(set(plan["required_jobs"]), {"process-checks"} | set().union(*planner.JOBS.values()))
+
+    def test_a_comment_in_ci_yml_runs_every_suite(self):
+        self.assertEverySuite(self.ci_yml_plan(note="# The CLI's jobs."))
+
+    def test_an_edit_to_one_job_in_ci_yml_runs_every_suite(self):
+        self.assertEverySuite(self.ci_yml_plan(step="edited"))
+
+    def test_a_pr_that_leaves_ci_yml_alone_runs_what_its_paths_select(self):
+        # Another workflow is no ci.yml: it and a CLI file run what select() picks for them, nothing more.
+        self.write(".github/workflows/ci.yml", self.CI_YML.format(note="# The jobs.", step="base"))
+        self.base = self.commit()
+        changed = [".github/workflows/backend-cache.yml", "cli/src/a.ts"]
+        for path in changed:
+            self.write(path)
+        self.commit()
+        plan = self.plan()
+        self.assertEqual(set(plan["suites"]), {"cli", "companions", "cross-read-scan", "pty"})
+        self.assertEqual(plan["reasons"], planner.select(changed)[1])
+
+    def test_the_planner_reads_no_ci_yml_job_by_job(self):
+        # Any change to ci.yml runs every suite: none of the job-by-job reading is left to select fewer.
+        for name in ("edited_job_suites", "ENV_READS", "JOB_READS", "YAML_ANCHOR", "YAML_ALIAS", "yaml_entries",
+                     "ci_jobs"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(planner, name))
+
     def test_a_change_to_a_jobs_definition_in_ci_yml_runs_its_suite(self):
         # Answer P5: a job's block is part of what its suite tests. device-app-build serves the Device suites that
         # install its packages; the plan, process and gate jobs run no suite.
