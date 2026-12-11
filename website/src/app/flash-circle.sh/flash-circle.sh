@@ -208,11 +208,22 @@ running() {  # <pid>
 # removed under a second lock, <lock>.break, by one waiter at a time, and only while it still names that same holder: of
 # two waiters that saw it, one removes it, and the other then finds it gone or taken anew. Then all compete again.
 # A .break whose own holder is no longer running is removed as it is: that holder held it for milliseconds and was
-# killed with -9, and two waiters removing it at once is the one race left. Polls for about 120 s.
+# killed with -9, and two waiters removing it at once is the one race left. Polls for about 120 s, then says so and
+# returns 75. A lock that cannot be made where there is none (a cache folder the run cannot write) is no other flash
+# to wait for: ln's own error is said, and it returns 1.
 esptool_lock() {  # <lock> <me>
-  local lock="$1" me="$2" polls=600 holder
+  local lock="$1" me="$2" polls=600 holder error
   until ln -s "$me" "$lock" 2>/dev/null; do
-    [ "$polls" -gt 0 ] || return 1
+    if [ ! -L "$lock" ]; then
+      # Once more, to have ln's error: a lock let go a moment ago is taken by this try, or another run's, and waited for.
+      error="$(ln -s "$me" "$lock" 2>&1)" && return 0
+      [ -L "$lock" ] || { warn "$error"; return 1; }
+    fi
+    if [ "$polls" -eq 0 ]; then
+      # A holder's pid that another program has since taken holds the lock for ever: name it, to delete by hand.
+      warn "error: another flash is unpacking esptool — wait for it to finish, then run this again (none running? delete $lock)"
+      return 75
+    fi
     polls=$((polls - 1))
     holder="$(readlink "$lock" 2>/dev/null || true)"
     if [ -n "$holder" ] && ! running "${holder%%:*}"; then
@@ -243,7 +254,7 @@ esptool_let_go() {  # <part> <lock> <me>
 # so its EXIT trap removes the temp file and lets go of the lock however it ends: bash runs it on a Ctrl-C or TERM too,
 # then dies of that signal (an INT or TERM trap would run and then carry on), and leaves the script's own traps alone.
 esptool_cached() (  # <asset> <dir> <want-sha> [<url>]
-  tgz="$CACHE_DIR/$1" lock="$2.lock" part="" got=""
+  tgz="$CACHE_DIR/$1" lock="$2.lock" part="" got="" found=""
   me="$(exec sh -c 'echo $PPID'):$RANDOM$RANDOM"   # bash 3.2 has no $BASHPID: this subshell's own pid
   trap 'esptool_let_go "$part" "$lock" "$me"' EXIT
   if [ -n "${4:-}" ]; then
@@ -255,10 +266,16 @@ esptool_cached() (  # <asset> <dir> <want-sha> [<url>]
       exit 1
     fi
   fi
-  esptool_lock "$lock" "$me" || { warn "error: another flash is unpacking esptool — wait for it to finish, then run this again"; exit 75; }
+  esptool_lock "$lock" "$me" || exit
+  # A run killed with -9 mid-download leaves its .part file: one over a day old has no download still writing it.
+  find "$CACHE_DIR" -maxdepth 1 -type f -name "$1.part.*" -mmin +1440 -exec rm -f {} + 2>/dev/null || true
   [ -z "$part" ] || mv -f "$part" "$tgz" || exit 1
   if [ -f "$tgz" ]; then
-    esptool_unpack_checked "$tgz" "$3" "$1" "$2"
+    found="$(esptool_unpack_checked "$tgz" "$3" "$1" "$2")" || exit 1
+    # Let go before the path is printed: a run whose own process alone was ended has no reader for it, and the print
+    # then ends this subshell before its EXIT trap can. The trap lets go again, of nothing: the lock no longer names it.
+    esptool_let_go "$part" "$lock" "$me"
+    printf '%s\n' "$found"
   elif [ -e "$2" ]; then
     # Every cache a flasher before #5167 left: the folder alone, with nothing to check it against.
     rm -rf "$2"
@@ -270,9 +287,11 @@ esptool_cached() (  # <asset> <dir> <want-sha> [<url>]
 )
 
 # Sets ESPTOOL from esptool_cached. A lock held past the wait ends the run there, its error said: every source needs it.
+# So does a signal (a Ctrl-C, a kill): a flash traps INT to end esptool and goes on, and the next source downloads.
 esptool_take() {  # <asset> <dir> <want-sha> [<url>]
   local found rc=0
   found="$(esptool_cached "$@")" || rc=$?
+  [ "$rc" -lt 128 ] || exit "$rc"
   [ "$rc" -ne 75 ] || exit 1
   [ "$rc" -eq 0 ] && [ -n "$found" ] || return 1
   ESPTOOL="$found"

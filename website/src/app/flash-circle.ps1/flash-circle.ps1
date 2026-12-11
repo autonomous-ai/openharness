@@ -265,6 +265,11 @@ function Use-CachedEsptool([string]$Dir, [string]$Want, [string]$Part) {
   $zip = Join-Path $CACHE_DIR $ESPTOOL_ASSET
   $lock = Open-EsptoolLock $Dir
   try {
+    # A run ended mid-download with no finally (taskkill /F, a power cut) leaves its .part file: one over a day old
+    # has no download still writing it.
+    Get-ChildItem -LiteralPath $CACHE_DIR -Filter "$ESPTOOL_ASSET.part.*" -File -ErrorAction SilentlyContinue |
+      Where-Object { $_.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddDays(-1) } |
+      Remove-Item -Force -ErrorAction SilentlyContinue
     if ($Part) {
       if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
       [IO.File]::Move($Part, $zip)
