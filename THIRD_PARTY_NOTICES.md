@@ -96,3 +96,32 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 ```
+
+## Seeed Studio SenseCAP Watcher
+
+The Harness Eye firmware vendors two components of Seeed Studio's SenseCAP Watcher firmware
+(https://github.com/Seeed-Studio/SenseCAP-Watcher-Firmware) at commit `8e37f7ccd3d836bb99f483e0f6e74e8252406644`,
+unmodified, under `devices/harness-eye/firmware/components/seeed/` (each file's sha256 in its `SEEED.md`):
+
+- `sscma_client`, from `components/sscma_client` (the client of the Watcher's Himax camera).
+- `esp_io_expander_pca95xx_16bit`, from `components/esp_io_expander_pca95xx_16bit` (the Watcher's I/O expander).
+
+The Eye's pin numbers (`devices/harness-eye/firmware/main/board/eye_pins.h`) are adapted from that commit's
+`components/sensecap-watcher/include/sensecap-watcher.h`.
+
+The components are licensed under the Apache License, Version 2.0, whose full text is in each component's
+`license.txt`:
+
+```
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
