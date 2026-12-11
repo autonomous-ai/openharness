@@ -2,17 +2,19 @@
 """Require bounded, exact-head local validation attestations in a PR body.
 
 Before pushing the tested commit or marking Ready, run --run from a clean tree
-and paste its output, one harness-local-checks JSON fence, into the PR body.
-Each entry names check, command, cwd, head, status (passed), passed (positive
-test count), and platform (macos, linux or windows). Validation treats commands
-as data and never runs them; --run runs only the CHECKS commands the branch's
-paths need, locally, and prints the fence. --list PATH... prints the required
-checks and their commands.
+and paste its output, one harness-local-checks JSON fence, into the PR body;
+it must match the one the rendered PR page shows. Each entry names check,
+command, cwd, head, status (passed), passed (positive test count), and
+platform (macos, linux or windows). Validation treats commands as data and
+never runs them; --run runs only the CHECKS commands the branch's paths need,
+locally, and prints the fence. --list PATH... prints the required checks and
+their commands.
 """
 import argparse
 import codecs
 from fnmatch import fnmatchcase
 from functools import cache
+import html.parser
 import http.client
 import json
 import os
@@ -227,9 +229,9 @@ def unreadable(reason):
 
 
 def live_pr_body(event, env):
-    """The PR's body as GitHub holds it now, not as the event carried it: a receipt pasted after the event passes a rerun
-    of the job. GitHub's null for a PR with no body is "". Anything else fails closed with a fixed reason: no PR text,
-    no token, and never the event's body instead."""
+    """The PR's body as GitHub holds it now, not as the event carried it, and the page GitHub renders from it: a receipt
+    pasted after the event passes a rerun of the job. GitHub's null for a PR with no body is "", with no page. Anything
+    else fails closed with a fixed reason: no PR text, no token, and never the event's body instead."""
     number = event.get("pull_request", {}).get("number")
     if type(number) is not int or number <= 0:
         raise unreadable("no pull request number")
@@ -242,8 +244,9 @@ def live_pr_body(event, env):
     local = api.scheme == "http" and api.hostname in ("127.0.0.1", "localhost")  # the tests' server, on this machine
     if not (api.scheme == "https" and api.hostname or local) or api.username or api.password or api.query or api.fragment:
         raise unreadable("invalid API URL")
+    # The full media type answers body_html, the page a person reads, beside body.
     request = urllib.request.Request(f"{api.geturl().rstrip('/')}/repos/{repository}/pulls/{number}", headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github.full+json",
         "X-GitHub-Api-Version": "2022-11-28"})
     try:
         with urllib.request.build_opener(NoRedirect).open(request, timeout=PR_SECONDS) as response:
@@ -262,7 +265,11 @@ def live_pr_body(event, env):
         raise unreadable("the answer is not JSON") from None
     if not isinstance(pull, dict) or not isinstance(pull.get("body", 0), (str, type(None))):
         raise unreadable("the answer has no body")
-    return pull["body"] or ""
+    if not pull["body"]:
+        return "", ""
+    if not isinstance(pull.get("body_html"), str):
+        raise unreadable("the answer has no rendered body")
+    return pull["body"], pull["body_html"]
 
 
 def github_lines(text):
@@ -271,8 +278,51 @@ def github_lines(text):
     return re.sub(r"\r\n?", "\n", text)
 
 
+class ShownReceipts(html.parser.HTMLParser):
+    """The text of each <pre lang="harness-local-checks"> on a rendered page, as a person reads it. GitHub renders a
+    receipt's fence as that pre holding text in one <code>; a pre holding any other element shows more than its text,
+    and its text is None."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.texts, self.depth, self.codes = [], 0, 0
+
+    def handle_starttag(self, tag, attrs):
+        if self.depth:
+            self.depth += tag == "pre"
+            self.codes += tag == "code"
+            if tag != "code" or self.codes > 1:
+                self.texts[-1] = None
+        elif tag == "pre" and next((value for name, value in attrs if name == "lang"), None) == "harness-local-checks":
+            self.texts.append("")
+            self.depth, self.codes = 1, 0
+
+    def handle_endtag(self, tag):
+        if self.depth and tag == "pre":
+            self.depth -= 1
+
+    def handle_data(self, data):
+        if self.depth and self.texts[-1] is not None:
+            self.texts[-1] += data
+
+
+def shown_receipts(page):
+    parser = ShownReceipts()
+    parser.feed(page)
+    parser.close()
+    return parser.texts
+
+
+def unique_keys(pairs):
+    """A JSON object's pairs as a dict, refused when a key repeats: json.loads would keep its last value only."""
+    if len({key for key, _ in pairs}) != len(pairs):
+        raise ValueError("repeated key")
+    return dict(pairs)
+
+
 def check(plan, event, read_body):
-    """The receipts the plan requires, from the body read_body() gives; it is called only when one is required."""
+    """The receipts the plan requires, from the body and its rendered page read_body() gives; it is called only when
+    one is required."""
     required = planned_checks(plan)
     if plan.get("event") != "pull_request":
         return []
@@ -281,13 +331,20 @@ def check(plan, event, read_body):
         raise ValueError("local check event differs from planned head")
     if plan.get("draft") is True or not required:
         return []
-    body = read_body()
+    body, page = read_body()
     # Anything but one fence of JSON in a bounded body is no receipt: validate_receipts names what is missing.
     bounded = isinstance(body, str) and len(body) <= 65536
     # GitHub keeps a body edited on the web with CRLF line ends, and may hold lone CRs; FENCE reads only "\n".
     blocks = FENCE.findall(github_lines(body)) if bounded else []
+    # A person reads the page GitHub renders from the body, not the body: the receipt must match the one that page
+    # shows, its only receipt block, to the character. GitHub ends each line of that block's text with "\n", as FENCE's.
+    if len(blocks) == 1 and shown_receipts(page) != blocks:
+        raise ValueError(f"{missing(required)} The receipt does not match the one the PR page shows.")
+    # --run prints ASCII JSON with each key once; any other character, or a repeated key, may read otherwise than it
+    # parses.
     try:
-        receipts = json.loads(blocks[0]) if len(blocks) == 1 else None
+        receipts = (json.loads(blocks[0], object_pairs_hook=unique_keys)
+                    if len(blocks) == 1 and blocks[0].isascii() else None)
     except (ValueError, RecursionError):
         receipts = None
     return validate_receipts(plan["head"], required, receipts)
