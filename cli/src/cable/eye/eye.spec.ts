@@ -327,6 +327,17 @@ describe('the eye module', () => {
     expect(sent('eye.look')).toEqual([])
   })
 
+  it('a name cut at 64 through an emoji loses the half of it', async () => {
+    // The emoji's two UTF-16 units are the 64th and 65th: a cut at 64 would leave its first alone.
+    names.set(BUILDER08.agentId, `${'x'.repeat(63)}\u{1F600}`)
+    make()
+    await plug()
+
+    ask(KEY_A, BUILDER08)
+    await settle()
+    expect(sent('eye.look')).toEqual([expect.objectContaining({ agent: 'x'.repeat(63) })])
+  })
+
   it('with the Eye off, an ask fails as off and the Eye gets no eye.look', async () => {
     make()
     await plug()

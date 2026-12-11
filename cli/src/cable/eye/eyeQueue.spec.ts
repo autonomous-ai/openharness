@@ -241,6 +241,44 @@ describe('the Eye line', () => {
     expect(logs.filter((line) => line === '[eye] unasked data')).toHaveLength(2)
   })
 
+  it("a sound's bytes during a look are dropped, and the photo still comes whole", () => {
+    ready()
+    const a = ask(1)
+    queue.heard({ t: 'eye.frame.begin', ask: askId(1), bytes: JPEG.length, sha256: sha(JPEG), w: 640, h: 480, mime: 'image/jpeg' })
+    queue.data('pcm', JPEG)
+    expect(logs).toEqual(['[eye] unasked data'])
+    queue.data('img', JPEG)
+    queue.heard({ t: 'eye.frame.end', ask: askId(1) })
+    expect(a.c.dones).toEqual([{ done: 0, path: written[0] }])
+  })
+
+  it("an end for another ask's id ends nothing", () => {
+    ready()
+    const a = ask(1)
+    ask(2)
+    queue.heard({ t: 'eye.frame.begin', ask: askId(1), bytes: JPEG.length, sha256: sha(JPEG), w: 640, h: 480, mime: 'image/jpeg' })
+    queue.data('img', JPEG)
+    queue.heard({ t: 'eye.frame.end', ask: askId(2) })
+    expect(writes).toBe(0)
+    expect(a.c.dones).toEqual([])
+    expect(logs).toEqual(['[eye] unasked data'])
+    queue.heard({ t: 'eye.frame.end', ask: askId(1) })
+    expect(a.c.dones).toEqual([{ done: 0, path: written[0] }])
+  })
+
+  it('a second begin mid-transfer is dropped: the bytes already in are kept', () => {
+    ready()
+    const a = ask(1)
+    const begin: EyeMessage = { t: 'eye.frame.begin', ask: askId(1), bytes: JPEG.length, sha256: sha(JPEG), w: 640, h: 480, mime: 'image/jpeg' }
+    queue.heard(begin)
+    queue.data('img', JPEG.subarray(0, 4))
+    queue.heard(begin)
+    expect(logs).toEqual(['[eye] unasked data'])
+    queue.data('img', JPEG.subarray(4))
+    queue.heard({ t: 'eye.frame.end', ask: askId(1) })
+    expect(a.c.dones).toEqual([{ done: 0, path: written[0] }])
+  })
+
   it('with no Eye up an ask gets exit 5 and leaves no entry', () => {
     make()
     const a = ask(1)
