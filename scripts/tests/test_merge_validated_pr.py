@@ -381,10 +381,11 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(self.client.run_reads, 0)
 
     def test_live_main_movement_is_detected_even_when_pr_base_snapshot_is_stale(self):
-        self.client.actual_base = self.head
+        main = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
         result = self.finish()
-        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["status"], "clear")
         self.assertIn("main moved", result["error"])
+        self.assertIn(f"clear for main {main}", result["error"])
         self.assertEqual(self.client.writes, [])
 
     def test_main_that_changed_a_file_the_pr_changed_is_refused_before_ci_naming_it(self):
@@ -466,6 +467,107 @@ class MergeTests(unittest.TestCase):
         self.assertIs(result["main_moved"]["overlap"], False)
         self.assertEqual((result["main_moved"]["main_files"], result["main_moved"]["pr_files"]), (1, 1))
 
+    def test_main_that_changed_other_files_is_clear_after_ci_naming_its_sha(self):
+        main = self.main_commit({"docs/other.md": "x\n"})
+        # GitHub may report a PR behind a moved main: mergeability is then the person's check, as the answer says.
+        for state in ["clean", "behind"]:
+            with self.subTest(state):
+                self.client = FakeClient(self)
+                self.client.actual_base = main
+                self.client.pr["mergeable_state"] = state
+                self.output = self.output.with_name("clear-" + state)
+                result = self.finish(automatic=True)
+                self.assertEqual(result["status"], "clear", result.get("error"))
+                self.assertEqual(self.client.writes, [])
+                self.assertEqual(result["pr_evidence"]["source_sha"], self.head)  # CI was verified first
+                self.assertIn(f"clear for main {main}", result["error"])
+                self.assertIn(f"gh pr merge 5 --squash --admin --match-head-commit {self.head}", result["error"])
+                self.assertEqual(result["main_moved"], dict(overlap=False, main_files=1, pr_files=1, overlapping_files=0,
+                                                            overlapping_components=0, clear=True))
+                self.assertIn("**clear**", (self.output / "merge.md").read_text())
+
+    def test_no_overlap_but_failed_or_missing_ci_is_refused_without_clear(self):
+        main = self.main_commit({"docs/other.md": "x\n"})
+        for name in ["failed", "missing"]:
+            with self.subTest(name):
+                self.client = FakeClient(self)
+                self.client.actual_base = main
+                if name == "failed":
+                    self.client.run["conclusion"] = "failure"
+                else:
+                    self.client.gate_jobs = []
+                self.output = self.output.with_name("no-ci-" + name)
+                result = self.finish(automatic=True)
+                self.assertEqual(result["status"], "not_merged")
+                self.assertNotIn("clear", result["error"])
+                self.assertIs(result["main_moved"]["clear"], False)
+                self.assertEqual(self.client.writes, [])
+
+    def move_main_at_the_final_check(self, files, parent):
+        original = merger.preflight
+
+        def moved(*args, **kwargs):
+            if kwargs.get("ready"):
+                self.client.actual_base = self.main_commit(files, parent=parent)
+            return original(*args, **kwargs)
+        self.patch(merger, "preflight", side_effect=moved)
+
+    def test_main_moving_onto_an_overlap_before_the_final_check_is_refused_naming_it(self):
+        m1 = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        self.move_main_at_the_final_check({"source.txt": "main\n"}, m1)
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("source.txt", result["error"])
+        self.assertIn("Update branch", result["error"])
+        self.assertNotIn("clear", result["error"])
+        self.assertGreater(self.client.run_list_reads, 0)
+        self.assertIs(result["main_moved"]["overlap"], True)
+        self.assertIs(result["main_moved"]["clear"], False)
+        self.assertEqual(self.client.writes, [])
+
+    def test_main_moving_again_without_overlap_is_clear_for_the_newest_main(self):
+        m1 = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        self.move_main_at_the_final_check({"docs/third.md": "y\n"}, m1)
+        result = self.finish(automatic=True)
+        m2 = self.client.actual_base
+        self.assertEqual(result["status"], "clear", result.get("error"))
+        self.assertIn(f"clear for main {m2}", result["error"])
+        self.assertNotIn(m1, result["error"])
+        self.assertEqual((result["main_moved"]["main_files"], result["main_moved"]["clear"]), (2, True))
+        self.assertEqual(self.client.writes, [])
+
+    def test_the_clear_answer_exits_4_and_every_other_refusal_keeps_not_merged_and_exits_1(self):
+        self.patch(merger.ci, "Client", side_effect=lambda *args: self.client)
+        self.patch(merger.Path, "cwd", return_value=self.root)
+        printed = self.patch(merger, "print", create=True)
+        main = self.main_commit({"docs/other.md": "x\n"})
+        overlapping = self.main_commit({"source.txt": "main\n"})
+
+        def run(name, actual_base, **client):
+            self.client = FakeClient(self)
+            self.client.required_gate, self.client.actual_base = True, actual_base
+            for key, value in client.items():
+                setattr(self.client, key, value)
+            self.output = self.output.with_name("main-" + name)
+            argv = ["merge-validated-pr.py", "5", "--reviewed-head", self.head, "--reviewed-base", self.base,
+                    "--merge", "--output", str(self.output)]
+            with mock.patch.object(merger.sys, "argv", argv):
+                code = merger.main()
+            return code, json.loads((self.output / "receipt.json").read_text())
+
+        code, result = run("clear", main)
+        self.assertEqual((code, result["status"]), (4, "clear"))
+        printed.assert_any_call(result["error"], file=merger.sys.stderr)
+        self.assertIn(f"--match-head-commit {self.head}", result["error"])
+        self.assertEqual(self.client.writes, [])
+        failed = dict(FakeClient(self).run, conclusion="failure")
+        for name, actual_base, client in [("overlap", overlapping, {}), ("failed-ci", main, dict(run=failed))]:
+            with self.subTest(name):
+                code, result = run(name, actual_base, **client)
+                self.assertEqual((code, result["status"]), (1, "not_merged"))
+                self.assertNotIn("clear", result["error"])
+                self.assertEqual(self.client.writes, [])
+
     def test_untracked_work_or_different_local_head_cannot_merge(self):
         (self.root / "unreviewed.txt").write_text("change\n")
         with self.assertRaisesRegex(ValueError, "local checkout"):
@@ -508,13 +610,14 @@ class MergeTests(unittest.TestCase):
 
         def moved(*args, **kwargs):
             if kwargs.get("ready"):
-                self.client.actual_base = self.head
+                self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
             return original(*args, **kwargs)
 
         self.patch(merger, "preflight", side_effect=moved)
         result = self.finish()
-        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["status"], "clear")
         self.assertIn("main moved", result["error"])
+        self.assertIn(f"clear for main {self.client.actual_base}", result["error"])
         self.assertEqual(self.client.writes, [])
 
     def test_unknown_or_blocked_github_mergeability_never_bypasses_rules(self):
