@@ -510,6 +510,7 @@ PR_READS = {
     # version.txt: the e2e fake dial greets with the round firmware's version (fakeDial.spec.ts).
     # devices/harness-pro/firmware/: proSim.ts hands the whole folder to pro_sim.sh, and a Pro or Max change that breaks
     # the Pro sim must run the dial app eval's tier A in cli-tests.
+    # scripts/ci-plan.py: cli/src/testing/windowsRunnerSpecs.ts reads its WINDOWS_SPECS, which CLI specs check.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
             "cli/e2e/harness/", "desktop/assets/connector-icons/",
             "desktop/lib/connectors/connector_icons.dart", "desktop/lib/measurement/product_health_contract.dart",
@@ -520,7 +521,7 @@ PR_READS = {
             "devices/harness-pro/firmware/", "docs/contracts/", "mobile/assets/connector-icons/",
             "mobile/lib/phone/connector_icons.dart", "mobile/test/viewer/deviceAck.vectors.json",
             "mobile/test/viewer/deviceHistory.vectors.json",
-            "pty/", "store/", "tui/"),
+            "pty/", "scripts/ci-plan.py", "store/", "tui/"),
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
@@ -907,8 +908,8 @@ def select(paths, present=None):
 
 
 CI_WORKFLOW = ".github/workflows/ci.yml"
-# What runs every suite, compared case-folded: elsewhere the planner compares paths exactly, and a runner's file system
-# may not.
+# What runs every suite, compared case-folded, and upper-cased then folded too: elsewhere the planner compares paths
+# exactly, and a runner's file system may not, some by simple upper case (a dotless i uppercases to I).
 EVERY_SUITE_FILES = frozenset({"makefile", "gnumakefile"})
 EVERY_SUITE_FOLDERS = ("scripts/", ".github/workflows/", ".github/actions/")
 
@@ -920,8 +921,8 @@ def runs_every_suite(path):
     files)."""
     if path in PLANNER_FILES or path.startswith("scripts/tests/"):
         return False
-    folded = path.casefold()
-    return folded in EVERY_SUITE_FILES or folded.startswith(EVERY_SUITE_FOLDERS)
+    return any(folded in EVERY_SUITE_FILES or folded.startswith(EVERY_SUITE_FOLDERS)
+               for folded in (path.casefold(), path.upper().casefold()))
 
 
 def covers(entry, path):
