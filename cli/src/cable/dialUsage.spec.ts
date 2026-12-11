@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DIAL_DEVICE_METRICS, DIAL_FILE_METRICS, DIAL_FLAG_METRICS, DIAL_RETIRED_METRICS, DIAL_USAGE_AGENTS_MAX,
+  DIAL_WAITING_AGENTS,
   type DialFileMetric, type DialSkillEngine, type DialUsageSink, type DialWaitingAgent, type DialWaitingTime,
 } from '../lib/dialUsageContract.js'
 import {
@@ -1811,6 +1812,8 @@ describe('a waiting card: what it became', () => {
     cleared: ['maybe', 'none'],
     // Its agent left, and a new card took its place at the desk's forty: nobody answered it, as at its 24 hours.
     crowded: ['maybe', 'none'],
+    // The person cleared it from a dial: nobody answered it, as when it goes.
+    ignored: ['maybe', 'none'],
     // Its own Voice, that reached.
     replied: ['answered_under_30s', 'answered_under_30s'],
     // No waiting card has these: its agent's leaving keeps it, and the dial's words mark it prompted (2026-12-07).
@@ -1832,6 +1835,7 @@ describe('a waiting card: what it became', () => {
     expired: ['unknown', 'unknown'],
     cleared: ['unknown', 'unknown'],
     crowded: ['unknown', 'unknown'],
+    ignored: ['unknown', 'unknown'],
     replied: ['answered_under_30s', 'answered_under_30s'],
     said: ['unknown', 'unknown'],
     prompted: ['unknown', 'unknown'],
@@ -1864,6 +1868,14 @@ describe('a waiting card: what it became', () => {
       expect(outcomes).toHaveLength(6 * TIMES.length)
       expect(outcomes.filter((outcome) => outcome.startsWith('answered_'))).toEqual([])
     })
+
+    // docs/plans/2026-12-11-pro-needs-ignore-design.md: a card the person cleared from a dial was answered by nobody.
+    it.each(DIAL_WAITING_AGENTS.flatMap((agent) => [[agent, true], [agent, false]] as const))(
+      '%s, prompted %s: ignored is what gone is', (agent, prompted) => {
+        for (const [ms] of TIMES) {
+          expect(waitingOutcome(agent, 'ignored', prompted, ms)).toBe(waitingOutcome(agent, 'gone', prompted, ms))
+        }
+      })
 
     it.each(TIMES)('answered %s ms after it was shown: %s', (ms, time) => {
       expect(waitingOutcome('claude', 'done', true, ms)).toBe(`answered_${time}`)

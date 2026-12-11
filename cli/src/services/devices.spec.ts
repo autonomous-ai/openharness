@@ -10359,7 +10359,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(listed(listener, HARNESS)).toEqual([])
       // Fixed words: never the card's id, its line or its session.
       const closes = (n: number) => expect.stringMatching(
-        new RegExp(`^\\[device\\] notices · day \\d{4}-\\d\\d-\\d\\d · done ${n} · typed 0 · voice 0 · clarify 0 · turn 0 · gone 0 · expired 0 · dropped 0$`))
+        new RegExp(`^\\[device\\] notices · day \\d{4}-\\d\\d-\\d\\d · done ${n} · typed 0 · voice 0 · clarify 0 · turn 0 · gone 0 · expired 0 · dropped 0 · ignored 0$`))
       expect(logs.filter((line) => /^\[device\] notices? ·/.test(line)))
         .toEqual(['[device] notice · done', closes(1), '[device] notice · done', closes(2)])
       expect(logs.filter((line) => [cardId(outside), cardId(own)].some((id) => line.includes(id)))).toEqual([])
@@ -15801,7 +15801,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           await vi.advanceTimersByTimeAsync(11_000)
         })
         expect(logs).toContainEqual(expect.stringMatching(
-          /^\[device\] notices · day \d{4}-\d\d-\d\d · done 1 · typed 0 · voice 1 · clarify 0 · turn 0 · gone 0 · expired 0 · dropped 0$/))
+          /^\[device\] notices · day \d{4}-\d\d-\d\d · done 1 · typed 0 · voice 1 · clarify 0 · turn 0 · gone 0 · expired 0 · dropped 0 · ignored 0$/))
         const counts = await counted(port)
         expect(counts).toMatchObject({ [outcome]: 1, dial_value_ring_answered_10m: 2, dial_used_installation_days: 1 })
         expect(waits(counts)).toEqual({ dial_wait_dial_under_30s: 1, dial_wait_elsewhere_30s_to_2m: 1 })
@@ -15874,7 +15874,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           recorded('busy')
           await vi.advanceTimersByTimeAsync(11_000)
           expect(logs).toContainEqual(expect.stringMatching(
-            /^\[device\] notices · day \d{4}-\d\d-\d\d · done 0 · typed 0 · voice 0 · clarify 1 · turn 0 · gone 0 · expired 0 · dropped 0$/))
+            /^\[device\] notices · day \d{4}-\d\d-\d\d · done 0 · typed 0 · voice 0 · clarify 1 · turn 0 · gone 0 · expired 0 · dropped 0 · ignored 0$/))
           await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
           // Held back, it is in no count.
           expect(listener.notice({ text: SECOND, engine: 'claude', sessionId: 'sess-1' })).toEqual({ result: 'not needed' })
@@ -24048,7 +24048,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         expect(listed(listener, 'sess-1')).toHaveLength(2)
         expect(listener.noticeDone({ engine: 'claude', sessionId: 'sess-1' }, 'all')).toEqual({ closed: 2 })
         expect(logs.filter((line) => line.startsWith('[device] notices · ')).at(-1))
-          .toMatch(/ · done 2 · typed 0 · voice 1 · clarify 0 · turn 0 · gone 0 · expired 0 · dropped 0$/)
+          .toMatch(/ · done 2 · typed 0 · voice 1 · clarify 0 · turn 0 · gone 0 · expired 0 · dropped 0 · ignored 0$/)
       })
 
       // Held behind the running turn, or steered into it, its words start none: at 10 s they answer the notice's wait,

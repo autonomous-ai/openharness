@@ -20,12 +20,13 @@ const cid = (n: number): string => uuid(n).slice(0, 8)
 const qid = (n: number): string => `shown:${cid(n)}${uuid(n).slice(8)}`
 /** How many cards went for each reason: none but those said. */
 const went = (counts: Partial<Record<NoticeReason, number>>): Record<NoticeReason, number> =>
-  ({ done: 0, typed: 0, voice: 0, clarify: 0, turn: 0, gone: 0, expired: 0, dropped: 0, ...counts })
+  ({ done: 0, typed: 0, voice: 0, clarify: 0, turn: 0, gone: 0, expired: 0, dropped: 0, ignored: 0, ...counts })
 /** A close's two lines: its reason, then its local day's counts. */
 const closeLog = (reason: NoticeReason, clock: number, counts: Partial<Record<NoticeReason, number>>): string[] => {
   const n = went(counts)
   return [`[device] notice · ${reason}`, `[device] notices · day ${localDay(clock)} · done ${n.done} · typed ${n.typed} · voice ${
-    n.voice} · clarify ${n.clarify} · turn ${n.turn} · gone ${n.gone} · expired ${n.expired} · dropped ${n.dropped}`]
+    n.voice} · clarify ${n.clarify} · turn ${n.turn} · gone ${n.gone} · expired ${n.expired} · dropped ${n.dropped} · ignored ${
+    n.ignored}`]
 }
 /** A caller that names its cards by its agent alone, with no keys that find a restored one. */
 const by = (agentId: string) => ({ agentId, keys: [] })
@@ -1604,6 +1605,8 @@ describe('closed is told once for each card that goes, with why', () => {
       rig.notices.ended('a')
       for (let n = 2; n <= 41; n++) say(rig, VPN, `o${n}`)
     }],
+    // The person cleared it from a dial (needs.ignore).
+    ignored: [W(1), 'waiting', {}, (rig) => { rig.notices.ignored(cid(1)) }],
   } satisfies Record<NoticeEnd, [string, string, Parameters<typeof desk>[0], (rig: Rig) => void]>
 
   it.each(Object.entries(ENDS))('%s', (end, [line, kind, opts, ending]) => {
@@ -1620,6 +1623,7 @@ describe('closed is told once for each card that goes, with why', () => {
   const REASON: Record<NoticeEnd, NoticeReason> = {
     done: 'done', prompted: 'typed', said: 'voice', replied: 'voice', clarified: 'clarify',
     turned: 'turn', gone: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', replaced: 'dropped', crowded: 'dropped',
+    ignored: 'ignored',
   }
 
   // Diego, 2026-11-30: every close keeps its reason, in fixed words, so that what took a card can be read from the log.
@@ -1664,9 +1668,9 @@ describe('closed is told once for each card that goes, with why', () => {
     rig.notices.ended('b')
     expect(rig.logs).toEqual([
       '[device] notice · done',
-      '[device] notices · day 2026-11-30 · done 1 · typed 0 · voice 0 · clarify 0 · turn 0 · gone 0 · expired 0 · dropped 0',
+      '[device] notices · day 2026-11-30 · done 1 · typed 0 · voice 0 · clarify 0 · turn 0 · gone 0 · expired 0 · dropped 0 · ignored 0',
       '[device] notice · gone',
-      '[device] notices · day 2026-12-01 · done 0 · typed 0 · voice 0 · clarify 0 · turn 0 · gone 1 · expired 0 · dropped 0',
+      '[device] notices · day 2026-12-01 · done 0 · typed 0 · voice 0 · clarify 0 · turn 0 · gone 1 · expired 0 · dropped 0 · ignored 0',
     ])
     expect(before).toEqual(went({ done: 1 }))
     expect(rig.notices.closes()).toEqual(went({ done: 1, gone: 1 }))
@@ -2359,6 +2363,59 @@ describe('Clarify reached an agent', () => {
     expect(rig.notices.claim(cid(1))).toBeUndefined()
     release!()
     expect(rig.notices.claim(cid(1))).toBeTypeOf('function')
+  })
+})
+
+// docs/plans/2026-12-11-pro-needs-ignore-design.md: the Pro's ✕ clears a card from every dial, as its agent's --done
+// would, and its agent is told nothing.
+describe('the person ignored a card', () => {
+  type Rig = ReturnType<typeof desk>
+  const ring = ({ notices }: Rig, line: string, agentId = 'a') => notices.notify(notice(line, agentId))
+
+  it('ignored takes that card alone, by its own reason, and is no answer', () => {
+    const rig = desk()
+    ring(rig, W(1))
+    const { changes } = rig.state
+    rig.calls.length = 0
+    expect(rig.notices.ignored(cid(1))).toBe(true)
+    expect(rig.notices.list(by('a'))).toEqual([])
+    expect(rig.state.changes).toBe(changes + 1)
+    expect(rig.calls).toEqual([['close', 'a', qid(1)]])
+    expect(rig.ends).toEqual([['a', cid(1), 'waiting', 'ignored']])
+    expect(rig.logs).toEqual(closeLog('ignored', rig.state.clock, { ignored: 1 }))
+    expect(rig.logs.at(-1)).toMatch(/ · ignored 1$/)
+    expect(rig.notices.closes().ignored).toBe(1)
+    expect(noticeAnswered('ignored')).toBe(false)
+  })
+
+  // Two dials' ✕ on the same row, or a stale one: one clear, one count.
+  it('ignored of a card gone, or of an id no card has, is false, and changes, counts and writes nothing', () => {
+    const rig = desk()
+    ring(rig, W(1))
+    rig.notices.ignored(cid(1))
+    const { changes } = rig.state
+    const closes = rig.notices.closes()
+    rig.calls.length = 0
+    rig.logs.length = 0
+    expect(rig.notices.ignored(cid(1))).toBe(false)
+    expect(rig.notices.ignored('ffffffff')).toBe(false)
+    expect(rig.state.changes).toBe(changes)
+    expect(rig.notices.closes()).toEqual(closes)
+    expect([rig.calls, rig.logs]).toEqual([[], []])
+    expect(rig.ends).toEqual([['a', cid(1), 'waiting', 'ignored']])
+  })
+
+  // Review Focus 4: another dial's Reply on it is on its way. The card goes as a --done would; the send goes as pinned.
+  it('ignored takes a card an answer is on its way for, and the answer\'s end finds it gone', () => {
+    const rig = desk()
+    ring(rig, W(1))
+    const release = rig.notices.claim(cid(1))
+    expect(rig.notices.ignored(cid(1))).toBe(true)
+    expect(rig.notices.list(by('a'))).toEqual([])
+    expect(() => release!()).not.toThrow()
+    expect(rig.notices.replied(cid(1))).toBe(false)
+    expect(rig.ends).toEqual([['a', cid(1), 'waiting', 'ignored']])
+    expect(rig.notices.closes()).toEqual(went({ ignored: 1 }))
   })
 })
 
