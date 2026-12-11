@@ -279,6 +279,24 @@ describe('eyeLink', () => {
     expect(next.opens).toHaveLength(1)
   })
 
+  it("with a store, the store alone judges: the fleet's clear after a flash opens the board again this run", async () => {
+    const verdicts = new DialVerdicts()
+    const { eye, link, open, opens } = make(undefined, verdicts)
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello('harness')
+    await settle()
+    // While the stored verdict holds, the board is left alone.
+    link.seen([eyePort()], open)
+    await settle()
+    expect(opens).toHaveLength(1)
+    // Flashed (cableFleet's workedOn): the same attachment is opened again.
+    verdicts.clear(eyePort())
+    link.seen([eyePort()], open)
+    await settle()
+    expect(opens).toHaveLength(2)
+  })
+
   it('a bad hello is not kept across a restart: it names the Eye, a firmware fault', async () => {
     const file = join(mkdtempSync(join(tmpdir(), 'eye-verdicts-')), 'dial-ports.json')
     const first = make(undefined, new DialVerdicts(file))

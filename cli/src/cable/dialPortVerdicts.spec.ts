@@ -178,6 +178,19 @@ describe('verdicts on USB boards', () => {
     expect(greetedAsDial(file)).toBe(true)
   })
 
+  it('a board not an Eye is looked at again once cleared, and marked again it holds from then', () => {
+    let now = 1_000_000
+    const verdicts = new DialVerdicts(undefined, () => now)
+    verdicts.markNotEye(board('1', 'EE:01'))
+    verdicts.clear(board('1', 'EE:01'))
+    expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(false)
+    verdicts.markNotEye(board('1', 'EE:01'))
+    now += 5 * 60 * 60_000
+    verdicts.markNotEye(board('1', 'EE:01'))
+    now += 2 * 60 * 60_000
+    expect(verdicts.isNotEye(board('1', 'EE:01'))).toBe(true)
+  })
+
   it('a board not an Eye holds 6 h on its attachment, and 10 min when nothing identifies the attachment', () => {
     let now = 1_000_000
     const verdicts = new DialVerdicts(undefined, () => now)
