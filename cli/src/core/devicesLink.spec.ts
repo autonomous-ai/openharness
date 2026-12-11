@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { createDevicesLink, DEVICES_WAIT_MS, INBOX_CALL_MS, ROUTE_TASK_WAIT_MS, type DevicesState } from './devicesLink.js'
+import { createServiceLinks } from './serviceLinks.js'
 
 const STATE: DevicesState = {
   desk: ['a1'], foreground: true, swarms: null, unread: [], focus: { voice: null, form: null }, engines: ['claude'], commanders: false,
@@ -239,6 +240,50 @@ describe('what the devices tell the core', () => {
     expect(core.clients.dialWatching).toHaveBeenLastCalledWith(false)
     devices.notice({ kind: 'dialWatching', watching: 'yes' })
     expect(core.clients.dialWatching).toHaveBeenLastCalledWith(false)
+  })
+
+  it('takes back the dial status its connection sent once that connection is gone, and only once', () => {
+    const { core, devices } = link()
+    devices.notice({ kind: 'sendLocal', frame: { type: 'dial_status', payload: { attached: true } } })
+    devices.disconnected()
+    expect(core.clients.sendLocal).toHaveBeenLastCalledWith({ type: 'dial_status', payload: { attached: false } })
+    devices.disconnected()
+    expect(vi.mocked(core.clients.sendLocal).mock.calls).toEqual([
+      [{ type: 'dial_status', payload: { attached: true } }],
+      [{ type: 'dial_status', payload: { attached: false } }],
+    ])
+  })
+
+  it('takes back no dial status for a connection that sent none', () => {
+    const { core, devices } = link()
+    devices.notice({ kind: 'sendLocal', frame: { type: 'dial_status', payload: { attached: true } } })
+    // A new connection, which has said nothing yet: the status was the old one's.
+    devices.connected()
+    devices.disconnected()
+    expect(core.clients.sendLocal).toHaveBeenCalledTimes(1)
+    const other = link()
+    other.devices.notice({ kind: 'sendLocal', frame: { type: 'dial_focus', payload: { agentId: 'a1' } } })
+    other.devices.notice({ kind: 'sendLocal', frame: { type: 'dial_status' } })
+    other.devices.disconnected()
+    expect(vi.mocked(other.core.clients.sendLocal).mock.calls).toEqual([[{ type: 'dial_focus', payload: { agentId: 'a1' } }]])
+  })
+
+  it('takes back no dial status when a restarted process replaces the one that sent it', () => {
+    const { core, devices } = link()
+    const token = 'a'.repeat(48)
+    const services = createServiceLinks({
+      token, owned: { devices: [] }, answer: () => ({}), log: vi.fn(),
+      notice: (_service, payload) => devices.notice(payload),
+      connected: () => devices.connected(),
+      disconnected: () => devices.disconnected(),
+    })
+    const sinkOf = () => ({ sendFrame: vi.fn(() => true) })
+    const first = services.accept('devices', token, sinkOf(), vi.fn())!
+    first.receive({ type: 'service_notice', payload: { kind: 'sendLocal', frame: { type: 'dial_status', payload: { attached: true } } } })
+    const second = services.accept('devices', token, sinkOf(), vi.fn())!
+    first.closed()
+    second.closed()
+    expect(vi.mocked(core.clients.sendLocal).mock.calls).toEqual([[{ type: 'dial_status', payload: { attached: true } }]])
   })
 
   it('logs what it does not hear, by kind, and to the console by default', () => {
