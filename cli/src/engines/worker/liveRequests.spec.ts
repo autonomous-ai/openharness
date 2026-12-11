@@ -11,6 +11,7 @@ import { createLiveTransport } from '../../core/engines/liveTransport.js'
 import type { LivePage, LivePull, LiveSession } from './liveProtocol.js'
 import { LIVE_CAPABILITIES, LIVE_CLOSE, LIVE_FORGET, LIVE_PAGE_BYTES, LIVE_PART, LIVE_PREPARE, LIVE_READ, LIVE_VERSION, LIVE_WAIT_MS } from './liveProtocol.js'
 import { engineLiveRequests, type LiveRequestDeps } from './liveRequests.js'
+import { slimRecord } from './liveStreams.js'
 import { READER_SERVICES } from './protocol.js'
 
 // Watched, and as it is: what is refused by name is not opened.
@@ -594,5 +595,15 @@ describe('a record over a page goes to core slim', () => {
     const read = await c.read()
     expect(read.map(frame => JSON.parse(frame.raw).uuid)).toEqual(['r1', 'r2', 'r3'])
     expect(c.received).toHaveLength(3)
+  })
+
+  // The walk that empties the bodies recurses: a record nested past its stack (an MCP server's structured result can be)
+  // threw out of the read, and every read of the stream failed at that record. JSON.parse takes any depth.
+  it('a record the worker cannot slim goes whole: not JSON, or nested past the walk', () => {
+    const notJson = `{"uuid":"u1","text":"${'x'.repeat(2 * MIB)}`
+    const depth = 100_000
+    const deep = `{"uuid":"u1","pad":"${'x'.repeat(2 * MIB)}","mcpMeta":${'{"a":'.repeat(depth)}1${'}'.repeat(depth)}}`
+    expect(slimRecord(notJson)).toBe(notJson)
+    expect(slimRecord(deep)).toBe(deep)
   })
 })
