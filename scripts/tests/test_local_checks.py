@@ -458,6 +458,14 @@ class LocalRunRuleTests(unittest.TestCase):
         budget = int(re.search(r"--timeout (\d+)", checks.run_command("desktop-macos"))[1])
         self.assertGreaterEqual(checks.RUN_SECONDS - budget, 300)
 
+    # --run refuses the CLI's checks on any Node outside CLI_NODE_MAJORS, so a CI bump that leaves it behind would refuse
+    # the very Node CI runs them on.
+    def test_the_node_ci_runs_the_cli_on_is_one_run_accepts(self):
+        workflow = (SCRIPTS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        pin = re.search(r"(?m)^  CLI_NODE_VERSION: '?(\d+)\.\d+\.\d+'?$", workflow)
+        self.assertIsNotNone(pin, "ci.yml's CLI_NODE_VERSION")
+        self.assertIn(int(pin[1]), checks.CLI_NODE_MAJORS)
+
     def test_every_command_run_makes_a_receipt_validation_accepts(self):
         for name, contract in checks.CHECKS.items():
             r = receipt(name, command=checks.run_command(name), cwd=contract["cwd"],
@@ -626,6 +634,12 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
                          (1, "", f"Local checks not run: node v26.8.1 at {node} is not Node 22 or 24, which the"
                                  " CLI's checks run on; put the pinned Node's bin first on PATH.\n"))
+        for printed, named in (("", "with no version"), ("v24", "v24"), ("v24.22.2-rc.1", "v24.22.2-rc.1")):
+            with self.subTest(printed=printed):
+                self.node(printed)
+                self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
+                                 (1, "", f"Local checks not run: node {named} at {node} is not Node 22 or 24, which the"
+                                         " CLI's checks run on; put the pinned Node's bin first on PATH.\n"))
         self.assertFalse(self.marker.exists())
         for version in ("v22.23.5", "v24.22.2"):
             with self.subTest(version=version):
