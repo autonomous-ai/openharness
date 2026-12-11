@@ -2334,8 +2334,9 @@ class GitPlanTests(unittest.TestCase):
         self.assertEqual(set(plan["suites"]), {"cli", "companions", "cross-read-scan", "pty"})
         self.assertEqual(plan["reasons"], planner.select(changed)[1])
 
-    # What a head changes, one file at a time: files under .github/workflows/, .github/actions/ or scripts/, the make
-    # files, other files under .github/, the planner's own scripts, tests of the scripts and a component's file.
+    # What a head changes, one file at a time: files under .github/workflows/, .github/actions/ or scripts/ (the
+    # Desktop release jobs' record-ci-validation.py among them), the make files, other files under .github/, the
+    # planner's own scripts, tests of the scripts and a component's file.
     CI_FILES = (".github/actions/x/action.yml", ".github/workflows/other.yml", "scripts/some-tool.sh", "scripts/e2e/x.sh",
                 "Makefile", "GNUmakefile", ".github/pull_request_template.md", ".github/assets/apps/x.png",
                 "scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py",
@@ -2361,7 +2362,7 @@ class GitPlanTests(unittest.TestCase):
     def test_a_change_under_github_or_scripts_or_to_the_makefile_runs_every_suite(self):
         self.ci_files_base()
         for path in (".github/actions/x/action.yml", ".github/workflows/other.yml", "scripts/some-tool.sh",
-                     "scripts/e2e/x.sh", "Makefile", "GNUmakefile"):
+                     "scripts/e2e/x.sh", "Makefile", "GNUmakefile", "scripts/record-ci-validation.py"):
             with self.subTest(path=path):
                 self.assertEverySuite(self.ci_file_plan(path), path)
 
@@ -2388,7 +2389,7 @@ class GitPlanTests(unittest.TestCase):
 
     def test_the_planners_own_scripts_a_scripts_test_and_a_component_file_plan_what_select_gives_them(self):
         self.ci_files_base()
-        for path in ("scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py",
+        for path in ("scripts/ci-plan.py", "scripts/local-checks.py",
                      "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py",
                      "scripts/tests/desktop_vm_fixture.py", ".github/pull_request_template.md",
                      ".github/assets/apps/x.png", "cli/x.ts"):
@@ -2397,13 +2398,11 @@ class GitPlanTests(unittest.TestCase):
                 self.assertEqual((set(plan["suites"]), plan["reasons"]), planner.select([path]))
 
     def test_what_ci_runs_of_the_scripts_selects_the_jobs_that_run_it(self):
-        # windows-e2e loads ci-plan.py, and with it the other two, for its spec list (x64: none is Windows-only code),
-        # and the CLI's unit suite reads its WINDOWS_SPECS; desktop-tests checks its checkout against
-        # record-ci-validation.py's source inputs and runs the Desktop runner's tests.
+        # windows-e2e loads ci-plan.py, and with it local-checks.py, for its spec list (x64: neither is Windows-only
+        # code), and the CLI's unit suite reads its WINDOWS_SPECS; desktop-tests runs the Desktop runner's tests.
         self.ci_files_base()
         for path, suites in (("scripts/ci-plan.py", ["cli", "cross-read-scan", "windows-e2e"]),
                              ("scripts/local-checks.py", ["cross-read-scan", "windows-e2e"]),
-                             ("scripts/record-ci-validation.py", ["cross-read-scan", "desktop", "windows-e2e"]),
                              ("scripts/tests/test_desktop_tests.py", ["cross-read-scan", "desktop"]),
                              ("scripts/tests/desktop_vm_fixture.py", ["cross-read-scan", "desktop"]),
                              ("scripts/tests/test_x.py", []),
@@ -2422,7 +2421,8 @@ class GitPlanTests(unittest.TestCase):
                 "scripts/x": True, "scripts/e2e/ci-plan.py": True, "scripts/tests-old/x": True, "scripts/Tests/x": True,
                 "scripts/testsX/x": True, "scripts/tests": True, "Scripts/x": True, "Scripts/tests/x": True,
                 "scripts/CI-plan.py": True, "scripts/tests/x": False, "scripts/ci-plan.py": False,
-                "scripts/local-checks.py": False, "scripts/record-ci-validation.py": False, "cli/scripts/x": False,
+                "scripts/local-checks.py": False, "scripts/record-ci-validation.py": True,
+                "scripts/Record-ci-validation.py": True, "cli/scripts/x": False,
                 "Makefile": True, "makefile": True, "MAKEFILE": True, "GNUmakefile": True, "os/Makefile": False,
                 ".github/workflows/x.yml": True, ".github/actions/a/action.yml": True,
                 ".GitHub/workflows/x.yml": True, ".github/Actions/a/action.yml": True, ".github-x/y": False,
