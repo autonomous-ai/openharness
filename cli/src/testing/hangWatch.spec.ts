@@ -52,6 +52,7 @@ const TABLE: ProcessRow[] = [
   { pid: 104, ppid: 1, pgid: 60 }, // a hook's background child, left when the hook exited
   { pid: 105, ppid: 61, pgid: 60 }, // another child of npm's shell: not the run's
   { pid: 106, ppid: 1, pgid: 106 }, // anything else on the machine
+  { pid: 107, ppid: 50, pgid: 60 }, // `| tail -40` after npm's command: the terminal's shell runs it in npm's group
 ]
 
 describe('HangWatch', () => {
@@ -156,21 +157,22 @@ describe('HangWatch', () => {
 })
 
 describe('hangKillSet', () => {
-  it('is every process under this one, and every process of its group whose parents lead to neither it nor one above it', () => {
+  it('is every process under this one and every orphan of its group, never what its parents or their shell started', () => {
     expect(hangKillSet(TABLE, 100)).toEqual([101, 102, 103, 104])
   })
 
   // Started where nothing has job control, the run shares its group with whatever shares its parent's.
-  it('spares what an ancestor in the group started, and what came from it', () => {
+  it('spares what an ancestor in the group started, and what came from it, but not an orphan of the group', () => {
     const shared = [
       { pid: 1, ppid: 0, pgid: 1 },
-      { pid: 40, ppid: 1, pgid: 40 }, // an app that starts shells with no group of their own
+      { pid: 40, ppid: 1, pgid: 40 }, // an app launchd started, which starts shells with no group of their own
       { pid: 41, ppid: 40, pgid: 40 }, // another of its children
       { pid: 42, ppid: 41, pgid: 40 }, // and that one's child
+      { pid: 43, ppid: 1, pgid: 40 }, // a process of the group whose parent exited
       { pid: 100, ppid: 40, pgid: 40 }, // vitest
       { pid: 101, ppid: 100, pgid: 40 },
     ]
-    expect(hangKillSet(shared, 100)).toEqual([101])
+    expect(hangKillSet(shared, 100)).toEqual([43, 101])
   })
 
   it('is empty when the table does not hold this process', () => {
