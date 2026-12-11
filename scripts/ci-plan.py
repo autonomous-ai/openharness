@@ -411,8 +411,10 @@ DEPENDS = {
                 "desktop/assets/daemon-art/", "desktop/lib/daemons/illustrated_alignment.g.dart",
                 "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
+    # The round's test_upload_flasher.py and the Pro's test_upload_checks.sh and test_flash_checks.sh read the flasher.
     "firmware": ("cli/scripts/", "cli/src/", "daemons/plates/tux.mjs", "daemons/review/traits.html",
-                 "daemons/tools/illustrated/daemon_art.py", "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png"),
+                 "daemons/tools/illustrated/daemon_art.py", "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png",
+                 "website/src/app/flash-circle.sh/flash-circle.sh"),
     # Harness Max still builds Pro sources: a Pro change on main reruns a Max PR's Max jobs rather than reusing them.
     # A Pro-only PR runs them only when it changes a file the Max compiles (PR_READS).
     "max": ("devices/harness-pro/",),
@@ -530,9 +532,12 @@ PR_READS = {
     # test_touch_ui.py holds the dial's host names and busy fuse to the daemon's (cli/src/cable/hosts/hostDetect.ts,
     # cli/src/services/devices.ts REMIND_MS). The Pro's run.sh checks main/pod/app_icons.c against every file in
     # .github/assets/apps (gen_app_icons.py --check, test_app_icons.py); .github/ already reruns every suite on reuse.
+    # The round's test_upload_flasher.py and the Pro's test_upload_checks.sh and test_flash_checks.sh read the flasher
+    # through ../ paths and upload-flasher.sh's FLASHER, which the cross-read scan cannot see.
     "firmware": (".github/assets/apps/", "cli/src/cable/hosts/hostDetect.ts", "cli/src/services/devices.ts",
                  "daemons/plates/tux.mjs", "daemons/review/traits.html", "daemons/tools/illustrated/daemon_art.py",
-                 "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png"),
+                 "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png",
+                 "website/src/app/flash-circle.sh/flash-circle.sh"),
     # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt,
     # bootloader_components/wdt_pc/CMakeLists.txt, test/run.sh and test/golden.sh; the bootloader compiles the Pro's
     # wdt_pc.c, Talk the Pro's voice files, and the update the Pro's fw_update.c with its test_fw_update.c, on the host

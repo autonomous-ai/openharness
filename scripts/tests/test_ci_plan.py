@@ -1408,6 +1408,20 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(planner.select([".github/assets/apps/" + name])[0], {"firmware", "max"})
         self.assertEqual(planner.select([".github/assets/engines/claude.png"])[0], set())
 
+    def test_the_round_flasher_selects_the_firmware_suite(self):
+        # The round's test_upload_flasher.py and the Pro's test_upload_checks.sh and test_flash_checks.sh read the
+        # flasher through ../ paths and upload-flasher.sh's FLASHER, which the cross-read scan cannot see (#5186).
+        self.assertEqual(planner.select(["website/src/app/flash-circle.sh/flash-circle.sh"])[0],
+                         {"cross-read-scan", "firmware", "website"})
+
+    def test_the_flasher_route_and_the_windows_flasher_keep_their_suites(self):
+        # Only the .sh flasher file is a firmware read: its route, its spec and the .ps1 no firmware test reads.
+        for path in ("website/src/app/flash-circle.sh/route.ts", "website/src/app/flash-circle.sh/flash-circle.spec.ts"):
+            with self.subTest(path=path):
+                self.assertEqual(planner.select([path])[0], {"cross-read-scan", "website"})
+        self.assertEqual(planner.select(["website/src/app/flash-circle.ps1/flash-circle.ps1"])[0],
+                         {"cross-read-scan", "website", "windows-e2e"})
+
     def test_the_pro_sim_sources_select_the_cli_suite_with_the_firmware_jobs(self):
         # The dial app eval's tier A builds the Pro sim from the Pro firmware in cli-tests
         # (docs/plans/2026-12-07-pro-app-eval-design.md): a firmware-only PR must run it, and reuse must see the change.
