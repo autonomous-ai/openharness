@@ -21,8 +21,9 @@ things cause it:
 
 - **Every engine:** an agent of any engine Harness runs, in a Harness pane, can use the Eye. The Watcher's screen and
   M3's Activity show its engine and lab as the Desktop names them.
-- **One source:** names come from `lib/agentNames.ts`. A test fails when the Desktop's `engine_identity.dart` names an
-  engine it lacks, or names a label or lab differently. `EYE_ENGINES` goes; there is no third copy.
+- **One copy of each fact:** labels stay in `lib/agentNames.ts` (a core file, unchanged); labs go in a new
+  `lib/engineLabs.ts`, outside the core. A test fails when the Desktop's `engine_identity.dart` names an engine either
+  lacks, or names a label or lab differently. `EYE_ENGINES` goes; there is no third copy.
 - **Clear refusals,** each with a test.
 - **Only listed names reach the Watcher and Activity:** never free text from the asker (the PM's term).
 - **One line in the core, nothing else there** (the PM, #5214 comment `7622816122`): `core/devicesLink.ts` forwards
@@ -66,8 +67,10 @@ path, as the one way.
   - `runningPane(env)` on macOS and Linux;
   - `windowsRunningPane(env.HARNESS_PANE)` on Windows.
 
-  It sends `{pane, ancestors}` in place of `{session, engine}`. A refused or missing pane is exit 5,
-  `Run it in a Harness agent.` (`EYE_WHY.notAgent`, today's words), and nothing is sent. Nothing else of its
+  It sends `{pane, ancestors}` in place of `{session, engine}`. A pane that cannot be proven (`refused`: `ps` or tmux
+  unreadable, as in Codex's sandbox, or a `TMUX_PANE` naming another pane) is exit 5 with `callerPane.ts`'s own
+  `refused` text, as `harness browser` prints it, so the agent runs it again outside the sandbox. No pane at all is
+  exit 5, `Run it in a Harness agent.` (`EYE_WHY.notAgent`, today's words). Either way nothing is sent. Nothing else of its
   environment or folder leaves the process, as today.
 - **The devices process** gains `agents.ofPane(pane, ancestors)` in `services/devicesProcess.ts`. It is the query
   `agentBrowserProcess.ts:98-102` makes: `ask('agent_of_pane', {pane, ancestors})` with a timeout. An answer that does
@@ -90,28 +93,31 @@ path, as the one way.
 
 ### 2. One source for names
 
-- In `lib/agentNames.ts`, `ENGINE_LABELS: Record<AgentEngine, string>` becomes a record of `{label, lab}` for every
-  `AgentEngine`. The labs are copied once from the Desktop's `creator`; `terminal` has none. `engineLabel()` and
-  `engineName()` keep their behaviour.
-- A new `engineLab(engine)` gives the lab, or `undefined` for `terminal` and for an engine the list lacks.
+- **Labels** stay in `lib/agentNames.ts` (`ENGINE_LABELS`, a file the core loads): unchanged.
+- **Labs** go in a new `lib/engineLabs.ts`, outside the core: `ENGINE_LABS: Record<ProcessEngine, string>`, copied once
+  from the Desktop's `creator`. `ProcessEngine` is every engine but `terminal`, so a new engine without a lab fails to
+  compile. No core file imports it; `architecture.coreFiles.txt` and `architecture.spec.ts` do not change. One copy of
+  each fact: the core grows no record for the Eye.
+- A new `engineLab(engine)` in `lib/engineLabs.ts` gives the lab, or `undefined` for `terminal` and for an engine the
+  list lacks.
 - The Eye shows `engineName(engine)` (so `Claude Code` in full, as M2 showed it) and `engineLab(engine)`.
 - `EYE_ENGINES` and its type are removed. The same names reach `eye.look`, the screen and Activity.
 - **The test** reads `desktop/lib/widgets/engine_identity.dart` as text. For every `AgentEngine` but `terminal`, the
-  Desktop's entry for that id must exist and its `label` and `creator` must equal the CLI's `label` and `lab`. A missing
-  or different one fails, naming the engine.
-  - If the Dart entries are keyed differently from the CLI's ids (for example `claude` against `anthropic/claude`), the
-    test maps them with one table in the test, not a third copy in the product. The planner reads the file and settles
-    it.
+  Desktop's entry for that id must exist, its `label` must equal `ENGINE_LABELS`' and its `creator` `ENGINE_LABS'`. A
+  missing or different one fails, naming the engine. The spec sits beside `lib/engineLabs.ts`.
+  - The Dart entries are keyed by the CLI's own ids (`'claude'`, `'grok'`): no mapping table.
 
 ### 3. Refusals (all exit 5; new copy for Diego, in the PR body)
 
 | When | Words |
 |---|---|
-| Not in a Harness agent's pane (no pane, an unproven pane, or no agent on it) | `Run it in a Harness agent.` (as today) |
+| Not in a Harness agent's pane (no pane, or no agent on it) | `Run it in a Harness agent.` (as today) |
+| The pane can't be proven (a sandbox refuses ps or tmux) | `callerPane.ts`'s `UNPROVEN` (or `NAMED_ANOTHER` for a `TMUX_PANE` naming another pane): existing copy, as `harness browser` prints it, not new |
 | The pane's agent is a guest's | `The Eye is for this computer's own agents.` |
 | The engine has no name and lab in the list (`terminal`, or one this Harness doesn't know) | `The Eye can't name this engine.` |
 
-`EYE_WHY` keeps every word the command prints, so the copy has one home (`eyeWire.ts`).
+`EYE_WHY` keeps every Eye word the command prints, so the copy has one home (`eyeWire.ts`); the pane proof's words
+stay `callerPane.ts`'s, shared with `harness browser`.
 
 ### 4. The screen
 
@@ -134,7 +140,7 @@ path, as the one way.
 ## Tests
 
 - **Command:**
-  - a refused or missing pane gives exit 5 `notAgent` and opens no stream;
+  - a missing pane gives exit 5 `notAgent`, a refused one exit 5 with its `refused` text, and neither opens a stream;
   - a proven pane sends `pane` and `ancestors`, and nothing else of the environment.
 - **Module:**
   - an agent of Grok (or any engine besides Claude Code and Codex) is asked with that engine's name and lab, on the
@@ -143,7 +149,8 @@ path, as the one way.
   - `terminal` and an unknown engine are refused with theirs;
   - `ofPane` giving null is `notAgent`;
   - a body with `session`/`engine` is refused (strict fields).
-- **Names:** the `engine_identity.dart` test, red first by a CLI entry that differs.
+- **Names:** the `engine_identity.dart` test beside `lib/engineLabs.ts` (labels against `ENGINE_LABELS`, creators
+  against `ENGINE_LABS`), red first by a CLI entry that differs.
 - **Devices process:** `ofPane` asks `agent_of_pane` and drops a malformed answer.
 - **End to end** (`e2e/eye.e2e.ts`): the command runs in its agent's pane of the isolated daemon, not with a faked
   environment. It covers a Claude Code agent and one other engine's agent, if the e2e harness can start one with no
