@@ -258,6 +258,18 @@ $script:Pin = Get-Sha256 $pinnedZip
 function Get-PinnedEsptoolSha([string]$Asset) { $script:Pin }
 $mirror = '${mirrorUrl}'
 $installDir = Join-Path $CACHE_DIR 'esptool\\5.3.1'
+$cacheZip = Join-Path $CACHE_DIR 'esptool-v5.3.1-windows-amd64.zip'
+# A cached install folder: its esptool.exe says <Text>, and a stray file shows whether the folder was replaced whole.
+function Set-CachedFolder([string]$Text) {
+  New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+  Set-Content -LiteralPath (Join-Path $installDir 'esptool.exe') -Value $Text -Encoding ascii
+  Set-Content -LiteralPath (Join-Path $installDir 'stray.txt') -Value 'stray' -Encoding ascii
+}
+function Assert-PinnedInstalled {
+  if (-not $script:ESPTOOL -or (Get-Content -LiteralPath $script:ESPTOOL) -ne 'the pinned esptool') { throw ('not the pinned esptool: ' + $script:ESPTOOL) }
+  if (Test-Path -LiteralPath (Join-Path $installDir 'stray.txt')) { throw 'the cached folder was not replaced whole' }
+  if (-not (Test-Path -LiteralPath $cacheZip) -or (Get-Sha256 $cacheZip) -ne $script:Pin) { throw 'the pinned zip was not kept in the cache' }
+}
 function Invoke-Install {
   try { Install-Esptool } catch { if ($_.Exception.Message -ne $StopMarker) { throw } }
   if (@($script:Requests | Where-Object { $_ -like '*.sha256' }).Count) { throw ('read the mirror''s sha256: ' + ($script:Requests -join ' ')) }
@@ -311,6 +323,58 @@ Set-Content -LiteralPath (Join-Path $installDir 'esptool.exe') -Value 'cached' -
 Invoke-Install
 if ($script:ESPTOOL) { throw ('ran a cached esptool with no pin: ' + $script:ESPTOOL) }
 if ($script:Requests.Count) { throw ('downloaded with no pin: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
+  // The cached esptool is checked on every run (#5167): the pin is the zip's sha256, so the zip stays in the cache and
+  // the esptool.exe that runs is unpacked from it, fresh, after the check.
+  windowsIt("runs no cached esptool that has no zip to check, and fetches the pinned one again", () => {
+    // Every cache a flasher before #5167 left: the folder alone.
+    const result = expectFixture(`${mirrorFixture}
+Set-CachedFolder 'cached with no zip'
+$script:Files[$mirror] = $pinnedZip
+Invoke-Install
+Assert-PinnedInstalled
+if (($script:Requests -join ' ') -ne $mirror) { throw ('unexpected requests: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+    expect(result.stderr).toMatch(/cached esptool .+esptool\\5\.3\.1 has no archive to check/);
+    expect(result.stderr).toContain("fetching again");
+  }, 25_000);
+
+  windowsIt("refuses a cached zip that is not the pinned one, naming both hashes, and fetches the pinned one again", () => {
+    const result = expectFixture(`${mirrorFixture}
+Set-CachedFolder 'cached beside the wrong zip'
+Copy-Item -LiteralPath $otherZip -Destination $cacheZip
+$script:Files[$mirror] = $pinnedZip
+Say ('hashes ' + $script:Pin + ' ' + (Get-Sha256 $otherZip))
+Invoke-Install
+Assert-PinnedInstalled
+if (($script:Requests -join ' ') -ne $mirror) { throw ('unexpected requests: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+    const hashes = /hashes ([0-9a-f]{64}) ([0-9a-f]{64})/.exec(result.stdout);
+    expect(hashes, result.stdout).not.toBeNull();
+    const [, pin, got] = hashes!;
+    expect(result.stderr).toContain(
+      `sha256 mismatch for esptool-v5.3.1-windows-amd64.zip in the cache (pinned ${pin.slice(0, 12)}, got ${got.slice(0, 12)})`,
+    );
+    expect(result.stderr).toContain("fetching again");
+  }, 25_000);
+
+  windowsIt("unpacks a cached zip that matches its pin afresh over a changed esptool.exe, and downloads nothing", () => {
+    expectFixture(`${mirrorFixture}
+Set-CachedFolder 'changed after the install'
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+Invoke-Install
+Assert-PinnedInstalled
+if ($script:Requests.Count) { throw ('downloaded with a pinned zip in the cache: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
+  windowsIt("keeps a download that matches its pin in the cache, for the next run to check", () => {
+    expectFixture(`${mirrorFixture}
+$script:Files[$mirror] = $pinnedZip
+Invoke-Install
+Assert-PinnedInstalled
 `, mirrorEnvironment);
   }, 25_000);
 

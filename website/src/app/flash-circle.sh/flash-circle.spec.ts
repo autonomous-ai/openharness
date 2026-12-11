@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
@@ -200,5 +200,120 @@ describe("/flash-circle.sh esptool install for a circle flash", () => {
     expect(requests).toContain(mirrorUrl);
     expect(requests).not.toContain(".sha256");
     expect(result.status, result.stderr).toBe(0);
+  });
+});
+
+// The cached esptool is checked on every run (#5167): the pin is the archive's sha256, so the archive stays in the cache
+// and the binary that runs is unpacked from it, fresh, after the check. Offline, --esptool-path on a fake Apple Silicon
+// Mac with a temp cache, the vendor release unreachable and a curl wrapper recording every URL. The pin is the vendor's
+// digest, which no archive made here can have: a shasum wrapper reports the pin for the one archive this test calls the
+// vendor's, and every other file's real sha256, so a wrong archive is still refused on its own hash.
+describe("/flash-circle.sh checks a cached esptool against its pin", () => {
+  const asset = "esptool-v5.3.1-macos-arm64.tar.gz";
+  const pin = /esptool-v5\.3\.1-macos-arm64\.tar\.gz\)\s+echo ([0-9a-f]{64})/.exec(readFileSync(script, "utf8"))![1];
+  const which = (tool: string) => spawnSync("bash", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
+  const realCurl = which("curl");
+  const realShasum = which("shasum");
+
+  type Plant = { folder?: boolean; archive?: "vendor" | "wrong"; mirror?: boolean };
+
+  function esptoolPath({ folder = false, archive, mirror = false }: Plant) {
+    const root = mkdtempSync(join(tmpdir(), "harness-flash-cache-"));
+    const bin = join(root, "bin");
+    const cache = join(root, "cache");
+    const dir = join(cache, asset.replace(/\.tar\.gz$/, ""));
+    for (const path of [bin, cache, join(root, "home")]) mkdirSync(path, { recursive: true });
+    const tool = (name: string, body: string) => {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    };
+    // A tarball laid out as the vendor's: one folder holding an executable esptool that names itself.
+    const tarball = (name: string, says: string) => {
+      const source = join(root, "src", name);
+      mkdirSync(join(source, "esptool-macos-arm64"), { recursive: true });
+      writeFileSync(join(source, "esptool-macos-arm64", "esptool"), `#!/bin/sh\necho ${says}\n`, { mode: 0o755 });
+      const file = join(root, `${name}.tar.gz`);
+      expect(spawnSync("tar", ["-czf", file, "-C", source, "esptool-macos-arm64"]).status).toBe(0);
+      return file;
+    };
+    const vendor = tarball("vendor", "vendor");
+    const vendorSha = createHash("sha256").update(readFileSync(vendor)).digest("hex");
+    tool("uname", 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) exit 1 ;; esac');
+    tool("curl", `printf '%s\\n' "$*" >> '${root}/curl.log'\nexec '${realCurl}' "$@"`);
+    tool("shasum", `'${realShasum}' "$@" | sed 's/^${vendorSha} /${pin} /'`);
+    if (mirror) {
+      mkdirSync(join(root, "mirror", "esptool", "5.3.1"), { recursive: true });
+      writeFileSync(join(root, "mirror", "esptool", "5.3.1", asset), readFileSync(vendor));
+    }
+    if (archive) writeFileSync(join(cache, asset), archive === "vendor" ? readFileSync(vendor) : "not the vendor's archive\n");
+    const wrongSha = createHash("sha256").update("not the vendor's archive\n").digest("hex");
+    if (folder) {
+      mkdirSync(join(dir, "esptool-macos-arm64"), { recursive: true });
+      writeFileSync(join(dir, "esptool-macos-arm64", "esptool"), "#!/bin/sh\necho planted\n", { mode: 0o755 });
+    }
+    try {
+      const result = spawnSync("bash", [script, "--esptool-path"], {
+        encoding: "utf8",
+        timeout: 30_000,
+        env: {
+          PATH: `${bin}:/usr/bin:/bin`, HOME: join(root, "home"), HARNESS_FLASHER_CACHE: cache,
+          FLASHER_BASE: `file://${root}/mirror`, ESPTOOL_RELEASE_BASE: `file://${root}/release`,
+          NODE_ENV: process.env.NODE_ENV ?? "test",
+        },
+      });
+      const printed = result.stdout.trim();
+      let runs = "";
+      if (printed) runs = spawnSync(printed, [], { encoding: "utf8" }).stdout.trim();
+      let requests = "";
+      try { requests = readFileSync(join(root, "curl.log"), "utf8"); } catch { /* no request at all */ }
+      return {
+        result, printed, runs, requests, wrongSha, dir,
+        archiveKept: existsSync(join(cache, asset)), folderKept: existsSync(dir),
+      };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("runs no cached esptool that has no archive to check, and deletes its folder", () => {
+    const { result, printed, folderKept, dir } = esptoolPath({ folder: true });
+
+    expect(printed, result.stderr).toBe("");
+    expect(folderKept).toBe(false);
+    expect(result.stderr).toContain(`cached esptool ${dir} has no archive to check — fetching again`);
+    // Nothing else to be had offline: the run ends with the reason.
+    expect(result.stderr).toContain("error: no esptool for this machine (esptool-v5.3.1-macos-arm64)");
+    expect(result.status).toBe(1);
+  });
+
+  it("refuses a cached archive that is not the pinned one, naming both hashes, and deletes it and its folder", () => {
+    const { result, printed, wrongSha, archiveKept, folderKept } = esptoolPath({ folder: true, archive: "wrong" });
+
+    expect(printed, result.stderr).toBe("");
+    expect(result.stderr).toContain(
+      `sha256 mismatch for ${asset} in the cache (pinned ${pin.slice(0, 12)}, got ${wrongSha.slice(0, 12)}) — fetching again`,
+    );
+    expect(archiveKept).toBe(false);
+    expect(folderKept).toBe(false);
+    expect(result.status).toBe(1);
+  });
+
+  it("unpacks a cached archive that matches its pin afresh over a changed binary, and downloads nothing", () => {
+    const { result, printed, runs, requests, archiveKept } = esptoolPath({ folder: true, archive: "vendor" });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(printed).toMatch(/\/esptool-v5\.3\.1-macos-arm64\/esptool-macos-arm64\/esptool$/);
+    expect(runs).toBe("vendor");
+    expect(requests).toBe("");
+    expect(archiveKept).toBe(true);
+  });
+
+  it("keeps a download that matches its pin in the cache, for the next run to check", () => {
+    const { result, runs, requests, archiveKept } = esptoolPath({ mirror: true });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(runs).toBe("vendor");
+    expect(requests).toContain(`/mirror/esptool/5.3.1/${asset}`);
+    expect(archiveKept).toBe(true);
   });
 });
