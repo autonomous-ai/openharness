@@ -607,13 +607,13 @@ describe("scripts/install.sh command contract", () => {
   });
 
   // On a platform with no published runtime, step 2 takes the Node on PATH only inside the CLI's engines range.
-  // The fake answers -v with its version and anything else with its major, as node_major reads it.
-  const pathFallback = (version: string | null) => {
+  // The fake answers -v with `printed` (its version) and anything else with its major, as node_major reads it.
+  const pathFallback = (version: string | null, printed = `v${version}`) => {
     const source = readFileSync(installer, "utf8");
     const scratch = mkdtempSync(join(tmpdir(), "harness-node-range-"));
     try {
       const node = join(scratch, "node");
-      if (version) writeCommand(scratch, "node", [`if [ "$1" = -v ]; then printf 'v%s\\n' '${version}'; else printf '${version.split(".")[0]}'; fi`]);
+      if (version) writeCommand(scratch, "node", [`if [ "$1" = -v ]; then printf '%s\\n' '${printed}'; else printf '${version.split(".")[0]}'; fi`]);
       writeCommand(scratch, "uname", [`if [ "$1" = "-m" ]; then printf 'riscv64\\n'; else printf 'Linux\\n'; fi`]);
       const step = source.slice(source.indexOf("# Prints the major version"), source.indexOf('if [ -z "$NODE_BIN" ]; then\n\n  # Fetching'));
       const run = spawnSync("/bin/sh", ["-c", `RUNTIME_DIR='${join(scratch, "runtime")}'; CURRENT_NODE_FILE="$RUNTIME_DIR/current-node"; ${step}\nprintf '[%s]' "$NODE_BIN"`], {
@@ -639,6 +639,15 @@ describe("scripts/install.sh command contract", () => {
       `  Harness runs on Node >=22.15.0 <27; found v${version} at ${refused.node}.\n` +
       "  Install a Node in that range from https://nodejs.org, then re-run this installer.\n");
   });
+
+  // What a Node printed for -v is named as printed: nothing, junk, or a version without its v (no Node release prints
+  // one, and the other two checks refuse it too).
+  it.each([["", "a node with no version"], ["Segmentation fault", "Segmentation fault"], ["26.8.1", "26.8.1"]])(
+    "refuses a Node on PATH that prints %j for -v, naming what it printed", (printed, named) => {
+      const refused = pathFallback("26.8.1", printed);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain(`  Harness runs on Node >=22.15.0 <27; found ${named} at ${refused.node}.\n`);
+    });
 
   it("refuses a computer with no Node on PATH where no runtime is published", () => {
     const refused = pathFallback(null);
@@ -2268,6 +2277,17 @@ describe("scripts/install-cli.sh: where it lays Harness", () => {
     expect(refused.status).toBe(1);
     expect(refused.stderr).toBe(`error: Harness runs on Node >=22.15.0 <27 (cli/package.json engines.node); found v${version} at ${refused.node}\n`);
     expect(refused.launcher).toBeNull();
+  });
+
+  // The check runs on the Node it judges, so it is written in syntax an old Node parses (Ubuntu 22.04's own nodejs is
+  // 12.22): that Node gets the refusal naming the range, not a SyntaxError. esbuild lowers only what Node 12 lacks.
+  it("judges the Node in syntax Node 12 parses", async () => {
+    const source = readFileSync(installCli, "utf8");
+    const open = `"$NODE_BIN" -e '`;
+    const check = source.slice(source.indexOf(open) + open.length, source.indexOf(`' "$ADAPTER_DIR/package.json"`));
+    expect(check).toContain("engines.node");
+    const { transformSync } = await import("esbuild");
+    expect(transformSync(check, { target: "node12" }).code).toBe(transformSync(check, { target: "esnext" }).code);
   });
 
   it.each([">=22.15.0", ">=22 <27", "^22.15.0", undefined])("refuses an engines.node of another form (%s), installing nothing", (engines) => {
