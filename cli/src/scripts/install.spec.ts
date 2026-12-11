@@ -1956,7 +1956,7 @@ describe("scripts/install.sh: no child reads the script", () => {
       '"$tui_staging" --version', '"$grid_target/bin/grid" --version', 'apt-get "$@"', "tmux -V",
       '"$tmux_target/bin/tmux" -V', "-e 'process.stdout.write", '"$NODE_BIN" -v', "dsh builtins",
       "bash -s -- --no-modify-path", 'opencode" --version', '"$NODE_BIN" --version', '"$LAUNCHER" version',
-      '"$TUI_BIN" --version',
+      '"$TUI_BIN" --version', '"$1" -v',
     ];
     const lines = source().split("\n").filter((line) => !line.trimStart().startsWith("#"));
     const found = calls.flatMap((call) => {
@@ -1964,7 +1964,7 @@ describe("scripts/install.sh: no child reads the script", () => {
       expect(at, call).not.toEqual([]);
       return at;
     });
-    expect(found).toHaveLength(18);
+    expect(found).toHaveLength(19);
     expect(found.filter((line) => !line.includes("</dev/null"))).toEqual([]);
   });
 });
