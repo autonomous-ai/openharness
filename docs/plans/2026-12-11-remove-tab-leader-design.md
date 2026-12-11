@@ -178,7 +178,8 @@ Reviewed revision: ______  Reviewer: ______
    writes one marker row in `migrations`, which is never deleted, as the existing markers are.
 2. **Concurrency.**
    - The migration runs once, at schema time, under its marker, as the existing ones do.
-   - A PATCH racing it writes no leader any more, so nothing is set back.
+   - A PATCH on the new backend writes no leader. During a rolling deploy, older API pods may still store leader fields
+     after the job pod's migration ran. They are never read.
    - Keys are pressed one command at a time per pane, as today.
 3. **Read cost.** `readAgentMessages` reads less: no leader fields, and no roster read for a leader. No new read.
 4. **Scale.** No new list or cache.
@@ -202,7 +203,9 @@ Reviewed revision: ______  Reviewer: ______
      Desktop.
    - **Read-only production numbers** (backend/AGENTS.md rule 5; Ken, 2026-12-11), before the change (2026-12-11):
      `agent_message_tabs` has 73 rows, 50 of them with a leader set. Data is 16,834 B (storage 53,248 B), and its 2
-     indexes take 73,728 B. The numbers after are taken at release.
+     indexes take 73,728 B. The numbers after are taken at release, read-only.
+   - The after-release count also counts rows where either leader field exists. If it is not 0, the next backend
+     release reruns the unset under a `-v2` marker.
    - The migration also logs its matched and modified counts, with no ids. A seeded-database test proves that only the
      two fields change and that a second run changes nothing.
    - Rolled back: the previous backend reads no leader on any tab (all unset), which it treats as none. Desktop offers
