@@ -66,7 +66,10 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
     timer = undefined
     if (written.length === 0) return
     const next = Math.min(...written.map((file) => file.due))
-    timer = setTimeout(sweep, Math.max(0, next - performance.now()))
+    timer = setTimeout(() => {
+      timer = undefined
+      sweep()
+    }, Math.max(0, next - performance.now()))
     timer.unref()
   }
 
@@ -75,14 +78,17 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
     const now = performance.now()
     const wall = Date.now()
     let outlived = 0
+    let tried = false
     for (const file of [...written]) {
       if (file.due > now && file.wallDue > wall) continue
+      tried = true
       outlived = Math.max(outlived, Math.floor((wall - file.wallDue) / 1000))
       drop(file)
     }
     // How long a sleep kept a file past its 10 min: the number alone.
     if (outlived >= 1) log(`[eye] files · outlived wallDue by ${outlived} s`)
-    schedule()
+    // A scan that finds nothing due leaves the armed timer alone: no new timer every 2 s.
+    if (tried || !timer) schedule()
   }
 
   const fits = (size: number): boolean =>
