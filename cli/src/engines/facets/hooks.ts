@@ -114,8 +114,9 @@ export const HARNESS_AGENT_TOOLS = {
  *  nothing of it is MCP (docs/superpowers/specs/2026-11-11-browser-from-chat-design.md). The agent starts and stops its
  *  own, but never one its person's Stop holds, and a command reaches only the browser of the pane it runs in: Harness
  *  decides, as for the other verbs.
- *  `keys` lets a tab's leader unstick a teammate's pane; an engine in a sandbox (Codex) cannot reach the daemon
- *  without it, and what it may press, and who may, is Harness's to decide (the leader check, the key list). */
+ *  `keys` lets one harness unstick another's pane; an engine in a sandbox (Codex) cannot reach the daemon without it,
+ *  and what it may press, and who may, is Harness's to decide: any harness of the account into another, checked by
+ *  the target computer, from the key list (never C-c), and never into another account's. */
 export const HARNESS_SHELL_VERBS = ['browser', 'keys'] as const
 export type HarnessAgentVerb = keyof typeof HARNESS_AGENT_TOOLS | (typeof HARNESS_SHELL_VERBS)[number]
 export const HARNESS_AGENT_VERBS: HarnessAgentVerb[] =

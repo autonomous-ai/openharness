@@ -215,6 +215,10 @@ Reviewed revision: ______  Reviewer: ______
    - Keys reach only the account's own harnesses, on the account's own computers. The target computer checks, as
      today.
    - No data is newly exposed: a field is removed.
+   - Accepted risk (the leader, 2026-12-11, on Ken's decision): any harness of the account may answer another
+     harness's permission dialog with keys, with no person in between; before this change a tab's leader already
+     could. Agents are guided by rules: never C-c, no keys into the PM's tab (docs/joining.md), and no keys across
+     accounts (code).
    - Logs and measures carry codes and counts only.
 8. **Identity.** Keys are pressed as the account's owner, on the owner's own computers, as today. A guest's harness and
    another account's are refused.
