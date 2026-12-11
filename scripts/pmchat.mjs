@@ -40,7 +40,12 @@ const usage = (why) => new Exit(2, why ? `pmchat: ${why}\n${USAGE}` : USAGE);
 const home = () => process.env.PMCHAT_HOME || join(homedir(), '.pmchat');
 const base = () => (process.env.PMCHAT_URL || 'https://ntfy.sh').replace(/\/+$/, '');
 // ':' is legal in names but not in Windows file names, and Windows drops a trailing '.', so `a.` would be `a`'s file.
-const positionFile = (name) => join(home(), `since-${name.replace(/[:.]/g, (c) => (c === ':' ? '%3a' : '%2e'))}`);
+const fileName = (name) => name.replace(/[:.]/g, (c) => (c === ':' ? '%3a' : '%2e'));
+const positionFile = (name) => join(home(), `since-${fileName(name)}`);
+// ntfy keeps a message's time in whole seconds and answers since=<id> from that time, so the message at the position
+// and every other one of its second come back on each new listen or read: the ids handled last are kept to skip them.
+const seenFile = (name) => join(home(), `seen-${fileName(name)}`);
+const SEEN_KEPT = 64;
 
 function codeBytes(code) {
   if (!CODE.test(code)) return null;
@@ -86,10 +91,18 @@ function readPosition(name) {
 }
 const savePosition = (name, pos) => writePrivate(positionFile(name), pos + '\n');
 
+function readSeen(name) {
+  try {
+    return readFileSync(seenFile(name), 'utf8').split('\n').filter((id) => POSITION.test(id));
+  } catch {
+    return [];
+  }
+}
+
 // A first run starts after the newest message there is now, not from history. Every request names a position: ntfy.sh
 // can replay a message published a moment before a subscription that names none. A server without since=latest, or
 // an empty topic, gives the current time instead.
-async function startPosition(topic) {
+async function startPosition(topic, me) {
   let id = null;
   try {
     const res = await fetch(`${base()}/${topic}/json?poll=1&since=latest`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT) });
@@ -104,7 +117,27 @@ async function startPosition(topic) {
       await res.body?.cancel();
     }
   } catch {}
+  if (id) await keepSecond(topic, me, id);
   return id ?? String(Math.floor(Date.now() / 1000));
+}
+
+// The messages ntfy gives again from a first position (its own and the rest of its second) are history: kept as handled.
+async function keepSecond(topic, me, id) {
+  const ids = [id];
+  try {
+    const res = await fetch(`${base()}/${topic}/json?poll=1&since=${id}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT) });
+    if (res.ok) {
+      for await (const line of lines(res.body)) {
+        try {
+          const ev = JSON.parse(line);
+          if (ev?.event === 'message' && POSITION.test(ev.id) && !ids.includes(ev.id)) ids.push(ev.id);
+        } catch {}
+      }
+    } else {
+      await res.body?.cancel();
+    }
+  } catch {}
+  writePrivate(seenFile(me), ids.slice(-SEEN_KEPT).join('\n') + '\n');
 }
 
 function seal(key, payload) {
@@ -189,8 +222,10 @@ async function* lines(body, onChunk) {
 }
 
 // Handles one ntfy event: prints it if it is for `me`, then moves the saved position past it.
-function reader(me, key, onMine) {
-  const seen = new Set();
+// [history]: a --since window asked for on purpose prints what it covers, even what was handled before.
+function reader(me, key, onMine, history = false) {
+  const kept = history ? [] : readSeen(me);
+  const seen = new Set(kept);
   return (line) => {
     let ev;
     try {
@@ -201,6 +236,9 @@ function reader(me, key, onMine) {
     if (ev?.event !== 'message' || typeof ev.id !== 'string' || !POSITION.test(ev.id) || seen.has(ev.id)) return;
     seen.add(ev.id);
     if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value);
+    kept.push(ev.id);
+    kept.splice(0, Math.max(0, kept.length - SEEN_KEPT));
+    writePrivate(seenFile(me), kept.join('\n') + '\n');
     const msg = open(key, ev.message);
     const mine = Boolean(msg && msg.from !== me && (msg.to === me || msg.to === 'all'));
     if (mine) process.stdout.write(`[${msg.from} → ${msg.to}] ${msg.text}\n`);
@@ -220,7 +258,7 @@ function cmdJoin(args) {
   if (!codeBytes(args[0])) throw new Exit(2, 'pmchat: not a pmchat code (pmc1- and 43 characters)');
   ensureHome();
   for (const f of readdirSync(home())) {
-    if (f.startsWith('since-')) rmSync(join(home(), f), { force: true });
+    if (f.startsWith('since-') || f.startsWith('seen-')) rmSync(join(home(), f), { force: true });
   }
   writePrivate(join(home(), 'code'), args[0] + '\n');
   process.stdout.write('joined\n');
@@ -256,10 +294,10 @@ async function cmdRead(args) {
   const since = values.since ?? readPosition(values.as);
   if (!since) {
     ensureHome();
-    savePosition(values.as, await startPosition(topic));
+    savePosition(values.as, await startPosition(topic, values.as));
     return;
   }
-  const handle = reader(values.as, key);
+  const handle = reader(values.as, key, undefined, values.since !== undefined);
   try {
     const res = await fetch(`${base()}/${topic}/json?poll=1&since=${since}`, { signal: AbortSignal.timeout(READ_TIMEOUT) });
     if (!res.ok) {
@@ -305,8 +343,8 @@ async function cmdListen(args) {
   let since = readPosition(me);
   if (!since) {
     // Saved at once, so a restart before any message still resumes from here.
-    since = await startPosition(topic);
     ensureHome();
+    since = await startPosition(topic, me);
     savePosition(me, since);
   }
   // A stop signal is handled between events, never inside one, so a message printed is also saved; then stdout drains.
