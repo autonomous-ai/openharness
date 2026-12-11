@@ -128,9 +128,9 @@ def compare_with_main(root, head, base, main):
     components = 0
     if overlap:
         try:
-            # main's planner, from the reviewed base as for reuse: no code from the PR runs.
-            components = len(set().union(*map(queue.planner.main_planner(root, base).owners, overlap)))
-        except Exception:  # An older base's planner may lack owners(); the count is a measure, never the decision.
+            # main's planner, from main's live commit as for reuse: no code from the PR runs.
+            components = len(set().union(*map(queue.planner.main_planner(root, main).owners, overlap)))
+        except Exception:  # An older planner may lack owners(); the count is a measure, never the decision.
             components = None
     return dict(overlap=bool(overlap), main_files=len(main_files), pr_files=len(pr_files),
                 overlapping_files=len(overlap), overlapping_components=components), overlap
@@ -278,7 +278,7 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
     try:
         client.deadline = time.monotonic() + timeout
         # An overlap with a moved main refuses here, before any CI wait.
-        record["reviewed_source"], _ = phase("preflight", lambda: checked(False))
+        record["reviewed_source"], main = phase("preflight", lambda: checked(False))
         if automatic:
             run = phase("find_automatic_ci", lambda: queue.pr_run(client, head))
             record["run_id"] = run_id = run["id"]
@@ -288,7 +288,7 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
         evidence_dir = output / "ci"
         evidence_dir.mkdir()
         if automatic:
-            evidence = phase("collection", lambda: queue.gate_evidence(client, observed, evidence_dir, root, base))
+            evidence = phase("collection", lambda: queue.gate_evidence(client, observed, evidence_dir, root, base, main))
             record["pr_evidence"] = evidence
             if (evidence["source_sha"] != head
                     or evidence["source_tree"] != record["reviewed_source"]["tree"]):

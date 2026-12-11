@@ -636,8 +636,8 @@ class MergeTests(unittest.TestCase):
                 self.assertNotIn("clear", result["error"])
                 self.assertEqual(self.client.writes, [])
 
-    def test_a_planner_from_the_reviewed_base_that_cannot_count_components_leaves_them_unknown(self):
-        # An older reviewed base may predate owners(); the count is a measure, never the decision.
+    def test_a_mains_planner_that_cannot_count_components_leaves_them_unknown(self):
+        # A planner may predate owners(); the count is a measure, never the decision.
         def broken(path):
             raise KeyError(path)
         for name, planner in [("no owners", types.SimpleNamespace()), ("owners fails", types.SimpleNamespace(owners=broken))]:
