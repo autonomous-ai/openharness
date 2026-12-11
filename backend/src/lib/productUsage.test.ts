@@ -145,6 +145,15 @@ it('names Hachi\'s counters, as its design lists them, before any client sends o
   expect(PRODUCT_USAGE_METRICS.filter(m => m.includes('hachi')).sort()).toEqual([...hachi].sort())
 })
 
+it('names the Layout palette\'s counters before any Desktop sends one', () => {
+  // docs/plans/2026-12-11-desktop-list-layout-design.md: one count per choice applied, List or a grid shape. An older
+  // backend keeps a report without a counter it does not know, so the backend names them first.
+  const metrics = new Set<string>(PRODUCT_USAGE_METRICS)
+  const layout = ['ui_desktop_layout_chosen_list', 'ui_desktop_layout_chosen_grid']
+  for (const m of layout) expect(metrics.has(m), m).toBe(true)
+  expect(PRODUCT_USAGE_METRICS.filter(m => m.startsWith('ui_desktop_layout_')).sort()).toEqual([...layout].sort())
+})
+
 it('names harness keys\' counters, a busy pane among its refusals, before any CLI sends one', () => {
   // docs/plans/2026-12-08-leader-sends-keys-design.md, section 6: one counter a command on the sending computer, sent or
   // refused by reason. The backend deploys first: an older one keeps a report without a counter it does not know.
