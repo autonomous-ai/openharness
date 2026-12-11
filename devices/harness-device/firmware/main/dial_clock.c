@@ -1,6 +1,9 @@
 #include "dial_clock.h"
 
 #include <stdatomic.h>
+#ifdef ESP_PLATFORM
+#include "esp_timer.h"
+#endif
 
 // The local wall clock in ms at the dial's ms 0, or UNSET. One value, so the renderer never reads a frame's epoch with
 // the previous frame's offset or time of arrival. 64-bit atomics are not lock-free on the S3; ESP-IDF emulates them
@@ -42,3 +45,14 @@ bool dial_clock_xmas_season(int64_t now_ms)
     dial_date_t d;
     return dial_clock_local(now_ms, &d) && d.mon == 12 && d.mday <= 25;
 }
+
+#ifdef ESP_PLATFORM
+int64_t dial_clock_now_ms(void)
+{
+    return esp_timer_get_time() / 1000;
+}
+#else
+static int64_t s_test_now_ms;
+void dial_clock_test_now(int64_t now_ms) { s_test_now_ms = now_ms; }
+int64_t dial_clock_now_ms(void) { return s_test_now_ms; }
+#endif

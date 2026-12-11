@@ -1382,7 +1382,7 @@ static void handle_clock(const cJSON *p)
                            offset->valuedouble == (double)(int)offset->valuedouble;
     const char *bad = !epoch_ok ? "epochS" : !offset_ok ? "offsetMin" : !cJSON_IsBool(h24) ? "h24" : NULL;
     if (bad) { ESP_LOGI(TAG, "clock dropped: %s", bad); return; }
-    dial_clock_set((uint32_t)epoch->valuedouble, (int)offset->valuedouble, esp_timer_get_time() / 1000);
+    dial_clock_set((uint32_t)epoch->valuedouble, (int)offset->valuedouble, dial_clock_now_ms());
 }
 
 static void handle_message(const cJSON *root)

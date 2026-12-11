@@ -9,11 +9,6 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-#ifdef ESP_PLATFORM
-#include "esp_timer.h"
-#else
-#include <time.h>
-#endif
 
 /*
  * THE FOCUS FACE — the agent screen (owner, 2026-10-01).
@@ -197,19 +192,6 @@ static bool pet_holds(const ht_character_face_t *f)
     return !f->clock_ms || f->mood == HT_CHARACTER_ASLEEP || f->mood == HT_CHARACTER_OFFLINE;
 }
 
-// The clock dial_clock_set was given: esp_timer's on the dial (cable_client.c), and on a host build (test/) the
-// C11 wall clock, which the tests set the date against.
-static int64_t uptime_ms(void)
-{
-#ifdef ESP_PLATFORM
-    return esp_timer_get_time() / 1000;
-#else
-    struct timespec t;
-    timespec_get(&t, TIME_UTC);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-#endif
-}
-
 // The pet of the face's engine, or NULL: the face draws the engine's mark. A pack the person sent (pet_store.c:
 // the engine's own, else "all") wins over the built-in pet; its pointers stay good until ui_habitat.c's next
 // pet_store_release_frame, which comes only after the frame built from them has been painted. From 1 to 25 December
@@ -221,7 +203,7 @@ static const ht_pet_t *pet_for(const ht_character_face_t *f)
     if (!f->engine) return NULL;
     const ht_pet_t *custom = pet_store_lookup(f->engine);
     if (custom) return custom;
-    if (dial_clock_xmas_season(uptime_ms()))
+    if (dial_clock_xmas_season(dial_clock_now_ms()))
         for (unsigned i = 0; i < ht_pets_xmas_count; i++)
             if (!strcmp(f->engine, ht_pets_xmas[i].engine)) return &ht_pets_xmas[i];
     for (unsigned i = 0; i < ht_pet_count; i++)
