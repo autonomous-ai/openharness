@@ -119,7 +119,7 @@ export type ReleaseRead = { release: FirmwareRelease; refused?: undefined; entry
 /** The sha256 the image's digest is compared with: `digest('hex')` is lowercase, so an upper-case one never matches. */
 const SHA256_HEX = /^[0-9a-f]{64}$/
 
-/** A value's kind for a refusal: JSON's own words, with null and an array told apart from an object. */
+/** A value's kind for a refusal: typeof's word (`undefined` when missing), null and an array told apart from an object. */
 function kindOf(v: unknown): string {
   if (v === null) return 'null'
   return Array.isArray(v) ? 'array' : typeof v
