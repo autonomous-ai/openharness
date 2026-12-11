@@ -6454,6 +6454,19 @@ describe('hello capabilities', () => {
   describe('lists wait for the welcome, and a welcome never splits one', () => {
     const LISTS = ['agents.begin', 'agent', 'agents.end', 'machines.begin', 'machine', 'machines.end', 'swarms']
 
+    /** Holds the write of the first `row` frame, as a USB write does, until `release`: the dial greets meanwhile. */
+    function holdFirstRow(port: LoopbackPort, row: string) {
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      const held = { on: false, release: () => release() }
+      const write = port.write.bind(port)
+      port.write = async (bytes) => {
+        await write(bytes)
+        if (!held.on && port.sent.at(-1)?.t === row) { held.on = true; await gate }
+      }
+      return held
+    }
+
     it('a list asked for before the hello goes after the welcome', async () => {
       const { session, port } = await connect(richHost())
       try {
@@ -6498,19 +6511,12 @@ describe('hello capabilities', () => {
         await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
         await settle()
         // The write of the list's first row holds, as a USB write does, while the Pro reboots and greets again.
-        let release!: () => void
-        const gate = new Promise<void>((resolve) => { release = resolve })
-        let holding = false
-        const write = port.write.bind(port)
-        port.write = async (bytes) => {
-          await write(bytes)
-          if (!holding && port.sent.at(-1)?.t === row) { holding = true; await gate }
-        }
+        const held = holdFirstRow(port, row)
         const from = port.sent.length
         const pushing = kind === 'agents' ? session.syncAgents(true) : session.syncMachines(true)
-        await vi.waitFor(() => expect(holding).toBe(true))
+        await vi.waitFor(() => expect(held.on).toBe(true))
         port.say(PRO_HELLO)
-        release()
+        held.release()
         await pushing
         const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
         expect(welcome).toBeGreaterThan(from)
@@ -6521,6 +6527,33 @@ describe('hello capabilities', () => {
         await vi.waitFor(() => expect(port.sent.slice(welcome).filter(list).map((m) => m.t))
           .toEqual([`${kind}.begin`, ...ids.map(() => row), `${kind}.end`]))
         expect(port.sent.slice(welcome).filter((m) => m.t === row).map((m) => m.id)).toEqual(ids)
+      } finally { await session.stop() }
+    })
+
+    // A round dial's welcome keeps the list it is building (cable_client.c session_up), and it greets every 15 s: its
+    // keepalive lets a list in flight go on, and the list goes once.
+    it.each([
+      ['agents', 'agent', ['a1', 'a2']],
+      ['machines', 'machine', ['m1', 'm2', 'm3']],
+    ] as const)('a round dial\'s keepalive hello lets a %s list in flight go on, sent once', async (kind, row, ids) => {
+      const ROUND_HELLO = { t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.15', hw: 'round' }
+      const machines: CableMachine[] = ids.map((id) => ({ id, name: id, state: 'ready', local: id === 'm1' }))
+      const { session, port } = await connect(richHost(kind === 'machines' ? { listMachines: async () => ({ machines, source: 'backend' as const }) } : {}))
+      try {
+        port.say(ROUND_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const held = holdFirstRow(port, row)
+        const from = port.sent.length
+        const pushing = kind === 'agents' ? session.syncAgents(true) : session.syncMachines(true)
+        await vi.waitFor(() => expect(held.on).toBe(true))
+        port.say(ROUND_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        held.release()
+        await pushing
+        for (let i = 0; i < 5; i++) await settle()
+        const list = (m: Record<string, unknown>) => m.t === `${kind}.begin` || m.t === row || m.t === `${kind}.end`
+        expect(port.sent.slice(from).filter(list).map((m) => m.t)).toEqual([`${kind}.begin`, ...ids.map(() => row), `${kind}.end`])
       } finally { await session.stop() }
     })
 
