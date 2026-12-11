@@ -975,6 +975,7 @@ function fakeListener() {
         lines.push(line)
         return true
       },
+      finish: () => {},
       onWritable: () => {},
       ended: ended.signal,
     })).toBeUndefined()
@@ -994,6 +995,7 @@ function fakeListener() {
         lines.push(line)
         return true
       },
+      finish: () => {},
       onWritable: (run) => { writable = run },
       ended: ended.signal,
     })).toBeUndefined()
@@ -1012,6 +1014,7 @@ function fakeListener() {
         lines.push(line)
         return true
       },
+      finish: () => {},
       onWritable: () => {},
       ended: ended.signal,
     })).toBeUndefined()
@@ -8781,6 +8784,7 @@ describe('the dial\'s words typed into a Ghostty tab (docs/plans/2026-11-25-dial
         if (answers && id !== undefined) void Promise.resolve().then(() => wrote(id))
         return true
       },
+      finish: () => {},
       onWritable: (run) => { drained = run },
       ended: new AbortController().signal,
     })).toBeUndefined()
