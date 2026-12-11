@@ -153,8 +153,9 @@ The person knows, and wants the row gone without sending the agent anything.
 
 A card ends `ignored`, as a `--done` ends it: it leaves the store and every dial, and the agent's `--list` no longer
 has it. A wait or a pane question is hidden from every dial's `needs` until its prompt is over; a new prompt shows
-again, even with the same text. The prompt stays live in its app or pane, and its `question` frame on a round dial or
-a Max stays. Nothing reaches the agent: no input, no keys, no turn, no message. Once only: an id already gone or
+again, even with the same text. The prompt stays live in its app or pane, and so does its `question` frame: a round
+dial keeps a wait's or a pane question's, a Pro or a Max shows a wait only as its row, and a pane question's frame stays
+where it is shown. Nothing reaches the agent: no input, no keys, no turn, no message. Once only: an id already gone or
 hidden changes nothing and counts nothing. The daemon takes it only from a dial that said `needs`. At most 4 a second
 a session; a faster one is dropped. The log says `cable: needs.ignore · card`, `wait`, `pane`, `unknown` or `fast`,
 each at most once a second, with no id. A press taken, or refused as unknown, is answered with the list at once; the

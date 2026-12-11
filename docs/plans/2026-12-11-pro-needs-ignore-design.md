@@ -28,8 +28,9 @@ sending the agent anything.
 - The side button and the swipe up from the bottom edge stay as they are: they close the screen and keep the row (the
   leader, 2026-12-11).
 - No ignore from the round dial, the Max, the Desktop or the CLI in this item.
-- A wait's or pane question's live question on a round dial or a Max face stays: it is the prompt itself (the
-  leader, 2026-12-11).
+- A wait's or pane question's live question stays where it is shown: it is the prompt itself (the leader,
+  2026-12-11). A round dial keeps a wait's or a pane question's live `question` frame; a Pro or a Max shows a wait
+  only as its row; a pane question's frame stays where it is shown.
 - No change to how a wait or a pane question is answered, or to the core.
 - No "undo".
 
@@ -113,9 +114,11 @@ No existing message closes a row from a dial: `notif.read` marks Notices drawer 
     a per-prompt marker, a new count of the prompts the hook asked (not `Entry.heard`, which also counts the
     Notification hook about 6 s later and would bring an ignored wait back), and clears `hidden` when it changes. A pane's
     mark goes with its request, as another request is another entry. *Builder06's call.*
-- **The live question stays** (the leader, 2026-12-11): a wait or a pane question also shows on a round dial or a Max as
-  the agent's own question (a `question` frame). That is the prompt itself, as its app or pane shows it, so an ignore
-  leaves it. ✕ hides the Needs-you row on every dial that has one.
+- **The live question stays** (the leader, 2026-12-11): a wait or a pane question also shows on a round dial as the
+  agent's own question (a `question` frame), and a pane question's frame stays on any dial it is shown on. That is the
+  prompt itself, as its app or pane shows it, so an ignore leaves it. A Pro or a Max says `needs` (the Max's cable is
+  `pro_cable.c`'s), so it is never sent a wait's `question` frame, only its row. ✕ hides the Needs-you row on every
+  dial that has one.
 - **Once only:** an id already gone, or already hidden, changes nothing and counts nothing.
 - **An ignored waiting card** still ends its wait in the existing measures as `gone` (`waitingOutcome`, `waitEnded`); the
   ignore counters below count it apart. *Builder06's call.*
