@@ -242,7 +242,7 @@ the planner, refuses a receipt whose members differ from the head's merges.
 | The Harness Device VS Code extension in a real VS Code (`npm run test:vscode` in `cli/`) | nowhere automatically | when you change `plugins/harness-device-vscode/`, the `.vsix`'s packing or the record's reader (`cli/src/devices/vscodeExtension.ts`, `cli/scripts/lib/vscodeExtensionBundle.mjs`). It downloads a VS Code into a temporary folder and runs it with its own user data, extensions and home; a window opens for up to about three minutes, as the gate waits for the extension's minute counts. On a Mac the copy gets a bundle id of its own (`ai.autonomous.harness.vscode-gate`) before it runs. After the run the gate removes that id's preferences and leaves nothing under it in LaunchServices, and the run fails if `~/Library/Preferences/com.microsoft.VSCode.plist` changed |
 | Harness Device on macOS (PR CI compiles only its Linux and Windows code) | nowhere automatically | when you change `device-app/`; `cargo test --locked` in `device-app/src-tauri` on a Mac |
 | Harness Device end to end on macOS (`device-app/scripts/e2e/macos.sh`) and an AppImage with no `libfuse2` (`appimage-starts.sh`); PR CI runs `linux.sh`, `windows.ps1`, `update-pair.sh` and `linux-install.sh` | nowhere automatically | `macos.sh` (with `--update` and `update-pair.sh` for the update check) when you change how the app installs, starts, follows the app in front, shows its tray or updates itself on macOS: it prints `ok:` per check and runs a debug build against the fake CLI, never a person's account or a backend. `appimage-starts.sh <AppImage> <name>`, on a computer with no `libfuse2`, when you change how an AppImage starts: it starts any AppImage it is given, Desktop's public release too, in a scratch HOME from which it may reach the backend. |
-| TUI native fixtures and connected shells | the TUI release (`release-tui.yml`) | optional locally: `scripts/validate-tui-native.py` |
+| TUI native fixtures and connected shells | nowhere automatically | optional locally: `scripts/validate-tui-native.py` |
 | Experience, authoring, Home Assistant and Desktop logging browser checks | **Run workflow** on their own workflows | when you change their area |
 | OS image builds, VM and hardware acceptance | **Actions → Harness OS** and the other OS workflows, by hand only | for installer, image or session changes; start once with the needed inputs |
 
@@ -445,13 +445,8 @@ candidates are removed by their owning workflow. For process maintenance, dispat
 it requires reuse, promotes to disposable paths, verifies all nine downloads, then
 removes those objects and the consumed candidate. It cannot publish a product.
 
-PR CI runs the TUI unit tests only. The TUI release builds the shipped musl targets
-and runs the native fixtures against them. The native TUI fixtures run two at a time,
-using their own homes, socket names, and mock ports. CI retains each fixture's log
-and validation receipt as an artifact. Native comparisons use tmux 3.7c at the pinned
-commit in `.github/actions/reference-tmux`; Ubuntu's 3.4 loses the exit status in the
-live-window respawn comparison. CLI's older-tmux integration checks keep the
-distribution binary. To run the same set locally after building:
+PR CI runs the TUI unit tests only. The native TUI fixtures run two at a time, with
+their own homes, socket names and mock ports. To run them locally after building:
 
 ```bash
 python3 scripts/validate-tui-native.py tui/target/release/harness-tui
@@ -460,9 +455,6 @@ python3 scripts/validate-tui-native.py tui/target/release/harness-tui
 This needs tmux, the pinned Node runtime, and the CLI's installed dependencies.
 Do not run another copy on the same host at the same time: each fixture has a
 separate port, but separate invocations use the same reserved fixture ports.
-TUI release platform builds run alongside unit tests. Native release checks run
-against the actual Linux artifact, and publication waits for both unit tests and
-all platform builds/native checks. A build-only run uses `publish=false`.
 
 ## Bound checks and preserve the result
 
