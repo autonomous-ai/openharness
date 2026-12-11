@@ -12,7 +12,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import { EYE_ANCESTORS_MAX, EYE_WHY, eyeCaller, eyeText, listenSeconds, type EyeAskLine, type EyeDone, type EyeKind,
+import { EYE_ANCESTORS_MAX, EYE_WHY, EYE_WHY_EXIT, eyeCaller, eyeText, listenSeconds, type EyeAskLine, type EyeDone, type EyeKind,
   type EyeWhyOf } from '../cable/eye/eyeWire.js'
 import { askDevices, streamDevices, type StreamRefusal } from '../devices/listenerClient.js'
 import { runningPane, windowsRunningPane } from '../lib/callerPane.js'
@@ -47,7 +47,11 @@ const LINE_MAX = 4096
 const AGENT_NAME_MAX = 64
 const PATH_MAX = 4096
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
-const WHYS = new Set<string>(Object.values(EYE_WHY))
+/** Each of EYE_WHY's lines the module answers with, paired with its own code by EYE_WHY_EXIT, which the cast keeps. */
+const ANSWERS = new Map<string, EyeDone>((Object.keys(EYE_WHY) as Array<keyof typeof EYE_WHY>).flatMap((name) => {
+  const done = EYE_WHY_EXIT[name]
+  return done === EYE_EXIT.done ? [] : [[EYE_WHY[name], { done, why: EYE_WHY[name] } as EyeDone] as const]
+}))
 
 /** 1st, 2nd, 3rd, 4th, … 11th, 12th, 13th, … 21st. */
 function ordinal(n: number): string {
@@ -73,9 +77,9 @@ function doneLine(value: Record<string, unknown>): EyeDone | null {
   if (done === EYE_EXIT.done) {
     return typeof path === 'string' && path.length <= PATH_MAX && isAbsolute(path) && !CONTROL.test(path) ? { done, path } : null
   }
-  // One of EYE_WHY's lines with one of the codes: the module, which pairs them (EyeDone), is the one answering.
-  return (done === EYE_EXIT.couldNot || done === EYE_EXIT.noEye || done === EYE_EXIT.busy)
-    && typeof why === 'string' && WHYS.has(why) ? { done, why } as EyeDone : null
+  // One of EYE_WHY's lines with its own code: the module pairs each so (EyeDone), and a line with another is not it.
+  const known = typeof why === 'string' ? ANSWERS.get(why) : undefined
+  return known && known.done === done ? known : null
 }
 
 function parse(text: string): Record<string, unknown> | null {

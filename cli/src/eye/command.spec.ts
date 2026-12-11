@@ -78,6 +78,8 @@ describe('harness eye', () => {
   it('a done line the command does not know is no answer: 5, and nothing of it printed', async () => {
     for (const done of [{ done: 3, why: '\u001b]0;pwned\u0007' }, { done: 3, why: 'denied on the Eye' }, { done: 3, why: EYE_WHY.noTurn },
       { done: 1, why: EYE_WHY.dark }, { done: 0, path: 'relative/look.jpg' },
+      // A line of the module's with another line's code: the module pairs each line with its own (EYE_WHY_EXIT).
+      { done: 4, why: EYE_WHY.update }, { done: 6, why: EYE_WHY.dark }, { done: 4, why: EYE_WHY.deleted },
       { done: 0, path: '/data/eye/x\n/look.jpg' }, { done: 0 }]) {
       const run = await eye(['look'], { chunks: lines(done) })
       expect(run, JSON.stringify(done)).toMatchObject({ code: 5, out: [EYE_WHY.noEye], err: [] })
