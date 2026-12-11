@@ -4,10 +4,11 @@
 A PR runs the unit suite of each component it changes and of each suite that reads a changed file (PR_READS), and each
 end-to-end suite (E2E: windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop,
 device-app-install) whose own path list names a changed file; linux-e2e runs the CLI e2e files the PR adds or modifies.
-A change to .github/workflows/ci.yml runs every suite (linux-e2e: its canary; windows-e2e: x64).
+A change under .github/ or scripts/, or to the Makefile, runs every suite (linux-e2e: its canary; windows-e2e: x64),
+about 12 of the last 100 merges; the planner's own scripts (PLANNER_FILES) and scripts/tests/ keep their own selection.
 A change to a component, to a file an end-to-end suite runs as its own, to this planner, its test, the tables it reads,
 scripts/local-checks.py or the CLI lists they copy runs the repository-wide cross-read scan and the planner's other
-full-checkout tests on a full checkout. Another script alone runs neither.
+full-checkout tests on a full checkout. Another file under scripts/tests/ alone runs neither.
 Merge groups run only the plan and process checks: the PR run already covered the code.
 After GitHub merges main into a PR head whose ci/required passed, a component whose
 inputs main's new commits left untouched reuses that run's result instead of running
@@ -1467,8 +1468,8 @@ def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
     Windows-only path, or a run by hand, which names none), the Device packages to build, and linux-e2e's files
     (cli/-relative; a run by hand's files, else the present paths', the Orca files, hookWait's, the dial app eval's, the
     dial's cards', their Needs you rows', their counts', the Stop look's and the hardware watch's for what they cover,
-    and the canary for what it runs for, or when a change to ci.yml runs it with none of its own files) and rows, or the
-    full suite above LINUX_E2E_FILES_MAX files."""
+    and the canary for what it runs for, or when a change that runs every suite runs it with none of its own files) and
+    rows, or the full suite above LINUX_E2E_FILES_MAX files."""
     arm64 = "windows-e2e" in running and (not paths or any(windows_only(path) for path in paths))
     builds = [dict(bundle=bundle, arch=arch) for bundle, arch in DEVICE_APP_PACKAGES
               if any((bundle, arch) in DEVICE_APP_BUILDS.get(suite, ()) for suite in running)]

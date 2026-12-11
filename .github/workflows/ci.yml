@@ -1588,8 +1588,9 @@ jobs:
 
   # test_ci_plan.CrossReadTests' repository-wide scan, which skips in process-checks' sparse checkout: here on a full
   # one, for a change to a component, a file an end-to-end suite runs as its own, the planner, its test, the tables it
-  # reads or scripts/local-checks.py (scripts/ci-plan.py ALSO and select()). A change to .github/workflows/ci.yml runs
-  # every suite, this one among them. Another script alone does not run it.
+  # reads or scripts/local-checks.py (scripts/ci-plan.py ALSO and select()). A change under .github/ or scripts/, or to
+  # the Makefile, runs every suite, this one among them, but the planner's own scripts and scripts/tests/, which keep
+  # their own selection. Another file under scripts/tests/ alone does not run it.
   cross-read-scan:
     concurrency:
       group: ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.run_id }}-cross-read-scan
