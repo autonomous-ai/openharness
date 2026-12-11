@@ -249,7 +249,7 @@ describe('eyeLink', () => {
   })
 
   it('Img and Pcm frames go to data, Json messages to heard, and a frame of another type is dropped', async () => {
-    const { eye, link, open, heard, data, raw } = make()
+    const { eye, link, open, heard, data, raw, logs } = make()
     link.seen([eyePort()], open)
     await settle()
     // Before the welcome, nothing is handed on.
@@ -273,6 +273,30 @@ describe('eyeLink', () => {
     expect(Buffer.concat(data.filter((d) => d.kind === 'img').map((d) => d.bytes))).toEqual(jpeg)
     expect(Buffer.concat(data.filter((d) => d.kind === 'pcm').map((d) => d.bytes))).toEqual(pcm)
     expect(data.every((d) => d.bytes.length <= 8192)).toBe(true)
+    expect(logs).toContain('[eye] fw · I (12) boot')
+  })
+
+  it("the Eye's log lines reach the log, printable and bounded; any other is dropped and counted", async () => {
+    const { eye, link, open, logs, raw } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    const line = (text: string | Buffer) => raw(encodeCableFrame(CableType.Log, Buffer.from(text)))
+    // Before the hello too: a boot's first lines say why it restarted.
+    line('I (31) boot: rst:0xc\r\n')
+    eye.hello()
+    line('E (40) cam: \x1b[2J')
+    line(Buffer.from([0x49, 0x20, 0xff]))
+    line('x'.repeat(201))
+    line('')
+    line('W (50) ' + 'y'.repeat(193))
+    await settle()
+    expect(logs).toEqual(['[eye] fw · I (31) boot: rst:0xc', '[eye] fw · dropped 1', '[eye] fw · W (50) ' + 'y'.repeat(193)])
+
+    // The count is said at most once a minute, with the total.
+    await vi.advanceTimersByTimeAsync(60_000)
+    line('\x07')
+    await settle()
+    expect(logs.at(-1)).toBe('[eye] fw · dropped 5')
   })
 
   it('a name cut mid-emoji reaches the Eye as ?', async () => {
