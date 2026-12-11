@@ -182,14 +182,15 @@ function Install-EsptoolFrom([string]$Url, [string]$Want, [string]$Dir) {
 
 function Install-Esptool {
   $dir = Join-Path $CACHE_DIR "esptool\$ESPTOOL_VERSION"
-  $found = Find-Esptool $dir
+  $pinned = Get-PinnedEsptoolSha $ESPTOOL_ASSET
+  # Only the pin vouches for an esptool, never the mirror's own .sha256: whoever can write the bucket, or set
+  # GCS_BUCKET or FLASHER_BASE, could vouch for their own. With no pin, nothing is downloaded and nothing cached
+  # runs: an older flasher installed one on the mirror's word.
+  $found = if ($pinned) { Find-Esptool $dir } else { $null }
   if ($found) { $script:ESPTOOL = $found; return }
   New-Item -ItemType Directory -Force -Path $CACHE_DIR | Out-Null
-  $pinned = Get-PinnedEsptoolSha $ESPTOOL_ASSET
   Say ">> installing esptool $ESPTOOL_VERSION ($ESPTOOL_ASSET)"
   $mirror = "$($FLASHER_BASE.TrimEnd('/'))/esptool/$ESPTOOL_VERSION/$ESPTOOL_ASSET"
-  # Only the pin vouches for a download, never the mirror's own .sha256: whoever can write the bucket, or set
-  # GCS_BUCKET or FLASHER_BASE, could vouch for their own esptool. With no pin, nothing is downloaded.
   if ($pinned) {
     # 1. Our mirror first: reachable from networks that block GitHub.
     if (Install-EsptoolFrom $mirror $pinned $dir) { Say "   installed from the mirror $Check"; return }

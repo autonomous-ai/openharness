@@ -192,17 +192,16 @@ ESPTOOL=""
 # The pinned esptool for <asset>: from the cache, else the mirror, else the vendor release, each
 # download checked against its pin. Sets ESPTOOL and returns 0, or returns 1 when none can be had.
 pinned_esptool() {  # <asset>
-  local asset="$1" dir found
+  local asset="$1" dir found="" pinned
   dir="$CACHE_DIR/${asset%.tar.gz}"
-  found="$(find "$dir" -maxdepth 2 -name esptool -type f -perm -u+x 2>/dev/null | head -1 || true)"
+  pinned="$(esptool_pinned_sha "$asset")"
+  # Only the pin vouches for an esptool, never the mirror's own .sha256: whoever can write the bucket,
+  # or export GCS_BUCKET or FLASHER_BASE, could vouch for their own. With no pin, nothing is
+  # downloaded and nothing cached runs: an older flasher installed one on the mirror's word.
+  [ -z "$pinned" ] || found="$(find "$dir" -maxdepth 2 -name esptool -type f -perm -u+x 2>/dev/null | head -1 || true)"
   if [ -n "$found" ]; then ESPTOOL="$found"; return 0; fi
 
-  local pinned
-  pinned="$(esptool_pinned_sha "$asset")"
   say ">> installing esptool $ESPTOOL_VERSION ($asset)"
-  # Only the pin vouches for a download, never the mirror's own .sha256: whoever can write the bucket,
-  # or export GCS_BUCKET or FLASHER_BASE, could vouch for their own esptool. With no pin, nothing is
-  # downloaded.
   if [ -z "$pinned" ]; then
     warn "   (no pinned sha256 for esptool $ESPTOOL_VERSION — refusing to install an unverified binary)"
     return 1
