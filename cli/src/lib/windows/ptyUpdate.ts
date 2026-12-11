@@ -335,7 +335,8 @@ export function putBackAside(rootDir: string, names: readonly string[], fs: Pick
  * in the temporary folder (./ptyPayload.ts `sweepCanaryHomes`), and bin\'s aside and temporary files (./ptyInstall.ts
  * `sweepAsideFiles`). A bin file that is missing is put back from its aside file first; while one cannot be, nothing in
  * bin\ is swept, as its aside file holds the only copy of its bytes. Last, the bin files earlier installs laid and
- * nothing lays now go (./ptyInstall.ts `retireBinFiles`): one running is moved aside for the next start's sweep.
+ * nothing lays now go (./ptyInstall.ts `retireBinFiles`): one running is moved aside for the next start's sweep, and
+ * one held even past the rename's retries is logged, as it stays on PATH until a later start moves it.
  */
 export function sweepPtyLeftovers(rootDir: string, log: (line: string) => void, fs: Partial<PtyInstallFs> = {}): void {
   const all: PtyInstallFs = { ...defaultPtyInstallFs, ...fs }
@@ -348,7 +349,9 @@ export function sweepPtyLeftovers(rootDir: string, log: (line: string) => void, 
     log(`[update] bin\\${name} is missing and ${from} could not be put back (${errorKind(error)}) — nothing is swept until it is`)
   }
   if (put.failed.length === 0) sweepAsideFiles(rootDir, all)
-  retireBinFiles(rootDir, all)
+  for (const { name, error } of retireBinFiles(rootDir, all)) {
+    log(`[update] bin\\${name} could not be moved aside (${errorKind(error)}): it stays on PATH until a later start moves it; end any running ${name}`)
+  }
 }
 
 /**

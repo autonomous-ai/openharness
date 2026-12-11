@@ -74,10 +74,6 @@ function tryRm(fs: PtyInstallFs, path: string, options: { recursive?: boolean; f
   try { fs.rm(path, options) } catch { /* a running file on Windows: swept later */ }
 }
 
-function tryRename(fs: PtyInstallFs, from: string, to: string): void {
-  try { fs.rename(from, to) } catch { /* held even for a rename: the next start tries again */ }
-}
-
 const ptyRootOf = (rootDir: string) => join(rootDir, 'runtime', 'pty')
 
 /** `<dir>\<stem>-<pid>-<ms>`, not taken yet: two replacements of one file within a millisecond must not meet. */
@@ -370,22 +366,33 @@ export function rejectedPtyToChange(rootDir: string): string[] {
 
 const versionsIn = (list: unknown[]): string[] => list.filter((v): v is string => typeof v === 'string')
 
+/** A retired bin file [retireBinFiles] could neither delete nor move aside, and the rename's last error. */
+export interface RetireFailure { name: string; error: unknown }
+
 /**
  * Take away the [RETIRED_BIN_FILES] an earlier install laid in bin\. One that is running cannot be deleted on Windows:
- * it is renamed aside, as a replaced file is, and its aside file goes with the next sweep ([sweepAsideFiles]). The
- * caller holds the daemon spawn lock, as for the sweep.
+ * it is renamed aside with the same bounded retry as a replaced file (a scan can hold it for a moment), and its aside
+ * file goes with the next sweep ([sweepAsideFiles]). Never throws: returns the files still held after the retries,
+ * which stay in bin\ until a later start moves them. The caller holds the daemon spawn lock, as for the sweep.
  */
-export function retireBinFiles(rootDir: string, fs: PtyInstallFs = defaultPtyInstallFs): void {
+export function retireBinFiles(rootDir: string, fs: PtyInstallFs = defaultPtyInstallFs): RetireFailure[] {
   const bin = join(rootDir, 'bin')
+  const failed: RetireFailure[] = []
   for (const name of RETIRED_BIN_FILES) {
     const path = join(bin, name)
     if (!existsSync(path)) continue
+    // A running image refuses the delete at once, for as long as it runs: no point retrying it.
     try {
       fs.rm(path, { force: true })
-    } catch {
-      tryRename(fs, path, freshName(bin, `${name}.old`))
+      continue
+    } catch { /* running: moved aside instead */ }
+    try {
+      renameRetrying(fs, path, freshName(bin, `${name}.old`))
+    } catch (error) {
+      failed.push({ name, error })
     }
   }
+  return failed
 }
 
 /**
