@@ -10,7 +10,7 @@ import { NOTICE_SESSION } from '../../lib/dialNotice.js'
 import { errorKind } from '../../lib/log.js'
 import { REFUSED, type ListenerHandler, type ListenerStream, type ListenerStreamHandler } from '../../services/devicesListener.js'
 import { createEyeFiles } from './eyeFiles.js'
-import { createEyeLink, type EyeLink } from './eyeLink.js'
+import { createEyeLink, type EyeLink, type EyeLinkDeps } from './eyeLink.js'
 import { createEyeQueue, type EyeAsker, type EyeCaller, type EyeTicket } from './eyeQueue.js'
 import { EYE_ASK_STREAMS, EYE_ID, EYE_LISTEN_S, EYE_WHY, eyeText, type EyeActivity, type EyeAskLine, type EyeDone,
   type EyeKind, type EyeMessage } from './eyeWire.js'
@@ -41,6 +41,8 @@ export interface EyeDeps {
   log(line: string): void
   /** status() changed: at most once per 250 ms, and only when it did. */
   changed(): void
+  /** The fleet's own store, so one writer keeps dial-ports.json. */
+  verdicts?: EyeLinkDeps['verdicts']
 }
 
 export interface Eye {
@@ -180,6 +182,7 @@ export function createEye(deps: EyeDeps): Eye {
 
   const link = createEyeLink({
     log: deps.log,
+    verdicts: deps.verdicts,
     heard(message) {
       if (message.t === 'eye.state') state = { on: message.on, lens: message.lens, aimed: message.aimed }
       queue.heard(message)

@@ -38,7 +38,7 @@ function fixture(onHeard: (message: EyeMessage, link: EyeLink) => void = () => {
     heard: (message) => { heard.push(message); onHeard(message, link) },
     data: (kind, bytes) => data.push({ kind, bytes }),
     up: (id) => up.push(id),
-    ...(verdicts ? { verdicts } : {}),
+    verdicts,
   })
   return { eye, link, logs, heard, data, up, opens, open, raw: (bytes: Uint8Array) => wire(Buffer.from(bytes)) }
 }

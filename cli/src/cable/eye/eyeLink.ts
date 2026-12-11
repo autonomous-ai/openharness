@@ -6,6 +6,7 @@
 import { errorKind } from '../../lib/log.js'
 import { CableDecoder, CableType } from '../cableFrame.js'
 import type { CablePort } from '../cableSession.js'
+import type { DialVerdicts } from '../dialPortVerdicts.js'
 import { EYE_INTERFACE, type DialPort } from '../serial.js'
 import { EYE_PRODUCT, encodeEyeMessage, readEyeMessage, type EyeHostMessage, type EyeMessage } from './eyeWire.js'
 
@@ -17,6 +18,9 @@ export interface EyeLinkDeps {
   data(kind: 'img' | 'pcm', bytes: Uint8Array): void
   /** `eye:<SERIAL>:2` once greeted; undefined when it goes or restarts. */
   up(id: string | undefined): void
+  /** The fleet's store (dial-ports.json), where a board that is not an Eye is kept across restarts: each open resets
+   *  the board. None keeps the verdicts in memory only. */
+  verdicts?: Pick<DialVerdicts, 'markNotEye' | 'isNotEye'>
 }
 
 type OpenEyePort = (port: DialPort, onData: (chunk: Buffer) => void, onClosed: (why: string) => void) => Promise<CablePort | null>
@@ -102,10 +106,11 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
    *  any rolls over. */
   let fwDropped = 0
   let fwDroppedTimer: ReturnType<typeof setTimeout> | null = null
-  /** Ports that did not greet as an Eye, by path, each with the attachment it was judged on. */
+  /** Ports that did not greet as an Eye this run, by path, each with the attachment it was judged on. */
   const notEye = new Map<string, string | undefined>()
 
-  const judged = (port: DialPort) => notEye.has(port.path) && notEye.get(port.path) === port.session
+  const judged = (port: DialPort) =>
+    (notEye.has(port.path) && notEye.get(port.path) === port.session) || deps.verdicts?.isNotEye(port) === true
 
   function start(port: DialPort, open: OpenEyePort): void {
     const o: Open = {
@@ -175,6 +180,8 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
   function notAnEye(o: Open, verdict: 'not an eye' | 'bad hello' = 'not an eye'): void {
     deps.log(`[eye] link · ${verdict}`)
     notEye.set(o.port.path, o.port.session)
+    // Another device is kept across restarts; a bad hello is not: a fixed firmware greets on the next start.
+    if (verdict === 'not an eye') deps.verdicts?.markNotEye(o.port)
     void drop(o)
   }
 
@@ -273,7 +280,8 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
     seen(ports, open) {
       if (stopped) return
       lastOpen = open
-      // A verdict lasts while its port is listed: unplugged, it is forgotten.
+      // This run's verdict lasts while its port is listed: unplugged, it is forgotten. The stored one ends with the
+      // attachment (DialVerdicts).
       for (const path of [...notEye.keys()]) if (!ports.some((port) => port.path === path)) notEye.delete(path)
       const candidates = ports.filter((port) => !judged(port))
       if (current && !candidates.some((port) => samePort(port, current!.port))) void drop(current)
