@@ -1,18 +1,19 @@
 /**
  * The Eye's agent skill (plugins/harness/skills/eye/SKILL.md) against the command it teaches, so the two cannot drift:
  * every `harness eye` command it shows parses, every flag it shows is one the command reads, every exit code it names
- * is one the command returns, with that code's meaning and words, and no code the command returns is left out. Each line
- * it quotes is one the command prints, and every line of exit 5 is there, as each calls for its own step.
+ * is one the command returns, with that code's meaning, and no code the command returns is left out. Any other code it
+ * shows is a line the command prints, word for word, under the code that line comes with, and every line of exit 5 is
+ * there, as each calls for its own step. The lines and their codes are the command's own: EYE_WHY_EXIT and the pane
+ * proof's PANE_REFUSALS, which the compiler holds every answer to.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { EYE_WHY } from '../cable/eye/eyeWire.js'
-import { NAMED_ANOTHER, UNPROVEN } from '../lib/callerPane.js'
-import { EYE_EXIT, runEye } from './command.js'
+import { EYE_WHY, EYE_WHY_EXIT } from '../cable/eye/eyeWire.js'
+import { PANE_REFUSALS } from '../lib/callerPane.js'
+import { EYE_EXIT, runEye, type EyeCommandDeps } from './command.js'
 
 const SKILL = fileURLToPath(new URL('../../../plugins/harness/skills/eye/SKILL.md', import.meta.url))
-const COMMAND = fileURLToPath(new URL('./command.ts', import.meta.url))
 
 type Exit = keyof typeof EYE_EXIT
 /** The words the skill gives each code: a new code fails to compile here until it has its meaning. */
@@ -23,25 +24,37 @@ const MEANS: Record<Exit, string> = {
   noEye: 'no Eye',
   busy: 'busy',
 }
-/** The code each of EYE_WHY's lines comes with: a new line fails to compile here until it has its code. */
-const CODE_OF: Record<keyof typeof EYE_WHY, Exit> = {
-  dark: 'couldNot', empty: 'couldNot', blurry: 'couldNot', covered: 'couldNot', off: 'couldNot',
-  noPhoto: 'couldNot', noSound: 'couldNot',
-  noEye: 'noEye', notAgent: 'noEye', guest: 'noEye', unnamed: 'noEye', update: 'noEye',
-  lineFull: 'busy', asked: 'busy', busy: 'busy', showGap: 'busy', noTurn: 'busy',
-  deleted: 'done',
+
+const exitOf = (code: number): Exit | undefined => (Object.keys(EYE_EXIT) as Exit[]).find((name) => EYE_EXIT[name] === code)
+
+/** What the command answers to [words], in no pane unless [deps] give one: nothing reaches the devices or a real pane. */
+async function run(words: string[], deps: Partial<EyeCommandDeps> = {}): Promise<{ code: number, out: string[] }> {
+  const out: string[] = []
+  const never = async (): Promise<never> => { throw new Error('the skill check sent an ask') }
+  const code = await runEye(words, {
+    dataDir: '/nowhere', env: {}, out: (line) => { out.push(line) }, err: () => {},
+    ask: never, stream: never, pane: async () => ({}), ...deps,
+  })
+  return { code, out }
 }
-/** Every line the command prints with its code: EYE_WHY's, and the pane proof's refusals, which it prints as exit 5. */
-const LINES: Array<[string, Exit]> = [
-  ...(Object.keys(CODE_OF) as Array<keyof typeof EYE_WHY>).map((name): [string, Exit] => [EYE_WHY[name], CODE_OF[name]]),
-  [UNPROVEN, 'noEye'], [NAMED_ANOTHER, 'noEye'],
+
+/** A show the devices took, as the command prints it. */
+const shown = await run(['show', 'x'], { pane: async () => ({ pane: '%1', ancestors: [2] }), ask: async () => ({ done: 0 }) })
+/** Every line the command prints with its code: EYE_WHY's, the pane proof's refusals, which it prints as exit 5, and a
+ *  show's. */
+const LINES: Array<[string, Exit | undefined]> = [
+  ...(Object.keys(EYE_WHY) as Array<keyof typeof EYE_WHY>).map((name): [string, Exit | undefined] =>
+    [EYE_WHY[name], exitOf(EYE_WHY_EXIT[name])]),
+  ...PANE_REFUSALS.map((line): [string, Exit] => [line, 'noEye']),
+  [shown.out.at(-1) ?? '', exitOf(shown.code)],
 ]
 /** The line [quoted] is: the whole line, or its start of 10 characters or more, cut with `…`. */
-const lineOf = (quoted: string): [string, Exit] | undefined => quoted.endsWith('…') && quoted.length > 10
+const lineOf = (quoted: string): [string, Exit | undefined] | undefined => quoted.endsWith('…') && quoted.length > 10
   ? LINES.find(([line]) => line.startsWith(quoted.slice(0, -1)))
   : LINES.find(([line]) => line === quoted)
 
-const text = existsSync(SKILL) ? readFileSync(SKILL, 'utf8') : ''
+// A Windows checkout's core.autocrlf gives the file CRLF line ends.
+const text = (existsSync(SKILL) ? readFileSync(SKILL, 'utf8') : '').replace(/\r\n/g, '\n')
 const FRONT = /^---\n([\s\S]*?)\n---\n/
 const body = text.replace(FRONT, '')
 const lines = body.split('\n')
@@ -70,19 +83,6 @@ function flags(): string[] {
     [...span.matchAll(/(?<=^|[\s(])(--?[A-Za-z][\w-]*|--)(?=$|[\s),])/g)].map((match) => match[1]!)))]
 }
 
-/** What the command answers to [words] in no pane: nothing reaches the devices. */
-async function run(words: string[]): Promise<{ code: number, out: string[] }> {
-  const out: string[] = []
-  const never = async (): Promise<never> => { throw new Error('the skill check sent an ask') }
-  const code = await runEye(words, {
-    dataDir: '/nowhere', env: {}, out: (line) => { out.push(line) }, err: () => {},
-    ask: never, stream: never, pane: async () => ({}),
-  })
-  return { code, out }
-}
-
-const exitOf = (code: number): Exit | undefined => (Object.keys(EYE_EXIT) as Exit[]).find((name) => EYE_EXIT[name] === code)
-
 describe('the Eye skill', () => {
   it('is in the harness plugin, with its name and when to use it', () => {
     expect(existsSync(SKILL), SKILL).toBe(true)
@@ -92,18 +92,23 @@ describe('the Eye skill', () => {
     expect(front.description?.length ?? 0).toBeGreaterThan(40)
   })
 
+  it('knows every line the command prints by its code', () => {
+    for (const [line, exit] of LINES) expect(exit, line).toBeDefined()
+    expect(shown).toEqual({ code: EYE_EXIT.done, out: ['shown'] })
+  })
+
   it('shows only commands the command parses', async () => {
-    const shown = commands()
-    expect(shown.length).toBeGreaterThan(0)
-    for (const verb of ['look', 'listen', 'show']) expect(shown.map((words) => words[0]), verb).toContain(verb)
-    for (const words of shown) expect((await run(words)).code, `harness eye ${words.join(' ')}`).not.toBe(EYE_EXIT.usage)
+    const listed = commands()
+    expect(listed.length).toBeGreaterThan(0)
+    for (const verb of ['look', 'listen', 'show']) expect(listed.map((words) => words[0]), verb).toContain(verb)
+    for (const words of listed) expect((await run(words)).code, `harness eye ${words.join(' ')}`).not.toBe(EYE_EXIT.usage)
   })
 
   it('shows only flags the command reads', async () => {
     for (const flag of flags()) expect((await run([flag, 'look'])).code, flag).not.toBe(EYE_EXIT.usage)
   })
 
-  it('names only the command\'s exit codes, each with its meaning and its own words', () => {
+  it('names only the command\'s exit codes, each with its meaning', () => {
     const named = new Set<number>()
     for (const line of lines) {
       for (const match of line.matchAll(/\bexit (\d+)\b/gi)) {
@@ -114,33 +119,44 @@ describe('the Eye skill', () => {
         // Named as `exit 4, the Eye could not`: the meaning right after the code.
         const after = line.slice(match.index + match[0].length).toLowerCase()
         expect(after.startsWith(`, ${MEANS[name!].toLowerCase()}`), `exit ${code}, ${MEANS[name!]}`).toBe(true)
-        for (const quoted of line.matchAll(/`([^`]+)`/g)) {
-          const said = lineOf(quoted[1]!)
-          if (said) expect(said[1], `${quoted[1]} comes with exit ${EYE_EXIT[said[1]]}`).toBe(name)
-        }
       }
     }
     const byNumber = (a: number, b: number) => a - b
     expect([...named].sort(byNumber), 'every code harness eye returns').toEqual(Object.values(EYE_EXIT).sort(byNumber))
   })
 
-  it('quotes the command\'s lines word for word', () => {
-    // A quoted sentence, or a line's start cut with `…`, is one of the command's own lines; a command's text is the
-    // command's to check.
-    for (const span of code().filter((span) => !span.includes('harness eye') && /[.!…]$/.test(span))) {
+  it('shows no code but its commands, flags and the command\'s own lines, word for word', () => {
+    // A command's text is the command's to check; anything else, a sentence, a line's start cut with `…`, or a word
+    // such as `shown`, is one of the command's own lines.
+    const verbs = new Set(commands().map((words) => words[0]))
+    const shownFlags = new Set(flags())
+    for (const span of code().filter((span) => !span.includes('harness eye') && !verbs.has(span) && !shownFlags.has(span))) {
       expect(lineOf(span), span).toBeDefined()
     }
+  })
+
+  it('quotes each line under the exit code it comes with', () => {
+    // A top-level item naming `exit N` holds its indented lines and items; any other top-level line ends it.
+    let exit: Exit | undefined
+    let checked = 0
+    for (const line of lines) {
+      const opens = /^- .*?\bexit (\d+)\b/i.exec(line)
+      if (opens) exit = exitOf(Number(opens[1]))
+      else if (line !== '' && !/^\s/.test(line)) exit = undefined
+      if (!exit) continue
+      for (const quoted of line.matchAll(/`([^`]+)`/g)) {
+        const said = lineOf(quoted[1]!)
+        if (!said) continue
+        checked++
+        expect(said[1], `${quoted[1]} comes with exit ${said[1] && EYE_EXIT[said[1]]}, not ${EYE_EXIT[exit]}`).toBe(exit)
+      }
+    }
+    expect(checked).toBeGreaterThan(0)
   })
 
   it('names every line exit 5 prints', () => {
     // Exit 5 is no Eye for this agent, and each of its lines calls for its own step: none goes without it.
     const named = code().map(lineOf).flatMap((said) => said ? [said[0]] : [])
     for (const [line, exit] of LINES) if (exit === 'noEye') expect(named, line).toContain(line)
-  })
-
-  it('holds the command to EYE_EXIT\'s codes', () => {
-    // Every code runEye returns or reads off the module's done line is one of EYE_EXIT's: the codes the skill must name.
-    const source = readFileSync(COMMAND, 'utf8')
-    expect(source.match(/\breturn\s+\d|done\s*===\s*\d/g) ?? []).toEqual([])
   })
 })

@@ -36,10 +36,14 @@ export const NAMED_ANOTHER = 'This command names a pane it does not run in. Run 
 /** No pane proven where one may be: ps or tmux unreadable (a sandbox refuses both), or no parent among the panes. */
 export const UNPROVEN = 'Harness could not tell which pane this command runs in, so it did not run it. Run it as your harness gave it, in its own pane.'
 
+/** Every refusal: `refused` is one of them, so a new one does not compile until it is here, where `harness eye`'s
+ *  agent skill check reads it (eye/skill.spec.ts). */
+export const PANE_REFUSALS = [NAMED_ANOTHER, UNPROVEN] as const
+
 /** A tmux server, as ps names it: `tmux` on macOS (it sets its own title), `tmux: server` on Linux. */
 const isTmuxServer = (command: string): boolean => /^tmux(:|$)/.test(basename(command.split(' ')[0] ?? ''))
 
-interface RunningPane { pane?: string; refused?: string; ancestors?: number[] }
+interface RunningPane { pane?: string; refused?: (typeof PANE_REFUSALS)[number]; ancestors?: number[] }
 
 /** When a process started, from its `w:<FILETIME>` marker (pty/src/ps.rs), or null when it does not say. */
 const started = (row: ProcessRow): bigint | null => {

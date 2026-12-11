@@ -12,12 +12,15 @@
  */
 import { randomBytes } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import { EYE_ANCESTORS_MAX, EYE_WHY, eyeCaller, eyeText, listenSeconds, type EyeAskLine, type EyeDone, type EyeKind } from '../cable/eye/eyeWire.js'
+import { EYE_ANCESTORS_MAX, EYE_WHY, eyeCaller, eyeText, listenSeconds, type EyeAskLine, type EyeDone, type EyeKind,
+  type EyeWhyOf } from '../cable/eye/eyeWire.js'
 import { askDevices, streamDevices, type StreamRefusal } from '../devices/listenerClient.js'
 import { runningPane, windowsRunningPane } from '../lib/callerPane.js'
 
 /** The command's exit codes, by what each means. The agent skill names each (plugins/harness/skills/eye, skill.spec.ts). */
 export const EYE_EXIT = { done: 0, usage: 2, couldNot: 4, noEye: 5, busy: 6 } as const
+/** runEye returns only these: a new code does not compile until EYE_EXIT, and with it the skill, names it. */
+type EyeExitCode = (typeof EYE_EXIT)[keyof typeof EYE_EXIT]
 
 export const EYE_USAGE = 'harness eye look | harness eye listen <1-30>[s] | harness eye show "<text>"  for an agent in a Harness pane: see or hear the device under test on the Eye, or show a line on it'
 
@@ -70,8 +73,9 @@ function doneLine(value: Record<string, unknown>): EyeDone | null {
   if (done === EYE_EXIT.done) {
     return typeof path === 'string' && path.length <= PATH_MAX && isAbsolute(path) && !CONTROL.test(path) ? { done, path } : null
   }
+  // One of EYE_WHY's lines with one of the codes: the module, which pairs them (EyeDone), is the one answering.
   return (done === EYE_EXIT.couldNot || done === EYE_EXIT.noEye || done === EYE_EXIT.busy)
-    && typeof why === 'string' && WHYS.has(why) ? { done, why } : null
+    && typeof why === 'string' && WHYS.has(why) ? { done, why } as EyeDone : null
 }
 
 function parse(text: string): Record<string, unknown> | null {
@@ -89,7 +93,7 @@ function statusText(line: EyeAskLine, kind: EyeKind): string {
   return kind === 'listen' ? 'listening…' : 'looking…'
 }
 
-function answer(done: EyeDone, deps: EyeCommandDeps): number {
+function answer(done: EyeDone, deps: EyeCommandDeps): EyeDone['done'] {
   if (done.done === EYE_EXIT.done) {
     deps.err(EYE_WHY.deleted)
     deps.out(done.path)
@@ -98,7 +102,7 @@ function answer(done: EyeDone, deps: EyeCommandDeps): number {
 }
 
 /** [words]: what follows `eye`. Its exit codes are EYE_EXIT's. */
-export async function runEye(args: string[], deps: EyeCommandDeps): Promise<number> {
+export async function runEye(args: string[], deps: EyeCommandDeps): Promise<EyeExitCode> {
   // `--` ends the flags, so `show -- "-5 V"` can show a line that starts with a dash.
   const end = args.indexOf('--')
   const flags = end < 0 ? args : args.slice(0, end)
@@ -138,10 +142,7 @@ export async function runEye(args: string[], deps: EyeCommandDeps): Promise<numb
   // Nearest first: the pane's own process is among the first few, so the cut keeps the proof. No pane, or one the
   // module would refuse, is no agent.
   const caller = eyeCaller(proven.pane, proven.ancestors?.slice(0, EYE_ANCESTORS_MAX))
-  if (!caller) {
-    deps.out(EYE_WHY.notAgent)
-    return EYE_EXIT.noEye
-  }
+  if (!caller) return answer({ done: EYE_EXIT.noEye, why: EYE_WHY.notAgent }, deps)
 
   if (message.type === 'eyeShow') {
     const ask = deps.ask ?? askDevices
@@ -207,12 +208,10 @@ export async function runEye(args: string[], deps: EyeCommandDeps): Promise<numb
 }
 
 /** No answer from the module: a devices process too old for the Eye ([old], a 404), or no devices, or no done line. */
-function noEyeOut(old: boolean, deps: EyeCommandDeps): number {
-  deps.out(old ? EYE_WHY.update : EYE_WHY.noEye)
-  return EYE_EXIT.noEye
+function noEyeOut(old: boolean, deps: EyeCommandDeps): EyeExitCode {
+  return answer({ done: EYE_EXIT.noEye, why: old ? EYE_WHY.update : EYE_WHY.noEye }, deps)
 }
 
-function busyOut(why: string, deps: EyeCommandDeps): number {
-  deps.out(why)
-  return EYE_EXIT.busy
+function busyOut(why: EyeWhyOf<6>, deps: EyeCommandDeps): EyeExitCode {
+  return answer({ done: EYE_EXIT.busy, why }, deps)
 }

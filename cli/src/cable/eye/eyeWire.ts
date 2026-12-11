@@ -71,14 +71,16 @@ export type EyeAskLine =
   | { line: 'queued'; ahead: number; current: string; kind: EyeKind }
   // This ask's eye.look went out.
   | { line: 'capturing' }
-export type EyeDone = { done: 0; path: string } | { done: 4 | 5 | 6; why: string }
+/** An answer, each line with its own code (EYE_WHY_EXIT): one given with another does not compile. */
+export type EyeDone = { done: 0; path: string } | { done: 4; why: EyeWhyOf<4> } | { done: 5; why: EyeWhyOf<5> }
+  | { done: 6; why: EyeWhyOf<6> }
 /** secs: a listen's, for "listened 5 s". */
 export interface EyeActivity { at: number; agent: string; lab: string; kind: EyeKind; secs?: number; outcome: EyeOutcome }
 
 /** Every `why` the module or the command says, in one place. Each of `eye.fail`'s reasons is a key of its own, but
  *  frame, which says noPhoto or noSound. */
 export const EYE_WHY = {
-  // exit 4, the approved mockup's words
+  // the approved mockup's words
   dark: 'Too dark. Turn on a light.',
   empty: 'Nothing in view. Ask a person to aim the Eye.',
   blurry: 'Blurry. Move the Eye closer.',
@@ -86,21 +88,31 @@ export const EYE_WHY = {
   off: 'The Eye is off. Ask a person to turn it on.',
   noPhoto: 'No photo came through. Ask again.',
   noSound: 'No sound came through. Ask again.',
-  // exit 5
   noEye: 'No Eye on this computer.',
   notAgent: 'Run it in a Harness agent.',
   guest: "The Eye is for this computer's own agents.",
   unnamed: "The Eye can't name this engine.",
   update: 'Update Harness.',
-  // exit 6
   lineFull: 'The Eye is busy: 4 in line.',
   asked: 'You already asked.',
   busy: 'The Eye is busy. Ask again.',
   showGap: 'One line every 2 s.',
   noTurn: 'No turn in 5 min. Ask again.',
-  // stderr on success
   deleted: 'deleted in 10 min',
 } as const
+
+/** The exit code `harness eye` gives with each of EYE_WHY's lines; `deleted` goes to stderr with a path. EyeDone holds
+ *  every answer of the module and the command to it, and the Eye skill's check reads it (eye/skill.spec.ts). */
+export const EYE_WHY_EXIT = {
+  dark: 4, empty: 4, blurry: 4, covered: 4, off: 4, noPhoto: 4, noSound: 4,
+  noEye: 5, notAgent: 5, guest: 5, unnamed: 5, update: 5,
+  lineFull: 6, asked: 6, busy: 6, showGap: 6, noTurn: 6,
+  deleted: 0,
+} as const satisfies Record<keyof typeof EYE_WHY, 0 | 4 | 5 | 6>
+type EyeWhyName = keyof typeof EYE_WHY
+/** EYE_WHY's lines that come with exit [code]. */
+export type EyeWhyOf<code extends number> =
+  { [name in EyeWhyName]: (typeof EYE_WHY_EXIT)[name] extends code ? (typeof EYE_WHY)[name] : never }[EyeWhyName]
 
 /** One Json cable frame of a host message. Throws for any other `t`: the host says nothing else to the Eye. */
 export function encodeEyeMessage(message: EyeHostMessage): Uint8Array {
