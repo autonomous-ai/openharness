@@ -19,7 +19,7 @@ on:
       scope:
         description: 'Affected component; full for core suites, all for every component'
         type: choice
-        options: [full, cli, tui, backend, desktop, process, all, companions, website, os, provider, firmware, pro, max, mobile, daemons, pty, device-app, store, windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop, device-app-install, cross-read-scan]
+        options: [full, cli, tui, backend, desktop, process, all, companions, website, os, provider, firmware, pro, max, eye, mobile, daemons, pty, device-app, store, windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop, device-app-install, cross-read-scan]
         default: full
       e2e_files:
         description: 'With scope linux-e2e: the cli/e2e files to run, separated by spaces'
@@ -79,6 +79,7 @@ jobs:
       firmware: ${{ steps.select.outputs.firmware }}
       pro: ${{ steps.select.outputs.pro }}
       max: ${{ steps.select.outputs.max }}
+      eye: ${{ steps.select.outputs.eye }}
       mobile: ${{ steps.select.outputs.mobile }}
       daemons: ${{ steps.select.outputs.daemons }}
       pty: ${{ steps.select.outputs.pty }}
@@ -775,6 +776,103 @@ jobs:
           ref: ${{ env.CI_SOURCE_SHA }}
       - name: Compare every screen with the golden hashes
         working-directory: devices/harness-max/firmware
+        run: |
+          python3 -m pip install --user --break-system-packages pillow==12.1.1
+          bash test/golden.sh --check
+
+  # Harness Eye's host contracts in a job of its own: an Eye failure never fails the Dial's, the Pro's or the Max's jobs.
+  eye-host-checks:
+    concurrency:
+      group: ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.run_id }}-eye-host-checks
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    needs: plan
+    if: needs.plan.outputs.ready == 'true' && needs.plan.outputs.eye == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      IDF_PATH: ${{ github.workspace }}/.ci-esp-idf
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+      # run.sh links the wire tests with the SDK's cJSON, as firmware-checks.
+      - uses: actions/checkout@v7
+        with:
+          repository: espressif/esp-idf
+          ref: 8c750b088c7cd857d079c0eeb495da199b359461 # v5.5
+          path: .ci-esp-idf
+          sparse-checkout: |
+            components/json
+      - name: Prepare the SDK's pinned cJSON source
+        run: git -C "$IDF_PATH" submodule update --init --depth 1 components/json/cJSON
+      - name: Use Clang for the host sanitizer contracts, as firmware-checks
+        run: |
+          clang-18 --version
+          mkdir -p "$RUNNER_TEMP/firmware-bin"
+          ln -s "$(command -v clang-18)" "$RUNNER_TEMP/firmware-bin/cc"
+          echo "$RUNNER_TEMP/firmware-bin" >> "$GITHUB_PATH"
+      # Also the vendored Seeed files' hashes: run.sh runs test_check_seeed.py, which runs check_seeed.py on the tree.
+      - name: Run the Harness Eye host contracts
+        run: |
+          python3 -m pip install --user --break-system-packages pillow==12.1.1
+          bash devices/harness-eye/firmware/test/run.sh
+
+  eye-firmware-build:
+    concurrency:
+      group: ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.run_id }}-eye-firmware-build
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    needs: plan
+    if: needs.plan.outputs.ready == 'true' && needs.plan.outputs.eye == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # The Pro's ESP-IDF release: Harness Eye compiles the Pro's compositor. Its CMakeLists.txt sets the esp32s3 target.
+    container: espressif/idf:v5.5.4
+    defaults:
+      run:
+        shell: bash
+        working-directory: devices/harness-eye/firmware
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+      - name: Build the ESP32-S3 firmware
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          # The font generator needs Pillow; the image's system python3 has no pip, so it goes in the IDF environment.
+          python -m pip install pillow==12.1.1
+          idf.py -B build -DPROJECT_VER=0.0.99-ci build
+      - name: Fit the app in its factory partition
+        run: |
+          python3 - <<'PY'
+          import csv
+          from pathlib import Path
+          rows = csv.reader(line for line in Path('partitions.csv').read_text().splitlines() if line.strip() and not line.startswith('#'))
+          limit = int(next(row[4] for row in rows if row[0].strip() == 'factory').strip(), 0)
+          size = Path('build/harness_eye.bin').stat().st_size
+          print(f'harness_eye.bin: {size} bytes of {limit} in factory ({100 * size / limit:.1f}%)')
+          if size > limit:
+              raise SystemExit('harness_eye.bin does not fit the factory partition')
+          PY
+
+  eye-golden:
+    concurrency:
+      group: ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.run_id }}-eye-golden
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    needs: plan
+    if: needs.plan.outputs.ready == 'true' && needs.plan.outputs.eye == 'true'
+    # macOS arm64, as pro-golden: the golden hashes are recorded there. Liberation, as the Pro's CI: test/golden.txt,
+    # drawn with the Mac's Helvetica, is checked locally.
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+      - name: Compare every screen with the golden hashes
+        working-directory: devices/harness-eye/firmware
+        env:
+          # golden.sh takes a relative PRO_FONT from the Pro's firmware folder.
+          PRO_FONT: fonts/LiberationSans-Regular.ttf
         run: |
           python3 -m pip install --user --break-system-packages pillow==12.1.1
           bash test/golden.sh --check
@@ -1524,7 +1622,7 @@ jobs:
     name: ${{ github.event_name == 'workflow_dispatch' && 'ci/by-hand' || 'ci/required' }}
     needs: [plan, process-checks, desktop-tests, companion-subsystems, cli-typecheck, cli-tests, tui-test,
             backend-desk, backend-integration, website-checks, os-checks, provider-checks, firmware-checks, pro-firmware-build, pro-golden,
-            max-host-checks, max-firmware-build, max-golden,
+            max-host-checks, max-firmware-build, max-golden, eye-host-checks, eye-firmware-build, eye-golden,
             mobile-checks, daemons-checks, store-checks, pty-checks, device-app-checks, windows-e2e, linux-e2e, linux-e2e-summary,
             dial-hosts, device-app-build,
             device-app-linux, device-app-windows, device-app-update, device-app-desktop, device-app-install,

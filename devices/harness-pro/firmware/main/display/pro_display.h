@@ -37,8 +37,8 @@ void pro_display_power(bool on);
 uint16_t *pro_panel_strip(int which);   // 0 or 1
 
 // Push the w*h pixels in strip buffer `buf` (a pro_panel_strip() buffer, rows packed at width w) to the
-// rectangle (x, y). Asynchronous: the buffer belongs to the
-// DMA until pro_panel_wait() returns. Waiting for the previous submit before the next one is the caller's job.
+// rectangle (x, y); x and w are multiples of the build's PRO_X_ALIGN (pro_frame.c). Asynchronous: the buffer belongs
+// to the DMA until pro_panel_wait() returns. Waiting for the previous submit before the next one is the caller's job.
 void pro_panel_submit(int x, int y, int w, int h, const uint16_t *buf);
 // Block until the last submit has landed in the panel's framebuffer. The timeout and what follows it are each panel's:
 // the Pro's 250 ms aborts to the reboot path; the Max's PPA wait falls back to the CPU (max_display.c).

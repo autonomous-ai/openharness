@@ -32,6 +32,7 @@ MAX_PAYLOAD = 8192
 HEADER_BYTES = 6
 
 TYPE_JSON, TYPE_PCM, TYPE_FW, TYPE_LOG = 1, 2, 3, 4
+TYPE_IMG = 6
 
 
 def crc16(data: bytes) -> int:
@@ -72,6 +73,8 @@ def encode_cases():
         ("pcm_chunk_1024", TYPE_PCM, ramp(1024)),
         ("fw_slice_max", TYPE_FW, ramp(MAX_PAYLOAD)),
         ("log_line", TYPE_LOG, b"I (1234) cable: link up"),
+        # The Harness Eye's JPEG goes out in slices of the largest payload.
+        ("img_slice_max", TYPE_IMG, ramp(MAX_PAYLOAD)),
         # Not a type this build knows. Kept as a vector because the rule is that an unknown type is
         # handed up with its raw byte rather than dropped — a newer peer must read as a mismatch.
         ("unknown_type_0x7f", 0x7F, b"whatever"),
