@@ -338,11 +338,12 @@ static void shutter_fade_keeps_ramp_smooth(void)
         raster();
         for (int by = 0; by < EYE_FRAME_H; by += 4)
             for (int c = 0; c < 3; c++) {
-                // Sixteen pixels' levels a block, the mean in sixteenths of a level; the row's blocks clear of the ring.
+                // Sixteen pixels' levels a block (its mean in sixteenths of a level), the blocks clear of the ring.
                 int out[BX], src[BX], first = -1, last = -1;
                 for (int b = 0; b < BX; b++) {
                     int x0 = 46 + 4 * b - MID, x1 = x0 + 3, y0 = 86 + by - MID, y1 = y0 + 3;
-                    if (x0 * x0 + y0 * y0 > R2 || x1 * x1 + y0 * y0 > R2 || x0 * x0 + y1 * y1 > R2 || x1 * x1 + y1 * y1 > R2)
+                    if (x0 * x0 + y0 * y0 > R2 || x1 * x1 + y0 * y0 > R2 || x0 * x0 + y1 * y1 > R2 ||
+                        x1 * x1 + y1 * y1 > R2)
                         continue;
                     if (first < 0) first = b;
                     last = b;

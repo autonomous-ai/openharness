@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "pod/pod_draw.h"
+#include "pod/pod_mem.h"
 #include "pro_canvas.h"
 #include "screens/eye_art.h"
 #include "screens/eye_fonts.h"
@@ -82,11 +83,47 @@ static void ring(ht_scene_t *s, uint16_t ink) { pod_arc(s, MID * 16, MID * 16, R
 
 static void art(ht_scene_t *s, int y, const ht_pro_bitmap_t *b) { ht_pro_image(s, MID - b->width / 2, y, b); }
 
-static void frame(ht_scene_t *s, const eye_view_t *v, unsigned opacity)
+static void frame(ht_scene_t *s, const eye_view_t *v)
 {
     if (!v->frame) return;
     const ht_pro_bitmap_t b = {v->frame, NULL, EYE_FRAME_W, EYE_FRAME_H, v->frame_rev, NULL};
-    ht_pro_image_faded(s, FRAME_X, FRAME_Y, &b, opacity);
+    ht_pro_image(s, FRAME_X, FRAME_Y, &b);
+}
+
+// The shutter's frame. ht_pro_image_faded rounds each pixel to its nearest RGB565 level, and a frame faded to a sixth
+// of its contrast keeps five levels of red and blue: a ramp turns to bands 60 px wide, green and magenta by turns, as
+// G steps between R and B. So the fade is done here and dithered: one buffer in PSRAM (150 KB), rewritten by each
+// shutter build and read when that scene is drawn, which is before the next build.
+static EXT_RAM_BSS_ATTR uint16_t s_flashed[EYE_FRAME_W * EYE_FRAME_H];
+
+// The frame at 255 - flash of 255 over the flash's colour `glass`, as ht_pro_image_faded draws it, but each channel's
+// exact level in sixteenths then takes the level under it or over it by a 4 x 4 Bayer threshold (as the Pro's
+// pod_grad_aa_dither), so each 4 x 4 block keeps the exact tone.
+static void flashed_frame(ht_scene_t *s, const eye_view_t *v, unsigned flash, uint16_t glass)
+{
+    static const uint8_t bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+    uint16_t qr[32], qg[64], qb[32];   // a source level's faded level, in sixteenths
+    for (unsigned l = 0; l < 64; l++) {
+        if (l < 32) {
+            qr[l] = (uint16_t)(((l * (255 - flash) + (glass >> 11) * flash) * 16 + 127) / 255);
+            qb[l] = (uint16_t)(((l * (255 - flash) + (glass & 31) * flash) * 16 + 127) / 255);
+        }
+        qg[l] = (uint16_t)(((l * (255 - flash) + ((glass >> 5) & 63) * flash) * 16 + 127) / 255);
+    }
+    for (int y = 0; y < EYE_FRAME_H; y++) {
+        const uint8_t *row = bayer + (y & 3) * 4;
+        const uint16_t *in = v->frame + y * EYE_FRAME_W;
+        uint16_t *out = s_flashed + y * EYE_FRAME_W;
+        for (int x = 0; x < EYE_FRAME_W; x++) {
+            unsigned p = in[x], t = row[x & 3];
+            unsigned r = qr[p >> 11], g = qg[(p >> 5) & 63], b = qb[p & 31];
+            out[x] = (uint16_t)(((r >> 4) + ((r & 15) > t)) << 11 | ((g >> 4) + ((g & 15) > t)) << 5 |
+                                ((b >> 4) + ((b & 15) > t)));
+        }
+    }
+    // The same buffer each tick: the revision tells damage its pixels changed, one per frame and flash.
+    const ht_pro_bitmap_t b = {s_flashed, NULL, EYE_FRAME_W, EYE_FRAME_H, v->frame_rev << 8 | flash, NULL};
+    ht_pro_image(s, FRAME_X, FRAME_Y, &b);
 }
 
 // "<agent> · <lab> is looking", or with no lab "<agent> is looking". When the line is too long for the glass, each
@@ -193,7 +230,7 @@ void eye_screens_build(ht_scene_t *s, const eye_view_t *v, uint32_t now_ms)
         pill(s, v->next, ink);
         break;
     case EYE_SCR_AIM:
-        frame(s, v, 255);
+        frame(s, v);
         guide(s, ink);
         line(s, KICK_Y, small, muted, HT_WIDTH, "Aim at the device");
         line(s, BELOW_FRAME_Y, small, muted, HT_WIDTH, "Fit it inside the guide \xc2\xb7 about 30 cm");
@@ -210,8 +247,13 @@ void eye_screens_build(ht_scene_t *s, const eye_view_t *v, uint32_t now_ms)
         // full contrast for the whole capture (the PM's term), the flash included.
         uint32_t since = now_ms - v->shot_ms;
         unsigned flash = v->frame && since < SHUTTER_MS ? SHUTTER_PEAK * (SHUTTER_MS - since) / SHUTTER_MS : 0;
-        if (flash) ht_pro_rect(s, 0, FRAME_Y, HT_WIDTH, HT_HEIGHT - FRAME_Y, 0, ht_pro_over(ht_rgb(0xffffff), 0, flash));
-        frame(s, v, 255 - flash);
+        if (flash) {
+            uint16_t glass = ht_pro_over(ht_rgb(0xffffff), 0, flash);
+            ht_pro_rect(s, 0, FRAME_Y, HT_WIDTH, HT_HEIGHT - FRAME_Y, 0, glass);
+            flashed_frame(s, v, flash, glass);
+        } else {
+            frame(s, v);
+        }
         asker(s, v, " is looking", ink);
         pill(s, v->next, ink);
         break;
@@ -219,7 +261,7 @@ void eye_screens_build(ht_scene_t *s, const eye_view_t *v, uint32_t now_ms)
     case EYE_SCR_SENT: {
         // The mockup's accent edge around the photo as the agent got it.
         if (v->frame) ht_pro_rect(s, FRAME_X - 2, FRAME_Y - 2, EYE_FRAME_W + 4, EYE_FRAME_H + 4, 0, ht_rgb(0x7d9bff));
-        frame(s, v, 255);
+        frame(s, v);
         char name[HT_TEXT_BYTES];   // the name is cut alone, so "Sent to" always shows
         fit(name, &ey_24, v->agent, chord(SENT_Y, ey_24.height) - ht_pro_width(&ey_24, "Sent to "));
         snprintf(text, sizeof text, "Sent to %s", name);
