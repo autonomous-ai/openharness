@@ -1,4 +1,5 @@
 """Execute the real publisher/upload commands against a disposable object store."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,12 @@ import sys
 import tempfile
 import unittest
 
-from desktop_publication_fixture import ROOT, FixtureSigner, artifact_upload_script, make_parts, publisher
+spec = importlib.util.spec_from_file_location("desktop_publication_fixture",
+                                              Path(__file__).resolve().parents[1] / "desktop_publication_fixture.py")
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
+ROOT, FixtureSigner, artifact_upload_script, make_parts = (
+    fixture.ROOT, fixture.FixtureSigner, fixture.artifact_upload_script, fixture.make_parts)
 
 URI = "gs://fixture-bucket/harness/desktop/metadata.json"
 GCLOUD = r'''#!/usr/bin/env python3

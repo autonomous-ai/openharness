@@ -52,9 +52,6 @@ def modules(path):
         pending += [path.parent / name for name in re.findall(r"""with_name\(['"]([\w-]+\.py)['"]\)""", text)]
         pending += [path.parent / f"{name}.py" for name in re.findall(r"""\bsibling\(['"]([\w-]+)['"]\)""", text)]
         pending += [Path(name) for name in re.findall(r"""ROOT / ['"]([\w/-]+\.py)['"]""", text)]
-        # The GCS checks put scripts/tests/ on sys.path for the fixture they share with the tests.
-        pending += [path.parent / "tests" / f"{name}.py" for name in re.findall(r"(?m)^from (\w+) import", text)
-                    if (ROOT / path.parent / "tests" / f"{name}.py").is_file()]
     return loaded
 
 

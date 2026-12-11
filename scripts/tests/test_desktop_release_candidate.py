@@ -15,9 +15,11 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-import desktop_publication_fixture as fixture
-
 ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location('desktop_publication_fixture',
+                                              ROOT / 'scripts/desktop_publication_fixture.py')
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
 spec = importlib.util.spec_from_file_location('candidate', ROOT / 'scripts/desktop-release-candidate.py')
 candidate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(candidate)

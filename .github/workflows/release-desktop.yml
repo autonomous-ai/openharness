@@ -1006,7 +1006,7 @@ jobs:
             /scripts/check-desktop-candidate-gcs.py
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
-            /scripts/tests/desktop_publication_fixture.py
+            /scripts/desktop_publication_fixture.py
             /desktop/scripts/upload-desktop.sh
             /desktop/scripts/upload-desktop-linux.sh
             /desktop/scripts/upload-desktop-windows.sh

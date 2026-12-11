@@ -1,4 +1,8 @@
-"""Shared fixture data for local contract tests and the disposable GCS check."""
+"""Shared fixture data for local contract tests and the disposable GCS check.
+
+It lives beside the checks, not with the tests: release workflows and the scripts they run load nothing from the
+tests folder.
+"""
 import base64
 import hashlib
 import importlib.util
@@ -7,7 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("desktop_publisher", ROOT / "scripts/publish-desktop-manifest.py")
 publisher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publisher)
