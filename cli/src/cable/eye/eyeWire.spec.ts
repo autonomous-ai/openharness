@@ -88,6 +88,8 @@ describe('the Eye\'s words', () => {
       { t: 'eye.sound.end', ask: ASK, sha256: SHA },
       { t: 'eye.fail', ask: ASK, why: 'dark' },
       { t: 'eye.fail', ask: ASK, why: 'busy' },
+      // A Himax that will not start, or an image over the bound.
+      { t: 'eye.fail', ask: ASK, why: 'frame' },
       { t: 'eye.state', lens: 'covered', aimed: false, on: true },
       // The camera has no power at rest: before the first look or Aim the Eye has not seen the lens.
       { t: 'eye.state', lens: 'unknown', aimed: false, on: true },
