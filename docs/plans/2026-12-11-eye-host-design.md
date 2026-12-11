@@ -58,18 +58,18 @@ the core gains a line for the Eye.
 3. **The Watcher's cable is a WCH CH342 dual serial bridge, `1a86:55d2`**, measured on #5153. It has two ports
    (`cu.usbmodem…01` and `…03` on macOS):
    - the ESP32-S3's UART0, where opening the port resets the chip, as on the Pro;
-   - a second channel, likely the Himax's own UART.
+   - a second channel, `MI_00`: the Himax's own UART (measured, #5153).
 
-   The link is a UART behind the bridge (460800 baud works, 921600 corrupts), about 46 KB/s. Today's cable host never
-   opens it: its match is `303a:1001`.
+   The link is a UART behind the bridge. It carried 5 MB at 921600 8N1 with 0 bad bytes, about 90 KB/s (measured, #5153).
+   Today's cable host never opens it: its match is `303a:1001`.
 
-**Open risk (#5153, being probed): the Himax's own channel.** It no longer guards consent; it now guards fact 2. If the
-Himax answers Seeed's SSCMA commands on the second CH342 channel, any process of the account can take a photo there,
-past the ESP32-S3: with no red dot or LED, no name on the screen, and while the Eye is off. Then fact 2 holds only once
-the firmware also closes that path without changing the Himax firmware: for example, the ESP32-S3 holds the Himax in
-reset except while a look runs, which also ends the live thumbnail at rest. #5153 reports what the probe finds, and
-this spec takes that fix as part of M1 before M2's real-hardware check. Until then, the signal and Off are proven only
-against the fake Eye.
+**The Himax's own channel (measured, #5153).** While the Himax has power, the Mac reaches it straight on `MI_00` at
+921600: it answers SSCMA's `AT+ID?`, and an open puts it in an X-Modem bootloader. So any process of the account could
+take a frame there, past the ESP32-S3, with no red dot or LED, no name on the screen, and while the Eye is off. That
+breaks fact 2, so M1 closes it without changing the Himax firmware: the ESP32-S3 powers the Himax only during a look
+(the expander's pin 11), and the dot and LED are on whenever it has power. With the power off, a sample fails
+(#5153 checked it). The cost is a cold start for each photo, about 2.6 s, and the camera's live view at rest is dropped.
+Until M1 lands, the signal and Off are proven only against the fake Eye.
 
 ## Approaches
 
@@ -188,7 +188,7 @@ its path goes back only on the stream that made the ask, never by name. The pers
 | A look, from its `eye.look` | 15 s for capture and transfer; then exit 4 (`frame`) |
 | A listen, from its `eye.look` | its seconds + 10 s; then exit 4 (`frame`) |
 | An image | 256 KiB JPEG at most (Builder06's figure for a 640×480 frame of tens of KB; #5153's measure confirms it); larger or with a wrong sha256, nothing is written: exit 4 (`frame`) |
-| A sound | 1-30 s of 16 kHz, 16-bit mono (32 KB/s, under the link's ~46 KB/s, so it streams as it records), ≤ 960 KB plus the WAV header |
+| A sound | 1-30 s of 16 kHz, 16-bit mono (32 KB/s, under the link's ~90 KB/s, so it streams as it records), ≤ 960 KB plus the WAV header |
 
 - **The caller quits** (Ctrl-C, killed, its connection closed): its ask leaves the line, or is stopped on the Eye
   (`eye.close {why:'cancelled'}`). A file already written is deleted at once.
@@ -257,8 +257,11 @@ Firmware rules (#5153; M1's firmware tests cover the first four):
   - **Linux (the kernel's standard layout, not yet seen on this device):** `cdc_acm`'s `ttyACM*` sits under the control
     interface, `…:1.2`, whose `bInterfaceNumber` is `02`.
   - **Windows:** the function `MI_02`.
-- **The rate:** the host sets it on open (CDC line coding); the CH342 keeps none. **460800 8N1** until #5153 measures the
-  cable's own rate (photo-sized bursts at 921600, 460800 and 230400); the spec then takes the measured value.
+- **The rate (measured):** the host sets it on open (CDC line coding); the CH342 keeps none. **921600 8N1**: 5 MB with 0
+  bad bytes, about 90 KB/s (#5153).
+- **The time a look takes (measured):** about 2.6 s, mostly the Himax's cold start (it has power only during a look).
+  A 640×480 JPEG is about 10 KB and crosses the cable in about 110 ms. A listen takes its seconds plus about 1.8 s to
+  send. Both are well inside the 15 s and secs + 10 s bounds.
 - **The modem lines (measured):** an open reboots the ESP32-S3, even with DTR and RTS low before the open. So an open or
   reopen of the Eye's port reboots it and ends any ask with exit 5. An ask lives only in the Eye's RAM, so a reboot
   leaves nothing running. #5153 also tries an open with HUPCL cleared.
@@ -267,8 +270,8 @@ Firmware rules (#5153; M1's firmware tests cover the first four):
   with a new `boot` means the Eye restarted: any open ask ends with exit 5 (outcome `unplugged`). One with the same
   `boot` changes nothing.
 
-Open on #5153: the Himax's channel (the open risk above), the cable's measured rate, and the image's bound once a
-photo's time and size are measured.
+Still open on #5153: the sharpness of a Pro's screen at 0.3, 0.5 and 1 m, and the Pro's beep in a 5 s sample. The
+image bound stays 256 KiB, far above the measured 10 KB.
 
 ### The Desktop (M3)
 
