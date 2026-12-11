@@ -6834,6 +6834,91 @@ describe('hello capabilities', () => {
       }
     })
 
+    // While a greeting waits for its attach reads, no list goes: its push follows and sends each whole (#5238). A tick inside
+    // that wait sent the machines, the swarms, the library and the Recents, and the push sent each again.
+    it('a tick while a Pro\'s greeting\'s attach reads are held sends no list: each goes once, in the greeting\'s push', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      let readsDone!: () => void
+      const reads = new Promise<void>((resolve) => { readsDone = resolve })
+      const { session, port } = await connect(richHost({
+        onDialAttached: () => reads,
+        recents: () => [{ id: 'a1', name: 'Fix login screen', engine: 'claude', host: 'iterm', state: 'working', ageS: 5 }],
+      }))
+      try {
+        port.say({ ...PRO_HELLO, recents: 'v1' })
+        await vi.waitFor(() => expect(port.types()).toContain('welcome'))
+        await settle()
+        port.say({ t: 'machines.list' })
+        port.say({ t: 'agents.list' })
+        await vi.advanceTimersByTimeAsync(1_000)
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'player.library', 'recents'].map((t) => ofType(port, t).length)).toEqual([0, 0, 0, 0])
+        readsDone()
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'agents.end', 'player.library', 'recents'].map((t) => ofType(port, t).length))
+          .toEqual([1, 1, 1, 1, 1])
+      } finally {
+        readsDone()
+        vi.useRealTimers()
+        await session.stop()
+      }
+    })
+
+    // The host's own changes inside that wait (a machine, a tab, a Recents item, the drawer) are the push's to say too.
+    it('host syncs while a Pro\'s greeting\'s attach reads are held send nothing: each list and the drawer go once', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      let readsDone!: () => void
+      const reads = new Promise<void>((resolve) => { readsDone = resolve })
+      const { session, port } = await connect(richHost({
+        onDialAttached: () => reads,
+        recents: () => [{ id: 'a1', name: 'Fix login screen', engine: 'claude', host: 'iterm', state: 'working', ageS: 5 }],
+      }))
+      try {
+        port.say({ ...PRO_HELLO, recents: 'v1' })
+        await vi.waitFor(() => expect(port.types()).toContain('welcome'))
+        await settle()
+        await session.syncMachines()
+        await session.syncSwarms()
+        await session.syncRecents()
+        await session.replaceNotifications()
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'recents', 'notif.replace'].map((t) => ofType(port, t).length)).toEqual([0, 0, 0, 0])
+        readsDone()
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'agents.end', 'recents', 'notif.replace'].map((t) => ofType(port, t).length))
+          .toEqual([1, 1, 1, 1, 1])
+      } finally {
+        readsDone()
+        vi.useRealTimers()
+        await session.stop()
+      }
+    })
+
+    // A page of the library the Pro asks for inside that wait: the greeting's push reads the page asked for, so its one
+    // library frame answers that ask.
+    it('a library page a Pro asks for while its greeting\'s attach reads are held is answered once, by the push', async () => {
+      let readsDone!: () => void
+      const reads = new Promise<void>((resolve) => { readsDone = resolve })
+      const { session, port } = await connect(richHost({ onDialAttached: () => reads }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('welcome'))
+        await settle()
+        port.say({ t: 'player.library.get', offset: 20, request: 7 })
+        for (let i = 0; i < 5; i++) await settle()
+        expect(ofType(port, 'player.library')).toHaveLength(0)
+        readsDone()
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(ofType(port, 'player.library').map((m) => [m.request, m.offset])).toEqual([[7, 20]])
+      } finally {
+        readsDone()
+        await session.stop()
+      }
+    })
+
     // A Pro rebooted with its port open, nothing in flight: its machines.list sends the machines, and its agents.list's push
     // must not send them again.
     it('a rebooted Pro\'s machines.list then agents.list, nothing in flight, sends the machines once', async () => {
