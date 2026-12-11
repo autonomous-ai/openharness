@@ -223,19 +223,20 @@ describe('the daemon\'s watch', () => {
     let clock = 0
     const command = vi.fn(fake)
     const { watch, log } = watchWith([line({ console: true, ports: [{ path: 'COM3' }] })], { FAKE_SERIAL_EXIT: '2' }, { command, now: () => clock })
+    const started = () => command.mock.calls.filter(([args]) => args[0] === 'watch').length
     expect((await watch.ports()).map((port) => port.path)).toEqual(['COM3'])
     // Why, by how it ended and how much it wrote to stderr: never its words, which can name the person's devices.
     await until(() => log.mock.calls.some(([text]) => text === 'cable: harness-serial watch ended (exit 2 · stderr 26 B) — it is started again on a later scan'))
     expect(log.mock.calls.join('\n')).not.toContain('enumeration failed')
     expect(await watch.ports()).toEqual([])
     expect(watch.console()).toBe(false)
-    expect(command).toHaveBeenCalledTimes(1)
+    expect(started()).toBe(1)
     clock = 4_999
     await watch.ports()
-    expect(command).toHaveBeenCalledTimes(1)
+    expect(started()).toBe(1)
     clock = 5_000
     await watch.ports()
-    expect(command).toHaveBeenCalledTimes(2)
+    expect(started()).toBe(2)
   })
 
   it('says once, however often the watch starts, that a harness-serial of protocol 1 cannot list the Eye', async () => {

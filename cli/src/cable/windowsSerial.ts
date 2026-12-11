@@ -3,8 +3,9 @@
 // Node cannot do it alone: a read on a COM handle through `fs` blocks a libuv pool thread and cannot be cancelled,
 // and portStream cannot wrap a COM handle. So harness-serial.exe (serial/, a small Rust program) does the port and
 // this file runs it: one `watch` per daemon for the dials and whether this user is at the screen, one `open` per dial
-// whose stdin and stdout are the link, and `probe` for "is another program holding it". No native module, as
-// serial.ts's header says, and no shell: every spawn passes an argument array.
+// whose stdin and stdout are the link, `probe` for "is another program holding it", and `version` once a watch, for a
+// helper too old to list the Eye. No native module, as serial.ts's header says, and no shell: every spawn passes an
+// argument array.
 //
 // Each child ends at end of its stdin. That is how it ends with the daemon, however the daemon ends: a crash or a
 // TerminateProcess closes the pipe as surely as a clean exit does.
@@ -32,6 +33,8 @@ export const OPEN_WAIT_MS = 5_000
 export const CLOSE_WAIT_MS = 2_000
 /** As `lsof`'s 5 s in portInUse, a little shorter: a probe opens and closes a port and nothing else. */
 export const PROBE_TIMEOUT_MS = 3_000
+/** The first protocol whose `watch` lists the Eye (serial/src/model.rs `PROTOCOL`). */
+const EYE_PROTOCOL = 2
 
 const COM_NAME = /^COM[1-9]\d{0,2}$/
 /** harness-serial's exit when an open port fails under it (serial/src/model.rs `EXIT_CLOSED`). */
@@ -150,6 +153,7 @@ export function createWindowsDialWatch(deps: WatchDeps): WindowsDialWatch {
   let firstRead: Promise<void> | null = null
   let finishFirstRead: (() => void) | null = null
   let stopped = false
+  let versionAsked = false
   const listeners = new Set<() => void>()
   // The same trouble every scan is said once; a state in between lets it be said again.
   const say = (line: string): void => { if (line !== said) { said = line; log(line) } }
@@ -160,6 +164,7 @@ export function createWindowsDialWatch(deps: WatchDeps): WindowsDialWatch {
     startedAt = now()
     const command = deps.command(['watch'])
     if (!command) { say('cable: harness-serial is not installed — no USB dial can be found'); return }
+    if (!versionAsked) { versionAsked = true; sayIfNoEye(deps.command(['version']), log) }
     let proc: ChildProcessWithoutNullStreams
     try { proc = run(command.file, command.args, { stdio: 'pipe', windowsHide: true }) }
     catch (error) { say(`cable: harness-serial watch could not start: ${errorKind(error)}`); return }
@@ -229,6 +234,24 @@ export function createWindowsDialWatch(deps: WatchDeps): WindowsDialWatch {
       wake()
     },
   }
+}
+
+/**
+ * An older harness-serial (protocol 1) lists no Eye and says nothing about it, as its `watch` line has no `eyes`: say
+ * so once. A version that cannot be read says nothing, as cannot tell is not too old.
+ */
+function sayIfNoEye(command: SerialCommand | null, log: (line: string) => void): void {
+  if (!command) return
+  try {
+    execFile(command.file, command.args, { timeout: PROBE_TIMEOUT_MS, windowsHide: true }, (error, stdout) => {
+      if (error) return
+      let protocol: unknown
+      try { protocol = (JSON.parse(lastLine(String(stdout)) ?? '') as { protocol?: unknown } | null)?.protocol } catch { return }
+      if (typeof protocol === 'number' && protocol < EYE_PROTOCOL) {
+        log(`cable: this harness-serial (protocol ${protocol}) cannot list the Eye — update Harness`)
+      }
+    })
+  } catch { /* an executable that cannot be started: the watch says so */ }
 }
 
 let shared: WindowsDialWatch | null = null
