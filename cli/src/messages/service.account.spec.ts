@@ -1197,15 +1197,15 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     if (m2.quiet) throw new MessageError('DISCONNECTED', 'away')
     return m2.agents ? { agents: m2.agents, accountScope: true } : undefined
   }
-  /** lead and api here and builder on m2, which leads `app`, each noted; then m2 goes quiet (#5166): builder leaves one
+  /** lead and api here and builder on m2, all in `app`, each noted; then m2 goes quiet (#5166): builder leaves one
    *  read of the tabs and comes back, and m2's next ask fails. */
   const quietAndBack = async (m2: M2) => {
     vi.useFakeTimers()
-    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder], leader: builder }], answer: m2Says(m2) })
+    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder] }], answer: m2Says(m2) })
     t.service.start()
     await look(t)
     await look(t)
-    expect(notes(t, '%1')).toEqual([expect.stringContaining('builder-buil leads this tab.')])
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('\n  builder-buil ')])
     claim(t, '%1')
     claim(t, '%2')
     await look(t)
@@ -1224,7 +1224,7 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     expect(t.asked('who').at(-1)).toEqual(['m2', ['builder']])
     expect(notes(t, '%1')).toEqual([])
     expect(notes(t, '%2')).toEqual([])
-    expect(String((await t.ask({ action: 'send', pane: '%1' })).roster)).toContain('builder-buil leads this tab.')
+    expect(String((await t.ask({ action: 'send', pane: '%1' })).roster)).toContain('\n  builder-buil ')
     t.service.stop()
   })
 
@@ -1236,8 +1236,8 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     t.tick(WHO_MS)
     await look(t)
     await look(t)
-    expect(notes(t, '%1')).toEqual([expect.stringContaining('fixer-buil leads this tab.')])
-    expect(notes(t, '%2')).toEqual([expect.stringContaining('fixer-buil leads this tab.')])
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('\n  fixer-buil ')])
+    expect(notes(t, '%2')).toEqual([expect.stringContaining('\n  fixer-buil ')])
     t.service.stop()
   })
 
@@ -1250,18 +1250,18 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     t.tick(WHO_MS)
     await look(t)
     await look(t)
-    expect(notes(t, '%1')).toEqual([expect.stringContaining('harness-buil leads this tab.')])
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('\n  harness-buil ')])
     t.service.stop()
   })
 
   it('after a restart, a note is held while a computer it names only by placeholders has not answered, until it answers or fails once', async () => {
     vi.useFakeTimers()
-    const tabs = (): Tab[] => [{ id: 'app', name: 'app', panes: [lead, api, builder], leader: builder }]
+    const tabs = (): Tab[] => [{ id: 'app', name: 'app', panes: [lead, api, builder] }]
     const before = setup({ signedIn: true, tabs: tabs() })
     before.service.start()
     await look(before)
     await look(before)
-    expect(notes(before, '%1')).toEqual([expect.stringContaining('builder-buil leads this tab.')])
+    expect(notes(before, '%1')).toEqual([expect.stringContaining('\n  builder-buil ')])
     claim(before, '%1')
     claim(before, '%2')
     await look(before)
@@ -1298,13 +1298,13 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     expect(notes(away, '%1')).toEqual([])
     fail()
     await vi.advanceTimersByTimeAsync(0)
-    expect(notes(away, '%1')).toEqual([expect.stringContaining('harness-buil leads this tab.')])
+    expect(notes(away, '%1')).toEqual([expect.stringContaining('\n  harness-buil ')])
     away.service.stop()
   })
 
   it('a computer back in the account within the minute of its last ask is asked again at once: a note waits for its ask alone', async () => {
     vi.useFakeTimers()
-    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder], leader: builder }] })
+    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder] }] })
     t.service.start()
     await look(t)
     await look(t)
@@ -1321,7 +1321,7 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     await look(t)
     await look(t)
     expect(t.asked('who')).toEqual([['m2', ['builder']], ['m2', ['builder']]])
-    expect(notes(t, '%1')).toEqual([expect.stringContaining('builder-buil leads this tab.')])
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('\n  builder-buil ')])
     t.service.stop()
   })
 
@@ -1330,7 +1330,7 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     let fail!: () => void
     const first = new Promise<undefined>((_, reject) => { fail = () => reject(new MessageError('DISCONNECTED', 'away')) })
     let asks = 0
-    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder], leader: builder }],
+    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder] }],
       answer: (machineId, payload) => (payload.action === 'who' && machineId === 'm2' && asks++ === 0 ? first : undefined) })
     t.service.start()
     await look(t)
@@ -1350,7 +1350,7 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     await look(t)
     await look(t)
     expect(t.asked('who')).toEqual([['m2', ['builder']], ['m2', ['builder']]])
-    expect(notes(t, '%1')).toEqual([expect.stringContaining('builder-buil leads this tab.')])
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('\n  builder-buil ')])
     t.service.stop()
   })
 
