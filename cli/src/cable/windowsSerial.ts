@@ -16,8 +16,10 @@ import { fileURLToPath } from 'node:url'
 import { env } from '../config/env.js'
 import { errorKind } from '../lib/log.js'
 import { currentPtyVersion } from '../lib/ptyHost/launch.js'
-// serial.ts imports this file too. The two ids are read inside functions only, never while the modules load.
-import { DIAL_PRODUCT_ID, DIAL_VENDOR_ID, type DialPort } from './serial.js'
+// serial.ts imports this file too. The ids are read inside functions only, never while the modules load.
+import {
+  DIAL_PRODUCT_ID, DIAL_VENDOR_ID, EYE_INTERFACE, EYE_PRODUCT_ID, EYE_VENDOR_ID, type DialPort,
+} from './serial.js'
 
 export const SERIAL_EXE = 'harness-serial.exe'
 /** How long a new watch has to print its first line before `ports()` answers with none. */
@@ -72,27 +74,46 @@ export const windowsSerialCommand: CommandFor = (args) => {
   return file ? { file, args } : null
 }
 
+/** The dials, then the Eyes (`iface` set), as serial.ts lists ports on macOS and Linux. */
 export interface WindowsSerialState { console: boolean; ports: DialPort[] }
 
-/** One `watch` line, or null when it is not one. Ports that are not `COMn` are dropped. */
+/**
+ * One `watch` line, or null when it is not one. Ports that are not `COMn` are dropped. Protocol 2 lists the Eye's
+ * MI_02 under `eyes`; a line from protocol 1 has none and parses as it did.
+ */
 export function parseSerialState(line: string): WindowsSerialState | null {
   let value: unknown
   try { value = JSON.parse(line) } catch { return null }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const { console: atConsole, ports } = value as { console?: unknown; ports?: unknown }
+  const { console: atConsole, ports, eyes } = value as { console?: unknown; ports?: unknown; eyes?: unknown }
   if (typeof atConsole !== 'boolean' || !Array.isArray(ports)) return null
-  const dials: DialPort[] = []
+  const found: DialPort[] = []
   for (const port of ports) {
-    if (!port || typeof port !== 'object') continue
-    const { path: name, serialNumber, session } = port as Record<string, unknown>
-    if (typeof name !== 'string' || !COM_NAME.test(name)) continue
-    dials.push({
-      path: name, vendorId: DIAL_VENDOR_ID, productId: DIAL_PRODUCT_ID,
+    const row = serialRow(port)
+    if (row) found.push({ path: row.path, vendorId: DIAL_VENDOR_ID, productId: DIAL_PRODUCT_ID, ...row.ids })
+  }
+  for (const port of Array.isArray(eyes) ? eyes : []) {
+    // The Eye's id is built from its serial number (eye:<serial>:2): a row whose serial is there but not a string
+    // is malformed, and dropped rather than taken as a port with no serial.
+    const serialNumber = (port as { serialNumber?: unknown } | null)?.serialNumber
+    if (serialNumber !== undefined && typeof serialNumber !== 'string') continue
+    const row = serialRow(port)
+    if (row) found.push({ path: row.path, vendorId: EYE_VENDOR_ID, productId: EYE_PRODUCT_ID, ...row.ids, iface: EYE_INTERFACE })
+  }
+  return { console: atConsole, ports: found }
+}
+
+function serialRow(port: unknown): { path: string; ids: Pick<DialPort, 'serialNumber' | 'session'> } | null {
+  if (!port || typeof port !== 'object') return null
+  const { path: name, serialNumber, session } = port as Record<string, unknown>
+  if (typeof name !== 'string' || !COM_NAME.test(name)) return null
+  return {
+    path: name,
+    ids: {
       ...(typeof serialNumber === 'string' && serialNumber ? { serialNumber } : {}),
       ...(typeof session === 'string' && session ? { session } : {}),
-    })
+    },
   }
-  return { console: atConsole, ports: dials }
 }
 
 function lastLine(text: string): string | null {

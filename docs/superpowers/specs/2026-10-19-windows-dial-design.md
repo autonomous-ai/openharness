@@ -106,6 +106,15 @@ Prints one JSON line at start and one each time the answer changes:
   Linux without `busnum`.
 - **`console`**: whether this process's session (`ProcessIdToSessionId`) is the active console session
   (`WTSGetActiveConsoleSessionId`). A session connected over Remote Desktop is not the console.
+- **`eyes`** (protocol 2, Harness Eye, `docs/plans/2026-12-11-eye-host-design.md`): every present device interface
+  whose hardware id is `USB\VID_1A86&PID_55D2&MI_02`, the CH342's ESP32-S3 function, with the same `path`,
+  `serialNumber` (from the parent `USB\VID_1A86&PID_55D2\<serial>`) and `session` as a dial. `MI_00`, the CH342's
+  other channel, is never listed. Left out when empty, so a line with no Eye is the line protocol 1 printed, and an
+  older CLI, which reads only `ports`, never sees an Eye:
+
+  ```json
+  {"console":true,"ports":[],"eyes":[{"path":"COM12","serialNumber":"5A3B…","session":"133731234567890000"}]}
+  ```
 
 When it looks again: on a `CM_Register_Notification` arrival or removal of `GUID_DEVINTERFACE_COMPORT`, and every
 5 minutes, as a safety net. Arrival notifications can come before `PortName` is written, so an arrival is
@@ -114,16 +123,18 @@ a session notification would need a window). Idle, it costs a wake-up every 2 s 
 
 Exit codes: 0 at end of stdin; 2 when enumeration itself fails (the line `error: <reason>` on stderr).
 
-### 1.2 `harness-serial open COMn`
+### 1.2 `harness-serial open COMn [rate]`
 
+- The rate (protocol 2) is one of 115200, 230400, 460800 or 921600, as digits; anything else is a usage error
+  (exit 2). The CLI passes 460800 for the Eye (`EYE_BAUD`), whose CH342 is a real UART, and nothing for a dial.
 - Opens `\\.\COMn` with `GENERIC_READ | GENERIC_WRITE`, share mode 0 (Windows COM ports are exclusive), overlapped.
   `ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION`: stderr `busy`, exit 3. `ERROR_FILE_NOT_FOUND`,
   `ERROR_PATH_NOT_FOUND` or `ERROR_DEVICE_NOT_CONNECTED`: stderr `gone`, exit 4. Any other failure: stderr
   `error: <reason>`, exit 5.
 - Once the port is open and configured, stderr says `open`. The CLI waits for that line before it hands the link to
   the session (stdout carries only the dial's bytes, so the signal cannot ride there).
-- Sets the DCB raw: 115200 8N1 (the baud rate is ignored by USB-Serial/JTAG, and set for drivers that check it),
-  `fBinary`, no parity check, no XON/XOFF, no CTS/DSR flow control, `fAbortOnError` off. `COMMTIMEOUTS` so a read
+- Sets the DCB raw: the given rate, else 115200 (ignored by the dial's USB-Serial/JTAG, and set for drivers that
+  check it), 8N1, `fBinary`, no parity check, no XON/XOFF, no CTS/DSR flow control, `fAbortOnError` off. `COMMTIMEOUTS` so a read
   returns as soon as any byte is there (`ReadIntervalTimeout = MAXDWORD`, `ReadTotalTimeoutMultiplier = MAXDWORD`,
   `ReadTotalTimeoutConstant` 1000 ms, then reads again).
 - **DTR and RTS must not reset the dial.** `open` releases both in one `SetCommState` call
@@ -146,7 +157,7 @@ Exit codes: 0 at end of stdin; 2 when enumeration itself fails (the line `error:
 Opens the port as `open` does (share mode 0, the same DTR/RTS), closes it at once, and exits 0 when it could, 3 when
 it is busy, 4 when it is gone. It reads and writes nothing. This is `portInUse` on Windows (§2).
 
-`harness-serial version` prints `{"version":"<v>","protocol":1}`, like `harness-pty version`.
+`harness-serial version` prints `{"version":"<v>","protocol":2}`, like `harness-pty version`.
 
 ## 2. `serial.ts` on Windows
 

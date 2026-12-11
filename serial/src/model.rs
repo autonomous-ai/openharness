@@ -1,12 +1,13 @@
-//! What harness-serial decides without Windows: its command line, which device is the dial, the line `watch`
-//! prints, and what an open failure means. Pure, so `cargo test` checks it on any machine.
+//! What harness-serial decides without Windows: its command line, which device is the dial or the Eye, the line
+//! `watch` prints, and what an open failure means. Pure, so `cargo test` checks it on any machine.
 // Off Windows only the tests and `version` use this module.
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use serde::Serialize;
 
 /// The stdio contract's version (spec §1). It only grows: an older binary stays in use until install.ps1 runs.
-pub const PROTOCOL: u32 = 1;
+/// 2: `watch` lists the Eye under `eyes`, and `open` takes a rate.
+pub const PROTOCOL: u32 = 2;
 
 /// The version the payload is released as. windows.yml's release mode stamps it (HARNESS_PTY_VERSION, the same
 /// variable as the host's, pty/src/cli.rs), so the two ship under one number; otherwise the crate's own.
@@ -24,7 +25,7 @@ pub fn version_line() -> String {
 }
 
 pub const USAGE: &str =
-    "usage: harness-serial watch | open COMn | probe COMn | reset COMn | version";
+    "usage: harness-serial watch | open COMn [rate] | probe COMn | reset COMn | version";
 
 /// `watch` could not enumerate devices; also a usage error.
 pub const EXIT_FAILED: i32 = 2;
@@ -38,7 +39,8 @@ pub const EXIT_CLOSED: i32 = 5;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Watch,
-    Open(String),
+    /// The port and its rate; none keeps the dial's 115200.
+    Open(String, Option<u32>),
     Probe(String),
     Reset(String),
     Version,
@@ -49,12 +51,23 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     match words.as_slice() {
         ["watch"] => Ok(Command::Watch),
         ["version"] => Ok(Command::Version),
-        ["open", port] if is_com_name(port) => Ok(Command::Open(port.to_ascii_uppercase())),
+        ["open", port] if is_com_name(port) => Ok(Command::Open(port.to_ascii_uppercase(), None)),
+        ["open", port, word] if is_com_name(port) => match word.parse() {
+            // Digits as written: `+460800` parses, but the CLI never sends it.
+            Ok(rate) if RATES.contains(&rate) && rate.to_string() == *word => {
+                Ok(Command::Open(port.to_ascii_uppercase(), Some(rate)))
+            }
+            _ => Err(USAGE.to_string()),
+        },
         ["probe", port] if is_com_name(port) => Ok(Command::Probe(port.to_ascii_uppercase())),
         ["reset", port] if is_com_name(port) => Ok(Command::Reset(port.to_ascii_uppercase())),
         _ => Err(USAGE.to_string()),
     }
 }
+
+/// The rates `open` sets. The Eye runs at 460800 (cli cable/serial.ts EYE_BAUD); a short list keeps a typo from
+/// becoming a rate a driver rounds without a word.
+const RATES: [u32; 4] = [115_200, 230_400, 460_800, 921_600];
 
 /// `COM1` to `COM999`, any case. Nothing else becomes a path: the CLI passes back what `watch` reported, and a
 /// name like `NUL` or `C:\x` must never reach CreateFileW.
@@ -77,6 +90,8 @@ pub fn device_path(name: &str) -> String {
 
 const DIAL_INTERFACE: &str = r"USB\VID_303A&PID_1001&MI_00\";
 const DIAL_DEVICE: &str = r"USB\VID_303A&PID_1001\";
+const EYE_INTERFACE: &str = r"USB\VID_1A86&PID_55D2&MI_02\";
+const EYE_DEVICE: &str = r"USB\VID_1A86&PID_55D2\";
 
 /// The dial's CDC serial interface. The SoC's own USB peripheral (USB-Serial/JTAG) is the only USB function the
 /// dial has: a composite device with this interface and a JTAG one (MI_02), measured on the test PC 2026-10-19.
@@ -84,12 +99,20 @@ pub fn is_dial_interface(instance_id: &str) -> bool {
     instance_id.to_ascii_uppercase().starts_with(DIAL_INTERFACE)
 }
 
-/// The serial number, from the parent composite device's instance id (`USB\VID_303A&PID_1001\<serial>`).
+/// The Eye's port: the CH342's function MI_02, the ESP32-S3's. MI_00, its other channel, is never opened
+/// (docs/plans/2026-12-11-eye-host-design.md).
+pub fn is_eye_interface(instance_id: &str) -> bool {
+    instance_id.to_ascii_uppercase().starts_with(EYE_INTERFACE)
+}
+
+/// The serial number, from the parent composite device's instance id (`USB\VID_303A&PID_1001\<serial>`, or the
+/// Eye's `USB\VID_1A86&PID_55D2\<serial>`).
 pub fn serial_from_parent(parent_id: &str) -> Option<String> {
-    if !parent_id.to_ascii_uppercase().starts_with(DIAL_DEVICE) {
-        return None;
-    }
-    let rest = &parent_id[DIAL_DEVICE.len()..];
+    let upper = parent_id.to_ascii_uppercase();
+    let prefix = [DIAL_DEVICE, EYE_DEVICE]
+        .into_iter()
+        .find(|prefix| upper.starts_with(prefix))?;
+    let rest = &parent_id[prefix.len()..];
     // Windows makes up an instance id with `&` in it for a device that reports no serial number.
     if rest.is_empty() || rest.contains('&') || rest.contains('\\') {
         return None;
@@ -113,20 +136,28 @@ pub struct Port {
 pub struct State {
     pub console: bool,
     pub ports: Vec<Port>,
+    /// Left out when empty, so a line with no Eye is the one protocol 1 printed and an older CLI reads it as before.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub eyes: Vec<Port>,
 }
 
 impl State {
     /// One line for the CLI, the ports in COM-number order (COM9 before COM10), so a line differs only when the
     /// answer does.
     pub fn line(&self) -> String {
-        let mut ports = self.ports.clone();
-        ports.sort_by_key(|port| (com_number(&port.path), port.path.clone()));
         serde_json::to_string(&State {
             console: self.console,
-            ports,
+            ports: in_com_order(&self.ports),
+            eyes: in_com_order(&self.eyes),
         })
         .expect("a state serializes")
     }
+}
+
+fn in_com_order(ports: &[Port]) -> Vec<Port> {
+    let mut ports = ports.to_vec();
+    ports.sort_by_key(|port| (com_number(&port.path), port.path.clone()));
+    ports
 }
 
 fn com_number(path: &str) -> u32 {
