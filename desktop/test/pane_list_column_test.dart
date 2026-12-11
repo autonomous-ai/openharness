@@ -20,6 +20,7 @@ import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/widgets/harness_activity_mark.dart';
 import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/widgets/pane_list.dart';
+import 'package:harness/widgets/pane_name.dart';
 
 import 'swarm_screen_test.dart' show terminal;
 import 'swarm_state_test.dart' show createApp;
@@ -191,19 +192,19 @@ void main() {
 
   test('a row is named as its pane header names it', () {
     final (app, p) = _listApp(2);
-    expect(paneListName(app, p[0]), 'Session a0');
+    expect(paneName(app, p[0]), 'Session a0');
     // Before a session: the agent's name; with neither: Untitled Pane.
     expect(
-      paneListName(app, TerminalPane(id: 900, machineId: 'm', agentId: 'a5')),
+      paneName(app, TerminalPane(id: 900, machineId: 'm', agentId: 'a5')),
       'Agent 5',
     );
     // Its agent gone from a ready machine: the header names the agent's id.
     expect(
-      paneListName(app, TerminalPane(id: 901, machineId: 'm', agentId: 'zz')),
+      paneName(app, TerminalPane(id: 901, machineId: 'm', agentId: 'zz')),
       'zz',
     );
     expect(
-      paneListName(
+      paneName(
         app,
         TerminalPane(
           id: 902,
@@ -215,7 +216,7 @@ void main() {
       'Viewer',
     );
     expect(
-      paneListName(
+      paneName(
         app,
         TerminalPane(
           id: 903,
@@ -228,7 +229,7 @@ void main() {
       'repo',
     );
     expect(
-      paneListName(
+      paneName(
         app,
         TerminalPane(
           id: 904,
@@ -240,14 +241,14 @@ void main() {
       'Browser',
     );
     expect(
-      paneListName(
+      paneName(
         app,
         TerminalPane(id: 905, machineId: 'm', kind: PaneKind.companion),
       ),
       'Companion',
     );
     expect(
-      paneListName(
+      paneName(
         app,
         TerminalPane(id: 906, machineId: 'm', kind: PaneKind.devices),
       ),

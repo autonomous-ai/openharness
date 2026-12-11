@@ -21,8 +21,7 @@ import 'window_chrome.dart';
 import '../browser/browser_panel.dart';
 import '../clipboard/image_bytes.dart';
 import '../core/runtime_platform.dart';
-import '../core/dsh_catalog.dart' show DshEntry;
-import '../core/models.dart' show Agent, ConnectionStatus, kUntitledPane;
+import '../core/models.dart' show ConnectionStatus;
 import '../clipboard/native_clipboard.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/appearance_prefs_store.dart';
@@ -38,6 +37,7 @@ import '../state/pane_arrangement.dart';
 import '../state/pane_list.dart';
 import 'pane_fixed_width.dart';
 import 'pane_list.dart' show PaneListColumn, kPaneListWidth;
+import 'pane_name.dart';
 import '../state/terminal_pane.dart';
 import '../state/workspace_chrome.dart';
 import '../terminal/terminal_binary.dart';
@@ -2202,7 +2202,7 @@ class _PaneContent extends StatelessWidget {
           paneDrag: carry(constraints),
           notifier: notifier,
           pane: pane,
-          title: viewerPaneName(owner, machine?.dsh.entries ?? const []),
+          title: paneName(notifier, pane),
           visible: visible,
           ownerName: owner?.name ?? pane.ownerAgentId ?? 'Viewer',
           ownerEngine: owner?.identityEngine,
@@ -2251,20 +2251,13 @@ class _PaneContent extends StatelessWidget {
         onClose: close,
       );
     }
-    final needsLink =
-        machine != null &&
-        machine.isRemote &&
-        !machine.isLocalMachine &&
-        machine.needsLink;
-    final offline =
-        machine != null &&
-        (machine.nodeOnline == false ||
-            (machine.isLocalMachine && !machine.usesLocalTransport));
+    final needsLink = machine != null && paneMachineNeedsLink(machine);
+    final offline = machine != null && paneMachineOffline(machine);
     // Hachi's home, asleep: said where it lives (docs/design/2026-11-12-hachi.md).
     final hachiAsleep =
-        machine != null &&
-        identical(notifier.hachi.home, pane) &&
-        identical(notifier.hachi.asleepHome, machine);
+        machine != null && paneHomeAsleep(notifier, pane, machine);
+    // Every status header below says the name its List row says.
+    final title = paneName(notifier, pane);
     // On its way back rather than gone: worded where the host labels pane
     // states (the web), and not typed into until it is back.
     final dialing =
@@ -2553,7 +2546,7 @@ class _PaneContent extends StatelessWidget {
           case final owner?) {
         return _PaneStatus(
           activity: activityMark,
-          title: kUntitledPane,
+          title: title,
           icon: AppIcons.hourglass,
           message: '$owner · waiting',
           onClose: single && !swarmMode ? null : close,
@@ -2574,7 +2567,7 @@ class _PaneContent extends StatelessWidget {
       final stale = notifier.machinesAreStale;
       return _PaneStatus(
         activity: activityMark,
-        title: wantedAgentId == null ? 'Machine' : kUntitledPane,
+        title: title,
         icon: listFailed || stale ? AppIcons.cloudOff : AppIcons.unlink,
         message: listFailed
             ? 'Could not load machines. Retry to reconnect.'
@@ -2592,7 +2585,7 @@ class _PaneContent extends StatelessWidget {
     if (hachiAsleep) {
       return _PaneStatus(
         activity: activityMark,
-        title: hachiEssential.name,
+        title: title,
         icon: AppIcons.cloudOff,
         message: HachiController.asleepLine(machine.machine.displayName),
       );
@@ -2600,7 +2593,7 @@ class _PaneContent extends StatelessWidget {
     if (needsLink) {
       return _PaneStatus(
         activity: activityMark,
-        title: agentName ?? machine.machine.displayName,
+        title: title,
         icon: AppIcons.unlink,
         message:
             '${machine.machine.displayName} is not linked to this computer yet. '
@@ -2624,7 +2617,7 @@ class _PaneContent extends StatelessWidget {
         activity: activityMark,
         single: single && !swarmMode,
         onClose: close,
-        title: agentName ?? machine.machine.displayName,
+        title: title,
         compactMessage: machine.isLocalMachine
             ? 'Harness is not running on this computer.'
             : 'Harness is not running on ${machine.machine.displayName}.',
@@ -2639,7 +2632,7 @@ class _PaneContent extends StatelessWidget {
     if (wantedAgentId == null) {
       return _PaneStatus(
         activity: activityMark,
-        title: machine.machine.displayName,
+        title: title,
         icon: AppIcons.circleCheck,
         message: 'This machine is ready. Drag a harness here to open it.',
         onClose: close,
@@ -2650,7 +2643,7 @@ class _PaneContent extends StatelessWidget {
     if (agentName == null && (machine.localEndpoint?.scanning ?? false)) {
       return _PaneStatus(
         activity: activityMark,
-        title: kUntitledPane,
+        title: title,
         icon: AppIcons.hourglass,
         message: 'Loading harnesses on ${machine.machine.displayName}…',
         busy: true,
@@ -2660,7 +2653,7 @@ class _PaneContent extends StatelessWidget {
     if (agentName == null) {
       return _PaneStatus(
         activity: activityMark,
-        title: wantedAgentId,
+        title: title,
         icon: AppIcons.circleHelp,
         message: 'This harness is no longer on ${machine.machine.displayName}.',
         onClose: close,
@@ -2673,7 +2666,7 @@ class _PaneContent extends StatelessWidget {
       );
       return _PaneStatus(
         activity: activityMark,
-        title: agentName,
+        title: title,
         icon: AppIcons.terminal,
         message: opening?.busy == true
             ? 'Opening saved conversation…'
@@ -2690,7 +2683,7 @@ class _PaneContent extends StatelessWidget {
     if (agent != null && agent.launchState == 'held') {
       return _PaneStatus(
         activity: activityMark,
-        title: agentName,
+        title: title,
         icon: AppIcons.hourglass,
         message: heldLaunchDetail(agent),
         onClose: close,
@@ -2700,7 +2693,7 @@ class _PaneContent extends StatelessWidget {
     if (agent != null && !agent.terminalAvailable) {
       return _PaneStatus(
         activity: activityMark,
-        title: agentName,
+        title: title,
         icon: AppIcons.terminal,
         message:
             agent.terminalUnavailableReason ??
@@ -2715,7 +2708,7 @@ class _PaneContent extends StatelessWidget {
     if (!machine.terminalNoTakeoverAvailable) {
       return _PaneStatus(
         activity: activityMark,
-        title: agentName,
+        title: title,
         icon: AppIcons.terminal,
         message:
             'Open this harness here. Another screen may be using its terminal; '
@@ -2734,7 +2727,7 @@ class _PaneContent extends StatelessWidget {
     }
     return _PaneStatus(
       activity: activityMark,
-      title: agentName,
+      title: title,
       icon: AppIcons.hourglass,
       message: 'Attaching…',
       onClose: single && !swarmMode ? null : close,
@@ -3587,24 +3580,4 @@ class _EmptyGrid extends StatelessWidget {
       ),
     );
   }
-}
-
-/// What a harness's viewer pane is called, so the harness's name is not printed twice beside its
-/// terminal. The daemon's answer first; from a daemon that predates it, the shared viewer's name
-/// from this machine's catalog ("3D Viewer"); else the harness's name and "Viewer"; else "Viewer".
-String viewerPaneName(Agent? owner, Iterable<DshEntry> catalog) {
-  if (owner == null) return 'Viewer';
-  if (owner.viewerName case final name?) return name;
-  final entry = catalog.where((e) => e.id == owner.dsh).firstOrNull;
-  final used = entry?.viewerUse;
-  if (used != null) {
-    final viewer = catalog.where((e) => e.id == used).firstOrNull;
-    if (viewer != null && viewer.name.trim().isNotEmpty) {
-      return viewer.name.trim();
-    }
-  }
-  final harness = owner.dshName ?? entry?.name;
-  return harness == null || harness.trim().isEmpty
-      ? 'Viewer'
-      : '${harness.trim()} Viewer';
 }

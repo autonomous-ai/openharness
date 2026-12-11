@@ -2,9 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
 
-import '../core/models.dart' show Agent, kUntitledPane;
 import '../shared/theme/app_icons.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/appearance_prefs_store.dart';
@@ -18,7 +16,7 @@ import '../terminal/terminal_theme.dart';
 import '../terminal/terminal_theme_store.dart';
 import 'desktop_chrome.dart';
 import 'harness_activity_mark.dart';
-import 'pane_grid.dart' show viewerPaneName;
+import 'pane_name.dart';
 
 // The List layout's column (#5144): one row per pane of the tab, in its one
 // order. Each row rebuilds only when what it shows changes, and every age
@@ -102,29 +100,6 @@ class MinuteClock extends ChangeNotifier with WidgetsBindingObserver {
 
 /// The clock every List column shares.
 final paneListClock = MinuteClock();
-
-/// The name [pane]'s header shows.
-String paneListName(AppNotifier app, TerminalPane pane) {
-  final machine = app.stateOf(pane.machineId);
-  Agent? agent(String? id) =>
-      machine?.agents.where((agent) => agent.id == id).firstOrNull;
-  return switch (pane.kind) {
-    PaneKind.web => viewerPaneName(
-      agent(pane.ownerAgentId),
-      machine?.dsh.entries ?? const [],
-    ),
-    PaneKind.finder => p.basename(pane.finderRoot!),
-    PaneKind.browser => 'Browser',
-    PaneKind.companion => 'Companion',
-    PaneKind.devices => 'Devices',
-    PaneKind.terminal when pane.agentId == null =>
-      machine?.machine.displayName ?? 'Machine',
-    PaneKind.terminal =>
-      pane.session?.agentName ??
-          agent(pane.agentId)?.displayName ??
-          kUntitledPane,
-  };
-}
 
 /// What [pane]'s row says at [now]: its activity mark, the line
 /// `<state> · <how long> · <computer>`, and whether it needs the person.
@@ -355,7 +330,7 @@ class _PaneListRow extends StatelessWidget {
       select: () {
         final status = paneListStatus(app, pane, clock.now());
         return (
-          name: paneListName(app, pane),
+          name: paneName(app, pane),
           activity: status.activity,
           markColor: _markColor(status.activity),
           line: status.line,
