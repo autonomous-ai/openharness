@@ -1977,8 +1977,8 @@ class GitPlanTests(unittest.TestCase):
             env = dict(PATH=os.environ["PATH"], HOME=os.environ.get("HOME", out), GITHUB_EVENT_NAME="pull_request",
                        GITHUB_EVENT_PATH=str(event), CI_SOURCE_SHA=head, GITHUB_OUTPUT=f"{out}/output",
                        GITHUB_STEP_SUMMARY=f"{out}/summary")
-            subprocess.run([sys.executable, planner.__file__, "--output", f"{out}/plan.json"], cwd=self.root, env=env,
-                           check=True, capture_output=True)
+            subprocess.run([sys.executable, "-I", planner.__file__, "--output", f"{out}/plan.json"], cwd=self.root,
+                           env=env, check=True, capture_output=True)
             return Path(out, "summary").read_text()
 
     def test_a_plan_of_many_long_paths_reaches_its_consumers_whole(self):
@@ -1996,8 +1996,8 @@ class GitPlanTests(unittest.TestCase):
             env = dict(PATH=os.environ["PATH"], HOME=os.environ.get("HOME", out), GITHUB_EVENT_NAME="pull_request",
                        GITHUB_EVENT_PATH=str(event), CI_SOURCE_SHA=head, GITHUB_OUTPUT=f"{out}/output",
                        GITHUB_STEP_SUMMARY=f"{out}/summary")
-            subprocess.run([sys.executable, planner.__file__, "--output", f"{out}/ci-plan.json"], cwd=self.root, env=env,
-                           check=True, capture_output=True)
+            subprocess.run([sys.executable, "-I", planner.__file__, "--output", f"{out}/ci-plan.json"], cwd=self.root,
+                           env=env, check=True, capture_output=True)
             outputs = dict(line.split("=", 1) for line in Path(out, "output").read_text().splitlines())
             local = dict(env, CI_PLAN_PATH=f"{out}/ci-plan.json", GITHUB_OUTPUT=f"{out}/local")
             gate = dict(env, CI_PLAN_PATH=f"{out}/ci-plan.json", CI_NEEDS=json.dumps(  # toJSON(needs)
@@ -2006,10 +2006,10 @@ class GitPlanTests(unittest.TestCase):
             for name, value in {**local, **gate}.items():
                 with self.subTest(env=name):
                     self.assertLess(len(value.encode()), 128 * 1024)
-            subprocess.run([sys.executable, str(Path(planner.__file__).with_name("local-checks.py"))], cwd=self.root,
-                           env=local, check=True, capture_output=True)
+            subprocess.run([sys.executable, "-I", str(Path(planner.__file__).with_name("local-checks.py"))],
+                           cwd=self.root, env=local, check=True, capture_output=True)
             self.assertEqual(Path(out, "local").read_text(), "local_receipts=[]\n")
-            subprocess.run([sys.executable, planner.__file__, "--verify", "--output", f"{out}/ci-required.json"],
+            subprocess.run([sys.executable, "-I", planner.__file__, "--verify", "--output", f"{out}/ci-required.json"],
                            cwd=self.root, env=gate, check=True, capture_output=True)
             record = json.loads(Path(out, "ci-required.json").read_text())
         self.assertEqual((record["status"], record["source_sha"]), ("passed", head))
