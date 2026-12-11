@@ -6,6 +6,7 @@ a gift in the relaxing scene and snow, on today's frames, steps and timing.
 Reads the generated C only (no compiler, no Pillow), so it runs in firmware-checks; `gen_pets.py --check` needs
 Pillow and runs when it is installed (test/run.sh runs it too).
 """
+import hashlib
 import re
 import subprocess
 import sys
@@ -17,6 +18,7 @@ HABITAT = FW / 'main/ui/habitat'
 GEN = FW / 'scripts/gen_pets.py'
 XMAS_C = HABITAT / 'pets_xmas.c'
 XMAS_H = HABITAT / 'pets_xmas.h'
+PETS_C_SHA256 = 'c2572668ff084a0d6d3ec7cddd8aa70449bffb8258ddc60ee1128086e30545f5'
 
 
 def panel(hex_rgb):
@@ -338,8 +340,9 @@ class ChristmasPets(unittest.TestCase):
             self.assertEqual(green, ' relaxing ' in where + ' ', where)
 
     def test_pets_c_is_unchanged(self):
-        head = subprocess.run(['git', '-C', str(HABITAT), 'show', 'HEAD:./pets.c'], capture_output=True, check=True).stdout
-        self.assertEqual((HABITAT / 'pets.c').read_bytes(), head)
+        # pets.c as it was before the twins (14d53a2001): the Christmas work writes pets_xmas.c and never today's file.
+        digest = hashlib.sha256((HABITAT / 'pets.c').read_bytes()).hexdigest()
+        self.assertEqual(digest, PETS_C_SHA256, 'pets.c changed')
 
     def test_generator_checks_both_files(self):
         self.assertTrue("'pets_xmas.c'" in GEN.read_text(), 'gen_pets.py does not write pets_xmas.c')
