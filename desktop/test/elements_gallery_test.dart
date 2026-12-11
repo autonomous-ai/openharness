@@ -29,6 +29,8 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/dial_status.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
+import 'package:harness/state/pending_question.dart';
+import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/terminal/terminal_typography.dart';
@@ -36,7 +38,9 @@ import 'package:harness/widgets/copied_chip.dart';
 import 'package:harness/widgets/desk_sync_snack_bar.dart';
 import 'package:harness/widgets/desktop_workspace_tab.dart';
 import 'package:harness/widgets/device_app_band.dart';
+import 'package:harness/widgets/layout_palette.dart';
 import 'package:harness/widgets/pane_grid.dart';
+import 'package:harness/widgets/pane_list.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -82,7 +86,7 @@ void main() {
     testWidgets(
       'every element matches its section\'s image in ${brightness.name}',
       (tester) async {
-        final paneMarks = await _show(tester, brightness);
+        final end = await _show(tester, brightness);
         final sections = _sections();
         expect(sections, isNotEmpty);
         final words = _words(tester);
@@ -104,7 +108,7 @@ void main() {
           }
         }
         await tester.pumpWidget(const SizedBox());
-        paneMarks.dispose();
+        await end();
         expect(problems, isEmpty);
       },
     );
@@ -112,7 +116,7 @@ void main() {
 
   // A renamed or removed section would leave its old images behind, compared by nothing.
   testWidgets('the images are exactly the sections\' images', (tester) async {
-    final paneMarks = await _show(tester, Brightness.light);
+    final end = await _show(tester, Brightness.light);
     final images = {
       for (final f in Directory('test/goldens/elements').listSync())
         if (f.path.endsWith('.png'))
@@ -123,7 +127,7 @@ void main() {
         for (final brightness in Brightness.values) _image(id, brightness),
     });
     await tester.pumpWidget(const SizedBox());
-    paneMarks.dispose();
+    await end();
   });
 }
 
@@ -139,9 +143,10 @@ List<String> _sections() => [
 String _image(String id, Brightness brightness) =>
     'goldens/elements/$id-${brightness.name}.png';
 
-/// Shows the gallery; its pane marks' controller is the caller's to dispose
-/// before the test ends, which ends the marks' timers.
-Future<AgentMessagesController> _show(
+/// Shows the gallery. The caller calls what it returns before the test ends:
+/// it disposes the pane marks' controller and ends the List's turn and app,
+/// which ends their timers.
+Future<Future<void> Function()> _show(
   WidgetTester tester,
   Brightness brightness,
 ) async {
@@ -225,9 +230,10 @@ Future<AgentMessagesController> _show(
     ..handleEvent({
       'limited': {'machineId': 'm', 'agentId': 'ops'},
     });
+  final (listApp, listClock) = await _listApp();
   tester.view.devicePixelRatio = 1;
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 6400);
+  tester.view.physicalSize = const Size(760, 7600);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -242,6 +248,8 @@ Future<AgentMessagesController> _show(
           deviceAppRows: deviceAppRows,
           paneApp: paneApp,
           paneMarks: paneMarks,
+          listApp: listApp,
+          listClock: listClock,
         ),
       ),
     ),
@@ -306,7 +314,83 @@ Future<AgentMessagesController> _show(
   await tester.pump();
   await tester.pump();
   expect(tester.takeException(), isNull);
-  return paneMarks;
+  return () async {
+    paneMarks.dispose();
+    await listApp.handleMachineEventForTest('m', {
+      'type': 'turn_ended',
+      'payload': {'agentId': 'a0'},
+    });
+    // After the turn's end, whose preview repaint it cancels.
+    listApp.dispose();
+  };
+}
+
+/// A List tab of four harnesses on Studio and a Finder whose owner is in
+/// another tab: a0 working for 5 minutes and selected (the app and its turn
+/// are the caller's to end), a1 asking for 2, a2
+/// idle for 3 hours, a3 working since a time this window never saw; and the
+/// clock its ages read, held at one moment.
+Future<(AppNotifier, MinuteClock)> _listApp() async {
+  const studio = Machine(
+    machineId: 'm',
+    authMode: MachineAuthMode.remote,
+    name: 'Studio',
+  );
+  // a2 was last active at [idleSince].
+  List<Agent> agents([DateTime? idleSince]) => [
+    for (var i = 0; i < 4; i++)
+      Agent(
+        id: 'a$i',
+        name: 'Agent $i',
+        engine: 'codex',
+        terminalAvailable: true,
+        lastActivityAt: i == 2 ? idleSince : null,
+      ),
+  ];
+  final app = createApp(connected: true);
+  app.machines = [studio];
+  final machine = MachineState(studio)
+    ..nodeOnline = true
+    ..connectionStatus = ConnectionStatus.connected
+    ..agentLoadStatus = AgentLoadStatus.loaded
+    ..agents = agents();
+  app.machineStates['m'] = machine;
+  final panes = [
+    for (var i = 0; i < 4; i++) app.adoptSessionForTest(terminal('a$i', [])),
+  ];
+  app.setPreset(panes.length, PanePreset.list);
+  app.activeSwarm.panes.add(
+    TerminalPane(
+      id: 9001,
+      machineId: 'm',
+      kind: PaneKind.finder,
+      finderRoot: '/work/repo',
+      ownerAgentId: 'a9',
+    ),
+  );
+  app.focusPane(panes.first.id);
+  await app.handleMachineEventForTest('m', {
+    'type': 'turn_started',
+    'payload': {'agentId': 'a0'},
+  });
+  // The turn starts now, so the moment the ages are read from follows it.
+  final now = app
+      .agentWorkingSince('m', 'a0')!
+      .add(const Duration(minutes: 5, seconds: 10));
+  machine
+    ..agents = agents(now.subtract(const Duration(hours: 3)))
+    ..processingAgentIds.add('a3')
+    ..blockedAgents['a1'] = PendingQuestion(
+      machineId: 'm',
+      agentId: 'a1',
+      requestId: 'q-a1',
+      answerKey: 'Continue?',
+      prompt: 'Continue?',
+      options: const ['Yes', 'No'],
+      multi: false,
+      since: now.subtract(const Duration(minutes: 2)),
+    );
+  return (app, MinuteClock(now: () => now));
 }
 
 /// Share's answers for the gallery: Lan may control and has held control
@@ -432,6 +516,8 @@ class _Gallery extends StatelessWidget {
     required this.deviceAppRows,
     required this.paneApp,
     required this.paneMarks,
+    required this.listApp,
+    required this.listClock,
   });
 
   /// Where Browser settings reads Faye's.
@@ -450,6 +536,13 @@ class _Gallery extends StatelessWidget {
   /// lead's message to api, its keys in web's pane and ops' rate limit,
   /// marking all four; Agent Messages' log reads its names.
   final AgentMessagesController paneMarks;
+
+  /// A List tab: a row working and selected, one asking, one idle, one
+  /// working since a time unknown, and a viewer whose owner is elsewhere.
+  final AppNotifier listApp;
+
+  /// The moment its rows' ages are read at.
+  final MinuteClock listClock;
 
   /// Each section's boundary is keyed this prefix and its id, the name of its images.
   static const sectionPrefix = 'elements/';
@@ -707,6 +800,56 @@ class _Gallery extends StatelessWidget {
                 width: 400,
                 height: 300,
                 child: PaneGrid(notifier: paneApp, swarmMode: true),
+              ),
+            ],
+          ),
+          section(
+            'pane-list',
+            'List: its column, a row working and selected, asking, idle, '
+                'working since a time unknown, and a viewer; the Layout '
+                'palette with List last and the cursor on it; List current',
+            [
+              SizedBox(
+                width: kPaneListWidth,
+                height: 260,
+                child: PaneListColumn(app: listApp, clock: listClock),
+              ),
+              const SizedBox(height: 16),
+              // The palette's strip as it lays out its cards, four over three.
+              SizedBox(
+                width: 4 * 108 + 3 * 10,
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final (i, preset) in PanePreset.paletteFor(
+                      listApp.panes.length,
+                    ).indexed)
+                      SizedBox(
+                        width: 108,
+                        child: LayoutChoiceCard(
+                          preset: preset,
+                          count: listApp.panes.length,
+                          index: i + 1,
+                          selected: i == 0,
+                          cursor: preset == PanePreset.list,
+                          onTap: () {},
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: 108,
+                child: LayoutChoiceCard(
+                  preset: PanePreset.list,
+                  count: listApp.panes.length,
+                  index: PanePreset.paletteFor(listApp.panes.length).length,
+                  selected: true,
+                  cursor: false,
+                  onTap: () {},
+                ),
               ),
             ],
           ),
