@@ -10,6 +10,7 @@ root; run.json holds numbers only, never terminal text.
 """
 import argparse
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -33,6 +34,8 @@ LOCKED = 'Unlock the desktop before a native-drive run: a locked console draws n
 # Pane 1's output, piped by its own tmux server so the bytes Claude Code answers a scroll with are
 # counted. Terminal text: removed when the run ends.
 PANE1_OUTPUT = 'pane1-output.bin'
+# Every other pane's output during a drive (PanePipes). Terminal text: removed once counted.
+PANE_PIPES = 'pane-pipes'
 QUIET_S = 2
 SETTLE_LIMIT_S = 10
 READY_S = 90  # Claude Code 2.1.341 draws nothing for ~18 s in the sandbox, then loads the session.
@@ -198,6 +201,96 @@ def content_free(result):
     return clean(result)
 
 
+def core_probe(perf, op, label):
+    """One command to the daemon core's test probe (cli/e2e/harness/corePerf.cjs): `start` a measured
+    phase or `end` it, which answers with the phase's CPU and event loop."""
+    if not perf:
+        raise RuntimeError('the stack runs without the daemon core probe: start it with --core-perf=1')
+    connection = http.client.HTTPConnection('127.0.0.1', perf['port'], timeout=10)
+    try:
+        connection.request('POST', '/' + op, body=json.dumps({'label': label}),
+                           headers={'x-harness-perf-token': perf['token'], 'content-type': 'application/json'})
+        response = connection.getresponse()
+        body = response.read(65536)
+    except OSError as error:
+        raise RuntimeError(f'the daemon core probe failed at {op} {label}: {type(error).__name__}') from error
+    finally:
+        connection.close()
+    if response.status != 200:
+        raise RuntimeError(f'the daemon core probe refused {op} {label}: HTTP {response.status}')
+    return json.loads(body)
+
+
+def tmux_panes(listing, worker_pids):
+    """{tmux pane id: pane index} of every pane but pane 1, from `list-panes -a -F '#{pane_id}
+    #{pane_pid} #{pane_pipe}'`. A worker execs in its pane's shell, so its pid is the pane's; pane 1
+    is the one pane already piped (its own prelude); other panes (the keeper's shell) are no pane."""
+    rows = [line.split() for line in listing.splitlines() if line.strip()]
+    if sum(1 for _, _, piped in rows if piped == '1') != 1:
+        raise RuntimeError('pane 1 is not the one piped tmux pane')
+    panes = {pane: worker_pids[int(pid)] for pane, pid, piped in rows if piped == '0' and int(pid) in worker_pids}
+    for index in sorted(set(worker_pids.values()) - set(panes.values())):
+        raise RuntimeError(f'no tmux pane runs the worker of pane {index + 1}')
+    return panes
+
+
+class PanePipes:
+    """Every pane's output over one drive, as the daemon reads it: each pane but pane 1 piped by the
+    run's tmux server (`pipe-pane -O`) into its own file, pane 1 counted on the file its prelude already
+    pipes to (a pane holds one pipe). Terminal text: deleted as soon as it is counted."""
+
+    def __init__(self, tmux, socket_path, folder, panes, pane1_output, visible):
+        self.server = [str(tmux), '-S', str(socket_path)]
+        self.folder, self.panes, self.pane1_output, self.visible = Path(folder), panes, Path(pane1_output), visible
+        self.started = None
+
+    def _tmux(self, commands):
+        # One client for every pane, so the panes start and stop together.
+        argv = [*self.server]
+        for command in commands:
+            argv += [*command, ';']
+        subprocess.run(argv[:-1], capture_output=True, text=True, timeout=10, check=True)
+
+    def start(self):
+        self.folder.mkdir(mode=0o700)
+        # The file takes its final name only once tmux closed the pipe and cat wrote the last bytes.
+        self._tmux([['pipe-pane', '-O', '-t', pane, f'cat > {shlex.quote(str(self.folder / f"{index}.part"))} && '
+                     f'mv {shlex.quote(str(self.folder / f"{index}.part"))} {shlex.quote(str(self.folder / f"{index}.bin"))}']
+                    for pane, index in self.panes.items()])
+        self.pane1_start = self.pane1_output.stat().st_size
+        self.started = time.monotonic()
+
+    def stop(self):
+        """Closes the pipes and returns the drive's `forwarded_bytes`."""
+        seconds = time.monotonic() - self.started
+        pane1 = self.pane1_output.stat().st_size - self.pane1_start
+        self.started = None
+        self._tmux([['pipe-pane', '-t', pane] for pane in self.panes])
+        deadline = time.monotonic() + LOG_DEADLINE_S
+        files = {index: self.folder / f'{index}.bin' for index in self.panes.values()}
+        while not all(path.exists() for path in files.values()):
+            if time.monotonic() > deadline:
+                raise RuntimeError("a pane's output pipe did not finish after it was closed")
+            time.sleep(0.05)
+        sizes = {0: pane1, **{index: path.stat().st_size for index, path in files.items()}}
+        self.remove()
+        return results.forwarded_bytes(sizes, self.visible, seconds)
+
+    def close(self):
+        """After a failed drive: the pipes closed and their files gone."""
+        if self.started is not None:
+            self.started = None
+            try:
+                self._tmux([['pipe-pane', '-t', pane] for pane in self.panes])
+            except (OSError, subprocess.SubprocessError):
+                pass  # The stack's cleanup ends the server, and its pipes with it.
+        self.remove()
+
+    def remove(self):
+        if self.folder.is_dir():
+            shutil.rmtree(self.folder)
+
+
 def _pane1_prelude(root):
     pipe = 'exec cat >> ' + shlex.quote(str(root / PANE1_OUTPUT))
     return (f'cd {shlex.quote(str(root / "workspace"))} && '
@@ -242,6 +335,7 @@ class _Scenario:
         self.agents = [agent['id'] for agent in fixture.manifest['agents']]
         self.frames = []
         self.samplers = []
+        self.pipes = None
 
     def status(self, **extra):
         return rpc(self.control, {'operation': 'status', **extra})
@@ -358,6 +452,26 @@ class _Scenario:
         time.sleep(QUIET_S)
         check_quiet(self.take()['paneChanges'].get('0', []))
 
+    def pane_pipes(self):
+        """Every pane of the run's tmux server, visible and hidden tabs, ready to be counted."""
+        pids = {rpc(self.root / f'worker-{index}.sock', {})['pid']: index for index in range(1, self.args.terminals)}
+        socket_path = self.root / 'tmux.sock'
+        listing = subprocess.run([str(self.args.tmux.resolve()), '-S', str(socket_path), 'list-panes', '-a',
+                                  '-F', '#{pane_id} #{pane_pid} #{pane_pipe}'],
+                                 capture_output=True, text=True, timeout=10, check=True).stdout
+        return PanePipes(self.args.tmux.resolve(), socket_path, self.root / PANE_PIPES, tmux_panes(listing, pids),
+                         self.root / PANE1_OUTPUT, self.args.tabs[0])
+
+    def drive(self, phase, run):
+        """`run`, with the daemon core's probe and every pane's pipe around it alone."""
+        perf = self.fixture.manifest.get('corePerf')
+        self.pipes.start()
+        core_probe(perf, 'start', phase)
+        value = run()
+        self.result.setdefault('corePerf', {})[phase] = results.core_phase(core_probe(perf, 'end', phase))
+        self.result.setdefault('forwardedBytes', {})[phase] = self.pipes.stop()
+        return value
+
     def pane1_tmux(self):
         """Pane 1's size and modes from its tmux server: the one pane whose output is piped."""
         answer = subprocess.run([str(self.args.tmux.resolve()), '-S', str(self.root / 'tmux.sock'), 'list-panes', '-a',
@@ -372,6 +486,7 @@ class _Scenario:
     def run(self):
         args, result, root = self.args, self.result, self.root
         self.start_panes()
+        self.pipes = self.pane_pipes()
         # The visible tab's panes: the hidden tabs draw nothing to watch.
         rpc(self.control, {'operation': 'watch', 'agentIds': self.agents[:args.tabs[0]]})
         keys = claude_session.key_stream(args.warmups + args.keys, SEED)
@@ -393,7 +508,7 @@ class _Scenario:
         daemon_log = root / 'daemon.log'
         trace_from = daemon_log.stat().st_size
         sampling = self.sampler('typing', max(5, math.ceil(args.keys / args.rate)))
-        posted = self.type(measured)
+        posted = self.drive('typing', lambda: self.type(measured))
         result['typingUsage'] = self.usage(sampling)
         # Flutter reports frame timings in batches up to ~1 s late, and the last echo lands.
         time.sleep(1)
@@ -412,15 +527,18 @@ class _Scenario:
                 + [('wheel', up) for _ in range(args.wheel_runs) for up in (True, False)])
         scrolls, changes = [], {str(index + 1): [] for index in range(args.tabs[0])}
         sampling = self.sampler('scrolling', min(1800, max(5, 2 * len(plan))))
-        for kind, up in plan:
-            size = pipe.stat().st_size
-            reply = rpc(self.control, {'operation': 'scroll', 'drive': args.drive, 'kind': kind, 'up': up,
-                                       'agentId': self.agents[0]}, timeout=30)
-            scrolls.append((kind, up, reply, size))
-            # Taken after each scroll, so no list in the fixture outgrows its bound.
-            for pane, entries in self.take()['paneChanges'].items():
-                changes[str(int(pane) + 1)] += entries
-            self.take_frames()
+
+        def scroll():
+            for kind, up in plan:
+                size = pipe.stat().st_size
+                reply = rpc(self.control, {'operation': 'scroll', 'drive': args.drive, 'kind': kind, 'up': up,
+                                           'agentId': self.agents[0]}, timeout=30)
+                scrolls.append((kind, up, reply, size))
+                # Taken after each scroll, so no list in the fixture outgrows its bound.
+                for pane, entries in self.take()['paneChanges'].items():
+                    changes[str(int(pane) + 1)] += entries
+                self.take_frames()
+        self.drive('scroll', scroll)
         result['scrollUsage'] = self.usage(sampling)
         time.sleep(1)
         for pane, entries in self.take()['paneChanges'].items():
@@ -468,7 +586,7 @@ def run_interaction(args):
         'machine': platform.machine(), 'macos': platform.mac_ver()[0], 'loadBefore': os.getloadavg(),
     }
     with owned_fixture(args, result, tooling, locked_error=LOCKED if args.drive == 'native' else None,
-                       typing_trace=True, finish=content_free) as fixture:
+                       typing_trace=True, core_perf=True, finish=content_free) as fixture:
         scenario = _Scenario(args, fixture, result)
         try:
             result['displays'] = _displays()
@@ -478,6 +596,8 @@ def run_interaction(args):
                 if sampler.poll() is None:
                     sampler.terminate(); sampler.communicate(timeout=5)
             result['loadAfter'] = os.getloadavg()
+            if scenario.pipes:
+                scenario.pipes.close()
             (fixture.root / PANE1_OUTPUT).unlink(missing_ok=True)
     if not result['success']:
         raise RuntimeError('Connected interaction run did not pass; see its run.json')

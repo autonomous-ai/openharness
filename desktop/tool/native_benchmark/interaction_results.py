@@ -9,7 +9,8 @@ Frame records are `[buildUs, rasterUs, totalUs, frameNumber, rasterFinishWallUs]
 A run, as `pool` reads it, is the scenario's run.json: `label`, `variant`, `success` (`error` when
 false), and the outputs of this module: `terminalLines` (`parse_terminal_lines`), `typingTrace`
 (`parse_typing_trace`), `nativeUs` (`native_stage`, absent in a flutter drive), `keyToRaster`
-(`key_to_raster`) and `scrollFrames` (`scroll_frames`).
+(`key_to_raster`), `scrollFrames` (`scroll_frames`), and per drive (`typing`, `scroll`) `corePerf`
+(`core_phase`) and `forwardedBytes` (`forwarded_bytes`), absent in runs made before them.
 """
 import bisect
 import re
@@ -113,6 +114,48 @@ def scroll_frames(frames, windows, pane_changes_by_pane):
             'slowFramePanes': slow_panes, 'values': values}
 
 
+def core_phase(reply):
+    """The daemon core's own load over one drive, from its test probe's /end reply
+    (cli/e2e/harness/corePerf.cjs): CPU (100% = one core), event-loop delay and utilization."""
+    for field in ('durationSeconds', 'cpu', 'eventLoop', 'memory'):
+        if field not in reply:
+            raise RuntimeError(f'the daemon core probe answered without {field}')
+    loop = reply['eventLoop']
+    return {'seconds': reply['durationSeconds'], 'cpuPercent': reply['cpu']['percent'],
+            'loopUtilization': loop['utilization'], 'loopDelaySamples': loop['delaySamples'],
+            'loopMeanMs': loop['meanMs'], 'loopP50Ms': loop['p50Ms'], 'loopP95Ms': loop['p95Ms'],
+            'loopP99Ms': loop['p99Ms'], 'loopMaxMs': loop['maxMs'], 'rssMaxBytes': reply['memory']['rssMax']}
+
+
+def forwarded_bytes(sizes, visible, seconds):
+    """The PTY output the daemon read over one drive: `sizes` is bytes by pane index (0 = pane 1);
+    the first `visible` panes are the visible tab's."""
+    total = sum(sizes.values())
+    shown = sum(size for index, size in sizes.items() if index < visible)
+    return {'seconds': seconds, 'panes': len(sizes), 'bytes': total, 'bytesPerSecond': total / seconds,
+            'visibleBytes': shown, 'hiddenBytes': total - shown,
+            'visibleBytesPerSecond': shown / seconds, 'hiddenBytesPerSecond': (total - shown) / seconds}
+
+
+_DAEMON_PHASES = ('typing', 'scroll')
+_CORE_FIELDS = ('cpuPercent', 'loopUtilization', 'loopP50Ms', 'loopP95Ms', 'loopP99Ms', 'loopMaxMs')
+_BYTE_FIELDS = ('bytesPerSecond', 'visibleBytesPerSecond', 'hiddenBytesPerSecond')
+
+
+def _daemon(done):
+    """Per drive, each run's one number for each daemon field, pooled across runs."""
+    pooled = {}
+    for phase in _DAEMON_PHASES:
+        core = [run['corePerf'][phase] for run in done if phase in run.get('corePerf', {})]
+        sent = [run['forwardedBytes'][phase] for run in done if phase in run.get('forwardedBytes', {})]
+        pooled[phase] = {
+            **{field: distribution([entry[field] for entry in core if entry[field] is not None])
+               for field in _CORE_FIELDS},
+            **{field: distribution([entry[field] for entry in sent]) for field in _BYTE_FIELDS},
+        }
+    return pooled
+
+
 def pool(runs):
     """Every run, failed ones included, ordered by label; and per variant the observations of its
     successful runs pooled (never their percentiles)."""
@@ -141,6 +184,7 @@ def pool(runs):
             'over8': sum(run['scrollFrames']['over8'] for run in done),
             'over16': sum(run['scrollFrames']['over16'] for run in done),
             'slowFramePanes': dict(sorted(slow.items())),
+            'daemon': _daemon(done),
         }
     return {'runs': ordered, 'variants': variants}
 
@@ -161,8 +205,42 @@ def _line_stage(line, stage):
     return ' / '.join(_ms(line[f'{stage}_{key}_us']) for key in ('p50', 'p95', 'max'))
 
 
+def _number(value, form):
+    return '-' if value is None else format(value, form)
+
+
+def _desktop(run, phase):
+    """The Desktop's UI-thread side of a drive: stage e for typing, frame times for scrolling."""
+    if phase == 'typing':
+        return '; '.join('raster (e) ' + _line_stage(line, 'raster') for line in run['terminalLines']['typing']) or '-'
+    return '; '.join('frame ' + _line_stage(line, 'frame') for line in run['terminalLines']['scroll']) or '-'
+
+
+def _daemon_rows(pooled):
+    out = ['| Run | Variant | Drive | Daemon CPU % | Loop delay p50 / p95 / p99 / max | Loop busy | '
+           'Forwarded kB/s (visible / hidden) | Desktop UI thread p50 / p95 / max |',
+           '|---|---|---|---|---|---|---|---|']
+    for run in pooled['runs']:
+        if not run.get('success'):
+            continue
+        for phase in _DAEMON_PHASES:
+            core = run.get('corePerf', {}).get(phase)
+            sent = run.get('forwardedBytes', {}).get(phase)
+            if core:
+                cells = [_number(core['cpuPercent'], '.1f'),
+                         ' / '.join(_number(core[f'loop{key}Ms'], '.1f') for key in ('P50', 'P95', 'P99', 'Max')),
+                         _number(core['loopUtilization'], '.2f')]
+            else:
+                cells = ['-', '-', '-']
+            cells.append(f"{sent['bytesPerSecond'] / 1000:.1f} ({sent['visibleBytesPerSecond'] / 1000:.1f} / "
+                         f"{sent['hiddenBytesPerSecond'] / 1000:.1f})" if sent else '-')
+            out.append(f"| {run['label']} | {run['variant']} | {phase} | {' | '.join(cells)} | {_desktop(run, phase)} |")
+    return out
+
+
 def markdown(pooled):
-    """The note's tables, in ms: each run's measure lines, then each variant's pooled observations."""
+    """The note's tables, in ms: each run's measure lines, each variant's pooled observations, then each
+    run's daemon core beside the Desktop's UI thread."""
     out = ['| Run | Variant | Keys | Unmatched | Send (b) | Echo (c) | Write (d) | Raster (e) | Total |',
            '|---|---|---|---|---|---|---|---|---|']
     for run in pooled['runs']:
@@ -185,4 +263,5 @@ def markdown(pooled):
         panes = ', '.join(f'{pane}: {count}' for pane, count in v['slowFramePanes'].items()) or '-'
         out.append(f"| {name} | {frames['count']} | {_spread(frames, keys=('p50', 'p95', 'p99', 'max'))} | "
                    f"{v['over8']} | {v['over16']} | {panes} |")
+    out += [''] + _daemon_rows(pooled)
     return '\n'.join(out) + '\n'

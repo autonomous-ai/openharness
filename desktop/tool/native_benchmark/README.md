@@ -185,6 +185,8 @@ What each number is:
 | `scrollFrames` | rig | every frame that finished during a scroll (its posts plus 250 ms): the same counts, and per pane the frames over 8.3 ms that drew a change of it (`slowFramePanes`, pane 1 = `"1"`) |
 | `scrollRedrawBytes` | rig | bytes pane 1 printed per fling and per wheel run (from the scroll's start to the next one's), counted by its tmux server (`pipe-pane`); `perWheelStep` divides a run by its 40 notches |
 | `typingUsage`, `scrollUsage` | rig | `process_forest_usage` over the app, daemon and tmux trees during each drive, and `appCpuPercent`, the app process alone |
+| `corePerf.typing`, `corePerf.scroll` | daemon core | from the drive's first input to its last: the core process's own CPU (`cpuPercent`, 100% = one core), its event loop's delay (`loopP50Ms`…`loopMaxMs`, sampled every 10 ms, so ~10 ms is an idle loop) and utilization (`loopUtilization`, the share of the time the one Node thread was busy), and `rssMaxBytes` |
+| `forwardedBytes.typing`, `forwardedBytes.scroll` | tmux | over the same drive, every pane's output (visible and hidden tabs), counted by the run's tmux server (`pipe-pane`): `bytes`, `bytesPerSecond`, and the visible tab's share against the hidden tabs' |
 | `pane1` | tmux | pane 1's columns and rows (for `claude_pty.py measure`), `alternateOn`, `mouseAny` |
 | `displays` | `system_profiler` | each display's name, resolution and rate, whether it is built in and whether it is the main one |
 
@@ -201,6 +203,19 @@ The two drives:
   and the framework flings on its own). It excludes AppKit and the embedder, so it has no stage a, and it
   still needs drawn frames. A locked console is recorded, not refused; its drives fail by name when
   nothing drew. Its numbers are not comparable with a native run's.
+
+Does the daemon's one Node thread keep up with the desk's panes? `corePerf` comes from the E2E suites'
+test-only preload (`cli/e2e/harness/corePerf.cjs`), which the stack loads into the core alone
+(`connected_stack.mjs --core-perf=1`, always on in this scenario): `NODE_OPTIONS`, a probe folder in the run
+and a random token reach only the process started with `__run`, never the app or a pane, and the probe
+answers on loopback inside the stack's sandbox. A probe that does not start or answer fails the run by
+name. `forwardedBytes` is the PTY output the daemon reads from tmux, raw: the daemon forwards it to the
+Desktop uncompressed on this computer, and its framing adds 36 bytes per output frame (the 12-byte loopback
+header, the 16-byte stream id and the 8-byte sequence: `desktop/lib/terminal/terminal_binary.dart`) plus the
+WebSocket's own 2-10. The pipes' files are
+deleted as soon as they are counted, and their `cat` processes are in the tmux tree `scrollUsage` and
+`typingUsage` sample. The pooled tables put each run's daemon row beside the Desktop's UI thread: stage e for
+typing, frame times for scrolling.
 
 How a key is matched to its echo, and the limits that follow: a key is the bytes of one terminal input
 call (a paste or a mouse report is no key); keys ride the input frame that carries them, and every frame
@@ -220,10 +235,11 @@ The run fails by name, its reason in `run.json` and the last printed line, when:
 - a scroll moved neither pane 1's scrollback nor got a redraw from Claude Code;
 - the fixture dropped watch entries;
 - the measure wrote no typing or no scroll line (or wrote lines in a `--baseline-without-measure` run);
+- the daemon core probe did not start or answer, or a pane's pipe did not finish;
 - a pane disconnected.
 
 `run.json` holds numbers and metadata only: no pane text, the run root as `RUN`, the home folder as `~`.
-The file of pane 1's output is deleted when the run ends.
+The files of the panes' output are deleted when the run ends.
 
 ### Run it on the MacBook Pro (about 45 minutes, screen unlocked)
 

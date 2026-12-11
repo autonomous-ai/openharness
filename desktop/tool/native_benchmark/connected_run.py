@@ -160,7 +160,7 @@ def check_app_shape(app_ready, args):
 
 @contextmanager
 def owned_fixture(args, result, tooling, *, locked_error='Unlock the desktop before starting a native resource comparison',
-                  typing_trace=False, finish=lambda result: result):
+                  typing_trace=False, core_perf=False, finish=lambda result: result):
     """The private stack and the Release app, both owned by this run, and their cleanup.
 
     Yields the root, the stack's manifest, the app's process and its control socket. Records
@@ -179,6 +179,8 @@ def owned_fixture(args, result, tooling, *, locked_error='Unlock the desktop bef
         helper_args.append(f'--bundle={args.bundle.resolve()}')
     if typing_trace:
         helper_args.append('--typing-trace=1')
+    if core_perf:
+        helper_args.append('--core-perf=1')
     native = None
     native_log = None
     result.update(root=str(root), app=str(app),
