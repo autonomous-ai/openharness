@@ -474,14 +474,17 @@ def guarded(path):
 
 
 def reaches(text, folder, action, moved):
-    """Whether a step may name a GUARDED folder: its folder is in one or unknown, or it names a path into one, or a
-    path through a folder of their names from somewhere unknown (moved: the step changes folder)."""
+    """Whether a step may name a GUARDED folder: its folder is in one or unknown, or it names a path into one, a path
+    or a module name rooted at scripts, or a path through a folder of their names from somewhere unknown (moved: the
+    step changes folder)."""
     if folder is None or guarded(folder):
         return True
     for word in PATH.findall(unquoted(text)):
         path = place(word, None if moved else folder, action)
-        parts = word.replace("\\", "/").split("/")
-        if guarded(path) or (path is None and ("scripts" in parts or ".github" in parts)):
+        word = word.replace("\\", "/")
+        parts = word.split("/")
+        if guarded(path) or re.match(r"scripts(?:[./]|$)", word) or (
+                path is None and ("scripts" in parts or ".github" in parts)):
             return True
     return False
 
