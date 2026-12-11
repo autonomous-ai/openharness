@@ -226,15 +226,28 @@ static int verdict_lines(uint16_t tone, const ht_run_t *lines[3])
     return n;
 }
 
+// A Verdict line's box stays 16 px inside the ring's inner edge (197 px from the centre): 181 px.
+static bool clear_of_ring(const ht_run_t *r)
+{
+    ht_rect_t b = ht_run_bounds(r);
+    for (int c = 0; c < 4; c++) {
+        int x = b.x + (c & 1) * b.w - MID, y = b.y + (c >> 1) * b.h - MID;
+        if (x * x + y * y > 181 * 181) return false;
+    }
+    return true;
+}
+
 // The Verdict: the agent, the text in at most two lines in the ring's colour, the ring by the leading mark. Each text
-// takes the largest Eye face (ey_30, ey_24, ey_17, ey_14) in which it fits in two lines inside the ring, one face for
-// the whole text; only a text even ey_14 cannot hold is cut, with …, on its second line.
+// takes the largest Eye face (ey_30, ey_24, ey_17, ey_14) in which it fits in two lines 16 px inside the ring, one face
+// for the whole text, broken at the word that makes the longer line shortest; only a text even ey_14 cannot hold is
+// cut, with …, on its second line.
 static void verdict(void)
 {
     static const struct { eye_ring_t ring; unsigned rgb; const char *text; } rings[] = {
         {EYE_RING_PASS, 0x34c759, "\xe2\x9c\x93 Pass"},
         {EYE_RING_FAIL, 0xffb340, "\xe2\x9c\x97 Hat cut off"},
         {EYE_RING_PLAIN, 0xf5f5f7, "Matches its golden"},
+        {EYE_RING_FAIL, 0xffb340, "\xe2\x9c\x97 The screen is still blank"},   // verdict:fail, 358 px of ey_30
     };
     for (size_t i = 0; i < sizeof rings / sizeof rings[0]; i++) {
         view(EYE_SCR_VERDICT);
@@ -244,16 +257,18 @@ static void verdict(void)
         CHECK(text("Builder08"));
         CHECK(kind_in(POD_ARC, ht_rgb(rings[i].rgb)));
         const ht_run_t *t = text(rings[i].text);
-        CHECK(t && t->fg == ht_rgb(rings[i].rgb) && t->pro_font == &ey_30);
+        CHECK(t && t->fg == ht_rgb(rings[i].rgb) && t->pro_font == &ey_30 && clear_of_ring(t));
     }
     // Longer texts, the ✓ ring: two lines broken at a space, joined by it the text, in the face that holds them; sixty
-    // wide letters fit no face, so ey_14 cuts them with ….
+    // wide letters fit no face, so ey_14 cuts them with …. The second, balanced, is 305 px a line in ey_24; ey_30's
+    // best (over 352 px) would reach the margin.
     char wide[EYE_TEXT_MAX + 1];
     memset(wide, 'W', EYE_TEXT_MAX);
     wide[EYE_TEXT_MAX] = 0;
     const struct { const char *text; const ht_pro_font_t *face; bool cut; } longer[] = {
         {"\xe2\x9c\x93 The new face is on the dial and each label reads clear now", &ey_24, false},   // verdict:long
-        {"Hat cut off at the left edge of the frame, fixing the crop", &ey_30, false},
+        {"Hat cut off at the left edge of the frame, fixing the crop", &ey_24, false},
+        {"\xe2\x9c\x93 The dial shows the new face", &ey_30, false},   // verdict:pass
         {wide, &ey_14, true},
     };
     for (size_t i = 0; i < sizeof longer / sizeof longer[0]; i++) {
@@ -268,12 +283,7 @@ static void verdict(void)
             if (lines[k]->pro_font != longer[i].face)
                 fprintf(stderr, "verdict \"%s\": line %d \"%s\" in a face %d px high\n", longer[i].text, k,
                         lines[k]->text, lines[k]->pro_font->height);
-            CHECK(lines[k]->pro_font == longer[i].face);
-            ht_rect_t b = ht_run_bounds(lines[k]);
-            for (int c = 0; c < 4; c++) {   // inside the ring's inner edge, 197 px from the centre
-                int x = b.x + (c & 1) * b.w - MID, y = b.y + (c >> 1) * b.h - MID;
-                CHECK(x * x + y * y < 197 * 197);
-            }
+            CHECK(lines[k]->pro_font == longer[i].face && clear_of_ring(lines[k]));
         }
         CHECK(!ends_with(lines[0]->text, "\xe2\x80\xa6"));
         CHECK(ends_with(lines[1]->text, "\xe2\x80\xa6") == longer[i].cut);
@@ -281,6 +291,20 @@ static void verdict(void)
             char joined[2 * HT_TEXT_BYTES];
             snprintf(joined, sizeof joined, "%s %s", lines[0]->text, lines[1]->text);
             CHECK(!strcmp(joined, V.text));
+            // Balanced: no other word break gives a shorter longer line.
+            const ht_pro_font_t *f = longer[i].face;
+            int w0 = ht_pro_width(f, lines[0]->text), w1 = ht_pro_width(f, lines[1]->text), longest = w0 > w1 ? w0 : w1;
+            for (size_t k = 0; V.text[k]; k++) {
+                if (V.text[k] != ' ') continue;
+                char head[EYE_TEXT_BYTES];
+                memcpy(head, V.text, k);
+                head[k] = 0;
+                int a = ht_pro_width(f, head), b = ht_pro_width(f, V.text + k + 1);
+                if ((a > b ? a : b) < longest)
+                    fprintf(stderr, "verdict \"%s\": the break at %zu gives %d px, under %d\n", V.text, k,
+                            a > b ? a : b, longest);
+                CHECK((a > b ? a : b) >= longest);
+            }
         }
     }
 }
