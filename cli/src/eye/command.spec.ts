@@ -5,9 +5,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { askDevices, StreamRefusal, streamDevices } from '../devices/listenerClient.js'
 import { EYE_ID, EYE_WHY } from '../cable/eye/eyeWire.js'
+import { UNPROVEN } from '../lib/callerPane.js'
 import { EYE_USAGE, runEye, type EyeCommandDeps } from './command.js'
 
-const CLAUDE = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'sess-1' }
+/** The pane the command proved from its parents, nearest first. */
+const PANE = { pane: '%7', ancestors: [9001, 4242, 1] }
 const PATH = '/data/eye/0123456789abcdef0123456789abcdef/look.jpg'
 
 /** What the fake stream does: the chunks it hands on (strings, each its own chunk), or a refusal before it opens. */
@@ -34,7 +36,7 @@ async function eye(words: string[], play: Play = { chunks: [] }, answer: Awaited
   })
   const ask = vi.fn(async () => answer)
   const code = await runEye(words, {
-    dataDir: '/nowhere', env: CLAUDE, cwd: '/work/project',
+    dataDir: '/nowhere', env: {}, pane: async () => PANE,
     out: (line) => { out.push(line) }, err: (line) => { err.push(line) },
     stream: stream as unknown as typeof streamDevices, ask: ask as unknown as typeof askDevices,
     ...deps,
@@ -128,19 +130,50 @@ describe('harness eye', () => {
     for (const word of ['0', '31', 'abc']) expect((await eye(['listen', word])).code, word).toBe(2)
   })
 
-  it('outside an agent\'s session it exits 5 and sends nothing', async () => {
-    for (const words of [['look'], ['listen', '5'], ['show', 'hi']]) {
-      const run = await eye(words, { chunks: [] }, { done: 0 }, { env: { CLAUDE_CODE_SESSION_ID: 'sess-1' } })
-      expect(run, words.join(' ')).toMatchObject({ code: 5, out: [EYE_WHY.notAgent] })
-      expect(run.stream).not.toHaveBeenCalled()
-      expect(run.ask).not.toHaveBeenCalled()
+  it('with no pane it exits 5 \'Run it in a Harness agent.\' and sends nothing', async () => {
+    for (const caller of [{}, { pane: '%7' }]) {
+      for (const words of [['look'], ['listen', '5'], ['show', 'hi']]) {
+        const run = await eye(words, { chunks: [] }, { done: 0 }, { pane: async () => caller })
+        expect(run, `${JSON.stringify(caller)} ${words.join(' ')}`).toMatchObject({ code: 5, out: [EYE_WHY.notAgent] })
+        expect(run.stream).not.toHaveBeenCalled()
+        expect(run.ask).not.toHaveBeenCalled()
+      }
+    }
+  })
+
+  it('a pane that can\'t be proven exits 5 with the proof\'s own words, as harness browser does, and sends nothing', async () => {
+    // UNPROVEN: Codex's sandbox refuses ps and the tmux socket. The other: a TMUX_PANE naming another pane.
+    const named = 'This command names a pane it does not run in. Run it as your harness gave it, without setting TMUX_PANE.'
+    for (const refused of [UNPROVEN, named]) {
+      for (const words of [['look'], ['listen', '5'], ['show', 'hi']]) {
+        const run = await eye(words, { chunks: [] }, { done: 0 }, { pane: async () => ({ refused }) })
+        expect(run, `${refused} ${words.join(' ')}`).toMatchObject({ code: 5, out: [refused], err: [] })
+        expect(run.out).not.toContain(EYE_WHY.notAgent)
+        expect(run.stream).not.toHaveBeenCalled()
+        expect(run.ask).not.toHaveBeenCalled()
+      }
+    }
+  })
+
+  it('a chain of 40 parents sends the nearest 32', async () => {
+    const ancestors = Array.from({ length: 40 }, (_, i) => 1000 + i)
+    for (const words of [['look'], ['show', 'hi']]) {
+      const run = await eye(words, { chunks: [] }, { done: 0 }, { pane: async () => ({ pane: '%7', ancestors }) })
+      expect(run.sent[0]?.ancestors, words.join(' ')).toEqual(ancestors.slice(0, 32))
+    }
+  })
+
+  it('the module\'s guest and unnamed whys are printed as they come, exit 5', async () => {
+    for (const why of [EYE_WHY.guest, EYE_WHY.unnamed]) {
+      expect(await eye(['look'], { chunks: lines({ done: 5, why }) }), why).toMatchObject({ code: 5, out: [why] })
+      expect(await eye(['show', 'hi'], undefined, { done: 5, why }), why).toMatchObject({ code: 5, out: [why] })
     }
   })
 
   it('show answers shown (0), sends 61 characters cut to 60 and é or a newline as ?, refuses an empty text (2), and passes 6 on', async () => {
     const shown = await eye(['show', 'flashed ✓'])
     expect(shown).toMatchObject({ code: 0, out: ['shown'], err: [] })
-    expect(shown.sent).toEqual([{ type: 'eyeShow', session: 'sess-1', engine: 'claude', text: 'flashed ✓' }])
+    expect(shown.sent).toEqual([{ type: 'eyeShow', text: 'flashed ✓', ...PANE }])
     expect((await eye(['show', 'x'.repeat(61)])).sent[0]?.text).toBe('x'.repeat(60))
     expect((await eye(['show', 'café\nok'])).sent[0]?.text).toBe('caf??ok')
     expect((await eye(['show', ''])).code).toBe(2)
@@ -154,7 +187,7 @@ describe('harness eye', () => {
   })
 
   it('-- ends the flags: show -- "-5 V" sends -5 V, and --help after it is the text', async () => {
-    expect((await eye(['show', '--', '-5 V'])).sent).toEqual([{ type: 'eyeShow', session: 'sess-1', engine: 'claude', text: '-5 V' }])
+    expect((await eye(['show', '--', '-5 V'])).sent).toEqual([{ type: 'eyeShow', text: '-5 V', ...PANE }])
     expect((await eye(['show', '--', '--help'])).sent[0]?.text).toBe('--help')
   })
 
@@ -163,12 +196,14 @@ describe('harness eye', () => {
     expect(await eye(['look'], { chunks: lines({ done: 0, path }) })).toMatchObject({ code: 0, out: [path] })
   })
 
-  it('each run sends a new 32-hex key, its session and engine, and nothing else of its environment', async () => {
-    const env = { CODEX_THREAD_ID: 'thread-9', HOME: '/home/me', SECRET: 'x' }
+  it('each run sends a new 32-hex key, its pane and parents, and nothing else of its environment', async () => {
+    const env = { HOME: '/home/me', SECRET: 'x', CLAUDE_CODE_SESSION_ID: 's', CODEX_THREAD_ID: 't' }
     const first = await eye(['look'], { chunks: [] }, undefined, { env })
     const second = await eye(['listen', '3'], { chunks: [] }, undefined, { env })
-    expect(first.sent[0]).toEqual({ type: 'eyeAsk', key: expect.stringMatching(EYE_ID), kind: 'look', session: 'thread-9', engine: 'codex' })
-    expect(second.sent[0]).toEqual({ type: 'eyeAsk', key: expect.stringMatching(EYE_ID), kind: 'listen', secs: 3, session: 'thread-9', engine: 'codex' })
+    const shown = await eye(['show', 'hi'], undefined, undefined, { env })
+    expect(first.sent[0]).toEqual({ type: 'eyeAsk', key: expect.stringMatching(EYE_ID), kind: 'look', pane: '%7', ancestors: [9001, 4242, 1] })
+    expect(second.sent[0]).toEqual({ type: 'eyeAsk', key: expect.stringMatching(EYE_ID), kind: 'listen', secs: 3, pane: '%7', ancestors: [9001, 4242, 1] })
+    expect(shown.sent[0]).toEqual({ type: 'eyeShow', text: 'hi', pane: '%7', ancestors: [9001, 4242, 1] })
     expect(first.sent[0]?.key).not.toBe(second.sent[0]?.key)
   })
 
