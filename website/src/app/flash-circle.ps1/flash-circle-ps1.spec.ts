@@ -370,6 +370,29 @@ if ($script:Requests.Count) { throw ('downloaded with a pinned zip in the cache:
 `, mirrorEnvironment);
   }, 25_000);
 
+  // Another flash may be running that esptool.exe, and Windows refuses to delete a running program: the fixture holds
+  // it open as one does, readable and not deletable.
+  windowsIt("leaves a cached folder that matches its zip as it is, though another run holds its esptool.exe", () => {
+    expectFixture(`${mirrorFixture}
+[System.IO.Compression.ZipFile]::ExtractToDirectory($pinnedZip, $installDir)
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+$held = [IO.File]::Open((Join-Path $installDir 'esptool.exe'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+try { Invoke-Install; Assert-PinnedInstalled } finally { $held.Dispose() }
+if ($script:Requests.Count) { throw ('downloaded with a pinned zip in the cache: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
+  windowsIt("unpacks a cached zip that matches its pin afresh over a folder holding a file it does not", () => {
+    expectFixture(`${mirrorFixture}
+[System.IO.Compression.ZipFile]::ExtractToDirectory($pinnedZip, $installDir)
+Set-Content -LiteralPath (Join-Path $installDir 'stray.txt') -Value 'stray' -Encoding ascii
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+Invoke-Install
+Assert-PinnedInstalled
+if ($script:Requests.Count) { throw ('downloaded with a pinned zip in the cache: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
   windowsIt("keeps a download that matches its pin in the cache, for the next run to check", () => {
     expectFixture(`${mirrorFixture}
 $script:Files[$mirror] = $pinnedZip

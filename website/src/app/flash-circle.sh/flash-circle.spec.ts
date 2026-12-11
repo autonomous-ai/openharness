@@ -1,5 +1,7 @@
 import { createHash } from "crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
@@ -215,9 +217,13 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
   const realCurl = which("curl");
   const realShasum = which("shasum");
 
-  type Plant = { folder?: boolean; archive?: "vendor" | "wrong"; mirror?: boolean };
+  // The cached folder: "changed" holds an esptool that is not the vendor's, "unpacked" is the vendor's archive unpacked
+  // as the flasher leaves it, its esptool dated 2001 to show whether a run wrote it again, and "stray" is that plus a
+  // file the archive does not hold.
+  type Plant = { folder?: "changed" | "unpacked" | "stray"; archive?: "vendor" | "wrong"; mirror?: boolean };
+  const planted = new Date("2001-01-01T00:00:00Z");
 
-  function esptoolPath({ folder = false, archive, mirror = false }: Plant) {
+  function esptoolPath({ folder, archive, mirror = false }: Plant) {
     const root = mkdtempSync(join(tmpdir(), "harness-flash-cache-"));
     const bin = join(root, "bin");
     const cache = join(root, "cache");
@@ -247,9 +253,16 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
     }
     if (archive) writeFileSync(join(cache, asset), archive === "vendor" ? readFileSync(vendor) : "not the vendor's archive\n");
     const wrongSha = createHash("sha256").update("not the vendor's archive\n").digest("hex");
-    if (folder) {
+    const binary = join(dir, "esptool-macos-arm64", "esptool");
+    const stray = join(dir, "esptool-macos-arm64", "stray");
+    if (folder === "changed") {
       mkdirSync(join(dir, "esptool-macos-arm64"), { recursive: true });
-      writeFileSync(join(dir, "esptool-macos-arm64", "esptool"), "#!/bin/sh\necho planted\n", { mode: 0o755 });
+      writeFileSync(binary, "#!/bin/sh\necho planted\n", { mode: 0o755 });
+    } else if (folder) {
+      mkdirSync(dir, { recursive: true });
+      expect(spawnSync("tar", ["-xzf", vendor, "-C", dir]).status).toBe(0);
+      utimesSync(binary, planted, planted);
+      if (folder === "stray") writeFileSync(stray, "not in the archive\n");
     }
     try {
       const result = spawnSync("bash", [script, "--esptool-path"], {
@@ -268,7 +281,8 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
       try { requests = readFileSync(join(root, "curl.log"), "utf8"); } catch { /* no request at all */ }
       return {
         result, printed, runs, requests, wrongSha, dir,
-        archiveKept: existsSync(join(cache, asset)), folderKept: existsSync(dir),
+        archiveKept: existsSync(join(cache, asset)), folderKept: existsSync(dir), strayKept: existsSync(stray),
+        untouched: statSync(binary, { throwIfNoEntry: false })?.mtimeMs === planted.getTime(),
       };
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -276,7 +290,7 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
   }
 
   it("runs no cached esptool that has no archive to check, and deletes its folder", () => {
-    const { result, printed, folderKept, dir } = esptoolPath({ folder: true });
+    const { result, printed, folderKept, dir } = esptoolPath({ folder: "changed" });
 
     expect(printed, result.stderr).toBe("");
     expect(folderKept).toBe(false);
@@ -287,7 +301,7 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
   });
 
   it("refuses a cached archive that is not the pinned one, naming both hashes, and deletes it and its folder", () => {
-    const { result, printed, wrongSha, archiveKept, folderKept } = esptoolPath({ folder: true, archive: "wrong" });
+    const { result, printed, wrongSha, archiveKept, folderKept } = esptoolPath({ folder: "changed", archive: "wrong" });
 
     expect(printed, result.stderr).toBe("");
     expect(result.stderr).toContain(
@@ -299,13 +313,35 @@ describe("/flash-circle.sh checks a cached esptool against its pin", () => {
   });
 
   it("unpacks a cached archive that matches its pin afresh over a changed binary, and downloads nothing", () => {
-    const { result, printed, runs, requests, archiveKept } = esptoolPath({ folder: true, archive: "vendor" });
+    const { result, printed, runs, requests, archiveKept } = esptoolPath({ folder: "changed", archive: "vendor" });
 
     expect(result.status, result.stderr).toBe(0);
     expect(printed).toMatch(/\/esptool-v5\.3\.1-macos-arm64\/esptool-macos-arm64\/esptool$/);
     expect(runs).toBe("vendor");
     expect(requests).toBe("");
     expect(archiveKept).toBe(true);
+  });
+
+  // Another run may be running that esptool: a flash, or a Harness Pro script with the path --esptool-path printed. A
+  // binary deleted or rewritten under it ends that run.
+  it("leaves a cached folder that matches its checked archive as it is, and downloads nothing", () => {
+    const { result, printed, runs, requests, untouched } = esptoolPath({ folder: "unpacked", archive: "vendor" });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(printed).toMatch(/\/esptool-v5\.3\.1-macos-arm64\/esptool-macos-arm64\/esptool$/);
+    expect(runs).toBe("vendor");
+    expect(requests).toBe("");
+    expect(untouched).toBe(true);
+  });
+
+  it("unpacks a cached archive that matches its pin afresh over a folder holding a file it does not", () => {
+    const { result, runs, requests, strayKept, untouched } = esptoolPath({ folder: "stray", archive: "vendor" });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(runs).toBe("vendor");
+    expect(requests).toBe("");
+    expect(strayKept).toBe(false);
+    expect(untouched).toBe(false);
   });
 
   it("keeps a download that matches its pin in the cache, for the next run to check", () => {
