@@ -77,8 +77,9 @@ COMPONENTS = {"cli": "cli", "tests": "cli", "desktop": "desktop", "tui": "tui", 
 ALSO = {"cli/src/lib/ptyHost/": "pty", "cli/src/lib/ptyHostBackend": "pty",
         "cli/src/lib/terminalBackend.contract.ts": "pty", "tui/vendor/": "pty", "term/": "tui"}
 # The Desktop VM runner and the measured file times it splits the shards by (task #3458): a change to either runs those
-# shards, so a split that runs short cannot merge on process checks alone.
-ALSO.update({"scripts/test-desktop.py": "desktop", "scripts/desktop-test-durations.json": "desktop"})
+# shards, so a split that runs short cannot merge on process checks alone. desktop-tests runs the runner's tests too.
+ALSO.update({"scripts/test-desktop.py": "desktop", "scripts/desktop-test-durations.json": "desktop",
+             "scripts/tests/test_desktop_tests.py": "desktop", "scripts/tests/desktop_vm_fixture.py": "desktop"})
 # The desktop test helper the phone's tests import (session_work_page_test.dart).
 ALSO.update({"desktop/test/support/real_fonts.dart": "mobile"})
 # The VS Code extension: the CLI's build inlines the folder and the CLI's vitest runs its tests.
@@ -107,10 +108,15 @@ ALSO.update({f"store/tools/{name}": "store" for name in (
 ALSO.update({path: "cross-read-scan" for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py",
                                                   "scripts/record-ci-validation.py", "scripts/local-checks.py",
                                                   "cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.ci.config.ts")})
+# The planner itself keeps its own selection (ALSO: the cross-read scan; PR_READS: windows-e2e, and desktop for
+# record-ci-validation.py; plus select()) rather than every suite's: how main's planner judges every PR is handled
+# apart, and a change to these files already needs two reviews.
+PLANNER_FILES = frozenset({"scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py"})
 # Narrower directories that add a suite on top of their component's (the ESP32 builds and golden screens).
 SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max", "devices/harness-eye/": "eye"}
 
-# The end-to-end suites' own paths: what each one's jobs build, run or install. Narrow on purpose, and no PR_READS: each
+# The end-to-end suites' own paths: what each one's jobs build, run or install. Narrow on purpose, and no PR_READS but
+# the planner's scripts windows.yml loads: each
 # costs many times a unit suite (windows-e2e about 43 runner-minutes, the Device suites about 200 together), so only a
 # change to code its jobs exercise runs one, and a typical CLI pull request runs none. A file their tests merely read
 # runs its component's unit suite; reuse after Update branch still counts it (DEPENDS).
@@ -628,8 +634,9 @@ PR_READS = {
                 "device-app/src-tauri/tauri.conf.json", "mobile/lib/e2ee/relay_session_crypto.dart",
                 "mobile/lib/p2p/terminal_p2p_link.dart", "mobile/lib/p2p/terminal_p2p_plugin.dart",
                 "mobile/lib/p2p/terminal_p2p_policy.dart", "mobile/lib/ws/relay_codec.dart",
-                "mobile/lib/ws/terminal_transport_plugin.dart", "mobile/pubspec.lock", "store/",
-                "tests/fixtures/shared-pane-layouts.json",
+                "mobile/lib/ws/terminal_transport_plugin.dart", "mobile/pubspec.lock",
+                # desktop-tests checks its sparse checkout against the source inputs it declares.
+                "scripts/record-ci-validation.py", "store/", "tests/fixtures/shared-pane-layouts.json",
                 # device_app_launcher_test.dart holds the app-list entry Desktop writes to the vectors.
                 "tests/fixtures/app-list-entry-vectors.json",
                 "website/scripts/harness-web-assets.mjs", "website/scripts/precompress.mjs"),
@@ -666,6 +673,8 @@ PR_READS = {
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
                 "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
                 "tests/fixtures/app-list-entry-vectors.json"),
+    # windows.yml loads ci-plan.py, and with it the other two, for its spec list: x64 alone, as none is Windows-only.
+    "windows-e2e": tuple(sorted(PLANNER_FILES)),
 }
 # Folders inside a suite's own component that its PR jobs never read: the CLI's typecheck and unit
 # tests cover src/ (end to end runs elsewhere). backend/integration is read: backend-integration runs it.
@@ -894,17 +903,21 @@ def select(paths, present=None):
 
 
 CI_WORKFLOW = ".github/workflows/ci.yml"
-# The planner itself keeps its own selection (ALSO: the cross-read scan, plus select()): how main's planner judges
-# every PR is handled apart, and a change to these files already needs two reviews.
-PLANNER_FILES = frozenset({"scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py"})
+# What runs every suite, compared case-folded: elsewhere the planner compares paths exactly, and a runner's file system
+# may not.
+EVERY_SUITE_FILES = frozenset({"makefile", "gnumakefile"})
+EVERY_SUITE_FOLDERS = ("scripts/", ".github/workflows/", ".github/actions/")
 
 
 def runs_every_suite(path):
-    """Whether a change to the path runs every suite: anything under .github/ or scripts/, and the Makefile, but the
-    planner's own scripts and scripts/tests/, which keep their own selection."""
+    """Whether a change to the path runs every suite: anything under scripts/, .github/workflows/ or .github/actions/,
+    and the root's make files, in any letter case, but the planner's own scripts and scripts/tests/, exactly so named,
+    which keep their own selection (scripts/tests/ runs in process checks; ALSO selects the job that runs one of its
+    files)."""
     if path in PLANNER_FILES or path.startswith("scripts/tests/"):
         return False
-    return path == "Makefile" or path.startswith((".github/", "scripts/"))
+    folded = path.casefold()
+    return folded in EVERY_SUITE_FILES or folded.startswith(EVERY_SUITE_FOLDERS)
 
 
 def covers(entry, path):
