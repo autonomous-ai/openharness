@@ -161,6 +161,8 @@ export const REMOTE_STATUS_MS = 15_000
 export const WHO_MS = 60_000
 /** The most agents one `who` names, asked or answered. */
 const WHO_IDS = 64
+/** What another computer said of one of its harnesses in its answer to `who`, and when it was asked. */
+type Told = { name: string; engine: string; project?: string; branch?: string; at: number }
 /** The refusals of a message across the account (the spec's section 10), each logged by its code alone and counted by
  *  its reason. A key command's are logged and counted with its keys (keySend.ts, keyPress.ts). */
 const ACCOUNT_REFUSALS = new Map<string, typeof AGENT_MESSAGES_REFUSALS[number]>([['UNKNOWN_RECIPIENT', 'unknown'],
@@ -284,7 +286,20 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const lineage = new Ledger(options.ledgerFile ?? ledgerPath(core.dataDir))
   const inbox = new PaneInbox(options.inboxRoot ?? env.HARNESS_AGENT_MESSAGES_DIR)
   /** Other machines' names for their agents, with when they were asked; a branch only for a harness in a shared tab. */
-  const who = new Map<string, { name: string; engine: string; project?: string; branch?: string; at: number }>()
+  const who = new Map<string, Told>()
+  /**
+   * The last name, engine and folder each of the account's other computers told for its harnesses, by computer, then
+   * agent id: what the note shows of a harness while `who` holds no answer for it. A quiet computer's harnesses leave a
+   * read of the tabs and come back, and `who` forgets them as they leave; shown as `harness-<id>` until that computer
+   * answered again, they changed the note's signature and every tabmate was given it again, its placeholders and id
+   * assignees and all (#5166). Dropped only once that computer answers without the harness (`learnNames`), or the account
+   * no longer lists that computer (`forgetLeft`); at most WHO_IDS a computer. Never a reason to trust a harness: whether
+   * it is heard from (`heard`) is `who`'s alone, which drops as before.
+   */
+  const lastTold = new Map<string, Map<string, Told>>()
+  /** The account's other computers that answered `who`, or whose ask failed, since this service started or they were last
+   *  in the directory: until one has, a note that names its harnesses only by placeholders is held (`notesPump`). */
+  const answeredOnce = new Set<string>()
   /**
    * The branch each folder here is on, with when it was read, kept WHO_MS as another machine's answer is. Read only for a
    * harness in a tab shared with other accounts, the one note that shows a branch: no Git runs for any other tab.
@@ -498,7 +513,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (message.tabId === REPLIED_TAB || message.tabId === HACHI_TAB) return message.text
       const roster = rosterOf(delivery.agentId)
       const text = rendered(message, account?.accountId, message.file && received.path(message.id, message.file), fromTabOf(message, delivery.agentId))
-      return roster && store.state.noted[delivery.agentId] !== roster.signature ? `${roster.text}\n\n${text}` : text
+      return roster && store.state.noted[delivery.agentId] !== roster.signature && !noteHeld(delivery.agentId) ? `${roster.text}\n\n${text}` : text
     },
     changed: (status, delivery) => localChanged(status, delivery),
     writable: () => options.changed?.(),
@@ -602,8 +617,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const full = { ...status, machineId: self() }
     if (status.state === 'delivered') {
       const roster = rosterOf(delivery.agentId)
-      // The note rode with this message: the agent has it.
-      if (roster) { store.state.noted[delivery.agentId] = roster.signature; withdrawNote(delivery.agentId) }
+      // The note rode with this message: the agent has it. A note held rode with none (`noteHeld`).
+      if (roster && !noteHeld(delivery.agentId)) { store.state.noted[delivery.agentId] = roster.signature; withdrawNote(delivery.agentId) }
     }
     if (store.status(full)) tellWindows(full.messageId)
     options.changed?.()
@@ -640,7 +655,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** A harness's name as its computer told it, '' while none has: this machine's registry (`session`, its harness
    *  here), another machine's word (`learnNames`), or for another account's harness, its tab's roster. */
   const toldName = (member: Member, session: RegisteredSession | undefined): string => (member.machineId === self()
-    ? (session ? core.agents.displayName(session) : '') : foreign(member) ? member.name ?? '' : who.get(key(member))?.name ?? '')
+    ? (session ? core.agents.displayName(session) : '') : foreign(member) ? member.name ?? '' : toldThere(member)?.name ?? '')
+  /** What its computer last said of one of the account's harnesses on another computer: its answer now, else the last
+   *  one kept (`lastTold`). */
+  const toldThere = (member: Member): Told | undefined => who.get(key(member)) ?? lastTold.get(member.machineId)?.get(member.agentId)
 
   /** A teammate as the note and the roster show them: from this machine's registry, another machine's word, or for
    *  another account's harness, its tab's roster (sharedDirectory.ts, which takes out what could redraw a terminal).
@@ -660,9 +678,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       return { member, known: true, told, name: told || idStart(member.agentId), engine: member.engine || 'agent', machine: machineName(member.machineId),
         ...(project ? { where: project } : {}), ...(branch ? { branch } : {}) }
     }
-    const known = who.get(key(member))
-    return { member, known: !!known, told, name: told || idStart(member.agentId), engine: known?.engine ?? 'agent', machine: machineName(member.machineId),
-      ...(known?.project ? { where: known.project } : {}), ...(known?.branch ? { branch: known.branch } : {}) }
+    // Known once its computer answered for it; shown meanwhile as that computer last told it.
+    const last = toldThere(member)
+    return { member, known: who.has(key(member)), told, name: told || idStart(member.agentId), engine: last?.engine ?? 'agent', machine: machineName(member.machineId),
+      ...(last?.project ? { where: last.project } : {}), ...(last?.branch ? { branch: last.branch } : {}) }
   }
 
   /**
@@ -759,6 +778,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (ask && !ask.tab && ask.agentIds.length < WHO_IDS && due(m) && !ask.agentIds.includes(m.agentId)) ask.agentIds.push(m.agentId)
     }
     let learned = false
+    const listed = byMachine.size ? listedMachines() : new Set<string>()
     const asks = [...byMachine].map(([machineId, { agentIds, tab }]) => ({ machineId, tab, asked: (async () => {
       asked.set(machineId, now())
       try {
@@ -781,9 +801,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         }
         // Only the harnesses asked for, of any computer: one of this account's answering for others would name them here
         // before they are in a tab, and keep them named for the minute it is not asked again.
+        const named = new Set<string>()
         for (const a of agents) {
           if (typeof a.agentId !== 'string' || typeof a.name !== 'string' || !agentIds.includes(a.agentId)) continue
-          const before = who.get(`${machineId}/${a.agentId}`)
+          named.add(a.agentId)
+          const before = tab ? who.get(`${machineId}/${a.agentId}`) : toldThere({ machineId, agentId: a.agentId })
           // Another computer's word, cleaned as shown text (`cleanText`) and its engine an engine's id alone (`cleanEngine`):
           // the note and `harness send` show them. Another account's only for where its harness works: its name and engine
           // are its roster's.
@@ -794,8 +816,22 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           // A branch alone is no reason to look at the notes again: it is left out of their signature (`rosterOf`).
           if (!before || before.name !== next.name || before.engine !== next.engine || before.project !== next.project) learned = true
           who.set(`${machineId}/${a.agentId}`, next)
+          if (!tab && directory.ownMachine(machineId)) keepTold(machineId, a.agentId, next)
+        }
+        // A harness of the account its computer answers without, asked for, is no longer named there: stopped, or gone.
+        if (!tab) {
+          for (const agentId of agentIds) {
+            if (named.has(agentId)) continue
+            const dropped = who.delete(key({ machineId, agentId }))
+            if (lastTold.get(machineId)?.delete(agentId) || dropped) learned = true
+          }
         }
       } catch { /* that machine is away: its agents keep the names they had */ }
+      // Its first answer or failure since this service started lets the notes it held go (`notesPump`). One that left the
+      // directory while asked is not marked, and that ask is forgotten as `forgetLeft` forgets it: back, it is asked at
+      // once. Only one listed when asked: one never listed (a sender not read yet) keeps its one ask a minute.
+      if (!tab && listed.has(machineId) && !listedMachines().has(machineId)) asked.delete(machineId)
+      else if (!tab && !answeredOnce.has(machineId)) { answeredOnce.add(machineId); learned = true }
     })() }))
     for (const { machineId, tab, asked: ask } of asks) {
       if (tab) continue
@@ -841,18 +877,36 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return keysRefusal('TOO_OLD', { computer: machineName(machineId) })
   }
 
-  /** What left the directory is forgotten at each change (the spec's Design, 1): the names and marks of the
+  /** Keeps what a computer of the account last told of one of its harnesses (`lastTold`): at most WHO_IDS a computer,
+   *  the one told longest ago going first. */
+  function keepTold(machineId: string, agentId: string, told: Told): void {
+    const kept = lastTold.get(machineId) ?? new Map<string, Told>()
+    kept.delete(agentId)
+    kept.set(agentId, told)
+    if (kept.size > WHO_IDS) kept.delete(kept.keys().next().value!)
+    lastTold.set(machineId, kept)
+  }
+
+  /** What left the directory is forgotten at each change (the spec's Design, 1): the answers and marks of the
    *  harnesses no tab lists now, and the mark of a machine neither the account nor a tab lists, which may come back
-   *  updated. */
+   *  updated. A name told stays while the account lists its computer (`lastTold`). */
   function forgetLeft(): void {
     const read = directory.current()
     if (!read) return
-    const panes = read.tabs.flatMap((t) => t.panes)
-    const listed = new Set(panes.map(key))
+    const listed = new Set(read.tabs.flatMap((t) => t.panes).map(key))
     for (const k of who.keys()) if (!listed.has(k)) who.delete(k)
     for (const there of [guestsThere, theirTabsThere]) for (const k of there) if (!listed.has(k)) there.delete(k)
-    const machines = new Set([...read.machines.keys(), ...panes.map((p) => p.machineId)])
+    const machines = listedMachines()
     for (const machineId of scopes.keys()) if (!machines.has(machineId)) scopes.delete(machineId)
+    // One back is asked at once: a note held for it waits for that ask alone (`noteHeld`), not the minute of the last.
+    for (const machineId of answeredOnce) if (!machines.has(machineId)) { answeredOnce.delete(machineId); asked.delete(machineId) }
+    for (const machineId of lastTold.keys()) if (!directory.ownMachine(machineId)) lastTold.delete(machineId)
+  }
+
+  /** The machines the directory lists: the account's, and every one a tab has a harness on. None while it is not read. */
+  function listedMachines(): Set<string> {
+    const read = directory.current()
+    return new Set(read ? [...read.machines.keys(), ...read.tabs.flatMap((t) => t.panes.map((p) => p.machineId))] : [])
   }
 
   /** The note a local agent should have read, or null when it reaches no other harness, or Agent Messages are off here.
@@ -1194,6 +1248,18 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     saveQuietly()
   }
 
+  /** Whether a harness is one of the account's own on another of its computers, named by no answer yet, whose computer
+   *  has neither answered nor failed an ask since this service started (`answeredOnce`). */
+  const awaited = (member: Member): boolean => member.machineId !== self() && !foreign(member) && directory.ownMachine(member.machineId)
+    && !toldName(member, undefined) && !answeredOnce.has(member.machineId)
+  /** Whether a noted harness's new note is held, by the pump and by the message it would ride with: while it names a
+   *  tabmate only by its placeholder (`harness-<id>`) because that tabmate's computer has not answered since this service
+   *  started (`awaited`). After a restart, a computer still away gave every harness its note again with placeholders and
+   *  id assignees (#5166). Its first answer or failed ask, within its ask's 8 s, looks at the notes again (`learnNames`),
+   *  and the note then goes as it is. */
+  const noteHeld = (agentId: string): boolean => store.state.noted[agentId] !== undefined
+    && directory.peers({ machineId: self(), agentId }).some(awaited)
+
   /** Give each local agent the roster note it has not read: through its hook only, never typed. Off, take each back. */
   function notesPump(): void {
     if (!directory.current() && directory.on()) return
@@ -1220,6 +1286,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       const current = store.state.notes[session.agentId]
       const pane = inboxPane(session)
       if (current?.signature === roster.signature && current.pane === pane && inbox.waiting(current.pane, current.key)) continue
+      if (noteHeld(session.agentId)) continue
       withdrawNote(session.agentId)
       const noteKey = `0note-${roster.signature}`
       try {

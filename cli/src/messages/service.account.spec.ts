@@ -922,14 +922,14 @@ describe('who, and the names it learns', () => {
       { id: expect.any(String), state: 'sent' }, { machineId: 'm2', agentId: 'phone', name: 'phone-phon', machine: 'laptop' }])
   })
 
-  it('forgets the names of harnesses that left the directory', async () => {
+  it('keeps the names of harnesses that left the directory while their computer is away', async () => {
     let away = false
     const t = setup({ answer: (_machineId, payload) => {
       if (away && (payload.action === 'who' || payload.action === 'deliver')) throw new MessageError('DISCONNECTED', 'away')
       return undefined
     } })
     expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ recipients: [{ name: 'builder-buil' }] })
-    // builder leaves its tab, and is back while its computer is away: what was learnt of it went with it.
+    // builder leaves its tab, and is back while its computer is away: the name its computer told stays (#5166).
     t.tabs[1].panes = [pm]
     t.deskChanged()
     await t.settle()
@@ -937,7 +937,7 @@ describe('who, and the names it learns', () => {
     t.tabs[1].panes = [builder, pm]
     t.deskChanged()
     await t.settle()
-    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ recipients: [{ name: 'harness-buil', state: 'queued' }] })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ recipients: [{ name: 'builder-buil', state: 'queued' }] })
   })
 
   it('forgets the mark of a computer that left the directory', async () => {
@@ -1182,6 +1182,170 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     t.tabs[1].panes.push(pm)
     await look(t)
     expect(notes(t, '%1')).toEqual([])
+    t.service.stop()
+  })
+
+  /** What m2 answers to who: a failure while it is quiet, else these harnesses, else the usual answer. */
+  interface M2 { quiet?: boolean; agents?: Array<Record<string, unknown>> }
+  const m2Says = (m2: M2) => (machineId: string, payload: Record<string, unknown>) => {
+    if (payload.action !== 'who' || machineId !== 'm2') return undefined
+    if (m2.quiet) throw new MessageError('DISCONNECTED', 'away')
+    return m2.agents ? { agents: m2.agents, accountScope: true } : undefined
+  }
+  /** lead and api here and builder on m2, which leads `app`, each noted; then m2 goes quiet (#5166): builder leaves one
+   *  read of the tabs and comes back, and m2's next ask fails. */
+  const quietAndBack = async (m2: M2) => {
+    vi.useFakeTimers()
+    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder], leader: builder }], answer: m2Says(m2) })
+    t.service.start()
+    await look(t)
+    await look(t)
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('builder-buil leads this tab.')])
+    claim(t, '%1')
+    claim(t, '%2')
+    await look(t)
+    m2.quiet = true
+    t.tabs[0].panes.pop()
+    await look(t)
+    t.tabs[0].panes.push(builder)
+    t.tick(WHO_MS)
+    await look(t)
+    await look(t)
+    return t
+  }
+
+  it('a quiet computer whose harnesses leave one read of the tabs and come back keeps their names and markers: nobody is re-noted', async () => {
+    const t = await quietAndBack({})
+    expect(t.asked('who').at(-1)).toEqual(['m2', ['builder']])
+    expect(notes(t, '%1')).toEqual([])
+    expect(notes(t, '%2')).toEqual([])
+    expect(String((await t.ask({ action: 'send', pane: '%1' })).roster)).toContain('builder-buil leads this tab.')
+    t.service.stop()
+  })
+
+  it('a name kept for a quiet computer is replaced by a rename in its next answer, which re-notes', async () => {
+    const m2: M2 = {}
+    const t = await quietAndBack(m2)
+    m2.quiet = false
+    m2.agents = [{ agentId: 'builder', name: 'fixer', engine: 'claude' }]
+    t.tick(WHO_MS)
+    await look(t)
+    await look(t)
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('fixer-buil leads this tab.')])
+    expect(notes(t, '%2')).toEqual([expect.stringContaining('fixer-buil leads this tab.')])
+    t.service.stop()
+  })
+
+  it('a name kept for a quiet computer is dropped once its next answer leaves that harness out', async () => {
+    const m2: M2 = {}
+    const t = await quietAndBack(m2)
+    // builder stopped on m2 meanwhile: m2 answers, naming none.
+    m2.quiet = false
+    m2.agents = []
+    t.tick(WHO_MS)
+    await look(t)
+    await look(t)
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('harness-buil leads this tab.')])
+    t.service.stop()
+  })
+
+  it('after a restart, a note is held while a computer it names only by placeholders has not answered, until it answers or fails once', async () => {
+    vi.useFakeTimers()
+    const tabs = (): Tab[] => [{ id: 'app', name: 'app', panes: [lead, api, builder], leader: builder }]
+    const before = setup({ signedIn: true, tabs: tabs() })
+    before.service.start()
+    await look(before)
+    await look(before)
+    expect(notes(before, '%1')).toEqual([expect.stringContaining('builder-buil leads this tab.')])
+    claim(before, '%1')
+    claim(before, '%2')
+    await look(before)
+    before.service.stop()
+
+    // The daemon starts again while m2 is slow to answer: nobody is re-noted with placeholders, and its answer with the
+    // same names re-notes nobody either.
+    let answer!: () => void
+    const slow = new Promise<undefined>((done) => { answer = () => done(undefined) })
+    const restarted = setup({ signedIn: true, tabs: tabs(), answer: (machineId, payload) => (payload.action === 'who' && machineId === 'm2' ? slow : undefined) })
+    restarted.service.start()
+    await look(restarted)
+    await look(restarted)
+    expect(restarted.asked('who')).toEqual([['m2', ['builder']]])
+    expect(notes(restarted, '%1')).toEqual([])
+    expect(notes(restarted, '%2')).toEqual([])
+    // Nor does a message meanwhile carry the note held.
+    const sent = await restarted.ask({ action: 'send', pane: '%2', to: 'lead-lead', text: 'x' })
+    expect(restarted.delivered.at(-1)).toEqual(['lead', expect.stringMatching(new RegExp(`^\\[${sent.id} from api-api`)), expect.any(String)])
+    answer()
+    await look(restarted)
+    await look(restarted)
+    expect(notes(restarted, '%1')).toEqual([])
+    expect(notes(restarted, '%2')).toEqual([])
+    restarted.service.stop()
+
+    // Again, and m2's ask fails: the note goes as it is, placeholders and all, then, not at the next tick.
+    let fail!: () => void
+    const failing = new Promise<undefined>((_, reject) => { fail = () => reject(new MessageError('DISCONNECTED', 'away')) })
+    const away = setup({ signedIn: true, tabs: tabs(), answer: (machineId, payload) => (payload.action === 'who' && machineId === 'm2' ? failing : undefined) })
+    away.service.start()
+    await look(away)
+    await look(away)
+    expect(notes(away, '%1')).toEqual([])
+    fail()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(notes(away, '%1')).toEqual([expect.stringContaining('harness-buil leads this tab.')])
+    away.service.stop()
+  })
+
+  it('a computer back in the account within the minute of its last ask is asked again at once: a note waits for its ask alone', async () => {
+    vi.useFakeTimers()
+    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder], leader: builder }] })
+    t.service.start()
+    await look(t)
+    await look(t)
+    // m2 leaves the account's computers and the tab, and lead and api read the note without builder.
+    const [laptop] = t.machines.splice(1, 1)
+    t.tabs[0].panes.pop()
+    await look(t)
+    claim(t, '%1')
+    claim(t, '%2')
+    await look(t)
+    // Back before the minute of m2's last ask ends.
+    t.machines.splice(1, 0, laptop)
+    t.tabs[0].panes.push(builder)
+    await look(t)
+    await look(t)
+    expect(t.asked('who')).toEqual([['m2', ['builder']], ['m2', ['builder']]])
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('builder-buil leads this tab.')])
+    t.service.stop()
+  })
+
+  it('a computer that leaves the account while it is asked is asked again once back: that ask, ending after it left, lets no note go', async () => {
+    vi.useFakeTimers()
+    let fail!: () => void
+    const first = new Promise<undefined>((_, reject) => { fail = () => reject(new MessageError('DISCONNECTED', 'away')) })
+    let asks = 0
+    const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder], leader: builder }],
+      answer: (machineId, payload) => (payload.action === 'who' && machineId === 'm2' && asks++ === 0 ? first : undefined) })
+    t.service.start()
+    await look(t)
+    await look(t)
+    // m2 leaves the account's computers and the tab while it is asked, and lead and api read the note without builder.
+    const [laptop] = t.machines.splice(1, 1)
+    t.tabs[0].panes.pop()
+    await look(t)
+    claim(t, '%1')
+    claim(t, '%2')
+    await look(t)
+    // That ask fails, and m2 is back at the next change of the tabs, before the minute of that ask ends.
+    fail()
+    await vi.advanceTimersByTimeAsync(0)
+    t.machines.splice(1, 0, laptop)
+    t.tabs[0].panes.push(builder)
+    await look(t)
+    await look(t)
+    expect(t.asked('who')).toEqual([['m2', ['builder']], ['m2', ['builder']]])
+    expect(notes(t, '%1')).toEqual([expect.stringContaining('builder-buil leads this tab.')])
     t.service.stop()
   })
 
