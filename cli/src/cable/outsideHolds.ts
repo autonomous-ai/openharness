@@ -2,6 +2,7 @@
 // its prompt shows (#5177). Pushed by the source's own changes, never polled, and the source's own checks run again
 // before anything is typed. Nothing is written to disk.
 
+import { errorKind } from '../lib/log.js'
 import type { SendOutcome } from './cableSession.js'
 import type { HostEntry } from './hosts/registry.js'
 import type { HostAgent, HostSource, SendKind, SendResult } from './hosts/types.js'
@@ -66,7 +67,7 @@ export class OutsideHolds {
     // A retry of the same words: they are sent once.
     if (mine.some((h) => h.text === text && (h.what ?? 'plain') === (what ?? 'plain'))) {
       this.log('held', agent.id, text.length, 'again')
-      tell?.say(`Queued. Sent when ${agent.name} is done.`)
+      this.say(tell, `Queued. Sent when ${agent.name} is done.`)
       return { ok: true, queued: true }
     }
     const replaced = mine.slice(0, Math.max(0, mine.length + 1 - HOLDS_PER_AGENT))
@@ -81,20 +82,27 @@ export class OutsideHolds {
       this.log('replaced', old.agentId, old.text.length)
       // One under way is told once its send answers: it may have been typed.
       if (this.sending.get(old.agentId) === old) old.replaced = true
-      else old.tell?.say(`Replaced by your newer words to ${old.name}.`)
+      else this.say(old.tell, `Replaced by your newer words to ${old.name}.`)
     }
     this.holds.push({ agentId: agent.id, source, session: agent.sessionId, name: agent.name, text, what, device, tell,
       deadline: this.deps.now() + HOLD_MS })
     this.watch(source)
     this.arm()
     this.log('held', agent.id, text.length, 'queued')
-    tell?.say(`Queued. Sent when ${agent.name} is done.`)
+    this.say(tell, `Queued. Sent when ${agent.name} is done.`)
     return { ok: true, queued: true }
   }
 
   private watch(source: HostSource): void {
     if (this.watching.has(source) || !source.onChange) return
-    this.watching.set(source, source.onChange(() => this.changed(source)))
+    // Run inside the source's own telling, which guards none of its listeners (observed.ts emit): a throw stops here.
+    this.watching.set(source, source.onChange(() => {
+      try {
+        this.changed(source)
+      } catch (error) {
+        this.failed(error)
+      }
+    }))
   }
 
   /** Stops listening to a source once nothing of it is held or under way. */
@@ -115,7 +123,8 @@ export class OutsideHolds {
         continue
       }
       if (agent.state === 'working' || agent.state === 'needs-you') continue
-      void this.deliver(hold, agent)
+      // Awaited by no one: a throw after the send would be an unhandled rejection, which ends the devices process.
+      void this.deliver(hold, agent).catch((error) => this.failed(error))
     }
     this.unwatch(source)
   }
@@ -136,7 +145,7 @@ export class OutsideHolds {
     if (sent.ok) {
       this.end(hold, 'sent', 'ok', `Sent to ${hold.name}.`)
     } else if (hold.replaced) {
-      hold.tell?.say(`Replaced by your newer words to ${hold.name}.`)
+      this.say(hold.tell, `Replaced by your newer words to ${hold.name}.`)
     } else if (hold.expired) {
       this.end(hold, 'expired', undefined, this.busyTooLong(hold))
     } else if (!sent.busy) {
@@ -171,12 +180,26 @@ export class OutsideHolds {
     this.timer = { at: next, cancel: this.deps.after(Math.max(0, next - this.deps.now()), () => this.expire(next)) }
   }
 
-  private end(hold: Hold, event: string, outcome: string | undefined, say: string): void {
+  private end(hold: Hold, event: string, outcome: string | undefined, told: string): void {
     this.remove(hold)
     this.log(event, hold.agentId, hold.text.length, outcome)
-    hold.tell?.say(say)
+    this.say(hold.tell, told)
     this.unwatch(hold.source)
     this.arm()
+  }
+
+  /** Tells the device, whatever its toast does: a throw there neither keeps nor loses a hold. */
+  private say(tell: DeviceTell | undefined, text: string): void {
+    try {
+      tell?.say(text)
+    } catch (error) {
+      this.failed(error)
+    }
+  }
+
+  /** What threw, by its kind alone: its message may quote the words. */
+  private failed(error: unknown): void {
+    this.deps.log(`cable: outside hold · failed · ${errorKind(error)}`)
   }
 
   private remove(hold: Hold): void {
