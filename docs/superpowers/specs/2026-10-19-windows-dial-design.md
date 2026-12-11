@@ -126,7 +126,7 @@ Exit codes: 0 at end of stdin; 2 when enumeration itself fails (the line `error:
 ### 1.2 `harness-serial open COMn [rate]`
 
 - The rate (protocol 2) is one of 115200, 230400, 460800 or 921600, as digits; anything else is a usage error
-  (exit 2). The CLI passes 460800 for the Eye (`EYE_BAUD`), whose CH342 is a real UART, and nothing for a dial.
+  (exit 2). The CLI passes 921600 for the Eye (`EYE_BAUD`), whose CH342 is a real UART, and nothing for a dial.
 - Opens `\\.\COMn` with `GENERIC_READ | GENERIC_WRITE`, share mode 0 (Windows COM ports are exclusive), overlapped.
   `ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION`: stderr `busy`, exit 3. `ERROR_FILE_NOT_FOUND`,
   `ERROR_PATH_NOT_FOUND` or `ERROR_DEVICE_NOT_CONNECTED`: stderr `gone`, exit 4. Any other failure: stderr
