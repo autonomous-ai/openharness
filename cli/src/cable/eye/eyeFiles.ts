@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, renameSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
-import { removePath, removeQuietly } from '../../lib/removePath.js'
+import { removePath } from '../../lib/removePath.js'
 import { secureStateDirectory } from '../../lib/secureState.js'
 
 export const EYE_FILE_LIFE_MS = 10 * 60_000
@@ -111,9 +111,18 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
         }
         renameSync(part, path)
       } catch (error) {
-        // Only a folder this write made: a name it collided with is not its own.
-        if (made) removeQuietly(folder)
         log(`[eye] files · write failed · ${errorKind(error)}`)
+        // Only a folder this write made: a name it collided with is not its own. One its cleanup cannot delete (Windows'
+        // antivirus holding the `.part` refuses the rename, then the delete) is listed as a held file, due at once, so
+        // the retry and the cap delete it: unlisted, it stayed on disk until the next start.
+        if (made) {
+          try { removePath(folder) } catch (cleanupError) {
+            const now = performance.now()
+            written.push({ folder, path, bytes: size, at: now, retryAt: now })
+            total += size
+            log(`[eye] file held · ${errorKind(cleanupError)}`)
+          }
+        }
         schedule()
         return null
       }
