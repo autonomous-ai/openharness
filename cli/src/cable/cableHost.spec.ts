@@ -5656,6 +5656,21 @@ describe('sendTurn to a busy agent outside Harness', () => {
         reason: `api is waiting for your answer in ${family}.`, message: `api is waiting for your answer in ${family}.` })
       expect(s.listeners.size).toBe(0)
     })
+
+    // Words wait for its prompt, and a prompt opens in the terminal: newer words are refused as they were with none
+    // waiting, never held in place of them, and the held go once at its prompt.
+    it('a prompt that opens while words wait refuses newer words as before, and the held go once at its prompt', async () => {
+      const s = setup(family)
+      await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+      s.change({ state: 'needs-you' })
+      const waiting = `api is waiting for your answer in ${family}.`
+      expect(await s.host.sendTurn('o1', 'yes', undefined, s.tell)).toEqual({ ok: false, machine: '', reason: waiting, message: waiting })
+      expect(s.said).toEqual(['Queued. Sent when api is done.'])
+      s.change({ state: 'idle' })
+      await settle()
+      expect(s.typed).toEqual(['run the tests'])
+      expect(s.said.at(-1)).toBe('Sent to api.')
+    })
   })
 
   it('a device holding its share is refused', async () => {
