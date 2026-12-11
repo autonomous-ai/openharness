@@ -65,7 +65,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     }
 }
 
-/// The rates `open` sets. The Eye runs at 460800 (cli cable/serial.ts EYE_BAUD); a short list keeps a typo from
+/// The rates `open` sets. The Eye runs at 921600 (cli cable/serial.ts EYE_BAUD); a short list keeps a typo from
 /// becoming a rate a driver rounds without a word.
 const RATES: [u32; 4] = [115_200, 230_400, 460_800, 921_600];
 

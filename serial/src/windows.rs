@@ -404,7 +404,7 @@ fn refuse(code: u32) -> i32 {
 
 /// Raw, with DTR/RTS set together in this one call (model::DCB_RAW says why). Reads return as soon as any
 /// byte is there, or after 1 s with none, so the reader wakes once a second at most while the dial is quiet.
-/// The rate is `open`'s: the Eye's CH342 is a real UART and needs its 460800.
+/// The rate is `open`'s: the Eye's CH342 is a real UART and needs its 921600.
 fn configure(port: &ComPort, rate: Option<u32>) -> Result<(), String> {
     let mut dcb: DCB = unsafe { std::mem::zeroed() };
     dcb.DCBlength = std::mem::size_of::<DCB>() as u32;
