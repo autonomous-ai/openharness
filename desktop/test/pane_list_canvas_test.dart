@@ -112,13 +112,14 @@ Future<void> _settle(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 100));
 }
 
-/// A click on row 7 shows its pane and sends no `terminal_resize`.
+/// A click on row [row] shows its pane and sends no `terminal_resize`.
 Future<void> _expectSwitchResizesNothing(
   WidgetTester tester,
   AppNotifier app,
-  List<String> resizes,
-) async {
-  final next = app.panes[7];
+  List<String> resizes, {
+  int row = 7,
+}) async {
+  final next = app.panes[row];
   expect(app.paneListSelected, isNot(next));
   resizes.clear();
   await tester.tap(_row(next));
@@ -331,6 +332,35 @@ void main() {
       expect((shown.cols, shown.rows), isNot(before));
       await _expectSwitchResizesNothing(tester, app, resizes);
       _expectShownSize(app);
+      await _unmount(tester, app);
+    },
+  );
+
+  testWidgets(
+    'in a window shorter than a tile a hidden pane waits at the height it is shown at',
+    (tester) async {
+      final resizes = <String>[];
+      final app = _sizedListApp(3, resizes);
+      await _mount(tester, app, size: const Size(1200, 200));
+      await _settle(tester);
+      // The shown pane is drawn as tall as the area, its tile scrolling
+      // under it. Its pty keeps the floor of 12 rows whatever its height;
+      // the pane itself is laid out again only if a switch changes it.
+      void expectShownHeight() {
+        final shown = tester.getSize(_frame(app.paneListSelected!));
+        expect(shown.height, 200);
+        for (final pane in app.panes) {
+          expect(
+            tester.getSize(_frame(pane, offstage: true)),
+            shown,
+            reason: pane.agentId,
+          );
+        }
+      }
+
+      expectShownHeight();
+      await _expectSwitchResizesNothing(tester, app, resizes, row: 0);
+      expectShownHeight();
       await _unmount(tester, app);
     },
   );
