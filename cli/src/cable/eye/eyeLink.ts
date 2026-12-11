@@ -31,8 +31,9 @@ export interface EyeLink {
 /** A hello must come this soon after the open, and once greeted no byte may be missing this long. */
 const SILENCE_MS = 20_000
 const PING_MS = 5_000
-/** The wait after a failed open, doubling to the most while opens keep failing, as the fleet waits on a dropped dial
- *  (`DROP_BACKOFF_MS`, cableFleet.ts): an account Linux keeps off the port was tried and logged every 5 s forever. */
+/** The wait after an open that threw, doubling to the most while opens of the attachment keep failing, as the fleet
+ *  waits on a dropped dial (`DROP_BACKOFF_MS`, cableFleet.ts): an account Linux keeps off the port was tried and logged
+ *  every 5 s forever. The fleet's null waits the least alone. */
 const RETRY_MS = 5_000
 const RETRY_MAX_MS = 60_000
 /** One ESP_LOG line, its line end taken off: printable ASCII alone, so a device's bytes cannot shape the log's lines. */
@@ -86,10 +87,12 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
   let current: Open | null = null
   let opening: Promise<void> | null = null
   let lastOpen: OpenEyePort | null = null
-  let retryAt = 0
-  /** The last wait after a failed open; 0 once an open succeeds. */
+  /** The attachment whose open last came to nothing, and when it is asked again: another is asked at once. */
+  let retry: { port: DialPort; at: number } | null = null
+  /** The last wait after an open that threw; 0 once an open succeeds or another attachment is tried. */
   let retryMs = 0
-  /** The error kinds said since an open last succeeded: a failure that repeats is said once. */
+  /** The error kinds said since an open last succeeded or another attachment was tried: a failure that repeats is said
+   *  once. */
   const openFailuresSaid = new Set<string>()
   let stopped = false
   let aloneSaid = false
@@ -112,9 +115,11 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
     current = o
     const run = (async () => {
       let cable: CablePort | null = null
+      let threw = false
       try {
         cable = await open(port, (chunk) => onData(o, chunk), () => onClosed(o))
       } catch (error) {
+        threw = true
         const kind = errorKind(error)
         if (!openFailuresSaid.has(kind)) deps.log(`[eye] link · open failed (${kind})`)
         openFailuresSaid.add(kind)
@@ -124,12 +129,15 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
         return
       }
       if (!cable) {
-        // Null is the fleet's answer (stopped, USB not this account's, the port held): no timer, the next scan asks.
+        // Null is the fleet's answer (stopped, USB not this account's, the port held): no failure of the open, and said
+        // by the fleet once, so it is asked again in 5 s, as a flash or monitor that lets go gets the Eye back soon. No
+        // timer: the next scan asks.
         current = null
-        retryMs = Math.min(retryMs * 2 || RETRY_MS, RETRY_MAX_MS)
-        retryAt = Date.now() + retryMs
+        if (threw) retryMs = Math.min(retryMs * 2 || RETRY_MS, RETRY_MAX_MS)
+        retry = { port, at: Date.now() + (threw ? retryMs : RETRY_MS) }
         return
       }
+      retry = null
       retryMs = 0
       openFailuresSaid.clear()
       o.cable = cable
@@ -276,7 +284,15 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
       } else {
         aloneSaid = false
       }
-      if (!current && candidates[0] && Date.now() >= retryAt) start(candidates[0], open)
+      const next = candidates[0]
+      if (current || !next) return
+      if (retry && !samePort(retry.port, next)) {
+        // Plugged in again (its group fixed, say): the last attachment's backoff and words are not this one's.
+        retry = null
+        retryMs = 0
+        openFailuresSaid.clear()
+      }
+      if (!retry || Date.now() >= retry.at) start(next, open)
     },
     send(message) {
       const o = current
