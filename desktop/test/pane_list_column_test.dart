@@ -1,6 +1,7 @@
 // The List layout's column (#5144): a row per pane, its name, its mark and
 // one line `<state> · <how long> · <computer>`; ages moved by one shared
 // minute clock; a tap selects and only the handle drags.
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -586,6 +587,41 @@ void main() {
       // A row chosen from elsewhere, far from the one in view.
       app.focusPane(p[10].id, reveal: true);
       await expectInView(p[10], 'focused from elsewhere');
+    },
+  );
+
+  testWidgets(
+    'a row closed elsewhere mid-drag ends the drag, and the next drag works',
+    (tester) async {
+      final (app, p) = _listApp(5);
+      app.focusPane(p[0].id);
+      await _mount(tester, app, clock: MinuteClock(now: DateTime.now));
+      final step =
+          tester.getCenter(_row(p[1])).dy - tester.getCenter(_row(p[0])).dy;
+
+      // The last row up by one, and the first row closes on the way.
+      final gesture = await tester.startGesture(
+        tester.getCenter(_handle(p[4])),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      for (var i = 0; i < 12; i++) {
+        await gesture.moveBy(Offset(0, -(step + 4) / 12));
+        await tester.pump();
+        if (i == 5) {
+          await app.closePane(p[0].id);
+          await tester.pump();
+        }
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(app.panes, [p[1], p[2], p[3], p[4]], reason: 'nothing moved');
+      expect(_row(p[0]), findsNothing);
+
+      await _dragBy(tester, tester.getCenter(_handle(p[4])), -(step + 4));
+      expect(app.panes, [p[1], p[2], p[4], p[3]]);
     },
   );
 
