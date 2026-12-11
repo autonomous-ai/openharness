@@ -117,7 +117,32 @@ static void wall_year_and_month_edges(void) {
     date_is(&l, "Fri 1 Jan");
 }
 
+// The holiday look's window (#5141): 1 to 25 December by the device's local date, at the first and last second of its edges.
+static bool xmas_at(uint32_t epoch_s, int offset_min) {
+    pod_model_reset(&M);
+    pod_model_wall(&M, epoch_s, offset_min, true, 7000);
+    return pod_xmas_on(&M.wall, 7000);
+}
+static void xmas_window(void) {
+    CHECK(!xmas_at(1796083199u, 0));   // 30 Nov 2026 23:59:59
+    CHECK(xmas_at(1796083200u, 0));    // 1 Dec 00:00:00
+    CHECK(xmas_at(1797163200u, 0));    // 13 Dec, mid-December
+    CHECK(xmas_at(1798243199u, 0));    // 25 Dec 23:59:59
+    CHECK(!xmas_at(1798243200u, 0));   // 26 Dec 00:00:00
+    CHECK(!xmas_at(1798761600u, 0));   // 1 Jan 2027
+    // By the local date, not UTC's: 25 Dec 20:00 UTC is 26 Dec 03:00 in Vietnam; 1 Dec 00:00 UTC is still 30 Nov in New York.
+    CHECK(xmas_at(1798228800u, 0) && !xmas_at(1798228800u, 420));
+    CHECK(!xmas_at(1796083200u, -300));
+    // No date yet: the wall clock is unset.
+    pod_model_reset(&M);
+    CHECK(!pod_xmas_on(&M.wall, 7000));
+    // It runs on between `clock` frames: 30 Nov 23:59:59 becomes 1 Dec a second later.
+    pod_model_wall(&M, 1796083199u, 0, true, 7000);
+    CHECK(!pod_xmas_on(&M.wall, 7999) && pod_xmas_on(&M.wall, 8000));
+}
+
 int main(void) {
+    xmas_window();
     wall_unset();
     wall_10_42_wed_9_dec();
     wall_vietnam();
