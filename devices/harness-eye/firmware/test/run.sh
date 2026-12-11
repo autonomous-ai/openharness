@@ -58,9 +58,14 @@ cc "${cflags[@]}" -o "$out/test_cable_frame" "$dial/test/test_cable_frame.c" "$o
 
 for t in "$here"/test_*.c; do
     name="$(basename "$t" .c)"
+    [[ "$name" == test_eye_board_boot ]] && continue
     cc "${cflags[@]}" -o "$out/$name" "$t" "${objs[@]}"
     "$out/$name" "$here/vectors/eye_wire.txt"
 done
+# The board's safe boot alone, over the recording stand-ins of its drivers (host_esp/, ahead of the Pro's).
+cc -I"$here/host_esp" "${cflags[@]}" -Wframe-larger-than=2048 -o "$out/test_eye_board_boot" \
+   "$here/test_eye_board_boot.c" "$fw/main/board/eye_board_boot.c"
+"$out/test_eye_board_boot"
 for t in "$here"/test_*.py; do
     python3 -I "$t"
 done
