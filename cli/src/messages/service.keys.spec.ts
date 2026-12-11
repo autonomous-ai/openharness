@@ -6,6 +6,7 @@ import type { Asker } from '../core/api.js'
 import { TabSessions } from '../gateway/tabKey.js'
 import { b64e, newIdentity } from '../lib/e2ee/core.js'
 import type { RegisteredSession } from '../lib/registry.js'
+import { HarnessGrantStore, writable } from '../sharing/grants.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { ConsentStore } from './consentStore.js'
@@ -239,6 +240,21 @@ describe('harness keys, on the sender\'s computer', () => {
       .toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "api" in your account. harness send lists them.' })
     expect(t.pressKeys).toHaveBeenCalledTimes(1)
     expect(t.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_not_in_tab']])
+  })
+
+  it('a harness shared out to a guest under Can control stays the account\'s: it presses keys and takes them', async () => {
+    // lead is shared to Bob under Can control, as the Share dialog records it in this computer's sharing file
+    // (services/sharing.ts): a harness we share out stays fully ours (docs/plans/2026-12-11-remove-tab-leader-design.md).
+    const grants = new HarnessGrantStore(join(root, 'harness-shares.json'))
+    const grant = grants.invite({ machineId: 'm1', agentId: 'lead', recipientEmail: 'bob@y.io', name: 'lead', engine: 'codex',
+      ownerPublicKey: b64e(newIdentity().pub), expiresAt: '2099-01-01T00:00:00.000Z', permission: 'write' })
+    grants.synced(grant.id)
+    expect(writable(grants.list('m1', 'lead')[0]!)).toBe(true)
+    const t = setup()
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toMatchObject({ state: 'sent' })
+    expect(await t.ask({ action: 'keys', pane: '%2', to: 'lead', keys: ['Enter'] })).toMatchObject({ state: 'sent' })
+    expect(await t.ask(pressOf({ to: { ...lead, name: 'lead-lead' }, engine: 'codex' }), LAPTOP)).toEqual({ state: 'sent' })
+    expect(t.pressKeys.mock.calls).toEqual([['api', ['Enter'], by()], ['lead', ['Enter'], by('codex')], ['lead', ['2', 'Enter'], by('codex')]])
   })
 
   it('a teammate on another of the person\'s machines is asked over the relay', async () => {
