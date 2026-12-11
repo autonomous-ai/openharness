@@ -60,10 +60,10 @@ static const ht_pet_overlay_t *xmas_of(const ht_pet_t *pet, pod_scene_t scene)
     const pod_xmas_pet_t *x = xmas_pet(pet->engine);
     return x ? x->scene[scene] : NULL;
 }
-int pod_pet_xmas_rise(const char *engine, pod_scene_t scene)
+pod_xmas_reach_t pod_pet_xmas_reach(const char *engine, pod_scene_t scene)
 {
     const pod_xmas_pet_t *x = xmas_pet(engine);
-    return x ? x->rise[scene] : 0;
+    return x ? x->reach[scene] : (pod_xmas_reach_t){0, 0};
 }
 
 bool pod_pet_has(const char *engine, pod_scene_t scene)

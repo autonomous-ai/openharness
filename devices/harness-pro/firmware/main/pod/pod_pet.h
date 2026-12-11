@@ -25,17 +25,19 @@ extern const ht_cell_frame_t pod_ask_bubble;
 // ht_pet_overlay_t indexed by the step of the one level the player plays, its `at` from the top-left of that step's frame, in the
 // frame's own px). The player draws it straight after the frame, at the frame's zoom, so it scales and moves with the frame and lies
 // under what the scene draws after it (the juggling balls, the "?" bubble). One more run per scene (pod_pet_runs counts it).
-// `rise`: how many px the art reaches above the top of the ink block (pod_pet_ink_h) at the Agent room's 2x, over the loop.
+// Its reach at the Agent room's 2x, over the loop: `rise`, how many px it goes above the top of the ink block (pod_pet_ink_h); `left`,
+// how many px it goes left of the square's centre column.
 void pod_pet_season(bool xmas);
+typedef struct { int16_t rise, left; } pod_xmas_reach_t;
 typedef struct {
     const char *engine;
     const ht_pet_overlay_t *scene[POD_SCENE_WORK_ALT + 1];   // by pod_scene_t
-    int16_t rise[POD_SCENE_WORK_ALT + 1];
+    pod_xmas_reach_t reach[POD_SCENE_WORK_ALT + 1];
 } pod_xmas_pet_t;
 extern const pod_xmas_pet_t pod_xmas_pets[];
 extern const unsigned pod_xmas_pet_count;
-// The room's `rise` in season (its bubbles clear the hat), 0 out of season or for a pet with no holiday art.
-int pod_pet_xmas_rise(const char *engine, pod_scene_t scene);
+// The room's reach in season (its bubbles clear the hat), {0, 0} out of season or for a pet with no holiday art.
+pod_xmas_reach_t pod_pet_xmas_reach(const char *engine, pod_scene_t scene);
 // Snow, in season, where a pet stands alone on black at 2x (the Agent room, Talk): POD_SNOW_FLAKES white flakes in the 2x square
 // pod_pet_draw_black draws at zoom8 16 (x - side / 2, y - side / 2, 2 * side), drawn before the pet so the pet covers them. A fixed set
 // from the clock that loops; it moves on the 66 ms beat, and pod_pet_snow_next_ms says when (UINT32_MAX out of season: no flakes).

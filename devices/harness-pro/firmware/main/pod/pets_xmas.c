@@ -98,8 +98,8 @@ static const int16_t xmas_codex_send_at[15][2] = {{64,-84},{64,-84},{70,-78},{64
 static const ht_pet_overlay_t xmas_codex_send = {xmas_codex_frames,xmas_codex_send_loop,xmas_codex_send_at};
 const pod_xmas_pet_t pod_xmas_pets[2] = {
     {"claude", {[POD_SCENE_REST] = &xmas_claude_rest, [POD_SCENE_WORK] = &xmas_claude_work, [POD_SCENE_ASK] = &xmas_claude_ask, [POD_SCENE_RELAX] = &xmas_claude_relax, [POD_SCENE_LISTEN] = &xmas_claude_listen, [POD_SCENE_SEND] = &xmas_claude_send, [POD_SCENE_WORK_ALT] = &xmas_claude_work_alt},
-     {[POD_SCENE_REST] = 130, [POD_SCENE_WORK] = 0, [POD_SCENE_ASK] = 66, [POD_SCENE_RELAX] = 0, [POD_SCENE_LISTEN] = 112, [POD_SCENE_SEND] = 66, [POD_SCENE_WORK_ALT] = 14}},
+     {[POD_SCENE_REST] = {130, 79}, [POD_SCENE_WORK] = {0, 147}, [POD_SCENE_ASK] = {66, 68}, [POD_SCENE_RELAX] = {0, 68}, [POD_SCENE_LISTEN] = {112, 98}, [POD_SCENE_SEND] = {66, 162}, [POD_SCENE_WORK_ALT] = {14, 229}}},
     {"codex", {[POD_SCENE_REST] = &xmas_codex_rest, [POD_SCENE_WORK] = &xmas_codex_work, [POD_SCENE_ASK] = &xmas_codex_ask, [POD_SCENE_RELAX] = &xmas_codex_relax, [POD_SCENE_LISTEN] = &xmas_codex_listen, [POD_SCENE_SEND] = &xmas_codex_send, [POD_SCENE_WORK_ALT] = &xmas_codex_work},
-     {[POD_SCENE_REST] = 68, [POD_SCENE_WORK] = 96, [POD_SCENE_ASK] = 84, [POD_SCENE_RELAX] = 96, [POD_SCENE_LISTEN] = 90, [POD_SCENE_SEND] = 7, [POD_SCENE_WORK_ALT] = 96}}
+     {[POD_SCENE_REST] = {68, 41}, [POD_SCENE_WORK] = {96, 76}, [POD_SCENE_ASK] = {84, 47}, [POD_SCENE_RELAX] = {96, 92}, [POD_SCENE_LISTEN] = {90, 97}, [POD_SCENE_SEND] = {7, 97}, [POD_SCENE_WORK_ALT] = {96, 76}}}
 };
 const unsigned pod_xmas_pet_count = 2;

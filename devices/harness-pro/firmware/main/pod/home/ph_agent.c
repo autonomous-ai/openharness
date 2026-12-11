@@ -32,17 +32,26 @@ int ph_room_pet(ht_scene_t *s, const pod_model_t *m, const pod_agent_t *a, pod_s
     int cy = foot - h / 2;
     pod_pet_snow(s, cx - side / 2, cy - side / 2, side, now_ms);   // in season: under the pet
     pod_pet_draw_black(s, cx - side / 2, cy - side / 2, side, a->engine, scene, now_ms, started_ms, 16);   // the room is black: no warm rim (#4912)
-    return foot - h - pod_pet_xmas_rise(a->engine, scene);   // in season the hat's top
+    return foot - h - pod_pet_xmas_reach(a->engine, scene).rise;   // in season the hat's top
 }
 
-// A thought bubble whose bottom sits above the head at (hx, head_top), with its two dots trailing to it.
-static void thought(ht_scene_t *s, const char *text, const ht_pro_font_t *font, int bx, int w, int max_rows, int hx, int head_top)
+// A thought bubble whose bottom sits above the head at (hx, head_top), with its two dots trailing to it. `hat`: in season, the holiday
+// art's reach ({0, 0} for none). Where it rises over the ink block, head_top is its top: a bubble held at the top of the glass whose dots
+// would land on it is one row (cut with the ellipsis), and if its dots still would, they trail beside it. Out of season nothing changes.
+static void thought(ht_scene_t *s, const char *text, const ht_pro_font_t *font, int bx, int w, int max_rows, int hx, int head_top, pod_xmas_reach_t hat)
 {
+    const int hat_left = hat.rise > 0 ? hat.left : 0;   // a hat inside the ink block (Claude's toque) is where today's art was
     int h_est = ph_bubble_height(font, w, text, max_rows, false);   // placed by the bubble's own wrapping
     int by = head_top - 90 - h_est;
+    if (hat_left && max_rows > 1 && (by < BUBBLE_TOP ? BUBBLE_TOP : by) + h_est + 56 > head_top) {   // with its dots, onto the hat
+        max_rows = 1;
+        h_est = ph_bubble_height(font, w, text, max_rows, false);
+        by = head_top - 90 - h_est;
+    }
     if (by < BUBBLE_TOP) by = BUBBLE_TOP;
     int h = ph_bubble(s, PH_THOUGHT, bx, by, w, 0, -1, font, text, max_rows, NULL);
     int dx = hx - 60 < bx + w - 60 ? hx - 60 : bx + w - 60;
+    if (hat_left && by + h + 56 > head_top && dx > hx - hat_left - 40) dx = hx - hat_left - 40;   // the dots' 56 px would reach the hat
     if (dx < bx + 40) dx = bx + 40;
     ph_thought_dots(s, dx, by + h + 22, dx + 22, by + h + 48);
 }
@@ -83,7 +92,7 @@ void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t 
         capitalise(verb, sizeof verb, a->verb[0] ? a->verb : "Working");
         pod_fmt_elapsed(t, sizeof t, pod_agent_secs(a, now_ms));
         snprintf(line, sizeof line, "%s" ELL " %s", verb, t);
-        thought(s, a->activity[0] ? a->activity : verb, &ph_sb_32, 40, 560, 2, cx, top);
+        thought(s, a->activity[0] ? a->activity : verb, &ph_sb_32, 40, 560, 2, cx, top, pod_pet_xmas_reach(a->engine, scene));
         int w = ht_pro_width(&ph_sb_34, line);
         ph_text(s, (POD_W - w) / 2, STATUS_CY, w + 2, &ph_sb_34, PH_ROOM_GREEN, line);
         return;
@@ -97,8 +106,9 @@ void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t 
     }
     const int cx = 360, foot = 566;
     int top = ph_room_pet(s, m, a, scene, cx, foot, now_ms, 0);
-    if (st == POD_OFFLINE) thought(s, "My machine is offline.", &ph_sb_32, 60, 480, 2, cx, top);
-    else thought(s, "z z z", &ph_sb_32, 120, 190, 1, cx, top);
+    const pod_xmas_reach_t hat = pod_pet_xmas_reach(a->engine, scene);
+    if (st == POD_OFFLINE) thought(s, "My machine is offline.", &ph_sb_32, 60, 480, 2, cx, top, hat);
+    else thought(s, "z z z", &ph_sb_32, 120, 190, 1, cx, top, hat);
 }
 
 // An idle agent with a recap is a RECAP frame (pod_model_opens_on_recap); if a render comes before the nav's flip, it draws the recap, never a room.
