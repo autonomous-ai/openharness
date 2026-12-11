@@ -17,13 +17,11 @@ import { WORKSPACES_OFF } from '../core/api.js'
 import { env } from '../config/env.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
 
+// The clock a write checks its deadline on, held too (beforeEach holds the deadline's timer); a registry image sync
+// stands in for a loaded disk.
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
 const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
-// A loaded runner's disk (#5240): a registry image sync outlives every real wait, the write deadline too.
-const disk = vi.hoisted(() => ({ held: undefined as undefined | { deadlines(): number, expire(): void } }))
-vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original, { afterSync: async () => {
-  if (disk.held?.deadlines()) disk.held.expire()
-} }))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
 
 let root: string, session: RegisteredSession, stopped: StoppedAgentStore, checkpoints: SessionCheckpointStore
 let service: PurgeAgentService, target: Omit<PurgeRequest, 'mode'>, now: number
@@ -35,7 +33,9 @@ let eraseFirst = vi.fn<(session: RegisteredSession) => Promise<void>>()
 let workspaces: PurgeDeps['worktrees']
 let restarting = false
 beforeEach(async () => {
-  disk.held = deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS)
+  // A write the disk stalls fails by design (the product's 5 s deadline); no case here means it to, so the deadline is
+  // held off the host's clock: a loaded runner expired one, #5240.
+  deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS)
   // The temp folder as git and the review name it: a runner's TEMP can be 8.3 (RUNNER~1), which JS realpathSync keeps.
   root = realpathSync.native(mkdtempSync(join(tmpdir(), 'harness-purge-')))
   const codexHome = join(root, 'profile'), cwd = join(root, 'project')
