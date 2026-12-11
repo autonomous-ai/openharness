@@ -4783,8 +4783,40 @@ static void xmas_thought_clears_the_hat(void) {
     pod_model_reset(&U.model);
 }
 
+// The holiday look is Claude's and Codex's: a Muse room and Muse's Talk in December are today's runs and wake, with no snow.
+static void xmas_not_muse(void) {
+    static ht_scene_t today[40];
+    static uint32_t wake[40];
+    for (int x = 0; x < 2; x++) {
+        memset(&U, 0, sizeof U);
+        pod_ui_init(&U);
+        pod_model_reset(&U.model);
+        pod_model_agent(&U.model, "m1", "Muse", "muse", "mac");
+        pod_model_agents_end(&U.model);
+        static const char *ids[] = {"m1"};
+        const char *const *tabs[1] = {ids};
+        uint8_t cnt[1] = {1};
+        cable_swarm_t it[1] = {{"s1", "Build", 1, 1}};
+        pod_model_swarms(&U.model, it, tabs, cnt, 1, "s1", NULL, 0);
+        U.model.linked = true;
+        to_agent(0, 0);
+        pod_model_wall(&U.model, x ? 1797163200u : 1798761600u, 0, true, 2000);   // 13 Dec 2026, or 1 Jan 2027
+        for (int k = 0; k < 40; k++) {
+            const uint32_t t = 2000 + (uint32_t)k * 97;
+            if (k == 20) act(POD_A_TALK, 0);   // Muse's Talk
+            render(t);
+            if (!x) { today[k] = S; wake[k] = pod_view_next_ms(&U.nav, &U.model, t); continue; }
+            if (S.count != today[k].count) fprintf(stderr, "muse k %d: %d runs, today %d\n", k, S.count, today[k].count);
+            CHECK(S.count == today[k].count && !memcmp(S.runs, today[k].runs, sizeof S.runs[0] * (size_t)S.count));
+            CHECK(pod_view_next_ms(&U.nav, &U.model, t) == wake[k] && flakes() == 0);
+        }
+    }
+    pod_model_reset(&U.model);
+}
+
 int main(void) {
     xmas_by_the_wall();
+    xmas_not_muse();
     xmas_thought_clears_the_hat();
     notify_while_looking();
     overview_pages();
