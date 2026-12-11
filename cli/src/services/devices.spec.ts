@@ -13324,20 +13324,64 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(ends()).toEqual(['[device] notice · clarify'])
         })
 
-        it('still queued after 20 s is taken back, the dial says it is busy, and the card stays', async () => {
-          const { listener, core, delivered, tell } = paneRig()
-          const id = ring(listener, ASK, 's-h1')
+        // #4859 took back a delivery the core still held at 20 s and the dial said "web is busy": a second busy check on top
+        // of the core's delivery, which types into a working agent's turn or holds the words and types them once (#5173).
+        it.each(['claude', 'codex'])('a Reply to a working %s the core holds is answered queued, never taken back nor busy, and the card goes', async (engine) => {
+          const { listener, core, tell } = paneRig({}, engine)
+          const id = ring(listener, ASK, 's-h1', engine)
           const sent = speak(id, 'h1')
-          const [, , deliveryId] = delivered()!
-          await vi.advanceTimersByTimeAsync(19_999)
+          tell('queued')
+          // Past the 20 s at which #4859 took it back.
+          await vi.advanceTimersByTimeAsync(30_000)
           expect(core.turns.cancelDelivery).not.toHaveBeenCalled()
-          await vi.advanceTimersByTimeAsync(1)
-          expect(vi.mocked(core.turns.cancelDelivery).mock.calls).toEqual([[deliveryId]])
-          tell('rejected', 'cancelled')
-          expect(await sent).toEqual({ ok: false, message: 'web is busy. Say it when it is done.' })
-          expect(left(listener, 's-h1')).toEqual([ASK])
-          expect(rows()).toEqual([expect.objectContaining({ id, act: 'vc' })])
-          expect(logs).toContain('[device] pane words · busy')
+          expect(await sent).toEqual({ ok: true })
+          expect(core.turns.deliver).toHaveBeenCalledOnce()
+          expect(left(listener, 's-h1', engine)).toEqual([])
+          expect(logs).toContain('[device] pane words · queued')
+          expect(logs).not.toContain('[device] pane words · busy')
+        })
+
+        // One press delivers once: a retry of the same request is answered as the first (cableSession.ts `clarifies`), and a
+        // press once its card went is answered elsewhere (cable/replySends.ts), with nothing delivered again.
+        it.each(['claude', 'codex'])('Clarify to a working %s the core holds is answered queued, and a retried press delivers nothing more', async (engine) => {
+          const { listener, core, delivered, tell } = paneRig({}, engine)
+          await plugged([NEEDS], async ([dial]) => {
+            const id = ring(listener, ASK, 's-h1', engine)
+            await eventually(() => expect(items(framed(dial, 'needs').at(-1))).toEqual([expect.objectContaining({ id, act: 'vc' })]))
+            dial.say({ t: 'clarify', id, requestId: 'press-1' })
+            await eventually(() => expect(delivered()).toEqual(['h1', clarify(id, ASK), DIAL_ID]))
+            tell('queued')
+            await vi.advanceTimersByTimeAsync(30_000)
+            await eventually(() => expect(framed(dial, 'clarify.result')).toEqual([{ t: 'clarify.result', id, requestId: 'press-1', ok: true }]))
+            dial.say({ t: 'clarify', id, requestId: 'press-1' })
+            dial.say({ t: 'clarify', id, requestId: 'press-2' })
+            await eventually(() => expect(framed(dial, 'clarify.result')).toEqual([
+              { t: 'clarify.result', id, requestId: 'press-1', ok: true },
+              { t: 'clarify.result', id, requestId: 'press-1', ok: true },
+              { t: 'clarify.result', id, requestId: 'press-2', ok: false, message: 'Answered elsewhere.' },
+            ]))
+          })
+          expect(core.turns.deliver).toHaveBeenCalledOnce()
+          expect(core.turns.cancelDelivery).not.toHaveBeenCalled()
+          expect(left(listener, 's-h1', engine)).toEqual([])
+          expect(logs).not.toContain('[device] pane words · busy')
+        })
+
+        // As any voice to a working agent (#4605): held by the core, never refused as busy.
+        it('plain voice to it with a card on the dials that the core holds is queued, never busy', async () => {
+          const { listener, core, delivered, tell } = paneRig({ transcribe: async () => 'run the tests' })
+          await plugged([NEEDS], async ([dial]) => {
+            ring(listener, ASK, 's-h1')
+            dial.voice({ agentId: 'h1' })
+            await eventually(() => expect(delivered()).toEqual(['h1', 'run the tests', DIAL_ID]))
+            tell('queued')
+            await vi.advanceTimersByTimeAsync(30_000)
+            await eventually(() => expect(framed(dial, 'voice.transcript')).toEqual([expect.objectContaining({ agentId: 'h1' })]))
+            expect(framed(dial, 'voice.error')).toEqual([])
+          })
+          expect(core.turns.deliver).toHaveBeenCalledOnce()
+          expect(core.turns.cancelDelivery).not.toHaveBeenCalled()
+          expect(logs).toContain('[device] pane words · queued')
         })
 
         it.each<[string, TurnDelivery['state'], string | undefined, string]>([
