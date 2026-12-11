@@ -67,6 +67,7 @@ static EXT_RAM_BSS_ATTR eye_actions_t s_acts;
 static eye_event_t s_ev;
 static EXT_RAM_BSS_ATTR ht_scene_t s_scene[2];   // the one on the glass and the next, swapped at each draw
 static int s_on_glass = -1;                      // none yet: the first draw pushes the whole glass
+static bool s_red;                               // the LED is red
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -89,6 +90,11 @@ static void execute(uint32_t now)
         const eye_action_t *a = &s_acts.a[i];
         switch (a->kind) {
         case EYE_ACT_LED:
+            // eye_link_send returns once its bytes are in the UART's buffer, so a capture's last slice and end line
+            // may still be leaving. The LED leaves red before the dot on every way out of a capture, so the wire is
+            // drained here, once per capture, never per slice.
+            if (s_red && a->led != EYE_LED_RED) eye_link_drain();
+            s_red = a->led == EYE_LED_RED;
             eye_board_led(a->led == EYE_LED_RED ? LED_LEVEL : 0, a->led == EYE_LED_GREEN ? LED_LEVEL : 0, 0);
             break;
         case EYE_ACT_DRAW:

@@ -2,6 +2,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cable_frame.h"
@@ -35,6 +36,9 @@ static const char *TAG = "eye";
 // A log line waits for the lock past the longest send (a slice behind a full TX ring, about 180 ms), so a line is lost
 // only when the link is wedged, and no task's log waits longer than this.
 #define LOG_WAIT_MS 250
+// The TX buffer at the line rate: 16 KiB at 921600 8N1 leaves in about 180 ms, and a writer holding the driver's lock
+// adds at most one frame. Past this the UART is not moving at all.
+#define DRAIN_MS 500
 // The frame callback parses JSON here (cJSON, its depth bounded to 12 by the guard).
 #define READER_STACK 6144
 
@@ -140,6 +144,15 @@ void eye_link_send(uint8_t type, const uint8_t *data, size_t len)
     xSemaphoreGive(s_tx);
     // A payload over the envelope's cap is a bug on this side; the host could only see it as noise.
     if (!sent) ESP_LOGE(TAG, "eye link too big n=%u", (unsigned)len);
+}
+
+void eye_link_drain(void)
+{
+    if (uart_wait_tx_done(PORT, pdMS_TO_TICKS(DRAIN_MS)) == ESP_OK) return;
+    // A wire that does not drain cannot be let go of with the ask's bytes in it: the signal would go off while they may
+    // still leave. The reboot drops them unsent, and only then is the LED off.
+    ESP_LOGE(TAG, "eye link stuck");
+    abort();
 }
 
 void eye_link_log(const char *line)

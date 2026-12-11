@@ -64,6 +64,8 @@ typedef struct { uint8_t n; eye_action_t a[EYE_ACTIONS_MAX]; } eye_actions_t;
 //   listen can end before its first chunk, so its owner frees it, not the machine.
 // - FREE frees a buffer the camera handed over in EV_FRAME.
 // - After a batch that held SEND_IMG, the loop steps EV_SENT itself.
+// - LED leaving red returns only once every byte sent before it has left the wire: the ask's data is out before the
+//   signal goes off.
 
 typedef enum { EYE_IDLE, EYE_AIM, EYE_LOOK_WARMING, EYE_LOOK_SAMPLING, EYE_LOOK_SENDING, EYE_LISTENING } eye_capture_t;
 

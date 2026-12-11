@@ -13,5 +13,8 @@ void eye_link_init(eye_post_fn post);
 // One frame, under the TX lock. Waits for room in the TX buffer: the UART drains at its line rate whether or not the
 // host reads, so the wait is bounded by the bytes ahead of it.
 void eye_link_send(uint8_t type, const uint8_t *data, size_t len);
+// Returns once every byte written so far has left the wire (the TX buffer and the FIFO empty). Bounded at 500 ms,
+// where 16 KiB takes about 180 ms: past it the UART is wedged, so it logs `eye link stuck` and aborts.
+void eye_link_drain(void);
 // eye_log_line, then a CABLE_TYPE_LOG frame (the machine's LOG action).
 void eye_link_log(const char *line);

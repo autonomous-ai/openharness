@@ -85,5 +85,5 @@ The device layer's, each with `ESP_LOG`'s prefix (`E (<ms>) eye: `):
 - `eye cam fail <ready|sample|nomem|preview|size|decode|encode>`, `eye cam stuck`
 - `eye mic fail <nomem|clock|codec|read|clock off>`, `eye mic lost <n>`, `eye mic stuck`
 - `eye store fail <init|open|read|write> err=<n>`
-- `eye queue full n=<total>`, at most once per 10 s; `eye link too big n=<bytes>`; `eye stdio fail`
+- `eye queue full n=<total>`, at most once per 10 s; `eye link too big n=<bytes>`, `eye link stuck`; `eye stdio fail`
 - `eye board himax on fail`, `eye board himax off fail`, `eye panel nomem`, `eye panel timeout`
