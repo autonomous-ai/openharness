@@ -386,8 +386,8 @@ def run(root, base, out, err):
         major = re.fullmatch(r"v(\d+)\.\d+\.\d+", version)
         if not major or int(major[1]) not in CLI_NODE_MAJORS:
             return refuse(err, f"node {version[:40] or 'with no version'} at {node} is not Node"
-                               f" {' or '.join(map(str, CLI_NODE_MAJORS))}, which CI"
-                               " runs the CLI on; put the pinned Node's bin first on PATH")
+                               f" {' or '.join(map(str, CLI_NODE_MAJORS))}, which the CLI's"
+                               " checks run on; put the pinned Node's bin first on PATH")
     failures, receipts = [], []
     for name in names:
         command, cwd = run_command(name), CHECKS[name]["cwd"]

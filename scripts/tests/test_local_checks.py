@@ -624,8 +624,8 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         node = self.node_bin / "node"
         self.node("v26.8.1")
         self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
-                         (1, "", f"Local checks not run: node v26.8.1 at {node} is not Node 22 or 24, which CI runs"
-                                 " the CLI on; put the pinned Node's bin first on PATH.\n"))
+                         (1, "", f"Local checks not run: node v26.8.1 at {node} is not Node 22 or 24, which the"
+                                 " CLI's checks run on; put the pinned Node's bin first on PATH.\n"))
         self.assertFalse(self.marker.exists())
         for version in ("v22.23.5", "v24.22.2"):
             with self.subTest(version=version):
@@ -822,7 +822,7 @@ class BaselineGrowthTests(GitFixture, FakeNode, unittest.TestCase):
         self.addCleanup(outside.cleanup)
         self.marker = Path(outside.name) / "marker"
         self.put_node_first(Path(outside.name) / "node-bin")
-        self.table ={"cli-core": dict(fake(f'mark "{self.marker}"'), paths=(BASELINE,))}
+        self.table = {"cli-core": dict(fake(f'mark "{self.marker}"'), paths=(BASELINE,))}
 
     def run_with(self, entries=None, text=None, base=None):
         self.write(BASELINE, text if text is not None else baseline(entries))
