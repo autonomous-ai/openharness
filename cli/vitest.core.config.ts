@@ -15,6 +15,8 @@ const { specs, files, thresholds, baseline } = coreGate(cliDir)
 export default defineConfig({
   test: {
     ...base.test,
+    // First, so a stale spec list fails the run before the others set anything up.
+    globalSetup: ['./src/testing/coreSpecsCurrent.ts', ...[base.test?.globalSetup ?? []].flat()],
     include: ['src/core/**/*.spec.ts', 'src/services/**/*.spec.ts', ...specs],
     // `default` stays: its summary is the passed count a receipt reads. The gate's reporter writes only in onCoverage,
     // which vitest calls before that summary, whatever the order here.
