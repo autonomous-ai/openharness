@@ -16,7 +16,7 @@ sys.pycache_prefix = tempfile.mkdtemp()
 sys.dont_write_bytecode = True
 atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 
-spec =importlib.util.spec_from_file_location("ci_evidence", Path(__file__).with_name("record-ci-validation.py"))
+spec = importlib.util.spec_from_file_location("ci_evidence", Path(__file__).with_name("record-ci-validation.py"))
 ci = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci)
 

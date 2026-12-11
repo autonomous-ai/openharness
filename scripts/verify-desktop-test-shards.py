@@ -15,7 +15,7 @@ sys.pycache_prefix = tempfile.mkdtemp()
 sys.dont_write_bytecode = True
 atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 
-spec =importlib.util.spec_from_file_location("desktop_tests", Path(__file__).with_name("test-desktop.py"))
+spec = importlib.util.spec_from_file_location("desktop_tests", Path(__file__).with_name("test-desktop.py"))
 driver = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(driver)
 PLATFORMS = {"ubuntu-22.04": "linux", "macos-15": "darwin"}

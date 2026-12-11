@@ -23,7 +23,7 @@ sys.pycache_prefix = tempfile.mkdtemp()
 sys.dont_write_bytecode = True
 atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 
-SPEC =importlib.util.spec_from_file_location("validate_change", Path(__file__).with_name("validate-change.py"))
+SPEC = importlib.util.spec_from_file_location("validate_change", Path(__file__).with_name("validate-change.py"))
 validation = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(validation)
 
