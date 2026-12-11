@@ -115,7 +115,7 @@ ALSO.update({path: "cross-read-scan" for path in ("scripts/ci-plan.py", "scripts
 # The planner itself keeps its own selection (ALSO: the cross-read scan; PR_READS: windows-e2e, the CLI suite for
 # ci-plan.py and desktop for record-ci-validation.py; plus select()) rather than every suite's: how main's planner
 # judges every PR is handled apart, and a change to these files already needs two reviews.
-PLANNER_FILES = frozenset({"scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py"})
+PLANNER_FILES = frozenset({"scripts/ci-plan.py", "scripts/local-checks.py"})
 # Narrower directories that add a suite on top of their component's (the ESP32 builds and golden screens).
 SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max", "devices/harness-eye/": "eye"}
 
@@ -639,9 +639,8 @@ PR_READS = {
                 "device-app/src-tauri/tauri.conf.json", "mobile/lib/e2ee/relay_session_crypto.dart",
                 "mobile/lib/p2p/terminal_p2p_link.dart", "mobile/lib/p2p/terminal_p2p_plugin.dart",
                 "mobile/lib/p2p/terminal_p2p_policy.dart", "mobile/lib/ws/relay_codec.dart",
-                "mobile/lib/ws/terminal_transport_plugin.dart", "mobile/pubspec.lock",
-                # desktop-tests checks its sparse checkout against the source inputs it declares.
-                "scripts/record-ci-validation.py", "store/", "tests/fixtures/shared-pane-layouts.json",
+                "mobile/lib/ws/terminal_transport_plugin.dart", "mobile/pubspec.lock", "store/",
+                "tests/fixtures/shared-pane-layouts.json",
                 # device_app_launcher_test.dart holds the app-list entry Desktop writes to the vectors.
                 "tests/fixtures/app-list-entry-vectors.json",
                 "website/scripts/harness-web-assets.mjs", "website/scripts/precompress.mjs"),
@@ -678,7 +677,7 @@ PR_READS = {
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
                 "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
                 "tests/fixtures/app-list-entry-vectors.json"),
-    # windows.yml loads ci-plan.py, and with it the other two, for its spec list: x64 alone, as none is Windows-only.
+    # windows.yml loads ci-plan.py, and with it local-checks.py, for its spec list: x64 alone, neither is Windows-only.
     "windows-e2e": tuple(sorted(PLANNER_FILES)),
 }
 # Folders inside a suite's own component that its PR jobs never read: the CLI's typecheck and unit
