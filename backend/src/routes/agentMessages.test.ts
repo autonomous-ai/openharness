@@ -58,6 +58,16 @@ describe('Agent Messages per tab', () => {
     ] })
   })
 
+  it('a harness shared in from another account, placed in an own desk tab, is never listed', async () => {
+    // Guard (Ken, 2026-12-11, #5165): mB is the sharing account's machine, never this account's, so its harness is in
+    // no note, list or count on the account's computers.
+    mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 9, tabs: [{ id: 'app', name: 'App', nameIsCustom: true,
+      panes: [{ machineId: 'mB', agentId: 'incoming' }, { machineId: 'm1', agentId: 'lead' }] }] })
+    const data = (await read()).json().data
+    expect(data.tabs.find((t: { id: string }) => t.id === 'app').panes).toEqual([{ machineId: 'm1', agentId: 'lead' }])
+    expect(data.machines.map((m: { machineId: string }) => m.machineId)).not.toContain('mB')
+  })
+
   it('reads each tab\'s own flag, and never another account\'s record', async () => {
     mocks.prisma.agentMessageTab.findMany.mockResolvedValue([
       { userId: 'owner', tabId: 'app', enabled: true },

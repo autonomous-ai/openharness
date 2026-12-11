@@ -203,14 +203,16 @@ function setup(over: Setup = {}) {
     account: { backend, onNotice: (listener) => { notices.add(listener); return () => notices.delete(listener) }, ...shared },
   })
   const inboxRoot = join(root, `inbox-${machineId}`)
-  const service = startAgentMessages(core, { stateDir, inboxRoot, receivedRoot: join(root, `received-${machineId}`), rpc, openLine, now: () => clock,
+  /** The core's door for keys pressed here. */
+  const door = vi.fn(async (_agentId: string, _keys: string[], _by: { engine: string; deadlineMs: number }): Promise<Record<string, unknown>> => ({ ok: true }))
+  const service = startAgentMessages(core, { stateDir, inboxRoot, receivedRoot: join(root, `received-${machineId}`), rpc, openLine, pressKeys: door, now: () => clock,
     watchSetting: () => () => {}, project: async () => null, tasks: async () => { throw new MessageError('GH_MISSING', 'No gh runs in a test.') } })
   const ask = (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
   /** What became of a message for one recipient, as this computer's log keeps it. */
   const status = async (messageId: string, agentId: string) => ((await ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>)
     .find((m) => m.id === messageId)?.statuses.find((s) => s.agentId === agentId)
   return {
-    service, ask, status, delivered, rpcCalls, tabs, machines, old,
+    service, ask, status, delivered, rpcCalls, tabs, machines, old, door,
     /** The measures this computer counted, in order. */
     counted: () => count.mock.calls.map(([metric]) => metric as string),
     inbox: new PaneInbox(inboxRoot),
@@ -1397,6 +1399,48 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     expect(await list('%1')).toBe([LIST, '  "app" (yours): api-api, bob/web-b0b0', '  "web": builder-buil, docs-docs'].join('\n'))
     expect(await list('%3')).toBe([LIST, '  "web" (yours): builder-buil', '  "app": lead-lead, api-api'].join('\n'))
     t.service.stop()
+  })
+})
+
+describe('a harness shared in from another account, placed in one of the account\'s tabs, is invisible both ways (Ken, 2026-12-11)', () => {
+  // Bob's `incoming`, on his machine mB, shared with this account (Can control) and placed in `app` beside lead and api.
+  // The backend lists only the account's machines' panes (backend routes/agentMessages.test.ts), so the tabs here are
+  // as it lists them: `incoming` is absent. Only the person types into it.
+  const THEIRS_PANE: Member = { machineId: 'mB', agentId: 'incoming' }
+  const BOB_MAC: Asker = { local: false, owner: false, guest: 'bob@example.com', machine: { machineId: 'mB', label: 'bob-mac' } }
+  const FROM_THEIRS = { ...THEIRS_PANE, name: 'incoming-inco', engine: 'claude', machine: 'bob-mac' }
+  const unknown = { error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "incoming" in your account. harness send lists them.' }
+
+  it('it is in no note, list or count, and no send, show or keys reach it', async () => {
+    const t = setup()
+    const roster = String((await t.ask({ action: 'send', pane: '%1' })).roster)
+    expect(roster).not.toContain('incoming')
+    expect(roster).not.toContain('mB')
+    expect(roster).toMatch(/^2 more in other tabs: `harness send` lists them\.$/m)
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'incoming', text: 'x' })).toEqual(unknown)
+    expect(await t.ask({ action: 'resolve', name: 'incoming' })).toEqual(unknown)
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'incoming', keys: ['Enter'] })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
+    expect(t.asked('deliver')).toEqual([])
+    expect(t.asked('press_keys')).toEqual([])
+    expect(t.door).not.toHaveBeenCalled()
+  })
+
+  it('nothing from it reaches the account: its owner\'s computer is no owner here, and as a relayed computer it is not the account\'s', async () => {
+    const t = setup()
+    const message = handed({ id: 'm0000a09', from: FROM_THEIRS, to: [{ ...lead, name: 'lead-lead' }] })
+    const keys = { action: 'press_keys', id: 'm0000b09', from: FROM_THEIRS, to: { ...lead, name: 'lead-lead' }, keys: ['Enter'], engine: 'codex' }
+    const owner = { error: 'OWNER_REQUIRED', detail: 'Agent Messages answer only the owner.' }
+    expect(await t.ask({ action: 'deliver', message }, BOB_MAC)).toEqual(owner)
+    expect(await t.ask(keys, BOB_MAC)).toEqual(owner)
+    expect(await t.ask({ action: 'who', agentIds: ['lead'] }, BOB_MAC)).toEqual(owner)
+    const bobRelayed = relayed('mB', 'bob-mac')
+    // A computer the account does not list sends from no tab here: each recipient fails, and nothing is kept.
+    expect(await t.ask({ action: 'deliver', message }, bobRelayed))
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'lead', state: 'failed', reason: 'it is in no tab the sender reaches' })] })
+    expect((await t.ask({ action: 'history' })).messages).toEqual([])
+    expect(await t.ask(keys, bobRelayed)).toMatchObject({ error: 'NOT_IN_ACCOUNT' })
+    expect(t.delivered).toEqual([])
+    expect(t.door).not.toHaveBeenCalled()
   })
 })
 
