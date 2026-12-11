@@ -15,8 +15,9 @@ import { createWriteStream } from 'node:fs'
 import { mkdir, writeFile, readFile, realpath } from 'node:fs/promises'
 import { resolve, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { userInfo } from 'node:os'
 import { createRequire } from 'node:module'
-import { randomUUID, createHash } from 'node:crypto'
+import { randomUUID, randomBytes, createHash } from 'node:crypto'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const require = createRequire(join(repo, 'cli/package.json'))
@@ -25,10 +26,19 @@ const { tsImport } = require('tsx/esm/api')
 const exec = promisify(execFile)
 const options = Object.fromEntries(process.argv.slice(2).map(value => {
   const equal = value.indexOf('=')
-  assert(equal > 2, 'Use --root=NEW_DIRECTORY --tmux=ABSOLUTE_BINARY [--terminals=10]')
+  assert(equal > 2, 'Use --root=NEW_DIRECTORY --tmux=ABSOLUTE_BINARY [--terminals=10] [--typing-trace=1] [--core-perf=1]')
   return [value.slice(2, equal), value.slice(equal + 1)]
 }))
-assert(Object.keys(options).every(key => ['root', 'tmux', 'terminals', 'bundle'].includes(key)), 'Unknown option')
+assert(Object.keys(options).every(key => ['root', 'tmux', 'terminals', 'bundle', 'typing-trace', 'core-perf'].includes(key)), 'Unknown option')
+assert([undefined, '1'].includes(options['typing-trace']), 'Use --typing-trace=1 or leave it out')
+const typingTrace = options['typing-trace'] === '1'
+assert([undefined, '1'].includes(options['core-perf']), 'Use --core-perf=1 or leave it out')
+// The core's CPU and event loop, through the test-only preload the E2E suites use (cli/e2e/harness/corePerf.cjs):
+// it runs only in the process started with `__run` and answers on a loopback port with this run's token.
+// The policy below lets the sandboxed core read it where it is and listen on loopback.
+const corePerf = options['core-perf'] === '1'
+const corePerfPreload = join(repo, 'cli/e2e/harness/corePerf.cjs')
+assert(!corePerf || !/[\s"'\\]/.test(corePerfPreload), 'NODE_OPTIONS loads the core probe: use a checkout path without spaces or quotes')
 assert(process.platform === 'darwin', 'This fixture requires the macOS isolation policy')
 const root = resolve(options.root ?? '')
 assert(root.startsWith('/private/tmp/harness-connected-') && dirname(root) === '/private/tmp', 'Use a fresh /private/tmp/harness-connected-NAME root')
@@ -53,7 +63,14 @@ const policy = join(root, 'isolation.sb')
 // macOS refuses to launch setuid /bin/ps inside an inherited sandbox. Production
 // discovery needs this fixed, read-only program; grant it the same narrow exec
 // exception used by Apple's sandbox profiles for system inspection tools.
-await writeFile(policy, `(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* (subpath ${JSON.stringify(root)}) (literal "/dev/null") (regex #"^/dev/(ptmx|ttys[0-9]+|tty|fd/[0-9]+)$"))\n(deny network-outbound)\n(allow network-outbound (remote ip "localhost:*") (remote unix-socket (subpath ${JSON.stringify(root)})))\n(allow process-exec (with no-sandbox) (literal "/bin/ps"))\n`, { mode: 0o600 })
+// A pane may run the person's own Claude Code (connected_interaction.py), and macOS applies no
+// sandbox inside this one, so this is claude_pty.py's isolation_policy: whatever HOME says (the home
+// is the user database's), never the person's ~/.harness (the installed daemon's credentials and
+// socket) or ~/.claude, the installed daemon's port 18473 or the Keychain tool. The sandbox matches a
+// rule against the path a lookup resolves to, so each path is resolved.
+const realHome = await realpath(userInfo().homedir)
+const personal = async name => JSON.stringify(await realpath(join(realHome, name)).catch(() => join(realHome, name)))
+await writeFile(policy, `(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* (subpath ${JSON.stringify(root)}) (literal "/dev/null") (regex #"^/dev/(ptmx|ttys[0-9]+|tty|fd/[0-9]+)$"))\n(deny network-outbound)\n(allow network-outbound (remote ip "localhost:*") (remote unix-socket (subpath ${JSON.stringify(root)})))\n(deny network-outbound (remote ip "localhost:18473"))\n(allow process-exec (with no-sandbox) (literal "/bin/ps"))\n(deny file-read* file-write* (subpath ${await personal('.claude')}) (literal ${await personal('.claude.json')}) (subpath ${await personal('.harness')}))\n(deny process-exec (literal "/usr/bin/security"))\n`, { mode: 0o600 })
 const listener = createServer()
 await new Promise((done, reject) => listener.once('error', reject).listen(0, '127.0.0.1', done))
 const port = listener.address().port
@@ -89,7 +106,15 @@ const { stackDaemonEnv } = await tsImport(join(repo, 'cli/src/testing/stackDaemo
 const env = await stackDaemonEnv(root, own)
 // Its tmux wrapper ahead of the helper's stubs and tools: a `tmux` the daemon or a pane runs is this run's server.
 env.PATH = `${bin}:${env.PATH}`
+// The daemon's per-keystroke lines in daemon.log (cli/src/config/env.ts), for the interaction scenario.
+if (typingTrace) env.TYPING_TRACE = 'true'
 await writeFile(join(root, 'environment.json'), JSON.stringify(env, null, 2), { mode: 0o600 })
+// The probe's settings are the core's alone, never the app's or a pane's: environment.json goes without them.
+const perfDir = join(root, 'core-perf')
+const perfToken = randomBytes(24).toString('hex')
+if (corePerf) await mkdir(perfDir, { mode: 0o700 })
+const daemonEnv = corePerf ? { ...env, NODE_OPTIONS: `--require=${corePerfPreload}`,
+  HARNESS_E2E_PERF_DIR: perfDir, HARNESS_E2E_PERF_TOKEN: perfToken } : env
 let daemon, connection, tmuxStart, stopping, shuttingDown = false
 const pending = new Map()
 const delay = ms => new Promise(done => setTimeout(done, ms))
@@ -171,7 +196,7 @@ try {
   await tmuxStart
   assert(!shuttingDown, 'Fixture stopped during startup')
   daemon = spawn('/usr/bin/sandbox-exec', ['-f', policy, process.execPath, bundle, '__run'], {
-    env, cwd: join(root, 'workspace'), detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+    env: daemonEnv, cwd: join(root, 'workspace'), detached: true, stdio: ['ignore', 'pipe', 'pipe'],
   })
   const log = createWriteStream(join(root, 'daemon.log'), { flags: 'wx', mode: 0o600 })
   daemon.stdout.pipe(log); daemon.stderr.pipe(log)
@@ -190,6 +215,15 @@ try {
   assert(!shuttingDown, 'Fixture stopped during startup')
   // The process serving the socket is the core; `pid` is its master's when one supervises it.
   assert(status.corePid === daemon.pid, 'Daemon socket belongs to another process')
+  let probe = null
+  if (corePerf) {
+    // The probe writes its port once it listens, in the core's first moments.
+    const ready = join(perfDir, `core-${daemon.pid}.json`)
+    for (let i = 0; i < 100 && !probe; i++) {
+      try { probe = JSON.parse(await readFile(ready, 'utf8')) } catch { await delay(100) }
+    }
+    assert(probe?.pid === daemon.pid && Number.isInteger(probe.port), 'The daemon core probe did not start')
+  }
   connection = new WebSocket(`ws+unix://${daemonSocket}:/api/local-ws`)
   connection.on('message', (raw, binary) => {
     if (binary) return
@@ -221,7 +255,9 @@ try {
   assert.equal(observed.agents?.length, count, 'The isolated inventory contains unexpected agents')
   const { stdout } = await exec(tmux, ['-S', socket, 'display-message', '-p', '#{pid}'], { env })
   const manifest = { schema: 1, ready: true, root, machineId, port, socket: daemonSocket, agents,
-    daemonPid: daemon.pid, corePid: status.corePid, tmuxPid: Number(stdout.trim()),
+    daemonPid: daemon.pid, corePid: status.corePid, typingTrace, tmuxPid: Number(stdout.trim()),
+    // stack.json is 0600 in this run's folder; run.json never copies it.
+    corePerf: probe && { port: probe.port, token: perfToken },
     bundleSha256: createHash('sha256').update(await readFile(bundle)).digest('hex'),
     sourceRevision: (await exec('git', ['rev-parse', 'HEAD'], { cwd: dirname(bundle) })).stdout.trim(),
     sourceDiffSha256: createHash('sha256').update((await exec('git',

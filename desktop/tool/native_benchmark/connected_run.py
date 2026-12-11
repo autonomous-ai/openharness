@@ -3,8 +3,11 @@
 
 Requires a connected-resource build from prepare.py and a compiled/calibrated
 process_forest_usage.swift. Never installs or controls the user's Harness app.
+`--scenario interaction` runs the typing and scrolling scenario instead
+(connected_interaction.py); the default is the resource phases.
 """
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -17,6 +20,7 @@ import socket
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 from isolation import validate_benchmark_bundle
 from summarize_results import nearest_rank
@@ -45,9 +49,10 @@ def console_session_state():
                 'screenLocked': None, 'unavailable': type(error).__name__}
 
 
-def rpc(path, command):
+def rpc(path, command, timeout=5):
+    """One command, one reply. A drive replies when it is done, so it passes a timeout past its length."""
     with socket.socket(socket.AF_UNIX) as client:
-        client.settimeout(5)
+        client.settimeout(timeout)
         client.connect(str(path))
         client.sendall((json.dumps(command) + '\n').encode())
         data = b''
@@ -72,6 +77,21 @@ def wait_for(path, process, seconds=45):
         if time.monotonic() > deadline:
             raise RuntimeError(f'Timed out waiting for {path.name}')
         time.sleep(0.1)
+
+
+def read_json_when_written(path, process, seconds=45):
+    """The JSON a process writes: the file can exist before its writer finished, so read until it parses."""
+    deadline = time.monotonic() + seconds
+    wait_for(path, process, seconds)
+    while True:
+        try:
+            return json.loads(path.read_text())
+        except json.JSONDecodeError:
+            if process.poll() is not None:
+                raise RuntimeError(f'Owned process exited: {process.returncode}; waiting for {path.name}')
+            if time.monotonic() > deadline:
+                raise RuntimeError(f'Timed out waiting for {path.name}') from None
+            time.sleep(0.05)
 
 
 def validate_visibility(snapshot, visibility, *, previous=None):
@@ -128,8 +148,39 @@ def take_frames(snapshot):
     return frames
 
 
-def run(args):
-    tooling = Path(__file__).resolve().parent
+def fixture_env(args):
+    """What the app reads of the run's tabs: each tab's size and the visible tab's layout
+    (the interaction scenario), or the panes per tab (the resource scenario)."""
+    tabs = getattr(args, 'tabs', None)
+    if tabs is None:
+        return {'HARNESS_CONNECTED_PER_TAB': str(args.per_tab)}
+    env = {'HARNESS_CONNECTED_TABS': ','.join(str(size) for size in tabs)}
+    if args.layout:
+        env['HARNESS_CONNECTED_LAYOUT'] = args.layout
+    return env
+
+
+def check_app_shape(app_ready, args):
+    """The app built the run's tabs, and its visible tab shows the run's layout."""
+    tabs = getattr(args, 'tabs', None)
+    if tabs is None:
+        if app_ready.get('perTab') != args.per_tab:
+            raise RuntimeError('Rebuild the connected fixture with panes per tab')
+        return
+    if app_ready.get('tabs') != tabs:
+        raise RuntimeError('Rebuild the connected fixture with tab sizes')
+    if args.layout and app_ready.get('layout') != args.layout:
+        raise RuntimeError(f'The visible tab shows {app_ready.get("layout")}, not the {args.layout} layout')
+
+
+@contextmanager
+def owned_fixture(args, result, tooling, *, locked_error='Unlock the desktop before starting a native resource comparison',
+                  typing_trace=False, core_perf=False, finish=lambda result: result):
+    """The private stack and the Release app, both owned by this run, and their cleanup.
+
+    Yields the root, the stack's manifest, the app's process and its control socket. Records
+    the console's lock state in `result`; a locked console is refused with a receipt beside the
+    root when `locked_error` names why. Writes `finish(result)` as the root's run.json."""
     root = args.root.resolve()
     if not root.name.startswith('harness-connected-') or root.parent != Path('/private/tmp') or root.exists():
         raise ValueError('Use a new /private/tmp/harness-connected-NAME directory')
@@ -141,31 +192,29 @@ def run(args):
                    f'--root={root}', f'--tmux={args.tmux.resolve()}', f'--terminals={args.terminals}']
     if args.bundle:
         helper_args.append(f'--bundle={args.bundle.resolve()}')
+    if typing_trace:
+        helper_args.append('--typing-trace=1')
+    if core_perf:
+        helper_args.append('--core-perf=1')
     native = None
     native_log = None
-    sampler = None
-    result = {'schema': 1, 'success': False, 'root': str(root), 'label': args.label,
-              'app': str(app), 'terminals': args.terminals, 'perTab': args.per_tab, 'phases': [],
-              'toolingSha256': {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                               for path in [Path(__file__), tooling / 'connected_stack.mjs',
-                                            tooling / 'connected_worker.mjs', args.sampler.resolve()]},
-              'startedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+    result.update(root=str(root), app=str(app),
+                  startedAt=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
     result['consoleSession'] = console_session_state()
-    if result['consoleSession']['screenLocked'] is True:
-        result['error'] = 'Unlock the desktop before starting a native resource comparison'
+    if locked_error and result['consoleSession']['screenLocked'] is True:
+        result['error'] = locked_error
         # Do not create the run directory: connected_stack owns its creation.
         # Preserve this rejection beside it, without replacing prior evidence.
         receipt = root.with_name(root.name + '.preflight.json')
         with receipt.open('x') as output:
-            json.dump(result, output, indent=2)
+            json.dump(finish(result), output, indent=2)
         raise RuntimeError(f'{result["error"]}; preflight: {receipt}')
-    # Validate/hash every required input before starting an owned process. A
-    # missing sampler must not leave an unattended daemon/tmux launcher behind.
+    # The caller validates and hashes every required input before this starts an owned
+    # process: a missing sampler must not leave an unattended daemon/tmux launcher behind.
     helper = subprocess.Popen(helper_args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True)
     try:
-        wait_for(root / 'stack.json', helper)
-        manifest = json.loads((root / 'stack.json').read_text())
+        manifest = read_json_when_written(root / 'stack.json', helper)
         result['daemonMetadata'] = {key: manifest[key] for key in
                                     ['bundleSha256', 'sourceRevision', 'sourceDiffSha256', 'boundary']}
         identity = app.parents[6] / 'build-identity.json'
@@ -173,102 +222,23 @@ def run(args):
             result['buildIdentity'] = json.loads(identity.read_text())
         env = json.loads((root / 'environment.json').read_text())
         env['HARNESS_CONNECTED_ROOT'] = str(root)
-        env['HARNESS_CONNECTED_PER_TAB'] = str(args.per_tab)
-        worker = root / 'worker.mjs'
-        shutil.copyfile(tooling / 'connected_worker.mjs', worker)
+        env.update(fixture_env(args))
         native_log = (root / 'app.log').open('x')
         native = subprocess.Popen(['/usr/bin/sandbox-exec', '-f', str(root / 'isolation.sb'),
                                    str(app / 'Contents/MacOS/Harness Benchmark')],
                                   env=env, cwd=root, stdin=subprocess.DEVNULL,
                                   stdout=native_log, stderr=subprocess.STDOUT)
-        wait_for(root / 'app-ready.json', native)
-        app_ready = json.loads((root / 'app-ready.json').read_text())
+        app_ready = read_json_when_written(root / 'app-ready.json', native)
         if app_ready['pid'] != native.pid or app_ready['testMode'] is not False:
             raise RuntimeError('Native fixture identity/test-mode mismatch')
-        if app_ready.get('perTab') != args.per_tab:
-            raise RuntimeError('Rebuild the connected fixture with panes per tab')
+        check_app_shape(app_ready, args)
         result['appMetadata'] = app_ready
-        control = root / 'app-control.sock'
-        for index, agent in enumerate(manifest['agents']):
-            # New disposable panes only; normal terminal input starts each worker.
-            command = f'HARNESS_CONNECTED_ROOT={shlex.quote(str(root))} exec {shlex.quote(str(args.node.resolve()))} {shlex.quote(str(worker))} {index}\r'
-            rpc(control, {'operation': 'input', 'agentId': agent['id'], 'text': command})
-        for index in range(args.terminals):
-            wait_for(root / f'worker-{index}.sock', native)
-        time.sleep(2)
-        initial = rpc(control, {'operation': 'status', 'includeText': True})
-        if len(initial['panes']) != args.terminals:
-            raise RuntimeError('Wrong number of connected panes')
-        for index, pane in enumerate(initial['panes']):
-            if f'RESOURCE {index} READY' not in pane.get('tail', ''):
-                raise RuntimeError(f'Worker output did not reach pane {index}')
-        result['initial'] = initial
-        print(json.dumps({'ready': True, 'root': str(root), 'appPid': native.pid,
-                          'daemonPid': manifest['daemonPid'], 'terminals': args.terminals}), flush=True)
-        roots = ','.join(str(value) for value in [native.pid, manifest['daemonPid'], manifest['tmuxPid']])
-        phases = [('background', 'idle-hidden'), ('background', 'active')]
-        if not args.background_only:
-            phases = [('foreground', 'idle-visible'), ('foreground', 'idle-hidden'),
-                      ('foreground', 'active')] + phases
-        result['backgroundOnly'] = args.background_only
-        for visibility, mode in phases:
-            label = f'{visibility}-{mode}'
-            rpc(control, {'operation': 'show' if visibility == 'foreground' else 'hide'})
-            for index in range(args.terminals):
-                rpc(root / f'worker-{index}.sock', {'mode': mode})
-            time.sleep(args.settle)
-            # Frames drawn while settling are discarded; the phase counts from here.
-            before = rpc(control, {'operation': 'status', 'frames': True})
-            take_frames(before)
-            # Retain rejected observations too; a missing lifecycle transition
-            # must not leave only a generic error after the private app exits.
-            result['pendingPhase'] = {'label': label, 'before': before}
-            validate_visibility(before, visibility)
-            native_state = before['native']
-            workers_before = [rpc(root / f'worker-{index}.sock', {}) for index in range(args.terminals)]
-            output = root / (label + '.json')
-            sampler = subprocess.Popen([str(args.sampler.resolve()), roots, str(args.seconds), label, str(output)],
-                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            stdout, stderr = sampler.communicate(timeout=args.seconds + 20)
-            if sampler.returncode != 0:
-                raise RuntimeError(f'Sampler failed: {stderr}')
-            workers_after = [rpc(root / f'worker-{index}.sock', {}) for index in range(args.terminals)]
-            after = rpc(control, {'operation': 'status', 'includeText': True, 'frames': True})
-            frames = frame_summary(take_frames(after))
-            result['pendingPhase'].update(after=after, frames=frames)
-            validate_visibility(after, visibility, previous=before)
-            for field in ['key', 'active', 'hidden', 'focusLosses', 'width', 'height', 'scale']:
-                if native_state[field] != after['native'][field]:
-                    raise RuntimeError(f'Native state changed during {label}: {field}')
-            if any(pane['status'] != 'controlling' for pane in after['panes']):
-                raise RuntimeError('A terminal disconnected during sampling')
-            for index, (start, end) in enumerate(zip(workers_before, workers_after)):
-                if start['pid'] != end['pid'] or start['mode'] != mode or end['mode'] != mode:
-                    raise RuntimeError('Worker identity or workload changed')
-                if mode == 'active':
-                    ticks = end['ticks'] - start['ticks']
-                    skipped = end['skipped'] - start['skipped']
-                    if ticks < args.seconds * 18 or skipped > ticks * 0.02:
-                        raise RuntimeError('Workload missed its output-rate requirement')
-                    pane = next(pane for pane in after['panes'] if pane['agentId'] == manifest['agents'][index]['id'])
-                    if f'RESOURCE {index} FRAME ' not in pane.get('tail', ''):
-                        raise RuntimeError('Active output failed to reach a retained terminal')
-            validate_frames(label, before, after)
-            resource = json.loads(output.read_text())
-            phase = {'label': label, 'before': before, 'after': after,
-                     'workersBefore': workers_before, 'workersAfter': workers_after,
-                     'resources': output.name, 'summary': resource['summary'], 'frames': frames}
-            result['phases'].append(phase)
-            del result['pendingPhase']
-            (root / 'run-progress.json').write_text(json.dumps(result, indent=2))
-            print(json.dumps({'phase': label, **resource['summary'], 'frames': frames}), flush=True)
+        yield SimpleNamespace(root=root, manifest=manifest, native=native, control=root / 'app-control.sock')
         result['success'] = True
     except BaseException as error:
         result['error'] = repr(error)
         raise
     finally:
-        if sampler and sampler.poll() is None:
-            sampler.terminate(); sampler.communicate(timeout=5)
         if native and native.poll() is None:
             try:
                 rpc(root / 'app-control.sock', {'operation': 'finish'})
@@ -295,9 +265,100 @@ def run(args):
             result['success'] = False
         if root.exists():
             with (root / 'run.json').open('x') as output:
-                json.dump(result, output, indent=2)
+                json.dump(finish(result), output, indent=2)
         print(json.dumps({'success': result['success'], 'error': result.get('error'),
                           'result': str(root / 'run.json'), 'cleanup': result['cleanup']}), flush=True)
+
+
+def run(args):
+    tooling = Path(__file__).resolve().parent
+    sampler = None
+    result = {'schema': 1, 'success': False, 'label': args.label,
+              'terminals': args.terminals, 'perTab': args.per_tab, 'phases': [],
+              'toolingSha256': {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                               for path in [Path(__file__), tooling / 'connected_stack.mjs',
+                                            tooling / 'connected_worker.mjs', args.sampler.resolve()]}}
+    with owned_fixture(args, result, tooling) as fixture:
+        try:
+            root, manifest, native, control = fixture.root, fixture.manifest, fixture.native, fixture.control
+            worker = root / 'worker.mjs'
+            shutil.copyfile(tooling / 'connected_worker.mjs', worker)
+            for index, agent in enumerate(manifest['agents']):
+                # New disposable panes only; normal terminal input starts each worker.
+                command = f'HARNESS_CONNECTED_ROOT={shlex.quote(str(root))} exec {shlex.quote(str(args.node.resolve()))} {shlex.quote(str(worker))} {index}\r'
+                rpc(control, {'operation': 'input', 'agentId': agent['id'], 'text': command})
+            for index in range(args.terminals):
+                wait_for(root / f'worker-{index}.sock', native)
+            time.sleep(2)
+            initial = rpc(control, {'operation': 'status', 'includeText': True})
+            if len(initial['panes']) != args.terminals:
+                raise RuntimeError('Wrong number of connected panes')
+            for index, pane in enumerate(initial['panes']):
+                if f'RESOURCE {index} READY' not in pane.get('tail', ''):
+                    raise RuntimeError(f'Worker output did not reach pane {index}')
+            result['initial'] = initial
+            print(json.dumps({'ready': True, 'root': str(root), 'appPid': native.pid,
+                              'daemonPid': manifest['daemonPid'], 'terminals': args.terminals}), flush=True)
+            roots = ','.join(str(value) for value in [native.pid, manifest['daemonPid'], manifest['tmuxPid']])
+            phases = [('background', 'idle-hidden'), ('background', 'active')]
+            if not args.background_only:
+                phases = [('foreground', 'idle-visible'), ('foreground', 'idle-hidden'),
+                          ('foreground', 'active')] + phases
+            result['backgroundOnly'] = args.background_only
+            for visibility, mode in phases:
+                label = f'{visibility}-{mode}'
+                rpc(control, {'operation': 'show' if visibility == 'foreground' else 'hide'})
+                for index in range(args.terminals):
+                    rpc(root / f'worker-{index}.sock', {'mode': mode})
+                time.sleep(args.settle)
+                # Frames drawn while settling are discarded; the phase counts from here.
+                before = rpc(control, {'operation': 'status', 'frames': True})
+                take_frames(before)
+                # Retain rejected observations too; a missing lifecycle transition
+                # must not leave only a generic error after the private app exits.
+                result['pendingPhase'] = {'label': label, 'before': before}
+                validate_visibility(before, visibility)
+                native_state = before['native']
+                workers_before = [rpc(root / f'worker-{index}.sock', {}) for index in range(args.terminals)]
+                output = root / (label + '.json')
+                sampler = subprocess.Popen([str(args.sampler.resolve()), roots, str(args.seconds), label, str(output)],
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                stdout, stderr = sampler.communicate(timeout=args.seconds + 20)
+                if sampler.returncode != 0:
+                    raise RuntimeError(f'Sampler failed: {stderr}')
+                workers_after = [rpc(root / f'worker-{index}.sock', {}) for index in range(args.terminals)]
+                after = rpc(control, {'operation': 'status', 'includeText': True, 'frames': True})
+                frames = frame_summary(take_frames(after))
+                result['pendingPhase'].update(after=after, frames=frames)
+                validate_visibility(after, visibility, previous=before)
+                for field in ['key', 'active', 'hidden', 'focusLosses', 'width', 'height', 'scale']:
+                    if native_state[field] != after['native'][field]:
+                        raise RuntimeError(f'Native state changed during {label}: {field}')
+                if any(pane['status'] != 'controlling' for pane in after['panes']):
+                    raise RuntimeError('A terminal disconnected during sampling')
+                for index, (start, end) in enumerate(zip(workers_before, workers_after)):
+                    if start['pid'] != end['pid'] or start['mode'] != mode or end['mode'] != mode:
+                        raise RuntimeError('Worker identity or workload changed')
+                    if mode == 'active':
+                        ticks = end['ticks'] - start['ticks']
+                        skipped = end['skipped'] - start['skipped']
+                        if ticks < args.seconds * 18 or skipped > ticks * 0.02:
+                            raise RuntimeError('Workload missed its output-rate requirement')
+                        pane = next(pane for pane in after['panes'] if pane['agentId'] == manifest['agents'][index]['id'])
+                        if f'RESOURCE {index} FRAME ' not in pane.get('tail', ''):
+                            raise RuntimeError('Active output failed to reach a retained terminal')
+                validate_frames(label, before, after)
+                resource = json.loads(output.read_text())
+                phase = {'label': label, 'before': before, 'after': after,
+                         'workersBefore': workers_before, 'workersAfter': workers_after,
+                         'resources': output.name, 'summary': resource['summary'], 'frames': frames}
+                result['phases'].append(phase)
+                del result['pendingPhase']
+                (root / 'run-progress.json').write_text(json.dumps(result, indent=2))
+                print(json.dumps({'phase': label, **resource['summary'], 'frames': frames}), flush=True)
+        finally:
+            if sampler and sampler.poll() is None:
+                sampler.terminate(); sampler.communicate(timeout=5)
     if not result['success']:
         raise RuntimeError('Connected fixture validation or cleanup did not pass')
 
@@ -318,8 +379,20 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
+def main(argv):
+    scenario = argparse.ArgumentParser(add_help=False)
+    scenario.add_argument('--scenario', choices=['resources', 'interaction'], default='resources')
+    chosen, rest = scenario.parse_known_args(argv)
+    if chosen.scenario == 'interaction':
+        # Imported here: the scenario builds on this module.
+        import connected_interaction
+        connected_interaction.run_interaction(connected_interaction.parse_interaction_args(rest))
+    else:
+        run(parse_args(rest))
+
+
 if __name__ == '__main__':
     def interrupted(_signal, _frame):
         raise KeyboardInterrupt('Connected fixture interrupted; cleaning up owned processes')
     signal.signal(signal.SIGTERM, interrupted)
-    run(parse_args(sys.argv[1:]))
+    main(sys.argv[1:])

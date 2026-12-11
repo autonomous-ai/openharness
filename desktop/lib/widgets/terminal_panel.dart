@@ -1432,7 +1432,12 @@ class _TerminalPanelState extends State<TerminalPanel>
   @override
   void scroll(int phase, int dy, int velocity) {
     if (phase == 0) _cancelDialInertia();
-    if (dy != 0) _applyDialDelta(-dy * _dialScale);
+    if (dy != 0) {
+      // The dial scrolls the pane as a wheel does; its inertia moves the
+      // gesture on.
+      widget.session.measure.scrollInput();
+      _applyDialDelta(-dy * _dialScale);
+    }
     if (phase == 2) _startDialInertia(velocity.toDouble());
   }
 
@@ -2343,9 +2348,18 @@ class _TerminalPanelState extends State<TerminalPanel>
   }
 
   void _onScrollChanged() {
+    widget.session.measure.scrollMoved();
     _rememberFollowTail();
     _scheduleLinkRefresh();
   }
+
+  // A wheel or a trackpad over the pane opens a scroll gesture in the measure
+  // (#5138), whose frames it then times.
+  void _onScrollSignal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent) widget.session.measure.scrollInput();
+  }
+
+  void _onScrollPan(PointerEvent _) => widget.session.measure.scrollInput();
 
   CellOffset? _cellAtPointer(Offset globalPosition) {
     final view = _laidOutTerminalView();
@@ -2662,6 +2676,10 @@ class _TerminalPanelState extends State<TerminalPanel>
                                 onPointerDown: _onSelectPress,
                                 onPointerMove: _onSelectMove,
                                 onPointerUp: _onSelectRelease,
+                                // Only watches: the view scrolls as before.
+                                onPointerSignal: _onScrollSignal,
+                                onPointerPanZoomStart: _onScrollPan,
+                                onPointerPanZoomUpdate: _onScrollPan,
                                 child: TerminalView(
                                   session.terminal,
                                   key: _terminalViewKey,

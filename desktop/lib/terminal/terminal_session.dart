@@ -11,6 +11,7 @@ import '../core/crash_log.dart';
 import '../core/sleep_aware.dart';
 import '../logging/app_log.dart';
 import '../logging/redact.dart';
+import '../measurement/terminal_measure.dart';
 import 'terminal_binary.dart';
 import 'terminal_input.dart';
 import 'terminal_viewport.dart';
@@ -288,7 +289,10 @@ class TerminalSession extends ChangeNotifier {
     this.resyncTimeout = const Duration(seconds: 4),
     this.uploadStallTimeout = const Duration(seconds: 30),
     DateTime Function()? now,
+    TerminalMeasure? measure,
   }) : _now = now ?? DateTime.now,
+       measure = measure ?? terminalMeasure,
+       _typing = (measure ?? terminalMeasure).typing(),
        // ignore: prefer_initializing_formals
        _readOnly = readOnly,
        // The public parameter deliberately omits the private field's underscore.
@@ -298,6 +302,15 @@ class TerminalSession extends ChangeNotifier {
   }
 
   late Terminal terminal;
+
+  /// Where this session's typing is timed (#5138). The panel feeds it the
+  /// pane's scrolling.
+  final TerminalMeasure measure;
+  final TypingProbe _typing;
+
+  /// The terminal is drawing output: what it writes back now answers the
+  /// program's query and is not a key.
+  bool _drawing = false;
   TerminalSessionStatus status = TerminalSessionStatus.closed;
   String? streamId;
 
@@ -976,6 +989,8 @@ class TerminalSession extends ChangeNotifier {
             status = TerminalSessionStatus.controlling;
             _lastStreamActivityAt = _now();
             _inputAnswered('keyframe');
+            // A fresh screen is no key's echo: the keys in flight are lost.
+            _typing.reset();
             _markForAck(bytes.length);
             notifyListeners();
             final measured = _measuredViewport;
@@ -1009,10 +1024,12 @@ class TerminalSession extends ChangeNotifier {
             await _requestResync('TERMINAL_SEQUENCE_GAP');
             return;
           }
+          _typing.received();
           if (!_writeBytes(bytes)) {
             await _requestResync('TERMINAL_OUTPUT_DECODE_FAILED');
             return;
           }
+          _typing.written();
           _expectedSeq = frame.seq + 1;
           _lastRenderedSeq = frame.seq;
           _lastStreamActivityAt = _now();
@@ -1111,7 +1128,14 @@ class TerminalSession extends ChangeNotifier {
     // directly; only a split UTF-8 scalar needs a joined buffer.
     final combined = _utf8Tail.isEmpty ? bytes : <int>[..._utf8Tail, ...bytes];
     final decoded = _decodeUtf8(combined);
-    if (decoded.text.isNotEmpty) _writeTerminalText(decoded.text);
+    if (decoded.text.isNotEmpty) {
+      _drawing = true;
+      try {
+        _writeTerminalText(decoded.text);
+      } finally {
+        _drawing = false;
+      }
+    }
     _utf8Tail = decoded.tail;
     return true;
   }
@@ -1497,14 +1521,39 @@ class TerminalSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  // Up and down in normal and application cursor key mode.
+  static const _scrollArrows = {'\x1b[A', '\x1b[B', '\x1bOA', '\x1bOB'};
+
+  // SGR and X10 reports, and urxvt's (`\x1b[32;5;5M`), which only a terminal
+  // reporting the mouse sends.
+  bool _isMouseReport(String data) =>
+      data.startsWith('\x1b[<') ||
+      data.startsWith('\x1b[M') ||
+      (terminal.mouseMode != MouseMode.none &&
+          data.startsWith('\x1b[') &&
+          data.endsWith('M'));
+
   void _onTerminalOutput(String data) {
     if (!acceptsInput || data.isEmpty) return;
     final bytes = utf8.encode(data);
+    final pasted = data.contains('\x1b[200~');
     final isBoundary =
-        data.contains('\r') ||
-        data.contains('\x1b[200~') ||
-        data.contains('\x1b[201~');
+        data.contains('\r') || pasted || data.contains('\x1b[201~');
     if (isBoundary) unawaited(_flushInput());
+    // Timed as a key once the bytes before it are framed, so it rides the
+    // frame that carries it. A paste or the terminal's own reply while it
+    // draws is not a key. A mouse report, or an arrow while the pane scrolls
+    // (a program in the alternate screen without mouse mode gets each wheel
+    // line as one; the main screen scrolls its own history), moves an open
+    // scroll gesture on: a fling's wheel reports outlast the fingers.
+    if (_isMouseReport(data) ||
+        (_scrollArrows.contains(data) &&
+            terminal.isUsingAltBuffer &&
+            measure.scrolling)) {
+      measure.scrollMoved();
+    } else if (!_drawing && !pasted) {
+      _typing.key();
+    }
     var offset = 0;
     while (offset < bytes.length) {
       final available = kInputFrameMaxBytes - _inputBytes.length;
@@ -1546,6 +1595,7 @@ class TerminalSession extends ChangeNotifier {
     }
     final bytes = List<int>.from(_inputBytes);
     _inputBytes.clear();
+    final batch = _typing.framed();
     _lastInputFlushAt = inputClockForTest();
     final currentStreamId = streamId;
     if (currentStreamId == null) return;
@@ -1571,6 +1621,7 @@ class TerminalSession extends ChangeNotifier {
         compressed: false,
       );
       final sendStartedAt = _now();
+      batch?.sent();
       _pasteSentLast = false;
       final sent = await sendBinary(frame);
       final sendTook = _now().difference(sendStartedAt);
@@ -1745,6 +1796,8 @@ class TerminalSession extends ChangeNotifier {
   /// unlike resize, it never calls `transportLost`.
   void sendScrollCommand(bool up, int lines) {
     if (!scrollViaTmuxCopyMode || lines <= 0) return;
+    // A fling goes on as scroll commands after the fingers lift.
+    measure.scrollMoved();
     if (_pendingScrollUp != null && _pendingScrollUp != up) {
       // Direction reversed mid-burst — flush what's accumulated before starting the new direction,
       // rather than let it cancel out into a smaller net scroll the user never asked for.
@@ -1936,6 +1989,7 @@ class TerminalSession extends ChangeNotifier {
     _cancelTimers();
     _inputBytes.clear();
     _inputUnansweredSince = null;
+    _typing.reset();
     streamId = null;
     heldBy = null;
     linkMode = null;
@@ -1964,6 +2018,7 @@ class TerminalSession extends ChangeNotifier {
       'transport lost machine=$machineId agent=$agentId message=$message',
     );
     _inputUnanswered('transport_lost');
+    _typing.reset();
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
@@ -1986,6 +2041,7 @@ class TerminalSession extends ChangeNotifier {
           '${message == null ? '' : ' message=${logToken(message)}'}',
     );
     _inputUnanswered(code);
+    _typing.reset();
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
@@ -2040,6 +2096,7 @@ class TerminalSession extends ChangeNotifier {
     _disposed = true;
     _generation++;
     _cancelTimers();
+    _typing.reset();
     _remoteCursorVisible.dispose();
     _pastesTooLong.dispose();
     super.dispose();
