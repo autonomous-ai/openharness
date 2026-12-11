@@ -39,9 +39,8 @@ export interface ReplyCheck {
 export function replyRefusal(check: ReplyCheck): ReplyRefusal | null {
   if (!check.on) return { code: 'REPLY_OFF', message: REPLY_OFF_TEXT }
   if (!check.live) return { code: 'NOT_RUNNING', message: 'That harness is no longer running: it was closed or stopped. Start a new harness with the whole task.' }
-  // Working, it would get the words at its next tool call, inside work the person did not ask to change; unknown, it may
-  // be waiting on a question or a permission, which the person answers, or any harness of your
-  // account with harness keys.
+  // Working, it would get the words at its next tool call, inside work the person did not ask to change. Unknown, it
+  // may wait on a question or a permission, which the person answers, or any harness of the account with harness keys.
   if (check.activity !== 'idle') {
     return { code: 'NOT_IDLE', message: check.activity === 'working'
       ? 'That harness is working. Wait for it to finish (harness wait), then reply.'
