@@ -15,8 +15,18 @@ import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi, beforeEach } from 'vitest'
 import { hashOf } from '../lib/log.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from '../lib/registryPersistence.js'
+
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
+// A loaded runner's disk (#5240): a registry image sync outlives every real wait, the write deadline too.
+const disk = vi.hoisted(() => ({ held: undefined as undefined | { deadlines(): number, expire(): void } }))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original, { afterSync: async () => {
+  if (disk.held?.deadlines()) disk.held.expire()
+} }))
+beforeEach(() => { disk.held = deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
 
 const GOLDEN = fileURLToPath(new URL('./__fixtures__/other-admission.golden.json', import.meta.url))
 const RECORD = process.env.RECORD_OTHER_ENGINES_GOLDEN === '1'

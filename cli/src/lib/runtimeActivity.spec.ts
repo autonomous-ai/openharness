@@ -1,10 +1,20 @@
 import { readFileSync } from 'node:fs'
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { RuntimeActivityReader } from './runtimeActivity.js'
 import { composedCodex } from '../testing/inlineNativeControls.js'
 import { registry, type RegisteredSession } from './registry.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
+// A loaded runner's disk (#5240): a registry image sync outlives every real wait, the write deadline too.
+const disk = vi.hoisted(() => ({ held: undefined as undefined | { deadlines(): number, expire(): void } }))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original, { afterSync: async () => {
+  if (disk.held?.deadlines()) disk.held.expire()
+} }))
+beforeEach(() => { disk.held = deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
 
 async function session(): Promise<RegisteredSession> {
   const row = (await registry.openPendingAgent({ engine: 'codex', runtimes: [{ backend: 'tmux', paneId: '%600' }], cwd: '/tmp', codexHome: '/tmp/activity-fixture' }))!

@@ -5,6 +5,16 @@ import { tmpdir } from 'node:os'
 import { registry, type RegisteredSession } from './registry.js'
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { restoreAgents, type RestoreAgentsDeps } from './restoreAgents.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
+// A loaded runner's disk (#5240): a registry image sync outlives every real wait, the write deadline too.
+const disk = vi.hoisted(() => ({ held: undefined as undefined | { deadlines(): number, expire(): void } }))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original, { afterSync: async () => {
+  if (disk.held?.deadlines()) disk.held.expire()
+} }))
+beforeEach(() => { disk.held = deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
 
 const runtime = { backend: 'tmux' as const, paneId: '%70' }
 const before = { pid: 7001, startMarker: 'before', executable: '/fixture/codex' }
