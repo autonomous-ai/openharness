@@ -640,7 +640,7 @@ static bool pet_screen(const char *screen)
     const int side = PET_SCENES[k].scene == POD_SCENE_WORK_ALT ? 280 : 260;   // ph_agent.c's PET_SIDE and ALT_SIDE
     ht_scene_clear(&S, ht_rgb(PH_AGENT_BG));
     pod_pet_season(true);
-    pod_pet_snow(&S, 360 - side / 2, 360 - side / 2, side, step * ms);
+    pod_pet_snow(&S, engine, 360 - side / 2, 360 - side / 2, side, step * ms);
     pod_pet_draw_black(&S, 360 - side / 2, 360 - side / 2, side, engine, PET_SCENES[k].scene, step * ms, 0, 16);
     return true;
 }

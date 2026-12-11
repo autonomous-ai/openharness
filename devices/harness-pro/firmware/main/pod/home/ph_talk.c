@@ -79,7 +79,7 @@ void ph_talk_scene_w(pod_out_frame_t *f, const char *engine, const char *name, i
     const pod_scene_t scene = sending ? POD_SCENE_SEND : POD_SCENE_LISTEN;
     const int side = 260, h = pod_pet_ink_h(engine, scene, side, 16);   // ph_room_pet's own pet, at 2x
     if (h) {
-        pod_pet_snow(s, cx - side / 2, foot - h / 2 - side / 2, side, now_ms);   // in season: under the pet
+        pod_pet_snow(s, engine, cx - side / 2, foot - h / 2 - side / 2, side, now_ms);   // in season: under the pet
         pod_pet_draw_black(s, cx - side / 2, foot - h / 2 - side / 2, side, engine, scene, now_ms, started_ms, 16);   // on black (#4912)
     }
     if (!sending) pod_hit_add(f, 0, 0, POD_W, POD_W, POD_A_TALK, 0);   // LAST: hits are scanned last to first, so nothing steals the send
@@ -107,7 +107,7 @@ uint32_t ph_talk_scene_next_ms(const char *engine, const char *name, bool sendin
     if (who && !pod_pet_for(engine)) return sending ? SEND_MS - now_ms % SEND_MS : WAVE_MS - now_ms % WAVE_MS;   // the effect's own steps: 80 ms wave frames, 200 ms sparkles
     if (who && !sending && pod_pet_has(engine, POD_SCENE_LISTEN)) return POD_PET_STEP_MS - now_ms % POD_PET_STEP_MS;
     if (who) ms = pod_pet_next_beat_ms(engine, sending ? POD_SCENE_SEND : POD_SCENE_LISTEN, now_ms, started_ms);
-    if (who) { uint32_t snow = pod_pet_snow_next_ms(now_ms); if (ms > snow) ms = snow; }   // the snow, in season
+    if (who) { uint32_t snow = pod_pet_snow_next_ms(engine, now_ms); if (ms > snow) ms = snow; }   // the snow, in season
     if (ms < POD_PH_ANIM_MS) ms = POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;   // never faster than the beat, and on it
     return ms;
 }

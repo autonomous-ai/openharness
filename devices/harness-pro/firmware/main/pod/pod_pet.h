@@ -38,12 +38,13 @@ extern const pod_xmas_pet_t pod_xmas_pets[];
 extern const unsigned pod_xmas_pet_count;
 // The room's reach in season (its bubbles clear the hat), {0, 0} out of season or for a pet with no holiday art.
 pod_xmas_reach_t pod_pet_xmas_reach(const char *engine, pod_scene_t scene);
-// Snow, in season, where a pet stands alone on black at 2x (the Agent room, Talk): POD_SNOW_FLAKES white flakes in the 2x square
+// Snow, in season and for an engine with holiday art (Claude, Codex), where its pet stands alone on black at 2x (the Agent room, Talk):
+// POD_SNOW_FLAKES white flakes in the 2x square
 // pod_pet_draw_black draws at zoom8 16 (x - side / 2, y - side / 2, 2 * side), drawn before the pet so the pet covers them. A fixed set
-// from the clock that loops; it steps every 3 beats (198 ms), and pod_pet_snow_next_ms says when (UINT32_MAX out of season: no flakes).
+// from the clock that loops; it steps every 3 beats (198 ms), and pod_pet_snow_next_ms says when (UINT32_MAX when it draws none).
 enum { POD_SNOW_FLAKES = 20 };
-void pod_pet_snow(ht_scene_t *s, int x, int y, int side, uint32_t clock_ms);
-uint32_t pod_pet_snow_next_ms(uint32_t clock_ms);
+void pod_pet_snow(ht_scene_t *s, const char *engine, int x, int y, int side, uint32_t clock_ms);
+uint32_t pod_pet_snow_next_ms(const char *engine, uint32_t clock_ms);
 // Whether the engine has this scene of its own: REST and ASK need a pet; WORK, RELAX, LISTEN and SEND need the
 // pet to carry that scene. pod_pet_draw falls back to REST for a scene the pet lacks.
 bool pod_pet_has(const char *engine, pod_scene_t scene);

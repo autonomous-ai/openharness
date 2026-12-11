@@ -30,7 +30,7 @@ int ph_room_pet(ht_scene_t *s, const pod_model_t *m, const pod_agent_t *a, pod_s
         return foot - 80;
     }
     int cy = foot - h / 2;
-    pod_pet_snow(s, cx - side / 2, cy - side / 2, side, now_ms);   // in season: under the pet
+    pod_pet_snow(s, a->engine, cx - side / 2, cy - side / 2, side, now_ms);   // in season: under the pet
     pod_pet_draw_black(s, cx - side / 2, cy - side / 2, side, a->engine, scene, now_ms, started_ms, 16);   // the room is black: no warm rim (#4912)
     return foot - h - pod_pet_xmas_reach(a->engine, scene).rise;   // in season the hat's top
 }
@@ -135,7 +135,7 @@ uint32_t ph_room_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t no
     if (!a) return POD_PET_STEP_MS;
     uint32_t ms = pod_pet_next_beat_ms(a->engine, ph_room_scene_of(nav, m, a), now_ms, 0);
     const bool recap = nav->depth && nav->stack[nav->depth - 1].view == POD_V_RECAP;
-    if (!recap && pod_pet_for(a->engine)) { uint32_t snow = pod_pet_snow_next_ms(now_ms); if (ms > snow) ms = snow; }   // the room's snow, in season
+    if (!recap) { uint32_t snow = pod_pet_snow_next_ms(a->engine, now_ms); if (ms > snow) ms = snow; }   // the room's snow, in season
     if (ms < POD_PH_ANIM_MS) ms = POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;   // a 2x pet redraws a lot: no faster than the Pets beat
     if (pod_model_eff(m, a) == POD_WORKING) { uint32_t t = pod_agent_timer_ms(a, now_ms); if (ms > t) ms = t; }   // the status line's clock, when its text next changes
     return ms;

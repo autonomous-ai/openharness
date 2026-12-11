@@ -523,9 +523,9 @@ void pod_pet_draw_on(ht_scene_t *s, int x, int y, int side, const char *engine, 
 // to, so a step costs no extra wake): ~5 redraws a second for the snow, not the beat's 15; a flake falls 9 px a step.
 enum { SNOW_STEP_MS = 3 * POD_PH_ANIM_MS, SNOW_MS = 20 * SNOW_STEP_MS, SNOW_FALL = 180, SNOW_SWAY = 5, SNOW_CELL = 2 };
 static float snow_rand(uint32_t *seed) { *seed = *seed * 1664525u + 1013904223u; return (float)(*seed >> 8) / 16777216.0f; }
-void pod_pet_snow(ht_scene_t *s, int x, int y, int side, uint32_t clock_ms)
+void pod_pet_snow(ht_scene_t *s, const char *engine, int x, int y, int side, uint32_t clock_ms)
 {
-    if (!s_xmas) return;
+    if (!xmas_pet(engine)) return;
     const int box = 2 * side;
     x -= side / 2; y -= side / 2;
     const uint32_t t = (clock_ms - clock_ms % SNOW_STEP_MS) % SNOW_MS;   // moves on its step
@@ -543,4 +543,4 @@ void pod_pet_snow(ht_scene_t *s, int x, int y, int side, uint32_t clock_ms)
         ht_pro_rect(s, x + fx_px, y + fy_px, d, d, 0, white);
     }
 }
-uint32_t pod_pet_snow_next_ms(uint32_t clock_ms) { return s_xmas ? SNOW_STEP_MS - clock_ms % SNOW_STEP_MS : UINT32_MAX; }
+uint32_t pod_pet_snow_next_ms(const char *engine, uint32_t clock_ms) { return xmas_pet(engine) ? SNOW_STEP_MS - clock_ms % SNOW_STEP_MS : UINT32_MAX; }

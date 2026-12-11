@@ -842,29 +842,29 @@ static void pet_test_xmas_snow(void)
     static ht_scene_t s, b;
     pod_pet_season(false);
     ht_scene_clear(&s, 0);
-    pod_pet_snow(&s, 250, 270, 260, 1234);
-    CHECK(s.count == 0 && pod_pet_snow_next_ms(1234) == UINT32_MAX);
+    pod_pet_snow(&s, "codex", 250, 270, 260, 1234);
+    CHECK(s.count == 0 && pod_pet_snow_next_ms("codex", 1234) == UINT32_MAX);
     pod_pet_season(true);
     unsigned moved = 0;
     for (uint32_t t = 0; t < 9000; t += 33) {
         ht_scene_clear(&s, 0);
-        pod_pet_snow(&s, 250, 270, 260, t);
+        pod_pet_snow(&s, "codex", 250, 270, 260, t);
         CHECK(s.count == POD_SNOW_FLAKES);
         for (int i = 0; i < s.count; i++) {
             const ht_run_t *r = &s.runs[i];
             CHECK(r->fg == ht_rgb(0xF6F3EE) && r->w == r->pro_height && (r->w == 2 || r->w == 4));
             CHECK(r->x >= 120 && r->y >= 140 && r->x + r->w <= 120 + 520 && r->y + r->pro_height <= 140 + 520);
         }
-        const uint32_t next = pod_pet_snow_next_ms(t);
+        const uint32_t next = pod_pet_snow_next_ms("codex", t);
         CHECK(next >= 1 && next <= SNOW_STEP && (t + next) % SNOW_STEP == 0);
         ht_scene_clear(&b, 0);
-        pod_pet_snow(&b, 250, 270, 260, t + next - 1);   // the same step: the same flakes
+        pod_pet_snow(&b, "codex", 250, 270, 260, t + next - 1);   // the same step: the same flakes
         CHECK(!memcmp(s.runs, b.runs, sizeof s.runs[0] * POD_SNOW_FLAKES));
         ht_scene_clear(&b, 0);
-        pod_pet_snow(&b, 250, 270, 260, t + next);
+        pod_pet_snow(&b, "codex", 250, 270, 260, t + next);
         moved += memcmp(s.runs, b.runs, sizeof s.runs[0] * POD_SNOW_FLAKES) != 0;
         ht_scene_clear(&b, 0);
-        pod_pet_snow(&b, 250, 270, 260, t + 60 * POD_PH_ANIM_MS);   // it loops, every 60 beats
+        pod_pet_snow(&b, "codex", 250, 270, 260, t + 60 * POD_PH_ANIM_MS);   // it loops, every 60 beats
         CHECK(!memcmp(s.runs, b.runs, sizeof s.runs[0] * POD_SNOW_FLAKES));
     }
     CHECK(moved > 100);
