@@ -375,6 +375,27 @@ describe('the core\'s doors, across the link', () => {
     f.connect()
     expect(f.notices).toHaveLength(3)
   })
+
+  // The core closes a link silent for 40 s and takes back the dial status that link told (#5205): the same
+  // process, reconnected, says its last status again, or the windows show no dial while one is plugged in.
+  it('tell a core that connects the dial status they last told the windows, and nothing else they told them', () => {
+    const f = setup()
+    const api = f.api()
+    const status = (attached: boolean) => ['sendLocal', { frame: { type: 'dial_status', payload: { attached } } }]
+    f.connect()
+    api.clients.sendLocal({ type: 'dial_focus', payload: {} })
+    f.options().onDisconnected!()
+    f.connect()
+    // No dial status told yet: nothing is said again.
+    expect(f.notices).toEqual([['sendLocal', { frame: { type: 'dial_focus', payload: {} } }]])
+    api.clients.sendLocal({ type: 'dial_status', payload: { attached: false } })
+    api.clients.sendLocal({ type: 'dial_status', payload: { attached: true } })
+    api.clients.sendLocal({ type: 'dial_focus', payload: {} })
+    f.notices.length = 0
+    f.options().onDisconnected!()
+    f.connect()
+    expect(f.notices).toEqual([status(true)])
+  })
 })
 
 // A Needs you card's words to a Harness pane go by delivery, so the dial hears whether they reached it (#4829).
