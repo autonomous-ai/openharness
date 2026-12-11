@@ -2256,8 +2256,6 @@ class _PaneContent extends StatelessWidget {
     // Hachi's home, asleep: said where it lives (docs/design/2026-11-12-hachi.md).
     final hachiAsleep =
         machine != null && paneHomeAsleep(notifier, pane, machine);
-    // Every status header below says the name its List row says.
-    final title = paneName(notifier, pane);
     // On its way back rather than gone: worded where the host labels pane
     // states (the web), and not typed into until it is back.
     final dialing =
@@ -2537,6 +2535,9 @@ class _PaneContent extends StatelessWidget {
       );
       return joining ? Opacity(opacity: .55, child: panel) : panel;
     }
+
+    // Every status header below says the name its List row says.
+    final title = paneName(notifier, pane);
 
     // Another account's harness, restored before the inventory (or the grant)
     // reaches this window: it waits for its owner, never "isn't available" or
