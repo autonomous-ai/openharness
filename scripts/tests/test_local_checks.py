@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -309,6 +310,22 @@ class GitFixture:
         return self.git("rev-parse", "HEAD")
 
 
+class FakeNode:
+    """--run refuses the CLI's checks on a Node outside CLI_NODE_MAJORS: a run gets a fake Node 24, not the machine's."""
+    def put_node_first(self, folder):
+        self.node_bin = folder
+        self.node("v24.22.2")
+        path = mock.patch.dict(os.environ, PATH=f"{folder}{os.pathsep}{os.environ['PATH']}")
+        path.start()
+        self.addCleanup(path.stop)
+
+    def node(self, version):
+        """Makes the fake node on PATH report version."""
+        self.node_bin.mkdir(exist_ok=True)
+        (self.node_bin / "node").write_text(f"#!{sys.executable}\nprint({version!r})\n")
+        (self.node_bin / "node").chmod(0o755)
+
+
 class LocalMappingTests(GitFixture, unittest.TestCase):
     def select(self, ref="pip/1"):
         head = self.git("rev-parse", "HEAD")
@@ -441,6 +458,14 @@ class LocalRunRuleTests(unittest.TestCase):
         budget = int(re.search(r"--timeout (\d+)", checks.run_command("desktop-macos"))[1])
         self.assertGreaterEqual(checks.RUN_SECONDS - budget, 300)
 
+    # --run refuses the CLI's checks on any Node outside CLI_NODE_MAJORS, so a CI bump that leaves it behind would refuse
+    # the very Node CI runs them on.
+    def test_the_node_ci_runs_the_cli_on_is_one_run_accepts(self):
+        workflow = (SCRIPTS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        pin = re.search(r"(?m)^  CLI_NODE_VERSION: '?(\d+)\.\d+\.\d+'?$", workflow)
+        self.assertIsNotNone(pin, "ci.yml's CLI_NODE_VERSION")
+        self.assertIn(int(pin[1]), checks.CLI_NODE_MAJORS)
+
     def test_every_command_run_makes_a_receipt_validation_accepts(self):
         for name, contract in checks.CHECKS.items():
             r = receipt(name, command=checks.run_command(name), cwd=contract["cwd"],
@@ -469,7 +494,7 @@ class LocalRunRuleTests(unittest.TestCase):
             self.assertEqual(checks.passed_count("desktop-macos", f"passed: {path}\n"), 0)
 
 
-class LocalRunTests(GitFixture, unittest.TestCase):
+class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.write("cli/fake.py", FAKE)
@@ -477,6 +502,7 @@ class LocalRunTests(GitFixture, unittest.TestCase):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         self.marker = Path(outside.name) / "marker"
+        self.put_node_first(Path(outside.name) / "node-bin")
 
     def change(self, *areas):
         for area in areas:
@@ -599,6 +625,45 @@ class LocalRunTests(GitFixture, unittest.TestCase):
             code = checks.run(self.root, self.base, out, err)
         self.assertEqual((code, out.getvalue(), err.getvalue()),
                          (1, "", "Local checks not run: cli-core needs macos; this is linux.\n"))
+
+    # A Homebrew Node first on PATH (v26 on the MacBook) ran test:core, where two specs fail on every run (#5170).
+    def test_the_cli_checks_are_refused_on_a_node_they_do_not_run_on(self):
+        self.change("a")
+        node = self.node_bin / "node"
+        self.node("v26.8.1")
+        self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
+                         (1, "", f"Local checks not run: node v26.8.1 at {node} is not Node 22 or 24, which the"
+                                 " CLI's checks run on; put the pinned Node's bin first on PATH.\n"))
+        for printed, named in (("", "with no version"), ("v24", "v24"), ("v24.22.2-rc.1", "v24.22.2-rc.1")):
+            with self.subTest(printed=printed):
+                self.node(printed)
+                self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
+                                 (1, "", f"Local checks not run: node {named} at {node} is not Node 22 or 24, which the"
+                                         " CLI's checks run on; put the pinned Node's bin first on PATH.\n"))
+        self.assertFalse(self.marker.exists())
+        for version in ("v22.23.5", "v24.22.2"):
+            with self.subTest(version=version):
+                self.node(version)
+                code, out, err = self.run_checks({"fake-a": fake("pass 2")})
+                self.assertEqual((code, json.loads(checks.FENCE.findall(out)[0])[0]["passed"]), (0, 2), err)
+
+    def test_the_cli_checks_are_refused_without_node(self):
+        self.change("a")
+        tools = self.marker.parent / "git-only"
+        tools.mkdir()
+        (tools / "git").symlink_to(shutil.which("git"))
+        with mock.patch.dict(os.environ, PATH=str(tools)):
+            self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
+                             (1, "", "Local checks not run: the CLI's checks need node on PATH; put the pinned Node's"
+                                     " bin first on PATH.\n"))
+        self.assertFalse(self.marker.exists())
+
+    def test_a_check_outside_the_cli_runs_on_any_node(self):
+        self.change("a")
+        self.node("v26.8.1")
+        outside = dict(fake("pass 3"), command=f'"{sys.executable}" cli/fake.py pass 3', cwd=".")
+        code, out, err = self.run_checks({"fake-a": outside})
+        self.assertEqual((code, json.loads(checks.FENCE.findall(out)[0])[0]["passed"]), (0, 3), err)
 
     def test_a_run_that_moves_head_or_dirties_the_tree_is_void(self):
         self.change("a")
@@ -761,7 +826,7 @@ def baseline(entries):
 
 
 # The baseline holds uncovered counts and only shrinks: --run compares HEAD's with the base's before any check runs.
-class BaselineGrowthTests(GitFixture, unittest.TestCase):
+class BaselineGrowthTests(GitFixture, FakeNode, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.write("cli/fake.py", FAKE)
@@ -770,6 +835,7 @@ class BaselineGrowthTests(GitFixture, unittest.TestCase):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         self.marker = Path(outside.name) / "marker"
+        self.put_node_first(Path(outside.name) / "node-bin")
         self.table = {"cli-core": dict(fake(f'mark "{self.marker}"'), paths=(BASELINE,))}
 
     def run_with(self, entries=None, text=None, base=None):

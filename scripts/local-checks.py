@@ -17,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -93,6 +94,9 @@ RUN_SECONDS = 3900
 STOP_SECONDS = 10
 TAIL_BYTES = 1 << 20
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# The Node majors the CLI's checks may run on: CI's CLI_NODE_VERSION is 24, and 22 is the supported floor (cli/package.json
+# engines >=22.15). Others fail specs CI passes: Homebrew's Node 26 on the MacBook fails two test:core specs (#5170).
+CLI_NODE_MAJORS = (22, 24)
 
 
 def path_list(file):
@@ -370,6 +374,20 @@ def run(root, base, out, err):
         refuse(err, f"{name} needs {CHECKS[name]['platform']}; this is {host}")
     if elsewhere:
         return 1
+    if any(CHECKS[name]["cwd"] == "cli" for name in names):
+        node = shutil.which("node")  # the PATH the checks inherit
+        if node is None:
+            return refuse(err, "the CLI's checks need node on PATH; put the pinned Node's bin first on PATH")
+        try:
+            version = subprocess.run([node, "--version"], cwd=root / "cli", stdin=subprocess.DEVNULL,
+                                     capture_output=True, text=True, timeout=60).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            version = ""
+        major = re.fullmatch(r"v(\d+)\.\d+\.\d+", version)
+        if not major or int(major[1]) not in CLI_NODE_MAJORS:
+            return refuse(err, f"node {version[:40] or 'with no version'} at {node} is not Node"
+                               f" {' or '.join(map(str, CLI_NODE_MAJORS))}, which the CLI's"
+                               " checks run on; put the pinned Node's bin first on PATH")
     failures, receipts = [], []
     for name in names:
         command, cwd = run_command(name), CHECKS[name]["cwd"]
