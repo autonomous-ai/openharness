@@ -198,17 +198,18 @@ function Test-EsptoolUnpacked([string]$Zip, [string]$Dir) {
 # Windows PowerShell 5.1's Remove-Item -Recurse can delete through a junction, into its target, and .NET Framework's
 # Directory.Delete($Dir, $true) throws on a folder holding one (it calls DeleteVolumeMountPoint, which a junction
 # refuses). So the folder is taken apart by hand: a link goes as itself, never entered; RemoveDirectory on a junction
-# removes the link whatever its target holds. A read-only file goes too, as Remove-Item -Force took it: kept, it would
-# fail every run's delete.
+# removes the link whatever its target holds. A read-only file or folder goes too, as Remove-Item -Force took it:
+# kept, it would fail every run's delete.
 function Remove-EsptoolItem([IO.FileSystemInfo]$Item) {
   $link = [bool]($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+  # Never on a link: setting its attributes may reach its target.
+  if (-not $link -and ($Item.Attributes -band [IO.FileAttributes]::ReadOnly)) {
+    $Item.Attributes = $Item.Attributes -band -bnot [IO.FileAttributes]::ReadOnly
+  }
   if ($Item.PSIsContainer) {
     if (-not $link) { foreach ($child in @(Get-ChildItem -LiteralPath $Item.FullName -Force)) { Remove-EsptoolItem $child } }
     [IO.Directory]::Delete($Item.FullName)
   } else {
-    if (-not $link -and ($Item.Attributes -band [IO.FileAttributes]::ReadOnly)) {
-      $Item.Attributes = $Item.Attributes -band -bnot [IO.FileAttributes]::ReadOnly
-    }
     [IO.File]::Delete($Item.FullName)
   }
 }
