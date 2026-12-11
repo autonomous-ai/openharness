@@ -1,8 +1,8 @@
 {
-  "version": "1.4.6",
-  "sourceCommit": "75f4be0edcf801e3acf10c51635a318d0f71b0c2",
+  "version": "1.4.9",
+  "sourceCommit": "890e2db7b9a9aff1b91afd027b49a78937bb61e4",
   "baseHref": "/harness-web/",
   "apiUrl": "https://harness-api.autonomous.ai",
-  "archiveUrl": "https://github.com/autonomous-ai/openharness/releases/download/v1.4.6_web/harness-web-1.4.6.tar.gz",
-  "sha256": "4bdc2d6fa3a4471fcb4d49e5a0bc4bc939ea721b0aa682b8b29987f9b592325a"
+  "archiveUrl": "https://github.com/autonomous-ai/openharness/releases/download/v1.4.9_web/harness-web-1.4.9.tar.gz",
+  "sha256": "3818bf8a63112369bf1a5b3cd5bad8f1434330be633552bbb30ecdc297592dcb"
 }
