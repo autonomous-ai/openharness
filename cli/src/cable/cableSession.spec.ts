@@ -3893,10 +3893,12 @@ describe('cable session', () => {
       await vi.waitFor(() => expect(port).toBeDefined())
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
       await vi.waitFor(() => expect(land).toBeDefined())
-      // The session's tick, inside the wait: its ping and machines go, its list does not.
+      // The session's tick, inside the wait: its ping goes, and no list (#5238; the machines went until then, as only the
+      // agents waited).
       await vi.advanceTimersByTimeAsync(1_000)
-      await vi.waitFor(() => expect(port.types()).toContain('machines.end'))
+      await vi.waitFor(() => expect(port.types()).toContain('ping'))
       for (let i = 0; i < 5; i++) await settle()
+      expect(port.types()).not.toContain('machines.begin')
       expect(port.types()).not.toContain('agents.begin')
       listed.push({ id: 'app-1', name: 'Fix the build', engine: 'claude' })
       land!()
@@ -6830,6 +6832,141 @@ describe('hello capabilities', () => {
           .toEqual([1, 1, 1, 1, 1])
       } finally {
         readsDone()
+        await session.stop()
+      }
+    })
+
+    // While a greeting waits for its attach reads, no list goes: its push follows and sends each whole (#5238). A tick inside
+    // that wait sent the machines, the swarms, the library and the Recents, and the push sent each again.
+    it('a tick while a Pro\'s greeting\'s attach reads are held sends no list: each goes once, in the greeting\'s push', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      let readsDone!: () => void
+      const reads = new Promise<void>((resolve) => { readsDone = resolve })
+      const { session, port } = await connect(richHost({
+        onDialAttached: () => reads,
+        recents: () => [{ id: 'a1', name: 'Fix login screen', engine: 'claude', host: 'iterm', state: 'working', ageS: 5 }],
+      }))
+      try {
+        port.say({ ...PRO_HELLO, recents: 'v1' })
+        await vi.waitFor(() => expect(port.types()).toContain('welcome'))
+        await settle()
+        port.say({ t: 'machines.list' })
+        port.say({ t: 'agents.list' })
+        await vi.advanceTimersByTimeAsync(1_000)
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'player.library', 'recents'].map((t) => ofType(port, t).length)).toEqual([0, 0, 0, 0])
+        readsDone()
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'agents.end', 'player.library', 'recents'].map((t) => ofType(port, t).length))
+          .toEqual([1, 1, 1, 1, 1])
+      } finally {
+        readsDone()
+        vi.useRealTimers()
+        await session.stop()
+      }
+    })
+
+    // The host's own changes inside that wait (a machine, a tab, a Recents item, the drawer) are the push's to say too.
+    it('host syncs while a Pro\'s greeting\'s attach reads are held send nothing: each list and the drawer go once', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      let readsDone!: () => void
+      const reads = new Promise<void>((resolve) => { readsDone = resolve })
+      const { session, port } = await connect(richHost({
+        onDialAttached: () => reads,
+        recents: () => [{ id: 'a1', name: 'Fix login screen', engine: 'claude', host: 'iterm', state: 'working', ageS: 5 }],
+      }))
+      try {
+        port.say({ ...PRO_HELLO, recents: 'v1' })
+        await vi.waitFor(() => expect(port.types()).toContain('welcome'))
+        await settle()
+        await session.syncMachines()
+        await session.syncSwarms()
+        await session.syncRecents()
+        await session.replaceNotifications()
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'recents', 'notif.replace'].map((t) => ofType(port, t).length)).toEqual([0, 0, 0, 0])
+        readsDone()
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'agents.end', 'recents', 'notif.replace'].map((t) => ofType(port, t).length))
+          .toEqual([1, 1, 1, 1, 1])
+      } finally {
+        readsDone()
+        vi.useRealTimers()
+        await session.stop()
+      }
+    })
+
+    // A page of the library the Pro asks for inside that wait: the greeting's push reads the page asked for, so its one
+    // library frame answers that ask.
+    it('a library page a Pro asks for while its greeting\'s attach reads are held is answered once, by the push', async () => {
+      let readsDone!: () => void
+      const reads = new Promise<void>((resolve) => { readsDone = resolve })
+      const { session, port } = await connect(richHost({ onDialAttached: () => reads }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('welcome'))
+        await settle()
+        port.say({ t: 'player.library.get', offset: 20, request: 7 })
+        for (let i = 0; i < 5; i++) await settle()
+        expect(ofType(port, 'player.library')).toHaveLength(0)
+        readsDone()
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(ofType(port, 'player.library').map((m) => [m.request, m.offset])).toEqual([[7, 20]])
+      } finally {
+        readsDone()
+        await session.stop()
+      }
+    })
+
+    // A send whose read was under way as a Pro greeted anew on its port (back on a new image) went when that read ended,
+    // inside the greeting's attach wait, and the push sent it again: the wait was checked as a send started, and after the
+    // read for the agents alone (#4580). The library's key is cleared by the greeting, so even the tick's went (#5238).
+    it.each(['machines.end', 'swarms', 'player.library', 'notif.replace'] as const)('a read under way as a Pro greets anew sends no %s while its attach reads are held, then one', async (frame) => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      let hold = false
+      let release: (() => void) | undefined
+      const read = async (kinds: string[]) => {
+        if (!hold || !kinds.includes(frame)) return
+        hold = false
+        await new Promise<void>((resolve) => { release = resolve })
+      }
+      let reads = Promise.resolve()
+      let readsDone = () => {}
+      const { session, port } = await connect(richHost({
+        onDialAttached: () => reads,
+        // The swarms of a dial that says members-v1 read the machines for their members' liveness.
+        listMachines: async () => { await read(['machines.end', 'swarms']); return { machines: [LOCAL_ROW], source: 'backend' as const } },
+        playerLibrary: async () => { await read(['player.library']); return library },
+        listUnread: () => [{ agentId: 'a1', machineId: 'mac-local', question: false, text: 'Done' }],
+        recentSummaries: async () => { await read(['notif.replace']); return [{ recap: 'r', text: 'b', fullText: answer }] },
+      }))
+      try {
+        port.say({ ...PRO_HELLO, fw: '0.1.25' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        hold = true
+        const sync = frame === 'machines.end' ? session.syncMachines(true) : frame === 'swarms' ? session.syncSwarms(true)
+          : frame === 'player.library' ? session.syncPlayerLibrary(true) : session.replaceNotifications()
+        await vi.waitFor(() => expect(release).toBeDefined())
+        reads = new Promise<void>((resolve) => { readsDone = resolve })
+        port.say({ ...PRO_HELLO, fw: '0.1.26' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const since = (t: string) => port.sent.slice(welcome).filter((m) => m.t === t).length
+        release!()
+        await sync
+        for (let i = 0; i < 5; i++) await settle()
+        expect(since(frame)).toBe(0)
+        readsDone()
+        await vi.waitFor(() => expect(since('notif.replace')).toBe(1))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(since(frame)).toBe(1)
+      } finally {
+        readsDone()
+        vi.useRealTimers()
         await session.stop()
       }
     })
@@ -15635,6 +15772,36 @@ describe('the clock frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task A3
     await settled()
     expect(frames(port)).toEqual([{ t: 'clock', epochS: 1_700_000_000, offsetMin: 60, h24: true }])
     expect(lines).toContain('cable: clock · resync')
+  })
+
+  // A greeting anew on its port (back on a new image) keeps the time last sent, unlike a first one: a tick inside its attach
+  // wait, the period up, sent the time ahead of the greeting's own (#5238).
+  it('a greeting anew sends no time while its attach reads are held, then the greeting\'s once', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_000_000 })
+    onTestFinished(() => { vi.useRealTimers() })
+    let reads = Promise.resolve()
+    let readsDone = () => {}
+    const lines: string[] = []
+    const { session, port } = await connect(makeHost({
+      localClock: () => ({ offsetMin: 60, h24: true }),
+      onDialAttached: () => reads,
+      log: (line) => lines.push(line),
+    }))
+    onTestFinished(() => { readsDone(); return session.stop() })
+    port.say(HELLO)
+    await settled()
+    expect(frames(port)).toHaveLength(1)
+    reads = new Promise<void>((resolve) => { readsDone = resolve })
+    later(port, 600_000)
+    port.say({ ...HELLO, fw: '0.1.17' })
+    await vi.waitFor(() => expect(port.sent.filter((m) => m.t === 'welcome')).toHaveLength(2))
+    await tick()
+    expect(frames(port)).toHaveLength(1)
+    readsDone()
+    await vi.waitFor(() => expect(frames(port)).toHaveLength(2))
+    await tick()
+    expect(frames(port)).toHaveLength(2)
+    expect(lines.filter((line) => line.startsWith('cable: clock'))).toEqual(['cable: clock · session', 'cable: clock · session'])
   })
 
   // The round dial asks for the computer's date too (#5142, its Christmas look). Its hello is send_hello in
