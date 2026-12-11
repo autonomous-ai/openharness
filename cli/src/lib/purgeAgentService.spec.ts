@@ -21,7 +21,10 @@ import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
 // stands in for a loaded disk.
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
 const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
-vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original, { afterSync: async () => {
+  // Probe (#5240 review): a registry write whose deadline runs on the host's clock, which a loaded disk expires.
+  if (!vi.isFakeTimers() && !vi.isMockFunction(globalThis.setTimeout)) throw new Error('a registry write with its deadline on the host clock')
+} }))
 
 let root: string, session: RegisteredSession, stopped: StoppedAgentStore, checkpoints: SessionCheckpointStore
 let service: PurgeAgentService, target: Omit<PurgeRequest, 'mode'>, now: number
