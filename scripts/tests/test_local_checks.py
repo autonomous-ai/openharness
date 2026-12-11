@@ -311,7 +311,7 @@ class GitFixture:
 
 
 class FakeNode:
-    """The CLI's checks refuse a Node CI does not run, so a run gets a fake node of CI's version, not the machine's."""
+    """--run refuses the CLI's checks on a Node outside CLI_NODE_MAJORS: a run gets a fake Node 24, not the machine's."""
     def put_node_first(self, folder):
         self.node_bin = folder
         self.node("v24.22.2")
@@ -627,7 +627,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
                          (1, "", "Local checks not run: cli-core needs macos; this is linux.\n"))
 
     # A Homebrew Node first on PATH (v26 on the MacBook) ran test:core, where two specs fail on every run (#5170).
-    def test_the_cli_checks_are_refused_on_a_node_ci_does_not_run(self):
+    def test_the_cli_checks_are_refused_on_a_node_they_do_not_run_on(self):
         self.change("a")
         node = self.node_bin / "node"
         self.node("v26.8.1")
