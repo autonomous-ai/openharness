@@ -914,6 +914,10 @@ class RunnerTests(unittest.TestCase):
 
     def test_the_runner_runs_only_beside_its_tests_and_named_fixtures(self):
         (self.tests / "__pycache__").mkdir()
+        # Names no import can take: not identifiers.
+        (self.tests / ".pytest_cache").mkdir()
+        (self.tests / ".mypy_cache").mkdir()
+        (self.tests / ".#test_x.py").write_text("")
         (self.tests / "notes.mjs").write_text("")
         (self.tests / "desktop_vm_fixture.py").write_text("")
         run = self.python("-I", "run_tests.py", "-v", "test_x.Tests.test_reads", cwd=self.tests)
