@@ -149,7 +149,7 @@ The person knows, and wants the row gone without sending the agent anything.
 |---|---|
 | Feature | `needsIgnore` in `welcome.features`, beside `needs` and `needsText` (14 names at most to a Pro) |
 | Message | `needs.ignore` (dial to daemon): `{t:"needs.ignore", id}`, `id` 1..15 B, a row of the last `needs` frame sent to that dial |
-| Answer | that dial's `needs` list, at once, whether the press was taken or refused (as a refused `clarify` is answered), so a lost frame or a refused press never leaves the Pro without the row |
+| Answer | that dial's `needs` list, at once, whether the press was taken or refused as unknown (as a refused `clarify` is answered), so a lost frame or a refused press never leaves the Pro without the row. A press refused as too fast gets no answer of its own: the presses refused in a second are answered with one list as it ends |
 
 A card ends `ignored`, as a `--done` ends it: it leaves the store and every dial, and the agent's `--list` no longer
 has it. A wait or a pane question is hidden from every dial's `needs` until its prompt is over; a new prompt shows
@@ -157,8 +157,9 @@ again, even with the same text. The prompt stays live in its app or pane, and it
 a Max stays. Nothing reaches the agent: no input, no keys, no turn, no message. Once only: an id already gone or
 hidden changes nothing and counts nothing. The daemon takes it only from a dial that said `needs`. At most 4 a second
 a session; a faster one is dropped. The log says `cable: needs.ignore · card`, `wait`, `pane`, `unknown` or `fast`,
-each at most once a second, with no id. Every press is answered with the list. An older daemon names no
-`needsIgnore`, and the Pro's ✕ sets aside, as before.
+each at most once a second, with no id. A press taken, or refused as unknown, is answered with the list at once; the
+presses dropped as too fast in a second get one list as it ends, so a dial that loops is sent at most about 5 lists a
+second. An older daemon names no `needsIgnore`, and the Pro's ✕ sets aside, as before.
 
 **`clarify` and `clarify.result`: on, for Claude Code.** Clarify asks a card's agent to ask its question again, in full,
 in its own app. One constant in the daemon's code turns it on (`cli/src/cable/noticeRules.ts`), so a release can turn it

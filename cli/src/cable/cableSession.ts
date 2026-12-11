@@ -241,8 +241,9 @@ const CLARIFIES_MAX = 16
 /** A dial's asks for a card's whole text, answered a second: each answer is a frame of up to 2.1 KB, and the dial asks
  *  for two pages at a time. An ask for an unknown id counts too, so a loop of them costs no more (Q5). */
 const NEEDS_TEXT_PER_SECOND = 4
-/** A dial's presses of ✕ on its rows, taken a second: each sends every dial its rows. A press of an unknown id counts
- *  too, so a dial that loops costs no more. */
+/** A dial's presses of ✕ on its rows, taken a second: each is answered at once with that dial's rows, and one that
+ *  clears a row sends every dial theirs. A press of an unknown id counts too. The presses refused past them are answered
+ *  once, as their second ends (needsIgnore), so a dial that loops is sent at most five needs frames a second for them. */
 const NEEDS_IGNORE_PER_SECOND = 4
 
 /** What the Pro's firmware holds of a swarms frame: 24 tabs, 24 ids each, and 512 JSON tokens (480 here). */
@@ -948,6 +949,8 @@ export class CableSession {
   private readonly needsTextAsks: number[] = []
   /** The same for the `needs.ignore` presses. */
   private readonly needsIgnoreAsks: number[] = []
+  /** The answer owed to the `needs.ignore` presses refused as too fast: the dial's rows, once, as their second ends. */
+  private ignoresOwed: ReturnType<typeof setTimeout> | undefined
   /** When each log line of those asks was last written, by performance.now(): a dial that loops writes a line a second.
    *  Their words are fixed, so it holds a few lines at most. */
   private readonly asksLogged = new Map<string, number>()
@@ -1245,6 +1248,7 @@ export class CableSession {
     this.timer = null
     // Now, not when the link says it closed: the serial link says so only once its stream has.
     this.endRest()
+    this.endIgnores()
     await this.link?.close('daemon stopping')
     this.link = null
   }
@@ -1509,6 +1513,7 @@ export class CableSession {
     this.expectedAppFocusEcho = ''
     this.expectedAppFocusEchoUntil = 0
     this.endRest()
+    this.endIgnores()
     this.lastAgentsKey = ''
     this.lastRing = []
     this.splitAt = null
@@ -2845,19 +2850,38 @@ export class CableSession {
   }
 
   /** ✕ on a Needs you row (docs/plans/2026-12-11-pro-needs-ignore-design.md): a row of the last frame this dial was sent,
-   *  cleared by the host from every dial. Nothing reaches its agent. Taken or refused, the dial is told its rows at once,
-   *  as a refused Clarify is: a refused press or a lost frame never leaves it without a row that is still there. The log
-   *  says fixed words, never the id. */
+   *  cleared by the host from every dial. Nothing reaches its agent. Taken or refused as unknown, the dial is told its rows
+   *  at once, as a refused Clarify is: a refused press or a lost frame never leaves it without a row that is still there.
+   *  Refused as too fast, as its second ends (oweIgnores). The log says fixed words, never the id. */
   private async needsIgnore(id: unknown): Promise<void> {
     const now = performance.now()
     if (!this.paced(this.needsIgnoreAsks, NEEDS_IGNORE_PER_SECOND, now)) {
       this.logAsk('cable: needs.ignore · fast', now)
-    } else {
-      const kind = this.needs && typeof id === 'string' ? this.needsDial.kind(id) : undefined
-      const cleared = typeof id === 'string' && kind !== undefined && this.host.needsIgnore?.(id, kind) === true
-      this.logAsk(`cable: needs.ignore · ${cleared ? kind : 'unknown'}`, now)
+      this.oweIgnores(now)
+      return
     }
+    const kind = this.needs && typeof id === 'string' ? this.needsDial.kind(id) : undefined
+    const cleared = typeof id === 'string' && kind !== undefined && this.host.needsIgnore?.(id, kind) === true
+    this.logAsk(`cable: needs.ignore · ${cleared ? kind : 'unknown'}`, now)
     await this.rowsFirst()
+  }
+
+  /** The presses refused as too fast at [now] are answered once, with the dial's rows, when their second ends and a press
+   *  is taken again: each answered at once let a dial that loops have the daemon build and queue a frame of up to 7,936 B
+   *  for every press, some 2,000 a second (review of #5179). One timer at most, and none while no press is refused. */
+  private oweIgnores(now: number): void {
+    if (this.ignoresOwed) return
+    this.ignoresOwed = setTimeout(() => {
+      this.ignoresOwed = undefined
+      void this.rowsFirst()
+    }, this.needsIgnoreAsks[0] + 1_000 - now)
+    this.ignoresOwed.unref?.()
+  }
+
+  /** The answer owed to presses refused as too fast goes with the dial, or the session. */
+  private endIgnores(): void {
+    clearTimeout(this.ignoresOwed)
+    this.ignoresOwed = undefined
   }
 
   /** Whether a dial's ask at [now] is taken: at most [perSecond] of [asks] a second. One refused is not kept, so a dial

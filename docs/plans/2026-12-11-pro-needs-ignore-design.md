@@ -73,8 +73,9 @@ No existing message closes a row from a dial: `notif.read` marks Notices drawer 
     same rule (`ht_needs_replace`/`may_follow` after a send): the next open or due row, k/N one less, or the card screen
     closes when none is left. That rule opens the next row even one that waited in Notices alone, as in the mockup
     Diego picked from ("→ next card"). *Builder06's call, corrected 2026-12-11.*
-- The daemon answers each press with that dial's list (below), so a refused press brings its row back at once. A frame
-  already on its way when the person pressed can show the row again for that moment, until the answer's list arrives.
+- The daemon answers each press with that dial's list (below), so a refused press brings its row back: at once, or, for
+  presses refused as too fast, as their second ends. A frame already on its way when the person pressed can show the row
+  again for that moment, until the answer's list arrives.
 - **With no `needsIgnore`** (an older daemon), ✕ closes the screen and keeps the row, as today. Nothing else would
   clear it on the other dials.
 - **The side button and the swipe up** keep calling `pod_card_aside`, unchanged.
@@ -89,13 +90,16 @@ No existing message closes a row from a dial: `notif.read` marks Notices drawer 
 |---|---|
 | Feature | `needsIgnore` in `welcome.features`, beside `needs` and `needsText` (14 names at most to a Pro) |
 | Message | `needs.ignore` (dial to daemon): `{t:"needs.ignore", id}`, `id` 1..15 B, a row of the last `needs` frame sent to that dial |
-| Answer | that dial's `needs` list, at once, whether the press was taken or refused (as a refused `clarify` is answered), so a lost frame or a refused press never leaves the Pro without the row |
+| Answer | that dial's `needs` list, at once, whether the press was taken or refused as unknown (as a refused `clarify` is answered), so a lost frame or a refused press never leaves the Pro without the row. A press refused as too fast gets no answer of its own: the presses refused in a second are answered with one list as it ends |
 
 ### The daemon (`cli/src/cable/`, the devices process)
 
 - **`cableSession.ts`** handles `needs.ignore` only when the dial said `needs`. The id must be a row of the last
   frame sent to that session, like `needs.text`. Rate: 4 a second per session, like `needs.text`. One log line, at
-  most once a second per word: `cable: needs.ignore · card|wait|pane|unknown|fast`, with no id.
+  most once a second per word: `cable: needs.ignore · card|wait|pane|unknown|fast`, with no id. A press refused as too
+  fast builds no frame: when presses were refused in a second, one list goes to that dial as it ends, on one timer per
+  session, cleared when the dial goes or the session stops, and none while no press is refused (review of #5179: a
+  looping dial had the daemon build and queue a frame for every press).
 - **A card:** the host calls a new `Notices.ignored(id)`, which drops that card with the end `ignored`. It is the same
   `drop`/`remove` path as `done`: the store, every dial's `needs` frame, `question.close` and the log
   `[device] notice · ignored`. It does not call `reminder.closed()`, which counts an agent's own `--done`: the card
@@ -133,9 +137,9 @@ A usage counter per row kind, `dial_needs_ignored_card|wait|pane`. It follows th
 3. **Daemon** (`cableSession.spec.ts`): `needs.ignore` of a card ends it with `ignored`, and every session's next
    `needs` lacks it. Of a wait or a pane question, it hides the row on every session until the prompt closes. A new
    prompt of that agent shows again, a new prompt with the same text too. The second press is a no-op with no count.
-   Every press, taken or refused, is answered with that session's list. A round dial's `question` frame for an ignored
-   wait or pane question is not closed. An unknown id, a session without
-   `needs` and a fifth press in a second are refused with their log words.
+   Every press taken or refused as unknown is answered with that session's list at once; the presses refused as too
+   fast in a second, with one list as it ends. A round dial's `question` frame for an ignored wait or pane question is
+   not closed. An unknown id, a session without `needs` and a fifth press in a second are refused with their log words.
 4. **Nothing reaches the agent** (`cableSession.spec.ts` with the host fakes): after each ignore, no route, voice,
    clarify, `questions.answer` or pane write was called.
 5. **Notices** (`notices.spec.ts`): `ignored(id)` removes the card, counts `ignored` and is not an answer.
@@ -152,7 +156,9 @@ Reviewed revision: ______  Reviewer: ______
    the other; the second finds the row gone or hidden and does nothing.
 3. **Read cost:** one `needs` frame to every dial per ignore, as any row change sends now (≤ 7,936 B each).
 4. **Scale:** 4 ignores a second per dial at most; each is one map lookup and one frame fan-out to the dials attached
-   (a handful).
+   (a handful). The dial that presses is sent at most about 5 `needs` frames a second for them, however fast it loops:
+   one for each press taken, and one as a second with presses refused as too fast ends. A refused press builds no
+   frame and reads no row.
 5. **Compatibility:** an older daemon never offers `needsIgnore`, so a new Pro keeps today's ✕. An older Pro never
    sends `needs.ignore`. Other dials only see their rows change. The new reason and counters are read by
    `dialUsage` and the backend's types, changed together.
@@ -160,9 +166,9 @@ Reviewed revision: ______  Reviewer: ______
    falls back to set-aside.
 7. **Audience:** a dial can ignore only a row of the frame it was sent, which is this computer's own rows.
 8. **Identity:** the press is the person at the dial, as Reply and Clarify are. It acts for no agent.
-9. **Failure:** a refused press (unknown id, too fast) is logged and answered with the list, which shows the row again
-   at once. A lost press: no answer comes, the row stays gone on that Pro alone until the next frame, and the person
-   can press again where it shows.
+9. **Failure:** a refused press is logged and answered with the list, which shows the row again: at once for an
+   unknown id, and as its second ends for one too fast. A lost press: no answer comes, the row stays gone on that Pro
+   alone until the next frame, and the person can press again where it shows.
 10. **Platforms:** the Pro firmware (ESP32-P4); the devices process on macOS, Linux and Windows, tested in CI with the
     host fakes; the real Pro on the Mac Studio after the PM's OTA.
 
