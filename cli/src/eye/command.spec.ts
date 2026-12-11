@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { askDevices, StreamRefusal, streamDevices } from '../devices/listenerClient.js'
 import { EYE_ID, EYE_WHY } from '../cable/eye/eyeWire.js'
-import { UNPROVEN } from '../lib/callerPane.js'
+import { NAMED_ANOTHER, UNPROVEN } from '../lib/callerPane.js'
 import { EYE_USAGE, runEye, type EyeCommandDeps } from './command.js'
 
 /** The pane the command proved from its parents, nearest first. */
@@ -142,9 +142,8 @@ describe('harness eye', () => {
   })
 
   it('a pane that can\'t be proven exits 5 with the proof\'s own words, as harness browser does, and sends nothing', async () => {
-    // UNPROVEN: Codex's sandbox refuses ps and the tmux socket. The other: a TMUX_PANE naming another pane.
-    const named = 'This command names a pane it does not run in. Run it as your harness gave it, without setting TMUX_PANE.'
-    for (const refused of [UNPROVEN, named]) {
+    // UNPROVEN: Codex's sandbox refuses ps and the tmux socket. NAMED_ANOTHER: a TMUX_PANE naming another pane.
+    for (const refused of [UNPROVEN, NAMED_ANOTHER]) {
       for (const words of [['look'], ['listen', '5'], ['show', 'hi']]) {
         const run = await eye(words, { chunks: [] }, { done: 0 }, { pane: async () => ({ refused }) })
         expect(run, `${refused} ${words.join(' ')}`).toMatchObject({ code: 5, out: [refused], err: [] })

@@ -14,7 +14,8 @@
  * - the command killed mid-transfer: the Eye is told to stop, what it still sends is dropped, no file is left, and the
  *   next ask gets its `eye.look` (spec tests 3 and 7);
  * - the devices process restarting ends an ask with exit 5, and the Eye is welcomed again for the next one;
- * - outside a Harness agent the command exits 5, and a copied TMUX_PANE is refused.
+ * - another agent's command naming this one's pane (a copied TMUX_PANE) is refused, and outside a Harness agent the
+ *   command exits 5.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -22,7 +23,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'n
 import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { EYE_WHY } from '../src/cable/eye/eyeWire.js'
-import { UNPROVEN } from '../src/lib/callerPane.js'
+import { NAMED_ANOTHER, UNPROVEN } from '../src/lib/callerPane.js'
 import { LocalClient, type Frame } from './harness/client.js'
 import { fakeEngineShim, IsolatedDaemon, sourcesCli, until } from './harness/daemon.js'
 import { devicesPids } from './harness/desk.js'
@@ -136,12 +137,12 @@ describe('harness eye', () => {
   const ask = (d: IsolatedDaemon, client: LocalClient, agentId: string, args: string[]) =>
     startInPane(d, client, agentId, ['eye', ...args], home(d))
 
-  /** `harness eye <args>` from this test's process, in no Harness pane: the daemon's environment, no tmux variable of
-   *  this process's own, and [vars]. */
-  function outside(d: IsolatedDaemon, vars: Record<string, string>, args: string[]): Promise<{ code: number | null; out: string; err: string }> {
-    const env: NodeJS.ProcessEnv = { ...d.env, ...vars }
-    if (!('TMUX' in vars)) delete env.TMUX
-    if (!('TMUX_PANE' in vars)) delete env.TMUX_PANE
+  /** `harness eye <args>` from this test's process, in no Harness pane: the daemon's environment, with no tmux
+   *  variable of this process's own. */
+  function outside(d: IsolatedDaemon, args: string[]): Promise<{ code: number | null; out: string; err: string }> {
+    const env: NodeJS.ProcessEnv = { ...d.env }
+    delete env.TMUX
+    delete env.TMUX_PANE
     const child = spawn(process.execPath, [...CLI_ENTRY, 'eye', ...args], { cwd: d.projectsDir, env, stdio: ['ignore', 'pipe', 'pipe'] })
     children.push(child)
     let out = '', err = ''
@@ -304,22 +305,25 @@ describe('harness eye', () => {
     expect(readFileSync(done.out.trim()).equals(jpeg)).toBe(true)
   })
 
-  it('outside a Harness agent the command exits 5 \'Run it in a Harness agent.\'', async () => {
+  it('a copied TMUX_PANE is refused, and outside a Harness agent the command exits 5', async () => {
     const { d, window, eye } = await fresh()
     const agent = await create(d, window)
+    const other = await create(d, window, 'claude', 'Bench other')
 
-    // The agent's pane id, copied: the command does not run in that pane, so the proof refuses it, as NAMED_ANOTHER when
-    // this test runs in a person's tmux pane and UNPROVEN when it runs in none. Both say how to run it.
+    // Another agent's command names the first agent's pane. Its parents prove its own pane, in the same tmux server as
+    // the pane it names, whose ids never repeat: the proof refuses it every time, wherever this test runs. Run from this
+    // test's process instead, it collided when the developer's own tmux pane had the agent's pane id: that pane was
+    // proven, and the core named no agent on it ('Run it in a Harness agent.').
     for (const args of [['look'], ['show', 'flashing']]) {
-      const copied = await outside(d, { TMUX_PANE: agent.pane }, args)
-      expect(copied.code).toBe(5)
-      expect(copied.out).toContain('Run it as your harness gave it')
+      expect(await inPane(d, window, other.id, ['eye', ...args], { ...home(d), TMUX_PANE: agent.pane }), args.join(' '))
+        .toEqual({ code: 5, out: `${NAMED_ANOTHER}\n`, err: '' })
     }
-    // No pane at all. In no tmux, the command says so itself; in a developer's tmux pane, its parents prove that pane,
-    // which no agent of this daemon runs in, or the proof refuses it (UNPROVEN). The command's specs pin each case.
-    const bare = await outside(d, {}, ['look'])
+    // No pane at all. In no tmux, the command says so itself. In a developer's tmux pane, its parents prove that pane,
+    // and the core names no agent on it (one of this daemon's with the same pane id runs a process the parents lack), or
+    // the proof refuses it (UNPROVEN). The command's specs pin each case.
+    const bare = await outside(d, ['look'])
     expect({ code: bare.code, err: bare.err }).toEqual({ code: 5, err: '' })
     expect([EYE_WHY.notAgent, UNPROVEN]).toContain(bare.out)
-    expect(looks(eye)).toEqual([])
+    expect(eye.received.filter((m) => m.t === 'eye.look' || m.t === 'eye.show')).toEqual([])
   })
 })

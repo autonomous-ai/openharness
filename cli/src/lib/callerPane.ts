@@ -32,7 +32,7 @@ export interface PaneProbe {
   panes(server: Process): Array<{ pane: string; pid: number }> | null
 }
 
-const NAMED_ANOTHER = 'This command names a pane it does not run in. Run it as your harness gave it, without setting TMUX_PANE.'
+export const NAMED_ANOTHER = 'This command names a pane it does not run in. Run it as your harness gave it, without setting TMUX_PANE.'
 /** No pane proven where one may be: ps or tmux unreadable (a sandbox refuses both), or no parent among the panes. */
 export const UNPROVEN = 'Harness could not tell which pane this command runs in, so it did not run it. Run it as your harness gave it, in its own pane.'
 
