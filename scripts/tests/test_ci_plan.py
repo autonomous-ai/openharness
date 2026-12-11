@@ -468,7 +468,8 @@ class SelectionTests(unittest.TestCase):
         self.assertIn("path: /tmp/harness-super-tab-mongodb-binaries", saver)
 
     def test_docs_workflows_scripts_and_unknown_paths_need_only_process_checks(self):
-        for path in ["docs/guide.md", "README.md", "scripts/whatever.py", ".github/workflows/ci.yml", "Makefile",
+        # README.md is no example: the agents page links it, so the website reads it (LISTING_FILES).
+        for path in ["docs/guide.md", "CHANGELOG.md", "scripts/whatever.py", ".github/workflows/ci.yml", "Makefile",
                      "surprise.py"]:
             with self.subTest(path=path):
                 self.assertEqual(planner.select([path])[0], set())

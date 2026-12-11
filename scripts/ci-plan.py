@@ -18,8 +18,7 @@ Merge groups run only the plan and process checks: the PR run already covered th
 After GitHub merges main into a PR head whose ci/required passed, a component whose
 inputs main's new commits left untouched reuses that run's result instead of running
 again (docs/validation-and-release.md#reuse-after-update-branch). A shared input (shared(): what runs every suite, and
-the rest of .github/ and scripts/, in any letter case) that main changed reruns every suite, and one the PR changes
-reuses nothing.
+the rest of .github/ and scripts/, in any letter case), whether main or the PR changed it, leaves nothing to reuse.
 Checks outside PR CI are listed in docs/validation-and-release.md#what-pr-ci-does-not-run.
 """
 import argparse
@@ -405,11 +404,15 @@ LINUX_E2E_FULL_SHARDS = 10
 # website/scripts/listings.spec.ts checks the files directories list Harness from: the root's server.json (the Official
 # MCP Registry; agents-site.spec.ts reads its npm name too), glama.json and the two marketplaces, and from the plugin
 # both name (their `source`) its Cursor, Claude Code and Codex manifests, its two MCP server files, the logo Cursor's
-# manifest names and its skill. A root file's name has no folder and the rest are joined from parts: the scan sees none.
+# manifest names and its skill; it also holds the bundle's tools to the CLI's MCP server and Glama's image to its
+# Dockerfile. agents-site.spec.ts reads the CLI's verbs and checks that the repository pages the agents page links to
+# exist. A root file's name has no folder and the rest are joined from parts: the scan sees none.
 LISTING_FILES = ("server.json", "glama.json", ".claude-plugin/marketplace.json", ".cursor-plugin/marketplace.json",
                  *(f"plugins/harness/{name}" for name in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json",
                                                           ".cursor-plugin/plugin.json", ".mcp.json", "mcp.json",
-                                                          "assets/logo.svg", "skills/harness/SKILL.md")))
+                                                          "assets/logo.svg", "skills/harness/SKILL.md")),
+                 "cli/src/agentClient/mcp.ts", "cli/docker/harness-mcp/Dockerfile", "cli/src/cli.ts", "README.md",
+                 "cli/README.md", "docs/design/2026-10-11-agent-client.md")
 
 # Reuse after Update branch. Reusing an earlier result needs every file a suite may read outside its own directory,
 # because main's commits were never tested together with this PR: these sets are broad on purpose, as the scan misses a
@@ -922,7 +925,7 @@ def select(paths, present=None):
 CI_WORKFLOW = ".github/workflows/ci.yml"
 # What runs every suite, compared case-folded, and upper-cased then folded too: elsewhere the planner compares paths
 # exactly, and a runner's file system may not, some by simple upper case (a dotless i uppercases to I).
-# The root's Git files: every job's checkout reads them (line endings, what is ignored, the submodules).
+# The root's Git files: they change what every job's checkout holds (line endings, submodules) or counts as untracked.
 EVERY_SUITE_FILES = frozenset({"makefile", "gnumakefile", ".gitattributes", ".gitignore", ".gitmodules"})
 EVERY_SUITE_FOLDERS = ("scripts/", ".github/workflows/", ".github/actions/")
 
