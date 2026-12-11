@@ -68,7 +68,7 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
     typeof answer.error === 'string' ? fallback<T>(member) : read(answer)
   let dialWatching = false
   // This connection told the windows a dial_status: the core keeps the last one for every window that opens
-  // later (main.ts `lastDialStatus`), so it is taken back when this connection goes, or a dial unplugged with
+  // later (main.ts `lastDialStatus`), so it is taken back when this connection goes, or a dial that went with
   // the process stays attached there (#5205).
   let toldDialStatus = false
 
