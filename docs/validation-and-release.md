@@ -29,7 +29,8 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   prints their receipts; paste its output into the PR body. CI reads the body live, so after adding a receipt to an
   open PR rerun the failed jobs of its head's run (`gh run rerun <run-id> --failed`: `process-checks` and
   `ci/required`): no close and reopen, no new push. A receipt counts only for the head it names, and only when it
-  matches the one the rendered PR page shows. `test:core`
+  matches the one the rendered PR page shows: its only receipt block, at the top level of the body (not
+  inside `<details>`). `test:core`
   (`cli-core`, macOS only) covers every file the
   core loads (`cli/src/architecture.coreFiles.txt`) and runs the specs in `cli/src/architecture.coreSpecs.txt`
   (regenerate: `npx tsx scripts/gen-core-specs.ts` in `cli/`); each file is at 100% or at most at its uncovered counts
