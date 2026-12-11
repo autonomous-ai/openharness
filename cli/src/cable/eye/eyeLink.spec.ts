@@ -13,7 +13,8 @@ function eyePort(path = '/dev/cu.usbmodem5A7B0103', serialNumber = '5a7b', sessi
   return { path, vendorId: EYE_VENDOR_ID, productId: EYE_PRODUCT_ID, serialNumber, session, iface: EYE_INTERFACE }
 }
 
-function fixture() {
+/** `onHeard` runs as each message is handed on, as a host that answers at once does. */
+function fixture(onHeard: (message: EyeMessage, link: EyeLink) => void = () => {}) {
   const eye = new FakeEye()
   const logs: string[] = []
   const heard: EyeMessage[] = []
@@ -30,7 +31,7 @@ function fixture() {
   }
   const link: EyeLink = createEyeLink({
     log: (line) => logs.push(line),
-    heard: (message) => heard.push(message),
+    heard: (message) => { heard.push(message); onHeard(message, link) },
     data: (kind, bytes) => data.push({ kind, bytes }),
     up: (id) => up.push(id),
   })
@@ -43,8 +44,8 @@ const welcomes = (eye: FakeEye) => eye.received.filter((m) => m.t === 'welcome')
 
 describe('eyeLink', () => {
   let links: EyeLink[] = []
-  const make = () => {
-    const f = fixture()
+  const make = (onHeard?: (message: EyeMessage, link: EyeLink) => void) => {
+    const f = fixture(onHeard)
     links.push(f.link)
     return f
   }
@@ -132,6 +133,49 @@ describe('eyeLink', () => {
     expect(link.send({ ...LOOK, ask: second })).toBe(true)
     await settle()
     expect(heard).toEqual([])
+  })
+
+  it('a look after a cancelled one is answered, not busy', async () => {
+    const { eye, link, open, heard } = make()
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello()
+    await settle()
+    heard.length = 0
+    const second = 'fedcba9876543210fedcba9876543210'
+
+    expect(link.send(LOOK)).toBe(true)
+    expect(link.send({ t: 'eye.close', ask: ASK, why: 'cancelled' })).toBe(true)
+    await settle()
+    // The firmware ends a closed ask with no answer.
+    expect(heard).toEqual([])
+    expect(link.send({ ...LOOK, ask: second })).toBe(true)
+    await settle()
+    expect(heard).toEqual([])
+    expect(eye.lastAsk()).toBe(second)
+  })
+
+  it('a look sent right as the previous image, sound or fail ends is not busy', async () => {
+    const asks = ['11111111111111111111111111111111', '22222222222222222222222222222222', '33333333333333333333333333333333']
+    const { eye, link, open, heard } = make((message, l) => {
+      // The host answers each end with the next look, from inside the fake's own send.
+      const next = asks[asks.indexOf((message as { ask?: string }).ask ?? '') + 1]
+      if ((message.t === 'eye.frame.end' || message.t === 'eye.sound.end' || message.t === 'eye.fail') && next) l.send({ ...LOOK, ask: next })
+    })
+    link.seen([eyePort()], open)
+    await settle()
+    eye.hello()
+    await settle()
+    heard.length = 0
+
+    expect(link.send({ ...LOOK, ask: asks[0] })).toBe(true)
+    eye.image(asks[0], Buffer.alloc(10, 1))
+    eye.sound(asks[1], Buffer.alloc(10, 2))
+    await settle()
+    eye.fail(asks[2], 'dark')
+    await settle()
+    expect(heard.filter((m) => m.t === 'eye.fail')).toEqual([{ t: 'eye.fail', ask: asks[2], why: 'dark' }])
+    expect(eye.lastAsk()).toBe(asks[2])
   })
 
   it('names an Eye with no serial number by its port', async () => {
