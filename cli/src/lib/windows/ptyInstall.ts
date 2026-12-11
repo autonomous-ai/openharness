@@ -389,7 +389,8 @@ export function retireBinFiles(rootDir: string, fs: PtyInstallFs = defaultPtyIns
     try {
       renameRetrying(fs, path, freshName(bin, `${name}.old`))
     } catch (error) {
-      failed.push({ name, error })
+      // Gone meanwhile (it exited and something removed it): nothing is left to retire.
+      if (codeOf(error) !== 'ENOENT') failed.push({ name, error })
     }
   }
   return failed
