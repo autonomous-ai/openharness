@@ -37,6 +37,27 @@ int main(void)
     r.panicked = 1; r.npc = 2; r.pc[0] = 0x4ff00123u; r.pc[1] = 0x40001000u;
     cr_format(&r, out, sizeof out);
     assert(strstr(out, "panic backtrace (addr2line against this build's ELF): 0x4ff00123 0x40001000\n"));
+
+    // The panic's start, written by the panic hook before IDF arms the LP watchdog or prints (#4851): each core's trap
+    // and PC, and the other core's PC at that moment. A panic that never reached its backtrace says so.
+    crash_record_t p;
+    cr_init(&p);
+    p.began[1] = 1; p.cause[1] = CR_CAUSE_IRQ | 0x1018u; p.at[1] = 0x4ff0abcdu; p.seen[1] = 0x48012345u;
+    p.began[0] = 1; p.cause[0] = CR_CAUSE_IRQ | 0x1018u; p.at[0] = 0x4ff20aaau;   // took it too, then waited; no live PC
+    cr_format(&p, out, sizeof out);
+    assert(strstr(out, "crumbs: core 0 panic began (addr2line against this build's ELF): the interrupt watchdog for core 1 at pc 0x4ff20aaa; core 1: no PC record\n"
+                       "crumbs: core 1 panic began (addr2line against this build's ELF): the interrupt watchdog for core 1 at pc 0x4ff0abcd; core 0 at pc 0x48012345\n"
+                       "crumbs: the panic stopped before its backtrace\n"));
+    cr_init(&p);
+    p.began[0] = 1; p.cause[0] = 2; p.at[0] = 0x48000100u; p.seen[0] = 0x4ff00200u;
+    p.panicked = 1; p.npc = 1; p.pc[0] = 0x48000100u;
+    cr_format(&p, out, sizeof out);
+    assert(strstr(out, "crumbs: core 0 panic began (addr2line against this build's ELF): an illegal instruction at pc 0x48000100; core 1 at pc 0x4ff00200\n"));
+    assert(!strstr(out, "stopped") && strstr(out, "panic backtrace"));
+    p.cause[0] = 13; cr_format(&p, out, sizeof out);
+    assert(strstr(out, ": exception 13 at pc"));
+    p.cause[0] = CR_CAUSE_IRQ | 30u; cr_format(&p, out, sizeof out);
+    assert(strstr(out, ": interrupt 30 at pc"));
     r.npc = CR_PCS + 1;
     assert(!cr_valid(&r));
 
