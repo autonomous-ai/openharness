@@ -1,0 +1,348 @@
+// The List layout drawn in the pane area (#5144): the column at the left and
+// only the selected row's pane on the right, the others mounted offstage at
+// the size they are shown at, in the same canvas as the grid.
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/state/app_state.dart';
+import 'package:harness/state/pane_list.dart';
+import 'package:harness/state/pane_preset.dart';
+import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/terminal/terminal_binary.dart';
+import 'package:harness/widgets/pane_grid.dart';
+import 'package:harness/widgets/pane_list.dart';
+import 'package:xterm/xterm.dart';
+
+import 'keymap_host_test.dart' show key;
+import 'swarm_screen_test.dart' show terminal;
+import 'swarm_state_test.dart' show createApp;
+
+Finder _keyed(String prefix, {bool offstage = false}) => find.byWidgetPredicate(
+  (w) =>
+      w.key is ValueKey<String> &&
+      (w.key as ValueKey<String>).value.startsWith(prefix),
+  skipOffstage: !offstage,
+);
+
+Finder _frame(TerminalPane pane, {bool offstage = false}) =>
+    find.byKey(ValueKey('pane-frame:${pane.id}'), skipOffstage: !offstage);
+
+Finder _row(TerminalPane pane) =>
+    find.byKey(ValueKey('pane-list-row:${pane.id}'));
+
+Finder _view(TerminalPane pane) => find.byWidgetPredicate(
+  (w) => w is TerminalView && w.terminal == pane.session!.terminal,
+  skipOffstage: false,
+);
+
+/// A List tab of [count] harnesses `a0`…, each typing into [input].
+AppNotifier _listApp(int count, {List<List<TerminalBinaryFrame>>? input}) {
+  final app = createApp();
+  app.machineStates['m']!.nodeOnline = true;
+  for (var i = 0; i < count; i++) {
+    app.adoptSessionForTest(terminal('a$i', input?[i] ?? []));
+  }
+  app.setPreset(count, PanePreset.list);
+  return app;
+}
+
+Future<void> _mount(
+  WidgetTester tester,
+  AppNotifier app, {
+  Size size = const Size(1600, 1400),
+  bool solo = false,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: grid.buildAppTheme(brightness: Brightness.dark),
+      home: PaneGrid(notifier: app, swarmMode: true, soloFocused: solo),
+    ),
+  );
+  await tester.pump();
+}
+
+Future<void> _unmount(WidgetTester tester, AppNotifier app) async {
+  await tester.pumpWidget(const SizedBox());
+  app.dispose();
+}
+
+/// The pane area.
+Rect _area(WidgetTester tester) => tester.getRect(find.byType(PaneGrid));
+
+/// Where List draws the selected row's pane: right of the column.
+Rect _right(WidgetTester tester) {
+  final area = _area(tester);
+  return Rect.fromLTRB(
+    area.left + kPaneListWidth + kPaneGap,
+    area.top,
+    area.right,
+    area.bottom,
+  );
+}
+
+void _expectRect(Rect actual, Rect expected) {
+  expect(actual.left, moreOrLessEquals(expected.left));
+  expect(actual.top, moreOrLessEquals(expected.top));
+  expect(actual.right, moreOrLessEquals(expected.right));
+  expect(actual.bottom, moreOrLessEquals(expected.bottom));
+}
+
+void main() {
+  testWidgets(
+    'List draws one terminal and its column; the rest stay mounted offstage',
+    (tester) async {
+      final app = _listApp(20);
+      await _mount(tester, app);
+      final shown = app.paneListSelected!;
+
+      expect(_keyed('pane-list-row:'), findsNWidgets(20));
+      expect(_keyed('pane-frame:'), findsOneWidget);
+      expect(_frame(shown), findsOneWidget);
+      expect(_keyed('pane-frame:', offstage: true), findsNWidgets(20));
+      expect(find.byType(TerminalView, skipOffstage: false), findsNWidgets(20));
+
+      final area = _area(tester);
+      _expectRect(
+        tester.getRect(find.byKey(const ValueKey('pane-list'))),
+        Rect.fromLTWH(area.left, area.top, kPaneListWidth, area.height),
+      );
+      _expectRect(tester.getRect(_frame(shown)), _right(tester));
+      expect(tester.takeException(), isNull);
+      await _unmount(tester, app);
+    },
+  );
+
+  testWidgets('a hidden pane is laid out at the size it gets when selected', (
+    tester,
+  ) async {
+    final app = _listApp(20);
+    await _mount(tester, app);
+    final size = _right(tester).size;
+    for (final pane in app.panes) {
+      final frame = tester.getSize(_frame(pane, offstage: true));
+      expect(frame.width, moreOrLessEquals(size.width), reason: pane.agentId);
+      expect(frame.height, moreOrLessEquals(size.height));
+    }
+
+    // A switch resizes no frame and remounts no terminal.
+    final sizes = {
+      for (final pane in app.panes)
+        pane.id: tester.getSize(_frame(pane, offstage: true)),
+    };
+    final views = {
+      for (final pane in app.panes) pane.id: tester.state(_view(pane)),
+    };
+    await tester.tap(_row(app.panes[7]));
+    await tester.pump();
+    expect(_frame(app.panes[7]), findsOneWidget);
+    expect(_keyed('pane-frame:'), findsOneWidget);
+    for (final pane in app.panes) {
+      expect(tester.getSize(_frame(pane, offstage: true)), sizes[pane.id]);
+      expect(tester.state(_view(pane)), same(views[pane.id]));
+    }
+    await _unmount(tester, app);
+  });
+
+  testWidgets(
+    'a hidden terminal shows its latest output in the frame after its row is selected',
+    (tester) async {
+      final app = _listApp(4);
+      app.focusPane(app.panes[0].id);
+      await _mount(tester, app);
+      final hidden = app.panes[3];
+      expect(_frame(hidden), findsNothing);
+
+      hidden.session!.terminal.write(
+        List.generate(80, (i) => 'line $i while hidden\r\n').join(),
+      );
+      expect(
+        hidden.session!.terminal.buffer.getText(),
+        contains('line 79 while hidden'),
+      );
+
+      await tester.tap(_row(hidden));
+      await tester.pump();
+      expect(_frame(hidden), findsOneWidget);
+      expect(_frame(app.panes[0]), findsNothing);
+      final view = tester.widget<TerminalView>(_view(hidden));
+      expect(
+        view.scrollController!.offset,
+        view.scrollController!.position.maxScrollExtent,
+      );
+      await _unmount(tester, app);
+    },
+  );
+
+  testWidgets('a window resize in List resizes the hidden panes too', (
+    tester,
+  ) async {
+    final app = _listApp(6);
+    await _mount(tester, app);
+    tester.view.physicalSize = const Size(1200, 800);
+    await tester.pump();
+    expect(_right(tester).size, Size(1200 - kPaneListWidth - kPaneGap, 800));
+    for (final pane in app.panes) {
+      final frame = tester.getSize(_frame(pane, offstage: true));
+      expect(frame.width, moreOrLessEquals(1200 - kPaneListWidth - kPaneGap));
+      expect(frame.height, 800);
+    }
+    await _unmount(tester, app);
+  });
+
+  testWidgets(
+    'a row with a viewer draws it on the left at 70/30, and the viewer has no row',
+    (tester) async {
+      final app = _listApp(3);
+      final owner = app.panes[1];
+      final viewer = TerminalPane(
+        id: 100,
+        machineId: 'm',
+        kind: PaneKind.web,
+        ownerAgentId: owner.agentId,
+        url: 'http://fixture.invalid/viewer',
+      );
+      app.panes.insert(1, viewer);
+      app.focusPane(owner.id);
+      await _mount(tester, app);
+
+      expect(_keyed('pane-list-row:'), findsNWidgets(3));
+      expect(_row(viewer), findsNothing);
+      expect(_keyed('pane-frame:'), findsNWidgets(2));
+      final right = _right(tester);
+      final split = right.left + .7 * (right.width + kPaneGap);
+      final left = tester.getRect(_frame(viewer));
+      final terminal = tester.getRect(_frame(owner));
+      expect(left.left, right.left);
+      expect(left.right, moreOrLessEquals(split - kPaneGap));
+      expect(terminal.left, moreOrLessEquals(split));
+      expect(terminal.right, right.right);
+      expect(terminal.height, right.height);
+
+      // Another row selected: the viewer and its terminal wait offstage at
+      // the sizes they are shown at.
+      await tester.tap(_row(app.panes.last));
+      await tester.pump();
+      expect(_keyed('pane-frame:'), findsOneWidget);
+      expect(tester.getSize(_frame(viewer, offstage: true)), left.size);
+      expect(tester.getSize(_frame(owner, offstage: true)), terminal.size);
+      await _unmount(tester, app);
+    },
+  );
+
+  testWidgets(
+    'one row draws its pane full; zoom draws the zoomed pane full; both come back to List',
+    (tester) async {
+      final app = _listApp(2);
+      final second = app.panes[1];
+      await app.closePane(second.id);
+      expect(app.activeSwarm.inList, isTrue);
+      await _mount(tester, app);
+      final area = _area(tester);
+      expect(find.byKey(const ValueKey('pane-list')), findsNothing);
+      _expectRect(tester.getRect(_frame(app.panes.single)), area);
+
+      // A second harness brings List back.
+      app.adoptSessionForTest(terminal('a5', []));
+      app.notifyListeners();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('pane-list')), findsOneWidget);
+      expect(_keyed('pane-frame:'), findsOneWidget);
+
+      final zoomed = app.panes.first;
+      app.focusPane(zoomed.id);
+      app.toggleZoomPane();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('pane-list')), findsNothing);
+      expect(_keyed('pane-frame:'), findsOneWidget);
+      _expectRect(tester.getRect(_frame(zoomed)), area);
+
+      app.toggleZoomPane();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('pane-list')), findsOneWidget);
+      _expectRect(tester.getRect(_frame(zoomed)), _right(tester));
+      await _unmount(tester, app);
+    },
+  );
+
+  testWidgets('List writes no grid arrangement and draws no dividers', (
+    tester,
+  ) async {
+    final app = createApp();
+    app.machineStates['m']!.nodeOnline = true;
+    for (var i = 0; i < 6; i++) {
+      app.adoptSessionForTest(terminal('a$i', []));
+    }
+    await _mount(tester, app);
+    expect(app.activeSwarm.arranged, isNotNull);
+    expect(app.gridColumns, isNotNull);
+    expect(_keyed('resize:'), findsWidgets);
+
+    app.gridColumns = null;
+    app.setPreset(6, PanePreset.list);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('pane-list')), findsOneWidget);
+    expect(app.activeSwarm.arranged, isNull);
+    expect(app.activeSwarm.arrangedKey, isNull);
+    expect(app.gridColumns, isNull);
+    expect(_keyed('resize:'), findsNothing);
+    await _unmount(tester, app);
+  });
+
+  testWidgets('after a switch the keys go to the shown terminal', (
+    tester,
+  ) async {
+    final input = List.generate(4, (_) => <TerminalBinaryFrame>[]);
+    final app = _listApp(4, input: input);
+    app.focusPane(app.panes[0].id);
+    await _mount(tester, app);
+
+    await tester.tap(_row(app.panes[2]));
+    await tester.pump();
+    await tester.pump();
+    final shown = tester.widget<TerminalView>(_view(app.panes[2]));
+    expect(shown.focusNode!.hasFocus, isTrue);
+    for (final pane in app.panes) {
+      if (pane == app.panes[2]) continue;
+      final view = tester.widget<TerminalView>(_view(pane));
+      expect(view.focusNode!.canRequestFocus, isFalse, reason: pane.agentId);
+    }
+
+    await key(tester, LogicalKeyboardKey.arrowLeft);
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(input[2].single.bytes, [27, 91, 68]);
+    expect(input[0], isEmpty);
+    expect(input[1], isEmpty);
+    expect(input[3], isEmpty);
+    await tester.pump(const Duration(milliseconds: 350));
+    await _unmount(tester, app);
+  });
+
+  testWidgets(
+    'compact web keeps its one-pane view, and records the default grid',
+    (tester) async {
+      final app = createApp();
+      app.machineStates['m']!.nodeOnline = true;
+      for (var i = 0; i < 9; i++) {
+        app.adoptSessionForTest(terminal('a$i', []));
+      }
+      await _mount(tester, app, size: const Size(900, 700), solo: true);
+      final key = app.activeSwarm.arrangedKey;
+      final tiles = app.activeSwarm.arranged!.tiles;
+      expect(key, startsWith('9:auto:'));
+
+      app.setPreset(9, PanePreset.list);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('pane-list')), findsNothing);
+      expect(_keyed('pane-frame:'), findsOneWidget);
+      _expectRect(tester.getRect(_frame(app.focusedPane!)), _area(tester));
+      expect(app.activeSwarm.arrangedKey, key);
+      expect(app.activeSwarm.arranged!.tiles, tiles);
+      expect(paneListShownIn(app.activeSwarm), isTrue);
+      await _unmount(tester, app);
+    },
+  );
+}
