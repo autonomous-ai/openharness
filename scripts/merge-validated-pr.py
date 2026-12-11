@@ -120,10 +120,13 @@ def overlap_refusal(paths):
             f"{names}. Update branch, then CI reruns the affected checks.")
 
 
-def clear_answer(number, head, main):
+def clear_answer(repository, number, head, main):
+    # The command checks main first: the answer holds only for that commit. Every value in it was validated.
+    command = (f'test "$(gh api repos/{repository}/git/ref/heads/main --jq .object.sha)" = {main} && '
+               f"gh pr merge {number} --repo {repository} --squash --admin --match-head-commit {head}")
     return (f"main moved since review; the direct path is clear for main {main}: no file changed on both sides, and CI "
             "is verified. If GitHub shows the PR mergeable with no conflict and no unresolved review conversation, run "
-            f"gh pr merge {number} --squash --admin --match-head-commit {head}. If main moves first, run the helper again.")
+            f"this; it merges only while main is at that commit, else run the helper again: {command}")
 
 
 HARNESS_NAME, HARNESS_EMAIL = "Harness by Autonomous", "noreply@autonomous.ai"
@@ -284,7 +287,7 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
         if main != base:
             # An overlap already refused inside checked(True); the person merges, while main is still at this sha.
             record["main_moved"]["clear"] = True
-            raise ValueError(clear_answer(number, head, main))
+            raise ValueError(clear_answer(client.repository, number, head, main))
         record["status"] = "ready"
         save()
         if merge:
