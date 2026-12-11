@@ -71,7 +71,7 @@ describe.runIf(process.platform === 'win32')('harness eye over a real pipe on Wi
     // look: the path once the fake sends the image for its eye.look.
     const look = run(1, ['look'])
     await vi.waitFor(() => expect(looks()).toHaveLength(1))
-    expect(look.err).toEqual(['looking…'])
+    await vi.waitFor(() => expect(look.err).toEqual(['looking…']))
     fake.image(fake.lastAsk()!, JPEG)
     expect(await look.code).toBe(0)
     expect(look.err).toEqual(['looking…', EYE_WHY.deleted])
