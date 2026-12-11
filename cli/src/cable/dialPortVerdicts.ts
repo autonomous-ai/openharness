@@ -11,9 +11,10 @@
 //
 // The Eye's link (cable/eye/eyeLink.ts) keeps its own verdict here too: a CH342 board that did not greet as an Eye.
 // Opening it resets it, so it is left alone on this attachment across restarts as a foreign board is, under the same
-// rule. It is a field of its own, so it says nothing about dials. A board that once greeted as an Eye is marked as one
-// and never stored as not one, as a dial is never judged foreign: a reopen landing in a boot loop, download mode or a
-// stall is silent too, and the verdict would strand a real Eye 6 h, across restarts.
+// rule, but only on an attachment it can identify. It is a field of its own, so it says nothing about dials. A board
+// that once greeted as an Eye is marked as one and never stored as not one, as a dial is never judged foreign: a reopen
+// landing in a boot loop, download mode or a stall is silent too, and the verdict would strand a real Eye 6 h, across
+// restarts.
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { atomicWriteFile, jsonObject, readState } from '../lib/secureState.js'
@@ -103,10 +104,12 @@ export class DialVerdicts {
     this.save()
   }
 
-  /** The board did not greet as an Eye: whether that is stored. A dial's or an Eye's mark stays: it is never removed. */
+  /** The board did not greet as an Eye: whether that is stored. A dial's or an Eye's mark stays: it is never removed.
+   *  A port with no attachment id is not stored: nothing says when its board changed, so a stored pause would only
+   *  keep a board plugged in again within it unopened; the link judges it once per plug-in instead. */
   markNotEye(port: DialPort): boolean {
-    if (this.kept(port)) return false
-    this.foreign.set(keyOf(port), { at: this.now(), notEye: true, ...(port.session ? { session: port.session } : {}) })
+    if (port.session === undefined || this.kept(port)) return false
+    this.foreign.set(keyOf(port), { at: this.now(), notEye: true, session: port.session })
     this.save()
     return true
   }

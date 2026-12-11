@@ -182,10 +182,9 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
     deps.log(`[eye] link · ${verdict}`)
     // Another device is kept across restarts; a bad hello is not: a fixed firmware greets on the next start. What the
     // store holds it alone judges, so the fleet's clear after a flash (workedOn) opens the board this run too.
-    const stored = verdict === 'not an eye' && deps.verdicts?.markNotEye(o.port) === true
-    // A port with no attachment id is kept here as well: the store holds it 10 min, and an open every 10 min
-    // would reset the board; workedOn never runs there, so nothing would clear it this run anyway.
-    if (o.port.session === undefined || !stored) notEye.set(o.port.path, o.port.session)
+    // What it does not store (a port with no attachment id, a board marked as an Eye or a dial) this run's memory
+    // judges, until the port is unplugged.
+    if (!(verdict === 'not an eye' && deps.verdicts?.markNotEye(o.port) === true)) notEye.set(o.port.path, o.port.session)
     void drop(o)
   }
 
