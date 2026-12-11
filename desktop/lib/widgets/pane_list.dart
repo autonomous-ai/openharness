@@ -395,10 +395,12 @@ class _PaneListRow extends StatelessWidget {
                     if (row.needsPerson)
                       Padding(
                         padding: const EdgeInsets.only(left: 6),
-                        child: Text(
-                          '❗',
+                        child: Icon(
+                          AppIcons.circleAlert,
                           key: ValueKey('pane-list-alert:${pane.id}'),
-                          style: DesktopChrome.control(),
+                          size: AppIcons.inlineSize,
+                          color: row.markColor,
+                          semanticLabel: HarnessActivity.needsInput.label,
                         ),
                       ),
                   ],

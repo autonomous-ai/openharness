@@ -177,7 +177,7 @@ void main() {
         expect(app.panes, order);
       }
 
-      // 7. A question for row 2's agent: its mark and ❗, and nothing moves.
+      // 7. A question for row 2's agent: its mark and alert, and nothing moves.
       final asked = order[1];
       final before = {
         for (final pane in p) pane.id: tester.getTopLeft(_row(pane)),
@@ -213,7 +213,6 @@ void main() {
         find.byKey(ValueKey('pane-list-alert:${asked.id}')),
         findsOneWidget,
       );
-      expect(find.text('❗'), findsOneWidget);
       expect({
         for (final pane in p) pane.id: tester.getTopLeft(_row(pane)),
       }, before);

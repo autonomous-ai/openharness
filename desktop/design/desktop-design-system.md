@@ -605,7 +605,8 @@ own pane frame: `AppPalette.windowBg`, the pane radius and rim.
   (`Working · Studio`); a pane with no agent activity has no mark and no state
   (`3d · Studio`); a viewer of its own (a Finder whose owner is in another tab,
   Companion, Devices) has its name only. Name and line are one line each, cut
-  with `…`. An agent that needs the person adds ❗ at the row's end; the list
+  with `…`. An agent that needs the person adds the alert at the row's end
+  (`AppIcons.circleAlert`, 16 points, in the needs-input colour); the list
   never reorders itself.
 - The selected row is the focused pane's (an owned viewer's focus selects its
   owner's row), else the first, in the soft selection tint
