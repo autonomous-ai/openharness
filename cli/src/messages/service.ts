@@ -191,7 +191,6 @@ export const SETTING_FRESH_MS = 2_000
 export const MACHINE_KEY_MS = 10 * 60_000
 /** The requests about tabs shared with other accounts: answered only while it is awake. */
 const ACTIVITY_STATES = new Set<ActivityState>(['working', 'idle', 'unknown'])
-// An older window's `share_leader` is none: no tab has a leader (#5165), and it hears UNKNOWN_ACTION.
 const SHARE_ACTIONS = ['shares', 'share_tab', 'share_invite', 'share_revoke', 'share_accept', 'share_add', 'share_remove',
   'share_remove_member', 'share_leave', 'share_stop', 'share_retrust_check', 'share_retrust', 'share_move', 'share_tasks', 'share_who', 'share_notice_dismiss']
 /** How long People waits for a machine of the tab to say its harnesses' repo and branch. */
@@ -453,7 +452,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return members !== null && (!!account || (!members.size && !rosters?.all().length))
   }
   /** The tabs read fresh for a key command; none while the account's part of them is not known (`accountKnown`), from
-   *  which alone whose a harness is is judged: refused as tabs that could not be read. */
+   *  which alone the account's harnesses are judged: refused as tabs that could not be read. */
   const keysRead = async (): Promise<Directory | null> => {
     const read = await directory.refresh()
     return accountKnown() ? read : null

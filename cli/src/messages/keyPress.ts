@@ -167,7 +167,7 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     // computer started for a guest, this one or another that said so or has not said, nor any on a computer that has not
     // said it judges by the account's rules (security review, 2026-12-11). A sender on a computer the directory does not
     // list is in none of the account's tabs: its computer is the relay's record. The machines are this read's: one paired
-    // a moment ago is in it, not in the one before. A tab's leader setting decides nothing (#5165).
+    // a moment ago is in it, not in the one before.
     const own = (pane: Member): boolean => deps.ownMachine(pane.machineId) && !deps.outside(pane) && deps.accountRules(pane.machineId)
     const scope = accountScope(directory, own, deps.self())
     const tabsOf = (member: Member): string[] => accountTabsOf(scope, member).map((tab) => tab.id)
@@ -178,8 +178,9 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
     }
     // A sender in no tab of the account leaves the command's tab unknown: refused, and kept out of every tab's history.
     if (!inAccount(scope, from)) return refuse('NOT_IN_ACCOUNT')
-    // Never into itself: keys in its own pane would answer its own permission dialog, which is the person's. Its own
-    // computer never names it (service.ts `reach` leaves the sender out); a forged command could.
+    // Never into itself: keys in its own pane would answer its own permission dialog, which is the person's. Defence in
+    // depth: no path reaches this today, as its own computer never names it (service.ts `reach` leaves the sender out)
+    // and a command handed over from this computer is refused NOT_FROM_THERE before it gets here.
     if (from.machineId === to.machineId && from.agentId === to.agentId) return judged('UNKNOWN_RECIPIENT')
     if (!inAccount(scope, to)) return judged('OTHER_ACCOUNT')
     const harness = deps.live(to.agentId)

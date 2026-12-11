@@ -133,8 +133,7 @@ export function inAccount(scope: AccountScope, member: Member): boolean {
 }
 
 /** The tab a key command's entry belongs to, the same on the sender's computer and the target's: one of the account's
- *  own tabs both are in, else the sender's first. None for a sender in no tab of the account. A tab's leader setting
- *  decides nothing (#5165). */
+ *  own tabs both are in, else the sender's first. None for a sender in no tab of the account. */
 export function keysTab(scope: AccountScope, sender: Member, target: Member): DirectoryTab | undefined {
   const mine = accountTabsOf(scope, sender)
   return mine.find((tab) => tab.panes.some((p) => same(p, target))) ?? mine[0]
