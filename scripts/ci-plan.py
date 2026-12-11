@@ -4,11 +4,10 @@
 A PR runs the unit suite of each component it changes and of each suite that reads a changed file (PR_READS), and each
 end-to-end suite (E2E: windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop,
 device-app-install) whose own path list names a changed file; linux-e2e runs the CLI e2e files the PR adds or modifies.
+A change to .github/workflows/ci.yml runs every suite (linux-e2e: its canary; windows-e2e: x64).
 A change to a component, to a file an end-to-end suite runs as its own, to this planner, its test, the tables it reads,
-scripts/local-checks.py or the CLI lists they copy, or to what of ci.yml the scan's tests read from the file (the
-value of its top-level CLI_NODE_VERSION, ENV_READS; the firmware-checks or store-checks job, JOB_READS), runs the
-repository-wide cross-read scan and the planner's other full-checkout tests on a full checkout. A ci.yml comment or
-another script alone runs neither.
+scripts/local-checks.py or the CLI lists they copy runs the repository-wide cross-read scan and the planner's other
+full-checkout tests on a full checkout. Another script alone runs neither.
 Merge groups run only the plan and process checks: the PR run already covered the code.
 After GitHub merges main into a PR head whose ci/required passed, a component whose
 inputs main's new commits left untouched reuses that run's result instead of running
@@ -58,13 +57,6 @@ JOBS = {
     **{name: {name} for name in ("dial-hosts", "device-app-update", "device-app-desktop", "device-app-install",
                                  "cross-read-scan")},
 }
-# What of ci.yml a suite's tests read from the file itself, not by running a job, so a change to it runs that suite
-# too. ENV_READS: top-level env variables (CliNodeRangeTests read CLI_NODE_VERSION). JOB_READS: job blocks
-# (test_the_maxs_hello_flip_runs_the_upload_guards_test reads firmware-checks,
-# test_store_tools_files_are_its_own_exactly_when_store_checks_runs_or_reads_them store-checks). All are test_ci_plan's,
-# run by the cross-read scan.
-ENV_READS = {"CLI_NODE_VERSION": {"cross-read-scan"}}
-JOB_READS = {"firmware-checks": {"cross-read-scan"}, "store-checks": {"cross-read-scan"}}
 # all: every component's suite and the cross-read scan. The end-to-end suites cost far more runner time; each runs by
 # its own scope.
 MANUAL = {"full": CORE, "all": SUITES - E2E, "process": set(), **{name: {name} for name in SUITES}}
@@ -903,65 +895,6 @@ def select(paths, present=None):
 CI_WORKFLOW = ".github/workflows/ci.yml"
 
 
-def yaml_entries(text):
-    """A YAML mapping's keys at its first key's indent, each with the rest of its line and the lines indented below it;
-    comment lines left out."""
-    text = re.sub(r"(?m)^[ \t]*#.*\n", "", text)
-    first = re.search(r"(?m)^([ \t]*)[\w-]", text)
-    if first is None:
-        return {}
-    indent = first.group(1)
-    return dict(re.findall(rf"(?m)^{indent}([\w-]+):(.*\n(?:(?:{indent}[ \t]+.*)?\n)*)", text))
-
-
-def ci_jobs(text):
-    """ci.yml's jobs: each id under `jobs:` and its definition."""
-    return yaml_entries(yaml_entries(text).get("jobs", ""))
-
-
-# A YAML anchor (`key: &name`, `- &name`) and an alias of one (`key: *name`, `<<: *name`, `- *name`).
-YAML_ANCHOR = re.compile(r"(?m)(?:^[ \t]*-|:)[ \t]+&([\w-]+)")
-YAML_ALIAS = re.compile(r"(?m)(?:^[ \t]*-|:)[ \t]+\*([\w-]+)")
-
-
-def edited_job_suites(root, base, head):
-    """The suites whose ci.yml jobs head edits, adds or removes: a job's definition is part of what its suite tests, with
-    what it takes from the rest of the file (the env variables it names, the permissions, defaults and concurrency, the
-    anchors it names). device-app-build's are the Device suites that install its packages; the plan, process and gate
-    jobs run none. An env variable whose value head changes, or an edited job, also runs the suites that read it from the
-    file (ENV_READS, JOB_READS)."""
-    def top(commit):
-        try:
-            return yaml_entries(git(root, "show", f"{commit}:{CI_WORKFLOW}") + "\n")
-        except subprocess.CalledProcessError:
-            return {}  # No ci.yml there: every job of the other side changed.
-
-    old_top, new_top = top(base), top(head)
-    old, new = yaml_entries(old_top.get("jobs", "")), yaml_entries(new_top.get("jobs", ""))
-    jobs = old.keys() | new.keys()
-    edited = {job for job in jobs if old.get(job) != new.get(job)}
-    if any(old_top.get(key) != new_top.get(key) for key in ("permissions", "defaults", "concurrency")):
-        edited |= jobs
-    old_env, new_env = yaml_entries(old_top.get("env", "")), yaml_entries(new_top.get("env", ""))
-    variables = {name for name in old_env.keys() | new_env.keys() if old_env.get(name) != new_env.get(name)}
-    named = re.compile(rf"\b(?:{'|'.join(map(re.escape, variables))})\b") if variables else None
-    edited |= {job for job in jobs if named and named.search(old.get(job, "") + new.get(job, ""))}
-    # An edited anchor reaches each job that names it, and through it what that job anchors.
-    sections = {key for key in old_top.keys() | new_top.keys() if key != "jobs" and old_top.get(key) != new_top.get(key)}
-    while True:
-        changed = "".join(old_top.get(key, "") + new_top.get(key, "") for key in sections)
-        changed += "".join(old.get(job, "") + new.get(job, "") for job in edited)
-        anchors = set(YAML_ANCHOR.findall(changed))
-        reached = {job for job in jobs - edited if anchors & set(YAML_ALIAS.findall(old.get(job, "") + new.get(job, "")))}
-        if not reached:
-            break
-        edited |= reached
-    return ({suite for suite, names in JOBS.items() if names & edited}
-            | (set(DEVICE_APP_BUILDS) if "device-app-build" in edited else set())
-            | {suite for name in variables for suite in ENV_READS.get(name, ())}
-            | {suite for job in edited for suite in JOB_READS.get(job, ())})
-
-
 def covers(entry, path):
     return path == entry or (entry.endswith("/") and path.startswith(entry))
 
@@ -1486,9 +1419,8 @@ def make_plan(root, event_name, event, scope="full", source=None, evidence=None,
         present = set(changed_paths(root, base, head, present_only=True))
         suites, reasons = select(paths, present)
         if CI_WORKFLOW in paths:
-            edited = edited_job_suites(root, base, head)
-            suites |= edited
-            reasons[CI_WORKFLOW] = sorted(set(reasons[CI_WORKFLOW]) | edited)
+            suites = set(SUITES)
+            reasons[CI_WORKFLOW] = sorted(SUITES)
         if event_name == "merge_group":
             suites = set()  # The PR run tested these changes; releases test the rest.
     else:
@@ -1523,8 +1455,8 @@ def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
     Windows-only path, or a run by hand, which names none), the Device packages to build, and linux-e2e's files
     (cli/-relative; a run by hand's files, else the present paths', the Orca files, hookWait's, the dial app eval's, the
     dial's cards', their Needs you rows', their counts', the Stop look's and the hardware watch's for what they cover,
-    and the canary for what it runs for or when its job's definition changed alone) and rows, or the full suite above
-    LINUX_E2E_FILES_MAX files."""
+    and the canary for what it runs for, or when a change to ci.yml runs it with none of its own files) and rows, or the
+    full suite above LINUX_E2E_FILES_MAX files."""
     arm64 = "windows-e2e" in running and (not paths or any(windows_only(path) for path in paths))
     builds = [dict(bundle=bundle, arch=arch) for bundle, arch in DEVICE_APP_PACKAGES
               if any((bundle, arch) in DEVICE_APP_BUILDS.get(suite, ()) for suite in running)]
