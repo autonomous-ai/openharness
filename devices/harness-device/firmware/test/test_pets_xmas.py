@@ -326,6 +326,29 @@ class ChristmasPets(unittest.TestCase):
         if moved:
             self.fail(f'snow that moves between poses, {len(moved)} pairs:\n' + '\n'.join(moved[:12]))
 
+    def test_no_snow_under_an_overlay(self):
+        """No flake where the scene's overlay (a prop, a bubble, a plane) inks at the same step: drawn after the frame
+        it would hide the flake, drawn before it (Codex's listening bubble) the flake would sit on it."""
+        self.need_xmas()
+        clash = []
+        for where, sc, xs, pad, old, new in self.scene_frames():
+            if not xs['overlay']:
+                continue
+            ov = self.xmas.get(xs['overlay'])
+            oframes, oloop, oat = self.xmas.frames(ov[0]), self.xmas.get(ov[1]), self.xmas.get(ov[2])
+            dys = self.xmas.get(xs['step_dy']) if xs['step_dy'] else [0] * len(oloop)
+            for i, (k, (ax, ay), dy) in enumerate(zip(self.xmas.get(xs['loop']), oat, dys)):
+                cols = new[k][0]
+                flakes = {(j % cols, j // cols + dy) for j in snow(new[k], todays_mask(old[k], cols, pad))}
+                ocols, _, cell, opx = oframes[oloop[i]]
+                ink = {(ax + j % ocols * cell + a, ay + j // ocols * cell + b)
+                       for j, p in enumerate(opx) if p is not None for a in range(cell) for b in range(cell)}
+                if flakes & ink:
+                    clash.append(f'{where} step {i}: {len(flakes & ink)} px at {sorted(flakes & ink)[:3]}')
+                    break                                       # one step per scene says enough
+        if clash:
+            self.fail('snow under an overlay:\n' + '\n'.join(clash))
+
     def all_frames(self):
         """(where, today's frame, its twin) for every pet frame: the small pets' and the scenes' own."""
         for engine in ('claude', 'codex'):
