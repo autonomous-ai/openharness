@@ -17,6 +17,7 @@ import 'package:harness/shortcuts/keymap.dart';
 import 'package:harness/shortcuts/keymap_commands.dart';
 import 'package:harness/shortcuts/keymap_native.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/harness_share_status.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/widgets/workspace_share_button.dart';
@@ -296,6 +297,8 @@ void main() {
   testWidgets('empty and view-only panes keep an inactive Share button', (
     tester,
   ) async {
+    // Nothing known, so the footer's own ask would show in [connection.shares].
+    app.shareStatus.clear();
     await mount(tester);
     expect(tester.widget<WorkspaceShareButton>(button).onPressed, isNull);
     await shareKey(tester);
@@ -328,7 +331,17 @@ void main() {
     );
     app.panes.add(viewer);
     app.focusedPaneId = viewer.id;
+    app.shareStatus.record('m', 'a0', const {
+      'shares': [
+        {'id': 'ken@example.com'},
+      ],
+    });
     await mount(tester);
+    expect(
+      tester.widget<WorkspaceShareButton>(button).share,
+      const HarnessShare(HarnessShareAccess.private, people: 1),
+      reason: "the footer reads its owner's sharing",
+    );
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(connection.shares.single, ('harness_share_list', 'a0'));
@@ -472,6 +485,33 @@ void main() {
       await close();
       expect(connection.invited['a0'], ['ken@example.com']);
       expect(shown(), '● Sharing · 1');
+      // A status on the bar's own surface and text color; the dot in accent.
+      RichText text(Finder of) => tester.widget<RichText>(
+        find.descendant(of: of, matching: find.byType(RichText)).first,
+      );
+      TextStyle? dot;
+      text(button).text.visitChildren((span) {
+        if (span is TextSpan && span.text == WorkspaceShareButton.dot) {
+          dot = span.style;
+        }
+        return dot == null;
+      });
+      expect(dot?.color, grid.AppPalette.accent);
+      expect(
+        tester
+            .widget<ColoredBox>(
+              find.descendant(of: button, matching: find.byType(ColoredBox)),
+            )
+            .color,
+        Colors.transparent,
+      );
+      expect(
+        text(button).text.style?.color,
+        text(find.byKey(const ValueKey('workspace-machines')))
+            .text
+            .style
+            ?.color,
+      );
       expect(
         tester.widget<WorkspaceShareButton>(button).tooltip,
         'Share Agent 0 · Shared privately with 1 person · '
@@ -523,6 +563,7 @@ void main() {
       expect(action['text'], '● Sharing · 2');
       expect(action['dot'], grid.AppPalette.accent.toARGB32());
       expect(action['background'], isNull, reason: "the bar's own surface");
+      expect(action['foreground'], isNull, reason: "the bar's own text color");
       await tester.pumpWidget(const SizedBox());
     },
   );
