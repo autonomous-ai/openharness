@@ -75,8 +75,6 @@ code = r'''
 #include <string.h>
 #define ESP_LOGI(tag, ...) ((void)(tag))
 static const char *TAG = "test";
-static int64_t now_us;
-static int64_t esp_timer_get_time(void) { return now_us; }
 // send_hello's world: only the wire matters here.
 static char wire[8192];
 static unsigned sends;
@@ -150,7 +148,7 @@ static void frame(const char *json) {
 static void clock_frames(void) {
     char json[160];
     const long long dec1 = rows[2].epoch;   // 2026-12-01 00:00 UTC
-    now_us = 5000 * 1000LL;
+    dial_clock_test_now(5000);   // the dial's ms clock when the frames come
     // Dropped, each with nothing set yet: no date follows.
     const char *bad[] = {
         "{\"t\":\"clock\",\"epochS\":%lld,\"offsetMin\":841,\"h24\":true}",
@@ -179,7 +177,7 @@ static void clock_frames(void) {
     // An hour later on the dial's clock it is 1 Dec.
     CHECK(reads(5000 + 3600000, 2026, 12, 1, 0, 0) && dial_clock_xmas_season(5000 + 3600000), "an hour on is not 1 Dec");
     // An offset out of range keeps the clock it had, as the Pro does.
-    now_us = 9000 * 1000LL;
+    dial_clock_test_now(9000);
     snprintf(json, sizeof json, "{\"t\":\"clock\",\"epochS\":%lld,\"offsetMin\":900,\"h24\":true}", dec1 + 86400 * 30);
     frame(json);
     CHECK(reads(5000, 2026, 11, 30, 23, 0), "a dropped frame changed the clock");

@@ -34,7 +34,6 @@ code = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 enum { CLOCK = 4321 };   // the face's pet clock: any running value
 static int failed;
@@ -46,14 +45,6 @@ static const ht_pet_t *custom_pet;
 const ht_pet_t *pet_store_lookup(const char *engine)
 {
     return custom_engine && engine && !strcmp(engine, custom_engine) ? custom_pet : NULL;
-}
-
-// The host's ms, as focus.c reads it off the host (timespec_get): what dial_clock_set is told the frame came at.
-static int64_t now_ms(void)
-{
-    struct timespec t;
-    timespec_get(&t, TIME_UTC);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
 static const ht_pet_t *in(const ht_pet_t *set, unsigned n, const char *engine)
@@ -126,18 +117,24 @@ int main(void)
     // No clock frame yet: no date, no season.
     everyone(false, "no clock");
 
-    dial_clock_set(SEASON_EPOCH, OFFSET, now_ms());
+    // The dial's ms clock, as the cable and focus.c read it (dial_clock_now_ms): any value, only the time since a frame
+    // counts.
+    enum { AT = 123456 };
+    dial_clock_test_now(AT);
+    dial_clock_set(SEASON_EPOCH, OFFSET, AT);
     everyone(true, "11 Dec");
-    dial_clock_set(BEFORE_EPOCH, OFFSET, now_ms());
+    dial_clock_set(BEFORE_EPOCH, OFFSET, AT);
     everyone(false, "30 Nov");
 
-    // 25 Dec 23:59:59.7 local, with no new frame: the next draw after midnight is today's pet, no restart.
-    dial_clock_set(EDGE_EPOCH, OFFSET, now_ms() + 300);
-    shows("claude", XMAS("claude"), "25 Dec 23:59:59.7");
-    int64_t start = now_ms();
-    while (now_ms() - start < 600) {}
-    shows("claude", TODAY("claude"), "26 Dec 00:00:00.3");
-    shows("codex", TODAY("codex"), "26 Dec 00:00:00.3");
+    // A frame saying 26 Dec 00:00:00.000 local came at AT; one ms before, with no new frame, it is still 25 Dec, and the
+    // next draw at midnight is today's pet, no restart.
+    dial_clock_set(EDGE_EPOCH, OFFSET, AT);
+    dial_clock_test_now(AT - 1);
+    shows("claude", XMAS("claude"), "25 Dec 23:59:59.999");
+    shows("codex", XMAS("codex"), "25 Dec 23:59:59.999");
+    dial_clock_test_now(AT);
+    shows("claude", TODAY("claude"), "26 Dec 00:00:00.000");
+    shows("codex", TODAY("codex"), "26 Dec 00:00:00.000");
 
     if (failed) { printf("%d failed\n", failed); return 1; }
     puts("Christmas pets by the dial's date: Claude and Codex in season, today's out of it and with no clock, a custom "
