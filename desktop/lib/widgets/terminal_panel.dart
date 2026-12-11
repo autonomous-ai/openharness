@@ -192,6 +192,13 @@ class TerminalPanel extends StatefulWidget {
   final bool focused;
   final bool visible;
 
+  /// Hidden, and laid out at the size it is shown at: a row of a List tab
+  /// that is not selected (#5144). Such a pane measures itself while hidden
+  /// and keeps its pty at that size, so showing it resizes nothing. Any other
+  /// hidden pane (a tab behind, a zoom) sits at the size it was last drawn
+  /// at, so it measures nothing until it is shown.
+  final bool hiddenAtShownSize;
+
   /// Coalesces streaming output for an unfocused tile without delaying input.
   final Duration? outputRepaintInterval;
   final Size? viewportSize;
@@ -257,6 +264,7 @@ class TerminalPanel extends StatefulWidget {
     required this.session,
     required this.focused,
     this.visible = true,
+    this.hiddenAtShownSize = false,
     this.outputRepaintInterval,
     this.viewportSize,
     this.paneLocation,
@@ -588,6 +596,12 @@ class _TerminalPanelState extends State<TerminalPanel>
       // Geometry can change while a resize handle or another control owns
       // the keyboard. Refresh the viewport without claiming input ownership.
       _afterTerminalMounted(claimFocus: false);
+    }
+    // Hidden at its shown size from now on. One hidden until now (its List
+    // tab behind, a zoom) measured nothing and may have missed a font change
+    // or a window resize. Where it was reading stays as it was.
+    if (widget.hiddenAtShownSize && !oldWidget.hiddenAtShownSize) {
+      _afterTerminalMounted(claimFocus: false, scrollToEnd: false);
     }
     if (widget.focused &&
         (!oldWidget.focused || oldWidget.focusRequest != widget.focusRequest)) {
@@ -1215,8 +1229,10 @@ class _TerminalPanelState extends State<TerminalPanel>
       _laidOutTerminalView()?.scrollToBottom();
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.visible) return;
-      if (clearSelection) _controller.clearSelection();
+      // Any other hidden pane is laid out at a stale size: measuring it would
+      // resize its pty to that size, and again when it is shown.
+      if (!mounted || (!widget.visible && !widget.hiddenAtShownSize)) return;
+      if (clearSelection && widget.visible) _controller.clearSelection();
       final view = _laidOutTerminalView();
       if (view == null) {
         if (retries > 0) {
@@ -1233,11 +1249,20 @@ class _TerminalPanelState extends State<TerminalPanel>
       final cellSize = renderTerminal.cellSize;
       final renderSize = renderTerminal.size;
       if (cellSize.width > 0 && cellSize.height > 0) {
-        widget.session.reportViewport(
-          renderSize.width ~/ cellSize.width,
-          renderSize.height ~/ cellSize.height,
-        );
+        // As the renderer counts them: its rows leave out the window's
+        // padding, which it reads from the same MediaQuery.
+        final cols = renderSize.width ~/ cellSize.width;
+        final rows =
+            (renderSize.height - MediaQuery.paddingOf(context).vertical) ~/
+            cellSize.height;
+        widget.session.reportViewport(cols, rows);
+        // Hidden here means laid out at its shown size, but its renderer
+        // reports nothing while hidden: it takes that size here, so showing
+        // it resizes no pty (a reconnect's keyframe restores the measured
+        // size above, so that keeps it too).
+        if (!widget.visible) widget.session.resize(cols, rows);
       }
+      if (!widget.visible) return;
       if (scrollToEnd && _followTail && _find == null) {
         view.scrollToBottom();
       }

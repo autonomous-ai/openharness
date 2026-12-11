@@ -2,7 +2,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/dsh_catalog.dart';
 import 'package:harness/core/models.dart';
-import 'package:harness/widgets/pane_grid.dart';
+import 'package:harness/widgets/pane_name.dart';
 
 void main() {
   const catalog = [

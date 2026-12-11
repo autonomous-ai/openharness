@@ -109,6 +109,19 @@ describe('desk ops — the merge rule', () => {
     expect(deskTabSchema.safeParse({ ...tab('a'), layout: { sizes: { k: [[0, 0, 2, 1], [0, 0, 1, 1]] } } }).success).toBe(false)
   })
 
+  it('a List layout is kept whole', () => {
+    // The Desktop's List writes `list` for every count 2..20 (19 entries) and nothing else in presets; the backend
+    // stores layout ids as opaque strings, so it keeps them as sent.
+    const presets = Object.fromEntries(Array.from({ length: DESK_MAX_PANES - 1 }, (_, i) => [String(i + 2), 'list']))
+    const layout: DeskLayout = { presets, sizes: { '4:manual': tiles(4) } }
+    const r = applyDeskOp([tab('a', panesOf(4))], { op: 'tab.layout', id: 'a', layout })
+    expect(r.changed).toBe(true)
+    expect(r.tabs[0].layout).toEqual(layout)
+    expect(Object.keys(r.tabs[0].layout?.presets ?? {})).toHaveLength(19)
+    expect(deskTabSchema.safeParse(r.tabs[0]).success).toBe(true)
+    expect(parseTabs(r.tabs)).toEqual(r.tabs)
+  })
+
   it('seeds a computer\'s own tabs once, by id, and never past the cap', () => {
     const local = [tab('l1', [['m1', 'x']]), tab('l2')]
     let r = applyDeskOp([tab('a')], { op: 'seed', tabs: local })

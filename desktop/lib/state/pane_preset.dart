@@ -73,7 +73,14 @@ enum PanePreset {
   mainAndGrid,
 
   /// A full-width main pane above a balanced grid of supporting panes.
-  mainOverGrid;
+  mainOverGrid,
+
+  /// List (#5144): a column of the tab's panes and only the selected one
+  /// drawn. Not a grid shape: it is written for every count at once
+  /// (`Swarm.inList`), and wherever a grid's geometry is asked of it — the
+  /// desk's frozen arrangement, an older Desktop, the solo and zoom paths —
+  /// it is the count's default grid.
+  list;
 
   /// What the picker prints.
   String get label => switch (this) {
@@ -99,6 +106,7 @@ enum PanePreset {
     PanePreset.balanced5 => '5 columns',
     PanePreset.mainAndGrid => 'Main left',
     PanePreset.mainOverGrid => 'Main top',
+    PanePreset.list => 'List',
   };
 
   /// The column count this shape states, or null for [auto] and for the shapes
@@ -213,6 +221,9 @@ enum PanePreset {
       count,
       columns ?? _autoColumnsForDrawing(count),
     ),
+    PanePreset.list =>
+      defaultFor(count)?.tilesFor(count, columns: columns) ??
+          List.filled(count, const Rect.fromLTRB(0, 0, 1, 1)),
     _ => _lattice(count, statedColumns!.clamp(1, count)),
   };
 
@@ -276,8 +287,13 @@ enum PanePreset {
     return _legacyIds[id];
   }
 
+  /// The Layout palette's cards: the grid shapes, then List.
+  static List<PanePreset> paletteFor(int count) =>
+      count < 2 ? const [] : [...forCount(count), PanePreset.list];
+
   /// At most six useful shapes. Balanced grids that resolve to the same
-  /// rectangles at a particular count are offered only once.
+  /// rectangles at a particular count are offered only once. The palette adds
+  /// List after them ([paletteFor]), which is why there are at most six.
   static List<PanePreset> forCount(int count) {
     if (count < 2) return const [];
     return _choices.putIfAbsent(count, () {
@@ -351,6 +367,7 @@ enum PanePreset {
     PanePreset.balanced5 ||
     PanePreset.mainAndGrid => count >= 5,
     PanePreset.mainOverGrid => count >= 4,
+    PanePreset.list => count >= 2,
   };
 
   /// Match the visible geometry rather than the old preset's name or tile

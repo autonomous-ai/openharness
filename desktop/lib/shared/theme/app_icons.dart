@@ -113,6 +113,7 @@ abstract final class AppIcons {
   static const gauge = LucideIcons.gauge400;
   static const gitBranch = LucideIcons.gitBranch400;
   static const globe = LucideIcons.globe400;
+  static const gripVertical = LucideIcons.gripVertical400;
   static const hand = LucideIcons.hand400;
   static const heart = LucideIcons.heart400;
   static const history = LucideIcons.history400;

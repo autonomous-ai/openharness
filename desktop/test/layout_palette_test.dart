@@ -10,17 +10,38 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
+import 'package:harness/measurement/product_measurement.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/widgets/layout_palette.dart';
 import 'package:harness/widgets/pane_grid.dart';
 
-AppNotifier _withPanes(int n) {
+/// Every choice the palette applied, and nothing else it might count.
+class _Choices extends ProductMeasurement {
+  _Choices()
+    : super(surface: 'desktop', automatic: false, sendSetup: (_) async => {});
+
+  final applied = <LayoutChoice>[];
+
+  @override
+  void layoutChosen(LayoutChoice choice) => applied.add(choice);
+}
+
+/// The strip the palette draws: the grid shapes, then List. Spelled out here
+/// rather than read from `PanePreset.paletteFor`, so a palette that drops or
+/// moves List fails these tests instead of agreeing with itself.
+List<PanePreset> _cards(int count) => [
+  ...PanePreset.forCount(count),
+  if (count >= 2) PanePreset.list,
+];
+
+AppNotifier _withPanes(int n, {ProductMeasurement? measurement}) {
   final notifier = AppNotifier(
     config: AppConfig.dev,
     authSession: AuthSession(),
     configStore: null,
+    productMeasurement: measurement,
   );
   for (var i = 0; i < n; i++) {
     notifier.panes.add(TerminalPane(id: i, machineId: 'm', agentId: 'a$i'));
@@ -32,9 +53,16 @@ Future<AppNotifier> _open(
   WidgetTester tester, {
   int panes = 3,
   PanePreset? preset,
+  ProductMeasurement? measurement,
 }) async {
-  final notifier = _withPanes(panes);
+  final notifier = _withPanes(panes, measurement: measurement);
   if (preset != null) notifier.setPreset(panes, preset);
+  await _show(tester, notifier);
+  return notifier;
+}
+
+/// Open the palette over [notifier], as ⇧⌘L does.
+Future<void> _show(WidgetTester tester, AppNotifier notifier) async {
   await tester.pumpWidget(
     MaterialApp(
       home: Builder(
@@ -47,7 +75,6 @@ Future<AppNotifier> _open(
   );
   await tester.tap(find.text('open'));
   await tester.pumpAndSettle();
-  return notifier;
 }
 
 void main() {
@@ -159,7 +186,7 @@ void main() {
     tester,
   ) async {
     final notifier = await _open(tester);
-    final choices = PanePreset.forCount(3);
+    final choices = _cards(3);
 
     for (var i = 0; i < choices.length + 3; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
@@ -184,7 +211,7 @@ void main() {
   });
 
   testWidgets('a digit with no shape behind it does nothing', (tester) async {
-    // There are at most six choices, so 9 names none of them. Closing on it
+    // There are at most seven choices, so 9 names none of them. Closing on it
     // would throw away the choice someone was in the middle of making.
     final notifier = await _open(tester);
     final before = notifier.presetFor(3);
@@ -259,22 +286,22 @@ void main() {
   testWidgets('down moves a ROW of the strip, not one along it', (
     tester,
   ) async {
-    // Six shapes form two rows of three, so down from the first lands on the
-    // fourth — the one drawn underneath it. Reported from the desk: it used to
-    // walk sideways, which is worse than a key that waits.
+    // Six shapes and List form a row of four over three, so down from the
+    // first lands on the fifth — the one drawn underneath it. Reported from the
+    // desk: it used to walk sideways, which is worse than a key that waits.
     final notifier = await _open(tester, panes: 3);
-    final choices = PanePreset.forCount(3);
+    final choices = _cards(3);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
 
-    expect(notifier.presetFor(3), choices[3]);
+    expect(notifier.presetFor(3), choices[4]);
   });
 
   testWidgets('the strip comes round at both ends', (tester) async {
     final notifier = await _open(tester, panes: 3);
-    final choices = PanePreset.forCount(3);
+    final choices = _cards(3);
 
     // Left from the first shape appears at the last.
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
@@ -283,4 +310,139 @@ void main() {
 
     expect(notifier.presetFor(3), choices.last);
   });
+
+  testWidgets('List is the last card, and a click, Enter and 7 apply it', (
+    tester,
+  ) async {
+    final grid = PanePreset.forCount(3);
+    expect(grid, hasLength(6));
+
+    var notifier = await _open(tester, preset: grid.first);
+    expect(find.byKey(const ValueKey('layout-choice-7')), findsOneWidget);
+    expect(find.byKey(const ValueKey('layout-choice-8')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('layout-choice-7')),
+        matching: find.text('List'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('List'));
+    await tester.pumpAndSettle();
+    expect(notifier.presetFor(3), PanePreset.list);
+    expect(find.byType(Dialog), findsNothing, reason: 'picking closes it');
+    await tester.pumpWidget(const SizedBox());
+    notifier.dispose();
+
+    notifier = await _open(tester, preset: grid.first);
+    for (var i = 0; i < 6; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    }
+    expect(notifier.presetFor(3), grid.first, reason: 'moving is not choosing');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(notifier.presetFor(3), PanePreset.list);
+    expect(find.byType(Dialog), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    notifier.dispose();
+
+    notifier = await _open(tester, preset: grid.first);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit7);
+    await tester.pumpAndSettle();
+    expect(notifier.presetFor(3), PanePreset.list);
+    expect(find.byType(Dialog), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    notifier.dispose();
+  });
+
+  testWidgets('the Layout key walks onto List', (tester) async {
+    final notifier = await _open(tester, preset: PanePreset.forCount(3).first);
+    for (var i = 0; i < 6; i++) {
+      expect(advanceLayoutPalette(), isTrue);
+      await tester.pump();
+    }
+    expect(
+      find.byType(Dialog),
+      findsOneWidget,
+      reason: 'stepping is not choosing',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(notifier.presetFor(3), PanePreset.list);
+    await tester.pumpWidget(const SizedBox());
+    notifier.dispose();
+  });
+
+  testWidgets('a List tab opens the palette with List marked current', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final notifier = await _open(tester, preset: PanePreset.list);
+    expect(find.bySemanticsLabel('List, current layout'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(', current layout')), findsOneWidget);
+
+    // The cursor rests on List too, so Enter keeps it.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(notifier.presetFor(3), PanePreset.list);
+    await tester.pumpWidget(const SizedBox());
+    notifier.dispose();
+    semantics.dispose();
+  });
+
+  testWidgets('each choice applied counts once', (tester) async {
+    final choices = _Choices();
+    final notifier = await _open(
+      tester,
+      preset: PanePreset.forCount(3).first,
+      measurement: choices,
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(choices.applied, isEmpty, reason: 'arrows choose nothing');
+
+    await tester.tap(find.text('List'));
+    await tester.pumpAndSettle();
+    expect(choices.applied, [LayoutChoice.list]);
+
+    await _show(tester, notifier);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    await tester.pumpAndSettle();
+    expect(choices.applied, [LayoutChoice.list, LayoutChoice.grid]);
+
+    await _show(tester, notifier);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(choices.applied, [
+      LayoutChoice.list,
+      LayoutChoice.grid,
+    ], reason: 'closing chooses nothing');
+    await tester.pumpWidget(const SizedBox());
+    notifier.dispose();
+  });
+
+  testWidgets(
+    'two panes offer Columns, Rows and List; one pane offers nothing',
+    (tester) async {
+      var notifier = await _open(tester, panes: 2);
+      for (final label in ['Columns', 'Rows', 'List']) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
+      expect(find.byKey(const ValueKey('layout-choice-3')), findsOneWidget);
+      expect(find.byKey(const ValueKey('layout-choice-4')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      notifier.dispose();
+
+      notifier = await _open(tester, panes: 1);
+      expect(find.text('Add another pane to choose a layout.'), findsOneWidget);
+      expect(find.text('List'), findsNothing);
+      expect(find.byKey(const ValueKey('layout-choice-1')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      notifier.dispose();
+    },
+  );
 }

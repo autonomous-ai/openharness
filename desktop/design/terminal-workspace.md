@@ -35,6 +35,12 @@ system menu bar; the window keeps Search and Store. Linux and browser bars
 retain their notification bell. Show a count badge only when something is unread.
 Tooltips explain icon actions and resolve shortcuts from the live keymap.
 
+A tab in List draws one terminal: the selected row's. The others stay mounted with
+their sessions attached and keep receiving output, scrollback included. Each is
+laid out at the size it gets when its row is selected, so a switch never resizes
+its pty or reflows its program. The daemon is told only the shown pane is on
+screen.
+
 The footer shows a global harness count, local host CPU/RAM/GPU and subscription
 allowance used on the left, all in neutral ink with whole percentages. Its
 right-hand context follows the focused pane: machine, project, branch and PR.
