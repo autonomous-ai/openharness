@@ -47,34 +47,44 @@ afterEach(() => { vi.useRealTimers() })
 
 describe('harness eye', () => {
   it('look prints status lines to stderr and the bare path alone on stdout, exit 0', async () => {
-    const played = lines({ line: 'queued', ahead: 1, current: 'Builder08' }, { line: 'waiting' }, { line: 'allowed' }, { done: 0, path: PATH })
+    const played = lines({ line: 'queued', ahead: 1, current: 'Builder08', kind: 'look' }, { line: 'capturing' }, { done: 0, path: PATH })
     // A line split across chunks, and two lines in one, read the same.
     const joined = played.join('')
     const chunks = [joined.slice(0, 10), joined.slice(10, 80), joined.slice(80)]
     const run = await eye(['look'], { chunks })
-    expect(run.err).toEqual(['2nd in line · Builder08 has the Eye', 'waiting for Allow on the Eye…', 'allowed', EYE_WHY.deleted])
+    expect(run.err).toEqual(['2nd in line · Builder08 is looking', 'looking…', EYE_WHY.deleted])
     expect(run.out).toEqual([PATH])
     expect(run.code).toBe(0)
     expect(run.sent[0]).toMatchObject({ type: 'eyeAsk', kind: 'look' })
     expect(run.sent[0]).not.toHaveProperty('secs')
   })
 
+  it('a listen says is listening for the one ahead and listening… at its turn', async () => {
+    const wav = '/data/eye/0123456789abcdef0123456789abcdef/listen.wav'
+    const run = await eye(['listen', '5'], { chunks: lines({ line: 'queued', ahead: 0, current: 'Builder08', kind: 'listen' },
+      { line: 'capturing' }, { done: 0, path: wav }) })
+    expect(run).toMatchObject({ code: 0, out: [wav], err: ['1st in line · Builder08 is listening', 'listening…', EYE_WHY.deleted] })
+  })
+
   it('each done code is the exit code and its why the last stdout line', async () => {
-    for (const [done, why] of [[3, EYE_WHY.deniedEye], [4, EYE_WHY.dark], [5, EYE_WHY.noEye], [6, EYE_WHY.asked]] as const) {
-      const run = await eye(['look'], { chunks: lines({ line: 'waiting' }, { done, why }) })
-      expect(run, why).toMatchObject({ code: done, out: [why], err: ['waiting for Allow on the Eye…'] })
+    for (const [done, why] of [[4, EYE_WHY.dark], [4, EYE_WHY.off], [5, EYE_WHY.noEye], [6, EYE_WHY.asked], [6, EYE_WHY.noTurn]] as const) {
+      const run = await eye(['look'], { chunks: lines({ line: 'capturing' }, { done, why }) })
+      expect(run, why).toMatchObject({ code: done, out: [why], err: ['looking…'] })
     }
   })
 
   it('a done line the command does not know is no answer: 5, and nothing of it printed', async () => {
-    for (const done of [{ done: 3, why: '\u001b]0;pwned\u0007' }, { done: 1, why: EYE_WHY.dark }, { done: 0, path: 'relative/look.jpg' },
+    for (const done of [{ done: 3, why: '\u001b]0;pwned\u0007' }, { done: 3, why: 'denied on the Eye' }, { done: 3, why: EYE_WHY.noTurn },
+      { done: 1, why: EYE_WHY.dark }, { done: 0, path: 'relative/look.jpg' },
       { done: 0, path: '/data/eye/x\n/look.jpg' }, { done: 0 }]) {
       const run = await eye(['look'], { chunks: lines(done) })
       expect(run, JSON.stringify(done)).toMatchObject({ code: 5, out: [EYE_WHY.noEye], err: [] })
     }
     // Nor a status line, nor a line past the bound.
-    const odd = await eye(['look'], { chunks: [...lines({ line: 'queued', ahead: 1, current: 'B\u001b[2J' }, { line: 'queued', ahead: -1, current: 'B' },
-      { line: 'allow' }, 'not json\n'), 'x'.repeat(5000), ...lines({ done: 0, path: PATH })] })
+    const odd = await eye(['look'], { chunks: [...lines({ line: 'queued', ahead: 1, current: 'B\u001b[2J', kind: 'look' },
+      { line: 'queued', ahead: -1, current: 'B', kind: 'look' }, { line: 'queued', ahead: 1, current: 'B' },
+      { line: 'queued', ahead: 1, current: 'B', kind: 'watch' }, { line: 'waiting' }, { line: 'allowed' }, { line: 'allow' },
+      'not json\n'), 'x'.repeat(5000), ...lines({ done: 0, path: PATH })] })
     expect(odd).toMatchObject({ code: 5, out: [EYE_WHY.noEye], err: [] })
   })
 
@@ -85,12 +95,13 @@ describe('harness eye', () => {
     for (const refused of ['no listener', 'unproven', 'timeout', 'error', 500] as const) {
       expect(await eye(['look'], { refused }), String(refused)).toMatchObject({ code: 5, out: [EYE_WHY.noEye] })
     }
-    expect(await eye(['look'], { chunks: lines({ line: 'waiting' }) })).toMatchObject({ code: 5, out: [EYE_WHY.noEye] })
+    expect(await eye(['look'], { chunks: lines({ line: 'capturing' }) })).toMatchObject({ code: 5, out: [EYE_WHY.noEye] })
   })
 
-  it('nothing on the Mac allows', async () => {
-    for (const words of [['allow'], ['look', '--allow'], ['look', 'allow'], ['show'], [], ['look', '-y'], ['listen'],
-      ['listen', '5', '5'], ['show', 'a', 'b']]) {
+  it('any other word or flag is usage (2) and sends nothing', async () => {
+    for (const words of [['allow'], ['on'], ['look', '--allow'], ['look', '--on'], ['look', 'allow'], ['show'], [], ['look', '-y'],
+      ['listen'], ['listen', '5', '5'], ['show', 'a', 'b'], ['show', '-5 V'], ['show', '--', 'a', 'b'], ['--', 'look'],
+      ['show', '-x', '--', 'a']]) {
       const run = await eye(words)
       expect(run.code, words.join(' ')).toBe(2)
       expect(run.err).toEqual([EYE_USAGE])
@@ -133,13 +144,18 @@ describe('harness eye', () => {
     expect((await eye(['show', 'x'.repeat(61)])).sent[0]?.text).toBe('x'.repeat(60))
     expect((await eye(['show', 'café\nok'])).sent[0]?.text).toBe('caf??ok')
     expect((await eye(['show', ''])).code).toBe(2)
-    expect(await eye(['show', 'hi'], undefined, { done: 6, why: EYE_WHY.showingAsk })).toMatchObject({ code: 6, out: [EYE_WHY.showingAsk] })
+    expect(await eye(['show', 'hi'], undefined, { done: 6, why: EYE_WHY.busy })).toMatchObject({ code: 6, out: [EYE_WHY.busy] })
     expect(await eye(['show', 'hi'], undefined, { done: 5, why: EYE_WHY.noEye })).toMatchObject({ code: 5, out: [EYE_WHY.noEye] })
     expect(await eye(['show', 'hi'], undefined, 404)).toMatchObject({ code: 5, out: [EYE_WHY.update] })
     expect(await eye(['show', 'hi'], undefined, 429)).toMatchObject({ code: 6, out: [EYE_WHY.busy] })
     expect(await eye(['show', 'hi'], undefined, null)).toMatchObject({ code: 5, out: [EYE_WHY.noEye] })
     expect(await eye(['show', 'hi'], undefined, { done: 0, path: PATH, why: 'x' })).toMatchObject({ code: 0, out: ['shown'] })
     expect(await eye(['show', 'hi'], undefined, { done: 6, why: 'rm -rf' })).toMatchObject({ code: 5, out: [EYE_WHY.noEye] })
+  })
+
+  it('-- ends the flags: show -- "-5 V" sends -5 V, and --help after it is the text', async () => {
+    expect((await eye(['show', '--', '-5 V'])).sent).toEqual([{ type: 'eyeShow', session: 'sess-1', engine: 'claude', text: '-5 V' }])
+    expect((await eye(['show', '--', '--help'])).sent[0]?.text).toBe('--help')
   })
 
   it('a path with spaces is printed whole', async () => {
@@ -156,10 +172,10 @@ describe('harness eye', () => {
     expect(first.sent[0]?.key).not.toBe(second.sent[0]?.key)
   })
 
-  it('past 480 s it aborts its stream and exits 5', async () => {
+  it('past 420 s it aborts its stream and exits 5', async () => {
     vi.useFakeTimers()
     const run = eye(['look'], { hang: true })
-    await vi.advanceTimersByTimeAsync(479_999)
+    await vi.advanceTimersByTimeAsync(419_999)
     let settled = false
     void run.then(() => { settled = true })
     await vi.advanceTimersByTimeAsync(0)
