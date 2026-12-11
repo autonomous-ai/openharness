@@ -604,6 +604,29 @@ void main() {
   }
 
   testWidgets(
+    'a harness focused while its computer is away is asked as it comes back',
+    (tester) async {
+      // An ask of a computer that is away fails, and nothing refocuses after.
+      connection.refusal = 'MACHINE_OFFLINE';
+      connection.invited['a0'] = ['ken@example.com'];
+      app.shareStatus.clear();
+      final machine = app.stateOf('m')!..nodeOnline = false;
+      app.adoptSessionForTest(terminal('a0', input));
+      await mount(tester);
+      connection.refusal = null;
+      machine.nodeOnline = true;
+      app.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<WorkspaceShareButton>(button).share,
+        const HarnessShare(HarnessShareAccess.private, people: 1),
+      );
+      expect(connection.shares, [('harness_share_list', 'a0')]);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'a harness on a computer shared with this account asks its owner nothing',
     (tester) async {
       // The owner's daemon refuses a guest every share request.
