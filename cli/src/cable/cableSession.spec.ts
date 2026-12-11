@@ -3714,6 +3714,15 @@ describe('cable session', () => {
       expect(port.sent.filter((m) => m.t === 'notif.replace').length).toBeGreaterThanOrEqual(1)
     })
     for (let i = 0; i < 5; i++) await settle()
+    // Joined, those asks no longer overlap, so two lists of different kinds are asked for at once: only the push chain
+    // keeps their streams apart.
+    port.say({ t: 'machines.list' })
+    port.say({ t: 'agents.refresh' })
+    await vi.waitFor(() => {
+      expect(port.sent.filter((m) => m.t === 'machines.end')).toHaveLength(2)
+      expect(port.sent.filter((m) => m.t === 'agents.end')).toHaveLength(2)
+    })
+    for (let i = 0; i < 5; i++) await settle()
 
     // Walk the wire: a `begin` may never open inside another, and each pair must hold the rows of ONE list.
     let open = ''
