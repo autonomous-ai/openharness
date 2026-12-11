@@ -834,6 +834,9 @@ static void pet_test_xmas_ask_bubble(void)
 }
 // Snow: out of season nothing and no wake; in season POD_SNOW_FLAKES white squares of 2 or 4 px inside the 2x square, moving
 // only on the 66 ms beat and looping.
+// The snow steps every 3 beats (198 ms: about the asleep Claude's 200 ms, and on the beat grid the room's wake keeps to), not every beat:
+// a room with snow redraws ~5 times a second for it, not 15.
+enum { SNOW_STEP = 3 * POD_PH_ANIM_MS };
 static void pet_test_xmas_snow(void)
 {
     static ht_scene_t s, b;
@@ -853,9 +856,9 @@ static void pet_test_xmas_snow(void)
             CHECK(r->x >= 120 && r->y >= 140 && r->x + r->w <= 120 + 520 && r->y + r->pro_height <= 140 + 520);
         }
         const uint32_t next = pod_pet_snow_next_ms(t);
-        CHECK(next >= 1 && next <= POD_PH_ANIM_MS && (t + next) % POD_PH_ANIM_MS == 0);
+        CHECK(next >= 1 && next <= SNOW_STEP && (t + next) % SNOW_STEP == 0);
         ht_scene_clear(&b, 0);
-        pod_pet_snow(&b, 250, 270, 260, t + next - 1);   // the same beat: the same flakes
+        pod_pet_snow(&b, 250, 270, 260, t + next - 1);   // the same step: the same flakes
         CHECK(!memcmp(s.runs, b.runs, sizeof s.runs[0] * POD_SNOW_FLAKES));
         ht_scene_clear(&b, 0);
         pod_pet_snow(&b, 250, 270, 260, t + next);

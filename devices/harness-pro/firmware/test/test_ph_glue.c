@@ -4705,7 +4705,24 @@ static void xmas_by_the_wall(void) {
     pod_model_wall(&U.model, 1797163200u, 0, true, 2000);   // 13 Dec
     render(2000);
     CHECK(crisp_runs() == 1 && flakes() == POD_SNOW_FLAKES);
-    CHECK(pod_view_next_ms(&U.nav, &U.model, 2000) <= POD_PH_ANIM_MS);   // the snow moves on the beat
+    // The snow steps every 3 beats: where no pet step is due before it, the room wakes for the snow's next step, not the next beat,
+    // and two renders within one step draw the same flakes.
+    unsigned snow_wakes = 0;
+    for (uint32_t t = 2000; t < 8000; t += 7) {
+        const uint32_t snow = 3 * POD_PH_ANIM_MS - t % (3 * POD_PH_ANIM_MS);
+        if (pod_pet_next_beat_ms("codex", POD_SCENE_REST, t, 0) <= snow || snow < POD_PH_ANIM_MS) continue;
+        snow_wakes++;
+        CHECK(pod_view_next_ms(&U.nav, &U.model, t) == snow);
+        render(t);
+        static ht_run_t a[POD_SNOW_FLAKES];
+        int n = 0;
+        for (int i = 0; i < S.count && n < POD_SNOW_FLAKES; i++) if (flakes_run(&S.runs[i])) a[n++] = S.runs[i];
+        render(t + snow - 1);
+        n = 0;
+        for (int i = 0; i < S.count && n < POD_SNOW_FLAKES; i++) if (flakes_run(&S.runs[i])) CHECK(!memcmp(&a[n++], &S.runs[i], sizeof a[0]));
+        CHECK(n == POD_SNOW_FLAKES);
+    }
+    CHECK(snow_wakes > 50);
     act(POD_A_TALK, 0);   // Talk: the same pet, the same snow
     render(2000);
     CHECK(top()->view == POD_V_TALK && crisp_runs() == 1 && flakes() == POD_SNOW_FLAKES);
