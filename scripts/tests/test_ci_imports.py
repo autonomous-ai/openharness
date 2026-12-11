@@ -124,8 +124,8 @@ FOLDS = {"'": re.compile(BREAK), '"': re.compile(f"{ESCAPE}|{BREAK}")}
 
 
 def read_yaml(source):
-    """A workflow's YAML: block mappings (dicts keyed by Key), sequences (lists), scalars (str) and flow collections
-    (Flow). Raises ValueError for what it does not read: indenting tabs, anchors, aliases, tags, complex
+    """A workflow's or an action's YAML: block mappings (dicts keyed by Key), sequences (lists), scalars (str) and flow
+    collections (Flow). Raises ValueError for what it does not read: indenting tabs, anchors, aliases, tags, complex
     keys and a second document."""
     lines = source.split("\n")
     offsets = [0]
@@ -338,8 +338,15 @@ def read_yaml(source):
     return tree
 
 
-# The folder whose Python CI runs only as `python3 -I <file>`.
-GUARDED = "scripts"
+# The folders whose Python CI runs only as `python3 -I <file>`: scripts/, and the local actions' own.
+GUARDED = ("scripts", ".github/actions")
+# What CI runs as `python -I -c`, reviewed here: windows.yml's list of the planner's Windows specs, read from the
+# planner's source.
+PROGRAMS = ("import atexit, importlib.util as u, shutil, sys, tempfile; sys.pycache_prefix = tempfile.mkdtemp(); "
+            "sys.dont_write_bytecode = True; atexit.register(shutil.rmtree, sys.pycache_prefix, True); "
+            "s = u.spec_from_file_location('ci_plan', sys.argv[1]); m = u.module_from_spec(s); "
+            "s.loader.exec_module(m); print('\\n'.join(n for n in (p[4:] if p.startswith('cli/') else '../' + p "
+            "for p in m.WINDOWS_SPECS) if n not in sys.argv[2].split()))",)
 PYTHON = re.compile(r"(?<![\w-])python[0-9.]*(?![\w-])")
 # A run key, in block or flow style.
 RUN_KEY = re.compile(r"""^(?:[ \t]*-)*[ \t]*["']?run["']?[ \t]*:(?:[ \t]|$)|[{,][ \t]*["']?run["']?[ \t]*:""")
@@ -350,22 +357,23 @@ WORD = re.compile(r"""(?:[^\s'"\\;&|()`]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+|['"].*|
 PATH = re.compile(r"""[^\s'"`;&|()<>=,@]+""")
 # A command inside a quoted word: it runs before the command the word is given to.
 SUBSTITUTION = re.compile(r"\$\(|`")
-# What a step's expressions and variables name: the checkout's root, or somewhere unknown.
-ROOT, UNKNOWN = "\0root", "\0unknown"
+# What a step's expressions and variables name: the checkout's root, the action's own folder, or somewhere unknown.
+ROOT, ACTION, UNKNOWN = "\0root", "\0action", "\0unknown"
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
 VARIABLE = re.compile(r"\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%")
 
 
-def expand(text, env):
-    """The text with ROOT for what names the checkout's root and UNKNOWN for any other expression or variable; a
-    variable of the step's env that holds the root is the root."""
+def expand(text, env, action):
+    """The text with ROOT for what names the checkout's root, ACTION for the action's own folder, and UNKNOWN for any
+    other expression or variable; a variable of the step's env that holds the root or the action's folder is that."""
     def expression(match):
-        return ROOT if re.sub(r"\s", "", match.group(1)) == "github.workspace" else UNKNOWN
+        name = re.sub(r"\s", "", match.group(1))
+        return {"github.workspace": ROOT, "github.action_path": ACTION if action else UNKNOWN}.get(name, UNKNOWN)
 
     def variable(match):
         name = next(group for group in match.groups() if group)
         held = EXPRESSION.sub(expression, str(env.get(name) or "")).strip()
-        return ROOT if name == "GITHUB_WORKSPACE" or held == ROOT else UNKNOWN
+        return ROOT if name == "GITHUB_WORKSPACE" else held if held in (ROOT, ACTION) else UNKNOWN
 
     return VARIABLE.sub(variable, EXPRESSION.sub(expression, text))
 
@@ -374,12 +382,14 @@ def unquoted(text):
     return re.sub(r"""['"]""", "", text)
 
 
-def place(word, folder):
+def place(word, folder, action):
     """Where a path a step names is, from the repository's root; None if it may start anywhere (folder None: the step's
     folder is unknown, or the step changes folder)."""
     word = word.replace("\\", "/")
     if word.startswith(ROOT):
         path = word[len(ROOT):].lstrip("/")
+    elif word.startswith(ACTION):
+        path = posixpath.join(action, word[len(ACTION):].lstrip("/"))
     elif folder is None or word.startswith(("/", "~")):
         return None
     else:
@@ -392,22 +402,27 @@ def within(path, folder):
     return path is not None and (path == folder or path.startswith(folder + "/"))
 
 
-def reaches(text, folder, moved):
-    """Whether a step may name the GUARDED folder: its folder is in it or unknown, or it names a path into it, or a
-    path through a folder of its name from somewhere unknown (moved: the step changes folder)."""
-    if folder is None or within(folder, GUARDED):
+def guarded(path):
+    return any(within(path, folder) for folder in GUARDED)
+
+
+def reaches(text, folder, action, moved):
+    """Whether a step may name a GUARDED folder: its folder is in one or unknown, or it names a path into one, or a
+    path through a folder of their names from somewhere unknown (moved: the step changes folder)."""
+    if folder is None or guarded(folder):
         return True
     for word in PATH.findall(unquoted(text)):
-        path = place(word, None if moved else folder)
-        if within(path, GUARDED) or (path is None and GUARDED in word.replace("\\", "/").split("/")):
+        path = place(word, None if moved else folder, action)
+        parts = word.replace("\\", "/").split("/")
+        if guarded(path) or (path is None and ("scripts" in parts or ".github" in parts)):
             return True
     return False
 
 
-def names_a_script(text, folder):
-    """Whether the text names a .py file that may be in the GUARDED folder."""
-    paths = [place(word, folder) for word in PATH.findall(unquoted(text)) if word.endswith(".py")]
-    return any(path is None or within(path, GUARDED) for path in paths)
+def names_a_script(text, folder, action):
+    """Whether the text names a .py file that may be in a GUARDED folder."""
+    paths = [place(word, folder, action) for word in PATH.findall(unquoted(text)) if word.endswith(".py")]
+    return any(path is None or guarded(path) for path in paths)
 
 
 def commands(line):
@@ -421,14 +436,20 @@ def commands(line):
     return [command for command in found if command]
 
 
-def isolated(command, folder):
-    """`python3 -I <file>`, the file in the GUARDED folder and, in scripts/tests/, the runner, and no command in its
-    words."""
+def isolated(command, folder, action):
+    """`python3 -I <file>`, the file in a GUARDED folder and, in scripts/tests/, the runner, or `python3 -I -c` with a
+    program of PROGRAMS; and no command in its other words."""
     if command[0] not in ("python3", "python") or command[1:2] != ["-I"] or len(command) < 3:
         return False
-    path = place(unquoted(command[2]), folder)
-    return (within(path, GUARDED) and path.endswith(".py") and (path == RUNNER or not within(path, "scripts/tests"))
-            and not any(SUBSTITUTION.search(word) for word in command[3:]))
+    if command[2] == "-c":
+        program = command[3] if len(command) > 3 else ""
+        allowed = program[:1] in ("'", '"') and program[-1:] == program[:1] and program[1:-1] in PROGRAMS
+        rest = command[4:]
+    else:
+        path = place(unquoted(command[2]), folder, action)
+        allowed = guarded(path) and path.endswith(".py") and (path == RUNNER or not within(path, "scripts/tests"))
+        rest = command[3:]
+    return allowed and not any(SUBSTITUTION.search(word) for word in rest)
 
 
 def entries(value):
@@ -445,43 +466,50 @@ def defaults(node, read):
     return found.get("run") or {}
 
 
-def check(step, settings, env):
-    """Whether a step reaches the GUARDED folder, and what in it runs Python there other than as `python3 -I <file>`.
+def check(step, settings, env, action):
+    """Whether a step reaches a GUARDED folder, and what in it runs Python there other than as `python3 -I <file>`.
     Each line counts alone: a command a line continues is checked from its own line on."""
     if "run" not in step:
         return False, []
     env = {**env, **entries(step.get("env"))}
-    values = {name: expand(str(value or ""), env) for name, value in env.items()}
-    folder = place(expand(str(step.get("working-directory") or settings.get("working-directory") or "."), env), ".")
+    values = {name: expand(str(value or ""), env, action) for name, value in env.items()}
+    folder = place(expand(str(step.get("working-directory") or settings.get("working-directory") or "."), env, action),
+                   ".", action)
     run = str(step["run"] or "")
-    script = expand(run, env)
+    script = expand(run, env, action)
     moved = bool(MOVES.search(script))
-    if not reaches("\n".join([script, *values.values()]), folder, moved):
+    if not reaches("\n".join([script, *values.values()]), folder, action, moved):
         return False, []
     if moved:
         folder = None
     found = [f"{name}: {env[name]}" for name, value in values.items()
-             if PYTHON.search(value) or names_a_script(value, folder)]
+             if PYTHON.search(value) or names_a_script(value, folder, action)]
     shell = str(step.get("shell") or settings.get("shell") or "")
     if PYTHON.search(shell):
         return True, found + [f"shell: {shell}"]
     for line in run.split("\n"):
-        if any(not isolated(command, folder)
-               and (any(PYTHON.search(word) for word in command) or names_a_script(" ".join(command), folder))
-               for command in commands(expand(line, env))):
+        if any(not isolated(command, folder, action)
+               and (any(PYTHON.search(word) for word in command) or names_a_script(" ".join(command), folder, action))
+               for command in commands(expand(line, env, action))):
             found.append(line.strip())
     return True, found
 
 
-def checked_steps(source):
-    """Each step of a workflow: (job, whether it reaches the GUARDED folder, what in it runs Python there other than as
-    `python3 -I <file>`). Raises ValueError for a run key of the workflow it did not read."""
+def checked_steps(source, action=None):
+    """Each step of a workflow, or of a local action (action: its folder from the repository's root): (job, whether it
+    reaches a GUARDED folder, what in it runs Python there other than as `python3 -I <file>`). Raises ValueError for a
+    run key of the file it did not read."""
     tree = read_yaml(source)
-    jobs = tree.get("jobs") if isinstance(tree, dict) else None
+    if not isinstance(tree, dict):
+        raise ValueError("no mapping")
+    read = set()
+    if action:
+        runs = tree.get("runs") or {}
+        jobs, top, env = {"runs": {"steps": runs.get("steps") if isinstance(runs, dict) else runs}}, {}, {}
+    else:
+        jobs, top, env = tree.get("jobs"), defaults(tree, read), entries(tree.get("env"))
     if not isinstance(jobs, dict):
         raise ValueError("no jobs it reads")
-    read = set()
-    top, env = defaults(tree, read), entries(tree.get("env"))
     found = []
     for job, body in jobs.items():
         steps = (body.get("steps") or []) if isinstance(body, dict) else None
@@ -492,7 +520,7 @@ def checked_steps(source):
             if not isinstance(step, dict):
                 raise ValueError(f"a step of {job} is not read: {step}")
             read.update(key.line for key in step if key == "run")
-            found.append((job, *check(step, settings, {**env, **entries(body.get("env"))})))
+            found.append((job, *check(step, settings, {**env, **entries(body.get("env"))}, action)))
     keys = {number for number, line in enumerate(source.split("\n"))
             if not line.lstrip().startswith("#") and RUN_KEY.search(line)}
     if keys - read:
@@ -500,9 +528,33 @@ def checked_steps(source):
     return found
 
 
-def unisolated(source):
-    """What runs Python in the GUARDED folder other than as `python3 -I <file>`: (job, its line or setting)."""
-    return [(job, problem) for job, _, problems in checked_steps(source) for problem in problems]
+def unisolated(source, action=None):
+    """What runs Python in a GUARDED folder other than as `python3 -I <file>`: (job, its line or setting)."""
+    return [(job, problem) for job, _, problems in checked_steps(source, action) for problem in problems]
+
+
+def called():
+    """ci.yml and the workflows and local actions it calls, at any depth: {path from the repository's root: the
+    action's folder, or None for a workflow}."""
+    found, waiting = {}, [(".github/workflows/ci.yml", None)]
+    while waiting:
+        path, action = waiting.pop()
+        if path in found:
+            continue
+        found[path] = action
+        tree = read_yaml((SCRIPTS.parent / path).read_text())
+        jobs = [tree["runs"]] if action else tree["jobs"].values()
+        for job in jobs:
+            for uses in [job.get("uses"), *(step.get("uses") for step in job.get("steps") or [])]:
+                if not str(uses).startswith("./"):
+                    continue
+                uses = posixpath.normpath(uses)
+                if uses.endswith((".yml", ".yaml")):
+                    waiting.append((uses, None))
+                else:
+                    files = [f"{uses}/{name}" for name in ("action.yml", "action.yaml")]
+                    waiting.append((next(file for file in files if (SCRIPTS.parent / file).is_file()), uses))
+    return found
 
 
 class WorkflowTests(unittest.TestCase):
@@ -511,6 +563,14 @@ class WorkflowTests(unittest.TestCase):
         reaching = {job for job, reached, _ in checked if reached}
         self.assertLessEqual({"plan", "process-checks", "required", "cross-read-scan", "desktop-tests"}, reaching)
         self.assertEqual([(job, problem) for job, _, problems in checked for problem in problems], [])
+
+    def test_what_ci_calls_runs_scripts_isolated(self):
+        calls = called()
+        self.assertLessEqual({".github/workflows/windows.yml", ".github/actions/desktop-flutter/action.yml"},
+                             set(calls))
+        for path, action in calls.items():
+            with self.subTest(path=path):
+                self.assertEqual(unisolated((SCRIPTS.parent / path).read_text(), action), [])
 
     def test_a_step_that_runs_scripts_any_other_way_is_found(self):
         workflow = textwrap.dedent("""\
@@ -837,6 +897,14 @@ class CompiledFileTests(unittest.TestCase):
                 run = self.python("-I", "-c", "import runpy, sys; runpy.run_path(sys.argv[1], run_name='loaded')",
                                   str(script), cwd=self.root)
                 self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertSourceRan()
+
+    def test_ci_programs_run_the_planners_source(self):
+        for program in PROGRAMS:
+            with self.subTest(program=program):
+                run = self.python("-I", "-c", program, "scripts/ci-plan.py", "", cwd=self.root)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertTrue(run.stdout.strip())
         self.assertSourceRan()
 
     def test_ci_runs_the_tests_source(self):
