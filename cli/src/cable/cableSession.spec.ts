@@ -2763,6 +2763,68 @@ describe('cable session', () => {
     } finally { await session.stop() }
   })
 
+  // #5173: Diego's 6 s Vietnamese Reply on the Pro, heard by the gate and raised by #4606 (gain=4), came back with no
+  // words, and the dial said "Didn't catch that".
+  describe('an empty transcript of a recording the gate heard', () => {
+    /** 1.5 s: 0.5 s of room, then 1 s of quiet voice the gate hears (±1000, over its 600) and #4606 raises (under 2000). */
+    const quietVoice = () => {
+      const pcm = Buffer.alloc(48_000)
+      for (let i = 0; i < 24_000; i++) pcm.writeInt16LE((i < 8_000 ? 100 : 1000) * (i % 2 ? -1 : 1), i * 2)
+      return pcm
+    }
+    /** One recording to a1, answered in turn by `answers` (then nothing): what the dial was told, and what the
+     *  transcriber was handed. */
+    async function speak(answers: string[], pcm = quietVoice()) {
+      const lines: string[] = []
+      const handed: Buffer[] = []
+      const transcribe = vi.fn(async (audio: Buffer) => { handed.push(Buffer.from(audio)); return answers.shift() ?? '' })
+      const host = makeHost({ log: (line) => lines.push(line), transcribe })
+      const { session, port } = await connect(host)
+      onTestFinished(() => session.stop())
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+      await settle()
+      port.say({ t: 'voice.begin', agentId: 'a1', lang: 'vi', sr: 16000, uploadId: 'reply' })
+      for (let at = 0; at < pcm.length; at += 8_000) port.pcm(pcm.subarray(at, at + 8_000))
+      port.say({ t: 'voice.end', uploadId: 'reply' })
+      await vi.waitFor(() => expect(port.sent.some((m) => m.uploadId === 'reply')).toBe(true))
+      for (let i = 0; i < 5; i++) await settle()
+      return { told: port.sent.filter((m) => m.uploadId === 'reply'), host, pcm, handed, lines, transcribe }
+    }
+
+    it('is transcribed once more, and the words it gives go to the agent once', async () => {
+      const { told, host, transcribe, lines } = await speak(['', 'xin chào'])
+      expect(told).toEqual([expect.objectContaining({ t: 'voice.transcript', text: 'xin chào', agentId: 'a1' })])
+      expect(host.sendTurn).toHaveBeenCalledTimes(1)
+      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'xin chào')
+      expect(transcribe).toHaveBeenCalledTimes(2)
+      expect(lines).toContain('cable: voice retry · transcript=8')
+      expect(lines.join('\n')).not.toContain('xin')
+    })
+
+    it('says "Didn\'t catch that" once when the second has no words either', async () => {
+      const { told, host, transcribe, lines } = await speak(['', ''])
+      expect(told).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
+      expect(transcribe).toHaveBeenCalledTimes(2)
+      expect(host.sendTurn).not.toHaveBeenCalled()
+      expect(lines).toContain('cable: voice retry · transcript=0')
+    })
+
+    it('is not transcribed again when the gate heard nothing', async () => {
+      // 1.2 s of silence: long enough to be sent, and nothing in it the gate hears.
+      const { told, transcribe, lines } = await speak(['', 'xin chào'], Buffer.alloc(38_400))
+      expect(told).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
+      expect(transcribe).toHaveBeenCalledTimes(1)
+      expect(lines.filter((l) => l.startsWith('cable: voice retry'))).toEqual([])
+    })
+
+    it('sends the second as the dial recorded it, not raised', async () => {
+      const { handed, pcm } = await speak(['', 'xin chào'])
+      expect(handed).toHaveLength(2)
+      expect(handed[0]!.equals(pcm)).toBe(false)   // the first went up raised
+      expect(handed[1]!.equals(pcm)).toBe(true)
+    })
+  })
+
   it('logs a routed voice turn by the pick and its confidence, never the words or the router\'s reason', async () => {
     const lines: string[] = []
     const host = makeHost({
