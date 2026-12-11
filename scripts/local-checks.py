@@ -415,9 +415,10 @@ def run(root, base, out, err):
         node = shutil.which("node")  # the PATH the checks inherit
         if node is None:
             return refuse(err, "the CLI's checks need node on PATH; put the pinned Node's bin first on PATH")
-        try:
+        try:  # bytes that are not UTF-8 are junk to refuse, not an error to raise
             version = subprocess.run([node, "--version"], cwd=root / "cli", stdin=subprocess.DEVNULL,
-                                     capture_output=True, text=True, timeout=60).stdout.strip()
+                                     capture_output=True, encoding="utf-8", errors="replace",
+                                     timeout=60).stdout.strip()
         except (OSError, subprocess.TimeoutExpired):
             version = ""
         if not node_in_range(version, engines):
