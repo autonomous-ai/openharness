@@ -238,10 +238,11 @@ BASE = {
     'fo long recap3': (4, 206, 86, 84, 88), 'fo long recap4': (4, 206, 86, 84, 88),
     'fo long asking': (7, 185, 91, 88, 94), 'fo long retry': (8, 179, 88, 84, 92),
 }
-# Where the base's pet shared a pixel with the grey line ("Cursor"): only these may move, down and clear of it.
+# Where the base's pet shared a pixel with the grey line ("Cursor"): only these move, and only under the line, straight
+# down by this many px to just clear its ink, at the base's zoom and column, hop and all.
 TOUCHED = {
-    'codex short recap3', 'codex short recap4', 'codex long recap3', 'codex long recap4',   # 9 px of the antenna
-    'muse short retry',                                                                      # 2 px
+    'codex short recap3': 3, 'codex short recap4': 3, 'codex long recap3': 3, 'codex long recap4': 3,   # 9 px of antenna
+    'muse short retry': 2,                                                                               # 2 px
 }
 
 defines = {
@@ -276,10 +277,13 @@ for key, got in sorted(places.items()):
     want = BASE.get(face)
     if want is None:
         failures.append(f'today\'s {face}: not in BASE')
-    elif got != want and not (chat == 'chat' and face in TOUCHED):
-        failures.append(f'today\'s {face}{" under the grey line" if chat == "chat" else ""} moved from the base: '
-                        f'zoom {want[0]} at ({want[1]}, {want[2]}) [y {want[3]}..{want[4]}], now zoom {got[0]} at '
-                        f'({got[1]}, {got[2]}) [y {got[3]}..{got[4]}]')
+        continue
+    down = TOUCHED.get(face, 0) if chat == 'chat' else 0
+    want = (want[0], want[1], want[2] + down, want[3] + down, want[4] + down)
+    if got != want:
+        failures.append(f'today\'s {face}{" under the grey line" if chat == "chat" else ""} is not where the base drew '
+                        f'it{f", {down} px lower" if down else ""}: zoom {want[0]} at ({want[1]}, {want[2]}) '
+                        f'[y {want[3]}..{want[4]}], now zoom {got[0]} at ({got[1]}, {got[2]}) [y {got[3]}..{got[4]}]')
 if len(places) != 2 * len(BASE):
     failures.append(f'{len(places)} of today\'s faces drawn, BASE pins {len(BASE)} twice (with and without the line)')
 for failure in failures:
