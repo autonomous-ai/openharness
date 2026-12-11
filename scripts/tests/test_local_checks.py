@@ -1262,7 +1262,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
 
     # Windows writes "\n" on a text stdout as "\r\n", so main() sets the line end itself: the fence ends its lines in
-    # "\n", as FENCE reads them, on every platform. This stream does on every platform what a Windows stdout does.
+    # "\n", as fence_blocks reads them, on every platform. This stream does on every platform what a Windows stdout does.
     def test_the_fence_on_stdout_ends_its_lines_as_ci_reads_them(self):
         self.change("a")
         raw = io.BytesIO()
@@ -1453,7 +1453,8 @@ class PullRequestTemplateTests(unittest.TestCase):
 
 
 class ReceiptFenceTests(unittest.TestCase):
-    # The rule fence_blocks keeps: a CommonMark fence of the receipt's info string at column 0, its lines "\n"-ended.
+    # The rule fence_blocks keeps: the receipt pattern fence_blocks replaced, its info string at column 0, its lines
+    # "\n"-ended.
     REFERENCE = re.compile(r"^```harness-local-checks[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
     OPEN = "```harness-local-checks"
     EDGES = ("", OPEN, OPEN + "\n", "x\n" + OPEN, OPEN + "\n```", OPEN + "\n```\n", OPEN + "\nx\n```",
@@ -1464,13 +1465,14 @@ class ReceiptFenceTests(unittest.TestCase):
              OPEN + "\na\n```\nb\n" + OPEN + "\nc\n```", OPEN + "\na\n```\n" + OPEN + "\nb\n",
              OPEN + "\r\nx\r\n```\r\n", OPEN + "\rx\r```\r", "x\r" + OPEN + "\nx\n```\r\n```\n", OPEN + "\nx\n```\r",
              "`" + OPEN + "\nx\n```\n", OPEN + "\nx\n````\n```\n", " " + OPEN + "\nx\n```\n", OPEN + "\nx\n ```\n",
-             OPEN + "X\nx\n```\n", OPEN + "{}\nx\n```\n", "\n" + OPEN + "\n```", "\n\n", OPEN + "\n```\n```\n")
+             OPEN + "X\nx\n```\n", OPEN + "{}\nx\n```\n", "\n" + OPEN + "\n```", "\n\n", OPEN + "\n```\n```\n",
+             OPEN.upper() + "\nx\n```\n")
 
     def test_receipt_fences_are_the_ones_the_fence_rule_names(self):
         for text in self.EDGES:
             self.assertEqual(checks.fence_blocks(text), self.REFERENCE.findall(text), repr(text))
         rng = random.Random(5243)
-        parts = ("```", self.OPEN, " ", "\t", "\n", "\n", "\r", "x", "{}", "\f", "\v", "\xa0", " ", "`")
+        parts = ("```", self.OPEN, " ", "\t", "\n", "\n", "\r", "x", "{}", "\f", "\v", "\xa0", " ", "`", self.OPEN.upper())
         for _ in range(2000):
             text = "".join(rng.choice(parts) for _ in range(rng.randrange(40)))
             self.assertEqual(checks.fence_blocks(text), self.REFERENCE.findall(text), repr(text))
@@ -1482,20 +1484,23 @@ class ReceiptFenceTests(unittest.TestCase):
 
         def seconds(live):
             shown = page(live)
-            runs = []
-            for _ in range(3):
-                start = time.monotonic()
-                with self.assertRaises(ValueError):
-                    checks.check(plan(), event, lambda: (live, shown))
-                runs.append(time.monotonic() - start)
-            return min(runs)
+            start = time.perf_counter()
+            with self.assertRaisesRegex(ValueError, "Missing or invalid local check receipts"):
+                checks.check(plan(), event, lambda: (live, shown))
+            return time.perf_counter() - start
 
         bodies = [(unit, unit * (65536 // len(unit))) for unit in shapes]
         bodies.append(("lines", self.OPEN + "\n" + "x\n" * ((65536 - len(self.OPEN) - 1) // 2)))
+        bodies.append(("ends", "\r" * 65536))
         for name, body in bodies:
             with self.subTest(shape=name):
                 self.assertLessEqual(len(body), 65536)
-                half, full = seconds(body[:len(body) // 2]), seconds(body)
+                halves, fulls = [], []
+                # Alternated, so a slow moment on the machine falls on both sizes alike.
+                for _ in range(3):
+                    halves.append(seconds(body[:len(body) // 2]))
+                    fulls.append(seconds(body))
+                half, full = min(halves), min(fulls)
                 self.assertLess(full, 0.13)
                 # Below 0.02 s the clock is too coarse for a ratio.
                 if half >= 0.02:
