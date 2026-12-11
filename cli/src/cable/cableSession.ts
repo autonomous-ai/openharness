@@ -1114,6 +1114,47 @@ export class CableSession {
     return next
   }
 
+  /** This port's welcome: true once it went out, false when the port closed first. Made at each open (tryOpen). */
+  private welcomed = { done: Promise.resolve(false), settle: (_open: boolean) => {} }
+  /** Bumped at each welcome: a list stream that sees it move between rows stops (cut). */
+  private epoch = 0
+  /** The send of each list kind waiting for its turn, not yet started. */
+  private listSlots = new Map<string, { force: boolean; promise: Promise<void> }>()
+
+  /**
+   * A list's send, at most one waiting per kind: a call while one waits joins it, forced if either was, and the send reads
+   * the host as it is when it starts. It waits for this port's welcome before it joins the chain, and a port that closed
+   * first sends nothing. #5197: a Pro's boot sent agents and machines three times each, a list could go before the
+   * welcome, and one split across a rebooted Pro's welcome (its session_up drops the build) came back torn, then resynced.
+   */
+  private listQueued(kind: string, force: boolean, body: (force: boolean) => Promise<void>): Promise<void> {
+    const waiting = this.listSlots.get(kind)
+    if (waiting) {
+      waiting.force ||= force
+      return waiting.promise
+    }
+    const welcomed = this.welcomed
+    const slot = { force, promise: Promise.resolve() }
+    const started = () => { if (this.listSlots.get(kind) === slot) this.listSlots.delete(kind) }
+    slot.promise = welcomed.done.then((open) => {
+      if (!open) return started()
+      return this.queued(async () => {
+        started()
+        // Queued on a port that has closed since: the next port's welcome starts its own sends.
+        if (welcomed === this.welcomed) await body(slot.force)
+      })
+    })
+    this.listSlots.set(kind, slot)
+    return slot.promise
+  }
+
+  /** Whether a welcome went out since a stream began at `epoch`: it stops, and `again` sends it whole after that welcome. */
+  private cut(epoch: number, again: () => Promise<void>): boolean {
+    if (epoch === this.epoch) return false
+    void again().catch((error: unknown) => this.fault(error))
+    return true
+  }
+
   /** A firmware transfer in flight, and the versions already tried this session. */
   private transfer: FirmwareTransfer | null = null
   /**
@@ -1441,6 +1482,10 @@ export class CableSession {
       corrupt: this.decoder.corruptFrames, discarded: this.decoder.discardedBytes, run: 0, noise: 0,
     }
     this.link = opened
+    let settle!: (open: boolean) => void
+    this.welcomed = { done: new Promise<boolean>((resolve) => { settle = resolve }), settle }
+    // A send queued for the last port is that port's: one asked for now must not join it.
+    this.listSlots.clear()
     // Leftover bytes belong to a session that has ended; carrying them across would put a stale
     // half-frame in front of the first real frame of the new one.
     this.decoder.reset()
@@ -1480,6 +1525,7 @@ export class CableSession {
   private onClosed(why: string): void {
     if (this.traffic.rx || this.traffic.tx) this.logLink('link at close')
     this.log(`cable: closed (${why})`)
+    this.welcomed.settle(false)
     this.cancelFormVoice()
     this.cancelSearchVoice()
     this.passageCarry.clear()
@@ -1697,6 +1743,7 @@ export class CableSession {
         this.seqOn = isP4Board(str('board'))
         this.seq = 0
         this.summarySeqs.clear()
+        this.epoch++
         const mac = str('mac') ?? ''
         // Rule 1: every greeting is answered, but only an unfamiliar dial gets the full state.
         await this.send({
@@ -1736,6 +1783,7 @@ export class CableSession {
             'settings',
           ],
         })
+        this.welcomed.settle(true)
         // Log a dial that is new OR that came back running something else. The version half of that test
         // is not decoration: a dial reboots into its new image after an update and greets with the SAME
         // mac, so keying the line on the mac alone suppresses the one line anybody wants after an OTA —
@@ -3359,7 +3407,7 @@ export class CableSession {
    * the honest answer at that instant is "no agents". Something has to say the true one a second later.
    */
   async syncAgents(force = false): Promise<void> {
-    return this.queued(() => this.syncAgentsNow(force))
+    return this.listQueued('agents', force, (forced) => this.syncAgentsNow(forced))
   }
 
   /** `{ full }` for a `recap: 'long-v1'` device and an answer with something to say; nothing otherwise. */
@@ -3370,7 +3418,7 @@ export class CableSession {
 
   /** One page of the library for a `player: 'library-v1'` device, when it differs or ten seconds have passed. */
   async syncPlayerLibrary(force = false): Promise<void> {
-    return this.queued(async () => {
+    return this.listQueued('player.library', force, async (forced) => {
       if (!this.playerCapable || !this.host.playerLibrary) return
       const offset = this.playerOffset, request = this.playerRequest
       const sessions = (await this.host.playerLibrary()).map((row) => {
@@ -3383,7 +3431,7 @@ export class CableSession {
       const machines = new Set(sessions.map((row) => row.machineId)).size
       // The age advances on the device, so an unchanged page is refreshed at most every 10 s.
       const key = JSON.stringify([page.offset, page.total, machines, sessions.slice(page.offset, page.offset + PLAYER_PAGE_SIZE)])
-      if (!force && key === this.playerLibraryKey && Date.now() - this.playerLibraryAt < 10_000) return
+      if (!forced && key === this.playerLibraryKey && Date.now() - this.playerLibraryAt < 10_000) return
       if (await this.send({ t: 'player.library', request, ...page, machines })) {
         this.playerOffset = page.offset
         this.playerLibraryKey = key
@@ -3485,8 +3533,12 @@ export class CableSession {
     // line answers in one look: either the daemon never said it, or it said it and the dial disagreed.
     this.log(`cable: agents → ${agents.length} of ${total}${force ? ' (requested)' : ''}`)
 
+    const epoch = this.epoch
+    // The key cleared too: a hold (holdsStep2) that keeps the forced re-send back leaves it to the tick, which sends a new key.
+    const again = () => { this.lastAgentsKey = ''; return this.syncAgents(true) }
     await this.send({ t: 'agents.begin' })
     for (const a of agents) {
+      if (this.cut(epoch, again)) return
       await this.send({
         t: 'agent',
         id: a.id,
@@ -3510,7 +3562,7 @@ export class CableSession {
     // with no window, rows that are this computer's agents rather than nothing.
     // A port that closed under the push holds no ring: kept, it would show the host an agent after the close said none,
     // and the re-assert and the restores below would read it.
-    if (!await this.send({ t: 'agents.end', total, tab, ...(view ? { view } : {}) })) return
+    if (this.cut(epoch, again) || !await this.send({ t: 'agents.end', total, tab, ...(view ? { view } : {}) })) return
     if (split) this.splitAt = performance.now()
     // Read before the ring takes this push's agents: whether the dial held none until this list.
     const heldNone = this.lastRing.length === 0
@@ -3700,10 +3752,11 @@ export class CableSession {
    */
   async syncNeeds(always = false, greets = false): Promise<void> {
     if (!this.wantsNeeds) return
-    await this.queued(async () => {
+    // The greeting's own push is a kind of its own: joined to a send that waits out the greeting, its rows would go unsaid.
+    await this.listQueued(greets ? 'greeting needs' : 'needs', always, async (forced) => {
       if (!this.wantsNeeds || (this.greeting && !greets)) return
       const frame = this.needsDial.frame(this.host.needRows!(), (id) => this.whoIs(id), performance.now(), Date.now(),
-        this.seqOn, always)
+        this.seqOn, forced)
       if (frame) await this.send(frame)
     })
   }
@@ -3824,11 +3877,11 @@ export class CableSession {
    */
   async syncRecents(force = false): Promise<void> {
     if (!this.recentsOn) return
-    await this.queued(async () => {
-      if (!this.recentsOn || (!force && performance.now() - this.recentsAt < RECENTS_GAP_MS)) return
+    await this.listQueued('recents', force, async (forced) => {
+      if (!this.recentsOn || (!forced && performance.now() - this.recentsAt < RECENTS_GAP_MS)) return
       const items = this.host.recents!()
       const key = recentsKey(items)
-      if (!force && key === this.lastRecentsKey) return
+      if (!forced && key === this.lastRecentsKey) return
       this.lastRecentsKey = key
       this.recentsAt = performance.now()
       // Nothing is awaited from here to send's own framing, so the seq measured is the one written.
@@ -3869,7 +3922,7 @@ export class CableSession {
   /** Push the window's swarms IF they differ from what the dial was last told. Same rule as the wheel:
    *  the diff is what keeps the link idle while nothing changes. */
   async syncSwarms(force = false): Promise<void> {
-    return this.queued(() => this.syncSwarmsNow(force))
+    return this.listQueued('swarms', force, (forced) => this.syncSwarmsNow(forced))
   }
 
   private async syncSwarmsNow(force: boolean): Promise<void> {
@@ -4004,7 +4057,7 @@ export class CableSession {
    * otherwise. The dial hashes the rows again on its side; this is the half that stops the bytes leaving.
    */
   async syncMachines(force = false): Promise<void> {
-    return this.queued(() => this.syncMachinesNow(force))
+    return this.listQueued('machines', force, (forced) => this.syncMachinesNow(forced))
   }
 
   private async syncMachinesNow(force: boolean): Promise<void> {
@@ -4015,10 +4068,14 @@ export class CableSession {
     this.lastMachinesKey = key
     this.log(`cable: machines → ${machines.length} (${source})${force ? ' [push]' : ''}`)
 
+    const epoch = this.epoch
+    const again = () => this.syncMachines(true)
     await this.send({ t: 'machines.begin' })
     for (const m of machines) {
+      if (this.cut(epoch, again)) return
       await this.send({ t: 'machine', id: m.id, name: m.name, state: m.state, local: m.local })
     }
+    if (this.cut(epoch, again)) return
     await this.send({ t: 'machines.end', selected, source })
   }
 

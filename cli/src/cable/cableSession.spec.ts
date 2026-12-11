@@ -3701,15 +3701,19 @@ describe('cable session', () => {
     })
     session.start()
     await vi.waitFor(() => expect(port).toBeTruthy())
+    // The session holds the port only once its open returns: a hello before that went unwelcomed.
+    await settle()
 
     port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
     port.say({ t: 'machines.list' })
     port.say({ t: 'agents.list' })
+    // Since #5197 the asks made before the welcome join one send of each list: one machine list and one ring.
     await vi.waitFor(() => {
-      expect(port.sent.filter((m) => m.t === 'machines.end').length).toBeGreaterThanOrEqual(3)
-      expect(port.sent.filter((m) => m.t === 'agents.end').length).toBeGreaterThanOrEqual(2)
-      expect(port.sent.filter((m) => m.t === 'notif.replace').length).toBeGreaterThanOrEqual(2)
+      expect(port.sent.filter((m) => m.t === 'machines.end')).toHaveLength(1)
+      expect(port.sent.filter((m) => m.t === 'agents.end')).toHaveLength(1)
+      expect(port.sent.filter((m) => m.t === 'notif.replace').length).toBeGreaterThanOrEqual(1)
     })
+    for (let i = 0; i < 5; i++) await settle()
 
     // Walk the wire: a `begin` may never open inside another, and each pair must hold the rows of ONE list.
     let open = ''
@@ -3847,29 +3851,41 @@ describe('cable session', () => {
     }
   })
 
-  // A list read already under way as the dial greets ends inside the wait: it lacked the app's rows, and went first.
+  // A list read already under way as the dial greets ends inside the wait: it lacked the app's rows, and went first. A list
+  // waits for its port's first welcome (#5197), so the greeting is a dial's back on new firmware with its port open.
   it('a list read under way as the dial greets does not go while the greeting waits', async () => {
     const listed = [...AGENTS]
     const snapshot = () => ({ agents: [...listed], tab: '', total: listed.length, view: 'machine' as const })
+    let held = false
     let read: (() => void) | undefined
-    let land: (() => void) | undefined
+    const lands: Array<() => void> = []
     const { session, port } = await connect(makeHost({
-      listAgentSnapshot: () => read ? Promise.resolve(snapshot()) : new Promise((resolve) => { read = () => resolve(snapshot()) }),
-      onDialAttached: () => new Promise<void>((resolve) => { land = resolve }),
+      listAgentSnapshot: () => !held ? Promise.resolve(snapshot())
+        : new Promise((resolve) => { held = false; read = () => resolve(snapshot()) }),
+      onDialAttached: () => new Promise<void>((resolve) => { lands.push(resolve) }),
     }))
     try {
-      const pushed = session.syncAgents()
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', fw: '1.0.0' })
+      await vi.waitFor(() => expect(lands).toHaveLength(1))
+      lands[0]()
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      const from = port.sent.length
+      held = true
+      const pushed = session.syncAgents(true)
       await vi.waitFor(() => expect(read).toBeDefined())
-      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
-      await vi.waitFor(() => expect(land).toBeDefined())
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', fw: '2.0.0' })
+      await vi.waitFor(() => expect(lands).toHaveLength(2))
       read!()
       await pushed
       for (let i = 0; i < 5; i++) await settle()
-      expect(port.types()).not.toContain('agents.begin')
+      const since = () => port.sent.slice(from)
+      expect(since().map((m) => m.t)).not.toContain('agents.begin')
       listed.push({ id: 'app-1', name: 'Fix the build', engine: 'claude' })
-      land!()
-      await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
-      expect(firstList(port)).toEqual(['a1', 'a2', 'app-1'])
+      lands[1]()
+      await vi.waitFor(() => expect(since().map((m) => m.t)).toContain('agents.end'))
+      const begin = since().findIndex((m) => m.t === 'agents.begin')
+      const end = since().findIndex((m) => m.t === 'agents.end')
+      expect(since().slice(begin, end).filter((m) => m.t === 'agent').map((m) => m.id)).toEqual(['a1', 'a2', 'app-1'])
     } finally { await session.stop() }
   })
 
