@@ -6698,6 +6698,41 @@ describe('hello capabilities', () => {
       } finally { await session.stop() }
     })
 
+    // A greeting lasts past its lists: its restores and drawer follow them. A dial that reboots meanwhile greets as a keepalive
+    // (the same mac and image) and asks for its lists again (pro_cable.c and cable_client.c session_up). Those asks follow a
+    // welcome after the greeting's lists, which the reboot dropped: left to the greeting, the dial got neither list again.
+    it.each(['a round dial', 'a Pro'] as const)('%s that reboots while it still greets, its lists already sent, is sent them again', async (device) => {
+      const hello = device === 'a Pro' ? { ...PRO_HELLO, fw: '0.1.25' } : { t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.15', hw: 'round' }
+      let restoresDone!: () => void
+      const restores = new Promise<void>((resolve) => { restoresDone = resolve })
+      const { session, port } = await connect(richHost({
+        recentSummaries: async () => { await restores; return [] },
+      }))
+      try {
+        port.say(hello)
+        // The greeting's lists are out; its restores wait, and it still greets.
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        await settle()
+        port.say(hello)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        port.say({ t: 'machines.list' })
+        port.say({ t: 'agents.list' })
+        for (let i = 0; i < 5; i++) await settle()
+        restoresDone()
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const after = (t: string) => port.sent.slice(welcome).filter((m) => m.t === t).length
+        expect(after('machines.end')).toBeGreaterThanOrEqual(1)
+        expect(port.sent.slice(welcome).filter((m) => m.t === 'agents.begin' || m.t === 'agent' || m.t === 'agents.end').map((m) => m.t))
+          .toEqual(['agents.begin', 'agent', 'agent', 'agents.end'])
+      } finally {
+        restoresDone()
+        await session.stop()
+      }
+    })
+
     it('a port that closes before its welcome sends none of the lists it held, and the next port only its own', async () => {
       vi.useFakeTimers()
       onTestFinished(() => { vi.useRealTimers() })
