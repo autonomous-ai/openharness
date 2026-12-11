@@ -13,7 +13,7 @@
  * computer's agents as the dial lists them (asked as the dial's tick or ⌘K needs them, and with them this
  * computer, the sign-in and whether a window is there), a turn, a stop, an answer, a pane's activity line,
  * a token for the transcriber and the fleet's lane, the lane's sealing (the gateway's), the machine list,
- * and the frames for the windows.
+ * a pane's agent, for `harness eye`, as the browser's link answers it, and the frames for the windows.
  * The one-way ones come as notices, the rest as queries.
  */
 import type { AppSwarms } from '../cable/cableSession.js'
@@ -21,6 +21,7 @@ import type { UnreadNotification } from '../lib/notificationRead.js'
 import type { ReviewedAnswer } from '../cable/questionInbox.js'
 import { DEVICES_FALLBACKS, readFallback, type CoreApi, type DeviceBridgeFrame, type DevicesPort, type DeviceWindowFrame, type InboxAnswer, type RouteAnswer, type SendResult, type WindowFocus } from './api.js'
 import { answerAccountQuery } from './accountQueries.js'
+import { answerAgentQuery } from './agentQueries.js'
 import type { ServiceFrame } from './serviceLinks.js'
 
 /** What the core keeps for the devices, and says again whenever they connect. */
@@ -137,6 +138,9 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
     // credential and no E2EE identity.
     access_token: async (payload) => (await answerAccountQuery(core.account, 'access_token', payload))!,
     lane: async (payload) => (await answerAccountQuery(core.account, 'lane', payload))!,
+    // The live agent of the pane `harness eye` runs in, held to the command's parents: the shared query, as the
+    // browser's link answers it, so the core has one way to name a pane's agent.
+    agent_of_pane: (payload) => answerAgentQuery(core, 'agent_of_pane', payload),
   }
 
   /** What the devices tell the core without asking (`service_notice`), by kind. */
