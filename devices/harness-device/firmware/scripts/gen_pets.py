@@ -280,7 +280,7 @@ def generate_pack_scene(prefix, kind, xmas=False):
     w, h = box[2] - box[0], box[3] - box[1]
     if xmas:
         today = (w, h)
-        dressed, pad = xmas_dress('codex', kind, [f.crop(box) for f in frames], xmas_times(seq, len(frames), step_ms))
+        dressed, pad = xmas_dress('codex', kind, [f.crop(box) for f in frames], len(seq) * step_ms)
         box = (box[0] - pad[0], box[1] - pad[1], box[2] + pad[2], box[3] + pad[3])
         w, h = box[2] - box[0], box[3] - box[1]
     assert w < 256 and h < 256
@@ -589,7 +589,7 @@ def generate_claude_scene(prefix, name, levels, bias, pet=None, scenes=None, xma
     x0, y0 = meta['body_at']
     today = bodies[0].size
     if xmas:
-        bodies, pad = xmas_dress('claude', name, bodies, xmas_times([st[0] for st in steps], len(bodies), meta['step_ms']))
+        bodies, pad = xmas_dress('claude', name, bodies, len(steps) * meta['step_ms'])
         x0, y0 = x0 - pad[0], y0 - pad[1]
     w, h = bodies[0].size
     assert w < 256 and h < 256
@@ -862,8 +862,7 @@ def generate_json_relax(prefix, folder, xmas=False):
         im.putalpha(im.getchannel('A').point(lambda a: 255 if a >= 128 else 0))
     x0, y0 = meta['body_at']
     if xmas:
-        times = xmas_times([st[0] for st in meta['steps']], len(bodies), meta['step_ms'])
-        bodies, pad = xmas_dress('claude', 'relax', bodies, times)
+        bodies, pad = xmas_dress('claude', 'relax', bodies, len(meta['steps']) * meta['step_ms'])
         x0, y0 = x0 - pad[0], y0 - pad[1]
     w, h = bodies[0].size
     assert w < 256 and h < 256 and len(meta['steps']) == RELAX_N
@@ -962,7 +961,7 @@ def generate_codex_relax(prefix, xmas=False):
     box = (min(b[0] for b in ink), min(b[1] for b in ink), max(b[2] for b in ink), max(b[3] for b in ink))
     which = [next(i for i, r in enumerate(robots) if r is robot) for robot, _ in steps]
     if xmas:
-        dressed, pad = xmas_dress('codex', 'relax', [f.crop(box) for f in robots], xmas_times(which, len(robots), XRELAX_MS))
+        dressed, pad = xmas_dress('codex', 'relax', [f.crop(box) for f in robots], RELAX_N * XRELAX_MS)
         box = (box[0] - pad[0], box[1] - pad[1], box[2] + pad[2], box[3] + pad[3])
     w, h = box[2] - box[0], box[3] - box[1]
     assert w < 256 and h < 256
@@ -1254,9 +1253,10 @@ def x_recolour(cv, m, w, h, body, scene):
         cv.cell(x, y, XWHITE)
 
 
-def x_snow(im, engine, scene, t, period, z):
-    """xmas.c xmas_snow: flakes from the frame's time, one drift down per loop, swaying; a flake comes and goes small.
-    Drawn only where the frame is bare (transparent or black)."""
+def x_snow(im, engine, scene, period, z):
+    """xmas.c xmas_snow at its loop's start (t 0), the same moment for every frame of a scene, so a flake stays put
+    while the poses change: one drift down per `period`, swaying; a flake comes and goes small. Drawn only where the
+    frame is bare (transparent or black)."""
     px, w, h = im.load(), im.width, im.height
     seed = 2166136261
     for ch in engine + scene:
@@ -1269,7 +1269,7 @@ def x_snow(im, engine, scene, t, period, z):
     drift = min(200.0, max(70.0, period * 0.045))
     for _ in range(max(8, w * h // 13000)):
         fx, fy, ph, sz = rnd(), rnd(), rnd(), rnd()
-        u = (t / period + ph) % 1.0
+        u = ph
         x = 6 + fx * (w - 12) + 2.5 * z * math.sin(6.2831853 * (u * 2 + ph))
         y = -drift * 0.2 + fy * (h - drift * 0.6) + u * drift
         big = 0.14 < u < 0.86 and sz > 0.35
@@ -1284,21 +1284,17 @@ def x_snow(im, engine, scene, t, period, z):
                             px[qx, py] = XWHITE + (255,)
 
 
-def xmas_times(seq, n, step_ms):
-    """Per frame of a scene, (the time of the first step that shows it, the loop's period), for the snow."""
-    return [(seq.index(i) * step_ms if i in seq else 0, len(seq) * step_ms) for i in range(n)]
-
-
 def xmas_moved(d, today, size, pad):
     """A scene's dx, dy that keep its frames' old pixels where they were on the glass, the frame grown to `size` by
     `pad` (left, top, right, bottom) from `today`'s size (focus.c scene_origin centres w x h)."""
     return (d[0] + (466 - today[0]) // 2 - (466 - size[0]) // 2 - pad[0], d[1] + size[1] // 2 - today[1] // 2 - pad[1])
 
 
-def xmas_dress(engine, scene, frames, times, z=1):
+def xmas_dress(engine, scene, frames, period, z=1):
     """The look on a scene's frames (one size, RGBA): returns them dressed, all one size again, and how far that
     grew each side (left, top, right, bottom); the chef's and the builder's grow by their pompom. Frames that today's
-    palette makes one (cell_frames stores them once) stay one, so the frame list keeps its length."""
+    palette makes one (cell_frames stores them once) stay one, so the frame list keeps its length. One snow for all
+    the frames, at the start of the scene's `period` ms loop."""
     w, h = frames[0].size
     pixels = [x_pixels(f) for f in frames]
     same = [tuple(g) for g in quantise_pieces(frames)[0]]
@@ -1338,10 +1334,10 @@ def xmas_dress(engine, scene, frames, times, z=1):
             box = [min(box[0], cv.art[0]), min(box[1], cv.art[1]), max(box[2], cv.art[2]), max(box[3], cv.art[3])]
     box[0], box[1] = box[0] - (box[0] - XMAS_MARGIN) % z, box[1] - (box[1] - XMAS_MARGIN) % z
     out, snowed = [], {}
-    for cv, (t, period) in zip(canvases, times):
+    for cv in canvases:
         if id(cv) not in snowed:
             im = cv.im.crop(tuple(box))
-            x_snow(im, engine, scene, t, period, z)
+            x_snow(im, engine, scene, period, z)
             snowed[id(cv)] = im
         out.append(snowed[id(cv)])
     return out, (XMAS_MARGIN - box[0], XMAS_MARGIN - box[1], box[2] - XMAS_MARGIN - w, box[3] - XMAS_MARGIN - h)
@@ -1350,16 +1346,14 @@ def xmas_dress(engine, scene, frames, times, z=1):
 def xmas_small_pet(engine, states, draw, step_ms):
     """The small pet's frames dressed (2 px cells of its 2x drawing, one size for all), as generate_pet meets them:
     returns the draw that gives them and the pet's 1x size."""
-    seen, images, times = {}, [], []
-    for state, ms in zip(states, step_ms):
-        loop = state()
-        for k, (cells, _) in enumerate(loop):
+    seen, images = {}, []
+    for state in states:
+        for cells, _ in state():
             key = tuple(sorted(cells.items()))
             if key not in seen:
                 seen[key] = len(images)
                 images.append(draw(cells))
-                times.append((k * ms, len(loop) * ms))
-    dressed, _ = xmas_dress(engine, 'rest', images, times, z=2)
+    dressed, _ = xmas_dress(engine, 'rest', images, len(states[0]()) * step_ms[0], z=2)
     return (lambda cells: dressed[seen[tuple(sorted(cells.items()))]]), half_size(dressed[0].size)
 
 
