@@ -166,7 +166,8 @@ describe.runIf(process.platform === 'win32')('ptyInstall on real Windows', () =>
     mkdirSync(bin)
     program(join(bin, 'hn.exe'), 'old')
     const child = await started(join(bin, 'hn.exe'))
-    retireBinFiles(root)
+    // Nothing left held: a failure here names the rename's error code, which the bin listing alone cannot.
+    expect(retireBinFiles(root)).toEqual([])
     expect(readdirSync(bin)).toEqual([expect.stringMatching(/^hn\.exe\.old-\d+-\d+$/)])
     await new Promise<void>((resolve) => { child.once('exit', () => resolve()); child.kill() })
     // Windows releases an image a moment after the process is reported gone.
