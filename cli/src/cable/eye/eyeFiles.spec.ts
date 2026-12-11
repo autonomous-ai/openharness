@@ -244,6 +244,18 @@ describe('eye files', () => {
     expect(readdirSync(join(dir, folder))).toEqual(['look.jpg.part'])
   })
 
+  it('a failed write whose cleanup is refused is deleted later, as a held file is', () => {
+    const eye = make()
+    disk.renameRefused = true
+    disk.deletesRefused = 1
+    expect(look(eye)).toBeNull()
+    expect(readdirSync(dir)).toHaveLength(1)
+    expect(lines).toEqual(['[eye] files · write failed · EPERM', '[eye] file held · EBUSY'])
+    vi.advanceTimersByTime(EYE_FILE_LIFE_MS)
+    expect(readdirSync(dir)).toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('a held file is retried at each 10 min tick until it goes, and the timer stops then', () => {
     const eye = make()
     const path = look(eye)!
