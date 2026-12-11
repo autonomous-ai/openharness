@@ -348,9 +348,10 @@ describe('eyeLink', () => {
   })
 
   it("the Eye's log lines are 60 a minute: the rest are counted, and said as the minute rolls over", async () => {
-    const { link, open, logs, raw } = make()
+    const { eye, link, open, logs, raw } = make()
     link.seen([eyePort()], open)
     await settle()
+    eye.hello()
     // A firmware looping at 921600 baud sends about 440 lines a second into the log every process shares.
     for (let i = 0; i < 100; i++) raw(encodeCableFrame(CableType.Log, Buffer.from(`E (${i}) cam: retry`)))
     await settle()

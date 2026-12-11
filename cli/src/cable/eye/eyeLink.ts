@@ -35,8 +35,10 @@ const RETRY_MS = 5_000
 /** One ESP_LOG line, its line end taken off: printable ASCII alone, so a device's bytes cannot shape the log's lines. */
 const FW_LINE = /^[\x20-\x7e]{1,200}$/
 const FW_LINE_END = /\r?\n$/
-/** A firmware that sends bad lines in a loop is said once a minute, with the total. */
-const FW_DROPPED_LOG_MS = 60_000
+/** The Eye's lines the log takes in a minute: a firmware looping at 921600 baud sends about 440 a second, which would
+ *  push every other line of the 10 MiB log every process shares out of it in about a minute. */
+const FW_LINES_A_MINUTE = 60
+const FW_MINUTE_MS = 60_000
 
 /** Half an emoji in any string: JSON writes it as an escape the Eye's parser refuses whole, so it goes as `?`, as the
  *  dial's sender writes it (`dialJson`, cableSession.ts). A name cut at 64 characters can end in one. */
@@ -74,8 +76,12 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
   let retryAt = 0
   let stopped = false
   let aloneSaid = false
+  let fwMinuteAt = -Infinity
+  let fwSaid = 0
+  /** Lines not logged, bad or past the minute's budget, since the link began: said, with the total, as a minute with
+   *  any rolls over. */
   let fwDropped = 0
-  let fwDroppedSaidAt = -Infinity
+  let fwDroppedTimer: ReturnType<typeof setTimeout> | null = null
   /** Ports that did not greet as an Eye, by path, each with the attachment it was judged on. */
   const notEye = new Map<string, string | undefined>()
 
@@ -178,10 +184,21 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
   }
 
   function fwLine(line: string): void {
-    if (FW_LINE.test(line)) return deps.log(`[eye] fw · ${line}`)
+    const now = Date.now()
+    if (now - fwMinuteAt >= FW_MINUTE_MS) {
+      fwMinuteAt = now
+      fwSaid = 0
+    }
+    if (FW_LINE.test(line) && fwSaid < FW_LINES_A_MINUTE) {
+      fwSaid++
+      return deps.log(`[eye] fw · ${line}`)
+    }
     fwDropped++
-    if (Date.now() - fwDroppedSaidAt < FW_DROPPED_LOG_MS) return
-    fwDroppedSaidAt = Date.now()
+    fwDroppedTimer ??= setTimeout(sayDropped, fwMinuteAt + FW_MINUTE_MS - now)
+  }
+
+  function sayDropped(): void {
+    fwDroppedTimer = null
     deps.log(`[eye] fw · dropped ${fwDropped}`)
   }
 
@@ -243,6 +260,10 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
     },
     async stop() {
       stopped = true
+      if (fwDroppedTimer) {
+        clearTimeout(fwDroppedTimer)
+        sayDropped()
+      }
       if (current) await drop(current)
       await opening
     },
