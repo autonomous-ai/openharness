@@ -174,7 +174,7 @@ class ChristmasPets(unittest.TestCase):
             self.assertEqual(len(sizes), 1, (engine, sizes))
             cols, rows, cell = sizes.pop()
             self.assertGreaterEqual(cols, old[0][0], engine)
-            self.assertGreaterEqual(rows, old[0][1], engine)
+            self.assertGreater(rows, old[0][1], f'{engine}: no room above the pet for its Santa hat')
             self.assertEqual((x['w'], x['h']), ((cols * cell * 4 + 7) // 8, (rows * cell * 4 + 7) // 8), engine)
 
     def test_every_scene_has_a_twin_with_its_steps_timing_and_place(self):
@@ -198,6 +198,8 @@ class ChristmasPets(unittest.TestCase):
                 pad = tuple(a - b for a, b in zip(origin(sc), origin(xs)))
                 # The pet stays where it is on the glass: the twin's frame only grows (room for the hat or the gift).
                 self.assertGreaterEqual(min(pad), 0, f'{where}: pad {pad}')
+                if (engine, slot) not in (('claude', 'working'), ('claude', 'working_alt')):
+                    self.assertGreater(pad[1], 0, f'{where}: no room above the pet for its Santa hat')
                 self.assertGreaterEqual(xs['w'], sc['w'] + pad[0], where)
                 self.assertGreaterEqual(xs['h'], sc['h'] + pad[1], where)
                 for f in new:
