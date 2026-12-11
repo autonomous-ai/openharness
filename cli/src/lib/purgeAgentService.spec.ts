@@ -15,6 +15,13 @@ import type { StopAgentOptions } from './stopAgentService.js'
 import * as worktrees from './worktreeDeletion.js'
 import { WORKSPACES_OFF } from '../core/api.js'
 import { env } from '../config/env.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+
+// The clock a write checks its deadline on, held too (beforeEach holds the deadline's timer); a registry image sync
+// stands in for a loaded disk.
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
 
 let root: string, session: RegisteredSession, stopped: StoppedAgentStore, checkpoints: SessionCheckpointStore
 let service: PurgeAgentService, target: Omit<PurgeRequest, 'mode'>, now: number
@@ -26,6 +33,9 @@ let eraseFirst = vi.fn<(session: RegisteredSession) => Promise<void>>()
 let workspaces: PurgeDeps['worktrees']
 let restarting = false
 beforeEach(async () => {
+  // A write the disk stalls fails by design (the product's 5 s deadline); no case here means it to, so the deadline is
+  // held off the host's clock: a loaded runner expired one, #5240.
+  deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS)
   // The temp folder as git and the review name it: a runner's TEMP can be 8.3 (RUNNER~1), which JS realpathSync keeps.
   root = realpathSync.native(mkdtempSync(join(tmpdir(), 'harness-purge-')))
   const codexHome = join(root, 'profile'), cwd = join(root, 'project')
@@ -126,6 +136,7 @@ describe('selected session and worktree cleanup', () => {
   it('refuses unreviewed, protected, empty or dirty selections before stopping', async () => {
     for (const scenario of ['legacy', 'protected', 'empty', 'dirty', 'path']) {
       vi.restoreAllMocks()
+      deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) // the restore ends it; this case writes on
       const tree = { ...treeReview(), dirty: scenario === 'dirty', changes: ['?? draft'] }
       vi.spyOn(worktrees, 'inspectWorktree').mockImplementation(async () => {
         if (scenario === 'protected') throw new Error('Main project folder is protected.')

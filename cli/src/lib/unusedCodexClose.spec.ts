@@ -15,6 +15,14 @@ import { processRows } from './processTable.js'
 import { checkPidRuntime, terminateDeletedAgent } from './deleteAgentFallback.js'
 import { TmuxBackend } from './tmuxBackend.js'
 import { isolatedTmux } from '../testing/isolatedTmux.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+
+// A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
+// to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
+beforeEach(() => { deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
 
 vi.mock('./processTable.js', async importOriginal => ({
   ...await importOriginal<typeof import('./processTable.js')>(),
@@ -71,6 +79,8 @@ beforeEach(async () => {
 afterEach(async () => {
   service?.dispose()
   vi.restoreAllMocks()
+  // The restore ends the hold, and the cleanup writes the registry too.
+  deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS)
   for (const entry of registry.list()) (await removeRegistryAgent(registry, entry.agentId))
 })
 

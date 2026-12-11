@@ -15,6 +15,15 @@ import { createForgetSession } from '../core/agents/forget.js'
 import { env } from '../config/env.js'
 import { controlTranscriptEvidence } from '../engines/transcriptBindings.js'
 import { IdentityReadUnavailable, ObservedConversationUnavailable } from '../engines/kit/identityScan.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+
+// A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
+// to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
+beforeEach(() => { deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
+
 vi.mock('./captureResumeIdentity.js', () => ({ captureResumeIdentity: vi.fn(async session => session) }))
 vi.mock('../engines/transcriptBindings.js', async original => ({ ...await original<object>(),
   controlTranscriptEvidence: vi.fn(),
@@ -46,7 +55,13 @@ beforeEach(async () => {
   tmuxKill.mockReset().mockResolvedValue({ state: 'succeeded', dispatch: 'executed' })
   ptyKill.mockReset().mockResolvedValue({ state: 'succeeded', dispatch: 'executed' })
 })
-afterEach(async () => { vi.restoreAllMocks(); for (const entry of registry.list()) (await removeRegistryAgent(registry, entry.agentId)); await registry.flush() })
+afterEach(async () => {
+  vi.restoreAllMocks()
+  // The restore ends the hold, and the cleanup writes the registry too.
+  deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS)
+  for (const entry of registry.list()) (await removeRegistryAgent(registry, entry.agentId))
+  await registry.flush()
+})
 
 it('saves history before removing the runtime, joins concurrent stops, and clears confirmed reservations', async () => {
   const token = stoppedAgents.beginResume(row.agentId); expect(token).toBeTruthy()

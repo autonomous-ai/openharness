@@ -11,6 +11,14 @@ import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { findResumedTranscript } from './sessionRepair.js'
 import { piSessionFolder } from '../engines/repairIdentities.js'
 import { OPENCLAW_FIRST_TASK, OPENCLAW_STATES } from '../engines/openclaw/contract.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+
+// A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
+// to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
+beforeEach(() => { deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
 
 let row: RegisteredSession
 let service: CloseAgentService
@@ -36,7 +44,13 @@ beforeEach(async () => {
     }) }
   service = new CloseAgentService(deps)
 })
-afterEach(async () => { service.dispose(); vi.useRealTimers(); vi.restoreAllMocks(); for (const s of registry.list()) (await removeRegistryAgent(registry, s.agentId)); await registry.flush() })
+afterEach(async () => {
+  service.dispose(); vi.useRealTimers(); vi.restoreAllMocks()
+  // The restore ends the hold, and the cleanup writes the registry too.
+  deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS)
+  for (const s of registry.list()) (await removeRegistryAgent(registry, s.agentId))
+  await registry.flush()
+})
 
 it('backs up an idle session before stopping, without treating a tab switch as Close', async () => {
   service.start()
