@@ -120,6 +120,8 @@ bool pro_cable_send_scroll(pro_scroll_phase_t p, int dy, int v) { CHECK(LOCK_DEP
 bool pro_cable_request_library(int offset, uint32_t request) { CHECK(LOCK_DEPTH == 0); (void)offset; (void)request; return true; }
 bool pro_cable_library_supported(void) { return false; }
 bool pro_cable_needs_text(const char *id) { CHECK(LOCK_DEPTH == 0); (void)id; return true; }
+bool pro_cable_needs_ignore_supported(void) { return false; }
+bool pro_cable_needs_ignore(const char *id) { CHECK(LOCK_DEPTH == 0); (void)id; return true; }
 bool pro_cable_clarify(const char *id, const char *request) { CHECK(LOCK_DEPTH == 0); (void)id; (void)request; return true; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }

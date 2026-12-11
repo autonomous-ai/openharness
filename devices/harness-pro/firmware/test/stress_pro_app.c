@@ -85,6 +85,8 @@ bool pro_cable_clarify(const char *id, const char *request) {
     g_clarifies++;
     return rnd() % 8 != 0;   // now and then the send does not go
 }
+bool pro_cable_needs_ignore_supported(void) { return rnd() % 4 != 0; }   // now and then a welcome without needsIgnore
+bool pro_cable_needs_ignore(const char *id) { CHECK(LOCK_DEPTH == 0 && id && id[0]); return rnd() % 8 != 0; }
 uint32_t esp_random(void) { static uint32_t n; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 uint32_t pro_cable_seq_gaps(void) { return 0; }
