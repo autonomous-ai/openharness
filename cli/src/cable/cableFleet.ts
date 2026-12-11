@@ -206,7 +206,8 @@ export class CableFleet {
     if (this.stopped || !this.canUseUsb(true)) return null
     // Somebody's flash or monitor, as for a dial: two readers on one tty interleave bytes.
     if (await this.inUse(port.path)) {
-      if (!this.heldNotes.has(port.path)) this.host.log(`cable: ${serialPortName(port.path)} is in use by another program — leaving it alone`)
+      // Fixed words: the Eye's macOS callout name carries its USB serial number.
+      if (!this.heldNotes.has(port.path)) this.host.log('[eye] link · port held by another program')
       this.heldNotes.add(port.path)
       return null
     }
