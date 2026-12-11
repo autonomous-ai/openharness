@@ -9492,13 +9492,17 @@ describe('herdr\'s agents, over its socket (docs/specs/2026-11-16-device-herdr.m
     status('working')
     expect(await host().sendTurn(id, 'run the tests')).toEqual({ ok: true, queued: true })
     expect(herdr.asked.filter(([what]) => what === 'prompt')).toHaveLength(1)
+    // A prompt that opens while they wait refuses newer words as before, and holds none of them.
+    status('blocked')
+    expect(await host().sendTurn(id, 'yes')).toMatchObject({ ok: false, message: 'api is waiting for your answer in herdr.' })
     status('idle')
     await eventually(() => expect(herdr.asked.filter(([what]) => what === 'prompt')).toHaveLength(2))
+    expect(herdr.asked.filter(([what]) => what === 'prompt').at(-1)).toEqual(['prompt', PANE, 'claude', 'run the tests'])
     expect(await host().sendTurn(id, 'x'.repeat(MAX_TEXT + 1))).toMatchObject({ ok: false, message: 'Too long. Say it shorter.' })
     herdr.prompts.push({ outcome: 'failed', fault: 'rejected', code: 'agent_not_ready' })
     expect(await host().sendTurn(id, 'run the tests')).toMatchObject({ ok: false, message: 'api did not answer.' })
-    expect(said()).toEqual(['[device] voice · herdr', '[device] voice · waiting', '[device] voice · busy', '[device] voice · herdr',
-      '[device] voice · too-long', '[device] voice · no-answer'])
+    expect(said()).toEqual(['[device] voice · herdr', '[device] voice · waiting', '[device] voice · busy', '[device] voice · waiting',
+      '[device] voice · herdr', '[device] voice · too-long', '[device] voice · no-answer'])
     // Refused by its state, nothing was typed.
     expect(herdr.asked.filter(([what]) => what === 'prompt')).toHaveLength(3)
   })
