@@ -46,15 +46,17 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
   if (usable) empty(dir, log)
 
   /** Deletes [file]'s folder and takes it off the list. A folder another program holds stays on the list, still counted
-   *  toward the cap, and is tried again in 10 min: forgotten, it would stay on disk until the next start or stop. */
-  const drop = (file: Written): void => {
+   *  toward the cap, and is tried again in 10 min: forgotten, it would stay on disk until the next start or stop.
+   *  Whether it deleted it. */
+  const drop = (file: Written): boolean => {
     try { removePath(file.folder) } catch (error) {
       Object.assign(file, dueIn(EYE_FILE_LIFE_MS))
       log(`[eye] file held · ${errorKind(error)}`)
-      return
+      return false
     }
     written.splice(written.indexOf(file), 1)
     total -= file.bytes
+    return true
   }
 
   // One timer, to the next file due, and none while no file exists. On performance.now(), as a wall clock set back an
@@ -82,10 +84,12 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
     for (const file of [...written]) {
       if (file.due > now && file.wallDue > wall) continue
       tried = true
-      outlived = Math.max(outlived, Math.floor((wall - file.wallDue) / 1000))
-      drop(file)
+      const over = Math.floor((wall - file.wallDue) / 1000)
+      // A held file is not gone: it waits for its retry, and is counted when a sweep deletes it.
+      if (drop(file)) outlived = Math.max(outlived, over)
     }
-    // How long a sleep kept a file past its 10 min: the number alone.
+    // How long a deleted file stayed past its 10 min on the wall clock, the number alone: a sleep, or a clock set
+    // forward, which this cannot tell apart.
     if (outlived >= 1) log(`[eye] files · outlived wallDue by ${outlived} s`)
     // A scan that finds nothing due leaves the armed timer alone: no new timer every 2 s.
     if (tried || !timer) schedule()
