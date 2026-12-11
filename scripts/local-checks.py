@@ -181,6 +181,10 @@ def missing(required):
                       + " into the PR body.")
 
 
+# What --run prints for each check, and all a receipt may hold.
+RECEIPT_KEYS = ("check", "command", "cwd", "head", "status", "passed", "platform")
+
+
 def validate_receipts(head, names, receipts):
     """The receipts for every check in [names] at [head], in that order."""
     if not names:
@@ -192,7 +196,8 @@ def validate_receipts(head, names, receipts):
         raise missing(required)
     found = {}
     for item in receipts:
-        if not isinstance(item, dict) or not isinstance(item.get("check"), str) or not isinstance(item.get("head"), str):
+        if (not isinstance(item, dict) or set(item) != set(RECEIPT_KEYS) or not isinstance(item["check"], str)
+                or not isinstance(item["head"], str)):
             raise missing(required)
         name = item["check"]
         if name not in CHECKS or item["head"] != head or name in found:
@@ -207,7 +212,7 @@ def validate_receipts(head, names, receipts):
                 or item.get("platform") not in ("macos", "linux", "windows")
                 or (contract["platform"] and item["platform"] != contract["platform"])):
             raise missing(required)
-        found[name] = {key: item[key] for key in ("check", "command", "cwd", "head", "status", "passed", "platform")}
+        found[name] = {key: item[key] for key in RECEIPT_KEYS}
     absent = [name for name in names if name not in found]
     if absent:
         raise missing(absent)
@@ -278,46 +283,105 @@ def github_lines(text):
     return re.sub(r"\r\n?", "\n", text)
 
 
+RECEIPT_LANG = "harness-local-checks"
+# HTML's void elements: they hold nothing and have no end tag.
+VOID = frozenset(("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"))
+NOT_SHOWN = "The receipt does not match the one the PR page shows"
+TOP_LEVEL = {"details": "put the receipt at the top level, not inside <details>",
+             "nested": "put the receipt at the top level of the PR body"}
+
+
+def receipt_like(text):
+    """Whether text is JSON a person takes for a receipt: an object with a "check" key, or a list holding one."""
+    try:
+        value = json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return any(isinstance(item, dict) and "check" in item for item in (value if isinstance(value, list) else [value]))
+
+
 class ShownReceipts(html.parser.HTMLParser):
-    """The text of each <pre lang="harness-local-checks"> on a rendered page, as a person reads it. GitHub renders a
-    receipt's fence as that pre holding text in one <code>; a pre holding any other element shows more than its text,
-    and its text is None."""
+    """Each receipt-like block a rendered page shows: every <pre> whose lang names a receipt or whose text is
+    receipt_like, as (exact, text, place). exact: its lang is RECEIPT_LANG. text: what a person reads there, None unless
+    the pre holds only its text, in one <code>, as GitHub renders a receipt's fence. place: None at the page's top
+    level, alone or in the snippet div GitHub's pulls API puts around a block; "details" inside a <details>; "nested"
+    inside anything else."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.texts, self.depth, self.codes = [], 0, 0
+        # open: (tag, kind) for each open element, kind a <pre>'s record, "snippet" or None; opened: how many of each
+        # tag are open.
+        self.shown, self.open, self.opened, self.pres = [], [], {}, []
 
     def handle_starttag(self, tag, attrs):
-        if self.depth:
-            self.depth += tag == "pre"
-            self.codes += tag == "code"
-            if tag != "code" or self.codes > 1:
-                self.texts[-1] = None
-        elif tag == "pre" and next((value for name, value in attrs if name == "lang"), None) == "harness-local-checks":
-            self.texts.append("")
-            self.depth, self.codes = 1, 0
+        attrs = dict(attrs)
+        if self.pres:
+            pre = self.pres[-1]
+            pre["codes"] += tag == "code"
+            if tag != "code" or pre["codes"] > 1:
+                pre["plain"] = False
+        if tag in VOID:
+            return
+        kind = None
+        if tag == "pre":
+            top = not self.open or len(self.open) == 1 and self.open[0][1] == "snippet"
+            kind = dict(lang=attrs.get("lang") or "", chunks=[], codes=0, plain=True,
+                        place=None if top else "details" if self.opened.get("details") else "nested")
+            self.pres.append(kind)
+        elif tag == "div" and "snippet-clipboard-content" in (attrs.get("class") or "").split():
+            kind = "snippet"
+        self.open.append((tag, kind))
+        self.opened[tag] = self.opened.get(tag, 0) + 1
 
     def handle_endtag(self, tag):
-        if self.depth and tag == "pre":
-            self.depth -= 1
+        # GitHub's page closes each element it opens: an end tag closes its element and any left open inside it.
+        while self.opened.get(tag):
+            name, kind = self.open.pop()
+            self.opened[name] -= 1
+            if isinstance(kind, dict):
+                self.pres.pop()
+                text = "".join(kind["chunks"])
+                if kind["lang"].lower().strip().startswith(RECEIPT_LANG) or receipt_like(text):
+                    self.shown.append((kind["lang"] == RECEIPT_LANG, text if kind["plain"] else None, kind["place"]))
+            if name == tag:
+                return
 
     def handle_data(self, data):
-        if self.depth and self.texts[-1] is not None:
-            self.texts[-1] += data
+        if self.pres:
+            self.pres[-1]["chunks"].append(data)
 
 
 def shown_receipts(page):
     parser = ShownReceipts()
     parser.feed(page)
     parser.close()
-    return parser.texts
+    return parser.shown
 
 
 def unique_keys(pairs):
-    """A JSON object's pairs as a dict, refused when a key repeats: json.loads would keep its last value only."""
+    """A JSON object's pairs as a dict, refused unless each key comes once, as --run prints it."""
     if len({key for key, _ in pairs}) != len(pairs):
-        raise ValueError("repeated key")
+        raise ValueError("each key once")
     return dict(pairs)
+
+
+JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+# --run indents with at most 4 spaces, a receipt merged by hand with tabs, and neither leaves an empty line before the
+# last line of the JSON.
+LAYOUT = re.compile(r"[ \t]{9,}|^[ \t]*\n", re.MULTILINE)
+
+
+def as_printed(block):
+    """block's JSON when it reads as --run prints it: no run of more than 8 spaces or tabs, no empty line before its
+    end, each key once and each string as json.dumps writes it. None otherwise."""
+    if LAYOUT.search(block.rstrip("\n")):
+        return None
+    try:
+        value = json.loads(block, object_pairs_hook=unique_keys)
+    except (ValueError, RecursionError):
+        return None
+    # In JSON that parses, each '"' outside a string starts one, so JSON_STRING finds every string, and only those.
+    return value if all(json.dumps(json.loads(token)) == token for token in JSON_STRING.findall(block)) else None
 
 
 def check(plan, event, read_body):
@@ -336,17 +400,16 @@ def check(plan, event, read_body):
     bounded = isinstance(body, str) and len(body) <= 65536
     # GitHub keeps a body edited on the web with CRLF line ends, and may hold lone CRs; FENCE reads only "\n".
     blocks = FENCE.findall(github_lines(body)) if bounded else []
-    # A person reads the page GitHub renders from the body, not the body: the receipt must match the one that page
-    # shows, its only receipt block, to the character. GitHub ends each line of that block's text with "\n", as FENCE's.
-    if len(blocks) == 1 and shown_receipts(page) != blocks:
-        raise ValueError(f"{missing(required)} The receipt does not match the one the PR page shows.")
-    # --run prints ASCII JSON with each key once; any other character, or a repeated key, may read otherwise than it
-    # parses.
-    try:
-        receipts = (json.loads(blocks[0], object_pairs_hook=unique_keys)
-                    if len(blocks) == 1 and blocks[0].isascii() else None)
-    except (ValueError, RecursionError):
-        receipts = None
+    # A person reads the page GitHub renders from the body, not the body: the receipt counts only as that page shows
+    # it, plainly and once. It must be the page's only receipt-like block, at its top level, and equal to the fence's
+    # text to the character; GitHub ends each line of that block's text with "\n", as FENCE's.
+    shown = shown_receipts(page) if bounded else []
+    if len(blocks) == 1 and [record[:2] for record in shown] == [(True, blocks[0])]:
+        if shown[0][2]:
+            raise ValueError(f"{missing(required)} {NOT_SHOWN}: {TOP_LEVEL[shown[0][2]]}.")
+    elif len(blocks) == 1 or (shown and not blocks):
+        raise ValueError(f"{missing(required)} {NOT_SHOWN}.")
+    receipts = as_printed(blocks[0]) if len(blocks) == 1 else None
     return validate_receipts(plan["head"], required, receipts)
 
 
