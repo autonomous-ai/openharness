@@ -275,14 +275,23 @@ def generate_pack_scene(prefix, kind, xmas=False):
     else:
         frames, seq, step_ms, levels, bias = pack_frames('waving', 4), XSEND_STEPS, XSEND_MS, 1, 0
     steps = len(seq)
+    # The overlay on the robot canvas, one image per step (none while working).
+    if kind == 'listen':
+        images = [listen_bubble()]               # one frame: the bars are drawn in code, the loop is all zeros
+    elif kind == 'send':
+        images = [send_overlay(s, steps) for s in range(steps)]
+    else:
+        images = []
     ink = [f.getchannel('A').getbbox() for f in frames]
     box = (min(b[0] for b in ink), min(b[1] for b in ink), max(b[2] for b in ink), max(b[3] for b in ink))
     w, h = box[2] - box[0], box[3] - box[1]
     if xmas:
         today = (w, h)
-        dressed, pad = xmas_dress('codex', kind, [f.crop(box) for f in frames], len(seq) * step_ms)
+        dressed, pad = xmas_dress('codex', kind, [f.crop(box) for f in frames])
         box = (box[0] - pad[0], box[1] - pad[1], box[2] + pad[2], box[3] + pad[3])
         w, h = box[2] - box[0], box[3] - box[1]
+        clear = set().union(*(x_ink(im, -RX - box[0], -RY - box[1]) for im in images))
+        xmas_snow(dressed, 'codex', kind, steps * step_ms, clear=clear)
     assert w < 256 and h < 256
     grids, palette = quantise_pieces(dressed, XMAS_COLOURS) if xmas else quantise_robot(frames, box)
     out = [f'static const uint16_t {prefix}_pal[{len(palette)}] = {{' + ','.join(str(0 if k == 0 else rgb565_panel(c)) for k, c in enumerate(palette)) + '};\n']
@@ -298,10 +307,6 @@ def generate_pack_scene(prefix, kind, xmas=False):
         dx, dy = xmas_moved(mascot_centred(*today, bias), today, (w, h), pad) if xmas else mascot_centred(w, h, bias)
         out.append(f'static const ht_pet_scene_t {prefix} = {{{w},{h},{prefix}_frames,{prefix}_loop,{steps},{step_ms},NULL,{dx},{dy},NULL,NULL,NULL,NULL,NULL}};\n')
         return out, n, nbytes + len(palette) * 2
-    if kind == 'listen':
-        images = [listen_bubble()]               # one frame: the bars are drawn in code, the loop is all zeros
-    else:
-        images = [send_overlay(s, steps) for s in range(steps)]
     shapes, opal = exact_overlay(images)
     ov = prefix + '_ov'
     out.append(f'static const uint16_t {ov}_pal[{len(opal)}] = {{' + ','.join(str(0 if k == 0 else rgb565_panel(c)) for k, c in enumerate(opal)) + '};\n')
@@ -586,11 +591,17 @@ def generate_claude_scene(prefix, name, levels, bias, pet=None, scenes=None, xma
     bodies = [im for im in png_frames(pet, f'{name}/body', alpha_cut=pet != CLAUDE)]
     props = [im for im in png_frames(pet, f'{name}/props', alpha_cut=pet != CLAUDE)]
     steps = meta['steps']
+    soft = set(meta.get('cell2', []))
+    pieces = [half(p) if i in soft else p for i, p in enumerate(props)]
     x0, y0 = meta['body_at']
     today = bodies[0].size
     if xmas:
-        bodies, pad = xmas_dress('claude', name, bodies, len(steps) * meta['step_ms'])
+        bodies, pad = xmas_dress('claude', name, bodies)
         x0, y0 = x0 - pad[0], y0 - pad[1]
+        # the props at each step from the frame, which that step moves by its dy
+        clear = set().union(*(x_ink(pieces[st[1]], st[2] - x0, st[3] - y0 - st[4], 2 if st[1] in soft else 1)
+                              for st in steps if st[1] >= 0))
+        xmas_snow(bodies, 'claude', name, len(steps) * meta['step_ms'], clear=clear)
     w, h = bodies[0].size
     assert w < 256 and h < 256
     grids, palette = quantise_pieces(bodies, XMAS_COLOURS if xmas else ())
@@ -605,8 +616,6 @@ def generate_claude_scene(prefix, name, levels, bias, pet=None, scenes=None, xma
     out.append(f'static const int8_t {prefix}_dy[{len(dys)}] = {{' + ','.join(map(str, dys)) + '};\n')
     ov_ref, on, obytes = 'NULL', 0, 0
     if props:
-        soft = set(meta.get('cell2', []))
-        pieces = [half(p) if i in soft else p for i, p in enumerate(props)]
         ogrids, opal = quantise_pieces(pieces)
         shapes = [(p.width, p.height, g, 2 if i in soft else 1) for i, (p, g) in enumerate(zip(pieces, ogrids))]
         shapes.append((1, 1, [0]))                     # "nothing now"
@@ -862,7 +871,8 @@ def generate_json_relax(prefix, folder, xmas=False):
         im.putalpha(im.getchannel('A').point(lambda a: 255 if a >= 128 else 0))
     x0, y0 = meta['body_at']
     if xmas:
-        bodies, pad = xmas_dress('claude', 'relax', bodies, len(meta['steps']) * meta['step_ms'])
+        bodies, pad = xmas_dress('claude', 'relax', bodies)
+        xmas_snow(bodies, 'claude', 'relax', len(meta['steps']) * meta['step_ms'])
         x0, y0 = x0 - pad[0], y0 - pad[1]
     w, h = bodies[0].size
     assert w < 256 and h < 256 and len(meta['steps']) == RELAX_N
@@ -961,8 +971,10 @@ def generate_codex_relax(prefix, xmas=False):
     box = (min(b[0] for b in ink), min(b[1] for b in ink), max(b[2] for b in ink), max(b[3] for b in ink))
     which = [next(i for i, r in enumerate(robots) if r is robot) for robot, _ in steps]
     if xmas:
-        dressed, pad = xmas_dress('codex', 'relax', [f.crop(box) for f in robots], RELAX_N * XRELAX_MS)
+        dressed, pad = xmas_dress('codex', 'relax', [f.crop(box) for f in robots])
         box = (box[0] - pad[0], box[1] - pad[1], box[2] + pad[2], box[3] + pad[3])
+        gx, gy = XROBOT_AT[0] + box[0], XROBOT_AT[1] + box[1]          # the grown frame's top-left on the glass
+        xmas_snow(dressed, 'codex', 'relax', RELAX_N * XRELAX_MS, clear=set().union(*(x_ink(p, -gx, -gy) for _, p in steps)))
     w, h = box[2] - box[0], box[3] - box[1]
     assert w < 256 and h < 256
     grids, palette = quantise_pieces(dressed, XMAS_COLOURS) if xmas else quantise_robot(robots, box)
@@ -1253,10 +1265,11 @@ def x_recolour(cv, m, w, h, body, scene):
         cv.cell(x, y, XWHITE)
 
 
-def x_snow(im, engine, scene, period, z):
+def x_snow(im, engine, scene, period, z, clear):
     """xmas.c xmas_snow at its loop's start (t 0), the same moment for every frame of a scene, so a flake stays put
     while the poses change: one drift down per `period`, swaying; a flake comes and goes small. Drawn only where the
-    frame is bare (transparent or black)."""
+    frame is bare (transparent or black); a flake on or beside `clear` (the overlay's ink, frame px) is left out
+    whole."""
     px, w, h = im.load(), im.width, im.height
     seed = 2166136261
     for ch in engine + scene:
@@ -1274,14 +1287,29 @@ def x_snow(im, engine, scene, period, z):
         y = -drift * 0.2 + fy * (h - drift * 0.6) + u * drift
         big = 0.14 < u < 0.86 and sz > 0.35
         r = (1.6 * z if z >= 2 else 2.3) if big else (0.8 * z if z >= 2 else 1.2)
-        for yy in range(int(y - r - z), int(y + r + z) + 1):
-            for xx in range(int(x - r - z), int(x + r + z) + 1):
-                if xx % z or yy % z or (xx + z / 2 - x) ** 2 + (yy + z / 2 - y) ** 2 > r * r:
-                    continue
-                for py in range(yy, yy + z):
-                    for qx in range(xx, xx + z):
-                        if 0 <= qx < w and 0 <= py < h and (not px[qx, py][3] or px[qx, py][:3] == (0, 0, 0)):
-                            px[qx, py] = XWHITE + (255,)
+        flake = [(qx, py) for yy in range(int(y - r - z), int(y + r + z) + 1)
+                 for xx in range(int(x - r - z), int(x + r + z) + 1)
+                 if not (xx % z or yy % z or (xx + z / 2 - x) ** 2 + (yy + z / 2 - y) ** 2 > r * r)
+                 for py in range(yy, yy + z) for qx in range(xx, xx + z) if 0 <= qx < w and 0 <= py < h]
+        if any((qx + a, py + b) in clear for qx, py in flake for a in (-1, 0, 1) for b in (-1, 0, 1)):
+            continue
+        for qx, py in flake:
+            if not px[qx, py][3] or px[qx, py][:3] == (0, 0, 0):
+                px[qx, py] = XWHITE + (255,)
+
+
+def x_ink(im, x0, y0, cell=1):
+    """An overlay image's ink as frame px: its top-left at (x0, y0) in the frame, each of its px `cell` px square."""
+    a = im.getchannel('A').load()
+    return {(x0 + x * cell + i, y0 + y * cell + j) for y in range(im.height) for x in range(im.width) if a[x, y]
+            for i in range(cell) for j in range(cell)}
+
+
+def xmas_snow(frames, engine, scene, period, z=1, clear=frozenset()):
+    """One snow on a scene's dressed frames (xmas_dress), each stored picture once, at the start of the scene's
+    `period` ms loop; no flake on or beside `clear`, the overlay's ink at any step (frame px)."""
+    for im in {id(f): f for f in frames}.values():
+        x_snow(im, engine, scene, period, z, clear)
 
 
 def xmas_moved(d, today, size, pad):
@@ -1290,11 +1318,11 @@ def xmas_moved(d, today, size, pad):
     return (d[0] + (466 - today[0]) // 2 - (466 - size[0]) // 2 - pad[0], d[1] + size[1] // 2 - today[1] // 2 - pad[1])
 
 
-def xmas_dress(engine, scene, frames, period, z=1):
+def xmas_dress(engine, scene, frames, z=1):
     """The look on a scene's frames (one size, RGBA): returns them dressed, all one size again, and how far that
     grew each side (left, top, right, bottom); the chef's and the builder's grow by their pompom. Frames that today's
-    palette makes one (cell_frames stores them once) stay one, so the frame list keeps its length. One snow for all
-    the frames, at the start of the scene's `period` ms loop."""
+    palette makes one (cell_frames stores them once) stay one picture, so the frame list keeps its length. The snow
+    is xmas_snow's, once the overlay's place in the grown frame is known."""
     w, h = frames[0].size
     pixels = [x_pixels(f) for f in frames]
     same = [tuple(g) for g in quantise_pieces(frames)[0]]
@@ -1333,13 +1361,8 @@ def xmas_dress(engine, scene, frames, period, z=1):
         if cv.art:
             box = [min(box[0], cv.art[0]), min(box[1], cv.art[1]), max(box[2], cv.art[2]), max(box[3], cv.art[3])]
     box[0], box[1] = box[0] - (box[0] - XMAS_MARGIN) % z, box[1] - (box[1] - XMAS_MARGIN) % z
-    out, snowed = [], {}
-    for cv in canvases:
-        if id(cv) not in snowed:
-            im = cv.im.crop(tuple(box))
-            x_snow(im, engine, scene, period, z)
-            snowed[id(cv)] = im
-        out.append(snowed[id(cv)])
+    crops = {id(cv): cv.im.crop(tuple(box)) for cv in done.values()}
+    out = [crops[id(cv)] for cv in canvases]
     return out, (XMAS_MARGIN - box[0], XMAS_MARGIN - box[1], box[2] - XMAS_MARGIN - w, box[3] - XMAS_MARGIN - h)
 
 
@@ -1353,7 +1376,8 @@ def xmas_small_pet(engine, states, draw, step_ms):
             if key not in seen:
                 seen[key] = len(images)
                 images.append(draw(cells))
-    dressed, _ = xmas_dress(engine, 'rest', images, len(states[0]()) * step_ms[0], z=2)
+    dressed, _ = xmas_dress(engine, 'rest', images, z=2)
+    xmas_snow(dressed, engine, 'rest', len(states[0]()) * step_ms[0], z=2)
     return (lambda cells: dressed[seen[tuple(sorted(cells.items()))]]), half_size(dressed[0].size)
 
 
