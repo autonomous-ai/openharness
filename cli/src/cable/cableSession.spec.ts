@@ -14507,4 +14507,34 @@ describe('the clock frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task A3
     expect(frames(port)).toEqual([{ t: 'clock', epochS: 1_700_000_000, offsetMin: 60, h24: true }])
     expect(lines).toContain('cable: clock · resync')
   })
+
+  // The round dial asks for the computer's date too (#5142, its Christmas look). Its hello is send_hello in
+  // devices/harness-device/firmware/main/cable_client.c: no `board`, and `settings` as ui_settings_read gives them.
+  const ROUND_HELLO = {
+    t: 'hello', fw: '0.1.15', product: 'harness', proto: 3, appFilter: 'v1', questionTier: 'v1', needs: 'v1',
+    hw: 'cst9217+axp2101', mac: 'aa:bb',
+    settings: {
+      brightness: 80, character: 2, face: 466, muted: false, quiet: false, straightTitle: false, focusFace: false,
+      scrollReversed: false, round: true, voiceLang: 'en',
+    },
+    pets: 2, petIds: [], clock: 'v1',
+  }
+
+  it('a round dial that says clock v1 gets the same clock frame as the Pro, after the welcome', async () => {
+    const pro = await greeted()
+    const round = await greeted(ROUND_HELLO)
+    const types = round.port.types()
+    expect(types.indexOf('clock')).toBeGreaterThan(types.indexOf('welcome'))
+    expect(frames(round.port)).toEqual([{ t: 'clock', epochS: 1_700_000_000, offsetMin: 60, h24: true }])
+    expect(frames(round.port)).toEqual(frames(pro.port))
+    expect(round.lines).toContain('cable: clock · session')
+  })
+
+  it('a round dial that does not say clock gets none, even 600 s later', async () => {
+    const { clock: _, ...without } = ROUND_HELLO
+    const { port } = await greeted(without)
+    later(port, 600_000)
+    await tick()
+    expect(frames(port)).toEqual([])
+  })
 })
