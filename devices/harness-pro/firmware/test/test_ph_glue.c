@@ -4576,7 +4576,8 @@ static void needs_back_button_on_talk_frames(void) {
 
 // #5143: in the Inbox mode a right swipe on a screen that draws the lists' ‹ is a tap on that ‹: the same nav and the same out, from
 // Tabs' list, a tab's or an app's agents and every Talk frame (listening hands free and sending abort the voice). Each screen is set up
-// once, saved, and given a right swipe, then restored and given a tap on its ‹ that lifts at the same time.
+// once, saved, and given a right swipe, then restored and given a tap on its ‹ that lifts at the same time, then restored again and
+// given the same swipe from the ‹ itself (in the top edge), which goes back once, not as the swipe and the ‹'s tap both.
 static pod_ui_t U0;
 static uint32_t s_draws0;
 static void save_ui(void) { memcpy(&U0, &U, sizeof U); s_draws0 = s_draws; }
@@ -4608,7 +4609,7 @@ static void back_screen(int k) {
     CHECK(find(POD_A_BACK));
 }
 static void needs_swipe_right_is_back(void) {
-    static pod_nav_t swiped_nav;
+    static pod_nav_t swiped_nav, tapped_nav;
     for (int k = 0; k < BK_SCREENS; k++) {
         back_screen(k);
         save_ui();
@@ -4627,6 +4628,14 @@ static void needs_swipe_right_is_back(void) {
         CHECK(swiped_nav.depth < depth);   // so did the swipe
         CHECK(s.fx == b.fx && !strcmp(s.agent, b.agent) && !strcmp(s.row, b.row) && s.swipe == b.swipe);
         CHECK(!memcmp(&swiped_nav, &U.nav, sizeof swiped_nav) && s_talking == pod_ui_talking(&U) && s_hands == U.hands_free);
+        memcpy(&tapped_nav, &U.nav, sizeof tapped_nav);
+        restore_ui();
+        const int bx = back.x + back.w / 2, by = back.y + back.h / 2;
+        CHECK(by < POD_BAR_H);
+        t_(true, bx, by, 6000);
+        t_(true, bx + 150, by + 2, 6040);
+        const pod_out_t o = t_(false, bx + 300, by + 5, 6080);
+        CHECK(o.fx == b.fx && !strcmp(o.agent, b.agent) && !memcmp(&tapped_nav, &U.nav, sizeof tapped_nav));
     }
     pod_model_random(NULL);
 }
@@ -4654,7 +4663,7 @@ static void crew_agents(void) {
 // What stays as it was (#5143): a left swipe on a ‹ screen, a slow sideways drag (no back, and while listening no send either); on a
 // list with the ‹, a vertical drag follows the finger and lands on a row, with some sideways drift or a sideways end, and a row's tap
 // talks. Talk's list, the Inbox's calm root and a Needs you page draw no ‹: a right swipe there is what it was (nothing, nothing, the
-// previous page), and on a Pets room the previous agent.
+// previous page), as is one that begins on the Needs you band over a ‹ screen (nothing), and on a Pets room the previous agent.
 static void needs_swipe_right_leaves_the_rest(void) {
     static pod_nav_t n0;
     for (int k = 0; k < BK_SCREENS; k++) {
@@ -4705,6 +4714,20 @@ static void needs_swipe_right_leaves_the_rest(void) {
     memcpy(&n0, &U.nav, sizeof n0);
     swipe(200, 400, 500, 405, 2000);
     CHECK(top()->view == POD_V_CALM && !memcmp(&n0, &U.nav, sizeof n0));
+    pod_model_random(NULL);
+    // The Needs you band over Tabs' list: a right swipe that begins on it is the band's, which a sideways swipe does nothing; its tap
+    // still opens the page
+    needs_mode_fresh();
+    feed(1, (ht_need_t[]){C2}, 500);
+    act(POD_A_NEEDS_TALK, 0);
+    act(POD_A_TABS_LIST, 0);
+    render(1000);
+    CHECK(find(POD_A_NEED_BAND) && find(POD_A_BACK) && !pod_ui_card_up(&U));
+    memcpy(&n0, &U.nav, sizeof n0);
+    swipe(300, 20, 500, 25, 2000);
+    CHECK(top()->view == POD_V_TABS_LIST && !memcmp(&n0, &U.nav, sizeof n0) && !pod_ui_card_up(&U));
+    tap_(BAND_TAP, 3000);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
     pod_model_random(NULL);
     // A Needs you page: a right swipe turns back a page
     needs_mode_fresh();
