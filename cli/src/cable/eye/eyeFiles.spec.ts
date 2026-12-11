@@ -340,6 +340,16 @@ describe('eye files', () => {
     expect(lines).toHaveLength(2)
   })
 
+  it('a held file a sweep could not delete does not count as outlived: it waits for its retry', () => {
+    const eye = make()
+    const path = look(eye)!
+    disk.held.add(dirname(path))
+    vi.setSystemTime(Date.now() + EYE_FILE_LIFE_MS + 5_000)
+    eye.sweep()
+    expect(existsSync(path)).toBe(true)
+    expect(lines).toEqual(['[eye] file held · EBUSY'])
+  })
+
   it('a held file still counts toward the cap, and the oldest-first rule retries it', () => {
     const eye = make()
     const first = look(eye)!
