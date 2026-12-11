@@ -7,10 +7,9 @@
 
 static const char *TAG = "eye";
 
-static void fail(const char *what, esp_err_t err)
-{
-    ESP_LOGE(TAG, "eye store fail %s %s", what, esp_err_to_name(err));
-}
+// A macro, so the step is a literal inside the format and the error goes out as its number: the line is fixed words
+// and numbers that a check can see in the source, with no %s (the log line rule).
+#define fail(what, err) ESP_LOGE(TAG, "eye store fail " what " err=%d", (int)(err))
 
 // Erases only when IDF says the partition cannot be used as it is; any other init error leaves the flash alone and
 // reads as an error, which the rule turns into off.

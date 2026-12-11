@@ -174,6 +174,7 @@ static void fixed_lines_unchanged(void)
         "eye on",
         "eye unknown n=4294967295",
         "eye queue full",
+        "eye link too big n=4294967295",
         "eye store fail open err=4354",
         "eye store fail write err=-1",
         "eye board himax on fail",
