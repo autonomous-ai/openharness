@@ -20,7 +20,7 @@ export interface EyeLinkDeps {
   up(id: string | undefined): void
   /** The fleet's store (dial-ports.json), where a board that is not an Eye is kept across restarts: each open resets
    *  the board. None keeps the verdicts in memory only. */
-  verdicts?: Pick<DialVerdicts, 'markNotEye' | 'isNotEye'>
+  verdicts?: Pick<DialVerdicts, 'markNotEye' | 'isNotEye' | 'markEye'>
 }
 
 type OpenEyePort = (port: DialPort, onData: (chunk: Buffer) => void, onClosed: (why: string) => void) => Promise<CablePort | null>
@@ -106,8 +106,8 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
    *  any rolls over. */
   let fwDropped = 0
   let fwDroppedTimer: ReturnType<typeof setTimeout> | null = null
-  /** Ports that did not greet as an Eye this run and that the store does not hold (a bad hello, no store, or a port
-   *  with no attachment id), by path, each with the attachment it was judged on. */
+  /** Ports that did not greet as an Eye this run and that the store does not hold (a bad hello, no store, a port with
+   *  no attachment id, or a board that once greeted as an Eye), by path, each with the attachment it was judged on. */
   const notEye = new Map<string, string | undefined>()
 
   const judged = (port: DialPort) =>
@@ -180,12 +180,12 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
    *  fault, not another device. */
   function notAnEye(o: Open, verdict: 'not an eye' | 'bad hello' = 'not an eye'): void {
     deps.log(`[eye] link · ${verdict}`)
-    // Another device is kept across restarts; a bad hello is not: a fixed firmware greets on the next start.
-    if (verdict === 'not an eye') deps.verdicts?.markNotEye(o.port)
-    // What the store holds it alone judges, so the fleet's clear after a flash (workedOn) opens the board this run too.
-    // A port with no attachment id (Windows) is kept here as well: the store holds it 10 min, and an open every 10 min
+    // Another device is kept across restarts; a bad hello is not: a fixed firmware greets on the next start. What the
+    // store holds it alone judges, so the fleet's clear after a flash (workedOn) opens the board this run too.
+    const stored = verdict === 'not an eye' && deps.verdicts?.markNotEye(o.port) === true
+    // A port with no attachment id is kept here as well: the store holds it 10 min, and an open every 10 min
     // would reset the board; workedOn never runs there, so nothing would clear it this run anyway.
-    if (o.port.session === undefined || !deps.verdicts?.isNotEye(o.port)) notEye.set(o.port.path, o.port.session)
+    if (o.port.session === undefined || !stored) notEye.set(o.port.path, o.port.session)
     void drop(o)
   }
 
@@ -258,6 +258,8 @@ export function createEyeLink(deps: EyeLinkDeps): EyeLink {
       deps.log('[eye] link · restarted')
       deps.up(undefined)
     }
+    // Its first welcome: a silent reopen later (a boot loop, download mode, a stall) is not stored as another device.
+    if (o.boot === undefined) deps.verdicts?.markEye(o.port)
     o.boot = message.boot
     write(o, { t: 'welcome', proto: 1 })
     o.pinger ??= setInterval(() => write(o, { t: 'ping' }), PING_MS)
