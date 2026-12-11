@@ -203,9 +203,12 @@ static const ht_pet_t *pet_for(const ht_character_face_t *f)
     if (!f->engine) return NULL;
     const ht_pet_t *custom = pet_store_lookup(f->engine);
     if (custom) return custom;
-    if (dial_clock_xmas_season(dial_clock_now_ms()))
-        for (unsigned i = 0; i < ht_pets_xmas_count; i++)
-            if (!strcmp(f->engine, ht_pets_xmas[i].engine)) return &ht_pets_xmas[i];
+    // The twin first: the date is worked out only for an engine that has one, so Fo, Muse and Cursor pay nothing.
+    for (unsigned i = 0; i < ht_pets_xmas_count; i++)
+        if (!strcmp(f->engine, ht_pets_xmas[i].engine)) {
+            if (dial_clock_xmas_season(dial_clock_now_ms())) return &ht_pets_xmas[i];
+            break;
+        }
     for (unsigned i = 0; i < ht_pet_count; i++)
         if (!strcmp(f->engine, ht_pets[i].engine)) return &ht_pets[i];
     return NULL;
