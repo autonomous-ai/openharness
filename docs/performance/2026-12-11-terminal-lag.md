@@ -99,7 +99,7 @@ hits that point every time or never. Seen, not placed.
   key to raster is the same as real Claude Code's.
 - **The yardstick** is a plain terminal: Claude Code's raw first byte plus one frame of the display. Terminal.app was
   not measured. On the desk's 60 Hz display that is 2.4-2.6 + 16.7 = **19.1-19.3 ms p50** and 4.2-4.5 + 16.7 =
-  **20.9-21.2 ms p95**. (The README's 8.3 ms frame is for a 120 Hz display: for `base-1`, 3.4-4.2 + 8.3 = 11.8-12.5 ms
+  **20.9-21.2 ms p95**. (On `base-1`'s 120 Hz display the frame is 8.3 ms: 3.4-4.2 + 8.3 = 11.8-12.5 ms
   p95.)
 
 **The pass line** (the spec: key to echo p95 no more than one frame above the plain terminal) is 20.9-21.2 + 16.7 =
@@ -157,8 +157,8 @@ alone went over the budget; the frame time is vsync to raster end.
   its build and raster each stayed under 8.3 ms in all but 2 of 5,054 frames, well under the spec's 1%.
 - **Seen once, not chased:** `desk-replay-1`'s 80.3 ms frame, in the run where the pane scrolls xterm's own
   scrollback. Its build and raster each stayed under 16.7 ms, so the time went between them. The daemon's event loop
-  stalled 84 ms in the same scroll drive, its only stall over 34 ms in any run. It looked like one machine-wide hiccup,
-  not the renderer.
+  stalled about 74 ms in the same scroll drive (its 84.1 ms delay max includes the 10 ms sampling interval), its only
+  delay over 34 ms in any run. It looked like one machine-wide hiccup, not the renderer.
 - Claude Code redraws about 7.8-8.8 kB per wheel notch at 75×43 (977 B at 48×12); the replay pane scrolls locally and
   prints nothing.
 
@@ -185,12 +185,12 @@ From the core's test-only probe (`corePerf`) and the run's tmux server (`forward
 | Loop delay p50 | 10.5-11.1 ms | 10.5-11.2 ms |
 | Loop delay p99 | 11.5-12.8 ms | 11.6-12.6 ms |
 | Loop delay max | 12.0-16.7 ms | 15.1-33.5 ms, and 84.1 ms once (the replay, above) |
-| Forwarded, visible tab | 13.4-17.4 kB/s with 4 printing; 2.0-2.6 idle or one pane; 12.0 replay | 98-112 kB/s; 11.0 replay |
-| Forwarded, hidden tabs | 0 | 0 |
+| PTY output tmux read, visible tab | 13.4-17.4 kB/s with 4 printing; 2.0-2.6 idle or one pane; 12.0 replay | 98-112 kB/s; 11.0 replay |
+| PTY output tmux read, hidden tabs | 0 | 0 |
 
 - **The loop delay is sampled every 10 ms**, so about 10 ms is an idle loop: a p99 of 11.5-12.8 ms with 3-5% busy is
   mostly the probe's resolution, not a wait.
-- **Hidden tabs forwarded nothing** because the rig's hidden panes sit at a prompt; the 4 printing panes are in the
+- **Hidden tabs printed nothing** because the rig's hidden panes sit at a prompt; the 4 printing panes are in the
   visible tab.
 - `base-1` predates the probe and has no core numbers.
 
