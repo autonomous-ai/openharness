@@ -122,7 +122,7 @@ Each verb's text ends with:
 | `new` | `<name> on <machine>: starting. <agent>, in <folder>. The person sees it in Harness, beside you.` | `Next: harness wait --machine <machine> <name>` (then read it with `harness show`) |
 | `new`, held for an install | `<name> on <machine>: installing <agent> (about <time>).` | `Next: harness wait --machine <machine> <name>. Do not start it again.` |
 | `ps` | the block, then rows: yours first, then working or waiting, then the rest (part 4) | none open: `Next: harness new …`; one idle: `Next: harness show <name>, then harness close <name>` |
-| `show` | `<name> on <machine>: idle · asked … · answer …` | yours and idle: `Next: harness close --machine <machine> <name>`; working: `Next: harness wait …`; needs the person: `Next: tell the person (it waits on a question or a permission), or answer it with harness keys from any harness of your account.` |
+| `show` | `<name> on <machine>: idle · asked … · answer …` | yours and idle: `Next: harness close --machine <machine> <name>`; working: `Next: harness wait …`; needs the person: `Next: tell the person (it waits on a question or a permission), or answer it with harness keys.` |
 | `wait` | one line per harness (today's lines) | adds a Next to `gone`: `Next: harness ps --all --machine <machine>, to see if it was closed` |
 | `close` | `<name> on <machine>: closed. Its conversation is kept; the person can resume it.` | `Next: nothing; you have <open> open of <max>.` |
 | `send` | `sent to <name> (read <time>)` | `Next: harness wait <name>` |

@@ -102,8 +102,9 @@ by the process in `docs/joining.md`, not set in the product.
   - A 0.7.38 sender refuses locally (its own leader check) until it is updated.
 - **Copy.**
   - `KEYS_USAGE`, `cli.ts` and the help lines say "any harness of your account".
-  - The "if you lead a tab and it leads none" lines in `commands.ts`, `help.ts`, `replyLocal.ts`, `SKILL.md` and
-    `website/public/llms.txt` become "harness keys from any harness of your account".
+  - The "if you lead a tab and it leads none" lines in `commands.ts`, `help.ts`, `SKILL.md` and
+    `website/public/llms.txt` become "or answer it with harness keys"; `replyLocal.ts`'s, "or any harness of your
+    account with harness keys".
 
 ### 2. The teammate note (CLI)
 
