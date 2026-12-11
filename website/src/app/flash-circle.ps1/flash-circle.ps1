@@ -167,10 +167,14 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 # Whether $Dir holds the files of the zip and nothing else, byte for byte.
 function Test-EsptoolUnpacked([string]$Zip, [string]$Dir) {
   if (-not (Test-Path -LiteralPath $Dir)) { return $false }
+  # A junction or link, $Dir itself or one in it, is a difference: any program running as this user can make one
+  # without admin, and esptool would then run from a folder the zip never wrote, which can change after this check.
+  $items = @(Get-Item -LiteralPath $Dir -Force) + @(Get-ChildItem -LiteralPath $Dir -Recurse -Force)
+  if (@($items | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count) { return $false }
   $archive = [System.IO.Compression.ZipFile]::OpenRead($Zip)
   try {
     $entries = @($archive.Entries | Where-Object { $_.Name })
-    if (@(Get-ChildItem -LiteralPath $Dir -Recurse -Force -File).Count -ne $entries.Count) { return $false }
+    if (@($items | Where-Object { -not $_.PSIsContainer }).Count -ne $entries.Count) { return $false }
     foreach ($entry in $entries) {
       $file = Join-Path $Dir $entry.FullName
       if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
@@ -182,6 +186,14 @@ function Test-EsptoolUnpacked([string]$Zip, [string]$Dir) {
   } finally { $archive.Dispose() }
 }
 
+# Windows PowerShell 5.1's Remove-Item -Recurse can delete through a junction, into its target. A link, $Dir itself or
+# one in it, goes as a link: .NET Framework's Directory.Delete removes a nested one without entering it.
+function Remove-EsptoolFolder([string]$Dir) {
+  if (-not (Test-Path -LiteralPath $Dir)) { return }
+  if ((Get-Item -LiteralPath $Dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($Dir) }
+  else { [IO.Directory]::Delete($Dir, $true) }
+}
+
 # Check the zip against the pinned sha256 and hand back the esptool.exe in $Dir, as unpacked from it, for the cache and
 # a download alike. The pin is the zip's sha256, not the binary's: the zip stays in the cache, and the esptool.exe that
 # runs is byte for byte one in a zip checked on this run, never one something else could have changed since. $From
@@ -191,17 +203,17 @@ function Expand-PinnedEsptool([string]$Zip, [string]$Want, [string]$Dir, [string
   if ($got -ne $Want) {
     Warn "   sha256 mismatch for $ESPTOOL_ASSET $From (pinned $($Want.Substring(0, 12)), got $($got.Substring(0, 12))) $Dash $Then"
     Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
+    Remove-EsptoolFolder $Dir
     return $false
   }
   # Unpacked afresh only when $Dir differs from the zip: another flash may be running the esptool.exe in it, and Windows
   # refuses to delete a running program.
   if (-not (Test-EsptoolUnpacked $Zip $Dir)) {
-    if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
+    Remove-EsptoolFolder $Dir
     # A failed unpack takes the folder and the zip with it: the next run fetches both again.
     try { [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Dir) } catch {
       Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
-      if (Test-Path -LiteralPath $Dir) { Remove-Item -LiteralPath $Dir -Recurse -Force }
+      Remove-EsptoolFolder $Dir
       return $false
     }
   }
@@ -229,7 +241,7 @@ function Install-Esptool {
       if (Expand-PinnedEsptool $zip $pinned $dir 'in the cache' 'fetching again') { return }
     } elseif (Test-Path -LiteralPath $dir) {
       # Every cache a flasher before #5167 left: the folder alone, with nothing to check it against.
-      Remove-Item -LiteralPath $dir -Recurse -Force
+      Remove-EsptoolFolder $dir
       Warn "   cached esptool $dir has no archive to check $Dash fetching again"
     }
   }
