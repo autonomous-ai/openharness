@@ -389,14 +389,14 @@ class LocalProcessTests(unittest.TestCase):
             checks.check(plan(), event, lambda: live)
         self.assertLess(time.monotonic() - start, 2)
 
-    # CommonMark trims only spaces and tabs after an info string; GitHub renders "harness-local-checks " as another.
+    # CommonMark trims only spaces and tabs after an info string; GitHub renders "harness-local-checks\xa0" as another.
     def test_an_info_string_ends_at_spaces_and_tabs_only(self):
         event = dict(pull_request=dict(head=dict(sha="a" * 40)))
         for after in (" ", "\t", " \t "):
             with self.subTest(after=after):
                 live = self.body([receipt()]).replace("checks\n", f"checks{after}\n")
                 self.assertEqual(checks.check(plan(), event, lambda: live), [receipt()])
-        for after in (" ", "　"):
+        for after in ("\xa0", "\u3000", "\f", "\v", "\x85"):
             with self.subTest(after=after), self.assertRaisesRegex(ValueError, "cli-core"):
                 live = self.body([receipt()]).replace("checks\n", f"checks{after}\n")
                 checks.check(plan(), event, lambda: live)
