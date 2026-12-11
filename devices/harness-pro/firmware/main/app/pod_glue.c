@@ -342,10 +342,6 @@ static bool swipes(const pod_ui_t *u)
     return f && (f->view == POD_V_AGENT || f->view == POD_V_RECAP || f->view == POD_V_TALK ||
                  f->view == POD_V_TABS || f->view == POD_V_INBOX);   // Home pages, the Inbox goes back
 }
-// How far the header's bottom (#4844, POD_BAR_H without the band) moves down: it follows the room's name, which the Needs
-// you band on the glass moves from PH_NAME_CY to PH_NAME_CY_BAND. The header still starts at y 0. ph_recap keeps the
-// recap's bubble under that moved bottom, which it knows as PH_HEAD_END_BAND.
-_Static_assert(POD_BAR_H + PH_NAME_CY_BAND - PH_NAME_CY == PH_HEAD_END_BAND, "PH_HEAD_END_BAND is the header's bottom with the band");
 // The ‹ the Inbox mode draws over Tabs' list, the agents lists and Talk's frame (ph_needs_back): its hit on the glass, or NULL.
 static const pod_hit_t *needs_back(const pod_ui_t *u)
 {
@@ -354,6 +350,10 @@ static const pod_hit_t *needs_back(const pod_ui_t *u)
         if (u->frame.hits[i].action == POD_A_BACK) return &u->frame.hits[i];
     return NULL;
 }
+// How far the header's bottom (#4844, POD_BAR_H without the band) moves down: it follows the room's name, which the Needs
+// you band on the glass moves from PH_NAME_CY to PH_NAME_CY_BAND. The header still starts at y 0. ph_recap keeps the
+// recap's bubble under that moved bottom, which it knows as PH_HEAD_END_BAND.
+_Static_assert(POD_BAR_H + PH_NAME_CY_BAND - PH_NAME_CY == PH_HEAD_END_BAND, "PH_HEAD_END_BAND is the header's bottom with the band");
 static int head_y(const pod_ui_t *u)
 {
     for (int i = 0; i < u->frame.hit_count; i++)
@@ -857,12 +857,13 @@ static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         }
     }
     // The Inbox mode's ‹ screens (#5143): a right swipe is a tap on the ‹, through the tap's own dispatch below; a left one nothing.
-    const pod_hit_t *back = was && swiped(u, x, y, now_ms) ? needs_back(u) : NULL;
-    if (back && x < u->start_x) return none;
+    const bool sw = was && swiped(u, x, y, now_ms);
+    const pod_hit_t *back = sw ? needs_back(u) : NULL;
     if (back) {
+        if (x < u->start_x) return none;
         u->hit = *back;
         u->hit_valid = true;
-    } else if (was && swiped(u, x, y, now_ms)) {
+    } else if (sw) {
         const int dx = x - u->start_x;
         u->sw_ok = u->sw_on = false;
         *changed = true;
