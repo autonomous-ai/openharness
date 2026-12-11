@@ -63,3 +63,10 @@ needs:tabs 186
 # asleep only the 188 x 218 box at (286, 204) round the pet and the z's is rasterised, on each 200 ms step (test_ph_views.c,
 # views_test_needs_calm's asleep_redraws_only_its_box).
 needs:calm:orbit:0 168
+# 2026-12-11 #5141 the holiday look (1-25 December): agent:fw:xmas and agent:be:xmas are Claude's and Codex's rooms with the hat (one crisp
+# cell run over the pet, a flat fill per cell) and the 20 flakes of snow; tabs:working:xmas the Working card with three hats below 1x (each
+# glass pixel the cell under its centre). Measured 130, 171 and 133 host us against 116, 150 and 127 without the look (load 7 of 24 cores);
+# each number is 1.25 x that, as above.
+agent:fw:xmas 163
+agent:be:xmas 214
+tabs:working:xmas 166

@@ -44,13 +44,22 @@ screens=(tabs tabs:bell tabs:mock tabs:0+2 tabs:2+2 tabs:long tabs:9 tabs:linkdo
  needs:page needs:page:3 needs:page:long needs:page:said needs:page:sending needs:page:off needs:page:noapp needs:sent
  needs:talk needs:talk:scrolled needs:talk:norecents needs:talk:band needs:talk:offline needs:tabs needs:agents:tab needs:agents:offline needs:agents:app
  needs:pets:fw:talk needs:pets:fw:send needs:pets:fw:w needs:pets:fw:r needs:pets:desk:talk needs:pets:desk:send needs:pets:desk:w needs:pets:desk:r
- needs:pets:cli:talk needs:pets:cli:send needs:pets:cli:w needs:pets:cli:r needs:pets:fw:r:band needs:pets:fw:r:long needs:pets:fw:ask:band)
+ needs:pets:cli:talk needs:pets:cli:send needs:pets:cli:w needs:pets:cli:r needs:pets:fw:r:band needs:pets:fw:r:long needs:pets:fw:ask:band
+ agent:fw:xmas agent:ota:xmas agent:be:xmas agent:cli:xmas agent:site:xmas agent:fw:ask:xmas agent:be:offline:xmas recap:desk:xmas recap:docs:xmas
+ talk:fw:xmas talk:fw:send:xmas talk:be:xmas talk:be:send:xmas tabs:working:xmas tabs:working:codex:xmas inbox:xmas needs:calm:orbit:0:xmas
+ needs:page:xmas needs:agents:tab:xmas needs:pets:fw:talk:xmas)
 for s in "${screens[@]}"; do
     for now in 0 600 1234 2500 5000; do
         "$out/pod_render" "$s" "$out/r.ppm" "$now" >/dev/null
         echo "$(shasum -a 256 < "$out/r.ppm" | cut -d' ' -f1)  $s@$now"
     done
-done | LC_ALL=C sort > "$out/now.txt"
+done > "$out/now.unsorted"
+# The holiday look (#5141): every step of every Claude and Codex scene, once each (the step is in the name).
+while read -r s; do
+    "$out/pod_render" "$s" "$out/r.ppm" >/dev/null
+    echo "$(shasum -a 256 < "$out/r.ppm" | cut -d' ' -f1)  $s"
+done < <("$out/pod_render" --pet-screens) >> "$out/now.unsorted"
+LC_ALL=C sort "$out/now.unsorted" > "$out/now.txt"
 
 if [[ -z "$check" ]]; then
     cp "$out/now.txt" "$base"

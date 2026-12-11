@@ -14,6 +14,10 @@
 //   norecents|band|offline], needs:tabs, needs:agents:tab|offline|app (talk_screen), and Talk's frame over its list, Pets' own screens
 //   with the lists' ‹: needs:pets:<id>:talk|send|w|r|r:long|ask[:band] (pets_screen). The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
+//   The holiday look (#5141): any screen with ":xmas" at its end is drawn in season (the glue switches it by the wall clock; this
+//   tool, which does not link the glue, by the suffix alone), and pet:<engine>:<scene>:xmas:<step> is one step of a Claude or Codex
+//   scene (rest work ask relax listen send work_alt) in season as the Agent room draws it: the snow and the pet at 2x on black in the
+//   room's square, at the step's time. `pod_render --pet-screens` lists every such screen.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -588,6 +592,59 @@ static void write_spec(const char *path, const char *screen)
     fclose(f);
 }
 
+// pet:<engine>:<scene>:xmas:<step>: the scene, how long a step lasts on the room's 66 ms beat, and how many there are.
+static const struct { const char *name; pod_scene_t scene; } PET_SCENES[] = {
+    {"rest", POD_SCENE_REST}, {"work", POD_SCENE_WORK}, {"ask", POD_SCENE_ASK}, {"relax", POD_SCENE_RELAX},
+    {"listen", POD_SCENE_LISTEN}, {"send", POD_SCENE_SEND}, {"work_alt", POD_SCENE_WORK_ALT},
+};
+enum { PET_SCENE_N = sizeof PET_SCENES / sizeof PET_SCENES[0] };
+static const char *const PET_ENGINES[] = {"claude", "codex"};
+static unsigned pet_steps(const char *engine, pod_scene_t scene, uint32_t *step_ms)
+{
+    const ht_pet_t *pet = pod_pet_for(engine);
+    const ht_pet_scene_t *e = NULL;
+    switch (scene) {
+    case POD_SCENE_WORK: e = pet->working_scene; break;
+    case POD_SCENE_WORK_ALT: e = pet->working_alt ? pet->working_alt : pet->working_scene; break;
+    case POD_SCENE_RELAX: e = pet->relaxing_scene; break;
+    case POD_SCENE_LISTEN: e = pet->listening_scene; break;
+    case POD_SCENE_SEND: e = pet->sending_scene; break;
+    case POD_SCENE_ASK: e = !strcmp(engine, "claude") ? &pod_claude_ask : &pod_codex_ask; break;
+    default: break;
+    }
+    *step_ms = e ? e->step_ms : pet->step_ms[HT_PET_IDLE];
+    if (*step_ms < POD_PH_ANIM_MS) *step_ms = POD_PH_ANIM_MS;   // pod_pet_draw_black's beat: a shorter step lasts one beat
+    return e ? e->steps : ht_pet_steps(pet);
+}
+static void pet_screens(void)
+{
+    for (unsigned e = 0; e < sizeof PET_ENGINES / sizeof PET_ENGINES[0]; e++)
+        for (unsigned k = 0; k < PET_SCENE_N; k++) {
+            uint32_t ms;
+            const unsigned n = pet_steps(PET_ENGINES[e], PET_SCENES[k].scene, &ms);
+            for (unsigned i = 0; i < n; i++) printf("pet:%s:%s:xmas:%u\n", PET_ENGINES[e], PET_SCENES[k].name, i);
+        }
+}
+// Draws pet:<engine>:<scene>:xmas:<step> into S; false for a screen that is not one.
+static bool pet_screen(const char *screen)
+{
+    char engine[16], scene[16];
+    unsigned step;
+    if (sscanf(screen, "pet:%15[a-z]:%15[a-z_]:xmas:%u", engine, scene, &step) != 3) return false;
+    unsigned e = 0, k = 0;
+    while (e < sizeof PET_ENGINES / sizeof PET_ENGINES[0] && strcmp(engine, PET_ENGINES[e])) e++;
+    while (k < PET_SCENE_N && strcmp(scene, PET_SCENES[k].name)) k++;
+    if (e == sizeof PET_ENGINES / sizeof PET_ENGINES[0] || k == PET_SCENE_N) return false;
+    uint32_t ms;
+    if (step >= pet_steps(engine, PET_SCENES[k].scene, &ms)) return false;
+    const int side = PET_SCENES[k].scene == POD_SCENE_WORK_ALT ? 280 : 260;   // ph_agent.c's PET_SIDE and ALT_SIDE
+    ht_scene_clear(&S, ht_rgb(PH_AGENT_BG));
+    pod_pet_season(true);
+    pod_pet_snow(&S, 360 - side / 2, 360 - side / 2, side, step * ms);
+    pod_pet_draw_black(&S, 360 - side / 2, 360 - side / 2, side, engine, PET_SCENES[k].scene, step * ms, 0, 16);
+    return true;
+}
+
 // What the glue adds after pod_render, once the entry is still unread: the toast over a room (not Home or Notices) of another agent.
 static const char *const s_toast_agent = "be";   // the entry the toast shows
 
@@ -601,6 +658,21 @@ static void overlay(bool banner, bool toast, uint32_t now)
 }
 
 
+static bool write_ppm(const char *path, const uint16_t *px)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); return false; }
+    fprintf(f, "P6\n720 720\n255\n");
+    for (int i = 0; i < 720 * 720; i++) {
+        unsigned v = px[i];
+        unsigned char rgb[3] = {(unsigned char)((v >> 11) * 255 / 31), (unsigned char)(((v >> 5) & 63) * 255 / 63),
+                                (unsigned char)((v & 31) * 255 / 31)};
+        fwrite(rgb, 1, 3, f);
+    }
+    fclose(f);
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     const char *spec = NULL;
@@ -611,8 +683,13 @@ int main(int argc, char **argv)
     bool notice = false, notice_bad = false;
     const char *notice_text = "Didn't catch that";
     int ota_pct = -1;   // ota:<pct> | ota:restart (the update screen, the mockup's 0.1.2 -> 0.1.3); restart is -2
-    if (argc < 3) { fprintf(stderr, "usage: pod_render [--spec out.json] <screen> <out.ppm> [now_ms]\n"); return 2; }
+    if (argc == 2 && !strcmp(argv[1], "--pet-screens")) { pet_screens(); return 0; }
+    if (argc < 3) { fprintf(stderr, "usage: pod_render [--spec out.json] <screen> <out.ppm> [now_ms] | --pet-screens\n"); return 2; }
     const char *screen = argv[1];
+    static char plain[96];   // <screen>:xmas: the screen, drawn in season
+    const size_t len = strlen(screen);
+    const bool xmas = len > 5 && len < sizeof plain && !strcmp(screen + len - 5, ":xmas");
+    if (xmas && strncmp(screen, "pet:", 4)) { memcpy(plain, screen, len - 5); plain[len - 5] = 0; screen = plain; }
     if (!strcmp(screen, "talk:listen")) screen = "talk:fw";          // Talk, listening / sending (talk:<id>[:send] for any agent)
     else if (!strcmp(screen, "talk:send")) screen = "talk:fw:send";
     bool timing = !strncmp(screen, "time:", 5);   // time:<screen>: rasterise the screen 50 times, print the mean us per full frame
@@ -620,6 +697,13 @@ int main(int argc, char **argv)
     uint32_t now = argc > 3 ? (uint32_t)strtoul(argv[3], NULL, 10) : T0;
     const bool toast = strstr(screen, "toast") != NULL;   // <agent|recap>:<id>:toast[@<ms after it showed>], the notice toast over that room (shown at T0)
     if (toast && strchr(screen, '@')) now = T0 + (uint32_t)atoi(strchr(screen, '@') + 1);
+    if (!strncmp(screen, "pet:", 4)) {
+        if (!pet_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
+        static uint16_t pet_px[720 * 720];
+        ht_raster(&S, (ht_rect_t){0, 0, 720, 720}, pet_px);
+        return write_ppm(argv[2], pet_px) ? 0 : 1;
+    }
+    pod_pet_season(xmas);
     demo();
     bool banner = strstr(screen, "banner") != NULL, bell = banner || toast || strstr(screen, "bell") != NULL || !strncmp(screen, "tabs:notices", 12), inbox = !strncmp(screen, "inbox", 5);
     if ((!strncmp(screen, "agent:", 6) || !strncmp(screen, "recap:", 6) || !strncmp(screen, "talk:", 5) || !strncmp(screen, "inbox", 5)))
@@ -780,16 +864,7 @@ int main(int argc, char **argv)
         return 0;
     }
     ht_raster(&S, all, px);
-    FILE *f = fopen(argv[2], "wb");
-    if (!f) { perror(argv[2]); return 1; }
-    fprintf(f, "P6\n720 720\n255\n");
-    for (int i = 0; i < 720 * 720; i++) {
-        unsigned v = px[i];
-        unsigned char rgb[3] = {(unsigned char)((v >> 11) * 255 / 31), (unsigned char)(((v >> 5) & 63) * 255 / 63),
-                                (unsigned char)((v & 31) * 255 / 31)};
-        fwrite(rgb, 1, 3, f);
-    }
-    fclose(f);
+    if (!write_ppm(argv[2], px)) return 1;
     printf("%s: %d runs, %d hits\n", screen, S.count, F.hit_count);
     return 0;
 }
