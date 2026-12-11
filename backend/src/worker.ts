@@ -10,6 +10,7 @@ import {
   migrateUserIdentityByEmail,
   migrateUserPresencePerMachine,
   pruneLegacyDeviceBindings,
+  unsetAgentMessageTabLeaders,
 } from './lib/db/migrate.js'
 import { ensurePlans } from './lib/db/seed.js'
 import { prisma } from './lib/prisma.js'
@@ -45,6 +46,7 @@ async function start(): Promise<void> {
   await pruneLegacyDeviceBindings()
   await backfillMachineFreeEntitlements()
   await backfillMachinePresenceTurnsStarted()
+  await unsetAgentMessageTabLeaders()
   await reconcileCommunityLikeCounts()
 
   let stopReceiptSweep = (): void => {}
