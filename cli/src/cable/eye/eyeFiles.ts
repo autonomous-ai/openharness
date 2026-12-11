@@ -56,8 +56,8 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
 
   // One timer, to the next file due, and none while no file exists. On performance.now(), as a wall clock set back an
   // hour would keep a file an hour longer; but that clock and the timers stop while macOS or Linux sleeps, so when the
-  // timer fires a file whose time has passed on the wall clock goes too: one written before a sleep does not outlive
-  // it.
+  // timer fires a file whose time has passed on the wall clock goes too: after a sleep, every file written before it
+  // goes with the first one due. That first one still waits out what was left of its 10 min when the computer slept.
   const schedule = (): void => {
     if (timer) clearTimeout(timer)
     timer = undefined
@@ -115,11 +115,11 @@ export function createEyeFiles(options: { dir: string; log(line: string): void }
       } catch (error) {
         log(`[eye] files · write failed · ${errorKind(error)}`)
         // Only a folder this write made: a name it collided with is not its own. One its cleanup cannot delete
-        // (Windows' antivirus holding the `.part` refuses the rename, then the delete) is listed as a held file, due at
-        // once, so the retry and the cap delete it: unlisted, it stayed on disk until the next start.
+        // (Windows' antivirus holding the `.part` refuses the rename, then the delete) is listed as a held file, tried
+        // again in 10 min as one is, so the retry and the cap delete it: unlisted, it stayed on disk until the next start.
         if (made) {
           try { removePath(folder) } catch (cleanupError) {
-            written.push({ folder, path, bytes: size, ...dueIn(0) })
+            written.push({ folder, path, bytes: size, ...dueIn(EYE_FILE_LIFE_MS) })
             total += size
             log(`[eye] file held · ${errorKind(cleanupError)}`)
           }
