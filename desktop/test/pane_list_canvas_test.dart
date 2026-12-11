@@ -51,33 +51,59 @@ AppNotifier _listApp(int count, {List<List<TerminalBinaryFrame>>? input}) {
   return app;
 }
 
-/// A List tab of [count] harnesses `a0`…, each `terminal_resize` they send
-/// written into [resizes] as `<agent> <cols>x<rows>`.
-AppNotifier _sizedListApp(int count, List<String> resizes) {
+/// Harness [id]'s session, each `terminal_resize` it sends written into
+/// [resizes] as `<agent> <cols>x<rows>`.
+TerminalSession _sizedSession(String id, List<String> resizes) =>
+    TerminalSession(
+        machineId: 'm',
+        agentId: id,
+        agentName: 'Session $id',
+        engineId: 'codex',
+        send: (type, payload) async {
+          if (type == 'terminal_resize') {
+            resizes.add('$id ${payload['cols']}x${payload['rows']}');
+          }
+          return true;
+        },
+        sendBinary: (_) async => true,
+      )
+      ..status = TerminalSessionStatus.controlling
+      ..streamId = 'stream-$id';
+
+/// A tab of [count] harnesses `a0`… in the grid, their resizes written into
+/// [resizes].
+AppNotifier _sizedApp(int count, List<String> resizes) {
   final app = createApp();
   app.machineStates['m']!.nodeOnline = true;
   for (var i = 0; i < count; i++) {
-    final id = 'a$i';
-    app.adoptSessionForTest(
-      TerminalSession(
-          machineId: 'm',
-          agentId: id,
-          agentName: 'Session $id',
-          engineId: 'codex',
-          send: (type, payload) async {
-            if (type == 'terminal_resize') {
-              resizes.add('$id ${payload['cols']}x${payload['rows']}');
-            }
-            return true;
-          },
-          sendBinary: (_) async => true,
-        )
-        ..status = TerminalSessionStatus.controlling
-        ..streamId = 'stream-$id',
-    );
+    app.adoptSessionForTest(_sizedSession('a$i', resizes));
   }
-  app.setPreset(count, PanePreset.list);
   return app;
+}
+
+/// The same tab in List.
+AppNotifier _sizedListApp(int count, List<String> resizes) =>
+    _sizedApp(count, resizes)..setPreset(count, PanePreset.list);
+
+/// The agents of [resizes] whose id starts with [prefix].
+List<String> _resized(List<String> resizes, String prefix) => [
+  for (final resize in resizes)
+    if (resize.startsWith(prefix)) resize.split(' ').first,
+];
+
+/// Opens a tab of [count] harnesses `b0`… in front of the tab shown.
+Future<void> _openTabInFront(
+  WidgetTester tester,
+  AppNotifier app,
+  List<String> resizes, {
+  int count = 1,
+}) async {
+  app.newSwarm(newTabPage: true);
+  for (var i = 0; i < count; i++) {
+    app.adoptSessionForTest(_sizedSession('b$i', resizes));
+  }
+  app.notifyListeners();
+  await _settle(tester);
 }
 
 /// The frame, then past the 50 ms a session coalesces its resizes in.
@@ -347,6 +373,78 @@ void main() {
       await _settle(tester);
       expect(_frame(pane), findsOneWidget);
       expect(resizes, isEmpty);
+      await _unmount(tester, app);
+    },
+  );
+
+  testWidgets(
+    'a font change resizes no terminal of a grid tab behind; showing it resizes each once',
+    (tester) async {
+      final font = terminalFontStore.value;
+      addTearDown(() => terminalFontStore.value = font);
+      final resizes = <String>[];
+      final app = _sizedApp(4, resizes);
+      final behind = app.activeSwarmId;
+      await _mount(tester, app, size: const Size(1600, 1000));
+      await _settle(tester);
+      await _openTabInFront(tester, app, resizes);
+      // The tab behind keeps the size it was last drawn at.
+      tester.view.physicalSize = const Size(1200, 800);
+      await _settle(tester);
+      resizes.clear();
+
+      terminalFontStore.value = font.copyWith(fontSize: font.fontSize + 4);
+      await _settle(tester);
+      expect(_resized(resizes, 'a'), isEmpty);
+
+      app.selectSwarm(behind);
+      await _settle(tester);
+      expect(_resized(resizes, 'a')..sort(), ['a0', 'a1', 'a2', 'a3']);
+      await _unmount(tester, app);
+    },
+  );
+
+  testWidgets('a font change resizes no terminal a zoom hides', (tester) async {
+    final font = terminalFontStore.value;
+    addTearDown(() => terminalFontStore.value = font);
+    final resizes = <String>[];
+    final app = _sizedApp(6, resizes);
+    await _mount(tester, app);
+    await _settle(tester);
+    app.focusPane(app.panes[2].id);
+    app.toggleZoomPane();
+    await _settle(tester);
+    resizes.clear();
+
+    terminalFontStore.value = font.copyWith(fontSize: font.fontSize + 4);
+    await _settle(tester);
+    expect(_resized(resizes, 'a'), ['a2']);
+    await _unmount(tester, app);
+  });
+
+  testWidgets(
+    'a List tab behind takes a font change when shown, and a row switch then sends no terminal_resize',
+    (tester) async {
+      final font = terminalFontStore.value;
+      addTearDown(() => terminalFontStore.value = font);
+      final resizes = <String>[];
+      final app = _sizedListApp(10, resizes);
+      final behind = app.activeSwarmId;
+      await _mount(tester, app);
+      await _settle(tester);
+      // As many panes in front: showing the List tab again changes no pane
+      // count, so nothing but its being shown asks its rows to measure.
+      await _openTabInFront(tester, app, resizes, count: 10);
+      resizes.clear();
+
+      terminalFontStore.value = font.copyWith(fontSize: font.fontSize + 4);
+      await _settle(tester);
+      expect(_resized(resizes, 'a'), isEmpty);
+
+      app.selectSwarm(behind);
+      await _settle(tester);
+      _expectShownSize(app);
+      await _expectSwitchResizesNothing(tester, app, resizes);
       await _unmount(tester, app);
     },
   );
