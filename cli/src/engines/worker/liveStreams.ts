@@ -58,9 +58,9 @@ function emptyBodies(value: unknown): unknown {
  */
 export function slimRecord(raw: string): string {
   if (Buffer.byteLength(raw) <= LIVE_PAGE_BYTES) return raw
-  let value: unknown
-  try { value = JSON.parse(raw) } catch { return raw }
-  const slim = JSON.stringify(emptyBodies(value))
+  let slim: string
+  // Not JSON, or nested past the walk's stack (JSON.parse takes any depth): whole, as the core took every record before.
+  try { slim = JSON.stringify(emptyBodies(JSON.parse(raw))) } catch { return raw }
   return Buffer.byteLength(slim) <= LIVE_PAGE_BYTES ? slim : raw
 }
 
