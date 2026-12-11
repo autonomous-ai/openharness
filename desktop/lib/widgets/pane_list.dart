@@ -224,13 +224,15 @@ class _PaneListColumnState extends State<PaneListColumn> {
   /// not built (far out of view) is first jumped near, the next frame exact.
   void _reveal((int, int) shown, {bool jumped = false}) {
     if (!mounted || shown != _shown) return;
-    final row = _rowKeys[shown.$1]?.currentContext;
-    if (row != null) {
-      Scrollable.ensureVisible(
+    final row = _rowKeys[shown.$1]?.currentContext?.findRenderObject();
+    // The column's own scroll only: the pane area around it scrolls
+    // sideways on a resize alone, so a row chosen never moves it.
+    if (row != null && _scroll.hasClients) {
+      _scroll.position.ensureVisible(
         row,
         alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
       );
-      Scrollable.ensureVisible(
+      _scroll.position.ensureVisible(
         row,
         alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
       );
