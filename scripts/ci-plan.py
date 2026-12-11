@@ -4,11 +4,15 @@
 A PR runs the unit suite of each component it changes and of each suite that reads a changed file (PR_READS), and each
 end-to-end suite (E2E: windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop,
 device-app-install) whose own path list names a changed file; linux-e2e runs the CLI e2e files the PR adds or modifies.
-A change under .github/ or scripts/, or to the Makefile, runs every suite (linux-e2e: its canary; windows-e2e: x64),
-about 12 of the last 100 merges; the planner's own scripts (PLANNER_FILES) and scripts/tests/ keep their own selection.
+A change under scripts/, .github/workflows/ or .github/actions/, or to the root's Makefile, makefile or GNUmakefile, in
+any letter case, runs every suite (linux-e2e: its canary; windows-e2e: at least x64, arm64 too for Windows-only code
+such as windows.yml): 14 of the last 100 merges to main up to fa58fc81d7 (5 before). The planner's own scripts
+(PLANNER_FILES) and scripts/tests/, exactly so named, keep their own selection: the planner's scripts also run the jobs
+that run them (windows-e2e; desktop for record-ci-validation.py), and scripts/tests/ runs in process checks, a file of
+it another job runs selecting that job's suite (ALSO).
 A change to a component, to a file an end-to-end suite runs as its own, to this planner, its test, the tables it reads,
 scripts/local-checks.py or the CLI lists they copy runs the repository-wide cross-read scan and the planner's other
-full-checkout tests on a full checkout. Another file under scripts/tests/ alone runs neither.
+full-checkout tests on a full checkout. A file under scripts/tests/ that only process checks run runs neither.
 Merge groups run only the plan and process checks: the PR run already covered the code.
 After GitHub merges main into a PR head whose ci/required passed, a component whose
 inputs main's new commits left untouched reuses that run's result instead of running
