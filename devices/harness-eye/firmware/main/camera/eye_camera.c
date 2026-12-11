@@ -101,9 +101,8 @@ static void post_fail_event(uint32_t gen)
         post_fail_event(gen);                   \
     } while (0)
 
-// The client's monitor task. The image's base64 is decoded straight from the reply into PSRAM, with no copy of the
-// text; the camera task does the rest.
-// The client's process task, on the Himax's INIT@STAT: only the bit, so that task does no other work.
+// The client's monitor task, on the Himax's INIT@STAT (the process task queues it there): only the bit, so that task
+// does no other work.
 static void on_connect(sscma_client_handle_t client, const sscma_client_reply_t *reply, void *ctx)
 {
     (void)client;
@@ -112,6 +111,8 @@ static void on_connect(sscma_client_handle_t client, const sscma_client_reply_t 
     xEventGroupSetBits(s_bits, BIT_BOOTED);
 }
 
+// The client's monitor task. The image's base64 is decoded straight from the reply into PSRAM, with no copy of the
+// text; the camera task does the rest.
 static void on_event(sscma_client_handle_t client, const sscma_client_reply_t *reply, void *ctx)
 {
     (void)client;
@@ -433,7 +434,8 @@ static void setup(void)
         ESP_LOGE(TAG, "eye cam fail nomem");
         return;
     }
-    sscma_client_register_callback(s_client, &(sscma_client_callback_t){.on_event = on_event, .on_connect = on_connect}, NULL);
+    const sscma_client_callback_t cbs = {.on_event = on_event, .on_connect = on_connect};   // copied by the client
+    sscma_client_register_callback(s_client, &cbs, NULL);
 }
 
 static void camera_task(void *arg)
