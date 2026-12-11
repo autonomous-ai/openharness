@@ -3909,8 +3909,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     .then((listener) => {
       listenerOpen = listener !== null
       // The dial does not wait for a listener slow to open (LISTENER_WAIT_MS): a status said meanwhile carried no mode,
-      // and the menu would offer no Notifications until the dial's next one.
-      if (listenerOpen && revision > 0) sayStatus(cableHost.currentDialStatus())
+      // and the menu would offer no Notifications until the dial's next one. Said with no dial too: the core keeps the
+      // last status for every window that connects, and a restarted devices process has lost the Eye and its Activity.
+      if (listenerOpen) sayStatus(cableHost.currentDialStatus())
       return listener
     })
     .catch((error: unknown): null => { log(`[devices] listener not opened · ${errorKind(error)}`); return null })
