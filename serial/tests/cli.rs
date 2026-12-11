@@ -26,7 +26,7 @@ fn version_prints_one_json_line() {
     assert_eq!(out.status.code(), Some(0));
     let line = String::from_utf8(out.stdout).unwrap();
     assert!(
-        line.starts_with(r#"{"version":""#) && line.trim_end().ends_with(r#","protocol":1}"#),
+        line.starts_with(r#"{"version":""#) && line.trim_end().ends_with(r#","protocol":2}"#),
         "{line}"
     );
 }

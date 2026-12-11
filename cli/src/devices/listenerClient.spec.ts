@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from 'node:path'
 import { listenLocalSocket, type LocalSocketServer } from '../lib/localSocket.js'
 import { fetchOverSocket } from '../lib/localTransport.js'
+import { PipeUnproven } from '../lib/windows/pipeClient.js'
 import { ensureDaemonToken, PIPE_AUTH_HEADER, PIPE_PROOF_HEADER, pipeProofValue } from '../lib/windows/pipeAuth.js'
 import { LISTENER_MAX_CONNECTIONS } from '../services/devicesListener.js'
 import { devicesListenerPath } from './listenerPath.js'
@@ -247,6 +248,53 @@ describe('streamDevices, anywhere', () => {
     expect(chunk.mock.calls.map(([data]) => String(data))).toEqual([LINE])
     expect(rejects).toHaveBeenCalledOnce()
     expect(throws).toHaveBeenCalledOnce()
+  })
+})
+
+describe('streamDevices tells refused why a stream did not open', () => {
+  const streamed = async (dir: string, options: Partial<Parameters<typeof streamDevices>[3]> = {}) => {
+    const refused = vi.fn<(why: number | 'no listener' | 'unproven' | 'timeout' | 'error') => void>()
+    const opened = await streamDevices(dir, TABS, vi.fn(), { signal: open(), ...options, refused })
+    return { opened, whys: refused.mock.calls.map(([why]) => why) }
+  }
+
+  describe.skipIf(process.platform === 'win32')('on a socket', () => {
+    it("the 409, the 404, 'no listener', 'unproven' and 'timeout'", async () => {
+      expect(await streamed(dataDir())).toEqual({ opened: false, whys: ['no listener'] })
+      const dir = dataDir()
+      let status = 409
+      await listener(dir, res => { if (status) res.writeHead(status).end('{"error":"Not now."}') })
+      expect(await streamed(dir)).toEqual({ opened: false, whys: [409] })
+      status = 404
+      expect(await streamed(dir)).toEqual({ opened: false, whys: [404] })
+      const other = vi.spyOn(process, 'getuid').mockReturnValue(process.getuid!() + 1)
+      expect(await streamed(dir)).toEqual({ opened: false, whys: ['unproven'] })
+      other.mockRestore()
+      status = 0
+      expect(await streamed(dir, { timeoutMs: 50 })).toEqual({ opened: false, whys: ['timeout'] })
+    })
+
+    it('nothing once the stream opened, however it then ended', async () => {
+      const dir = dataDir()
+      const { answers } = await streamer(dir)
+      const refused = vi.fn()
+      const done = streamDevices(dir, TABS, vi.fn(), { signal: open(), refused })
+      await vi.waitFor(() => expect(answers).toHaveLength(1))
+      answers[0]!.destroy()
+      expect(await done).toBe(true)
+      expect(refused).not.toHaveBeenCalled()
+    })
+  })
+
+  it("'no listener' for a refused connection, 'unproven' for a pipe that did not prove itself, else 'error'", async () => {
+    const failing = (cause?: object) => vi.fn<typeof globalThis.fetch>(async () => { throw new TypeError('fetch failed', { cause }) })
+    for (const code of ['ECONNREFUSED', 'ENOENT']) {
+      expect(await streamed('/tmp/hdc-none', { platform: 'linux', fetch: failing({ code }) })).toEqual({ opened: false, whys: ['no listener'] })
+    }
+    expect(await streamed('/tmp/hdc-none', { platform: 'linux', fetch: failing({ code: 'ECONNRESET' }) })).toEqual({ opened: false, whys: ['error'] })
+    expect(await streamed('/tmp/hdc-none', { platform: 'linux', fetch: failing() })).toEqual({ opened: false, whys: ['error'] })
+    const unproven = vi.fn<typeof globalThis.fetch>(async () => { throw new PipeUnproven('\\\\.\\pipe\\x') })
+    expect(await streamed('/tmp/hdc-none', { platform: 'linux', fetch: unproven })).toEqual({ opened: false, whys: ['unproven'] })
   })
 })
 

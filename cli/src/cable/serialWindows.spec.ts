@@ -117,7 +117,7 @@ describe.runIf(process.platform === 'win32' && !!process.env.HARNESS_SERIAL_BIN)
       const exe = join(dir, 'harness-serial.exe')
       copyFileSync(process.env.HARNESS_SERIAL_BIN!, exe)
       const { stdout } = await promisify(execFile)(exe, ['version'], { windowsHide: true })
-      expect(JSON.parse(stdout)).toMatchObject({ protocol: 1 })
+      expect(JSON.parse(stdout)).toMatchObject({ protocol: 2 })
     } finally { await removeRoot(root) }
   })
 })

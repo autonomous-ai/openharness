@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { heardClip } from './__fixtures__/heardClip.js'
-import { CableFleet as SourceFleet, testDialDiscovery, type CableFleetOptions } from './cableFleet.js'
+import { CableFleet as SourceFleet, testDialDiscovery, type CableFleetOptions, type EyeDock } from './cableFleet.js'
 import { CableSession, SHOWN_ONLY_PREFIX, type CableHost, type CablePort } from './cableSession.js'
 import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DialLog } from './dialLog.js'
@@ -14,7 +14,7 @@ import type { NeedRow } from './needs.js'
 import type { RecentItem } from './recents.js'
 import { completeFlash } from '../lib/flashRecovery.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
-import { createDarwinDialFinder, parseDarwinDialPorts, portInUse, type DialPort } from './serial.js'
+import { createDarwinDialFinder, isEyePort, parseDarwinDialPorts, portInUse, type DialPort } from './serial.js'
 
 // Run the same two-device scenarios against the staged helper before deployment.
 const CableFleet: typeof SourceFleet = process.env.HARNESS_TEST_USB_FLEET
@@ -35,7 +35,7 @@ class Peer implements CablePort {
   pcm(value: number) { for (const frame of heardClip(value)) this.onData(Buffer.from(encodeCableFrame(CableType.Pcm, frame))) }
 }
 
-function fixture(extra: Partial<CableFleetOptions> = {}, Log: typeof DialLog = DialLog) {
+function fixture(extra: Partial<CableFleetOptions> = {}, Log: typeof DialLog = DialLog, Session: typeof CableSession = CableSession) {
   let present = [device('/dev/tim', 'AA:01'), device('/dev/tux', 'BB:02')]
   const ports: Peer[] = []
   const host: CableHost = {
@@ -58,13 +58,13 @@ function fixture(extra: Partial<CableFleetOptions> = {}, Log: typeof DialLog = D
     canUseUsb: vi.fn((_dialHere: boolean) => true),
     // Nobody else holds these ports. The default asks `lsof`, a process per port per scan, which on a
     // loaded machine outlasts the second a test waits for both dials.
-    inUse: vi.fn(async () => false),
+    inUse: vi.fn(async (_path: string) => false),
     discover: vi.fn(async () => present), intervalMs: 60_000,
     open: vi.fn(async (path: string, onData: (chunk: Buffer) => void, onClosed: (why: string) => void) => {
       const port = new Peer(path, onData, onClosed); ports.push(port); return port
     }),
   }
-  const fleet = new CableFleet(CableSession, host, logs, Log, { ...options, ...extra })
+  const fleet = new CableFleet(Session, host, logs, Log, { ...options, ...extra })
   async function start() { fleet.start(); await vi.waitFor(() => expect(ports).toHaveLength(2)); await greet(ports) }
   async function greet(peers: Peer[]) {
     for (const p of peers) p.say({ t: 'hello', product: 'harness', mac: p.path, fw: 'fixture', proto: 3 })
@@ -1738,5 +1738,159 @@ describe('the recents of the dials that say recents', () => {
       await f.fleet.syncRecents()
       for (const p of f.ports) expect(p.sent.filter((m) => m.t === 'recents').at(-1)!.items).toEqual(items)
     } finally { await f.fleet.stop(); vi.useRealTimers() }
+  })
+})
+
+// The Watcher's CH342 carries two channels under one USB serial number: MI_02, the Eye, which the fleet hands to its eye
+// dock, and MI_00, a channel the Eye never speaks on, which nothing here opens. Neither is ever a dial.
+describe('the Eye', () => {
+  const eye: DialPort = { path: '/dev/eye2', vendorId: 0x1a86, productId: 0x55d2, serialNumber: 'EYE01', iface: 2 }
+  const sibling: DialPort = { path: '/dev/eye0', vendorId: 0x1a86, productId: 0x55d2, serialNumber: 'EYE01', iface: 0 }
+  const scan = (fleet: SourceFleet) => (fleet as unknown as { scan(): Promise<void> }).scan()
+  const dock = () => ({ seen: vi.fn<EyeDock['seen']>() })
+
+  it('a 1a86:55d2 MI_02 port goes to the eye dock and never becomes a dial', async () => {
+    const made: CableSession[] = []
+    class Counted extends CableSession {
+      constructor(...args: ConstructorParameters<typeof CableSession>) { super(...args); made.push(this) }
+    }
+    const eyeDock = dock()
+    const f = fixture({ eye: eyeDock }, DialLog, Counted)
+    f.setPorts([device('/dev/tim', 'AA:01'), eye])
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(eyeDock.seen).toHaveBeenCalledWith([eye], expect.any(Function)))
+      await vi.waitFor(() => expect(f.ports).toHaveLength(1))
+      expect(made).toHaveLength(1)
+      expect(f.options.open.mock.calls.map(([path]) => path)).toEqual(['/dev/tim'])
+    } finally { await f.fleet.stop() }
+  })
+
+  it('its silent sibling channel is never opened or written', async () => {
+    const eyeDock = dock()
+    const f = fixture({ eye: eyeDock })
+    f.setPorts([device('/dev/tim', 'AA:01'), sibling])
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(eyeDock.seen).toHaveBeenCalledWith([], expect.any(Function)))
+      await vi.waitFor(() => expect(f.ports).toHaveLength(1))
+      f.setPorts([device('/dev/tim', 'AA:01'), sibling, eye])
+      await scan(f.fleet)
+      expect(eyeDock.seen).toHaveBeenLastCalledWith([eye], expect.any(Function))
+      await eyeDock.seen.mock.lastCall![1](eye, vi.fn(), vi.fn())
+      const paths = [
+        ...f.options.open.mock.calls.map(([path]) => path),
+        ...f.options.inUse.mock.calls.map(([path]) => path),
+        ...eyeDock.seen.mock.calls.flatMap(([ports]) => ports.map((port) => port.path)),
+      ]
+      expect(paths).not.toContain('/dev/eye0')
+      expect(f.ports.map((port) => port.path)).toEqual(['/dev/tim', '/dev/eye2'])
+    } finally { await f.fleet.stop() }
+  })
+
+  it('the dock\'s opener opens at 921600, and gives null once stopped, while USB is another account\'s or while another program holds the port', async () => {
+    const eyeDock = dock()
+    const f = fixture({ eye: eyeDock })
+    f.setPorts([eye])
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(eyeDock.seen).toHaveBeenCalledWith([eye], expect.any(Function)))
+      const open = eyeDock.seen.mock.calls[0]![1]
+      const onData = vi.fn(), onClosed = vi.fn()
+      const opened = await open(eye, onData, onClosed)
+      expect(f.options.open).toHaveBeenCalledWith('/dev/eye2', onData, onClosed, { baud: 921_600 })
+      expect(opened).toBe(f.ports[0])
+
+      // A held Eye is logged in fixed words: its macOS callout name carries its USB serial number.
+      f.options.open.mockClear()
+      const held: DialPort = { ...eye, path: '/dev/cu.usbmodemEYE010103' }
+      f.options.inUse.mockResolvedValueOnce(true)
+      expect(await open(held, vi.fn(), vi.fn())).toBeNull()
+      expect(f.host.log).toHaveBeenCalledWith('[eye] link · port held by another program')
+      const lines = vi.mocked(f.host.log).mock.calls.map(([line]) => line)
+      expect(lines.filter((line) => line.includes(held.path) || line.includes('EYE01'))).toEqual([])
+      f.options.canUseUsb.mockReturnValue(false)
+      expect(await open(eye, vi.fn(), vi.fn())).toBeNull()
+      expect(f.options.open).not.toHaveBeenCalled()
+
+      // USB passes to another account while the port is opening: it is closed, never handed over.
+      f.options.canUseUsb.mockReturnValue(true)
+      let finish: (() => void) | undefined
+      f.options.open.mockImplementationOnce(async (path, onData, onClosed) => {
+        const peer = new Peer(path, onData, onClosed)
+        f.ports.push(peer)
+        await new Promise<void>((resolve) => { finish = resolve })
+        return peer
+      })
+      const opening = open(eye, vi.fn(), vi.fn())
+      await vi.waitFor(() => expect(finish).toBeDefined())
+      f.options.canUseUsb.mockReturnValue(false)
+      finish!()
+      expect(await opening).toBeNull()
+      expect(f.ports.at(-1)!.isOpen).toBe(false)
+
+      f.options.canUseUsb.mockReturnValue(true)
+      await f.fleet.stop()
+      f.options.open.mockClear()
+      expect(await open(eye, vi.fn(), vi.fn())).toBeNull()
+      expect(f.options.open).not.toHaveBeenCalled()
+    } finally { await f.fleet.stop() }
+  })
+
+  it('on Windows the dock\'s opener opens once, with no probe, and a port another program holds gives null', async () => {
+    // harness-serial's probe is an open of its own, and each open reboots the Eye's ESP32.
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    const eyeDock = dock()
+    const f = fixture({ eye: eyeDock })
+    f.setPorts([eye])
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(eyeDock.seen).toHaveBeenCalledWith([eye], expect.any(Function)))
+      const open = eyeDock.seen.mock.calls[0]![1]
+      expect(await open(eye, vi.fn(), vi.fn())).toBe(f.ports[0])
+
+      const busy = Object.assign(new Error('busy: another program has the port'), { code: 'EBUSY' })
+      f.options.open.mockRejectedValueOnce(busy).mockRejectedValueOnce(busy)
+      expect(await open(eye, vi.fn(), vi.fn())).toBeNull()
+      expect(await open(eye, vi.fn(), vi.fn())).toBeNull()
+      const held = vi.mocked(f.host.log).mock.calls.filter(([line]) => line === '[eye] link · port held by another program')
+      expect(held).toHaveLength(1)
+      expect(f.options.open).toHaveBeenCalledTimes(3)
+      expect(f.options.inUse).not.toHaveBeenCalledWith(eye.path)
+    } finally {
+      await f.fleet.stop()
+      Object.defineProperty(process, 'platform', platform)
+    }
+  })
+
+  it('the dock hears [] when USB passes to another account and when the fleet stops', async () => {
+    const eyeDock = dock()
+    const f = fixture({ eye: eyeDock })
+    f.setPorts([eye])
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(eyeDock.seen).toHaveBeenCalledWith([eye], expect.any(Function)))
+      f.options.canUseUsb.mockReturnValue(false)
+      await scan(f.fleet)
+      expect(eyeDock.seen).toHaveBeenLastCalledWith([], expect.any(Function))
+      f.options.canUseUsb.mockReturnValue(true)
+      await scan(f.fleet)
+      expect(eyeDock.seen).toHaveBeenLastCalledWith([eye], expect.any(Function))
+      await f.fleet.stop()
+      expect(eyeDock.seen).toHaveBeenLastCalledWith([], expect.any(Function))
+    } finally { await f.fleet.stop() }
+  })
+
+  it('the end-to-end discovery reads {path, serial, eye: true} rows as Eye ports', async () => {
+    const listed = '[{"path":"/dev/ttys001","serial":"E2E-1"},{"path":"/dev/ttys003","serial":"EYE-1","eye":true},{"path":"/dev/ttys004","serial":"E2E-2","eye":"yes"}]'
+    const { discover } = testDialDiscovery('/tmp/dials.json', () => listed)
+    const ports = await discover!()
+    expect(ports).toEqual([
+      device('/dev/ttys001', 'E2E-1'),
+      { path: '/dev/ttys003', vendorId: 0x1a86, productId: 0x55d2, serialNumber: 'EYE-1', iface: 2 },
+      device('/dev/ttys004', 'E2E-2'),
+    ])
+    expect(ports.map(isEyePort)).toEqual([false, true, false])
   })
 })
