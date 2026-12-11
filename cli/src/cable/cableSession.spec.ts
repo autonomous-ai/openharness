@@ -6974,9 +6974,49 @@ describe('hello capabilities', () => {
         port.say({ t: 'agents.list' })
         await vi.waitFor(() => expect(ofType(port, 'notif.replace')).toHaveLength(2))
         for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const sent = () => port.sent.slice(welcome).filter((m) => m.t === 'machines.end')
+        // In the agents.list's push, not 15 s later at the poll; and the poll, an unforced sync, sends them not again.
+        expect(sent()).toHaveLength(1)
+        await session.syncMachines()
+        expect(sent()).toHaveLength(1)
+      } finally { await session.stop() }
+    })
+
+    // One whose read fails while the agents.list behind it already pushes without them: the poll sends them.
+    it('a rebooted Pro\'s machines.list that cannot read while its agents.list pushes leaves the machines to the poll', async () => {
+      let gate: Promise<void> | undefined
+      let fail!: () => void
+      const { session, port } = await connect(richHost({
+        listMachines: async () => {
+          if (gate) {
+            const held = gate
+            gate = undefined
+            await held
+            throw new Error('backend unreachable')
+          }
+          return { machines: [LOCAL_ROW], source: 'backend' as const }
+        },
+      }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        gate = new Promise<void>((resolve) => { fail = resolve })
+        port.say({ t: 'machines.list' })
+        // Its send has started, and reads.
+        await vi.waitFor(() => expect(gate).toBeUndefined())
+        port.say({ t: 'agents.list' })
+        await settle()
+        fail()
+        await vi.waitFor(() => expect(ofType(port, 'notif.replace')).toHaveLength(2))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
         // The tick's poll is an unforced sync.
         await session.syncMachines()
-        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
         expect(port.sent.slice(welcome).filter((m) => m.t === 'machines.end')).toHaveLength(1)
       } finally { await session.stop() }
     })
