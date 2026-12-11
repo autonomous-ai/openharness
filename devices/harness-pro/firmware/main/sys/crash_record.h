@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CR_MAGIC 0x43524244u   // "CRBD"
+#define CR_MAGIC 0x43524245u   // "CRBE": the layout with the panic's start
 #define CR_PCS 12              // backtrace entries kept
 #define CR_SLOTS 3             // one phase per task that can hang on its own
 #define CR_NAME 12
@@ -26,7 +26,15 @@ typedef struct {
     uint32_t  npc;
     uint32_t  pc[CR_PCS];
     cr_slot_t slot[CR_SLOTS];
+    // The panic's start, per core, written by the panic hook before IDF arms the LP watchdog or prints a byte: a
+    // panic that hangs before its backtrace still names itself (#4851).
+    uint32_t  began[2];        // that core entered the panic
+    uint32_t  cause[2];        // its trap: an exception code, or CR_CAUSE_IRQ | IDF's panic interrupt number
+    uint32_t  at[2];           // the PC in its trap frame
+    uint32_t  seen[2];         // the other core's PC at that moment, from assist_debug's live record (0 = none)
 } crash_record_t;
+
+#define CR_CAUSE_IRQ 0x80000000u   // the trap was an interrupt (a watchdog, a cache error, the stack guard)
 
 void cr_init(crash_record_t *r);
 bool cr_valid(const crash_record_t *r);

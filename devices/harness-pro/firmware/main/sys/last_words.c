@@ -10,8 +10,13 @@
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "esp_system.h"
+#include "esp_cpu.h"
 #include "freertos/FreeRTOS.h"
+#include "riscv/rvruntime-frames.h"
+#include "esp_private/esp_clk.h"
+#include "soc/assist_debug_reg.h"
 #include "soc/lp_system_reg.h"
+#include "soc/rtc.h"
 #include "soc/soc.h"
 #include "wdt_pc.h"
 
@@ -102,6 +107,10 @@ void last_words_boot(void)
     }
     // Read once: a later clean reset must not replay this one's record.
     REG_WRITE(LP_SYSTEM_REG_LP_STORE15_REG, 0);
+    // Arm each core's PC recorder (wdt_pc.h): IDF's P4 bootloader leaves it off and the hardware stack guard's init,
+    // which ran before app_main, resets the block. It also gives the panic hook below the other core's live PC.
+    REG_WRITE(ASSIST_DEBUG_CORE_0_RCD_EN_REG, ASSIST_DEBUG_CORE_0_RCD_RECORDEN | ASSIST_DEBUG_CORE_0_RCD_PDEBUGEN);
+    REG_WRITE(ASSIST_DEBUG_CORE_1_RCD_EN_REG, ASSIST_DEBUG_CORE_1_RCD_RECORDEN | ASSIST_DEBUG_CORE_1_RCD_PDEBUGEN);
     if (s_abnormal && ring_valid() && s_ring.len) {
         // Unroll the ring into reading order: oldest byte first.
         uint32_t start = (s_ring.head + RING_BYTES - s_ring.len) % RING_BYTES;
@@ -148,6 +157,35 @@ void IRAM_ATTR esp_fp_generated_step(uint32_t pc, uint32_t sp)
     s_rec.panicked = 1;
 }
 
+// The panic's start (#4851). IDF's panic handler arms the LP watchdog and then prints; in #4851's hangs it printed
+// nothing before that watchdog reset the chip. So each core's trap cause and PC go into RTC memory first, from IRAM,
+// with no lock, no print and no call out; the other core's live PC (assist_debug) is read last, as the one access
+// outside RTC memory and the frame. Then IDF's own handler runs as before. The frame is RISC-V's RvExcFrame.
+void __real_panicHandler(void *frame);
+void __real_xt_unhandled_exception(void *frame);
+
+static IRAM_ATTR void panic_began(const RvExcFrame *frame, uint32_t irq)
+{
+    const uint32_t core = esp_cpu_get_core_id() ? 1 : 0;
+    if (s_rec.magic != CR_MAGIC || s_rec.began[core]) return;   // a second panic inside the first keeps the first
+    s_rec.cause[core] = irq | (uint32_t)frame->mcause;
+    s_rec.at[core] = (uint32_t)frame->mepc;
+    s_rec.began[core] = 1;
+    s_rec.seen[core] = REG_READ(core ? ASSIST_DEBUG_CORE_0_RCD_PDEBUGPC_REG : ASSIST_DEBUG_CORE_1_RCD_PDEBUGPC_REG);
+}
+
+void IRAM_ATTR __wrap_panicHandler(void *frame)
+{
+    panic_began(frame, CR_CAUSE_IRQ);
+    __real_panicHandler(frame);
+}
+
+void IRAM_ATTR __wrap_xt_unhandled_exception(void *frame)
+{
+    panic_began(frame, 0);
+    __real_xt_unhandled_exception(frame);
+}
+
 void last_words_add(const char *line, size_t len)
 {
     if (!len) return;
@@ -180,6 +218,11 @@ void last_words_report(void)
     s_reported = true;
     if (s_abnormal) ESP_LOGW(TAG, "reset reason: %s", reason_name(s_reason));
     else            ESP_LOGI(TAG, "reset reason: %s", reason_name(s_reason));
+    // IDF's panic handler arms the LP watchdog for 10 s counted at the slow clock's nominal rate; the RC slow clock
+    // runs at its own. The two side by side say how long a hung panic really lasts before that reset (#4851).
+    const uint32_t cal = esp_clk_slowclk_cal_get();
+    ESP_LOGI(TAG, "LP slow clock: %lu Hz measured, %lu Hz assumed by the panic watchdog",
+             cal ? (unsigned long)((1000000ULL << RTC_CLK_CAL_FRACT) / cal) : 0UL, (unsigned long)rtc_clk_slow_freq_get_hz());
     static char text[512];
     if (s_have_hw) {
         cr_format_hw(&s_hw, text, sizeof text);

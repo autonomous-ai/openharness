@@ -24,6 +24,24 @@ void cr_phase(crash_record_t *r, unsigned slot, const char *phase, uint32_t now_
     r->up_ms = now_ms;
 }
 
+// IDF's panic interrupts (soc.h, panic_reason.h) and the RISC-V exception codes, in words.
+static const char *cause_name(uint32_t cause)
+{
+    switch (cause) {
+    case CR_CAUSE_IRQ | 24u:     return "the interrupt watchdog for core 0";
+    case CR_CAUSE_IRQ | 0x1018u: return "the interrupt watchdog for core 1";
+    case CR_CAUSE_IRQ | 25u:     return "a cache error";
+    case CR_CAUSE_IRQ | 27u:     return "the stack guard";
+    case 1:                      return "an instruction access fault";
+    case 2:                      return "an illegal instruction";
+    case 4:                      return "a misaligned load";
+    case 5:                      return "a load access fault";
+    case 6:                      return "a misaligned store";
+    case 7:                      return "a store access fault";
+    default:                     return NULL;
+    }
+}
+
 size_t cr_format(const crash_record_t *r, char *out, size_t cap)
 {
     if (!cap) return 0;
@@ -39,6 +57,19 @@ size_t cr_format(const crash_record_t *r, char *out, size_t cap)
         name[CR_NAME - 1] = '\0';
         ADD("crumbs: %s task: %s at %u ms\n", SLOT_NAME[i], name, (unsigned)r->slot[i].ms);
     }
+    bool began = false;
+    for (unsigned i = 0; i < 2; i++) {
+        if (!r->began[i]) continue;
+        began = true;
+        ADD("crumbs: core %u panic began (addr2line against this build's ELF): ", i);
+        const char *name = cause_name(r->cause[i]);
+        if (name)                          ADD("%s", name);
+        else if (r->cause[i] & CR_CAUSE_IRQ) ADD("interrupt %u", (unsigned)(r->cause[i] & ~CR_CAUSE_IRQ));
+        else                               ADD("exception %u", (unsigned)r->cause[i]);
+        if (r->seen[i]) ADD(" at pc 0x%08x; core %u at pc 0x%08x\n", (unsigned)r->at[i], 1 - i, (unsigned)r->seen[i]);
+        else            ADD(" at pc 0x%08x; core %u: no PC record\n", (unsigned)r->at[i], 1 - i);
+    }
+    if (began && !r->panicked) ADD("crumbs: the panic stopped before its backtrace\n");
     if (r->panicked) {
         ADD("crumbs: panic backtrace (addr2line against this build's ELF):");
         for (uint32_t i = 0; i < r->npc && i < CR_PCS; i++) ADD(" 0x%08x", (unsigned)r->pc[i]);
@@ -83,7 +114,10 @@ size_t cr_format_hw(const cr_hw_t *hw, char *out, size_t cap)
         else               ADD("%s core %u by %s (0x%02x)", i ? "," : "", i, c->name, hw->cause[i]);
     }
     ADD("\n");
-    if (hw->have_pc) {
+    if (hw->have_pc && !(hw->pc[0] | hw->sp[0] | hw->pc[1] | hw->sp[1])) {
+        // Sealed but all 0: nothing was recorded (the recorder was off, or the reset cleared it), not an address.
+        ADD("crumbs: no PC record\n");
+    } else if (hw->have_pc) {
         ADD("crumbs: hardware record (addr2line against this build's ELF): core 0 pc 0x%08x sp 0x%08x, core 1 pc 0x%08x sp 0x%08x\n",
             (unsigned)hw->pc[0], (unsigned)hw->sp[0], (unsigned)hw->pc[1], (unsigned)hw->sp[1]);
     }
