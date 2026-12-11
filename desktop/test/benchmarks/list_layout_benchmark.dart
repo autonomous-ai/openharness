@@ -192,9 +192,12 @@ class ListLayoutBench {
       final parse = Stopwatch()..start();
       await burst();
       parse.stop();
+      // The interval passes untimed: on the real display a pump given a
+      // duration waits it out in real time before its frame.
+      await tester.binding.delayed(listBenchBurstInterval);
       final frame = _drawn(tester);
       final watch = Stopwatch()..start();
-      await tester.pump(listBenchBurstInterval);
+      await tester.pump();
       watch.stop();
       final drawn = await frame;
       output.add((
@@ -392,24 +395,32 @@ class ListLayoutBench {
     return drawn.future;
   }
 
-  List<RenderBox> _terminals(WidgetTester tester) => [
-    for (final state in tester.stateList<TerminalViewState>(
-      find.byType(TerminalView, skipOffstage: false),
-    ))
-      state.renderTerminal,
-  ];
+  List<TerminalViewState> _views(WidgetTester tester) => tester
+      .stateList<TerminalViewState>(
+        find.byType(TerminalView, skipOffstage: false),
+      )
+      .toList();
 
   /// A new terminal starts dirty, so after its first frame it was laid out if
   /// it is clean, and painted if it needs no paint: a terminal is a repaint
-  /// boundary, which is never painted offstage. Debug only: the flags are
-  /// assertions.
+  /// boundary, which is never painted offstage. A hidden terminal's layout
+  /// only takes its size, so only terminals that draw count as laid out.
+  /// Debug only: the flags are assertions.
   TerminalWork? _fresh(WidgetTester tester) {
     if (!kDebugMode) return null;
-    final terminals = _terminals(tester);
+    final views = _views(tester);
     return (
-      mounted: terminals.length,
-      laidOut: terminals.where((box) => !box.debugNeedsLayout).length,
-      painted: terminals.where((box) => !box.debugNeedsPaint).length,
+      mounted: views.length,
+      laidOut: views
+          .where(
+            (view) =>
+                view.widget.renderingEnabled &&
+                !view.renderTerminal.debugNeedsLayout,
+          )
+          .length,
+      painted: views
+          .where((view) => !view.renderTerminal.debugNeedsPaint)
+          .length,
     );
   }
 
@@ -435,7 +446,7 @@ class ListLayoutBench {
     try {
       await frame();
       return (
-        mounted: _terminals(tester).length,
+        mounted: _views(tester).length,
         laidOut: laidOut,
         painted: FlutterTimeline.debugCollect()
             .getAggregated('RenderTerminal')
