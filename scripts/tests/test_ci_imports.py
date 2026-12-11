@@ -139,8 +139,8 @@ class TrackedFileTests(unittest.TestCase):
         self.assertEqual(compiled(tracked()), [])
 
     def test_the_tracked_scripts_are_utf_8_text_with_no_nul_byte(self):
-        files = [("scripts/x.py", b"x = 1\n"), ("scripts/tests/test_x.py", "x = 'é'\n".encode()),
-                 ("scripts/y.py", "x = 'é'\n".encode("latin-1")), ("scripts/z.pyw", b"x = 1\0\n"),
+        files = [("scripts/x.py", b"x = 1\n"), ("scripts/tests/test_x.py", "x = '\u00e9'\n".encode()),
+                 ("scripts/y.py", "x = '\u00e9'\n".encode("latin-1")), ("scripts/z.pyw", b"x = 1\0\n"),
                  (".github/actions/a/b.py", bytes(range(256)))]
         self.assertEqual(not_source(files), ["scripts/y.py", "scripts/z.pyw", ".github/actions/a/b.py"])
         scripts = dict(tracked_scripts())
@@ -200,7 +200,7 @@ def read_yaml(source):
     """A workflow's or an action's YAML: block mappings (dicts keyed by Key), sequences (lists), scalars (str) and flow
     collections (Flow). Raises ValueError for what it does not read: indenting tabs, anchors, aliases, tags, complex
     keys, a second document and line breaks but \\n."""
-    if re.search("[\x85  ]", source):
+    if re.search("[\x85\u2028\u2029]", source):
         raise ValueError("a line break it does not read")
     lines = source.split("\n")
     offsets = [0]
@@ -815,8 +815,9 @@ class WorkflowTests(unittest.TestCase):
                          "on:\n  workflow_dispatch:\n    inputs:\n      run:\n        type: string\n"
                          "jobs:\n  gate:\n    steps:\n      - run: echo\n",
                          "jobs:\n  gate:\n    steps: &steps\n      - run: python3 scripts/gate.py\n",
-                         *(f"jobs:\n  gate:\n    steps:\n      - run: echo{line_break}      - run: python3 scripts/gate.py\n"
-                           for line_break in ("\x85", " ", " "))):
+                         *("jobs:\n  gate:\n    steps:\n      - run: echo" + line_break
+                           + "      - run: python3 scripts/gate.py\n"
+                           for line_break in ("\x85", "\u2028", "\u2029"))):
             with self.subTest(workflow=workflow):
                 with self.assertRaises(ValueError):
                     unisolated(workflow)
