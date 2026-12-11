@@ -131,6 +131,12 @@ function tempDir(): string {
   return dir
 }
 
+const RUN_TIMEOUT_MS = 20_000
+
+function runBounded(name: string, file: string, args: string[], options: SpawnSyncOptionsWithStringEncoding, timeout = RUN_TIMEOUT_MS) {
+  return spawnSync(file, args, options)
+}
+
 /** A launcher that records its argv and stdin in `record`, prints `out` and exits with `code`. */
 function fakeLauncher(path: string, record: string, out = '', code = 0): void {
   mkdirSync(join(path, '..'), { recursive: true })
@@ -784,6 +790,32 @@ describe('the harness-device plugin', () => {
     expect(readme).toMatch(/never answers a prompt/i)
     expect(readme).toMatch(/approves nothing/i)
     expect(readme).not.toMatch(/Allow or Deny|allow or deny/)
+  })
+})
+
+// The bound every run here takes, on stand-ins for a hook or a launcher gone wrong, with a bound of 2 s.
+describe('a run of a hook or a script', () => {
+  posix('past its bound, fails with its name when its child never exits', () => {
+    const never = join(tempDir(), 'never')
+    writeFileSync(never, '#!/bin/sh\nexec sleep 8\n')
+    chmodSync(never, 0o755)
+    expect(() => runBounded('the stand-in', never, [], { encoding: 'utf8' }, 2_000))
+      .toThrow('the stand-in did not exit within 2000 ms, or left a process holding its output')
+  })
+
+  posix('past its bound, fails with its name when its child exits but leaves a process holding its output', () => {
+    const dir = tempDir()
+    const left = join(dir, 'left')
+    const pid = join(dir, 'pid')
+    writeFileSync(left, `#!/bin/sh\nsleep 8 &\necho $! > '${pid}'\n`)
+    chmodSync(left, 0o755)
+    try {
+      expect(() => runBounded('the stand-in', left, [], { encoding: 'utf8' }, 2_000))
+        .toThrow('the stand-in did not exit within 2000 ms, or left a process holding its output')
+    } finally {
+      // The sleep this test started, by its own pid: it would hold the pipe 6 s more.
+      try { process.kill(Number(readFileSync(pid, 'utf8')), 'SIGKILL') } catch { /* it ended, or never started */ }
+    }
   })
 })
 
