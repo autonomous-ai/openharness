@@ -49,6 +49,7 @@ Future<TerminalSession> _pane(
   required String screen,
   required int Function() now,
   required List<(int, TerminalBinaryFrame)> sent,
+  Duration? outputRepaintInterval,
 }) async {
   final session = TerminalSession(
     machineId: 'local',
@@ -84,6 +85,7 @@ Future<TerminalSession> _pane(
             notifier: notifier,
             session: session,
             focused: true,
+            outputRepaintInterval: outputRepaintInterval,
           ),
         ),
       ),
@@ -276,6 +278,64 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final throttled in [false, true]) {
+    testWidgets('output in a ${throttled ? 'background' : 'focused'} pane '
+        "that follows its tail never holds a wheel notch's gesture open", (
+      tester,
+    ) async {
+      var now = 0;
+      final lines = <String>[];
+      final measure = _measure(lines, () => now);
+      final session = await _pane(
+        tester,
+        measure: measure,
+        screen: [for (var i = 0; i < 200; i++) 'line $i\r\n'].join(),
+        now: () => now,
+        sent: [],
+        outputRepaintInterval: throttled
+            ? const Duration(milliseconds: 50)
+            : null,
+      );
+      final pane = find.byType(TerminalView);
+      final scroll = tester.widget<TerminalView>(pane).scrollController!;
+
+      // One notch down at the tail opens a gesture and moves nothing.
+      now = 1000;
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(pane),
+          scrollDelta: const Offset(0, 120),
+          kind: PointerDeviceKind.mouse,
+        ),
+      );
+      await tester.pump();
+      // The agent prints a line each 100 ms for ten seconds and the pane
+      // follows it down, a frame each time. xterm keeps the tail in view by
+      // correcting the offset, which tells no scroll listener: the gesture
+      // ends 250 ms after the notch, with the two frames drawn by then.
+      final quietUntil = now + TerminalMeasure.gestureQuiet.inMicroseconds;
+      var owned = 0;
+      for (var i = 0; i < 100; i++) {
+        now += 100000;
+        final before = scroll.offset;
+        await output(session, i + 1, 'more $i\r\n');
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(scroll.offset, greaterThan(before));
+        if (now <= quietUntil) owned++;
+        measure.frameTimings([_frame(_wall + now)]);
+      }
+      expect(measure.scrolling, isFalse);
+      now += 1000000;
+      measure.flush();
+
+      expect(owned, 2);
+      expect(lines, hasLength(1));
+      expect(lines.single, startsWith('scroll gestures=1 frames=$owned '));
+
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('in a full-screen program without mouse mode, a wheel notch and '
       'the Device dial are scrolling, not typing', (tester) async {
