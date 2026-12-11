@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Typing and scrolling in a 9-pane tab (#5138): `connected_run.py --scenario interaction`.
+"""Typing and scrolling in a busy tab (#5138): `connected_run.py --scenario interaction`.
 
-Pane 1 is the installed Claude Code on a synthetic session (or the Claude-like replay), panes 2-N
-are deterministic workers, some idle at a prompt and some printing like an agent mid-turn. The rig
+The visible tab, in its layout, holds pane 1, the installed Claude Code on a synthetic session (or
+the Claude-like replay), and deterministic workers, some idle at a prompt and some printing like an
+agent mid-turn; hidden tabs hold more workers idle at a prompt (--tabs, --layout). The rig
 types into pane 1 and scrolls over it, then reads the Desktop's `terminal` measure lines, the
 daemon's TYPING_TRACE and its own joins. Everything runs in a new /private/tmp/harness-connected-NAME
 root; run.json holds numbers only, never terminal text.
@@ -44,6 +45,29 @@ WHEEL_STEPS = 40
 SCROLLBACK_LINES = 10_000
 
 
+def tab_sizes(text):
+    try:
+        sizes = [int(size) for size in text.split(',')]
+    except ValueError:
+        raise argparse.ArgumentTypeError('use pane counts separated by commas, e.g. 12,3,2') from None
+    if not all(1 <= size <= 48 for size in sizes):
+        raise argparse.ArgumentTypeError('a tab holds 1-48 panes')
+    return sizes
+
+
+def layout_id(text):
+    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9]*', text):
+        raise argparse.ArgumentTypeError('use a layout id, e.g. mainAndGrid')
+    return text
+
+
+def worker_modes(tabs, printing):
+    """Each worker's mode, pane 2 first: the visible tab's last `printing` panes print like an agent
+    mid-turn; every other pane, in every tab, sits at a prompt."""
+    visible = tabs[0]
+    return ['agent' if visible - printing <= index < visible else 'prompt' for index in range(1, sum(tabs))]
+
+
 def parse_interaction_args(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ['app', 'root', 'node', 'tmux', 'sampler']:
@@ -51,11 +75,14 @@ def parse_interaction_args(argv):
     parser.add_argument('--bundle', type=Path)
     parser.add_argument('--label', required=True)
     parser.add_argument('--claude', type=Path, help='The installed claude, by absolute path (--pane1 claude)')
-    parser.add_argument('--terminals', type=int, choices=range(1, 49), default=9)
-    parser.add_argument('--per-tab', type=int, choices=range(1, 49), default=9)
+    parser.add_argument('--tabs', type=tab_sizes, default=[9], metavar='12,3,2,...',
+                        help='Each tab\'s panes, the visible tab (pane 1) first; 1-48 a tab, 48 in all')
+    parser.add_argument('--layout', type=layout_id,
+                        help="The visible tab's layout by its id (PanePreset), e.g. mainAndGrid; "
+                             'absent: the shape the app picks')
     parser.add_argument('--pane1', choices=['claude', 'replay'], default='claude')
     parser.add_argument('--printing', type=int, choices=range(0, 48), default=4,
-                        help='Panes printing like an agent mid-turn; the rest sit at a prompt')
+                        help='Panes of the visible tab printing like an agent mid-turn; the rest sit at a prompt')
     parser.add_argument('--session-lines', type=int, choices=range(2, 100_001), default=15_000, metavar='2-100000')
     parser.add_argument('--drive', choices=['native', 'flutter'], default='native')
     parser.add_argument('--keys', type=int, choices=range(1, 4001), default=300, metavar='1-4000')
@@ -66,10 +93,12 @@ def parse_interaction_args(argv):
     parser.add_argument('--baseline-without-measure', action='store_true',
                         help="The app is main's build, which has no terminal measure: expect no lines")
     args = parser.parse_args(argv)
-    if args.per_tab != args.terminals:
-        parser.error('Every pane goes in the one visible tab: use --per-tab equal to --terminals')
-    if args.printing > args.terminals - 1:
-        parser.error('--printing counts panes beside pane 1: at most --terminals minus 1')
+    # The stack starts this many terminals (owned_fixture).
+    args.terminals = sum(args.tabs)
+    if args.terminals > 48:
+        parser.error('--tabs holds at most 48 panes in all')
+    if args.printing > args.tabs[0] - 1:
+        parser.error('--printing counts panes beside pane 1 in the visible tab: at most its size minus 1')
     if args.flings + args.wheel_runs == 0:
         parser.error('Scroll at least once: --flings or --wheel-runs')
     if args.pane1 == 'claude' and (args.claude is None or not args.claude.is_absolute()):
@@ -78,7 +107,8 @@ def parse_interaction_args(argv):
 
 
 def variant_name(args):
-    name = f'{args.pane1}-{args.terminals}panes-{args.printing}printing-{args.session_lines}lines-{args.drive}'
+    tabs = '+'.join(str(size) for size in args.tabs) + 'panes' + (f'-{args.layout}' if args.layout else '')
+    name = f'{args.pane1}-{tabs}-{args.printing}printing-{args.session_lines}lines-{args.drive}'
     return name + ('-measure-off' if args.baseline_without_measure else '')
 
 
@@ -277,9 +307,8 @@ class _Scenario:
         for index in range(0 if args.pane1 == 'replay' else 1, args.terminals):
             wait_for(root / f'worker-{index}.sock', native)
         self.wait_ready()
-        for index in range(1, args.terminals):
-            # Never a mode for pane 1: the replay pane has none, and Claude Code is no worker.
-            mode = 'agent' if index >= args.terminals - args.printing else 'prompt'
+        # Never a mode for pane 1: the replay pane has none, and Claude Code is no worker.
+        for index, mode in enumerate(worker_modes(args.tabs, args.printing), start=1):
             rpc(root / f'worker-{index}.sock', {'mode': mode})
 
     def wait_ready(self):
@@ -343,7 +372,8 @@ class _Scenario:
     def run(self):
         args, result, root = self.args, self.result, self.root
         self.start_panes()
-        rpc(self.control, {'operation': 'watch', 'agentIds': self.agents})
+        # The visible tab's panes: the hidden tabs draw nothing to watch.
+        rpc(self.control, {'operation': 'watch', 'agentIds': self.agents[:args.tabs[0]]})
         keys = claude_session.key_stream(args.warmups + args.keys, SEED)
         warmups, measured = keys[:args.warmups], keys[args.warmups:]
         log_seen = {'typing': 0, 'scroll': 0}
@@ -380,7 +410,7 @@ class _Scenario:
         pipe = root / PANE1_OUTPUT
         plan = ([('trackpad', up) for _ in range(args.flings) for up in (True, False)]
                 + [('wheel', up) for _ in range(args.wheel_runs) for up in (True, False)])
-        scrolls, changes = [], {str(index + 1): [] for index in range(args.terminals)}
+        scrolls, changes = [], {str(index + 1): [] for index in range(args.tabs[0])}
         sampling = self.sampler('scrolling', min(1800, max(5, 2 * len(plan))))
         for kind, up in plan:
             size = pipe.stat().st_size
@@ -426,7 +456,8 @@ def run_interaction(args):
     tooling = HERE
     result = {
         'schema': 1, 'scenario': 'interaction', 'success': False, 'label': args.label, 'variant': variant_name(args),
-        'pane1': args.pane1, 'drive': args.drive, 'terminals': args.terminals, 'perTab': args.per_tab,
+        'pane1': args.pane1, 'drive': args.drive, 'terminals': args.terminals, 'tabs': args.tabs,
+        'layout': args.layout,
         'printing': args.printing, 'sessionLines': args.session_lines, 'keys': args.keys, 'warmups': args.warmups,
         'rate': args.rate, 'flings': args.flings, 'wheelRuns': args.wheel_runs,
         'baselineWithoutMeasure': args.baseline_without_measure,

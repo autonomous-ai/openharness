@@ -186,59 +186,73 @@ void main() {
     expect(notch.position, at);
     expect(wheel.steps.last.$2.timeStamp, const Duration(milliseconds: 1950));
   });
-  test('the fixture reads the tab sizes, or cuts its terminals by panes per tab', () {
-    expect(
-      fixtureTabSizes({'HARNESS_CONNECTED_TABS': '12,3,2,2,1,3,1'}, 24),
-      [12, 3, 2, 2, 1, 3, 1],
-    );
-    expect(fixtureTabSizes({'HARNESS_CONNECTED_PER_TAB': '4'}, 10), [4, 4, 2]);
-    expect(fixtureTabSizes({}, 10), [4, 4, 2]);
-    expect(fixtureTabSizes({'HARNESS_CONNECTED_PER_TAB': '9'}, 9), [9]);
-    for (final wrong in [
-      {'HARNESS_CONNECTED_TABS': '12,3'}, // 15, not the 24 terminals
-      {'HARNESS_CONNECTED_TABS': '24,0'},
-      {'HARNESS_CONNECTED_TABS': '24,x'},
-      {'HARNESS_CONNECTED_PER_TAB': '49'},
-    ]) {
-      expect(() => fixtureTabSizes(wrong, 24), throwsA(anything), reason: '$wrong');
-    }
-    expect(fixtureLayout({}), isNull);
-    expect(
-      fixtureLayout({'HARNESS_CONNECTED_LAYOUT': 'mainAndGrid'}),
-      PanePreset.mainAndGrid,
-    );
-    expect(
-      () => fixtureLayout({'HARNESS_CONNECTED_LAYOUT': 'mainAndGird'}),
-      throwsA(
-        isA<StateError>().having(
-          (error) => error.message,
-          'message',
-          contains('mainAndGird'),
+  test(
+    'the fixture reads the tab sizes, or cuts its terminals by panes per tab',
+    () {
+      expect(
+        fixtureTabSizes({'HARNESS_CONNECTED_TABS': '12,3,2,2,1,3,1'}, 24),
+        [12, 3, 2, 2, 1, 3, 1],
+      );
+      expect(fixtureTabSizes({'HARNESS_CONNECTED_PER_TAB': '4'}, 10), [
+        4,
+        4,
+        2,
+      ]);
+      expect(fixtureTabSizes({}, 10), [4, 4, 2]);
+      expect(fixtureTabSizes({'HARNESS_CONNECTED_PER_TAB': '9'}, 9), [9]);
+      for (final wrong in [
+        {'HARNESS_CONNECTED_TABS': '12,3'}, // 15, not the 24 terminals
+        {'HARNESS_CONNECTED_TABS': '24,0'},
+        {'HARNESS_CONNECTED_TABS': '24,x'},
+        {'HARNESS_CONNECTED_PER_TAB': '49'},
+      ]) {
+        expect(
+          () => fixtureTabSizes(wrong, 24),
+          throwsA(anything),
+          reason: '$wrong',
+        );
+      }
+      expect(fixtureLayout({}), isNull);
+      expect(
+        fixtureLayout({'HARNESS_CONNECTED_LAYOUT': 'mainAndGrid'}),
+        PanePreset.mainAndGrid,
+      );
+      expect(
+        () => fixtureLayout({'HARNESS_CONNECTED_LAYOUT': 'mainAndGird'}),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('mainAndGird'),
+          ),
         ),
-      ),
-    );
-  });
+      );
+    },
+  );
 
-  test('the fixture fills a tab of each size and shows the first in its layout', () async {
-    final app = _Desk();
-    const sizes = [12, 3, 2, 2, 1, 3, 1];
-    final ids = [for (var index = 0; index < 24; index++) 'a$index'];
+  test(
+    'the fixture fills a tab of each size and shows the first in its layout',
+    () async {
+      final app = _Desk();
+      const sizes = [12, 3, 2, 2, 1, 3, 1];
+      final ids = [for (var index = 0; index < 24; index++) 'a$index'];
 
-    final first = await fillFixtureTabs(app, 'm', ids, sizes);
-    showFixtureTab(app, first, PanePreset.mainAndGrid);
+      final first = await fillFixtureTabs(app, 'm', ids, sizes);
+      showFixtureTab(app, first, PanePreset.mainAndGrid);
 
-    expect([for (final tab in app.swarms) tab.panes.length], sizes);
-    expect(
-      [for (final tab in app.swarms) for (final pane in tab.panes) pane.agentId],
-      ids,
-    );
-    expect(app.activeSwarmId, first);
-    expect(app.panes.map((pane) => pane.agentId), ids.take(12));
-    expect(app.presetFor(12), PanePreset.mainAndGrid);
-    // The other tabs keep their own default shapes.
-    expect(app.swarms[1].presets, isEmpty);
-    app.dispose();
-  });
+      expect([for (final tab in app.swarms) tab.panes.length], sizes);
+      expect([
+        for (final tab in app.swarms)
+          for (final pane in tab.panes) pane.agentId,
+      ], ids);
+      expect(app.activeSwarmId, first);
+      expect(app.panes.map((pane) => pane.agentId), ids.take(12));
+      expect(app.presetFor(12), PanePreset.mainAndGrid);
+      // The other tabs keep their own default shapes.
+      expect(app.swarms[1].presets, isEmpty);
+      app.dispose();
+    },
+  );
 
   test('without a layout the visible tab keeps the shipped default', () async {
     final app = _Desk();

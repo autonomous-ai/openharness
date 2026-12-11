@@ -27,6 +27,7 @@ import 'package:harness/logging/install.dart';
 import 'package:harness/shortcuts/app_keymap.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_layout_store.dart';
+import 'package:harness/state/pane_preset.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/update/desktop_updater.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
@@ -451,6 +452,69 @@ Future<void> _until(bool Function() done, String operation) async {
   }
 }
 
+/// Each tab's size, the visible tab first: HARNESS_CONNECTED_TABS ("12,3,2"),
+/// or the [terminals] cut into tabs of HARNESS_CONNECTED_PER_TAB (default 4).
+List<int> fixtureTabSizes(Map<String, String> env, int terminals) {
+  final listed = env['HARNESS_CONNECTED_TABS'];
+  final List<int> sizes;
+  if (listed != null) {
+    sizes = [for (final size in listed.split(',')) int.parse(size)];
+  } else {
+    final perTab = int.parse(env['HARNESS_CONNECTED_PER_TAB'] ?? '4');
+    if (perTab < 1 || perTab > 48) {
+      throw StateError('The connected fixture takes 1-48 panes per tab');
+    }
+    sizes = [
+      for (var start = 0; start < terminals; start += perTab)
+        perTab < terminals - start ? perTab : terminals - start,
+    ];
+  }
+  if (sizes.any((size) => size < 1 || size > 48) ||
+      sizes.fold(0, (sum, size) => sum + size) != terminals) {
+    throw StateError(
+      'The connected fixture takes tabs of 1-48 panes adding up to its '
+      '$terminals terminals',
+    );
+  }
+  return sizes;
+}
+
+/// The visible tab's layout, by its id (HARNESS_CONNECTED_LAYOUT), or null
+/// for the shape the product picks.
+PanePreset? fixtureLayout(Map<String, String> env) {
+  final id = env['HARNESS_CONNECTED_LAYOUT'];
+  if (id == null) return null;
+  return PanePreset.byId(id) ??
+      (throw StateError('The connected fixture has no layout named $id'));
+}
+
+/// Puts the agents into one tab per size, in order, and returns the first
+/// tab's id.
+Future<String> fillFixtureTabs(
+  AppNotifier app,
+  String machine,
+  List<String> agentIds,
+  List<int> sizes,
+) async {
+  final first = app.activeSwarmId;
+  var next = 0;
+  for (final (tab, size) in sizes.indexed) {
+    if (tab != 0) app.newSwarm();
+    app.renameSwarm(app.activeSwarmId, 'Resource fixture ${tab + 1}');
+    for (final id in agentIds.sublist(next, next + size)) {
+      await app.addAgentToSwarm(machine, id);
+    }
+    next += size;
+  }
+  return first;
+}
+
+/// Shows the first tab in [layout], chosen as the layout picker chooses it.
+void showFixtureTab(AppNotifier app, String first, PanePreset? layout) {
+  app.selectSwarm(first);
+  if (layout != null) app.setPreset(app.panes.length, layout);
+}
+
 String _tail(TerminalSession session) {
   final lines = session.terminal.buffer.lines;
   return [
@@ -479,12 +543,8 @@ Future<void> main() async {
   }
   final machine = manifest['machineId'] as String;
   final agents = (manifest['agents'] as List).cast<Map<String, dynamic>>();
-  final perTab = int.parse(
-    Platform.environment['HARNESS_CONNECTED_PER_TAB'] ?? '4',
-  );
-  if (perTab < 1 || perTab > 48) {
-    throw StateError('The connected fixture takes 1-48 panes per tab');
-  }
+  final tabs = fixtureTabSizes(Platform.environment, agents.length);
+  final layout = fixtureLayout(Platform.environment);
   final config = AppConfig(
     apiBaseUrl: 'http://127.0.0.1:1',
     localCliBaseUrl: 'http://127.0.0.1:${manifest['port']}',
@@ -530,17 +590,9 @@ Future<void> main() async {
     if (app.machineStates.length != 1 || app.signedIn) {
       throw StateError('The fixture crossed its signed-out local boundary');
     }
-    final first = app.activeSwarmId;
-    for (var index = 0; index < agents.length; index++) {
-      if (index % perTab == 0) {
-        if (index != 0) app.newSwarm();
-        app.renameSwarm(
-          app.activeSwarmId,
-          'Resource fixture ${index ~/ perTab + 1}',
-        );
-      }
-      await app.addAgentToSwarm(machine, agents[index]['id'] as String);
-    }
+    final first = await fillFixtureTabs(app, machine, [
+      for (final agent in agents) agent['id'] as String,
+    ], tabs);
     await _until(
       () =>
           app.allPanes
@@ -552,7 +604,7 @@ Future<void> main() async {
           agents.length,
       'Private terminal attachments',
     );
-    app.selectSwarm(first);
+    showFixtureTab(app, first, layout);
     await WidgetsBinding.instance.endOfFrame;
     final server = await ServerSocket.bind(
       InternetAddress('$root/app-control.sock', type: InternetAddressType.unix),
@@ -563,7 +615,11 @@ Future<void> main() async {
         'ready': true,
         'pid': pid,
         'terminals': agents.length,
-        'perTab': perTab,
+        if (!Platform.environment.containsKey('HARNESS_CONNECTED_TABS'))
+          'perTab': tabs.first,
+        'tabs': tabs,
+        // What the visible tab shows, read back after the run's layout went in.
+        'layout': app.presetFor(app.panes.length)?.id,
         'sourceRevision': const String.fromEnvironment(
           'CONNECTED_SOURCE_REVISION',
         ),

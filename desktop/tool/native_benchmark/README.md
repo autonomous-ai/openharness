@@ -137,11 +137,18 @@ pairs, inconsistent connected CPU results, and a diagnostic that keeps the same
 app and worker processes alive. The daemon result does not establish whole-app
 energy savings; native comparisons still require a valid framework lifecycle.
 
-## Typing and scrolling in a 9-pane tab
+## Typing and scrolling on the reporter's desk
 
-`connected_run.py --scenario interaction` (`connected_interaction.py`) runs the connected fixture with one
-visible tab of 9 panes and drives keys and scrolls into pane 1, for #5138. It is macOS only, test-only and
-needs the same builds as the resource scenario above.
+`connected_run.py --scenario interaction` (`connected_interaction.py`) runs the connected fixture and
+drives keys and scrolls into pane 1, for #5138. It is macOS only, test-only and needs the same builds as
+the resource scenario above.
+
+- **The tabs.** `--tabs` lists each tab's panes, the visible tab first (1-48 a tab, 48 in all); the
+  default is one tab of 9. The reporter's desk is `--tabs 12,3,2,2,1,3,1` (7 tabs, 24 panes).
+  `--layout` gives the visible tab a layout by its `PanePreset` id, as the layout picker does
+  (`AppNotifier.setPreset`); the desk's is `mainAndGrid` (Main left: pane 1 full height on the left, the
+  others in a grid on the right). Without it the tab keeps the shape the app picks. The fixture reports
+  its tabs and the visible tab's layout once started, and the run fails by name when they differ.
 
 - **Pane 1** is the installed Claude Code (`--pane1 claude`, the default), resuming a synthetic, seeded
   session of `--session-lines` rendered lines (15,000) from `claude_session.py`. It runs with
@@ -152,8 +159,9 @@ needs the same builds as the resource scenario above.
   empty for pane 1, and a scroll over it is a wheel report that Claude Code answers with a redraw.
   `--pane1 replay` is the control: `claude_replay_worker.mjs` holds the session in the normal scrollback
   and answers each key with the redraw bytes recorded from Claude Code, whatever its version.
-- **Panes 2-9** are `connected_worker.mjs`: the last `--printing` (4) print like an agent mid-turn (spinner
-  and status at 10 Hz, 200 lines every 5 s), the others sit at a prompt.
+- **The other panes** are `connected_worker.mjs`. The visible tab's last `--printing` (4) print like an
+  agent mid-turn (spinner and status at 10 Hz, 200 lines every 5 s); the rest of the visible tab and every
+  pane in a hidden tab sit at a prompt.
 - **The run.** 20 warmup keys, then the app is hidden and shown (so the measure writes the warmups' window
   alone), pane 1 must fall silent and then stay silent for 2 s, 300 keys at 30 a second
   (lowercase letters and spaces, the same seeded stream as `claude_pty.py`), then 10 trackpad flings of
@@ -245,9 +253,8 @@ export OFF_APP="$(sed -n 's/^BENCHMARK_APP=//p' "$OUT/build-off.txt")"
 The fixture builds on `main` because `connected_main.dart` uses nothing this branch adds to `lib/`.
 
 Then, in the window:
-- Run on the built-in display only. Disconnect the external 4K, or make the built-in display the main one
-  (the one with the menu bar) in System Settings ▸ Displays: the fixture's window opens on the main display.
-  Leave the built-in display at ProMotion.
+- Keep the external 4K as the main display (the one with the menu bar), as the reporter works: the
+  fixture's window opens on the main display, and `displays` in `run.json` records it.
 - Use the power adapter, keep Low Power Mode off, and quit other apps.
 - Do not touch the keyboard, mouse or trackpad during a run.
 - Each run prints its `run.json` path last, and `displays` in it records which display was the main one.
@@ -263,16 +270,19 @@ rig() {  # NAME APP [options]: one run in a new root, its result copied to $OUT
     --sampler /private/tmp/harness-process-forest-usage --claude "$CLAUDE" --label "$name" "$@"
   cp "$root/run.json" "$OUT/$name.json" 2>/dev/null || cp "$root.preflight.json" "$OUT/$name.preflight.json"
 }
-# 1. Baseline: 9 panes, real Claude Code, 4 printing, 15,000 lines. Typing and scrolling, x3 (about 3 min each).
-rig base-1 "$ON_APP"
-rig base-2 "$ON_APP"
-rig base-3 "$ON_APP"
+DESK=(--tabs 12,3,2,2,1,3,1 --layout mainAndGrid)
+# 1. Baseline: the desk, real Claude Code in pane 1, 4 printing, 15,000 lines. Typing and scrolling, x3
+#    (about 3 min each).
+rig base-1 "$ON_APP" "${DESK[@]}"
+rig base-2 "$ON_APP" "${DESK[@]}"
+rig base-3 "$ON_APP" "${DESK[@]}"
 # 2. The control: the Claude-like replay in pane 1, x1.
-rig replay-1 "$ON_APP" --pane1 replay
-# 3. Splits, x1 each: 1 pane against 9; workers idle against printing; a short session against a long one.
-rig one-pane-1 "$ON_APP" --terminals 1 --per-tab 1 --printing 0
-rig idle-1 "$ON_APP" --printing 0
-rig short-1 "$ON_APP" --session-lines 500
+rig replay-1 "$ON_APP" "${DESK[@]}" --pane1 replay
+# 3. Splits, x1 each: 1 pane against the desk; workers idle against printing; a short session against a
+#    long one.
+rig one-pane-1 "$ON_APP" --tabs 1 --printing 0
+rig idle-1 "$ON_APP" "${DESK[@]}" --printing 0
+rig short-1 "$ON_APP" "${DESK[@]}" --session-lines 500
 # 4. Claude Code's own share: the same session in a raw PTY at pane 1's size, x3 (about 40 s each).
 read COLS ROWS < <(python3 -c "import json; p = json.load(open('$OUT/base-1.json'))['pane1']; print(p['cols'], p['rows'])")
 for n in 1 2 3; do
@@ -281,11 +291,9 @@ for n in 1 2 3; do
     --cols "$COLS" --rows "$ROWS" --session-lines 15000
 done
 # 5. The measure's own cost: the baseline on main's build, x2. Compare with base-1..3.
-rig off-1 "$OFF_APP" --baseline-without-measure
-rig off-2 "$OFF_APP" --baseline-without-measure
+rig off-1 "$OFF_APP" "${DESK[@]}" --baseline-without-measure
+rig off-2 "$OFF_APP" "${DESK[@]}" --baseline-without-measure
 ```
-
-If time is left, one 20-pane tab for the record: `rig twenty-1 "$ON_APP" --terminals 20 --per-tab 20`.
 
 Post `$OUT` on #5138: every `*.json` (failed runs included, their `NAME.preflight.json` too),
 `claude-version.txt`, the machine (MacBook Pro M2 Max), the Flutter and Xcode versions, and which display

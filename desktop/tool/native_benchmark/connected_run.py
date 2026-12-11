@@ -3,7 +3,7 @@
 
 Requires a connected-resource build from prepare.py and a compiled/calibrated
 process_forest_usage.swift. Never installs or controls the user's Harness app.
-`--scenario interaction` runs the 9-pane typing and scrolling scenario instead
+`--scenario interaction` runs the typing and scrolling scenario instead
 (connected_interaction.py); the default is the resource phases.
 """
 import argparse
@@ -133,6 +133,31 @@ def take_frames(snapshot):
     return frames
 
 
+def fixture_env(args):
+    """What the app reads of the run's tabs: each tab's size and the visible tab's layout
+    (the interaction scenario), or the panes per tab (the resource scenario)."""
+    tabs = getattr(args, 'tabs', None)
+    if tabs is None:
+        return {'HARNESS_CONNECTED_PER_TAB': str(args.per_tab)}
+    env = {'HARNESS_CONNECTED_TABS': ','.join(str(size) for size in tabs)}
+    if args.layout:
+        env['HARNESS_CONNECTED_LAYOUT'] = args.layout
+    return env
+
+
+def check_app_shape(app_ready, args):
+    """The app built the run's tabs, and its visible tab shows the run's layout."""
+    tabs = getattr(args, 'tabs', None)
+    if tabs is None:
+        if app_ready.get('perTab') != args.per_tab:
+            raise RuntimeError('Rebuild the connected fixture with panes per tab')
+        return
+    if app_ready.get('tabs') != tabs:
+        raise RuntimeError('Rebuild the connected fixture with tab sizes')
+    if args.layout and app_ready.get('layout') != args.layout:
+        raise RuntimeError(f'The visible tab shows {app_ready.get("layout")}, not the {args.layout} layout')
+
+
 @contextmanager
 def owned_fixture(args, result, tooling, *, locked_error='Unlock the desktop before starting a native resource comparison',
                   typing_trace=False, finish=lambda result: result):
@@ -181,7 +206,7 @@ def owned_fixture(args, result, tooling, *, locked_error='Unlock the desktop bef
             result['buildIdentity'] = json.loads(identity.read_text())
         env = json.loads((root / 'environment.json').read_text())
         env['HARNESS_CONNECTED_ROOT'] = str(root)
-        env['HARNESS_CONNECTED_PER_TAB'] = str(args.per_tab)
+        env.update(fixture_env(args))
         native_log = (root / 'app.log').open('x')
         native = subprocess.Popen(['/usr/bin/sandbox-exec', '-f', str(root / 'isolation.sb'),
                                    str(app / 'Contents/MacOS/Harness Benchmark')],
@@ -191,8 +216,7 @@ def owned_fixture(args, result, tooling, *, locked_error='Unlock the desktop bef
         app_ready = json.loads((root / 'app-ready.json').read_text())
         if app_ready['pid'] != native.pid or app_ready['testMode'] is not False:
             raise RuntimeError('Native fixture identity/test-mode mismatch')
-        if app_ready.get('perTab') != args.per_tab:
-            raise RuntimeError('Rebuild the connected fixture with panes per tab')
+        check_app_shape(app_ready, args)
         result['appMetadata'] = app_ready
         yield SimpleNamespace(root=root, manifest=manifest, native=native, control=root / 'app-control.sock')
         result['success'] = True
