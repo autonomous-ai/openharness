@@ -16,7 +16,7 @@ import { createEyeFiles } from './eyeFiles.js'
 import { createEyeLink, type EyeLink, type EyeLinkDeps } from './eyeLink.js'
 import { createEyeQueue, type EyeAsker, type EyeCaller, type EyeTicket } from './eyeQueue.js'
 import { EYE_ASK_STREAMS, EYE_ID, EYE_LISTEN_S, EYE_WHY, eyeCaller, eyeText, type EyeActivity, type EyeAskLine,
-  type EyeDone, type EyeKind, type EyeMessage } from './eyeWire.js'
+  type EyeDone, type EyeKind, type EyeMessage, type EyeWhyOf } from './eyeWire.js'
 
 type EyeState = Omit<Extract<EyeMessage, { t: 'eye.state' }>, 't'>
 
@@ -194,7 +194,7 @@ export function createEye(deps: EyeDeps): Eye {
   })
 
   /** The agent the core names on the caller's pane, found in the view, or the refusal's words (each exit 5). */
-  async function askerOf({ pane, ancestors }: Caller): Promise<EyeAsker | { why: string }> {
+  async function askerOf({ pane, ancestors }: Caller): Promise<EyeAsker | { why: EyeWhyOf<5> }> {
     const owner = await deps.ofPane(pane, ancestors)
     if (!owner) return { why: EYE_WHY.notAgent }
     // A guest's agent runs on this computer for another account: the Eye's captures are this computer's owner's.
@@ -277,15 +277,15 @@ export function createEye(deps: EyeDeps): Eye {
       const { text } = message
       if (!caller || typeof text !== 'string' || eyeText(text) !== text) return REFUSED
       const asker = await askerOf(caller)
-      if ('why' in asker) return { done: 5, why: asker.why }
-      if (!plugged) return { done: 5, why: EYE_WHY.noEye }
+      if ('why' in asker) return { done: 5, why: asker.why } satisfies EyeDone
+      if (!plugged) return { done: 5, why: EYE_WHY.noEye } satisfies EyeDone
       const now = performance.now()
       for (const [agentId, at] of shownAt) if (now - at >= SHOW_GAP_MS) shownAt.delete(agentId)
       // While a look or listen runs, the screen names its asker: no one else's line goes over it.
       const why = queue.capturing() ? EYE_WHY.busy : shownAt.has(asker.agentId) ? EYE_WHY.showGap : undefined
       if (why) {
         deps.log('[eye] show · limited')
-        return { done: 6, why }
+        return { done: 6, why } satisfies EyeDone
       }
       shownAt.set(asker.agentId, now)
       link.send({ t: 'eye.show', agent: asker.agent, text })

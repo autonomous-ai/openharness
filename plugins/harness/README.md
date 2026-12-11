@@ -3,10 +3,12 @@
 Lets a coding agent use [Harness](https://harness.autonomous.ai/agents): start Claude Code, Codex and other agents
 as harnesses the person can watch, wait for them, read their answers and close them.
 
-It holds two things:
+It holds:
 
 - `skills/harness/SKILL.md`: the `harness` skill, in the [Agent Skills](https://agentskills.io) format. When to use
   Harness instead of your own sub-agents, the commands, and the rules.
+- `skills/eye/SKILL.md`: the `eye` skill, in the same format. When to use `harness eye`, and what to do with each
+  exit code.
 - `.mcp.json` (Claude Code) and `mcp.json` (Cursor): Harness's MCP server, `harness mcp` over stdio. The two
   say the same.
 - `.codex-plugin/plugin.json` (Codex, which reads it before `.claude-plugin/plugin.json`): the same plugin and server,
@@ -62,7 +64,8 @@ The skill describes commands agents run as written, so change it with the CLI (`
 `cli/src/lib/newCommand.ts`) and with the pages that say the same: `website/public/agents/index.html` and
 `website/public/llms.txt`. Check the plugin with `claude plugin validate .` from the repository root;
 `website/scripts/agents-site.spec.ts` and `website/scripts/listings.spec.ts` check the rest, including that the two
-MCP files agree. Where Harness is listed, and what each directory reads, is in
+MCP files agree. The `eye` skill changes with `cli/src/eye/`: `cli/src/eye/skill.spec.ts` fails when the two
+differ. Where Harness is listed, and what each directory reads, is in
 [docs/research/2026-10-11-listing-submissions.md](../../docs/research/2026-10-11-listing-submissions.md).
 
 The plugin here has no `version`, so an install from GitHub tracks the commit it came from and `claude plugin update`
