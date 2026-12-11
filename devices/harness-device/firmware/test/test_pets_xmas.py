@@ -349,6 +349,28 @@ class ChristmasPets(unittest.TestCase):
         if clash:
             self.fail('snow under an overlay:\n' + '\n'.join(clash))
 
+    def test_codex_plane_behind_the_robot_is_behind_its_hat(self):
+        """Codex's relaxing plane laps behind the robot from the step after the throw to half its lap (gen_pets.py
+        relax_loop_at: depth sin(pi + 2 pi k) < 0, steps 4-11), cut where the robot is: the dressed robot, so it
+        never covers the hat (or anything else of look A) there."""
+        self.need_xmas()
+        xs = scene(self.xmas, self.xpets['codex']['relaxing'])
+        frames, loop = self.xmas.frames(xs['frames']), self.xmas.get(xs['loop'])
+        ov = self.xmas.get(xs['overlay'])
+        oframes, oloop, oat = self.xmas.frames(ov[0]), self.xmas.get(ov[1]), self.xmas.get(ov[2])
+        look_a = {RED, RED_D, WHITE, GREEN, GREEN_D}
+        over = []
+        for step in range(4, 12):
+            cols, rows, _, px = frames[loop[step]]
+            ocols, _, cell, opx = oframes[oloop[step]]
+            ax, ay = oat[step]
+            on = [(x, y) for j, p in enumerate(opx) if p is not None
+                  for x, y in [(ax + j % ocols * cell, ay + j // ocols * cell)]
+                  if 0 <= x < cols and 0 <= y < rows and px[y * cols + x] in look_a]
+            if on:
+                over.append(f'step {step}: {len(on)} px at {on[:3]}')
+        self.assertFalse(over, 'the plane behind the robot covers look A:\n' + '\n'.join(over))
+
     def all_frames(self):
         """(where, today's frame, its twin) for every pet frame: the small pets' and the scenes' own."""
         for engine in ('claude', 'codex'):
