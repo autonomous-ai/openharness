@@ -458,6 +458,42 @@ void main() {
     },
   );
 
+  testWidgets(
+    'the clock stops in the background, and ages move at once on coming back',
+    (tester) async {
+      var now = DateTime(2026, 12, 11, 10, 0, 30);
+      final clock = MinuteClock(now: () => now);
+      final (app, p) = _listApp(
+        1,
+        lastActive: {'a0': DateTime(2026, 12, 11, 9, 57)},
+      );
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
+      await _mount(tester, app, clock: clock);
+      expect(clock.running, isTrue);
+      expect(_line(tester, p[0]), 'Idle · 3m · Studio');
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      expect(clock.running, isFalse, reason: 'no timer in the background');
+      now = DateTime(2026, 12, 11, 10, 7, 10);
+      await tester.pump(const Duration(minutes: 7));
+      expect(_line(tester, p[0]), 'Idle · 3m · Studio');
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      expect(clock.running, isTrue);
+      await tester.pump();
+      expect(_line(tester, p[0]), 'Idle · 10m · Studio', reason: 'at once');
+
+      // And on the minute from there.
+      now = DateTime(2026, 12, 11, 10, 8);
+      await tester.pump(const Duration(seconds: 50));
+      expect(_line(tester, p[0]), 'Idle · 11m · Studio');
+    },
+  );
+
   testWidgets('a tap selects a row, and the handle drags it', (tester) async {
     final (app, p) = _listApp(4);
     app.focusPane(p[0].id);
