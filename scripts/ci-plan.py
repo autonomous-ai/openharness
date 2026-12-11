@@ -4,9 +4,10 @@
 A PR runs the unit suite of each component it changes and of each suite that reads a changed file (PR_READS), and each
 end-to-end suite (E2E: windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop,
 device-app-install) whose own path list names a changed file; linux-e2e runs the CLI e2e files the PR adds or modifies.
-A change to a component, to a file an end-to-end suite runs as its own, to this planner, its test, the tables it reads
-or the CLI lists they copy runs the repository-wide cross-read scan and the planner's other full-checkout tests on a
-full checkout.
+A change to a component, to a file an end-to-end suite runs as its own, to this planner, its test, the tables it reads,
+scripts/local-checks.py or the CLI lists they copy, or to the value of ci.yml's top-level CLI_NODE_VERSION (ENV_READS),
+runs the repository-wide cross-read scan and the planner's other full-checkout tests on a full checkout. A ci.yml
+comment or another script alone runs neither.
 Merge groups run only the plan and process checks: the PR run already covered the code.
 After GitHub merges main into a PR head whose ci/required passed, a component whose
 inputs main's new commits left untouched reuses that run's result instead of running
@@ -56,7 +57,7 @@ JOBS = {
     **{name: {name} for name in ("dial-hosts", "device-app-update", "device-app-desktop", "device-app-install",
                                  "cross-read-scan")},
 }
-# ci.yml's env variables a suite reads from the file itself, not through a job that names it: test_ci_plan's
+# ci.yml's top-level env variables a suite reads from the file itself, not through a job that names it: test_ci_plan's
 # CliNodeRangeTests (the cross-read scan) read CLI_NODE_VERSION from ci.yml, so a change to its value runs them.
 ENV_READS = {"CLI_NODE_VERSION": {"cross-read-scan"}}
 # all: every component's suite and the cross-read scan. The end-to-end suites cost far more runner time; each runs by
