@@ -10090,6 +10090,26 @@ describe('ObservedSource and a waiting prompt', () => {
     expect(src.waitingOn(id)).toBe('ls')
   })
 
+  it('promptsAsked counts each prompt its hook asked, the same one again too, and no other hook', () => {
+    const { src, ev } = setup()
+    src.ingest(ev('turn-start'))
+    const id = src.list()[0].id
+    const heard = (): number => (src as unknown as { entries: Map<string, { heard: number }> }).entries.get(id)!.heard
+    expect(src.promptsAsked(id)).toBe(0)
+    src.ingest(asked())
+    expect(src.promptsAsked(id)).toBe(1)
+    // The same prompt asked again, with nothing that cleared the first: a new one all the same.
+    src.ingest(asked())
+    expect(src.promptsAsked(id)).toBe(2)
+    // Claude Code's Notification about 6 s after its prompt, and a hook that is not a prompt, are heard and not counted.
+    const before = heard()
+    src.ingest(ev('needs-input'))
+    src.ingest(ev('subagent-stop'))
+    expect(heard()).toBe(before + 2)
+    expect(src.promptsAsked(id)).toBe(2)
+    expect(src.promptsAsked(observedAgentId('claude', 'unknown'))).toBe(0)
+  })
+
   it.each(['turn-start', 'turn-stop', 'turn-error', 'session-end'] as const)(
     'the session\'s own %s clears it, and another session\'s does not', async (event) => {
       vi.useFakeTimers()
