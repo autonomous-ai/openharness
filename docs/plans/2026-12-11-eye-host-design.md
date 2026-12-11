@@ -102,8 +102,9 @@ Each command talks to the devices listener (the socket, or on Windows the pipe `
 (`LISTENER_TIMEOUT_MS`), so each is a **keyed stream** of the listener: the key is the caller's agent, at most 6 open:
 the line's 5 and one more, so the eye module itself refuses the 6th as busy (exit 6, outcome `busy`, counted in the
 measures) and the listener refuses a 7th at once. Its NDJSON lines are the status, then one last line with the answer; a
-closed stream is the caller quitting. `show` is a plain message. The 6 streams plus the Desktop's stay well under the
-listener's 16 connections (`LISTENER_MAX_CONNECTIONS`). Status goes to stderr; the last stdout line is the answer.
+closed stream is the caller quitting. `show` is a plain message. Streams never take a message's connection: the listener
+takes its 16 for messages (`LISTENER_MAX_CONNECTIONS`) plus every stream type's limit (`tabs` 1, `dial` 1, `vscode` 8,
+`eyeAsk` 6). Status goes to stderr; the last stdout line is the answer.
 
 | Command | Waits for | stdout on success |
 |---|---|---|

@@ -55,8 +55,9 @@ import {
 } from '../lib/dialNotice.js'
 import type { ReminderCard } from '../lib/dialReminder.js'
 
-/** Connections at once. Each type's rate across them is what this many could send at its rate on one, so a sender that
- *  opens one per message is held to that too. */
+/** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
+ *  across them is what this many could send at its rate on one, so a sender that opens one per message is held to that
+ *  too. */
 export const LISTENER_MAX_CONNECTIONS = 16
 /** Messages dropped in a second, of every kind and connection together, past which a message is refused before its body
  *  is read: a sender that keeps to the rates is refused a few, a loop thousands. */
@@ -420,7 +421,8 @@ export async function openDevicesListener(
     log(`[devices] listener not opened · ${(error as NodeJS.ErrnoException).code === 'EADDRINUSE' ? 'in use' : 'failed'}`)
     return null
   }
-  listening.server.maxConnections = LISTENER_MAX_CONNECTIONS
+  // Held streams never take a message's connection: a Stop hook's nudge or a notice still gets through with every one open.
+  listening.server.maxConnections = LISTENER_MAX_CONNECTIONS + streamsAtMost(handlers)
   // A deadline of its own, as Node's timeouts hold a slot far longer: it checks headersTimeout and requestTimeout every
   // 30 s, and keeps a connection idle after its answer for keepAliveTimeout and a second (measured: 30 s for a sender of
   // a byte at a time, 6 s for one that sends nothing more).
@@ -458,6 +460,11 @@ export async function openDevicesListener(
       if (pipe) removeDevicesRecord(pipe.dataDir, pipe.path)
     })(),
   }
+}
+
+/** The most streams open at once: one of each unkeyed type, a keyed type's limit of each keyed one. */
+function streamsAtMost(handlers: DevicesListenerOptions['handlers']): number {
+  return Object.values(handlers).reduce((sum, handler) => sum + ('open' in handler ? handler.keyed?.limit ?? 1 : 0), 0)
 }
 
 /** A JSON object with a string `type`, or null. */
