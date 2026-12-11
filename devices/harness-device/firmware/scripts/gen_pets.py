@@ -587,6 +587,7 @@ def generate_claude_scene(prefix, name, levels, bias, pet=None, scenes=None, xma
     props = [im for im in png_frames(pet, f'{name}/props', alpha_cut=pet != CLAUDE)]
     steps = meta['steps']
     x0, y0 = meta['body_at']
+    today = bodies[0].size
     if xmas:
         bodies, pad = xmas_dress('claude', name, bodies, xmas_times([st[0] for st in steps], len(bodies), meta['step_ms']))
         x0, y0 = x0 - pad[0], y0 - pad[1]
@@ -621,8 +622,8 @@ def generate_claude_scene(prefix, name, levels, bias, pet=None, scenes=None, xma
         out.append(f'static const ht_pet_overlay_t {ov} = {{{ov}_frames,{ov}_loop,{ov}_at}};\n')
         ov_ref, obytes = '&' + ov, obytes + len(opal) * 2
     dx, dy = x0 - (466 - w) // 2, y0 - (233 - h // 2 + bias)
-    if name in ('work', 'build'):
-        dx, dy = mascot_centred(w, h, bias)
+    if name in ('work', 'build'):      # today's frame centred; a Christmas frame grown by its pompom keeps that place
+        dx, dy = xmas_moved(mascot_centred(*today, bias), today, (w, h), pad) if xmas else mascot_centred(w, h, bias)
     waves = 'NULL'
     if 'waves' in meta:
         wv = meta['waves']
@@ -1296,7 +1297,7 @@ def xmas_moved(d, today, size, pad):
 
 def xmas_dress(engine, scene, frames, times, z=1):
     """The look on a scene's frames (one size, RGBA): returns them dressed, all one size again, and how far that
-    grew each side (left, top, right, bottom). The chef's and the builder's frames never grow. Frames that today's
+    grew each side (left, top, right, bottom); the chef's and the builder's grow by their pompom. Frames that today's
     palette makes one (cell_frames stores them once) stay one, so the frame list keeps its length."""
     w, h = frames[0].size
     pixels = [x_pixels(f) for f in frames]
@@ -1332,12 +1333,10 @@ def xmas_dress(engine, scene, frames, times, z=1):
             done[key] = cv
         canvases.append(done[key])
     box = [XMAS_MARGIN, XMAS_MARGIN, XMAS_MARGIN + w, XMAS_MARGIN + h]
-    recoloured = engine == 'claude' and scene in ('work', 'build')
-    if not recoloured:                       # a recoloured hat's pompom may not lift the chef's frame: it is cut
-        for cv in done.values():
-            if cv.art:
-                box = [min(box[0], cv.art[0]), min(box[1], cv.art[1]), max(box[2], cv.art[2]), max(box[3], cv.art[3])]
-        box[0], box[1] = box[0] - (box[0] - XMAS_MARGIN) % z, box[1] - (box[1] - XMAS_MARGIN) % z
+    for cv in done.values():
+        if cv.art:
+            box = [min(box[0], cv.art[0]), min(box[1], cv.art[1]), max(box[2], cv.art[2]), max(box[3], cv.art[3])]
+    box[0], box[1] = box[0] - (box[0] - XMAS_MARGIN) % z, box[1] - (box[1] - XMAS_MARGIN) % z
     out, snowed = [], {}
     for cv, (t, period) in zip(canvases, times):
         if id(cv) not in snowed:

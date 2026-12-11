@@ -219,8 +219,7 @@ class ChristmasPets(unittest.TestCase):
                 pad = tuple(a - b for a, b in zip(origin(sc), origin(xs)))
                 # The pet stays where it is on the glass: the twin's frame only grows (room for the hat or the gift).
                 self.assertGreaterEqual(min(pad), 0, f'{where}: pad {pad}')
-                if (engine, slot) not in (('claude', 'working'), ('claude', 'working_alt')):
-                    self.assertGreater(pad[1], 0, f'{where}: no room above the pet for its Santa hat')
+                self.assertGreater(pad[1], 0, f'{where}: no room above the pet for its Santa hat or pompom')
                 self.assertGreaterEqual(xs['w'], sc['w'] + pad[0], where)
                 self.assertGreaterEqual(xs['h'], sc['h'] + pad[1], where)
                 for f in new:
@@ -288,20 +287,28 @@ class ChristmasPets(unittest.TestCase):
 
         for slot, is_hat in (('working', chef), ('working_alt', hard_hat)):
             sc, xs = scene(self.today, claude[slot]), scene(self.xmas, xclaude[slot])
-            # Same box, same place: nothing stacked above the hat.
-            self.assertEqual([sc[k] for k in ('w', 'h', 'dx', 'dy')], [xs[k] for k in ('w', 'h', 'dx', 'dy')], slot)
+            # The frame grows by the pompom alone: up, no wider, nothing stacked beside or below the hat.
+            pad = tuple(a - b for a, b in zip(origin(sc), origin(xs)))
+            self.assertEqual((xs['w'], xs['h'] - pad[1], pad[0]), (sc['w'], sc['h'], 0), slot)
             for k, (f, xf) in enumerate(zip(self.today.frames(sc['frames']), self.xmas.frames(xs['frames']))):
                 cols, rows, _, px = f
                 xpx = xf[3]
+
+                def at(i):                      # today's cell i in the Christmas frame
+                    return (i // cols + pad[1]) * cols + i % cols
                 hat = [i for i, p in enumerate(px) if p is not None and i // cols < rows // 2 and is_hat(p)]
                 self.assertGreater(len(hat), 200, f'{slot} {k}: no hat found')
-                santa = sum(xpx[i] in (RED, RED_D, WHITE) for i in hat)
+                santa = sum(xpx[at(i)] in (RED, RED_D, WHITE) for i in hat)
                 self.assertGreaterEqual(santa, 0.95 * len(hat), f'{slot} {k}: {santa} of {len(hat)} hat pixels Santa\'s')
                 top, x0, x1 = min(i // cols for i in hat), min(i % cols for i in hat), max(i % cols for i in hat)
                 reds = [i for i, p in enumerate(xpx) if p in (RED, RED_D)]
                 self.assertTrue(reds, f'{slot} {k}')
-                outside = [i for i in reds if i // cols < top or not x0 - 2 <= i % cols <= x1 + 2]
+                outside = [i for i in reds if i // cols < top + pad[1] or not x0 - 2 <= i % cols <= x1 + 2]
                 self.assertFalse(outside, f'{slot} {k}: red outside the hat at {[(i % cols, i // cols) for i in outside[:5]]}')
+                # Above the hat's top only the pompom: white, over the hat's middle.
+                above = [i for i, p in enumerate(xpx[:pad[1] * cols]) if p is not None]
+                self.assertTrue(above, f'{slot} {k}: nothing above the hat')
+                self.assertTrue(all(xpx[i] == WHITE and x0 <= i % cols <= x1 for i in above), f'{slot} {k}: above the hat')
 
     def test_no_white_shape_is_cut_by_the_frame_edge(self):
         """A pompom, brim or band is whole: a frame is cut to its ink, so one may touch the edge at a point of its
