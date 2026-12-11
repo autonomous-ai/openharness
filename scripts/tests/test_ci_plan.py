@@ -1576,6 +1576,47 @@ class SelectionTests(unittest.TestCase):
                 for e2e in ("linux-e2e", "dial-hosts"):
                     self.assertTrue(planner.reads(e2e, path), e2e)
 
+    def test_the_files_directories_list_harness_from_select_the_website_suite(self):
+        # website/scripts/listings.spec.ts checks the root's server.json, glama.json and the two marketplaces, and from
+        # each marketplace's plugin its manifests, MCP servers, logo and skill; agents-site.spec.ts reads server.json.
+        # The scan sees none of them (a root file's name has no folder; the rest are joined from parts).
+        full_checkout(self, ".claude-plugin/marketplace.json", ".cursor-plugin/marketplace.json")
+        marketplace = lambda name: json.loads((REPOSITORY / name / "marketplace.json").read_text())
+        cursor, claude = marketplace(".cursor-plugin"), marketplace(".claude-plugin")
+        sources = {posixpath.normpath(entry["source"]) for entry in cursor["plugins"]} | {
+            posixpath.normpath(claude["plugins"][0]["source"])}
+        self.assertEqual(sources, {"plugins/harness"})
+        logo = json.loads((REPOSITORY / "plugins/harness/.cursor-plugin/plugin.json").read_text())["logo"]
+        paths = ["server.json", "glama.json", ".cursor-plugin/marketplace.json", ".claude-plugin/marketplace.json",
+                 *(f"{source}/{name}" for source in sources
+                   for name in (".cursor-plugin/plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json",
+                                "mcp.json", ".mcp.json", posixpath.normpath(logo), "skills/harness/SKILL.md"))]
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertIn("website", planner.select([path])[0])
+                self.assertTrue(planner.reads("website", path))
+        # The plugin's other files stay the CLI's.
+        self.assertNotIn("website", planner.select(["plugins/harness/README.md"])[0])
+
+    # Tracked paths outside every component that no CI job reads: notes, research output and samples kept for people.
+    READ_BY_NO_JOB = ("LICENSE", "artifacts/", "output/", "samples/", "work/")
+
+    def test_every_root_path_is_placed(self):
+        # A file at the root, or in a root folder no component owns, runs every suite, is inert, selects the suites
+        # that read it or is read by no job: none falls to "outside every component" unseen, where a PR runs nothing
+        # for it. .github/ and scripts/ are the every-suite rule's own folders, placed by it and by reuse's extras.
+        tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=REPOSITORY, text=True).split("\0")
+        for path in (path for path in tracked if path and ("/" not in path or not planner.owners(path))):
+            if path.startswith((".github/", "scripts/")):
+                continue
+            with self.subTest(path=path):
+                self.assertTrue(planner.runs_every_suite(path) or planner.inert(path) or planner.select([path])[0]
+                                or any(planner.covers(entry, path) for entry in self.READ_BY_NO_JOB))
+        for entry in self.READ_BY_NO_JOB:
+            with self.subTest(entry=entry):
+                self.assertTrue(any(planner.covers(entry, path) for path in tracked))
+                self.assertFalse(planner.select([entry + "x" if entry.endswith("/") else entry])[0])
+
     def test_the_windows_installer_selects_the_pty_suite(self):
         # installer/'s model and steps are plain Rust that tests on Linux; pty-checks runs them (installer spec §4.1).
         for path in ("installer/src/model.rs", "installer/tests/entry-vectors.json", "installer/Cargo.lock"):
@@ -2341,7 +2382,7 @@ class GitPlanTests(unittest.TestCase):
                 "Makefile", "GNUmakefile", ".github/pull_request_template.md", ".github/assets/apps/x.png",
                 "scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py",
                 "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py", "scripts/tests/desktop_vm_fixture.py",
-                "cli/x.ts")
+                "cli/x.ts", ".gitattributes", ".gitmodules", "cli/.gitignore")
 
     def ci_files_base(self):
         """A base with ci.yml, what a run of every suite reads, and each of CI_FILES."""
@@ -2365,6 +2406,17 @@ class GitPlanTests(unittest.TestCase):
                      "scripts/e2e/x.sh", "Makefile", "GNUmakefile", "scripts/record-ci-validation.py"):
             with self.subTest(path=path):
                 self.assertEverySuite(self.ci_file_plan(path), path)
+
+    def test_a_change_to_a_root_git_file_runs_every_suite(self):
+        # Every job's checkout reads the root's Git files (line endings, what is ignored, the submodules); a nested one
+        # selects its folder's suites as any of its files does.
+        self.ci_files_base()
+        for path in (".gitattributes", ".gitmodules"):
+            with self.subTest(path=path):
+                self.assertEverySuite(self.ci_file_plan(path), path)
+        plan = self.ci_file_plan("cli/.gitignore")
+        self.assertEqual((set(plan["suites"]), plan["reasons"]), planner.select(["cli/.gitignore"]))
+        self.assertNotEqual(set(plan["suites"]), planner.SUITES)
 
     def test_a_mode_change_under_scripts_runs_every_suite(self):
         self.ci_files_base()
@@ -2416,7 +2468,7 @@ class GitPlanTests(unittest.TestCase):
     def test_what_runs_every_suite(self):
         # The planner compares paths exactly elsewhere: a case variant of the folders, the make files or the exceptions
         # runs every suite, by simple upper case too, where a dotless i matches an i.
-        dotless = "scr\u0131pts/x", ".g\u0131thub/workflows/x.yml", "makef\u0131le"
+        dotless = "scr\u0131pts/x", ".g\u0131thub/workflows/x.yml", "makef\u0131le", ".g\u0131tignore"
         for path, expected in {**dict.fromkeys(dotless, True),
                 "scripts/x": True, "scripts/e2e/ci-plan.py": True, "scripts/tests-old/x": True, "scripts/Tests/x": True,
                 "scripts/testsX/x": True, "scripts/tests": True, "Scripts/x": True, "Scripts/tests/x": True,
@@ -2426,7 +2478,11 @@ class GitPlanTests(unittest.TestCase):
                 "Makefile": True, "makefile": True, "MAKEFILE": True, "GNUmakefile": True, "os/Makefile": False,
                 ".github/workflows/x.yml": True, ".github/actions/a/action.yml": True,
                 ".GitHub/workflows/x.yml": True, ".github/Actions/a/action.yml": True, ".github-x/y": False,
-                ".github/pull_request_template.md": False, ".github/assets/x.png": False}.items():
+                ".github/pull_request_template.md": False, ".github/assets/x.png": False,
+                # The root's Git files, which every job's checkout reads; a nested one is its folder's.
+                ".gitattributes": True, ".gitignore": True, ".gitmodules": True, ".GITATTRIBUTES": True,
+                ".GitIgnore": True, ".GITMODULES": True, "cli/.gitignore": False, "samples/x/.gitattributes": False,
+                ".gitignore-x": False}.items():
             with self.subTest(path=path):
                 self.assertEqual(planner.runs_every_suite(path), expected)
 
@@ -2620,6 +2676,16 @@ class ReuseFixture(unittest.TestCase):
         main = self.branch(self.base, main_paths, "main")
         return passed, main, self.update(passed, main)
 
+    def without_case_variants(self):
+        """A base without the shared files a case variant could fold onto: a case-insensitive file system (macOS) would
+        write the variant into the existing file, under its existing name. It holds what a run of every suite reads:
+        linux-e2e, with no file of its own, runs the canary by its hints."""
+        self.git("checkout", "-q", "--detach", self.base)
+        self.git("rm", "-r", "-q", "Makefile", ".gitmodules", ".github", "scripts")
+        self.write(planner.LINUX_E2E_CANARY, "canary")
+        self.write("cli/ci-e2e-durations.json", json.dumps({"schema": 1, "defaultDurationMs": 60_000, "durationMs": {}}))
+        self.base = self.commit("no shared files")
+
     def assertRerunsAll(self, plan, reason):
         self.assertEqual(plan["reused"], {})
         self.assertEqual(plan["reuse"]["status"], "none")
@@ -2782,6 +2848,34 @@ class ReuseTests(ReuseFixture):
                 plan = self.plan(self.update(passed, main), main)
                 self.assertRerunsAll(plan, path)
                 self.assertEqual(plan["suites"], ["cross-read-scan", "desktop", "mobile"])
+
+    def test_a_main_change_that_runs_every_suite_reruns_every_component_by_that_rule(self):
+        # Reuse follows the rule that runs every suite on a PR, in any letter case, and names it: not the fallback for a
+        # path outside every component, which a path under a component's name would miss.
+        self.without_case_variants()
+        passed = self.branch(self.base, ["mobile/lib/app.dart"], "pr")
+        self.evidence.add(self.root, passed, {"mobile"}, run_id=11)
+        for index, path in enumerate(("makefile", "GNUmakefile", "MAKEFILE", "scripts/x", "Scripts/x",
+                                      ".GitHub/workflows/x.yml", ".github/Actions/a/action.yml", ".gitattributes",
+                                      ".GITIGNORE", ".gitmodules")):
+            with self.subTest(path=path):
+                main = self.branch(self.base, [path], f"main-{index}")
+                plan = self.plan(self.update(passed, main), main)
+                self.assertRerunsAll(plan, f"main changed {path} (a change that runs every suite)")
+                self.assertEqual(plan["suites"], ["cross-read-scan", "mobile"])
+
+    def test_a_pr_whose_own_change_is_shared_in_any_letter_case_never_reuses(self):
+        # PR CI runs the PR's own planner and workflows: a case variant is the same file on a runner that folds case.
+        # The rest of .github/ and scripts/, which keep their own selection, still count, in any letter case too.
+        self.without_case_variants()
+        main = self.branch(self.base, ["backend/src/app.ts"], "main")
+        for index, path in enumerate(("makefile", "GNUmakefile", "Scripts/x", ".GitHub/workflows/x.yml",
+                                      ".GITATTRIBUTES", ".gitignore", ".GITHUB/pull_request_template.md",
+                                      "SCRIPTS/ci-plan.py", "scripts/tests/test_x.py")):
+            with self.subTest(path=path):
+                passed = self.branch(self.base, ["mobile/lib/app.dart", path], f"pr-{index}")
+                self.evidence.add(self.root, passed, {"mobile"}, run_id=11 + index)
+                self.assertRerunsAll(self.plan(self.update(passed, main), main), f"this PR changes {path}")
 
     def test_a_pr_that_edits_the_planner_or_workflows_never_reuses(self):
         # The ci.yml edit runs every suite: linux-e2e, with no file of its own, runs the canary by its hints.
@@ -3127,6 +3221,21 @@ class VerifyReuseTests(ReuseFixture):
         with self.assertRaisesRegex(ValueError, "productUsage"):
             planner.verify_reuse(self.root, forged, main, self.evidence)
 
+    def test_a_pr_that_changes_a_shared_file_in_another_letter_case_cannot_have_reuse_accepted(self):
+        self.without_case_variants()
+        for index, path in enumerate(("GNUmakefile", ".GitHub/workflows/x.yml", ".gitattributes")):
+            with self.subTest(path=path):
+                _, main, head, receipt = self.reusing()
+                self.git("checkout", "-q", "--detach", head)
+                self.write(path, "the PR's own")
+                edited = self.commit("PR edits a shared file")
+                later = self.branch(main, [f"backend/src/other{index}.ts"], f"main-{index}")
+                merged = self.update(edited, later)
+                self.evidence.add(self.root, edited, {"mobile"}, run_id=21 + index)
+                forged = dict(receipt, source_sha=merged, reuse=dict(receipt["reuse"], passed_head=edited, main_parent=later))
+                with self.assertRaisesRegex(ValueError, re.escape(f"this PR changes {path}")):
+                    planner.verify_reuse(self.root, forged, later, self.evidence)
+
     def test_a_pr_that_edits_the_planner_cannot_have_reuse_accepted(self):
         _, main, head, receipt = self.reusing()
         self.git("checkout", "-q", "--detach", head)
@@ -3447,6 +3556,7 @@ class FullCheckoutTests(unittest.TestCase):
              "SelectionTests.test_every_windows_folder_spec_import_listed_is_one_only_the_list_selects",
              "SelectionTests.test_what_the_store_pipe_test_imports_is_listed",
              "SelectionTests.test_every_declared_input_exists",
+             "SelectionTests.test_the_files_directories_list_harness_from_select_the_website_suite",
              "SelectionTests.test_store_tools_files_are_its_own_exactly_when_store_checks_runs_or_reads_them",
              "CrossReadTests.test_every_cross_read_in_this_repository_is_declared",
              "CliNodeRangeTests.test_the_guard_reads_the_cli_engines_range",
