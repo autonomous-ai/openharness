@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config'
 import { coreGate } from './src/testing/coreGate.js'
 import { CoreGateReporter } from './src/testing/coreGateReporter.js'
 import { assertCoreSpecsCurrent } from './src/testing/coreSpecs.js'
-import { HangWatch } from './src/testing/hangWatch.js'
+import { HangWatch } from './src/testing/coreGateHangWatch.js'
 import base from './vitest.config.js'
 
 const cliDir = fileURLToPath(new URL('.', import.meta.url))

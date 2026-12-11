@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HangWatch, hangKillSet, listProcesses, NO_PROGRESS_MS, parseProcessTable, type HangWatchSystem, type ProcessRow } from './hangWatch.js'
+import { HangWatch, hangKillSet, listProcesses, NO_PROGRESS_MS, parseProcessTable, type HangWatchSystem, type ProcessRow } from './coreGateHangWatch.js'
 
 const posix = it.skipIf(process.platform === 'win32')
 const DAY = 24 * 60 * 60_000
