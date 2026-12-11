@@ -4,6 +4,7 @@ import { defineConfig } from 'vitest/config'
 import { coreGate } from './src/testing/coreGate.js'
 import { CoreGateReporter } from './src/testing/coreGateReporter.js'
 import { assertCoreSpecsCurrent } from './src/testing/coreSpecs.js'
+import { HangWatch } from './src/testing/coreGateHangWatch.js'
 import base from './vitest.config.js'
 
 const cliDir = fileURLToPath(new URL('.', import.meta.url))
@@ -23,8 +24,9 @@ export default defineConfig({
     ...base.test,
     include: ['src/core/**/*.spec.ts', 'src/services/**/*.spec.ts', ...specs],
     // `default` stays: its summary is the passed count a receipt reads. The gate's reporter writes only in onCoverage,
-    // which vitest calls before that summary, whatever the order here.
-    reporters: ['default', new CoreGateReporter(baseline, cliDir)],
+    // which vitest calls before that summary, whatever the order here. HangWatch ends a run that stopped making
+    // progress: a spec blocked in spawnSync held this gate 9 h, as a blocked worker stops vitest's own timers (#5251).
+    reporters: ['default', new CoreGateReporter(baseline, cliDir), new HangWatch()],
     coverage: {
       enabled: true,
       provider: 'v8',
