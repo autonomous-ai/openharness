@@ -1116,7 +1116,8 @@ export class CableSession {
 
   /** This port's welcome: true once it went out, false when the port closed first. Made at each open (tryOpen). */
   private welcomed = { done: Promise.resolve(false), settle: (_open: boolean) => {} }
-  /** Bumped at each welcome: a list stream that sees it move between rows stops (cut). */
+  /** Bumped at a welcome that can start the device's session over (the hello says which): a list stream that sees it
+   *  move between rows stops (cut). */
   private epoch = 0
   /** The send of each list kind waiting for its turn, not yet started. */
   private listSlots = new Map<string, { force: boolean; promise: Promise<void> }>()
@@ -1743,8 +1744,11 @@ export class CableSession {
         this.seqOn = isP4Board(str('board'))
         this.seq = 0
         this.summarySeqs.clear()
-        this.epoch++
         const mac = str('mac') ?? ''
+        // A welcome that can start the device's session over cuts a list in flight: any P4 board's, as a Pro rebooted with
+        // its port open greets as a keepalive and its session_up drops the list it was building, and any greeting anew. A
+        // round dial's keepalive keeps the list it builds (cable_client.c session_up), so one in flight there goes on.
+        if (this.seqOn || mac !== this.greetedMac || (str('fw') ?? '?') !== this.greetedFw) this.epoch++
         // Rule 1: every greeting is answered, but only an unfamiliar dial gets the full state.
         await this.send({
           t: 'welcome',
