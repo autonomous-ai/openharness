@@ -26,7 +26,8 @@ const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9])
 const OTHER = Buffer.from('not the photo')
 const PCM_1S = Buffer.alloc(32_000, 7)
 const PCM_5S = Buffer.alloc(5 * 32_000, 9)
-const MOCKUP_WORDS: Record<Exclude<EyeFailWhy, 'busy'>, string> = {
+// frame says noPhoto or noSound, by the ask's kind.
+const MOCKUP_WORDS: Record<Exclude<EyeFailWhy, 'busy' | 'frame'>, string> = {
   dark: 'Too dark. Turn on the bench light.',
   empty: 'Nothing in view. Ask a person to aim the Eye.',
   blurry: 'Blurry. Move the Eye closer.',
@@ -97,10 +98,10 @@ function frame(id: string, bytes = JPEG, sha256 = sha(bytes)): void {
   queue.heard({ t: 'eye.frame.end', ask: id })
 }
 
-function sound(id: string, bytes: Buffer): void {
-  queue.heard({ t: 'eye.sound.begin', ask: id, bytes: bytes.length, sha256: sha(bytes), rate: 16000, bits: 16, ch: 1 })
+function sound(id: string, bytes: Buffer, sha256 = sha(bytes)): void {
+  queue.heard({ t: 'eye.sound.begin', ask: id, bytes: bytes.length, rate: 16000, bits: 16, ch: 1 })
   queue.data('pcm', bytes)
-  queue.heard({ t: 'eye.sound.end', ask: id })
+  queue.heard({ t: 'eye.sound.end', ask: id, sha256 })
 }
 
 beforeEach(() => {
@@ -338,7 +339,7 @@ describe('the Eye line', () => {
     expect(fewer.c.dones).toEqual([{ done: 4, why: EYE_WHY.noPhoto }])
 
     const other = ask(3)
-    queue.heard({ t: 'eye.sound.begin', ask: askId(3), bytes: PCM_1S.length, sha256: sha(PCM_1S), rate: 16000, bits: 16, ch: 1 })
+    queue.heard({ t: 'eye.sound.begin', ask: askId(3), bytes: PCM_1S.length, rate: 16000, bits: 16, ch: 1 })
     expect(other.c.dones).toEqual([{ done: 4, why: EYE_WHY.noPhoto }])
 
     expect(writes).toBe(0)
@@ -351,13 +352,37 @@ describe('the Eye line', () => {
     let n = 0
     for (const bytes of [31_998, 32_001, 5 * 32_000 + 2]) {
       const one = ask(++n, { kind: 'listen', secs: 5 })
-      queue.heard({ t: 'eye.sound.begin', ask: askId(n), bytes, sha256: sha(PCM_1S), rate: 16000, bits: 16, ch: 1 })
+      queue.heard({ t: 'eye.sound.begin', ask: askId(n), bytes, rate: 16000, bits: 16, ch: 1 })
       expect(one.c.dones).toEqual([{ done: 4, why: 'No sound came through. Ask again.' }])
     }
     const whole = ask(++n, { kind: 'listen', secs: 5 })
     sound(askId(n), PCM_5S)
     expect(whole.c.dones).toEqual([{ done: 0, path: written[0] }])
     expect(outcomes()).toEqual(['fail-frame', 'fail-frame', 'fail-frame', 'sent'])
+  })
+
+  it("a sound is checked against the sha256 its eye.sound.end carries", () => {
+    ready()
+    const wrong = ask(1, { kind: 'listen', secs: 1 })
+    sound(askId(1), PCM_1S, sha(OTHER))
+    expect(wrong.c.dones).toEqual([{ done: 4, why: EYE_WHY.noSound }])
+    expect(written).toEqual([])
+
+    const right = ask(2, { kind: 'listen', secs: 1 })
+    sound(askId(2), PCM_1S)
+    expect(right.c.dones).toEqual([{ done: 0, path: written[0] }])
+    expect(outcomes()).toEqual(['fail-frame', 'sent'])
+  })
+
+  it('eye.fail frame is exit 4, fail-frame, with no photo or no sound', () => {
+    ready()
+    const look = ask(1)
+    fail(askId(1), 'frame')
+    const listen = ask(2, { kind: 'listen', secs: 5 })
+    fail(askId(2), 'frame')
+    expect(look.c.dones).toEqual([{ done: 4, why: EYE_WHY.noPhoto }])
+    expect(listen.c.dones).toEqual([{ done: 4, why: EYE_WHY.noSound }])
+    expect(outcomes()).toEqual(['fail-frame', 'fail-frame'])
   })
 
   it('each eye.fail gives its words', () => {
