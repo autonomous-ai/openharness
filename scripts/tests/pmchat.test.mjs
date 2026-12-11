@@ -35,10 +35,10 @@ function waitFor(cond, what, ms = 5000) {
     waiters.add(check);
   });
 }
-function publishRaw(topic, body) {
+function publishRaw(topic, body, time = Math.floor(Date.now() / 1000)) {
   const ev = {
     id: randomBytes(9).toString('base64url').replace(/[-_]/g, 'x').slice(0, 12),
-    time: Math.floor(Date.now() / 1000), event: 'message', topic, message: body,
+    time, event: 'message', topic, message: body,
   };
   const st = topicState(topic);
   st.messages.push(ev);
@@ -57,8 +57,10 @@ function since(messages, s) {
     return messages.filter((m) => m.time >= Math.floor(Date.now() / 1000) - secs);
   }
   if (/^\d+$/.test(s)) return messages.filter((m) => m.time >= Number(s));
-  const i = messages.findIndex((m) => m.id === s);
-  return i < 0 ? messages : messages.slice(i + 1);
+  // ntfy keeps a message's time in whole seconds and answers since=<id> from that time: the message itself and every
+  // other one of the same second come back again, after it or before it.
+  const at = messages.find((m) => m.id === s);
+  return at ? messages.filter((m) => m.time >= at.time) : messages;
 }
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -279,6 +281,27 @@ test('listen --once exits after the first message to me; the next --once resumes
     await waitFor(() => l.exited !== null, 'second listener exits');
     assert.equal(l.exited, 0);
     assert.deepEqual(l.lines, ['[pm → all] second']);
+  } finally { await l.stop(); }
+});
+
+test('listen --once: two messages of the same second each come once, then it waits', async () => {
+  const me = await member();
+  let l = listen(me, 's1', '--once');
+  await waitFor(() => subs(topic) >= 1, 'subscriber');
+  const second = Math.floor(Date.now() / 1000);
+  publishRaw(topic, seal(key, { v: 1, from: 'pm', to: 's1', text: 'one', ts: Date.now() }), second);
+  publishRaw(topic, seal(key, { v: 1, from: 'pm', to: 's1', text: 'two', ts: Date.now() }), second);
+  await waitFor(() => l.exited !== null, 'first exits');
+  const seen = [...l.lines];
+  l = listen(me, 's1', '--once');
+  await waitFor(() => l.exited !== null, 'second exits');
+  seen.push(...l.lines);
+  assert.deepEqual(seen, ['[pm → s1] one', '[pm → s1] two']);
+  l = listen(me, 's1', '--once');
+  try {
+    await waitFor(() => subs(topic) >= 1, 'third subscribes');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(l.exited, null, `third printed ${JSON.stringify(l.lines)}`);
   } finally { await l.stop(); }
 });
 
