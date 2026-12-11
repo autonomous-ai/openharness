@@ -5,9 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "core/eye_machine.h"
-
-typedef void (*eye_post_fn)(const eye_event_t *ev);   // the app's queue post
+#include "core/eye_post.h"
 
 // UART0 at CONFIG_ESP_CONSOLE_UART_BAUDRATE, RX 16 KiB, TX 16 KiB; then ESP_LOG is framed and the reader runs, posting
 // one event per host frame (eye_route). Call it once, before any other eye_link call.

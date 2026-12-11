@@ -3,14 +3,11 @@
 
 #include <stdint.h>
 
-#include "core/eye_machine.h"
+#include "core/eye_post.h"
 
 // The ES7243E's PGA step, 3 dB each (0..14; 10 is 30 dB): the gain #5153's probe heard the Pro's beep with at 0.5 m.
 // Set on the bench (Task 20).
 #define EYE_MIC_GAIN 10
-
-// The app's queue post. The same type as eye_camera.h's: C11 allows the repeat, so each device part stands alone.
-typedef void (*eye_post_fn)(const eye_event_t *ev);
 
 // After eye_board_boot (its I2C bus). Sets up I2S0 and the mic's task; nothing records until eye_mic_start.
 void eye_mic_init(eye_post_fn post);
