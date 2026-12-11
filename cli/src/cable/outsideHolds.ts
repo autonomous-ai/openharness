@@ -131,7 +131,8 @@ export class OutsideHolds {
 
   private async deliver(hold: Hold, agent: HostAgent): Promise<void> {
     this.sending.set(hold.agentId, hold)
-    const done = this.deps.sending?.({ agent, source: hold.source }, hold.what ?? 'plain')
+    // The mark is the core's: a throw there neither stops the words nor leaves them under way for good.
+    const done = this.guard(() => this.deps.sending?.({ agent, source: hold.source }, hold.what ?? 'plain'))
     let sent: SendResult
     try {
       sent = await hold.source.send!(agent, hold.text, hold.what)
@@ -139,7 +140,8 @@ export class OutsideHolds {
       // It may have reached the agent: never sent again.
       sent = { ok: false, reason: `${hold.name} did not answer.` }
     } finally {
-      done?.()
+      // Ended while still under way: a change its end tells sends nothing more.
+      this.guard(() => done?.())
       this.sending.delete(hold.agentId)
     }
     if (sent.ok) {
@@ -191,10 +193,16 @@ export class OutsideHolds {
 
   /** Tells the device, whatever its toast does: a throw there neither keeps nor loses a hold. */
   private say(tell: DeviceTell | undefined, text: string): void {
+    this.guard(() => tell?.say(text))
+  }
+
+  /** Runs what is not the holds' own; a throw is logged and stops there. */
+  private guard<T>(run: () => T): T | undefined {
     try {
-      tell?.say(text)
+      return run()
     } catch (error) {
       this.failed(error)
+      return undefined
     }
   }
 
