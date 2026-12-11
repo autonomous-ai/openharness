@@ -12,7 +12,7 @@ folder per agent, and yours can join them.
 - Every supported agent process under a configured terminal backend shows up as one agent you can talk to from the browser.
 - Turns, tool calls, todo lists and sub-agents stream out as they happen.
 - The browser channel is end-to-end encrypted (see `src/lib/e2ee/`).
-- One self-contained bundle with no Node native dependencies. Node ≥ 20 plus tmux is required.
+- One self-contained bundle with no Node native dependencies. Node 22.15 to 26 plus tmux is required.
 
 ## Supported platforms
 
@@ -22,7 +22,7 @@ native module to compile — the same `cli.js` runs everywhere.
 
 | Requirement | Notes |
 |---|---|
-| **Node ≥ 20** | On Ubuntu the distro `nodejs` package is too old (24.04 ships 18.19, 22.04 ships 12.22). Install from [NodeSource](https://github.com/nodesource/distributions) or `nvm install 20`. |
+| **Node 22.15 to 26** | `cli/package.json`'s `engines.node`. On Ubuntu the distro `nodejs` package is too old (24.04 ships 18.19, 22.04 ships 12.22). Install from [NodeSource](https://github.com/nodesource/distributions) or `nvm install 24`. |
 | **tmux** | How agents are discovered. Not preinstalled on Ubuntu Server: `sudo apt install tmux`. |
 | **`sqlite3` CLI** | Only for the store-backed engines (`opencode`, `kilo`, `hermes`, `devin`), which keep conversations in SQLite instead of a transcript file. Present by default on macOS, **not** on Ubuntu: `sudo apt install sqlite3`. Every other engine works without it, and the daemon says so at startup if it is missing. |
 

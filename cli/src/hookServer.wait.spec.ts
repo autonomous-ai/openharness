@@ -99,7 +99,10 @@ async function start(overrides: Partial<HookServerHandlers> = {}, hookWait?: Par
         let data = ''
         response.setEncoding('utf8')
         response.on('data', chunk => { data += chunk })
-        response.on('end', () => resolve({ status: response.statusCode!, body: JSON.parse(data) as unknown }))
+        // A reply that is not JSON fails this post, as fetch's json() did, not the process.
+        response.on('end', () => {
+          try { resolve({ status: response.statusCode!, body: JSON.parse(data) as unknown }) } catch (error) { reject(error) }
+        })
         response.on('error', reject)
       })
       request.on('error', reject)
