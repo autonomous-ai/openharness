@@ -89,6 +89,8 @@ describe('the Eye\'s words', () => {
       { t: 'eye.fail', ask: ASK, why: 'dark' },
       { t: 'eye.fail', ask: ASK, why: 'busy' },
       { t: 'eye.state', lens: 'covered', aimed: false, on: true },
+      // The camera has no power at rest: before the first look or Aim the Eye has not seen the lens.
+      { t: 'eye.state', lens: 'unknown', aimed: false, on: true },
     ]
     for (const message of good) expect(readEyeMessage(json(message))).toEqual(message)
     // `caps` is the Eye's to add to; the host reads no field it does not use, and hands none on.
@@ -115,6 +117,7 @@ describe('the Eye\'s words', () => {
       { t: 'eye.answer', ask: ASK, allow: false },
       { t: 'eye.fail', ask: ASK, why: 'other' },
       { t: 'eye.state', lens: 'clear', aimed: 1, on: true },
+      { t: 'eye.state', lens: 'dirty', aimed: false, on: true },
       { t: 'eye.frame.end' },
       { t: 'hello', product: 'eye', fw: '0.1.0', proto: 1 },
       { ...hello, boot: -1 },
