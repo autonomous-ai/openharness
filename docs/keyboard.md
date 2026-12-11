@@ -30,7 +30,9 @@ The defaults, in the workspace:
 | ⌃⌘S | Harness Store |
 | ⌘M | Machines — connect another computer or set this computer's password |
 | ⌘I | Models — subscriptions, local models, shared models, and APIs |
-| ⇧⌘L | Layout palette |
+| ⇧⌘L | Layout palette: grid shapes and List. ⇧⌘L again steps it; a card's digit (1–7) applies |
+| In List: ⌘↑ ⌘↓ · ⌘K ⌘J / Alt+↑ Alt+↓ · Alt+K Alt+J (Linux) / Alt+↑ Alt+↓ · Ctrl+Shift+K Ctrl+Shift+J (Windows) | Select the previous · next row, wrapping. While zoomed, the zoom follows |
+| In List: ⇧⌘↑ ⇧⌘↓ / Alt+Shift+↑ Alt+Shift+↓ (Linux, Windows) | Move the selected row up · down, stopping at the ends |
 | ⌘F · ⌘G · ⇧⌘G | Find in terminal · next · previous match |
 | ⇧⌘F / Ctrl+Alt+F (Linux) / Alt+Shift+F (browser) | Toggle inactive pane shading. Off by default; also available in Appearance → Workspace |
 | ⇧⌘I | Harnesses needing input |
@@ -47,6 +49,10 @@ Cmd-P opens an empty search field. Cmd-O inserts an editable `#` for projects.
 Type `&` to choose a different agent for the focused harness. The pane header's agent name opens the same picker. Switching saves the old session, keeps the project and pane in place, and hands off to agents that accept an initial message (OpenCode, Codex, Claude Code and Hermes). Harness writes a handoff record to `.harness/handoff/` in the project, kept out of git: your requests, the last answer, git state, the commands already run, and a readable transcript, with secrets redacted. The new agent is asked to read it and wait for you. A fork that has not answered yet hands off the conversation it was forked from, up to the fork. If the record cannot be written, it gets your recent requests and saved answers instead. When there is nothing to hand off, a notice says the new agent started without history. The original session remains saved.
 Delete the prefix to return to harness search. These fields use a thin caret and
 no separate prompt character.
+
+In List, ⌘← and ⌘→ (Alt+← and Alt+→ on Linux and Windows) walk the shown pane, its viewers, then the rail;
+they never switch rows. A focused text field (a composer, Find) keeps its own ⌘arrows. Split and divider resizing are
+off in List, and zoom hides the column.
 
 Use **⌘R / ⌘D** or **File → Split Right / Split Down** to open the pane picker. The split is applied after choosing or creating a harness; Escape leaves the layout unchanged. A pane header reveals its `x` close action on hover; **⇧⌘W** closes the focused pane and **⌘W** closes the tab.
 
