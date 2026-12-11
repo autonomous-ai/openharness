@@ -286,17 +286,17 @@ void main() {
   testWidgets('down moves a ROW of the strip, not one along it', (
     tester,
   ) async {
-    // Six shapes form two rows of three, so down from the first lands on the
-    // fourth — the one drawn underneath it. Reported from the desk: it used to
-    // walk sideways, which is worse than a key that waits.
+    // Six shapes and List form a row of four over three, so down from the
+    // first lands on the fifth — the one drawn underneath it. Reported from the
+    // desk: it used to walk sideways, which is worse than a key that waits.
     final notifier = await _open(tester, panes: 3);
-    final choices = PanePreset.forCount(3);
+    final choices = _cards(3);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
 
-    expect(notifier.presetFor(3), choices[3]);
+    expect(notifier.presetFor(3), choices[4]);
   });
 
   testWidgets('the strip comes round at both ends', (tester) async {

@@ -287,8 +287,13 @@ enum PanePreset {
     return _legacyIds[id];
   }
 
+  /// The Layout palette's cards: the grid shapes, then List.
+  static List<PanePreset> paletteFor(int count) =>
+      count < 2 ? const [] : [...forCount(count), PanePreset.list];
+
   /// At most six useful shapes. Balanced grids that resolve to the same
-  /// rectangles at a particular count are offered only once.
+  /// rectangles at a particular count are offered only once. The palette adds
+  /// List after them ([paletteFor]), which is why there are at most six.
   static List<PanePreset> forCount(int count) {
     if (count < 2) return const [];
     return _choices.putIfAbsent(count, () {
