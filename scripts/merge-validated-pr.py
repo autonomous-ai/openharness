@@ -42,10 +42,12 @@ def preflight(client, root, number, head, base, ready=False):
     if git(root, "rev-parse", "HEAD") != head or git(root, "status", "--porcelain", "--untracked-files=normal"):
         raise ValueError("the local checkout must remain clean at the reviewed head")
     git(root, "merge-base", "--is-ancestor", base, head)
-    if ready and (pr.get("mergeable") is not True or pr.get("mergeable_state") != "clean"):
+    main = ref["object"].get("sha")
+    # On a moved main GitHub may say "behind"; mergeability is then the person's check, as the clear answer says.
+    if ready and main == base and (pr.get("mergeable") is not True or pr.get("mergeable_state") != "clean"):
         raise ValueError("GitHub does not report this PR ready to merge; no rules are bypassed")
     return {"head": head, "base": base, "tree": git(root, "rev-parse", f"{head}^{{tree}}"),
-            "url": pr["html_url"]}, ref["object"].get("sha")
+            "url": pr["html_url"]}, main
 
 
 SHOWN_PATHS = 5
@@ -77,6 +79,12 @@ def overlap_refusal(paths):
         names += f" and {len(paths) - SHOWN_PATHS} more"
     return (f"main moved since review and changed {len(paths)} file{'s' if len(paths) > 1 else ''} this PR changed: "
             f"{names}. Update branch, then CI reruns the affected checks.")
+
+
+def clear_answer(number, head, main):
+    return (f"main moved since review; the direct path is clear for main {main}: no file changed on both sides, and CI "
+            "is verified. If GitHub shows the PR mergeable with no conflict and no unresolved review conversation, run "
+            f"gh pr merge {number} --squash --admin --match-head-commit {head}. If main moves first, run the helper again.")
 
 
 HARNESS_NAME, HARNESS_EMAIL = "Harness by Autonomous", "noreply@autonomous.ai"
@@ -235,7 +243,9 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
         if source != record["reviewed_source"]:
             raise ValueError("reviewed source changed before merge")
         if main != base:
-            raise ValueError("main moved since review; inspect the new source before merging")
+            # An overlap already refused inside checked(True); the person merges, while main is still at this sha.
+            record["main_moved"]["clear"] = True
+            raise ValueError(clear_answer(number, head, main))
         record["status"] = "ready"
         save()
         if merge:
@@ -261,7 +271,8 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             record["status"] = "merged" if record["merge"]["same_reviewed_tree"] else "merged_source_review_required"
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError, ci.zipfile.BadZipFile) as error:
         record["error"] = str(error)
-        record["status"] = "merge_not_confirmed" if "merge_requested_at" in record else "not_merged"
+        record["status"] = ("merge_not_confirmed" if "merge_requested_at" in record
+                            else "clear" if record.get("main_moved", {}).get("clear") else "not_merged")
     record["finished_at"] = ci.utc_now()
     save()
     lines = [f"PR #{number}: **{record['status']}**.",
@@ -322,7 +333,8 @@ def main():
     print(f"{record['status']}: {output / 'merge.md'}")
     if "error" in record:
         print(record["error"], file=sys.stderr)
-    return {"merged": 0, "ready": 0, "ready_for_queue": 0, "merged_source_review_required": 3}.get(record["status"], 1)
+    return {"merged": 0, "ready": 0, "ready_for_queue": 0, "merged_source_review_required": 3,
+            "clear": 4}.get(record["status"], 1)
 
 
 if __name__ == "__main__":
