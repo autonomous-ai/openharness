@@ -131,7 +131,7 @@ Exit 4's words (the approved mockup's Errors):
 
 | Why | Words |
 |---|---|
-| `dark` | `Too dark. Turn on the bench light.` |
+| `dark` | `Too dark. Turn on a light.` |
 | `empty` | `Nothing in view. Ask a person to aim the Eye.` |
 | `blurry` | `Blurry. Move the Eye closer.` |
 | `covered` | `Lens covered. Ask a person to uncover it.` |
@@ -146,21 +146,12 @@ Eye is busy. Ask again.`, and nothing is sent.
 
 ### Who is asking
 
-As `harness device notify` does it, with one way and no new query of the core:
-- The command sends its engine's session id from its own environment (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`,
-  read as `devices/notice.ts` `noticeCaller` reads them).
-- The eye module finds that session among the agents the core already gives the devices process (the `view` query of
-  `core/devicesLink.ts`, as `services/devices.ts` maps a notice).
-- That agent's name, as the daemon names it, and its engine give what the Eye shows. A two-entry map in the eye module
-  gives each engine's name and lab: `claude` is Claude Code (Anthropic), `codex` is Codex (OpenAI). The agent never
-  types a name.
-- A session the daemon does not know, or any other engine, gets exit 5: `Run it in a Harness agent.` (Other engines are
-  out of M2.)
-
-`harness browser`'s pid-chain check is not used: the devices process cannot ask the core for it (`agent_of_pane` is not
-among `devicesLink`'s queries), and adding it would be a line in the core. Per fact 1, both are self-reported anyway: an
-agent that sets another's session id is named as that one. The file still reaches only the process that asked, because
-its path goes back only on the stream that made the ask, never by name. The person sees the claimed name.
+By its pane, as `harness browser` finds its agent, for every engine Harness runs: the command sends its pane and
+parents, the core names the agent on that pane (`agent_of_pane`), and the Eye shows that agent's name with its engine
+and lab from Harness's own list. The session path M2 used is gone. How, and the refusals, are in
+[#5214's spec](2026-12-11-eye-every-engine-design.md). Fact 1 still holds: the parents are the client's own list. The
+file still reaches only the process that asked, because its path goes back only on the stream that made the ask, never
+by name.
 
 ### What the person sees and controls
 

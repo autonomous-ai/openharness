@@ -20,6 +20,9 @@ export const EYE_IMAGE_MAX_BYTES = 256 * 1024
 export const EYE_PCM_BYTES_PER_S = 32_000
 /** The listener's keyed limit: the line's 5, and one more that the module itself refuses as busy. */
 export const EYE_ASK_STREAMS = 6
+/** The command's parents it sends, nearest first: the pane's own process is among the first few, so the cut keeps
+ *  the proof, and a wrapper chain deeper than this (npx, a sandbox launcher) still fits one body. */
+export const EYE_ANCESTORS_MAX = 32
 
 export type EyeKind = 'look' | 'listen'
 // frame: a Himax that will not start, or an image over the bound.
@@ -62,7 +65,7 @@ export interface EyeActivity { at: number; agent: string; lab: string; kind: Eye
  *  frame, which says noPhoto or noSound. */
 export const EYE_WHY = {
   // exit 4, the approved mockup's words
-  dark: 'Too dark. Turn on the bench light.',
+  dark: 'Too dark. Turn on a light.',
   empty: 'Nothing in view. Ask a person to aim the Eye.',
   blurry: 'Blurry. Move the Eye closer.',
   covered: 'Lens covered. Ask a person to uncover it.',
@@ -72,6 +75,8 @@ export const EYE_WHY = {
   // exit 5
   noEye: 'No Eye on this computer.',
   notAgent: 'Run it in a Harness agent.',
+  guest: "The Eye is for this computer's own agents.",
+  unnamed: "The Eye can't name this engine.",
   update: 'Update Harness.',
   // exit 6
   lineFull: 'The Eye is busy: 4 in line.',
