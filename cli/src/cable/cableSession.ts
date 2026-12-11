@@ -960,7 +960,7 @@ export class CableSession {
   /** The list it was last sent, its ages left out (recentsKey), and when, by performance.now(). */
   private lastRecentsKey = ''
   private recentsAt = -Infinity
-  /** `hello.clock` is `v1` (a Pro): it is sent the computer's time at the greeting, every CLOCK_EVERY_MS, and when the
+  /** `hello.clock` is `v1` (a Pro, or a round dial since #5142): it is sent the computer's time at the greeting, every CLOCK_EVERY_MS, and when the
    *  offset changes. When it was last sent, by Date.now(), and the offset it carried. */
   private clockOn = false
   private clockAt = -Infinity
