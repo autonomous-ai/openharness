@@ -489,6 +489,40 @@ class MergeTests(unittest.TestCase):
                                                             overlapping_components=0, clear=True))
                 self.assertIn("**clear**", (self.output / "merge.md").read_text())
 
+    def test_a_moved_main_gets_no_clear_unless_github_reports_the_pr_mergeable(self):
+        main = self.main_commit({"docs/other.md": "x\n"})
+        cases = [(True, "blocked", "true"), (True, "dirty", "true"), (True, "unstable", "true"), (True, "unknown", "true"),
+                 (True, "has_hooks", "true"), (False, "behind", "false"), (None, "clean", "null"),
+                 (True, None, "true"), (True, "Bad`state", "true")]
+        for mergeable, state, shown in cases:
+            with self.subTest(mergeable=mergeable, state=state):
+                self.client = FakeClient(self)
+                self.client.actual_base = main
+                self.client.pr.update(mergeable=mergeable, mergeable_state=state)
+                self.output = self.output.with_name(f"mergeable-{shown}-{state}")
+                result = self.finish(automatic=True)
+                self.assertEqual(result["status"], "not_merged")
+                expected = {None: "null", "Bad`state": "unreadable"}.get(state, state)
+                self.assertIn(f"GitHub reports mergeable_state {expected}, mergeable {shown}", result["error"])
+                self.assertNotIn("clear", result["error"])
+                self.assertEqual(result["pr_evidence"]["source_sha"], self.head)  # read at the final check, after CI
+                self.assertIs(result["main_moved"]["clear"], False)
+                self.assertEqual(self.client.writes, [])
+
+    def test_mergeability_at_the_final_check_is_read_fresh_on_a_moved_main(self):
+        self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        original = merger.preflight
+
+        def conflicted(*args, **kwargs):
+            if kwargs.get("ready"):
+                self.client.pr["mergeable_state"] = "dirty"
+            return original(*args, **kwargs)
+        self.patch(merger, "preflight", side_effect=conflicted)
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("mergeable_state dirty", result["error"])
+        self.assertEqual(self.client.writes, [])
+
     def test_no_overlap_but_failed_or_missing_ci_is_refused_without_clear(self):
         main = self.main_commit({"docs/other.md": "x\n"})
         for name in ["failed", "missing"]:
