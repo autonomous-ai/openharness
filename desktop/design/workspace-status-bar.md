@@ -313,8 +313,8 @@ harness is shared, the button reads `● Sharing · N`, N the people invited, or
 `● Sharing` for a public link or a private one with nobody invited yet. It is a
 status then, not the bar's filled action: the bar's own surface and text color,
 with the dot in the accent. The count comes from the share state the pane marks
-read (`HarnessShareStatus`), asked once per harness the owner focuses; the
-label and tooltip add how it is shared. A click still opens Share. Native macOS
+read (`HarnessShareStatus`), asked as the owner focuses a harness and as its
+computer comes back; the label and tooltip add how it is shared. A click still opens Share. Native macOS
 and Flutter use the same command, text, labels, resolved colors, and
 availability. [Both states](../test/goldens/elements/share-button-dark.png).
 
