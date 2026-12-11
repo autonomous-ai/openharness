@@ -1989,7 +1989,8 @@ static void card_up(void) {
 }
 
 static void nav_test_need_actions_are_hits(void) {
-    static const pod_action_t hits[] = {POD_A_NEED, POD_A_NEED_ASIDE, POD_A_NEED_REPLY, POD_A_NEED_CLARIFY, POD_A_NEED_OPEN, POD_A_NEED_BAND};
+    static const pod_action_t hits[] = {POD_A_NEED, POD_A_NEED_ASIDE, POD_A_NEED_IGNORE, POD_A_NEED_REPLY,
+                                        POD_A_NEED_CLARIFY, POD_A_NEED_OPEN, POD_A_NEED_BAND};
     static pod_model_t m0;
     static pod_nav_t n0;
     for (size_t i = 0; i < sizeof hits / sizeof hits[0]; i++) {
