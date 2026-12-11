@@ -35,7 +35,7 @@
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
-FLASHER_VERSION="1.3.1"
+FLASHER_VERSION="1.3.2"
 
 # --- Where things live (all overridable; names match scripts/upload-firmware.sh) ---
 GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"

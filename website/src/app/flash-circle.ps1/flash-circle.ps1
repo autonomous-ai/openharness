@@ -33,7 +33,7 @@ function EnvOr([string]$Name, [string]$Default) {
   if ($value) { $value } else { $Default }
 }
 
-$FLASHER_VERSION = '1.3.1'
+$FLASHER_VERSION = '1.3.2'
 
 # --- Where things live (all overridable; names match scripts/upload-firmware.sh and flash-circle.sh) ---
 $GCS_BUCKET = EnvOr 'GCS_BUCKET' 's3-autonomous-upgrade-3'
