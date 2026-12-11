@@ -247,17 +247,21 @@ class RunnerTests(unittest.TestCase):
         shutil.copy(SCRIPTS / "verify-cli-test-shards.py", self.root / "scripts")
         (self.root / "scripts/json.py").write_text("open(__file__ + '.imported', 'w').close()\n")
         (self.tests / "test_x.py").write_text(textwrap.dedent("""\
+            import os
             import sys
             import unittest
 
             LOADED = "json" in sys.modules
             import json
 
+            HERE = os.path.dirname(os.path.realpath(__file__))
+
 
             class Tests(unittest.TestCase):
                 def test_reads(self):
                     self.assertFalse(LOADED)
                     self.assertEqual(json.loads("[1]"), [1])
+                    self.assertEqual([path for path in sys.path if os.path.realpath(path) == HERE], [sys.path[-1]])
             """))
 
     def python(self, *args, cwd):
@@ -292,6 +296,37 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stderr)
         self.assertIn("test_renamed", run.stderr)
         self.assertIn("FAILED (errors=1)", run.stderr)
+
+    def assertRefused(self, run, why):
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn(f"import only the standard library and their own named modules; {why}", run.stderr)
+        self.assertNotIn("Ran ", run.stderr)
+
+    def test_the_runner_runs_only_isolated(self):
+        self.assertRefused(self.python("run_tests.py", "-v", "test_x.Tests.test_reads", cwd=self.tests),
+                           "run it as python3 -I")
+
+    def test_the_runner_discovers_its_own_folder_alone(self):
+        for args, cwd in ((("discover", "-s", "."), self.tests), ((), self.tests),
+                          (("discover", "-s", "scripts/tests"), self.root)):
+            with self.subTest(args=args):
+                run = self.python("-I", RUNNER if cwd == self.root else "run_tests.py", *args, cwd=cwd)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn("Ran 1 test", run.stderr)
+        for args in (("discover", "-s", "scripts/tests", "-t", "scripts"),
+                     ("discover", "-s", "scripts/tests", "-t", "scripts/tests"), ("discover", "-s", "scripts"),
+                     ("discover", "scripts"), ("discover",), ("discover", "-s", "json"), ("-v",)):
+            with self.subTest(args=args):
+                self.assertRefused(self.python("-I", RUNNER, *args, cwd=self.root),
+                                   "it discovers its own folder alone, with no -t")
+
+    def test_the_runner_keeps_its_folder_after_the_standard_library(self):
+        (self.root / "link").symlink_to(self.root, target_is_directory=True)
+        for runner, start in ((f"link/{RUNNER}", "scripts/tests"), (RUNNER, "link/scripts/tests")):
+            with self.subTest(runner=runner, start=start):
+                run = self.python("-I", runner, "discover", "-s", start, "-p", "test_x.py", "-v", cwd=self.root)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn("Ran 1 test", run.stderr)
 
     def test_the_runner_runs_only_beside_its_tests_and_named_fixtures(self):
         (self.tests / "__pycache__").mkdir()
