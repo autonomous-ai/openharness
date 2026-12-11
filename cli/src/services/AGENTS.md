@@ -234,7 +234,8 @@ master too old to run it starts it beside itself, still in its own process (`src
   the Notifications setting, `orcaFront`, the terminals of the worktree on Orca's screen from Orca's Harness
   Device plugin, taken only while its `dial` stream is open (src/services/devices.ts), and `harness eye`'s `eyeAsk`,
   a stream keyed by the command's id (at most 6) that waits in the Eye's line for its photo or sound, and `eyeShow`, its
-  line on the Eye's screen, both the Eye's module's (src/cable/eye/eye.ts), made only where there is a listener. What
+  line on the Eye's screen, both the Eye's module's (src/cable/eye/eye.ts), made only where there is a listener, and
+  its port opened only once the listener has. What
   the windows on this computer see of the Eye (its state and Activity: who asked, their lab, when, the outcome) is
   `eye` in the dial's status, `dial_status.eye`, from the first hello on; never in the device list
   (`harness_devices_list`, `harness_devices_changed`), which the owner's other computers and the phone read, nor a
