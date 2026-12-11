@@ -1215,8 +1215,8 @@ class _TerminalPanelState extends State<TerminalPanel>
       _laidOutTerminalView()?.scrollToBottom();
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.visible) return;
-      if (clearSelection) _controller.clearSelection();
+      if (!mounted) return;
+      if (clearSelection && widget.visible) _controller.clearSelection();
       final view = _laidOutTerminalView();
       if (view == null) {
         if (retries > 0) {
@@ -1233,11 +1233,16 @@ class _TerminalPanelState extends State<TerminalPanel>
       final cellSize = renderTerminal.cellSize;
       final renderSize = renderTerminal.size;
       if (cellSize.width > 0 && cellSize.height > 0) {
-        widget.session.reportViewport(
-          renderSize.width ~/ cellSize.width,
-          renderSize.height ~/ cellSize.height,
-        );
+        final cols = renderSize.width ~/ cellSize.width;
+        final rows = renderSize.height ~/ cellSize.height;
+        widget.session.reportViewport(cols, rows);
+        // A hidden pane is laid out offstage at the size it is shown at, but
+        // its renderer reports nothing while hidden: it takes that size here,
+        // so showing it resizes no pty (a reconnect's keyframe restores the
+        // measured size above, so that keeps it too).
+        if (!widget.visible) widget.session.resize(cols, rows);
       }
+      if (!widget.visible) return;
       if (scrollToEnd && _followTail && _find == null) {
         view.scrollToBottom();
       }
