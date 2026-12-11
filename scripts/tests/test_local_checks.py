@@ -372,6 +372,28 @@ class LocalProcessTests(unittest.TestCase):
                 self.assertEqual(output, "")
                 self.assertEqual(checks.github_lines(f"a{end}b"), f"a{end}b")
 
+    # The process-checks job has three minutes: an opening fence then lone CRs, each a "\n" once read, is refused at once.
+    def test_an_opening_fence_then_many_line_ends_is_refused_quickly(self):
+        live = "```harness-local-checks" + "\r" * 65000
+        self.assertLessEqual(len(live), 65536)
+        event = dict(pull_request=dict(head=dict(sha="a" * 40)))
+        start = time.monotonic()
+        with self.assertRaisesRegex(ValueError, "cli-core"):
+            checks.check(plan(), event, lambda: live)
+        self.assertLess(time.monotonic() - start, 2)
+
+    # CommonMark trims only spaces and tabs after an info string; GitHub renders "harness-local-checks " as another.
+    def test_an_info_string_ends_at_spaces_and_tabs_only(self):
+        event = dict(pull_request=dict(head=dict(sha="a" * 40)))
+        for after in (" ", "\t", " \t "):
+            with self.subTest(after=after):
+                live = self.body([receipt()]).replace("checks\n", f"checks{after}\n")
+                self.assertEqual(checks.check(plan(), event, lambda: live), [receipt()])
+        for after in (" ", "　"):
+            with self.subTest(after=after), self.assertRaisesRegex(ValueError, "cli-core"):
+                live = self.body([receipt()]).replace("checks\n", f"checks{after}\n")
+                checks.check(plan(), event, lambda: live)
+
     def test_github_lines_ends_a_line_at_each_crlf_cr_and_lf(self):
         self.assertEqual(checks.github_lines("a\n\rb"), "a\n\nb")
         self.assertEqual(checks.github_lines("a\r\r\nb"), "a\n\nb")
