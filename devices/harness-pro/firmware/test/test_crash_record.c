@@ -67,6 +67,11 @@ int main(void)
     cr_format_hw(&hw, out, sizeof out);
     assert(!strcmp(out, "crumbs: hardware reset: core 0 by the HP watchdog (core reset, 0x07), core 1 by the HP watchdog (CPU reset, 0x0b)\n"
                         "crumbs: hardware record (addr2line against this build's ELF): core 0 pc 0x4ff0abcd sp 0x4ff7f000, core 1 pc 0x40001234 sp 0x4ff6e000\n"));
+    // A sealed record of zeros is a recorder that was off, not an address: said so, never "pc 0x00000000" (#4851).
+    cr_hw_t off = { .cause = { 0x10, 0x10 }, .have_pc = true };
+    cr_format_hw(&off, out, sizeof out);
+    assert(!strcmp(out, "crumbs: hardware reset: core 0 by the LP watchdog (system reset, 0x10), core 1 by the LP watchdog (system reset, 0x10)\n"
+                        "crumbs: no PC record\n"));
     hw.have_pc = false; hw.cause[0] = 0x12; hw.cause[1] = 0x55;   // an old bootloader: the cause alone; an unknown code by number
     cr_format_hw(&hw, out, sizeof out);
     assert(!strcmp(out, "crumbs: hardware reset: core 0 by the super watchdog (0x12), core 1 by reset code 0x55\n"));
