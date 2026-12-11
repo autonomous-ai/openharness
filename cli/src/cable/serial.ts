@@ -57,7 +57,7 @@ export const DIAL_PRODUCT_ID = 0x1001
 export const EYE_VENDOR_ID = 0x1a86
 export const EYE_PRODUCT_ID = 0x55d2
 export const EYE_INTERFACE = 2
-export const EYE_BAUD = 460_800
+export const EYE_BAUD = 921_600
 
 // macOS hangs each CH342 callout under its channel's CDC data interface, one above the control interface: 3 for
 // MI_02, 1 for its sibling (measured on the Mac Studio with the Watcher plugged in, 2026-12-11).
