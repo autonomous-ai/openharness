@@ -1244,6 +1244,32 @@ describe('cable session', () => {
     await session.stop()
   })
 
+  // Told later, by no one awaited: a toast whose write and close both fail is no unhandled rejection, which ends the
+  // devices process (lib/log.ts exitOnFatal).
+  it('a toast told later that fails is no unhandled rejection', async () => {
+    const host = makeHost()
+    const { session, port } = await connect(host)
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+    await settle()
+    port.say({ t: 'turn.send', agentId: 'a2', text: 'flash it' })
+    await settle()
+    const tell = vi.mocked(host.sendTurn).mock.calls[0][3]!
+    port.write = async () => { throw new Error('the port') }
+    port.close = async () => { throw new Error('the close') }
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      tell.say('Sent to api.')
+      await settle()
+      await settle()
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally {
+      process.off('unhandledRejection', unhandled)
+      port.close = async () => {}
+      await session.stop()
+    }
+  })
+
   it('says so when the port is another product\'s, or never speaks at all, and never of a real dial', async () => {
     // Told to whoever owns discovery, so a second ESP32 on the desk stops being opened every minute.
     // A port that has been a dial is never reported: a hung or rebooting dial goes quiet and comes back.
