@@ -55,6 +55,17 @@ const TABLE: ProcessRow[] = [
   { pid: 107, ppid: 50, pgid: 60 }, // `| tail -40` after npm's command: the terminal's shell runs it in npm's group
 ]
 
+// The run started where nothing has job control: it shares its group with whatever shares its parent's.
+const SHARED: ProcessRow[] = [
+  { pid: 1, ppid: 0, pgid: 1 },
+  { pid: 40, ppid: 1, pgid: 40 }, // an app launchd started, which starts shells with no group of their own
+  { pid: 41, ppid: 40, pgid: 40 }, // another of its children
+  { pid: 42, ppid: 41, pgid: 40 }, // and that one's child
+  { pid: 43, ppid: 1, pgid: 40 }, // a process of the group whose parent exited before the run started
+  { pid: 100, ppid: 40, pgid: 40 }, // vitest
+  { pid: 101, ppid: 100, pgid: 40 },
+]
+
 describe('HangWatch', () => {
   it('fires once a module in flight has made no progress for 10 minutes', () => {
     const { system, advance, log } = fakeSystem()
@@ -144,9 +155,22 @@ describe('HangWatch', () => {
   it('on Windows only reports and exits with 1', () => {
     const { system, advance, log } = fakeSystem(TABLE, 'win32')
     const watch = new HangWatch(system)
+    watch.onInit()
     watch.onTestModuleQueued(file('src/x.spec.ts'))
     advance(NO_PROGRESS_MS)
     expect(log).toEqual(['test:core: no progress for 10 min; still running: src/x.spec.ts\n', 'exit 1'])
+  })
+
+  // A group the run shares holds what its parents' other commands left before it: none of that is the run's.
+  it('kills no orphan of its group that was there as the run started', () => {
+    const table = [...SHARED]
+    const { system, advance, log } = fakeSystem(table)
+    const watch = new HangWatch(system)
+    watch.onInit()
+    table.push({ pid: 104, ppid: 1, pgid: 40 }) // a hook's background child, left during the run
+    watch.onTestModuleQueued(file('src/x.spec.ts'))
+    advance(NO_PROGRESS_MS)
+    expect(log.filter((line) => line.startsWith('kill'))).toEqual(['kill 101', 'kill 104'])
   })
 
   it('watches test:core', async () => {
@@ -161,18 +185,27 @@ describe('hangKillSet', () => {
     expect(hangKillSet(TABLE, 100)).toEqual([101, 102, 103, 104])
   })
 
-  // Started where nothing has job control, the run shares its group with whatever shares its parent's.
+  // With no table from the run's start, an orphan of the group is taken for one the run left.
   it('spares what an ancestor in the group started, and what came from it, but not an orphan of the group', () => {
-    const shared = [
-      { pid: 1, ppid: 0, pgid: 1 },
-      { pid: 40, ppid: 1, pgid: 40 }, // an app launchd started, which starts shells with no group of their own
-      { pid: 41, ppid: 40, pgid: 40 }, // another of its children
-      { pid: 42, ppid: 41, pgid: 40 }, // and that one's child
-      { pid: 43, ppid: 1, pgid: 40 }, // a process of the group whose parent exited
-      { pid: 100, ppid: 40, pgid: 40 }, // vitest
-      { pid: 101, ppid: 100, pgid: 40 },
+    expect(hangKillSet(SHARED, 100)).toEqual([43, 101])
+  })
+
+  it('spares an orphan of its group that was there before the run started', () => {
+    expect(hangKillSet(SHARED, 100, new Set([1, 40, 41, 42, 43, 100]))).toEqual([101])
+  })
+
+  // A container whose first process is the shell of `npm run test:core | tail -40`: with no job control there, tail is
+  // init's child in the run's group, as an orphan is, but it started before the run.
+  it('spares a pipeline\'s other command under a container\'s first process', () => {
+    const container = [
+      { pid: 1, ppid: 0, pgid: 1 }, // the shell
+      { pid: 2, ppid: 1, pgid: 1 }, // npm
+      { pid: 3, ppid: 1, pgid: 1 }, // tail
+      { pid: 4, ppid: 2, pgid: 1 }, // npm's shell
+      { pid: 100, ppid: 4, pgid: 1 }, // vitest
+      { pid: 101, ppid: 100, pgid: 1 },
     ]
-    expect(hangKillSet(shared, 100)).toEqual([43, 101])
+    expect(hangKillSet(container, 100, new Set([1, 2, 3, 4, 100]))).toEqual([101])
   })
 
   // A container whose first process is npm: init is the run's parent and in its group.
