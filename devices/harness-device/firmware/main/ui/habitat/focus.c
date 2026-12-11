@@ -1,12 +1,19 @@
 #include "focus.h"
 #include "pets.h"
+#include "pets_xmas.h"
 #include "focus_faces.h"
 #include "theme.h"
 #include "../../pet_store.h"
 #include "../../elapsed.h"
+#include "../../dial_clock.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include "esp_timer.h"
+#else
+#include <time.h>
+#endif
 
 /*
  * THE FOCUS FACE — the agent screen (owner, 2026-10-01).
@@ -190,14 +197,33 @@ static bool pet_holds(const ht_character_face_t *f)
     return !f->clock_ms || f->mood == HT_CHARACTER_ASLEEP || f->mood == HT_CHARACTER_OFFLINE;
 }
 
+// The clock dial_clock_set was given: esp_timer's on the dial (cable_client.c), and on a host build (test/) the
+// C11 wall clock, which the tests set the date against.
+static int64_t uptime_ms(void)
+{
+#ifdef ESP_PLATFORM
+    return esp_timer_get_time() / 1000;
+#else
+    struct timespec t;
+    timespec_get(&t, TIME_UTC);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+#endif
+}
+
 // The pet of the face's engine, or NULL: the face draws the engine's mark. A pack the person sent (pet_store.c:
 // the engine's own, else "all") wins over the built-in pet; its pointers stay good until ui_habitat.c's next
-// pet_store_release_frame, which comes only after the frame built from them has been painted.
+// pet_store_release_frame, which comes only after the frame built from them has been painted. From 1 to 25 December
+// by the dial's local date (dial_clock.c), an engine with a Christmas twin (pets_xmas.c: Claude, Codex) wears it.
+// Read on every call, so the season starts and ends on the next draw. A twin has its pet's scenes, steps and timing,
+// so a frame whose calls straddle midnight draws one whole scene from either set and wakes on time.
 static const ht_pet_t *pet_for(const ht_character_face_t *f)
 {
     if (!f->engine) return NULL;
     const ht_pet_t *custom = pet_store_lookup(f->engine);
     if (custom) return custom;
+    if (dial_clock_xmas_season(uptime_ms()))
+        for (unsigned i = 0; i < ht_pets_xmas_count; i++)
+            if (!strcmp(f->engine, ht_pets_xmas[i].engine)) return &ht_pets_xmas[i];
     for (unsigned i = 0; i < ht_pet_count; i++)
         if (!strcmp(f->engine, ht_pets[i].engine)) return &ht_pets[i];
     return NULL;

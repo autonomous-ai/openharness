@@ -71,6 +71,7 @@ set(BOARD_SRCS
     "ui/habitat/focus_marks.c"
     "ui/habitat/focus_faces.c"
     "ui/habitat/pets.c"
+    "ui/habitat/pets_xmas.c"
 )
 
 set(BOARD_REQUIRES
