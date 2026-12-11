@@ -2330,6 +2330,16 @@ static void features_needs(void)
                       "\"visit\",\"question.review\",\"apps.switch\",\"question.tier\",\"needs\",\"needsText\",\"settings\"]}") ==
           (CABLE_FEATURE_PLAYER_LIBRARY | CABLE_FEATURE_RESYNC | CABLE_FEATURE_APPS_SWITCH | CABLE_FEATURE_QUESTION_TIER |
            CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT));
+    CHECK(features_of("{\"features\":[\"needsIgnore\"]}") == CABLE_FEATURE_NEEDS_IGNORE);
+    CHECK(features_of("{\"features\":[\"needs.ignore\",\"needsignore\"]}") == 0);
+    // With needsIgnore after needsText: 14 names, still under the 16 the parser reads.
+    CHECK(features_of("{\"features\":[\"voice.draft\",\"agents.refresh\",\"player.library\",\"resync\",\"form\",\"selection\","
+                      "\"visit\",\"question.review\",\"apps.switch\",\"question.tier\",\"needs\",\"needsText\",\"needsIgnore\","
+                      "\"settings\"]}") ==
+          (CABLE_FEATURE_PLAYER_LIBRARY | CABLE_FEATURE_RESYNC | CABLE_FEATURE_APPS_SWITCH | CABLE_FEATURE_QUESTION_TIER |
+           CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT | CABLE_FEATURE_NEEDS_IGNORE));
+    CHECK(features_of("{\"features\":[\"needs\",\"needsText\",\"needsIgnore\",\"a\",\"b\",\"c\",\"d\",\"e\",\"f\","
+                      "\"g\",\"h\",\"i\",\"j\",\"k\",\"l\",\"m\",\"n\"]}") == 0);
 }
 
 // Every welcome says needs again, before the link of a first one; a keepalive welcome without it turns it off, so the app
@@ -3036,6 +3046,29 @@ static void sends_needs(void)
     end_session();
     CHECK(!pro_cable_needs_text("c1"));
     for (int i = 0; i < nsent; i++) CHECK(!strstr(sent[i], "needs.text"));
+
+    // needs.ignore: only to a daemon that takes it (needs and needsIgnore in its welcome), id 1..15 B.
+#define IGNORE_WELCOME "{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"}," \
+                       "\"features\":[\"needs\",\"needsText\",\"needsIgnore\"]}"
+    feed(IGNORE_WELCOME);
+    reset();
+    CHECK(pro_cable_needs_ignore_supported());
+    CHECK(pro_cable_needs_ignore("c1") && nsent == 1 && !strcmp(sent[0], "{\"t\":\"needs.ignore\",\"id\":\"c1\"}"));
+    CHECK(!pro_cable_needs_ignore(NULL) && !pro_cable_needs_ignore("") && !pro_cable_needs_ignore("0123456789abcdef"));
+    CHECK(nsent == 1);
+    CHECK(pro_cable_needs_ignore("0123456789abcde") && nsent == 2);
+    reset();
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needs\"]}");
+    CHECK(!pro_cable_needs_ignore_supported() && !pro_cable_needs_ignore("c1"));
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needsIgnore\"]}");
+    CHECK(!pro_cable_needs_ignore_supported() && !pro_cable_needs_ignore("c1"));
+    feed(NEEDS_WELCOME);
+    CHECK(!pro_cable_needs_ignore_supported() && !pro_cable_needs_ignore("c1"));
+    feed(IGNORE_WELCOME);
+    end_session();
+    CHECK(!pro_cable_needs_ignore_supported() && !pro_cable_needs_ignore("c1"));
+#undef IGNORE_WELCOME
+    for (int i = 0; i < nsent; i++) CHECK(!strstr(sent[i], "needs.ignore"));
 
     feed(NEEDS_WELCOME);
     reset();
