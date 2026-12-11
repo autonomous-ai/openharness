@@ -4747,8 +4747,8 @@ static void xmas_by_the_wall(void) {
     CHECK(crisp_runs() == 0);
 }
 
-// In season a working Codex's thought never lands on its hat: a two-line thought that would clamp to the top of the glass onto the hat is
-// one row, cut with the ellipsis, so the bubble and its dots stay clear of the hat's ink at every step of the loop (#5141 review).
+// In season a working pet's thought never lands on its hat: a two-line thought held at the top of the glass whose bubble or dots would
+// reach the hat is one row, cut with the ellipsis, so the bubble and its dots stay clear of the hat's ink at every step (#5141 review).
 static bool hat_ink(int *x0, int *y0, int *x1, int *y1) {
     static ht_scene_t h;
     static uint16_t px[720 * 720];
@@ -4762,25 +4762,40 @@ static bool hat_ink(int *x0, int *y0, int *x1, int *y1) {
             if (px[y * 720 + x]) { if (x < *x0) *x0 = x; if (y < *y0) *y0 = y; if (x > *x1) *x1 = x; if (y > *y1) *y1 = y; }
     return *x1 >= 0;
 }
-static void xmas_thought_clears_the_hat(void) {
+// The working thought's bubble (x 40, 560 wide): its height, 88 for one row and 132 for two; 0 when none is drawn.
+static int thought_h(void) {
+    for (int i = 0; i < S.count; i++) if (S.runs[i].x == 40 && S.runs[i].w == 560 && S.runs[i].pro_kind < POD_KIND_BASE) return S.runs[i].pro_height;
+    return 0;
+}
+// A working agent `id` (the tab's `idx`), Claude's builder when `alt`, with a two-row activity: out of season today's two rows; in
+// season, where its hat rises over the pet, one row, and the bubble and its dots clear of the hat at every step of the loop.
+static void thought_clears_the_hat(const char *id, int idx, bool alt) {
     fresh();
-    pod_model_turn(&U.model, "a2", "started", NULL, 0, 10);
-    pod_model_turn(&U.model, "a2", "activity", "Fixed the cable resync. Tests pass on the host and the device, and the frame is back.", 20, 10);
-    to_agent(0, 1);
+    pod_model_turn(&U.model, id, "started", NULL, 0, 10);
+    pod_model_turn(&U.model, id, "activity", "Fixed the cable resync. Tests pass on the host and the device, and the frame is back.", 20, 10);
+    ((pod_agent_t *)pod_model_find(&U.model, id))->work_alt = alt;
+    to_agent(0, idx);
+    render(2000);
+    CHECK(thought_h() == 132);   // out of season: two rows, as today
     pod_model_wall(&U.model, 1797163200u, 0, true, 2000);   // 13 Dec
     for (uint32_t t = 2000; t < 6000; t += 100) {
         render(t);
+        CHECK(thought_h() == 88);
         int x0, y0, x1, y1;
         CHECK(hat_ink(&x0, &y0, &x1, &y1));
         for (int i = 0; i < S.count; i++) {
             const ht_run_t *r = &S.runs[i];
             if (r->pro_kind == POD_CELL || flakes_run(r) || r->y + r->pro_height <= 96) continue;   // the pet, its hat, the snow, the name
             const bool clear = r->x > x1 || r->x + r->w <= x0 || r->y > y1 || r->y + r->pro_height <= y0;
-            if (!clear) fprintf(stderr, "t %u run %d (%d,%d %dx%d) over the hat (%d,%d)-(%d,%d)\n", t, i, r->x, r->y, r->w, r->pro_height, x0, y0, x1, y1);
+            if (!clear) fprintf(stderr, "%s t %u run %d (%d,%d %dx%d) over the hat (%d,%d)-(%d,%d)\n", id, t, i, r->x, r->y, r->w, r->pro_height, x0, y0, x1, y1);
             CHECK(clear);
         }
     }
     pod_model_reset(&U.model);
+}
+static void xmas_thought_clears_the_hat(void) {
+    thought_clears_the_hat("a2", 1, false);   // Codex working
+    thought_clears_the_hat("a1", 0, true);    // Claude's builder (WORK_ALT, its hat rises 14 px)
 }
 
 // The holiday look is Claude's and Codex's: a Muse room and Muse's Talk in December are today's runs and wake, with no snow.
