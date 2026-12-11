@@ -197,8 +197,8 @@ class WorkflowTests(unittest.TestCase):
               gate:
                 runs-on: ubuntu-latest
                 steps:
-                  - name: Isolated
-                    run: python3 -I scripts/ci-plan.py --output "$RUNNER_TEMP/plan.json"
+                  - name: Isolated, with long options and their values
+                    run: python3 -I scripts/ci-plan.py --scope "$CI_SCOPE" --e2e-files="$E2E" --output "$OUT"
                   - name: A new gate script
                     run: python3 scripts/gate.py
                   - run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
@@ -209,9 +209,13 @@ class WorkflowTests(unittest.TestCase):
                       unittest.main(module="test_ci_plan")'
                   - name: A test file
                     run: python3 -I scripts/tests/test_ci_plan.py
-                  - name: Through the runner, and another component's tests
+                  - name: Through the runner, and in the same step another component's tests
                     run: |
                       python3 -I scripts/tests/run_tests.py discover -s scripts/tests -p 'test_*.py' -v
+                      python3 -m unittest discover -s device-app/scripts -p 'test_*.py' -v
+                  - name: Packages named after Python, and another component's scripts
+                    run: |
+                      sudo bash scripts/apt-install.sh xvfb python3-dbus python3-gi
                       python3 -m unittest discover -s device-app/scripts -p 'test_*.py' -v
               tools:
                 defaults:
@@ -220,15 +224,120 @@ class WorkflowTests(unittest.TestCase):
                 steps:
                   - run: python3 gate.py
                   - run: python3 -I "$GITHUB_WORKSPACE/scripts/gate.py" && python3 "$GITHUB_WORKSPACE/scripts/gate.py"
+              interpreters:
+                steps:
+                  - run: python3.12 scripts/gate.py
+                  - run: |
+                      "python3" scripts/gate.py
+                  - run: $(command -v python3) scripts/gate.py
+                  - run: /usr/bin/python3 -I scripts/gate.py
+                  - shell: python
+                    run: |
+                      import runpy
+                      runpy.run_path("scripts/gate.py")
+                  - run: scripts/gate.py --verify
+                  - run: ./scripts/gate.py
+                  - run: '"${{ github.workspace }}/scripts/gate.py"'
+              reach:
+                steps:
+                  - run: cd scripts && python3 -I gate.py
+                  - run: python3 -I -c "import runpy; runpy.run_path('scripts/gate.py')"
+                  - run: |
+                      python3 - <<'PY'
+                      import runpy
+                      runpy.run_path('scripts/gate.py')
+                      PY
+                  - env:
+                      GATE: scripts/gate.py
+                    run: python3 -I "$GATE"
+                  - env:
+                      PY: python3
+                    run: $PY -I scripts/gate.py
+                  - run: python3 -I scripts/gate.py "$(python3 scripts/other.py)"
+                  - run: |
+                      echo gate # the gate \\
+                      python3 scripts/gate.py
+                  - run: |
+                      python3 -I scripts/gate.py \\
+                        --verify
+                  - working-directory: cli
+                    run: cd .. && python3 scripts/gate.py
+                  - run: |
+                      echo 'the gate
+                      # runs' ; python3 scripts/gate.py
+              folders:
+                defaults:
+                  run:
+                    working-directory: "scripts"  # the gate's
+                steps:
+                  - run: python3 gate.py
+                  - working-directory: '${{ github.workspace }}/scripts'  # the gate's
+                    run: python3 gate.py
+             # a comment out of line
+              indented:  # a job whose header has a comment
+                  steps:
+                  -   run: python3 scripts/gate.py
+               # another
+                  -   run: python3 -I scripts/gate.py
+              compact:
+                steps:
+                - run: python3 scripts/gate.py
             """)
         self.assertEqual(unisolated(workflow), [
             ("gate", "python3 scripts/gate.py"),
             ("gate", "python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v"),
             ("gate", "python3 -I -c 'import unittest; unittest.main(module=\"test_ci_plan\")'"),
             ("gate", "python3 -I scripts/tests/test_ci_plan.py"),
+            ("gate", "python3 -m unittest discover -s device-app/scripts -p 'test_*.py' -v"),
+            ("gate", "python3 -m unittest discover -s device-app/scripts -p 'test_*.py' -v"),
             ("tools", "python3 gate.py"),
-            ("tools", 'python3 "$GITHUB_WORKSPACE/scripts/gate.py"'),
+            ("tools", 'python3 -I "$GITHUB_WORKSPACE/scripts/gate.py" && python3 "$GITHUB_WORKSPACE/scripts/gate.py"'),
+            ("interpreters", "python3.12 scripts/gate.py"),
+            ("interpreters", '"python3" scripts/gate.py'),
+            ("interpreters", "$(command -v python3) scripts/gate.py"),
+            ("interpreters", "/usr/bin/python3 -I scripts/gate.py"),
+            ("interpreters", "shell: python"),
+            ("interpreters", "scripts/gate.py --verify"),
+            ("interpreters", "./scripts/gate.py"),
+            ("interpreters", '"${{ github.workspace }}/scripts/gate.py"'),
+            ("reach", "cd scripts && python3 -I gate.py"),
+            ("reach", "python3 -I -c \"import runpy; runpy.run_path('scripts/gate.py')\""),
+            ("reach", "python3 - <<'PY'"),
+            ("reach", "runpy.run_path('scripts/gate.py')"),
+            ("reach", 'python3 -I "$GATE"'),
+            ("reach", "PY: python3"),
+            ("reach", "$PY -I scripts/gate.py"),
+            ("reach", 'python3 -I scripts/gate.py "$(python3 scripts/other.py)"'),
+            ("reach", "python3 scripts/gate.py"),
+            ("reach", "cd .. && python3 scripts/gate.py"),
+            ("reach", "# runs' ; python3 scripts/gate.py"),
+            ("folders", "python3 gate.py"),
+            ("folders", "python3 gate.py"),
+            ("indented", "python3 scripts/gate.py"),
+            ("compact", "python3 scripts/gate.py"),
         ])
+
+    def test_the_workflows_default_folder_counts(self):
+        workflow = textwrap.dedent("""\
+            defaults:
+              run:
+                working-directory: scripts
+            jobs:
+              gate:
+                steps:
+                  - run: python3 gate.py
+            """)
+        self.assertEqual(unisolated(workflow), [("gate", "python3 gate.py")])
+
+    def test_a_run_the_reader_cannot_account_for_fails(self):
+        for workflow in ("jobs:\n  gate:\n    steps:\n      - {name: Gate, run: python3 scripts/gate.py}\n",
+                         "jobs:\n  gate:\n    steps: [{run: python3 scripts/gate.py}]\n",
+                         "on:\n  workflow_dispatch:\n    inputs:\n      run:\n        type: string\n"
+                         "jobs:\n  gate:\n    steps:\n      - run: echo\n",
+                         "jobs:\n  gate:\n    steps: &steps\n      - run: python3 scripts/gate.py\n"):
+            with self.subTest(workflow=workflow):
+                with self.assertRaises(ValueError):
+                    unisolated(workflow)
 
 
 class RunnerTests(unittest.TestCase):
