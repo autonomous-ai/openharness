@@ -301,6 +301,8 @@ describe('eyeLink', () => {
     eye.fail(ASK, 'dark')
     eye.hello()
     await settle()
+    // The eye.state the firmware sends right after the welcome, and not the fail sent before it.
+    expect(heard).toEqual([{ t: 'eye.state', lens: 'clear', aimed: true, on: true }])
     heard.length = 0
 
     const jpeg = Buffer.alloc(20_000, 7)
