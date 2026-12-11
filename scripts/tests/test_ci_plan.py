@@ -259,22 +259,41 @@ def max_build_reads(root):
 
 def eye_build_cmakelists(root):
     """The Eye's CMakeLists.txt its build_reads parses: main/'s, whose quoted paths start from main/, the dial's main/
-    or the Pro's firmware/, and which compiles every source under main/ by a glob, not by name."""
+    or the Pro's firmware/, and which compiles every source under main/ by a glob, not by name: a symlink as the file it
+    names."""
     eye, dial, pro = eye_folders(root)
     return [(eye / "main/CMakeLists.txt", {"${DIAL_MAIN}": dial / "main", "${PRO_FW}": pro, '"': eye / "main"},
-             sorted(path for path in (eye / "main").rglob("*") if path.is_file()))]
+             sorted(path.resolve() for path in (eye / "main").rglob("*") if path.is_file()))]
 
 
 def eye_folders(root):
     return tuple((root / f"devices/{name}/firmware").resolve() for name in ("harness-eye", "harness-device", "harness-pro"))
 
 
+# A device folder's name, and the ones the Eye's firmware may name: its own, the two the walk follows, and its mockup's
+# file (harness-eye-ui.html), which is outside the repository.
+DEVICE_FOLDER = re.compile(r"harness-\w+(?:-\w+)*")
+EYE_NAMES = {"harness-eye", "harness-pro", "harness-device", "harness-eye-ui"}
+
+
 def eye_build_reads(root):
     """The Pro's and the dial's files Harness Eye's builds read: build_reads over main/CMakeLists.txt and the test
-    scripts (golden.sh builds through eye_render.sh), which compile every source under main/ and test/ by a glob."""
+    scripts (golden.sh builds through eye_render.sh), which compile every source under main/ and test/ by a glob. The
+    walk follows the Pro's and the dial's folders only, so a tracked Eye file (vendored components/seeed/ aside) or
+    symlink that names another device's fails it."""
+    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "devices/harness-eye/firmware",
+                                       ":(exclude)devices/harness-eye/firmware/components/seeed"],
+                                      cwd=root, text=True).split("\0")
+    names = {name for path in tracked if path
+             for name in DEVICE_FOLDER.findall(os.readlink(root / path) if (root / path).is_symlink()
+                                               else (root / path).read_bytes().decode(errors="replace"))}
+    if names - EYE_NAMES:
+        raise ValueError(f"devices/harness-eye/firmware names {', '.join(sorted(names - EYE_NAMES))}: declare its "
+                         "reads in ci-plan.py's DEPENDS and PR_READS, and teach eye_build_reads its folder")
     eye, dial, pro = eye_folders(root)
     bases = {"$pro": pro, "$dial": dial, "$fw": eye, "$here": eye / "test"}
-    seeds = sorted(path for folder in ("main", "test") for path in (eye / folder).rglob("*") if path.is_file())
+    seeds = sorted(path.resolve() for folder in ("main", "test") for path in (eye / folder).rglob("*")
+                   if path.is_file())
     return build_reads(root, eye, eye_build_cmakelists(root),
                        [(eye / script, bases, seeds) for script in ("test/run.sh", "test/golden.sh", "test/eye_render.sh")])
 
@@ -325,10 +344,11 @@ def pro_sim_reads(root):
     bases = {"m": fw / "main", "here": fw / "test", "fw": fw}
     named = [script]
     for base, path in re.findall(r'"?\$(m|here|fw)\b"?(?:/([\w./*-]+))?', script.read_text()):
-        named += sorted(bases[base].glob(path)) if "*" in path else [(bases[base] / path).resolve()]
+        named += (sorted(found.resolve() for found in bases[base].glob(path)) if "*" in path
+                  else [(bases[base] / path).resolve()])
     folders = [path for path in dict.fromkeys(named) if path.is_dir()]
     todo = [path for path in named if path.is_file()]
-    todo += [min(path for path in folder.iterdir() if path.is_file()) for folder in folders]
+    todo += [min(path for path in folder.iterdir() if path.is_file()).resolve() for folder in folders]
     beside = {path.parent for path in todo}
     read, seen = set(), set()
     while todo:
@@ -342,7 +362,7 @@ def pro_sim_reads(root):
                 todo += [(folder / name).resolve() for folder in (source.parent, *folders) if (folder / name).is_file()]
         if source.suffix == ".py":
             for name in re.findall(r"""['"]([\w.-]+\.\w+)['"]""", source.read_text()):
-                todo += [folder / name for folder in beside if (folder / name).is_file()]
+                todo += [(folder / name).resolve() for folder in beside if (folder / name).is_file()]
     return read
 
 
