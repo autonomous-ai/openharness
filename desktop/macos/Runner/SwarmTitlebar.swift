@@ -63,9 +63,6 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
   private var tabShareActions: [String: Bool] = [:]
   private var tabShareItems: [String: NSMenuItem] = [:]
   private var removeFromTabItem: NSMenuItem?
-  /// File's Make Leader / Remove Leader: its title follows `leaderAction` (`make` or `remove`); hidden when Dart offers neither.
-  private var toggleLeaderItem: NSMenuItem?
-  private var leaderAction: String?
   /// View's Show Tab Activity / Hide Tab Activity: shown and enabled with `canShowTabActivity` (the condition Dart's toggle
   /// itself uses), titled by `tabActivityOpen`.
   private var tabActivityItem: NSMenuItem?
@@ -131,8 +128,6 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
         self.tabShareActions = state["tabShareActions"] as? [String: Bool] ?? [:]
         self.updateTabShareItems()
         self.updateRemoveFromTabItem()
-        self.leaderAction = state["leaderAction"] as? String
-        self.updateToggleLeaderItem()
         self.canGoBack = state["canGoBack"] as? Bool == true
         self.canGoForward = state["canGoForward"] as? Bool == true
         self.updateHistory(state["history"] as? [[String: Any]] ?? [], closed: state["closedHistory"] as? [[String: Any]] ?? [])
@@ -203,7 +198,7 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
       name = "rowAction"
       payload = wrapped
     }
-    guard ["daemon", "subscriptions", "focusedContext", "harnessControls", "resourceMonitor", "machineControls", "modelControls", "select", "close", "new", "rename", "commands", "notifications", "notificationInbox", "openStatusHarness", "store", "devices", "sessions", "models", "addAgent", "newAgent", "newTerminal", "cloneAgent", "restartAgent", "shareAgent", "removeFromTab", "toggleLeader", "toggleTabActivity", "toggleViewer", "toggleComposer", "movePaneToTab", "runLocalModel", "splitRight", "splitDown", "zoomPane", "pinPane", "machineDestination", "machineAgent", "manageMachines", "machineList"].contains(method) else {
+    guard ["daemon", "subscriptions", "focusedContext", "harnessControls", "resourceMonitor", "machineControls", "modelControls", "select", "close", "new", "rename", "commands", "notifications", "notificationInbox", "openStatusHarness", "store", "devices", "sessions", "models", "addAgent", "newAgent", "newTerminal", "cloneAgent", "restartAgent", "shareAgent", "removeFromTab", "toggleTabActivity", "toggleViewer", "toggleComposer", "movePaneToTab", "runLocalModel", "splitRight", "splitDown", "zoomPane", "pinPane", "machineDestination", "machineAgent", "manageMachines", "machineList"].contains(method) else {
       channel.invokeMethod(name, arguments: payload)
       return
     }
@@ -393,7 +388,7 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
       let symbols = [
         "new": "plus.square", "newAgent": "plus", "sessions": "arrow.up.right.square", "addAgent": "folder", "newTerminal": "terminal",
         "cloneAgent": "plus.square.on.square", "restartAgent": "arrow.clockwise",
-        "shareAgent": "square.and.arrow.up", "removeFromTab": "minus.circle", "toggleLeader": "star",
+        "shareAgent": "square.and.arrow.up", "removeFromTab": "minus.circle",
         "toggleTabActivity": "sidebar.left",
         "renameActive": "pencil", "closeActive": "xmark",
         "showAgentMessages": "text.bubble", "invitePeople": "person.2", "stopSharingTab": "person.2.slash",
@@ -429,9 +424,6 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
     // Takes the focused pane's own harness off the shared tab it is in (1c); shown only where Dart offers it.
     removeFromTabItem = add(file, "Remove from Tab", "", "removeFromTab")
     updateRemoveFromTabItem()
-    // Makes the focused pane's harness the leader of its tab, or takes that back (Dart: `agent_messages.make_leader` / `.remove_leader`).
-    toggleLeaderItem = add(file, "Make Leader", "", "toggleLeader")
-    updateToggleLeaderItem()
     file.addItem(.separator())
     add(file, "New Tab", "t", "new")
     add(file, "Rename Tab", "r", "renameActive", [.command, .shift])
@@ -622,7 +614,7 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
     let action = menuItem.representedObject as? String ?? ""
     // Privacy settings must remain reachable before a workspace or account exists.
     if action == "settings" && menuItem.action == #selector(menuAction(_:)) { return true }
-    if ["restartAgent", "shareAgent", "removeFromTab", "toggleLeader", "toggleViewer", "toggleComposer"].contains(action) {
+    if ["restartAgent", "shareAgent", "removeFromTab", "toggleViewer", "toggleComposer"].contains(action) {
       return actionsEnabled && paneActions[action] == true
     }
     if action == "showAgentMessages" { return actionsEnabled && canShowAgentMessages }
@@ -652,12 +644,6 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
   /// Remove from Tab shows only for a focused harness a shared tab lists.
   private func updateRemoveFromTabItem() {
     removeFromTabItem?.isHidden = paneActions["removeFromTab"] != true
-  }
-
-  /// Make Leader or Remove Leader, as Dart says for the focused pane; hidden when it offers neither.
-  private func updateToggleLeaderItem() {
-    toggleLeaderItem?.isHidden = paneActions["toggleLeader"] != true || leaderAction == nil
-    toggleLeaderItem?.title = leaderAction == "remove" ? "Remove Leader" : "Make Leader"
   }
 
   /// Show Tab Activity or Hide Tab Activity, as the active tab's sidebar stands; hidden where the tab has no Agent Messages.
