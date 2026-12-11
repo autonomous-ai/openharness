@@ -72,7 +72,7 @@ export function hangKillSet(table: readonly ProcessRow[], self: number): number[
     return 'orphan'
   }
   return table.filter((row) => {
-    if (row.pid === self || above.has(row.pid)) return false
+    if (row.pid === self || row.pid === INIT || above.has(row.pid)) return false
     const from = lineage(row)
     return from === 'run' || (from === 'orphan' && row.pgid === group)
   }).map((row) => row.pid)
