@@ -52,6 +52,9 @@ def modules(path):
         pending += [path.parent / name for name in re.findall(r"""with_name\(['"]([\w-]+\.py)['"]\)""", text)]
         pending += [path.parent / f"{name}.py" for name in re.findall(r"""\bsibling\(['"]([\w-]+)['"]\)""", text)]
         pending += [Path(name) for name in re.findall(r"""ROOT / ['"]([\w/-]+\.py)['"]""", text)]
+        # A module beside the script, imported the plain way, loads from there.
+        pending += [path.parent / f"{name}.py" for name in re.findall(r"(?m)^\s*(?:from|import) (\w+)", text)
+                    if (ROOT / path.parent / f"{name}.py").is_file()]
     return loaded
 
 
