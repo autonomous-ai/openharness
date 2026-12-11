@@ -13,6 +13,7 @@ import argparse
 import codecs
 from fnmatch import fnmatchcase
 from functools import cache
+import http.client
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,9 @@ import signal
 import subprocess
 import sys
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 
 
 def cli_gate(name, *paths):
@@ -174,16 +178,70 @@ def validate_receipts(head, names, receipts):
     return [found[name] for name in names]
 
 
-def check(plan, event):
+REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+PR_BYTES = 1 << 20
+PR_SECONDS = 20
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None  # the token goes to the URL live_pr_body builds and nowhere else: a redirect is an error
+
+
+def unreadable(reason):
+    return ValueError(f"local check live PR body unreadable: {reason}")
+
+
+def live_pr_body(event, env):
+    """The PR's body as GitHub holds it now, not as the event carried it: a receipt pasted after the event passes a rerun
+    of the job. GitHub's null for a PR with no body is "". Anything else fails closed with a fixed reason: no PR text,
+    no token, and never the event's body instead."""
+    number = event.get("pull_request", {}).get("number")
+    if type(number) is not int or number <= 0:
+        raise unreadable("no pull request number")
+    repository, token = env.get("GITHUB_REPOSITORY", ""), env.get("GITHUB_TOKEN", "")
+    if not REPOSITORY.fullmatch(repository) or {".", ".."} & set(repository.split("/")):
+        raise unreadable("invalid repository")
+    if not token:
+        raise unreadable("no token")
+    api = urllib.parse.urlsplit(env.get("GITHUB_API_URL", ""))
+    local = api.scheme == "http" and api.hostname in ("127.0.0.1", "localhost")  # the tests' server, on this machine
+    if not (api.scheme == "https" and api.hostname or local) or api.username or api.password or api.query or api.fragment:
+        raise unreadable("invalid API URL")
+    request = urllib.request.Request(f"{api.geturl().rstrip('/')}/repos/{repository}/pulls/{number}", headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28"})
+    try:
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=PR_SECONDS) as response:
+            status, data = response.status, response.read(PR_BYTES + 1)
+    except urllib.error.HTTPError:
+        raise unreadable("GitHub answered with an error") from None
+    except (OSError, ValueError, http.client.HTTPException):  # ValueError: http.client's InvalidURL, a bad port
+        raise unreadable("GitHub could not be reached") from None
+    if status != 200:
+        raise unreadable("GitHub answered with an error")
+    if len(data) > PR_BYTES:
+        raise unreadable("the answer is over 1 MiB")
+    try:
+        pull = json.loads(data)
+    except (ValueError, RecursionError):
+        raise unreadable("the answer is not JSON") from None
+    if not isinstance(pull, dict) or not isinstance(pull.get("body", 0), (str, type(None))):
+        raise unreadable("the answer has no body")
+    return pull["body"] or ""
+
+
+def check(plan, event, read_body):
+    """The receipts the plan requires, from the body read_body() gives; it is called only when one is required."""
     required = planned_checks(plan)
     if plan.get("event") != "pull_request":
         return []
     pr = event.get("pull_request", {})
     if pr.get("head", {}).get("sha") != plan.get("head"):
         raise ValueError("local check event differs from planned head")
-    if plan.get("draft") is True:
+    if plan.get("draft") is True or not required:
         return []
-    body = pr.get("body") or ""
+    body = read_body()
     # Anything but one fence of JSON in a bounded body is no receipt: validate_receipts names what is missing.
     blocks = FENCE.findall(body) if isinstance(body, str) and len(body) <= 65536 else []
     try:
@@ -440,7 +498,8 @@ def main():
     plan = json.loads(Path(os.environ["CI_PLAN_PATH"]).read_text())
     if plan.get("head") != os.environ["CI_SOURCE_SHA"] or plan.get("event") != os.environ["GITHUB_EVENT_NAME"]:
         raise ValueError("local check source differs from CI plan")
-    records = check(plan, json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()))
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    records = check(plan, event, lambda: live_pr_body(event, os.environ))
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         output.write("local_receipts=" + json.dumps(records, separators=(",", ":")) + "\n")
     print(f"Local check receipts verified: {len(records)}")

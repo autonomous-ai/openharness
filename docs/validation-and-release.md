@@ -25,7 +25,9 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   `test:harnessd`, `test:resume`, `test:orchestrator`, `test:sharing`, `test:remote-viewers`, `test:portability`,
   `test:local-models`), serial and PTY specs, and Desktop tests on macOS for macOS code. Run them with
   `python3 scripts/local-checks.py --run` from a clean tree at the final commit: it runs the ones your paths need and
-  prints their receipts; paste its output into the PR body. `test:core` (`cli-core`, macOS only) covers every file the
+  prints their receipts; paste its output into the PR body. CI reads the body live, so after adding a receipt to an
+  open PR rerun the failed `process-checks` job (`gh run rerun <run-id> --failed`, which reruns `ci/required` too):
+  no close and reopen, no new push. `test:core` (`cli-core`, macOS only) covers every file the
   core loads (`cli/src/architecture.coreFiles.txt`) and runs the specs in `cli/src/architecture.coreSpecs.txt`
   (regenerate: `npx tsx scripts/gen-core-specs.ts` in `cli/`); each file is at 100% or at most at its uncovered counts
   in `cli/coverage-baseline.core.json`, which only shrinks. The CLI checks run on Node 24 (CI's `CLI_NODE_VERSION`)
