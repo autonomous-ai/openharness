@@ -294,6 +294,7 @@ class _PaneListColumnState extends State<PaneListColumn> {
 typedef _RowView = ({
   String name,
   HarnessActivity? activity,
+  Color? markColor,
   bool needsPerson,
   bool selected,
 });
@@ -330,6 +331,7 @@ class _PaneListRow extends StatelessWidget {
         return (
           name: paneListName(app, pane),
           activity: status.activity,
+          markColor: _markColor(status.activity),
           needsPerson: status.needsPerson,
           selected: app.paneListSelected?.id == pane.id,
         );
@@ -372,7 +374,7 @@ class _PaneListRow extends StatelessWidget {
                         ),
                       ),
                     ),
-                    _mark(context, row.activity),
+                    _mark(context, row.activity, row.markColor),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
@@ -410,24 +412,25 @@ class _PaneListRow extends StatelessWidget {
   }
 
   /// The activity mark, or its empty cell so names line up.
-  Widget _mark(BuildContext context, HarnessActivity? activity) {
-    if (activity == null) {
+  Widget _mark(BuildContext context, HarnessActivity? activity, Color? color) {
+    if (activity == null || color == null) {
       return SizedBox(width: workspaceBarCellSizeOf(context).width);
     }
-    final theme = terminalThemeFor(
-      grid.AppTheme.palette.value,
-      terminalThemeStore.value,
-    );
-    return ActivityMark(
-      activity: activity,
-      color: activityColor(
-        activity,
-        theme,
-        color: appearancePrefsStore.value.prompt.color,
-      ),
-      showIdle: true,
-    );
+    return ActivityMark(activity: activity, color: color, showIdle: true);
   }
+
+  /// The mark's colour, as the pane header's: the terminal theme's, or its
+  /// foreground when the colour setting is off.
+  static Color? _markColor(HarnessActivity? activity) => activity == null
+      ? null
+      : activityColor(
+          activity,
+          terminalThemeFor(
+            grid.AppTheme.palette.value,
+            terminalThemeStore.value,
+          ),
+          color: appearancePrefsStore.value.prompt.color,
+        );
 }
 
 /// A row's second line: the one part of a row the minute clock moves.
