@@ -16,6 +16,9 @@ import { EYE_ANCESTORS_MAX, EYE_WHY, eyeCaller, eyeText, listenSeconds, type Eye
 import { askDevices, streamDevices, type StreamRefusal } from '../devices/listenerClient.js'
 import { runningPane, windowsRunningPane } from '../lib/callerPane.js'
 
+/** The command's exit codes, by what each means. The agent skill names each (plugins/harness/skills/eye, skill.spec.ts). */
+export const EYE_EXIT = { done: 0, usage: 2, couldNot: 4, noEye: 5, busy: 6 } as const
+
 export const EYE_USAGE = 'harness eye look | harness eye listen <1-30>[s] | harness eye show "<text>"  for an agent in a Harness pane: see or hear the device under test on the Eye, or show a line on it'
 
 type CallerPane = { pane?: string; ancestors?: number[]; refused?: string }
@@ -64,10 +67,11 @@ function statusLine(value: Record<string, unknown>): EyeAskLine | null {
 
 function doneLine(value: Record<string, unknown>): EyeDone | null {
   const { done, path, why } = value
-  if (done === 0) {
+  if (done === EYE_EXIT.done) {
     return typeof path === 'string' && path.length <= PATH_MAX && isAbsolute(path) && !CONTROL.test(path) ? { done, path } : null
   }
-  return (done === 4 || done === 5 || done === 6) && typeof why === 'string' && WHYS.has(why) ? { done, why } : null
+  return (done === EYE_EXIT.couldNot || done === EYE_EXIT.noEye || done === EYE_EXIT.busy)
+    && typeof why === 'string' && WHYS.has(why) ? { done, why } : null
 }
 
 function parse(text: string): Record<string, unknown> | null {
@@ -86,25 +90,25 @@ function statusText(line: EyeAskLine, kind: EyeKind): string {
 }
 
 function answer(done: EyeDone, deps: EyeCommandDeps): number {
-  if (done.done === 0) {
+  if (done.done === EYE_EXIT.done) {
     deps.err(EYE_WHY.deleted)
     deps.out(done.path)
   } else deps.out(done.why)
   return done.done
 }
 
-/** [words]: what follows `eye`. 0 done, 2 usage, 4 the Eye could not, 5 no Eye, 6 busy. */
+/** [words]: what follows `eye`. Its exit codes are EYE_EXIT's. */
 export async function runEye(args: string[], deps: EyeCommandDeps): Promise<number> {
   // `--` ends the flags, so `show -- "-5 V"` can show a line that starts with a dash.
   const end = args.indexOf('--')
   const flags = end < 0 ? args : args.slice(0, end)
   if (flags.includes('--help') || flags.includes('-h')) {
     deps.out(EYE_USAGE)
-    return 0
+    return EYE_EXIT.done
   }
   const usage = () => {
     deps.err(EYE_USAGE)
-    return 2
+    return EYE_EXIT.usage
   }
   // Any other flag is a usage error: the command has no option, and no word that turns the Eye on.
   if (flags.some((word) => word.startsWith('-'))) return usage()
@@ -136,16 +140,16 @@ export async function runEye(args: string[], deps: EyeCommandDeps): Promise<numb
   const caller = eyeCaller(proven.pane, proven.ancestors?.slice(0, EYE_ANCESTORS_MAX))
   if (!caller) {
     deps.out(EYE_WHY.notAgent)
-    return 5
+    return EYE_EXIT.noEye
   }
 
   if (message.type === 'eyeShow') {
     const ask = deps.ask ?? askDevices
     const said = await ask(deps.dataDir, { ...message, ...caller })
     if (said !== null && typeof said === 'object') {
-      if (said.done === 0) {
+      if (said.done === EYE_EXIT.done) {
         deps.out('shown')
-        return 0
+        return EYE_EXIT.done
       }
       const done = doneLine(said)
       if (done) return answer(done, deps)
@@ -205,10 +209,10 @@ export async function runEye(args: string[], deps: EyeCommandDeps): Promise<numb
 /** No answer from the module: a devices process too old for the Eye ([old], a 404), or no devices, or no done line. */
 function noEyeOut(old: boolean, deps: EyeCommandDeps): number {
   deps.out(old ? EYE_WHY.update : EYE_WHY.noEye)
-  return 5
+  return EYE_EXIT.noEye
 }
 
 function busyOut(why: string, deps: EyeCommandDeps): number {
   deps.out(why)
-  return 6
+  return EYE_EXIT.busy
 }

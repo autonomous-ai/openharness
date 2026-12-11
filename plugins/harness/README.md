@@ -3,10 +3,12 @@
 Lets a coding agent use [Harness](https://harness.autonomous.ai/agents): start Claude Code, Codex and other agents
 as harnesses the person can watch, wait for them, read their answers and close them.
 
-It holds two things:
+It holds:
 
 - `skills/harness/SKILL.md`: the `harness` skill, in the [Agent Skills](https://agentskills.io) format. When to use
   Harness instead of your own sub-agents, the commands, and the rules.
+- `skills/eye/SKILL.md`: the `eye` skill, in the same format. When to use `harness eye`, and what to do with each
+  exit code.
 - `.mcp.json` (Claude Code) and `mcp.json` (Cursor): Harness's MCP server, `harness mcp` over stdio. The two
   say the same.
 - `.codex-plugin/plugin.json` (Codex, which reads it before `.claude-plugin/plugin.json`): the same plugin and server,
