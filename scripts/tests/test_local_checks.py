@@ -671,6 +671,17 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
                 code, out, err = self.run_checks({"fake-a": fake("pass 2")})
                 self.assertEqual((code, json.loads(checks.FENCE.findall(out)[0])[0]["passed"]), (0, 2), err)
 
+    # A Node that prints bytes which are not UTF-8 is refused like any other junk, not a traceback.
+    def test_a_node_printing_bytes_that_are_not_utf8_is_refused(self):
+        self.change("a")
+        node = self.node_bin / "node"
+        node.write_text(f"#!{sys.executable}\nimport sys\nsys.stdout.buffer.write(b'v24.22.2\\xff\\n')\n")
+        self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
+                         (1, "", f"Local checks not run: node v24.22.2� at {node} is not Node >=22.15.0 <27"
+                                 " (cli/package.json engines.node), which the CLI's checks run on; put the pinned"
+                                 " Node's bin first on PATH.\n"))
+        self.assertFalse(self.marker.exists())
+
     # An engines range the guard cannot read refuses the CLI's checks before anything runs: it never guesses a Node.
     def test_the_cli_checks_are_refused_when_the_engines_range_cannot_be_read(self):
         self.change("a")
