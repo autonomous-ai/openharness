@@ -371,13 +371,13 @@ static void card_act_ignore(void) {
     card_two();
     C.ignore_on = true;
     const uint32_t rev = M.revision;
-    CHECK(act(POD_A_NEED_IGNORE, "c1", 2000) && out_is(POD_FX_NEEDS_IGNORE, "a2", "c1"));
+    CHECK(act(POD_A_NEED_IGNORE, "c1", 2000) && out_is(POD_FX_NEEDS_IGNORE, "", "c1"));
     CHECK(C.up && R.drop && R.redraw && !strcmp(page_id(), "c3") && M.needs.row[M.needs.index].state == HT_NEED_OPENED);
     CHECK(M.needs.count == 1 && M.needs.total == 1 && M.revision != rev);
     CHECK(M.needs.by_itself && M.needs.opened_ms == 2000);   // it came by itself: the dead time holds a second tap
     CHECK(slot_holds("c3") && !slot_holds("c1"));
     // The last row: the screen closes to what is under it.
-    CHECK(act(POD_A_NEED_IGNORE, "c3", 3000) && out_is(POD_FX_NEEDS_IGNORE, "a4", "c3"));
+    CHECK(act(POD_A_NEED_IGNORE, "c3", 3000) && out_is(POD_FX_NEEDS_IGNORE, "", "c3"));
     CHECK(!C.up && R.drop && R.redraw && M.needs.count == 0 && M.needs.total == 0);
     // A stale hit, drawn for another page than the one up now: nothing clears.
     card_two();

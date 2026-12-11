@@ -109,7 +109,7 @@ typedef enum {
 typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
                POD_FX_APP_PICK,  // app.pick: agent holds the app id
                POD_FX_CLARIFY,   // clarify: agent and row name the card
-               POD_FX_NEEDS_IGNORE   // needs.ignore: row names the row, agent the row's agent
+               POD_FX_NEEDS_IGNORE   // needs.ignore: row names the row; agent is empty, the send names none
 } pod_effect_t;
 // row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, CLARIFY's and NEEDS_IGNORE's row; empty for every other effect.
 // swipe: the AGENT_OPEN a sideways swipe emits, so the cable can tell it from a tap; false for every other effect.

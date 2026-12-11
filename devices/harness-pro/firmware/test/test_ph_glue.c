@@ -2904,7 +2904,7 @@ static pod_out_t x_on_c1(int n, const ht_need_t *rows) {
 static void x_ignore_next(void) {
     needs_ignoring();
     const pod_out_t o = x_on_c1(3, (ht_need_t[]){C1, C3, C2});
-    CHECK(o.fx == POD_FX_NEEDS_IGNORE && !strcmp(o.row, "c1") && !strcmp(o.agent, "a2"));
+    CHECK(o.fx == POD_FX_NEEDS_IGNORE && !strcmp(o.row, "c1") && !o.agent[0]);
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3") && U.model.needs.by_itself && !holds("c1"));
     CHECK(U.model.needs.count == 2 && U.model.needs.total == 2);
     CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1") && !pod_ui_talking(&U));
@@ -2933,7 +2933,7 @@ static void x_ignore_double_tap(void) {
     render(2100);
     CHECK(tap_(X_TAP, 2600).fx == POD_FX_NONE && pod_ui_card_up(&U) && !strcmp(page_id(), "c3") && holds("c3"));
     const pod_out_t o = tap_(X_TAP, 2750);
-    CHECK(o.fx == POD_FX_NEEDS_IGNORE && !strcmp(o.row, "c3") && !strcmp(o.agent, "a4") && !holds("c3"));
+    CHECK(o.fx == POD_FX_NEEDS_IGNORE && !strcmp(o.row, "c3") && !o.agent[0] && !holds("c3"));
 }
 
 // The glass as the ✕ on c1 left it: c3's page, or after the last row none.

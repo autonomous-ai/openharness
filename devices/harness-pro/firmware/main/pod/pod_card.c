@@ -230,7 +230,7 @@ static pod_out_t out_of(pod_effect_t fx, const char *agent, const char *row)
 // its list, which brings the row back if it refused.
 static void card_ignore(pod_model_t *m, pod_card_t *c, const ht_need_t *page, uint32_t now_ms, pod_card_res_t *res)
 {
-    res->out = out_of(POD_FX_NEEDS_IGNORE, page->agent, page->id);   // before the drop moves the rows under `page`
+    res->out = out_of(POD_FX_NEEDS_IGNORE, "", page->id);   // before the drop moves the rows under `page`
     ht_needs_drop(&m->needs, res->out.row, now_ms);
     m->revision++;
     page = ht_needs_page(&m->needs);
