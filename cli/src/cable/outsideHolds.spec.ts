@@ -1,7 +1,7 @@
 // Words to a busy agent outside a Harness pane, held in memory and typed once at its prompt (#5177).
 import { describe, expect, it, vi } from 'vitest'
 
-import { HOLD_MS, HOLDS_PER_AGENT, HOLDS_PER_DEVICE, OutsideHolds, type DeviceTell } from './outsideHolds.js'
+import { HOLD_MS, HOLDS_PER_AGENT, HOLDS_PER_DEVICE, OutsideHolds, type DeviceTell, type OutsideHoldsDeps } from './outsideHolds.js'
 import type { HostAgent, HostSource, SendKind, SendResult } from './hosts/types.js'
 
 const NOW = 1_800_000_000_000
@@ -64,7 +64,7 @@ function fakeSource(id: string, over: Partial<HostAgent> = {}) {
   }
 }
 
-function rig() {
+function rig(sending?: OutsideHoldsDeps['sending']) {
   const clock = { now: NOW }
   const armed: Array<{ ms: number; run: () => void; cancelled: boolean }> = []
   const lines: string[] = []
@@ -77,6 +77,7 @@ function rig() {
       return () => { timer.cancelled = true }
     },
     log: (line) => lines.push(line),
+    sending,
   })
   const live = () => armed.filter((t) => !t.cancelled)
   /** The device's toasts, by device. */
@@ -356,6 +357,25 @@ describe('a throw', () => {
     expect([r.holds.has('a1'), s.listeners.size, r.live()]).toEqual([false, 0, []])
     expect(r.lines.at(-1)).toBe('cable: outside hold · failed · Error')
   })
+
+  // The mark is the observed source's, by the core's wiring: its throw neither stops the words nor leaves them under way,
+  // where they would never be sent, never expire, and take every newer word to that agent with them.
+  for (const at of ['start', 'end'] as const) {
+    it(`from the mark of words on their way, at its ${at}, still sends once and leaves nothing behind`, async () => {
+      const r = rig(() => {
+        if (at === 'start') throw new Error('the mark')
+        return () => { throw new Error('the mark') }
+      })
+      const s = fakeSource('cmux')
+      r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+      s.set({ state: 'idle' })
+      await settle()
+      expect(s.typed).toEqual([['run the tests', undefined]])
+      expect(r.said.get('d1')?.at(-1)).toBe('Sent to api.')
+      expect([r.holds.has('a1'), s.listeners.size, r.live()]).toEqual([false, 0, []])
+      expect(r.lines).toContain('cable: outside hold · failed · Error')
+    })
+  }
 })
 
 it('the log gives ids, lengths and outcomes, never the words', async () => {
