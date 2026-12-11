@@ -263,11 +263,15 @@ describe('eye files', () => {
   it('a failed write whose cleanup is refused is deleted later, as a held file is', () => {
     const eye = make()
     disk.renameRefused = true
-    disk.deletesRefused = 1
+    // The cleanup's, and one more: a delete tried again at once, as the cleanup's failed, would only say it again.
+    disk.deletesRefused = 2
     expect(look(eye)).toBeNull()
     expect(readdirSync(dir)).toHaveLength(1)
+    vi.advanceTimersByTime(EYE_FILE_LIFE_MS - 1)
     expect(lines).toEqual(['[eye] files · write failed · EPERM', '[eye] file held · EBUSY'])
-    vi.advanceTimersByTime(EYE_FILE_LIFE_MS)
+    expect(readdirSync(dir)).toHaveLength(1)
+    disk.deletesRefused = 0
+    vi.advanceTimersByTime(1)
     expect(readdirSync(dir)).toEqual([])
     expect(vi.getTimerCount()).toBe(0)
   })
