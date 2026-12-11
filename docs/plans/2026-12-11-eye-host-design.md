@@ -68,7 +68,7 @@ only against the fake Eye.
   (`SERVICE_HOSTS.devices`). It is reached through its own listener (`services/devicesListener.ts`), which the core
   never hears.
   - **Finding the Eye:** the fleet's discovery (`cable/serial.ts`, in the devices process) adds a match for
-    `1a86:55d2` **on the ESP32-S3's interface only**, `MI_02` (the link rows below). It never opens the Himax's channel: opening a
+    `1a86:55d2` **on the ESP32-S3's function only**, `MI_02` (the link rows below). It never opens the Himax's channel: opening a
     port can move DTR/RTS, and the dial's silence rule would mark the whole device foreign for 6 h. The fleet keys an
     Eye by its USB serial number and interface, so the CH342's two channels are never one entry.
   - **Waking the process:** the core already wakes the devices process when a `cu.usbmodem*` (macOS) or
@@ -90,15 +90,16 @@ only against the fake Eye.
 
 Each command talks to the devices listener (the socket, or on Windows the pipe `devices.json` names with
 `devices-token`), as `harness device notify` does. `look` and `listen` wait longer than a plain message's 2 s
-(`LISTENER_TIMEOUT_MS`), so each is a **keyed stream** of the listener: the key is the caller's agent, at most 5 open
-(the line's bound). Its NDJSON lines are the status, then one last line with the answer; a closed stream is the caller
-quitting. `show` is a plain message. The 5 streams plus the Desktop's stay well under the listener's 16 connections
-(`LISTENER_MAX_CONNECTIONS`). Status goes to stderr; the last stdout line is the answer.
+(`LISTENER_TIMEOUT_MS`), so each is a **keyed stream** of the listener: the key is the caller's agent, at most 6 open:
+the line's 5 and one more, so the eye module itself refuses the 6th as busy (exit 6, outcome `busy`, counted in the
+measures) and the listener refuses a 7th at once. Its NDJSON lines are the status, then one last line with the answer; a
+closed stream is the caller quitting. `show` is a plain message. The 6 streams plus the Desktop's stay well under the
+listener's 16 connections (`LISTENER_MAX_CONNECTIONS`). Status goes to stderr; the last stdout line is the answer.
 
 | Command | Waits for | stdout on success |
 |---|---|---|
-| `harness eye look` | its turn in line, then the person's touch, then the whole frame | the path of a JPEG |
-| `harness eye listen <s>` (1-30 s; a bare number or `5s`) | its turn, the touch, then `<s>` seconds of sound | the path of a WAV |
+| `harness eye look` | its turn in line, then the person's touch, then the whole frame | the bare path of a JPEG |
+| `harness eye listen <s>` (1-30 s; a bare number or `5s`) | its turn, the touch, then `<s>` seconds of sound | the bare path of a WAV |
 | `harness eye show "<text>"` | nothing: no Allow, no line | `shown` |
 
 Status lines, one each, as the mockup's terminal shows them: `2nd in line · Builder08 is looking`,
@@ -111,13 +112,25 @@ Exit codes:
 | 0 | done | the path, or `shown` |
 | 2 | usage | the usage |
 | 3 | no Allow: denied on the Eye, denied on the Mac, or no answer in 60 s | `denied on the Eye` · `denied on the Mac` · `no answer in 60 s` |
-| 4 | the Eye could not: `dark`, `empty`, `blurry`, `covered`, `off` | the Eye's two lines, e.g. `Nothing in view. Ask a person to aim the Eye.` |
-| 5 | no Eye: not plugged in, unplugged mid-ask, the devices process restarted, or a Harness without the Eye | `No Eye on this computer.` or `Update Harness.` |
-| 6 | busy: the line is full, or this agent already has an ask | `The Eye is busy: 4 in line.` · `You already asked.` |
+| 4 | the Eye could not: `dark`, `empty`, `blurry`, `covered`, `off`; or `frame`: a frame or sound the host refuses (oversized, wrong sha256) or none in time | the words below |
+| 5 | no Eye: not plugged in, unplugged or restarted mid-ask, the devices process restarted, or a Harness without the Eye | `No Eye on this computer.` or `Update Harness.` |
+| 6 | busy: the line is full, this agent already has an ask, the Eye said `busy`, or a `show` while an ask is on the Eye | `The Eye is busy: 4 in line.` · `You already asked.` · `The Eye is busy. Ask again.` · `The Eye is showing an ask.` |
 
-`show`'s text: printable characters only, at most 60, two lines on the Eye. It stays until the next ask. At most one
-`show` per agent every 2 s (more: exit 6). It needs no Allow, since nothing leaves the Eye, and it never covers an ask
-being shown.
+Exit 4's words (the approved mockup's Errors):
+
+| Why | Words |
+|---|---|
+| `dark` | `Too dark. Turn on the bench light.` |
+| `empty` | `Nothing in view. Ask a person to aim the Eye.` |
+| `blurry` | `Blurry. Move the Eye closer.` |
+| `covered` | `Lens covered. Ask a person to uncover it.` |
+| `off` | `The Eye is off. Ask a person to turn it on.` |
+| `frame`, a look | `No photo came through. Ask again.` |
+| `frame`, a listen | `No sound came through. Ask again.` |
+
+`show`'s text: printable ASCII plus ✓ and ✗, at most 60 characters, two lines on the Eye; the host replaces any other
+character with `?` and cuts at 60. It stays until the next ask. At most one `show` per agent every 2 s (more: exit 6).
+It needs no Allow, since nothing leaves the Eye. While an ask is on the Eye, a `show` gets exit 6 and nothing is sent.
 
 ### Who is asking
 
@@ -126,9 +139,11 @@ As `harness device notify` does it, with one way and no new query of the core:
   read as `devices/notice.ts` `noticeCaller` reads them).
 - The eye module finds that session among the agents the core already gives the devices process (the `view` query of
   `core/devicesLink.ts`, as `services/devices.ts` maps a notice).
-- That agent's name, as the daemon names it, and its engine give what the Eye shows. `claude` is Anthropic, `codex` is
-  OpenAI; each engine's lab comes from the engine catalog. The agent never types a name.
-- A session the daemon does not know gets exit 5: `Run it in a Harness agent.`
+- That agent's name, as the daemon names it, and its engine give what the Eye shows. A two-entry map in the eye module
+  gives each engine's name and lab: `claude` is Claude Code (Anthropic), `codex` is Codex (OpenAI). The agent never
+  types a name.
+- A session the daemon does not know, or any other engine, gets exit 5: `Run it in a Harness agent.` (Other engines are
+  out of M2.)
 
 `harness browser`'s pid-chain check is not used: the devices process cannot ask the core for it (`agent_of_pane` is not
 among `devicesLink`'s queries), and adding it would be a line in the core. Per fact 1, both are self-reported anyway: an
@@ -137,8 +152,9 @@ its path goes back only on the stream that made the ask, never by name. The pers
 
 ### Consent
 
-- **On the Eye:** `eye.ask` shows who (the agent's name), their lab and what (look, or listen for `<s>` s): "Builder08
-  · Claude Code (Anthropic) wants to look". Press allows; scroll denies. The LED is amber while it waits.
+- **On the Eye:** `eye.ask` shows who (`agent · engine`), their lab for the consent copy and what (look, or listen for
+  `<s>` s): "Builder08 · Claude Code (Anthropic) wants to look". Press allows; scroll denies. The LED is amber while it
+  waits.
 - **On the Desktop** (M3): a banner with the same three facts, **Deny**, and the line "Allow on the Eye". It is not in
   a terminal pane, so no key an agent sends reaches it. A Deny there sends `eye.close {why:'denied'}` and answers the
   caller with exit 3. Any agent can forge a Deny (fact 1): the worst it does is deny another's ask, which the person
@@ -160,15 +176,15 @@ its path goes back only on the stream that made the ask, never by name. The pers
 | Asks per agent | 1 at a time; a second is refused with exit 6 |
 | Wait in line | 5 min; then exit 3 (`no turn in 5 min`) |
 | Consent, from when the ask shows | 60 s; then exit 3 |
-| A look, after the Allow | 15 s for capture and transfer; then exit 4 (`no frame`) |
-| A listen, after the Allow | its seconds + 10 s; then exit 4 |
-| An image | 256 KiB JPEG at most (Builder06's figure for a 640×480 frame of tens of KB; #5153's measure confirms it); larger or with a wrong sha256, nothing is written: exit 4 |
+| A look, after the Allow | 15 s for capture and transfer; then exit 4 (`frame`) |
+| A listen, after the Allow | its seconds + 10 s; then exit 4 (`frame`) |
+| An image | 256 KiB JPEG at most (Builder06's figure for a 640×480 frame of tens of KB; #5153's measure confirms it); larger or with a wrong sha256, nothing is written: exit 4 (`frame`) |
 | A sound | 1-30 s of 16 kHz, 16-bit mono (32 KB/s, under the link's ~46 KB/s, so it streams as it records), ≤ 960 KB plus the WAV header |
 
 - **The caller quits** (Ctrl-C, killed, its connection closed): its ask leaves the line, or is closed on the Eye
   (`eye.close {why:'cancelled'}`). A file already written is deleted at once.
-- **The Eye is unplugged, or the devices process stops:** every ask ends with exit 5. A new `welcome` clears whatever
-  ask the Eye was showing (firmware rule, #5153).
+- **The Eye is unplugged or restarts, or the devices process stops:** every ask ends with exit 5. A new `welcome`
+  clears whatever ask the Eye was showing (firmware rule, #5153).
 - **The Eye's screen** shows who is next (`eye.queue`, at most 4).
 
 ### Files
@@ -179,7 +195,7 @@ its path goes back only on the stream that made the ask, never by name. The pers
   - Each file is deleted 10 minutes after it is written. A timer runs only while a file exists.
   - The folder is emptied when the devices process starts and when the eye module stops.
   - At most 20 files and 64 MiB at once; past that, the oldest is deleted first.
-  - The command's success line says so: `…/look.jpg (deleted in 10 min)`.
+  - The command says so on stderr, `deleted in 10 min`; stdout carries the bare path.
 - **Who can read it:** the path goes only to the asking connection. Under fact 1, another agent of the same account
   could still search the folder. The random name and the 10-minute life keep that exposure small; the boundary is the
   OS account.
@@ -188,20 +204,22 @@ its path goes back only on the stream that made the ask, never by name. The pers
 
 The dial's envelope, magic unchanged: `A5 48 | ver | type | len:u16 | payload | crc16`, payload ≤ 8 KiB, JSON frames
 (`Json` 0x01) with a `t` field. The image goes in a new frame type **`Img = 0x06`** (Eye → host); the sound in the
-existing **`Pcm = 0x02`** (Eye → host, 16-bit mono). Hello: `hello {product:'eye', fw, proto, caps}`, answered by
-`welcome`. USB: the CH342 bridge `1a86:55d2`, on the ESP32-S3's channel.
+existing **`Pcm = 0x02`** (Eye → host, 16-bit mono). Hello: `hello {product:'eye', fw, proto, caps, boot}`, where
+`boot` is a random 32-bit id drawn once per boot. The host answers a hello with a new `boot` with `{t:'welcome',
+proto:1}`, and one with the same `boot` with nothing. `ping` is answered by `{t:'pong'}`. USB: the CH342 bridge
+`1a86:55d2`, on the ESP32-S3's channel.
 
 | Direction | Message | Says |
 |---|---|---|
-| host → Eye | `eye.ask {ask, agent, lab, kind:'look'\|'listen', secs?}` | show this ask |
+| host → Eye | `eye.ask {ask, agent, engine, lab, kind:'look'\|'listen', secs?}` | show this ask: `agent · engine`, and `lab` in the consent copy |
 | host → Eye | `eye.close {ask, why:'denied'\|'timeout'\|'cancelled'}` | take it down |
 | host → Eye | `eye.queue {next:[{agent, lab}]}` | who waits (≤ 4) |
-| host → Eye | `eye.show {agent, text}` | the agent's line (≤ 60 characters) |
+| host → Eye | `eye.show {agent, text}` | the agent's line (printable ASCII, ✓ and ✗; ≤ 60 characters) |
 | Eye → host | `eye.answer {ask, allow}` | the person's press or scroll |
 | Eye → host | `eye.frame.begin {ask, bytes, sha256, w, h, mime}`, `Img` frames, `eye.frame.end {ask}` | the image |
 | Eye → host | `eye.sound.begin {ask, bytes, sha256, rate, bits, ch}`, `Pcm` frames, `eye.sound.end {ask}` | the sound |
 | Eye → host | `eye.fail {ask, why:'dark'\|'empty'\|'blurry'\|'covered'\|'off'\|'busy'}` | why there is none |
-| Eye → host | `eye.state {lens:'clear'\|'covered', aimed, on}` | on each change |
+| Eye → host | `eye.state {lens:'clear'\|'covered', aimed, on}` | right after `welcome`, then on each change |
 
 Firmware rules (#5153):
 - An image or sound leaves only after the Eye's own touch on Allow for that `ask`.
@@ -209,20 +227,30 @@ Firmware rules (#5153):
 - A press counts only once the ask has been on screen for 300 ms, so a press already under way does not allow a new
   ask.
 - A new `welcome` clears any ask on screen.
-- The name and lab on the Eye are what the host sent: the asker's claim (fact 1).
+- An open reboots the ESP32-S3, so each open gives a new `boot`.
+- The name, engine and lab on the Eye are what the host sent: the asker's claim (fact 1).
 
 **The link** (agreed on #5153, measured where marked):
 - **The channel (measured):** the CH342 has two CDC pairs.
   - Interfaces 2/3 (`MI_02`, the port ending `…03`) are the ESP32-S3: the host opens this one alone.
   - Interfaces 0/1 (`MI_00`, `…01`) are silent, likely the Himax: the host never opens it.
   - Both share the device's one USB serial number, so the fleet keys the Eye by serial number and interface.
+- **Where each OS hangs the port:**
+  - **macOS (measured, `ioreg -r -c IOSerialBSDClient -t -w0 -l`):** two callouts, `/dev/cu.usbmodem<serial>0101` and
+    `…0103`. The nearest `bInterfaceNumber` above each is its CDC data interface, 1 and 3. The Eye is the callout whose
+    nearest `bInterfaceNumber` is 3.
+  - **Linux (the kernel's standard layout, not yet seen on this device):** `cdc_acm`'s `ttyACM*` sits under the control
+    interface, `…:1.2`, whose `bInterfaceNumber` is `02`.
+  - **Windows:** the function `MI_02`.
 - **The rate:** the host sets it on open (CDC line coding); the CH342 keeps none. **460800 8N1** until #5153 measures the
   cable's own rate (photo-sized bursts at 921600, 460800 and 230400); the spec then takes the measured value.
 - **The modem lines (measured):** an open reboots the ESP32-S3, even with DTR and RTS low before the open. So an open or
   reopen of the Eye's port reboots it and ends any ask with exit 5. That is safe for consent: an ask lives only in the
   Eye's RAM. #5153 also tries an open with HUPCL cleared.
-- **The rhythm:** at rest the Eye sends `hello` every 5 s and answers `ping`, so the host's 20 s silence rule never fires
-  on a healthy Eye.
+- **The rhythm:** the Eye sends `hello` every 2 s with no session and every 15 s with one (the dial's cadence,
+  `hello_pace.h`), mid-ask too, and answers `ping`, so the host's 20 s silence rule never fires on a healthy Eye. A hello
+  with a new `boot` means the Eye restarted: any open ask ends with exit 5 (outcome `unplugged`). One with the same
+  `boot` changes nothing.
 
 Open on #5153: the Himax's channel (the open risk above), the cable's measured rate, and the image's bound once a
 photo's time and size are measured.
@@ -291,8 +319,8 @@ It is local only, so a Desktop on another computer shows no Eye.
    partial file is deleted.
 10. **Platforms.**
     - **macOS:** the Eye is plugged into the Mac Studio; real hardware tests run there.
-    - **Linux:** the same `/sys` discovery. The CH342 should show as `ttyACM*` (`cdc_acm`), not yet tried. Its serial
-      port has no lock (fact 1), which is why consent is in the firmware.
+    - **Linux:** the same `/sys` discovery. The CH342 should show as `ttyACM*` (`cdc_acm`) under interface `02`, not
+      yet tried. Its serial port has no lock (fact 1), which is why consent is in the firmware.
     - **Windows:** the port goes through `harness-serial.exe`, whose match gains the CH342's `1a86:55d2`
       on `MI_02` (`serial/src/model.rs`); the command and the Desktop use the devices pipe.
     - **The banner:** all three, in Flutter.
@@ -302,7 +330,8 @@ It is local only, so a Desktop on another computer shows no Eye.
 
 Fixed-word log lines from the eye module, as the dial's are (`[eye] …`), with no name, path, text or content:
 - **Each ask:** look or listen, its outcome (`allowed`, `denied-eye`, `denied-mac`, `timeout`, `cancelled`, `busy`,
-  `fail-<why>`, `unplugged`), the line's length when it was asked, and the consent wait in whole seconds.
+  `fail-<why>` for `dark`, `empty`, `blurry`, `covered` and `off`, `fail-frame`, `unplugged`), the line's length when it
+  was asked, and the consent wait in whole seconds. An `eye.fail {why:'busy'}` is outcome `busy`.
 - **Each delivered file:** the capture-and-transfer time in ms and the size in 64 KiB steps.
 - **Each show:** `shown` or `limited`.
 - **The host's guard:** `unasked data` each time it drops data for an ask with no Allow.
@@ -321,8 +350,8 @@ is released and never written to.
    and `[eye] unasked data` is logged.
 4. **Each file reaches its caller alone.** Two callers in line each get their own path, never the other's. The folders
    are 0700 with random names, the files 0600.
-5. **The bounds.** The 6th ask and an agent's 2nd get exit 6. Consent times out at 60 s, and the line at 5 min (fake
-   clock). An image over 256 KiB or with a wrong sha256 writes nothing.
+5. **The bounds.** The 6th ask and an agent's 2nd get exit 6, outcome `busy`. Consent times out at 60 s, and the line
+   at 5 min (fake clock). An image over 256 KiB or with a wrong sha256 writes nothing: exit 4, `fail-frame`.
 6. **Deletion.** A file is gone after 10 min (fake clock), at the caller quitting, past the 20 files / 64 MiB cap, and
    at the module's start.
 7. **The caller quits.** `eye.close {why:'cancelled'}` reaches the fake Eye, and the next in line is shown.
