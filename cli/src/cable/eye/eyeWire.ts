@@ -43,7 +43,7 @@ export type EyeMessage =
   | { t: 'eye.sound.begin'; ask: string; bytes: number; sha256: string; rate: 16000; bits: 16; ch: 1 }
   | { t: 'eye.frame.end' | 'eye.sound.end'; ask: string }
   | { t: 'eye.fail'; ask: string; why: EyeFailWhy }
-  | { t: 'eye.state'; lens: 'clear' | 'covered'; aimed: boolean; on: boolean }
+  | { t: 'eye.state'; lens: 'clear' | 'covered' | 'unknown'; aimed: boolean; on: boolean }
 
 // The listener's lines, as posted on #5157.
 export type EyeAskLine =
@@ -156,7 +156,7 @@ export function readEyeMessage(payload: Uint8Array): EyeMessage | null {
     case 'eye.fail':
       return isAsk(m.ask) && isOneOf(m.why, FAIL_WHYS) ? { t: 'eye.fail', ask: m.ask, why: m.why } : null
     case 'eye.state':
-      return isOneOf(m.lens, ['clear', 'covered'] as const) && typeof m.aimed === 'boolean' && typeof m.on === 'boolean'
+      return isOneOf(m.lens, ['clear', 'covered', 'unknown'] as const) && typeof m.aimed === 'boolean' && typeof m.on === 'boolean'
         ? { t: 'eye.state', lens: m.lens, aimed: m.aimed, on: m.on }
         : null
     default:
