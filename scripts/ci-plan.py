@@ -1628,7 +1628,7 @@ def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
     (cli/-relative; a run by hand's files, else the present paths', the Orca files, hookWait's, the dial app eval's, the
     dial's cards', their Needs you rows', their counts', the Stop look's and the hardware watch's for what they cover,
     and the canary for what it runs for, or when a change that runs every suite runs it with none of its own files) and
-    rows, or the full suite above LINUX_E2E_FILES_MAX files."""
+    rows, or the full suite above LINUX_E2E_FILES_MAX files, its files still listed."""
     arm64 = "windows-e2e" in running and (not paths or any(windows_only(path) for path in paths))
     builds = [dict(bundle=bundle, arch=arch) for bundle, arch in DEVICE_APP_PACKAGES
               if any((bundle, arch) in DEVICE_APP_BUILDS.get(suite, ()) for suite in running)]
@@ -1666,13 +1666,13 @@ def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
                 files.append(LINUX_E2E_CANARY)
         for path in files:
             if not E2E_FILE.fullmatch(path):
-                raise ValueError(f"linux-e2e: {path!r} is not a plain file name; name e2e files with letters, digits, "
-                                 "'_', '-' and '.'")
+                raise ValueError(f"linux-e2e: {shown(path)} is not a plain file name; name e2e files with letters, "
+                                 "digits, '_', '-' and '.'")
         files = sorted({path.removeprefix("cli/") for path in files})
-        if len(files) > LINUX_E2E_FILES_MAX:
-            linux.update(linux_shards=LINUX_E2E_FULL_SHARDS, linux_full=True)
-        else:
-            linux.update(linux_files=files, linux_shards=linux_e2e_shards(root, head, files))
+        # The full suite keeps its files: make merge-pr holds the run to them (outputs() passes none to Vitest).
+        full = len(files) > LINUX_E2E_FILES_MAX
+        linux.update(linux_files=files, linux_full=full,
+                     linux_shards=LINUX_E2E_FULL_SHARDS if full else linux_e2e_shards(root, head, files))
     return dict(windows_arm64=arm64, device_app_builds=builds, **linux)
 
 
@@ -1700,7 +1700,8 @@ def outputs(record):
     e2e = record["e2e"]
     values["windows-e2e-arm64"] = "true" if e2e["windows_arm64"] else "false"
     values["device-app-builds"] = json.dumps(e2e["device_app_builds"], separators=(",", ":"))
-    values["linux-e2e-files"] = " ".join(e2e["linux_files"])
+    # The full suite runs every file the CI config includes: Vitest gets no list.
+    values["linux-e2e-files"] = "" if e2e["linux_full"] else " ".join(e2e["linux_files"])
     values["linux-e2e-shards"] = json.dumps(list(range(1, e2e["linux_shards"] + 1)), separators=(",", ":"))
     values["linux-e2e-full"] = "true" if e2e["linux_full"] else "false"
     # The canary runs on the real backend: in the run, it must pass a case, never skip as without that backend.

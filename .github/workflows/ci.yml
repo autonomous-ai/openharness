@@ -1137,13 +1137,27 @@ jobs:
           node-version: ${{ env.CLI_NODE_VERSION }}
           packages: tcsh dash
           real-backend: 'true'
-      # Vitest runs every file when it is given none: an empty list runs the full suite only when the plan says so.
+      # Vitest runs every file when it is given none: an empty list runs the full suite only when the plan says so. Each
+      # word reaches Vitest's argv, so each is a plain e2e file name (ci-plan.py's E2E_FILE without cli/), never an
+      # option such as -t.
       - name: The plan gave files or a full run
         run: |
+          if [[ "$E2E_FULL" != true && "$E2E_FULL" != false ]]; then
+            echo "linux-e2e: the plan's full flag is neither true nor false"
+            exit 1
+          fi
           if [[ -z "$E2E_FILES" && "$E2E_FULL" != true ]]; then
             echo "linux-e2e: the plan gave no file and no full run"
             exit 1
           fi
+          file='^e2e/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.e2e\.ts$'
+          read -ra files <<<"$E2E_FILES"
+          for name in "${files[@]}"; do
+            if [[ ! "$name" =~ $file ]]; then
+              echo "linux-e2e: the plan named something other than an e2e file"
+              exit 1
+            fi
+          done
       # The file list before sharding: the summary holds the run to it.
       - name: Discover the selected files
         env:

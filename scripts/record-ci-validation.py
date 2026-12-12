@@ -224,16 +224,28 @@ def artifact_members(artifact, archive, run, name, members, limit=8 * 1024 ** 2)
     digest = "sha256:" + hashlib.sha256(archive).hexdigest()
     if artifact.get("digest") != digest:
         raise ValueError(f"{name} archive digest mismatch")
-    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+    # Fixed words for whatever the zip library raises: its text can quote a name the run wrote, and zlib's error or an
+    # EOFError is none a caller handles. Only stored and deflated members are read, as upload-artifact writes them.
+    unreadable = ValueError(f"{name} archive cannot be read")
+    try:
+        bundle = zipfile.ZipFile(io.BytesIO(archive))
+    except Exception:
+        raise unreadable from None
+    with bundle:
         entries = bundle.infolist()
         if (sorted(bundle.namelist()) != sorted(members) or len(set(members)) != len(members)
-                or any(entry.file_size > limit for entry in entries)):
+                or any(entry.file_size > limit or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                       for entry in entries)):
             raise ValueError(f"unexpected {name} archive contents")
         contents = {}
-        for entry in entries:
-            # The uploader writes file_size. read(n) inflates at most n bytes; read() inflates all of a lying member first.
-            with bundle.open(entry) as member:
-                contents[entry.filename] = member.read(entry.file_size)
+        try:
+            for entry in entries:
+                # The uploader writes file_size. read(n) inflates at most n bytes; read() inflates all of a lying
+                # member first.
+                with bundle.open(entry) as member:
+                    contents[entry.filename] = member.read(entry.file_size)
+        except Exception:
+            raise unreadable from None
     return contents
 
 

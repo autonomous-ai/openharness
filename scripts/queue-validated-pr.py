@@ -240,10 +240,25 @@ def linux_e2e_root(repository):
     return f"/home/runner/work/{name}/{name}/cli"
 
 
-def require_linux_files(client, run, e2e, shards, canary):
+LINUX_E2E_HEAD_FILES_MAX = 1000
+
+
+def linux_full_files(root, head, mains_planner):
+    """The head's cli/e2e files (cli/-relative) a full linux-e2e run must hold: those main's planner runs on Linux and
+    can name. The CI config (cli/vitest.e2e.ci.config.ts) runs these and more: the files another job runs, which skip
+    on Linux. At most LINUX_E2E_HEAD_FILES_MAX (240 today), or ValueError."""
+    files = [path.removeprefix("cli/") for path in planner.tree_paths(root, head)
+             if mains_planner.E2E_FILE.fullmatch(path) and mains_planner.linux_e2e_file(path)]
+    if len(files) > LINUX_E2E_HEAD_FILES_MAX:
+        raise ValueError(f"this PR's head holds more than {LINUX_E2E_HEAD_FILES_MAX} cli/e2e files main's full "
+                         "linux-e2e runs, the most make merge-pr checks a run for. A person looks.")
+    return files
+
+
+def require_linux_files(client, run, e2e, shards, canary, selected):
     """The run's linux-e2e shard artifacts, read as its summary job reads them, by main's own shard verifier: every
-    discovered file once and passed, main's canary passing a case when main's plan runs it, and each file main's plan
-    selects among them. The PR's planner may have run more. Returns the counts."""
+    discovered file once and passed, main's canary passing a case when main's plan runs it, and each selected file
+    (cli/-relative) among them. The PR's planner may have run more. Returns the counts."""
     if not shards:
         return dict(linux_files=0, shard_artifacts=0)
     listed = client.pages(f"actions/runs/{run['id']}/artifacts", "artifacts")
@@ -279,8 +294,9 @@ def require_linux_files(client, run, e2e, shards, canary):
                                      binary=True)
             try:
                 contents = ci.artifact_members(artifact, archive, run, name, members)
-            except (ValueError, ci.zipfile.BadZipFile) as error:
-                raise refusal(run, f"run {run['id']}'s {name} artifact cannot be read ({error})") from None
+            except Exception:
+                # Fixed: whatever the zip's reading raises is the run's, and its text may be too.
+                raise refusal(run, f"run {run['id']}'s {name} artifact cannot be read") from None
             # Under the names verify() reads; the zip's own names are never a path.
             try:
                 for member in members:
@@ -297,7 +313,7 @@ def require_linux_files(client, run, e2e, shards, canary):
             raise refusal(run, f"run {run['id']}'s linux-e2e shards do not hold every discovered file once, "
                                f"passed{canary_rule}") from None
     ran = set(summary["verified_files"])
-    missing = [planner.shown("cli/" + file) for file in e2e["linux_files"] if file not in ran]
+    missing = [planner.shown("cli/" + file) for file in selected if file not in ran]
     if missing:
         more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
         raise refusal(run, f"run {run['id']}'s linux-e2e shards did not run {', '.join(missing[:5])}{more}, which "
@@ -332,7 +348,7 @@ def check_pr_run(client, run, mains_planner, selection, root, receipt):
     # Else an AttributeError, which no merge path catches as a refusal.
     if not all(hasattr(mains_planner, name) for name in ("pr_selection", "e2e_plan", "JOBS", "local_checks",
                                                           "LINUX_E2E_RUNNERS", "LINUX_E2E_FULL_SHARDS",
-                                                          "LINUX_E2E_CANARY")):
+                                                          "LINUX_E2E_CANARY", "E2E_FILE", "linux_e2e_file")):
         raise ValueError("main's planner cannot check this PR's run")
     paths, present, suites, _ = selection
     head = run["head_sha"]
@@ -350,8 +366,12 @@ def check_pr_run(client, run, mains_planner, selection, root, receipt):
     jobs = run_jobs(client, run)
     require_jobs(run, jobs, required, skipped)
     rows = require_rows(run, jobs, e2e, max(mains_planner.LINUX_E2E_RUNNERS, mains_planner.LINUX_E2E_FULL_SHARDS))
+    # The files main's plan selects, and for the full suite every head file main runs on Linux: the PR's planner and
+    # Vitest config shape that run, so its shard count alone says nothing of its files.
+    linux_files = sorted({*e2e["linux_files"],
+                          *(linux_full_files(root, head, mains_planner) if e2e["linux_full"] else ())})
     files = require_linux_files(client, run, e2e, rows["linux_shards"],
-                                mains_planner.LINUX_E2E_CANARY.removeprefix("cli/"))
+                                mains_planner.LINUX_E2E_CANARY.removeprefix("cli/"), linux_files)
     local = []
     # A merge group's run has no diff and no local receipts.
     if paths:
