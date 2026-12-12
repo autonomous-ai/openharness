@@ -1,3 +1,4 @@
+from collections import Counter
 import copy
 import errno
 import hashlib
@@ -25,7 +26,10 @@ GIT = queue.git_version() or (0, 0)
 needs_attr_source = unittest.skipIf(GIT < queue.ATTR_SOURCE_GIT, "needs git 2.41 or newer: GIT_ATTR_SOURCE")
 WAY_ON = "press Update branch and merge once CI is green on the new head"
 # The run check's counts of rows within the suites, for a run that runs none of windows-e2e, Device builds or linux-e2e.
-NO_ROWS = dict(arm64_jobs=0, build_rows=0, linux_shards=0)
+NO_ROWS = dict(arm64_jobs=0, build_rows=0, linux_shards=0, linux_files=0, shard_artifacts=0)
+# Where linux-e2e's Vitest runs on GitHub's runner for the fixture's owner/repo, and main's canary, cli/-relative.
+LINUX_E2E_ROOT = "/home/runner/work/repo/repo/cli"
+CANARY = "e2e/twoAccounts.spike.e2e.ts"
 
 
 def without_killpg():
@@ -648,10 +652,11 @@ class RunCheckTests(PRFixture):
     BASE_FILES = {"cli/ci-e2e-durations.json": json.dumps(dict(defaultDurationMs=1000, durationMs={
         f"e2e/{name}.e2e.ts": 600_000 for name in ("bar", "baz", "foo")}))}
 
-    def run_with(self, name, record):
+    def run_with(self, name, record, files=None, cases=None, change=None):
         """make merge-pr's answer for a run of every suite main selects for the diff, whose jobs passed in the rows
         main's plan asks for (windows-e2e's legs, the Device builds, linux-e2e's shards) but for record's conclusions
-        (None: no such job)."""
+        (None: no such job). Its linux-e2e shards ran files (cli/-relative; by default main's, or in the full suite ten
+        with the canary), each case passing but for cases' statuses; change(members) may then alter the artifacts."""
         paths, present, suites, _ = queue.planner.pr_selection(self.root, self.base, self.head)
         e2e = queue.planner.e2e_plan(paths, suites, self.root, self.head, present)
         rows = {f"device-app-build ({build['bundle']}, {build['arch']})": "success"
@@ -661,8 +666,38 @@ class RunCheckTests(PRFixture):
             rows.update(dict.fromkeys(WINDOWS_X64 + WINDOWS_ARM64 * e2e["windows_arm64"], "success"))
         self.client = FakeClient(self)
         self.ran(suites, {"windows-e2e": None, "linux-e2e": None, **rows, **record})
+        shards = max((int(row[1]) for job in self.client.jobs[123]
+                      if (row := re.fullmatch(r"linux-e2e \(([1-9][0-9]?)\)", job["name"]))), default=0)
+        if files is None:
+            files = e2e["linux_files"] or [CANARY, *(f"e2e/full-{index}.e2e.ts" for index in range(1, 10))]
+        members = self.shard_members(shards, files, cases or {})
+        for shard in members:
+            self.serve_shard(members, shard)
+        if change:
+            change(members)
         self.output = self.output.with_name(name)
         return self.finish(False)
+
+    @staticmethod
+    def shard_members(shards, files, cases):
+        """Each linux-e2e shard's artifact members, as ci.yml uploads them: Vitest's inventory of every file, and its
+        JSON report of the shard's share of them."""
+        members = {}
+        for shard in range(1, shards + 1):
+            results = [dict(name=f"{LINUX_E2E_ROOT}/{file}", status="passed", message="",
+                            assertionResults=[dict(status=status, fullName=f"case {index}", failureMessages=[])
+                                              for index, status in enumerate(cases.get(file, ["passed"]))])
+                       for file in files[shard - 1::shards]]
+            counts = Counter(case["status"] for result in results for case in result["assertionResults"])
+            report = dict(success=True, numFailedTests=0, numFailedTestSuites=0, numPendingTestSuites=0,
+                          numPassedTests=counts["passed"], numPendingTests=counts["skipped"], numTodoTests=counts["todo"],
+                          numTotalTests=sum(counts.values()), testResults=results)
+            members[shard] = {f"inventory-{shard}.json": [dict(file=f"{LINUX_E2E_ROOT}/{file}") for file in files],
+                              f"result-{shard}.json": report}
+        return members
+
+    def serve_shard(self, members, shard):
+        self.client.artifact(1000 + shard, f"linux-e2e-shard-{shard}", members[shard])
 
     def test_main_asks_windows_arm64_and_the_run_has_no_arm64_leg_is_refused(self):
         self.pr_commit("cli/src/foo/windowsThing.ts", "x\n")
@@ -707,11 +742,14 @@ class RunCheckTests(PRFixture):
             with self.subTest(record=record):
                 result = self.run_with(f"shards-{index}", record)
                 self.assertEqual((result["status"], result["error"]), ("not_queued", f"{error}: {WAY_ON}"))
-        # More shards than main plans run the same files.
-        for index, (record, shards) in enumerate([({}, 3), ({"linux-e2e (4)": "success"}, 4)]):
-            result = self.run_with(f"enough-{index}", record)
+        # More shards than main plans run main's files and any the PR's own planner added.
+        files = [f"e2e/{name}.e2e.ts" for name in ("bar", "baz", "foo", "extra")]
+        for index, (record, ran, shards) in enumerate([({}, files[:3], 3), ({"linux-e2e (4)": "success"}, files, 4)]):
+            result = self.run_with(f"enough-{index}", record, ran)
             self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
-            self.assertEqual(result["pr_evidence"]["run_check"]["linux_shards"], shards)
+            self.assertEqual({key: result["pr_evidence"]["run_check"][key]
+                              for key in ("linux_shards", "shard_artifacts", "linux_files")},
+                             dict(linux_shards=shards, shard_artifacts=shards, linux_files=shards))
         # Above LINUX_E2E_FILES_MAX files main plans the full suite on its ten shards.
         with mock.patch.object(queue.planner, "LINUX_E2E_FILES_MAX", 0):
             for index, (record, error) in enumerate([
@@ -722,7 +760,143 @@ class RunCheckTests(PRFixture):
                     self.assertEqual((result["status"], result["error"]), ("not_queued", f"{error}: {WAY_ON}"))
             result = self.run_with("full", {})
             self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
-            self.assertEqual(result["pr_evidence"]["run_check"]["linux_shards"], 10)
+            self.assertEqual({key: result["pr_evidence"]["run_check"][key]
+                              for key in ("linux_shards", "shard_artifacts", "linux_files")},
+                             dict(linux_shards=10, shard_artifacts=10, linux_files=10))
+
+    def pr_e2e_files(self, *names):
+        for name in names:
+            self.pr_commit(f"cli/e2e/{name}.e2e.ts", "x\n")
+
+    def assertRefused(self, result, error):
+        self.assertEqual((result["status"], result.get("error")), ("not_queued", f"{error}: {WAY_ON}"))
+
+    def test_a_linux_file_main_selects_missing_from_the_shard_inventories_is_refused_naming_it(self):
+        self.pr_e2e_files("bar", "baz", "foo")
+        # The PR's own planner ran another file in foo's place.
+        result = self.run_with("one", {}, ["e2e/bar.e2e.ts", "e2e/baz.e2e.ts", "e2e/other.e2e.ts"])
+        self.assertRefused(result, "run 123's linux-e2e shards did not run cli/e2e/foo.e2e.ts, which main's plan runs")
+        # Four more files: main plans four shards, and names five of the six missing.
+        self.pr_e2e_files("p1", "p2", "p3", "p4")
+        result = self.run_with("six", {}, ["e2e/bar.e2e.ts", *(f"e2e/q{index}.e2e.ts" for index in range(1, 4))])
+        shown = ", ".join(f"cli/e2e/{name}.e2e.ts" for name in ("baz", "foo", "p1", "p2", "p3"))
+        self.assertRefused(result, f"run 123's linux-e2e shards did not run {shown} and 1 more, which main's plan runs")
+
+    def test_expired_shard_artifacts_are_refused_naming_the_expiry(self):
+        self.pr_e2e_files("bar", "baz", "foo")
+        for index, expire in enumerate([lambda artifact: artifact.update(expired=True),
+                                        lambda artifact: artifact.pop("expired")]):
+            with self.subTest(index=index):
+                result = self.run_with(f"expired-{index}", {},
+                                       change=lambda members: expire(self.client.artifacts[1002][0]))
+                self.assertRefused(result, "run 123's linux-e2e shard artifacts have expired, so its files cannot be "
+                                           "checked")
+                self.assertEqual(self.client.downloads, [])
+
+    def test_a_missing_oversized_or_tampered_shard_artifact_is_refused(self):
+        self.pr_e2e_files("bar", "baz", "foo")
+        unread = "run 123's linux-e2e-shard-2 artifact cannot be read"
+
+        def tampered(change):
+            # change alters the artifact in place, or returns the one GitHub serves instead.
+            def edit(members):
+                replaced = change(members, *self.client.artifacts[1002])
+                if replaced:
+                    self.client.artifacts[1002] = replaced
+            return edit
+
+        cases = [
+            (lambda members, artifact, archive: self.client.artifacts.pop(1002) and None,
+             "run 123 has no linux-e2e-shard-2 artifact"),
+            (lambda members, artifact, archive: self.client.artifact(2002, "linux-e2e-shard-2", members[2]),
+             "run 123 has more than one linux-e2e-shard-2 artifact"),
+            (lambda members, artifact, archive: artifact.update(size_in_bytes=16 * 1024 ** 2 + 1),
+             "run 123's linux-e2e-shard-2 artifact is over 16 MiB"),
+            (lambda members, artifact, archive: artifact.update(workflow_run={"id": 124, "head_sha": self.head}),
+             f"{unread} (linux-e2e-shard-2 artifact is expired or belongs to another source/run)"),
+            (lambda members, artifact, archive: (artifact, archive + b"\0"),
+             f"{unread} (linux-e2e-shard-2 archive digest mismatch)"),
+            (lambda members, artifact, archive: self.client.artifact(1002, "linux-e2e-shard-2",
+                                                                     {**members[2], "extra.json": "{}"}),
+             f"{unread} (unexpected linux-e2e-shard-2 archive contents)"),
+            (lambda members, artifact, archive: self.client.serve(1002, "linux-e2e-shard-2", b"not a zip"),
+             f"{unread} (File is not a zip file)")]
+        for index, (change, error) in enumerate(cases):
+            with self.subTest(error=error):
+                result = self.run_with(f"tampered-{index}", {}, change=tampered(change))
+                self.assertRefused(result, error)
+                if index < 3:
+                    self.assertEqual(self.client.downloads, [])
+
+    def test_shards_that_do_not_verify_are_refused_without_a_temp_path(self):
+        self.pr_e2e_files("bar", "baz", "foo")
+
+        def edited(shard, member, change):
+            def edit(members):
+                members[shard][member] = change(members[shard][member])
+                self.serve_shard(members, shard)
+            return edit
+
+        def failed(report):
+            report["testResults"][0].update(status="failed")
+            return report
+
+        def elsewhere(report):
+            report["testResults"][0].update(name="/home/runner/work/other/other/cli/e2e/bar.e2e.ts")
+            return report
+
+        cases = {"inventories disagree": edited(2, "inventory-2.json", lambda inventory: inventory[:2]),
+                 "a failed file": edited(1, "result-1.json", failed),
+                 "a file elsewhere": edited(1, "result-1.json", elsewhere),
+                 "a report that is no JSON": edited(3, "result-3.json", lambda report: "{"),
+                 "a report nested past the stack": edited(3, "result-3.json", lambda report: "[" * 100_000)}
+        made, real = [], tempfile.TemporaryDirectory
+
+        def recorded(**kwargs):
+            folder = real(**kwargs)
+            made.append(folder.name)
+            return folder
+
+        for index, (case, change) in enumerate(cases.items()):
+            with self.subTest(case), mock.patch.object(queue.tempfile, "TemporaryDirectory", side_effect=recorded):
+                result = self.run_with(f"unverified-{index}", {}, change=change)
+                self.assertRefused(result, "run 123's linux-e2e shards do not hold every discovered file once, passed")
+                self.assertEqual(len(made), index + 1)
+                self.assertFalse(Path(made[-1]).exists())
+                self.assertNotIn(made[-1], json.dumps(result))
+                self.assertNotIn("merge-pr-shards-", json.dumps(result))
+
+    def test_a_run_whose_canary_skipped_every_case_is_refused(self):
+        self.pr_e2e_files("bar")
+        # Where main's plan does not run the canary, the PR's planner may have run it skipping.
+        result = self.run_with("not-mains", {}, ["e2e/bar.e2e.ts", CANARY], {CANARY: ["skipped"]})
+        self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+        # A change to it: main's plan runs it beside bar.
+        self.pr_commit("cli/" + CANARY, "x\n")
+        canary = (f"run 123's linux-e2e shards do not hold every discovered file once, passed, and main's canary "
+                  f"cli/{CANARY} passing a case and skipping none")
+        for index, statuses in enumerate([["skipped", "skipped"], ["passed", "skipped"]]):
+            with self.subTest(statuses=statuses):
+                self.assertRefused(self.run_with(f"canary-{index}", {}, cases={CANARY: statuses}), canary)
+        result = self.run_with("canary", {})
+        self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+        # The full suite runs the canary too: skipped, or absent from the run.
+        with mock.patch.object(queue.planner, "LINUX_E2E_FILES_MAX", 0):
+            for index, (files, cases) in enumerate([(None, {CANARY: ["skipped"]}),
+                                                    ([f"e2e/full-{number}.e2e.ts" for number in range(10)], {})]):
+                with self.subTest(full=index):
+                    self.assertRefused(self.run_with(f"full-{index}", {}, files, cases), canary)
+
+    def test_a_run_matching_mains_plan_passes(self):
+        self.pr_commit("cli/src/foo/windowsThing.ts", "x\n")
+        self.pr_commit("device-app/ui/x.ts", "x\n")
+        self.pr_e2e_files("foo")
+        result = self.run_with("matching", {})
+        self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+        run_check = result["pr_evidence"]["run_check"]
+        self.assertEqual({key: run_check[key] for key in NO_ROWS},
+                         dict(arm64_jobs=2, build_rows=4, linux_shards=1, linux_files=1, shard_artifacts=1))
+        self.assertEqual(self.client.downloads, [1001])
 
     def test_the_windows_arm64_leg_holds_arm64_in_its_job_names(self):
         # The arm64 check reads windows-e2e's job names: only the arm64 leg's hold arm64, and windows-e2e and dial-hosts
@@ -763,10 +937,26 @@ class FakeClient:
         # GitHub's record of each run's jobs.
         self.jobs = {run_id: [self.job(run_id, name) for name in ["plan", "process-checks", "ci/required"]]
                      for run_id in self.runs}
+        # The PR run's other artifacts, by id: (GitHub's record of it, its zip). And the ids downloaded.
+        self.artifacts, self.downloads = {}, []
 
     def job(self, run_id, name, conclusion="success"):
         return dict(name=name, status="completed", conclusion=conclusion, run_id=run_id,
                     head_sha=self.runs[run_id]["head_sha"], run_attempt=1)
+
+    def artifact(self, artifact_id, name, members):
+        """An artifact of the PR run holding members ({name: text}), as GitHub records and serves it."""
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as bundle:
+            for member, value in members.items():
+                text = value if isinstance(value, (str, bytes)) else json.dumps(value)
+                bundle.writestr(zipfile.ZipInfo(member, (2026, 10, 7, 0, 0, 0)), text)
+        self.serve(artifact_id, name, stream.getvalue())
+
+    def serve(self, artifact_id, name, archive):
+        self.artifacts[artifact_id] = (dict(id=artifact_id, name=name, expired=False, size_in_bytes=len(archive),
+                                            digest="sha256:" + hashlib.sha256(archive).hexdigest(),
+                                            workflow_run={"id": 123, "head_sha": self.runs[123]["head_sha"]}), archive)
 
     def archive(self, run):
         receipt = dict(schema=1, kind="ci-required", status="passed", source_sha=run["head_sha"],
@@ -802,13 +992,19 @@ class FakeClient:
             return copy.deepcopy(self.jobs[run["id"]])
         if key == "artifacts":
             archive = self.archive(run)
+            others = [copy.deepcopy(artifact) for artifact, _ in self.artifacts.values()] if run["id"] == 123 else []
             return [dict(id=run["id"], name="ci-required", expired=False, size_in_bytes=len(archive),
-                         digest="sha256:" + hashlib.sha256(archive).hexdigest(), workflow_run={"id":run["id"], "head_sha":run["head_sha"]})]
+                         digest="sha256:" + hashlib.sha256(archive).hexdigest(), workflow_run={"id":run["id"], "head_sha":run["head_sha"]}),
+                    *others]
         raise AssertionError(path)
 
     def command(self, *args, binary=False):
         if binary:
-            return self.archive(self.runs[int(args[-1].split("/")[-2])])
+            artifact_id = int(args[-1].split("/")[-2])
+            if artifact_id in self.artifacts:
+                self.downloads.append(artifact_id)
+                return self.artifacts[artifact_id][1]
+            return self.archive(self.runs[artifact_id])
         query = next(v for v in args if v.startswith("query="))
         if "enqueuePullRequest" in query:
             self.writes.append(args)
