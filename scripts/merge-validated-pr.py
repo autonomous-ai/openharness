@@ -318,7 +318,7 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             tested_tree = evidence["source_tree"]
         else:
             def collect():
-                mains_planner, suites = queue.selected_suites(root, main, head)
+                mains_planner, (_, _, suites, _) = queue.selected_suites(root, main, head)
                 queue.require_suites(suites, mains_planner.MANUAL.get(scope, ()))
                 return ci.collect(client, root, run_id, scope, head, evidence_dir, number, expected_run=observed)
             evidence = phase("collection", collect)
@@ -336,7 +336,7 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
                 raise ValueError("main moved during the CI wait; run the helper again")
             # The clear names this main: its planner picks the suites and the jobs CI must have run (none was reused),
             # and read_gate checked every job the receipt requires as passed.
-            final_planner, suites = queue.selected_suites(root, final_main, head)
+            final_planner, (_, _, suites, _) = queue.selected_suites(root, final_main, head)
             jobs = getattr(final_planner, "JOBS", None)
             if not isinstance(jobs, dict) or not set(suites) <= set(jobs):
                 raise ValueError("main's planner cannot select this PR's jobs")

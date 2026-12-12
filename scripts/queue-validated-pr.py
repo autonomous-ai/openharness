@@ -133,12 +133,16 @@ def refuse_paths(root, main, head):
 
 
 def selected_suites(root, main, head):
-    """main's planner and the suites it selects for the PR's diff, from the merge base of main and the head: PR CI ran
-    the PR's own planner."""
+    """main's planner and its selection for the PR's diff (paths, present paths, suites, reasons), from the merge base
+    of main and the head: PR CI ran the PR's own planner."""
     mains_planner = planner.main_planner(root, main)
     if not callable(getattr(mains_planner, "pr_selection", None)):
         raise ValueError("main's planner cannot select this PR's suites")
-    return mains_planner, mains_planner.pr_selection(root, merge_base(root, main, head), head)[2]
+    return mains_planner, mains_planner.pr_selection(root, merge_base(root, main, head), head)
+
+
+# Every refusal of the run check ends here: the new head's run follows main's plan.
+WAY_ON = "press Update branch and merge once CI is green on the new head"
 
 
 def require_suites(selected, ran):
@@ -146,8 +150,73 @@ def require_suites(selected, ran):
     missing = sorted(set(selected) - set(ran))
     if missing:
         raise ValueError("this PR's CI ran fewer suites than main's planner selects for its diff "
-                         f"(missing: {', '.join(missing)})")
+                         f"(missing: {', '.join(missing)}): {WAY_ON}")
     return dict(selected=len(selected), missing=len(missing))
+
+
+def run_jobs(client, run):
+    """GitHub's record of the run's jobs, each at its latest attempt, every one of this run, head and attempt."""
+    jobs = client.pages(f"actions/runs/{run['id']}/jobs?filter=latest", "jobs")
+    for job in jobs:
+        if (not isinstance(job.get("name"), str) or job.get("run_id") != run["id"]
+                or job.get("head_sha") != run["head_sha"] or type(job.get("run_attempt")) is not int
+                or not 1 <= job["run_attempt"] <= run["run_attempt"]):
+            raise ValueError(f"run {run['id']}'s job record holds a job that is not this run's: {WAY_ON}")
+    return jobs
+
+
+def jobs_named(jobs, name):
+    """The jobs GitHub records for ci.yml's job name: itself, a row of its matrix "name (…)", or a job of the workflow
+    it calls "name / …". A job its if skipped is recorded once, under one of these."""
+    return [job for job in jobs if job["name"] == name or job["name"].startswith(name + " / ")
+            or (job["name"].startswith(name + " (") and job["name"].endswith(")"))]
+
+
+def required_jobs(mains_planner, running):
+    """The jobs main's plan requires to pass: its own, the process checks, and each running suite's."""
+    return {"plan", "process-checks"}.union(*(mains_planner.JOBS[suite] for suite in running))
+
+
+def require_jobs(run, jobs, required, reused=()):
+    """Every required job passed in GitHub's record of the run; every job of a reused suite is skipped there or absent.
+    A refusal names main's names only: the PR's planner gave the matrix values in the names GitHub records."""
+    for name in sorted(required):
+        named = jobs_named(jobs, name)
+        if not named:
+            raise ValueError(f"main's plan requires {name}, and run {run['id']} has no such job: {WAY_ON}")
+        if any(job.get("status") != "completed" or job.get("conclusion") != "success" for job in named):
+            raise ValueError(f"main's plan requires {name}, and it did not pass in run {run['id']}: {WAY_ON}")
+    for name in sorted(reused):
+        if any(job.get("conclusion") != "skipped" for job in jobs_named(jobs, name)):
+            raise ValueError(f"run {run['id']} ran {name} again, a job of a suite it reused: {WAY_ON}")
+
+
+def check_pr_run(client, run, mains_planner, selection, root, receipt):
+    """GitHub's record of a passed CI run, against main's own plan for the PR's diff (#5281). The run's planner and
+    receipt are the PR's, so of the receipt only the suites the run ran and those it reused are read; selection is
+    main's pr_selection for the diff. Returns the selection's counts and the run check's for the evidence, or raises
+    ValueError naming what main's plan needs."""
+    # Else an AttributeError, which no merge path catches as a refusal.
+    if not all(hasattr(mains_planner, name) for name in ("pr_selection", "e2e_plan", "JOBS", "local_checks",
+                                                          "LINUX_E2E_RUNNERS", "LINUX_E2E_FULL_SHARDS")):
+        raise ValueError("main's planner cannot check this PR's run")
+    paths, present, suites, _ = selection
+    head = run["head_sha"]
+    # Refused at preflight too: here no merge path passes a run whose jobs the PR defined.
+    workflow = workflow_change(paths)
+    if workflow is not None:
+        raise ValueError(WORKFLOW_REFUSAL.format(path=planner.shown(workflow), head=head))
+    selected = require_suites(suites, receipt["suites"])
+    reused = receipt.get("reused") or {}
+    running = set(suites) - set(reused)
+    e2e = mains_planner.e2e_plan(paths, running, root, head, present)
+    required = required_jobs(mains_planner, running) | ({"device-app-build"} if e2e["device_app_builds"] else set())
+    skipped = set().union(*(mains_planner.JOBS[suite] for suite in reused))
+    jobs = run_jobs(client, run)
+    require_jobs(run, jobs, required, skipped)
+    # Last, after every read of the run: a rerun or an update since would pair this record with other verdicts.
+    ci.same_run(client, run)
+    return selected, dict(jobs=len(jobs), required_jobs=len(required), reused_jobs=len(skipped))
 
 
 # git's empty tree. As the attribute source, it leaves the PR's .gitattributes naming no filter or driver.
@@ -252,25 +321,28 @@ def pr_tree(root, head):
 
 
 def gate_evidence(client, run, output, root=None, base=None, main=None):
-    receipt, artifact, archive = planner.read_gate(client, run)
+    receipt, artifact, archive = planner.read_receipt(client, run)
     reused = receipt.get("reused") or {}
-    selection = None
     if run.get("event") == "pull_request":
-        # PR CI ran the PR's own planner. main's copy picks the suites and re-derives any reuse. It loads from main's
-        # live commit when the caller read it (it contains base), else from the reviewed base.
+        # PR CI ran the PR's own planner. main's copy picks the suites, checks the run and re-derives any reuse. It
+        # loads from main's live commit when the caller read it (it contains base), else from the reviewed base.
         if root is None or base is None:
             raise ValueError("a PR run is verified only with main's checkout and the reviewed base")
-        mains_planner, suites = selected_suites(root, main or base, receipt["source_sha"])
-        selection = require_suites(suites, receipt["suites"])
-        if reused:
-            with pr_tree(root, receipt["source_sha"]) as tree:
-                mains_planner.verify_reuse(tree, receipt, base, mains_planner.GitHubEvidence(client))
+        mains_planner, selection = selected_suites(root, main or base, receipt["source_sha"])
+    else:
+        # A merge group selects no suites (make_plan): its run is held to the plan and the process checks.
+        mains_planner, selection = planner, ([], set(), set(), {})
+    selected, run_check = check_pr_run(client, run, mains_planner, selection, root, receipt)
+    if reused:
+        with pr_tree(root, receipt["source_sha"]) as tree:
+            mains_planner.verify_reuse(tree, receipt, base, mains_planner.GitHubEvidence(client))
     output.mkdir(parents=True, exist_ok=True)
     (output / "ci-required.zip").write_bytes(archive)
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     return dict(run_id=run["id"], run_attempt=run["run_attempt"], url=run["html_url"],
                 source_sha=receipt["source_sha"], source_tree=receipt["source_tree"],
-                suites=receipt["suites"], required_jobs=receipt["required_jobs"], reused=reused, selection=selection,
+                suites=receipt["suites"], required_jobs=receipt["required_jobs"], reused=reused,
+                local_receipts=receipt.get("local_receipts") or [], selection=selected, run_check=run_check,
                 artifact_id=artifact["id"],
                 artifact_digest=artifact["digest"])
 
