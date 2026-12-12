@@ -54,15 +54,10 @@ def preflight(client, root, number, head, base, ready=False):
             or pr.get("base", {}).get("ref") != "main"
             or pr.get("base", {}).get("repo", {}).get("full_name", "").lower() != client.repository.lower()):
         raise ValueError("PR is not the open, reviewed head targeting this repository's main")
-    # PR base.sha can lag a new main commit. Read the actual ref, not its snapshot.
-    ref = client.api("git/ref/heads/main")
-    main = ref.get("object", {}).get("sha")
-    # main's sha becomes a git argument: only a full lowercase sha, so no value from GitHub reads as an option.
-    if (ref.get("ref") != "refs/heads/main" or ref.get("object", {}).get("type") != "commit"
-            or not isinstance(main, str) or not re.fullmatch(r"[0-9a-f]{40}", main)):
-        raise ValueError("main could not be read from GitHub; no direct path. Run the helper again.")
-    if git(root, "rev-parse", "HEAD") != head or git(root, "status", "--porcelain", "--untracked-files=normal"):
-        raise ValueError("the local checkout must remain clean at the reviewed head")
+    main = queue.live_main(client)
+    if not ready:
+        # At the final check main may have moved past the checkout: the main-moved comparison covers that.
+        queue.checkout_at_main(root, main, number, head)
     git(root, "merge-base", "--is-ancestor", base, head)
     # No merge unless GitHub reports the PR clean at the final check, after CI: while CI runs it reports the PR blocked.
     # Not "behind" either: gh refuses to merge a PR behind main without --admin, which the clear command never adds.
@@ -81,15 +76,10 @@ FILES_MAX = 5000
 FETCH_SECONDS = 60
 
 
-def has_commit(root, sha):
-    return subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=root, stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL, timeout=15).returncode == 0
-
-
 def fetched(root, main):
     """Whether main's commit is here, fetched from origin by its sha when missing: main may have moved after the
     clone last fetched. main is a validated sha, so it cannot read as an option."""
-    if has_commit(root, main):
+    if queue.has_commit(root, main):
         return True
     # No prompt: no git or credential manager prompt, no askpass program for git or ssh, and in a new session no
     # terminal for ssh to ask on.
@@ -112,7 +102,7 @@ def fetched(root, main):
                         os.killpg(fetch.pid, signal.SIGKILL)
     except (subprocess.SubprocessError, OSError):
         return False
-    return has_commit(root, main)
+    return queue.has_commit(root, main)
 
 
 def fold(path):
@@ -303,6 +293,8 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             record["main_moved"].update(counts)
             if paths:
                 raise ValueError(overlap_refusal(paths))
+        if not ready:
+            queue.refuse_root_make_file(root, main, head)
         return source, main
 
     try:
@@ -328,8 +320,11 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
                 raise ValueError("automatic PR CI changed during verification; follow the latest run")
             tested_tree = evidence["source_tree"]
         else:
-            evidence = phase("collection", lambda: ci.collect(client, root, run_id, scope, head,
-                                                              evidence_dir, number, expected_run=observed))
+            def collect():
+                mains_planner, suites = queue.selected_suites(root, main, head)
+                queue.require_suites(suites, mains_planner.MANUAL.get(scope, ()))
+                return ci.collect(client, root, run_id, scope, head, evidence_dir, number, expected_run=observed)
+            evidence = phase("collection", collect)
             (evidence_dir / "receipt.json").write_text(json.dumps(evidence, indent=2) + "\n")
             (evidence_dir / "validation.md").write_text(ci.markdown(evidence))
             if evidence["status"] != "passed":

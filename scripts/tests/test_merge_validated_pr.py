@@ -808,7 +808,7 @@ class MergeTests(unittest.TestCase):
     def assert_reuse_refused_after_the_ci_wait(self, collected):
         # main's planner verified the reuse against the main read at collection, not the one the merge would land on.
         self.reused_receipt()
-        loader, _ = self.main_planner(lambda receipt: receipt["reused"])
+        loader, _, _ = self.main_planner(lambda receipt: receipt["reused"])
         self.client.actual_base = collected
         self.move_main_at_the_final_check({"docs/third.md": "y\n"}, collected)
         result = self.finish(automatic=True)

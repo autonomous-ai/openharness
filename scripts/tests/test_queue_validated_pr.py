@@ -25,11 +25,11 @@ class QueueTests(unittest.TestCase):
         self.git("init", "-q")
         self.git("config", "user.email", "fixture@example.test")
         self.git("config", "user.name", "Fixture")
-        (self.root / "README.md").write_text("base")
+        (self.root / "source.txt").write_text("base")
         self.git("add", ".")
         self.git("commit", "-qm", "base")
         self.base = self.git("rev-parse", "HEAD")
-        (self.root / "README.md").write_text("reviewed")
+        (self.root / "source.txt").write_text("reviewed")
         self.git("commit", "-qam", "reviewed")
         self.head = self.git("rev-parse", "HEAD")
         # The PM's checkout: main's commit, the PR's commits fetched beside it.
@@ -82,7 +82,7 @@ class QueueTests(unittest.TestCase):
 
         def verify_reuse(root, receipt, base, evidence):
             seen.append((Path(root), subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
-                         (Path(root) / "README.md").read_text(), base))
+                         (Path(root) / "source.txt").read_text(), base))
             if len(seen) == 2:
                 raise ValueError("reused mobile refused")
             return receipt["reused"]
@@ -112,14 +112,14 @@ class QueueTests(unittest.TestCase):
         hook.write_text(f"#!/bin/sh\ntouch {marks}/hook\n")
         hook.chmod(0o755)
         self.pr_commit(".gitattributes", "* filter=mark\n")
-        self.pr_commit("README.md", "the PR's\n")
+        self.pr_commit("source.txt", "the PR's\n")
         ran = list(marks.iterdir())  # the fixture's own checkouts ran them: the filter and the hook are live
         self.assertLessEqual({"smudge", "hook"}, {path.name for path in ran})
         for path in ran:
             path.unlink()
         environment = dict(os.environ)
         with queue.pr_tree(self.root, self.head) as tree:
-            self.assertEqual((tree / "README.md").read_text(), "the PR's\n")
+            self.assertEqual((tree / "source.txt").read_text(), "the PR's\n")
             self.assertEqual(subprocess.check_output(["git", "status", "--porcelain"], cwd=tree, text=True), "")
             self.assertEqual(len(self.worktrees()), 2)
         self.assertEqual(sorted(path.name for path in marks.iterdir()), [])
@@ -129,7 +129,7 @@ class QueueTests(unittest.TestCase):
 
     def test_the_temporary_tree_is_removed_when_the_check_raises(self):
         with self.assertRaises(KeyboardInterrupt), queue.pr_tree(self.root, self.head) as tree:
-            self.assertTrue((tree / "README.md").is_file())
+            self.assertTrue((tree / "source.txt").is_file())
             raise KeyboardInterrupt
         self.assertFalse(tree.parent.exists())
         self.assertEqual(len(self.worktrees()), 1)

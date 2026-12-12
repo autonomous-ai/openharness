@@ -1508,6 +1508,23 @@ class GitHubEvidence:
         return dict(tree=receipt["source_tree"], url=run["html_url"])
 
 
+def pr_selection(root, base, head):
+    """The suites a diff from base to head selects: (changed paths, those it adds or modifies, suites, each path's
+    reasons), or ValueError when refused() refuses its paths. make merge-pr calls main's copy for a PR's diff."""
+    # Treat renames as deletion + addition so both input boundaries apply.
+    paths = changed_paths(root, base, head)
+    reason = refused(paths, tree_paths(root, head))
+    if reason:
+        raise ValueError(reason)
+    present = set(changed_paths(root, base, head, present_only=True))
+    suites, reasons = select(paths, present)
+    every = [path for path in paths if runs_every_suite(path)]
+    if every:
+        suites = set(SUITES)
+        reasons.update({path: sorted(SUITES) for path in every})
+    return paths, present, suites, reasons
+
+
 def make_plan(root, event_name, event, scope="full", source=None, evidence=None, e2e_files=""):
     head = sha(source or git(root, "rev-parse", "HEAD"))
     if git(root, "rev-parse", "HEAD") != head:
@@ -1533,17 +1550,7 @@ def make_plan(root, event_name, event, scope="full", source=None, evidence=None,
     elif event_name not in {"workflow_dispatch", "workflow_call"}:
         raise ValueError("unsupported CI event")
     if base:
-        # Treat renames as deletion + addition so both input boundaries apply.
-        paths = changed_paths(root, base, head)
-        reason = refused(paths, tree_paths(root, head))
-        if reason:
-            raise ValueError(reason)
-        present = set(changed_paths(root, base, head, present_only=True))
-        suites, reasons = select(paths, present)
-        every = [path for path in paths if runs_every_suite(path)]
-        if every:
-            suites = set(SUITES)
-            reasons.update({path: sorted(SUITES) for path in every})
+        paths, present, suites, reasons = pr_selection(root, base, head)
         if event_name == "merge_group":
             suites = set()  # The PR run tested these changes; releases test the rest.
     else:
