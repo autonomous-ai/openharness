@@ -1059,6 +1059,51 @@ class CompiledFileTests(unittest.TestCase):
         self.assertSourceRan()
 
 
+def unisolated_runs(source):
+    """The lines of a list or tuple that starts with sys.executable and runs a file with no -I next: a path, a name or
+    any other expression there runs a file, and only an option (a string that starts with -) or the caller's own list
+    (*args) runs none."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, (ast.List, ast.Tuple)) or len(node.elts) < 2:
+            continue
+        executable, first = node.elts[:2]
+        if not (isinstance(executable, ast.Attribute) and executable.attr == "executable"
+                and isinstance(executable.value, ast.Name) and executable.value.id == "sys"):
+            continue
+        option = isinstance(first, ast.Constant) and isinstance(first.value, str) and first.value.startswith("-")
+        if not option and not isinstance(first, ast.Starred):
+            found.append(node.lineno)
+    return sorted(found)
+
+
+class SubprocessTests(unittest.TestCase):
+    """The tests run a repository file in a subprocess only isolated: `sys.executable, "-I", <file>`."""
+
+    def test_a_run_of_a_file_without_isolation_is_found(self):
+        source = textwrap.dedent("""\
+            import sys
+            a = [sys.executable, "scripts/gate.py", "-v"]
+            b = [sys.executable, SCRIPTS / "gate.py"]
+            c = (sys.executable, str(SCRIPT))
+            d = [sys.executable, planner.__file__]
+            e = [sys.executable, f"{root}/gate.py"]
+            f = [sys.executable, driver]
+            g = [sys.executable, "-I", str(SCRIPT)]
+            h = [sys.executable, "-I", "-c", program, str(SCRIPT)]
+            i = [sys.executable, "-c", "print(1)"]
+            j = [sys.executable, *args]
+            k = [[sys.executable, "--version"]]
+            l = f"#!{sys.executable}"
+            """)
+        self.assertEqual(unisolated_runs(source), [2, 3, 4, 5, 6, 7])
+
+    def test_the_tests_run_repository_files_isolated(self):
+        found = [f"{path.name}:{line}" for path in sorted((SCRIPTS / "tests").glob("*.py"))
+                 for line in unisolated_runs(path.read_text())]
+        self.assertEqual(found, [])
+
+
 class IsolatedModeTests(unittest.TestCase):
     def test_isolated_mode_leaves_the_scripts_folder_off_the_import_path(self):
         with tempfile.TemporaryDirectory() as folder:
