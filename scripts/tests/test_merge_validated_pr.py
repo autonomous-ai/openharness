@@ -478,6 +478,16 @@ class MergeTests(unittest.TestCase):
         self.assertIn("a path of other characters", result["error"])
         self.assertEqual(result["main_moved"]["overlapping_files"], 1)
 
+    def test_paths_equal_under_the_canonical_caseless_match_overlap(self):
+        # ΐ folds to a decomposed form that NFC then casefold leaves apart from Ϊ́; only NFD(casefold(NFD)) joins them.
+        self.owners_planner()
+        self.pr_commit({"docs/ΐ.md": "PR\n"})
+        self.client.actual_base = self.main_commit({"docs/Ϊ́.md": "main\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["main_moved"]["overlapping_files"], 1)
+        self.assertEqual(self.client.writes, [])
+
     def test_more_than_five_overlapping_files_are_named_with_a_count(self):
         self.owners_planner()
         self.pr_commit({f"docs/f{n}.md": "PR\n" for n in range(7)})
