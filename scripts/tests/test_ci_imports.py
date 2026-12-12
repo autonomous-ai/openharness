@@ -432,12 +432,14 @@ PROGRAMS = ("import atexit, importlib.util as u, shutil, sys, tempfile; sys.pyca
             "s = u.spec_from_file_location('ci_plan', sys.argv[1]); m = u.module_from_spec(s); "
             "s.loader.exec_module(m); print('\\n'.join(n for n in (p[4:] if p.startswith('cli/') else '../' + p "
             "for p in m.WINDOWS_SPECS) if n not in sys.argv[2].split()))",)
-PYTHON = re.compile(r"(?<![\w-])python[0-9.]*(?![\w-])")
+PYTHON = re.compile(r"(?<![\w-])(?:python[0-9.]*t?|pypy[0-9.]*)(?![\w-])", re.I)
 # The other commands that run Python, none of them as `python3 -I <file>`.
 LAUNCHER = re.compile(r"(?<![\w./-])(?:py\.test|pytest|py|coverage|uvx|uv|pipx|tox|nox)(?:\.exe)?(?![\w.-])")
 # A word that names the interpreter, and its options that take the next word as their value.
-INTERPRETER = re.compile(r"(?:.*[/\\])?(?:python[0-9.]*|py)(?:\.exe)?", re.I)
+INTERPRETER = re.compile(r"(?:.*[/\\])?(?:python[0-9.]*t?|pypy[0-9.]*|py)(?:\.exe)?", re.I)
 VALUED = ("-X", "-W", "--check-hash-based-pycs")
+# A module under scripts/, as an interpreter's -m names it.
+MODULE = re.compile(r"scripts(?:\.\w+)+", re.I)
 # A run key, in block or flow style.
 RUN_KEY = re.compile(r"""^(?:[ \t]*-)*[ \t]*["']?run["']?[ \t]*:(?:[ \t]|$)|[{,][ \t]*["']?run["']?[ \t]*:""")
 # After a change of folder, a relative path may start anywhere.
@@ -453,6 +455,9 @@ EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
 VARIABLE = re.compile(r"\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%")
 # What a path the check resolves holds none of: shell syntax, or an expression or variable it could not read.
 UNRESOLVED = re.compile(r"[\\*?\[\]{}$]|" + re.escape(UNKNOWN))
+# What a program (-c) the check reads holds none of: an expression or variable it could not read. Its brackets, braces
+# and backslashes are Python's.
+UNREAD = re.compile(r"\$|" + re.escape(UNKNOWN))
 
 
 def expand(text, env, action):
@@ -537,22 +542,45 @@ def commands(line):
     return [command for command in found if command]
 
 
-def file_argument(command):
-    """The file the interpreter a command starts runs, as written; None when it runs a program (-c), a module (-m),
-    its input (-) or nothing."""
+def target(command):
+    """What the interpreter a command starts runs, as written: ("file", its path), ("-c", the program) or ("-m", the
+    module); None when it runs its input (-) or nothing."""
     words = [unquoted(word) for word in command]
     start = next((index for index, word in enumerate(words) if INTERPRETER.fullmatch(word)), None)
     rest = iter(words[start + 1:] if start is not None else [])
     for word in rest:
         if word == "--":
-            return next(rest, None)
-        if word == "-" or word.startswith(("-c", "-m")):
+            after = next(rest, None)
+            return None if after is None else ("file", after)
+        if word == "-":
             return None
+        if word.startswith(("-c", "-m")):
+            value = word[2:] or next(rest, None)
+            return None if value is None else (word[:2], value)
         if word in VALUED:
             next(rest, None)
         elif not word.startswith("-"):
-            return word
+            return "file", word
     return None
+
+
+def launched(command):
+    """The arguments of the Python launcher a command starts, or None when it starts none."""
+    start = next((index for index, word in enumerate(command) if LAUNCHER.search(word)), None)
+    return None if start is None else [unquoted(word) for word in command[start + 1:]]
+
+
+def unresolved(command):
+    """Whether a command runs Python the check cannot read: the file or module its interpreter runs, its program (but
+    not the program's data arguments), or any argument of a launcher holds what it cannot resolve."""
+    ran = target(command)
+    if ran and (UNREAD if ran[0] == "-c" else UNRESOLVED).search(ran[1]):
+        return True
+    return any(UNRESOLVED.search(word) for word in launched(command) or [])
+
+
+def names_a_module(command):
+    return any(MODULE.fullmatch(unquoted(word)) for word in command)
 
 
 def isolated(command, folder, action):
@@ -592,8 +620,8 @@ def runs_python(text):
 
 def check(step, settings, env, action):
     """Whether a step reaches a GUARDED folder, what in it runs Python there other than as `python3 -I <file>`, and the
-    files it runs that way. A Python file it cannot resolve to a plain path may be in one. Each line counts alone: a
-    command a line continues is checked from its own line on."""
+    files it runs that way. What it runs that the check cannot resolve (unresolved) may be in one. Each line counts
+    alone: a command a line continues is checked from its own line on."""
     if "run" not in step:
         return False, [], set()
     env = {**env, **entries(step.get("env"))}
@@ -603,9 +631,8 @@ def check(step, settings, env, action):
     run = str(step["run"] or "")
     script = expand(run, env, action)
     moved = bool(MOVES.search(script))
-    unresolved = any(UNRESOLVED.search(file_argument(command) or "")
-                     for line in [*script.split("\n"), *values.values()] for command in commands(line))
-    if not unresolved and not reaches("\n".join([script, *values.values()]), folder, action, moved):
+    unread = any(unresolved(command) for line in [*script.split("\n"), *values.values()] for command in commands(line))
+    if not unread and not reaches("\n".join([script, *values.values()]), folder, action, moved):
         return False, [], set()
     if moved:
         folder = None
@@ -620,7 +647,8 @@ def check(step, settings, env, action):
         accepted = [command for command in line_commands if isolated(command, folder, action)]
         files.update(place(unquoted(command[2]), folder, action) for command in accepted if command[2] != "-c")
         if any(command not in accepted
-               and (any(runs_python(word) for word in command) or names_a_script(" ".join(command), folder, action))
+               and (any(runs_python(word) for word in command) or names_a_script(" ".join(command), folder, action)
+                    or names_a_module(command))
                for command in line_commands):
             found.append(line.strip())
     return True, found, files
