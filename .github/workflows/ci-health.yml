@@ -25,7 +25,7 @@ jobs:
       - name: Measure completed validation and cancelled execution
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci-health.py
+        run: python3 -I scripts/ci-health.py
       - uses: actions/upload-artifact@v4
         with:
           name: ci-health

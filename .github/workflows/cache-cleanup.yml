@@ -28,10 +28,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python3 scripts/prune-finished-caches.py --pull-request "$PR_NUMBER" --apply
+        run: python3 -I scripts/prune-finished-caches.py --pull-request "$PR_NUMBER" --apply
       - name: Remove deleted-branch caches
         if: github.event_name == 'delete'
         env:
           GH_TOKEN: ${{ github.token }}
           DELETED_BRANCH: ${{ github.event.ref }}
-        run: python3 scripts/prune-finished-caches.py --deleted-branch "$DELETED_BRANCH" --apply
+        run: python3 -I scripts/prune-finished-caches.py --deleted-branch "$DELETED_BRANCH" --apply

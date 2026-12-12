@@ -211,7 +211,7 @@ jobs:
           if [[ "$METADATA_PATH" != harness/desktop/metadata.json ]]; then
             args+=(--allow-initialize)
           fi
-          python3 scripts/publish-desktop-manifest.py "$VERSION" \
+          python3 -I scripts/publish-desktop-manifest.py "$VERSION" \
             "gs://${GCS_BUCKET}/${METADATA_PATH}" --check-only "${args[@]}"
       - name: Verify GCS write access
         run: |
@@ -233,7 +233,7 @@ jobs:
         run: |
           args=()
           [[ "$TEST_REUSE" != true ]] || args+=(--require-candidate)
-          python3 scripts/desktop-release-candidate.py reuse --version "$VERSION" \
+          python3 -I scripts/desktop-release-candidate.py reuse --version "$VERSION" \
             --destination "$DESTINATION" --scratch "$SCRATCH_PREFIX" "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('desktop-candidate-reuse.json') != '' }}
@@ -306,7 +306,7 @@ jobs:
         run: |
           set -euo pipefail
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          python3 scripts/build-macos-variants.py "$VERSION" \
+          python3 -I scripts/build-macos-variants.py "$VERSION" \
             --metadata-prefix "$MACOS_METADATA_PREFIX" --artifact-prefix "$ARTIFACT_PREFIX"
 
       - uses: actions/upload-artifact@v4
@@ -434,7 +434,7 @@ jobs:
       # What a Linux Desktop checks before it installs: the key it pins, this file and this version.
       - name: Check the signatures
         run: |
-          python3 scripts/verify-desktop-release.py "$VERSION" \
+          python3 -I scripts/verify-desktop-release.py "$VERSION" \
             --signed linux-release/Harness-linux-x64.AppImage linux-release/Harness-linux-arm64.AppImage
       - uses: actions/upload-artifact@v4
         with:
@@ -470,7 +470,7 @@ jobs:
       # The merge holds build-linux's artifact too, which build code made: sign-linux's check, on the files that go up.
       - name: Check the signatures
         run: |
-          python3 scripts/verify-desktop-release.py "$VERSION" \
+          python3 -I scripts/verify-desktop-release.py "$VERSION" \
             --signed linux-release/Harness-linux-x64.AppImage linux-release/Harness-linux-arm64.AppImage
       - name: Authenticate to GCP (workload identity federation)
         uses: google-github-actions/auth@v2
@@ -763,7 +763,7 @@ jobs:
           if [[ "$METADATA_PATH" != harness/desktop/metadata.json ]]; then
             args+=(--allow-initialize)
           fi
-          python3 scripts/publish-desktop-manifest.py "$VERSION" \
+          python3 -I scripts/publish-desktop-manifest.py "$VERSION" \
             "gs://${GCS_BUCKET}/${METADATA_PATH}" --parts parts "${args[@]}"
           echo "Published to \`${METADATA_PATH}\`" >> "$GITHUB_STEP_SUMMARY"
 
@@ -771,7 +771,7 @@ jobs:
       # of another workflow changing the live version during this verification.
       - name: Verify all public artifacts as the updater
         run: |
-          python3 scripts/verify-desktop-release.py "$VERSION" \
+          python3 -I scripts/verify-desktop-release.py "$VERSION" \
             --manifest-url "https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}" \
             --receipt desktop-release-verification.json
       - uses: actions/upload-artifact@v4
@@ -915,10 +915,10 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "$OWN_CANDIDATE" && "$CANDIDATE_RESULT" != success ]]; then
-            python3 scripts/desktop-release-candidate.py remove --prefix "$OWN_CANDIDATE" || true
+            python3 -I scripts/desktop-release-candidate.py remove --prefix "$OWN_CANDIDATE" || true
           fi
           if [[ -n "$REUSED_CANDIDATE" && "$PUBLISH_RESULT" = success ]]; then
-            python3 scripts/desktop-release-candidate.py remove --prefix "$REUSED_CANDIDATE"
+            python3 -I scripts/desktop-release-candidate.py remove --prefix "$REUSED_CANDIDATE"
           fi
           if [[ -n "$TEST_PREFIX" ]]; then
             [[ "$TEST_PREFIX" = "harness/desktop/.candidate-check/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]
@@ -960,7 +960,7 @@ jobs:
         run: |
           mkdir -p parts
           gcloud storage cp "gs://${GCS_BUCKET}/${SCRATCH_PREFIX}/*.json" parts/
-          python3 scripts/desktop-release-candidate.py seal --version "$VERSION" --prefix "$PREFIX" --parts parts
+          python3 -I scripts/desktop-release-candidate.py seal --version "$VERSION" --prefix "$PREFIX" --parts parts
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-release-candidate-${{ github.run_attempt }}
@@ -987,7 +987,7 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
-      - run: python3 scripts/desktop-release-candidate.py expire
+      - run: python3 -I scripts/desktop-release-candidate.py expire
 
   # This mode exercises actual GCS generation preconditions using tiny fixture
   # artifacts under its own run prefix. All product build/publish jobs are skipped.
@@ -1017,6 +1017,6 @@ jobs:
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
       - name: Exercise publication against a disposable GCS prefix
-        run: python3 scripts/check-desktop-publication-gcs.py "$GCS_BUCKET"
+        run: python3 -I scripts/check-desktop-publication-gcs.py "$GCS_BUCKET"
       - name: Exercise candidate sealing, promotion and expiration against disposable objects
-        run: python3 scripts/check-desktop-candidate-gcs.py
+        run: python3 -I scripts/check-desktop-candidate-gcs.py
