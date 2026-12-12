@@ -7,11 +7,12 @@ const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 /**
  * The test filters the Windows runners give vitest, cli/-relative as windows.yml passes them: scripts/ci-plan.py's
  * WINDOWS_SPECS, the one list. windows.yml lists none itself, as GitHub reads it from the merge commit and the job
- * runs the head's code (#4939); its step runs ci-plan.py's list, so a workflow that stopped doing so throws here.
+ * runs the head's code (#4939); its step runs ci-plan.py's list, so a workflow that stopped doing so throws here. The
+ * planner runs only in Python's isolated mode (`-I`), so a step that dropped it throws too.
  */
 export function windowsRunnerSpecs(): string[] {
   const workflow = readFileSync(join(ROOT, '.github', 'workflows', 'windows.yml'), 'utf8')
-  if (!/^ +\$paths = @\(python -c "[^"]*\bWINDOWS_SPECS\b[^"]*" \.\.\/scripts\/ci-plan\.py /m.test(workflow)) {
+  if (!/^ +\$paths = @\(python -I -c "[^"]*\bWINDOWS_SPECS\b[^"]*" \.\.\/scripts\/ci-plan\.py /m.test(workflow)) {
     throw new Error('windows.yml no longer runs the spec list in scripts/ci-plan.py')
   }
   // Up to the `)` that opens a line, so a Windows runner's CRLF checkout (core.autocrlf) reads the same.
