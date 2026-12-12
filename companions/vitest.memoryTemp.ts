@@ -15,7 +15,7 @@ export const MEMORY = '/dev/shm'
 /** The prefix of a run's folder there. */
 export const RUN_PREFIX = 'harness-companions-'
 /** Room the run needs there: it used about 25 MiB at its peak (2026-12-12). A container's 64 MiB /dev/shm falls back. */
-const ROOM = 256 * 1024 * 1024
+export const ROOM = 256 * 1024 * 1024
 
 /** Points TMPDIR at a new folder in `memory`, and returns what removes it and puts TMPDIR back. A run that ends on a
  *  signal removes it too; one killed outright leaves it to the next reboot. */
@@ -36,7 +36,11 @@ export function memoryTemp(memory = MEMORY, room = ROOM): (() => void) | undefin
   const made = folder
   const before = process.env.TMPDIR
   process.env.TMPDIR = made
-  const remove = () => rmSync(made, { recursive: true, force: true })
+  const remove = () => {
+    try { rmSync(made, { recursive: true, force: true }) } catch (error) {
+      console.warn(`vitest.memoryTemp.ts could not remove ${made}: ${(error as NodeJS.ErrnoException).code ?? String(error)}`)
+    }
+  }
   process.once('exit', remove)
   return () => {
     process.off('exit', remove)
