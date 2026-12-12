@@ -567,9 +567,10 @@ class ReleaseSetupTests(Fakes):
     def setUp(self):
         super().setUp()
         bin_dir = self.root / "bin"
+        # sudo as it runs a command, with any NAME=value before it set for that command.
         for name, body in (("rustup", RECORD), ("npm", RECORD), ("brew", RECORD), ("apt-get", RECORD),
                            ("pwsh", RECORD), ("curl", CURL), ("sha256sum", SHA256SUM),
-                           ("sudo", '#!/bin/sh\nexec "$@"\n'),
+                           ("sudo", '#!/bin/sh\nexec env "$@"\n'),
                            ("cygpath", '#!/bin/sh\nfor last; do :; done\necho "$last"\n')):
             (bin_dir / name).write_text(body)
             (bin_dir / name).chmod(0o755)

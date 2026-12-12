@@ -354,8 +354,8 @@ jobs:
 
       - name: Install the Linux desktop toolchain
         run: >-
-          sudo bash ../scripts/apt-install.sh clang cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
-          liblzma-dev libstdc++-12-dev
+          sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash ../scripts/apt-install.sh clang cmake ninja-build
+          pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev liblzma-dev libstdc++-12-dev
 
       # Flutter has no Linux ARM64 SDK archive. Its action installs the same
       # pinned SDK from Git, verifies the revision, and reuses main's native cache.

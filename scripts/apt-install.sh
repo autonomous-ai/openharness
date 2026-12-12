@@ -15,7 +15,8 @@
 #
 # The runner image's Microsoft source started answering 403 "no longer signed", and `apt-get update` exited 100 before
 # any test ran (tui-test run 48802939168, 2026-12-11, #5286). No job installs from it, so on a GitHub-hosted runner it
-# goes before apt reads it; every other apt error still fails.
+# goes before apt reads it; every other apt error still fails. sudo resets the environment, so each caller passes
+# RUNNER_ENVIRONMENT through: `sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh PACKAGE...`.
 set -uo pipefail
 # apt speaks English, so its `Failed to fetch` lines read the same whatever language the runner is set to.
 export LC_ALL=C
@@ -37,7 +38,10 @@ drop_microsoft_sources() {
   local SOURCEPARTS file uris
   # Only on a GitHub-hosted runner, a VM made for one job, which every caller is today. On a person's own machine a
   # Microsoft source (VS Code, Edge) is theirs, and this script never deletes it.
-  [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || return 0
+  if [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then
+    echo "apt: the sources stay as they are: RUNNER_ENVIRONMENT does not say this is a GitHub-hosted runner"
+    return 0
+  fi
   eval "$(apt-config shell SOURCEPARTS Dir::Etc::sourceparts/d)"
   for file in "$SOURCEPARTS"*.list "$SOURCEPARTS"*.sources; do
     [ -f "$file" ] || continue

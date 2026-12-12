@@ -425,7 +425,7 @@ jobs:
           workspaces: tui
           shared-key: tui-pr
           cache-bin: false
-      - run: sudo bash ../scripts/apt-install.sh tmux zsh
+      - run: sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash ../scripts/apt-install.sh tmux zsh
       - name: Unit tests
         env:
           TERM: xterm-256color
@@ -1026,8 +1026,8 @@ jobs:
       # (brings a window to the front) and xterm (the X client brought there).
       - if: runner.os == 'Linux'
         run: >-
-          sudo bash scripts/apt-install.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
-          xvfb openbox xdotool xterm
+          sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh libwebkit2gtk-4.1-dev
+          libayatana-appindicator3-dev librsvg2-dev libxdo-dev xvfb openbox xdotool xterm
       - if: runner.os == 'Linux'
         uses: actions/setup-node@v7
         with:
@@ -1312,8 +1312,9 @@ jobs:
       # clients (xprop from x11-utils), headless sway and foot, a session bus, the D-Bus Python of the fake tray host,
       # FUSE for the AppImage.
       - run: >-
-          sudo bash scripts/apt-install.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
-          file xvfb openbox xdotool x11-utils xterm sway foot dbus-x11 python3-dbus python3-gi libfuse2
+          sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh libwebkit2gtk-4.1-dev
+          libayatana-appindicator3-dev librsvg2-dev libxdo-dev file xvfb openbox xdotool x11-utils xterm sway foot
+          dbus-x11 python3-dbus python3-gi libfuse2
       - uses: actions/download-artifact@v4
         with:
           name: device-app-appimage-${{ matrix.arch }}
@@ -1398,7 +1399,8 @@ jobs:
       # the AppImage.
       - if: runner.os == 'Linux'
         run: >-
-          sudo bash scripts/apt-install.sh xvfb openbox xdotool xterm dbus-x11 python3-dbus python3-gi libfuse2
+          sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh xvfb openbox xdotool xterm
+          dbus-x11 python3-dbus python3-gi libfuse2
       - uses: ./.github/actions/device-app-setup
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
@@ -1458,9 +1460,9 @@ jobs:
       # Tauri's and `file`, then the run's: a display (xauth for xvfb-run), a session bus, FUSE for the AppImage.
       - if: runner.os == 'Linux'
         run: >-
-          sudo bash scripts/apt-install.sh clang cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
-          liblzma-dev libstdc++-12-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev file xvfb xauth dbus-x11
-          libfuse2
+          sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh clang cmake ninja-build
+          pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev liblzma-dev libstdc++-12-dev libayatana-appindicator3-dev
+          librsvg2-dev libxdo-dev file xvfb xauth dbus-x11 libfuse2
       - uses: actions/download-artifact@v4
         with:
           name: device-app-${{ matrix.bundle }}-${{ matrix.arch }}
@@ -1593,8 +1595,8 @@ jobs:
       # A display (xauth for xvfb-run) and a session bus; then what every Ubuntu desktop has and a bare runner lacks:
       # the host's graphics and text stack, which an AppImage does not bundle. None of them brings libfuse2.
       - run: >-
-          sudo bash scripts/apt-install.sh xvfb xauth dbus-x11 libegl1 libgles2 libgbm1 libharfbuzz0b libfribidi0
-          libwayland-client0
+          sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh xvfb xauth dbus-x11 libegl1
+          libgles2 libgbm1 libharfbuzz0b libfribidi0 libwayland-client0
       - uses: actions/download-artifact@v4
         with:
           name: device-app-appimage-x64

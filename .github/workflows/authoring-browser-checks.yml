@@ -20,6 +20,9 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version: '22.23.2'
+      # Before Playwright's install, whose --with-deps runs apt itself: this drops the unused Microsoft source first.
+      - name: Install print verification tools
+        run: sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh poppler-utils
       - name: Install pinned browser tools
         run: |
           npm ci --prefix store/tools/experience-tests --ignore-scripts --no-audit --no-fund
@@ -47,8 +50,6 @@ jobs:
           python3 -m venv /tmp/vector-geometry-reader
           /tmp/vector-geometry-reader/bin/pip install shapely==2.0.7 numpy==1.26.4
           /tmp/vector-geometry-reader/bin/python store/agents/drone-pilot/test/verify-delivery.py work/experience-evidence/vector-acceptance
-      - name: Install print verification tools
-        run: sudo bash scripts/apt-install.sh poppler-utils
       - name: Create, play, revise and print original tabletop games
         env:
           GAME_QA_ROOT: work/experience-evidence/relay-browser
