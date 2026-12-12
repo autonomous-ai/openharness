@@ -1417,6 +1417,35 @@ def main_planner(root, base):
     return module
 
 
+# The ref each workflow a pull_request run references carries (ci.yml calls windows.yml and others): GitHub's merge of
+# the PR, whose workflows the run took.
+PR_MERGE_REF = re.compile(r"refs/pull/([1-9][0-9]*)/merge")
+
+
+def pr_merge(client, root, run, base):
+    """The number of the PR whose merge a pull_request run tested: GitHub's commit of the run's head merged into a
+    commit base holds in root, else ValueError. GitHub takes the run's workflows from that merge: one into another
+    branch ran that branch's ci.yml, whose jobs and receipt may be anything."""
+    refs = run.get("referenced_workflows")
+    named = ({(str(entry.get("ref")), str(entry.get("sha"))) for entry in refs}
+             if isinstance(refs, list) and all(isinstance(entry, dict) for entry in refs) else set())
+    ref, merge = next(iter(named)) if len(named) == 1 else ("", "")
+    number = PR_MERGE_REF.fullmatch(ref)
+    if not number or not is_sha(merge):
+        raise ValueError(f"run {run['id']} does not name one PR merge commit it tested")
+    commit = client.api(f"git/commits/{merge}")
+    parents = commit.get("parents")
+    parents = ([parent.get("sha") if isinstance(parent, dict) else None for parent in parents]
+               if isinstance(parents, list) else [])
+    if commit.get("sha") != merge or len(parents) != 2 or not is_sha(parents[0]) or parents[1] != run["head_sha"]:
+        raise ValueError(f"run {run['id']}'s merge commit is not its head merged into one commit")
+    # A commit the clone lacks is refused too: make merge-pr's clone fetches none here.
+    if not is_ancestor(root, parents[0], base):
+        raise ValueError(f"run {run['id']} tested its head merged into {parents[0][:12]}, which is not on the base "
+                         "branch")
+    return int(number[1])
+
+
 def read_receipt(client, run):
     """The ci/required receipt of one passed automatic CI run, checked for its identity and reuse records but not its
     job results: (receipt, artifact, archive). make merge-pr checks those against GitHub's own job record."""
@@ -1469,10 +1498,11 @@ def read_gate(client, run):
 
 
 class GitHubEvidence:
-    """Passed ci/required runs read from GitHub; every lookup is pinned to an exact run and attempt."""
+    """Passed ci/required runs read from GitHub; every lookup is pinned to an exact run and attempt, of a PR's merge
+    into a commit on base (pr_merge, in root)."""
 
-    def __init__(self, client):
-        self.client = client
+    def __init__(self, client, root, base):
+        self.client, self.root, self.base = client, root, base
         # (commit, run, attempt) -> (run, receipt): a run stands for several suites, each looked up inside one budget.
         self.gates = {}
 
@@ -1491,6 +1521,8 @@ class GitHubEvidence:
             raise ValueError("the recorded run belongs to another source or event")
         if run.get("run_attempt") != attempt:
             raise ValueError("the recorded run attempt is no longer its latest attempt")
+        # Of any PR: a batch's members ran on their own.
+        pr_merge(self.client, self.root, run, self.base)
         return run
 
     def passed_gate(self, sha_value):
@@ -1762,11 +1794,14 @@ def main():
         record = verify(plan, json.loads(os.environ["CI_NEEDS"]), os.environ["CI_SOURCE_SHA"])
     else:
         event_name = os.environ["GITHUB_EVENT_NAME"]
-        # Read-only Actions lookups with a one-minute budget; any failure reruns as before.
-        evidence = (GitHubEvidence(ci.Client(os.environ["GITHUB_REPOSITORY"], time.monotonic() + REUSE_LOOKUP_SECONDS))
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+        # Read-only Actions lookups with a one-minute budget, of runs into the PR's base, whose history the checkout
+        # holds; any failure reruns as before.
+        evidence = (GitHubEvidence(ci.Client(os.environ["GITHUB_REPOSITORY"], time.monotonic() + REUSE_LOOKUP_SECONDS),
+                                   Path.cwd(), base_sha(event))
                     if event_name == "pull_request" and os.environ.get("GH_TOKEN") else None)
-        record = make_plan(Path.cwd(), event_name, json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()),
-                           args.scope, os.environ["CI_SOURCE_SHA"], evidence, args.e2e_files)
+        record = make_plan(Path.cwd(), event_name, event, args.scope, os.environ["CI_SOURCE_SHA"], evidence,
+                           args.e2e_files)
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.writelines(f"{name}={value}\n" for name, value in outputs(record).items())
     args.output.write_text(json.dumps(record, indent=2) + "\n")

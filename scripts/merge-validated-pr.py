@@ -291,7 +291,7 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             if paths:
                 raise ValueError(overlap_refusal(paths))
         if not ready:
-            queue.refuse_paths(root, main, head)
+            queue.refuse_paths(root, main, head, client.repository, number)
         return source, main
 
     try:
@@ -307,7 +307,8 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
         evidence_dir = output / "ci"
         evidence_dir.mkdir()
         if automatic:
-            evidence = phase("collection", lambda: queue.gate_evidence(client, observed, evidence_dir, root, base, main))
+            evidence = phase("collection", lambda: queue.gate_evidence(client, observed, evidence_dir, root, base, main,
+                                                                       number))
             record["pr_evidence"] = evidence
             if (evidence["source_sha"] != head
                     or evidence["source_tree"] != record["reviewed_source"]["tree"]):
@@ -318,7 +319,16 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             tested_tree = evidence["source_tree"]
         else:
             def collect():
-                mains_planner, (_, _, suites, _) = queue.selected_suites(root, main, head)
+                # A PR's run took its workflows from a merge that only automatic CI's check reads (gate_evidence).
+                if observed.get("event") != "workflow_dispatch":
+                    raise ValueError(f"legacy --run takes a run started by hand (workflow_dispatch), and run {run_id} "
+                                     "is not one; use automatic CI")
+                mains_planner, (paths, _, suites, _) = queue.selected_suites(root, main, head)
+                # A run by hand carries no local receipts.
+                checks = mains_planner.local_checks
+                needed = checks.required_checks(paths, core=queue.head_core(root, head, checks))
+                if needed:
+                    raise ValueError(f"this PR's diff needs local checks ({', '.join(needed)}); use automatic CI")
                 manual = mains_planner.MANUAL.get(scope, ())
                 queue.require_suites(observed, suites, manual)
                 collected = ci.collect(client, root, run_id, scope, head, evidence_dir, number, expected_run=observed)

@@ -104,9 +104,9 @@ def merge_base(root, main, head):
 
 ROOT_MAKE_FILES = {"makefile", "gnumakefile"}
 WORKFLOW_REFUSAL = ("this PR changes {path}, under .github/workflows/ or .github/actions/: its CI run defines its own "
-                    "jobs, so make merge-pr cannot check the run. It is merged by hand, gh pr merge <PR> --squash "
-                    "--match-head-commit {head}, after the two security reviews the PR names, and only then "
-                    "(docs/joining/pm.md)")
+                    "jobs, so make merge-pr cannot check the run. It is merged by hand, gh pr merge {number} --repo "
+                    "{repository} --squash --match-head-commit {head}, after the two security reviews the PR names, "
+                    "and only then (docs/joining/pm.md)")
 
 
 def workflow_change(paths):
@@ -116,15 +116,12 @@ def workflow_change(paths):
                  if any(form.startswith(planner.WORKFLOW_FOLDERS) for form in planner.folded(path))), None)
 
 
-def refuse_paths(root, main, head):
-    """Refuses, before any CI wait, a PR path the merge must not take: no workflow or action (its run defines its own
-    jobs), of the root's make files only Makefile may change (once merged, make would read a GNUmakefile or makefile
-    before Makefile, a case-insensitive checkout holds a MAKEFILE as Makefile, and a folder so named replaces the file),
-    and no path main's planner would refuse."""
+def refuse_paths(root, main, head, repository, number):
+    """Refuses, before any CI wait, a PR path the merge must not take: of the root's make files only Makefile may
+    change (once merged, make would read a GNUmakefile or makefile before Makefile, a case-insensitive checkout holds a
+    MAKEFILE as Makefile, and a folder so named replaces the file), no path main's planner would refuse, and no
+    workflow or action (its run defines its own jobs)."""
     paths = planner.changed_paths(root, merge_base(root, main, head), head)
-    workflow = workflow_change(paths)
-    if workflow is not None:
-        raise ValueError(WORKFLOW_REFUSAL.format(path=planner.shown(workflow), head=head))
     for path in paths:
         if path != "Makefile" and ROOT_MAKE_FILES & set(planner.folded(path.split("/", 1)[0])):
             raise ValueError(f"this PR adds a root make file ({planner.shown(path)}); only Makefile is read")
@@ -135,6 +132,11 @@ def refuse_paths(root, main, head):
     reason = refused(paths, planner.tree_paths(root, head))
     if reason:
         raise ValueError(reason)
+    # Last: it sends the PR to a merge by hand, which the refusals above hold for too.
+    workflow = workflow_change(paths)
+    if workflow is not None:
+        raise ValueError(WORKFLOW_REFUSAL.format(path=planner.shown(workflow), number=number, repository=repository,
+                                                 head=head))
 
 
 def selected_suites(root, main, head):
@@ -337,7 +339,8 @@ def check_pr_run(client, run, mains_planner, selection, root, receipt):
     # Refused at preflight too: here no merge path passes a run whose jobs the PR defined.
     workflow = workflow_change(paths)
     if workflow is not None:
-        raise ValueError(WORKFLOW_REFUSAL.format(path=planner.shown(workflow), head=head))
+        raise ValueError(WORKFLOW_REFUSAL.format(path=planner.shown(workflow), number="<PR>",
+                                                 repository=client.repository, head=head))
     selected = require_suites(run, suites, receipt["suites"])
     reused = receipt.get("reused") or {}
     running = set(suites) - set(reused)
@@ -469,14 +472,21 @@ def pr_tree(root, head):
                     os.environ[name] = value
 
 
-def gate_evidence(client, run, output, root=None, base=None, main=None):
+def gate_evidence(client, run, output, root=None, base=None, main=None, number=None):
     receipt, artifact, archive = planner.read_receipt(client, run)
     reused = receipt.get("reused") or {}
     if run.get("event") == "pull_request":
         # PR CI ran the PR's own planner. main's copy picks the suites, checks the run and re-derives any reuse. It
         # loads from main's live commit when the caller read it (it contains base), else from the reviewed base.
-        if root is None or base is None:
-            raise ValueError("a PR run is verified only with main's checkout and the reviewed base")
+        if root is None or base is None or number is None:
+            raise ValueError("a PR run is verified only with main's checkout, the reviewed base and the PR's number")
+        # The run took its workflows from the merge it tested: only this PR's merge into main ran main's jobs.
+        try:
+            tested = planner.pr_merge(client, root, run, main or base)
+        except ValueError as error:
+            raise refusal(run, str(error)) from None
+        if tested != number:
+            raise refusal(run, f"run {run['id']} tested PR #{tested}'s merge, not this PR's")
         mains_planner, selection = selected_suites(root, main or base, receipt["source_sha"])
     else:
         # A merge group selects no suites (make_plan): its run is held to the plan and the process checks.
@@ -484,7 +494,7 @@ def gate_evidence(client, run, output, root=None, base=None, main=None):
     selected, run_check = check_pr_run(client, run, mains_planner, selection, root, receipt)
     if reused:
         with pr_tree(root, receipt["source_sha"]) as tree:
-            mains_planner.verify_reuse(tree, receipt, base, mains_planner.GitHubEvidence(client))
+            mains_planner.verify_reuse(tree, receipt, base, mains_planner.GitHubEvidence(client, root, main or base))
     output.mkdir(parents=True, exist_ok=True)
     (output / "ci-required.zip").write_bytes(archive)
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
@@ -533,8 +543,8 @@ def pr_run(client, head):
                      "for the reviewed PR head planned a draft")
 
 
-def pr_gate(client, head, output, root=None, base=None, main=None):
-    return gate_evidence(client, pr_run(client, head), output, root, base, main)
+def pr_gate(client, head, output, root, base, main, number):
+    return gate_evidence(client, pr_run(client, head), output, root, base, main, number)
 
 
 def merged_gate(client, tree, branch, started_at, output):
@@ -579,11 +589,12 @@ def finish(client, root, number, head, base, output, *, merge=False, wait_timeou
         main = live_main(client)
         checkout_at_main(root, main, number, head)
         subprocess.run(["git", "merge-base", "--is-ancestor", base, head], cwd=root, check=True, timeout=15)
-        refuse_paths(root, main, head)
+        refuse_paths(root, main, head, client.repository, number)
         pr = phase("preflight", lambda: state(client, number, head, branch))
         if pr["state"] != "OPEN":
             raise ValueError("PR is not open")
-        record["pr_evidence"] = phase("pr_validation", lambda: pr_gate(client, head, output / "pr-ci", root, base, main))
+        record["pr_evidence"] = phase("pr_validation", lambda: pr_gate(client, head, output / "pr-ci", root, base, main,
+                                                                       number))
         pr = state(client, number, head, branch)
         if pr["state"] != "OPEN":
             raise ValueError("PR state changed before enqueueing")

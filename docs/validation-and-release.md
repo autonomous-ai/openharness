@@ -175,7 +175,10 @@ A component's result is reused only when all of these hold; otherwise it runs as
   the PR's base branch. Any other commit, including one you push by hand, runs everything.
 - The earlier head's latest `ci/required` check passed. The planner follows that check
   to its exact run and attempt, and reads that run's receipt. A component the run
-  itself reused points at the run where it last ran.
+  itself reused points at the run where it last ran. Each such run tested a PR's merge of its head into a commit on
+  the PR's base branch: every workflow it references names one `refs/pull/<N>/merge` and one merge commit, whose
+  parents are that commit and the head. GitHub takes a PR run's workflows from that merge, so a run made while the PR
+  targeted another branch ran that branch's `ci.yml` and counts for nothing.
 - Nothing that differs between the tested commit and the new head is a component input:
   its own directory (by the map above) or a file it may read elsewhere (`DEPENDS` in
   `scripts/ci-plan.py`: broader than the `PR_READS` that select it, as the scan misses a path joined from parts). `cli/e2e/` (apart from
@@ -733,8 +736,10 @@ path main's planner refuses (not plain ASCII, a Windows short name's shape, a ca
 CI read, a PR that changes anything under `.github/workflows/` or `.github/actions/`, in any letter case: its run
 defines its own jobs, so no check of the run holds. Such a PR is merged by hand with
 `gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head>` after the two security reviews it names, and
-only then ([pm.md](joining/pm.md)). It refuses a run that ran fewer suites than main's planner selects for the PR's
-diff, from the merge base of `main` and the head (legacy `--run/--scope`: a scope narrower than that selection, or a
+only then ([pm.md](joining/pm.md)). The make file and path refusals come first: they hold for a PR merged by hand
+too. It refuses a run that ran fewer suites than main's planner selects for the PR's
+diff, from the merge base of `main` and the head (legacy `--run/--scope`: a run not started by hand
+(`workflow_dispatch`), a diff that needs local checks, a scope narrower than that selection, or a
 job of its scope that GitHub's record shows missing or not passed). The reviewed head must include
 the reviewed `main` commit. The helper follows the latest automatic PR CI for that head whose
 plan is not a draft, reads its immutable `ci/required` receipt for its source and run, checks the run (below),
@@ -745,7 +750,11 @@ under `.harness/validation/*-merge-*/`.
 Omit `--merge` for a read-only preview.
 
 The run check holds GitHub's record of the run to main's plan for the PR's diff; the receipt is the PR's own, so of it
-only the suites the run ran and reused, and the local-check receipts, count. Every job main's plan requires (`plan`,
+only the suites the run ran and reused, and the local-check receipts, count. GitHub takes a PR run's workflows from
+the merge it tested, so the run must be of this PR's merge into a commit on `main`: every workflow it references names
+`refs/pull/<PR>/merge` and one merge commit, which GitHub's record gives two parents, a commit `main` holds in the
+merge clone (never fetched) and the head. A run made while the PR targeted another branch is refused, and so is a
+reused suite's earlier run made so. Every job main's plan requires (`plan`,
 `process-checks` and each selected suite's) passed in GitHub's record, and a reused suite's jobs did not run again.
 Within the suites: the `windows-e2e` arm64 leg and each Device build row main's plan asks for, and `linux-e2e` on
 shards 1 to N, N at least main's count. Main's shard verifier reads the `linux-e2e-shard-*` artifacts: every

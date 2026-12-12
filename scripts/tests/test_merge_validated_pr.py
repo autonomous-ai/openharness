@@ -271,7 +271,7 @@ class MergeTests(unittest.TestCase):
                           receipt["reused"], base, evidence))
             return verify(receipt)
         main = types.SimpleNamespace(**{**vars(merger.queue.planner),
-                                        "GitHubEvidence": lambda client: ("main's reader", client),
+                                        "GitHubEvidence": lambda *args: ("main's reader", *args),
                                         "verify_reuse": verify_reuse})
         if not selection:
             del main.pr_selection
@@ -293,7 +293,9 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(result["status"], "merged")
         # Loaded for the paths' check before the wait, then for selection and reuse.
         self.assertEqual([call.args for call in loader.call_args_list], [(self.root, self.base)] * 2)
-        self.assertEqual(calls, [(self.head, {"mobile": record}, self.base, ("main's reader", self.client))])
+        # Its reads of earlier runs are checked against main in the merge clone.
+        self.assertEqual(calls, [(self.head, {"mobile": record}, self.base,
+                                  ("main's reader", self.client, self.root, self.base))])
         self.assert_read_in_a_tree_now_gone(trees)
         self.assertEqual(result["pr_evidence"]["reused"], {"mobile": record})
         self.assertIn("reused mobile from https://github.com/owner/repo/actions/runs/99", (self.output / "merge.md").read_text())
@@ -307,7 +309,8 @@ class MergeTests(unittest.TestCase):
         result = self.finish(automatic=True)
         self.assertEqual(result["status"], "clear", result.get("error"))
         self.assertEqual([call.args for call in loader.call_args_list], [(self.root, main)] * 2)
-        self.assertEqual(calls, [(self.head, {"mobile": record}, self.base, ("main's reader", self.client))])
+        self.assertEqual(calls, [(self.head, {"mobile": record}, self.base, ("main's reader", self.client, self.root,
+                                                                              main))])
         self.assert_read_in_a_tree_now_gone(trees)
 
     @needs_attr_source

@@ -137,11 +137,11 @@ class QueueTests(PRFixture):
         main = types.SimpleNamespace(**{**vars(queue.planner), "verify_reuse": verify_reuse})
         with mock.patch.object(queue.planner, "main_planner", return_value=main):
             evidence = queue.gate_evidence(self.client, self.client.runs[123], self.output / "gate", self.root,
-                                           self.base, self.base)
+                                           self.base, self.base, 5)
             self.assertEqual(evidence["reused"], {"mobile": record})
             with self.assertRaisesRegex(ValueError, "reused mobile refused"):
                 queue.gate_evidence(self.client, self.client.runs[123], self.output / "gate", self.root,
-                                    self.base, self.base)
+                                    self.base, self.base, 5)
         for tree, head, text, base in seen:
             self.assertEqual((head, text, base), (self.head, "reviewed", self.base))
             self.assertFalse(tree.parent.exists())
@@ -503,12 +503,12 @@ class QueueTests(PRFixture):
                     if conclusion in {"success", "failure"}:
                         with self.assertRaises(ValueError) as refused:
                             queue.gate_evidence(self.client, self.client.runs[123], output, self.root, self.base,
-                                                self.base)
+                                                self.base, 5)
                         self.assertEqual(str(refused.exception),
                                          f"run 123 ran mobile-checks again, a job of a suite it reused: {WAY_ON}")
                     else:
                         evidence = queue.gate_evidence(self.client, self.client.runs[123], output, self.root,
-                                                       self.base, self.base)
+                                                       self.base, self.base, 5)
                         self.assertEqual(evidence["run_check"], dict(jobs=3 + bool(conclusion), required_jobs=2,
                                                                      reused_jobs=1, **NO_ROWS))
         self.assertEqual(verified, [{"mobile": record}] * 2)  # only the runs that skipped it reached reuse

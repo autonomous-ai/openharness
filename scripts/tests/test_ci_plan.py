@@ -3935,7 +3935,7 @@ class GitHubEvidenceTests(unittest.TestCase):
         self.github = FakeGitHub(self.onto)
         self.head, self.tree = "a" * 40, "b" * 40
         self.github.add_run(11, self.head, self.tree, ["mobile"])
-        self.evidence = planner.GitHubEvidence(self.github)
+        self.evidence = planner.GitHubEvidence(self.github, self.root, self.main)
 
     def git(self, *args):
         return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", *args],
@@ -3944,20 +3944,19 @@ class GitHubEvidenceTests(unittest.TestCase):
     def test_an_earlier_run_counts_only_as_a_prs_merge_of_its_head_into_a_commit_on_main(self):
         # GitHub runs a pull_request run's workflows from the merge it tested: one into another branch ran that branch's
         # ci.yml, whose receipt may say anything (#5281). Of any PR: a batch's members ran on their own.
-        evidence = planner.GitHubEvidence(self.github, self.root, self.main)
         self.github.add_run(12, self.head, self.tree, ["mobile"], ref="refs/pull/9/merge")
-        self.assertEqual(evidence.passed_gate(self.head)["run_id"], 12)
+        self.assertEqual(self.evidence.passed_gate(self.head)["run_id"], 12)
         cases = [(dict(onto=self.rollout), f"run 13 tested its head merged into {self.rollout[:12]}, which is not on "
                                            "the base branch"),
                  (dict(ref="refs/heads/topic"), "run 13 does not name one PR merge commit it tested")]
         for patch, error in cases:
             with self.subTest(patch=patch):
                 self.github.add_run(13, self.head, self.tree, ["mobile"], **patch)
-                for lookup in (lambda: planner.GitHubEvidence(self.github, self.root, self.main).passed_gate(self.head),
-                               lambda: planner.GitHubEvidence(self.github, self.root, self.main).ran(self.head, 13, 1,
-                                                                                                     "mobile")):
+                # A new reader for each lookup: one reads a run once.
+                for lookup in (lambda evidence: evidence.passed_gate(self.head),
+                               lambda evidence: evidence.ran(self.head, 13, 1, "mobile")):
                     with self.assertRaises(ValueError) as refused:
-                        lookup()
+                        lookup(planner.GitHubEvidence(self.github, self.root, self.main))
                     self.assertEqual(str(refused.exception), error)
 
     def test_the_plan_job_holds_earlier_runs_to_the_prs_base(self):
@@ -4038,7 +4037,7 @@ class GitHubEvidenceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "inconsistent|does not run every suite"):
                     planner.read_gate(self.github, run)
                 with self.assertRaisesRegex(ValueError, "inconsistent|does not run every suite"):
-                    planner.GitHubEvidence(self.github).passed_gate(self.head)
+                    planner.GitHubEvidence(self.github, self.root, self.main).passed_gate(self.head)
         self.github.add_run(20, self.head, self.tree, ["mobile"])
         self.github.receipts[20]["source_tree"] = "c" * 40
         with self.assertRaisesRegex(ValueError, "inconsistent"):
@@ -4066,7 +4065,7 @@ class GitHubEvidenceTests(unittest.TestCase):
                     return dict(value, **patch) if path == "actions/runs/11" else value
                 github.api = api
                 with self.assertRaises(ValueError):
-                    planner.GitHubEvidence(github).passed_gate(self.head)
+                    planner.GitHubEvidence(github, self.root, self.main).passed_gate(self.head)
 
     def test_a_later_run_by_hand_neither_replaces_nor_stands_for_the_pull_requests_pass(self):
         for conclusion in ("success", "failure"):

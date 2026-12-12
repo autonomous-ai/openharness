@@ -58,9 +58,9 @@ bell. A leader reads them at once through its GitHub watch, on a ring, or at its
   a file `make merge-pr` runs (the [validation doc](../validation-and-release.md#reuse-after-update-branch) lists them)
   also has the two security reviews it asks, since once merged it becomes the code `make merge-pr` runs. A PR that
   changes anything under `.github/workflows/` or `.github/actions/`, in any letter case, `make merge-pr` refuses
-  before any CI read: its run defines its own jobs, so no check of the run holds. Merge it by hand with
-  `gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head SHA>`, after the two independent security
-  reviews the PR names and the rest of phase 6, and only then. In the merge
+  before any CI read: its run defines its own jobs, so no check of the run holds. On that refusal, merge it by hand
+  with `gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head SHA>`, after the two independent
+  security reviews the PR names and the rest of phase 6, and only then. In the merge
   clone (a separate clone used only for merges, such as `openharness-merge`; never a worktree of a clone where builders
   work: it would share their `.git` config and hooks), `git fetch origin main pull/<PR>/head` and
   `git checkout --detach origin/main` (fetch again before each PR:
@@ -80,7 +80,7 @@ bell. A leader reads them at once through its GitHub watch, on a ring, or at its
   - A PR that conflicts once an earlier one lands: swap `ready-to-merge` for `needs-rebase` and comment why. One that
     fails another check of phase 6 or does not do what its issue approved, or a workflow PR without its two security
     reviews: swap it for `changes-requested`, with a comment saying what. A refusal that says to run the helper again:
-    run it once more; refused the same way, it is any other refusal. Any other refusal but a workflow PR's (above):
+    run it once more; refused the same way, it is any other refusal. Any other refusal but the workflow refusal (above):
     take the label off, comment its words, and tell the user. Ring the leader of each PR sent back. The rest of the
     batch goes on.
   - After the batch: one summary line in its own chat, rung to `all` when the batch took a PR. It releases and deploys
