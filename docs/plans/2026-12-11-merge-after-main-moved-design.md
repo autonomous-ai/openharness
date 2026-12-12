@@ -106,7 +106,7 @@ conversations at the merge itself, since the command has no `--admin`.
 
 **The measure.** The receipt (`receipt.json`) records `main_moved` with: whether files overlapped, the number of main's
 new files, of the PR's files, of overlapping files, and of components the overlapping files belong to (the planner's
-owners, from the reviewed base's copy of the planner, as the helper already loads it for reuse). Counts only; the paths
+owners, from live main's copy of the planner, as the helper loads it for reuse). Counts only; the paths
 appear only in the refusal message shown to the person.
 
 **Rule text.**

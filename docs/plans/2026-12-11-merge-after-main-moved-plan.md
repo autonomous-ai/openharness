@@ -1,5 +1,9 @@
 # Merging after main moved (#5218) Implementation Plan
 
+> **Superseded in part:** the clear path has no `--admin`, only a `clean` PR clears, and the planner comes from live
+> main. The [design](2026-12-11-merge-after-main-moved-design.md) and
+> [docs/validation-and-release.md](../validation-and-release.md) are current.
+
 > **For agentic workers:** execute this plan as [docs/joining/phases.md](../joining/phases.md) phase 3 says. Steps use
 > checkbox (`- [ ]`) syntax for tracking.
 
