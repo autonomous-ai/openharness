@@ -376,6 +376,70 @@ class EvidenceTests(unittest.TestCase):
             recorder.summary_contents(artifact, archive, self.run, "cli-test-summary")
         self.assertLess(tracemalloc.get_traced_memory()[1], 8 * 1024 ** 2)
 
+    def shard_artifact(self, entries):
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as bundle:
+            for name, data in entries:
+                bundle.writestr(name, data)
+        archive = stream.getvalue()
+        artifact = dict(self.artifact, name="shard-1", size_in_bytes=len(archive),
+                        digest="sha256:" + hashlib.sha256(archive).hexdigest())
+        return artifact, archive
+
+    def test_an_artifact_of_several_members_is_read_bounded(self):
+        members = ["inventory.txt", "results.json"]
+        artifact, archive = self.shard_artifact([("results.json", b"{}"), ("inventory.txt", b"a\nb\n")])
+        self.assertEqual(recorder.artifact_members(artifact, archive, self.run, "shard-1", members),
+                         {"inventory.txt": b"a\nb\n", "results.json": b"{}"})
+        for entries in [[("inventory.txt", b"a")], [*zip(members, [b"a", b"b"]), ("extra.txt", b"c")],
+                        [*zip(members, [b"a", b"b"]), ("results.json", b"c")]]:
+            artifact, archive = self.shard_artifact(entries)
+            with self.subTest(entries=[name for name, _ in entries]), self.assertRaisesRegex(ValueError, "contents"):
+                recorder.artifact_members(artifact, archive, self.run, "shard-1", members)
+        artifact, archive = self.shard_artifact([("inventory.txt", b"a"), ("results.json", b"0123456789")])
+        with self.assertRaisesRegex(ValueError, "contents"):
+            recorder.artifact_members(artifact, archive, self.run, "shard-1", members, limit=4)
+        artifact, archive = self.shard_artifact(list(zip(members, [b"a", b"b"])))
+        for change in [dict(expired=True), dict(workflow_run={"id": 456, "head_sha": self.sha}),
+                       dict(workflow_run={"id": 123, "head_sha": "b" * 40}), dict(name="shard-2"),
+                       dict(digest="sha256:" + "0" * 64)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                recorder.artifact_members(dict(artifact, **change), archive, self.run, "shard-1", members)
+
+    def test_a_member_that_lies_about_its_size_is_refused_without_inflating_it(self):
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr("inventory.txt", b"a")
+            with bundle.open("results.json", "w") as member:
+                for _ in range(64):
+                    member.write(bytes(1024 ** 2))
+        archive = bytearray(stream.getvalue())
+        local, central = archive.find(b"PK\x03\x04", 1), archive.rfind(b"PK\x01\x02")
+        archive[local + 22:local + 26] = archive[central + 24:central + 28] = (1024).to_bytes(4, "little")
+        archive = bytes(archive)
+        artifact = dict(self.artifact, name="shard-1", digest="sha256:" + hashlib.sha256(archive).hexdigest())
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        with self.assertRaises(zipfile.BadZipFile):
+            recorder.artifact_members(artifact, archive, self.run, "shard-1", ["inventory.txt", "results.json"])
+        self.assertLess(tracemalloc.get_traced_memory()[1], 8 * 1024 ** 2)
+
+    def test_same_run_refuses_another_attempt_or_update(self):
+        class Client:
+            repository = "owner/repo"
+
+            def api(client, path):
+                self.assertEqual(path, "actions/runs/123")
+                return after
+
+        after = dict(self.run)
+        recorder.same_run(Client(), self.run)
+        for change in [dict(run_attempt=2), dict(head_sha="b" * 40), dict(updated_at="2026-10-03T00:09:00Z"),
+                       dict(conclusion="failure")]:
+            after = dict(self.run, **change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                recorder.same_run(Client(), self.run)
+
     def test_duplicate_or_inconsistent_coverage_is_rejected(self):
         for bad in [dict(self.summary, files=5), dict(self.summary, passed=True),
                     dict(self.summary, verified_files=["same"] * 4), dict(self.summary, shards=self.summary["shards"][:3])]:
