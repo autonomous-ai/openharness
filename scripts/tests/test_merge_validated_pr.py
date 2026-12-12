@@ -389,6 +389,30 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(result["error"], "a changed path is not plain ASCII")
         self.assertEqual((self.client.run_reads, self.client.run_list_reads, self.client.writes), (0, 0, []))
 
+    def test_a_pr_that_changes_a_workflow_or_action_is_refused_before_ci_and_never_cleared(self):
+        # Its run defines its own jobs, so the run cannot be checked. Legacy evidence with a moved main already refuses
+        # as "main moved", so legacy is tried on an unmoved main, where it would merge.
+        reviewed = self.head
+        for index, (path, automatic) in enumerate([(".github/workflows/x.yml", True),
+                                                   (".github/actions/y/action.yml", True),
+                                                   (".github/workflows/x.yml", False)]):
+            with self.subTest(path=path, automatic=automatic):
+                self.head = reviewed
+                self.pr_commit({path: "on: push\n"})
+                self.client.actual_base = self.main_commit({"docs/other.md": "x\n"}) if automatic else self.base
+                self.output = self.output.with_name(f"workflow-{index}")
+                result = self.finish(automatic=automatic)
+                self.assertEqual(result["status"], "not_merged")
+                self.assertEqual(result["error"], (
+                    f"this PR changes {path}, under .github/workflows/ or .github/actions/: its CI run defines its own "
+                    "jobs, so make merge-pr cannot check the run. It is merged by hand, gh pr merge <PR> --squash "
+                    f"--match-head-commit {self.head}, after the two security reviews the PR names, and only then "
+                    "(docs/joining/pm.md)"))
+                self.assertNotIn("clear", result["error"])
+                if automatic:
+                    self.assertIs(result["main_moved"]["clear"], False)
+                self.assertEqual((self.client.run_reads, self.client.run_list_reads, self.client.writes), (0, 0, []))
+
     def test_a_pr_that_changes_makefile_is_not_refused_as_a_root_make_file(self):
         self.pr_commit({"Makefile": "merge-pr:\n\t@echo reviewed\n", "os/GNUmakefile": "x\n"})
         result = self.finish(merge=False, automatic=True)

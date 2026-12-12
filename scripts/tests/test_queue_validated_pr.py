@@ -388,6 +388,28 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(result["error"], "this PR adds a root make file (GNUmakefile); only Makefile is read")
         self.assertEqual((self.client.read_paths, self.client.writes), ([], []))
 
+    def test_a_pr_that_changes_a_workflow_or_action_cannot_enqueue(self):
+        # Its run defines its own jobs. The dotless ı folds to i only once upper-cased, before main's planner refuses
+        # the path as not ASCII.
+        reviewed = self.head
+        for index, (path, shown) in enumerate([(".github/workflows/x.yml", ".github/workflows/x.yml"),
+                                               (".github/actions/y/action.yml", ".github/actions/y/action.yml"),
+                                               (".GitHub/Workflows/x.yml", ".GitHub/Workflows/x.yml"),
+                                               (".gıthub/workflows/x.yml", "a path of other characters")]):
+            with self.subTest(path):
+                self.head = reviewed
+                self.pr_commit(path, "on: push\n")
+                self.output = self.output.with_name(f"workflow-{index}")
+                result = self.finish()
+                self.assertEqual(result["status"], "not_queued")
+                self.assertEqual(result["error"], (
+                    f"this PR changes {shown}, under .github/workflows/ or .github/actions/: its CI run defines its own "
+                    "jobs, so make merge-pr cannot check the run. It is merged by hand, gh pr merge <PR> --squash "
+                    f"--match-head-commit {self.head}, after the two security reviews the PR names, and only then "
+                    "(docs/joining/pm.md)"))
+                self.assertNotIn("clear", result["error"])
+                self.assertEqual((self.client.read_paths, self.client.writes), ([], []))
+
     def test_the_helper_runs_only_from_a_clean_checkout_of_mains_live_commit(self):
         at_main = f"run make merge-pr from a clean checkout of origin/main at {self.base[:12]}"
         self.git("checkout", "-q", "--detach", self.head)
