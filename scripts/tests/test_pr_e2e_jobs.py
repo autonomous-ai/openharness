@@ -98,8 +98,8 @@ class DeviceAppE2ETests(unittest.TestCase):
             self.assertIn(f"      {output}: ${{{{ steps.select.outputs.{output} }}}}\n", self.jobs["plan"])
 
     def test_each_end_to_end_step_ends_within_its_own_bound_and_keeps_its_evidence(self):
-        # A hung driver once ran into the job's own timeout (#5278): a job timed out is cancelled, which drops its log and
-        # skips its `if: failure()` upload. A step timed out fails instead, so the job ends, keeps its log and uploads.
+        # A hung driver once ran into the job's own timeout (#5278): a job timed out is cancelled, which skips its
+        # `if: failure()` upload. A step timed out fails instead, so the job ends as failed and uploads.
         for name, count in (("device-app-windows", 1), ("device-app-update", 2)):
             job = self.jobs[name]
             ends = [step for step in steps(job) if step.startswith("name: End to end\n")]
@@ -110,6 +110,24 @@ class DeviceAppE2ETests(unittest.TestCase):
                 job_minutes = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", job).group(1))
                 self.assertLess(15, job_minutes)
                 self.assertRegex(job, r"(?m)^      - if: failure\(\)( && runner\.os == 'Windows')?\n        uses: actions/upload-artifact@")
+
+    def test_the_windows_driver_keeps_its_evidence_before_the_slow_clean_up(self):
+        # A step timed out stops the driver within seconds: its evidence goes to -Out first, after only the machine-wide
+        # entry is taken away, so a stop during the rest of its clean-up still leaves the upload something (#5278).
+        driver = (ROOT / "device-app/scripts/e2e/windows.ps1").read_text()
+        def body(name):
+            found = re.search(rf"(?ms)^function {name} \{{\n(.*?)^\}}", driver)
+            self.assertIsNotNone(found, f"windows.ps1 has no {name}")
+            return found.group(1)
+
+        self.assertIn("Copy-Item -Path (Join-Path $evidence '*') -Destination $Out", body("Save-Out"))
+        self.assertNotIn("Remove-Item", body("Save-Out"))
+        clean_up = body("Clean-Up")
+        kept = clean_up.index("Save-Out")
+        self.assertLess(clean_up.index("Remove-ItemProperty -LiteralPath $ifeoKey"), kept)
+        for slow in ("Restore-ConsoleHost", "Stop-Process", "Stop-Ping", "Url-Processes"):
+            with self.subTest(step=slow):
+                self.assertLess(kept, clean_up.index(slow))
 
     def test_the_builds_are_made_once_and_handed_on(self):
         build = self.jobs["device-app-build"]
