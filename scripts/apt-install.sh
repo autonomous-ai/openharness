@@ -46,18 +46,19 @@ drop_microsoft_sources() {
   for file in "$SOURCEPARTS"*.list "$SOURCEPARTS"*.sources; do
     [ -f "$file" ] || continue
     case "$file" in
-      # apt strips a one-line entry's leading space. A line it may read that is no deb line prints `?`, a host that
-      # keeps the file.
+      # apt strips a one-line entry's leading space, and reads options only right after `deb`: brackets later on are
+      # the URI's. A line it may read that is no deb line prints `?`, a host that keeps the file.
       *.list) uris=$(awk '
         { sub(/^[[:space:]]+/, "") }
         /^#/ || /^$/ { next }
-        /^deb(-src)?[[:space:]]/ { sub(/\[[^]]*\]/, ""); print $2; next }
+        /^deb(-src)?[[:space:]]/ { sub(/^deb(-src)?[[:space:]]+(\[[^]]*\][[:space:]]*)?/, ""); print $1; next }
         { print "?" }
       ' "$file") || continue ;;
-      # An indented line continues only the field before it. A field line with no colon prints `?`.
+      # Only an empty line ends a stanza; an indented one, spaces only too, continues only the field before it. A
+      # field line with no colon prints `?`.
       *) uris=$(awk '
         /^#/ { next }
-        /^[[:space:]]*$/ { in_uris = 0; next }
+        /^\r?$/ { in_uris = 0; next }
         /^[[:space:]]/ { if (in_uris) for (i = 1; i <= NF; i++) print $i; next }
         !/:/ { in_uris = 0; print "?"; next }
         {
@@ -68,8 +69,9 @@ drop_microsoft_sources() {
       ' "$file") || continue ;;
     esac
     [ -n "$uris" ] || continue
-    # grep exits 1 only when every source is Microsoft's; another host (0) or an error of its own (2) keeps the file.
-    grep -Eqv '^[a-z+]+://packages\.microsoft\.com(/|$)' <<<"$uris"
+    # grep exits 1 only when every source is Microsoft's over http or https; another host or scheme (0) or an error of
+    # its own (2) keeps the file.
+    grep -Eqv '^https?://packages\.microsoft\.com(/|$)' <<<"$uris"
     [ $? -eq 1 ] || continue
     rm -f "$file" && echo "apt: dropped $file: packages.microsoft.com, which no job installs from"
   done
