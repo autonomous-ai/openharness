@@ -56,8 +56,10 @@ bell. A leader reads them at once through its GitHub watch, on a ring, or at its
   unresolved review conversation (a PR still `UNKNOWN` goes last; still so, to the next batch), the evidence and
   local-check receipts in the body, and the change (`gh pr diff <PR>`) what its approved issue asks; one that changes
   a file `make merge-pr` runs (the [validation doc](../validation-and-release.md#reuse-after-update-branch) lists them)
-  also has the two security reviews it asks, since once merged it becomes the code `make merge-pr` runs. In the clean
-  clone, `git fetch origin main pull/<PR>/head` and `git checkout --detach origin/main` (fetch again before each PR:
+  also has the two security reviews it asks, since once merged it becomes the code `make merge-pr` runs. In the merge
+  clone (a separate clone used only for merges, such as `openharness-merge`; never a worktree of a clone where builders
+  work: it would share their `.git` config and hooks), `git fetch origin main pull/<PR>/head` and
+  `git checkout --detach origin/main` (fetch again before each PR:
   `main` moves after each merge; `make merge-pr` runs main's code and refuses any other checkout);
   `git status --porcelain` then prints nothing. Then
   `make merge-pr ARGS="<PR> --reviewed-head <head SHA> --reviewed-base <base SHA> --merge"`, the base SHA being

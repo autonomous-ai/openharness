@@ -40,8 +40,8 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   `npx`. Check with `node -v` under the same PATH.
 - Heavy workflows (OS images, VM tests, the full CLI end to end) run only by hand, once, when the change needs them; report the
   run link. The account runs at most 20 jobs at once, 5 on macOS: never several heavy workflows together.
-- Merge by hand with `make merge-pr ARGS="N --reviewed-head SHA --reviewed-base SHA --merge"`, run from a clean
-  checkout of `origin/main` with the PR's head fetched (`git fetch origin main pull/N/head`,
+- Merge by hand with `make merge-pr ARGS="N --reviewed-head SHA --reviewed-base SHA --merge"`, run in the merge clone
+  from a clean checkout of `origin/main` with the PR's head fetched (`git fetch origin main pull/N/head`,
   `git checkout --detach origin/main`). No `--queue`, no
   `--run/--scope`. Never replay an uncertain merge; inspect the PR. If `make merge-pr` refuses only because `main`
   moved and says the direct path is clear for main's current commit (status line `clear: <path>`), and the required
@@ -209,7 +209,9 @@ declared by hand. It refuses to merge on any mismatch, or when main's copy canno
 To run everything again, push a commit to the PR.
 
 `make merge-pr` itself runs from a clean checkout of `origin/main`'s current commit, never
-the PR head: no file of the PR runs. make runs the scripts beside its own `Makefile`, and the helper refuses a working
+the PR head: no file of the PR runs. That checkout is the merge clone: a separate clone used only for merges, never a
+worktree of a clone where PR code runs, since a worktree shares that clone's `.git` config and hooks, which the
+helper's git commands trust. make runs the scripts beside its own `Makefile`, and the helper refuses a working
 folder outside the checkout that holds it. Before the CI wait it also refuses a path main's
 planner would refuse (not plain ASCII, case twins). Its `clear` answer gives the merge command. A change
 to one of these files, in any letter case (on a case-insensitive checkout an added
@@ -719,7 +721,7 @@ After independent code review, required non-CI acceptance and merge authorizatio
 make merge-pr ARGS="PR_NUMBER --reviewed-head HEAD_SHA --reviewed-base REVIEW_BASE_SHA --merge --wait-timeout 1800"
 ```
 
-Run it from a clean checkout of `origin/main` with the PR's head fetched
+Run it in the merge clone from a clean checkout of `origin/main` with the PR's head fetched
 (`git fetch origin main pull/PR_NUMBER/head`, `git checkout --detach origin/main`;
 fetch again before each PR, as `main` moves after each merge). It refuses, before any
 CI wait, a checkout that is not clean at main's current commit, a head it cannot find
