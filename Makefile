@@ -15,7 +15,7 @@ validate:
 ## See docs/validation-and-release.md for reviewed source arguments and non-CI checks.
 ## -I: a PR's scripts/json.py cannot shadow a standard module; a fresh bytecode folder: a committed .pyc never runs.
 merge-pr:
-	cache=$$(mktemp -d "$${TMPDIR:-/tmp}/merge-pr.XXXXXX") && { python3 -I -X pycache_prefix="$$cache" scripts/merge-validated-pr.py $(ARGS); status=$$?; rm -rf "$$cache"; exit $$status; }
+	cache=$$(mktemp -d "$${TMPDIR:-/tmp}/merge-pr.XXXXXX") && trap 'rm -rf "$$cache"' EXIT INT TERM HUP && python3 -I -X pycache_prefix="$$cache" scripts/merge-validated-pr.py $(ARGS)
 
 ## desktop-test: bounded VM tests, host-sized workers and recorded startup recovery.
 ## ARGS="test/affected_test.dart --workers 2"; omit paths for the full VM suite.
