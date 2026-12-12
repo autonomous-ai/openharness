@@ -209,7 +209,7 @@ jobs:
         run: |
           # Read from the commit under test: GitHub takes this file from the merge commit, but the checkout is the pull
           # request's own head, and a list written here would run main's specs against the head's older code (#4939).
-          $paths = @(python -c "import importlib.util as u, sys; s = u.spec_from_file_location('ci_plan', sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print('\n'.join(n for n in (p[4:] if p.startswith('cli/') else '../' + p for p in m.WINDOWS_SPECS) if n not in sys.argv[2].split()))" ../scripts/ci-plan.py $env:REAL_BUILD_SPECS)
+          $paths = @(python -I -c "import atexit, importlib.util as u, shutil, sys, tempfile; sys.pycache_prefix = tempfile.mkdtemp(); sys.dont_write_bytecode = True; atexit.register(shutil.rmtree, sys.pycache_prefix, True); s = u.spec_from_file_location('ci_plan', sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print('\n'.join(n for n in (p[4:] if p.startswith('cli/') else '../' + p for p in m.WINDOWS_SPECS) if n not in sys.argv[2].split()))" ../scripts/ci-plan.py $env:REAL_BUILD_SPECS)
           if ($LASTEXITCODE -ne 0 -or $paths.Count -eq 0) { throw "scripts/ci-plan.py gave no Windows spec list (exit $LASTEXITCODE)" }
           npx vitest run @paths --maxWorkers=1
       # The dial end to end (e2e/dialWindows.e2e.ts): a daemon from the run's bundle in a temp root, and a stand-in dial

@@ -58,7 +58,7 @@ runs:
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
-      run: python3 "$ACTION_PATH/trim-cache.py" "$FLUTTER_ROOT"
+      run: python3 -I "$ACTION_PATH/trim-cache.py" "$FLUTTER_ROOT"
     - uses: actions/cache/save@v4
       if: inputs.save-cache == 'true' && steps.sdk.outputs.cache-hit != 'true'
       with:

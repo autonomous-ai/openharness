@@ -24,6 +24,7 @@ the rest of .github/ and scripts/, in any letter case), whether main or the PR c
 Checks outside PR CI are listed in docs/validation-and-release.md#what-pr-ci-does-not-run.
 """
 import argparse
+import atexit
 import fnmatch
 import importlib.util
 import json
@@ -31,9 +32,17 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import subprocess
+import sys
+import tempfile
 import time
 import zipfile
+
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 
 _spec = importlib.util.spec_from_file_location("ci_evidence", Path(__file__).with_name("record-ci-validation.py"))
 ci = importlib.util.module_from_spec(_spec)
@@ -85,9 +94,11 @@ COMPONENTS = {"cli": "cli", "tests": "cli", "desktop": "desktop", "tui": "tui", 
 ALSO = {"cli/src/lib/ptyHost/": "pty", "cli/src/lib/ptyHostBackend": "pty",
         "cli/src/lib/terminalBackend.contract.ts": "pty", "tui/vendor/": "pty", "term/": "tui"}
 # The Desktop VM runner and the measured file times it splits the shards by (task #3458): a change to either runs those
-# shards, so a split that runs short cannot merge on process checks alone. desktop-tests runs the runner's tests too.
+# shards, so a split that runs short cannot merge on process checks alone. desktop-tests runs the runner's tests too,
+# and its split guard and the cross-read scan run through the scripts' test runner, so a change to it runs them too.
 ALSO.update({"scripts/test-desktop.py": "desktop", "scripts/desktop-test-durations.json": "desktop",
-             "scripts/tests/test_desktop_tests.py": "desktop", "scripts/tests/desktop_vm_fixture.py": "desktop"})
+             "scripts/tests/test_desktop_tests.py": "desktop", "scripts/tests/desktop_vm_fixture.py": "desktop",
+             "scripts/tests/run_tests.py": "desktop"})
 # The desktop test helper the phone's tests import (session_work_page_test.dart).
 ALSO.update({"desktop/test/support/real_fonts.dart": "mobile"})
 # The VS Code extension: the CLI's build inlines the folder and the CLI's vitest runs its tests.
@@ -1382,7 +1393,6 @@ def verify_reuse(root, receipt, base, evidence):
 
 def main_planner(root, base):
     """main's copy of this planner, loaded from the reviewed base commit rather than the PR checkout."""
-    import tempfile
     try:
         with tempfile.TemporaryDirectory(prefix="main-ci-plan-") as folder:
             names = ["ci-plan.py", "record-ci-validation.py"]

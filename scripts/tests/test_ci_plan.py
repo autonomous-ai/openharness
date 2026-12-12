@@ -152,7 +152,7 @@ def windows_yml_suite_command(workflow):
     """The Python program windows.yml's contract suite step runs to list its specs, and REAL_BUILD_SPECS, the two real
     builds' specs it leaves out."""
     builds = re.search(r"(?m)^      REAL_BUILD_SPECS: (.+)$", workflow)
-    program = re.search(r"""(?m)^ +\$paths = @\(python -c "([^"]+)" \.\./scripts/ci-plan\.py \$env:REAL_BUILD_SPECS\)$""",
+    program = re.search(r"""(?m)^ +\$paths = @\(python -I -c "([^"]+)" \.\./scripts/ci-plan\.py \$env:REAL_BUILD_SPECS\)$""",
                         workflow)
     return program.group(1), builds.group(1)
 
@@ -161,7 +161,7 @@ def windows_yml_paths(root):
     """The cli/-relative filters each `npx vitest run @paths` in windows.yml gives vitest: the contract suite's from the
     checkout's scripts/ci-plan.py, run as the step runs it, and the two real builds' REAL_BUILD_SPECS."""
     program, builds = windows_yml_suite_command((root / ".github/workflows/windows.yml").read_text())
-    suite = subprocess.run([sys.executable, "-c", program, "../scripts/ci-plan.py", builds], cwd=root / "cli",
+    suite = subprocess.run([sys.executable, "-I", "-c", program, "../scripts/ci-plan.py", builds], cwd=root / "cli",
                            check=True, capture_output=True, text=True).stdout.splitlines()
     return [suite, builds.split(" ")]
 
@@ -1654,6 +1654,11 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(planner.select([path])[0], {"cross-read-scan", "desktop"})
         self.assertEqual(planner.select(["scripts/desktop-test-durations.py"])[0], set())
 
+    def test_the_test_runner_selects_the_jobs_that_run_their_checks_through_it(self):
+        # desktop-tests' split guard and the cross-read scan run through scripts/tests/run_tests.py: a change to the
+        # runner runs both, so one that breaks them cannot merge on process checks alone.
+        self.assertEqual(planner.select(["scripts/tests/run_tests.py"])[0], {"cross-read-scan", "desktop"})
+
     def test_the_shared_terminal_crate_selects_both_the_pty_host_and_the_tui(self):
         # term/ is a dependency of the PTY host and of the shipped TUI (`hn`): both suites run (and os-checks, which packages
         # the TUI).
@@ -1972,8 +1977,8 @@ class GitPlanTests(unittest.TestCase):
             env = dict(PATH=os.environ["PATH"], HOME=os.environ.get("HOME", out), GITHUB_EVENT_NAME="pull_request",
                        GITHUB_EVENT_PATH=str(event), CI_SOURCE_SHA=head, GITHUB_OUTPUT=f"{out}/output",
                        GITHUB_STEP_SUMMARY=f"{out}/summary")
-            subprocess.run([sys.executable, planner.__file__, "--output", f"{out}/plan.json"], cwd=self.root, env=env,
-                           check=True, capture_output=True)
+            subprocess.run([sys.executable, "-I", planner.__file__, "--output", f"{out}/plan.json"], cwd=self.root,
+                           env=env, check=True, capture_output=True)
             return Path(out, "summary").read_text()
 
     def test_a_plan_of_many_long_paths_reaches_its_consumers_whole(self):
@@ -1991,8 +1996,8 @@ class GitPlanTests(unittest.TestCase):
             env = dict(PATH=os.environ["PATH"], HOME=os.environ.get("HOME", out), GITHUB_EVENT_NAME="pull_request",
                        GITHUB_EVENT_PATH=str(event), CI_SOURCE_SHA=head, GITHUB_OUTPUT=f"{out}/output",
                        GITHUB_STEP_SUMMARY=f"{out}/summary")
-            subprocess.run([sys.executable, planner.__file__, "--output", f"{out}/ci-plan.json"], cwd=self.root, env=env,
-                           check=True, capture_output=True)
+            subprocess.run([sys.executable, "-I", planner.__file__, "--output", f"{out}/ci-plan.json"], cwd=self.root,
+                           env=env, check=True, capture_output=True)
             outputs = dict(line.split("=", 1) for line in Path(out, "output").read_text().splitlines())
             local = dict(env, CI_PLAN_PATH=f"{out}/ci-plan.json", GITHUB_OUTPUT=f"{out}/local")
             gate = dict(env, CI_PLAN_PATH=f"{out}/ci-plan.json", CI_NEEDS=json.dumps(  # toJSON(needs)
@@ -2001,10 +2006,10 @@ class GitPlanTests(unittest.TestCase):
             for name, value in {**local, **gate}.items():
                 with self.subTest(env=name):
                     self.assertLess(len(value.encode()), 128 * 1024)
-            subprocess.run([sys.executable, str(Path(planner.__file__).with_name("local-checks.py"))], cwd=self.root,
-                           env=local, check=True, capture_output=True)
+            subprocess.run([sys.executable, "-I", str(Path(planner.__file__).with_name("local-checks.py"))],
+                           cwd=self.root, env=local, check=True, capture_output=True)
             self.assertEqual(Path(out, "local").read_text(), "local_receipts=[]\n")
-            subprocess.run([sys.executable, planner.__file__, "--verify", "--output", f"{out}/ci-required.json"],
+            subprocess.run([sys.executable, "-I", planner.__file__, "--verify", "--output", f"{out}/ci-required.json"],
                            cwd=self.root, env=gate, check=True, capture_output=True)
             record = json.loads(Path(out, "ci-required.json").read_text())
         self.assertEqual((record["status"], record["source_sha"]), ("passed", head))
@@ -3701,7 +3706,14 @@ class FullCheckoutTests(unittest.TestCase):
     def test_the_scan_job_runs_them_from_this_list(self):
         # A second list in ci.yml fell behind this one (#4529 added a fifth name, the job ran four): it reads this one.
         job = ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["cross-read-scan"]
-        self.assertIn("FullCheckoutTests.NAMES", job)
+        self.assertIn(" test_ci_plan.full_checkout_suite\n", job)
+        self.assertEqual([test.id() for suite in full_checkout_suite() for test in suite],
+                         [f"{__name__}.{name}" for name in self.NAMES])
+        # A name that is no test fails to load: a renamed one fails the job instead of leaving it out.
+        with mock.patch.object(FullCheckoutTests, "NAMES", ("SelectionTests.test_renamed",)):
+            result = unittest.TestResult()
+            full_checkout_suite().run(result)
+        self.assertEqual((result.testsRun, len(result.errors)), (1, 1))
         for name in self.NAMES:
             with self.subTest(name=name):
                 self.assertNotIn(name.rsplit(".", 1)[1], job)
@@ -3740,6 +3752,11 @@ class FullCheckoutTests(unittest.TestCase):
                             result = unittest.TestResult()
                             unittest.defaultTestLoader.loadTestsFromName(name, module).run(result)
                             self.assertEqual(len(result.skipped), 1, result.failures[:1])
+
+
+def full_checkout_suite():
+    """FullCheckoutTests.NAMES as one suite, which ci.yml's cross-read-scan job runs by this name."""
+    return unittest.defaultTestLoader.loadTestsFromNames(FullCheckoutTests.NAMES, sys.modules[__name__])
 
 
 class ReusedGateTests(unittest.TestCase):
