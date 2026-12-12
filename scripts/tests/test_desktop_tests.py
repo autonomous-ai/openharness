@@ -17,6 +17,30 @@ spec = importlib.util.spec_from_file_location("test_desktop", SCRIPT)
 driver = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(driver)
 
+# Runs the driver (argv[2:]) with a clock that stands still until the fake Flutter
+# records its call (argv[1]), then runs on: a slow process start on a loaded machine
+# costs the budget nothing (#5276). The driver and validate-change.py look up
+# time.monotonic at each call, so replacing the module attribute covers both. The
+# modules the driver imports after the patch (subprocess's _time, threading) bind
+# it too, so their timeouts stand still while it is frozen: harmless, as each such
+# wait is on a process that exits on its own, and run_driver's timeout=20 bounds a
+# fake that never records. The call counts once its line is in the file, which
+# opening it for append creates empty.
+CLOCK_WAITS_FOR_CALL = """
+import os, runpy, sys, time
+calls, real, start, resumed = sys.argv[1], time.monotonic, time.monotonic(), None
+def monotonic():
+    global resumed
+    if resumed is None:
+        if not os.path.exists(calls) or not os.path.getsize(calls):
+            return start
+        resumed = real()
+    return real() - (resumed - start)
+time.monotonic = monotonic
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
 
 class WorkerCountTests(unittest.TestCase):
     def test_large_host_capacity_keeps_small_host_limits_and_an_upper_bound(self):
@@ -218,10 +242,13 @@ class DesktopProcessTests(unittest.TestCase):
         for args in [["init", "-q"], ["add", "."], ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "fixture"]]:
             subprocess.run(["git", *args], cwd=self.root, capture_output=True, check=True)
 
-    def run_driver(self, scenario="pass", extra=()):
+    def run_driver(self, scenario="pass", extra=(), clock_waits_for_call=False):
         (self.root / ".harness" / "scenario").write_text(scenario)
-        result = subprocess.run([sys.executable, str(self.root / "scripts" / "test-desktop.py"),
-                                 "--flutter", str(self.flutter), "--timeout", "10", *extra],
+        driver_path = str(self.root / "scripts" / "test-desktop.py")
+        command = [sys.executable, driver_path]
+        if clock_waits_for_call:
+            command = [sys.executable, "-I", "-c", CLOCK_WAITS_FOR_CALL, str(self.root / ".harness" / "calls.jsonl"), driver_path]
+        result = subprocess.run([*command, "--flutter", str(self.flutter), "--timeout", "10", *extra],
                                 cwd=self.root, capture_output=True, text=True, timeout=20)
         receipts = sorted((self.root / ".harness" / "validation").glob("*/receipt.json"))
         receipt = json.loads(receipts[-1].read_text()) if receipts else None
@@ -294,16 +321,25 @@ class DesktopProcessTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_timeout_does_not_grant_a_fresh_budget_for_recovery(self):
-        result, receipt, calls = self.run_driver("budget", ["--timeout", "1"])
+        # The fake starts slower than the whole budget, as on a loaded machine (#5276).
+        (self.root / ".harness" / "delay").write_text("1.5")
+        # The checks after the timeout are slow too.
+        (self.root / ".harness" / "version-delay").write_text("4.5")
+        result, receipt, calls = self.run_driver("budget", ["--timeout", "1"], clock_waits_for_call=True)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(len(calls), 1)
         self.assertEqual(receipt["checks"][0]["status"], "timeout")
-        self.assertLess(receipt["duration_seconds"], 5)
+        # What the driver granted, not wall time: the run's duration also counts the
+        # source and toolchain checks after the timeout, which a loaded machine slows.
+        self.assertEqual(len(receipt["checks"]), 1)
+        self.assertLessEqual(receipt["checks"][0]["timeout_seconds"], 1)
 
 
     def test_a_shard_out_of_time_names_the_files_it_did_not_reach(self):
         """Task #3458: shard 3 hit its limit with a few files never reached, and nothing said which."""
-        result, receipt, calls = self.run_driver("partial", ["--timeout", "2"])
+        # The fake starts slower than the whole budget, as on a loaded machine (#5276).
+        (self.root / ".harness" / "delay").write_text("2.5")
+        result, receipt, calls = self.run_driver("partial", ["--timeout", "2"], clock_waits_for_call=True)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(receipt["checks"][0]["status"], "timeout")
         self.assertEqual(receipt["unreached_files"], ["test/two_test.dart"])
