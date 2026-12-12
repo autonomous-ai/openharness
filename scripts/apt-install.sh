@@ -14,9 +14,11 @@
 # retries fetch from Ubuntu's main archive instead.
 #
 # The runner image's Microsoft source started answering 403 "no longer signed", and `apt-get update` exited 100 before
-# any test ran (tui-test run 48802939168, 2026-12-11, #5286). No job installs from it, so it goes before apt reads it;
-# every other apt error still fails.
+# any test ran (tui-test run 48802939168, 2026-12-11, #5286). No job installs from it, so on a GitHub-hosted runner it
+# goes before apt reads it; every other apt error still fails.
 set -uo pipefail
+# apt speaks English, so its `Failed to fetch` lines read the same whatever language the runner is set to.
+export LC_ALL=C
 
 if [ "$#" -eq 0 ]; then
   echo "usage: apt-install.sh PACKAGE..." >&2
@@ -28,23 +30,43 @@ ATTEMPTS=3
 COMMAND_S=180
 apt=(apt-get -q -o Acquire::Retries=3)
 
-# Removes each source file whose every source is packages.microsoft.com, read from the one-line `deb` lines and the
-# deb822 `URIs:` fields apt reads. A file that names another host too stays, as does the main sources.list.
+# Removes each source file whose every source is packages.microsoft.com, read as apt reads the file: one-line `deb`
+# and `deb-src` lines in a .list, the deb822 `URIs:` fields in a .sources. A file that names another host too, has a
+# line the script does not know or cannot be read stays, as does the main sources.list.
 drop_microsoft_sources() {
   local SOURCEPARTS file uris
+  # Only on a GitHub-hosted runner, a VM made for one job, which every caller is today. On a person's own machine a
+  # Microsoft source (VS Code, Edge) is theirs, and this script never deletes it.
+  [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || return 0
   eval "$(apt-config shell SOURCEPARTS Dir::Etc::sourceparts/d)"
   for file in "$SOURCEPARTS"*.list "$SOURCEPARTS"*.sources; do
     [ -f "$file" ] || continue
-    uris=$(awk '
-      /^[[:space:]]*#/ { next }
-      /^[[:space:]]*$/ { in_uris = 0; next }
-      /^[[:space:]]/ { if (in_uris) for (i = 1; i <= NF; i++) print $i; next }
-      { in_uris = 0 }
-      /^deb(-src)?[[:space:]]/ { sub(/\[[^]]*\]/, ""); print $2; next }
-      tolower($1) == "uris:" { in_uris = 1; for (i = 2; i <= NF; i++) print $i }
-    ' "$file")
+    case "$file" in
+      # apt strips a one-line entry's leading space. A line it may read that is no deb line prints `?`, a host that
+      # keeps the file.
+      *.list) uris=$(awk '
+        { sub(/^[[:space:]]+/, "") }
+        /^#/ || /^$/ { next }
+        /^deb(-src)?[[:space:]]/ { sub(/\[[^]]*\]/, ""); print $2; next }
+        { print "?" }
+      ' "$file") || continue ;;
+      # An indented line continues only the field before it. A field line with no colon prints `?`.
+      *) uris=$(awk '
+        /^#/ { next }
+        /^[[:space:]]*$/ { in_uris = 0; next }
+        /^[[:space:]]/ { if (in_uris) for (i = 1; i <= NF; i++) print $i; next }
+        !/:/ { in_uris = 0; print "?"; next }
+        {
+          colon = index($0, ":")
+          in_uris = tolower(substr($0, 1, colon - 1)) == "uris"
+          if (in_uris) { n = split(substr($0, colon + 1), values); for (i = 1; i <= n; i++) print values[i] }
+        }
+      ' "$file") || continue ;;
+    esac
     [ -n "$uris" ] || continue
-    grep -Eqv '^[a-z+]+://packages\.microsoft\.com(/|$)' <<<"$uris" && continue
+    # grep exits 1 only when every source is Microsoft's; another host (0) or an error of its own (2) keeps the file.
+    grep -Eqv '^[a-z+]+://packages\.microsoft\.com(/|$)' <<<"$uris"
+    [ $? -eq 1 ] || continue
     rm -f "$file" && echo "apt: dropped $file: packages.microsoft.com, which no job installs from"
   done
 }
@@ -71,7 +93,7 @@ use_main_archive() {
 }
 
 # One attempt's apt output, in the log as it comes and kept for the error, which names what apt could not fetch.
-apt_log=$(mktemp)
+apt_log=$(mktemp) || exit 1
 trap 'rm -f "$apt_log"' EXIT
 failed_step=
 download() {
@@ -82,10 +104,11 @@ download() {
   timeout "$COMMAND_S" "${apt[@]}" install -y --no-install-recommends --download-only "$@" 2>&1 | tee -a "$apt_log"
 }
 
-# The packages in apt's `Failed to fetch .../<name>_<version>_<arch>.deb` lines, once each, at most 20.
+# The packages in apt's `Failed to fetch .../<name>_<version>_<arch>.deb` lines, once each, at most 20. A name that is
+# no Debian package name is left out: the error line must not carry whatever a source served.
 unfetched() {
   grep -o 'Failed to fetch [^[:space:]]*\.deb' "$apt_log" | sed 's|.*/||; s|_.*||; s/%2[bB]/+/g' \
-    | awk '!seen[$0]++' | head -n 20 | paste -sd ' ' -
+    | grep -E '^[a-z0-9][a-z0-9.+-]{0,99}$' | awk '!seen[$0]++' | head -n 20 | paste -sd ' ' -
 }
 
 drop_microsoft_sources
@@ -93,7 +116,7 @@ attempt=1
 wait_s=30
 until download "$@"; do
   if [ "$attempt" -ge "$ATTEMPTS" ]; then
-    mirrors="the runner's Ubuntu mirrors${main_archive:+ and $main_archive}"
+    mirrors="the runner's apt sources${main_archive:+ and $main_archive}"
     packages=$(unfetched)
     if [ -n "$packages" ]; then
       echo "::error title=apt::apt could not fetch $packages from $mirrors after $ATTEMPTS attempts"
