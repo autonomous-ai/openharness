@@ -329,7 +329,7 @@ class DesktopProcessTests(unittest.TestCase):
         """Task #3458: shard 3 hit its limit with a few files never reached, and nothing said which."""
         # The fake starts slower than the whole budget, as on a loaded machine (#5276).
         (self.root / ".harness" / "delay").write_text("2.5")
-        result, receipt, calls = self.run_driver("partial", ["--timeout", "2"])
+        result, receipt, calls = self.run_driver("partial", ["--timeout", "2"], clock_waits_for_call=True)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(receipt["checks"][0]["status"], "timeout")
         self.assertEqual(receipt["unreached_files"], ["test/two_test.dart"])
