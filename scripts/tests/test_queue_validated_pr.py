@@ -127,6 +127,39 @@ class QueueTests(unittest.TestCase):
         self.assertFalse(tree.parent.exists())
         self.assertEqual(len(self.worktrees()), 1)
 
+    def test_a_git_older_than_2_40_is_refused_before_anything_is_made(self):
+        # Older git ignores GIT_ATTR_SOURCE silently: the PR's .gitattributes would name a filter of the PM's config.
+        run, calls = subprocess.run, []
+
+        def git_says(text):
+            def fake(args, **kwargs):
+                if args != ["git", "--version"]:
+                    return run(args, **kwargs)
+                calls.append(kwargs)
+                return subprocess.CompletedProcess(args, 0, stdout=text, stderr="")
+            return fake
+
+        class Reached(Exception):
+            """The check passed: pr_tree went on to make its folder."""
+        cases = [("git version 2.37.3\n", "2.37"), ("git version 2.39.9\n", "2.39"), ("not git\n", "unreadable"),
+                 ("git version 2.40.0\n", None), ("git version 2.54.0 (Apple Git-157)\n", None),
+                 ("git version 3.0.0\n", None)]
+        for text, shown in cases:
+            with self.subTest(text.strip()), mock.patch.object(queue.subprocess, "run", side_effect=git_says(text)), \
+                    mock.patch.object(queue.tempfile, "mkdtemp", side_effect=Reached) as mkdtemp:
+                if shown:
+                    with self.assertRaises(ValueError) as refused, queue.pr_tree(self.root, self.head):
+                        self.fail("a tree was made")
+                    self.assertEqual(str(refused.exception), "merge-pr needs git 2.40 or newer to read the PR's tree "
+                                                             f"without its .gitattributes (this git: {shown})")
+                    mkdtemp.assert_not_called()
+                else:
+                    with self.assertRaises(Reached), queue.pr_tree(self.root, self.head):
+                        self.fail("a tree was made")
+                self.assertEqual((calls[-1]["stdin"], calls[-1]["timeout"] > 0), (subprocess.DEVNULL, True))
+        self.assertEqual(len(calls), len(cases))
+        self.assertEqual(len(self.worktrees()), 1)
+
     def test_the_temporary_tree_is_removed_when_the_check_raises(self):
         with self.assertRaises(KeyboardInterrupt), queue.pr_tree(self.root, self.head) as tree:
             self.assertTrue((tree / "source.txt").is_file())
