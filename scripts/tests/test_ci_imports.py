@@ -1551,19 +1551,33 @@ class SubprocessTests(unittest.TestCase):
             s = [sys.executable, "-c", program, str(SCRIPT)]
             t = [sys.executable, "-m", "unittest", "discover"]
             u = [sys.executable, "-m", "json.tool"]
-            v = ["python3", "scripts/gate.py"]
-            w = ("python3.12", "-I", "scripts/gate.py")
+            v = subprocess.run(["python3", "scripts/gate.py"])
+            w = subprocess.run(("python3.12", "-I", "scripts/gate.py"))
             x = [sys.executable]
             y = [sys.executable, "-V"]
             z = [sys.executable, "-V", str(SCRIPT)]
             shebang = f"#!{sys.executable}\\nprint(1)\\n"
             isolated_shebang = f"#!{sys.executable} -I\\n" + source
+            tools = ("python3", "git")
+            popen = Popen(("python3", "scripts/gate.py"), cwd=root)
+            os.execvp("python3", ["python3", "scripts/gate.py"])
+            asyncio.create_subprocess_exec(*["python3", "scripts/gate.py"])
+            run(args=["pypy3", "scripts/gate.py"])
+            plan = {"argv": ["Python3.13t", "scripts/gate.py"]}
+            env_shebang = "#!/usr/bin/env python3\\nprint(1)\\n"
+            env_fstring = f"#!/usr/bin/env python3\\n{code}"
+            other_interpreter = f"#!/usr/bin/python3 -I\\n{code}"
+            joined = "#!/usr/bin/env python3\\n" + code
+            shell = "#!/bin/sh\\nexec true\\n"
+            shell_fstring = f"#!/bin/sh\\nexec {sys.executable} -c pass\\n"
             """)
         self.assertEqual(unisolated_runs(source), [
             (2, "'scripts/gate.py'"), (3, "SCRIPTS / 'gate.py'"), (4, "str(SCRIPT)"), (5, "planner.__file__"),
             (6, "f'{root}/gate.py'"), (7, "driver"), (13, "#!"), (14, "str(SCRIPT)"), (15, "str(SCRIPT)"),
             (16, "str(SCRIPT)"), (18, "'--'"), (19, "'-'"), (20, "str(SCRIPT)"), (21, "'discover'"),
             (23, "'scripts/gate.py'"), (25, ""), (27, "str(SCRIPT)"), (28, "#!"),
+            (31, "'scripts/gate.py'"), (32, "'scripts/gate.py'"), (33, "'scripts/gate.py'"), (34, "'scripts/gate.py'"),
+            (35, "'scripts/gate.py'"), (36, "#!"), (37, "#!"), (38, "#!"), (39, "#!"),
         ])
 
     def test_the_scripts_and_their_tests_run_repository_files_isolated(self):
