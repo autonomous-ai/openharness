@@ -78,6 +78,12 @@ fn read_until(s: &mut impl Read, until: impl Fn(&str) -> bool) -> (Vec<(Kind, Ve
     (frames, text)
 }
 
+/// Reads output until it holds `line` with its line end: a pty can send the end in a later write.
+fn read_through_line(s: &mut impl Read, line: &str) -> (Vec<(Kind, Vec<u8>)>, String) {
+    let whole = format!("{line}\r");
+    read_until(s, |t| t.contains(&whole))
+}
+
 /// PowerShell has no SIGWINCH: it prints the console's size each time it changes, as the Unix
 /// scripts' WINCH trap does.
 const WATCH_SIZE: &str = r#"$s = $Host.UI.RawUI.WindowSize; echo ready; while ($true) { $n = $Host.UI.RawUI.WindowSize; if ($n.Width -ne $s.Width -or $n.Height -ne $s.Height) { $s = $n; echo "size-$($n.Height)x$($n.Width)" }; Start-Sleep -Milliseconds 100 }"#;
@@ -575,11 +581,14 @@ fn same_size_subscribe_and_resize_change_nothing_and_say_so() {
 fn pause_holds_output_until_resume() {
     let (_h, disc) = start();
     let (mut w, mut r) = connect(&disc);
+    // The read below waits for `out-50`'s line end. `end` makes a ConPTY that holds a last line's
+    // end until its next draw (the bundled OpenConsole) send it; while the script sleeps, nothing
+    // else draws.
     let pane = create_with(
         &mut w,
         &mut r,
-        "stty -echo; echo ready; read x; i=1; while [ $i -le 50 ]; do echo out-$i; i=$((i+1)); done; sleep 30",
-        r#"echo ready; $x = Read-Host; 1..50 | % { "out-$_" }; Start-Sleep 30"#,
+        "stty -echo; echo ready; read x; i=1; while [ $i -le 50 ]; do echo out-$i; i=$((i+1)); done; echo end; sleep 30",
+        r#"echo ready; $x = Read-Host; 1..50 | % { "out-$_" }; "end"; Start-Sleep 30"#,
         false,
     );
     let mut s = stream(&disc);
@@ -600,17 +609,39 @@ fn pause_holds_output_until_resume() {
     assert!(held.is_err(), "paused, yet got {held:?}");
     s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     write_frame(&mut s, Kind::Resume, b"").unwrap();
-    let (frames, text) = read_until(&mut s, |t| t.contains("out-50"));
+    let (frames, text) = read_through_line(&mut s, "out-50");
     let seqs: Vec<u64> = frames
         .iter()
         .filter(|(k, _)| *k == Kind::Output)
         .map(|(_, p)| seq_of(p))
         .collect();
     assert!(seqs.windows(2).all(|p| p[1] == p[0] + 1), "{seqs:?}");
-    // Every line is there, in order. The bundled ConPTY (OpenConsole) holds the last line's line end
-    // back until it next draws (here, never: the script sleeps), so `out-50` may come without it.
+    assert_out_lines_in_order(&text);
+}
+
+/// Both windows-pty x64 failures (#5272) stopped reading at the frame that held `out-50`, before its
+/// line end; here that end comes in the next frame.
+#[test]
+fn a_line_split_from_its_line_end_is_read_whole() {
+    let lines: Vec<String> = (1..=50).map(|i| format!("out-{i}")).collect();
+    let first = format!("go\r\n{}", lines.join("\r\n"));
+    let mut wire = Vec::new();
+    for (seq, bytes) in [(7u64, first.as_bytes()), (8, b"\r\n".as_slice())] {
+        let mut payload = seq.to_be_bytes().to_vec();
+        payload.extend_from_slice(bytes);
+        write_frame(&mut wire, Kind::Output, &payload).unwrap();
+    }
+    let (_, text) = read_through_line(&mut Cursor::new(wire), "out-50");
+    assert_out_lines_in_order(&text);
+}
+
+/// `out-1` to `out-50` are all in `text`, each with its line end, in order.
+fn assert_out_lines_in_order(text: &str) {
     let positions: Vec<usize> = (1..=50)
         .map(|i| {
+            // CI runs only the system ConPTY, so it never shows that the bundled one draws
+            // `out-50`'s line end as `\r\n` once `end` follows, not as a cursor move. There
+            // `out-50` alone will do: at worst the read waits out its timeout, it never fails.
             let line = if i == 50 && common::bundled_conpty() {
                 format!("out-{i}")
             } else {
