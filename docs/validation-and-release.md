@@ -101,8 +101,9 @@ beside the CLI's own suite); the CLI reads `pty/`, `tui/` and `store/`, Desktop 
 | anything else (docs, `scripts/tests/`, `.github/` outside `workflows/` and `actions/`) | `process-checks` only, but for the files an end-to-end suite or `cross-read-scan` runs on (below) and those a suite reads (`PR_READS` in `scripts/ci-plan.py`) | about 1.5 min |
 | anything under `scripts/`, `.github/workflows/` or `.github/actions/`, the root's `Makefile`, `makefile` or `GNUmakefile`, or its `.gitattributes`, `.gitignore` or `.gitmodules`, or a `.gitattributes` at any depth (they change what every job's checkout holds or counts as untracked; a nested `.gitignore` or `.gitmodules` is its folder's), in any letter case | every suite (linux-e2e: its canary; windows-e2e: at least x64, and arm64 too when the PR changes Windows-only code, `.github/workflows/windows.yml` among it), but for the planner's own scripts (`scripts/ci-plan.py`, `scripts/local-checks.py`) and `scripts/tests/`, exactly so named, which keep their own selection: how `main`'s planner judges every PR is handled apart, and a change to the planner already needs two reviews. The planner's scripts also run `windows-e2e` on x64 (`windows.yml` loads them for its spec list), and `scripts/ci-plan.py` also runs `cli` (`cli/src/testing/windowsRunnerSpecs.ts` reads its `WINDOWS_SPECS`). `scripts/tests/` runs in `process-checks`, and a file of it another job runs selects that job's suite (`ALSO`: `test_desktop_tests.py` and `desktop_vm_fixture.py` run `desktop`). 14 of the last 100 merges to `main` up to fa58fc81d7 make such a change (5 before) | every suite's |
 
-The plan fails on a changed path that is not printable ASCII, or that matches another tracked path or folder when
-letter case is ignored (`refused()` in `scripts/ci-plan.py`).
+The plan fails on a changed path that is not printable ASCII, that has a part with `~` and a digit (the shape of a
+Windows short name), or that matches another tracked path or folder when letter case is ignored (`refused()` in
+`scripts/ci-plan.py`).
 
 The end-to-end suites below are selected only by their own path lists in `scripts/ci-plan.py` (`WINDOWS_SPECS`,
 `DIAL_HOST_PATHS`, `DEVICE_APP_PATHS` and the functions beside them), `windows-e2e` also by the planner's scripts it loads
