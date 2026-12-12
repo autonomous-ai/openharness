@@ -308,9 +308,13 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             if evidence["status"] != "passed":
                 raise ValueError("CI evidence requires source review; no merge requested")
             tested_tree = evidence["source"]["tested_tree"]
-        source, main = phase("final_source_check", lambda: checked(True))
+        source, final_main = phase("final_source_check", lambda: checked(True))
         if source != record["reviewed_source"]:
             raise ValueError("reviewed source changed before merge")
+        # main's planner verified reused results against the main read at collection, not the one the merge lands on.
+        if final_main != main and evidence.get("reused"):
+            raise ValueError("main moved during the CI wait; run the helper again")
+        main = final_main
         if main != base:
             # An overlap already refused inside checked(True); the person merges, while main is still at this sha.
             record["main_moved"]["clear"] = True
