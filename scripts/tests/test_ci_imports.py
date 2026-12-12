@@ -1224,6 +1224,12 @@ class CompiledFileTests(unittest.TestCase):
     def assertSourceRan(self):
         self.assertEqual(sorted(path.name for path in self.ran.iterdir()), [])
 
+    def test_a_compiled_file_sits_beside_every_guarded_script(self):
+        scripts = [*self.scripts.glob("*.py"), *self.scripts.glob("tests/*.py"),
+                   *(self.root / path for path in guarded_scripts())]
+        self.assertEqual([path.relative_to(self.root).as_posix() for path in scripts if not (
+            path.parent / "__pycache__" / f"{path.stem}.{sys.implementation.cache_tag}.pyc").is_file()], [])
+
     def test_ci_runs_the_scripts_source(self):
         for script in ("ci-plan.py", "ci-source-inputs.py", "test-desktop.py"):
             with self.subTest(script=script):
