@@ -294,6 +294,8 @@ class DesktopProcessTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_timeout_does_not_grant_a_fresh_budget_for_recovery(self):
+        # The fake starts slower than the whole budget, as on a loaded machine (#5276).
+        (self.root / ".harness" / "delay").write_text("1.5")
         result, receipt, calls = self.run_driver("budget", ["--timeout", "1"])
         self.assertEqual(result.returncode, 1)
         self.assertEqual(len(calls), 1)

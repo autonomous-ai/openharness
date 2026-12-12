@@ -45,6 +45,10 @@ def main():
     state = root / ".harness"
     scenario = (state / "scenario").read_text()
     calls = state / "calls.jsonl"
+    # A slow start (a loaded machine) before the fake records its call (#5276).
+    delay = state / "delay"
+    if delay.exists():
+        time.sleep(float(delay.read_text()))
     prior = calls.read_text().splitlines() if calls.exists() else []
     with calls.open("a") as stream:
         stream.write(json.dumps(sys.argv[1:]) + "\n")
