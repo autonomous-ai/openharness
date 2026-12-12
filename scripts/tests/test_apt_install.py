@@ -1,6 +1,7 @@
 """A passing outage of a runner's Ubuntu mirrors costs a wait; a lasting one fails, naming apt (#4186). A retry fetches
 from archive.ubuntu.com, as a regional mirror may be up but crawling (run 45331534043). The runner's unused Microsoft
-source goes before apt reads it, as its 403 failed apt-get update before any test ran (run 48802939168, #5286)."""
+source goes before apt reads it, as its 403 failed apt-get update before any test ran (run 48802939168, #5286), but only on
+a GitHub-hosted runner and only from a file whose every source apt reads is Microsoft's."""
 import os
 from pathlib import Path
 import re
@@ -15,14 +16,16 @@ SCRIPT = ROOT / "scripts/apt-install.sh"
 # ones used instead", run 43039005877), and the download after it fails. FAIL_UPDATES and FAIL_DOWNLOADS fail the
 # first calls of each; an update that fails is one `timeout` stopped (124), after apt's error for an index. A download
 # that fails prints FETCH_ERROR, apt's lines for the packages it could not fetch. Each update keeps a copy of the
-# sources it read, so a test sees which mirrors each attempt used.
+# sources it read, so a test sees which mirrors each attempt used, and every call notes the language apt would speak.
+# FAIL_INSTALL is the exit code of the install from what was downloaded.
 FAKE_APT = """#!/bin/sh
 echo "apt-get $*" >> "$STATE/calls"
+echo "${LC_ALL-unset}" >> "$STATE/languages"
 case "$*" in
   *" update") kind=updates; fail=${FAIL_UPDATES:-0}; code=124
     error="E: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/noble/InRelease  Could not connect" ;;
   *--download-only*) kind=downloads; fail=${FAIL_DOWNLOADS:-0}; code=100; error=${FETCH_ERROR:-} ;;
-  *) exit 0 ;;
+  *) exit "${FAIL_INSTALL:-0}" ;;
 esac
 n=$(($(cat "$STATE/$kind" 2>/dev/null || echo 0) + 1))
 echo "$n" > "$STATE/$kind"
@@ -84,6 +87,11 @@ TMUX_FETCH_ERROR = (
     "E: Failed to fetch http://archive.ubuntu.com/ubuntu/pool/main/t/tmux/tmux_3.4-1build1_amd64.deb"
     "  Could not connect to archive.ubuntu.com:80 (185.125.190.81), connection timed out"
 )
+# apt's errors for a package whose name is no Debian package name, which the error must not repeat, then tmux's.
+ODD_NAME_FETCH_ERROR = (
+    "E: Failed to fetch http://archive.ubuntu.com/ubuntu/pool/main/x/x/::warning::Odd%20Name_1.0_amd64.deb  404\n"
+    + TMUX_FETCH_ERROR
+)
 # The Microsoft source a GitHub ubuntu-24.04 runner has, which answered 403 "no longer signed" (run 48802939168), in
 # apt's one-line form and in deb822 form.
 MICROSOFT_LIST = (
@@ -99,6 +107,35 @@ MIXED_LIST = (
     "deb https://packages.microsoft.com/ubuntu/24.04/prod noble main\n"
     "deb https://ppa.launchpadcontent.net/git-core/ppa/ubuntu noble main\n"
 )
+# Files that name Microsoft and another host as apt reads them, or that the script cannot be sure of: each stays.
+KEPT_SOURCES = {
+    "two URIs in one field": (
+        "Types: deb\nURIs: https://packages.microsoft.com/x http://archive.ubuntu.com/ubuntu\nSuites: noble\n"
+        "Components: main\n"
+    ),
+    "a second URI on a continuation line": (
+        "Types: deb\nURIs: https://packages.microsoft.com/x\n http://archive.ubuntu.com/ubuntu\nSuites: noble\n"
+        "Components: main\n"
+    ),
+    "a look-alike host": (
+        "Types: deb\nURIs: https://packages.microsoft.com.evil.example/x\nSuites: noble\nComponents: main\n\n"
+        "Types: deb\nURIs: https://packages.microsoft.commerce/x\nSuites: noble\nComponents: main\n"
+    ),
+    "a field name with no space after its colon": (
+        MICROSOFT_SOURCES + "\nTypes: deb\nURIs:http://other.example/ubuntu\nSuites: noble\nComponents: main\n"
+    ),
+    "a field name in another case": (
+        MICROSOFT_SOURCES + "\nTypes: deb\nuris: http://other.example/ubuntu\nSuites: noble\nComponents: main\n"
+    ),
+}
+KEPT_LISTS = {
+    "a look-alike host": (
+        "deb https://packages.microsoft.com.evil.example/x noble main\n"
+        "deb https://packages.microsoft.commerce/x noble main\n"
+    ),
+    "an indented deb line, which apt reads": MICROSOFT_LIST + "  deb http://ppa.example/ubuntu noble main\n",
+    "a line that is not a deb line": MICROSOFT_LIST + "Types: deb\n",
+}
 # The same sources with every regional mirror swapped for archive.ubuntu.com.
 MAIN_ARCHIVE_SOURCES = {
     "sources.list": "deb http://archive.ubuntu.com/ubuntu/ noble-backports main\n",
@@ -133,7 +170,10 @@ def read_sources(apt_dir, state):
 
 
 class AptInstallTests(unittest.TestCase):
-    def install(self, *packages, fail_updates=0, fail_downloads=0, fetch_error="", sources=SOURCES):
+    def install(
+        self, *packages, fail_updates=0, fail_downloads=0, fail_install=0, fetch_error="", sources=SOURCES,
+        runner_environment=None, extra_env=None,
+    ):
         with tempfile.TemporaryDirectory() as state:
             bin_dir = Path(state) / "bin"
             bin_dir.mkdir()
@@ -146,10 +186,17 @@ class AptInstallTests(unittest.TestCase):
                 path = Path(state) / "apt" / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text.replace("{state}", state))
+            temp_dir = Path(state) / "tmp"
+            temp_dir.mkdir()
             env = {
-                **os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE": state,
-                "FAIL_UPDATES": str(fail_updates), "FAIL_DOWNLOADS": str(fail_downloads), "FETCH_ERROR": fetch_error,
+                **os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE": state, "TMPDIR": str(temp_dir),
+                "FAIL_UPDATES": str(fail_updates), "FAIL_DOWNLOADS": str(fail_downloads),
+                "FAIL_INSTALL": str(fail_install), "FETCH_ERROR": fetch_error, **(extra_env or {}),
             }
+            # The test may itself run on a GitHub-hosted runner: each test says which runner the script is on.
+            env.pop("RUNNER_ENVIRONMENT", None)
+            if runner_environment is not None:
+                env["RUNNER_ENVIRONMENT"] = runner_environment
             # A step's input may stay open and silent: a command that read it would wait there for good.
             silent_input, held_open = os.pipe()
             try:
@@ -167,12 +214,29 @@ class AptInstallTests(unittest.TestCase):
                 read_sources(Path(state) / f"apt-at-update-{n}", state) for n in range(1, calls.count(UPDATE) + 1)
             ]
             self.sources_left = read_sources(Path(state) / "apt", state)
+            self.temp_left = sorted(path.name for path in temp_dir.iterdir())
+            languages_file = Path(state) / "languages"
+            self.languages = set(languages_file.read_text().split()) if languages_file.exists() else set()
             return done, calls
 
     def test_a_reachable_mirror_downloads_then_installs_once_with_every_network_call_bounded(self):
         done, calls = self.install("tmux", "zsh")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(calls, ["timeout 180", UPDATE, "timeout 180", DOWNLOAD, INSTALL])
+
+    def test_an_install_that_fails_fails_the_script_with_its_code_and_leaves_no_temporary_file(self):
+        done, calls = self.install("tmux", "zsh", fail_install=100)
+        self.assertEqual(done.returncode, 100, done.stdout + done.stderr)
+        self.assertEqual(calls.count(INSTALL), 1)
+        self.assertEqual(calls[-1], INSTALL)
+        self.assertEqual(self.temp_left, [])
+
+    def test_every_apt_call_speaks_english_so_its_fetch_errors_can_be_read(self):
+        done, _ = self.install(
+            "tmux", "zsh", fail_downloads=1, fetch_error=TMUX_FETCH_ERROR, extra_env={"LC_ALL": "de_DE.UTF-8"}
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.languages, {"C"})
 
     def test_a_first_attempt_that_downloads_leaves_the_sources_as_they_were(self):
         done, _ = self.install("tmux", "zsh")
@@ -211,7 +275,7 @@ class AptInstallTests(unittest.TestCase):
         self.assertEqual(calls.count(DOWNLOAD), 3)
         self.assertNotIn(INSTALL, calls)
         self.assertIn(
-            "::error title=apt::apt could not download tmux zsh from the runner's Ubuntu mirrors and archive.ubuntu.com"
+            "::error title=apt::apt could not download tmux zsh from the runner's apt sources and archive.ubuntu.com"
             " after 3 attempts",
             done.stdout,
         )
@@ -224,7 +288,7 @@ class AptInstallTests(unittest.TestCase):
         self.assertNotIn("archive.ubuntu.com", done.stdout)
         self.assertIn("apt: attempt 1 of 3 could not download; trying again in 30s\n", done.stdout)
         self.assertIn(
-            "::error title=apt::apt could not download tmux zsh from the runner's Ubuntu mirrors after 3 attempts",
+            "::error title=apt::apt could not download tmux zsh from the runner's apt sources after 3 attempts",
             done.stdout,
         )
 
@@ -235,7 +299,10 @@ class AptInstallTests(unittest.TestCase):
         self.assertIn("::error title=apt::", done.stdout)
 
     def test_the_runners_microsoft_source_is_dropped_before_the_first_update_and_named(self):
-        done, _ = self.install("tmux", "zsh", sources={**SOURCES, "sources.list.d/microsoft-prod.list": MICROSOFT_LIST})
+        done, _ = self.install(
+            "tmux", "zsh", sources={**SOURCES, "sources.list.d/microsoft-prod.list": MICROSOFT_LIST},
+            runner_environment="github-hosted",
+        )
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(self.sources_seen, [SOURCES])
         self.assertEqual(self.sources_left, SOURCES)
@@ -247,14 +314,47 @@ class AptInstallTests(unittest.TestCase):
         )
 
     def test_a_microsoft_source_in_deb822_form_is_dropped(self):
-        done, _ = self.install("tmux", "zsh", sources={**SOURCES, "sources.list.d/microsoft.sources": MICROSOFT_SOURCES})
+        done, _ = self.install(
+            "tmux", "zsh", sources={**SOURCES, "sources.list.d/microsoft.sources": MICROSOFT_SOURCES},
+            runner_environment="github-hosted",
+        )
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(self.sources_seen, [SOURCES])
         self.assertIn("/apt/sources.list.d/microsoft.sources: packages.microsoft.com", done.stdout)
 
+    def test_a_microsoft_deb_src_source_is_dropped(self):
+        deb_src = "deb-src [arch=amd64] https://packages.microsoft.com/ubuntu/24.04/prod noble main\n"
+        done, _ = self.install(
+            "tmux", "zsh", sources={**SOURCES, "sources.list.d/microsoft-src.list": deb_src},
+            runner_environment="github-hosted",
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.sources_seen, [SOURCES])
+        self.assertIn("/apt/sources.list.d/microsoft-src.list: packages.microsoft.com", done.stdout)
+
+    def test_off_a_github_hosted_runner_a_persons_own_microsoft_source_stays(self):
+        sources = {**SOURCES, "sources.list.d/microsoft-prod.list": MICROSOFT_LIST}
+        for runner_environment in (None, "self-hosted"):
+            with self.subTest(runner_environment=runner_environment):
+                done, _ = self.install("tmux", "zsh", sources=sources, runner_environment=runner_environment)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertEqual(self.sources_left, sources)
+                self.assertNotIn("apt: dropped", done.stdout)
+
+    def test_a_file_apt_reads_another_host_from_or_that_is_unclear_stays(self):
+        cases = [("sources.list.d/kept.sources", name, text) for name, text in KEPT_SOURCES.items()]
+        cases += [("sources.list.d/kept.list", name, text) for name, text in KEPT_LISTS.items()]
+        for path, name, text in cases:
+            with self.subTest(path=path, case=name):
+                sources = {**SOURCES, path: text}
+                done, _ = self.install("tmux", "zsh", sources=sources, runner_environment="github-hosted")
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertEqual(self.sources_left, sources)
+                self.assertNotIn("apt: dropped", done.stdout)
+
     def test_a_source_that_names_another_host_and_the_main_sources_list_are_kept(self):
         sources = {**SOURCES, "sources.list.d/mixed.list": MIXED_LIST, "sources.list": MICROSOFT_LIST}
-        done, _ = self.install("tmux", "zsh", sources=sources)
+        done, _ = self.install("tmux", "zsh", sources=sources, runner_environment="github-hosted")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(self.sources_seen, [sources])
         self.assertEqual(self.sources_left, sources)
@@ -269,7 +369,16 @@ class AptInstallTests(unittest.TestCase):
         # apt's own words stay in the log.
         self.assertIn(TMUX_FETCH_ERROR, done.stdout + done.stderr)
         self.assertIn(
-            "::error title=apt::apt could not fetch tmux from the runner's Ubuntu mirrors and archive.ubuntu.com"
+            "::error title=apt::apt could not fetch tmux from the runner's apt sources and archive.ubuntu.com"
+            " after 3 attempts\n",
+            done.stdout,
+        )
+
+    def test_the_error_names_only_what_reads_as_a_package_name(self):
+        done, _ = self.install("tmux", "zsh", fail_downloads=99, fetch_error=ODD_NAME_FETCH_ERROR)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(
+            "::error title=apt::apt could not fetch tmux from the runner's apt sources and archive.ubuntu.com"
             " after 3 attempts\n",
             done.stdout,
         )
@@ -283,7 +392,7 @@ class AptInstallTests(unittest.TestCase):
             "E: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/noble/InRelease", done.stdout + done.stderr
         )
         self.assertIn(
-            "::error title=apt::apt could not download tmux zsh from the runner's Ubuntu mirrors and archive.ubuntu.com"
+            "::error title=apt::apt could not download tmux zsh from the runner's apt sources and archive.ubuntu.com"
             " after 3 attempts: the last one's update failed\n",
             done.stdout,
         )
@@ -302,26 +411,61 @@ class AptInstallTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+# A line that runs apt itself: apt-get or apt, after any flags, then a command that reads or changes sources or
+# packages; or add-apt-repository.
+INLINE_APT = re.compile(
+    r"\b(apt-get|apt)(\s+(-o\s+\S+|-\S+))*\s+(update|install|upgrade|full-upgrade|dist-upgrade|remove|purge)\b"
+    r"|\badd-apt-repository\b"
+)
+LOCAL_USES = re.compile(r"""uses:\s*["']?\./\.github/(workflows/[A-Za-z0-9_.-]+\.ya?ml|actions/[A-Za-z0-9_.-]+)""")
+
+
+def ci_tree():
+    """ci.yml, the reusable workflows it calls and every local action they use, followed through actions too."""
+    queue = [ROOT / ".github/workflows/ci.yml"]
+    files = []
+    while queue:
+        path = queue.pop(0)
+        if path in files:
+            continue
+        files.append(path)
+        for used in LOCAL_USES.findall(path.read_text()):
+            if used.startswith("workflows/"):
+                queue.append(ROOT / ".github" / used)
+                continue
+            found = [ROOT / ".github" / used / name for name in ("action.yml", "action.yaml")]
+            found = [action for action in found if action.exists()]
+            assert len(found) == 1, f"{path.relative_to(ROOT)} uses ./.github/{used}, which has no one action file"
+            queue.append(found[0])
+    return files
+
+
 class OneInstallScriptTests(unittest.TestCase):
     """ci.yml's Linux jobs install from apt one way: apt-install.sh's retries and dropped sources hold for each."""
 
-    def test_ci_and_the_actions_it_uses_install_from_apt_only_through_apt_install_sh(self):
-        workflow = ROOT / ".github/workflows/ci.yml"
-        text = workflow.read_text()
-        actions = sorted(set(re.findall(r"uses:\s*\./\.github/actions/([A-Za-z0-9_.-]+)", text)))
-        self.assertTrue(actions)
-        files = [workflow]
-        for name in actions:
-            found = [ROOT / ".github/actions" / name / f for f in ("action.yml", "action.yaml")]
-            files += [path for path in found if path.exists()]
-        self.assertEqual(len(files), len(actions) + 1, files)
+    def test_ci_and_the_workflows_and_actions_it_uses_install_from_apt_only_through_apt_install_sh(self):
+        files = ci_tree()
+        read = {str(path.relative_to(ROOT)) for path in files}
+        self.assertIn(".github/workflows/cli-e2e-dial-hosts.yml", read)
+        self.assertIn(".github/actions/cli-e2e-setup/action.yml", read)
         own_apt = [
             f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
             for path in files
             for number, line in enumerate(path.read_text().splitlines(), 1)
-            if re.search(r"\bapt(-get|\s+install)\b", line)
+            if not line.strip().startswith("#") and INLINE_APT.search(line)
         ]
         self.assertEqual(own_apt, [])
+
+    def test_the_scan_sees_each_way_a_line_runs_apt(self):
+        runs = [
+            "sudo apt-get update -qq", "sudo apt-get -y install tmux", "sudo apt install -y zsh",
+            "sudo apt-get -o Acquire::Retries=3 install tmux", "apt-get dist-upgrade", "sudo apt purge x",
+            "sudo add-apt-repository ppa:x/y",
+        ]
+        for line in runs:
+            self.assertTrue(INLINE_APT.search(line), line)
+        for line in ("sudo bash scripts/apt-install.sh tmux zsh", "apt brings the libraries it needs", "cargo test --test raise"):
+            self.assertFalse(INLINE_APT.search(line), line)
 
 
 if __name__ == "__main__":
