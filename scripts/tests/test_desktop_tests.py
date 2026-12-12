@@ -245,7 +245,7 @@ class DesktopProcessTests(unittest.TestCase):
     def run_driver(self, scenario="pass", extra=(), clock_waits_for_call=False):
         (self.root / ".harness" / "scenario").write_text(scenario)
         driver_path = str(self.root / "scripts" / "test-desktop.py")
-        command = [sys.executable, driver_path]
+        command = [sys.executable, "-I", driver_path]
         if clock_waits_for_call:
             command = [sys.executable, "-I", "-c", CLOCK_WAITS_FOR_CALL, str(self.root / ".harness" / "calls.jsonl"), driver_path]
         result = subprocess.run([*command, "--flutter", str(self.flutter), "--timeout", "10", *extra],

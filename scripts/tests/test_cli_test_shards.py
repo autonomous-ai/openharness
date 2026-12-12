@@ -97,7 +97,7 @@ class ShardTests(unittest.TestCase):
 
     def test_command_writes_a_verified_summary_and_fails_on_incomplete_artifacts(self):
         output = self.directory / "summary.json"
-        command = [sys.executable, str(SCRIPT), str(self.directory), "--root", str(self.root),
+        command = [sys.executable, "-I", str(SCRIPT),str(self.directory), "--root", str(self.root),
                    "--shards", "4", "--tests-result", "success", "--contracts-result", "success", "--output", str(output)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -176,7 +176,7 @@ class EndToEndShardTests(ShardTests):
 
     def test_command_writes_a_verified_summary_and_fails_on_incomplete_artifacts(self):
         output = self.directory / "summary.json"
-        command = [sys.executable, str(SCRIPT), str(self.directory), "--root", str(self.root),
+        command = [sys.executable, "-I", str(SCRIPT),str(self.directory), "--root", str(self.root),
                    "--shards", "4", "--tests-result", "success", "--suite", "e2e", "--output", str(output)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -200,7 +200,7 @@ class EndToEndShardTests(ShardTests):
 
     def test_the_command_warns_on_missing_hints_and_still_passes(self):
         hints_file = self.directory / "ci-e2e-durations.json"
-        command = [sys.executable, str(SCRIPT), str(self.directory), "--root", str(self.root), "--shards", "4",
+        command = [sys.executable, "-I", str(SCRIPT),str(self.directory), "--root", str(self.root), "--shards", "4",
                    "--tests-result", "success", "--suite", "e2e", "--output", str(self.directory / "summary.json"),
                    "--hints", str(hints_file)]
         for hinted, warns in ((1, True), (2, False)):
@@ -215,7 +215,7 @@ class EndToEndShardTests(ShardTests):
         # The hints only steer the split: a hints file the summary cannot read (moved, malformed) is a warning, never a
         # failed check.
         hints_file = self.directory / "ci-e2e-durations.json"
-        command = [sys.executable, str(SCRIPT), str(self.directory), "--root", str(self.root), "--shards", "4",
+        command = [sys.executable, "-I", str(SCRIPT),str(self.directory), "--root", str(self.root), "--shards", "4",
                    "--tests-result", "success", "--suite", "e2e", "--output", str(self.directory / "summary.json"),
                    "--hints", str(hints_file)]
         for content in (None, "{", json.dumps({"schema": 1}), json.dumps({"durationMs": 5})):
@@ -264,7 +264,7 @@ class SelectedFilesTests(unittest.TestCase):
 
     def command(self, *extra, suite="e2e"):
         self.write()
-        command = [sys.executable, str(SCRIPT), str(self.directory), "--root", str(self.root), "--shards", "2",
+        command = [sys.executable, "-I", str(SCRIPT),str(self.directory), "--root", str(self.root), "--shards", "2",
                    "--tests-result", "success", "--contracts-result", "success", "--suite", suite,
                    "--output", str(self.directory / "summary.json"), *extra]
         return subprocess.run(command, capture_output=True, text=True, timeout=5)

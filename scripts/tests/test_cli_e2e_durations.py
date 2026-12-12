@@ -58,14 +58,15 @@ class E2eDurationRefreshTests(unittest.TestCase):
             output.write_text(json.dumps(CURRENT))
             for run, ms in (("11", 2_000), ("12", 2_500)):
                 (root / f"{run}.json").write_text(json.dumps(summary({"e2e/a.e2e.ts": ms})))
-            done = subprocess.run([sys.executable, str(SCRIPT), f"11={root / '11.json'}", f"12={root / '12.json'}",
-                                   "--output", str(output)], capture_output=True, text=True, timeout=30)
+            done = subprocess.run([sys.executable, "-I", str(SCRIPT), f"11={root / '11.json'}",
+                                   f"12={root / '12.json'}", "--output", str(output)], capture_output=True, text=True,
+                                  timeout=30)
             self.assertEqual(done.returncode, 0, done.stderr)
             written = json.loads(output.read_text())
             self.assertEqual(written["durationMs"], {"e2e/a.e2e.ts": 2_500})
             self.assertEqual(written["sourceRuns"], [RUNS + "11", RUNS + "12"])
             self.assertTrue(output.read_text().endswith("}\n"))
-            bad = subprocess.run([sys.executable, str(SCRIPT), str(root / "11.json"), "--output", str(output)],
+            bad = subprocess.run([sys.executable, "-I", str(SCRIPT), str(root / "11.json"), "--output", str(output)],
                                  capture_output=True, text=True, timeout=30)
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn("RUN=SUMMARY", bad.stderr)

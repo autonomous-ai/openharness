@@ -38,7 +38,7 @@ class ValidationTests(unittest.TestCase):
     def run_plan(self, checks, minimum=0, reuse=None, env=None):
         plan = self.root / ".harness" / "plan.json"
         plan.write_text(json.dumps({"reason": "Validation runner integration fixtures", "minimum_free_gib": minimum, "checks": checks}))
-        command = [sys.executable, str(SCRIPT), str(plan)]
+        command = [sys.executable, "-I", str(SCRIPT), str(plan)]
         if reuse:
             command.extend(["--reuse", str(reuse)])
         result = subprocess.run(command, cwd=self.root, capture_output=True, text=True, timeout=15, env=env)
@@ -118,7 +118,7 @@ class ValidationTests(unittest.TestCase):
         fvm.write_text(f"#!{sys.executable}\nimport os, sys\nos.execv({str(tool)!r}, [{str(tool)!r}, *sys.argv[2:]])\n")
         fvm.chmod(0o755)
         desktop = [
-            {"name": "script", "argv": [sys.executable, "scripts/test-desktop.py", "test/a_test.dart"], "timeout_seconds": 5},
+            {"name": "script", "argv": [sys.executable, "-I", "scripts/test-desktop.py", "test/a_test.dart"], "timeout_seconds": 5},
             {"name": "make", "argv": ["make", "desktop-test", "ARGS=test/b_test.dart"], "timeout_seconds": 5},
             {"name": "verbose", "argv": [str(tool), "-v", "test"], "cwd": "desktop", "timeout_seconds": 5},
             {"name": "device", "argv": [str(tool), "-d", "macos", "test"], "cwd": "desktop", "timeout_seconds": 5},

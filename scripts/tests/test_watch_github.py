@@ -59,7 +59,7 @@ class WatchGithubTests(unittest.TestCase):
             (bin_dir / "gh").chmod(0o755)
             (state / "answers.json").write_text(json.dumps(answers))
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE": str(state)}
-            done = subprocess.run([sys.executable, str(SCRIPT), "--every", "0", *args], env=env,
+            done = subprocess.run([sys.executable, "-I", str(SCRIPT),"--every", "0", *args], env=env,
                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
             calls = [json.loads(text) for text in (state / "calls").read_text().splitlines()] \
                 if (state / "calls").exists() else []
@@ -157,7 +157,7 @@ class WatchGithubTests(unittest.TestCase):
 
     def test_without_gh_it_says_so(self):
         with tempfile.TemporaryDirectory() as empty:
-            done = subprocess.run([sys.executable, str(SCRIPT), "a"], env={**os.environ, "PATH": empty},
+            done = subprocess.run([sys.executable, "-I", str(SCRIPT),"a"], env={**os.environ, "PATH": empty},
                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
         self.assertEqual((done.returncode, done.stderr), (1, "watch-github: gh is not installed\n"))
 

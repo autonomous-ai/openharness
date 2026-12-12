@@ -435,7 +435,7 @@ class LocalProcessTests(unittest.TestCase):
                    GITHUB_TOKEN=TOKEN, no_proxy="*", NO_PROXY="*")
         env.update(env_changes)
         env = {name: value for name, value in env.items() if value is not None}
-        result = subprocess.run([sys.executable, str(SCRIPTS / "local-checks.py")], env=env,
+        result = subprocess.run([sys.executable, "-I", str(SCRIPTS / "local-checks.py")], env=env,
                                 cwd=self.root, text=True, capture_output=True, timeout=10)
         return result, output.read_text()
 
@@ -1074,7 +1074,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
             self.assertTrue(ended.wait(20), "a process of the check outlived --run")
 
     def cli(self, *args, cwd=None):
-        return subprocess.run([sys.executable, SCRIPTS / "local-checks.py", *args], cwd=cwd or self.root,
+        return subprocess.run([sys.executable, "-I", SCRIPTS / "local-checks.py",*args], cwd=cwd or self.root,
                               text=True, capture_output=True, timeout=60)
 
     def test_the_printed_fence_is_what_ci_accepts_at_this_head(self):
@@ -1474,7 +1474,7 @@ class BaselineGrowthTests(GitFixture, FakeNode, unittest.TestCase):
     def test_the_command_line_refuses_a_broken_file_without_a_traceback(self):
         self.write(BASELINE, "not json")
         self.commit()
-        result = subprocess.run([sys.executable, SCRIPTS / "local-checks.py", "--run", "--base", self.base],
+        result = subprocess.run([sys.executable, "-I", SCRIPTS / "local-checks.py","--run", "--base", self.base],
                                 cwd=self.root, text=True, capture_output=True, timeout=60)
         self.assertEqual((result.returncode, result.stdout, result.stderr),
                          (1, "", f"Local checks not run: {BASELINE} at HEAD is not an object of uncovered"
