@@ -184,7 +184,9 @@ impl App {
                     CliState::Removed | CliState::InstallFailed => effects.push(Effect::FindCli),
                     CliState::Installing => {}
                 }
-                if std::mem::take(&mut self.ask_again) && self.state.cli == CliState::Found {
+                // A sign-in that finished meanwhile knows the account: no retry then.
+                let unknown = self.state.cli == CliState::Found && self.state.signed_in.is_none();
+                if std::mem::take(&mut self.ask_again) && unknown {
                     self.ask(effects);
                 }
                 self.desktop_running = desktop_running;
@@ -571,11 +573,13 @@ impl App {
         self.tries = 0;
         self.ask_again = false;
         self.last_read = self.now;
+        effects.push(Effect::ReadVersion);
         self.ask(effects);
     }
 
+    /// The account alone: a retry asks no version, which only About shows, beside a slow cold start.
     fn ask(&mut self, effects: &mut Vec<Effect>) {
-        effects.extend([Effect::ReadAuth, Effect::ReadVersion]);
+        effects.push(Effect::ReadAuth);
         self.reading += 1;
         self.tries += 1;
     }
