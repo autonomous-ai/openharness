@@ -1882,6 +1882,16 @@ class RefusedPathTests(unittest.TestCase):
         # A space and an @ are printable ASCII: tracked files hold them.
         self.assertIsNone(planner.refused(["docs/a b@c.md"], self.TREE))
 
+    def test_a_changed_path_has_no_part_with_a_tilde_and_a_digit(self):
+        # Windows gives a file a short name of that shape.
+        for path in ("cli/src/lib/PTYHOS~1/x.ts", "docs/a~2.md"):
+            with self.subTest(path=path):
+                self.assertEqual(planner.refused([path], self.TREE + [path]),
+                                 "a changed path has a part with ~ and a digit")
+        for path in ("docs/a~b.md", "docs/~/x", "docs/x~"):
+            with self.subTest(path=path):
+                self.assertIsNone(planner.refused([path], self.TREE + [path]))
+
     def test_a_changed_path_matches_no_other_tracked_path_ignoring_case(self):
         reason = "a changed path matches another tracked path when letter case is ignored: "
         for path, tree in (("README.MD", self.TREE + ["README.MD"]),  # a file
