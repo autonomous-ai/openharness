@@ -941,7 +941,9 @@ CI_WORKFLOW = ".github/workflows/ci.yml"
 # The root's Git files: they change what every job's checkout holds (line endings, submodules) or counts as untracked. A
 # .gitattributes at any depth changes the line endings of its folder's files, which any job may check out.
 EVERY_SUITE_FILES = frozenset({"makefile", "gnumakefile", ".gitattributes", ".gitignore", ".gitmodules"})
-EVERY_SUITE_FOLDERS = ("scripts/", ".github/workflows/", ".github/actions/")
+# A run that changes these defines its own jobs; make merge-pr refuses such a PR by the same list.
+WORKFLOW_FOLDERS = (".github/workflows/", ".github/actions/")
+EVERY_SUITE_FOLDERS = ("scripts/", *WORKFLOW_FOLDERS)
 
 
 def folded(path):
@@ -1393,7 +1395,8 @@ def verify_reuse(root, receipt, base, evidence):
 
 
 def main_planner(root, base):
-    """main's copy of this planner, loaded from the reviewed base commit rather than the PR checkout."""
+    """main's copy of this planner, loaded from the reviewed base commit rather than the PR checkout: make merge-pr's
+    path refusal, suite selection, run check and reuse verification all follow main's plan, never the PR's."""
     try:
         with tempfile.TemporaryDirectory(prefix="main-ci-plan-") as folder:
             names = ["ci-plan.py", "record-ci-validation.py"]
@@ -1414,8 +1417,9 @@ def main_planner(root, base):
     return module
 
 
-def read_gate(client, run):
-    """The verified ci/required receipt of one passed automatic CI run: (receipt, artifact, archive)."""
+def read_receipt(client, run):
+    """The ci/required receipt of one passed automatic CI run, checked for its identity and reuse records but not its
+    job results: (receipt, artifact, archive). make merge-pr checks those against GitHub's own job record."""
     ci.check_run(run, client.repository, run["id"])
     if run.get("event") not in {"pull_request", "merge_group"}:
         raise ValueError("only automatic PR or merge-group CI can authorize queued integration")
@@ -1436,26 +1440,31 @@ def read_gate(client, run):
             or receipt.get("kind") != "ci-required" or receipt.get("status") != "passed"
             or receipt.get("source_sha") != run["head_sha"] or receipt.get("event") != run["event"]
             or receipt.get("source_tree") != commit.get("tree", {}).get("sha")
-            or receipt.get("run_id") != run["id"] or receipt.get("run_attempt") != gates[0].get("run_attempt")
-            or not receipt.get("required_jobs")
-            or any(receipt.get("results", {}).get(job) != "success" for job in receipt["required_jobs"])
-            or receipt.get("results", {}).get("plan") != "success"):
-        raise ValueError("required-gate receipt has inconsistent source, coverage or run identity")
+            or receipt.get("run_id") != run["id"] or receipt.get("run_attempt") != gates[0].get("run_attempt")):
+        raise ValueError("required-gate receipt has inconsistent source or run identity")
     suites = receipt.get("suites")
     if not isinstance(suites, list) or not set(suites) <= SUITES:
         raise ValueError("required-gate receipt has invalid suites")
-    reused = check_reused_records(receipt.get("reused", {}), suites, receipt["source_sha"], receipt["event"])
+    check_reused_records(receipt.get("reused", {}), suites, receipt["source_sha"], receipt["event"])
+    ci.same_run(client, run)
+    return receipt, artifact, archive
+
+
+def read_gate(client, run):
+    """read_receipt, and the receipt's own job results: what a reuse lookup of an earlier run relies on. make merge-pr
+    checks the run it merges against GitHub's job record instead (check_pr_run)."""
+    receipt, artifact, archive = read_receipt(client, run)
+    results, required = receipt.get("results", {}), receipt.get("required_jobs")
+    if (not required or any(results.get(job) != "success" for job in required)
+            or results.get("plan") != "success"):
+        raise ValueError("required-gate receipt has inconsistent job results")
     # Every job this planner requires must have run and passed (checked above for each listed job). A receipt may list more:
     # the merge helper runs from main, so a PR that adds a CI job brings jobs main does not know yet (#2804, batch #2815).
     # Only adding works: a PR that removes or renames a job main requires still fails here until main has the change.
-    required = receipt["required_jobs"]
+    reused = set(receipt.get("reused", {}))
     if (required != sorted(set(required))
-            or not {"process-checks"} | set().union(*(JOBS[name] for name in set(suites) - set(reused))) <= set(required)):
+            or not {"process-checks"} | set().union(*(JOBS[name] for name in set(receipt["suites"]) - reused)) <= set(required)):
         raise ValueError("required-gate receipt does not run every suite it did not reuse")
-    after = client.api(f"actions/runs/{run['id']}")
-    ci.check_run(after, client.repository, run["id"])
-    if any(after[key] != run[key] for key in ["head_sha", "run_attempt", "updated_at"]):
-        raise ValueError("CI changed during queue evidence collection")
     return receipt, artifact, archive
 
 
