@@ -157,28 +157,35 @@ def cli_engines():
         return None
 
 
-def path_list(file):
+def path_entries(text):
     """A path list's entries, as cli/src/testing/coreGate.ts's readPathList reads them: every non-empty line that is
     not a "#" comment, in file order. splitlines drops the "\\r" a Windows checkout adds."""
-    return tuple(line for line in file.read_text(encoding="utf-8").splitlines() if line and not line.startswith("#"))
+    return tuple(line for line in text.splitlines() if line and not line.startswith("#"))
+
+
+def core_paths(texts):
+    """cli/src/<path> for every entry of both core lists, given as {CORE_LISTS name: text}."""
+    return frozenset(f"cli/src/{path}" for name in CORE_LISTS for path in path_entries(texts[name]))
 
 
 @cache
 def core_files():
-    """cli/src/<path> for every entry of both core lists. Read beside this script on first use, never at import: make
-    merge-pr loads main's copy alone in a temporary folder and calls only verify_reuse."""
+    """The core lists beside this script, read on first use, never at import: make merge-pr loads main's copy alone in
+    a temporary folder and passes required_checks the head's lists instead."""
     root = Path(__file__).resolve().parents[1]
-    return frozenset(f"cli/src/{path}" for name in CORE_LISTS for path in path_list(root / name))
+    return core_paths({name: (root / name).read_text(encoding="utf-8") for name in CORE_LISTS})
 
 
-def required_checks(paths):
+def required_checks(paths, core=None):
+    """The checks [paths] need. [core] is the core lists' paths (core_paths); by default the lists beside this
+    script."""
     selected = set()
     for path in paths:
         if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
             raise ValueError("invalid local check input path")
         selected.update(name for name, check in CHECKS.items() if any(fnmatchcase(path, p) for p in check["paths"]))
         # A set lookup: the lists name literal paths, and a diff can hold thousands.
-        if path in core_files():
+        if path in (core_files() if core is None else core):
             selected.add("cli-core")
         if any(fnmatchcase(path, p) for p in CLI_SHARED):
             selected.update(name for name in CHECKS if name.startswith("cli-"))
