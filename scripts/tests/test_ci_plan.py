@@ -3958,6 +3958,32 @@ class GitHubEvidenceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "does not run every suite"):
                     self.evidence.passed_gate(self.head)
 
+    def test_a_runs_receipt_is_read_for_its_identity_not_its_job_results(self):
+        # merge-pr checks the run it merges against GitHub's job record (#5281); a reuse lookup still trusts the claims.
+        edits = {"a required job failed": lambda r: r["results"].update({"backend-desk": "failure"}),
+                 "plan failed": lambda r: r["results"].update({"plan": "failure"}),
+                 "a required job is missing": lambda r: r.update(
+                     required_jobs=[job for job in r["required_jobs"] if job != "backend-desk"])}
+        for index, (case, edit) in enumerate(edits.items()):
+            with self.subTest(case=case):
+                run_id = 12 + index
+                self.github.add_run(run_id, self.head, self.tree, ["mobile", "backend"])
+                edit(self.github.receipts[run_id])
+                run = self.github.runs[run_id]
+                receipt, artifact, archive = planner.read_receipt(self.github, run)
+                self.assertEqual(receipt, self.github.receipts[run_id])
+                self.assertEqual((artifact["name"], archive), ("ci-required", self.github.archive(run_id)))
+                with self.assertRaisesRegex(ValueError, "inconsistent|does not run every suite"):
+                    planner.read_gate(self.github, run)
+                with self.assertRaisesRegex(ValueError, "inconsistent|does not run every suite"):
+                    planner.GitHubEvidence(self.github).passed_gate(self.head)
+        self.github.add_run(20, self.head, self.tree, ["mobile"])
+        self.github.receipts[20]["source_tree"] = "c" * 40
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            planner.read_receipt(self.github, self.github.runs[20])
+        with self.assertRaisesRegex(ValueError, "CI changed"):
+            planner.read_receipt(self.github, dict(self.github.runs[11], updated_at="2026-10-28T00:00:00Z"))
+
     def test_a_failed_latest_check_is_not_rescued_by_an_older_pass(self):
         self.github.add_run(12, self.head, self.tree, ["mobile"], conclusion="failure")
         with self.assertRaisesRegex(ValueError, "not a pass"):
