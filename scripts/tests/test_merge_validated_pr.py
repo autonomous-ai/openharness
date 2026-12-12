@@ -840,21 +840,29 @@ class MergeTests(unittest.TestCase):
         self.patch(merger, "has_commit", side_effect=[False, True])
         self.assertFalse(merger.fetched(self.root, main))
 
-    def test_a_fetch_over_its_time_is_killed_with_every_process_it_started(self):
-        # A helper git starts (ssh, a credential helper) shares its process group; killing git alone would leave it.
+    def fake_git_with_a_child(self):
+        """Puts a fake git first on PATH that starts a child, as git starts ssh. Returns a read of the pipe both hold
+        open: it reads to its end once both are gone."""
         folder = Path(self.tmp.name)
         fake, hold = folder / "bin", folder / "hold"
         fake.mkdir()
-        # Both the fake git and its child hold the pipe open: it reads to its end once both are gone.
         (fake / "git").write_text('#!/bin/sh\nexec >"$HOLD"\nsleep 60 &\necho ready\nexec sleep 60\n')
         (fake / "git").chmod(0o755)
         os.mkfifo(hold)
         reader = os.open(hold, os.O_RDONLY | os.O_NONBLOCK)
         self.addCleanup(os.close, reader)
+        env = mock.patch.dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}", HOLD=str(hold))
+        env.start()
+        self.addCleanup(env.stop)
 
         def read():
             self.assertTrue(select.select([reader], [], [], 30)[0], "the fake git or its child still runs")
             return os.read(reader, 64)
+        return read
+
+    def test_a_fetch_over_its_time_is_killed_with_every_process_it_started(self):
+        # A helper git starts (ssh, a credential helper) shares its process group; killing git alone would leave it.
+        read = self.fake_git_with_a_child()
         ready = []
 
         class Started(subprocess.Popen):
@@ -865,8 +873,25 @@ class MergeTests(unittest.TestCase):
         self.patch(merger.subprocess, "Popen", new=Started)
         self.patch(merger, "FETCH_SECONDS", new=0.2)
         self.patch(merger, "has_commit", return_value=False)
-        with mock.patch.dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}", HOLD=str(hold)):
-            self.assertFalse(merger.fetched(self.root, "d" * 40))
+        self.assertFalse(merger.fetched(self.root, "d" * 40))
+        self.assertEqual(ready, [b"ready\n"])
+        self.assertEqual(read(), b"")  # the pipe's end: no process the fetch started is left
+
+    def test_a_fetch_interrupted_while_it_runs_is_killed_with_every_process_it_started(self):
+        # In its own session the fetch never gets the terminal's Ctrl-C, and Popen's exit waits for it only briefly.
+        read = self.fake_git_with_a_child()
+        ready = []
+
+        class Interrupted(subprocess.Popen):
+            def wait(self, timeout=None):
+                if timeout is not None:  # Ctrl-C once the fake git has started its child
+                    ready.append(read())
+                    raise KeyboardInterrupt
+                return super().wait(timeout)
+        self.patch(merger.subprocess, "Popen", new=Interrupted)
+        self.patch(merger, "has_commit", return_value=False)
+        with self.assertRaises(KeyboardInterrupt):
+            merger.fetched(self.root, "d" * 40)
         self.assertEqual(ready, [b"ready\n"])
         self.assertEqual(read(), b"")  # the pipe's end: no process the fetch started is left
 
