@@ -992,7 +992,8 @@ def changed_paths(root, old, new, present_only=False):
     present = ["--diff-filter=d"] if present_only else []
     changed = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", *present, old, new], cwd=root,
                                       timeout=120)
-    return sorted(p.decode() for p in changed.split(b"\0") if p)
+    # A path git holds need not be UTF-8: it decodes as is, and refused() names the rule it breaks.
+    return sorted(p.decode(errors="surrogateescape") for p in changed.split(b"\0") if p)
 
 
 def is_ancestor(root, old, new):
@@ -1039,17 +1040,21 @@ def refused(paths, tracked):
     case is ignored. A deleted path is not in the tree, and a case rename leaves only its new name."""
     for path in paths:
         if not (path.isascii() and path.isprintable()):
-            return "a changed path is not plain ASCII: " + shown(path)
+            return "a changed path is not plain ASCII"
     tracked = set(tracked)
     present = [path for path in paths if path in tracked]
-    # Each name of the changed paths, lower-cased (they are ASCII), with every spelling the tree gives it.
-    spellings = {name.lower(): set() for path in present for name in names_on(path)}
+    if not present:
+        return None
+    # Each name of the changed paths, in each of its folded forms, with every spelling the tree gives that form: folded
+    # as the every-suite rule folds, so the check holds for a tracked path that is not ASCII.
+    spellings = {form: set() for path in present for name in names_on(path) for form in folded(name)}
     for path in tracked:
         for name in names_on(path):
-            if name.lower() in spellings:
-                spellings[name.lower()].add(name)
+            for form in folded(name):
+                if form in spellings:
+                    spellings[form].add(name)
     for path in present:
-        if any(len(spellings[name.lower()]) > 1 for name in names_on(path)):
+        if any(len(spellings[form]) > 1 for name in names_on(path) for form in folded(name)):
             return "a changed path matches another tracked path when letter case is ignored: " + shown(path)
     return None
 
@@ -1057,7 +1062,7 @@ def refused(paths, tracked):
 def tree_paths(root, commit):
     """Every path the commit's tree holds."""
     listed = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "-z", commit], cwd=root, timeout=120)
-    return [path.decode() for path in listed.split(b"\0") if path]
+    return [path.decode(errors="surrogateescape") for path in listed.split(b"\0") if path]
 
 
 def reuse_blocker(root, suite, origin, head):
