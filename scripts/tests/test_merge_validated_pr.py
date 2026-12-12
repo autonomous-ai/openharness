@@ -360,7 +360,7 @@ class MergeTests(unittest.TestCase):
         result = self.finish(automatic=True)
         self.assertEqual((result["status"], result.get("error")),
                          ("not_merged", "reused mobile refused: main's plan requires mobile-checks, and it did not pass "
-                                        "in run 99; push a commit to run it again"))
+                                        "in run 99; push a commit of your own (not a merge of main) to run it again"))
         self.assertEqual(self.client.writes, [])
         self.assert_read_in_a_tree_now_gone(trees)
 

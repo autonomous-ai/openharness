@@ -486,7 +486,21 @@ class QueueTests(PRFixture):
         def parents(*shas):
             return lambda client: client.merge_commit.update(parents=[dict(sha=sha) for sha in shas])
         merge = "9" * 40
+
+        def dropped(client):
+            # GitHub drops a PR's test merge, as gh fails a read of it.
+            api = client.api
+
+            def answer(path):
+                if path == f"git/commits/{merge}":
+                    raise RuntimeError(f"GitHub lookup failed (1): api repos/owner/repo/{path}")
+                return api(path)
+            client.api = answer
+        # Only the repository's own workflows come from the merge: another repository's, pinned to a tag, may follow.
+        elsewhere = dict(path="actions/shared/.github/workflows/x.yml@v1", ref="refs/tags/v1", sha="7" * 40)
         cases = {"another PR's merge": (named(("refs/pull/6/merge", merge)), "run 123 tested PR #6's merge, not this PR's"),
+                 "only another repository's": (lambda client: client.runs[123].update(referenced_workflows=[elsewhere]),
+                                               unnamed),
                  "a branch": (named(("refs/heads/topic", merge)), unnamed),
                  "two merge commits": (named(("refs/pull/5/merge", merge), ("refs/pull/5/merge", "8" * 40)), unnamed),
                  "two PRs": (named(("refs/pull/5/merge", merge), ("refs/pull/6/merge", merge)), unnamed),
@@ -498,7 +512,10 @@ class QueueTests(PRFixture):
                  "into a commit the clone lacks": (parents("e" * 40, self.head), "run 123 tested its head merged into "
                                                                                "eeeeeeeeeeee, which is not on the base branch"),
                  "of another head": (parents(self.base, "e" * 40), unmerged),
-                 "of three parents": (parents(self.base, rollout, self.head), unmerged)}
+                 "of three parents": (parents(self.base, rollout, self.head), unmerged),
+                 "a dropped merge commit": (dropped, "run 123's merge commit cannot be read"),
+                 "a merge commit that is no object": (lambda client: client.merges.update({merge: []}),
+                                                      "run 123's merge commit cannot be read")}
         for index, (case, (change, error)) in enumerate(cases.items()):
             with self.subTest(case):
                 self.client = FakeClient(self)
@@ -506,9 +523,33 @@ class QueueTests(PRFixture):
                 self.output = self.output.with_name(f"merge-ref-{index}")
                 result = self.finish(False)
                 self.assertEqual((result["status"], result.get("error")), ("not_queued", f"{error}: {WAY_ON}"))
-        self.client = FakeClient(self)
-        self.output = self.output.with_name("merge-ref")
-        self.assertEqual(self.finish(False)["status"], "ready_for_queue")
+        for index, change in enumerate([lambda client: None,
+                                        lambda client: client.runs[123]["referenced_workflows"].append(elsewhere)]):
+            self.client = FakeClient(self)
+            change(self.client)
+            self.output = self.output.with_name(f"merge-ref-passed-{index}")
+            result = self.finish(False)
+            self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+
+    def test_every_workflow_ci_yml_calls_is_the_repositorys_own(self):
+        # pr_merge binds a run to its PR's merge through the repository's own called workflows: GitHub takes those from
+        # the merge, so ci.yml calls one at least, and none from elsewhere it would not count.
+        workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+        called, read = [], set()
+
+        def calls(name):
+            read.add(name)
+            text = (workflows / name).read_text(encoding="utf-8")
+            # A job's uses: a step's sits deeper.
+            for target in re.findall(r"(?m)^    uses: *['\"]?([^'\"\s]+)", text):
+                called.append(target)
+                local = re.fullmatch(r"\./\.github/workflows/([A-Za-z0-9_.-]+\.ya?ml)", target)
+                if local and local[1] not in read:
+                    calls(local[1])
+        calls("ci.yml")
+        self.assertTrue(called)
+        for target in called:
+            self.assertRegex(target, r"^\./\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml$")
 
     @needs_attr_source
     def test_a_reused_suites_jobs_that_ran_again_are_refused(self):
@@ -913,8 +954,8 @@ class RunCheckTests(PRFixture):
             with mock.patch.object(queue, "LINUX_E2E_HEAD_FILES_MAX", 3):
                 result = self.run_with("bound", {}, sorted(selected + others + ["e2e/old.e2e.ts"]))
             self.assertEqual((result["status"], result["error"]),
-                             ("not_queued", "this PR's head holds more than 3 cli/e2e files main's full linux-e2e "
-                                            "runs, the most make merge-pr checks a run for. A person looks."))
+                             ("not_queued", f"commit {self.head[:12]} holds more than 3 cli/e2e files main's full "
+                                            "linux-e2e runs, the most make merge-pr checks a run for. A person looks."))
             self.assertEqual(self.client.downloads, [])
 
     def pr_e2e_files(self, *names):
@@ -1077,8 +1118,8 @@ class RunCheckTests(PRFixture):
         self.assertEqual(self.client.downloads, [1001])
 
     # make merge-pr's words for a reused suite whose earlier run falls short of main's plan. After Update branch CI would
-    # reuse that run again; a pushed commit reuses nothing.
-    REUSED = "reused {suite} refused: {error}; push a commit to run it again"
+    # reuse that run again, and CI reads a pushed merge of main as one; a commit of the PR's own reuses nothing.
+    REUSED = "reused {suite} refused: {error}; push a commit of your own (not a merge of main) to run it again"
 
     @needs_attr_source
     def test_a_reused_suite_whose_earlier_run_github_records_failed_skipped_or_missing_is_refused(self):
@@ -1124,6 +1165,67 @@ class RunCheckTests(PRFixture):
         self.assertEqual(result["pr_evidence"]["reuse_check"],
                          {"linux-e2e": dict(jobs=7, required_jobs=4, reused_jobs=0, arm64_jobs=0, build_rows=0,
                                             linux_shards=3, linux_files=3, shard_artifacts=3)})
+
+    @needs_attr_source
+    def test_a_reused_suites_earlier_run_main_cannot_plan_is_refused_naming_the_suite(self):
+        # main's planner refuses the earlier head's own diff from main: a path this head deleted again.
+        self.pr_commit("mobile/lib/screen.dart", "x\n")
+        self.pr_commit("docs/a~1.md", "x\n")
+        earlier = self.head
+        self.git("checkout", "-q", "--detach", self.head)
+        self.git("rm", "-q", "--", "docs/a~1.md")
+        self.git("commit", "-qm", "pr")
+        self.head = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "--detach", self.base)
+        result = self.reused_from("unplanned", earlier, "mobile", {})
+        error = self.REUSED.format(suite="mobile", error="a changed path has a part with ~ then a digit")
+        self.assertEqual((result["status"], result.get("error")), ("not_queued", error))
+
+    def test_every_error_of_a_reused_suites_earlier_run_names_the_suite_and_its_way_on(self):
+        # main and the earlier head have two merge bases (a criss-cross): the words name that head, not this PR.
+        tree = f"{self.base}^{{tree}}"
+        left, right = (self.git("commit-tree", tree, "-p", self.base, "-m", side) for side in ("left", "right"))
+        main, earlier = (self.git("commit-tree", tree, "-p", first, "-p", second, "-m", "merge")
+                         for first, second in ((left, right), (right, left)))
+        two = f"main and {earlier[:12]} have more than one merge base"
+        with self.assertRaises(ValueError) as raised:
+            queue.merge_base(self.root, main, earlier)
+        self.assertEqual(str(raised.exception), f"{two}; no direct path. A person looks.")
+        with self.assertRaises(ValueError) as raised:
+            queue.check_reused_run(self.client, dict(id=99, head_sha=earlier), "mobile", queue.planner, self.root, main)
+        self.assertEqual(str(raised.exception), self.REUSED.format(suite="mobile", error=two))
+        # More e2e files at the earlier head (old.e2e.ts) than make merge-pr holds a full run to.
+        with mock.patch.object(queue, "LINUX_E2E_HEAD_FILES_MAX", 0), \
+                mock.patch.object(queue, "check_suites",
+                                  side_effect=lambda *args: queue.linux_full_files(self.root, self.head, queue.planner)), \
+                self.assertRaises(ValueError) as raised:
+            queue.check_reused_run(self.client, dict(id=99, head_sha=self.head), "linux-e2e", queue.planner, self.root,
+                                   self.base)
+        many = (f"commit {self.head[:12]} holds more than 0 cli/e2e files main's full linux-e2e runs, the most make "
+                "merge-pr checks a run for")
+        self.assertEqual(str(raised.exception), self.REUSED.format(suite="linux-e2e", error=many))
+        # The run read again after its check.
+        changed = "CI changed during queue evidence collection"
+        with mock.patch.object(queue, "check_suites", return_value={}), \
+                mock.patch.object(queue.ci, "same_run", side_effect=ValueError(changed)), \
+                self.assertRaises(ValueError) as raised:
+            queue.check_reused_run(self.client, dict(id=99, head_sha=self.head), "mobile", queue.planner, self.root,
+                                   self.base)
+        self.assertEqual(str(raised.exception), self.REUSED.format(suite="mobile", error=changed))
+
+    def test_a_main_planner_without_a_local_check_reader_it_needs_is_refused(self):
+        # A newer main may rename one: a refusal, not a traceback.
+        self.pr_commit("cli/src/x/y.ts", "x\n")
+        real = queue.planner
+        for name in ("CORE_LISTS", "core_paths", "required_checks", "PR_HEADERS", "pr_answer", "body_receipts"):
+            with self.subTest(name):
+                checks = types.SimpleNamespace(**{key: value for key, value in vars(real.local_checks).items()
+                                                  if key != name})
+                main = types.SimpleNamespace(**dict(vars(real), local_checks=checks))
+                with mock.patch.object(queue.planner, "main_planner", return_value=main):
+                    result = self.run_with(f"checks-{name}", {}, page=receipt_page([self.core_receipt(self.head)]))
+                self.assertEqual((result["status"], result.get("error")),
+                                 ("not_queued", "main's planner cannot check this PR's run"))
 
     def test_shard_members_that_cannot_be_stored_are_refused_without_a_temp_path(self):
         # A full disk or a folder without write permission: the OSError names the temporary folder.
