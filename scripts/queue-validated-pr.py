@@ -6,11 +6,14 @@ the required merge-group CI tests that combined candidate. No mutation is retrie
 after an uncertain response, and this command never publishes a release.
 """
 import atexit
+import contextlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -62,22 +65,199 @@ def state(client, number, head, branch):
     return pr
 
 
+def has_commit(root, sha):
+    return subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=root, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, timeout=15).returncode == 0
+
+
+def live_main(client):
+    """main's current commit, from its ref: a PR's base.sha can lag a new main commit."""
+    ref = client.api("git/ref/heads/main")
+    main = ref.get("object", {}).get("sha")
+    # main's sha becomes a git argument: only a full lowercase sha, so no value from GitHub reads as an option.
+    if (ref.get("ref") != "refs/heads/main" or ref.get("object", {}).get("type") != "commit"
+            or not isinstance(main, str) or not re.fullmatch(r"[0-9a-f]{40}", main)):
+        raise ValueError("main could not be read from GitHub; no direct path. Run the helper again.")
+    return main
+
+
+def checkout_at_main(root, main, number, head):
+    """The helper is main's code, run from main's checkout; the PR's commits are only read from Git, never run."""
+    if (planner.git(root, "rev-parse", "HEAD") != main
+            or planner.git(root, "status", "--porcelain", "--untracked-files=normal")):
+        raise ValueError(f"run make merge-pr from a clean checkout of origin/main at {main[:12]}")
+    if not has_commit(root, head):
+        raise ValueError(f"the PR head {head[:12]} is not in this clone; fetch it: git fetch origin pull/{number}/head")
+
+
+def merge_base(root, main, head):
+    bases = planner.git(root, "merge-base", "--all", main, head).split()
+    if len(bases) != 1:
+        raise ValueError("main and this PR have more than one merge base; no direct path. A person looks.")
+    return bases[0]
+
+
+ROOT_MAKE_FILES = {"makefile", "gnumakefile"}
+
+
+def refuse_paths(root, main, head):
+    """Refuses, before any CI wait, a PR path the merge must not take: of the root's make files only Makefile may change
+    (once merged, make would read a GNUmakefile or makefile before Makefile, a case-insensitive checkout holds a
+    MAKEFILE as Makefile, and a folder so named replaces the file), and no path main's planner would refuse."""
+    paths = planner.changed_paths(root, merge_base(root, main, head), head)
+    for path in paths:
+        if path != "Makefile" and ROOT_MAKE_FILES & set(planner.folded(path.split("/", 1)[0])):
+            raise ValueError(f"this PR adds a root make file ({planner.shown(path)}); only Makefile is read")
+    # main's planner, as selection loads it: it refuses these paths at collection, after the wait.
+    refused = getattr(planner.main_planner(root, main), "refused", None)
+    if not callable(refused):
+        raise ValueError("main's planner cannot check this PR's paths")
+    reason = refused(paths, planner.tree_paths(root, head))
+    if reason:
+        raise ValueError(reason)
+
+
+def selected_suites(root, main, head):
+    """main's planner and the suites it selects for the PR's diff, from the merge base of main and the head: PR CI ran
+    the PR's own planner."""
+    mains_planner = planner.main_planner(root, main)
+    if not callable(getattr(mains_planner, "pr_selection", None)):
+        raise ValueError("main's planner cannot select this PR's suites")
+    return mains_planner, mains_planner.pr_selection(root, merge_base(root, main, head), head)[2]
+
+
+def require_suites(selected, ran):
+    """The selection's counts for the evidence, or ValueError naming the suites CI did not run."""
+    missing = sorted(set(selected) - set(ran))
+    if missing:
+        raise ValueError("this PR's CI ran fewer suites than main's planner selects for its diff "
+                         f"(missing: {', '.join(missing)})")
+    return dict(selected=len(selected), missing=len(missing))
+
+
+# git's empty tree. As the attribute source, it leaves the PR's .gitattributes naming no filter or driver.
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+# The first git that reads GIT_ATTR_SOURCE (git/git 44451a2e5e, in v2.41.0); an older one ignores it silently and runs
+# the filters.
+ATTR_SOURCE_GIT = (2, 41)
+TREE_SECONDS = 120
+# What git reads from the PM's config while it makes and reads the PR's tree: no hook, no fsmonitor command (it runs
+# from the tree, so the PR could commit it), and symlinks checked out as small files holding their target, so the
+# reuse scan never follows one to /dev/zero or a FIFO.
+TREE_CONFIG = {"core.hooksPath": os.devnull, "core.fsmonitor": "false", "core.symlinks": "false"}
+
+
+def git_version():
+    """git's (major, minor), or None when git --version names none."""
+    shown = subprocess.run(["git", "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=15).stdout
+    found = re.match(r"git version (\d+)\.(\d+)", shown)
+    return (int(found[1]), int(found[2])) if found else None
+
+
+def kill_group(process):
+    """Kills a process started in a session of its own with all it started; Windows has no os.killpg, so there the
+    process alone. On macOS a group left with only zombies refuses the kill with EPERM: that must not replace an error."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        if hasattr(os, "killpg"):
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            process.kill()
+
+
+@contextlib.contextmanager
+def pr_tree(root, head):
+    """A temporary worktree of the PR head, for the one check that reads the PR's files, removed on every exit.
+
+    While it is made and read no hook runs and the PR's .gitattributes names no filter: no code of the PR runs."""
+    version = git_version()
+    if version is None or version < ATTR_SOURCE_GIT:
+        shown = ".".join(map(str, version)) if version else "unreadable"
+        raise ValueError("merge-pr needs git 2.41 or newer to read the PR's tree without its .gitattributes "
+                         f"(this git: {shown})")
+    count = os.environ.get("GIT_CONFIG_COUNT") or "0"
+    # The guard's pairs follow the ones already set: a count that is not one would leave them unread.
+    if not re.fullmatch(r"[0-9]+", count):
+        raise ValueError("GIT_CONFIG_COUNT is not a count; unset it and run merge-pr again")
+    count = int(count)
+    guard = {"GIT_CONFIG_COUNT": str(count + len(TREE_CONFIG)), "GIT_ATTR_SOURCE": EMPTY_TREE}
+    for index, (key, value) in enumerate(TREE_CONFIG.items(), start=count):
+        guard.update({f"GIT_CONFIG_KEY_{index}": key, f"GIT_CONFIG_VALUE_{index}": value})
+    # git reads GIT_CONFIG_PARAMETERS (git -c) after the pairs: it would override the guard.
+    saved = {name: os.environ.get(name) for name in [*guard, "GIT_CONFIG_PARAMETERS"]}
+    folder = tempfile.mkdtemp(prefix="merge-pr-")
+    tree, started = Path(folder) / "tree", False
+    try:
+        os.environ.pop("GIT_CONFIG_PARAMETERS", None)
+        os.environ.update(guard)
+        failed = True
+        try:
+            started = True
+            # In its own process group with all it starts, killed together on a timeout, a signal or any error.
+            with subprocess.Popen(["git", "worktree", "add", "--quiet", "--detach", str(tree), head], cwd=root,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  start_new_session=True) as add:
+                try:
+                    failed = add.wait(timeout=TREE_SECONDS) != 0
+                except subprocess.TimeoutExpired:
+                    pass
+                finally:
+                    if add.returncode is None:
+                        kill_group(add)
+        except (subprocess.SubprocessError, OSError):
+            pass
+        if failed:
+            # No path or arguments: the error lands in the receipt.
+            raise ValueError("the PR's tree could not be made for reuse checks")
+        yield tree
+    finally:
+        # Nested: the folder and the environment are restored even when the removal is cut short (a Ctrl-C).
+        try:
+            made = tree.exists()
+            if started or made:
+                # Not git worktree prune: it would touch other entries. Twice forced: an add cut short leaves it locked.
+                try:
+                    failed = subprocess.run(["git", "worktree", "remove", "--force", "--force", str(tree)], cwd=root,
+                                            stdin=subprocess.DEVNULL, capture_output=True,
+                                            timeout=TREE_SECONDS).returncode
+                except (subprocess.SubprocessError, OSError):
+                    failed = True
+                if failed and made:
+                    # A closed terminal fails the line with EIO: it must not replace the error that ended the check.
+                    with contextlib.suppress(OSError):
+                        print("a temporary worktree of the PR could not be unregistered; git worktree prune clears it",
+                              file=sys.stderr)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+
 def gate_evidence(client, run, output, root=None, base=None, main=None):
     receipt, artifact, archive = planner.read_gate(client, run)
     reused = receipt.get("reused") or {}
-    if reused:
-        # PR CI ran the PR's own planner. Re-derive its reuse with main's copy, from the reviewed checkout. The copy
-        # loads from main's live commit when the caller read it (it contains base), else from the reviewed base.
-        if root is None or base is None or run.get("event") != "pull_request":
-            raise ValueError("reused CI results can only be verified for a PR run against the reviewed checkout")
-        mains_planner = planner.main_planner(root, main or base)
-        mains_planner.verify_reuse(root, receipt, base, mains_planner.GitHubEvidence(client))
+    selection = None
+    if run.get("event") == "pull_request":
+        # PR CI ran the PR's own planner. main's copy picks the suites and re-derives any reuse. It loads from main's
+        # live commit when the caller read it (it contains base), else from the reviewed base.
+        if root is None or base is None:
+            raise ValueError("a PR run is verified only with main's checkout and the reviewed base")
+        mains_planner, suites = selected_suites(root, main or base, receipt["source_sha"])
+        selection = require_suites(suites, receipt["suites"])
+        if reused:
+            with pr_tree(root, receipt["source_sha"]) as tree:
+                mains_planner.verify_reuse(tree, receipt, base, mains_planner.GitHubEvidence(client))
     output.mkdir(parents=True, exist_ok=True)
     (output / "ci-required.zip").write_bytes(archive)
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     return dict(run_id=run["id"], run_attempt=run["run_attempt"], url=run["html_url"],
                 source_sha=receipt["source_sha"], source_tree=receipt["source_tree"],
-                suites=receipt["suites"], reused=reused, artifact_id=artifact["id"], artifact_digest=artifact["digest"])
+                suites=receipt["suites"], required_jobs=receipt["required_jobs"], reused=reused, selection=selection,
+                artifact_id=artifact["id"],
+                artifact_digest=artifact["digest"])
 
 
 # Runs of one head inspected for a plan that is not a draft: a push and "ready for review" start two.
@@ -117,8 +297,8 @@ def pr_run(client, head):
                      "for the reviewed PR head planned a draft")
 
 
-def pr_gate(client, head, output, root=None, base=None):
-    return gate_evidence(client, pr_run(client, head), output, root, base)
+def pr_gate(client, head, output, root=None, base=None, main=None):
+    return gate_evidence(client, pr_run(client, head), output, root, base, main)
 
 
 def merged_gate(client, tree, branch, started_at, output):
@@ -160,15 +340,14 @@ def finish(client, root, number, head, base, output, *, merge=False, wait_timeou
 
     try:
         client.deadline = time.monotonic() + timeout
-        local = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True, timeout=15).strip()
-        dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=root, text=True, timeout=15).strip()
-        if local != head or dirty:
-            raise ValueError("the local checkout must remain clean at the reviewed head")
+        main = live_main(client)
+        checkout_at_main(root, main, number, head)
         subprocess.run(["git", "merge-base", "--is-ancestor", base, head], cwd=root, check=True, timeout=15)
+        refuse_paths(root, main, head)
         pr = phase("preflight", lambda: state(client, number, head, branch))
         if pr["state"] != "OPEN":
             raise ValueError("PR is not open")
-        record["pr_evidence"] = phase("pr_validation", lambda: pr_gate(client, head, output / "pr-ci", root, base))
+        record["pr_evidence"] = phase("pr_validation", lambda: pr_gate(client, head, output / "pr-ci", root, base, main))
         pr = state(client, number, head, branch)
         if pr["state"] != "OPEN":
             raise ValueError("PR state changed before enqueueing")

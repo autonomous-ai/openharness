@@ -1275,7 +1275,7 @@ def undeclared_reads(root, suite, known_paths=(), inputs=None):
         except (OSError, UnicodeDecodeError):
             if not os.path.lexists(Path(root) / source):
                 # A sparse checkout lists files it does not hold: skipping them would report no read.
-                raise ValueError(f"the cross-read scan needs a full checkout; {source} is not in it") from None
+                raise ValueError(f"the cross-read scan needs a full checkout; {shown(source)} is not in it") from None
             continue
         top = source.split("/", 1)[0]
         if not reads(suite, source, inputs):
@@ -1371,7 +1371,7 @@ def verify_reuse(root, receipt, base, evidence):
         raise ValueError(f"reused results refused: {refusal}") from None
     changed = own_shared_change(root, head, base)
     if changed:
-        raise ValueError(f"reused results refused: this PR changes {changed}, which its own CI run reads")
+        raise ValueError(f"reused results refused: this PR changes {shown(changed)}, which its own CI run reads")
     for suite, record in sorted(reused.items()):
         found = evidence.ran(record["origin_sha"], record["run_id"], record["run_attempt"], suite)
         if found["tree"] != record["origin_tree"]:
@@ -1386,7 +1386,8 @@ def verify_reuse(root, receipt, base, evidence):
         for source, target in undeclared_reads(root, suite, changed):
             hit = next((path for path in changed if covers(target, path)), None)
             if hit:
-                raise ValueError(f"reused {suite} refused: {source} reads {target}, which main changed ({hit}), "
+                raise ValueError(f"reused {suite} refused: {shown(source)} reads {shown(target)}, which main changed "
+                                 f"({shown(hit)}), "
                                  "and DEPENDS in scripts/ci-plan.py does not declare it; push a commit to run it again")
     return reused
 
@@ -1508,6 +1509,23 @@ class GitHubEvidence:
         return dict(tree=receipt["source_tree"], url=run["html_url"])
 
 
+def pr_selection(root, base, head):
+    """The suites a diff from base to head selects: (changed paths, those it adds or modifies, suites, each path's
+    reasons), or ValueError when refused() refuses its paths. make merge-pr calls main's copy for a PR's diff."""
+    # Treat renames as deletion + addition so both input boundaries apply.
+    paths = changed_paths(root, base, head)
+    reason = refused(paths, tree_paths(root, head))
+    if reason:
+        raise ValueError(reason)
+    present = set(changed_paths(root, base, head, present_only=True))
+    suites, reasons = select(paths, present)
+    every = [path for path in paths if runs_every_suite(path)]
+    if every:
+        suites = set(SUITES)
+        reasons.update({path: sorted(SUITES) for path in every})
+    return paths, present, suites, reasons
+
+
 def make_plan(root, event_name, event, scope="full", source=None, evidence=None, e2e_files=""):
     head = sha(source or git(root, "rev-parse", "HEAD"))
     if git(root, "rev-parse", "HEAD") != head:
@@ -1533,17 +1551,7 @@ def make_plan(root, event_name, event, scope="full", source=None, evidence=None,
     elif event_name not in {"workflow_dispatch", "workflow_call"}:
         raise ValueError("unsupported CI event")
     if base:
-        # Treat renames as deletion + addition so both input boundaries apply.
-        paths = changed_paths(root, base, head)
-        reason = refused(paths, tree_paths(root, head))
-        if reason:
-            raise ValueError(reason)
-        present = set(changed_paths(root, base, head, present_only=True))
-        suites, reasons = select(paths, present)
-        every = [path for path in paths if runs_every_suite(path)]
-        if every:
-            suites = set(SUITES)
-            reasons.update({path: sorted(SUITES) for path in every})
+        paths, present, suites, reasons = pr_selection(root, base, head)
         if event_name == "merge_group":
             suites = set()  # The PR run tested these changes; releases test the rest.
     else:
