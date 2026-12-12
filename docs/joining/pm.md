@@ -62,7 +62,7 @@ bell. A leader reads them at once through its GitHub watch, on a ring, or at its
   `make merge-pr ARGS="<PR> --reviewed-head <head SHA> --reviewed-base <base SHA> --merge"`, the base SHA being
   `git merge-base origin/main <head SHA>`. If it refuses only because `main` moved (as it does whenever `main` has
   commits the branch lacks, such as the batch's earlier merges) and answers `clear` (status line `clear: <path>`) for
-  main's current commit, merge with the command its answer gives: it checks `main` is still at that commit, then runs
+  main's current commit, merge with the command its answer gives: it checks `main` just before it merges with
   `gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head SHA>`. The checks just made
   are AGENTS.md's conditions. Never add `--admin`; if `gh pr merge` refuses, run the helper again. If `main` moved
   again first, the command stops and says so: run the helper again. When it names files `main` changed too:

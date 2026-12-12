@@ -563,7 +563,7 @@ class MergeTests(unittest.TestCase):
                                                     overlapping_components=0, clear=True))
         self.assertIn("**clear**", (self.output / "merge.md").read_text())
 
-    def test_the_clear_command_merges_only_while_main_is_at_its_sha_and_says_why_it_stops(self):
+    def test_the_clear_command_checks_main_just_before_it_merges_and_says_why_it_stops(self):
         main = "d" * 40
         command = merger.clear_answer("owner/repo", 5, self.head, main).partition("else run the helper again: ")[2]
         fake = Path(self.tmp.name) / "bin"

@@ -44,7 +44,7 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   `--run/--scope`. Never replay an uncertain merge; inspect the PR. If `make merge-pr` refuses only because `main`
   moved and says the direct path is clear for main's current commit (status line `clear: <path>`), and the required
   checks are green on the head and GitHub shows the PR mergeable with no conflict and no unresolved review
-  conversation, merge with the command its answer gives: it checks `main` is still at that commit, then runs
+  conversation, merge with the command its answer gives: it checks `main` just before it merges with
   `gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head>`. Never add `--admin`; if `gh pr merge`
   refuses, run the helper again. If it names files `main` changed
   too, **Update branch**: CI reruns the affected checks. On a conflict, integrate `main`, review the combined change, rerun only the
@@ -733,9 +733,9 @@ way on is **Update branch**, whose CI reruns the affected checks and reuses the 
 for and verifies CI, reads `main` and the PR's mergeability again and only then
 answers `clear` for the `main` commit it names (the status line `clear: <path>`, and
 `status` in the receipt); it makes no merge itself. GitHub must report the PR `clean`.
-Then run the command the answer gives: it checks `main` is still at that
-commit, then runs
-`gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head>`. `main` has
+Then run the command the answer gives: it checks `main` just before it merges with
+`gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head>`, though
+`main` can still move in the second between, since GitHub's merge takes no base sha. `main` has
 no up-to-date rule, so the merge needs no bypass, and GitHub enforces main's rules, an
 unresolved review conversation among them, at the merge. Never add `--admin`; if
 `gh pr merge` refuses, run the helper again. If `main` moved or cannot be

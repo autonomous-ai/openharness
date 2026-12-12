@@ -154,7 +154,7 @@ def clear_answer(repository, number, head, main):
                f'{{ echo "main is no longer at {main}: run the helper again" >&2; false; }}; }} && '
                f"gh pr merge {number} --repo {repository} --squash --match-head-commit {head}")
     return (f"main moved since review; the direct path is clear for main {main}: no file changed on both sides, CI is "
-            "verified and GitHub reports the PR mergeable. Run this; it merges only while main is at that commit, "
+            "verified and GitHub reports the PR mergeable. Run this; it checks main just before it merges, "
             f"else run the helper again: {command}")
 
 
@@ -320,7 +320,7 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             raise ValueError("main moved during the CI wait; run the helper again")
         main = final_main
         if main != base:
-            # An overlap already refused inside checked(True); the person merges, while main is still at this sha.
+            # An overlap already refused inside checked(True); the person merges with a command that checks main first.
             record["main_moved"]["clear"] = True
             raise ValueError(clear_answer(client.repository, number, head, main))
         record["status"] = "ready"
