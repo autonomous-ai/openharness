@@ -1908,6 +1908,9 @@ class RefusedPathTests(unittest.TestCase):
         for path in ("docs/spec.md", "docs/SPEC.md"):
             with self.subTest(path=path):
                 self.assertEqual(planner.refused([path], tree + [path]), reason + path)
+        # A dotless i casefolds to itself; upper-cased, then folded, it is i.
+        self.assertEqual(planner.refused(["docs/i.md"], self.TREE + ["docs/\u0131.md", "docs/i.md"]),
+                         reason + "docs/i.md")
 
     def test_a_same_name_change_a_deletion_and_a_case_rename_are_allowed(self):
         # The case rule reads the head's tree: a deleted path is not in it, and a renamed one leaves its old name.

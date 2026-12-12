@@ -4,8 +4,8 @@
 A PR runs the unit suite of each component it changes and of each suite that reads a changed file (PR_READS), and each
 end-to-end suite (E2E: windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop,
 device-app-install) whose own path list names a changed file; linux-e2e runs the CLI e2e files the PR adds or modifies.
-A PR or merge group's plan fails (refused()) when a changed path is not printable ASCII, when a part of it holds ~ and a
-digit, or when it or a folder on it matches another path or folder of the head when letter case is ignored.
+A PR or merge group's plan fails (refused()) when a changed path is not printable ASCII, when a part of it holds ~ then
+a digit, or when it or a folder on it matches another path or folder of the head when letter case is ignored.
 A change under scripts/, .github/workflows/ or .github/actions/, or to the root's make files (Makefile, makefile,
 GNUmakefile) or Git files (.gitattributes, .gitignore, .gitmodules), or a .gitattributes at any depth, in any letter
 case, runs every suite (linux-e2e: its canary; windows-e2e: at least x64, arm64 too for Windows-only code such as
@@ -1038,7 +1038,7 @@ def names_on(path):
 
 
 def refused(paths, tracked):
-    """Why a PR or merge group's plan fails, or None: each changed path is printable ASCII, no part of it holds ~ and a
+    """Why a PR or merge group's plan fails, or None: each changed path is printable ASCII, no part of it holds ~ then a
     digit (a Windows short name's shape), and each the head's tree (tracked) holds, and each folder on it, is the only
     one of the tree's paths and folders with its name when letter case is ignored. A deleted path is not in the tree,
     and a case rename leaves only its new name."""
@@ -1046,7 +1046,7 @@ def refused(paths, tracked):
         if not (path.isascii() and path.isprintable()):
             return "a changed path is not plain ASCII"
         if SHORT_NAME.search(path):
-            return "a changed path has a part with ~ and a digit"
+            return "a changed path has a part with ~ then a digit"
     tracked = set(tracked)
     present = [path for path in paths if path in tracked]
     if not present:
