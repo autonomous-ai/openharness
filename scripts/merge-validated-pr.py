@@ -319,8 +319,14 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
         else:
             def collect():
                 mains_planner, (_, _, suites, _) = queue.selected_suites(root, main, head)
-                queue.require_suites(suites, mains_planner.MANUAL.get(scope, ()))
-                return ci.collect(client, root, run_id, scope, head, evidence_dir, number, expected_run=observed)
+                manual = mains_planner.MANUAL.get(scope, ())
+                queue.require_suites(observed, suites, manual)
+                collected = ci.collect(client, root, run_id, scope, head, evidence_dir, number, expected_run=observed)
+                # The scope's jobs by main's plan, not record-ci-validation's narrower list. No end-to-end scope and no
+                # local receipts here, so nothing within the suites.
+                queue.require_jobs(observed, queue.run_jobs(client, observed),
+                                   queue.required_jobs(mains_planner, manual))
+                return collected
             evidence = phase("collection", collect)
             (evidence_dir / "receipt.json").write_text(json.dumps(evidence, indent=2) + "\n")
             (evidence_dir / "validation.md").write_text(ci.markdown(evidence))
@@ -334,18 +340,17 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             # main's planner verified reused results against the main read at collection, not the one the merge lands on.
             if evidence.get("reused"):
                 raise ValueError("main moved during the CI wait; run the helper again")
-            # The clear names this main: its planner picks the suites and the jobs CI must have run (none was reused),
-            # and read_gate checked every job the receipt requires as passed.
-            final_planner, (_, _, suites, _) = queue.selected_suites(root, final_main, head)
-            jobs = getattr(final_planner, "JOBS", None)
-            if not isinstance(jobs, dict) or not set(suites) <= set(jobs):
-                raise ValueError("main's planner cannot select this PR's jobs")
-            missing = ((set(suites) - set(evidence["suites"]))
-                       | ({"process-checks"}.union(*(jobs[suite] for suite in suites)) - set(evidence["required_jobs"])))
-            if missing:
-                raise ValueError(f"main moved during the CI wait and its planner selects more (missing: "
-                                 f"{', '.join(sorted(missing))}): press Update branch and merge once CI is green on the "
-                                 "new head")
+            # The clear names this main: its planner checks the run as the one at collection did (none was reused), with
+            # a fresh bounded budget for the reads.
+            client.deadline = time.monotonic() + timeout
+
+            def recheck():
+                final_planner, selection = queue.selected_suites(root, final_main, head)
+                try:
+                    queue.check_pr_run(client, observed, final_planner, selection, root, evidence)
+                except ValueError as error:
+                    raise ValueError(f"main moved during the CI wait to {final_main[:12]}; {error}") from None
+            phase("final_run_check", recheck)
         main = final_main
         if main != base:
             # An overlap already refused inside checked(True); the person merges with a command that checks main first.

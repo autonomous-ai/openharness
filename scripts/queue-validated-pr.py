@@ -151,17 +151,16 @@ WAY_ON = "press Update branch and merge once CI is green on the new head"
 
 
 def refusal(run, text):
-    """A refusal of the run check. Only a PR's run has the way on: a merge group's run is of a PR that has merged."""
-    return ValueError(f"{text}: {WAY_ON}" if run.get("event") == "pull_request" else text)
+    """A refusal of the run check, with the way on but for a merge group's run: that is of a PR that has merged."""
+    return ValueError(text if run.get("event") == "merge_group" else f"{text}: {WAY_ON}")
 
 
-def require_suites(selected, ran):
-    """The selection's counts for the evidence, or ValueError naming the suites CI did not run. Only a PR's diff selects
-    suites, so its refusal always has the way on."""
+def require_suites(run, selected, ran):
+    """The selection's counts for the evidence, or a refusal naming the suites the run did not run."""
     missing = sorted(set(selected) - set(ran))
     if missing:
-        raise ValueError("this PR's CI ran fewer suites than main's planner selects for its diff "
-                         f"(missing: {', '.join(missing)}): {WAY_ON}")
+        raise refusal(run, "this PR's CI ran fewer suites than main's planner selects for its diff "
+                           f"(missing: {', '.join(missing)})")
     return dict(selected=len(selected), missing=len(missing))
 
 
@@ -263,12 +262,14 @@ def require_linux_files(client, run, e2e, shards, canary):
         artifacts += found
     # main's plan runs the canary as outputs() names it to the summary job.
     must_pass = canary if e2e["linux_full"] or canary in e2e["linux_files"] else None
-    # Fixed: an OSError (a full disk, no permission) names the temporary folder.
-    unstored = f"run {run['id']}'s linux-e2e shard artifacts could not be stored in a temporary folder"
+    # Fixed: an OSError (a full disk, no permission) names the temporary folder. It is the PM's machine, not the run, so
+    # no Update branch.
+    unstored = ValueError(f"run {run['id']}'s linux-e2e shard artifacts could not be stored in a temporary folder: "
+                          "free disk space and run the helper again")
     try:
         held = tempfile.TemporaryDirectory(prefix="merge-pr-shards-")
     except OSError:
-        raise refusal(run, unstored) from None
+        raise unstored from None
     with held as folder:
         for shard, artifact in enumerate(artifacts, start=1):
             name, members = artifact["name"], [f"inventory-{shard}.json", f"result-{shard}.json"]
@@ -283,7 +284,7 @@ def require_linux_files(client, run, e2e, shards, canary):
                 for member in members:
                     (Path(folder) / member).write_bytes(contents[member])
             except OSError:
-                raise refusal(run, unstored) from None
+                raise unstored from None
         try:
             # "success": the jobs check found every shard passed in GitHub's record, whatever the receipt says.
             summary = cli_shards.verify(Path(folder), linux_e2e_root(client.repository), shards, "success", None, "e2e",
@@ -337,7 +338,7 @@ def check_pr_run(client, run, mains_planner, selection, root, receipt):
     workflow = workflow_change(paths)
     if workflow is not None:
         raise ValueError(WORKFLOW_REFUSAL.format(path=planner.shown(workflow), head=head))
-    selected = require_suites(suites, receipt["suites"])
+    selected = require_suites(run, suites, receipt["suites"])
     reused = receipt.get("reused") or {}
     running = set(suites) - set(reused)
     e2e = mains_planner.e2e_plan(paths, running, root, head, present)
@@ -360,7 +361,7 @@ def check_pr_run(client, run, mains_planner, selection, root, receipt):
         try:
             checks.validate_receipts(head, local, receipt.get("local_receipts"))
         except ValueError as error:
-            raise refusal(run, f"{error} main's local checks need them for this PR's diff") from None
+            raise refusal(run, f"{error} Main's local checks need them for this PR's diff") from None
     # Last, after every read of the run: a rerun or an update since would pair this record with other verdicts.
     ci.same_run(client, run)
     return selected, dict(jobs=len(jobs), required_jobs=len(required), reused_jobs=len(skipped), **rows, **files,
@@ -489,7 +490,7 @@ def gate_evidence(client, run, output, root=None, base=None, main=None):
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     return dict(run_id=run["id"], run_attempt=run["run_attempt"], url=run["html_url"],
                 source_sha=receipt["source_sha"], source_tree=receipt["source_tree"],
-                suites=receipt["suites"], required_jobs=receipt["required_jobs"], reused=reused,
+                suites=receipt["suites"], reused=reused,
                 local_receipts=receipt.get("local_receipts") or [], selection=selected, run_check=run_check,
                 artifact_id=artifact["id"],
                 artifact_digest=artifact["digest"])
