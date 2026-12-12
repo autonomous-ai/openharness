@@ -488,6 +488,16 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(result["main_moved"]["overlapping_files"], 1)
         self.assertEqual(self.client.writes, [])
 
+    def test_paths_equal_only_under_full_case_folding_overlap(self):
+        # ß folds to ss, as SS does; lowercasing alone keeps them apart.
+        self.owners_planner()
+        self.pr_commit({"docs/straße.md": "PR\n"})
+        self.client.actual_base = self.main_commit({"docs/STRASSE.md": "main\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["main_moved"]["overlapping_files"], 1)
+        self.assertEqual(self.client.writes, [])
+
     def test_more_than_five_overlapping_files_are_named_with_a_count(self):
         self.owners_planner()
         self.pr_commit({f"docs/f{n}.md": "PR\n" for n in range(7)})
@@ -720,12 +730,15 @@ class MergeTests(unittest.TestCase):
         self.assertEqual((self.client.run_reads, self.client.run_list_reads, self.client.writes), (0, 0, []))
 
     def test_a_malformed_main_ref_is_refused_before_git_reads_it(self):
-        cases = [("option", "--upload-pack=touch pwned", "commit"), ("upper", "A" * 40, "commit"),
-                 ("short", "abc", "commit"), ("not-text", None, "commit"), ("tag", "d" * 40, "tag")]
-        for name, sha, kind in cases:
+        main = self.main_commit({"docs/other.md": "x\n"})
+        cases = [("option", "--upload-pack=touch pwned", "commit", "refs/heads/main"),
+                 ("upper", "A" * 40, "commit", "refs/heads/main"), ("short", "abc", "commit", "refs/heads/main"),
+                 ("not-text", None, "commit", "refs/heads/main"), ("tag", "d" * 40, "tag", "refs/heads/main"),
+                 ("other-ref", main, "commit", "refs/heads/main-old")]  # a valid commit, of another branch
+        for name, sha, kind, ref in cases:
             with self.subTest(name):
                 self.client = FakeClient(self)
-                self.client.actual_base, self.client.main_type = sha, kind
+                self.client.actual_base, self.client.main_type, self.client.main_ref = sha, kind, ref
                 self.output = self.output.with_name("ref-" + name)
                 result = self.finish(automatic=True)
                 self.assert_undecided(result, "could not be read")
@@ -863,8 +876,24 @@ class MergeTests(unittest.TestCase):
         self.assertIn(f"clear for main {self.client.actual_base}", result["error"])
         self.assertEqual(self.client.writes, [])
 
+    def test_a_reviewed_source_that_changed_on_a_moved_main_is_refused_without_clear(self):
+        self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        original = merger.preflight
+
+        def changed(*args, **kwargs):
+            if kwargs.get("ready"):
+                self.client.pr["html_url"] = "https://github.com/owner/repo/pull/6"
+            return original(*args, **kwargs)
+        self.patch(merger, "preflight", side_effect=changed)
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["error"], "reviewed source changed before merge")
+        self.assertIs(result["main_moved"]["clear"], False)
+        self.assertEqual(self.client.writes, [])
+
     def test_unknown_or_blocked_github_mergeability_never_bypasses_rules(self):
-        for state in ["unknown", "blocked", "unstable", "dirty"]:
+        # behind is accepted only when main moved: on an unmoved main the PR cannot be behind it.
+        for state in ["unknown", "blocked", "unstable", "dirty", "behind"]:
             self.output = Path(self.tmp.name) / state
             self.client.pr["mergeable_state"] = state
             result = self.finish()
@@ -995,7 +1024,7 @@ class FakeClient:
     repository = "owner/repo"
 
     def __init__(self, fixture):
-        self.fixture, self.actual_base, self.main_type = fixture, fixture.base, "commit"
+        self.fixture, self.actual_base, self.main_type, self.main_ref = fixture, fixture.base, "commit", "refs/heads/main"
         self.deadline, self.run_reads = 0, 0
         self.writes, self.behavior = [], "success"
         self.merged_sha, self.merged_tree = "c" * 40, fixture.tree
@@ -1029,7 +1058,7 @@ class FakeClient:
         if path == "pulls/5":
             return copy.deepcopy(self.pr)
         if path == "git/ref/heads/main":
-            return dict(ref="refs/heads/main", object=dict(type=self.main_type, sha=self.actual_base))
+            return dict(ref=self.main_ref, object=dict(type=self.main_type, sha=self.actual_base))
         if path == "actions/runs/123":
             self.run_reads += 1
             return copy.deepcopy(self.run)
