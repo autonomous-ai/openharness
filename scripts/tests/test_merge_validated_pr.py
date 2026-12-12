@@ -23,7 +23,7 @@ spec.loader.exec_module(merger)
 
 GIT = merger.queue.git_version() or (0, 0)
 # Reuse is verified in a real pr_tree, which reads the PR's files with GIT_ATTR_SOURCE; an older git refuses it.
-needs_attr_source = unittest.skipIf(GIT < merger.queue.ATTR_SOURCE_GIT, "needs git 2.40 or newer: GIT_ATTR_SOURCE")
+needs_attr_source = unittest.skipIf(GIT < merger.queue.ATTR_SOURCE_GIT, "needs git 2.41 or newer: GIT_ATTR_SOURCE")
 
 
 class MergeTests(unittest.TestCase):
@@ -249,7 +249,8 @@ class MergeTests(unittest.TestCase):
             calls.append((subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
                           receipt["reused"], base, evidence))
             return verify(receipt)
-        main = types.SimpleNamespace(GitHubEvidence=lambda client: ("main's reader", client), verify_reuse=verify_reuse)
+        main = types.SimpleNamespace(GitHubEvidence=lambda client: ("main's reader", client), verify_reuse=verify_reuse,
+                                     refused=merger.queue.planner.refused)
         if selection:
             main.pr_selection = merger.queue.planner.pr_selection
         loader = self.patch(merger.queue.planner, "main_planner", return_value=main)
@@ -355,7 +356,9 @@ class MergeTests(unittest.TestCase):
         # Once merged, make would read GNUmakefile or makefile before Makefile; a case-insensitive checkout holds
         # MAKEFILE as Makefile.
         reviewed = self.head
-        for index, name in enumerate(["GNUmakefile", "MAKEFILE", "makefile", "GNUMakefile"]):
+        # A folder named as a make file replaces the root's file too: make then finds no Makefile, or another one.
+        for index, name in enumerate(["GNUmakefile", "MAKEFILE", "makefile", "GNUMakefile", "GNUmakefile/x",
+                                      "Makefile/x"]):
             with self.subTest(name):
                 self.head = reviewed
                 self.pr_commit({name: "merge-pr:\n\t@echo planted\n"})
@@ -364,6 +367,14 @@ class MergeTests(unittest.TestCase):
                 self.assertEqual(result["status"], "not_merged")
                 self.assertEqual(result["error"], f"this PR adds a root make file ({name}); only Makefile is read")
                 self.assertEqual((self.client.run_reads, self.client.run_list_reads, self.client.writes), (0, 0, []))
+
+    def test_a_path_mains_planner_refuses_is_refused_before_ci(self):
+        # main's planner would refuse it at collection, after the CI wait.
+        self.pr_commit({"café.md": "x\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["error"], "a changed path is not plain ASCII")
+        self.assertEqual((self.client.run_reads, self.client.run_list_reads, self.client.writes), (0, 0, []))
 
     def test_a_pr_that_changes_makefile_is_not_refused_as_a_root_make_file(self):
         self.pr_commit({"Makefile": "merge-pr:\n\t@echo reviewed\n", "os/GNUmakefile": "x\n"})
@@ -375,6 +386,7 @@ class MergeTests(unittest.TestCase):
         direct = self.patch(merger, "finish", return_value={"status": "ready"})
         queued = self.patch(merger.queue, "finish", return_value={"status": "ready_for_queue"})
         self.patch(merger, "git", return_value=str(self.root))
+        self.patch(merger, "__file__", new=str(self.root / "scripts/merge-validated-pr.py"))
         self.patch(merger.ci, "Client", return_value=self.client)
         self.patch(merger.sys, "argv", new=["merge-validated-pr.py", "5", "--reviewed-head", self.head,
                                          "--reviewed-base", self.base])
@@ -403,6 +415,45 @@ class MergeTests(unittest.TestCase):
                 self.assertIn("a valid repository", err.getvalue())
         client.assert_not_called()
         git.assert_not_called()
+
+    def test_the_helper_run_from_another_folder_than_its_own_checkout_refuses(self):
+        # make runs the helper beside its Makefile: a checkout of the PR in the working folder never stands for main's.
+        client = self.patch(merger.ci, "Client", side_effect=AssertionError("GitHub read before the checkout check"))
+        plain = Path(self.tmp.name) / "plain"
+        plain.mkdir()
+        argv = ["merge-validated-pr.py", "5", "--reviewed-head", self.head, "--reviewed-base", self.base]
+        for name, where in [("another checkout", self.root), ("no checkout", plain)]:
+            with self.subTest(name), mock.patch.object(merger.Path, "cwd", return_value=where), \
+                    mock.patch.object(merger.sys, "argv", argv), mock.patch("sys.stderr", new=io.StringIO()) as err:
+                self.assertEqual(merger.main(), 1)
+                self.assertEqual(err.getvalue(), "run make merge-pr from the checkout of origin/main that holds it\n")
+        client.assert_not_called()
+
+    @needs_attr_source
+    def test_a_hangup_or_terminate_while_the_prs_tree_is_open_removes_it(self):
+        # A closed terminal or a kill ends the helper through its finally blocks, which remove the PR's tree.
+        installed = {}
+        self.patch(merger.signal, "signal", side_effect=lambda number, handler: installed.__setitem__(number, handler))
+        trees = []
+
+        def finish(*args, **kwargs):
+            with merger.queue.pr_tree(self.root, self.head) as tree:
+                trees.append(tree)
+                installed[number](number, None)
+            self.fail("the signal did not end the helper")
+        self.patch(merger, "finish", side_effect=finish)
+        self.patch(merger.ci, "Client", return_value=self.client)
+        self.patch(merger, "__file__", new=str(self.root / "scripts/merge-validated-pr.py"))
+        self.patch(merger.Path, "cwd", return_value=self.root)
+        self.patch(merger.sys, "argv", new=["merge-validated-pr.py", "5", "--reviewed-head", self.head,
+                                         "--reviewed-base", self.base])
+        for number in [signal.SIGHUP, signal.SIGTERM]:
+            with self.subTest(signal.Signals(number).name):
+                with self.assertRaises(SystemExit) as exited:
+                    merger.main()
+                self.assertEqual(exited.exception.code, 128 + number)
+                self.assertFalse(trees[-1].parent.exists())
+                self.assertEqual(self.pr_trees_left(), [])
 
     def test_preview_verifies_full_evidence_without_mutating_github(self):
         result = self.finish(merge=False)
@@ -813,6 +864,30 @@ class MergeTests(unittest.TestCase):
         self.assertEqual((result["main_moved"]["main_files"], result["main_moved"]["clear"]), (2, True))
         self.assertEqual(self.client.writes, [])
 
+    def test_ci_that_ran_fewer_suites_than_the_final_mains_planner_selects_gets_no_clear(self):
+        # The clear names the main read at the final check: its planner picks the suites, not only the one at collection.
+        self.pr_commit({"mobile/lib/screen.dart": "x\n"})
+        m1 = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        real = merger.queue.planner
+
+        def loaded(root, main):
+            if main == m1:
+                return real
+
+            def pr_selection(root, base, head):
+                paths, present, suites, reasons = real.pr_selection(root, base, head)
+                return paths, present, set(suites) | {"desktop"}, reasons
+            return types.SimpleNamespace(pr_selection=pr_selection, refused=real.refused)
+        self.patch(merger.queue.planner, "main_planner", side_effect=loaded)
+        self.covering_receipt(["cross-read-scan", "mobile"])
+        self.move_main_at_the_final_check({"docs/third.md": "y\n"}, m1)
+        result = self.finish(automatic=True)
+        self.assertNotEqual(self.client.actual_base, m1)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("missing: desktop", result["error"])
+        self.assertIs(result["main_moved"]["clear"], False)
+        self.assertEqual(self.client.writes, [])
+
     def assert_reuse_refused_after_the_ci_wait(self, collected):
         # main's planner verified the reuse against the main read at collection, not the one the merge would land on.
         self.reused_receipt()
@@ -838,6 +913,7 @@ class MergeTests(unittest.TestCase):
     def test_the_clear_answer_exits_4_and_every_other_refusal_keeps_not_merged_and_exits_1(self):
         self.patch(merger.ci, "Client", side_effect=lambda *args: self.client)
         self.patch(merger.Path, "cwd", return_value=self.root)
+        self.patch(merger, "__file__", new=str(self.root / "scripts/merge-validated-pr.py"))
         printed = self.patch(merger, "print", create=True)
         main = self.main_commit({"docs/other.md": "x\n"})
         overlapping = self.main_commit({"source.txt": "main\n"})
@@ -1294,6 +1370,22 @@ class MakeTargetTests(unittest.TestCase):
                 make.communicate(timeout=30)
             self.assertNotEqual(make.returncode, 0)
             self.assertEqual(list(temporary.iterdir()), [])
+
+    def test_make_runs_the_scripts_beside_its_own_makefile(self):
+        # make -f from another folder runs the Makefile's own scripts, never the working folder's.
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as folder:
+            copy, elsewhere = Path(folder) / "copy", Path(folder) / "elsewhere"
+            copy.mkdir()
+            elsewhere.mkdir()
+            shutil.copy(root / "Makefile", copy)
+            for target, script in [("merge-pr", "merge-validated-pr.py"), ("validate", "validate-change.py"),
+                                   ("desktop-test", "test-desktop.py")]:
+                with self.subTest(target):
+                    done = subprocess.run(["make", "--no-print-directory", "-n", "-f", str(copy / "Makefile"), target],
+                                          cwd=elsewhere, capture_output=True, text=True, timeout=60)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertIn(f'"{copy}/scripts/{script}"', done.stdout)
 
     def test_the_helpers_failure_still_fails_the_target(self):
         done = self.merge_pr(lambda scripts: None, args="0 --reviewed-head x --reviewed-base y")
