@@ -54,6 +54,24 @@ int main(void)
     cr_format(&p, out, sizeof out);
     assert(strstr(out, "crumbs: core 0 panic began (addr2line against this build's ELF): an illegal instruction at pc 0x48000100; core 1 at pc 0x4ff00200\n"));
     assert(!strstr(out, "stopped") && strstr(out, "panic backtrace"));
+    // An access fault or a misaligned access names the address it faulted on (the trap's mtval): which register or
+    // which memory, what the PC alone cannot say (#4851's 0.1.34 hang). Other traps' mtval is no address.
+    p.cause[0] = 5; p.at[0] = 0x480075d6u; p.addr[0] = 0x500d2000u; p.seen[0] = 0x4ff2fb22u;
+    cr_format(&p, out, sizeof out);
+    assert(strstr(out, "crumbs: core 0 panic began (addr2line against this build's ELF): a load access fault on address "
+                       "0x500d2000 at pc 0x480075d6; core 1 at pc 0x4ff2fb22\n"));
+    p.cause[0] = 7; cr_format(&p, out, sizeof out);
+    assert(strstr(out, ": a store access fault on address 0x500d2000 at pc 0x480075d6;"));
+    p.cause[0] = 1; cr_format(&p, out, sizeof out);
+    assert(strstr(out, ": an instruction access fault on address 0x500d2000 at pc"));
+    p.cause[0] = 4; cr_format(&p, out, sizeof out);
+    assert(strstr(out, ": a misaligned load on address 0x500d2000 at pc"));
+    p.cause[0] = 6; cr_format(&p, out, sizeof out);
+    assert(strstr(out, ": a misaligned store on address 0x500d2000 at pc"));
+    p.cause[0] = 2; p.addr[0] = 0x0000ffffu; cr_format(&p, out, sizeof out);   // mtval holds the instruction's bits
+    assert(strstr(out, ": an illegal instruction at pc 0x480075d6;") && !strstr(out, "on address"));
+    p.cause[0] = CR_CAUSE_IRQ | 24u; cr_format(&p, out, sizeof out);
+    assert(strstr(out, ": the interrupt watchdog for core 0 at pc") && !strstr(out, "on address"));
     p.cause[0] = 13; cr_format(&p, out, sizeof out);
     assert(strstr(out, ": exception 13 at pc"));
     p.cause[0] = CR_CAUSE_IRQ | 30u; cr_format(&p, out, sizeof out);

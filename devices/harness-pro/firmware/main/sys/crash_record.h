@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CR_MAGIC 0x43524245u   // "CRBE": the layout with the panic's start
+#define CR_MAGIC 0x43524246u   // "CRBF": the layout with the panic's start and its faulting address
 #define CR_PCS 12              // backtrace entries kept
 #define CR_SLOTS 3             // one phase per task that can hang on its own
 #define CR_NAME 12
@@ -32,6 +32,7 @@ typedef struct {
     uint32_t  cause[2];        // its trap: an exception code, or CR_CAUSE_IRQ | IDF's panic interrupt number
     uint32_t  at[2];           // the PC in its trap frame
     uint32_t  seen[2];         // the other core's PC at that moment, from assist_debug's live record (0 = none)
+    uint32_t  addr[2];         // its trap value (mtval): the address an access fault or misaligned access faulted on
 } crash_record_t;
 
 #define CR_CAUSE_IRQ 0x80000000u   // the trap was an interrupt (a watchdog, a cache error, the stack guard)
