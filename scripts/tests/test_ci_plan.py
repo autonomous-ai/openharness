@@ -3577,6 +3577,17 @@ class CrossReadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mobile/test/a_test.dart"):
             planner.undeclared_reads(self.root, "mobile")
 
+    def test_a_missing_file_of_other_characters_is_named_as_a_reason_names_it(self):
+        # The refusal lands in the job summary's Markdown and the merge receipt: a path with a newline or a backtick in
+        # it is not written there.
+        self.write("mobile/test/café\n`x`_test.dart", "File('../backend/src/app.ts');")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "fixture")
+        self.git("sparse-checkout", "set", "--no-cone", "/backend/", "/cli/")
+        with self.assertRaises(ValueError) as refused:
+            planner.undeclared_reads(self.root, "mobile")
+        self.assertEqual(str(refused.exception),
+                         "the cross-read scan needs a full checkout; a path of other characters is not in it")
+
     def test_an_end_to_end_suites_own_files_are_scanned(self):
         # windows-e2e runs cli/src/devices/ as its own: what those files read is its input after Update branch.
         self.write("cli/src/devices/x.ts", "readFileSync('../../../backend/src/app.ts')")

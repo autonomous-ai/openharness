@@ -6,7 +6,6 @@ Only --merge writes to GitHub; this command never publishes a product release.
 """
 import argparse
 import atexit
-import contextlib
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -54,15 +53,10 @@ def preflight(client, root, number, head, base, ready=False):
             or pr.get("base", {}).get("ref") != "main"
             or pr.get("base", {}).get("repo", {}).get("full_name", "").lower() != client.repository.lower()):
         raise ValueError("PR is not the open, reviewed head targeting this repository's main")
-    # PR base.sha can lag a new main commit. Read the actual ref, not its snapshot.
-    ref = client.api("git/ref/heads/main")
-    main = ref.get("object", {}).get("sha")
-    # main's sha becomes a git argument: only a full lowercase sha, so no value from GitHub reads as an option.
-    if (ref.get("ref") != "refs/heads/main" or ref.get("object", {}).get("type") != "commit"
-            or not isinstance(main, str) or not re.fullmatch(r"[0-9a-f]{40}", main)):
-        raise ValueError("main could not be read from GitHub; no direct path. Run the helper again.")
-    if git(root, "rev-parse", "HEAD") != head or git(root, "status", "--porcelain", "--untracked-files=normal"):
-        raise ValueError("the local checkout must remain clean at the reviewed head")
+    main = queue.live_main(client)
+    if not ready:
+        # At the final check main may have moved past the checkout: the main-moved comparison covers that.
+        queue.checkout_at_main(root, main, number, head)
     git(root, "merge-base", "--is-ancestor", base, head)
     # No merge unless GitHub reports the PR clean at the final check, after CI: while CI runs it reports the PR blocked.
     # Not "behind" either: gh refuses to merge a PR behind main without --admin, which the clear command never adds.
@@ -81,15 +75,10 @@ FILES_MAX = 5000
 FETCH_SECONDS = 60
 
 
-def has_commit(root, sha):
-    return subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=root, stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL, timeout=15).returncode == 0
-
-
 def fetched(root, main):
     """Whether main's commit is here, fetched from origin by its sha when missing: main may have moved after the
     clone last fetched. main is a validated sha, so it cannot read as an option."""
-    if has_commit(root, main):
+    if queue.has_commit(root, main):
         return True
     # No prompt: no git or credential manager prompt, no askpass program for git or ssh, and in a new session no
     # terminal for ssh to ask on.
@@ -106,13 +95,11 @@ def fetched(root, main):
             finally:
                 # What git started (ssh, a credential helper) is in its new process group: kill them all, not git alone.
                 # Also on Ctrl-C or any other error: in its own session the fetch never gets the terminal's Ctrl-C.
-                # On macOS a group left with only zombies refuses the kill with EPERM; that must not replace the error.
                 if fetch.returncode is None:
-                    with contextlib.suppress(ProcessLookupError, PermissionError):
-                        os.killpg(fetch.pid, signal.SIGKILL)
+                    queue.kill_group(fetch)
     except (subprocess.SubprocessError, OSError):
         return False
-    return has_commit(root, main)
+    return queue.has_commit(root, main)
 
 
 def fold(path):
@@ -303,6 +290,8 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             record["main_moved"].update(counts)
             if paths:
                 raise ValueError(overlap_refusal(paths))
+        if not ready:
+            queue.refuse_paths(root, main, head)
         return source, main
 
     try:
@@ -328,8 +317,11 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
                 raise ValueError("automatic PR CI changed during verification; follow the latest run")
             tested_tree = evidence["source_tree"]
         else:
-            evidence = phase("collection", lambda: ci.collect(client, root, run_id, scope, head,
-                                                              evidence_dir, number, expected_run=observed))
+            def collect():
+                mains_planner, suites = queue.selected_suites(root, main, head)
+                queue.require_suites(suites, mains_planner.MANUAL.get(scope, ()))
+                return ci.collect(client, root, run_id, scope, head, evidence_dir, number, expected_run=observed)
+            evidence = phase("collection", collect)
             (evidence_dir / "receipt.json").write_text(json.dumps(evidence, indent=2) + "\n")
             (evidence_dir / "validation.md").write_text(ci.markdown(evidence))
             if evidence["status"] != "passed":
@@ -338,9 +330,22 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
         source, final_main = phase("final_source_check", lambda: checked(True))
         if source != record["reviewed_source"]:
             raise ValueError("reviewed source changed before merge")
-        # main's planner verified reused results against the main read at collection, not the one the merge lands on.
-        if final_main != main and evidence.get("reused"):
-            raise ValueError("main moved during the CI wait; run the helper again")
+        if final_main != main:
+            # main's planner verified reused results against the main read at collection, not the one the merge lands on.
+            if evidence.get("reused"):
+                raise ValueError("main moved during the CI wait; run the helper again")
+            # The clear names this main: its planner picks the suites and the jobs CI must have run (none was reused),
+            # and read_gate checked every job the receipt requires as passed.
+            final_planner, suites = queue.selected_suites(root, final_main, head)
+            jobs = getattr(final_planner, "JOBS", None)
+            if not isinstance(jobs, dict) or not set(suites) <= set(jobs):
+                raise ValueError("main's planner cannot select this PR's jobs")
+            missing = ((set(suites) - set(evidence["suites"]))
+                       | ({"process-checks"}.union(*(jobs[suite] for suite in suites)) - set(evidence["required_jobs"])))
+            if missing:
+                raise ValueError(f"main moved during the CI wait and its planner selects more (missing: "
+                                 f"{', '.join(sorted(missing))}): press Update branch and merge once CI is green on the "
+                                 "new head")
         main = final_main
         if main != base:
             # An overlap already refused inside checked(True); the person merges with a command that checks main first.
@@ -394,7 +399,20 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
     return record
 
 
+def stop(number, frame):
+    # As an exception, so every finally runs: the PR's temporary tree is removed when the terminal closes or on SIGTERM.
+    # Once: a second signal (a closing terminal often sends SIGHUP twice) must not cut that cleanup short.
+    for name in ["SIGTERM", "SIGHUP", "SIGINT"]:
+        if hasattr(signal, name):  # Windows has no SIGHUP
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
+    raise SystemExit(128 + number)
+
+
 def main():
+    for name in ["SIGTERM", "SIGHUP"]:
+        # A signal ignored on start stays ignored: nohup make merge-pr asks the helper to outlive the terminal.
+        if hasattr(signal, name) and signal.getsignal(getattr(signal, name)) is not signal.SIG_IGN:
+            signal.signal(getattr(signal, name), stop)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pr", type=int)
     parser.add_argument("--run", type=int, help="legacy manual-run evidence; normally follows automatic PR CI")
@@ -415,7 +433,22 @@ def main():
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", args.repo)
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_/-]*", args.base_branch)):
         parser.error("supply positive IDs/budgets, full reviewed SHAs, and a valid repository")
-    root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel")).resolve()
+    # The checkout holding this script is the one checked against main: make runs the script beside its Makefile, so a
+    # checkout of the PR in the working folder never stands for it.
+    root = Path(__file__).resolve().parents[1]
+    try:
+        checkouts = {Path(git(where, "rev-parse", "--show-toplevel")).resolve() for where in [root, Path.cwd()]}
+        # A linked worktree shares another clone's config and hooks, which git status in it could run. Checked here,
+        # before any GitHub read and before git status runs in it.
+        linked = len({(root / git(root, "rev-parse", name)).resolve() for name in ["--git-dir", "--git-common-dir"]}) > 1
+    except (subprocess.SubprocessError, OSError):
+        checkouts, linked = set(), False
+    if checkouts != {root}:
+        print("run make merge-pr from the checkout of origin/main that holds it", file=sys.stderr)
+        return 1
+    if linked:
+        print("run make merge-pr in the merge clone, not a worktree of another clone", file=sys.stderr)
+        return 1
     output = args.output or root / ".harness/validation" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ") + f"-merge-{args.pr}")
     client = ci.Client(args.repo, time.monotonic() + args.timeout)
     # Ordinary merges use automatic PR CI directly. Respect an actual queue

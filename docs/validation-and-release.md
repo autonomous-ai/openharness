@@ -40,7 +40,9 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   `npx`. Check with `node -v` under the same PATH.
 - Heavy workflows (OS images, VM tests, the full CLI end to end) run only by hand, once, when the change needs them; report the
   run link. The account runs at most 20 jobs at once, 5 on macOS: never several heavy workflows together.
-- Merge by hand with `make merge-pr ARGS="N --reviewed-head SHA --reviewed-base SHA --merge"`. No `--queue`, no
+- Merge by hand with `make merge-pr ARGS="N --reviewed-head SHA --reviewed-base SHA --merge"`, run in the merge clone
+  from a clean checkout of `origin/main` with the PR's head fetched (`git fetch origin main pull/N/head`,
+  `git checkout --detach origin/main`). No `--queue`, no
   `--run/--scope`. Never replay an uncertain merge; inspect the PR. If `make merge-pr` refuses only because `main`
   moved and says the direct path is clear for main's current commit (status line `clear: <path>`), and the required
   checks are green on the head and GitHub shows the PR mergeable with no conflict and no unresolved review
@@ -193,9 +195,11 @@ A component's result is reused only when all of these hold; otherwise it runs as
 The `ci/required` receipt lists each reused component with its run id, attempt, link,
 tested commit and tree, and the reason. The run summary also says why each other
 component ran again. `make merge-pr` loads the planner from main's tree (main's current
-commit, which contains the reviewed base), and uses it to re-derive every reuse from Git and from the runs it names. In the
-reviewed checkout it also scans the reused component's sources for reads `DEPENDS` is
-missing: relative paths (`../backend/...`) and quoted paths from the repository root
+commit, which contains the reviewed base), and uses it to re-derive every reuse from Git and from the runs it names. In a
+temporary worktree of the PR head, made and read with no hook, no fsmonitor, symlinks checked out as plain files and no
+filter or driver the PR's `.gitattributes` names (this needs git 2.41 or newer), and removed on every exit, SIGTERM and
+SIGHUP (a closed terminal) included (SIGKILL cannot be caught), it also scans the reused component's sources for
+reads `DEPENDS` is missing: relative paths (`../backend/...`) and quoted paths from the repository root
 (`ROOT / 'cli/src/cable/serial.ts'`), outside comments. A path that could name a file inside
 the component and also a real path elsewhere counts as a read of both, so a look-alike file
 cannot hide a read; every path main changed, deleted ones included, counts as existing, so a
@@ -204,14 +208,20 @@ run by hand) are listed with a reason in `NOT_READS`; a path built from parts mu
 declared by hand. It refuses to merge on any mismatch, or when main's copy cannot verify reuse.
 To run everything again, push a commit to the PR.
 
-`make merge-pr` itself runs from the PR checkout, and its `clear` answer gives the merge
-command. A change to one of these files, in any letter case (on a case-insensitive
-checkout an added `scripts/Merge-validated-pr.py` or `MAKEFILE` overwrites the reviewed
-file), needs two independent security reviews before it merges: the root makefiles
-`Makefile`, `GNUmakefile` and `makefile` (`Makefile: ;` stops make from remaking
-`Makefile` from any other file), and the five scripts `make merge-pr` loads,
-`scripts/merge-validated-pr.py`, `queue-validated-pr.py`, `record-ci-validation.py`,
-`ci-plan.py` and `local-checks.py`.
+`make merge-pr` itself runs from a clean checkout of `origin/main`'s current commit, never
+the PR head: no file of the PR runs. That checkout is the merge clone: a separate clone used only for merges, never a
+worktree of a clone where PR code runs, since a worktree shares that clone's `.git` config and hooks, which the
+helper's git commands trust. make runs the scripts beside its own `Makefile`, and the helper refuses a working
+folder outside the checkout that holds it. Before the CI wait it also refuses a path main's
+planner would refuse (not plain ASCII, case twins). Its `clear` answer gives the merge command. A change
+to one of these files, in any letter case (on a case-insensitive checkout an added
+`scripts/Merge-validated-pr.py` overwrites main's file once merged), needs two independent
+security reviews before it merges, since once merged it becomes the code `make merge-pr`
+runs: the root `Makefile` (`Makefile: ;` stops make from remaking it from any other file;
+`make merge-pr` refuses a PR that adds a `GNUmakefile`, `makefile` or `MAKEFILE`, which
+make or a case-insensitive checkout would read instead, or a folder named as any of them or `Makefile`), and the five scripts
+`make merge-pr` loads, `scripts/merge-validated-pr.py`, `queue-validated-pr.py`,
+`record-ci-validation.py`, `ci-plan.py` and `local-checks.py`.
 
 The `plan` and `ci/required` jobs run `scripts/ci-plan.py` from the PR head. A branch
 created before #991 still carries the old planner, which expects removed jobs and
@@ -711,8 +721,15 @@ After independent code review, required non-CI acceptance and merge authorizatio
 make merge-pr ARGS="PR_NUMBER --reviewed-head HEAD_SHA --reviewed-base REVIEW_BASE_SHA --merge --wait-timeout 1800"
 ```
 
-The checkout must be clean at the exact reviewed head and include the reviewed
-`main` commit. The helper follows the latest automatic PR CI for that head whose
+Run it in the merge clone from a clean checkout of `origin/main` with the PR's head fetched
+(`git fetch origin main pull/PR_NUMBER/head`, `git checkout --detach origin/main`;
+fetch again before each PR, as `main` moves after each merge). It refuses, before any
+CI wait, a linked worktree of another clone, a checkout that is not clean at main's current commit, a head it cannot
+find (fetch it), a PR that adds a root make file or folder other than the `Makefile` file, in any letter case, and a
+path main's planner refuses (not plain ASCII, a Windows short name's shape, a case twin). It refuses a `ci/required`
+receipt that ran fewer suites than main's planner selects for the PR's diff, from the merge base of `main` and the head (legacy
+`--run/--scope`: a scope narrower than that selection). The reviewed head must include
+the reviewed `main` commit. The helper follows the latest automatic PR CI for that head whose
 plan is not a draft, verifies its immutable `ci/required` receipt, rechecks the
 source and GitHub mergeability, then directly squash-merges with the exact
 reviewed head. It verifies that the merged full tree matches the reviewed and
@@ -732,7 +749,9 @@ contains (their merge base). A file changed on both sides, a deletion on one
 counting, refuses at once, before the CI wait: the helper names the files, and the
 way on is **Update branch**, whose CI reruns the affected checks and reuses the rest
 ([Reuse after Update branch](#reuse-after-update-branch)). With none, it still waits
-for and verifies CI, reads `main` and the PR's mergeability again and only then
+for and verifies CI, the suites main's planner selects among them, reads `main` and the PR's mergeability again (a
+`main` that moved meanwhile has its own planner select the suites and their jobs too; if it selects more, the way on is
+**Update branch** and a merge once CI is green on the new head) and only then
 answers `clear` for the `main` commit it names (the status line `clear: <path>`, and
 `status` in the receipt); it makes no merge itself. GitHub must report the PR `clean`.
 Then run the command the answer gives: it checks `main` just before it merges with
