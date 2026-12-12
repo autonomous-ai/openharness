@@ -765,6 +765,20 @@ class WorkflowTests(unittest.TestCase):
             "tools/act/action.yml": "tools/act",
         })
 
+    def test_two_workflows_whose_names_differ_only_in_letter_case_are_both_checked(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / ".github/workflows"
+            folder.mkdir(parents=True)
+            (root / ".github/actions").mkdir()
+            for name in ("Release.yml", "release.yml"):
+                (folder / name).write_text("jobs:\n  a:\n    steps:\n      - run: echo\n")
+            if len(list(folder.iterdir())) < 2:
+                self.skipTest("this file system holds one file for names that differ only in letter case")
+            with mock.patch.object(sys.modules[__name__], "SCRIPTS", root / "scripts"):
+                checked = workflows()
+        self.assertEqual(checked, {".github/workflows/Release.yml": None, ".github/workflows/release.yml": None})
+
     def test_a_script_anywhere_under_github_runs_isolated(self):
         workflow = textwrap.dedent("""\
             jobs:
