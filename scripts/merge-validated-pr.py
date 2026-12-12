@@ -357,7 +357,7 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             def recheck():
                 final_planner, selection = queue.selected_suites(root, final_main, head)
                 try:
-                    queue.check_pr_run(client, observed, final_planner, selection, root, evidence)
+                    queue.check_pr_run(client, observed, final_planner, selection, root, evidence, number)
                 except ValueError as error:
                     raise ValueError(f"main moved during the CI wait to {final_main[:12]}; {error}") from None
             phase("final_run_check", recheck)

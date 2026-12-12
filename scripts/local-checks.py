@@ -247,6 +247,9 @@ def validate_receipts(head, names, receipts):
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 PR_BYTES = 1 << 20
 PR_SECONDS = 20
+# How a PR is read, here and by make merge-pr: the full media type answers body_html, the page a person reads, beside
+# body.
+PR_HEADERS = {"Accept": "application/vnd.github.full+json", "X-GitHub-Api-Version": "2022-11-28"}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -259,9 +262,9 @@ def unreadable(reason):
 
 
 def live_pr_body(event, env):
-    """The PR's body as GitHub holds it now, not as the event carried it, and the page GitHub renders from it: a receipt
-    pasted after the event passes a rerun of the job. GitHub's null for a PR with no body is "", with no page. Anything
-    else fails closed with a fixed reason: no PR text, no token, and never the event's body instead."""
+    """The PR's body as GitHub holds it now, not as the event carried it, and the page GitHub renders from it
+    (pr_answer): a receipt pasted after the event passes a rerun of the job. Anything else fails closed with a fixed
+    reason: no PR text, no token, and never the event's body instead."""
     number = event.get("pull_request", {}).get("number")
     if type(number) is not int or number <= 0:
         raise unreadable("no pull request number")
@@ -274,10 +277,8 @@ def live_pr_body(event, env):
     local = api.scheme == "http" and api.hostname in ("127.0.0.1", "localhost")  # the tests' server, on this machine
     if not (api.scheme == "https" and api.hostname or local) or api.username or api.password or api.query or api.fragment:
         raise unreadable("invalid API URL")
-    # The full media type answers body_html, the page a person reads, beside body.
-    request = urllib.request.Request(f"{api.geturl().rstrip('/')}/repos/{repository}/pulls/{number}", headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github.full+json",
-        "X-GitHub-Api-Version": "2022-11-28"})
+    request = urllib.request.Request(f"{api.geturl().rstrip('/')}/repos/{repository}/pulls/{number}",
+                                     headers={"Authorization": f"Bearer {token}", **PR_HEADERS})
     try:
         with urllib.request.build_opener(NoRedirect).open(request, timeout=PR_SECONDS) as response:
             status, data = response.status, response.read(PR_BYTES + 1)
@@ -287,6 +288,12 @@ def live_pr_body(event, env):
         raise unreadable("GitHub could not be reached") from None
     if status != 200:
         raise unreadable("GitHub answered with an error")
+    return pr_answer(data)
+
+
+def pr_answer(data):
+    """The body and rendered page in GitHub's answer (bytes) for a PR read with PR_HEADERS. GitHub's null for a PR with
+    no body is "", with no page. Anything else fails closed with a fixed reason, never PR text."""
     if len(data) > PR_BYTES:
         raise unreadable("the answer is over 1 MiB")
     try:
@@ -426,7 +433,12 @@ def check(plan, event, read_body):
         raise ValueError("local check event differs from planned head")
     if plan.get("draft") is True or not required:
         return []
-    body, page = read_body()
+    return body_receipts(plan["head"], required, *read_body())
+
+
+def body_receipts(head, required, body, page):
+    """The receipts for every check in required at head, from a PR's body and the page GitHub renders from it
+    (pr_answer). CI's process checks and make merge-pr read a PR's receipts here alike."""
     # Anything but one fence of JSON in a bounded body is no receipt: validate_receipts names what is missing.
     bounded = isinstance(body, str) and len(body) <= 65536
     # GitHub keeps a body edited on the web with CRLF line ends, and may hold lone CRs; fence_blocks reads only "\n".
@@ -441,7 +453,7 @@ def check(plan, event, read_body):
     elif len(blocks) == 1 or (shown and not blocks):
         raise ValueError(f"{missing(required)} {NOT_SHOWN}.")
     receipts = as_printed(blocks[0]) if len(blocks) == 1 else None
-    return validate_receipts(plan["head"], required, receipts)
+    return validate_receipts(head, required, receipts)
 
 
 def host_platform():

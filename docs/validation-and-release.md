@@ -30,7 +30,7 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   open PR rerun the failed jobs of its head's run (`gh run rerun <run-id> --failed`: `process-checks` and
   `ci/required`): no close and reopen, no new push. A receipt counts only for the head it names, and only when it
   matches the one the rendered PR page shows: its only receipt block, at the top level of the body (not
-  inside `<details>`). `test:core`
+  inside `<details>`). `make merge-pr` reads it there again before the merge, so keep it in the body. `test:core`
   (`cli-core`, macOS only) covers every file the
   core loads (`cli/src/architecture.coreFiles.txt`) and runs the specs in `cli/src/architecture.coreSpecs.txt`
   (regenerate: `npx tsx scripts/gen-core-specs.ts` in `cli/`); each file is at 100% or at most at its uncovered counts
@@ -750,7 +750,7 @@ under `.harness/validation/*-merge-*/`.
 Omit `--merge` for a read-only preview.
 
 The run check holds GitHub's record of the run to main's plan for the PR's diff; the receipt is the PR's own, so of it
-only the suites the run ran and reused, and the local-check receipts, count. GitHub takes a PR run's workflows from
+only the suites the run ran and reused count. GitHub takes a PR run's workflows from
 the merge it tested, so the run must be of this PR's merge into a commit on `main`: every workflow it references names
 `refs/pull/<PR>/merge` and one merge commit, which GitHub's record gives two parents, a commit `main` holds in the
 merge clone (never fetched) and the head. A run made while the PR targeted another branch is refused, and so is a
@@ -761,10 +761,11 @@ shards 1 to N, N at least main's count. Main's shard verifier reads the `linux-e
 discovered file ran once and passed, main's canary passed when main's plan runs it, and every file main's plan selects
 ran; in the full suite, so did every `cli/e2e` file at the head main's planner runs on Linux (at most 1,000). An
 artifact the zip reader cannot read, or holding members neither stored nor deflated, is refused in fixed words. These
-artifacts are kept 7 days; a run whose artifacts expired is refused. The PR's local-check receipts must
-cover the local checks main requires for the diff, read with the head's core lists (the ones CI's checkout read). A
-merge group's run is held to `plan` and `process-checks`. A refusal names what main's plan needs; the way on is
-**Update branch** and a merge once CI is green on the new head.
+artifacts are kept 7 days; a run whose artifacts expired is refused. The local checks main requires for the diff,
+mapped with the head's core lists (the ones CI's checkout read), need their receipts in the PR body as GitHub holds it
+now, read with main's code as `process-checks` reads them (the one block the rendered page shows, at its top level);
+the run's receipt's copy is not read. A merge group's run is held to `plan` and `process-checks`. A refusal names
+what main's plan needs; the way on is **Update branch** and a merge once CI is green on the new head.
 
 A merge queue is not a prerequisite for merging or releasing. Do not add `--queue`
 to ordinary commands or stop an authorized merge to request queue setup. If GitHub

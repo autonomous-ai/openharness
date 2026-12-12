@@ -340,11 +340,19 @@ def head_core(root, head, checks):
     return checks.core_paths(texts)
 
 
-def check_pr_run(client, run, mains_planner, selection, root, receipt):
-    """GitHub's record of a passed CI run, against main's own plan for the PR's diff (#5281). The run's planner and
-    receipt are the PR's, so of the receipt only the suites the run ran and those it reused are read; selection is
-    main's pr_selection for the diff. Returns the selection's counts and the run check's for the evidence, or raises
-    ValueError naming what main's plan needs."""
+def pr_page(client, number, checks):
+    """The PR's body and the page GitHub renders from it, as GitHub holds them now, read as CI's process checks read
+    them (checks: main's local-checks.py), within the client's deadline. GitHub's answer is at most 1 MiB, as there."""
+    headers = [arg for name, value in checks.PR_HEADERS.items() for arg in ("-H", f"{name}: {value}")]
+    # The path first: a failed read's error names it.
+    return checks.pr_answer(client.command("api", f"repos/{client.repository}/pulls/{number}", *headers, binary=True))
+
+
+def check_pr_run(client, run, mains_planner, selection, root, receipt, number):
+    """GitHub's record of a passed CI run of PR number, against main's own plan for the PR's diff (#5281). The run's
+    planner and receipt are the PR's, so of the receipt only the suites the run ran and those it reused are read, and
+    the local-check receipts come from the PR's page; selection is main's pr_selection for the diff. Returns the
+    selection's counts and the run check's for the evidence, or raises ValueError naming what main's plan needs."""
     # Else an AttributeError, which no merge path catches as a refusal.
     if not all(hasattr(mains_planner, name) for name in ("pr_selection", "e2e_plan", "JOBS", "local_checks",
                                                           "LINUX_E2E_RUNNERS", "LINUX_E2E_FULL_SHARDS",
@@ -355,7 +363,7 @@ def check_pr_run(client, run, mains_planner, selection, root, receipt):
     # Refused at preflight too: here no merge path passes a run whose jobs the PR defined.
     workflow = workflow_change(paths)
     if workflow is not None:
-        raise ValueError(WORKFLOW_REFUSAL.format(path=planner.shown(workflow), number="<PR>",
+        raise ValueError(WORKFLOW_REFUSAL.format(path=planner.shown(workflow), number=number,
                                                  repository=client.repository, head=head))
     selected = require_suites(run, suites, receipt["suites"])
     reused = receipt.get("reused") or {}
@@ -381,10 +389,14 @@ def check_pr_run(client, run, mains_planner, selection, root, receipt):
         except ValueError as error:
             raise refusal(run, str(error)) from None
         local = checks.required_checks(paths, core=core)
-        try:
-            checks.validate_receipts(head, local, receipt.get("local_receipts"))
-        except ValueError as error:
-            raise refusal(run, f"{error} Main's local checks need them for this PR's diff") from None
+        # From the PR's page with main's code, as CI's process checks read them: the run's receipt holds the word of the
+        # PR's code. Read only when one is required, as there.
+        if local:
+            body, page = pr_page(client, number, checks)
+            try:
+                checks.body_receipts(head, local, body, page)
+            except ValueError as error:
+                raise refusal(run, f"{error} Main's local checks need them for this PR's diff") from None
     # Last, after every read of the run: a rerun or an update since would pair this record with other verdicts.
     ci.same_run(client, run)
     return selected, dict(jobs=len(jobs), required_jobs=len(required), reused_jobs=len(skipped), **rows, **files,
@@ -511,7 +523,7 @@ def gate_evidence(client, run, output, root=None, base=None, main=None, number=N
     else:
         # A merge group selects no suites (make_plan): its run is held to the plan and the process checks.
         mains_planner, selection = planner, ([], set(), set(), {})
-    selected, run_check = check_pr_run(client, run, mains_planner, selection, root, receipt)
+    selected, run_check = check_pr_run(client, run, mains_planner, selection, root, receipt, number)
     if reused:
         with pr_tree(root, receipt["source_sha"]) as tree:
             mains_planner.verify_reuse(tree, receipt, base, mains_planner.GitHubEvidence(client, root, main or base))
@@ -520,8 +532,7 @@ def gate_evidence(client, run, output, root=None, base=None, main=None, number=N
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     return dict(run_id=run["id"], run_attempt=run["run_attempt"], url=run["html_url"],
                 source_sha=receipt["source_sha"], source_tree=receipt["source_tree"],
-                suites=receipt["suites"], reused=reused,
-                local_receipts=receipt.get("local_receipts") or [], selection=selected, run_check=run_check,
+                suites=receipt["suites"], reused=reused, selection=selected, run_check=run_check,
                 artifact_id=artifact["id"],
                 artifact_digest=artifact["digest"])
 
