@@ -255,23 +255,39 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(self.client.writes, [])
 
     def reused_receipt(self):
-        record = dict(origin_sha="e" * 40, origin_tree="f" * 40, run_id=99, run_attempt=1,
+        """The run reused mobile from run 99 of an earlier head, whose jobs GitHub records passed."""
+        earlier = self.main_commit({"mobile/lib/app.dart": "x\n"})
+        record = dict(origin_sha=earlier, origin_tree="f" * 40, run_id=99, run_attempt=1,
                       run_url="https://github.com/owner/repo/actions/runs/99", reason="passed in run 99")
         self.client.receipt_patch = dict(suites=["mobile"], reused={"mobile": record},
-                                         reuse=dict(status="applied", passed_head="e" * 40, main_parent=self.base))
+                                         reuse=dict(status="applied", passed_head=earlier, main_parent=self.base))
+        self.client.earlier = dict(self.client.run, id=99, head_sha=earlier,
+                                   html_url="https://github.com/owner/repo/actions/runs/99")
+        self.client.earlier_jobs = [dict(job, run_id=99, head_sha=earlier)
+                                    for job in self.client.gate_jobs + [dict(self.client.jobs[0], name="mobile-checks")]]
         return record
 
     def main_planner(self, verify, selection=True):
         calls, trees = [], []
 
+        class Reader:
+            """main's reader of earlier runs, as verify_reuse leaves it: each run a reuse names, accepted."""
+
+            def __init__(self, client, *args):
+                self.client, self.args = client, ("main's reader", client, *args)
+
+            def gate(self, sha, run_id, attempt):
+                earlier = self.client.earlier
+                assert (sha, run_id, attempt) == (earlier["head_sha"], earlier["id"], earlier["run_attempt"])
+                return copy.deepcopy(earlier), None
+
         def verify_reuse(root, receipt, base, evidence):
             # Reuse is read from a temporary tree of the PR head; main's checkout stays where it is.
             trees.append(Path(root))
             calls.append((subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
-                          receipt["reused"], base, evidence))
+                          receipt["reused"], base, evidence.args))
             return verify(receipt)
-        main = types.SimpleNamespace(**{**vars(merger.queue.planner),
-                                        "GitHubEvidence": lambda *args: ("main's reader", *args),
+        main = types.SimpleNamespace(**{**vars(merger.queue.planner), "GitHubEvidence": Reader,
                                         "verify_reuse": verify_reuse})
         if not selection:
             del main.pr_selection
@@ -298,6 +314,10 @@ class MergeTests(unittest.TestCase):
                                   ("main's reader", self.client, self.root, self.base))])
         self.assert_read_in_a_tree_now_gone(trees)
         self.assertEqual(result["pr_evidence"]["reused"], {"mobile": record})
+        # The run it rests on, held to main's plan for mobile as the PR's run is.
+        self.assertEqual(result["pr_evidence"]["reuse_check"],
+                         {"mobile": dict(jobs=4, required_jobs=3, reused_jobs=0, arm64_jobs=0, build_rows=0,
+                                         linux_shards=0, linux_files=0, shard_artifacts=0)})
         self.assertIn("reused mobile from https://github.com/owner/repo/actions/runs/99", (self.output / "merge.md").read_text())
 
     @needs_attr_source
@@ -330,6 +350,19 @@ class MergeTests(unittest.TestCase):
         result = self.finish(automatic=True)
         self.assertIn("cannot verify reused results", result["error"])
         self.assertEqual(self.client.writes, [])
+
+    @needs_attr_source
+    def test_a_reused_suite_whose_earlier_run_github_records_failed_cannot_merge(self):
+        # The earlier run's receipt is its own PR's word: GitHub's record of that run holds it to main's plan (#5281).
+        self.reused_receipt()
+        _, _, trees = self.main_planner(lambda receipt: receipt["reused"])
+        next(job for job in self.client.earlier_jobs if job["name"] == "mobile-checks")["conclusion"] = "failure"
+        result = self.finish(automatic=True)
+        self.assertEqual((result["status"], result.get("error")),
+                         ("not_merged", "reused mobile refused: main's plan requires mobile-checks, and it did not pass "
+                                        "in run 99; push a commit to run it again"))
+        self.assertEqual(self.client.writes, [])
+        self.assert_read_in_a_tree_now_gone(trees)
 
     def test_a_job_the_receipt_says_passed_but_github_records_skipped_cannot_merge(self):
         # The receipt is the PR's own run's word: main's plan holds GitHub's record of the run's jobs (#5281).
@@ -1701,6 +1734,8 @@ class FakeClient:
         # GitHub's record of an automatic run's jobs.
         self.gate_jobs = [dict(self.jobs[0], id=index, name=name)
                           for index, name in enumerate(["plan", "process-checks", "ci/required"], start=2)]
+        # The earlier run a reused suite rests on, and GitHub's record of its jobs.
+        self.earlier, self.earlier_jobs = None, []
 
     def api(self, path):
         if path.startswith("pulls/5/commits"):
@@ -1716,6 +1751,8 @@ class FakeClient:
         if path == "actions/runs/123":
             self.run_reads += 1
             return copy.deepcopy(self.run)
+        if self.earlier and path == f"actions/runs/{self.earlier['id']}":
+            return copy.deepcopy(self.earlier)
         if path == f"git/commits/{self.merged_sha}":
             return dict(sha=self.merged_sha, tree=dict(sha=self.merged_tree), parents=[dict(sha=self.actual_base)])
         if path == f"git/commits/{self.fixture.head}":
@@ -1729,10 +1766,12 @@ class FakeClient:
             self.run_list_reads += 1
             return copy.deepcopy(self.newer_runs + [self.superseding_run if self.run_list_reads > 1 and self.superseding_run else self.run])
         assert key in {"jobs", "artifacts"}, key
+        run_id = int(path.split("/")[2])
         if key == "artifacts":
-            run_id = int(path.split("/")[2])
             plans = [self.plan_artifact(run_id)] if run_id in self.plans else []
             return plans + (self.gate_artifacts() if self.required_gate and run_id == 123 else [])
+        if self.earlier and run_id == self.earlier["id"]:
+            return copy.deepcopy(self.earlier_jobs)
         return copy.deepcopy(self.gate_jobs if self.required_gate else self.jobs)
 
     def plan_artifact(self, run_id):

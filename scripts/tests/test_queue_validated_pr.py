@@ -113,16 +113,29 @@ class PRFixture(unittest.TestCase):
         self.assertEqual(json.loads((self.output / "receipt.json").read_text()), result)
         return result
 
-    def ran(self, suites, record=None):
-        """PR CI ran these suites: its receipt says every job passed, and GitHub's record of the run shows each suite's
-        jobs passed but for record's conclusions (None: no such job)."""
+    def ran(self, suites, record=None, run_id=123):
+        """PR CI ran these suites, in the PR's run or an earlier one: its receipt says every job passed, and GitHub's
+        record of the run shows each suite's jobs passed but for record's conclusions (None: no such job)."""
         jobs = set().union(*(queue.planner.JOBS[suite] for suite in suites))
         required = sorted(jobs | {"process-checks"})
-        self.client.receipt_patch = dict(suites=sorted(suites), required_jobs=required,
-                                         results={"plan": "success", **{job: "success" for job in required}})
+        receipt = dict(suites=sorted(suites), required_jobs=required,
+                       results={"plan": "success", **{job: "success" for job in required}})
+        if run_id == 123:
+            self.client.receipt_patch = receipt
+        else:
+            self.client.earlier[run_id] = receipt
         conclusions = {**{job: "success" for job in jobs}, **(record or {})}
-        self.client.jobs[123] += [self.client.job(123, job, conclusion)
-                                  for job, conclusion in sorted(conclusions.items()) if conclusion]
+        self.client.jobs[run_id] += [self.client.job(run_id, job, conclusion)
+                                     for job, conclusion in sorted(conclusions.items()) if conclusion]
+
+    def reused(self, earlier, suite, record=None):
+        """The PR's run reused suite from run 99 of the earlier head, which ran it: run 99's receipt says so, and GitHub's
+        record of it shows suite's jobs passed but for record's conclusions (None: no such job). Returns the PR run's
+        reused results."""
+        self.client.earlier_run(99, earlier)
+        self.ran([suite], record, 99)
+        return {suite: dict(origin_sha=earlier, origin_tree=self.client.candidate_tree, run_id=99, run_attempt=1,
+                            run_url="https://github.com/owner/repo/actions/runs/99", reason="x")}
 
 
 class QueueTests(PRFixture):
@@ -138,9 +151,10 @@ class QueueTests(PRFixture):
 
     @needs_attr_source
     def test_reuse_is_verified_in_a_temporary_tree_of_the_head_removed_after(self):
-        record = dict(origin_sha="e" * 40, origin_tree="f" * 40, run_id=99, run_attempt=1,
-                      run_url="https://github.com/owner/repo/actions/runs/99", reason="x")
-        self.client.receipt_patch = dict(suites=["mobile"], reused={"mobile": record})
+        earlier = self.head
+        self.pr_commit("docs/note.md", "x\n")
+        reused = self.reused(earlier, "mobile")
+        self.client.receipt_patch = dict(suites=["mobile"], reused=reused)
         seen = []
 
         def verify_reuse(root, receipt, base, evidence):
@@ -153,7 +167,7 @@ class QueueTests(PRFixture):
         with mock.patch.object(queue.planner, "main_planner", return_value=main):
             evidence = queue.gate_evidence(self.client, self.client.runs[123], self.output / "gate", self.root,
                                            self.base, self.base, 5)
-            self.assertEqual(evidence["reused"], {"mobile": record})
+            self.assertEqual(evidence["reused"], reused)
             with self.assertRaisesRegex(ValueError, "reused mobile refused"):
                 queue.gate_evidence(self.client, self.client.runs[123], self.output / "gate", self.root,
                                     self.base, self.base, 5)
@@ -499,8 +513,8 @@ class QueueTests(PRFixture):
     @needs_attr_source
     def test_a_reused_suites_jobs_that_ran_again_are_refused(self):
         # ci/required accepts a reused suite's jobs only skipped: GitHub's record holds the run to that.
-        record = dict(origin_sha="e" * 40, origin_tree="f" * 40, run_id=99, run_attempt=1,
-                      run_url="https://github.com/owner/repo/actions/runs/99", reason="x")
+        earlier = self.head
+        self.pr_commit("docs/note.md", "x\n")
         verified = []
 
         def verify_reuse(root, receipt, base, evidence):
@@ -511,7 +525,8 @@ class QueueTests(PRFixture):
             for index, conclusion in enumerate(["success", "failure", "skipped", None]):
                 with self.subTest(conclusion=conclusion):
                     self.client = FakeClient(self)
-                    self.client.receipt_patch = dict(suites=["mobile"], reused={"mobile": record})
+                    record = self.reused(earlier, "mobile")
+                    self.client.receipt_patch = dict(suites=["mobile"], reused=record)
                     if conclusion:
                         self.client.jobs[123].append(self.client.job(123, "mobile-checks", conclusion))
                     output = self.output / f"reused-{index}"
@@ -526,7 +541,7 @@ class QueueTests(PRFixture):
                                                        self.base, self.base, 5)
                         self.assertEqual(evidence["run_check"], dict(jobs=3 + bool(conclusion), required_jobs=2,
                                                                      reused_jobs=1, **NO_ROWS))
-        self.assertEqual(verified, [{"mobile": record}] * 2)  # only the runs that skipped it reached reuse
+        self.assertEqual(verified, [record] * 2)  # only the runs that skipped it reached reuse
 
     def test_a_merge_group_run_is_held_to_plan_and_process_checks(self):
         # A merge group selects no suites (make_plan): its run must still have planned and passed the process checks. It
@@ -719,7 +734,8 @@ WINDOWS_ARM64 = (
 
 
 class RunCheckTests(PRFixture):
-    """Within the suites main's plan runs: windows-e2e's arm64 leg, the Device builds and linux-e2e's shards."""
+    """Within the suites main's plan runs: windows-e2e's arm64 leg, the Device builds and linux-e2e's shards, in the PR's
+    run and in the earlier run a reused suite rests on."""
     # linux-e2e's timing hints: one runner's time for each of the PR's three files, so main plans three shards. The
     # core lists name x/y.ts, which the real checkout's do not. old.e2e.ts is an e2e file the PR leaves alone.
     BASE_FILES = {"cli/ci-e2e-durations.json": json.dumps(dict(defaultDurationMs=1000, durationMs={
@@ -745,20 +761,43 @@ class RunCheckTests(PRFixture):
         if local is not None:
             self.client.receipt_patch["local_receipts"] = local
         self.client.pr_page = page
-        shards = max((int(row[1]) for job in self.client.jobs[123]
-                      if (row := re.fullmatch(r"linux-e2e \(([1-9][0-9]?)\)", job["name"]))), default=0)
         if files is None:
             files = e2e["linux_files"]
             if e2e["linux_full"]:
                 files = sorted({*files, *self.head_e2e_files(), CANARY,
                                 *(f"e2e/full-{index}.e2e.ts" for index in range(1, 10))})
-        members = self.shard_members(shards, files, cases or {})
+        members = self.shard_members(self.shards(123), files, cases or {})
         for shard in members:
             self.serve_shard(members, shard)
         if change:
             change(members)
         self.output = self.output.with_name(name)
         return self.finish(False)
+
+    def shards(self, run_id):
+        """How many linux-e2e shards GitHub records for the run."""
+        return max((int(row[1]) for job in self.client.jobs[run_id]
+                    if (row := re.fullmatch(r"linux-e2e \(([1-9][0-9]?)\)", job["name"]))), default=0)
+
+    def reused_from(self, name, earlier, suite, record, files=(), change=None):
+        """make merge-pr's answer for a run of the head that ran every suite main selects for its diff but suite, which
+        it reused from run 99 of the earlier head, as main's planner accepts. GitHub's record of run 99 shows suite's
+        jobs passed but for record's conclusions (None: no such job), and its linux-e2e shards ran files (cli/-relative);
+        change(artifacts) may then alter its artifacts."""
+        _, _, suites, _ = queue.planner.pr_selection(self.root, self.base, self.head)
+        self.client = FakeClient(self)
+        self.ran(suites - {suite})
+        self.client.receipt_patch.update(suites=sorted(suites), reused=self.reused(earlier, suite, record))
+        members = self.shard_members(self.shards(99), list(files), {})
+        for shard, member in members.items():
+            self.client.artifact(9900 + shard, f"linux-e2e-shard-{shard}", member, run_id=99)
+        if change:
+            change(self.client.artifacts)
+        self.output = self.output.with_name(name)
+        main = types.SimpleNamespace(**{**vars(queue.planner),
+                                        "verify_reuse": lambda root, receipt, base, evidence: receipt["reused"]})
+        with mock.patch.object(queue.planner, "main_planner", return_value=main):
+            return self.finish(False)
 
     def head_e2e_files(self):
         """The e2e files at the head, cli/-relative."""
@@ -1037,6 +1076,55 @@ class RunCheckTests(PRFixture):
                               local_checks=0))
         self.assertEqual(self.client.downloads, [1001])
 
+    # make merge-pr's words for a reused suite whose earlier run falls short of main's plan. After Update branch CI would
+    # reuse that run again; a pushed commit reuses nothing.
+    REUSED = "reused {suite} refused: {error}; push a commit to run it again"
+
+    @needs_attr_source
+    def test_a_reused_suite_whose_earlier_run_github_records_failed_skipped_or_missing_is_refused(self):
+        # The earlier run's receipt is its own PR's word, as the PR run's is: GitHub's record of that run holds (#5281).
+        self.pr_commit("mobile/lib/screen.dart", "x\n")
+        earlier = self.head
+        self.pr_commit("docs/note.md", "x\n")
+        for index, conclusion in enumerate(["failure", "skipped", None]):
+            with self.subTest(conclusion=conclusion):
+                result = self.reused_from(f"earlier-{index}", earlier, "mobile", {"mobile-checks": conclusion})
+                state = "it did not pass in run 99" if conclusion else "run 99 has no such job"
+                error = f"main's plan requires mobile-checks, and {state}"
+                self.assertEqual((result["status"], result.get("error")),
+                                 ("not_queued", self.REUSED.format(suite="mobile", error=error)))
+        result = self.reused_from("earlier", earlier, "mobile", {})
+        self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+        self.assertEqual(result["pr_evidence"]["reuse_check"],
+                         {"mobile": dict(jobs=4, required_jobs=3, reused_jobs=0, arm64_jobs=0, build_rows=0,
+                                         linux_shards=0, linux_files=0, shard_artifacts=0)})
+
+    @needs_attr_source
+    def test_a_reused_linux_e2e_whose_earlier_run_lacks_a_file_main_selects_for_its_head_is_refused(self):
+        # Held to main's plan for the earlier head's own diff from main: bar, baz and foo on three shards.
+        self.pr_e2e_files("bar", "baz", "foo")
+        earlier = self.head
+        self.pr_commit("docs/note.md", "x\n")
+        shards = {"linux-e2e": None, **{f"linux-e2e ({shard})": "success" for shard in (1, 2, 3)}}
+        files = ["e2e/bar.e2e.ts", "e2e/baz.e2e.ts", "e2e/foo.e2e.ts"]
+        cases = [("other", shards, [*files[:2], "e2e/other.e2e.ts"], None,
+                  "run 99's linux-e2e shards did not run cli/e2e/foo.e2e.ts, which main's plan runs"),
+                 ("two", {**shards, "linux-e2e (3)": None}, files, None,
+                  "main's plan runs linux-e2e on 3 shards; run 99 ran 2"),
+                 # Past 7 days: CI would still reuse the run (its receipt is kept 14), and a push runs it again.
+                 ("expired", shards, files, lambda artifacts: artifacts[9902][0].update(expired=True),
+                  "run 99's linux-e2e shard artifacts have expired, so its files cannot be checked")]
+        for name, record, ran, change, error in cases:
+            with self.subTest(name):
+                result = self.reused_from(name, earlier, "linux-e2e", record, ran, change)
+                self.assertEqual((result["status"], result.get("error")),
+                                 ("not_queued", self.REUSED.format(suite="linux-e2e", error=error)))
+        result = self.reused_from("held", earlier, "linux-e2e", shards, files)
+        self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+        self.assertEqual(result["pr_evidence"]["reuse_check"],
+                         {"linux-e2e": dict(jobs=7, required_jobs=4, reused_jobs=0, arm64_jobs=0, build_rows=0,
+                                            linux_shards=3, linux_files=3, shard_artifacts=3)})
+
     def test_shard_members_that_cannot_be_stored_are_refused_without_a_temp_path(self):
         # A full disk or a folder without write permission: the OSError names the temporary folder.
         self.pr_e2e_files("bar", "baz", "foo")
@@ -1195,11 +1283,14 @@ class FakeClient:
         self.runs[123]["referenced_workflows"] = [
             dict(path=f"owner/repo/.github/workflows/{name}@refs/pull/5/merge", ref="refs/pull/5/merge", sha="9" * 40)
             for name in ("windows.yml", "cli-e2e-dial-hosts.yml")]
+        # Each merge commit a PR run tested, by sha; and each earlier run's receipt changes (earlier_run), by run id.
+        self.merges, self.earlier = {self.merge_commit["sha"]: self.merge_commit}, {}
         # GitHub's record of each run's jobs.
         self.jobs = {run_id: [self.job(run_id, name) for name in ["plan", "process-checks", "ci/required"]]
                      for run_id in self.runs}
-        # The PR run's other artifacts, by id: (GitHub's record of it, its zip). And the ids downloaded.
-        self.artifacts, self.downloads = {}, []
+        # The runs' other artifacts, by id: (GitHub's record of it, its zip), and the run of each but the PR run's. And
+        # the ids downloaded.
+        self.artifacts, self.artifact_runs, self.downloads = {}, {}, []
         # What GitHub answers for PR 5 read with the full media type: its body and the page rendered from it (None: no
         # body), or the answer's bytes. And each such read's arguments.
         self.pr_page, self.pr_reads = None, []
@@ -1208,27 +1299,40 @@ class FakeClient:
         return dict(name=name, status="completed", conclusion=conclusion, run_id=run_id,
                     head_sha=self.runs[run_id]["head_sha"], run_attempt=1)
 
-    def artifact(self, artifact_id, name, members):
-        """An artifact of the PR run holding members ({name: text}), as GitHub records and serves it."""
+    def earlier_run(self, run_id, head):
+        """An earlier passed PR run of head, of PR 7's merge of it into main, as GitHub records it: its jobs plan, the
+        process checks and ci/required (PRFixture.ran adds its suites')."""
+        merge = f"{run_id:040x}"
+        self.runs[run_id] = dict(copy.deepcopy(self.runs[123]), id=run_id, head_sha=head,
+                                 html_url=f"https://github.com/owner/repo/actions/runs/{run_id}",
+                                 referenced_workflows=[dict(path="owner/repo/.github/workflows/windows.yml@refs/pull/7/merge",
+                                                            ref="refs/pull/7/merge", sha=merge)])
+        self.merges[merge] = dict(sha=merge, tree={"sha": "8" * 40},
+                                  parents=[dict(sha=self.fixture.base), dict(sha=head)])
+        self.jobs[run_id] = [self.job(run_id, name) for name in ["plan", "process-checks", "ci/required"]]
+
+    def artifact(self, artifact_id, name, members, run_id=123):
+        """An artifact of the run holding members ({name: text}), as GitHub records and serves it."""
         stream = io.BytesIO()
         with zipfile.ZipFile(stream, "w") as bundle:
             for member, value in members.items():
                 text = value if isinstance(value, (str, bytes)) else json.dumps(value)
                 bundle.writestr(zipfile.ZipInfo(member, (2026, 10, 7, 0, 0, 0)), text)
-        self.serve(artifact_id, name, stream.getvalue())
+        self.serve(artifact_id, name, stream.getvalue(), run_id)
 
-    def serve(self, artifact_id, name, archive):
+    def serve(self, artifact_id, name, archive, run_id=123):
+        self.artifact_runs[artifact_id] = run_id
         self.artifacts[artifact_id] = (dict(id=artifact_id, name=name, expired=False, size_in_bytes=len(archive),
                                             digest="sha256:" + hashlib.sha256(archive).hexdigest(),
-                                            workflow_run={"id": 123, "head_sha": self.runs[123]["head_sha"]}), archive)
+                                            workflow_run={"id": run_id, "head_sha": self.runs[run_id]["head_sha"]}),
+                                       archive)
 
     def archive(self, run):
         receipt = dict(schema=1, kind="ci-required", status="passed", source_sha=run["head_sha"],
             source_tree=self.fixture.git("rev-parse", f"{self.fixture.head}^{{tree}}") if run["id"] == 123 else self.candidate_tree,
             event=run["event"], run_id=run["id"], run_attempt=1, suites=[], required_jobs=["process-checks"],
             results={"process-checks": "success", "plan": "success"})
-        if run["id"] == 123:
-            receipt.update(self.receipt_patch)
+        receipt.update(self.receipt_patch if run["id"] == 123 else self.earlier.get(run["id"], {}))
         stream = io.BytesIO()
         with zipfile.ZipFile(stream, "w") as bundle:
             bundle.writestr(zipfile.ZipInfo("ci-required.json", (2026, 10, 7, 0, 0, 0)), json.dumps(receipt))
@@ -1239,8 +1343,8 @@ class FakeClient:
             return dict(ref="refs/heads/main", object=dict(type="commit", sha=self.main))
         if path.startswith("actions/runs/"):
             return copy.deepcopy(self.runs[int(path.split("/")[2])])
-        if path == f"git/commits/{self.merge_commit['sha']}":
-            return copy.deepcopy(self.merge_commit)
+        if path.removeprefix("git/commits/") in self.merges:
+            return copy.deepcopy(self.merges[path.removeprefix("git/commits/")])
         if path.startswith("git/commits/"):
             head = path.split("/")[-1]
             tree = self.fixture.git("rev-parse", f"{head}^{{tree}}") if head == self.fixture.head else self.candidate_tree
@@ -1258,7 +1362,8 @@ class FakeClient:
             return copy.deepcopy(self.jobs[run["id"]])
         if key == "artifacts":
             archive = self.archive(run)
-            others = [copy.deepcopy(artifact) for artifact, _ in self.artifacts.values()] if run["id"] == 123 else []
+            others = [copy.deepcopy(artifact) for artifact_id, (artifact, _) in self.artifacts.items()
+                      if self.artifact_runs[artifact_id] == run["id"]]
             return [dict(id=run["id"], name="ci-required", expired=False, size_in_bytes=len(archive),
                          digest="sha256:" + hashlib.sha256(archive).hexdigest(), workflow_run={"id":run["id"], "head_sha":run["head_sha"]}),
                     *others]
