@@ -648,6 +648,27 @@ class LocalProcessTests(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live, shown=shown), reason)
 
+    # make merge-pr reads a PR's answer and its receipts with these two too (queue-validated-pr.py check_pr_run): a
+    # receipt CI accepts, it accepts, and one CI refuses, it refuses in CI's words.
+    def test_a_pr_answer_and_the_receipts_its_page_shows_are_read_by_one_path(self):
+        answer = json.dumps(dict(number=7, body=RUN, body_html=RUN_PAGE)).encode()
+        self.assertEqual(checks.body_receipts("a" * 40, ["cli-core"], *checks.pr_answer(answer)), [receipt()])
+        missing = str(checks.missing(["cli-core"]))
+        for case, (live, shown, reason) in PAGE_CASES.items():
+            with self.subTest(case=case):
+                with self.assertRaises(ValueError) as raised:
+                    checks.body_receipts("a" * 40, ["cli-core"], live, shown)
+                self.assertEqual(str(raised.exception), f"{missing} {reason}" if reason else missing)
+        for data, reason in ((b" " * checks.PR_BYTES + b"{}", "the answer is over 1 MiB"),
+                             (b"not json", "the answer is not JSON"), (json.dumps([RUN]).encode(), "the answer has no body"),
+                             (json.dumps(dict(body=12)).encode(), "the answer has no body"),
+                             (json.dumps(dict(body=RUN)).encode(), "the answer has no rendered body")):
+            with self.subTest(reason=reason), \
+                    self.assertRaisesRegex(ValueError, f"^local check live PR body unreadable: {reason}$"):
+                checks.pr_answer(data)
+        for body in (None, ""):
+            self.assertEqual(checks.pr_answer(json.dumps(dict(number=7, body=body)).encode()), ("", ""))
+
     # GitHub's pulls API puts each block in its snippet div (page); /markdown does not.
     def test_a_run_receipt_with_quoted_commands_passes_with_or_without_the_snippet_div(self):
         p = plan(["pty/src/main.rs", "desktop/macos/Runner/MainFlutterWindow.swift"],

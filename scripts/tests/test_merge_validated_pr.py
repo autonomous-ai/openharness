@@ -1054,21 +1054,33 @@ class MergeTests(unittest.TestCase):
         self.assertEqual((result["main_moved"]["main_files"], result["main_moved"]["clear"]), (2, True))
         self.assertEqual(self.client.writes, [])
 
-    def assert_the_final_mains_planner_needs_more(self, final, error, suites=("cross-read-scan", "mobile"), skipped=None):
-        """main moves during the CI wait, onto a planner final(real) makes: the clear names that main, so its planner
-        checks the run, not only the one at collection. The receipt ran suites, each job passed in GitHub's record but
-        skipped."""
+    def finish_after_main_moves_onto(self, final, suites=("cross-read-scan", "mobile"), skipped=None, local=None,
+                                     shown=None):
+        """make merge-pr's answer when main moves during the CI wait, onto a planner final(real) makes: the clear names
+        that main, so its planner checks the run, not only the one at collection. The receipt ran suites, each job
+        passed in GitHub's record but skipped. local(head) and shown(head), when given, are the local receipts the
+        run's receipt holds and the PR page shows. Returns the answer and the main at collection."""
         self.pr_commit({"mobile/lib/screen.dart": "x\n"})
         m1 = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
         real = merger.queue.planner
         self.patch(merger.queue.planner, "main_planner",
                    side_effect=lambda root, main: real if main == m1 else final(real))
         self.covering_receipt(list(suites))
+        if local:
+            self.client.receipt_patch["local_receipts"] = local(self.head)
+        if shown:
+            text = json.dumps(shown(self.head), indent=2) + "\n"
+            self.client.pr_page = ("```harness-local-checks\n" + text + "```\n",
+                                   '<pre lang="harness-local-checks" class="notranslate"><code class="notranslate">'
+                                   + text + "</code></pre>")
         for job in self.client.gate_jobs:
             if job["name"] == skipped:
                 job["conclusion"] = "skipped"
         self.move_main_at_the_final_check({"docs/third.md": "y\n"}, m1)
-        result = self.finish(automatic=True)
+        return self.finish(automatic=True), m1
+
+    def assert_the_final_mains_planner_needs_more(self, final, error, **run):
+        result, m1 = self.finish_after_main_moves_onto(final, **run)
         m2 = self.client.actual_base
         self.assertNotEqual(m2, m1)
         self.assertEqual(result["status"], "not_merged")
@@ -1103,15 +1115,34 @@ class MergeTests(unittest.TestCase):
             self.with_desktop, "main's plan requires desktop-tests, and it did not pass in run 123",
             suites=("cross-read-scan", "desktop", "mobile"), skipped="desktop-tests")
 
-    def test_main_moved_and_the_final_mains_local_checks_need_a_receipt_the_run_lacks_gets_no_clear(self):
-        def final(real):
-            checks = types.SimpleNamespace(**dict(vars(real.local_checks),
-                                                  required_checks=lambda paths, core: ["cli-core"]))
-            return types.SimpleNamespace(**dict(vars(real), local_checks=checks))
+    @staticmethod
+    def needs_cli_core(real):
+        """main's planner, its local checks needing cli-core for every diff."""
+        checks = types.SimpleNamespace(**dict(vars(real.local_checks), required_checks=lambda paths, core: ["cli-core"]))
+        return types.SimpleNamespace(**dict(vars(real), local_checks=checks))
+
+    @staticmethod
+    def core_receipts(head):
+        """A passed cli-core receipt at head, as local-checks.py --run prints it."""
+        return [dict(check="cli-core", command="npm run test:core", cwd="cli", head=head, status="passed", passed=5,
+                     platform="macos")]
+
+    def test_main_moved_and_the_final_mains_local_checks_need_a_receipt_the_pr_page_lacks_gets_no_clear(self):
+        # The run's receipt holds one: the PR's code's word, never read (#5281).
         self.assert_the_final_mains_planner_needs_more(
-            final, "Missing or invalid local check receipts: cli-core. Run python3 scripts/local-checks.py --run on the "
-                   "tested commit and paste its output into the PR body. Main's local checks need them for this PR's "
-                   "diff")
+            self.needs_cli_core, "Missing or invalid local check receipts: cli-core. Run python3 scripts/local-checks.py "
+                                 "--run on the tested commit and paste its output into the PR body. Main's local checks "
+                                 "need them for this PR's diff", local=self.core_receipts)
+
+    def test_main_moved_and_the_final_mains_local_checks_take_the_receipt_the_pr_page_shows(self):
+        # The run's receipt holds none.
+        result, _ = self.finish_after_main_moves_onto(self.needs_cli_core, shown=self.core_receipts)
+        self.assertEqual(result["status"], "clear", result.get("error"))
+        # Read once: main at collection needs no local check for the diff.
+        self.assertEqual(self.client.pr_reads, [("api", "repos/owner/repo/pulls/5",
+                                                 "-H", "Accept: application/vnd.github.full+json",
+                                                 "-H", "X-GitHub-Api-Version: 2022-11-28")])
+        self.assertEqual(self.client.writes, [])
 
     def assert_reuse_refused_after_the_ci_wait(self, collected):
         # main's planner verified the reuse against the main read at collection, not the one the merge would land on.
@@ -1645,6 +1676,9 @@ class FakeClient:
         # Runs newer than self.run on the same head, and each run's ci-plan draft flag (no entry: still planning).
         self.newer_runs, self.plans, self.archives = [], {}, {}
         self.plan_fields, self.plan_artifact_patch = {}, {}
+        # The PR's body and the page GitHub renders from it, as its pulls API answers them with the full media type
+        # (None: no body). And each such read's arguments.
+        self.pr_page, self.pr_reads = None, []
         self.commits = [dict(sha=fixture.head, author=None, commit=dict(message="reviewed", author=dict(name="Fixture", email="fixture@example.test")))]
         self.pr = dict(number=5, title="Fixture", user=dict(login="fixture"), state="open", draft=False, merged=False, mergeable=True, mergeable_state="clean",
                        html_url="https://github.com/owner/repo/pull/5", head=dict(sha=fixture.head),
@@ -1727,6 +1761,10 @@ class FakeClient:
                      digest="sha256:" + hashlib.sha256(archive).hexdigest())]
 
     def command(self, *args, binary=False):
+        if binary and args[1] == f"repos/{self.repository}/pulls/5":
+            self.pr_reads.append(args)
+            body, page = self.pr_page or (None, None)
+            return json.dumps(dict(self.pr, body=body, body_html=page)).encode()
         if binary:
             artifact = int(args[1].split("/")[-2])
             assert args == ("api", f"repos/owner/repo/actions/artifacts/{artifact}/zip")

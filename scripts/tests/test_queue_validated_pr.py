@@ -2,6 +2,7 @@ from collections import Counter
 import copy
 import errno
 import hashlib
+import html
 import importlib.util
 import io
 import json
@@ -32,6 +33,20 @@ CORE_LISTS = queue.planner.local_checks.CORE_LISTS
 # Where linux-e2e's Vitest runs on GitHub's runner for the fixture's owner/repo, and main's canary, cli/-relative.
 LINUX_E2E_ROOT = "/home/runner/work/repo/repo/cli"
 CANARY = "e2e/twoAccounts.spike.e2e.ts"
+# How make merge-pr reads PR 5 for its local-check receipts: as CI's process checks read it, the page a person reads
+# beside the body.
+PR_READ = ("api", "repos/owner/repo/pulls/5", "-H", "Accept: application/vnd.github.full+json",
+           "-H", "X-GitHub-Api-Version: 2022-11-28")
+# That answer's page renders a fenced block in this snippet div (test_local_checks.py).
+SNIPPET = ('<div class="snippet-clipboard-content notranslate position-relative overflow-auto"><pre '
+           'lang="harness-local-checks" class="notranslate"><code class="notranslate">{}</code></pre></div>')
+
+
+def receipt_page(receipts):
+    """A PR body holding receipts as local-checks.py --run prints them, and the page GitHub renders from it."""
+    text = json.dumps(receipts, indent=2) + "\n"
+    return ("Tested\n\n```harness-local-checks\n" + text + "```\n",
+            '<p dir="auto">Tested</p>\n' + SNIPPET.format(html.escape(text, quote=False)))
 
 
 def without_killpg():
@@ -711,12 +726,13 @@ class RunCheckTests(PRFixture):
         f"e2e/{name}.e2e.ts": 600_000 for name in ("bar", "baz", "foo")})), CORE_LISTS[0]: "# core\nx/y.ts\n",
         "cli/e2e/old.e2e.ts": "x\n"}
 
-    def run_with(self, name, record, files=None, cases=None, change=None, local=None):
+    def run_with(self, name, record, files=None, cases=None, change=None, local=None, page=None):
         """make merge-pr's answer for a run of every suite main selects for the diff, whose jobs passed in the rows
         main's plan asks for (windows-e2e's legs, the Device builds, linux-e2e's shards) but for record's conclusions
         (None: no such job). Its linux-e2e shards ran files (cli/-relative; by default main's, or in the full suite
         every e2e file at the head, the canary and nine more), each case passing but for cases' statuses;
-        change(members) may then alter the artifacts. Its receipt holds the local receipts local, when given."""
+        change(members) may then alter the artifacts. Its receipt holds the local receipts local, when given, and
+        GitHub answers page for the PR (FakeClient.pr_page)."""
         paths, present, suites, _ = queue.planner.pr_selection(self.root, self.base, self.head)
         e2e = queue.planner.e2e_plan(paths, suites, self.root, self.head, present)
         rows = {f"device-app-build ({build['bundle']}, {build['arch']})": "success"
@@ -728,6 +744,7 @@ class RunCheckTests(PRFixture):
         self.ran(suites, {"windows-e2e": None, "linux-e2e": None, **rows, **record})
         if local is not None:
             self.client.receipt_patch["local_receipts"] = local
+        self.client.pr_page = page
         shards = max((int(row[1]) for job in self.client.jobs[123]
                       if (row := re.fullmatch(r"linux-e2e \(([1-9][0-9]?)\)", job["name"]))), default=0)
         if files is None:
@@ -1059,23 +1076,62 @@ class RunCheckTests(PRFixture):
         return dict(check="cli-core", command="npm run test:core", cwd="cli", head=head, status="passed", passed=5,
                     platform="macos")
 
-    def test_main_requires_cli_core_from_the_heads_core_list_and_the_receipt_lacks_it_or_names_another_head(self):
+    # validate_receipts' words for a missing cli-core receipt, and the run check's after them.
+    MISSING = ("Missing or invalid local check receipts: cli-core. Run python3 scripts/local-checks.py --run on the "
+               "tested commit and paste its output into the PR body.")
+    NEEDED = "Main's local checks need them for this PR's diff"
+
+    def test_main_requires_cli_core_from_the_heads_core_list_and_the_pr_page_lacks_it_or_names_another_head(self):
         self.pr_commit("cli/src/x/y.ts", "x\n")
-        missing = ("Missing or invalid local check receipts: cli-core. Run python3 scripts/local-checks.py --run on the "
-                   "tested commit and paste its output into the PR body. Main's local checks need them for this PR's "
-                   "diff")
-        for index, local in enumerate([[], [self.core_receipt("e" * 40)]]):
-            with self.subTest(local=local):
-                self.assertRefused(self.run_with(f"local-{index}", {}, local=local), missing)
-        result = self.run_with("local", {}, local=[self.core_receipt(self.head)])
+        for index, page in enumerate([None, receipt_page([]), receipt_page([self.core_receipt("e" * 40)])]):
+            with self.subTest(index=index):
+                self.assertRefused(self.run_with(f"local-{index}", {}, page=page), f"{self.MISSING} {self.NEEDED}")
+        result = self.run_with("local", {}, page=receipt_page([self.core_receipt(self.head)]))
         self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
         self.assertEqual(result["pr_evidence"]["run_check"]["local_checks"], 1)
+
+    def test_local_receipts_count_as_the_pr_page_shows_them_never_as_the_runs_receipt_holds_them(self):
+        # The run's receipt is the PR's code's word. CI's process checks read the PR page, and so does make merge-pr,
+        # with main's code (#5281). A diff that needs no local check reads no page.
+        result = self.run_with("none", {})
+        self.assertEqual((result["status"], self.client.pr_reads), ("ready_for_queue", []), result.get("error"))
+        self.pr_commit("cli/src/x/y.ts", "x\n")
+        valid = [self.core_receipt(self.head)]
+        self.assertRefused(self.run_with("receipt", {}, local=valid), f"{self.MISSING} {self.NEEDED}")
+        result = self.run_with("page", {}, local=[], page=receipt_page(valid))
+        self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+        self.assertEqual(self.client.pr_reads, [PR_READ])
+        self.assertNotIn("local_receipts", result["pr_evidence"])
+
+    def test_a_receipt_the_pr_page_shows_twice_or_inside_details_is_refused(self):
+        # As CI's process checks refuse it, though the run's receipt holds it.
+        self.pr_commit("cli/src/x/y.ts", "x\n")
+        valid = [self.core_receipt(self.head)]
+        body, page = receipt_page(valid)
+        result = self.run_with("twice", {}, local=valid, page=(f"{body}\n{body}", f"{page}\n{page}"))
+        self.assertRefused(result, f"{self.MISSING} {self.NEEDED}")
+        details = (f"<details>\n\n{body}\n</details>\n", f"<details><summary>Details</summary>\n{page}\n</details>")
+        self.assertRefused(self.run_with("details", {}, local=valid, page=details),
+                           f"{self.MISSING} The receipt does not match the one the PR page shows: put the receipt at the "
+                           f"top level, not inside <details>. {self.NEEDED}")
+
+    def test_a_pr_answer_that_cannot_be_read_is_refused_in_fixed_words(self):
+        self.pr_commit("cli/src/x/y.ts", "x\n")
+        valid, secret = [self.core_receipt(self.head)], "private-pr-text"
+        for answer, reason in ((b" " * (1 << 20) + b"{}", "the answer is over 1 MiB"),
+                               (secret.encode(), "the answer is not JSON"),
+                               (json.dumps(dict(number=5, body=secret)).encode(), "the answer has no rendered body")):
+            with self.subTest(reason=reason):
+                result = self.run_with(reason.replace(" ", "-"), {}, local=valid, page=answer)
+                self.assertEqual((result["status"], result.get("error")),
+                                 ("not_queued", f"local check live PR body unreadable: {reason}"))
+                self.assertNotIn(secret, json.dumps(result))
 
     def test_the_core_lists_are_read_from_the_head_never_beside_mains_planner(self):
         # Beside the real planner the lists do not name x/y.ts: read there, the diff would need no local check.
         self.pr_commit("cli/src/x/y.ts", "x\n")
         with mock.patch.object(queue.planner.local_checks, "core_files", side_effect=AssertionError("read beside")):
-            result = self.run_with("head", {}, local=[self.core_receipt(self.head)])
+            result = self.run_with("head", {}, page=receipt_page([self.core_receipt(self.head)]))
         self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
         self.assertEqual(result["pr_evidence"]["run_check"]["local_checks"], 1)
 
@@ -1144,6 +1200,9 @@ class FakeClient:
                      for run_id in self.runs}
         # The PR run's other artifacts, by id: (GitHub's record of it, its zip). And the ids downloaded.
         self.artifacts, self.downloads = {}, []
+        # What GitHub answers for PR 5 read with the full media type: its body and the page rendered from it (None: no
+        # body), or the answer's bytes. And each such read's arguments.
+        self.pr_page, self.pr_reads = None, []
 
     def job(self, run_id, name, conclusion="success"):
         return dict(name=name, status="completed", conclusion=conclusion, run_id=run_id,
@@ -1206,6 +1265,12 @@ class FakeClient:
         raise AssertionError(path)
 
     def command(self, *args, binary=False):
+        if binary and args[1] == f"repos/{self.repository}/pulls/5":
+            self.pr_reads.append(args)
+            if isinstance(self.pr_page, bytes):
+                return self.pr_page
+            body, page = self.pr_page or (None, None)
+            return json.dumps(dict(number=5, body=body, body_html=page)).encode()
         if binary:
             artifact_id = int(args[-1].split("/")[-2])
             if artifact_id in self.artifacts:
