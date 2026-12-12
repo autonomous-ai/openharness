@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 import unittest
 
-from test_cli_e2e_workflow import jobs
+from test_cli_e2e_workflow import jobs, steps
 
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / ".github/workflows/ci.yml"
@@ -96,6 +96,20 @@ class DeviceAppE2ETests(unittest.TestCase):
         for output in ("device-app-e2e", "device-app-update", "device-app-desktop", "device-app-install",
                        "device-app-builds"):
             self.assertIn(f"      {output}: ${{{{ steps.select.outputs.{output} }}}}\n", self.jobs["plan"])
+
+    def test_each_end_to_end_step_ends_within_its_own_bound_and_keeps_its_evidence(self):
+        # A hung driver once ran into the job's own timeout (#5278): a job timed out is cancelled, which drops its log and
+        # skips its `if: failure()` upload. A step timed out fails instead, so the job ends, keeps its log and uploads.
+        for name, count in (("device-app-windows", 1), ("device-app-update", 2)):
+            job = self.jobs[name]
+            ends = [step for step in steps(job) if step.startswith("name: End to end\n")]
+            with self.subTest(job=name):
+                self.assertEqual(len(ends), count)
+                for step in ends:
+                    self.assertIn("\n        timeout-minutes: 15\n", step)
+                job_minutes = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", job).group(1))
+                self.assertLess(15, job_minutes)
+                self.assertRegex(job, r"(?m)^      - if: failure\(\)( && runner\.os == 'Windows')?\n        uses: actions/upload-artifact@")
 
     def test_the_builds_are_made_once_and_handed_on(self):
         build = self.jobs["device-app-build"]
