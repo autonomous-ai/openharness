@@ -58,7 +58,10 @@ class MergeTests(unittest.TestCase):
         """A commit on main beside the PR, made without touching the checkout, which stays clean at the head."""
         repo = repo or self.root
         index = Path(self.tmp.name) / "main-index"
-        env = dict(os.environ, GIT_INDEX_FILE=str(index))
+        # The identity rides in the env: a repo it commits into, such as a bare origin, has no user config, and CI's
+        # runner has no global identity for git to fall back on.
+        env = dict(os.environ, GIT_INDEX_FILE=str(index), GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
+                   GIT_AUTHOR_EMAIL="fixture@example.test", GIT_COMMITTER_EMAIL="fixture@example.test")
 
         def git(*args, stdin=None):
             return subprocess.run(["git", *args], cwd=repo, env=env, input=stdin, check=True, capture_output=True,
