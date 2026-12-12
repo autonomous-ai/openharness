@@ -1,6 +1,6 @@
 """device-app's scripts run PR CI's apt installer one way: sudo resets the environment, so each passes
 RUNNER_ENVIRONMENT through, and apt-install.sh drops the runner's unused Microsoft source only when told it runs on a
-GitHub-hosted runner (#5286). scripts/tests/test_apt_install.py checks the workflows' and actions' callers."""
+GitHub-hosted runner (#5286). The workflows' and actions' callers are checked with the CI scripts' own tests."""
 from pathlib import Path
 import re
 import unittest
