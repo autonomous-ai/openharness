@@ -1101,7 +1101,8 @@ mod tests {
         assert_eq!(logs(&effects), ["account: no answer; asking again (2 of 4)"]);
         assert_eq!(reads(&effects), [false; 2]);
         assert!(shows(&effects).is_empty());
-        assert_eq!(reads(&app.handle(tick(B + 5))), [true; 2]);
+        // Only the account is asked again: the version waits for the menu's next read, beside no second cold start.
+        assert_eq!(reads(&app.handle(tick(B + 5))), [true, false]);
         assert_eq!(reads(&app.handle(tick(B + 10))), [false; 2]);
 
         // Unknown is not signed out: the answer that comes then still offers sign-in, once.
@@ -1158,6 +1159,26 @@ mod tests {
             assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
         }
         assert!(offers_sign_in(&app));
+    }
+
+    #[test]
+    fn an_account_known_before_the_tick_is_not_asked_again() {
+        let mut app = found();
+        assert_eq!(logs(&app.handle(Event::Auth(None))), ["account: no answer; asking again (2 of 4)"]);
+        // A sign-in that finished meanwhile knows the account, and reads it once itself.
+        assert_eq!(count(&app.handle(login(LoginEvent::Done(Ok(())))), &Effect::ReadAuth), 1);
+        assert!(!has(&app.handle(tick(B + 5)), &Effect::ReadAuth));
+    }
+
+    #[test]
+    fn a_cli_found_again_counts_only_its_own_reads() {
+        let mut app = found();
+        // The first CLI goes with its read unanswered; its answer, late, is read by nothing.
+        app.handle(Event::Cli(false));
+        app.handle(Event::Auth(None));
+        app.handle(Event::Cli(true));
+        assert_eq!(logs(&app.handle(Event::Auth(None))), ["account: no answer; asking again (2 of 4)"]);
+        assert!(has(&app.handle(tick(B + 5)), &Effect::ReadAuth));
     }
 
     #[test]
