@@ -237,7 +237,7 @@ class DesktopProcessTests(unittest.TestCase):
         (tests / "web").mkdir()
         (tests / "web" / "browser_test.dart").write_text("// browser-only fixture\n")
         self.flutter = self.root / "flutter"
-        self.flutter.write_text(f"#!{sys.executable}\n" + Path(__file__).with_name("desktop_vm_fixture.py").read_text())
+        self.flutter.write_text(f"#!{sys.executable} -I\n" + Path(__file__).with_name("desktop_vm_fixture.py").read_text())
         self.flutter.chmod(0o755)
         for args in [["init", "-q"], ["add", "."], ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "fixture"]]:
             subprocess.run(["git", *args], cwd=self.root, capture_output=True, check=True)

@@ -71,7 +71,7 @@ class ValidationTests(unittest.TestCase):
         tool = self.root / "tools" / "flutter"
         tool.parent.mkdir()
         tool.write_text(
-            f"#!{sys.executable}\n"
+            f"#!{sys.executable} -I\n"
             "import os, sys, time\n"
             f"state = {str(state)!r}\n"
             "try:\n"
@@ -115,7 +115,7 @@ class ValidationTests(unittest.TestCase):
         bat.write_text(tool.read_text())
         bat.chmod(0o755)
         fvm = tool.with_name("fvm")
-        fvm.write_text(f"#!{sys.executable}\nimport os, sys\nos.execv({str(tool)!r}, [{str(tool)!r}, *sys.argv[2:]])\n")
+        fvm.write_text(f"#!{sys.executable} -I\nimport os, sys\nos.execv({str(tool)!r}, [{str(tool)!r}, *sys.argv[2:]])\n")
         fvm.chmod(0o755)
         desktop = [
             {"name": "script", "argv": [sys.executable, "-I", "scripts/test-desktop.py", "test/a_test.dart"], "timeout_seconds": 5},

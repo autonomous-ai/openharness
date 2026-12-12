@@ -116,7 +116,7 @@ class MacOSUploadTests(unittest.TestCase):
         self.bin.mkdir()
         for name in ("curl", "plutil", "ditto", "hdiutil", "xcrun", "spctl", "gcloud", "flutter", "codesign"):
             path = self.bin / name
-            path.write_text(f"#!{sys.executable}\n" + TOOL)
+            path.write_text(f"#!{sys.executable} -I\n" + TOOL)
             path.chmod(0o755)
         self.app = self.root / "Harness.app"
         self.app.mkdir()
