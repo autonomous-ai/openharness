@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import py_compile
+import select
 import shutil
 import signal
 import subprocess
@@ -804,16 +805,54 @@ class MergeTests(unittest.TestCase):
     def test_main_is_fetched_by_sha_only_bounded_and_never_prompting(self):
         main = "d" * 40
         self.patch(merger, "has_commit", side_effect=[False, True])
-        run = self.patch(merger.subprocess, "run")
+        popen = self.patch(merger.subprocess, "Popen")
+        fetch = popen.return_value.__enter__.return_value
+        fetch.wait.return_value = 0
         self.assertTrue(merger.fetched(self.root, main))
-        run.assert_called_once()
-        args, kwargs = run.call_args
+        popen.assert_called_once()
+        fetch.wait.assert_called_once_with(timeout=60)
+        args, kwargs = popen.call_args
         self.assertEqual(args[0], ["git", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
                                    "--no-auto-maintenance", "origin", main])
-        # A new session has no terminal: ssh or an askpass fails at once rather than prompting or outliving the timeout.
-        self.assertEqual((kwargs["cwd"], kwargs["timeout"], kwargs["stdin"], kwargs["check"], kwargs.get("start_new_session")),
-                         (self.root, 60, subprocess.DEVNULL, True, True))
-        self.assertEqual((kwargs["env"]["GIT_TERMINAL_PROMPT"], kwargs["env"].get("GCM_INTERACTIVE")), ("0", "never"))
+        # A new session has no terminal, and neither git nor ssh has an askpass program to ask with.
+        self.assertEqual((kwargs["cwd"], kwargs["stdin"], kwargs.get("start_new_session")),
+                         (self.root, subprocess.DEVNULL, True))
+        self.assertEqual({name: kwargs["env"].get(name) for name in
+                          ["GIT_TERMINAL_PROMPT", "GCM_INTERACTIVE", "GIT_ASKPASS", "SSH_ASKPASS_REQUIRE"]},
+                         dict(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_ASKPASS="", SSH_ASKPASS_REQUIRE="never"))
+        fetch.wait.return_value = 128
+        self.patch(merger, "has_commit", side_effect=[False, True])
+        self.assertFalse(merger.fetched(self.root, main))
+
+    def test_a_fetch_over_its_time_is_killed_with_every_process_it_started(self):
+        # A helper git starts (ssh, a credential helper) shares its process group; killing git alone would leave it.
+        folder = Path(self.tmp.name)
+        fake, hold = folder / "bin", folder / "hold"
+        fake.mkdir()
+        # Both the fake git and its child hold the pipe open: it reads to its end once both are gone.
+        (fake / "git").write_text('#!/bin/sh\nexec >"$HOLD"\nsleep 60 &\necho ready\nexec sleep 60\n')
+        (fake / "git").chmod(0o755)
+        os.mkfifo(hold)
+        reader = os.open(hold, os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, reader)
+
+        def read():
+            self.assertTrue(select.select([reader], [], [], 30)[0], "the fake git or its child still runs")
+            return os.read(reader, 64)
+        ready = []
+
+        class Started(subprocess.Popen):
+            def wait(self, timeout=None):
+                if timeout is not None:  # the bounded wait starts once the fake git has started its child
+                    ready.append(read())
+                return super().wait(timeout)
+        self.patch(merger.subprocess, "Popen", new=Started)
+        self.patch(merger, "FETCH_SECONDS", new=0.2)
+        self.patch(merger, "has_commit", return_value=False)
+        with mock.patch.dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}", HOLD=str(hold)):
+            self.assertFalse(merger.fetched(self.root, "d" * 40))
+        self.assertEqual(ready, [b"ready\n"])
+        self.assertEqual(read(), b"")  # the pipe's end: no process the fetch started is left
 
     def test_main_the_helper_cannot_read_or_that_was_rewritten_is_refused_without_clear(self):
         cases = [("unreadable", lambda: "d" * 40, "could not be read; no direct path. Run the helper again."),
