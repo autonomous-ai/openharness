@@ -427,6 +427,11 @@ PROGRAMS = ("import atexit, importlib.util as u, shutil, sys, tempfile; sys.pyca
             "s.loader.exec_module(m); print('\\n'.join(n for n in (p[4:] if p.startswith('cli/') else '../' + p "
             "for p in m.WINDOWS_SPECS) if n not in sys.argv[2].split()))",)
 PYTHON = re.compile(r"(?<![\w-])python[0-9.]*(?![\w-])")
+# The other commands that run Python, none of them as `python3 -I <file>`.
+LAUNCHER = re.compile(r"(?<![\w./-])(?:py\.test|pytest|py|coverage|uvx|uv|pipx|tox|nox)(?:\.exe)?(?![\w.-])")
+# A word that names the interpreter, and its options that take the next word as their value.
+INTERPRETER = re.compile(r"(?:.*[/\\])?(?:python[0-9.]*|py)(?:\.exe)?", re.I)
+VALUED = ("-X", "-W", "--check-hash-based-pycs")
 # A run key, in block or flow style.
 RUN_KEY = re.compile(r"""^(?:[ \t]*-)*[ \t]*["']?run["']?[ \t]*:(?:[ \t]|$)|[{,][ \t]*["']?run["']?[ \t]*:""")
 # After a change of folder, a relative path may start anywhere.
@@ -440,6 +445,8 @@ SUBSTITUTION = re.compile(r"\$\(|`")
 ROOT, ACTION, UNKNOWN = "\0root", "\0action", "\0unknown"
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
 VARIABLE = re.compile(r"\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%")
+# What a path the check resolves holds none of: shell syntax, or an expression or variable it could not read.
+UNRESOLVED = re.compile(r"[\\*?\[\]{}$]|" + re.escape(UNKNOWN))
 
 
 def expand(text, env, action):
@@ -451,8 +458,12 @@ def expand(text, env, action):
 
     def variable(match):
         name = next(group for group in match.groups() if group)
+        if name == "GITHUB_WORKSPACE":
+            return ROOT
+        if name == "GITHUB_ACTION_PATH":
+            return ACTION if action else UNKNOWN
         held = EXPRESSION.sub(expression, str(env.get(name) or "")).strip()
-        return ROOT if name == "GITHUB_WORKSPACE" else held if held in (ROOT, ACTION) else UNKNOWN
+        return held if held in (ROOT, ACTION) else UNKNOWN
 
     return VARIABLE.sub(variable, EXPRESSION.sub(expression, text))
 
@@ -520,9 +531,27 @@ def commands(line):
     return [command for command in found if command]
 
 
+def file_argument(command):
+    """The file the interpreter a command starts runs, as written; None when it runs a program (-c), a module (-m),
+    its input (-) or nothing."""
+    words = [unquoted(word) for word in command]
+    start = next((index for index, word in enumerate(words) if INTERPRETER.fullmatch(word)), None)
+    rest = iter(words[start + 1:] if start is not None else [])
+    for word in rest:
+        if word == "--":
+            return next(rest, None)
+        if word == "-" or word.startswith(("-c", "-m")):
+            return None
+        if word in VALUED:
+            next(rest, None)
+        elif not word.startswith("-"):
+            return word
+    return None
+
+
 def isolated(command, folder, action):
-    """`python3 -I <file>`, the file in a GUARDED folder and, in scripts/tests/, the runner, or `python3 -I -c` with a
-    program of PROGRAMS; and no command in its other words."""
+    """`python3 -I <file>`, the file a plain path in a GUARDED folder and, in scripts/tests/, the runner, or
+    `python3 -I -c` with a program of PROGRAMS; and no command in its other words."""
     if command[0] not in ("python3", "python") or command[1:2] != ["-I"] or len(command) < 3:
         return False
     if command[2] == "-c":
@@ -531,7 +560,8 @@ def isolated(command, folder, action):
         rest = command[4:]
     else:
         path = place(unquoted(command[2]), folder, action)
-        allowed = guarded(path) and path.endswith(".py") and (path == RUNNER or not within(path, "scripts/tests"))
+        allowed = (not UNRESOLVED.search(unquoted(command[2])) and guarded(path) and path.endswith(".py")
+                   and (path == RUNNER or not within(path, "scripts/tests")))
         rest = command[3:]
     return allowed and not any(SUBSTITUTION.search(word) for word in rest)
 
@@ -550,9 +580,14 @@ def defaults(node, read):
     return found.get("run") or {}
 
 
+def runs_python(text):
+    return bool(PYTHON.search(text) or LAUNCHER.search(text))
+
+
 def check(step, settings, env, action):
     """Whether a step reaches a GUARDED folder, and what in it runs Python there other than as `python3 -I <file>`.
-    Each line counts alone: a command a line continues is checked from its own line on."""
+    A Python file it cannot resolve to a plain path may be in one. Each line counts alone: a command a line continues
+    is checked from its own line on."""
     if "run" not in step:
         return False, []
     env = {**env, **entries(step.get("env"))}
@@ -562,18 +597,20 @@ def check(step, settings, env, action):
     run = str(step["run"] or "")
     script = expand(run, env, action)
     moved = bool(MOVES.search(script))
-    if not reaches("\n".join([script, *values.values()]), folder, action, moved):
+    unresolved = any(UNRESOLVED.search(file_argument(command) or "")
+                     for line in [*script.split("\n"), *values.values()] for command in commands(line))
+    if not unresolved and not reaches("\n".join([script, *values.values()]), folder, action, moved):
         return False, []
     if moved:
         folder = None
     found = [f"{name}: {env[name]}" for name, value in values.items()
-             if PYTHON.search(value) or names_a_script(value, folder, action)]
+             if runs_python(value) or names_a_script(value, folder, action)]
     shell = str(step.get("shell") or settings.get("shell") or "")
-    if PYTHON.search(shell):
+    if runs_python(shell):
         return True, found + [f"shell: {shell}"]
     for line in run.split("\n"):
         if any(not isolated(command, folder, action)
-               and (any(PYTHON.search(word) for word in command) or names_a_script(" ".join(command), folder, action))
+               and (any(runs_python(word) for word in command) or names_a_script(" ".join(command), folder, action))
                for command in commands(expand(line, env, action))):
             found.append(line.strip())
     return True, found
