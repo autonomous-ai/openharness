@@ -591,11 +591,11 @@ def runs_python(text):
 
 
 def check(step, settings, env, action):
-    """Whether a step reaches a GUARDED folder, and what in it runs Python there other than as `python3 -I <file>`.
-    A Python file it cannot resolve to a plain path may be in one. Each line counts alone: a command a line continues
-    is checked from its own line on."""
+    """Whether a step reaches a GUARDED folder, what in it runs Python there other than as `python3 -I <file>`, and the
+    files it runs that way. A Python file it cannot resolve to a plain path may be in one. Each line counts alone: a
+    command a line continues is checked from its own line on."""
     if "run" not in step:
-        return False, []
+        return False, [], set()
     env = {**env, **entries(step.get("env"))}
     values = {name: expand(str(value or ""), env, action) for name, value in env.items()}
     folder = place(expand(str(step.get("working-directory") or settings.get("working-directory") or "."), env, action),
@@ -606,26 +606,30 @@ def check(step, settings, env, action):
     unresolved = any(UNRESOLVED.search(file_argument(command) or "")
                      for line in [*script.split("\n"), *values.values()] for command in commands(line))
     if not unresolved and not reaches("\n".join([script, *values.values()]), folder, action, moved):
-        return False, []
+        return False, [], set()
     if moved:
         folder = None
     found = [f"{name}: {env[name]}" for name, value in values.items()
              if runs_python(value) or names_a_script(value, folder, action)]
     shell = str(step.get("shell") or settings.get("shell") or "")
     if runs_python(shell):
-        return True, found + [f"shell: {shell}"]
+        return True, found + [f"shell: {shell}"], set()
+    files = set()
     for line in run.split("\n"):
-        if any(not isolated(command, folder, action)
+        line_commands = commands(expand(line, env, action))
+        accepted = [command for command in line_commands if isolated(command, folder, action)]
+        files.update(place(unquoted(command[2]), folder, action) for command in accepted if command[2] != "-c")
+        if any(command not in accepted
                and (any(runs_python(word) for word in command) or names_a_script(" ".join(command), folder, action))
-               for command in commands(expand(line, env, action))):
+               for command in line_commands):
             found.append(line.strip())
-    return True, found
+    return True, found, files
 
 
 def checked_steps(source, action=None):
     """Each step of a workflow, or of a local action (action: its folder from the repository's root): (job, whether it
-    reaches a GUARDED folder, what in it runs Python there other than as `python3 -I <file>`). Raises ValueError for a
-    run key of the file it did not read."""
+    reaches a GUARDED folder, what in it runs Python there other than as `python3 -I <file>`, the files it runs that
+    way). Raises ValueError for a run key of the file it did not read."""
     tree = read_yaml(source)
     if not isinstance(tree, dict):
         raise ValueError("no mapping")
@@ -657,7 +661,7 @@ def checked_steps(source, action=None):
 
 def unisolated(source, action=None):
     """What runs Python in a GUARDED folder other than as `python3 -I <file>`: (job, its line or setting)."""
-    return [(job, problem) for job, _, problems in checked_steps(source, action) for problem in problems]
+    return [(job, problem) for job, _, problems, _ in checked_steps(source, action) for problem in problems]
 
 
 def called(paths):
@@ -698,12 +702,18 @@ def workflows():
     return called(found)
 
 
+def isolated_scripts():
+    """The files the checked workflows and local actions run as `python3 -I <file>`, from the repository's root."""
+    return sorted({file for path, action in workflows().items()
+                   for *_, files in checked_steps((SCRIPTS.parent / path).read_text(), action) for file in files})
+
+
 class WorkflowTests(unittest.TestCase):
     def test_ci_runs_scripts_isolated_and_their_tests_through_the_runner(self):
         checked = checked_steps(CI.read_text())
-        reaching = {job for job, reached, _ in checked if reached}
+        reaching = {job for job, reached, _, _ in checked if reached}
         self.assertLessEqual({"plan", "process-checks", "required", "cross-read-scan", "desktop-tests"}, reaching)
-        self.assertEqual([(job, problem) for job, _, problems in checked for problem in problems], [])
+        self.assertEqual([(job, problem) for job, _, problems, _ in checked for problem in problems], [])
 
     def test_every_workflow_and_action_runs_scripts_isolated(self):
         checked = workflows()
@@ -1270,37 +1280,41 @@ class CompiledFileTests(unittest.TestCase):
         self.assertSourceRan()
 
 
-# The scripts the workflows now run isolated, each with its cheapest entry that changes nothing. ci-health.py and the
-# two GCS checks have none: each reads GitHub or the bucket at once.
-NEWLY_ISOLATED = {
-    "scripts/prune-finished-caches.py": ("--help",),
-    "scripts/verify-cli-test-shards.py": ("--help",),
-    "scripts/codex-hook-trust-result.py": ("--help",),
-    "scripts/publish-desktop-manifest.py": ("--help",),
-    "scripts/desktop-release-candidate.py": ("--help",),
-    "scripts/verify-desktop-release.py": ("--help",),
-    "desktop/scripts/build-macos-variants.py": ("--help",),
-    # With no gcloud on its PATH it reports a new install and probes nothing.
-    ".github/actions/setup-gcloud/check-installed.py": (),
+# The scripts a workflow runs isolated that the proof leaves out: none has an entry that changes nothing.
+UNPROVED = {
+    "scripts/ci-health.py": "it reads GitHub at once",
+    "scripts/check-desktop-publication-gcs.py": "it writes to the bucket at once",
+    "scripts/check-desktop-candidate-gcs.py": "it writes to the bucket at once",
+    "scripts/tests/run_tests.py": "it refuses a folder that holds a module it does not name: RunnerTests start it",
 }
+# The proof starts each other script with --help, but these with their own entry: with no gcloud on its PATH,
+# setup-gcloud's probe reports a new install and probes nothing.
+ENTRIES = {".github/actions/setup-gcloud/check-installed.py": ()}
 
 
 class IsolatedScriptTests(unittest.TestCase):
-    """The scripts the workflows run as python3 -I start, beside a module named after the standard library that they
-    never import."""
+    """Each script a workflow runs isolated still starts under -I, beside a module named after the standard library
+    that it never imports."""
 
-    def test_the_newly_isolated_scripts_start_isolated(self):
+    def test_each_script_a_workflow_runs_isolated_still_starts_isolated(self):
+        scripts = isolated_scripts()
+        self.assertLessEqual({"scripts/ci-plan.py", "scripts/prune-finished-caches.py",
+                              "desktop/scripts/build-macos-variants.py"}, set(scripts))
+        # Each script named here is still run isolated, so the lists only shrink.
+        self.assertLessEqual({*UNPROVED, *ENTRIES}, set(scripts))
+        proved = [path for path in scripts if path not in UNPROVED]
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             shutil.copytree(SCRIPTS, root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
             for path in guarded_scripts():
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(SCRIPTS.parent / path, root / path)
-            for path in NEWLY_ISOLATED:
+            for path in proved:
                 (root / path).with_name("json.py").write_text("open(__file__ + '.imported', 'w').close()\n")
             (root / "empty").mkdir()
             env = {**os.environ, "PATH": str(root / "empty"), "GITHUB_OUTPUT": str(root / "output")}
-            for path, args in NEWLY_ISOLATED.items():
+            for path in proved:
+                args = ENTRIES.get(path, ("--help",))
                 with self.subTest(script=path):
                     run = subprocess.run([sys.executable, "-I", path, *args], cwd=root, env=env, capture_output=True,
                                          text=True, timeout=60)
