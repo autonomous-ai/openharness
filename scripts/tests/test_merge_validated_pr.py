@@ -494,6 +494,16 @@ class MergeTests(unittest.TestCase):
         self.assertIn("a path of other characters", result["error"])
         self.assertEqual(result["main_moved"]["overlapping_files"], 1)
 
+    def test_the_second_of_two_prs_that_each_add_a_case_twin_is_refused(self):
+        # Each passes CI alone; merged together a case-insensitive checkout holds one file for both.
+        self.owners_planner()
+        self.pr_commit({"a/foo.ts": "PR\n"})
+        self.client.actual_base = self.main_commit({"a/Foo.ts": "earlier PR\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("changed 1 file this PR changed: a/foo.ts.", result["error"])
+        self.assertEqual(self.client.writes, [])
+
     def test_paths_equal_under_the_canonical_caseless_match_overlap(self):
         # ΐ folds to a decomposed form that NFC then casefold leaves apart from Ϊ́; only NFD(casefold(NFD)) joins them.
         self.owners_planner()
