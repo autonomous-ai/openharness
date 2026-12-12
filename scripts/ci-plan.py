@@ -4,10 +4,12 @@
 A PR runs the unit suite of each component it changes and of each suite that reads a changed file (PR_READS), and each
 end-to-end suite (E2E: windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop,
 device-app-install) whose own path list names a changed file; linux-e2e runs the CLI e2e files the PR adds or modifies.
+A PR or merge group's plan fails (refused()) when a changed path is not printable ASCII, or when it or a folder on it
+matches another path or folder of the head when letter case is ignored.
 A change under scripts/, .github/workflows/ or .github/actions/, or to the root's make files (Makefile, makefile,
-GNUmakefile) or Git files (.gitattributes, .gitignore, .gitmodules), in any letter case, runs every suite (linux-e2e:
-its canary; windows-e2e: at least x64, arm64 too for Windows-only code such as windows.yml): 14 of the last 100 merges
-to main up to fa58fc81d7 (5 before). The planner's own scripts
+GNUmakefile) or Git files (.gitattributes, .gitignore, .gitmodules), or a .gitattributes at any depth, in any letter
+case, runs every suite (linux-e2e: its canary; windows-e2e: at least x64, arm64 too for Windows-only code such as
+windows.yml): 14 of the last 100 merges to main up to fa58fc81d7 (5 before). The planner's own scripts
 (PLANNER_FILES: ci-plan.py and local-checks.py) and scripts/tests/, exactly so named, keep their own selection: the
 planner's scripts also run the jobs that run them (windows-e2e; the CLI suite for ci-plan.py), and scripts/tests/ runs
 in process checks, a file of it another job runs selecting that job's suite (ALSO).
@@ -925,7 +927,8 @@ def select(paths, present=None):
 CI_WORKFLOW = ".github/workflows/ci.yml"
 # What runs every suite, compared case-folded, and upper-cased then folded too: elsewhere the planner compares paths
 # exactly, and a runner's file system may not, some by simple upper case (a dotless i uppercases to I).
-# The root's Git files: they change what every job's checkout holds (line endings, submodules) or counts as untracked.
+# The root's Git files: they change what every job's checkout holds (line endings, submodules) or counts as untracked. A
+# .gitattributes at any depth changes the line endings of its folder's files, which any job may check out.
 EVERY_SUITE_FILES = frozenset({"makefile", "gnumakefile", ".gitattributes", ".gitignore", ".gitmodules"})
 EVERY_SUITE_FOLDERS = ("scripts/", ".github/workflows/", ".github/actions/")
 
@@ -939,10 +942,11 @@ def runs_every_suite(path):
     """Whether a change to the path runs every suite: anything under scripts/, .github/workflows/ or .github/actions/,
     and the root's make and Git files, in any letter case, but the planner's own scripts and scripts/tests/, exactly so
     named, which keep their own selection (scripts/tests/ runs in process checks; ALSO selects the job that runs one of
-    its files)."""
+    its files). A .gitattributes at any depth, in any letter case, runs every suite too."""
     if path in PLANNER_FILES or path.startswith("scripts/tests/"):
         return False
-    return any(name in EVERY_SUITE_FILES or name.startswith(EVERY_SUITE_FOLDERS) for name in folded(path))
+    return any(name in EVERY_SUITE_FILES or name.startswith(EVERY_SUITE_FOLDERS)
+               or name.rpartition("/")[2] == ".gitattributes" for name in folded(path))
 
 
 def shared(path):
@@ -1021,6 +1025,39 @@ def shown(path):
     """A changed path as a reason names it: the job summary writes reasons into its Markdown, and git allows backticks
     and newlines in a path."""
     return path if PLAIN_PATH.fullmatch(path) else "a path of other characters"
+
+
+def names_on(path):
+    """Each folder on the path, then the path."""
+    parts = path.split("/")
+    return ["/".join(parts[:end]) for end in range(1, len(parts) + 1)]
+
+
+def refused(paths, tracked):
+    """Why a PR or merge group's plan fails, or None: each changed path is printable ASCII, and each the head's tree
+    (tracked) holds, and each folder on it, is the only one of the tree's paths and folders with its name when letter
+    case is ignored. A deleted path is not in the tree, and a case rename leaves only its new name."""
+    for path in paths:
+        if not (path.isascii() and path.isprintable()):
+            return "a changed path is not plain ASCII: " + shown(path)
+    tracked = set(tracked)
+    present = [path for path in paths if path in tracked]
+    # Each name of the changed paths, lower-cased (they are ASCII), with every spelling the tree gives it.
+    spellings = {name.lower(): set() for path in present for name in names_on(path)}
+    for path in tracked:
+        for name in names_on(path):
+            if name.lower() in spellings:
+                spellings[name.lower()].add(name)
+    for path in present:
+        if any(len(spellings[name.lower()]) > 1 for name in names_on(path)):
+            return "a changed path matches another tracked path when letter case is ignored: " + shown(path)
+    return None
+
+
+def tree_paths(root, commit):
+    """Every path the commit's tree holds."""
+    listed = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "-z", commit], cwd=root, timeout=120)
+    return [path.decode() for path in listed.split(b"\0") if path]
 
 
 def reuse_blocker(root, suite, origin, head):
@@ -1477,6 +1514,9 @@ def make_plan(root, event_name, event, scope="full", source=None, evidence=None,
     if base:
         # Treat renames as deletion + addition so both input boundaries apply.
         paths = changed_paths(root, base, head)
+        reason = refused(paths, tree_paths(root, head))
+        if reason:
+            raise ValueError(reason)
         present = set(changed_paths(root, base, head, present_only=True))
         suites, reasons = select(paths, present)
         every = [path for path in paths if runs_every_suite(path)]
