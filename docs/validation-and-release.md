@@ -745,7 +745,8 @@ merge base, or over 5,000 changed files on either side gets no `clear`; so does 
 `main` that moved during the CI wait when CI reused results, since main's planner
 checked them against the earlier `main`, and any moved `main` under legacy
 `--run/--scope` evidence ("main moved; use automatic CI"). Paths equal under Unicode's
-canonical caseless match (case, `ß` and `ss`, normal forms) count as one file. Only
+canonical caseless match (case, `ß` and `ss`, normal forms), or whose upper cases are
+(a dotless `ı` and `i`), count as one file. Only
 files are compared, not what imports them. On a conflict,
 integrate `main`, review the combined change, then supply the updated reviewed
 head/base. Reuse validation only for unchanged inputs; rerun only the checks the

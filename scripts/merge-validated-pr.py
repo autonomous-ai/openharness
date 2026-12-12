@@ -124,9 +124,10 @@ def compare_with_main(root, head, base, main):
     if max(len(main_files), len(pr_files)) > FILES_MAX:
         raise ValueError(f"main moved since review and the change is over {FILES_MAX} files; no direct path. "
                          "Update branch, then CI reruns the affected checks.")
-    # A case-insensitive or normalizing file system holds paths that differ only so as one file: they overlap too.
-    folded = {fold(path) for path in main_files}
-    overlap = sorted(path for path in pr_files if fold(path) in folded)
+    # A case-insensitive or normalizing file system holds paths that differ only so as one file: they overlap too. Some
+    # compare by simple upper case, where a dotless i is I, so the folds of the upper-cased paths are compared as well.
+    plain, upper = {fold(path) for path in main_files}, {fold(path.upper()) for path in main_files}
+    overlap = sorted(path for path in pr_files if fold(path) in plain or fold(path.upper()) in upper)
     components = 0
     if overlap:
         try:
