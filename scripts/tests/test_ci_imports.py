@@ -887,6 +887,12 @@ class WorkflowTests(unittest.TestCase):
                 steps:
                   - run: python3 -m unittest scripts.tests.test_ci_plan
                   - run: python3 -m scripts.tests.x
+                  - shell: pwsh
+                    run: Python -m scripts.gate
+                  - run: python3.13t -m scripts.gate
+                  - run: python3t -m scripts.gate
+                  - run: pypy3 -m scripts.gate
+                  - run: graalpy -m scripts.gate
               letters:
                 steps:
                   - run: python3 SCRIPTS\\gate.py
@@ -930,6 +936,11 @@ class WorkflowTests(unittest.TestCase):
             ("compact", "python3 scripts/gate.py"),
             ("modules", "python3 -m unittest scripts.tests.test_ci_plan"),
             ("modules", "python3 -m scripts.tests.x"),
+            ("modules", "Python -m scripts.gate"),
+            ("modules", "python3.13t -m scripts.gate"),
+            ("modules", "python3t -m scripts.gate"),
+            ("modules", "pypy3 -m scripts.gate"),
+            ("modules", "graalpy -m scripts.gate"),
             ("letters", "python3 SCRIPTS\\gate.py"),
             ("letters", "python3 gate.py"),
             ("letters", "python3 -m Scripts.gate"),
@@ -1006,6 +1017,14 @@ class WorkflowTests(unittest.TestCase):
                   - run: python3 -I scripts/gate\\.py
                   - run: python3 -c 'print(1)' ${{ matrix.argument }}
                   - run: python3 -m pip install ${{ matrix.package }}
+                  - run: python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"
+                  - run: python3 -m ${{ inputs.module }}
+                  - run: python3 -I -m "$MODULE" --verify
+                  - run: python3 -m"$MODULE"
+                  - run: python3 -c "${{ inputs.program }}"
+                  - run: python3 -I -c "$PROGRAM"
+                  - run: pytest ${{ matrix.tests }}
+                  - run: uv run ${{ inputs.script }}
             """)
         self.assertEqual(unisolated(workflow), [
             ("unresolved", "python3 ${{ matrix.script }}"),
@@ -1019,6 +1038,13 @@ class WorkflowTests(unittest.TestCase):
             ("unresolved", "python3 -I s[c]ripts/gate.py"),
             ("unresolved", "python3 -I {scripts,cli}/gate.py"),
             ("unresolved", "python3 -I scripts/gate\\.py"),
+            ("unresolved", "python3 -m ${{ inputs.module }}"),
+            ("unresolved", 'python3 -I -m "$MODULE" --verify'),
+            ("unresolved", 'python3 -m"$MODULE"'),
+            ("unresolved", 'python3 -c "${{ inputs.program }}"'),
+            ("unresolved", 'python3 -I -c "$PROGRAM"'),
+            ("unresolved", "pytest ${{ matrix.tests }}"),
+            ("unresolved", "uv run ${{ inputs.script }}"),
         ])
 
     def test_a_python_launcher_that_reaches_scripts_is_found(self):
