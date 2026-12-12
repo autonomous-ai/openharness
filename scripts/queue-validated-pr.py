@@ -96,9 +96,11 @@ def checkout_at_main(root, main, number, head):
 
 
 def merge_base(root, main, head):
+    """main and head's one merge base. head is the PR's, or that of the earlier run a reused suite rests on, whose
+    refusal has its own way on (check_reused_run)."""
     bases = planner.git(root, "merge-base", "--all", main, head).split()
     if len(bases) != 1:
-        raise ValueError("main and this PR have more than one merge base; no direct path. A person looks.")
+        raise Refusal(f"main and {head[:12]} have more than one merge base", "; no direct path. A person looks.")
     return bases[0]
 
 
@@ -150,21 +152,23 @@ def selected_suites(root, main, head):
 
 # Every refusal of a PR's run check ends here: the new head's run follows main's plan.
 WAY_ON = "press Update branch and merge once CI is green on the new head"
-# But for the earlier run a reused suite rests on: after Update branch CI would reuse that run again, and a commit pushed
-# by hand reuses nothing.
-REUSE_WAY_ON = "push a commit to run it again"
+# But for the earlier run a reused suite rests on: after Update branch CI would reuse that run again, and CI reads a
+# pushed merge of main as one (ci-plan.py's reuse_sources). A commit of the PR's own reuses nothing.
+REUSE_WAY_ON = "push a commit of your own (not a merge of main) to run it again"
 
 
 class Refusal(ValueError):
-    """A refusal of the run check (refusal()). Its text is its words without the way on: a reused suite's earlier run
-    has another (check_reused_run)."""
+    """A refusal whose text is its words without the way on: a reused suite's earlier run has another
+    (check_reused_run)."""
+
+    def __init__(self, text, way_on):
+        super().__init__(text + way_on)
+        self.text = text
 
 
 def refusal(run, text):
     """A refusal of the run check, with the way on but for a merge group's run: that is of a PR that has merged."""
-    error = Refusal(text if run.get("event") == "merge_group" else f"{text}: {WAY_ON}")
-    error.text = text
-    return error
+    return Refusal(text, "" if run.get("event") == "merge_group" else f": {WAY_ON}")
 
 
 def require_suites(run, selected, ran):
@@ -256,12 +260,13 @@ LINUX_E2E_HEAD_FILES_MAX = 1000
 def linux_full_files(root, head, mains_planner):
     """The head's cli/e2e files (cli/-relative) a full linux-e2e run must hold: those main's planner runs on Linux and
     can name. The CI config (cli/vitest.e2e.ci.config.ts) runs these and more: the files another job runs, which skip
-    on Linux. At most LINUX_E2E_HEAD_FILES_MAX (240 today), or ValueError."""
+    on Linux. At most LINUX_E2E_HEAD_FILES_MAX (240 today), or a refusal naming head: the PR's, or that of the earlier
+    run a reused suite rests on."""
     files = [path.removeprefix("cli/") for path in planner.tree_paths(root, head)
              if mains_planner.E2E_FILE.fullmatch(path) and mains_planner.linux_e2e_file(path)]
     if len(files) > LINUX_E2E_HEAD_FILES_MAX:
-        raise ValueError(f"this PR's head holds more than {LINUX_E2E_HEAD_FILES_MAX} cli/e2e files main's full "
-                         "linux-e2e runs, the most make merge-pr checks a run for. A person looks.")
+        raise Refusal(f"commit {head[:12]} holds more than {LINUX_E2E_HEAD_FILES_MAX} cli/e2e files main's full "
+                      "linux-e2e runs, the most make merge-pr checks a run for", ". A person looks.")
     return files
 
 
@@ -304,8 +309,8 @@ def require_linux_files(client, run, e2e, shards, canary, selected):
                                      binary=True)
             try:
                 contents = ci.artifact_members(artifact, archive, run, name, members)
-            except Exception:
-                # Fixed: whatever the zip's reading raises is the run's, and its text may be too.
+            except ValueError:
+                # Fixed: artifact_members raises fixed words for whatever the zip's reading raises.
                 raise refusal(run, f"run {run['id']}'s {name} artifact cannot be read") from None
             # Under the names verify() reads; the zip's own names are never a path.
             try:
@@ -373,15 +378,16 @@ def check_suites(client, run, mains_planner, running, reused, paths, present, ro
 def check_reused_run(client, run, suite, mains_planner, root, main):
     """GitHub's record of run, the earlier run a reused suite rests on, held for that suite to main's plan for its head's
     own diff from main (their merge base), as check_pr_run holds the run it merges: its receipt is its PR's word too
-    (#5281). Returns the counts; a refusal names the suite and the run."""
+    (#5281). Returns the counts; any refusal names the suite."""
     head = run["head_sha"]
-    paths, present, _, _ = mains_planner.pr_selection(root, merge_base(root, main, head), head)
     try:
+        paths, present, _, _ = mains_planner.pr_selection(root, merge_base(root, main, head), head)
         counts = check_suites(client, run, mains_planner, {suite}, (), paths, present, root)
-    except Refusal as error:
-        raise ValueError(f"reused {suite} refused: {error.text}; {REUSE_WAY_ON}") from None
-    # Last, after every read of the run, as for the run it merges.
-    ci.same_run(client, run)
+        # Last, after every read of the run, as for the run it merges.
+        ci.same_run(client, run)
+    except ValueError as error:
+        # Without a refusal's way on: this run's is a commit of the PR's own.
+        raise ValueError(f"reused {suite} refused: {getattr(error, 'text', error)}; {REUSE_WAY_ON}") from None
     return counts
 
 
@@ -399,9 +405,12 @@ def check_pr_run(client, run, mains_planner, selection, root, receipt, number):
     the local-check receipts come from the PR's page; selection is main's pr_selection for the diff. Returns the
     selection's counts and the run check's for the evidence, or raises ValueError naming what main's plan needs."""
     # Else an AttributeError, which no merge path catches as a refusal.
-    if not all(hasattr(mains_planner, name) for name in ("pr_selection", "e2e_plan", "JOBS", "local_checks",
-                                                          "LINUX_E2E_RUNNERS", "LINUX_E2E_FULL_SHARDS",
-                                                          "LINUX_E2E_CANARY", "E2E_FILE", "linux_e2e_file")):
+    if (not all(hasattr(mains_planner, name) for name in ("pr_selection", "e2e_plan", "JOBS", "local_checks",
+                                                           "LINUX_E2E_RUNNERS", "LINUX_E2E_FULL_SHARDS",
+                                                           "LINUX_E2E_CANARY", "E2E_FILE", "linux_e2e_file"))
+            or not all(hasattr(mains_planner.local_checks, name)
+                       for name in ("CORE_LISTS", "core_paths", "required_checks", "PR_HEADERS", "pr_answer",
+                                    "body_receipts"))):
         raise ValueError("main's planner cannot check this PR's run")
     paths, present, suites, _ = selection
     head = run["head_sha"]

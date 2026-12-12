@@ -1427,13 +1427,23 @@ def pr_merge(client, root, run, base):
     commit base holds in root, else ValueError. GitHub takes the run's workflows from that merge: one into another
     branch ran that branch's ci.yml, whose jobs and receipt may be anything."""
     refs = run.get("referenced_workflows")
-    named = ({(str(entry.get("ref")), str(entry.get("sha"))) for entry in refs}
+    # Only the repository's own workflows come from the merge: another repository's names its own ref. ci.yml calls at
+    # least one, each by its local path (test_queue_validated_pr).
+    own = f"{client.repository}/.github/workflows/".lower()
+    named = ({(str(entry.get("ref")), str(entry.get("sha"))) for entry in refs
+              if str(entry.get("path")).lower().startswith(own)}
              if isinstance(refs, list) and all(isinstance(entry, dict) for entry in refs) else set())
     ref, merge = next(iter(named)) if len(named) == 1 else ("", "")
     number = PR_MERGE_REF.fullmatch(ref)
     if not number or not is_sha(merge):
         raise ValueError(f"run {run['id']} does not name one PR merge commit it tested")
-    commit = client.api(f"git/commits/{merge}")
+    # GitHub drops a PR's test merge in time: gh then fails the read.
+    try:
+        commit = client.api(f"git/commits/{merge}")
+    except RuntimeError:
+        commit = None
+    if not isinstance(commit, dict):
+        raise ValueError(f"run {run['id']}'s merge commit cannot be read")
     parents = commit.get("parents")
     parents = ([parent.get("sha") if isinstance(parent, dict) else None for parent in parents]
                if isinstance(parents, list) else [])
@@ -1521,7 +1531,9 @@ class GitHubEvidence:
             raise ValueError("the recorded run belongs to another source or event")
         if run.get("run_attempt") != attempt:
             raise ValueError("the recorded run attempt is no longer its latest attempt")
-        # Of any PR: a batch's members ran on their own.
+        # Of any PR: a batch's members ran on their own. Another PR's run may stand for a suite: a workflow change
+        # between its head and this one is a shared input, which blocks reuse, and this head can change no workflow
+        # (make merge-pr refuses that).
         pr_merge(self.client, self.root, run, self.base)
         return run
 
