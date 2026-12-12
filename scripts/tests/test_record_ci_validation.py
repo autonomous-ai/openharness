@@ -372,7 +372,7 @@ class EvidenceTests(unittest.TestCase):
         artifact = dict(self.artifact, size_in_bytes=len(archive), digest="sha256:" + hashlib.sha256(archive).hexdigest())
         tracemalloc.start()
         self.addCleanup(tracemalloc.stop)
-        with self.assertRaises(zipfile.BadZipFile):
+        with self.assertRaisesRegex(ValueError, "^cli-test-summary archive cannot be read$"):
             recorder.summary_contents(artifact, archive, self.run, "cli-test-summary")
         self.assertLess(tracemalloc.get_traced_memory()[1], 8 * 1024 ** 2)
 
@@ -420,9 +420,56 @@ class EvidenceTests(unittest.TestCase):
         artifact = dict(self.artifact, name="shard-1", digest="sha256:" + hashlib.sha256(archive).hexdigest())
         tracemalloc.start()
         self.addCleanup(tracemalloc.stop)
-        with self.assertRaises(zipfile.BadZipFile):
+        with self.assertRaisesRegex(ValueError, "^shard-1 archive cannot be read$"):
             recorder.artifact_members(artifact, archive, self.run, "shard-1", ["inventory.txt", "results.json"])
         self.assertLess(tracemalloc.get_traced_memory()[1], 8 * 1024 ** 2)
+
+    def test_a_zip_the_library_cannot_read_is_refused_in_fixed_words(self):
+        # The run wrote the zip: zipfile's own errors can quote a name from it, and zlib's, lzma's and an EOFError
+        # escape every caller's handler (#5281). Only stored and deflated members are read.
+        members = ["inventory.txt", "results.json"]
+
+        def made(compression=zipfile.ZIP_DEFLATED, change=None):
+            stream = io.BytesIO()
+            with zipfile.ZipFile(stream, "w", compression) as bundle:
+                for name in members:
+                    bundle.writestr(name, b"x" * 64)
+            archive = bytearray(stream.getvalue())
+            if change:
+                change(archive)
+            return dict(self.artifact, name="shard-1", digest="sha256:" + hashlib.sha256(archive).hexdigest()), \
+                bytes(archive)
+
+        def data_start(archive):
+            # The first member's data: after its local header (30 bytes), its name and its extra field.
+            return 30 + int.from_bytes(archive[26:28], "little") + int.from_bytes(archive[28:30], "little")
+
+        def corrupt_deflate(archive):
+            archive[data_start(archive)] = 0xFF  # a final block of the reserved type 3: zlib.error
+
+        def cut_short(archive):
+            # The last member's sizes claim past the archive's end: an EOFError while reading it, or zipfile's own
+            # refusal, as its version goes.
+            central = archive.rfind(b"PK\x01\x02")
+            archive[central + 20:central + 28] = (1024 ** 2).to_bytes(4, "little") * 2
+
+        def header_name(archive):
+            archive[30:30 + len(members[0])] = b"RUNTEXT-0.txt"  # as long as inventory.txt
+
+        cases = {"corrupt deflate": made(change=corrupt_deflate), "cut short": made(zipfile.ZIP_STORED, cut_short),
+                 "header name": made(zipfile.ZIP_STORED, header_name),
+                 "not a zip": (dict(self.artifact, digest="sha256:" + hashlib.sha256(b"not a zip").hexdigest()),
+                               b"not a zip")}
+        for case, (artifact, archive) in cases.items():
+            with self.subTest(case):
+                with self.assertRaises(ValueError) as raised:
+                    recorder.artifact_members(dict(artifact, name="shard-1"), archive, self.run, "shard-1", members)
+                self.assertEqual(str(raised.exception), "shard-1 archive cannot be read")
+        for compression in (zipfile.ZIP_LZMA, zipfile.ZIP_BZIP2):
+            artifact, archive = made(compression)
+            with self.subTest(compression=compression), self.assertRaisesRegex(ValueError, "^unexpected shard-1 archive "
+                                                                                           "contents$"):
+                recorder.artifact_members(artifact, archive, self.run, "shard-1", members)
 
     def test_same_run_refuses_another_attempt_or_update(self):
         class Client:

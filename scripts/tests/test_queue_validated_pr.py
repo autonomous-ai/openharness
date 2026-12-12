@@ -706,16 +706,17 @@ WINDOWS_ARM64 = (
 class RunCheckTests(PRFixture):
     """Within the suites main's plan runs: windows-e2e's arm64 leg, the Device builds and linux-e2e's shards."""
     # linux-e2e's timing hints: one runner's time for each of the PR's three files, so main plans three shards. The
-    # core lists name x/y.ts, which the real checkout's do not.
+    # core lists name x/y.ts, which the real checkout's do not. old.e2e.ts is an e2e file the PR leaves alone.
     BASE_FILES = {"cli/ci-e2e-durations.json": json.dumps(dict(defaultDurationMs=1000, durationMs={
-        f"e2e/{name}.e2e.ts": 600_000 for name in ("bar", "baz", "foo")})), CORE_LISTS[0]: "# core\nx/y.ts\n"}
+        f"e2e/{name}.e2e.ts": 600_000 for name in ("bar", "baz", "foo")})), CORE_LISTS[0]: "# core\nx/y.ts\n",
+        "cli/e2e/old.e2e.ts": "x\n"}
 
     def run_with(self, name, record, files=None, cases=None, change=None, local=None):
         """make merge-pr's answer for a run of every suite main selects for the diff, whose jobs passed in the rows
         main's plan asks for (windows-e2e's legs, the Device builds, linux-e2e's shards) but for record's conclusions
-        (None: no such job). Its linux-e2e shards ran files (cli/-relative; by default main's, or in the full suite ten
-        with the canary), each case passing but for cases' statuses; change(members) may then alter the artifacts.
-        Its receipt holds the local receipts local, when given."""
+        (None: no such job). Its linux-e2e shards ran files (cli/-relative; by default main's, or in the full suite
+        every e2e file at the head, the canary and nine more), each case passing but for cases' statuses;
+        change(members) may then alter the artifacts. Its receipt holds the local receipts local, when given."""
         paths, present, suites, _ = queue.planner.pr_selection(self.root, self.base, self.head)
         e2e = queue.planner.e2e_plan(paths, suites, self.root, self.head, present)
         rows = {f"device-app-build ({build['bundle']}, {build['arch']})": "success"
@@ -730,7 +731,10 @@ class RunCheckTests(PRFixture):
         shards = max((int(row[1]) for job in self.client.jobs[123]
                       if (row := re.fullmatch(r"linux-e2e \(([1-9][0-9]?)\)", job["name"]))), default=0)
         if files is None:
-            files = e2e["linux_files"] or [CANARY, *(f"e2e/full-{index}.e2e.ts" for index in range(1, 10))]
+            files = e2e["linux_files"]
+            if e2e["linux_full"]:
+                files = sorted({*files, *self.head_e2e_files(), CANARY,
+                                *(f"e2e/full-{index}.e2e.ts" for index in range(1, 10))})
         members = self.shard_members(shards, files, cases or {})
         for shard in members:
             self.serve_shard(members, shard)
@@ -738,6 +742,11 @@ class RunCheckTests(PRFixture):
             change(members)
         self.output = self.output.with_name(name)
         return self.finish(False)
+
+    def head_e2e_files(self):
+        """The e2e files at the head, cli/-relative."""
+        return [path.removeprefix("cli/")
+                for path in self.git("ls-tree", "-r", "--name-only", self.head, "--", "cli/e2e/").splitlines()]
 
     @staticmethod
     def shard_members(shards, files, cases):
@@ -821,9 +830,36 @@ class RunCheckTests(PRFixture):
                     self.assertEqual((result["status"], result["error"]), ("not_queued", f"{error}: {WAY_ON}"))
             result = self.run_with("full", {})
             self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+            # bar, baz, foo, old, the canary and nine more.
             self.assertEqual({key: result["pr_evidence"]["run_check"][key]
                               for key in ("linux_shards", "shard_artifacts", "linux_files")},
-                             dict(linux_shards=10, shard_artifacts=10, linux_files=10))
+                             dict(linux_shards=10, shard_artifacts=10, linux_files=14))
+
+    def test_a_full_run_is_held_to_mains_files_and_every_e2e_file_at_the_head(self):
+        # Ten shards of other files pass as the full suite only if they ran what main selects and what the CI config
+        # runs at the head (#5281).
+        self.pr_e2e_files("bar", "baz", "foo")
+        others = [CANARY, *(f"e2e/full-{index}.e2e.ts" for index in range(1, 10))]
+        with mock.patch.object(queue.planner, "LINUX_E2E_FILES_MAX", 0):
+            result = self.run_with("others", {}, others)
+            self.assertRefused(result, "run 123's linux-e2e shards did not run cli/e2e/bar.e2e.ts, cli/e2e/baz.e2e.ts, "
+                                       "cli/e2e/foo.e2e.ts, cli/e2e/old.e2e.ts, which main's plan runs")
+            # main's files, but not old.e2e.ts, which the PR leaves alone.
+            selected = ["e2e/bar.e2e.ts", "e2e/baz.e2e.ts", "e2e/foo.e2e.ts"]
+            result = self.run_with("no-old", {}, sorted(selected + others))
+            self.assertRefused(result, "run 123's linux-e2e shards did not run cli/e2e/old.e2e.ts, which main's plan "
+                                       "runs")
+            # Only the files main's planner runs on Linux: not one another job runs, which the CI config may run.
+            self.pr_commit("cli/e2e/diskfull.e2e.ts", "x\n")
+            result = self.run_with("held", {}, sorted(selected + others + ["e2e/old.e2e.ts"]))
+            self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+            # More e2e files at the head than make merge-pr holds a run to: refused, before any artifact is read.
+            with mock.patch.object(queue, "LINUX_E2E_HEAD_FILES_MAX", 3):
+                result = self.run_with("bound", {}, sorted(selected + others + ["e2e/old.e2e.ts"]))
+            self.assertEqual((result["status"], result["error"]),
+                             ("not_queued", "this PR's head holds more than 3 cli/e2e files main's full linux-e2e "
+                                            "runs, the most make merge-pr checks a run for. A person looks."))
+            self.assertEqual(self.client.downloads, [])
 
     def pr_e2e_files(self, *names):
         for name in names:
@@ -874,20 +910,44 @@ class RunCheckTests(PRFixture):
             (lambda members, artifact, archive: artifact.update(size_in_bytes=16 * 1024 ** 2 + 1),
              "run 123's linux-e2e-shard-2 artifact is over 16 MiB"),
             (lambda members, artifact, archive: artifact.update(workflow_run={"id": 124, "head_sha": self.head}),
-             f"{unread} (linux-e2e-shard-2 artifact is expired or belongs to another source/run)"),
-            (lambda members, artifact, archive: (artifact, archive + b"\0"),
-             f"{unread} (linux-e2e-shard-2 archive digest mismatch)"),
+             unread),
+            (lambda members, artifact, archive: (artifact, archive + b"\0"), unread),
             (lambda members, artifact, archive: self.client.artifact(1002, "linux-e2e-shard-2",
-                                                                     {**members[2], "extra.json": "{}"}),
-             f"{unread} (unexpected linux-e2e-shard-2 archive contents)"),
-            (lambda members, artifact, archive: self.client.serve(1002, "linux-e2e-shard-2", b"not a zip"),
-             f"{unread} (File is not a zip file)")]
+                                                                     {**members[2], "extra.json": "{}"}), unread),
+            (lambda members, artifact, archive: self.client.serve(1002, "linux-e2e-shard-2", b"not a zip"), unread),
+            # What the zip library cannot read is refused in fixed words: its own text can quote a name the run wrote,
+            # and zlib's error escapes every handler (#5281). Only stored and deflated members are read.
+            (lambda members, artifact, archive: self.client.serve(1002, "linux-e2e-shard-2",
+                                                                  self.shard_zip(members[2], corrupt=True)), unread),
+            (lambda members, artifact, archive: self.client.serve(1002, "linux-e2e-shard-2",
+                                                                  self.shard_zip(members[2], header="RUNTEXT-2.json!!")),
+             unread),
+            (lambda members, artifact, archive: self.client.serve(1002, "linux-e2e-shard-2",
+                                                                  self.shard_zip(members[2], zipfile.ZIP_LZMA)), unread)]
         for index, (change, error) in enumerate(cases):
-            with self.subTest(error=error):
+            with self.subTest(index=index):
                 result = self.run_with(f"tampered-{index}", {}, change=tampered(change))
                 self.assertRefused(result, error)
+                self.assertNotIn("RUNTEXT", json.dumps(result))
                 if index < 3:
                     self.assertEqual(self.client.downloads, [])
+
+    @staticmethod
+    def shard_zip(members, compression=zipfile.ZIP_DEFLATED, corrupt=False, header=None):
+        """A shard's zip of members, compressed so; its first member's deflate stream corrupt, or its local header
+        naming header (as long as the name)."""
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w", compression) as bundle:
+            for member, value in members.items():
+                bundle.writestr(member, json.dumps(value))
+        archive = bytearray(stream.getvalue())
+        # The first member's name, then its data, after its local header's 30 bytes.
+        name, data = 30, 30 + int.from_bytes(archive[26:28], "little") + int.from_bytes(archive[28:30], "little")
+        if corrupt:
+            archive[data] = 0xFF  # a final block of the reserved type 3: zlib.error
+        if header:
+            archive[name:name + len(header)] = header.encode()
+        return bytes(archive)
 
     def test_shards_that_do_not_verify_are_refused_without_a_temp_path(self):
         self.pr_e2e_files("bar", "baz", "foo")

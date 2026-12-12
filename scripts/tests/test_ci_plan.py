@@ -2642,7 +2642,9 @@ class GitPlanTests(unittest.TestCase):
         # Answer 6: a big refactor stays mergeable. The base has no hints file: the full run reads none.
         files = [f"cli/e2e/f{index:02}.e2e.ts" for index in range(41)]
         full = planner.e2e_plan(files, {"linux-e2e"}, self.root, self.base)
-        self.assertEqual((full["linux_full"], full["linux_files"], full["linux_shards"]), (True, [], 10))
+        # The plan keeps the files it selected: make merge-pr holds a full run to them (#5281). Vitest gets none.
+        self.assertEqual((full["linux_full"], full["linux_files"], full["linux_shards"]),
+                         (True, [path.removeprefix("cli/") for path in files], 10))
         values = planner.outputs(dict(draft=False, suites=["linux-e2e"], reused={}, e2e=full))
         self.assertEqual((values["linux-e2e-full"], values["linux-e2e-files"], values["linux-e2e-shards"]),
                          ("true", "", "[1,2,3,4,5,6,7,8,9,10]"))
@@ -2653,18 +2655,23 @@ class GitPlanTests(unittest.TestCase):
         self.assertEqual(listed["linux_files"], [path.removeprefix("cli/") for path in files[:40]])
         self.assertLessEqual(listed["linux_shards"], 4)
         # The full mode passes no name on, yet every name is still checked.
-        with self.assertRaisesRegex(ValueError, re.escape("cli/e2e/a b.e2e.ts")):
+        with self.assertRaisesRegex(ValueError, "a path of other characters is not a plain file name"):
             planner.e2e_plan(files + ["cli/e2e/a b.e2e.ts"], {"linux-e2e"}, self.root, head)
 
     def test_an_e2e_file_name_outside_the_safe_set_fails_the_plan(self):
-        # Review Focus 1: the list reaches the jobs' shells through env; the plan passes on plain names alone.
+        # Review Focus 1: the list reaches the jobs' shells through env; the plan passes on plain names alone. The
+        # refusal shows the PR's path as shown() does: make merge-pr prints it too (#5281).
         for path in ("cli/e2e/a b.e2e.ts", "cli/e2e/$(x).e2e.ts", "cli/e2e/a;b.e2e.ts", "cli/e2e/'a.e2e.ts"):
             with self.subTest(path=path):
                 self.git("checkout", "-q", "--detach", self.base)
                 self.write(path)
                 self.commit()
-                with self.assertRaisesRegex(ValueError, re.escape(path)):
+                with self.assertRaisesRegex(ValueError, "a path of other characters is not a plain file name") as raised:
                     self.plan()
+                self.assertNotIn(path, str(raised.exception))
+        # A plain path the e2e form does not take is named.
+        with self.assertRaisesRegex(ValueError, re.escape("linux-e2e: cli/e2e/.a.e2e.ts is not a plain file name")):
+            planner.e2e_plan(["cli/e2e/.a.e2e.ts"], {"linux-e2e"}, self.root, self.base)
 
     def test_a_dispatch_runs_the_e2e_files_it_names(self):
         self.write("cli/e2e/a.e2e.ts")
