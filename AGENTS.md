@@ -74,7 +74,8 @@ The core is the one process every agent depends on (`cli/src/core/`). Protect it
 
 Follow [validation and release](docs/validation-and-release.md). Pick the checks before starting them; never skip a
 required check or start an extra CI run. Run the local gates PR CI does not (`npm run test:core` and the others) when you
-touch their area, and record them in the pull request. Merge with `make merge-pr`. If it refuses only because `main`
+touch their area, and record them in the pull request. Merge with `make merge-pr`, run from a clean checkout of
+`origin/main`. If it refuses only because `main`
 moved and says the direct path is clear for main's current commit, and the required checks are green on the head and
 GitHub shows the pull request mergeable with no conflict and no unresolved review conversation, merge with the command
 `make merge-pr`'s answer gives (it checks `main` just before it merges). On a conflict, integrate `main`, review the
