@@ -12,6 +12,10 @@ use crate::types::{
 /// The menu reads the account and the CLI's version again at most this often.
 const READ_EVERY_SECS: u64 = 60;
 
+/// Account reads in a round while the account is unknown: a CLI's first cold start can outlast a read's deadline, and
+/// an unknown account offers no sign-in.
+const ACCOUNT_TRIES: u32 = 4;
+
 /// The app asks for its own update at most this often: as often as the CLI's updater.
 const CHECK_EVERY_SECS: u64 = 60;
 
@@ -42,6 +46,12 @@ pub struct App {
     /// The last time an event told, for the keep-alive.
     now: u64,
     last_read: u64,
+    /// Account reads that have not answered: an empty answer asks again only when none runs, so runs never pile.
+    reading: u32,
+    /// Account reads in this round, the first included.
+    tries: u32,
+    /// An empty answer left the account unknown: the next tick asks again.
+    ask_again: bool,
     /// The app started the daemon: its first status line reads the account again, at once, as a read made while it
     /// was down may have needed it.
     read_when_up: bool,
@@ -98,6 +108,9 @@ impl App {
             awaiting_account: false,
             now,
             last_read: now,
+            reading: 0,
+            tries: 0,
+            ask_again: false,
             read_when_up: false,
             desktop_running: false,
             checked_at: None,
@@ -171,6 +184,9 @@ impl App {
                     CliState::Removed | CliState::InstallFailed => effects.push(Effect::FindCli),
                     CliState::Installing => {}
                 }
+                if std::mem::take(&mut self.ask_again) && self.state.cli == CliState::Found {
+                    self.ask(effects);
+                }
                 self.desktop_running = desktop_running;
                 // abs_diff: a clock set back checks too.
                 let due = self.checked_at.is_none_or(|at| now.abs_diff(at) >= CHECK_EVERY_SECS);
@@ -202,6 +218,8 @@ impl App {
                 self.state.signed_in = None;
                 self.state.cli_version = None;
                 self.awaiting_account = false;
+                self.reading = 0;
+                self.ask_again = false;
                 if self.window.is_some() {
                     self.show(None, effects);
                 }
@@ -250,10 +268,16 @@ impl App {
                     self.show(Some(screen_at(Screen::Install, Phase::Failed, lines)), effects);
                 }
             }
-            // A read that failed keeps the last answer.
+            // A read that failed keeps the last answer. Only a real answer chooses the first screen: unknown is not
+            // signed out.
             Event::Auth(answer) if self.state.cli == CliState::Found => {
-                self.state.signed_in = answer.or(self.state.signed_in);
-                self.first_screen(effects);
+                self.reading = self.reading.saturating_sub(1);
+                if answer.is_some() {
+                    self.state.signed_in = answer;
+                    self.first_screen(effects);
+                } else if self.state.signed_in.is_none() && self.reading == 0 {
+                    self.no_answer(effects);
+                }
             }
             Event::CliVersion(version) if self.state.cli == CliState::Found => {
                 self.state.cli_version = version.or(self.state.cli_version.take());
@@ -505,6 +529,7 @@ impl App {
         self.login = None;
         self.state.signed_in = Some(true);
         self.remember(|saved| saved.asked_sign_in = true, effects);
+        self.reading += 1;
         effects.push(Effect::ReadAuth);
         if self.showing(Screen::SignIn) {
             self.next(effects);
@@ -541,9 +566,33 @@ impl App {
         self.show(Some(self.view_of(Screen::Install)), effects);
     }
 
+    /// A new round of reads, with its own tries. The menu's minute counts from a round's start.
     fn read(&mut self, effects: &mut Vec<Effect>) {
-        effects.extend([Effect::ReadAuth, Effect::ReadVersion]);
+        self.tries = 0;
+        self.ask_again = false;
         self.last_read = self.now;
+        self.ask(effects);
+    }
+
+    fn ask(&mut self, effects: &mut Vec<Effect>) {
+        effects.extend([Effect::ReadAuth, Effect::ReadVersion]);
+        self.reading += 1;
+        self.tries += 1;
+    }
+
+    /// The account is still unknown and no read runs: the next tick asks again, while the round has tries left.
+    fn no_answer(&mut self, effects: &mut Vec<Effect>) {
+        if self.tries < ACCOUNT_TRIES {
+            self.ask_again = true;
+            let next = self.tries + 1;
+            effects.push(Effect::Log(format!("account: no answer; asking again ({next} of {ACCOUNT_TRIES})")));
+        } else {
+            effects.push(Effect::Log(format!("account: no answer after {ACCOUNT_TRIES} tries")));
+            // The install has finished: its screen gives way, as at an answer.
+            if self.showing(Screen::Install) {
+                self.next(effects);
+            }
+        }
     }
 
     /// At the account's first answer, the window shows the screen that is due. A window that shows another screen keeps
@@ -1085,6 +1134,17 @@ mod tests {
         assert!(has(&app.handle(tick(B + 65)), &Effect::ReadAuth));
         assert_eq!(shows(&answer(&mut app, false)), [shown(Screen::SignIn, Phase::Offer, &[])]);
         assert!(offers_sign_in(&app));
+    }
+
+    #[test]
+    fn the_install_screen_waits_for_the_tries_then_closes() {
+        let mut app = fresh();
+        app.handle(Event::InstallDone(Ok(())));
+        for now in [B + 5, B + 10, B + 15] {
+            assert!(shows(&app.handle(Event::Auth(None))).is_empty());
+            assert!(has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        assert_eq!(shows(&app.handle(Event::Auth(None))), [None]);
     }
 
     #[test]
