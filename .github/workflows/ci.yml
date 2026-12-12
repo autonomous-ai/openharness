@@ -1337,8 +1337,8 @@ jobs:
         with:
           name: device-app-nsis-${{ matrix.arch }}
           path: ${{ runner.temp }}/device-app
-      # Its own bound, well under the job's: a step timed out fails, so the job keeps its log and uploads below; a job
-      # timed out is cancelled and loses both (#5278). Green runs take under 4 minutes.
+      # Its own bound, well under the job's: a step timed out fails, so the upload below runs; a job timed out is
+      # cancelled, which skips it (#5278). Green runs take under 4 minutes.
       - name: End to end
         timeout-minutes: 15
         shell: pwsh
