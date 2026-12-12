@@ -1039,6 +1039,83 @@ mod tests {
         assert_eq!(reads(&removed().handle(opened(B + 120, false))), [false; 2]);
     }
 
+    /// Whether the menu offers Sign in.
+    fn offers_sign_in(app: &App) -> bool {
+        app.menu.iter().any(|item| matches!(item, MenuItem::Action(MenuAction::SignIn, _)))
+    }
+
+    #[test]
+    fn an_account_read_with_no_answer_asks_again_at_the_next_tick() {
+        let reads = |effects: &[Effect]| [Effect::ReadAuth, Effect::ReadVersion].map(|read| has(effects, &read));
+        let mut app = found();
+        let effects = app.handle(Event::Auth(None));
+        assert_eq!(logs(&effects), ["account: no answer; asking again (2 of 4)"]);
+        assert_eq!(reads(&effects), [false; 2]);
+        assert!(shows(&effects).is_empty());
+        assert_eq!(reads(&app.handle(tick(B + 5))), [true; 2]);
+        assert_eq!(reads(&app.handle(tick(B + 10))), [false; 2]);
+
+        // Unknown is not signed out: the answer that comes then still offers sign-in, once.
+        let effects = answer(&mut app, false);
+        assert_eq!(shows(&effects), [shown(Screen::SignIn, Phase::Offer, &[])]);
+        assert!(rows(&effects).contains(&"Sign in…".to_string()));
+    }
+
+    #[test]
+    fn an_account_that_never_answers_is_asked_four_times_in_all() {
+        let mut app = found();
+        let mut asked = 1;
+        for now in [B + 5, B + 10, B + 15] {
+            app.handle(Event::Auth(None));
+            asked += count(&app.handle(tick(now)), &Effect::ReadAuth);
+        }
+        assert_eq!(asked, 4);
+        let effects = app.handle(Event::Auth(None));
+        assert_eq!(logs(&effects), ["account: no answer after 4 tries"]);
+        for now in [B + 20, B + 25] {
+            assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        // Left unknown: nothing is offered on a guess.
+        assert_eq!(app.view(), None);
+        assert!(!offers_sign_in(&app));
+
+        // A later read starts its own four, and its answer still offers sign-in.
+        assert!(has(&app.handle(Event::MenuOpened { now: B + 60, desktop_installed: false }), &Effect::ReadAuth));
+        assert_eq!(logs(&app.handle(Event::Auth(None))), ["account: no answer; asking again (2 of 4)"]);
+        assert!(has(&app.handle(tick(B + 65)), &Effect::ReadAuth));
+        assert_eq!(shows(&answer(&mut app, false)), [shown(Screen::SignIn, Phase::Offer, &[])]);
+        assert!(offers_sign_in(&app));
+    }
+
+    #[test]
+    fn a_known_account_is_not_asked_again_early() {
+        let mut app = found();
+        answer(&mut app, false);
+        assert!(has(&app.handle(Event::MenuOpened { now: B + 60, desktop_installed: false }), &Effect::ReadAuth));
+        let effects = app.handle(Event::Auth(None));
+        assert!(logs(&effects).is_empty(), "{effects:?}");
+        for now in [B + 65, B + 70] {
+            assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        assert!(offers_sign_in(&app));
+    }
+
+    #[test]
+    fn no_account_read_is_asked_while_one_runs() {
+        let mut app = found();
+        for now in [B + 5, B + 10] {
+            assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        // The menu's read runs beside the first: the first's empty answer waits for it.
+        assert!(has(&app.handle(Event::MenuOpened { now: B + 60, desktop_installed: false }), &Effect::ReadAuth));
+        assert!(logs(&app.handle(Event::Auth(None))).is_empty());
+        for now in [B + 65, B + 70] {
+            assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        assert_eq!(logs(&app.handle(Event::Auth(None))), ["account: no answer; asking again (2 of 4)"]);
+        assert!(has(&app.handle(tick(B + 75)), &Effect::ReadAuth));
+    }
+
     /// Whether any effect is about Orca, which the devices service sets up on its own.
     fn of_orca(effects: &[Effect]) -> bool {
         effects.iter().any(|effect| format!("{effect:?}").to_lowercase().contains("orca"))
