@@ -98,13 +98,28 @@ def merge_base(root, main, head):
 
 
 ROOT_MAKE_FILES = {"makefile", "gnumakefile"}
+WORKFLOW_REFUSAL = ("this PR changes {path}, under .github/workflows/ or .github/actions/: its CI run defines its own "
+                    "jobs, so make merge-pr cannot check the run. It is merged by hand, gh pr merge <PR> --squash "
+                    "--match-head-commit {head}, after the two security reviews the PR names, and only then "
+                    "(docs/joining/pm.md)")
+
+
+def workflow_change(paths):
+    """The first path under a workflow or action folder in any letter case, folded as the every-suite rule folds (a
+    dotless i upper-cases to I), or None."""
+    return next((path for path in paths
+                 if any(form.startswith(planner.WORKFLOW_FOLDERS) for form in planner.folded(path))), None)
 
 
 def refuse_paths(root, main, head):
-    """Refuses, before any CI wait, a PR path the merge must not take: of the root's make files only Makefile may change
-    (once merged, make would read a GNUmakefile or makefile before Makefile, a case-insensitive checkout holds a
-    MAKEFILE as Makefile, and a folder so named replaces the file), and no path main's planner would refuse."""
+    """Refuses, before any CI wait, a PR path the merge must not take: no workflow or action (its run defines its own
+    jobs), of the root's make files only Makefile may change (once merged, make would read a GNUmakefile or makefile
+    before Makefile, a case-insensitive checkout holds a MAKEFILE as Makefile, and a folder so named replaces the file),
+    and no path main's planner would refuse."""
     paths = planner.changed_paths(root, merge_base(root, main, head), head)
+    workflow = workflow_change(paths)
+    if workflow is not None:
+        raise ValueError(WORKFLOW_REFUSAL.format(path=planner.shown(workflow), head=head))
     for path in paths:
         if path != "Makefile" and ROOT_MAKE_FILES & set(planner.folded(path.split("/", 1)[0])):
             raise ValueError(f"this PR adds a root make file ({planner.shown(path)}); only Makefile is read")
