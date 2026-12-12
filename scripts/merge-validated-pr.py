@@ -272,6 +272,8 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
 
     def checked(ready):
         source, main = preflight(client, root, number, head, base, ready=ready)
+        if main != base and not automatic:
+            raise ValueError("main moved; use automatic CI")  # only automatic PR CI may lead to a clear
         if main != base:
             record["main_moved"] = {"overlap": None, "clear": False}
             counts, paths = compare_with_main(root, head, base, main)
