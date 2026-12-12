@@ -9,21 +9,24 @@
 # Python runs only the script's own source: -I, so a scripts/json.py beside it cannot shadow a standard module, and a
 # fresh bytecode folder, removed on exit, so a committed .pyc never runs.
 ISOLATED_PYTHON = cache=$$(mktemp -d "$${TMPDIR:-/tmp}/python.XXXXXX") && trap 'rm -rf "$$cache"' EXIT INT TERM HUP && python3 -I -X pycache_prefix="$$cache"
+# The folder of this Makefile: its Python targets run the scripts beside it, never the working folder's (make -f).
+# Not abspath: make splits a path on spaces, and "./" for a Makefile in the working folder keeps a folder with spaces.
+HERE := $(dir $(lastword $(MAKEFILE_LIST)))
 
 ## validate: bounded independent checks with logs and a source/timing receipt.
 ## See docs/validation-and-release.md. ARGS="path/to/plan.json".
 validate:
-	$(ISOLATED_PYTHON) scripts/validate-change.py $(ARGS)
+	$(ISOLATED_PYTHON) "$(HERE)scripts/validate-change.py" $(ARGS)
 
 ## merge-pr: wait for required CI and verify an already-reviewed PR; add --merge to squash it. Run it from a clean
 ## checkout of origin/main. See docs/validation-and-release.md for reviewed source arguments and non-CI checks.
 merge-pr:
-	$(ISOLATED_PYTHON) scripts/merge-validated-pr.py $(ARGS)
+	$(ISOLATED_PYTHON) "$(HERE)scripts/merge-validated-pr.py" $(ARGS)
 
 ## desktop-test: bounded VM tests, host-sized workers and recorded startup recovery.
 ## ARGS="test/affected_test.dart --workers 2"; omit paths for the full VM suite.
 desktop-test:
-	$(ISOLATED_PYTHON) scripts/test-desktop.py $(ARGS)
+	$(ISOLATED_PYTHON) "$(HERE)scripts/test-desktop.py" $(ARGS)
 
 ## cli-test: typecheck + run the CLI test suite.
 cli-test:

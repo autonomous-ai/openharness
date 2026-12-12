@@ -1371,7 +1371,7 @@ def verify_reuse(root, receipt, base, evidence):
         raise ValueError(f"reused results refused: {refusal}") from None
     changed = own_shared_change(root, head, base)
     if changed:
-        raise ValueError(f"reused results refused: this PR changes {changed}, which its own CI run reads")
+        raise ValueError(f"reused results refused: this PR changes {shown(changed)}, which its own CI run reads")
     for suite, record in sorted(reused.items()):
         found = evidence.ran(record["origin_sha"], record["run_id"], record["run_attempt"], suite)
         if found["tree"] != record["origin_tree"]:
@@ -1386,7 +1386,8 @@ def verify_reuse(root, receipt, base, evidence):
         for source, target in undeclared_reads(root, suite, changed):
             hit = next((path for path in changed if covers(target, path)), None)
             if hit:
-                raise ValueError(f"reused {suite} refused: {source} reads {target}, which main changed ({hit}), "
+                raise ValueError(f"reused {suite} refused: {shown(source)} reads {shown(target)}, which main changed "
+                                 f"({shown(hit)}), "
                                  "and DEPENDS in scripts/ci-plan.py does not declare it; push a commit to run it again")
     return reused
 

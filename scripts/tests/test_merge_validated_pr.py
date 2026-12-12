@@ -269,7 +269,8 @@ class MergeTests(unittest.TestCase):
         loader, calls, trees = self.main_planner(lambda receipt: receipt["reused"])
         result = self.finish(automatic=True)
         self.assertEqual(result["status"], "merged")
-        loader.assert_called_once_with(self.root, self.base)
+        # Loaded for the paths' check before the wait, then for selection and reuse.
+        self.assertEqual([call.args for call in loader.call_args_list], [(self.root, self.base)] * 2)
         self.assertEqual(calls, [(self.head, {"mobile": record}, self.base, ("main's reader", self.client))])
         self.assert_read_in_a_tree_now_gone(trees)
         self.assertEqual(result["pr_evidence"]["reused"], {"mobile": record})
@@ -283,7 +284,7 @@ class MergeTests(unittest.TestCase):
         main = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
         result = self.finish(automatic=True)
         self.assertEqual(result["status"], "clear", result.get("error"))
-        loader.assert_called_once_with(self.root, main)
+        self.assertEqual([call.args for call in loader.call_args_list], [(self.root, main)] * 2)
         self.assertEqual(calls, [(self.head, {"mobile": record}, self.base, ("main's reader", self.client))])
         self.assert_read_in_a_tree_now_gone(trees)
 
@@ -895,7 +896,8 @@ class MergeTests(unittest.TestCase):
         self.client.actual_base = collected
         self.move_main_at_the_final_check({"docs/third.md": "y\n"}, collected)
         result = self.finish(automatic=True)
-        loader.assert_called_once_with(self.root, collected)
+        # The final main's planner is never loaded: the reuse refuses first.
+        self.assertEqual([call.args for call in loader.call_args_list], [(self.root, collected)] * 2)
         self.assertEqual(result["status"], "not_merged")
         self.assertEqual(result["error"], "main moved during the CI wait; run the helper again")
         self.assertIs(result["main_moved"]["overlap"], False)

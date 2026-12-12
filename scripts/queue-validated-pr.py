@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -99,12 +100,21 @@ def merge_base(root, main, head):
 ROOT_MAKE_FILES = {"makefile", "gnumakefile"}
 
 
-def refuse_root_make_file(root, main, head):
-    """Once merged, make would read a GNUmakefile or makefile before Makefile, and a case-insensitive checkout holds a
-    MAKEFILE as Makefile: of the root's make files only Makefile may change."""
-    for path in planner.changed_paths(root, merge_base(root, main, head), head):
-        if "/" not in path and path != "Makefile" and ROOT_MAKE_FILES & set(planner.folded(path)):
+def refuse_paths(root, main, head):
+    """Refuses, before any CI wait, a PR path the merge must not take: of the root's make files only Makefile may change
+    (once merged, make would read a GNUmakefile or makefile before Makefile, a case-insensitive checkout holds a
+    MAKEFILE as Makefile, and a folder so named replaces the file), and no path main's planner would refuse."""
+    paths = planner.changed_paths(root, merge_base(root, main, head), head)
+    for path in paths:
+        if path != "Makefile" and ROOT_MAKE_FILES & set(planner.folded(path.split("/", 1)[0])):
             raise ValueError(f"this PR adds a root make file ({planner.shown(path)}); only Makefile is read")
+    # main's planner, as selection loads it: it refuses these paths at collection, after the wait.
+    refused = getattr(planner.main_planner(root, main), "refused", None)
+    if not callable(refused):
+        raise ValueError("main's planner cannot check this PR's paths")
+    reason = refused(paths, planner.tree_paths(root, head))
+    if reason:
+        raise ValueError(reason)
 
 
 def selected_suites(root, main, head):
@@ -127,8 +137,14 @@ def require_suites(selected, ran):
 
 # git's empty tree. As the attribute source, it leaves the PR's .gitattributes naming no filter or driver.
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-# The first git that reads GIT_ATTR_SOURCE; an older one ignores it silently and runs the filters.
-ATTR_SOURCE_GIT = (2, 40)
+# The first git that reads GIT_ATTR_SOURCE (git/git 44451a2e5e, in v2.41.0); an older one ignores it silently and runs
+# the filters.
+ATTR_SOURCE_GIT = (2, 41)
+TREE_SECONDS = 120
+# What git reads from the PM's config while it makes and reads the PR's tree: no hook, no fsmonitor command (it runs
+# from the tree, so the PR could commit it), and symlinks checked out as small files holding their target, so the
+# reuse scan never follows one to /dev/zero or a FIFO.
+TREE_CONFIG = {"core.hooksPath": os.devnull, "core.fsmonitor": "false", "core.symlinks": "false"}
 
 
 def git_version():
@@ -147,30 +163,55 @@ def pr_tree(root, head):
     version = git_version()
     if version is None or version < ATTR_SOURCE_GIT:
         shown = ".".join(map(str, version)) if version else "unreadable"
-        raise ValueError("merge-pr needs git 2.40 or newer to read the PR's tree without its .gitattributes "
+        raise ValueError("merge-pr needs git 2.41 or newer to read the PR's tree without its .gitattributes "
                          f"(this git: {shown})")
-    count = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
-    guard = {"GIT_CONFIG_COUNT": str(count + 1), f"GIT_CONFIG_KEY_{count}": "core.hooksPath",
-             f"GIT_CONFIG_VALUE_{count}": os.devnull, "GIT_ATTR_SOURCE": EMPTY_TREE}
-    saved = {name: os.environ.get(name) for name in guard}
+    count = os.environ.get("GIT_CONFIG_COUNT") or "0"
+    # The guard's pairs follow the ones already set: a count that is not one would leave them unread.
+    if not re.fullmatch(r"[0-9]+", count):
+        raise ValueError("GIT_CONFIG_COUNT is not a count; unset it and run merge-pr again")
+    count = int(count)
+    guard = {"GIT_CONFIG_COUNT": str(count + len(TREE_CONFIG)), "GIT_ATTR_SOURCE": EMPTY_TREE}
+    for index, (key, value) in enumerate(TREE_CONFIG.items(), start=count):
+        guard.update({f"GIT_CONFIG_KEY_{index}": key, f"GIT_CONFIG_VALUE_{index}": value})
+    # git reads GIT_CONFIG_PARAMETERS (git -c) after the pairs: it would override the guard.
+    saved = {name: os.environ.get(name) for name in [*guard, "GIT_CONFIG_PARAMETERS"]}
     folder = tempfile.mkdtemp(prefix="merge-pr-")
-    tree, added = Path(folder) / "tree", False
+    tree, started = Path(folder) / "tree", False
     try:
+        os.environ.pop("GIT_CONFIG_PARAMETERS", None)
         os.environ.update(guard)
-        subprocess.run(["git", "worktree", "add", "--quiet", "--detach", str(tree), head], cwd=root, check=True,
-                       stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
-        added = True
+        failed = True
+        try:
+            started = True
+            # In its own process group with all it starts, killed together on a timeout, a signal or any error.
+            with subprocess.Popen(["git", "worktree", "add", "--quiet", "--detach", str(tree), head], cwd=root,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  start_new_session=True) as add:
+                try:
+                    failed = add.wait(timeout=TREE_SECONDS) != 0
+                except subprocess.TimeoutExpired:
+                    pass
+                finally:
+                    if add.returncode is None:
+                        with contextlib.suppress(ProcessLookupError, PermissionError):
+                            os.killpg(add.pid, signal.SIGKILL)
+        except (subprocess.SubprocessError, OSError):
+            pass
+        if failed:
+            # No path or arguments: the error lands in the receipt.
+            raise ValueError("the PR's tree could not be made for reuse checks")
         yield tree
     finally:
-        if added:
-            # Not git worktree prune: it would touch other entries.
+        made = tree.exists()
+        if started or made:
+            # Not git worktree prune: it would touch other entries. Twice forced: an add cut short leaves it locked.
             try:
-                failed = subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=root,
-                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=120).returncode
+                failed = subprocess.run(["git", "worktree", "remove", "--force", "--force", str(tree)], cwd=root,
+                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=TREE_SECONDS).returncode
             except (subprocess.SubprocessError, OSError):
                 failed = True
-            if failed:
-                print(f"the PR's temporary worktree {tree} could not be unregistered; git worktree prune clears it",
+            if failed and made:
+                print("a temporary worktree of the PR could not be unregistered; git worktree prune clears it",
                       file=sys.stderr)
         shutil.rmtree(folder, ignore_errors=True)
         for name, value in saved.items():
@@ -286,7 +327,7 @@ def finish(client, root, number, head, base, output, *, merge=False, wait_timeou
         main = live_main(client)
         checkout_at_main(root, main, number, head)
         subprocess.run(["git", "merge-base", "--is-ancestor", base, head], cwd=root, check=True, timeout=15)
-        refuse_root_make_file(root, main, head)
+        refuse_paths(root, main, head)
         pr = phase("preflight", lambda: state(client, number, head, branch))
         if pr["state"] != "OPEN":
             raise ValueError("PR is not open")

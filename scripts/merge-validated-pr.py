@@ -294,7 +294,7 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             if paths:
                 raise ValueError(overlap_refusal(paths))
         if not ready:
-            queue.refuse_root_make_file(root, main, head)
+            queue.refuse_paths(root, main, head)
         return source, main
 
     try:
@@ -333,9 +333,12 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
         source, final_main = phase("final_source_check", lambda: checked(True))
         if source != record["reviewed_source"]:
             raise ValueError("reviewed source changed before merge")
-        # main's planner verified reused results against the main read at collection, not the one the merge lands on.
-        if final_main != main and evidence.get("reused"):
-            raise ValueError("main moved during the CI wait; run the helper again")
+        if final_main != main:
+            # main's planner verified reused results against the main read at collection, not the one the merge lands on.
+            if evidence.get("reused"):
+                raise ValueError("main moved during the CI wait; run the helper again")
+            # The clear names this main: its planner picks the suites CI must have run, as the earlier one did.
+            queue.require_suites(queue.selected_suites(root, final_main, head)[1], evidence["suites"])
         main = final_main
         if main != base:
             # An overlap already refused inside checked(True); the person merges with a command that checks main first.
@@ -389,7 +392,15 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
     return record
 
 
+def stop(number, frame):
+    # As an exception, so every finally runs: the PR's temporary tree is removed when the terminal closes or on a kill.
+    raise SystemExit(128 + number)
+
+
 def main():
+    for name in ["SIGTERM", "SIGHUP"]:
+        if hasattr(signal, name):  # Windows has no SIGHUP
+            signal.signal(getattr(signal, name), stop)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pr", type=int)
     parser.add_argument("--run", type=int, help="legacy manual-run evidence; normally follows automatic PR CI")
@@ -410,7 +421,16 @@ def main():
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", args.repo)
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_/-]*", args.base_branch)):
         parser.error("supply positive IDs/budgets, full reviewed SHAs, and a valid repository")
-    root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel")).resolve()
+    # The checkout holding this script is the one checked against main: make runs the script beside its Makefile, so a
+    # checkout of the PR in the working folder never stands for it.
+    root = Path(__file__).resolve().parents[1]
+    try:
+        checkouts = {Path(git(where, "rev-parse", "--show-toplevel")).resolve() for where in [root, Path.cwd()]}
+    except (subprocess.SubprocessError, OSError):
+        checkouts = set()
+    if checkouts != {root}:
+        print("run make merge-pr from the checkout of origin/main that holds it", file=sys.stderr)
+        return 1
     output = args.output or root / ".harness/validation" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ") + f"-merge-{args.pr}")
     client = ci.Client(args.repo, time.monotonic() + args.timeout)
     # Ordinary merges use automatic PR CI directly. Respect an actual queue

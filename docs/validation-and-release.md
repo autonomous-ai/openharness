@@ -196,8 +196,9 @@ The `ci/required` receipt lists each reused component with its run id, attempt, 
 tested commit and tree, and the reason. The run summary also says why each other
 component ran again. `make merge-pr` loads the planner from main's tree (main's current
 commit, which contains the reviewed base), and uses it to re-derive every reuse from Git and from the runs it names. In a
-temporary worktree of the PR head, made and read with no hook and no filter or driver the PR's `.gitattributes` names,
-and removed after, it also scans the reused component's sources for reads `DEPENDS` is
+temporary worktree of the PR head, made and read with no hook, no fsmonitor, symlinks checked out as plain files and no
+filter or driver the PR's `.gitattributes` names (this needs git 2.41 or newer), and removed on every exit, a closed
+terminal or a kill included, it also scans the reused component's sources for reads `DEPENDS` is
 missing: relative paths (`../backend/...`) and quoted paths from the repository root
 (`ROOT / 'cli/src/cable/serial.ts'`), outside comments. A path that could name a file inside
 the component and also a real path elsewhere counts as a read of both, so a look-alike file
@@ -208,13 +209,15 @@ declared by hand. It refuses to merge on any mismatch, or when main's copy canno
 To run everything again, push a commit to the PR.
 
 `make merge-pr` itself runs from a clean checkout of `origin/main`'s current commit, never
-the PR head: no file of the PR runs. Its `clear` answer gives the merge command. A change
+the PR head: no file of the PR runs. make runs the scripts beside its own `Makefile`, and the helper refuses a working
+folder outside the checkout that holds it. Before the CI wait it also refuses a path main's
+planner would refuse (not plain ASCII, case twins). Its `clear` answer gives the merge command. A change
 to one of these files, in any letter case (on a case-insensitive checkout an added
 `scripts/Merge-validated-pr.py` overwrites main's file once merged), needs two independent
 security reviews before it merges, since once merged it becomes the code `make merge-pr`
 runs: the root `Makefile` (`Makefile: ;` stops make from remaking it from any other file;
 `make merge-pr` refuses a PR that adds a `GNUmakefile`, `makefile` or `MAKEFILE`, which
-make or a case-insensitive checkout would read instead), and the five scripts
+make or a case-insensitive checkout would read instead, or a folder named as any of them or `Makefile`), and the five scripts
 `make merge-pr` loads, `scripts/merge-validated-pr.py`, `queue-validated-pr.py`,
 `record-ci-validation.py`, `ci-plan.py` and `local-checks.py`.
 
@@ -744,7 +747,8 @@ contains (their merge base). A file changed on both sides, a deletion on one
 counting, refuses at once, before the CI wait: the helper names the files, and the
 way on is **Update branch**, whose CI reruns the affected checks and reuses the rest
 ([Reuse after Update branch](#reuse-after-update-branch)). With none, it still waits
-for and verifies CI, the suites main's planner selects among them, reads `main` and the PR's mergeability again and only then
+for and verifies CI, the suites main's planner selects among them, reads `main` and the PR's mergeability again (a
+`main` that moved meanwhile has its own planner select the suites too) and only then
 answers `clear` for the `main` commit it names (the status line `clear: <path>`, and
 `status` in the receipt); it makes no merge itself. GitHub must report the PR `clean`.
 Then run the command the answer gives: it checks `main` just before it merges with
