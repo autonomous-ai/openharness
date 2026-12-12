@@ -248,7 +248,7 @@ class DesktopProcessTests(unittest.TestCase):
         command = [sys.executable, driver_path]
         if clock_waits_for_call:
             command = [sys.executable, "-I", "-c", CLOCK_WAITS_FOR_CALL, str(self.root / ".harness" / "calls.jsonl"), driver_path]
-        result = subprocess.run([*command,"--flutter", str(self.flutter), "--timeout", "10", *extra],
+        result = subprocess.run([*command, "--flutter", str(self.flutter), "--timeout", "10", *extra],
                                 cwd=self.root, capture_output=True, text=True, timeout=20)
         receipts = sorted((self.root / ".harness" / "validation").glob("*/receipt.json"))
         receipt = json.loads(receipts[-1].read_text()) if receipts else None
