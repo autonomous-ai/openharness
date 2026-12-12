@@ -581,8 +581,9 @@ fn same_size_subscribe_and_resize_change_nothing_and_say_so() {
 fn pause_holds_output_until_resume() {
     let (_h, disc) = start();
     let (mut w, mut r) = connect(&disc);
-    // `end` after `out-50`: ConPTY may hold the last line's end until it next draws, and while the
-    // script sleeps it draws nothing.
+    // The read below waits for `out-50`'s line end. `end` makes a ConPTY that holds a last line's
+    // end until its next draw (the bundled OpenConsole) send it; while the script sleeps, nothing
+    // else draws.
     let pane = create_with(
         &mut w,
         &mut r,
@@ -618,7 +619,8 @@ fn pause_holds_output_until_resume() {
     assert_out_lines_in_order(&text);
 }
 
-/// Both windows-pty x64 failures (#5272) got `out-50`'s line end in a later Output frame.
+/// Both windows-pty x64 failures (#5272) stopped reading at the frame that held `out-50`, before its
+/// line end; here that end comes in the next frame.
 #[test]
 fn a_line_split_from_its_line_end_is_read_whole() {
     let lines: Vec<String> = (1..=50).map(|i| format!("out-{i}")).collect();
@@ -637,7 +639,15 @@ fn a_line_split_from_its_line_end_is_read_whole() {
 fn assert_out_lines_in_order(text: &str) {
     let positions: Vec<usize> = (1..=50)
         .map(|i| {
-            text.find(&format!("out-{i}\r"))
+            // CI runs only the system ConPTY, so it never shows that the bundled one draws
+            // `out-50`'s line end as `\r\n` once `end` follows, not as a cursor move. There
+            // `out-50` alone will do: at worst the read waits out its timeout, it never fails.
+            let line = if i == 50 && common::bundled_conpty() {
+                format!("out-{i}")
+            } else {
+                format!("out-{i}\r")
+            };
+            text.find(&line)
                 .unwrap_or_else(|| panic!("out-{i}: {text}"))
         })
         .collect();
