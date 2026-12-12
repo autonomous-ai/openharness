@@ -210,7 +210,8 @@ the component and also a real path elsewhere counts as a read of both, so a look
 cannot hide a read; every path main changed, deleted ones included, counts as existing, so a
 read of a deleted file is still a read. Strings that only look like paths (test data, scripts
 run by hand) are listed with a reason in `NOT_READS`; a path built from parts must be
-declared by hand. It refuses to merge on any mismatch, or when main's copy cannot verify reuse.
+declared by hand. It refuses to merge on any mismatch, when main's copy cannot verify reuse, or when GitHub's record
+of the run a reuse rests on falls short of main's plan ([the run check](#merge-an-already-reviewed-pr)).
 To run everything again, push a commit to the PR.
 
 `make merge-pr` itself runs from a clean checkout of `origin/main`'s current commit, never
@@ -765,7 +766,12 @@ artifacts are kept 7 days; a run whose artifacts expired is refused. The local c
 mapped with the head's core lists (the ones CI's checkout read), need their receipts in the PR body as GitHub holds it
 now, read with main's code as `process-checks` reads them (the one block the rendered page shows, at its top level);
 the run's receipt's copy is not read. A merge group's run is held to `plan` and `process-checks`. A refusal names
-what main's plan needs; the way on is **Update branch** and a merge once CI is green on the new head.
+what main's plan needs; the way on is **Update branch** and a merge once CI is green on the new head. The earlier run
+a reused suite rests on, as main's planner accepted it, is held the same way to main's plan for that suite over its
+own head's diff from `main` (their merge base): its jobs in GitHub's record of that run and attempt, and within the
+suite its rows and `linux-e2e` files. Its receipt is its PR's word too. Its refusal names the suite and that run, and
+the way on is a commit pushed to the PR, whose CI reuses nothing: after **Update branch** CI would reuse that run
+again (its receipt is kept 14 days, its shard artifacts 7).
 
 A merge queue is not a prerequisite for merging or releasing. Do not add `--queue`
 to ordinary commands or stop an authorized merge to request queue setup. If GitHub

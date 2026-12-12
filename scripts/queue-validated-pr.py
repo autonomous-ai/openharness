@@ -150,11 +150,21 @@ def selected_suites(root, main, head):
 
 # Every refusal of a PR's run check ends here: the new head's run follows main's plan.
 WAY_ON = "press Update branch and merge once CI is green on the new head"
+# But for the earlier run a reused suite rests on: after Update branch CI would reuse that run again, and a commit pushed
+# by hand reuses nothing.
+REUSE_WAY_ON = "push a commit to run it again"
+
+
+class Refusal(ValueError):
+    """A refusal of the run check (refusal()). Its text is its words without the way on: a reused suite's earlier run
+    has another (check_reused_run)."""
 
 
 def refusal(run, text):
     """A refusal of the run check, with the way on but for a merge group's run: that is of a PR that has merged."""
-    return ValueError(text if run.get("event") == "merge_group" else f"{text}: {WAY_ON}")
+    error = Refusal(text if run.get("event") == "merge_group" else f"{text}: {WAY_ON}")
+    error.text = text
+    return error
 
 
 def require_suites(run, selected, ran):
@@ -340,6 +350,41 @@ def head_core(root, head, checks):
     return checks.core_paths(texts)
 
 
+def check_suites(client, run, mains_planner, running, reused, paths, present, root):
+    """GitHub's record of run against main's plan for a diff (paths; present: those it adds or modifies): plan, the
+    process checks and the jobs of the suites it ran (running) passed, a reused suite's did not run again, and within
+    the suites the rows and linux-e2e files main's plan asks for ran. Returns the counts."""
+    head = run["head_sha"]
+    e2e = mains_planner.e2e_plan(paths, running, root, head, present)
+    required = required_jobs(mains_planner, running) | ({"device-app-build"} if e2e["device_app_builds"] else set())
+    skipped = set().union(*(mains_planner.JOBS[suite] for suite in reused))
+    jobs = run_jobs(client, run)
+    require_jobs(run, jobs, required, skipped)
+    rows = require_rows(run, jobs, e2e, max(mains_planner.LINUX_E2E_RUNNERS, mains_planner.LINUX_E2E_FULL_SHARDS))
+    # The files main's plan selects, and for the full suite every head file main runs on Linux: the PR's planner and
+    # Vitest config shape that run, so its shard count alone says nothing of its files.
+    linux_files = sorted({*e2e["linux_files"],
+                          *(linux_full_files(root, head, mains_planner) if e2e["linux_full"] else ())})
+    files = require_linux_files(client, run, e2e, rows["linux_shards"],
+                                mains_planner.LINUX_E2E_CANARY.removeprefix("cli/"), linux_files)
+    return dict(jobs=len(jobs), required_jobs=len(required), reused_jobs=len(skipped), **rows, **files)
+
+
+def check_reused_run(client, run, suite, mains_planner, root, main):
+    """GitHub's record of run, the earlier run a reused suite rests on, held for that suite to main's plan for its head's
+    own diff from main (their merge base), as check_pr_run holds the run it merges: its receipt is its PR's word too
+    (#5281). Returns the counts; a refusal names the suite and the run."""
+    head = run["head_sha"]
+    paths, present, _, _ = mains_planner.pr_selection(root, merge_base(root, main, head), head)
+    try:
+        counts = check_suites(client, run, mains_planner, {suite}, (), paths, present, root)
+    except Refusal as error:
+        raise ValueError(f"reused {suite} refused: {error.text}; {REUSE_WAY_ON}") from None
+    # Last, after every read of the run, as for the run it merges.
+    ci.same_run(client, run)
+    return counts
+
+
 def pr_page(client, number, checks):
     """The PR's body and the page GitHub renders from it, as GitHub holds them now, read as CI's process checks read
     them (checks: main's local-checks.py), within the client's deadline. GitHub's answer is at most 1 MiB, as there."""
@@ -367,19 +412,7 @@ def check_pr_run(client, run, mains_planner, selection, root, receipt, number):
                                                  repository=client.repository, head=head))
     selected = require_suites(run, suites, receipt["suites"])
     reused = receipt.get("reused") or {}
-    running = set(suites) - set(reused)
-    e2e = mains_planner.e2e_plan(paths, running, root, head, present)
-    required = required_jobs(mains_planner, running) | ({"device-app-build"} if e2e["device_app_builds"] else set())
-    skipped = set().union(*(mains_planner.JOBS[suite] for suite in reused))
-    jobs = run_jobs(client, run)
-    require_jobs(run, jobs, required, skipped)
-    rows = require_rows(run, jobs, e2e, max(mains_planner.LINUX_E2E_RUNNERS, mains_planner.LINUX_E2E_FULL_SHARDS))
-    # The files main's plan selects, and for the full suite every head file main runs on Linux: the PR's planner and
-    # Vitest config shape that run, so its shard count alone says nothing of its files.
-    linux_files = sorted({*e2e["linux_files"],
-                          *(linux_full_files(root, head, mains_planner) if e2e["linux_full"] else ())})
-    files = require_linux_files(client, run, e2e, rows["linux_shards"],
-                                mains_planner.LINUX_E2E_CANARY.removeprefix("cli/"), linux_files)
+    counts = check_suites(client, run, mains_planner, set(suites) - set(reused), reused, paths, present, root)
     local = []
     # A merge group's run has no diff and no local receipts.
     if paths:
@@ -399,8 +432,7 @@ def check_pr_run(client, run, mains_planner, selection, root, receipt, number):
                 raise refusal(run, f"{error} Main's local checks need them for this PR's diff") from None
     # Last, after every read of the run: a rerun or an update since would pair this record with other verdicts.
     ci.same_run(client, run)
-    return selected, dict(jobs=len(jobs), required_jobs=len(required), reused_jobs=len(skipped), **rows, **files,
-                          local_checks=len(local))
+    return selected, dict(**counts, local_checks=len(local))
 
 
 # git's empty tree. As the attribute source, it leaves the PR's .gitattributes naming no filter or driver.
@@ -508,8 +540,9 @@ def gate_evidence(client, run, output, root=None, base=None, main=None, number=N
     receipt, artifact, archive = planner.read_receipt(client, run)
     reused = receipt.get("reused") or {}
     if run.get("event") == "pull_request":
-        # PR CI ran the PR's own planner. main's copy picks the suites, checks the run and re-derives any reuse. It
-        # loads from main's live commit when the caller read it (it contains base), else from the reviewed base.
+        # PR CI ran the PR's own planner. main's copy picks the suites, checks the run, re-derives any reuse and checks
+        # the runs it rests on. It loads from main's live commit when the caller read it (it contains base), else from
+        # the reviewed base.
         if root is None or base is None or number is None:
             raise ValueError("a PR run is verified only with main's checkout, the reviewed base and the PR's number")
         # The run took its workflows from the merge it tested: only this PR's merge into main ran main's jobs.
@@ -524,16 +557,22 @@ def gate_evidence(client, run, output, root=None, base=None, main=None, number=N
         # A merge group selects no suites (make_plan): its run is held to the plan and the process checks.
         mains_planner, selection = planner, ([], set(), set(), {})
     selected, run_check = check_pr_run(client, run, mains_planner, selection, root, receipt, number)
+    reuse_check = {}
     if reused:
+        evidence = mains_planner.GitHubEvidence(client, root, main or base)
         with pr_tree(root, receipt["source_sha"]) as tree:
-            mains_planner.verify_reuse(tree, receipt, base, mains_planner.GitHubEvidence(client, root, main or base))
+            verified = mains_planner.verify_reuse(tree, receipt, base, evidence)
+        # Each run main's planner accepted, as its reader holds it: the reuse rests on that run's receipt.
+        for suite, record in sorted(verified.items()):
+            earlier = evidence.gate(record["origin_sha"], record["run_id"], record["run_attempt"])[0]
+            reuse_check[suite] = check_reused_run(client, earlier, suite, mains_planner, root, main or base)
     output.mkdir(parents=True, exist_ok=True)
     (output / "ci-required.zip").write_bytes(archive)
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     return dict(run_id=run["id"], run_attempt=run["run_attempt"], url=run["html_url"],
                 source_sha=receipt["source_sha"], source_tree=receipt["source_tree"],
                 suites=receipt["suites"], reused=reused, selection=selected, run_check=run_check,
-                artifact_id=artifact["id"],
+                reuse_check=reuse_check, artifact_id=artifact["id"],
                 artifact_digest=artifact["digest"])
 
 
