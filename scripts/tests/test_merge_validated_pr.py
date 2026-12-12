@@ -750,8 +750,9 @@ class MergeTests(unittest.TestCase):
         args, kwargs = run.call_args
         self.assertEqual(args[0], ["git", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
                                    "--no-auto-maintenance", "origin", main])
-        self.assertEqual((kwargs["cwd"], kwargs["timeout"], kwargs["stdin"], kwargs["check"]),
-                         (self.root, 60, subprocess.DEVNULL, True))
+        # A new session has no terminal: ssh or an askpass fails at once rather than prompting or outliving the timeout.
+        self.assertEqual((kwargs["cwd"], kwargs["timeout"], kwargs["stdin"], kwargs["check"], kwargs.get("start_new_session")),
+                         (self.root, 60, subprocess.DEVNULL, True, True))
         self.assertEqual((kwargs["env"]["GIT_TERMINAL_PROMPT"], kwargs["env"].get("GCM_INTERACTIVE")), ("0", "never"))
 
     def test_main_the_helper_cannot_read_or_that_was_rewritten_is_refused_without_clear(self):
