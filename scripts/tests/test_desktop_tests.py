@@ -329,7 +329,10 @@ class DesktopProcessTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(len(calls), 1)
         self.assertEqual(receipt["checks"][0]["status"], "timeout")
-        self.assertLess(receipt["duration_seconds"], 5)
+        # What the driver granted, not wall time: the run's duration also counts the
+        # source and toolchain checks after the timeout, which a loaded machine slows.
+        self.assertEqual(len(receipt["checks"]), 1)
+        self.assertLessEqual(receipt["checks"][0]["timeout_seconds"], 1)
 
 
     def test_a_shard_out_of_time_names_the_files_it_did_not_reach(self):
