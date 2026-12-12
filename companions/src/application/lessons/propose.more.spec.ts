@@ -6,7 +6,7 @@
  * (without git unless a test says so), a recording voice, a fake clock.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BORROW_EVERY_MS, type BorrowPass } from '../../memory/lessons/borrow.js'
@@ -20,6 +20,7 @@ import { projectHash, type Lesson, type Provenance, type Signal } from '../../me
 import type { LessonUsage } from '../../memory/lessons/usage.js'
 import { DIALOG_MAX, type DaemonSay } from '../../companion/protocol.js'
 import type { ExportDestination } from '../../companion/rules.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 let dir: string
 let ws: string
@@ -29,7 +30,7 @@ beforeEach(() => {
   mkdirSync(ws, { recursive: true })
   vi.useFakeTimers({ now: Date.UTC(2026, 9, 3, 15, 0) })
 })
-afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { vi.useRealTimers(); removeRootSync(dir) })
 
 const from = (engine = 'claude', agentId = 'a1'): Provenance => ({ engine, machine: 'desk', agentId, session: 's', turn: 1, project: projectHash(ws), at: Date.now() })
 function signal(key: string, patch: Partial<Signal> = {}): Signal {

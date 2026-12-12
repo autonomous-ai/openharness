@@ -17,6 +17,7 @@ import type { InstalledDsh } from '../../../../cli/src/dsh/installed.js'
 import { LESSONS_BEGIN, LESSONS_END, LESSONS_MARK, NOTES_EXCLUDE, findProject, noteFile, notesPath, publishNote, runtimeLessons, unpublishNote, withdrawSkill } from './publish.js'
 import { LessonStore, type LessonRecord } from './store.js'
 import { projectHash, type Lesson, type Signal } from './types.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 function prepareHarnessLaunch(...args: [...Parameters<typeof prepare>, lessons?: RuntimeLessons | null]) {
   const [dsh, workspace, engine, key, account, sourceKey, lessons] = args
@@ -39,7 +40,7 @@ beforeEach(() => {
   let n = 0
   store = new LessonStore({ root: join(home, '.harness', 'lessons'), now: () => Date.UTC(2026, 9, 3), newId: () => `abc${++n}`, env: { PATH: process.env.PATH } })
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => removeRootSync(dir))
 
 const signal = (project: string | null, key: string): Signal => ({
   kind: 'repeat-steps', key, project, projectName: 'api', at: 1,

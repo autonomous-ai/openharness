@@ -12,6 +12,7 @@ import {
   BORROW_MAX_FILE_BYTES, LessonBorrower, borrowSignal, hermesProvenance, parseFrontmatter, readClaudeMemory, readCodexMemories, readHermesSkills, mangleClaudeProjectDir } from './borrow.js'
 import { LessonStore } from './store.js'
 import { projectHash } from './types.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 const DAY = 24 * 60 * 60_000
 const NOW = Date.UTC(2026, 9, 3, 15, 0)
@@ -34,7 +35,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   for (const path of locked.splice(0)) chmodSync(path, 0o755)
-  rmSync(dir, { recursive: true, force: true })
+  removeRootSync(dir)
 })
 
 function write(path: string, text: string, ageDays = 1): void {
