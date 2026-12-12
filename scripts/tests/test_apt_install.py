@@ -417,37 +417,32 @@ INLINE_APT = re.compile(
     r"\b(apt-get|apt)(\s+(-o\s+\S+|-\S+))*\s+(update|install|upgrade|full-upgrade|dist-upgrade|remove|purge)\b"
     r"|\badd-apt-repository\b"
 )
-LOCAL_USES = re.compile(r"""uses:\s*["']?\./\.github/(workflows/[A-Za-z0-9_.-]+\.ya?ml|actions/[A-Za-z0-9_.-]+)""")
 
 
-def ci_tree():
-    """ci.yml, the reusable workflows it calls and every local action they use, followed through actions too."""
-    queue = [ROOT / ".github/workflows/ci.yml"]
-    files = []
-    while queue:
-        path = queue.pop(0)
-        if path in files:
-            continue
-        files.append(path)
-        for used in LOCAL_USES.findall(path.read_text()):
-            if used.startswith("workflows/"):
-                queue.append(ROOT / ".github" / used)
-                continue
-            found = [ROOT / ".github" / used / name for name in ("action.yml", "action.yaml")]
-            found = [action for action in found if action.exists()]
-            assert len(found) == 1, f"{path.relative_to(ROOT)} uses ./.github/{used}, which has no one action file"
-            queue.append(found[0])
-    return files
+def maintained_workflows_and_actions():
+    """Every workflow and action but Harness OS's (os.yml, os-*.yml, vm-tools), which is no longer maintained."""
+    workflows = [
+        path for path in sorted((ROOT / ".github/workflows").glob("*.y*ml"))
+        if path.suffix in (".yml", ".yaml") and not path.name.startswith("os")
+    ]
+    actions = [
+        path for path in sorted((ROOT / ".github/actions").glob("*/action.y*ml"))
+        if path.suffix in (".yml", ".yaml") and path.parent.name != "vm-tools"
+    ]
+    return workflows + actions
 
 
 class OneInstallScriptTests(unittest.TestCase):
-    """ci.yml's Linux jobs install from apt one way: apt-install.sh's retries and dropped sources hold for each."""
+    """Every maintained workflow and action installs from apt one way: apt-install.sh's retries and dropped sources hold
+    for each."""
 
-    def test_ci_and_the_workflows_and_actions_it_uses_install_from_apt_only_through_apt_install_sh(self):
-        files = ci_tree()
+    def test_every_maintained_workflow_and_action_installs_from_apt_only_through_apt_install_sh(self):
+        files = maintained_workflows_and_actions()
         read = {str(path.relative_to(ROOT)) for path in files}
-        self.assertIn(".github/workflows/cli-e2e-dial-hosts.yml", read)
+        self.assertIn(".github/workflows/ci.yml", read)
         self.assertIn(".github/actions/cli-e2e-setup/action.yml", read)
+        self.assertNotIn(".github/workflows/os.yml", read)
+        self.assertNotIn(".github/actions/vm-tools/action.yml", read)
         own_apt = [
             f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
             for path in files
