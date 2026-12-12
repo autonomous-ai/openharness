@@ -395,10 +395,26 @@ class MergeTests(unittest.TestCase):
 
     def test_live_main_movement_is_detected_even_when_pr_base_snapshot_is_stale(self):
         main = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
-        result = self.finish()
+        result = self.finish(automatic=True)
         self.assertEqual(result["status"], "clear")
         self.assertIn("main moved", result["error"])
         self.assertIn(f"clear for main {main}", result["error"])
+        self.assertEqual(self.client.writes, [])
+
+    def test_legacy_ci_evidence_never_clears_a_moved_main(self):
+        # Only automatic PR CI may lead to a clear; legacy --run/--scope evidence is refused once main moved.
+        self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        result = self.finish()
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["error"], "main moved; use automatic CI")
+        self.assertEqual((self.client.run_reads, self.client.writes), (0, []))  # before any CI wait
+        self.output = self.output.with_name("legacy-final")
+        self.client = FakeClient(self)
+        self.move_main_at_the_final_check({"docs/other.md": "x\n"}, self.base)
+        result = self.finish()
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["error"], "main moved; use automatic CI")
+        self.assertGreater(self.client.run_reads, 0)
         self.assertEqual(self.client.writes, [])
 
     def test_main_that_changed_a_file_the_pr_changed_is_refused_before_ci_naming_it(self):
@@ -870,7 +886,7 @@ class MergeTests(unittest.TestCase):
             return original(*args, **kwargs)
 
         self.patch(merger, "preflight", side_effect=moved)
-        result = self.finish()
+        result = self.finish(automatic=True)
         self.assertEqual(result["status"], "clear")
         self.assertIn("main moved", result["error"])
         self.assertIn(f"clear for main {self.client.actual_base}", result["error"])
