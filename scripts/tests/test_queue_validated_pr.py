@@ -25,8 +25,10 @@ GIT = queue.git_version() or (0, 0)
 # A real pr_tree reads the PR's files with GIT_ATTR_SOURCE, which an older git refuses.
 needs_attr_source = unittest.skipIf(GIT < queue.ATTR_SOURCE_GIT, "needs git 2.41 or newer: GIT_ATTR_SOURCE")
 WAY_ON = "press Update branch and merge once CI is green on the new head"
-# The run check's counts of rows within the suites, for a run that runs none of windows-e2e, Device builds or linux-e2e.
-NO_ROWS = dict(arm64_jobs=0, build_rows=0, linux_shards=0, linux_files=0, shard_artifacts=0)
+# The run check's counts of rows within the suites and of local checks, for a run that runs none of windows-e2e, Device
+# builds or linux-e2e, of a diff that needs no local check.
+NO_ROWS = dict(arm64_jobs=0, build_rows=0, linux_shards=0, linux_files=0, shard_artifacts=0, local_checks=0)
+CORE_LISTS = queue.planner.local_checks.CORE_LISTS
 # Where linux-e2e's Vitest runs on GitHub's runner for the fixture's owner/repo, and main's canary, cli/-relative.
 LINUX_E2E_ROOT = "/home/runner/work/repo/repo/cli"
 CANARY = "e2e/twoAccounts.spike.e2e.ts"
@@ -52,7 +54,8 @@ class PRFixture(unittest.TestCase):
         self.git("config", "user.email", "fixture@example.test")
         self.git("config", "user.name", "Fixture")
         (self.root / "source.txt").write_text("base")
-        for path, text in self.BASE_FILES.items():
+        # main's local checks read the core lists from the head.
+        for path, text in {**dict.fromkeys(CORE_LISTS, ""), **self.BASE_FILES}.items():
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text)
         self.git("add", ".")
@@ -648,15 +651,17 @@ WINDOWS_ARM64 = (
 
 class RunCheckTests(PRFixture):
     """Within the suites main's plan runs: windows-e2e's arm64 leg, the Device builds and linux-e2e's shards."""
-    # linux-e2e's timing hints: one runner's time for each of the PR's three files, so main plans three shards.
+    # linux-e2e's timing hints: one runner's time for each of the PR's three files, so main plans three shards. The
+    # core lists name x/y.ts, which the real checkout's do not.
     BASE_FILES = {"cli/ci-e2e-durations.json": json.dumps(dict(defaultDurationMs=1000, durationMs={
-        f"e2e/{name}.e2e.ts": 600_000 for name in ("bar", "baz", "foo")}))}
+        f"e2e/{name}.e2e.ts": 600_000 for name in ("bar", "baz", "foo")})), CORE_LISTS[0]: "# core\nx/y.ts\n"}
 
-    def run_with(self, name, record, files=None, cases=None, change=None):
+    def run_with(self, name, record, files=None, cases=None, change=None, local=None):
         """make merge-pr's answer for a run of every suite main selects for the diff, whose jobs passed in the rows
         main's plan asks for (windows-e2e's legs, the Device builds, linux-e2e's shards) but for record's conclusions
         (None: no such job). Its linux-e2e shards ran files (cli/-relative; by default main's, or in the full suite ten
-        with the canary), each case passing but for cases' statuses; change(members) may then alter the artifacts."""
+        with the canary), each case passing but for cases' statuses; change(members) may then alter the artifacts.
+        Its receipt holds the local receipts local, when given."""
         paths, present, suites, _ = queue.planner.pr_selection(self.root, self.base, self.head)
         e2e = queue.planner.e2e_plan(paths, suites, self.root, self.head, present)
         rows = {f"device-app-build ({build['bundle']}, {build['arch']})": "success"
@@ -666,6 +671,8 @@ class RunCheckTests(PRFixture):
             rows.update(dict.fromkeys(WINDOWS_X64 + WINDOWS_ARM64 * e2e["windows_arm64"], "success"))
         self.client = FakeClient(self)
         self.ran(suites, {"windows-e2e": None, "linux-e2e": None, **rows, **record})
+        if local is not None:
+            self.client.receipt_patch["local_receipts"] = local
         shards = max((int(row[1]) for job in self.client.jobs[123]
                       if (row := re.fullmatch(r"linux-e2e \(([1-9][0-9]?)\)", job["name"]))), default=0)
         if files is None:
@@ -895,8 +902,84 @@ class RunCheckTests(PRFixture):
         self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
         run_check = result["pr_evidence"]["run_check"]
         self.assertEqual({key: run_check[key] for key in NO_ROWS},
-                         dict(arm64_jobs=2, build_rows=4, linux_shards=1, linux_files=1, shard_artifacts=1))
+                         dict(arm64_jobs=2, build_rows=4, linux_shards=1, linux_files=1, shard_artifacts=1,
+                              local_checks=0))
         self.assertEqual(self.client.downloads, [1001])
+
+    def test_shard_members_that_cannot_be_stored_are_refused_without_a_temp_path(self):
+        # A full disk or a folder without write permission: the OSError names the temporary folder.
+        self.pr_e2e_files("bar", "baz", "foo")
+        made, real = [], tempfile.TemporaryDirectory
+
+        def recorded(**kwargs):
+            folder = real(**kwargs)
+            made.append(folder.name)
+            return folder
+
+        def unmade(**kwargs):
+            if kwargs.get("prefix") == "merge-pr-shards-":
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), f"{tempfile.gettempdir()}/merge-pr-shards-x")
+            return real(**kwargs)
+
+        def full(path, data):
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(path))
+
+        unstored = "run 123's linux-e2e shard artifacts could not be stored in a temporary folder"
+        with mock.patch.object(queue.tempfile, "TemporaryDirectory", side_effect=recorded), \
+                mock.patch.object(queue.Path, "write_bytes", autospec=True, side_effect=full):
+            result = self.run_with("unwritten", {})
+        self.assertRefused(result, unstored)
+        self.assertEqual(len(made), 1)
+        self.assertFalse(Path(made[0]).exists())
+        self.assertNotIn(made[0], json.dumps(result))
+        with mock.patch.object(queue.tempfile, "TemporaryDirectory", side_effect=unmade):
+            result = self.run_with("unmade", {})
+        self.assertRefused(result, unstored)
+        self.assertNotIn("merge-pr-shards-", json.dumps(result))
+
+    @staticmethod
+    def core_receipt(head):
+        """A passed cli-core receipt at head, as local-checks.py --run prints it."""
+        return dict(check="cli-core", command="npm run test:core", cwd="cli", head=head, status="passed", passed=5,
+                    platform="macos")
+
+    def test_main_requires_cli_core_from_the_heads_core_list_and_the_receipt_lacks_it_or_names_another_head(self):
+        self.pr_commit("cli/src/x/y.ts", "x\n")
+        missing = ("Missing or invalid local check receipts: cli-core. Run python3 scripts/local-checks.py --run on the "
+                   "tested commit and paste its output into the PR body. main's local checks need them for this PR's "
+                   "diff")
+        for index, local in enumerate([[], [self.core_receipt("e" * 40)]]):
+            with self.subTest(local=local):
+                self.assertRefused(self.run_with(f"local-{index}", {}, local=local), missing)
+        result = self.run_with("local", {}, local=[self.core_receipt(self.head)])
+        self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+        self.assertEqual(result["pr_evidence"]["run_check"]["local_checks"], 1)
+
+    def test_the_core_lists_are_read_from_the_head_never_beside_mains_planner(self):
+        # Beside the real planner the lists do not name x/y.ts: read there, the diff would need no local check.
+        self.pr_commit("cli/src/x/y.ts", "x\n")
+        with mock.patch.object(queue.planner.local_checks, "core_files", side_effect=AssertionError("read beside")):
+            result = self.run_with("head", {}, local=[self.core_receipt(self.head)])
+        self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+        self.assertEqual(result["pr_evidence"]["run_check"]["local_checks"], 1)
+
+    def test_a_head_without_the_core_lists_or_with_a_linked_one_is_refused(self):
+        # A link's blob is its target's name, where CI's checkout of the head reads the target.
+        reviewed, target = self.head, Path(self.tmp.name) / "target"
+        for name, other in zip(CORE_LISTS, reversed(CORE_LISTS)):
+            for linked in (False, True):
+                with self.subTest(name=name, linked=linked):
+                    self.git("checkout", "-q", "--detach", reviewed)
+                    self.git("rm", "-q", "--", name)
+                    if linked:
+                        target.write_text(Path(other).name)
+                        blob = self.git("hash-object", "-w", str(target))
+                        self.git("update-index", "--add", "--cacheinfo", f"120000,{blob},{name}")
+                    self.git("commit", "-qm", "pr")
+                    self.head = self.git("rev-parse", "HEAD")
+                    self.git("checkout", "-q", "-f", "--detach", self.base)
+                    result = self.run_with(f"lists-{Path(name).stem}-{linked}", {})
+                    self.assertRefused(result, f"this PR's head has no {name} file main's local checks can read")
 
     def test_the_windows_arm64_leg_holds_arm64_in_its_job_names(self):
         # The arm64 check reads windows-e2e's job names: only the arm64 leg's hold arm64, and windows-e2e and dial-hosts
