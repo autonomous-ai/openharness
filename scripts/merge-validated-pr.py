@@ -95,7 +95,8 @@ def fetched(root, main):
 
 
 def fold(path):
-    return unicodedata.normalize("NFC", path).casefold()
+    # Unicode's canonical caseless match: casefold can undo a normal form, so normalize before and after.
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", path).casefold())
 
 
 def compare_with_main(root, head, base, main):
