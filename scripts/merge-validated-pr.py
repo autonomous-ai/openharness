@@ -54,16 +54,14 @@ def preflight(client, root, number, head, base, ready=False):
     if git(root, "rev-parse", "HEAD") != head or git(root, "status", "--porcelain", "--untracked-files=normal"):
         raise ValueError("the local checkout must remain clean at the reviewed head")
     git(root, "merge-base", "--is-ancestor", base, head)
-    # No merge unless GitHub reports the PR merge-ready at the final check, after CI: while CI runs it reports the PR
-    # blocked. On a moved main it may report "behind", which main's rules do not block (no up-to-date rule); accepting
-    # it stays harmless if one is added, since the merge itself is then refused.
-    if ready and (pr.get("mergeable") is not True or pr.get("mergeable_state") not in (
-            {"clean"} if main == base else {"clean", "behind"})):
+    # No merge unless GitHub reports the PR clean at the final check, after CI: while CI runs it reports the PR blocked.
+    # Not "behind" either: gh refuses to merge a PR behind main without --admin, which the clear command never adds.
+    if ready and (pr.get("mergeable") is not True or pr.get("mergeable_state") != "clean"):
         if main == base:
             raise ValueError("GitHub does not report this PR ready to merge; no rules are bypassed")
         raise ValueError(f"main moved since review and GitHub reports mergeable_state {reported(pr.get('mergeable_state'))}, "
                          f"mergeable {reported(pr.get('mergeable'))}; no direct path. Run the helper again once "
-                         "GitHub reports it clean or behind.")
+                         "GitHub reports it clean.")
     return {"head": head, "base": base, "tree": git(root, "rev-parse", f"{head}^{{tree}}"),
             "url": pr["html_url"]}, main
 

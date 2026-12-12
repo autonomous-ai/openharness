@@ -64,8 +64,8 @@ bell. A leader reads them at once through its GitHub watch, on a ring, or at its
   commits the branch lacks, such as the batch's earlier merges) and answers `clear` (status line `clear: <path>`) for
   main's current commit, merge with the command its answer gives: it checks `main` is still at that commit, then runs
   `gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head SHA>`. The checks just made
-  are AGENTS.md's conditions. If `main` moved again first, the command stops and says so: run the helper again. When
-  it names files `main` changed too:
+  are AGENTS.md's conditions. Never add `--admin`; if `gh pr merge` refuses, run the helper again. If `main` moved
+  again first, the command stops and says so: run the helper again. When it names files `main` changed too:
   `gh pr update-branch <PR>`, keep `ready-to-merge`, and merge it in a later batch once `ci/required` is green on the
   new head; it goes back to the builder only if the update conflicts or the rerun goes red. No branch update and no CI
   wait between merges otherwise.
