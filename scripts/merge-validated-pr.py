@@ -54,8 +54,9 @@ def preflight(client, root, number, head, base, ready=False):
     if git(root, "rev-parse", "HEAD") != head or git(root, "status", "--porcelain", "--untracked-files=normal"):
         raise ValueError("the local checkout must remain clean at the reviewed head")
     git(root, "merge-base", "--is-ancestor", base, head)
-    # Read only at the final check, after CI: while CI runs GitHub reports the PR blocked. On a moved main a PR is
-    # "behind", and the clear answer's admin merge bypasses only that.
+    # No merge unless GitHub reports the PR merge-ready at the final check, after CI: while CI runs it reports the PR
+    # blocked. On a moved main it may report "behind", which main's rules do not block (no up-to-date rule); accepting
+    # it stays harmless if one is added, since the merge itself is then refused.
     if ready and (pr.get("mergeable") is not True or pr.get("mergeable_state") not in (
             {"clean"} if main == base else {"clean", "behind"})):
         if main == base:
@@ -149,13 +150,14 @@ def overlap_refusal(paths):
 
 def clear_answer(repository, number, head, main):
     # The command checks main first: the answer holds only for that commit, and it says why it stops when main moved or
-    # cannot be read. Every value in it was validated; it pastes the same into bash and zsh.
+    # cannot be read. Every value in it was validated; it pastes the same into bash and zsh. No --admin: GitHub
+    # enforces main's rules, review threads resolved among them, at the merge.
     command = (f'{{ test "$(gh api repos/{repository}/git/ref/heads/main --jq .object.sha)" = {main} || '
                f'{{ echo "main is no longer at {main}: run the helper again" >&2; false; }}; }} && '
-               f"gh pr merge {number} --repo {repository} --squash --admin --match-head-commit {head}")
+               f"gh pr merge {number} --repo {repository} --squash --match-head-commit {head}")
     return (f"main moved since review; the direct path is clear for main {main}: no file changed on both sides, CI is "
-            "verified and GitHub reports the PR mergeable. If no review conversation is unresolved, run "
-            f"this; it merges only while main is at that commit, else run the helper again: {command}")
+            "verified and GitHub reports the PR mergeable. Run this; it merges only while main is at that commit, "
+            f"else run the helper again: {command}")
 
 
 HARNESS_NAME, HARNESS_EMAIL = "Harness by Autonomous", "noreply@autonomous.ai"
