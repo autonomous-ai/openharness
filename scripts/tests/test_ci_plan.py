@@ -1878,8 +1878,7 @@ class RefusedPathTests(unittest.TestCase):
     def test_a_changed_path_is_printable_ascii(self):
         for path in ("docs/\u0131.md", "docs/caf\u00e9.md", "a\nb", "a\tb", "a\x7fb"):
             with self.subTest(path=path):
-                self.assertEqual(planner.refused([path], self.TREE + [path]),
-                                 "a changed path is not plain ASCII: a path of other characters")
+                self.assertEqual(planner.refused([path], self.TREE + [path]), "a changed path is not plain ASCII")
         # A space and an @ are printable ASCII: tracked files hold them.
         self.assertIsNone(planner.refused(["docs/a b@c.md"], self.TREE))
 
@@ -1891,6 +1890,14 @@ class RefusedPathTests(unittest.TestCase):
                            ("cli/src/lib/ptyhost", self.TREE + ["cli/src/lib/ptyhost"])):  # a file that matches a folder
             with self.subTest(path=path):
                 self.assertEqual(planner.refused([path], tree), reason + path)
+
+    def test_the_case_check_folds_as_the_every_suite_rule_does(self):
+        # A long s folds to s: the check holds were a tracked path not ASCII.
+        reason = "a changed path matches another tracked path when letter case is ignored: "
+        tree = self.TREE + ["docs/\u017fpec.md"]
+        for path in ("docs/spec.md", "docs/SPEC.md"):
+            with self.subTest(path=path):
+                self.assertEqual(planner.refused([path], tree + [path]), reason + path)
 
     def test_a_same_name_change_a_deletion_and_a_case_rename_are_allowed(self):
         # The case rule reads the head's tree: a deleted path is not in it, and a renamed one leaves its old name.
@@ -2006,7 +2013,14 @@ class GitPlanTests(unittest.TestCase):
         self.commit_index("docs/\u0131.md")
         for event in ("pull_request", "merge_group"):
             with self.subTest(event=event), self.assertRaisesRegex(
-                    ValueError, "^a changed path is not plain ASCII: a path of other characters$"):
+                    ValueError, "^a changed path is not plain ASCII$"):
+                self.plan(event)
+
+    def test_a_plan_refuses_a_changed_path_not_utf8_by_the_rule(self):
+        # git allows any bytes in a path: one that is not UTF-8 gets the rule's refusal, not a codec error.
+        self.commit_index(os.fsdecode(b"docs/\xff.md"))
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event), self.assertRaisesRegex(ValueError, "^a changed path is not plain ASCII$"):
                 self.plan(event)
 
     def test_a_plan_refuses_a_case_twin_of_a_tracked_folder(self):
