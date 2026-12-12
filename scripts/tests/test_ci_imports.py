@@ -1089,9 +1089,21 @@ class WorkflowTests(unittest.TestCase):
                   - run: pipx run --spec ./scripts gate
                   - run: tox -c scripts
                   - run: nox --noxfile scripts/noxfile.py
+                  - run: .venv/bin/pytest scripts/tests
+                  - run: CI=1 pytest scripts/tests
+                  - run: env CI=1 pytest scripts/tests
+                  - run: sudo -E pytest scripts/tests
+                  - run: time pytest scripts/tests
+                  - run: exec pytest scripts/tests
+                  - run: ls scripts/tests | xargs pytest
+                  - run: if pytest scripts/tests; then echo passed; fi
                   - run: |
                       python3 -I scripts/ci-plan.py --py --output plan.py
                       cat scripts/py.typed scripts/tox.ini
+                      npm run test:coverage
+                      rm -rf coverage/
+                      node scripts/report.mjs --report-dir=coverage --lang=py
+                      echo "install uv"
             """)
         self.assertEqual(unisolated(workflow), [
             ("launchers", "pytest scripts/tests"),
@@ -1103,7 +1115,39 @@ class WorkflowTests(unittest.TestCase):
             ("launchers", "pipx run --spec ./scripts gate"),
             ("launchers", "tox -c scripts"),
             ("launchers", "nox --noxfile scripts/noxfile.py"),
+            ("launchers", ".venv/bin/pytest scripts/tests"),
+            ("launchers", "CI=1 pytest scripts/tests"),
+            ("launchers", "env CI=1 pytest scripts/tests"),
+            ("launchers", "sudo -E pytest scripts/tests"),
+            ("launchers", "time pytest scripts/tests"),
+            ("launchers", "exec pytest scripts/tests"),
+            ("launchers", "ls scripts/tests | xargs pytest"),
+            ("launchers", "if pytest scripts/tests; then echo passed; fi"),
         ])
+
+    def test_a_backslash_separates_folders_only_in_a_windows_shell(self):
+        workflow = textwrap.dedent("""\
+            jobs:
+              windows:
+                defaults:
+                  run:
+                    shell: pwsh
+                steps:
+                  - run: python -I scripts\\gate.py
+                  - shell: powershell
+                    run: python -I .github\\scripts\\gate.py
+                  - shell: cmd
+                    run: python -I scripts\\gate.py --verify
+              posix:
+                steps:
+                  - run: python3 -I scripts\\gate.py
+                  - shell: bash
+                    run: python3 -I scripts\\gate.py
+            """)
+        self.assertEqual(unisolated(workflow), [("posix", "python3 -I scripts\\gate.py"),
+                                                ("posix", "python3 -I scripts\\gate.py")])
+        self.assertEqual(set().union(*(files for *_, files in checked_steps(workflow))),
+                         {"scripts/gate.py", ".github/scripts/gate.py"})
 
     def test_a_run_the_reader_cannot_account_for_fails(self):
         for workflow in ("jobs:\n  gate:\n    steps:\n      - {name: Gate, run: python3 scripts/gate.py}\n",
