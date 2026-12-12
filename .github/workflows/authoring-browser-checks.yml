@@ -48,9 +48,7 @@ jobs:
           /tmp/vector-geometry-reader/bin/pip install shapely==2.0.7 numpy==1.26.4
           /tmp/vector-geometry-reader/bin/python store/agents/drone-pilot/test/verify-delivery.py work/experience-evidence/vector-acceptance
       - name: Install print verification tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y poppler-utils
+        run: sudo bash scripts/apt-install.sh poppler-utils
       - name: Create, play, revise and print original tabletop games
         env:
           GAME_QA_ROOT: work/experience-evidence/relay-browser
