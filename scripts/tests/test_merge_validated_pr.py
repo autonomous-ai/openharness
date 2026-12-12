@@ -871,16 +871,21 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(read(), b"")  # the pipe's end: no process the fetch started is left
 
     def test_main_the_helper_cannot_read_or_that_was_rewritten_is_refused_without_clear(self):
-        cases = [("unreadable", lambda: "d" * 40, "could not be read; no direct path. Run the helper again."),
-                 ("rewritten", lambda: self.git("commit-tree", self.tree, "-m", "rewritten"), "no longer contains"),
-                 # A path git holds as bytes that are not UTF-8.
-                 ("uncomparable", lambda: self.main_commit({"docs/\udcff.md": "x\n"}), "could not be compared")]
-        for name, main, error in cases:
+        moved = lambda: self.main_commit({"docs/other.md": "x\n"})
+        cases = [("unreadable", lambda: "d" * 40, None, "could not be read; no direct path. Run the helper again."),
+                 ("rewritten", lambda: self.git("commit-tree", self.tree, "-m", "rewritten"), None, "no longer contains"),
+                 # The file lists cannot be read: a path that does not decode, or git failing.
+                 ("undecodable", moved, UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+                  "could not be compared"),
+                 ("git-fails", moved, subprocess.CalledProcessError(128, ["git", "diff"]), "could not be compared")]
+        for name, main, failure, error in cases:
             with self.subTest(name):
                 self.client = FakeClient(self)
                 self.client.actual_base = main()
                 self.output = self.output.with_name("undecided-" + name)
-                result = self.finish(automatic=True)
+                with mock.patch.object(merger.queue.planner, "changed_paths", side_effect=failure,
+                                       wraps=merger.queue.planner.changed_paths):
+                    result = self.finish(automatic=True)
                 self.assert_undecided(result, error)
                 self.assertTrue(result["error"].startswith("main moved since review"))
                 self.assertEqual(result["main_moved"], {"overlap": None, "clear": False})
