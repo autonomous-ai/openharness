@@ -127,6 +127,16 @@ def require_suites(selected, ran):
 
 # git's empty tree. As the attribute source, it leaves the PR's .gitattributes naming no filter or driver.
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+# The first git that reads GIT_ATTR_SOURCE; an older one ignores it silently and runs the filters.
+ATTR_SOURCE_GIT = (2, 40)
+
+
+def git_version():
+    """git's (major, minor), or None when git --version names none."""
+    shown = subprocess.run(["git", "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=15).stdout
+    found = re.match(r"git version (\d+)\.(\d+)", shown)
+    return (int(found[1]), int(found[2])) if found else None
 
 
 @contextlib.contextmanager
@@ -134,6 +144,11 @@ def pr_tree(root, head):
     """A temporary worktree of the PR head, for the one check that reads the PR's files, removed on every exit.
 
     While it is made and read no hook runs and the PR's .gitattributes names no filter: no code of the PR runs."""
+    version = git_version()
+    if version is None or version < ATTR_SOURCE_GIT:
+        shown = ".".join(map(str, version)) if version else "unreadable"
+        raise ValueError("merge-pr needs git 2.40 or newer to read the PR's tree without its .gitattributes "
+                         f"(this git: {shown})")
     count = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
     guard = {"GIT_CONFIG_COUNT": str(count + 1), f"GIT_CONFIG_KEY_{count}": "core.hooksPath",
              f"GIT_CONFIG_VALUE_{count}": os.devnull, "GIT_ATTR_SOURCE": EMPTY_TREE}

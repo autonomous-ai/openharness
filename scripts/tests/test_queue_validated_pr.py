@@ -15,6 +15,10 @@ spec = importlib.util.spec_from_file_location("queue_merge", Path(__file__).reso
 queue = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(queue)
 
+GIT = queue.git_version() or (0, 0)
+# A real pr_tree reads the PR's files with GIT_ATTR_SOURCE, which an older git refuses.
+needs_attr_source = unittest.skipIf(GIT < queue.ATTR_SOURCE_GIT, "needs git 2.40 or newer: GIT_ATTR_SOURCE")
+
 
 class QueueTests(unittest.TestCase):
     def setUp(self):
@@ -74,6 +78,7 @@ class QueueTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "main's checkout"):
                     queue.gate_evidence(self.client, self.client.runs[123], self.output / "gate")
 
+    @needs_attr_source
     def test_reuse_is_verified_in_a_temporary_tree_of_the_head_removed_after(self):
         record = dict(origin_sha="e" * 40, origin_tree="f" * 40, run_id=99, run_attempt=1,
                       run_url="https://github.com/owner/repo/actions/runs/99", reason="x")
@@ -100,6 +105,7 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(len(self.worktrees()), 1)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.base)
 
+    @needs_attr_source
     def test_no_hook_or_filter_of_the_pr_runs_while_its_tree_is_made_or_read(self):
         marks = Path(self.tmp.name) / "marks"
         marks.mkdir()
@@ -160,6 +166,7 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(len(calls), len(cases))
         self.assertEqual(len(self.worktrees()), 1)
 
+    @needs_attr_source
     def test_the_temporary_tree_is_removed_when_the_check_raises(self):
         with self.assertRaises(KeyboardInterrupt), queue.pr_tree(self.root, self.head) as tree:
             self.assertTrue((tree / "source.txt").is_file())

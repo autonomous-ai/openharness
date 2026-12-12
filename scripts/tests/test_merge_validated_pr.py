@@ -21,6 +21,10 @@ spec = importlib.util.spec_from_file_location("merge_pr", Path(__file__).resolve
 merger = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(merger)
 
+GIT = merger.queue.git_version() or (0, 0)
+# Reuse is verified in a real pr_tree, which reads the PR's files with GIT_ATTR_SOURCE; an older git refuses it.
+needs_attr_source = unittest.skipIf(GIT < merger.queue.ATTR_SOURCE_GIT, "needs git 2.40 or newer: GIT_ATTR_SOURCE")
+
 
 class MergeTests(unittest.TestCase):
     def setUp(self):
@@ -258,6 +262,7 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(self.pr_trees_left(), [])
         self.assertEqual(self.git("rev-parse", "HEAD"), self.client.actual_base)
 
+    @needs_attr_source
     def test_reused_results_are_rederived_by_mains_planner_before_merging(self):
         record = self.reused_receipt()
         loader, calls, trees = self.main_planner(lambda receipt: receipt["reused"])
@@ -269,6 +274,7 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(result["pr_evidence"]["reused"], {"mobile": record})
         self.assertIn("reused mobile from https://github.com/owner/repo/actions/runs/99", (self.output / "merge.md").read_text())
 
+    @needs_attr_source
     def test_on_a_moved_main_reuse_is_rederived_by_live_mains_planner_against_the_reviewed_base(self):
         # A reviewed base may be a commit main merged from a branch, never main's own tip: its planner is not main's.
         record = self.reused_receipt()
@@ -280,6 +286,7 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(calls, [(self.head, {"mobile": record}, self.base, ("main's reader", self.client))])
         self.assert_read_in_a_tree_now_gone(trees)
 
+    @needs_attr_source
     def test_reuse_that_mains_planner_refuses_or_cannot_check_blocks_the_merge(self):
         self.reused_receipt()
 
@@ -530,6 +537,7 @@ class MergeTests(unittest.TestCase):
         self.assertGreater(self.client.run_reads, 0)
         self.assertEqual(self.client.writes, [])
 
+    @unittest.skipIf(GIT < (2, 38), "needs git 2.38 or newer: git merge-tree --write-tree")
     def test_main_that_changed_a_file_the_pr_changed_is_refused_before_ci_naming_it(self):
         # #5199/#5202: both changed cableSession.ts on different lines; GitHub saw no conflict.
         loader = self.owners_planner()
@@ -819,9 +827,11 @@ class MergeTests(unittest.TestCase):
         self.assertIs(result["main_moved"]["clear"], False)
         self.assertEqual(self.client.writes, [])
 
+    @needs_attr_source
     def test_main_moving_again_during_the_ci_wait_refuses_reused_results_without_clear(self):
         self.assert_reuse_refused_after_the_ci_wait(self.main_commit({"docs/other.md": "x\n"}))
 
+    @needs_attr_source
     def test_main_moving_first_during_the_ci_wait_refuses_reused_results_without_clear(self):
         self.assert_reuse_refused_after_the_ci_wait(self.base)
 
