@@ -749,7 +749,11 @@ checked them against the earlier `main`, and any moved `main` under legacy
 `--run/--scope` evidence ("main moved; use automatic CI"). Paths equal under Unicode's
 canonical caseless match (case, `ß` and `ss`, normal forms), or whose upper cases are
 (a dotless `ı` and `i`), count as one file. Only
-files are compared, not what imports them. On a conflict,
+files are compared, not what imports them: a move that changed only shared inputs,
+`.github/`, `scripts/`, lockfiles or the root Git files (`.gitattributes`,
+`.gitignore`, `.gitmodules`), still clears unless the PR changed the same file. A
+directory that `main` renamed, where the PR added a new file, has no overlapping path:
+that relies on GitHub reporting a conflict. On a conflict,
 integrate `main`, review the combined change, then supply the updated reviewed
 head/base. Reuse validation only for unchanged inputs; rerun only the checks the
 integration affects. This is routine handling of concurrent merges: continue the
