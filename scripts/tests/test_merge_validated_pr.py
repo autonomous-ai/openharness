@@ -898,6 +898,18 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(ready, [b"ready\n"])
         self.assertEqual(read(), b"")  # the pipe's end: no process the fetch started is left
 
+    def test_a_fetch_whose_group_cannot_be_killed_keeps_the_ctrl_c(self):
+        # On macOS, killpg of a group left with only zombies raises PermissionError: Ctrl-C must still stop the helper.
+        popen = self.patch(merger.subprocess, "Popen")
+        popen.return_value.__exit__.return_value = False
+        fetch = popen.return_value.__enter__.return_value
+        fetch.returncode, fetch.wait.side_effect = None, KeyboardInterrupt
+        killpg = self.patch(merger.os, "killpg", side_effect=PermissionError)
+        self.patch(merger, "has_commit", return_value=False)
+        with self.assertRaises(KeyboardInterrupt):
+            merger.fetched(self.root, "d" * 40)
+        killpg.assert_called_once_with(fetch.pid, signal.SIGKILL)
+
     def test_main_the_helper_cannot_read_or_that_was_rewritten_is_refused_without_clear(self):
         moved = lambda: self.main_commit({"docs/other.md": "x\n"})
         cases = [("unreadable", lambda: "d" * 40, None, "could not be read; no direct path. Run the helper again."),
