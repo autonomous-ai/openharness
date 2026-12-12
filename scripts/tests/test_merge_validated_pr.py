@@ -136,6 +136,9 @@ class MergeTests(unittest.TestCase):
 
     def finish(self, merge=True, automatic=False, scope="process"):
         self.client.required_gate = automatic
+        if not automatic:
+            # Legacy evidence is a run started by hand.
+            self.client.run["event"] = "workflow_dispatch"
         self.at_main()
         result = merger.finish(self.client, self.root, 5, None if automatic else 123,
                                None if automatic else scope, self.head, self.base,
@@ -391,7 +394,6 @@ class MergeTests(unittest.TestCase):
 
     def test_legacy_evidence_whose_scope_jobs_github_records_missing_or_skipped_is_refused(self):
         # record-ci-validation's backend scope is backend-desk alone; main's plan runs backend-integration too (#5281).
-        self.client.run["event"] = "workflow_dispatch"
         self.client.jobs.append(dict(self.client.jobs[0], id=2, name="backend-desk"))
         shard = dict(self.client.jobs[0], id=3, name="backend-integration (1)")
         recorded = self.client.jobs
@@ -407,6 +409,40 @@ class MergeTests(unittest.TestCase):
         self.client.jobs = recorded + [shard]
         self.output = self.output.with_name("legacy-passed")
         self.assertEqual(self.finish(scope="backend")["status"], "merged")
+
+    def test_legacy_evidence_of_a_run_not_started_by_hand_is_refused(self):
+        # A pull_request run took its workflows from a merge that only the automatic path checks (#5281).
+        self.at_main()
+        result = merger.finish(self.client, self.root, 5, 123, "process", self.head, self.base, self.output, merge=True)
+        self.assertEqual((result["status"], result.get("error")),
+                         ("not_merged", "legacy --run takes a run started by hand (workflow_dispatch), and run 123 is "
+                                        "not one; use automatic CI"))
+        self.assertEqual(self.client.writes, [])
+
+    def test_legacy_evidence_for_a_diff_that_needs_local_checks_is_refused(self):
+        # A run by hand carries no local receipts (#5281).
+        self.pr_commit({"cli/src/core/x.ts": "x\n"})
+        result = self.finish(scope="cli")
+        self.assertEqual((result["status"], result.get("error")),
+                         ("not_merged", "this PR's diff needs local checks (cli-core); use automatic CI"))
+        self.assertEqual(self.client.writes, [])
+
+    def test_a_run_of_another_prs_merge_or_of_a_merge_into_a_commit_off_main_cannot_merge(self):
+        # GitHub runs a pull_request run's workflows from the merge it tested: one into another branch ran that branch's
+        # ci.yml, whose jobs may be named anything (#5281).
+        rollout = self.main_commit({"docs/rollout.md": "x\n"})  # a ci-rollout branch's commit, beside main
+        cases = [(lambda run, merge: [entry.update(ref="refs/pull/6/merge") for entry in run["referenced_workflows"]],
+                  "run 123 tested PR #6's merge, not this PR's"),
+                 (lambda run, merge: merge["parents"][0].update(sha=rollout),
+                  f"run 123 tested its head merged into {rollout[:12]}, which is not on the base branch")]
+        for index, (change, error) in enumerate(cases):
+            with self.subTest(error):
+                self.client = FakeClient(self)
+                change(self.client.run, self.client.merge_commit)
+                self.output = self.output.with_name(f"merge-ref-{index}")
+                result = self.finish(automatic=True)
+                self.assertEqual((result["status"], result.get("error")), ("not_merged", f"{error}: {WAY_ON}"))
+                self.assertEqual(self.client.writes, [])
 
     def test_a_pr_that_adds_a_root_make_file_other_than_makefile_is_refused_before_ci(self):
         # Once merged, make would read GNUmakefile or makefile before Makefile; a case-insensitive checkout holds
@@ -448,9 +484,9 @@ class MergeTests(unittest.TestCase):
                 self.assertEqual(result["status"], "not_merged")
                 self.assertEqual(result["error"], (
                     f"this PR changes {path}, under .github/workflows/ or .github/actions/: its CI run defines its own "
-                    "jobs, so make merge-pr cannot check the run. It is merged by hand, gh pr merge <PR> --squash "
-                    f"--match-head-commit {self.head}, after the two security reviews the PR names, and only then "
-                    "(docs/joining/pm.md)"))
+                    "jobs, so make merge-pr cannot check the run. It is merged by hand, gh pr merge 5 --repo owner/repo "
+                    f"--squash --match-head-commit {self.head}, after the two security reviews the PR names, and only "
+                    "then (docs/joining/pm.md)"))
                 self.assertNotIn("clear", result["error"])
                 if automatic:
                     self.assertIs(result["main_moved"]["clear"], False)
@@ -1614,7 +1650,12 @@ class FakeClient:
                         event="pull_request",
                         head_sha=fixture.head, run_attempt=1, status="completed", conclusion="success",
                         html_url="https://github.com/owner/repo/actions/runs/123",
-                        created_at="2026-10-03T00:00:00Z", updated_at="2026-10-03T00:01:00Z")
+                        created_at="2026-10-03T00:00:00Z", updated_at="2026-10-03T00:01:00Z",
+                        referenced_workflows=[dict(path="owner/repo/.github/workflows/windows.yml@refs/pull/5/merge",
+                                                   ref="refs/pull/5/merge", sha="9" * 40)])
+        # The automatic run tested GitHub's merge of the head into main, and took its workflows from it.
+        self.merge_commit = dict(sha="9" * 40, tree=dict(sha="8" * 40),
+                                 parents=[dict(sha=fixture.base), dict(sha=fixture.head)])
         self.jobs = [dict(id=1, name="process-checks", run_id=123, run_attempt=1, head_sha=fixture.head,
                           status="completed", conclusion="success", steps=[],
                           started_at="2026-10-03T00:00:01Z", completed_at="2026-10-03T00:01:00Z")]
@@ -1642,6 +1683,8 @@ class FakeClient:
             return dict(sha=self.merged_sha, tree=dict(sha=self.merged_tree), parents=[dict(sha=self.actual_base)])
         if path == f"git/commits/{self.fixture.head}":
             return dict(sha=self.fixture.head, tree=dict(sha=self.tested_tree))
+        if path == f"git/commits/{self.merge_commit['sha']}":
+            return copy.deepcopy(self.merge_commit)
         raise AssertionError(path)
 
     def pages(self, path, key):

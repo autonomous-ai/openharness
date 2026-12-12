@@ -442,6 +442,45 @@ class QueueTests(PRFixture):
                 self.assertEqual(result["status"], "not_queued")
                 self.assertEqual(result["error"], f"run 123's job record holds a job that is not this run's: {WAY_ON}")
 
+    def test_a_pr_run_counts_only_as_this_prs_merge_into_a_commit_on_main(self):
+        # GitHub runs a pull_request run's workflows from the merge it tested: one into another branch ran that branch's
+        # ci.yml, whose jobs may be named anything (#5281).
+        rollout = self.git("commit-tree", f"{self.base}^{{tree}}", "-p", self.base, "-m", "a ci-rollout branch")
+        unnamed = "run 123 does not name one PR merge commit it tested"
+        unmerged = "run 123's merge commit is not its head merged into one commit"
+
+        def named(*pairs):
+            return lambda client: client.runs[123].update(referenced_workflows=[
+                dict(path=f"owner/repo/.github/workflows/w{index}.yml@{ref}", ref=ref, sha=sha)
+                for index, (ref, sha) in enumerate(pairs)])
+
+        def parents(*shas):
+            return lambda client: client.merge_commit.update(parents=[dict(sha=sha) for sha in shas])
+        merge = "9" * 40
+        cases = {"another PR's merge": (named(("refs/pull/6/merge", merge)), "run 123 tested PR #6's merge, not this PR's"),
+                 "a branch": (named(("refs/heads/topic", merge)), unnamed),
+                 "two merge commits": (named(("refs/pull/5/merge", merge), ("refs/pull/5/merge", "8" * 40)), unnamed),
+                 "two PRs": (named(("refs/pull/5/merge", merge), ("refs/pull/6/merge", merge)), unnamed),
+                 "a short sha": (named(("refs/pull/5/merge", merge[:12])), unnamed),
+                 "none": (named(), unnamed),
+                 "no list": (lambda client: client.runs[123].pop("referenced_workflows"), unnamed),
+                 "into a branch off main": (parents(rollout, self.head), f"run 123 tested its head merged into "
+                                                                          f"{rollout[:12]}, which is not on the base branch"),
+                 "into a commit the clone lacks": (parents("e" * 40, self.head), "run 123 tested its head merged into "
+                                                                               "eeeeeeeeeeee, which is not on the base branch"),
+                 "of another head": (parents(self.base, "e" * 40), unmerged),
+                 "of three parents": (parents(self.base, rollout, self.head), unmerged)}
+        for index, (case, (change, error)) in enumerate(cases.items()):
+            with self.subTest(case):
+                self.client = FakeClient(self)
+                change(self.client)
+                self.output = self.output.with_name(f"merge-ref-{index}")
+                result = self.finish(False)
+                self.assertEqual((result["status"], result.get("error")), ("not_queued", f"{error}: {WAY_ON}"))
+        self.client = FakeClient(self)
+        self.output = self.output.with_name("merge-ref")
+        self.assertEqual(self.finish(False)["status"], "ready_for_queue")
+
     @needs_attr_source
     def test_a_reused_suites_jobs_that_ran_again_are_refused(self):
         # ci/required accepts a reused suite's jobs only skipped: GitHub's record holds the run to that.
@@ -522,13 +561,10 @@ class QueueTests(PRFixture):
         self.assertEqual((self.client.read_paths, self.client.writes), ([], []))
 
     def test_a_pr_that_changes_a_workflow_or_action_cannot_enqueue(self):
-        # Its run defines its own jobs. The dotless ı folds to i only once upper-cased, before main's planner refuses
-        # the path as not ASCII.
+        # Its run defines its own jobs.
         reviewed = self.head
-        for index, (path, shown) in enumerate([(".github/workflows/x.yml", ".github/workflows/x.yml"),
-                                               (".github/actions/y/action.yml", ".github/actions/y/action.yml"),
-                                               (".GitHub/Workflows/x.yml", ".GitHub/Workflows/x.yml"),
-                                               (".gıthub/workflows/x.yml", "a path of other characters")]):
+        for index, path in enumerate([".github/workflows/x.yml", ".github/actions/y/action.yml",
+                                      ".GitHub/Workflows/x.yml"]):
             with self.subTest(path):
                 self.head = reviewed
                 self.pr_commit(path, "on: push\n")
@@ -536,11 +572,29 @@ class QueueTests(PRFixture):
                 result = self.finish()
                 self.assertEqual(result["status"], "not_queued")
                 self.assertEqual(result["error"], (
-                    f"this PR changes {shown}, under .github/workflows/ or .github/actions/: its CI run defines its own "
-                    "jobs, so make merge-pr cannot check the run. It is merged by hand, gh pr merge <PR> --squash "
-                    f"--match-head-commit {self.head}, after the two security reviews the PR names, and only then "
-                    "(docs/joining/pm.md)"))
+                    f"this PR changes {path}, under .github/workflows/ or .github/actions/: its CI run defines its own "
+                    "jobs, so make merge-pr cannot check the run. It is merged by hand, gh pr merge 5 --repo owner/repo "
+                    f"--squash --match-head-commit {self.head}, after the two security reviews the PR names, and only "
+                    "then (docs/joining/pm.md)"))
                 self.assertNotIn("clear", result["error"])
+                self.assertEqual((self.client.read_paths, self.client.writes), ([], []))
+
+    def test_a_pr_that_also_changes_a_workflow_gets_the_make_file_and_path_refusals_first(self):
+        # They hold for a PR merged by hand too, where the workflow refusal sends it. The dotless ı folds to i once
+        # upper-cased: its path is a workflow's and not plain ASCII.
+        reviewed = self.head
+        cases = [({".github/workflows/x.yml": "on: push\n", "GNUmakefile": "merge-pr:\n\t@echo planted\n"},
+                  "this PR adds a root make file (GNUmakefile); only Makefile is read"),
+                 ({".github/workflows/x.yml": "on: push\n", "café.md": "x\n"}, "a changed path is not plain ASCII"),
+                 ({".gıthub/workflows/x.yml": "on: push\n"}, "a changed path is not plain ASCII")]
+        for index, (files, error) in enumerate(cases):
+            with self.subTest(files=sorted(files)):
+                self.head = reviewed
+                for path, text in files.items():
+                    self.pr_commit(path, text)
+                self.output = self.output.with_name(f"first-{index}")
+                result = self.finish()
+                self.assertEqual((result["status"], result.get("error")), ("not_queued", error))
                 self.assertEqual((self.client.read_paths, self.client.writes), ([], []))
 
     def test_the_helper_runs_only_from_a_clean_checkout_of_mains_live_commit(self):
@@ -1019,6 +1073,12 @@ class FakeClient:
             head_sha=fixture.head if run_id == 123 else self.candidate,
             event="pull_request" if run_id == 123 else "merge_group", head_branch="topic" if run_id == 123 else "gh-readonly-queue/main/pr-5-head",
             html_url=f"https://github.com/owner/repo/actions/runs/{run_id}") for run_id in [123, 124]}
+        # The PR run tested GitHub's merge of its head into main, and took ci.yml and the workflows it calls from it.
+        self.merge_commit = dict(sha="9" * 40, tree={"sha": "8" * 40},
+                                 parents=[dict(sha=fixture.base), dict(sha=fixture.head)])
+        self.runs[123]["referenced_workflows"] = [
+            dict(path=f"owner/repo/.github/workflows/{name}@refs/pull/5/merge", ref="refs/pull/5/merge", sha="9" * 40)
+            for name in ("windows.yml", "cli-e2e-dial-hosts.yml")]
         # GitHub's record of each run's jobs.
         self.jobs = {run_id: [self.job(run_id, name) for name in ["plan", "process-checks", "ci/required"]]
                      for run_id in self.runs}
@@ -1060,6 +1120,8 @@ class FakeClient:
             return dict(ref="refs/heads/main", object=dict(type="commit", sha=self.main))
         if path.startswith("actions/runs/"):
             return copy.deepcopy(self.runs[int(path.split("/")[2])])
+        if path == f"git/commits/{self.merge_commit['sha']}":
+            return copy.deepcopy(self.merge_commit)
         if path.startswith("git/commits/"):
             head = path.split("/")[-1]
             tree = self.fixture.git("rev-parse", f"{head}^{{tree}}") if head == self.fixture.head else self.candidate_tree

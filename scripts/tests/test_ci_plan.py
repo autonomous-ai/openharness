@@ -3850,19 +3850,26 @@ class ReusedGateTests(unittest.TestCase):
 
 
 class FakeGitHub:
-    """GitHub's check-run, job, run and artifact reads for passed ci/required runs."""
+    """GitHub's check-run, job, run and artifact reads for passed ci/required runs, each run of a PR's merge of its head
+    into onto unless add_run names another commit."""
     repository = "o/r"
 
-    def __init__(self):
-        self.runs, self.checks, self.receipts, self.reads = {}, {}, {}, []
+    def __init__(self, onto):
+        self.onto = onto
+        self.runs, self.checks, self.receipts, self.merges, self.reads = {}, {}, {}, {}, []
 
     def add_run(self, run_id, head, tree, suites, attempt=1, reused=None, event="pull_request", conclusion="success",
-                gate="ci/required"):
+                gate="ci/required", ref="refs/pull/7/merge", onto=None):
         required = sorted({"process-checks"} | set().union(*(planner.JOBS[s] for s in set(suites) - set(reused or {}))))
+        merge = f"{run_id:040x}"
         self.runs[run_id] = dict(id=run_id, repository=dict(full_name=self.repository), path=".github/workflows/ci.yml",
                                  event=event, head_sha=head, run_attempt=attempt, status="completed",
                                  conclusion=conclusion, html_url=f"https://github.com/o/r/actions/runs/{run_id}",
-                                 updated_at="2026-10-29T00:00:00Z")
+                                 updated_at="2026-10-29T00:00:00Z",
+                                 referenced_workflows=[dict(path=f"o/r/.github/workflows/windows.yml@{ref}", ref=ref,
+                                                            sha=merge)])
+        self.merges[merge] = dict(sha=merge, tree=dict(sha="9" * 40),
+                                  parents=[dict(sha=onto or self.onto), dict(sha=head)])
         self.receipts[run_id] = dict(schema=1, kind="ci-required", status="passed", source_sha=head, source_tree=tree,
                                      event=event, suites=sorted(suites), required_jobs=required, reused=reused or {},
                                      results={job: "success" for job in required + ["plan"]},
@@ -3887,6 +3894,8 @@ class FakeGitHub:
             return copy.deepcopy(self.runs[int(path.split("/")[2])])
         if path.startswith("git/commits/"):
             head = path.split("/")[2]
+            if head in self.merges:
+                return copy.deepcopy(self.merges[head])
             return dict(sha=head, tree=dict(sha=next(r["source_tree"] for r in self.receipts.values() if r["source_sha"] == head)))
         raise AssertionError(path)
 
@@ -3914,10 +3923,63 @@ class FakeGitHub:
 
 class GitHubEvidenceTests(unittest.TestCase):
     def setUp(self):
-        self.github = FakeGitHub()
+        # The checkout the reads are checked in: main, one commit after onto, and a ci-rollout branch's commit beside.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.git("init", "-q")
+        tree = self.git("write-tree")
+        self.onto = self.git("commit-tree", tree, "-m", "onto")
+        self.main = self.git("commit-tree", tree, "-p", self.onto, "-m", "main")
+        self.rollout = self.git("commit-tree", tree, "-p", self.onto, "-m", "ci-rollout")
+        self.github = FakeGitHub(self.onto)
         self.head, self.tree = "a" * 40, "b" * 40
         self.github.add_run(11, self.head, self.tree, ["mobile"])
         self.evidence = planner.GitHubEvidence(self.github)
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", *args],
+                                       cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+
+    def test_an_earlier_run_counts_only_as_a_prs_merge_of_its_head_into_a_commit_on_main(self):
+        # GitHub runs a pull_request run's workflows from the merge it tested: one into another branch ran that branch's
+        # ci.yml, whose receipt may say anything (#5281). Of any PR: a batch's members ran on their own.
+        evidence = planner.GitHubEvidence(self.github, self.root, self.main)
+        self.github.add_run(12, self.head, self.tree, ["mobile"], ref="refs/pull/9/merge")
+        self.assertEqual(evidence.passed_gate(self.head)["run_id"], 12)
+        cases = [(dict(onto=self.rollout), f"run 13 tested its head merged into {self.rollout[:12]}, which is not on "
+                                           "the base branch"),
+                 (dict(ref="refs/heads/topic"), "run 13 does not name one PR merge commit it tested")]
+        for patch, error in cases:
+            with self.subTest(patch=patch):
+                self.github.add_run(13, self.head, self.tree, ["mobile"], **patch)
+                for lookup in (lambda: planner.GitHubEvidence(self.github, self.root, self.main).passed_gate(self.head),
+                               lambda: planner.GitHubEvidence(self.github, self.root, self.main).ran(self.head, 13, 1,
+                                                                                                     "mobile")):
+                    with self.assertRaises(ValueError) as refused:
+                        lookup()
+                    self.assertEqual(str(refused.exception), error)
+
+    def test_the_plan_job_holds_earlier_runs_to_the_prs_base(self):
+        # ci.yml's plan job reads them in its checkout, which holds every branch's history, against the PR's base.
+        planned = []
+
+        class Planned(Exception):
+            """make_plan was reached."""
+
+        def make_plan(root, event_name, event, scope, source, evidence, e2e_files):
+            planned.append((evidence.client.repository, evidence.root, evidence.base))
+            raise Planned
+        with tempfile.TemporaryDirectory() as out:
+            event = Path(out, "event.json")
+            event.write_text(json.dumps({"pull_request": {"head": {"sha": self.head}, "base": {"sha": self.main},
+                                                          "draft": False}}))
+            with mock.patch.dict(os.environ, GITHUB_EVENT_NAME="pull_request", GITHUB_EVENT_PATH=str(event),
+                                 GITHUB_REPOSITORY="o/r", GH_TOKEN="token", CI_SOURCE_SHA=self.head), \
+                    mock.patch.object(sys, "argv", ["ci-plan.py", "--output", str(Path(out, "plan.json"))]), \
+                    mock.patch.object(planner, "make_plan", side_effect=make_plan), self.assertRaises(Planned):
+                planner.main()
+        self.assertEqual(planned, [("o/r", Path.cwd(), self.main)])
 
     def test_the_passed_gate_is_the_run_behind_the_latest_ci_required_check(self):
         self.github.add_run(12, self.head, self.tree, ["mobile", "backend"])
@@ -3995,7 +4057,7 @@ class GitHubEvidenceTests(unittest.TestCase):
         for patch in [dict(run_attempt=2), dict(event="workflow_dispatch"), dict(path=".github/workflows/other.yml"),
                       dict(repository=dict(full_name="someone/else")), dict(head_sha="d" * 40), dict(status="in_progress")]:
             with self.subTest(patch=patch):
-                github = FakeGitHub()
+                github = FakeGitHub(self.onto)
                 github.add_run(11, self.head, self.tree, ["mobile"])
                 original = github.api
 
