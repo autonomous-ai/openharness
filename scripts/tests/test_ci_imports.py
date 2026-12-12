@@ -1211,7 +1211,8 @@ class CompiledFileTests(unittest.TestCase):
         self.ran.mkdir()
         programs = self.root / "programs"
         programs.mkdir()
-        for path in [*self.scripts.glob("*.py"), *self.scripts.glob("tests/*.py")]:
+        for path in [*self.scripts.glob("*.py"), *self.scripts.glob("tests/*.py"),
+                     *(self.root / path for path in guarded_scripts())]:
             program = programs / path.name
             program.write_text(f"open({str(self.ran / path.name)!r}, 'w').close()\nraise SystemExit(97)\n")
             cache = path.parent / "__pycache__" / f"{path.stem}.{sys.implementation.cache_tag}.pyc"
