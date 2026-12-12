@@ -24,6 +24,8 @@ GIT = queue.git_version() or (0, 0)
 # A real pr_tree reads the PR's files with GIT_ATTR_SOURCE, which an older git refuses.
 needs_attr_source = unittest.skipIf(GIT < queue.ATTR_SOURCE_GIT, "needs git 2.41 or newer: GIT_ATTR_SOURCE")
 WAY_ON = "press Update branch and merge once CI is green on the new head"
+# The run check's counts of rows within the suites, for a run that runs none of windows-e2e, Device builds or linux-e2e.
+NO_ROWS = dict(arm64_jobs=0, build_rows=0, linux_shards=0)
 
 
 def without_killpg():
@@ -33,7 +35,10 @@ def without_killpg():
     return module
 
 
-class QueueTests(unittest.TestCase):
+class PRFixture(unittest.TestCase):
+    """A PR of one reviewed commit on main's base, and the GitHub of its runs."""
+    BASE_FILES = {}
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -43,6 +48,9 @@ class QueueTests(unittest.TestCase):
         self.git("config", "user.email", "fixture@example.test")
         self.git("config", "user.name", "Fixture")
         (self.root / "source.txt").write_text("base")
+        for path, text in self.BASE_FILES.items():
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text)
         self.git("add", ".")
         self.git("commit", "-qm", "base")
         self.base = self.git("rev-parse", "HEAD")
@@ -94,6 +102,8 @@ class QueueTests(unittest.TestCase):
         self.client.jobs[123] += [self.client.job(123, job, conclusion)
                                   for job, conclusion in sorted(conclusions.items()) if conclusion]
 
+
+class QueueTests(PRFixture):
     def test_a_pr_run_without_mains_checkout_is_refused(self):
         # Merge-group candidates are not checked; a PR run's receipt is, with main's planner, from main's checkout.
         record = dict(origin_sha="e" * 40, origin_tree="f" * 40, run_id=99, run_attempt=1,
@@ -411,7 +421,7 @@ class QueueTests(unittest.TestCase):
         self.output = self.output.with_name("record-passed")
         result = self.finish(False)
         self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
-        self.assertEqual(result["pr_evidence"]["run_check"], dict(jobs=5, required_jobs=4, reused_jobs=0))
+        self.assertEqual(result["pr_evidence"]["run_check"], dict(jobs=5, required_jobs=4, reused_jobs=0, **NO_ROWS))
 
     def test_a_job_record_of_another_run_source_or_attempt_is_refused(self):
         # filter=latest holds each job's latest attempt: never one after the run's own, or of another run or head.
@@ -454,11 +464,12 @@ class QueueTests(unittest.TestCase):
                         evidence = queue.gate_evidence(self.client, self.client.runs[123], output, self.root,
                                                        self.base, self.base)
                         self.assertEqual(evidence["run_check"], dict(jobs=3 + bool(conclusion), required_jobs=2,
-                                                                     reused_jobs=1))
+                                                                     reused_jobs=1, **NO_ROWS))
         self.assertEqual(verified, [{"mobile": record}] * 2)  # only the runs that skipped it reached reuse
 
     def test_a_merge_group_run_is_held_to_plan_and_process_checks(self):
-        # A merge group selects no suites (make_plan): its run must still have planned and passed the process checks.
+        # A merge group selects no suites (make_plan): its run must still have planned and passed the process checks. It
+        # has merged already, so its refusal names no Update branch.
         since = "2026-10-07T00:00:00Z"
         for index, (name, conclusion, state) in enumerate([("process-checks", "failure", "it did not pass in run 124"),
                                                            ("plan", None, "run 124 has no such job")]):
@@ -473,10 +484,11 @@ class QueueTests(unittest.TestCase):
                 with self.assertRaises(ValueError) as refused:
                     queue.merged_gate(self.client, self.client.candidate_tree, "main", since,
                                       self.output / f"group-{index}")
-                self.assertEqual(str(refused.exception), f"main's plan requires {name}, and {state}: {WAY_ON}")
+                self.assertEqual(str(refused.exception), f"main's plan requires {name}, and {state}")
+                self.assertNotIn("Update branch", str(refused.exception))
         self.client = FakeClient(self)
         evidence = queue.merged_gate(self.client, self.client.candidate_tree, "main", since, self.output / "group")
-        self.assertEqual(evidence["run_check"], dict(jobs=3, required_jobs=2, reused_jobs=0))
+        self.assertEqual(evidence["run_check"], dict(jobs=3, required_jobs=2, reused_jobs=0, **NO_ROWS))
 
     def test_job_names_main_requires_match_only_their_own_ci_jobs(self):
         # GitHub names a job by its name (its matrix values filled in), else by its id, and a job of a workflow it calls
@@ -619,6 +631,113 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(result["status"], "not_queued")
         self.assertIn("clean checkout of origin/main", result["error"])
         self.assertEqual(self.client.writes, [])
+
+
+# The jobs GitHub records for windows.yml, called as windows-e2e, on each leg.
+WINDOWS_X64 = ("windows-e2e / legs",
+               "windows-e2e / windows-pty (windows-latest, x86_64-pc-windows-msvc, x64, harness-pty-windows-x64)",
+               "windows-e2e / install (windows-latest, x64, harness-pty-windows-x64)")
+WINDOWS_ARM64 = ("windows-e2e / windows-pty (windows-11-arm, aarch64-pc-windows-msvc, arm64, harness-pty-windows-arm64)",
+                 "windows-e2e / install (windows-11-arm, arm64, harness-pty-windows-arm64)")
+
+
+class RunCheckTests(PRFixture):
+    """Within the suites main's plan runs: windows-e2e's arm64 leg, the Device builds and linux-e2e's shards."""
+    # linux-e2e's timing hints: one runner's time for each of the PR's three files, so main plans three shards.
+    BASE_FILES = {"cli/ci-e2e-durations.json": json.dumps(dict(defaultDurationMs=1000, durationMs={
+        f"e2e/{name}.e2e.ts": 600_000 for name in ("bar", "baz", "foo")}))}
+
+    def run_with(self, name, record):
+        """make merge-pr's answer for a run of every suite main selects for the diff, whose jobs passed in the rows
+        main's plan asks for (windows-e2e's legs, the Device builds, linux-e2e's shards) but for record's conclusions
+        (None: no such job)."""
+        paths, present, suites, _ = queue.planner.pr_selection(self.root, self.base, self.head)
+        e2e = queue.planner.e2e_plan(paths, suites, self.root, self.head, present)
+        rows = {f"device-app-build ({build['bundle']}, {build['arch']})": "success" for build in e2e["device_app_builds"]}
+        rows.update({f"linux-e2e ({shard})": "success" for shard in range(1, e2e["linux_shards"] + 1)})
+        if "windows-e2e" in suites:
+            rows.update(dict.fromkeys(WINDOWS_X64 + WINDOWS_ARM64 * e2e["windows_arm64"], "success"))
+        self.client = FakeClient(self)
+        self.ran(suites, {"windows-e2e": None, "linux-e2e": None, **rows, **record})
+        self.output = self.output.with_name(name)
+        return self.finish(False)
+
+    def test_main_asks_windows_arm64_and_the_run_has_no_arm64_leg_is_refused(self):
+        self.pr_commit("cli/src/foo/windowsThing.ts", "x\n")
+        result = self.run_with("x64", dict.fromkeys(WINDOWS_ARM64))
+        self.assertEqual(result["status"], "not_queued")
+        self.assertEqual(result["error"], f"main's plan runs windows-e2e on arm64, and run 123 has no arm64 job: {WAY_ON}")
+        result = self.run_with("arm64", {})
+        self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+        self.assertEqual(result["pr_evidence"]["run_check"]["arm64_jobs"], 2)
+
+    def test_a_device_build_row_main_asks_for_missing_or_skipped_is_refused(self):
+        self.pr_commit("device-app/ui/x.ts", "x\n")
+        lacks = f"run 123 lacks the device-app-build rows nsis arm64 main's plan asks for: {WAY_ON}"
+        skipped = f"main's plan requires device-app-build, and it did not pass in run 123: {WAY_ON}"
+        unexpanded = "device-app-build (${{ matrix.bundle }}, ${{ matrix.arch }})"
+        rows = [f"device-app-build ({bundle}, {arch})" for bundle in ("appimage", "nsis") for arch in ("x64", "arm64")]
+        for index, (record, error) in enumerate([({rows[3]: None}, lacks), ({rows[3]: "skipped"}, skipped),
+                                                 ({**dict.fromkeys(rows), unexpanded: "skipped"}, skipped)]):
+            with self.subTest(record=record):
+                result = self.run_with(f"builds-{index}", record)
+                self.assertEqual((result["status"], result["error"]), ("not_queued", error))
+        result = self.run_with("builds", {})
+        self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+        self.assertEqual(result["pr_evidence"]["run_check"]["build_rows"], 4)
+
+    def test_a_skipped_build_job_is_ignored_when_main_asks_none(self):
+        # GitHub records a job its if skipped once, its matrix unexpanded.
+        self.pr_commit("mobile/lib/screen.dart", "x\n")
+        result = self.run_with("no-builds", {"device-app-build (${{ matrix.bundle }}, ${{ matrix.arch }})": "skipped"})
+        self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+        self.assertEqual(result["pr_evidence"]["run_check"], dict(jobs=6, required_jobs=4, reused_jobs=0, **NO_ROWS))
+
+    def test_fewer_linux_e2e_shards_than_main_plans_is_refused(self):
+        for name in ("bar", "baz", "foo"):
+            self.pr_commit(f"cli/e2e/{name}.e2e.ts", "x\n")
+        rows = "run 123's linux-e2e jobs are not shards 1 to N, N at most 10"
+        cases = [({"linux-e2e (3)": None}, f"main's plan runs linux-e2e on 3 shards; run 123 ran 2"),
+                 ({"linux-e2e (2)": None, "linux-e2e (4)": "success"}, rows),
+                 ({"linux-e2e (3)": None, "linux-e2e (03)": "success"}, rows)]
+        for index, (record, error) in enumerate(cases):
+            with self.subTest(record=record):
+                result = self.run_with(f"shards-{index}", record)
+                self.assertEqual((result["status"], result["error"]), ("not_queued", f"{error}: {WAY_ON}"))
+        # More shards than main plans run the same files.
+        for index, (record, shards) in enumerate([({}, 3), ({"linux-e2e (4)": "success"}, 4)]):
+            result = self.run_with(f"enough-{index}", record)
+            self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+            self.assertEqual(result["pr_evidence"]["run_check"]["linux_shards"], shards)
+        # Above LINUX_E2E_FILES_MAX files main plans the full suite on its ten shards.
+        with mock.patch.object(queue.planner, "LINUX_E2E_FILES_MAX", 0):
+            for index, (record, error) in enumerate([
+                    ({"linux-e2e (10)": None}, "main's plan runs linux-e2e on 10 shards; run 123 ran 9"),
+                    ({"linux-e2e (11)": "success"}, rows)]):
+                with self.subTest(full=record):
+                    result = self.run_with(f"full-{index}", record)
+                    self.assertEqual((result["status"], result["error"]), ("not_queued", f"{error}: {WAY_ON}"))
+            result = self.run_with("full", {})
+            self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+            self.assertEqual(result["pr_evidence"]["run_check"]["linux_shards"], 10)
+
+    def test_the_windows_arm64_leg_holds_arm64_in_its_job_names(self):
+        # The arm64 check reads windows-e2e's job names: only the arm64 leg's hold arm64, and windows-e2e and dial-hosts
+        # are named by their ids, so GitHub records "windows-e2e / …".
+        workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+        windows = (workflows / "windows.yml").read_text(encoding="utf-8")
+        legs = {re.search(r'"arch":"(\w+)"', row)[1]: row for row in re.findall(r"(?m)^ +(?:x64|arm64)='(\{.*\})'$", windows)}
+        self.assertEqual(sorted(legs), ["arm64", "x64"])
+        self.assertNotIn("arm64", legs["x64"])
+        for job in ("windows-pty", "install"):
+            with self.subTest(job):
+                self.assertRegex(windows, rf"(?m)^  {job}:\n(?:    .*\n)*?    name: {job} \(.*\$\{{\{{ matrix\.arch \}}\}}")
+        ci = (workflows / "ci.yml").read_text(encoding="utf-8")
+        for job in ("windows-e2e", "dial-hosts"):
+            with self.subTest(job):
+                block = re.search(rf"(?m)^  {job}:\n((?:(?:    .*)?\n)*)", ci)[1]
+                self.assertTrue(block)
+                self.assertNotRegex(block, r"(?m)^    name:")
 
 
 class FakeClient:

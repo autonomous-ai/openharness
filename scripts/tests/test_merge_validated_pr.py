@@ -336,7 +336,8 @@ class MergeTests(unittest.TestCase):
         self.covering_receipt(["cross-read-scan", "mobile"])
         result = self.finish(automatic=True)
         self.assertEqual(result["status"], "merged", result.get("error"))
-        self.assertEqual(result["pr_evidence"]["run_check"], dict(jobs=5, required_jobs=4, reused_jobs=0))
+        self.assertEqual(result["pr_evidence"]["run_check"], dict(jobs=5, required_jobs=4, reused_jobs=0, arm64_jobs=0,
+                                                                  build_rows=0, linux_shards=0))
 
     def test_ci_that_ran_fewer_suites_than_mains_planner_selects_is_refused_before_any_clear(self):
         # PR CI ran the PR's own planner; main's copy picks the suites the diff needs.
