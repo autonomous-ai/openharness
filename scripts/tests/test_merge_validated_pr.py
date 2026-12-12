@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import py_compile
 import shutil
+import signal
 import subprocess
 import tempfile
 import types
@@ -904,6 +905,26 @@ class MakeTargetTests(unittest.TestCase):
         done = self.merge_pr(plant)
         self.assertNotIn("planted bytecode ran", done.stdout)
         self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_an_interrupted_target_leaves_no_bytecode_folder(self):
+        # Ctrl-C signals the whole foreground group: make, its shell and the helper.
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as folder:
+            temporary, fake = Path(folder) / "tmp", Path(folder) / "bin"
+            temporary.mkdir()
+            fake.mkdir()
+            shutil.copy(root / "Makefile", folder)
+            (fake / "python3").write_text("#!/bin/sh\necho started\nexec sleep 60\n")
+            (fake / "python3").chmod(0o755)
+            env = dict(os.environ, TMPDIR=str(temporary), PATH=f"{fake}{os.pathsep}{os.environ['PATH']}")
+            with subprocess.Popen(["make", "--no-print-directory", "merge-pr"], cwd=folder, env=env, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as make:
+                self.assertIn("started\n", iter(make.stdout.readline, ""))  # read past the recipe make prints
+                self.assertEqual(len(list(temporary.iterdir())), 1)
+                os.killpg(make.pid, signal.SIGINT)
+                make.communicate(timeout=30)
+            self.assertNotEqual(make.returncode, 0)
+            self.assertEqual(list(temporary.iterdir()), [])
 
     def test_the_helpers_failure_still_fails_the_target(self):
         done = self.merge_pr(lambda scripts: None, args="0 --reviewed-head x --reviewed-base y")
