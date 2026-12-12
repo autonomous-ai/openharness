@@ -1121,9 +1121,22 @@ class WorkflowTests(unittest.TestCase):
                   - run: exec pytest scripts/tests
                   - run: ls scripts/tests | xargs pytest
                   - run: if pytest scripts/tests; then echo passed; fi
+                  - run: timeout 10m pytest scripts/tests
+                  - run: timeout -s KILL --kill-after 1m 10m pytest scripts/tests
+                  - run: nice -n 5 pytest scripts/tests
+                  - run: nohup pytest scripts/tests
+                  - run: command pytest scripts/tests
+                  - run: stdbuf -o L pytest scripts/tests
+                  - run: ionice -c 3 pytest scripts/tests
+                  - run: ls scripts/tests | xargs -n 1 pytest
+                  - run: ls scripts/tests | xargs -I X pytest X
+                  - run: ls scripts/tests | xargs -L 1 -P 2 pytest
+                  - run: sudo -u runner timeout 10m nice -n 5 pytest scripts/tests
                   - run: |
                       python3 -I scripts/ci-plan.py --py --output plan.py
                       cat scripts/py.typed scripts/tox.ini
+                      command -v uv
+                      timeout 10m npm run test:coverage
                       npm run test:coverage
                       rm -rf coverage/
                       node scripts/report.mjs --report-dir=coverage --lang=py
@@ -1147,6 +1160,17 @@ class WorkflowTests(unittest.TestCase):
             ("launchers", "exec pytest scripts/tests"),
             ("launchers", "ls scripts/tests | xargs pytest"),
             ("launchers", "if pytest scripts/tests; then echo passed; fi"),
+            ("launchers", "timeout 10m pytest scripts/tests"),
+            ("launchers", "timeout -s KILL --kill-after 1m 10m pytest scripts/tests"),
+            ("launchers", "nice -n 5 pytest scripts/tests"),
+            ("launchers", "nohup pytest scripts/tests"),
+            ("launchers", "command pytest scripts/tests"),
+            ("launchers", "stdbuf -o L pytest scripts/tests"),
+            ("launchers", "ionice -c 3 pytest scripts/tests"),
+            ("launchers", "ls scripts/tests | xargs -n 1 pytest"),
+            ("launchers", "ls scripts/tests | xargs -I X pytest X"),
+            ("launchers", "ls scripts/tests | xargs -L 1 -P 2 pytest"),
+            ("launchers", "sudo -u runner timeout 10m nice -n 5 pytest scripts/tests"),
         ])
 
     def test_a_backslash_separates_folders_only_in_a_windows_shell(self):
