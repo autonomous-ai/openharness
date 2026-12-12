@@ -1,10 +1,9 @@
 """The planner, the CI gate scripts and their tests import only the standard library and their own named modules: no
-module under scripts/ takes a standard library name, every workflow and local action runs scripts/ only as
+module under scripts/ takes a standard library name, every workflow and local action runs scripts/ and .github/ only as
 `python3 -I <file>`, and CI runs these tests through scripts/tests/run_tests.py, which puts this folder after the
 standard library."""
 import ast
 import bisect
-import fnmatch
 import json
 import os
 from pathlib import Path
@@ -415,11 +414,17 @@ def read_yaml(source):
     return tree
 
 
-# The folders whose Python the workflows and local actions run only as `python3 -I <file>`: scripts/, the local
-# actions' own, and the one script of another folder that loads scripts/ by path.
-GUARDED = ("scripts", ".github/actions", "desktop/scripts/build-macos-variants.py")
-# Harness OS is no longer maintained (AGENTS.md): its workflows are not checked.
-UNMAINTAINED = "os*.yml"
+# The folders whose Python the workflows and local actions run only as `python3 -I <file>`: scripts/, .github/ with
+# the local actions' own, and the one script of another folder that loads scripts/ by path.
+GUARDED = ("scripts", ".github", "desktop/scripts/build-macos-variants.py")
+# Harness OS is no longer maintained (AGENTS.md): its workflows are not checked. Each is named, so the list only
+# shrinks.
+UNMAINTAINED = frozenset({
+    "os.yml", "os-arm-boot.yml", "os-arm-session.yml", "os-asahi-image.yml", "os-asahi-media.yml", "os-compression.yml",
+    "os-fedora-package.yml", "os-footprint.yml", "os-hardware.yml", "os-input.yml", "os-local-ai.yml", "os-memory.yml",
+    "os-nvidia.yml", "os-publish-update.yml", "os-runtime.yml", "os-runtime-updates.yml", "os-t2.yml",
+    "os-t2-firmware.yml", "os-t2-update.yml",
+})
 # What CI runs as `python -I -c`, reviewed here: windows.yml's list of the planner's Windows specs, read from the
 # planner's source.
 PROGRAMS = ("import atexit, importlib.util as u, shutil, sys, tempfile; sys.pycache_prefix = tempfile.mkdtemp(); "
@@ -655,15 +660,16 @@ def unisolated(source, action=None):
     return [(job, problem) for job, _, problems in checked_steps(source, action) for problem in problems]
 
 
-def called():
-    """ci.yml and the workflows and local actions it calls, at any depth: {path from the repository's root: the
-    action's folder, or None for a workflow}."""
-    found, waiting = {}, [(".github/workflows/ci.yml", None)]
+def called(paths):
+    """These workflows and local actions and every local one they call, at any depth: {path from the repository's
+    root: the action's folder, or None for a workflow}. A path met again in another letter case is the same file."""
+    found, seen, waiting = {}, set(), list(paths.items())
     while waiting:
         path, action = waiting.pop()
-        if path in found:
+        if path.lower() in seen:
             continue
         found[path] = action
+        seen.add(path.lower())
         tree = read_yaml((SCRIPTS.parent / path).read_text())
         jobs = [tree["runs"]] if action else tree["jobs"].values()
         for job in jobs:
@@ -680,15 +686,16 @@ def called():
 
 
 def workflows():
-    """Every workflow but the unmaintained ones, and every local action: {path from the repository's root: the
-    action's folder, or None for a workflow}."""
+    """Every workflow but the unmaintained ones, every action under .github/actions at any depth, and every local
+    workflow or action they call: {path from the repository's root: the action's folder, or None for a workflow}.
+    File names compare in any letter case."""
     root = SCRIPTS.parent
     found = {f".github/workflows/{path.name}": None for path in sorted((root / ".github/workflows").iterdir())
-             if path.suffix in (".yml", ".yaml") and not fnmatch.fnmatch(path.name, UNMAINTAINED)}
-    for name in ("action.yml", "action.yaml"):
-        found.update({path.relative_to(root).as_posix(): path.parent.relative_to(root).as_posix()
-                      for path in sorted((root / ".github/actions").glob(f"*/{name}"))})
-    return found
+             if path.suffix.lower() in (".yml", ".yaml") and path.name not in UNMAINTAINED}
+    found.update({path.relative_to(root).as_posix(): path.parent.relative_to(root).as_posix()
+                  for path in sorted((root / ".github/actions").rglob("*"))
+                  if path.name.lower() in ("action.yml", "action.yaml") and path.is_file()})
+    return called(found)
 
 
 class WorkflowTests(unittest.TestCase):
@@ -703,10 +710,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertLessEqual({".github/workflows/release-desktop.yml", ".github/workflows/production-be-build.yaml",
                               ".github/actions/setup-gcloud/action.yml"}, set(checked))
         self.assertNotIn(".github/workflows/os.yml", checked)
-        # What ci.yml calls is never skipped.
+        # What any checked workflow or action calls is never skipped.
         self.assertLessEqual({".github/workflows/windows.yml", ".github/actions/desktop-flutter/action.yml"},
-                             set(called()))
-        self.assertLessEqual(called().items(), checked.items())
+                             set(called({".github/workflows/ci.yml": None})))
+        self.assertEqual(called(checked), checked)
         for path, action in checked.items():
             with self.subTest(path=path):
                 self.assertEqual(unisolated((SCRIPTS.parent / path).read_text(), action), [])
@@ -1172,6 +1179,11 @@ def guarded_scripts():
     return [path.relative_to(SCRIPTS.parent).as_posix() for path in found]
 
 
+# The guarded scripts the load check leaves out: the README's GIF builder, which no workflow runs, converts the
+# recordings as it loads and imports only the standard library.
+ACT_AS_THEY_LOAD = frozenset({".github/assets/readme/build.py"})
+
+
 class CompiledFileTests(unittest.TestCase):
     """CI's commands, the scripts and the runner run only the reviewed source of what they load, never a compiled file
     from the repository."""
@@ -1221,9 +1233,10 @@ class CompiledFileTests(unittest.TestCase):
         self.assertSourceRan()
 
     def test_every_script_runs_the_source_of_what_it_loads(self):
-        outside = guarded_scripts()
+        outside = [path for path in guarded_scripts() if path not in ACT_AS_THEY_LOAD]
         self.assertLessEqual({"desktop/scripts/build-macos-variants.py",
                               ".github/actions/setup-gcloud/check-installed.py"}, set(outside))
+        self.assertLessEqual(ACT_AS_THEY_LOAD, set(guarded_scripts()))
         for script in [*sorted(self.scripts.glob("*.py")), *(self.root / path for path in outside)]:
             with self.subTest(script=script.relative_to(self.root).as_posix()):
                 run = self.python("-I", "-c", "import runpy, sys; runpy.run_path(sys.argv[1], run_name='loaded')",
