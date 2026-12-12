@@ -666,14 +666,14 @@ def unisolated(source, action=None):
 
 def called(paths):
     """These workflows and local actions and every local one they call, at any depth: {path from the repository's
-    root: the action's folder, or None for a workflow}. A path met again in another letter case is the same file."""
-    found, seen, waiting = {}, set(), list(paths.items())
+    root: the action's folder, or None for a workflow}. Each path once, as written: where the file system tells letter
+    case apart, two names that differ only in it are two files."""
+    found, waiting = {}, list(paths.items())
     while waiting:
         path, action = waiting.pop()
-        if path.lower() in seen:
+        if path in found:
             continue
         found[path] = action
-        seen.add(path.lower())
         tree = read_yaml((SCRIPTS.parent / path).read_text())
         jobs = [tree["runs"]] if action else tree["jobs"].values()
         for job in jobs:
