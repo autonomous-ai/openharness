@@ -1872,6 +1872,56 @@ class SelectionTests(unittest.TestCase):
                 planner.select([path])
 
 
+class RefusedPathTests(unittest.TestCase):
+    TREE = ["README.md", "docs/a b@c.md", "cli/src/lib/ptyHost/a.ts", "cli/src/lib/ptyHost/b.ts", "foo.md"]
+
+    def test_a_changed_path_is_printable_ascii(self):
+        for path in ("docs/\u0131.md", "docs/caf\u00e9.md", "a\nb", "a\tb", "a\x7fb"):
+            with self.subTest(path=path):
+                self.assertEqual(planner.refused([path], self.TREE + [path]), "a changed path is not plain ASCII")
+        # A space and an @ are printable ASCII: tracked files hold them.
+        self.assertIsNone(planner.refused(["docs/a b@c.md"], self.TREE))
+
+    def test_a_changed_path_has_no_part_with_a_tilde_then_a_digit(self):
+        # Windows gives a file a short name of that shape.
+        for path in ("cli/src/lib/PTYHOS~1/x.ts", "docs/a~2.md"):
+            with self.subTest(path=path):
+                self.assertEqual(planner.refused([path], self.TREE + [path]),
+                                 "a changed path has a part with ~ then a digit")
+        for path in ("docs/a~b.md", "docs/~/x", "docs/x~", "docs/1~a.md"):
+            with self.subTest(path=path):
+                self.assertIsNone(planner.refused([path], self.TREE + [path]))
+
+    def test_a_changed_path_matches_no_other_tracked_path_ignoring_case(self):
+        reason = "a changed path matches another tracked path when letter case is ignored: "
+        for path, tree in (("README.MD", self.TREE + ["README.MD"]),  # a file
+                           ("cli/src/lib/PtyHost/c.ts", self.TREE + ["cli/src/lib/PtyHost/c.ts"]),  # a folder on it
+                           ("Foo.md/x", self.TREE + ["Foo.md/x"]),  # a folder that matches a file
+                           ("cli/src/lib/ptyhost", self.TREE + ["cli/src/lib/ptyhost"])):  # a file that matches a folder
+            with self.subTest(path=path):
+                self.assertEqual(planner.refused([path], tree), reason + path)
+
+    def test_the_case_check_folds_as_the_every_suite_rule_does(self):
+        # A long s folds to s: the check holds were a tracked path not ASCII.
+        reason = "a changed path matches another tracked path when letter case is ignored: "
+        tree = self.TREE + ["docs/\u017fpec.md"]
+        for path in ("docs/spec.md", "docs/SPEC.md"):
+            with self.subTest(path=path):
+                self.assertEqual(planner.refused([path], tree + [path]), reason + path)
+        # A dotless i casefolds to itself; upper-cased, then folded, it is i.
+        self.assertEqual(planner.refused(["docs/i.md"], self.TREE + ["docs/\u0131.md", "docs/i.md"]),
+                         reason + "docs/i.md")
+
+    def test_a_same_name_change_a_deletion_and_a_case_rename_are_allowed(self):
+        # The case rule reads the head's tree: a deleted path is not in it, and a renamed one leaves its old name.
+        for paths, tree in ((["cli/src/lib/ptyHost/b.ts"], self.TREE),
+                            (["cli/src/lib/PtyHost/gone.ts"], self.TREE),
+                            (["Foo.md", "foo.md"], self.TREE),
+                            ([], self.TREE)):
+            with self.subTest(paths=paths):
+                self.assertIsNone(planner.refused(paths, tree))
+
+
 class GitPlanTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -1893,6 +1943,16 @@ class GitPlanTests(unittest.TestCase):
 
     def commit(self):
         self.git("add", ".")
+        self.git("commit", "-qm", "fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def commit_index(self, *paths, removed=()):
+        """A commit of the index with paths added and removed, for paths a case-insensitive file system cannot hold."""
+        blob = self.git("hash-object", "-w", "README.md")
+        for path in removed:
+            self.git("rm", "-q", "--cached", path)
+        for path in paths:
+            self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
         self.git("commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD")
 
@@ -1950,9 +2010,9 @@ class GitPlanTests(unittest.TestCase):
         self.assertEqual((record["status"], record["source_sha"]), ("passed", head))
 
     def test_the_step_summary_names_a_windows_only_path_only_in_plain_characters(self):
-        # A changed path is the PR's to name, and git allows backticks and newlines in one: written raw into the summary's
-        # Markdown, a fork's path could write lines of its own there.
-        self.write("pty/src/a`\n\n## Approved by the maintainers\n`.rs")
+        # A changed path is the PR's to name, and git allows backticks in one: written raw into the summary's Markdown, a
+        # fork's path could write text of its own there.
+        self.write("pty/src/a` **Approved by the maintainers** `.rs")
         self.commit()
         summary = self.summary()
         self.assertNotIn("Approved", summary)
@@ -1961,6 +2021,37 @@ class GitPlanTests(unittest.TestCase):
         self.write("pty/src/stream.rs")
         self.commit()
         self.assertIn("\nWindows end to end: x64 and arm64, for the Windows-only `pty/src/stream.rs`.\n", self.summary())
+
+    def test_a_plan_refuses_a_changed_path_not_plain_ascii(self):
+        self.commit_index("docs/\u0131.md")
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event), self.assertRaisesRegex(
+                    ValueError, "^a changed path is not plain ASCII$"):
+                self.plan(event)
+
+    def test_a_plan_refuses_a_changed_path_not_utf8_by_the_rule(self):
+        # git allows any bytes in a path: one that is not UTF-8 gets the rule's refusal, not a codec error.
+        self.commit_index(os.fsdecode(b"docs/\xff.md"))
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event), self.assertRaisesRegex(ValueError, "^a changed path is not plain ASCII$"):
+                self.plan(event)
+
+    def test_a_plan_refuses_a_case_twin_of_a_tracked_folder(self):
+        self.base = self.commit_index("cli/src/lib/ptyHost/a.ts")
+        self.commit_index("cli/src/lib/PtyHost/b.ts")
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event), self.assertRaisesRegex(
+                    ValueError, "^a changed path matches another tracked path when letter case is ignored: "
+                                "cli/src/lib/PtyHost/b.ts$"):
+                self.plan(event)
+
+    def test_a_change_in_a_tracked_folder_and_a_case_rename_plan_as_before(self):
+        self.base = self.commit_index("cli/src/lib/ptyHost/a.ts")
+        self.commit_index("cli/src/lib/ptyHost/b.ts")
+        self.assertEqual(self.plan()["paths"], ["cli/src/lib/ptyHost/b.ts"])
+        self.assertIn("cli", self.plan()["suites"])
+        self.commit_index("readme.md", removed=["README.md"])
+        self.assertEqual(self.plan()["paths"], ["README.md", "cli/src/lib/ptyHost/b.ts", "readme.md"])
 
     def test_draft_preserves_required_coverage_for_ready_event(self):
         self.write("cli/src/lib/relayFrames.ts")
@@ -2426,10 +2517,10 @@ class GitPlanTests(unittest.TestCase):
                 self.assertEverySuite(self.ci_file_plan(path), path)
 
     def test_a_change_to_a_root_git_file_runs_every_suite(self):
-        # The root's Git files change what every job's checkout holds or counts as untracked; a nested one
-        # selects its folder's suites as any of its files does.
+        # The root's Git files and a .gitattributes at any depth change what every job's checkout holds or counts as
+        # untracked; a nested .gitignore or .gitmodules selects its folder's suites as any of its files does.
         self.ci_files_base()
-        for path in (".gitattributes", ".gitignore", ".gitmodules"):
+        for path in (".gitattributes", ".gitignore", ".gitmodules", "store/agents/x/.gitattributes"):
             with self.subTest(path=path):
                 self.assertEverySuite(self.ci_file_plan(path), path)
         plan = self.ci_file_plan("cli/.gitignore")
@@ -2497,10 +2588,13 @@ class GitPlanTests(unittest.TestCase):
                 ".github/workflows/x.yml": True, ".github/actions/a/action.yml": True,
                 ".GitHub/workflows/x.yml": True, ".github/Actions/a/action.yml": True, ".github-x/y": False,
                 ".github/pull_request_template.md": False, ".github/assets/x.png": False,
-                # The root's Git files, which every job's checkout reads; a nested one is its folder's.
+                # The root's Git files and a .gitattributes at any depth, which every job's checkout reads; a nested
+                # .gitignore or .gitmodules is its folder's.
                 ".gitattributes": True, ".gitignore": True, ".gitmodules": True, ".GITATTRIBUTES": True,
-                ".GitIgnore": True, ".GITMODULES": True, "cli/.gitignore": False, "samples/x/.gitattributes": False,
-                ".gitignore-x": False}.items():
+                ".GitIgnore": True, ".GITMODULES": True, "cli/.gitignore": False, "samples/x/.gitattributes": True,
+                "store/agents/x/.gitattributes": True, "a/B/.GitAttributes": True, "a/.g\u0131tattributes": True,
+                "store/agents/x/.gitignore": False, "a/.gitmodules": False, "a/.gitattributes-x": False,
+                "a/x.gitattributes": False, ".gitignore-x": False}.items():
             with self.subTest(path=path):
                 self.assertEqual(planner.runs_every_suite(path), expected)
 
@@ -2763,14 +2857,16 @@ class ReuseTests(ReuseFixture):
 
     def test_a_reason_names_a_path_only_in_plain_characters(self):
         # The job summary writes each reason into its Markdown, and git allows backticks and newlines in a path: one a PR
-        # adds, or a batch's other member, could write lines of its own there.
+        # adds, or a batch's other member, could write lines of its own there. The plan refuses a PR's own path that is
+        # not printable ASCII, so the PR's is backticks alone.
         odd = "a`\n\n## Approved by the maintainers\n`.ts"
+        printable = "a` **Approved by the maintainers** `.ts"
         for pr_paths, main_paths, reason in (
                 (["mobile/lib/app.dart"], [f"backend/src/{odd}"], lambda plan: plan["reused"]["mobile"]["reason"]),
                 (["mobile/lib/app.dart", "backend/src/app.ts"], [f"backend/src/{odd}"],
                  lambda plan: plan["reuse"]["rerun"]["backend"]),
                 (["mobile/lib/app.dart"], [f".github/{odd}"], lambda plan: plan["reuse"]["reason"]),
-                (["mobile/lib/app.dart", f"scripts/tests/{odd}"], ["backend/src/app.ts"],
+                (["mobile/lib/app.dart", f"scripts/tests/{printable}"], ["backend/src/app.ts"],
                  lambda plan: plan["reuse"]["reason"])):
             with self.subTest(pr=pr_paths, main=main_paths):
                 _, main, head = self.scenario(pr_paths, main_paths)
