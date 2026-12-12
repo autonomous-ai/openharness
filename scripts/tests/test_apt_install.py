@@ -1,7 +1,7 @@
 """A passing outage of a runner's Ubuntu mirrors costs a wait; a lasting one fails, naming apt (#4186). A retry fetches
 from archive.ubuntu.com, as a regional mirror may be up but crawling (run 45331534043). The runner's unused Microsoft
-source goes before apt reads it, as its 403 failed apt-get update before any test ran (run 48802939168, #5286), but only on
-a GitHub-hosted runner and only from a file whose every source apt reads is Microsoft's."""
+source goes before apt reads it, as its 403 failed apt-get update before any test ran (run 48802939168, #5286), but
+only on a GitHub-hosted runner and only from a file whose every source apt reads is Microsoft's."""
 import os
 from pathlib import Path
 import re
@@ -127,6 +127,12 @@ KEPT_SOURCES = {
     "a field name in another case": (
         MICROSOFT_SOURCES + "\nTypes: deb\nuris: http://other.example/ubuntu\nSuites: noble\nComponents: main\n"
     ),
+    # Only an empty line ends a stanza: a line of spaces does not end the field before it.
+    "a line of spaces inside a field": (
+        "Types: deb\nURIs: https://packages.microsoft.com/x\n   \n https://other.example/ubuntu\nSuites: noble\n"
+        "Components: main\n"
+    ),
+    "another scheme": "Types: deb\nURIs: mirror+https://packages.microsoft.com/x\nSuites: noble\nComponents: main\n",
 }
 KEPT_LISTS = {
     "a look-alike host": (
@@ -135,6 +141,16 @@ KEPT_LISTS = {
     ),
     "an indented deb line, which apt reads": MICROSOFT_LIST + "  deb http://ppa.example/ubuntu noble main\n",
     "a line that is not a deb line": MICROSOFT_LIST + "Types: deb\n",
+    # Only the options right after `deb` are options: brackets later on are part of the URI.
+    "brackets in the URI": "deb https://packages.microsoft.com[.evil]/x noble main\n",
+    "another scheme": "deb mirror+https://packages.microsoft.com/ubuntu/24.04/prod noble main\n",
+}
+# One-line Microsoft sources as runners have them, and with spaces inside the options, which apt reads too.
+DROPPED_LISTS = {
+    "ubuntu-22.04's": "deb [arch=amd64,arm64,armhf] https://packages.microsoft.com/ubuntu/22.04/prod jammy main\n",
+    "spaced options": (
+        "deb [ arch=amd64 signed-by=/usr/share/keyrings/microsoft.gpg ] http://packages.microsoft.com/x noble main\n"
+    ),
 }
 # The same sources with every regional mirror swapped for archive.ubuntu.com.
 MAIN_ARCHIVE_SOURCES = {
@@ -332,6 +348,17 @@ class AptInstallTests(unittest.TestCase):
         self.assertEqual(self.sources_seen, [SOURCES])
         self.assertIn("/apt/sources.list.d/microsoft-src.list: packages.microsoft.com", done.stdout)
 
+    def test_each_one_line_shape_of_a_microsoft_only_source_is_dropped(self):
+        for name, text in DROPPED_LISTS.items():
+            with self.subTest(case=name):
+                done, _ = self.install(
+                    "tmux", "zsh", sources={**SOURCES, "sources.list.d/microsoft.list": text},
+                    runner_environment="github-hosted",
+                )
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertEqual(self.sources_left, SOURCES)
+                self.assertIn("/apt/sources.list.d/microsoft.list: packages.microsoft.com", done.stdout)
+
     def test_off_a_github_hosted_runner_a_persons_own_microsoft_source_stays(self):
         sources = {**SOURCES, "sources.list.d/microsoft-prod.list": MICROSOFT_LIST}
         for runner_environment in (None, "self-hosted"):
@@ -432,7 +459,9 @@ NOT_HOSTED_NOTICE = (
 # A line that runs apt-install.sh, and the one way to run it: sudo resets the environment, so the caller passes
 # RUNNER_ENVIRONMENT through, empty where it is unset (`set -u` scripts).
 RUNS_APT_INSTALL = re.compile(r"\b(sudo|bash)\b.*apt-install\.sh")
-PASSES_RUNNER_ENVIRONMENT = re.compile(r'\bsudo RUNNER_ENVIRONMENT="\$\{RUNNER_ENVIRONMENT:-\}" bash .*apt-install\.sh\b')
+PASSES_RUNNER_ENVIRONMENT = re.compile(
+    r'\bsudo RUNNER_ENVIRONMENT="\$\{RUNNER_ENVIRONMENT:-\}" bash .*apt-install\.sh\b'
+)
 # A line that runs apt itself: apt-get or apt, after any flags, then a command that reads or changes sources or
 # packages; or add-apt-repository.
 INLINE_APT = re.compile(
@@ -475,7 +504,8 @@ class OneInstallScriptTests(unittest.TestCase):
 
     def test_every_caller_tells_apt_install_sh_it_runs_on_a_github_hosted_runner(self):
         files = maintained_workflows_and_actions()
-        files += sorted((ROOT / "device-app/scripts").glob("*.sh")) + sorted((ROOT / "device-app/scripts/e2e").glob("*.sh"))
+        files += sorted((ROOT / "device-app/scripts").glob("*.sh"))
+        files += sorted((ROOT / "device-app/scripts/e2e").glob("*.sh"))
         runs = [
             (path, number, line.strip())
             for path in files
@@ -500,7 +530,8 @@ class OneInstallScriptTests(unittest.TestCase):
         ]
         for line in runs:
             self.assertTrue(INLINE_APT.search(line), line)
-        for line in ("sudo bash scripts/apt-install.sh tmux zsh", "apt brings the libraries it needs", "cargo test --test raise"):
+        others = ("sudo bash scripts/apt-install.sh tmux zsh", "apt brings the libraries it needs", "cargo test --test raise")
+        for line in others:
             self.assertFalse(INLINE_APT.search(line), line)
 
 

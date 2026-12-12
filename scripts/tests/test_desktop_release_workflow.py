@@ -88,6 +88,11 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertIn("name: desktop-linux-${{ matrix.arch }}\n", upload)
         self.assertIn("path: desktop/build/linux-release/\n", upload)
 
+    def test_build_linux_checks_out_the_apt_installer_it_runs(self):
+        job = self.job("build-linux")
+        self.step(job, "bash ../scripts/apt-install.sh ")
+        self.assertIn("scripts/apt-install.sh", checkout(job))
+
     def test_build_linux_runs_appimagetool_only_when_its_pinned_sha256_matches(self):
         # What appimagetool packages gets Harness's signature, so the tool is pinned by its bytes, not only its tag.
         job = self.job("build-linux")
