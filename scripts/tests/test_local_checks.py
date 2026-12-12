@@ -648,6 +648,27 @@ class LocalProcessTests(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertNoReceipt(*self.run_check("Opened without a receipt", live=live, shown=shown), reason)
 
+    # make merge-pr reads a PR's answer and its receipts with these two too (queue-validated-pr.py check_pr_run): a
+    # receipt CI accepts, it accepts, and one CI refuses, it refuses in CI's words.
+    def test_a_pr_answer_and_the_receipts_its_page_shows_are_read_by_one_path(self):
+        answer = json.dumps(dict(number=7, body=RUN, body_html=RUN_PAGE)).encode()
+        self.assertEqual(checks.body_receipts("a" * 40, ["cli-core"], *checks.pr_answer(answer)), [receipt()])
+        missing = str(checks.missing(["cli-core"]))
+        for case, (live, shown, reason) in PAGE_CASES.items():
+            with self.subTest(case=case):
+                with self.assertRaises(ValueError) as raised:
+                    checks.body_receipts("a" * 40, ["cli-core"], live, shown)
+                self.assertEqual(str(raised.exception), f"{missing} {reason}" if reason else missing)
+        for data, reason in ((b" " * checks.PR_BYTES + b"{}", "the answer is over 1 MiB"),
+                             (b"not json", "the answer is not JSON"), (json.dumps([RUN]).encode(), "the answer has no body"),
+                             (json.dumps(dict(body=12)).encode(), "the answer has no body"),
+                             (json.dumps(dict(body=RUN)).encode(), "the answer has no rendered body")):
+            with self.subTest(reason=reason), \
+                    self.assertRaisesRegex(ValueError, f"^local check live PR body unreadable: {reason}$"):
+                checks.pr_answer(data)
+        for body in (None, ""):
+            self.assertEqual(checks.pr_answer(json.dumps(dict(number=7, body=body)).encode()), ("", ""))
+
     # GitHub's pulls API puts each block in its snippet div (page); /markdown does not.
     def test_a_run_receipt_with_quoted_commands_passes_with_or_without_the_snippet_div(self):
         p = plan(["pty/src/main.rs", "desktop/macos/Runner/MainFlutterWindow.swift"],
@@ -844,21 +865,38 @@ class CoreListTests(unittest.TestCase):
         self.assertEqual(checks.required_checks(["cli/src/superTabs/cards.ts"]), [])
 
     def test_a_list_reads_as_its_typescript_reader_reads_it(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "list.txt"
-            path.write_bytes(b"# c\n\nlib/a.ts\r\ncore/b.ts\n")
-            self.assertEqual(checks.path_list(path), ("lib/a.ts", "core/b.ts"))
+        self.assertEqual(checks.path_entries("# c\n\nlib/a.ts\r\ncore/b.ts\n"), ("lib/a.ts", "core/b.ts"))
 
-    # make merge-pr loads main's scripts alone in a temporary folder and calls only verify_reuse: loading must not read
-    # the lists, which are not beside that copy.
+    # merge-pr hands main's mapping the head's lists as text: both lists, each read as its file reads.
+    def test_the_core_lists_given_as_text_give_their_paths_in_cli_src(self):
+        first, second = checks.CORE_LISTS
+        self.assertEqual(checks.core_paths({first: "# c\n\nlib/a.ts\r\n", second: "core/b.ts\n"}),
+                         frozenset({"cli/src/lib/a.ts", "cli/src/core/b.ts"}))
+
+    @staticmethod
+    def alone(folder):
+        """A copy of local-checks.py loaded alone in [folder], as make merge-pr loads main's."""
+        copy = Path(folder) / "local-checks.py"
+        copy.write_bytes((SCRIPTS / "local-checks.py").read_bytes())
+        loaded = importlib.util.spec_from_file_location("local_checks_alone", copy)
+        module = importlib.util.module_from_spec(loaded)
+        loaded.loader.exec_module(module)
+        return module
+
+    # make merge-pr loads main's scripts alone in a temporary folder: loading must not read the lists, which are not
+    # beside that copy.
     def test_the_script_loads_without_the_lists_beside_it(self):
         with tempfile.TemporaryDirectory() as folder:
-            copy = Path(folder) / "local-checks.py"
-            copy.write_bytes((SCRIPTS / "local-checks.py").read_bytes())
-            loaded = importlib.util.spec_from_file_location("local_checks_alone", copy)
-            module = importlib.util.module_from_spec(loaded)
-            loaded.loader.exec_module(module)
-            self.assertTrue(callable(module.core_files))
+            self.assertTrue(callable(self.alone(folder).core_files))
+
+    # merge-pr maps the head's paths with main's mapping and the head's lists, read from git: none beside the copy.
+    def test_required_checks_maps_with_the_core_lists_it_is_given_and_reads_none_beside_them(self):
+        with tempfile.TemporaryDirectory() as folder:
+            module = self.alone(folder)
+            first, second = module.CORE_LISTS
+            core = module.core_paths({first: "x/y.ts\n", second: ""})
+            self.assertEqual(module.required_checks(["cli/src/x/y.ts"], core=core), ["cli-core"])
+            self.assertEqual(module.required_checks(["cli/src/x/y.ts"], core=frozenset()), [])
 
     # Every CI job that imports local-checks.py and maps paths holds both lists, or every PR's gate fails there.
     def test_the_three_ci_checkouts_that_map_paths_hold_both_lists(self):

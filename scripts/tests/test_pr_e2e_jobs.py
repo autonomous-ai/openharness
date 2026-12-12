@@ -1,12 +1,19 @@
 """PR CI's end-to-end jobs in ci.yml: what each runs, where, and that ci/required waits for it."""
+import importlib.util
+import os
 from pathlib import Path
 import re
+import subprocess
+import textwrap
 import unittest
 
 from test_cli_e2e_workflow import jobs, steps
 
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / ".github/workflows/ci.yml"
+spec = importlib.util.spec_from_file_location("pr_e2e_ci_plan", ROOT / "scripts/ci-plan.py")
+PLANNER = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(PLANNER)
 DEVICE_SETUP = ROOT / ".github/actions/device-app-setup/action.yml"
 LOCK = ("ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-"
         "${{ github.event.pull_request.number || github.run_id }}-")
@@ -292,6 +299,32 @@ class LinuxE2ETests(unittest.TestCase):
         for output in ("linux-e2e", "linux-e2e-files", "linux-e2e-shards", "linux-e2e-full", "linux-e2e-must-pass",
                        "dial-hosts"):
             self.assertIn(f"      {output}: ${{{{ steps.select.outputs.{output} }}}}\n", self.jobs["plan"])
+
+    def test_linux_e2e_runs_vitest_only_on_plain_e2e_file_names_and_a_true_or_false_full_flag(self):
+        # The PR's planner gives the list, split into Vitest's argv: a word such as -t __none__ would skip every case of
+        # every file, which the summary and make merge-pr accept as passed (#5281). The guard holds each word to the
+        # planner's own E2E_FILE form, cli/ stripped as outputs() strips it, before any Vitest command.
+        guard = step(self.jobs["linux-e2e"], "The plan gave files or a full run")
+        script = textwrap.dedent(guard.split("        run: |\n", 1)[1])
+
+        def runs(files, full):
+            env = dict(PATH=os.environ["PATH"], E2E_FILES=files, E2E_FULL=full)
+            return subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True,
+                                  timeout=30).returncode == 0
+
+        for files, full in (("e2e/a.e2e.ts e2e/sub/b.spike.e2e.ts", "false"), ("", "true")):
+            with self.subTest(files=files, full=full):
+                self.assertTrue(runs(files, full))
+        for files, full in (("e2e/a.e2e.ts -t __none__", "false"), ("--shard=1/2", "false"), ("", "false"),
+                            ("e2e/a.e2e.ts", "TRUE"), ("e2e/a.e2e.ts", ""), ("e2e/a.e2e.ts", "true false"),
+                            ("e2e/a.e2e.ts\t--testNamePattern=x", "false")):
+            with self.subTest(files=files, full=full):
+                self.assertFalse(runs(files, full))
+        for word in ("e2e/a.e2e.ts", "e2e/sub/b.spike.e2e.ts", "e2e/_a-b.e2e.ts", "e2e/.a.e2e.ts", "e2e/a/.b/c.e2e.ts",
+                     "e2e/../a.e2e.ts", "e2e/a.e2e.ts/", "e2e/a.e2e.tsx", "cli/e2e/a.e2e.ts", "-t", "__none__",
+                     "e2e/a;b.e2e.ts", "e2e/$(x).e2e.ts", "e2e/*.e2e.ts", "e2e/a\\b.e2e.ts"):
+            with self.subTest(word=word):
+                self.assertEqual(runs(word, "false"), bool(PLANNER.E2E_FILE.fullmatch("cli/" + word)))
 
     def test_dial_hosts_is_the_workflow_cli_e2e_runs(self):
         job = self.jobs["dial-hosts"]

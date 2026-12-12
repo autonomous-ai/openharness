@@ -24,6 +24,7 @@ spec.loader.exec_module(merger)
 GIT = merger.queue.git_version() or (0, 0)
 # Reuse is verified in a real pr_tree, which reads the PR's files with GIT_ATTR_SOURCE; an older git refuses it.
 needs_attr_source = unittest.skipIf(GIT < merger.queue.ATTR_SOURCE_GIT, "needs git 2.41 or newer: GIT_ATTR_SOURCE")
+WAY_ON = "press Update branch and merge once CI is green on the new head"
 
 
 def without_killpg():
@@ -45,6 +46,9 @@ class MergeTests(unittest.TestCase):
         (self.root / "source.txt").write_text("base\n")
         (self.root / "cli/src/cable").mkdir(parents=True)
         (self.root / "cli/src/cable/cableSession.ts").write_text("".join(f"line {n}\n" for n in range(1, 6)))
+        # main's local checks read the core lists from the head.
+        for name in merger.queue.planner.local_checks.CORE_LISTS:
+            (self.root / name).write_text("")
         self.git("add", ".")
         self.git("commit", "-qm", "base")
         self.base = self.git("rev-parse", "HEAD")
@@ -117,10 +121,12 @@ class MergeTests(unittest.TestCase):
         self.client = FakeClient(self)
 
     def covering_receipt(self, suites):
-        """A passed receipt that ran these suites, each with its jobs."""
-        jobs = sorted({"process-checks"}.union(*(merger.queue.planner.JOBS[suite] for suite in suites)))
-        self.client.receipt_patch = dict(suites=sorted(suites), required_jobs=jobs,
-                                         results={"plan": "success", **{job: "success" for job in jobs}})
+        """A passed receipt that ran these suites, each with its jobs, and GitHub's record of those jobs passed."""
+        jobs = set().union(*(merger.queue.planner.JOBS[suite] for suite in suites))
+        required = sorted(jobs | {"process-checks"})
+        self.client.receipt_patch = dict(suites=sorted(suites), required_jobs=required,
+                                         results={"plan": "success", **{job: "success" for job in required}})
+        self.client.gate_jobs += [dict(self.client.jobs[0], name=job) for job in sorted(jobs)]
 
     def owners_planner(self, error=None):
         main = types.SimpleNamespace(owners=lambda path: {"cli"} if path.startswith("cli/") else set())
@@ -128,11 +134,14 @@ class MergeTests(unittest.TestCase):
             return self.patch(merger.queue.planner, "main_planner", side_effect=error)
         return self.patch(merger.queue.planner, "main_planner", return_value=main)
 
-    def finish(self, merge=True, automatic=False):
+    def finish(self, merge=True, automatic=False, scope="process"):
         self.client.required_gate = automatic
+        if not automatic:
+            # Legacy evidence is a run started by hand.
+            self.client.run["event"] = "workflow_dispatch"
         self.at_main()
         result = merger.finish(self.client, self.root, 5, None if automatic else 123,
-                               None if automatic else "process", self.head, self.base,
+                               None if automatic else scope, self.head, self.base,
                                self.output, merge=merge)
         self.assertEqual(json.loads((self.output / "receipt.json").read_text()), result)
         return result
@@ -246,25 +255,42 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(self.client.writes, [])
 
     def reused_receipt(self):
-        record = dict(origin_sha="e" * 40, origin_tree="f" * 40, run_id=99, run_attempt=1,
+        """The run reused mobile from run 99 of an earlier head, whose jobs GitHub records passed."""
+        earlier = self.main_commit({"mobile/lib/app.dart": "x\n"})
+        record = dict(origin_sha=earlier, origin_tree="f" * 40, run_id=99, run_attempt=1,
                       run_url="https://github.com/owner/repo/actions/runs/99", reason="passed in run 99")
         self.client.receipt_patch = dict(suites=["mobile"], reused={"mobile": record},
-                                         reuse=dict(status="applied", passed_head="e" * 40, main_parent=self.base))
+                                         reuse=dict(status="applied", passed_head=earlier, main_parent=self.base))
+        self.client.earlier = dict(self.client.run, id=99, head_sha=earlier,
+                                   html_url="https://github.com/owner/repo/actions/runs/99")
+        self.client.earlier_jobs = [dict(job, run_id=99, head_sha=earlier)
+                                    for job in self.client.gate_jobs + [dict(self.client.jobs[0], name="mobile-checks")]]
         return record
 
     def main_planner(self, verify, selection=True):
         calls, trees = [], []
 
+        class Reader:
+            """main's reader of earlier runs, as verify_reuse leaves it: each run a reuse names, accepted."""
+
+            def __init__(self, client, *args):
+                self.client, self.args = client, ("main's reader", client, *args)
+
+            def gate(self, sha, run_id, attempt):
+                earlier = self.client.earlier
+                assert (sha, run_id, attempt) == (earlier["head_sha"], earlier["id"], earlier["run_attempt"])
+                return copy.deepcopy(earlier), None
+
         def verify_reuse(root, receipt, base, evidence):
             # Reuse is read from a temporary tree of the PR head; main's checkout stays where it is.
             trees.append(Path(root))
             calls.append((subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
-                          receipt["reused"], base, evidence))
+                          receipt["reused"], base, evidence.args))
             return verify(receipt)
-        main = types.SimpleNamespace(GitHubEvidence=lambda client: ("main's reader", client), verify_reuse=verify_reuse,
-                                     refused=merger.queue.planner.refused)
-        if selection:
-            main.pr_selection = merger.queue.planner.pr_selection
+        main = types.SimpleNamespace(**{**vars(merger.queue.planner), "GitHubEvidence": Reader,
+                                        "verify_reuse": verify_reuse})
+        if not selection:
+            del main.pr_selection
         loader = self.patch(merger.queue.planner, "main_planner", return_value=main)
         return loader, calls, trees
 
@@ -283,9 +309,15 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(result["status"], "merged")
         # Loaded for the paths' check before the wait, then for selection and reuse.
         self.assertEqual([call.args for call in loader.call_args_list], [(self.root, self.base)] * 2)
-        self.assertEqual(calls, [(self.head, {"mobile": record}, self.base, ("main's reader", self.client))])
+        # Its reads of earlier runs are checked against main in the merge clone.
+        self.assertEqual(calls, [(self.head, {"mobile": record}, self.base,
+                                  ("main's reader", self.client, self.root, self.base))])
         self.assert_read_in_a_tree_now_gone(trees)
         self.assertEqual(result["pr_evidence"]["reused"], {"mobile": record})
+        # The run it rests on, held to main's plan for mobile as the PR's run is.
+        self.assertEqual(result["pr_evidence"]["reuse_check"],
+                         {"mobile": dict(jobs=4, required_jobs=3, reused_jobs=0, arm64_jobs=0, build_rows=0,
+                                         linux_shards=0, linux_files=0, shard_artifacts=0)})
         self.assertIn("reused mobile from https://github.com/owner/repo/actions/runs/99", (self.output / "merge.md").read_text())
 
     @needs_attr_source
@@ -297,7 +329,8 @@ class MergeTests(unittest.TestCase):
         result = self.finish(automatic=True)
         self.assertEqual(result["status"], "clear", result.get("error"))
         self.assertEqual([call.args for call in loader.call_args_list], [(self.root, main)] * 2)
-        self.assertEqual(calls, [(self.head, {"mobile": record}, self.base, ("main's reader", self.client))])
+        self.assertEqual(calls, [(self.head, {"mobile": record}, self.base, ("main's reader", self.client, self.root,
+                                                                              main))])
         self.assert_read_in_a_tree_now_gone(trees)
 
     @needs_attr_source
@@ -318,11 +351,39 @@ class MergeTests(unittest.TestCase):
         self.assertIn("cannot verify reused results", result["error"])
         self.assertEqual(self.client.writes, [])
 
-    def test_a_receipt_that_skips_a_suite_it_did_not_reuse_blocks_the_merge(self):
-        self.client.receipt_patch = dict(suites=["mobile"])
+    @needs_attr_source
+    def test_a_reused_suite_whose_earlier_run_github_records_failed_cannot_merge(self):
+        # The earlier run's receipt is its own PR's word: GitHub's record of that run holds it to main's plan (#5281).
+        self.reused_receipt()
+        _, _, trees = self.main_planner(lambda receipt: receipt["reused"])
+        next(job for job in self.client.earlier_jobs if job["name"] == "mobile-checks")["conclusion"] = "failure"
         result = self.finish(automatic=True)
-        self.assertIn("does not run every suite", result["error"])
+        self.assertEqual((result["status"], result.get("error")),
+                         ("not_merged", "reused mobile refused: main's plan requires mobile-checks, and it did not pass "
+                                        "in run 99; push a commit of your own (not a merge of main) to run it again"))
         self.assertEqual(self.client.writes, [])
+        self.assert_read_in_a_tree_now_gone(trees)
+
+    def test_a_job_the_receipt_says_passed_but_github_records_skipped_cannot_merge(self):
+        # The receipt is the PR's own run's word: main's plan holds GitHub's record of the run's jobs (#5281).
+        self.pr_commit({"mobile/lib/screen.dart": "x\n"})
+        self.covering_receipt(["cross-read-scan", "mobile"])
+        next(job for job in self.client.gate_jobs if job["name"] == "mobile-checks")["conclusion"] = "skipped"
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["error"], "main's plan requires mobile-checks, and it did not pass in run 123: press "
+                                          "Update branch and merge once CI is green on the new head")
+        self.assertEqual(self.client.writes, [])
+        self.output = self.output.with_name("passed")
+        self.client = FakeClient(self)
+        self.covering_receipt(["cross-read-scan", "mobile"])
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "merged", result.get("error"))
+        self.assertEqual(result["pr_evidence"]["run_check"], dict(jobs=5, required_jobs=4, reused_jobs=0, arm64_jobs=0,
+                                                                  build_rows=0, linux_shards=0, linux_files=0,
+                                                                  shard_artifacts=0, local_checks=0))
+        # The receipt's job list is the PR's own planner's word, never evidence.
+        self.assertNotIn("required_jobs", result["pr_evidence"])
 
     def test_ci_that_ran_fewer_suites_than_mains_planner_selects_is_refused_before_any_clear(self):
         # PR CI ran the PR's own planner; main's copy picks the suites the diff needs.
@@ -332,7 +393,8 @@ class MergeTests(unittest.TestCase):
         result = self.finish(automatic=True)
         self.assertEqual(result["status"], "not_merged")
         self.assertEqual(result["error"], "this PR's CI ran fewer suites than main's planner selects for its diff "
-                                          "(missing: mobile)")
+                                          "(missing: mobile): press Update branch and merge once CI is green on the "
+                                          "new head")
         self.assertIs(result["main_moved"]["clear"], False)
         self.assertEqual(self.client.writes, [])
         self.output = self.output.with_name("covered")
@@ -362,8 +424,61 @@ class MergeTests(unittest.TestCase):
         result = self.finish()
         self.assertEqual(result["status"], "not_merged")
         self.assertEqual(result["error"], "this PR's CI ran fewer suites than main's planner selects for its diff "
-                                          "(missing: cross-read-scan, mobile)")
+                                          "(missing: cross-read-scan, mobile): press Update branch and merge once CI "
+                                          "is green on the new head")
         self.assertEqual(self.client.writes, [])
+
+    def test_legacy_evidence_whose_scope_jobs_github_records_missing_or_skipped_is_refused(self):
+        # record-ci-validation's backend scope is backend-desk alone; main's plan runs backend-integration too (#5281).
+        self.client.jobs.append(dict(self.client.jobs[0], id=2, name="backend-desk"))
+        shard = dict(self.client.jobs[0], id=3, name="backend-integration (1)")
+        recorded = self.client.jobs
+        for name, jobs, error in [("missing", [], "run 123 has no such job"),
+                                  ("skipped", [dict(shard, conclusion="skipped")], "it did not pass in run 123")]:
+            with self.subTest(name):
+                self.client.jobs = recorded + jobs
+                self.output = self.output.with_name("legacy-" + name)
+                result = self.finish(scope="backend")
+                self.assertEqual(result["status"], "not_merged")
+                self.assertEqual(result["error"], f"main's plan requires backend-integration, and {error}: {WAY_ON}")
+                self.assertEqual(self.client.writes, [])
+        self.client.jobs = recorded + [shard]
+        self.output = self.output.with_name("legacy-passed")
+        self.assertEqual(self.finish(scope="backend")["status"], "merged")
+
+    def test_legacy_evidence_of_a_run_not_started_by_hand_is_refused(self):
+        # A pull_request run took its workflows from a merge that only the automatic path checks (#5281).
+        self.at_main()
+        result = merger.finish(self.client, self.root, 5, 123, "process", self.head, self.base, self.output, merge=True)
+        self.assertEqual((result["status"], result.get("error")),
+                         ("not_merged", "legacy --run takes a run started by hand (workflow_dispatch), and run 123 is "
+                                        "not one; use automatic CI"))
+        self.assertEqual(self.client.writes, [])
+
+    def test_legacy_evidence_for_a_diff_that_needs_local_checks_is_refused(self):
+        # A run by hand carries no local receipts (#5281).
+        self.pr_commit({"cli/src/core/x.ts": "x\n"})
+        result = self.finish(scope="cli")
+        self.assertEqual((result["status"], result.get("error")),
+                         ("not_merged", "this PR's diff needs local checks (cli-core); use automatic CI"))
+        self.assertEqual(self.client.writes, [])
+
+    def test_a_run_of_another_prs_merge_or_of_a_merge_into_a_commit_off_main_cannot_merge(self):
+        # GitHub runs a pull_request run's workflows from the merge it tested: one into another branch ran that branch's
+        # ci.yml, whose jobs may be named anything (#5281).
+        rollout = self.main_commit({"docs/rollout.md": "x\n"})  # a ci-rollout branch's commit, beside main
+        cases = [(lambda run, merge: [entry.update(ref="refs/pull/6/merge") for entry in run["referenced_workflows"]],
+                  "run 123 tested PR #6's merge, not this PR's"),
+                 (lambda run, merge: merge["parents"][0].update(sha=rollout),
+                  f"run 123 tested its head merged into {rollout[:12]}, which is not on the base branch")]
+        for index, (change, error) in enumerate(cases):
+            with self.subTest(error):
+                self.client = FakeClient(self)
+                change(self.client.run, self.client.merge_commit)
+                self.output = self.output.with_name(f"merge-ref-{index}")
+                result = self.finish(automatic=True)
+                self.assertEqual((result["status"], result.get("error")), ("not_merged", f"{error}: {WAY_ON}"))
+                self.assertEqual(self.client.writes, [])
 
     def test_a_pr_that_adds_a_root_make_file_other_than_makefile_is_refused_before_ci(self):
         # Once merged, make would read GNUmakefile or makefile before Makefile; a case-insensitive checkout holds
@@ -388,6 +503,30 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(result["status"], "not_merged")
         self.assertEqual(result["error"], "a changed path is not plain ASCII")
         self.assertEqual((self.client.run_reads, self.client.run_list_reads, self.client.writes), (0, 0, []))
+
+    def test_a_pr_that_changes_a_workflow_or_action_is_refused_before_ci_and_never_cleared(self):
+        # Its run defines its own jobs, so the run cannot be checked. Legacy evidence with a moved main already refuses
+        # as "main moved", so legacy is tried on an unmoved main, where it would merge.
+        reviewed = self.head
+        for index, (path, automatic) in enumerate([(".github/workflows/x.yml", True),
+                                                   (".github/actions/y/action.yml", True),
+                                                   (".github/workflows/x.yml", False)]):
+            with self.subTest(path=path, automatic=automatic):
+                self.head = reviewed
+                self.pr_commit({path: "on: push\n"})
+                self.client.actual_base = self.main_commit({"docs/other.md": "x\n"}) if automatic else self.base
+                self.output = self.output.with_name(f"workflow-{index}")
+                result = self.finish(automatic=automatic)
+                self.assertEqual(result["status"], "not_merged")
+                self.assertEqual(result["error"], (
+                    f"this PR changes {path}, under .github/workflows/ or .github/actions/: its CI run defines its own "
+                    "jobs, so make merge-pr cannot check the run. It is merged by hand, gh pr merge 5 --repo owner/repo "
+                    f"--squash --match-head-commit {self.head}, after the two security reviews the PR names, and only "
+                    "then (docs/joining/pm.md)"))
+                self.assertNotIn("clear", result["error"])
+                if automatic:
+                    self.assertIs(result["main_moved"]["clear"], False)
+                self.assertEqual((self.client.run_reads, self.client.run_list_reads, self.client.writes), (0, 0, []))
 
     def test_a_pr_that_changes_makefile_is_not_refused_as_a_root_make_file(self):
         self.pr_commit({"Makefile": "merge-pr:\n\t@echo reviewed\n", "os/GNUmakefile": "x\n"})
@@ -948,37 +1087,95 @@ class MergeTests(unittest.TestCase):
         self.assertEqual((result["main_moved"]["main_files"], result["main_moved"]["clear"]), (2, True))
         self.assertEqual(self.client.writes, [])
 
-    def assert_the_final_mains_planner_selects_more(self, final, missing):
-        """main moves during the CI wait, onto a planner final(real) makes: the clear names that main, so its planner
-        picks the suites and their jobs, not only the one at collection."""
+    def finish_after_main_moves_onto(self, final, suites=("cross-read-scan", "mobile"), skipped=None, local=None,
+                                     shown=None):
+        """make merge-pr's answer when main moves during the CI wait, onto a planner final(real) makes: the clear names
+        that main, so its planner checks the run, not only the one at collection. The receipt ran suites, each job
+        passed in GitHub's record but skipped. local(head) and shown(head), when given, are the local receipts the
+        run's receipt holds and the PR page shows. Returns the answer and the main at collection."""
         self.pr_commit({"mobile/lib/screen.dart": "x\n"})
         m1 = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
         real = merger.queue.planner
         self.patch(merger.queue.planner, "main_planner",
                    side_effect=lambda root, main: real if main == m1 else final(real))
-        self.covering_receipt(["cross-read-scan", "mobile"])
+        self.covering_receipt(list(suites))
+        if local:
+            self.client.receipt_patch["local_receipts"] = local(self.head)
+        if shown:
+            text = json.dumps(shown(self.head), indent=2) + "\n"
+            self.client.pr_page = ("```harness-local-checks\n" + text + "```\n",
+                                   '<pre lang="harness-local-checks" class="notranslate"><code class="notranslate">'
+                                   + text + "</code></pre>")
+        for job in self.client.gate_jobs:
+            if job["name"] == skipped:
+                job["conclusion"] = "skipped"
         self.move_main_at_the_final_check({"docs/third.md": "y\n"}, m1)
-        result = self.finish(automatic=True)
-        self.assertNotEqual(self.client.actual_base, m1)
+        return self.finish(automatic=True), m1
+
+    def assert_the_final_mains_planner_needs_more(self, final, error, **run):
+        result, m1 = self.finish_after_main_moves_onto(final, **run)
+        m2 = self.client.actual_base
+        self.assertNotEqual(m2, m1)
         self.assertEqual(result["status"], "not_merged")
-        self.assertEqual(result["error"], f"main moved during the CI wait and its planner selects more (missing: {missing}): "
-                                          "press Update branch and merge once CI is green on the new head")
+        self.assertEqual(result["error"], f"main moved during the CI wait to {m2[:12]}; {error}: {WAY_ON}")
         self.assertIs(result["main_moved"]["clear"], False)
         self.assertEqual(self.client.writes, [])
+        return result
+
+    @staticmethod
+    def with_desktop(real):
+        """main's planner, selecting desktop for every diff too."""
+        def pr_selection(root, base, head):
+            paths, present, suites, reasons = real.pr_selection(root, base, head)
+            return paths, present, set(suites) | {"desktop"}, reasons
+        return types.SimpleNamespace(**dict(vars(real), pr_selection=pr_selection))
 
     def test_ci_that_ran_fewer_suites_than_the_final_mains_planner_selects_gets_no_clear(self):
-        def final(real):
-            def pr_selection(root, base, head):
-                paths, present, suites, reasons = real.pr_selection(root, base, head)
-                return paths, present, set(suites) | {"desktop"}, reasons
-            return types.SimpleNamespace(pr_selection=pr_selection, refused=real.refused, JOBS=real.JOBS)
-        self.assert_the_final_mains_planner_selects_more(final, "desktop, desktop-tests")
+        self.assert_the_final_mains_planner_needs_more(self.with_desktop, "this PR's CI ran fewer suites than main's "
+                                                       "planner selects for its diff (missing: desktop)")
 
     def test_ci_that_ran_fewer_jobs_than_the_final_mains_planner_selects_gets_no_clear(self):
         def final(real):
             jobs = dict(real.JOBS, mobile=real.JOBS["mobile"] | {"mobile-extra"})
-            return types.SimpleNamespace(pr_selection=real.pr_selection, refused=real.refused, JOBS=jobs)
-        self.assert_the_final_mains_planner_selects_more(final, "mobile-extra")
+            return types.SimpleNamespace(**dict(vars(real), JOBS=jobs))
+        self.assert_the_final_mains_planner_needs_more(final, "main's plan requires mobile-extra, and run 123 has no "
+                                                       "such job")
+
+    def test_main_moved_during_the_wait_and_the_final_mains_plan_needs_a_job_the_run_skipped_gets_no_clear(self):
+        # The receipt lists desktop and its jobs passed; GitHub records desktop-tests skipped. Only the final main's
+        # plan needs it.
+        self.assert_the_final_mains_planner_needs_more(
+            self.with_desktop, "main's plan requires desktop-tests, and it did not pass in run 123",
+            suites=("cross-read-scan", "desktop", "mobile"), skipped="desktop-tests")
+
+    @staticmethod
+    def needs_cli_core(real):
+        """main's planner, its local checks needing cli-core for every diff."""
+        checks = types.SimpleNamespace(**dict(vars(real.local_checks), required_checks=lambda paths, core: ["cli-core"]))
+        return types.SimpleNamespace(**dict(vars(real), local_checks=checks))
+
+    @staticmethod
+    def core_receipts(head):
+        """A passed cli-core receipt at head, as local-checks.py --run prints it."""
+        return [dict(check="cli-core", command="npm run test:core", cwd="cli", head=head, status="passed", passed=5,
+                     platform="macos")]
+
+    def test_main_moved_and_the_final_mains_local_checks_need_a_receipt_the_pr_page_lacks_gets_no_clear(self):
+        # The run's receipt holds one: the PR's code's word, never read (#5281).
+        self.assert_the_final_mains_planner_needs_more(
+            self.needs_cli_core, "Missing or invalid local check receipts: cli-core. Run python3 scripts/local-checks.py "
+                                 "--run on the tested commit and paste its output into the PR body. Main's local checks "
+                                 "need them for this PR's diff", local=self.core_receipts)
+
+    def test_main_moved_and_the_final_mains_local_checks_take_the_receipt_the_pr_page_shows(self):
+        # The run's receipt holds none.
+        result, _ = self.finish_after_main_moves_onto(self.needs_cli_core, shown=self.core_receipts)
+        self.assertEqual(result["status"], "clear", result.get("error"))
+        # Read once: main at collection needs no local check for the diff.
+        self.assertEqual(self.client.pr_reads, [("api", "repos/owner/repo/pulls/5",
+                                                 "-H", "Accept: application/vnd.github.full+json",
+                                                 "-H", "X-GitHub-Api-Version: 2022-11-28")])
+        self.assertEqual(self.client.writes, [])
 
     def assert_reuse_refused_after_the_ci_wait(self, collected):
         # main's planner verified the reuse against the main read at collection, not the one the merge would land on.
@@ -1306,7 +1503,8 @@ class MergeTests(unittest.TestCase):
 
     def test_ci_for_a_different_tree_is_retained_but_cannot_merge(self):
         self.client.run["head_sha"] = self.base
-        self.client.jobs[0]["head_sha"] = self.base
+        for job in self.client.jobs:
+            job["head_sha"] = self.base
         result = self.finish()
         self.assertEqual(result["status"], "not_merged")
         self.assertEqual(self.client.writes, [])
@@ -1511,6 +1709,9 @@ class FakeClient:
         # Runs newer than self.run on the same head, and each run's ci-plan draft flag (no entry: still planning).
         self.newer_runs, self.plans, self.archives = [], {}, {}
         self.plan_fields, self.plan_artifact_patch = {}, {}
+        # The PR's body and the page GitHub renders from it, as its pulls API answers them with the full media type
+        # (None: no body). And each such read's arguments.
+        self.pr_page, self.pr_reads = None, []
         self.commits = [dict(sha=fixture.head, author=None, commit=dict(message="reviewed", author=dict(name="Fixture", email="fixture@example.test")))]
         self.pr = dict(number=5, title="Fixture", user=dict(login="fixture"), state="open", draft=False, merged=False, mergeable=True, mergeable_state="clean",
                        html_url="https://github.com/owner/repo/pull/5", head=dict(sha=fixture.head),
@@ -1519,11 +1720,22 @@ class FakeClient:
                         event="pull_request",
                         head_sha=fixture.head, run_attempt=1, status="completed", conclusion="success",
                         html_url="https://github.com/owner/repo/actions/runs/123",
-                        created_at="2026-10-03T00:00:00Z", updated_at="2026-10-03T00:01:00Z")
+                        created_at="2026-10-03T00:00:00Z", updated_at="2026-10-03T00:01:00Z",
+                        referenced_workflows=[dict(path="owner/repo/.github/workflows/windows.yml@refs/pull/5/merge",
+                                                   ref="refs/pull/5/merge", sha="9" * 40)])
+        # The automatic run tested GitHub's merge of the head into main, and took its workflows from it.
+        self.merge_commit = dict(sha="9" * 40, tree=dict(sha="8" * 40),
+                                 parents=[dict(sha=fixture.base), dict(sha=fixture.head)])
         self.jobs = [dict(id=1, name="process-checks", run_id=123, run_attempt=1, head_sha=fixture.head,
                           status="completed", conclusion="success", steps=[],
                           started_at="2026-10-03T00:00:01Z", completed_at="2026-10-03T00:01:00Z")]
-        self.gate_jobs = [dict(self.jobs[0], name="ci/required")]
+        # main's plan requires its own job on the legacy path too.
+        self.jobs.append(dict(self.jobs[0], id=0, name="plan"))
+        # GitHub's record of an automatic run's jobs.
+        self.gate_jobs = [dict(self.jobs[0], id=index, name=name)
+                          for index, name in enumerate(["plan", "process-checks", "ci/required"], start=2)]
+        # The earlier run a reused suite rests on, and GitHub's record of its jobs.
+        self.earlier, self.earlier_jobs = None, []
 
     def api(self, path):
         if path.startswith("pulls/5/commits"):
@@ -1539,10 +1751,14 @@ class FakeClient:
         if path == "actions/runs/123":
             self.run_reads += 1
             return copy.deepcopy(self.run)
+        if self.earlier and path == f"actions/runs/{self.earlier['id']}":
+            return copy.deepcopy(self.earlier)
         if path == f"git/commits/{self.merged_sha}":
             return dict(sha=self.merged_sha, tree=dict(sha=self.merged_tree), parents=[dict(sha=self.actual_base)])
         if path == f"git/commits/{self.fixture.head}":
             return dict(sha=self.fixture.head, tree=dict(sha=self.tested_tree))
+        if path == f"git/commits/{self.merge_commit['sha']}":
+            return copy.deepcopy(self.merge_commit)
         raise AssertionError(path)
 
     def pages(self, path, key):
@@ -1550,10 +1766,12 @@ class FakeClient:
             self.run_list_reads += 1
             return copy.deepcopy(self.newer_runs + [self.superseding_run if self.run_list_reads > 1 and self.superseding_run else self.run])
         assert key in {"jobs", "artifacts"}, key
+        run_id = int(path.split("/")[2])
         if key == "artifacts":
-            run_id = int(path.split("/")[2])
             plans = [self.plan_artifact(run_id)] if run_id in self.plans else []
             return plans + (self.gate_artifacts() if self.required_gate and run_id == 123 else [])
+        if self.earlier and run_id == self.earlier["id"]:
+            return copy.deepcopy(self.earlier_jobs)
         return copy.deepcopy(self.gate_jobs if self.required_gate else self.jobs)
 
     def plan_artifact(self, run_id):
@@ -1582,6 +1800,10 @@ class FakeClient:
                      digest="sha256:" + hashlib.sha256(archive).hexdigest())]
 
     def command(self, *args, binary=False):
+        if binary and args[1] == f"repos/{self.repository}/pulls/5":
+            self.pr_reads.append(args)
+            body, page = self.pr_page or (None, None)
+            return json.dumps(dict(self.pr, body=body, body_html=page)).encode()
         if binary:
             artifact = int(args[1].split("/")[-2])
             assert args == ("api", f"repos/owner/repo/actions/artifacts/{artifact}/zip")

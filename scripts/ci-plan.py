@@ -941,7 +941,9 @@ CI_WORKFLOW = ".github/workflows/ci.yml"
 # The root's Git files: they change what every job's checkout holds (line endings, submodules) or counts as untracked. A
 # .gitattributes at any depth changes the line endings of its folder's files, which any job may check out.
 EVERY_SUITE_FILES = frozenset({"makefile", "gnumakefile", ".gitattributes", ".gitignore", ".gitmodules"})
-EVERY_SUITE_FOLDERS = ("scripts/", ".github/workflows/", ".github/actions/")
+# A run that changes these defines its own jobs; make merge-pr refuses such a PR by the same list.
+WORKFLOW_FOLDERS = (".github/workflows/", ".github/actions/")
+EVERY_SUITE_FOLDERS = ("scripts/", *WORKFLOW_FOLDERS)
 
 
 def folded(path):
@@ -1393,7 +1395,8 @@ def verify_reuse(root, receipt, base, evidence):
 
 
 def main_planner(root, base):
-    """main's copy of this planner, loaded from the reviewed base commit rather than the PR checkout."""
+    """main's copy of this planner, loaded from the reviewed base commit rather than the PR checkout: make merge-pr's
+    path refusal, suite selection, run check and reuse verification all follow main's plan, never the PR's."""
     try:
         with tempfile.TemporaryDirectory(prefix="main-ci-plan-") as folder:
             names = ["ci-plan.py", "record-ci-validation.py"]
@@ -1414,8 +1417,48 @@ def main_planner(root, base):
     return module
 
 
-def read_gate(client, run):
-    """The verified ci/required receipt of one passed automatic CI run: (receipt, artifact, archive)."""
+# The ref each workflow a pull_request run references carries (ci.yml calls windows.yml and others): GitHub's merge of
+# the PR, whose workflows the run took.
+PR_MERGE_REF = re.compile(r"refs/pull/([1-9][0-9]*)/merge")
+
+
+def pr_merge(client, root, run, base):
+    """The number of the PR whose merge a pull_request run tested: GitHub's commit of the run's head merged into a
+    commit base holds in root, else ValueError. GitHub takes the run's workflows from that merge: one into another
+    branch ran that branch's ci.yml, whose jobs and receipt may be anything."""
+    refs = run.get("referenced_workflows")
+    # Only the repository's own workflows come from the merge: another repository's names its own ref. ci.yml calls at
+    # least one, each by its local path (test_queue_validated_pr).
+    own = f"{client.repository}/.github/workflows/".lower()
+    named = ({(str(entry.get("ref")), str(entry.get("sha"))) for entry in refs
+              if str(entry.get("path")).lower().startswith(own)}
+             if isinstance(refs, list) and all(isinstance(entry, dict) for entry in refs) else set())
+    ref, merge = next(iter(named)) if len(named) == 1 else ("", "")
+    number = PR_MERGE_REF.fullmatch(ref)
+    if not number or not is_sha(merge):
+        raise ValueError(f"run {run['id']} does not name one PR merge commit it tested")
+    # GitHub drops a PR's test merge in time: gh then fails the read.
+    try:
+        commit = client.api(f"git/commits/{merge}")
+    except RuntimeError:
+        commit = None
+    if not isinstance(commit, dict):
+        raise ValueError(f"run {run['id']}'s merge commit cannot be read")
+    parents = commit.get("parents")
+    parents = ([parent.get("sha") if isinstance(parent, dict) else None for parent in parents]
+               if isinstance(parents, list) else [])
+    if commit.get("sha") != merge or len(parents) != 2 or not is_sha(parents[0]) or parents[1] != run["head_sha"]:
+        raise ValueError(f"run {run['id']}'s merge commit is not its head merged into one commit")
+    # A commit the clone lacks is refused too: make merge-pr's clone fetches none here.
+    if not is_ancestor(root, parents[0], base):
+        raise ValueError(f"run {run['id']} tested its head merged into {parents[0][:12]}, which is not on the base "
+                         "branch")
+    return int(number[1])
+
+
+def read_receipt(client, run):
+    """The ci/required receipt of one passed automatic CI run, checked for its identity and reuse records but not its
+    job results: (receipt, artifact, archive). make merge-pr checks those against GitHub's own job record."""
     ci.check_run(run, client.repository, run["id"])
     if run.get("event") not in {"pull_request", "merge_group"}:
         raise ValueError("only automatic PR or merge-group CI can authorize queued integration")
@@ -1436,34 +1479,40 @@ def read_gate(client, run):
             or receipt.get("kind") != "ci-required" or receipt.get("status") != "passed"
             or receipt.get("source_sha") != run["head_sha"] or receipt.get("event") != run["event"]
             or receipt.get("source_tree") != commit.get("tree", {}).get("sha")
-            or receipt.get("run_id") != run["id"] or receipt.get("run_attempt") != gates[0].get("run_attempt")
-            or not receipt.get("required_jobs")
-            or any(receipt.get("results", {}).get(job) != "success" for job in receipt["required_jobs"])
-            or receipt.get("results", {}).get("plan") != "success"):
-        raise ValueError("required-gate receipt has inconsistent source, coverage or run identity")
+            or receipt.get("run_id") != run["id"] or receipt.get("run_attempt") != gates[0].get("run_attempt")):
+        raise ValueError("required-gate receipt has inconsistent source or run identity")
     suites = receipt.get("suites")
     if not isinstance(suites, list) or not set(suites) <= SUITES:
         raise ValueError("required-gate receipt has invalid suites")
-    reused = check_reused_records(receipt.get("reused", {}), suites, receipt["source_sha"], receipt["event"])
+    check_reused_records(receipt.get("reused", {}), suites, receipt["source_sha"], receipt["event"])
+    ci.same_run(client, run)
+    return receipt, artifact, archive
+
+
+def read_gate(client, run):
+    """read_receipt, and the receipt's own job results: what a reuse lookup of an earlier run relies on. make merge-pr
+    checks the run it merges against GitHub's job record instead (check_pr_run)."""
+    receipt, artifact, archive = read_receipt(client, run)
+    results, required = receipt.get("results", {}), receipt.get("required_jobs")
+    if (not required or any(results.get(job) != "success" for job in required)
+            or results.get("plan") != "success"):
+        raise ValueError("required-gate receipt has inconsistent job results")
     # Every job this planner requires must have run and passed (checked above for each listed job). A receipt may list more:
     # the merge helper runs from main, so a PR that adds a CI job brings jobs main does not know yet (#2804, batch #2815).
     # Only adding works: a PR that removes or renames a job main requires still fails here until main has the change.
-    required = receipt["required_jobs"]
+    reused = set(receipt.get("reused", {}))
     if (required != sorted(set(required))
-            or not {"process-checks"} | set().union(*(JOBS[name] for name in set(suites) - set(reused))) <= set(required)):
+            or not {"process-checks"} | set().union(*(JOBS[name] for name in set(receipt["suites"]) - reused)) <= set(required)):
         raise ValueError("required-gate receipt does not run every suite it did not reuse")
-    after = client.api(f"actions/runs/{run['id']}")
-    ci.check_run(after, client.repository, run["id"])
-    if any(after[key] != run[key] for key in ["head_sha", "run_attempt", "updated_at"]):
-        raise ValueError("CI changed during queue evidence collection")
     return receipt, artifact, archive
 
 
 class GitHubEvidence:
-    """Passed ci/required runs read from GitHub; every lookup is pinned to an exact run and attempt."""
+    """Passed ci/required runs read from GitHub; every lookup is pinned to an exact run and attempt, of a PR's merge
+    into a commit on base (pr_merge, in root)."""
 
-    def __init__(self, client):
-        self.client = client
+    def __init__(self, client, root, base):
+        self.client, self.root, self.base = client, root, base
         # (commit, run, attempt) -> (run, receipt): a run stands for several suites, each looked up inside one budget.
         self.gates = {}
 
@@ -1482,6 +1531,10 @@ class GitHubEvidence:
             raise ValueError("the recorded run belongs to another source or event")
         if run.get("run_attempt") != attempt:
             raise ValueError("the recorded run attempt is no longer its latest attempt")
+        # Of any PR: a batch's members ran on their own. Another PR's run may stand for a suite: a workflow change
+        # between its head and this one is a shared input, which blocks reuse, and this head can change no workflow
+        # (make merge-pr refuses that).
+        pr_merge(self.client, self.root, run, self.base)
         return run
 
     def passed_gate(self, sha_value):
@@ -1587,7 +1640,7 @@ def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
     (cli/-relative; a run by hand's files, else the present paths', the Orca files, hookWait's, the dial app eval's, the
     dial's cards', their Needs you rows', their counts', the Stop look's and the hardware watch's for what they cover,
     and the canary for what it runs for, or when a change that runs every suite runs it with none of its own files) and
-    rows, or the full suite above LINUX_E2E_FILES_MAX files."""
+    rows, or the full suite above LINUX_E2E_FILES_MAX files, its files still listed."""
     arm64 = "windows-e2e" in running and (not paths or any(windows_only(path) for path in paths))
     builds = [dict(bundle=bundle, arch=arch) for bundle, arch in DEVICE_APP_PACKAGES
               if any((bundle, arch) in DEVICE_APP_BUILDS.get(suite, ()) for suite in running)]
@@ -1625,13 +1678,13 @@ def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
                 files.append(LINUX_E2E_CANARY)
         for path in files:
             if not E2E_FILE.fullmatch(path):
-                raise ValueError(f"linux-e2e: {path!r} is not a plain file name; name e2e files with letters, digits, "
-                                 "'_', '-' and '.'")
+                raise ValueError(f"linux-e2e: {shown(path)} is not a plain file name; name e2e files with letters, "
+                                 "digits, '_', '-' and '.'")
         files = sorted({path.removeprefix("cli/") for path in files})
-        if len(files) > LINUX_E2E_FILES_MAX:
-            linux.update(linux_shards=LINUX_E2E_FULL_SHARDS, linux_full=True)
-        else:
-            linux.update(linux_files=files, linux_shards=linux_e2e_shards(root, head, files))
+        # The full suite keeps its files: make merge-pr holds the run to them (outputs() passes none to Vitest).
+        full = len(files) > LINUX_E2E_FILES_MAX
+        linux.update(linux_files=files, linux_full=full,
+                     linux_shards=LINUX_E2E_FULL_SHARDS if full else linux_e2e_shards(root, head, files))
     return dict(windows_arm64=arm64, device_app_builds=builds, **linux)
 
 
@@ -1659,7 +1712,8 @@ def outputs(record):
     e2e = record["e2e"]
     values["windows-e2e-arm64"] = "true" if e2e["windows_arm64"] else "false"
     values["device-app-builds"] = json.dumps(e2e["device_app_builds"], separators=(",", ":"))
-    values["linux-e2e-files"] = " ".join(e2e["linux_files"])
+    # The full suite runs every file the CI config includes: Vitest gets no list.
+    values["linux-e2e-files"] = "" if e2e["linux_full"] else " ".join(e2e["linux_files"])
     values["linux-e2e-shards"] = json.dumps(list(range(1, e2e["linux_shards"] + 1)), separators=(",", ":"))
     values["linux-e2e-full"] = "true" if e2e["linux_full"] else "false"
     # The canary runs on the real backend: in the run, it must pass a case, never skip as without that backend.
@@ -1753,11 +1807,14 @@ def main():
         record = verify(plan, json.loads(os.environ["CI_NEEDS"]), os.environ["CI_SOURCE_SHA"])
     else:
         event_name = os.environ["GITHUB_EVENT_NAME"]
-        # Read-only Actions lookups with a one-minute budget; any failure reruns as before.
-        evidence = (GitHubEvidence(ci.Client(os.environ["GITHUB_REPOSITORY"], time.monotonic() + REUSE_LOOKUP_SECONDS))
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+        # Read-only Actions lookups with a one-minute budget, of runs into the PR's base, whose history the checkout
+        # holds; any failure reruns as before.
+        evidence = (GitHubEvidence(ci.Client(os.environ["GITHUB_REPOSITORY"], time.monotonic() + REUSE_LOOKUP_SECONDS),
+                                   Path.cwd(), base_sha(event))
                     if event_name == "pull_request" and os.environ.get("GH_TOKEN") else None)
-        record = make_plan(Path.cwd(), event_name, json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()),
-                           args.scope, os.environ["CI_SOURCE_SHA"], evidence, args.e2e_files)
+        record = make_plan(Path.cwd(), event_name, event, args.scope, os.environ["CI_SOURCE_SHA"], evidence,
+                           args.e2e_files)
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.writelines(f"{name}={value}\n" for name, value in outputs(record).items())
     args.output.write_text(json.dumps(record, indent=2) + "\n")

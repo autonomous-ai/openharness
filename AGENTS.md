@@ -75,8 +75,9 @@ The core is the one process every agent depends on (`cli/src/core/`). Protect it
 Follow [validation and release](docs/validation-and-release.md). Pick the checks before starting them; never skip a
 required check or start an extra CI run. Run the local gates PR CI does not (`npm run test:core` and the others) when you
 touch their area, and record them in the pull request. Merge with `make merge-pr`, run in the merge clone (a separate
-clone used only for merges) from a clean checkout of `origin/main`. If it refuses only because `main`
-moved and says the direct path is clear for main's current commit, and the required checks are green on the head and
-GitHub shows the pull request mergeable with no conflict and no unresolved review conversation, merge with the command
-`make merge-pr`'s answer gives (it checks `main` just before it merges). On a conflict, integrate `main`, review the
-combined change and rerun only the affected checks.
+clone used only for merges) from a clean checkout of `origin/main`; a pull request that changes `.github/workflows/`
+or `.github/actions/` is merged by hand after its two security reviews ([pm.md](docs/joining/pm.md)). If it refuses
+only because `main` moved and says the direct path is clear for main's current commit, and the required checks are
+green on the head and GitHub shows the pull request mergeable with no conflict and no unresolved review conversation,
+merge with the command `make merge-pr`'s answer gives (it checks `main` just before it merges). On a conflict,
+integrate `main`, review the combined change and rerun only the affected checks.
