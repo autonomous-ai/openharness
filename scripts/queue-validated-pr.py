@@ -155,6 +155,16 @@ def git_version():
     return (int(found[1]), int(found[2])) if found else None
 
 
+def kill_group(process):
+    """Kills a process started in a session of its own with all it started; Windows has no os.killpg, so there the
+    process alone. On macOS a group left with only zombies refuses the kill with EPERM: that must not replace an error."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        if hasattr(os, "killpg"):
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            process.kill()
+
+
 @contextlib.contextmanager
 def pr_tree(root, head):
     """A temporary worktree of the PR head, for the one check that reads the PR's files, removed on every exit.
@@ -193,8 +203,7 @@ def pr_tree(root, head):
                     pass
                 finally:
                     if add.returncode is None:
-                        with contextlib.suppress(ProcessLookupError, PermissionError):
-                            os.killpg(add.pid, signal.SIGKILL)
+                        kill_group(add)
         except (subprocess.SubprocessError, OSError):
             pass
         if failed:
@@ -202,23 +211,29 @@ def pr_tree(root, head):
             raise ValueError("the PR's tree could not be made for reuse checks")
         yield tree
     finally:
-        made = tree.exists()
-        if started or made:
-            # Not git worktree prune: it would touch other entries. Twice forced: an add cut short leaves it locked.
-            try:
-                failed = subprocess.run(["git", "worktree", "remove", "--force", "--force", str(tree)], cwd=root,
-                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=TREE_SECONDS).returncode
-            except (subprocess.SubprocessError, OSError):
-                failed = True
-            if failed and made:
-                print("a temporary worktree of the PR could not be unregistered; git worktree prune clears it",
-                      file=sys.stderr)
-        shutil.rmtree(folder, ignore_errors=True)
-        for name, value in saved.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
+        # Nested: the folder and the environment are restored even when the removal is cut short (a Ctrl-C).
+        try:
+            made = tree.exists()
+            if started or made:
+                # Not git worktree prune: it would touch other entries. Twice forced: an add cut short leaves it locked.
+                try:
+                    failed = subprocess.run(["git", "worktree", "remove", "--force", "--force", str(tree)], cwd=root,
+                                            stdin=subprocess.DEVNULL, capture_output=True,
+                                            timeout=TREE_SECONDS).returncode
+                except (subprocess.SubprocessError, OSError):
+                    failed = True
+                if failed and made:
+                    # A closed terminal fails the line with EIO: it must not replace the error that ended the check.
+                    with contextlib.suppress(OSError):
+                        print("a temporary worktree of the PR could not be unregistered; git worktree prune clears it",
+                              file=sys.stderr)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
 
 
 def gate_evidence(client, run, output, root=None, base=None, main=None):
@@ -240,7 +255,8 @@ def gate_evidence(client, run, output, root=None, base=None, main=None):
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     return dict(run_id=run["id"], run_attempt=run["run_attempt"], url=run["html_url"],
                 source_sha=receipt["source_sha"], source_tree=receipt["source_tree"],
-                suites=receipt["suites"], reused=reused, selection=selection, artifact_id=artifact["id"],
+                suites=receipt["suites"], required_jobs=receipt["required_jobs"], reused=reused, selection=selection,
+                artifact_id=artifact["id"],
                 artifact_digest=artifact["digest"])
 
 

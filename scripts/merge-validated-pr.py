@@ -6,7 +6,6 @@ Only --merge writes to GitHub; this command never publishes a product release.
 """
 import argparse
 import atexit
-import contextlib
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -96,10 +95,8 @@ def fetched(root, main):
             finally:
                 # What git started (ssh, a credential helper) is in its new process group: kill them all, not git alone.
                 # Also on Ctrl-C or any other error: in its own session the fetch never gets the terminal's Ctrl-C.
-                # On macOS a group left with only zombies refuses the kill with EPERM; that must not replace the error.
                 if fetch.returncode is None:
-                    with contextlib.suppress(ProcessLookupError, PermissionError):
-                        os.killpg(fetch.pid, signal.SIGKILL)
+                    queue.kill_group(fetch)
     except (subprocess.SubprocessError, OSError):
         return False
     return queue.has_commit(root, main)
@@ -337,8 +334,18 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             # main's planner verified reused results against the main read at collection, not the one the merge lands on.
             if evidence.get("reused"):
                 raise ValueError("main moved during the CI wait; run the helper again")
-            # The clear names this main: its planner picks the suites CI must have run, as the earlier one did.
-            queue.require_suites(queue.selected_suites(root, final_main, head)[1], evidence["suites"])
+            # The clear names this main: its planner picks the suites and the jobs CI must have run (none was reused),
+            # and read_gate checked every job the receipt requires as passed.
+            final_planner, suites = queue.selected_suites(root, final_main, head)
+            jobs = getattr(final_planner, "JOBS", None)
+            if not isinstance(jobs, dict) or not set(suites) <= set(jobs):
+                raise ValueError("main's planner cannot select this PR's jobs")
+            missing = ((set(suites) - set(evidence["suites"]))
+                       | ({"process-checks"}.union(*(jobs[suite] for suite in suites)) - set(evidence["required_jobs"])))
+            if missing:
+                raise ValueError(f"main moved during the CI wait and its planner selects more (missing: "
+                                 f"{', '.join(sorted(missing))}): press Update branch and merge once CI is green on the "
+                                 "new head")
         main = final_main
         if main != base:
             # An overlap already refused inside checked(True); the person merges with a command that checks main first.
@@ -393,13 +400,18 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
 
 
 def stop(number, frame):
-    # As an exception, so every finally runs: the PR's temporary tree is removed when the terminal closes or on a kill.
+    # As an exception, so every finally runs: the PR's temporary tree is removed when the terminal closes or on SIGTERM.
+    # Once: a second signal (a closing terminal often sends SIGHUP twice) must not cut that cleanup short.
+    for name in ["SIGTERM", "SIGHUP", "SIGINT"]:
+        if hasattr(signal, name):  # Windows has no SIGHUP
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
     raise SystemExit(128 + number)
 
 
 def main():
     for name in ["SIGTERM", "SIGHUP"]:
-        if hasattr(signal, name):  # Windows has no SIGHUP
+        # A signal ignored on start stays ignored: nohup make merge-pr asks the helper to outlive the terminal.
+        if hasattr(signal, name) and signal.getsignal(getattr(signal, name)) is not signal.SIG_IGN:
             signal.signal(getattr(signal, name), stop)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pr", type=int)
@@ -426,10 +438,16 @@ def main():
     root = Path(__file__).resolve().parents[1]
     try:
         checkouts = {Path(git(where, "rev-parse", "--show-toplevel")).resolve() for where in [root, Path.cwd()]}
+        # A linked worktree shares another clone's config and hooks, which git status in it could run. Checked here,
+        # before any GitHub read and before git status runs in it.
+        linked = len({(root / git(root, "rev-parse", name)).resolve() for name in ["--git-dir", "--git-common-dir"]}) > 1
     except (subprocess.SubprocessError, OSError):
-        checkouts = set()
+        checkouts, linked = set(), False
     if checkouts != {root}:
         print("run make merge-pr from the checkout of origin/main that holds it", file=sys.stderr)
+        return 1
+    if linked:
+        print("run make merge-pr in the merge clone, not a worktree of another clone", file=sys.stderr)
         return 1
     output = args.output or root / ".harness/validation" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ") + f"-merge-{args.pr}")
     client = ci.Client(args.repo, time.monotonic() + args.timeout)

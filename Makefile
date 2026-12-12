@@ -11,6 +11,7 @@
 ISOLATED_PYTHON = cache=$$(mktemp -d "$${TMPDIR:-/tmp}/python.XXXXXX") && trap 'rm -rf "$$cache"' EXIT INT TERM HUP && python3 -I -X pycache_prefix="$$cache"
 # The folder of this Makefile: its Python targets run the scripts beside it, never the working folder's (make -f).
 # Not abspath: make splits a path on spaces, and "./" for a Makefile in the working folder keeps a folder with spaces.
+# A make -f path with spaces is not supported: MAKEFILE_LIST splits it too.
 HERE := $(dir $(lastword $(MAKEFILE_LIST)))
 
 ## validate: bounded independent checks with logs and a source/timing receipt.

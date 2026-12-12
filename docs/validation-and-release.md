@@ -197,9 +197,9 @@ tested commit and tree, and the reason. The run summary also says why each other
 component ran again. `make merge-pr` loads the planner from main's tree (main's current
 commit, which contains the reviewed base), and uses it to re-derive every reuse from Git and from the runs it names. In a
 temporary worktree of the PR head, made and read with no hook, no fsmonitor, symlinks checked out as plain files and no
-filter or driver the PR's `.gitattributes` names (this needs git 2.41 or newer), and removed on every exit, a closed
-terminal or a kill included, it also scans the reused component's sources for reads `DEPENDS` is
-missing: relative paths (`../backend/...`) and quoted paths from the repository root
+filter or driver the PR's `.gitattributes` names (this needs git 2.41 or newer), and removed on every exit, SIGTERM and
+SIGHUP (a closed terminal) included (SIGKILL cannot be caught), it also scans the reused component's sources for
+reads `DEPENDS` is missing: relative paths (`../backend/...`) and quoted paths from the repository root
 (`ROOT / 'cli/src/cable/serial.ts'`), outside comments. A path that could name a file inside
 the component and also a real path elsewhere counts as a read of both, so a look-alike file
 cannot hide a read; every path main changed, deleted ones included, counts as existing, so a
@@ -724,10 +724,10 @@ make merge-pr ARGS="PR_NUMBER --reviewed-head HEAD_SHA --reviewed-base REVIEW_BA
 Run it in the merge clone from a clean checkout of `origin/main` with the PR's head fetched
 (`git fetch origin main pull/PR_NUMBER/head`, `git checkout --detach origin/main`;
 fetch again before each PR, as `main` moves after each merge). It refuses, before any
-CI wait, a checkout that is not clean at main's current commit, a head it cannot find
-(fetch it), and a PR that adds a root make file other than `Makefile`, in any letter
-case. It refuses a `ci/required` receipt that ran fewer suites than main's planner
-selects for the PR's diff, from the merge base of `main` and the head (legacy
+CI wait, a linked worktree of another clone, a checkout that is not clean at main's current commit, a head it cannot
+find (fetch it), a PR that adds a root make file or folder other than the `Makefile` file, in any letter case, and a
+path main's planner refuses (not plain ASCII, a Windows short name's shape, a case twin). It refuses a `ci/required`
+receipt that ran fewer suites than main's planner selects for the PR's diff, from the merge base of `main` and the head (legacy
 `--run/--scope`: a scope narrower than that selection). The reviewed head must include
 the reviewed `main` commit. The helper follows the latest automatic PR CI for that head whose
 plan is not a draft, verifies its immutable `ci/required` receipt, rechecks the
@@ -750,7 +750,8 @@ counting, refuses at once, before the CI wait: the helper names the files, and t
 way on is **Update branch**, whose CI reruns the affected checks and reuses the rest
 ([Reuse after Update branch](#reuse-after-update-branch)). With none, it still waits
 for and verifies CI, the suites main's planner selects among them, reads `main` and the PR's mergeability again (a
-`main` that moved meanwhile has its own planner select the suites too) and only then
+`main` that moved meanwhile has its own planner select the suites and their jobs too; if it selects more, the way on is
+**Update branch** and a merge once CI is green on the new head) and only then
 answers `clear` for the `main` commit it names (the status line `clear: <path>`, and
 `status` in the receipt); it makes no merge itself. GitHub must report the PR `clean`.
 Then run the command the answer gives: it checks `main` just before it merges with
