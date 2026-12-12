@@ -263,7 +263,13 @@ def require_linux_files(client, run, e2e, shards, canary):
         artifacts += found
     # main's plan runs the canary as outputs() names it to the summary job.
     must_pass = canary if e2e["linux_full"] or canary in e2e["linux_files"] else None
-    with tempfile.TemporaryDirectory(prefix="merge-pr-shards-") as folder:
+    # Fixed: an OSError (a full disk, no permission) names the temporary folder.
+    unstored = f"run {run['id']}'s linux-e2e shard artifacts could not be stored in a temporary folder"
+    try:
+        held = tempfile.TemporaryDirectory(prefix="merge-pr-shards-")
+    except OSError:
+        raise refusal(run, unstored) from None
+    with held as folder:
         for shard, artifact in enumerate(artifacts, start=1):
             name, members = artifact["name"], [f"inventory-{shard}.json", f"result-{shard}.json"]
             archive = client.command("api", f"repos/{client.repository}/actions/artifacts/{artifact['id']}/zip",
@@ -273,8 +279,11 @@ def require_linux_files(client, run, e2e, shards, canary):
             except (ValueError, ci.zipfile.BadZipFile) as error:
                 raise refusal(run, f"run {run['id']}'s {name} artifact cannot be read ({error})") from None
             # Under the names verify() reads; the zip's own names are never a path.
-            for member in members:
-                (Path(folder) / member).write_bytes(contents[member])
+            try:
+                for member in members:
+                    (Path(folder) / member).write_bytes(contents[member])
+            except OSError:
+                raise refusal(run, unstored) from None
         try:
             # "success": the jobs check found every shard passed in GitHub's record, whatever the receipt says.
             summary = cli_shards.verify(Path(folder), linux_e2e_root(client.repository), shards, "success", None, "e2e",
@@ -291,6 +300,25 @@ def require_linux_files(client, run, e2e, shards, canary):
         raise refusal(run, f"run {run['id']}'s linux-e2e shards did not run {', '.join(missing[:5])}{more}, which "
                            "main's plan runs")
     return dict(linux_files=len(ran), shard_artifacts=shards)
+
+
+def head_core(root, head, checks):
+    """The core lists' paths as the head holds them: CI's checkout of the head read these, not main's beside its
+    planner. Raises ValueError naming a list the head holds as no plain file."""
+    texts = {}
+    for name in checks.CORE_LISTS:
+        try:
+            # A link's blob is its target's name, where CI's checkout read the target.
+            entry = re.fullmatch(rf"100(?:644|755) blob ([0-9a-f]{{40}})\t{re.escape(name)}",
+                                 planner.git(root, "ls-tree", head, "--", name))
+            if not entry:
+                raise ValueError(name)
+            # Not stripped: as read_text reads the list.
+            texts[name] = subprocess.check_output(["git", "cat-file", "blob", entry[1]], cwd=root,
+                                                  stderr=subprocess.DEVNULL, timeout=120).decode("utf-8")
+        except (ValueError, subprocess.SubprocessError, OSError):
+            raise ValueError(f"this PR's head has no {name} file main's local checks can read") from None
+    return checks.core_paths(texts)
 
 
 def check_pr_run(client, run, mains_planner, selection, root, receipt):
@@ -320,9 +348,23 @@ def check_pr_run(client, run, mains_planner, selection, root, receipt):
     rows = require_rows(run, jobs, e2e, max(mains_planner.LINUX_E2E_RUNNERS, mains_planner.LINUX_E2E_FULL_SHARDS))
     files = require_linux_files(client, run, e2e, rows["linux_shards"],
                                 mains_planner.LINUX_E2E_CANARY.removeprefix("cli/"))
+    local = []
+    # A merge group's run has no diff and no local receipts.
+    if paths:
+        checks = mains_planner.local_checks
+        try:
+            core = head_core(root, head, checks)
+        except ValueError as error:
+            raise refusal(run, str(error)) from None
+        local = checks.required_checks(paths, core=core)
+        try:
+            checks.validate_receipts(head, local, receipt.get("local_receipts"))
+        except ValueError as error:
+            raise refusal(run, f"{error} main's local checks need them for this PR's diff") from None
     # Last, after every read of the run: a rerun or an update since would pair this record with other verdicts.
     ci.same_run(client, run)
-    return selected, dict(jobs=len(jobs), required_jobs=len(required), reused_jobs=len(skipped), **rows, **files)
+    return selected, dict(jobs=len(jobs), required_jobs=len(required), reused_jobs=len(skipped), **rows, **files,
+                          local_checks=len(local))
 
 
 # git's empty tree. As the attribute source, it leaves the PR's .gitattributes naming no filter or driver.
