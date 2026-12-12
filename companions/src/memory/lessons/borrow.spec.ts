@@ -3,13 +3,14 @@
  * lesson — read-only, guarded, de-duplicated, a few at a time. Every engine home is a temp folder.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
   BORROW_PENDING_MAX, BORROW_PER_PASS, LessonBorrower, borrowSignal, hermesProvenance, parseFrontmatter, readClaudeMemory, readCodexMemories, readHermesSkills, mangleClaudeProjectDir } from './borrow.js'
 import { LessonStore } from './store.js'
 import { projectHash } from './types.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 const DAY = 24 * 60 * 60_000
 const NOW = Date.UTC(2026, 9, 3, 15, 0)
@@ -29,7 +30,7 @@ beforeEach(() => {
   let n = 0
   store = new LessonStore({ root: join(dir, 'home', '.harness', 'lessons'), now: () => NOW, newId: () => `b0${(++n).toString(16).padStart(4, '0')}`, env: { PATH: process.env.PATH } })
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => removeRootSync(dir))
 
 function write(path: string, text: string, ageDays = 1): void {
   mkdirSync(dirname(path), { recursive: true })
