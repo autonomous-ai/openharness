@@ -606,7 +606,7 @@ def names_a_module(command):
 def isolated(command, folder, action, unresolvable):
     """`python3 -I <file>`, the file a plain path in a GUARDED folder and, in scripts/tests/, the runner, or
     `python3 -I -c` with a program of PROGRAMS; and no command in its other words."""
-    if command[0] not in {"python3", "python"} or command[1:2] != ["-I"] or len(command) < 3:
+    if command[0] not in ("python3", "python") or command[1:2] != ["-I"] or len(command) < 3:
         return False
     if command[2] == "-c":
         program = command[3] if len(command) > 3 else ""
@@ -1489,27 +1489,55 @@ def unisolated_run(args):
     return None if options in (["--version"], ["-V"]) else ""
 
 
+# Where a string has sys.executable: no source text holds it.
+EXECUTABLE = "\0executable"
+# The calls that start a process: their list arguments are runs.
+STARTS = re.compile(r"subprocess\.\w+|os\.exec\w*|asyncio\.create_subprocess_exec|(?:\w+\.)*Popen")
+
+
 def unisolated_shebang(node):
-    """Whether an f-string writes a script that starts with sys.executable and no -I after it."""
-    values = [*node.values, ast.Constant("")]
-    return (literal(values[0]) == "#!" and isinstance(values[1], ast.FormattedValue) and executable(values[1].value)
-            and not re.match(r" -I(?:\s|$)", literal(values[2]) or ""))
+    """Whether a string, plain or formatted, writes a script whose #! line names Python other than as sys.executable
+    with -I after it."""
+    parts = node.values if isinstance(node, ast.JoinedStr) else [node]
+    line = "".join(literal(part) if literal(part) is not None else EXECUTABLE
+                   if isinstance(part, ast.FormattedValue) and executable(part.value) else "{}" for part in parts)
+    line = line.split("\n", 1)[0]
+    return (line.startswith("#!") and bool(PYTHON.search(line) or EXECUTABLE in line)
+            and not re.match(f"#!{EXECUTABLE} -I(?:\\s|$)", line))
 
 
-# Not read: an alias of sys.executable, a list or string built by concatenation, os.exec* and shell strings.
+def run_lists(tree):
+    """The lists and tuples a run takes: an argument of a call that starts a process, and the value of an args or
+    argv keyword or key."""
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            if STARTS.fullmatch(ast.unparse(node.func)):
+                found.update(id(arg.value if isinstance(arg, ast.Starred) else arg) for arg in node.args)
+            found.update(id(keyword.value) for keyword in node.keywords if keyword.arg in ("args", "argv"))
+        elif isinstance(node, ast.Dict):
+            found.update(id(value) for key, value in zip(node.keys, node.values) if literal(key) in ("args", "argv"))
+    return found
+
+
 def unisolated_runs(source):
     """The interpreter's runs in the source with no -I first, each as its line and what it runs: a list or tuple with
-    sys.executable anywhere in it, or a python name first, and a script written to start with sys.executable (#!)."""
-    found = []
-    for node in ast.walk(ast.parse(source)):
+    sys.executable anywhere in it, or a run's (run_lists) with a Python name first, and a string written to start with
+    #! and name Python other than as sys.executable with -I."""
+    tree = ast.parse(source)
+    taken, found = run_lists(tree), []
+    # A formatted string's parts are read with it.
+    parts = {id(part) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) for part in node.values}
+    for node in ast.walk(tree):
         if isinstance(node, (ast.List, ast.Tuple)):
             starts = [index for index, element in enumerate(node.elts) if executable(element)]
-            if node.elts and re.fullmatch(r"python[0-9.]*", literal(node.elts[0]) or ""):
+            if id(node) in taken and node.elts and PYTHON.fullmatch(literal(node.elts[0]) or ""):
                 starts.insert(0, 0)
             runs = [ran for ran in (unisolated_run(node.elts[start + 1:]) for start in starts) if ran is not None]
             found += [(node.lineno, ran) for ran in runs[:1]]
-        elif isinstance(node, ast.JoinedStr) and unisolated_shebang(node):
-            found.append((node.lineno, "#!"))
+        elif isinstance(node, ast.JoinedStr) or (literal(node) is not None and id(node) not in parts):
+            if unisolated_shebang(node):
+                found.append((node.lineno, "#!"))
     return sorted(found)
 
 

@@ -16,8 +16,7 @@ ROOT, FixtureSigner, artifact_upload_script, make_parts = (
     fixture.ROOT, fixture.FixtureSigner, fixture.artifact_upload_script, fixture.make_parts)
 
 URI = "gs://fixture-bucket/harness/desktop/metadata.json"
-GCLOUD = r'''#!/usr/bin/env python3
-import json, os, sys
+GCLOUD = f"#!{sys.executable} -I\n" + r'''import json, os, sys
 from pathlib import Path
 path = Path(os.environ['FAKE_CLOUD_STATE'])
 state = json.loads(path.read_text())

@@ -15,7 +15,7 @@ SCRIPT = ROOT / "scripts/watch-github.py"
 # `gh api -i ...` as gh answers it: records its arguments, then gives the next answer of $STATE/answers.json (a list):
 # {"status", "etag", "date", "body"} prints the status line, headers, a blank line and the body, and exits 0 on 200
 # and 1 otherwise, as gh does (a 304 included); {"fail": "<words>"} prints nothing and says the words on stderr.
-FAKE_GH = """#!/usr/bin/env python3
+FAKE_GH = f"""#!{sys.executable} -I
 import json, os, sys
 state = os.environ["STATE"]
 with open(os.path.join(state, "calls"), "a") as calls:
