@@ -76,6 +76,14 @@ function upkeep(root: string): void {
   execFileSync('git', ['-C', root, 'maintenance', 'run', '--task=gc', '--quiet'], { env: gitEnv, stdio: 'pipe' })
 }
 
+/** The lessons folder as its owner sees it: its files outside .git, and git's own record of it (its commit, its
+ *  changes, its settings). Not git's internal files, which git's upkeep repacks at any moment (#5287). */
+function lessonsFolder(root: string): { files: string[], head: string, status: string, config: string } {
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { env: gitEnv, encoding: 'utf8' })
+  return { files: files(root).filter((f) => f.split(/[\\/]/)[0] !== '.git'), head: git('rev-parse', 'HEAD'),
+    status: git('status', '--porcelain', '--untracked-files=all', '--ignored'), config: git('config', '--local', '--list') }
+}
+
 describe('skills: only through the Store runtime path', () => {
   it('lists skills made in no project and in this one, never another project\'s', () => {
     approve(skill('global-habit'), null, 'k1')
@@ -98,7 +106,8 @@ describe('skills: only through the Store runtime path', () => {
     writeFileSync(join(pkgDir, 'skills', 'draw', 'SKILL.md'), '# Draw\n')
     const pkg: InstalledDsh = { id: 'acme/draw', dir: pkgDir, realDir: pkgDir, source: pkgDir, ref: null, commit: null, linked: true, installedAt: 1,
       manifest: { spec: 1, id: 'acme/draw', name: 'Drawing', engine: 'claude', agent: { instructions: 'AGENTS.md', skills: ['skills'] } } }
-    const lessonsBefore = files(store.root)
+    const lessonsBefore = lessonsFolder(store.root)
+    expect(lessonsBefore.files).toContain(join('skills', 'api-migrations', 'SKILL.md'))
     const launch = prepareHarnessLaunch(pkg, ws, 'codex', 'session', {}, null, runtimeLessons(store, ws))
     upkeep(store.root)
     const context = readFileSync(launch.env.HARNESS_CONTEXT_FILE!, 'utf8')
@@ -116,7 +125,7 @@ describe('skills: only through the Store runtime path', () => {
     // Only the runtime and the bootstrap: no engine folder in the project, and nothing in the home folder.
     for (const engineDir of ['.claude', '.agents', '.codex', '.cursor', '.hermes']) expect(existsSync(join(ws, engineDir))).toBe(false)
     expect(files(home).filter((f) => !f.startsWith(join('.harness', 'lessons')))).toEqual([])
-    expect(files(store.root)).toEqual(lessonsBefore)
+    expect(lessonsFolder(store.root)).toEqual(lessonsBefore)
     expect(files(ws).filter((f) => !f.startsWith('.harness'))).toEqual(['AGENTS.md'])
   })
 
@@ -147,11 +156,11 @@ describe('skills: only through the Store runtime path', () => {
     const first = prepareHarnessLaunch(pkg, ws, 'claude', 'session')
     const runtime = join(first.env.HARNESS_CONTEXT_FILE!, '..')
     symlinkSync(store.skillsDir, join(runtime, 'lessons'))
-    const before = files(store.root)
+    const before = lessonsFolder(store.root)
     prepareHarnessLaunch(pkg, ws, 'claude', 'session', {}, null, runtimeLessons(store, ws))
     upkeep(store.root)
     expect(lstatSync(join(runtime, 'lessons')).isSymbolicLink()).toBe(false)
-    expect(files(store.root)).toEqual(before)
+    expect(lessonsFolder(store.root)).toEqual(before)
     expect(existsSync(join(store.skillsDir, 'api-migrations', 'SKILL.md'))).toBe(true)
   })
 
