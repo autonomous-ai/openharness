@@ -1337,7 +1337,10 @@ jobs:
         with:
           name: device-app-nsis-${{ matrix.arch }}
           path: ${{ runner.temp }}/device-app
+      # Its own bound, well under the job's: a step timed out fails, so the upload below runs; a job timed out is
+      # cancelled, which skips it (#5278). Green runs take under 4 minutes.
       - name: End to end
+        timeout-minutes: 15
         shell: pwsh
         run: |
           $setup = @(Get-ChildItem "$env:RUNNER_TEMP\device-app\*-setup.exe")
@@ -1390,11 +1393,14 @@ jobs:
         env:
           DEVICE_TARGET: ${{ runner.os == 'Windows' && 'x86_64-pc-windows-msvc' || '' }}
         run: bash device-app/scripts/e2e/update-pair.sh "$RUNNER_TEMP/pair"
+      # Each with its own bound, as device-app-windows' (#5278).
       - name: End to end
         if: runner.os == 'Linux'
+        timeout-minutes: 15
         run: bash device-app/scripts/e2e/linux.sh --update "$RUNNER_TEMP/pair"
       - name: End to end
         if: runner.os == 'Windows'
+        timeout-minutes: 15
         run: >-
           pwsh -NoProfile -File device-app/scripts/e2e/windows.ps1 -Update "$env:RUNNER_TEMP\pair"
           -Out "$env:RUNNER_TEMP\device-app-update"
