@@ -437,9 +437,25 @@ PYTHON = re.compile(r"(?<![\w-])(?:python[0-9.]*t?|pypy[0-9.]*)(?![\w-])", re.I)
 # The other commands that run Python, none of them as `python3 -I <file>`, by name or path.
 LAUNCHER = re.compile(r"(?:.*[/\\])?(?:py\.test|pytest|py|coverage|uvx|uv|pipx|tox|nox)(?:\.exe)?")
 # What may come before a command's own word: an assignment, the shell's reserved words, and the commands that run the
-# rest of the line, with their options.
+# rest of the line, each with its options that take the next word as their value and the number of its own arguments
+# that come before the command.
 ASSIGNMENT = re.compile(r"\w+=")
-PREFIXES = ("!", "{", "if", "then", "elif", "else", "while", "until", "do", "env", "sudo", "exec", "time", "xargs")
+RESERVED = ("!", "{", "if", "then", "elif", "else", "while", "until", "do")
+PREFIXES = {
+    "env": (("-u", "--unset", "-C", "--chdir"), 0),
+    "sudo": (("-u", "--user", "-g", "--group", "-h", "--host", "-C", "--close-from", "-D", "--chdir", "-p", "--prompt",
+              "-r", "--role", "-t", "--type", "-T", "--command-timeout", "-U", "--other-user"), 0),
+    "exec": (("-a",), 0),
+    "time": (("-f", "--format", "-o", "--output"), 0),
+    "xargs": (("-a", "--arg-file", "-d", "--delimiter", "-E", "-I", "-L", "-n", "--max-args", "-P", "--max-procs", "-s",
+               "--max-chars", "--process-slot-var"), 0),
+    "timeout": (("-s", "--signal", "-k", "--kill-after"), 1),
+    "nice": (("-n", "--adjustment"), 0),
+    "nohup": ((), 0),
+    "command": ((), 0),
+    "stdbuf": (("-i", "--input", "-o", "--output", "-e", "--error"), 0),
+    "ionice": (("-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"), 0),
+}
 # A word that names the interpreter, and its options that take the next word as their value.
 INTERPRETER = re.compile(r"(?:.*[/\\])?(?:python[0-9.]*t?|pypy[0-9.]*|py)(?:\.exe)?", re.I)
 VALUED = ("-X", "-W", "--check-hash-based-pycs")
@@ -575,15 +591,37 @@ def target(command):
 def launched(command):
     """The arguments of the Python launcher a command starts, or None when it starts none. The launcher is the command's
     own word: its first after assignments, the shell's reserved words and the commands that run the rest of the line,
-    with their options."""
+    with their options, the options' values and their own arguments. `command -v` or `-V` only describes the command."""
     words = [unquoted(word) for word in command]
-    prefixed = False
-    for index, word in enumerate(words):
-        if word in PREFIXES:
-            prefixed = True
-        elif not (ASSIGNMENT.match(word) or prefixed and word.startswith("-")):
+    prefix, valued, arguments = None, (), 0
+    rest = iter(enumerate(words))
+    for index, word in rest:
+        if prefix and word == "--":
+            prefix = None
+        elif prefix and word.startswith("-") and word != "-":
+            if prefix == "command" and not word.startswith("--") and set(word[1:]) & {"v", "V"}:
+                return None
+            if takes_value(word, valued):
+                next(rest, None)
+        elif arguments:
+            arguments -= 1
+            prefix = None
+        elif word in PREFIXES:
+            prefix, (valued, arguments) = word, PREFIXES[word]
+        elif not (word in RESERVED or ASSIGNMENT.match(word)):
             return words[index + 1:] if LAUNCHER.fullmatch(word) else None
     return None
+
+
+def takes_value(option, valued):
+    """Whether an option leaves its value (one of valued) to the next word: a long option written without `=`, or a
+    group of short options whose last one takes a value."""
+    if option.startswith("--"):
+        return option in valued
+    for position, letter in enumerate(option[1:], 1):
+        if "-" + letter in valued:
+            return position == len(option) - 1
+    return False
 
 
 def starts_python(command):
