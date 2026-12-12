@@ -98,8 +98,9 @@ def fetched(root, main):
             finally:
                 # What git started (ssh, a credential helper) is in its new process group: kill them all, not git alone.
                 # Also on Ctrl-C or any other error: in its own session the fetch never gets the terminal's Ctrl-C.
+                # On macOS a group left with only zombies refuses the kill with EPERM; that must not replace the error.
                 if fetch.returncode is None:
-                    with contextlib.suppress(ProcessLookupError):
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
                         os.killpg(fetch.pid, signal.SIGKILL)
     except (subprocess.SubprocessError, OSError):
         return False
