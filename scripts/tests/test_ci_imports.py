@@ -1,9 +1,10 @@
 """The planner, the CI gate scripts and their tests import only the standard library and their own named modules: no
-module under scripts/ takes a standard library name, ci.yml and the workflows and actions it calls run scripts/ only as
-`python3 -I <file>`, and run these tests through scripts/tests/run_tests.py, which puts this folder after the standard
-library."""
+module under scripts/ takes a standard library name, every workflow and local action runs scripts/ only as
+`python3 -I <file>`, and CI runs these tests through scripts/tests/run_tests.py, which puts this folder after the
+standard library."""
 import ast
 import bisect
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -413,9 +414,11 @@ def read_yaml(source):
     return tree
 
 
-# The folders whose Python ci.yml and the workflows and actions it calls run only as `python3 -I <file>`: scripts/, and
-# the local actions' own.
-GUARDED = ("scripts", ".github/actions")
+# The folders whose Python the workflows and local actions run only as `python3 -I <file>`: scripts/, the local
+# actions' own, and the one script of another folder that loads scripts/ by path.
+GUARDED = ("scripts", ".github/actions", "desktop/scripts/build-macos-variants.py")
+# Harness OS is no longer maintained (AGENTS.md): its workflows are not checked.
+UNMAINTAINED = "os*.yml"
 # What CI runs as `python -I -c`, reviewed here: windows.yml's list of the planner's Windows specs, read from the
 # planner's source.
 PROGRAMS = ("import atexit, importlib.util as u, shutil, sys, tempfile; sys.pycache_prefix = tempfile.mkdtemp(); "
@@ -638,6 +641,18 @@ def called():
     return found
 
 
+def workflows():
+    """Every workflow but the unmaintained ones, and every local action: {path from the repository's root: the
+    action's folder, or None for a workflow}."""
+    root = SCRIPTS.parent
+    found = {f".github/workflows/{path.name}": None for path in sorted((root / ".github/workflows").iterdir())
+             if path.suffix in (".yml", ".yaml") and not fnmatch.fnmatch(path.name, UNMAINTAINED)}
+    for name in ("action.yml", "action.yaml"):
+        found.update({path.relative_to(root).as_posix(): path.parent.relative_to(root).as_posix()
+                      for path in sorted((root / ".github/actions").glob(f"*/{name}"))})
+    return found
+
+
 class WorkflowTests(unittest.TestCase):
     def test_ci_runs_scripts_isolated_and_their_tests_through_the_runner(self):
         checked = checked_steps(CI.read_text())
@@ -645,11 +660,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertLessEqual({"plan", "process-checks", "required", "cross-read-scan", "desktop-tests"}, reaching)
         self.assertEqual([(job, problem) for job, _, problems in checked for problem in problems], [])
 
-    def test_what_ci_calls_runs_scripts_isolated(self):
-        calls = called()
+    def test_every_workflow_and_action_runs_scripts_isolated(self):
+        checked = workflows()
+        self.assertLessEqual({".github/workflows/release-desktop.yml", ".github/workflows/production-be-build.yaml",
+                              ".github/actions/setup-gcloud/action.yml"}, set(checked))
+        self.assertNotIn(".github/workflows/os.yml", checked)
+        # What ci.yml calls is never skipped.
         self.assertLessEqual({".github/workflows/windows.yml", ".github/actions/desktop-flutter/action.yml"},
-                             set(calls))
-        for path, action in calls.items():
+                             set(called()))
+        self.assertLessEqual(called().items(), checked.items())
+        for path, action in checked.items():
             with self.subTest(path=path):
                 self.assertEqual(unisolated((SCRIPTS.parent / path).read_text(), action), [])
 
