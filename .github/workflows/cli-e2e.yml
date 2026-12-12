@@ -211,7 +211,7 @@ jobs:
       - name: Record Podman
         run: |
           # The runner image ships Podman; installed only if a future image does not.
-          command -v podman || sudo bash ../scripts/apt-install.sh podman
+          command -v podman || sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash ../scripts/apt-install.sh podman
           podman --version | tee -a "$GITHUB_STEP_SUMMARY"
           podman info
       - name: The agent browser on real Podman

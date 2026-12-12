@@ -28,7 +28,7 @@ runs:
       run: |
         read -ra packages <<<"$PACKAGES"
         # Through a mirror outage: one DNS outage failed every shard here before any test ran (#4186).
-        sudo bash scripts/apt-install.sh tmux zsh lsof "${packages[@]}"
+        sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh tmux zsh lsof "${packages[@]}"
         # Every daemon watches its data folder and the engines' transcript folders, and a file
         # starts dozens of daemons one after another; the runner's default instance limit is 128.
         sudo sysctl -w fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=524288
@@ -63,7 +63,7 @@ runs:
       shell: bash
       working-directory: cli
       run: |
-        sudo bash ../scripts/apt-install.sh redis-server
+        sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash ../scripts/apt-install.sh redis-server
         bash ../scripts/npm-bounded.sh ../backend 180 ci --no-audit --no-fund
         mkdir -p "$RUNNER_TEMP/test-services" && cd "$RUNNER_TEMP/test-services"
         echo '{"name":"test-services","private":true}' > package.json
