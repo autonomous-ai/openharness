@@ -433,8 +433,12 @@ PROGRAMS = ("import atexit, importlib.util as u, shutil, sys, tempfile; sys.pyca
             "s.loader.exec_module(m); print('\\n'.join(n for n in (p[4:] if p.startswith('cli/') else '../' + p "
             "for p in m.WINDOWS_SPECS) if n not in sys.argv[2].split()))",)
 PYTHON = re.compile(r"(?<![\w-])(?:python[0-9.]*t?|pypy[0-9.]*)(?![\w-])", re.I)
-# The other commands that run Python, none of them as `python3 -I <file>`.
-LAUNCHER = re.compile(r"(?<![\w./-])(?:py\.test|pytest|py|coverage|uvx|uv|pipx|tox|nox)(?:\.exe)?(?![\w.-])")
+# The other commands that run Python, none of them as `python3 -I <file>`, by name or path.
+LAUNCHER = re.compile(r"(?:.*[/\\])?(?:py\.test|pytest|py|coverage|uvx|uv|pipx|tox|nox)(?:\.exe)?")
+# What may come before a command's own word: an assignment, the shell's reserved words, and the commands that run the
+# rest of the line, with their options.
+ASSIGNMENT = re.compile(r"\w+=")
+PREFIXES = ("!", "{", "if", "then", "elif", "else", "while", "until", "do", "env", "sudo", "exec", "time", "xargs")
 # A word that names the interpreter, and its options that take the next word as their value.
 INTERPRETER = re.compile(r"(?:.*[/\\])?(?:python[0-9.]*t?|pypy[0-9.]*|py)(?:\.exe)?", re.I)
 VALUED = ("-X", "-W", "--check-hash-based-pycs")
@@ -453,8 +457,11 @@ SUBSTITUTION = re.compile(r"\$\(|`")
 ROOT, ACTION, UNKNOWN = "\0root", "\0action", "\0unknown"
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
 VARIABLE = re.compile(r"\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%")
-# What a path the check resolves holds none of: shell syntax, or an expression or variable it could not read.
+# What a path the check resolves holds none of: shell syntax, or an expression or variable it could not read. In
+# PowerShell and cmd a backslash separates folders.
 UNRESOLVED = re.compile(r"[\\*?\[\]{}$]|" + re.escape(UNKNOWN))
+UNRESOLVED_ON_WINDOWS = re.compile(r"[*?\[\]{}$]|" + re.escape(UNKNOWN))
+WINDOWS_SHELLS = ("pwsh", "powershell", "cmd")
 # What a program (-c) the check reads holds none of: an expression or variable it could not read. Its brackets, braces
 # and backslashes are Python's.
 UNREAD = re.compile(r"\$|" + re.escape(UNKNOWN))
@@ -565,25 +572,38 @@ def target(command):
 
 
 def launched(command):
-    """The arguments of the Python launcher a command starts, or None when it starts none."""
-    start = next((index for index, word in enumerate(command) if LAUNCHER.search(word)), None)
-    return None if start is None else [unquoted(word) for word in command[start + 1:]]
+    """The arguments of the Python launcher a command starts, or None when it starts none. The launcher is the command's
+    own word: its first after assignments, the shell's reserved words and the commands that run the rest of the line,
+    with their options."""
+    words = [unquoted(word) for word in command]
+    prefixed = False
+    for index, word in enumerate(words):
+        if word in PREFIXES:
+            prefixed = True
+        elif not (ASSIGNMENT.match(word) or prefixed and word.startswith("-")):
+            return words[index + 1:] if LAUNCHER.fullmatch(word) else None
+    return None
 
 
-def unresolved(command):
+def starts_python(command):
+    """Whether a command runs Python: a word names the interpreter, or it starts a launcher."""
+    return any(PYTHON.search(word) for word in command) or launched(command) is not None
+
+
+def unresolved(command, unresolvable):
     """Whether a command runs Python the check cannot read: the file or module its interpreter runs, its program (but
-    not the program's data arguments), or any argument of a launcher holds what it cannot resolve."""
+    not the program's data arguments), or any argument of a launcher holds what it cannot resolve (unresolvable)."""
     ran = target(command)
-    if ran and (UNREAD if ran[0] == "-c" else UNRESOLVED).search(ran[1]):
+    if ran and (UNREAD if ran[0] == "-c" else unresolvable).search(ran[1]):
         return True
-    return any(UNRESOLVED.search(word) for word in launched(command) or [])
+    return any(unresolvable.search(word) for word in launched(command) or [])
 
 
 def names_a_module(command):
     return any(MODULE.fullmatch(unquoted(word)) for word in command)
 
 
-def isolated(command, folder, action):
+def isolated(command, folder, action, unresolvable):
     """`python3 -I <file>`, the file a plain path in a GUARDED folder and, in scripts/tests/, the runner, or
     `python3 -I -c` with a program of PROGRAMS; and no command in its other words."""
     if command[0] not in {"python3", "python"} or command[1:2] != ["-I"] or len(command) < 3:
@@ -594,7 +614,7 @@ def isolated(command, folder, action):
         rest = command[4:]
     else:
         path = place(unquoted(command[2]), folder, action)
-        allowed = (not UNRESOLVED.search(unquoted(command[2])) and guarded(path) and path.endswith(".py")
+        allowed = (not unresolvable.search(unquoted(command[2])) and guarded(path) and path.endswith(".py")
                    and (path == RUNNER or not within(path, "scripts/tests")))
         rest = command[3:]
     return allowed and not any(SUBSTITUTION.search(word) for word in rest)
@@ -615,7 +635,7 @@ def defaults(node, read):
 
 
 def runs_python(text):
-    return bool(PYTHON.search(text) or LAUNCHER.search(text))
+    return any(starts_python(command) for line in text.split("\n") for command in commands(line))
 
 
 def check(step, settings, env, action):
@@ -631,23 +651,25 @@ def check(step, settings, env, action):
     run = str(step["run"] or "")
     script = expand(run, env, action)
     moved = bool(MOVES.search(script))
-    unread = any(unresolved(command) for line in [*script.split("\n"), *values.values()] for command in commands(line))
+    shell = str(step.get("shell") or settings.get("shell") or "")
+    unresolvable = UNRESOLVED_ON_WINDOWS if (shell.split() or [""])[0] in WINDOWS_SHELLS else UNRESOLVED
+    unread = any(unresolved(command, unresolvable)
+                 for line in [*script.split("\n"), *values.values()] for command in commands(line))
     if not unread and not reaches("\n".join([script, *values.values()]), folder, action, moved):
         return False, [], set()
     if moved:
         folder = None
     found = [f"{name}: {env[name]}" for name, value in values.items()
              if runs_python(value) or names_a_script(value, folder, action)]
-    shell = str(step.get("shell") or settings.get("shell") or "")
     if runs_python(shell):
         return True, found + [f"shell: {shell}"], set()
     files = set()
     for line in run.split("\n"):
         line_commands = commands(expand(line, env, action))
-        accepted = [command for command in line_commands if isolated(command, folder, action)]
+        accepted = [command for command in line_commands if isolated(command, folder, action, unresolvable)]
         files.update(place(unquoted(command[2]), folder, action) for command in accepted if command[2] != "-c")
         if any(command not in accepted
-               and (any(runs_python(word) for word in command) or names_a_script(" ".join(command), folder, action)
+               and (starts_python(command) or names_a_script(" ".join(command), folder, action)
                     or names_a_module(command))
                for command in line_commands):
             found.append(line.strip())
