@@ -634,6 +634,26 @@ class MergeTests(unittest.TestCase):
         self.assertEqual((result["main_moved"]["main_files"], result["main_moved"]["clear"]), (2, True))
         self.assertEqual(self.client.writes, [])
 
+    def assert_reuse_refused_after_the_ci_wait(self, collected):
+        # main's planner verified the reuse against the main read at collection, not the one the merge would land on.
+        self.reused_receipt()
+        loader, _ = self.main_planner(lambda receipt: receipt["reused"])
+        self.client.actual_base = collected
+        self.move_main_at_the_final_check({"docs/third.md": "y\n"}, collected)
+        result = self.finish(automatic=True)
+        loader.assert_called_once_with(self.root, collected)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["error"], "main moved during the CI wait; run the helper again")
+        self.assertIs(result["main_moved"]["overlap"], False)
+        self.assertIs(result["main_moved"]["clear"], False)
+        self.assertEqual(self.client.writes, [])
+
+    def test_main_moving_again_during_the_ci_wait_refuses_reused_results_without_clear(self):
+        self.assert_reuse_refused_after_the_ci_wait(self.main_commit({"docs/other.md": "x\n"}))
+
+    def test_main_moving_first_during_the_ci_wait_refuses_reused_results_without_clear(self):
+        self.assert_reuse_refused_after_the_ci_wait(self.base)
+
     def test_the_clear_answer_exits_4_and_every_other_refusal_keeps_not_merged_and_exits_1(self):
         self.patch(merger.ci, "Client", side_effect=lambda *args: self.client)
         self.patch(merger.Path, "cwd", return_value=self.root)
