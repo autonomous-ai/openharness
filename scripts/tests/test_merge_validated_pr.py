@@ -548,27 +548,20 @@ class MergeTests(unittest.TestCase):
         self.assertEqual((result["main_moved"]["main_files"], result["main_moved"]["pr_files"]), (1, 1))
 
     def test_main_that_changed_other_files_is_clear_after_ci_naming_its_sha(self):
-        main = self.main_commit({"docs/other.md": "x\n"})
-        # GitHub may report a PR behind a moved main: that and clean are the two states a clear allows.
-        for state in ["clean", "behind"]:
-            with self.subTest(state):
-                self.client = FakeClient(self)
-                self.client.actual_base = main
-                self.client.pr["mergeable_state"] = state
-                self.output = self.output.with_name("clear-" + state)
-                result = self.finish(automatic=True)
-                self.assertEqual(result["status"], "clear", result.get("error"))
-                self.assertEqual(self.client.writes, [])
-                self.assertEqual(result["pr_evidence"]["source_sha"], self.head)  # CI was verified first
-                self.assertIn(f"clear for main {main}", result["error"])
-                # The command, last so it copies whole, checks main is still at the sha it names, in this repository.
-                self.assertTrue(result["error"].endswith(
-                    f': {{ test "$(gh api repos/owner/repo/git/ref/heads/main --jq .object.sha)" = {main} || '
-                    f'{{ echo "main is no longer at {main}: run the helper again" >&2; false; }}; }} && '
-                    f"gh pr merge 5 --repo owner/repo --squash --match-head-commit {self.head}"), result["error"])
-                self.assertEqual(result["main_moved"], dict(overlap=False, main_files=1, pr_files=1, overlapping_files=0,
-                                                            overlapping_components=0, clear=True))
-                self.assertIn("**clear**", (self.output / "merge.md").read_text())
+        main = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "clear", result.get("error"))
+        self.assertEqual(self.client.writes, [])
+        self.assertEqual(result["pr_evidence"]["source_sha"], self.head)  # CI was verified first
+        self.assertIn(f"clear for main {main}", result["error"])
+        # The command, last so it copies whole, checks main is still at the sha it names, in this repository.
+        self.assertTrue(result["error"].endswith(
+            f': {{ test "$(gh api repos/owner/repo/git/ref/heads/main --jq .object.sha)" = {main} || '
+            f'{{ echo "main is no longer at {main}: run the helper again" >&2; false; }}; }} && '
+            f"gh pr merge 5 --repo owner/repo --squash --match-head-commit {self.head}"), result["error"])
+        self.assertEqual(result["main_moved"], dict(overlap=False, main_files=1, pr_files=1, overlapping_files=0,
+                                                    overlapping_components=0, clear=True))
+        self.assertIn("**clear**", (self.output / "merge.md").read_text())
 
     def test_the_clear_command_merges_only_while_main_is_at_its_sha_and_says_why_it_stops(self):
         main = "d" * 40
@@ -599,9 +592,10 @@ class MergeTests(unittest.TestCase):
                         self.assertFalse(merged.exists())
 
     def test_a_moved_main_gets_no_clear_unless_github_reports_the_pr_mergeable(self):
+        # Only clean clears: gh refuses to merge a PR behind main without --admin, which the clear command never adds.
         main = self.main_commit({"docs/other.md": "x\n"})
-        cases = [(True, "blocked", "true"), (True, "dirty", "true"), (True, "unstable", "true"), (True, "unknown", "true"),
-                 (True, "has_hooks", "true"), (False, "behind", "false"), (None, "clean", "null"),
+        cases = [(True, "behind", "true"), (True, "blocked", "true"), (True, "dirty", "true"), (True, "unstable", "true"),
+                 (True, "unknown", "true"), (True, "has_hooks", "true"), (False, "behind", "false"), (None, "clean", "null"),
                  (True, None, "true"), (True, "Bad`state", "true")]
         for mergeable, state, shown in cases:
             with self.subTest(mergeable=mergeable, state=state):
@@ -613,6 +607,7 @@ class MergeTests(unittest.TestCase):
                 self.assertEqual(result["status"], "not_merged")
                 expected = {None: "null", "Bad`state": "unreadable"}.get(state, state)
                 self.assertIn(f"GitHub reports mergeable_state {expected}, mergeable {shown}", result["error"])
+                self.assertTrue(result["error"].endswith("Run the helper again once GitHub reports it clean."))
                 self.assertNotIn("clear", result["error"])
                 self.assertEqual(result["pr_evidence"]["source_sha"], self.head)  # read at the final check, after CI
                 self.assertIs(result["main_moved"]["clear"], False)
@@ -920,7 +915,6 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(self.client.writes, [])
 
     def test_unknown_or_blocked_github_mergeability_never_bypasses_rules(self):
-        # behind is accepted only when main moved: on an unmoved main the PR cannot be behind it.
         for state in ["unknown", "blocked", "unstable", "dirty", "behind"]:
             self.output = Path(self.tmp.name) / state
             self.client.pr["mergeable_state"] = state
