@@ -89,7 +89,7 @@ class DesktopPublicationTests(unittest.TestCase):
         return json.loads(self.state_path.read_text())
 
     def run_publisher(self, version="1.2.2", flags=(), env=None):
-        result = subprocess.run([sys.executable, "-I", str(ROOT /"scripts/publish-desktop-manifest.py"),
+        result = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/publish-desktop-manifest.py"),
                                  version, URI, "--parts", str(self.parts), *flags],
                                 env=dict(self.env, **(env or {})), capture_output=True, text=True, timeout=15)
         return result, self.state()

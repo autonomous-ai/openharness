@@ -65,7 +65,7 @@ class ResultTests(unittest.TestCase):
         return self.run_script(path)
 
     def run_script(self, path):
-        return subprocess.run([sys.executable, "-I", str(SCRIPT),str(path), "--cli", "v0.7.27_cli"],
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), str(path), "--cli", "v0.7.27_cli"],
                               capture_output=True, text=True)
 
     def test_every_case_passed_is_green_and_names_each_version(self):
