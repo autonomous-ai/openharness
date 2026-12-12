@@ -19,6 +19,7 @@ import sysconfig
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 CI = SCRIPTS.parent / ".github/workflows/ci.yml"
@@ -709,6 +710,56 @@ class WorkflowTests(unittest.TestCase):
         for path, action in checked.items():
             with self.subTest(path=path):
                 self.assertEqual(unisolated((SCRIPTS.parent / path).read_text(), action), [])
+
+    def test_each_skipped_workflow_is_named_and_still_there(self):
+        for name in UNMAINTAINED:
+            with self.subTest(name=name):
+                self.assertTrue((SCRIPTS.parent / ".github/workflows" / name).is_file())
+
+    def test_every_workflow_but_the_named_ones_and_every_local_action_they_reach_is_checked(self):
+        step = "jobs:\n  a:\n    steps:\n      - run: echo\n"
+        action = "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: echo\n"
+        files = {
+            ".github/workflows/ci.yml": "jobs:\n  os:\n    uses: ./.github/workflows/os-runtime.yml\n"
+                                        "  tools:\n    steps:\n      - uses: ./tools/act\n",
+            ".github/workflows/os.yml": step,
+            ".github/workflows/os-runtime.yml": step,
+            ".github/workflows/osv-scanner.yml": step,
+            ".github/actions/a/action.yml": action,
+            ".github/actions/a/notes.yml": "notes: none\n",
+            ".github/actions/group/b/action.yaml": action,
+            ".github/actions/c/ACTION.YML": action,
+            "tools/act/action.yml": action,
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for path, text in files.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+            with mock.patch.object(sys.modules[__name__], "SCRIPTS", root / "scripts"):
+                checked = workflows()
+        self.assertEqual(checked, {
+            ".github/workflows/ci.yml": None,
+            ".github/workflows/os-runtime.yml": None,
+            ".github/workflows/osv-scanner.yml": None,
+            ".github/actions/a/action.yml": ".github/actions/a",
+            ".github/actions/c/ACTION.YML": ".github/actions/c",
+            ".github/actions/group/b/action.yaml": ".github/actions/group/b",
+            "tools/act/action.yml": "tools/act",
+        })
+
+    def test_a_script_anywhere_under_github_runs_isolated(self):
+        workflow = textwrap.dedent("""\
+            jobs:
+              gate:
+                steps:
+                  - run: python3 .github/scripts/gate.py
+                  - run: python3 -I .github/scripts/gate.py
+                  - working-directory: .github/scripts
+                    run: python3 gate.py
+            """)
+        self.assertEqual(unisolated(workflow), [("gate", "python3 .github/scripts/gate.py"),
+                                                ("gate", "python3 gate.py")])
 
     def test_a_step_that_runs_scripts_any_other_way_is_found(self):
         workflow = textwrap.dedent("""\
