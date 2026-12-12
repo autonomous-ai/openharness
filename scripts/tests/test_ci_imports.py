@@ -971,6 +971,16 @@ class RunnerTests(unittest.TestCase):
                     shutil.rmtree(self.tests / name)
 
 
+def guarded_scripts():
+    """The Python files GUARDED holds outside scripts/, from the repository's root."""
+    found = []
+    for entry in GUARDED:
+        path = SCRIPTS.parent / entry
+        if entry != "scripts":
+            found += [path] if path.is_file() else sorted(path.rglob("*.py"))
+    return [path.relative_to(SCRIPTS.parent).as_posix() for path in found]
+
+
 class CompiledFileTests(unittest.TestCase):
     """CI's commands, the scripts and the runner run only the reviewed source of what they load, never a compiled file
     from the repository."""
@@ -981,6 +991,9 @@ class CompiledFileTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.scripts = self.root / "scripts"
         shutil.copytree(SCRIPTS, self.scripts, ignore=shutil.ignore_patterns("__pycache__"))
+        for path in guarded_scripts():
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(SCRIPTS.parent / path, self.root / path)
         (self.scripts / "tests/test_compiled.py").write_text(textwrap.dedent("""\
             import unittest
 
@@ -1017,8 +1030,11 @@ class CompiledFileTests(unittest.TestCase):
         self.assertSourceRan()
 
     def test_every_script_runs_the_source_of_what_it_loads(self):
-        for script in sorted(self.scripts.glob("*.py")):
-            with self.subTest(script=script.name):
+        outside = guarded_scripts()
+        self.assertLessEqual(
+            {"desktop/scripts/build-macos-variants.py", ".github/actions/setup-gcloud/check-installed.py"}, set(outside))
+        for script in [*sorted(self.scripts.glob("*.py")), *(self.root / path for path in outside)]:
+            with self.subTest(script=script.relative_to(self.root).as_posix()):
                 run = self.python("-I", "-c", "import runpy, sys; runpy.run_path(sys.argv[1], run_name='loaded')",
                                   str(script), cwd=self.root)
                 self.assertEqual(run.returncode, 0, run.stderr)
