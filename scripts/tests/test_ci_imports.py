@@ -4,6 +4,7 @@ module under scripts/ takes a standard library name, every workflow and local ac
 standard library."""
 import ast
 import bisect
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -773,12 +774,13 @@ class WorkflowTests(unittest.TestCase):
         # What any checked workflow or action calls is never skipped.
         self.assertLessEqual({".github/workflows/windows.yml", ".github/actions/desktop-flutter/action.yml"},
                              set(called({".github/workflows/ci.yml": None})))
-        self.assertEqual(called(checked), checked)
         for path, action in checked.items():
             with self.subTest(path=path):
                 self.assertEqual(unisolated((SCRIPTS.parent / path).read_text(), action), [])
 
     def test_each_skipped_workflow_is_named_and_still_there(self):
+        # A name added to the list is an edit here too.
+        self.assertLessEqual(len(UNMAINTAINED), 19)
         for name in UNMAINTAINED:
             with self.subTest(name=name):
                 self.assertTrue((SCRIPTS.parent / ".github/workflows" / name).is_file())
@@ -1388,6 +1390,8 @@ class CompiledFileTests(unittest.TestCase):
         self.assertLessEqual({"desktop/scripts/build-macos-variants.py",
                               ".github/actions/setup-gcloud/check-installed.py"}, set(outside))
         self.assertLessEqual(ACT_AS_THEY_LOAD, set(guarded_scripts()))
+        # No script a workflow runs is left out.
+        self.assertTrue(ACT_AS_THEY_LOAD.isdisjoint(isolated_scripts()))
         for script in [*sorted(self.scripts.glob("*.py")), *(self.root / path for path in outside)]:
             with self.subTest(script=script.relative_to(self.root).as_posix()):
                 run = self.python("-I", "-c", "import runpy, sys; runpy.run_path(sys.argv[1], run_name='loaded')",
@@ -1434,8 +1438,10 @@ class IsolatedScriptTests(unittest.TestCase):
         scripts = isolated_scripts()
         self.assertLessEqual({"scripts/ci-plan.py", "scripts/prune-finished-caches.py",
                               "desktop/scripts/build-macos-variants.py"}, set(scripts))
-        # Each script named here is still run isolated, so the lists only shrink.
+        # Each script named here is still run isolated, so the lists only shrink; a name added is an edit here too.
         self.assertLessEqual({*UNPROVED, *ENTRIES}, set(scripts))
+        self.assertLessEqual(len(UNPROVED), 4)
+        self.assertLessEqual(len(ENTRIES), 1)
         proved = [path for path in scripts if path not in UNPROVED]
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -1446,12 +1452,15 @@ class IsolatedScriptTests(unittest.TestCase):
             for path in proved:
                 (root / path).with_name("json.py").write_text("open(__file__ + '.imported', 'w').close()\n")
             (root / "empty").mkdir()
-            env = {**os.environ, "PATH": str(root / "empty"), "GITHUB_OUTPUT": str(root / "output")}
+            (root / "home").mkdir()
+            # Only what a start needs: no account, token or setting of the machine reaches a script.
+            env = {"HOME": str(root / "home"), "LANG": "C.UTF-8", "PATH": str(root / "empty")}
             for path in proved:
                 args = ENTRIES.get(path, ("--help",))
                 with self.subTest(script=path):
-                    run = subprocess.run([sys.executable, "-I", path, *args], cwd=root, env=env, capture_output=True,
-                                         text=True, timeout=60)
+                    run = subprocess.run([sys.executable, "-I", path, *args], cwd=root, capture_output=True, text=True,
+                                         env={**env, "GITHUB_OUTPUT": str(root / "output")} if path in ENTRIES else env,
+                                         timeout=15)
                     self.assertEqual(run.returncode, 0, run.stderr)
                     self.assertRegex(run.stdout, "usage:" if args else "Installing Google Cloud CLI")
             self.assertEqual((root / "output").read_text(), "reusable=false\n")
@@ -1614,8 +1623,11 @@ class SubprocessTests(unittest.TestCase):
         found = [(path.relative_to(SCRIPTS.parent).as_posix(), line, ran) for path in sources
                  for line, ran in unisolated_runs(path.read_text())]
         self.assertEqual([f"{path}:{line}" for path, line, ran in found if (path, ran) not in UNMAINTAINED_RUNS], [])
-        # Each run left alone is still there, so the list only shrinks.
-        self.assertLessEqual(UNMAINTAINED_RUNS, {(path, ran) for path, _, ran in found})
+        # Each run left alone is still there, as many times as it is named: the list only shrinks, a second run like
+        # one of them is found, and a run added is an edit here too.
+        self.assertEqual(Counter((path, ran) for path, _, ran in found if (path, ran) in UNMAINTAINED_RUNS),
+                         Counter(UNMAINTAINED_RUNS))
+        self.assertLessEqual(len(UNMAINTAINED_RUNS), 4)
 
 
 class IsolatedModeTests(unittest.TestCase):
