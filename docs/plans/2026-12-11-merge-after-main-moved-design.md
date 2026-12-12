@@ -18,8 +18,9 @@ item makes the helper tell the person merging whether the direct path is safe.
   If any file was changed by both, it refuses the direct path. It names those files and gives the one way on: **Update
   branch**, then the affected checks rerun (the existing reuse keeps the rest).
 - If no file was changed by both, it goes on through the CI wait and verification it runs today, and only then says the
-  direct path is clear for the main sha it checked. The person merges as today
-  (`gh pr merge <PR> --squash --admin --match-head-commit <head>`), with no extra CI, while main is still at that sha.
+  direct path is clear for the main sha it checked. The person merges with the command the answer gives
+  (`gh pr merge <PR> --squash --match-head-commit <head>`, after a check that main is still at that sha), with no
+  extra CI. `main` has no up-to-date rule, so the merge needs no `--admin`; GitHub enforces main's rules at the merge.
 - The direct path is allowed only on that explicit "clear". Anything the helper cannot decide refuses without it.
 - `AGENTS.md` changes by one clause naming the condition. `docs/validation-and-release.md` carries the detail. One rule.
 - The decision is recorded with counts only (no paths): whether files overlapped, and how many files and components.
@@ -30,7 +31,7 @@ item makes the helper tell the person merging whether the direct path is safe.
 - No change to CI, the planner's selection or reuse, the merge queue path (`queue-validated-pr.py`) or what Update
   branch reruns.
 - No import or behaviour analysis: same files only (see Approaches).
-- The helper does not itself perform the direct merge when main moved; the person still runs the `--admin` command.
+- The helper does not itself perform the direct merge when main moved; the person still runs the command it gives.
 - Shared inputs alone (`.github/`, `scripts/`, lockfiles) do not refuse the direct path unless the PR changed the same
   file (leader, 12-11).
 
@@ -90,14 +91,18 @@ or go on to the CI verification and end with "clear".
    planner, as for an unmoved main. At the end (the final source check), read live main again and decide again:
    - main still at the checked sha, or moved again with still no overlap: refuse the helper's own merge (main moved),
      with the explicit answer **clear**, naming the main sha it checked and the command
-     `gh pr merge <PR> --squash --admin --match-head-commit <head>`. The direct path holds only while main is still at
+     `gh pr merge <PR> --squash --match-head-commit <head>`. The direct path holds only while main is still at
      that sha; if main moves before the person merges, run the helper again (leader, 12-11). The PM merges one PR at a
      time, so in its batch that is one helper run right before each merge.
    - main moved again and now overlaps: refuse as in 5.
-   - CI not verified (failed, missing, reuse refused): refuse as today, with no "clear".
+   - CI not verified (failed, missing, reuse refused): refuse as today, with no "clear". So too when main moved during
+     the CI wait and CI reused results (main's planner checked them against the earlier main), and for any moved main
+     under legacy `--run/--scope` evidence: only automatic PR CI leads to "clear".
+   - The command says "main is no longer at <sha>: run the helper again" and merges nothing when main moved or cannot
+     be read.
 
-GitHub mergeability and unresolved review conversations stay the person's check before the `--admin` command, as today;
-the "clear" answer says so.
+The helper requires GitHub to report the PR mergeable at the final check; GitHub enforces unresolved review
+conversations at the merge itself, since the command has no `--admin`.
 
 **The measure.** The receipt (`receipt.json`) records `main_moved` with: whether files overlapped, the number of main's
 new files, of the PR's files, of overlapping files, and of components the overlapping files belong to (the planner's
@@ -108,14 +113,15 @@ appear only in the refusal message shown to the person.
 - `AGENTS.md`: the existing sentence gains one clause, for example "If it refuses only because `main` moved and says
   the direct path is clear for main's current commit, …". The other conditions (mergeable, no conflict, no unresolved
   conversation) stay.
-- `docs/validation-and-release.md` (its two `--admin` paragraphs): the same condition, what the helper compares, and the
-  way on for an overlap (Update branch; reuse reruns the affected checks).
+- `docs/validation-and-release.md` (its two direct-path paragraphs): the same condition, what the helper compares, and
+  the way on for an overlap (Update branch; reuse reruns the affected checks).
 
 **Security.** The helper reads git history and the GitHub ref it already reads; it runs nothing from the PR. The new
 code is in the merge helper, so it needs two independent security reviews before it merges
 (`docs/validation-and-release.md`).
 
-**Platforms.** The helper runs on macOS and Linux (Python 3, git); its tests run on both in CI.
+**Platforms.** The helper runs on macOS and Linux (Python 3, git); its tests run in CI only on Linux (`process-checks`,
+`ubuntu-latest`); macOS is checked locally.
 
 ## Tests (red first)
 

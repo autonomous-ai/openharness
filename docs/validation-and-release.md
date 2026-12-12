@@ -45,7 +45,7 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   moved and says the direct path is clear for main's current commit (status line `clear: <path>`), and the required
   checks are green on the head and GitHub shows the PR mergeable with no conflict and no unresolved review
   conversation, merge with the command its answer gives: it checks `main` is still at that commit, then runs
-  `gh pr merge <PR> --repo <owner/repo> --squash --admin --match-head-commit <head>`. If it names files `main` changed
+  `gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head>`. If it names files `main` changed
   too, **Update branch**: CI reruns the affected checks. On a conflict, integrate `main`, review the combined change, rerun only the
   affected checks, and finish the authorized merge without asking again.
 - Once required checks pass, do the authorized merge or release without another validation cycle, then verify the
@@ -203,10 +203,12 @@ run by hand) are listed with a reason in `NOT_READS`; a path built from parts mu
 declared by hand. It refuses to merge on any mismatch, or when main's copy cannot verify reuse.
 To run everything again, push a commit to the PR.
 
-`make merge-pr` itself runs from the PR checkout, and its `clear` answer authorizes the
-`--admin` merge. A change to a root makefile (`Makefile`, `GNUmakefile`, `makefile`) or to
-any file under `scripts/` that it loads needs two independent security reviews before it
-merges.
+`make merge-pr` itself runs from the PR checkout, and its `clear` answer gives the merge
+command. A change to one of these files needs two independent security reviews before it
+merges: the root makefiles `Makefile`, `GNUmakefile` and `makefile` (`Makefile: ;` stops
+make from remaking `Makefile` from any other file), and the five scripts `make merge-pr`
+loads, `scripts/merge-validated-pr.py`, `queue-validated-pr.py`, `record-ci-validation.py`,
+`ci-plan.py` and `local-checks.py`.
 
 The `plan` and `ci/required` jobs run `scripts/ci-plan.py` from the PR head. A branch
 created before #991 still carries the old planner, which expects removed jobs and
@@ -730,13 +732,19 @@ way on is **Update branch**, whose CI reruns the affected checks and reuses the 
 for and verifies CI, reads `main` and the PR's mergeability again and only then
 answers `clear` for the `main` commit it names (the status line `clear: <path>`, and
 `status` in the receipt); it makes no merge itself. GitHub must report the PR `clean`
-or `behind`. Then, if no review conversation is unresolved, run the command the answer
-gives: it checks `main` is still at that commit, then runs
-`gh pr merge <PR> --repo <owner/repo> --squash --admin --match-head-commit <head>`. If
-`main` moved, the check stops it: run the helper again. A rewritten `main`, a `main`
-commit it cannot read or compare, more than one merge base, or over 5,000 changed
-files on either side gets no `clear`. Paths that differ only in case or Unicode form
-count as one file. Only files are compared, not what imports them. On a conflict,
+or `behind`. Then run the command the answer gives: it checks `main` is still at that
+commit, then runs
+`gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head>`. `main` has
+no up-to-date rule, so the merge needs no bypass, and GitHub enforces main's rules, an
+unresolved review conversation among them, at the merge. If `main` moved or cannot be
+read, the command prints "main is no longer at <sha>: run the helper again" and merges
+nothing. A rewritten `main`, a `main` commit it cannot read or compare, more than one
+merge base, or over 5,000 changed files on either side gets no `clear`; so does a
+`main` that moved during the CI wait when CI reused results, since main's planner
+checked them against the earlier `main`, and any moved `main` under legacy
+`--run/--scope` evidence ("main moved; use automatic CI"). Paths equal under Unicode's
+canonical caseless match (case, `ß` and `ss`, normal forms) count as one file. Only
+files are compared, not what imports them. On a conflict,
 integrate `main`, review the combined change, then supply the updated reviewed
 head/base. Reuse validation only for unchanged inputs; rerun only the checks the
 integration affects. This is routine handling of concurrent merges: continue the

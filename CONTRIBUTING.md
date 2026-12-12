@@ -181,9 +181,8 @@ Security reports go through [SECURITY.md](SECURITY.md).
    No merge queue is required. If the helper refuses only because `main` moved and says the
    direct path is clear for main's current commit, and the required checks are green on the
    head and GitHub shows the PR mergeable with no conflict and no unresolved review conversation,
-   merge with
-   `gh pr merge <PR> --squash --admin --match-head-commit <head>`. On a conflict, integrate
-   `main`, review the combined change and rerun only the affected checks. Harness catalog
+   merge with the command its answer gives (it checks `main` is still at that commit). On a
+   conflict, integrate `main`, review the combined change and rerun only the affected checks. Harness catalog
    changes publish after merge; app, CLI and firmware releases keep their schedules.
 
 ## Conventions across this repository
