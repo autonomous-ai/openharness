@@ -524,6 +524,20 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(result["main_moved"]["overlapping_files"], 1)
         self.assertEqual(self.client.writes, [])
 
+    def test_a_dotless_i_and_an_i_overlap_as_a_file_system_that_upper_cases_holds_them(self):
+        # ı casefolds to itself but upper-cases to I: only the fold of the upper-cased path joins it with i and I.
+        self.owners_planner()
+        self.pr_commit({"docs/ı.md": "PR\n"})
+        for name, twin in [("lower", "docs/i.md"), ("upper", "docs/I.md")]:
+            with self.subTest(twin):
+                self.client = FakeClient(self)
+                self.client.actual_base = self.main_commit({twin: "main\n"})
+                self.output = self.output.with_name("dotless-" + name)
+                result = self.finish(automatic=True)
+                self.assertEqual(result["status"], "not_merged")
+                self.assertEqual(result["main_moved"]["overlapping_files"], 1)
+                self.assertEqual(self.client.writes, [])
+
     def test_more_than_five_overlapping_files_are_named_with_a_count(self):
         self.owners_planner()
         self.pr_commit({f"docs/f{n}.md": "PR\n" for n in range(7)})
