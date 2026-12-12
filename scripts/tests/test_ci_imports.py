@@ -1321,8 +1321,19 @@ def unisolated_runs(source):
     return sorted(found)
 
 
+# The runs the scan leaves alone, each by its file and what it runs: validate-tui-native.py starts the TUI's own tests,
+# under tui/, which AGENTS.md no longer maintains.
+UNMAINTAINED_RUNS = frozenset({
+    ("scripts/validate-tui-native.py", "f'tests/{name}.py'"),
+    ("scripts/validate-tui-native.py", "'tests/shell-integration.py'"),
+    ("scripts/validate-tui-native.py", "'tests/composer-machine.py'"),
+    ("scripts/validate-tui-native.py", "'tests/terminal-attributes.py'"),
+})
+
+
 class SubprocessTests(unittest.TestCase):
-    """The tests run a repository file in a subprocess only isolated: `sys.executable, "-I", <file>`."""
+    """The scripts and their tests run a repository file in a subprocess only isolated: `sys.executable, "-I", <file>`,
+    and a script they write to start with the interpreter starts it with -I."""
 
     def test_a_run_of_a_file_without_isolation_is_found(self):
         source = textwrap.dedent("""\
@@ -1339,13 +1350,38 @@ class SubprocessTests(unittest.TestCase):
             j = [sys.executable, *args]
             k = [[sys.executable, "--version"]]
             l = f"#!{sys.executable}"
+            m = ["env", "X=1", sys.executable, str(SCRIPT)]
+            n = [sys.executable, "-u", "-X", "dev", str(SCRIPT)]
+            o = [sys.executable, "-X", "-I", str(SCRIPT)]
+            p = [sys.executable, "-W", "ignore", "-u", "-I", str(SCRIPT)]
+            q = [sys.executable, "--", "-I"]
+            r = [sys.executable, "-", str(SCRIPT)]
+            s = [sys.executable, "-c", program, str(SCRIPT)]
+            t = [sys.executable, "-m", "unittest", "discover"]
+            u = [sys.executable, "-m", "json.tool"]
+            v = ["python3", "scripts/gate.py"]
+            w = ("python3.12", "-I", "scripts/gate.py")
+            x = [sys.executable]
+            y = [sys.executable, "-V"]
+            z = [sys.executable, "-V", str(SCRIPT)]
+            shebang = f"#!{sys.executable}\\nprint(1)\\n"
+            isolated_shebang = f"#!{sys.executable} -I\\n" + source
             """)
-        self.assertEqual(unisolated_runs(source), [2, 3, 4, 5, 6, 7])
+        self.assertEqual(unisolated_runs(source), [
+            (2, "'scripts/gate.py'"), (3, "SCRIPTS / 'gate.py'"), (4, "str(SCRIPT)"), (5, "planner.__file__"),
+            (6, "f'{root}/gate.py'"), (7, "driver"), (13, "#!"), (14, "str(SCRIPT)"), (15, "str(SCRIPT)"),
+            (16, "str(SCRIPT)"), (18, "'--'"), (19, "'-'"), (20, "str(SCRIPT)"), (21, "'discover'"),
+            (23, "'scripts/gate.py'"), (25, ""), (27, "str(SCRIPT)"), (28, "#!"),
+        ])
 
-    def test_the_tests_run_repository_files_isolated(self):
-        found = [f"{path.name}:{line}" for path in sorted((SCRIPTS / "tests").glob("*.py"))
-                 for line in unisolated_runs(path.read_text())]
-        self.assertEqual(found, [])
+    def test_the_scripts_and_their_tests_run_repository_files_isolated(self):
+        sources = [*sorted(SCRIPTS.glob("*.py")), *sorted(SCRIPTS.glob("tests/*.py")),
+                   *(SCRIPTS.parent / path for path in guarded_scripts())]
+        found = [(path.relative_to(SCRIPTS.parent).as_posix(), line, ran) for path in sources
+                 for line, ran in unisolated_runs(path.read_text())]
+        self.assertEqual([f"{path}:{line}" for path, line, ran in found if (path, ran) not in UNMAINTAINED_RUNS], [])
+        # Each run left alone is still there, so the list only shrinks.
+        self.assertLessEqual(UNMAINTAINED_RUNS, {(path, ran) for path, _, ran in found})
 
 
 class IsolatedModeTests(unittest.TestCase):
