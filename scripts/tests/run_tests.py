@@ -13,7 +13,7 @@ import unittest
 
 HERE = os.path.realpath(os.path.dirname(os.path.abspath(__file__)))
 RULE = "these tests import only the standard library and their own named modules"
-FIXTURES = ("desktop_publication_fixture.py", "desktop_vm_fixture.py")
+FIXTURES = ("desktop_vm_fixture.py",)
 # The files Python imports a module from.
 IMPORTABLE = (".py", ".pyw", ".pyc", ".pyo", ".so", ".pyd")
 

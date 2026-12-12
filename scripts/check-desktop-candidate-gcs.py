@@ -20,8 +20,11 @@ atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 spec = importlib.util.spec_from_file_location('candidate', Path(__file__).with_name('desktop-release-candidate.py'))
 candidate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(candidate)
-sys.path.insert(0, str(Path(__file__).with_name('tests')))
-from desktop_publication_fixture import FixtureSigner, desktop_comment
+spec = importlib.util.spec_from_file_location('desktop_publication_fixture',
+                                              Path(__file__).with_name('desktop_publication_fixture.py'))
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
+FixtureSigner, desktop_comment = fixture.FixtureSigner, fixture.desktop_comment
 
 
 def main():

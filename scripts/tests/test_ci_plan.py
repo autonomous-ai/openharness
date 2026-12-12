@@ -16,6 +16,8 @@ import unittest
 from unittest import mock
 import zipfile
 
+import test_release_reads_no_tests as release_reads
+
 spec = importlib.util.spec_from_file_location("ci_plan", Path(__file__).resolve().parents[1] / "ci-plan.py")
 planner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(planner)
@@ -3667,6 +3669,33 @@ class CliNodeRangeTests(unittest.TestCase):
         self.assertTrue(planner.local_checks.node_in_range(f"v{pin}", engines), pin)
 
 
+class ReleaseReadsNoTestsTreeTests(unittest.TestCase):
+    """test_release_reads_no_tests's checks of every tracked file (#5261): process-checks' sparse checkout holds neither
+    the whole tree nor the files of its allowed lines."""
+
+    def test_no_file_but_the_tests_their_runner_and_prose_names_scripts_tests(self):
+        full_checkout(self, "device-app/scripts/test_release_workflow.py",
+                      "docs/performance/2026-10-03-desktop-vm-runner.json")
+        files = [path for path in release_reads.naming_tests(REPOSITORY) if not path.startswith("scripts/tests/")
+                 and path != release_reads.TEST_RUNNER and not path.lower().endswith(".md")
+                 and path not in release_reads.PATH_TABLES]
+        self.assertIn("device-app/scripts/test_release_workflow.py", files)
+        found = [line for path in files
+                 for line in release_reads.offending_lines(path, [release_reads.NAMES_TESTS], root=REPOSITORY)]
+        self.assertEqual(found, [], "only scripts/tests/ and ci.yml may name scripts/tests/; move what these need")
+
+    def test_each_allowed_line_is_in_its_file_once(self):
+        full_checkout(self, "device-app/scripts/test_release_workflow.py",
+                      "docs/performance/2026-10-03-desktop-vm-runner.json")
+        # An entry whose line is gone or repeated would allow a line it was never meant for.
+        for (path, line), why in release_reads.NOT_A_READ.items():
+            with self.subTest(path=path, why=why):
+                lines = [each.strip() for each in (REPOSITORY / path).read_text(encoding="utf-8").splitlines()]
+                self.assertEqual(lines.count(line), 1, "an allowed line was changed, removed from its file, or "
+                                                       "repeated: update its NOT_A_READ entry to the new line, or "
+                                                       "remove it")
+
+
 class FullCheckoutTests(unittest.TestCase):
     """The tests ci.yml's cross-read-scan job runs on a full checkout, with CROSS_READ_SCAN_REQUIRED=1."""
     NAMES = ("SelectionTests.test_every_desktop_file_the_phone_tests_read_selects_mobile",
@@ -3690,7 +3719,9 @@ class FullCheckoutTests(unittest.TestCase):
              "SelectionTests.test_store_tools_files_are_its_own_exactly_when_store_checks_runs_or_reads_them",
              "CrossReadTests.test_every_cross_read_in_this_repository_is_declared",
              "CliNodeRangeTests.test_the_guard_reads_the_cli_engines_range",
-             "CliNodeRangeTests.test_the_node_ci_runs_the_cli_on_is_one_run_accepts")
+             "CliNodeRangeTests.test_the_node_ci_runs_the_cli_on_is_one_run_accepts",
+             "ReleaseReadsNoTestsTreeTests.test_no_file_but_the_tests_their_runner_and_prose_names_scripts_tests",
+             "ReleaseReadsNoTestsTreeTests.test_each_allowed_line_is_in_its_file_once")
 
     def results_without_a_checkout(self, required):
         """Each test's result in a checkout that holds none of what it reads."""

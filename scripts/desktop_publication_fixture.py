@@ -1,13 +1,26 @@
-"""Shared fixture data for local contract tests and the disposable GCS check."""
+"""Shared fixture data for local contract tests and the disposable GCS check.
+
+It lives beside the checks, not with the tests: release workflows and the scripts they run load nothing from the
+tests folder.
+"""
+import atexit
 import base64
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
+import tempfile
 
-ROOT = Path(__file__).resolve().parents[2]
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
+
+ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("desktop_publisher", ROOT / "scripts/publish-desktop-manifest.py")
 publisher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publisher)
