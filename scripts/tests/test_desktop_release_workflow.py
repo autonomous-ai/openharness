@@ -149,7 +149,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         # very files that go up.
         job = self.job("upload-linux")
         check = self.step(job, "--signed")
-        self.assertIn('python3 scripts/verify-desktop-release.py "$VERSION"', steps(job)[check])
+        self.assertIn('python3 -I scripts/verify-desktop-release.py "$VERSION"', steps(job)[check])
         for name in ("Harness-linux-x64.AppImage", "Harness-linux-arm64.AppImage"):
             with self.subTest(checked=name):
                 self.assertIn(f"linux-release/{name}", steps(job)[check])
@@ -184,7 +184,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         # Only a dispatched run uses this checkout, and the only real runs of the create-only uploads, seal and promote
         # are there: a file left out fails them with FileNotFoundError.
         job = self.job("publication-test")
-        checks = re.findall(r"python3 (scripts/[\w-]+\.py)", job)
+        checks = re.findall(r"python3 -I (scripts/[\w-]+\.py)", job)
         self.assertEqual(sorted(checks), ["scripts/check-desktop-candidate-gcs.py", "scripts/check-desktop-publication-gcs.py"])
         needed = set().union(*(modules(check) for check in checks))
         # Reached only through the fixture and the publisher, so a walk that stopped at the checks would miss it.

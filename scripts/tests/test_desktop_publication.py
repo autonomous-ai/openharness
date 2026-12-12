@@ -16,8 +16,7 @@ ROOT, FixtureSigner, artifact_upload_script, make_parts = (
     fixture.ROOT, fixture.FixtureSigner, fixture.artifact_upload_script, fixture.make_parts)
 
 URI = "gs://fixture-bucket/harness/desktop/metadata.json"
-GCLOUD = r'''#!/usr/bin/env python3
-import json, os, sys
+GCLOUD = f"#!{sys.executable} -I\n" + r'''import json, os, sys
 from pathlib import Path
 path = Path(os.environ['FAKE_CLOUD_STATE'])
 state = json.loads(path.read_text())
@@ -89,7 +88,7 @@ class DesktopPublicationTests(unittest.TestCase):
         return json.loads(self.state_path.read_text())
 
     def run_publisher(self, version="1.2.2", flags=(), env=None):
-        result = subprocess.run([sys.executable, str(ROOT / "scripts/publish-desktop-manifest.py"),
+        result = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/publish-desktop-manifest.py"),
                                  version, URI, "--parts", str(self.parts), *flags],
                                 env=dict(self.env, **(env or {})), capture_output=True, text=True, timeout=15)
         return result, self.state()

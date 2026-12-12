@@ -178,7 +178,7 @@ jobs:
         env:
           E2E_TEST_RESULT: ${{ needs.e2e.result }}
         run: >-
-          python3 scripts/verify-cli-test-shards.py "$RUNNER_TEMP/cli-e2e-shards" --suite e2e
+          python3 -I scripts/verify-cli-test-shards.py "$RUNNER_TEMP/cli-e2e-shards" --suite e2e
           --root "$GITHUB_WORKSPACE/cli" --shards 10 --tests-result "$E2E_TEST_RESULT"
           --output "$RUNNER_TEMP/cli-e2e-summary.json" --hints "$GITHUB_WORKSPACE/cli/ci-e2e-durations.json"
       - uses: actions/upload-artifact@v4

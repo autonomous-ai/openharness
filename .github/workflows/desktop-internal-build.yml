@@ -179,7 +179,7 @@ jobs:
           set -euo pipefail
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           export CDN_ASSET_BASE_URL="https://storage.googleapis.com/${GCS_BUCKET}"
-          python3 scripts/build-macos-variants.py "$VERSION" \
+          python3 -I scripts/build-macos-variants.py "$VERSION" \
             --metadata-prefix "$PREFIX" --artifact-prefix "$PREFIX" \
             --artifact-suffix="-$VERSION-$SHORT_SHA" --verify-downloads \
             --dart-define=HARNESS_DEBUG_SURFACE="$DEBUG_SURFACE" \

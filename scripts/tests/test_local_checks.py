@@ -435,7 +435,7 @@ class LocalProcessTests(unittest.TestCase):
                    GITHUB_TOKEN=TOKEN, no_proxy="*", NO_PROXY="*")
         env.update(env_changes)
         env = {name: value for name, value in env.items() if value is not None}
-        result = subprocess.run([sys.executable, str(SCRIPTS / "local-checks.py")], env=env,
+        result = subprocess.run([sys.executable, "-I", str(SCRIPTS / "local-checks.py")], env=env,
                                 cwd=self.root, text=True, capture_output=True, timeout=10)
         return result, output.read_text()
 
@@ -785,7 +785,7 @@ class FakeNode:
     def node(self, version):
         """Makes the fake node on PATH report version."""
         self.node_bin.mkdir(exist_ok=True)
-        (self.node_bin / "node").write_text(f"#!{sys.executable}\nprint({version!r})\n")
+        (self.node_bin / "node").write_text(f"#!{sys.executable} -I\nprint({version!r})\n")
         (self.node_bin / "node").chmod(0o755)
 
 
@@ -1074,7 +1074,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
             self.assertTrue(ended.wait(20), "a process of the check outlived --run")
 
     def cli(self, *args, cwd=None):
-        return subprocess.run([sys.executable, SCRIPTS / "local-checks.py", *args], cwd=cwd or self.root,
+        return subprocess.run([sys.executable, "-I", SCRIPTS / "local-checks.py", *args], cwd=cwd or self.root,
                               text=True, capture_output=True, timeout=60)
 
     def test_the_printed_fence_is_what_ci_accepts_at_this_head(self):
@@ -1168,7 +1168,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
     def test_a_node_printing_bytes_that_are_not_utf8_is_refused(self):
         self.change("a")
         node = self.node_bin / "node"
-        node.write_text(f"#!{sys.executable}\nimport sys\nsys.stdout.buffer.write(b'v24.22.2\\xff\\n')\n")
+        node.write_text(f"#!{sys.executable} -I\nimport sys\nsys.stdout.buffer.write(b'v24.22.2\\xff\\n')\n")
         self.assertEqual(self.run_checks({"fake-a": fake(f'mark "{self.marker}"')}),
                          (1, "", f"Local checks not run: node v24.22.2� at {node} is not Node >=22.15.0 <27"
                                  " (cli/package.json engines.node), which the CLI's checks run on; put the pinned"
@@ -1317,7 +1317,7 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         tools = self.marker.parent / "bin"
         tools.mkdir()
         for name, body in (("cargo", PTY_CARGO), ("npm", PTY_NPM)):
-            (tools / name).write_text(f"#!{sys.executable}\n{body}")
+            (tools / name).write_text(f"#!{sys.executable} -I\n{body}")
             (tools / name).chmod(0o755)
         self.write(".gitignore", "target/\n")
         self.write("pty/Cargo.toml")
@@ -1474,7 +1474,7 @@ class BaselineGrowthTests(GitFixture, FakeNode, unittest.TestCase):
     def test_the_command_line_refuses_a_broken_file_without_a_traceback(self):
         self.write(BASELINE, "not json")
         self.commit()
-        result = subprocess.run([sys.executable, SCRIPTS / "local-checks.py", "--run", "--base", self.base],
+        result = subprocess.run([sys.executable, "-I", SCRIPTS / "local-checks.py", "--run", "--base", self.base],
                                 cwd=self.root, text=True, capture_output=True, timeout=60)
         self.assertEqual((result.returncode, result.stdout, result.stderr),
                          (1, "", f"Local checks not run: {BASELINE} at HEAD is not an object of uncovered"

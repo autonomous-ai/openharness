@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -52,8 +53,8 @@ class ReleaseContainsLastTests(unittest.TestCase):
         self.git('push', '-q', 'origin', 'main')
         # The live manifest, and a signed-in gh that names the repository: all a dry run asks of either.
         for name, body in {
-            'curl': '#!/usr/bin/env python3\nimport os\nprint(open(os.environ["RELEASE_FIXTURE_MANIFEST"]).read())\n',
-            'gh': '#!/usr/bin/env python3\nimport sys\nif sys.argv[1:3] == ["repo", "view"]: print("fixture/repo")\n',
+            'curl': f'#!{sys.executable} -I\nimport os\nprint(open(os.environ["RELEASE_FIXTURE_MANIFEST"]).read())\n',
+            'gh': f'#!{sys.executable} -I\nimport sys\nif sys.argv[1:3] == ["repo", "view"]: print("fixture/repo")\n',
         }.items():
             path = self.bin / name
             path.write_text(body)
