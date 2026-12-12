@@ -285,6 +285,22 @@ class MergeTests(unittest.TestCase):
         queued.assert_called_once()
         direct.assert_not_called()
 
+    def test_a_repository_that_is_not_a_plain_owner_and_name_is_refused_before_any_read(self):
+        # The repository goes into the clear command a person pastes into a shell: only owner/name passes.
+        client = self.patch(merger.ci, "Client")
+        git = self.patch(merger, "git")
+        for repo in ["o/r;touch x", "$(x)/r", "o/r r", "-o/r", "o/r\n", "o/`x`"]:
+            with self.subTest(repo=repo):
+                argv = ["merge-validated-pr.py", "5", "--reviewed-head", self.head, "--reviewed-base", self.base,
+                        f"--repo={repo}"]
+                with mock.patch.object(merger.sys, "argv", argv), mock.patch("sys.stderr", new=io.StringIO()) as err, \
+                        self.assertRaises(SystemExit) as exited:
+                    merger.main()
+                self.assertEqual(exited.exception.code, 2)
+                self.assertIn("a valid repository", err.getvalue())
+        client.assert_not_called()
+        git.assert_not_called()
+
     def test_preview_verifies_full_evidence_without_mutating_github(self):
         result = self.finish(merge=False)
         self.assertEqual(result["status"], "ready")
