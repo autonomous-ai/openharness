@@ -158,9 +158,9 @@ void IRAM_ATTR esp_fp_generated_step(uint32_t pc, uint32_t sp)
 }
 
 // The panic's start (#4851). IDF's panic handler arms the LP watchdog and then prints; in #4851's hangs it printed
-// nothing before that watchdog reset the chip. So each core's trap cause and PC go into RTC memory first, from IRAM,
-// with no lock, no print and no call out; the other core's live PC (assist_debug) is read last, as the one access
-// outside RTC memory and the frame. Then IDF's own handler runs as before. The frame is RISC-V's RvExcFrame.
+// nothing before that watchdog reset the chip. So each core's trap cause, PC and trap value go into RTC memory first,
+// from IRAM, with no lock, no print and no call out; the other core's live PC (assist_debug) is read last, as the one
+// access outside RTC memory and the frame. Then IDF's own handler runs as before. The frame is RISC-V's RvExcFrame.
 void __real_panicHandler(void *frame);
 void __real_xt_unhandled_exception(void *frame);
 
@@ -170,6 +170,7 @@ static IRAM_ATTR void panic_began(const RvExcFrame *frame, uint32_t irq)
     if (s_rec.magic != CR_MAGIC || s_rec.began[core]) return;   // a second panic inside the first keeps the first
     s_rec.cause[core] = irq | (uint32_t)frame->mcause;
     s_rec.at[core] = (uint32_t)frame->mepc;
+    s_rec.addr[core] = (uint32_t)frame->mtval;
     s_rec.began[core] = 1;
     s_rec.seen[core] = REG_READ(core ? ASSIST_DEBUG_CORE_0_RCD_PDEBUGPC_REG : ASSIST_DEBUG_CORE_1_RCD_PDEBUGPC_REG);
 }

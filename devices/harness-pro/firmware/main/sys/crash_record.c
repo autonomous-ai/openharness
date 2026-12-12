@@ -42,6 +42,12 @@ static const char *cause_name(uint32_t cause)
     }
 }
 
+// The RISC-V exceptions whose mtval is the address they faulted on: the access faults and the misaligned accesses.
+static bool has_addr(uint32_t cause)
+{
+    return cause == 1 || cause == 4 || cause == 5 || cause == 6 || cause == 7;
+}
+
 size_t cr_format(const crash_record_t *r, char *out, size_t cap)
 {
     if (!cap) return 0;
@@ -66,6 +72,7 @@ size_t cr_format(const crash_record_t *r, char *out, size_t cap)
         if (name)                          ADD("%s", name);
         else if (r->cause[i] & CR_CAUSE_IRQ) ADD("interrupt %u", (unsigned)(r->cause[i] & ~CR_CAUSE_IRQ));
         else                               ADD("exception %u", (unsigned)r->cause[i]);
+        if (has_addr(r->cause[i]))         ADD(" on address 0x%08x", (unsigned)r->addr[i]);
         if (r->seen[i]) ADD(" at pc 0x%08x; core %u at pc 0x%08x\n", (unsigned)r->at[i], 1 - i, (unsigned)r->seen[i]);
         else            ADD(" at pc 0x%08x; core %u: no PC record\n", (unsigned)r->at[i], 1 - i);
     }
