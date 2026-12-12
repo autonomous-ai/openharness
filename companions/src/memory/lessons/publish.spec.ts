@@ -69,6 +69,13 @@ function files(root: string): string[] {
   return out.sort()
 }
 
+const gitEnv = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+/** What each commit starts in the background (`git maintenance run --auto --detach`), run here at once: it may repack
+ *  the folder's objects at any moment of a test (#5287). */
+function upkeep(root: string): void {
+  execFileSync('git', ['-C', root, 'maintenance', 'run', '--task=gc', '--quiet'], { env: gitEnv, stdio: 'pipe' })
+}
+
 describe('skills: only through the Store runtime path', () => {
   it('lists skills made in no project and in this one, never another project\'s', () => {
     approve(skill('global-habit'), null, 'k1')
@@ -93,6 +100,7 @@ describe('skills: only through the Store runtime path', () => {
       manifest: { spec: 1, id: 'acme/draw', name: 'Drawing', engine: 'claude', agent: { instructions: 'AGENTS.md', skills: ['skills'] } } }
     const lessonsBefore = files(store.root)
     const launch = prepareHarnessLaunch(pkg, ws, 'codex', 'session', {}, null, runtimeLessons(store, ws))
+    upkeep(store.root)
     const context = readFileSync(launch.env.HARNESS_CONTEXT_FILE!, 'utf8')
     const runtime = join(launch.env.HARNESS_CONTEXT_FILE!, '..')
     // A copy, never a link: an agent's edit in the project can never reach the lessons folder.
@@ -141,6 +149,7 @@ describe('skills: only through the Store runtime path', () => {
     symlinkSync(store.skillsDir, join(runtime, 'lessons'))
     const before = files(store.root)
     prepareHarnessLaunch(pkg, ws, 'claude', 'session', {}, null, runtimeLessons(store, ws))
+    upkeep(store.root)
     expect(lstatSync(join(runtime, 'lessons')).isSymbolicLink()).toBe(false)
     expect(files(store.root)).toEqual(before)
     expect(existsSync(join(store.skillsDir, 'api-migrations', 'SKILL.md'))).toBe(true)
