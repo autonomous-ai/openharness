@@ -20,14 +20,19 @@ spec.loader.exec_module(driver)
 # Runs the driver (argv[2:]) with a clock that stands still until the fake Flutter
 # records its call (argv[1]), then runs on: a slow process start on a loaded machine
 # costs the budget nothing (#5276). The driver and validate-change.py look up
-# time.monotonic at each call, so replacing the module attribute covers both.
+# time.monotonic at each call, so replacing the module attribute covers both. The
+# modules the driver imports after the patch (subprocess's _time, threading) bind
+# it too, so their timeouts stand still while it is frozen: harmless, as each such
+# wait is on a process that exits on its own, and run_driver's timeout=20 bounds a
+# fake that never records. The call counts once its line is in the file, which
+# opening it for append creates empty.
 CLOCK_WAITS_FOR_CALL = """
 import os, runpy, sys, time
 calls, real, start, resumed = sys.argv[1], time.monotonic, time.monotonic(), None
 def monotonic():
     global resumed
     if resumed is None:
-        if not os.path.exists(calls):
+        if not os.path.exists(calls) or not os.path.getsize(calls):
             return start
         resumed = real()
     return real() - (resumed - start)
@@ -240,10 +245,10 @@ class DesktopProcessTests(unittest.TestCase):
     def run_driver(self, scenario="pass", extra=(), clock_waits_for_call=False):
         (self.root / ".harness" / "scenario").write_text(scenario)
         driver_path = str(self.root / "scripts" / "test-desktop.py")
-        python = [sys.executable, driver_path]
+        command = [sys.executable, driver_path]
         if clock_waits_for_call:
-            python = [sys.executable, "-I", "-c", CLOCK_WAITS_FOR_CALL, str(self.root / ".harness" / "calls.jsonl"), driver_path]
-        result = subprocess.run([*python, "--flutter", str(self.flutter), "--timeout", "10", *extra],
+            command = [sys.executable, "-I", "-c", CLOCK_WAITS_FOR_CALL, str(self.root / ".harness" / "calls.jsonl"), driver_path]
+        result = subprocess.run([*command,"--flutter", str(self.flutter), "--timeout", "10", *extra],
                                 cwd=self.root, capture_output=True, text=True, timeout=20)
         receipts = sorted((self.root / ".harness" / "validation").glob("*/receipt.json"))
         receipt = json.loads(receipts[-1].read_text()) if receipts else None
