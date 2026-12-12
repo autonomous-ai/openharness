@@ -829,6 +829,109 @@ class WorkflowTests(unittest.TestCase):
             """)
         self.assertEqual(unisolated(workflow), [("gate", "python3 gate.py")])
 
+    def test_an_actions_own_folder_counts_in_every_form(self):
+        action = textwrap.dedent("""\
+            runs:
+              using: composite
+              steps:
+                - shell: bash
+                  env:
+                    ACTION_PATH: ${{ github.action_path }}
+                  run: python3 "$ACTION_PATH/check.py"
+                - shell: bash
+                  env:
+                    ACTION_PATH: ${{ github.action_path }}
+                  run: python3 -I "$ACTION_PATH/check.py"
+                - shell: bash
+                  run: python3 "$GITHUB_ACTION_PATH/check.py"
+                - shell: bash
+                  run: python3 -I "${GITHUB_ACTION_PATH}/check.py"
+                - shell: pwsh
+                  run: python $env:GITHUB_ACTION_PATH/check.py
+                - shell: pwsh
+                  run: python -I $env:GITHUB_ACTION_PATH/check.py
+                - shell: cmd
+                  run: python %GITHUB_ACTION_PATH%/check.py
+                - shell: cmd
+                  run: python -I %GITHUB_ACTION_PATH%/check.py
+                - shell: bash
+                  working-directory: ${{ github.action_path }}
+                  run: python3 check.py
+                - shell: bash
+                  working-directory: ${{ github.action_path }}
+                  run: python3 -I check.py
+            """)
+        self.assertEqual(unisolated(action, ".github/actions/probe"), [
+            ("runs", 'python3 "$ACTION_PATH/check.py"'),
+            ("runs", 'python3 "$GITHUB_ACTION_PATH/check.py"'),
+            ("runs", "python $env:GITHUB_ACTION_PATH/check.py"),
+            ("runs", "python %GITHUB_ACTION_PATH%/check.py"),
+            ("runs", "python3 check.py"),
+        ])
+
+    def test_a_python_file_the_scan_cannot_resolve_is_found(self):
+        workflow = textwrap.dedent("""\
+            jobs:
+              unresolved:
+                steps:
+                  - run: python3 ${{ matrix.script }}
+                  - run: python3 -I ${{ inputs.script }}
+                  - run: python3 -I "${{ steps.pick.outputs.script }}" --verify
+                  - run: python3 -u "$SCRIPT"
+                  - run: python3 -X dev -I $SCRIPT
+                  - run: python3 -I -- ${{ matrix.script }}
+                  - run: python3 -I scripts/ga?e.py
+                  - run: python3 -I scripts/*.py
+                  - run: python3 -I s[c]ripts/gate.py
+                  - run: python3 -I {scripts,cli}/gate.py
+                  - run: python3 -I scripts/gate\\.py
+                  - run: python3 -c 'print(1)' ${{ matrix.argument }}
+                  - run: python3 -m pip install ${{ matrix.package }}
+            """)
+        self.assertEqual(unisolated(workflow), [
+            ("unresolved", "python3 ${{ matrix.script }}"),
+            ("unresolved", "python3 -I ${{ inputs.script }}"),
+            ("unresolved", 'python3 -I "${{ steps.pick.outputs.script }}" --verify'),
+            ("unresolved", 'python3 -u "$SCRIPT"'),
+            ("unresolved", "python3 -X dev -I $SCRIPT"),
+            ("unresolved", "python3 -I -- ${{ matrix.script }}"),
+            ("unresolved", "python3 -I scripts/ga?e.py"),
+            ("unresolved", "python3 -I scripts/*.py"),
+            ("unresolved", "python3 -I s[c]ripts/gate.py"),
+            ("unresolved", "python3 -I {scripts,cli}/gate.py"),
+            ("unresolved", "python3 -I scripts/gate\\.py"),
+        ])
+
+    def test_a_python_launcher_that_reaches_scripts_is_found(self):
+        workflow = textwrap.dedent("""\
+            jobs:
+              launchers:
+                steps:
+                  - run: pytest scripts/tests
+                  - run: py.test -q scripts/tests
+                  - run: coverage run -m unittest discover -s scripts/tests
+                  - run: py -m scripts.gate
+                  - run: uv run --no-project scripts/gate.py
+                  - run: uvx --from ./scripts gate
+                  - run: pipx run --spec ./scripts gate
+                  - run: tox -c scripts
+                  - run: nox --noxfile scripts/noxfile.py
+                  - run: |
+                      python3 -I scripts/ci-plan.py --py --output plan.py
+                      cat scripts/py.typed scripts/tox.ini
+            """)
+        self.assertEqual(unisolated(workflow), [
+            ("launchers", "pytest scripts/tests"),
+            ("launchers", "py.test -q scripts/tests"),
+            ("launchers", "coverage run -m unittest discover -s scripts/tests"),
+            ("launchers", "py -m scripts.gate"),
+            ("launchers", "uv run --no-project scripts/gate.py"),
+            ("launchers", "uvx --from ./scripts gate"),
+            ("launchers", "pipx run --spec ./scripts gate"),
+            ("launchers", "tox -c scripts"),
+            ("launchers", "nox --noxfile scripts/noxfile.py"),
+        ])
+
     def test_a_run_the_reader_cannot_account_for_fails(self):
         for workflow in ("jobs:\n  gate:\n    steps:\n      - {name: Gate, run: python3 scripts/gate.py}\n",
                          "jobs:\n  gate:\n    steps: [{run: python3 scripts/gate.py}]\n",
