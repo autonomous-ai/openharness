@@ -503,9 +503,8 @@ class OneInstallScriptTests(unittest.TestCase):
         self.assertEqual(own_apt, [])
 
     def test_every_caller_tells_apt_install_sh_it_runs_on_a_github_hosted_runner(self):
+        # Only what process-checks' sparse checkout holds: device-app/scripts' own tests check its callers.
         files = maintained_workflows_and_actions()
-        files += sorted((ROOT / "device-app/scripts").glob("*.sh"))
-        files += sorted((ROOT / "device-app/scripts/e2e").glob("*.sh"))
         runs = [
             (path, number, line.strip())
             for path in files
@@ -514,8 +513,6 @@ class OneInstallScriptTests(unittest.TestCase):
         ]
         callers = {str(path.relative_to(ROOT)) for path, _, _ in runs}
         self.assertIn(".github/workflows/ci.yml", callers)
-        self.assertIn("device-app/scripts/release-setup.sh", callers)
-        self.assertIn("device-app/scripts/e2e/linux-install.sh", callers)
         not_passed = [
             f"{path.relative_to(ROOT)}:{number}: {line}"
             for path, number, line in runs if not PASSES_RUNNER_ENVIRONMENT.search(line)
