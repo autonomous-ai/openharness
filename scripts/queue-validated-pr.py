@@ -141,12 +141,18 @@ def selected_suites(root, main, head):
     return mains_planner, mains_planner.pr_selection(root, merge_base(root, main, head), head)
 
 
-# Every refusal of the run check ends here: the new head's run follows main's plan.
+# Every refusal of a PR's run check ends here: the new head's run follows main's plan.
 WAY_ON = "press Update branch and merge once CI is green on the new head"
 
 
+def refusal(run, text):
+    """A refusal of the run check. Only a PR's run has the way on: a merge group's run is of a PR that has merged."""
+    return ValueError(f"{text}: {WAY_ON}" if run.get("event") == "pull_request" else text)
+
+
 def require_suites(selected, ran):
-    """The selection's counts for the evidence, or ValueError naming the suites CI did not run."""
+    """The selection's counts for the evidence, or ValueError naming the suites CI did not run. Only a PR's diff selects
+    suites, so its refusal always has the way on."""
     missing = sorted(set(selected) - set(ran))
     if missing:
         raise ValueError("this PR's CI ran fewer suites than main's planner selects for its diff "
@@ -161,7 +167,7 @@ def run_jobs(client, run):
         if (not isinstance(job.get("name"), str) or job.get("run_id") != run["id"]
                 or job.get("head_sha") != run["head_sha"] or type(job.get("run_attempt")) is not int
                 or not 1 <= job["run_attempt"] <= run["run_attempt"]):
-            raise ValueError(f"run {run['id']}'s job record holds a job that is not this run's: {WAY_ON}")
+            raise refusal(run, f"run {run['id']}'s job record holds a job that is not this run's")
     return jobs
 
 
@@ -183,12 +189,38 @@ def require_jobs(run, jobs, required, reused=()):
     for name in sorted(required):
         named = jobs_named(jobs, name)
         if not named:
-            raise ValueError(f"main's plan requires {name}, and run {run['id']} has no such job: {WAY_ON}")
+            raise refusal(run, f"main's plan requires {name}, and run {run['id']} has no such job")
         if any(job.get("status") != "completed" or job.get("conclusion") != "success" for job in named):
-            raise ValueError(f"main's plan requires {name}, and it did not pass in run {run['id']}: {WAY_ON}")
+            raise refusal(run, f"main's plan requires {name}, and it did not pass in run {run['id']}")
     for name in sorted(reused):
         if any(job.get("conclusion") != "skipped" for job in jobs_named(jobs, name)):
-            raise ValueError(f"run {run['id']} ran {name} again, a job of a suite it reused: {WAY_ON}")
+            raise refusal(run, f"run {run['id']} ran {name} again, a job of a suite it reused")
+
+
+def require_rows(run, jobs, e2e, most_shards):
+    """The rows main's plan asks for within the suites that run: windows-e2e's arm64 leg, each Device package build,
+    and linux-e2e's shards 1 to N, N at least main's count and at most most_shards, the most main ever plans. Each
+    already passed in the jobs check, so here only the names count. Returns the counts."""
+    # windows.yml names its jobs by their matrix arch; only the arm64 leg's hold arm64.
+    arm64 = [job for job in jobs if job["name"].startswith("windows-e2e / ") and "arm64" in job["name"]]
+    if e2e["windows_arm64"] and not arm64:
+        raise refusal(run, f"main's plan runs windows-e2e on arm64, and run {run['id']} has no arm64 job")
+    names = {job["name"] for job in jobs}
+    missing = [f"{build['bundle']} {build['arch']}" for build in e2e["device_app_builds"]
+               if f"device-app-build ({build['bundle']}, {build['arch']})" not in names]
+    if missing:
+        raise refusal(run, f"run {run['id']} lacks the device-app-build rows {', '.join(missing)} main's plan asks for")
+    shards = 0
+    # main plans one shard at least whenever linux-e2e runs.
+    if e2e["linux_shards"]:
+        rows = [re.fullmatch(r"linux-e2e \(([1-9][0-9]?)\)", job["name"]) for job in jobs_named(jobs, "linux-e2e")]
+        shards = len(rows)
+        if not all(rows) or sorted(int(row[1]) for row in rows) != list(range(1, shards + 1)) or shards > most_shards:
+            raise refusal(run, f"run {run['id']}'s linux-e2e jobs are not shards 1 to N, N at most {most_shards}")
+        if shards < e2e["linux_shards"]:
+            raise refusal(run, f"main's plan runs linux-e2e on {e2e['linux_shards']} shards; "
+                               f"run {run['id']} ran {shards}")
+    return dict(arm64_jobs=len(arm64), build_rows=len(e2e["device_app_builds"]), linux_shards=shards)
 
 
 def check_pr_run(client, run, mains_planner, selection, root, receipt):
@@ -214,9 +246,10 @@ def check_pr_run(client, run, mains_planner, selection, root, receipt):
     skipped = set().union(*(mains_planner.JOBS[suite] for suite in reused))
     jobs = run_jobs(client, run)
     require_jobs(run, jobs, required, skipped)
+    rows = require_rows(run, jobs, e2e, max(mains_planner.LINUX_E2E_RUNNERS, mains_planner.LINUX_E2E_FULL_SHARDS))
     # Last, after every read of the run: a rerun or an update since would pair this record with other verdicts.
     ci.same_run(client, run)
-    return selected, dict(jobs=len(jobs), required_jobs=len(required), reused_jobs=len(skipped))
+    return selected, dict(jobs=len(jobs), required_jobs=len(required), reused_jobs=len(skipped), **rows)
 
 
 # git's empty tree. As the attribute source, it leaves the PR's .gitattributes naming no filter or driver.

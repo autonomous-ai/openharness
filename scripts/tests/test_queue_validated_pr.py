@@ -637,8 +637,9 @@ class QueueTests(PRFixture):
 WINDOWS_X64 = ("windows-e2e / legs",
                "windows-e2e / windows-pty (windows-latest, x86_64-pc-windows-msvc, x64, harness-pty-windows-x64)",
                "windows-e2e / install (windows-latest, x64, harness-pty-windows-x64)")
-WINDOWS_ARM64 = ("windows-e2e / windows-pty (windows-11-arm, aarch64-pc-windows-msvc, arm64, harness-pty-windows-arm64)",
-                 "windows-e2e / install (windows-11-arm, arm64, harness-pty-windows-arm64)")
+WINDOWS_ARM64 = (
+    "windows-e2e / windows-pty (windows-11-arm, aarch64-pc-windows-msvc, arm64, harness-pty-windows-arm64)",
+    "windows-e2e / install (windows-11-arm, arm64, harness-pty-windows-arm64)")
 
 
 class RunCheckTests(PRFixture):
@@ -653,7 +654,8 @@ class RunCheckTests(PRFixture):
         (None: no such job)."""
         paths, present, suites, _ = queue.planner.pr_selection(self.root, self.base, self.head)
         e2e = queue.planner.e2e_plan(paths, suites, self.root, self.head, present)
-        rows = {f"device-app-build ({build['bundle']}, {build['arch']})": "success" for build in e2e["device_app_builds"]}
+        rows = {f"device-app-build ({build['bundle']}, {build['arch']})": "success"
+                for build in e2e["device_app_builds"]}
         rows.update({f"linux-e2e ({shard})": "success" for shard in range(1, e2e["linux_shards"] + 1)})
         if "windows-e2e" in suites:
             rows.update(dict.fromkeys(WINDOWS_X64 + WINDOWS_ARM64 * e2e["windows_arm64"], "success"))
@@ -666,7 +668,8 @@ class RunCheckTests(PRFixture):
         self.pr_commit("cli/src/foo/windowsThing.ts", "x\n")
         result = self.run_with("x64", dict.fromkeys(WINDOWS_ARM64))
         self.assertEqual(result["status"], "not_queued")
-        self.assertEqual(result["error"], f"main's plan runs windows-e2e on arm64, and run 123 has no arm64 job: {WAY_ON}")
+        self.assertEqual(result["error"],
+                         f"main's plan runs windows-e2e on arm64, and run 123 has no arm64 job: {WAY_ON}")
         result = self.run_with("arm64", {})
         self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
         self.assertEqual(result["pr_evidence"]["run_check"]["arm64_jobs"], 2)
@@ -726,12 +729,14 @@ class RunCheckTests(PRFixture):
         # are named by their ids, so GitHub records "windows-e2e / …".
         workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
         windows = (workflows / "windows.yml").read_text(encoding="utf-8")
-        legs = {re.search(r'"arch":"(\w+)"', row)[1]: row for row in re.findall(r"(?m)^ +(?:x64|arm64)='(\{.*\})'$", windows)}
+        legs = {re.search(r'"arch":"(\w+)"', row)[1]: row
+                for row in re.findall(r"(?m)^ +(?:x64|arm64)='(\{.*\})'$", windows)}
         self.assertEqual(sorted(legs), ["arm64", "x64"])
         self.assertNotIn("arm64", legs["x64"])
         for job in ("windows-pty", "install"):
             with self.subTest(job):
-                self.assertRegex(windows, rf"(?m)^  {job}:\n(?:    .*\n)*?    name: {job} \(.*\$\{{\{{ matrix\.arch \}}\}}")
+                self.assertRegex(windows,
+                                 rf"(?m)^  {job}:\n(?:    .*\n)*?    name: {job} \(.*\$\{{\{{ matrix\.arch \}}\}}")
         ci = (workflows / "ci.yml").read_text(encoding="utf-8")
         for job in ("windows-e2e", "dial-hosts"):
             with self.subTest(job):
