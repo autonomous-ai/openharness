@@ -146,8 +146,10 @@ def overlap_refusal(paths):
 
 
 def clear_answer(repository, number, head, main):
-    # The command checks main first: the answer holds only for that commit. Every value in it was validated.
-    command = (f'test "$(gh api repos/{repository}/git/ref/heads/main --jq .object.sha)" = {main} && '
+    # The command checks main first: the answer holds only for that commit, and it says why it stops when main moved or
+    # cannot be read. Every value in it was validated; it pastes the same into bash and zsh.
+    command = (f'{{ test "$(gh api repos/{repository}/git/ref/heads/main --jq .object.sha)" = {main} || '
+               f'{{ echo "main is no longer at {main}: run the helper again" >&2; false; }}; }} && '
                f"gh pr merge {number} --repo {repository} --squash --admin --match-head-commit {head}")
     return (f"main moved since review; the direct path is clear for main {main}: no file changed on both sides, CI is "
             "verified and GitHub reports the PR mergeable. If no review conversation is unresolved, run "
