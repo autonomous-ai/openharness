@@ -924,17 +924,19 @@ class RunCheckTests(PRFixture):
         def full(path, data):
             raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(path))
 
-        unstored = "run 123's linux-e2e shard artifacts could not be stored in a temporary folder"
+        # The PM's machine, not the PR's run: no Update branch.
+        unstored = ("not_queued", "run 123's linux-e2e shard artifacts could not be stored in a temporary folder: free "
+                                  "disk space and run the helper again")
         with mock.patch.object(queue.tempfile, "TemporaryDirectory", side_effect=recorded), \
                 mock.patch.object(queue.Path, "write_bytes", autospec=True, side_effect=full):
             result = self.run_with("unwritten", {})
-        self.assertRefused(result, unstored)
+        self.assertEqual((result["status"], result.get("error")), unstored)
         self.assertEqual(len(made), 1)
         self.assertFalse(Path(made[0]).exists())
         self.assertNotIn(made[0], json.dumps(result))
         with mock.patch.object(queue.tempfile, "TemporaryDirectory", side_effect=unmade):
             result = self.run_with("unmade", {})
-        self.assertRefused(result, unstored)
+        self.assertEqual((result["status"], result.get("error")), unstored)
         self.assertNotIn("merge-pr-shards-", json.dumps(result))
 
     @staticmethod
@@ -946,7 +948,7 @@ class RunCheckTests(PRFixture):
     def test_main_requires_cli_core_from_the_heads_core_list_and_the_receipt_lacks_it_or_names_another_head(self):
         self.pr_commit("cli/src/x/y.ts", "x\n")
         missing = ("Missing or invalid local check receipts: cli-core. Run python3 scripts/local-checks.py --run on the "
-                   "tested commit and paste its output into the PR body. main's local checks need them for this PR's "
+                   "tested commit and paste its output into the PR body. Main's local checks need them for this PR's "
                    "diff")
         for index, local in enumerate([[], [self.core_receipt("e" * 40)]]):
             with self.subTest(local=local):

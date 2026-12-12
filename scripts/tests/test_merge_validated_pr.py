@@ -24,6 +24,7 @@ spec.loader.exec_module(merger)
 GIT = merger.queue.git_version() or (0, 0)
 # Reuse is verified in a real pr_tree, which reads the PR's files with GIT_ATTR_SOURCE; an older git refuses it.
 needs_attr_source = unittest.skipIf(GIT < merger.queue.ATTR_SOURCE_GIT, "needs git 2.41 or newer: GIT_ATTR_SOURCE")
+WAY_ON = "press Update branch and merge once CI is green on the new head"
 
 
 def without_killpg():
@@ -133,11 +134,11 @@ class MergeTests(unittest.TestCase):
             return self.patch(merger.queue.planner, "main_planner", side_effect=error)
         return self.patch(merger.queue.planner, "main_planner", return_value=main)
 
-    def finish(self, merge=True, automatic=False):
+    def finish(self, merge=True, automatic=False, scope="process"):
         self.client.required_gate = automatic
         self.at_main()
         result = merger.finish(self.client, self.root, 5, None if automatic else 123,
-                               None if automatic else "process", self.head, self.base,
+                               None if automatic else scope, self.head, self.base,
                                self.output, merge=merge)
         self.assertEqual(json.loads((self.output / "receipt.json").read_text()), result)
         return result
@@ -342,6 +343,8 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(result["pr_evidence"]["run_check"], dict(jobs=5, required_jobs=4, reused_jobs=0, arm64_jobs=0,
                                                                   build_rows=0, linux_shards=0, linux_files=0,
                                                                   shard_artifacts=0, local_checks=0))
+        # The receipt's job list is the PR's own planner's word, never evidence.
+        self.assertNotIn("required_jobs", result["pr_evidence"])
 
     def test_ci_that_ran_fewer_suites_than_mains_planner_selects_is_refused_before_any_clear(self):
         # PR CI ran the PR's own planner; main's copy picks the suites the diff needs.
@@ -385,6 +388,25 @@ class MergeTests(unittest.TestCase):
                                           "(missing: cross-read-scan, mobile): press Update branch and merge once CI "
                                           "is green on the new head")
         self.assertEqual(self.client.writes, [])
+
+    def test_legacy_evidence_whose_scope_jobs_github_records_missing_or_skipped_is_refused(self):
+        # record-ci-validation's backend scope is backend-desk alone; main's plan runs backend-integration too (#5281).
+        self.client.run["event"] = "workflow_dispatch"
+        self.client.jobs.append(dict(self.client.jobs[0], id=2, name="backend-desk"))
+        shard = dict(self.client.jobs[0], id=3, name="backend-integration (1)")
+        recorded = self.client.jobs
+        for name, jobs, error in [("missing", [], "run 123 has no such job"),
+                                  ("skipped", [dict(shard, conclusion="skipped")], "it did not pass in run 123")]:
+            with self.subTest(name):
+                self.client.jobs = recorded + jobs
+                self.output = self.output.with_name("legacy-" + name)
+                result = self.finish(scope="backend")
+                self.assertEqual(result["status"], "not_merged")
+                self.assertEqual(result["error"], f"main's plan requires backend-integration, and {error}: {WAY_ON}")
+                self.assertEqual(self.client.writes, [])
+        self.client.jobs = recorded + [shard]
+        self.output = self.output.with_name("legacy-passed")
+        self.assertEqual(self.finish(scope="backend")["status"], "merged")
 
     def test_a_pr_that_adds_a_root_make_file_other_than_makefile_is_refused_before_ci(self):
         # Once merged, make would read GNUmakefile or makefile before Makefile; a case-insensitive checkout holds
@@ -993,37 +1015,64 @@ class MergeTests(unittest.TestCase):
         self.assertEqual((result["main_moved"]["main_files"], result["main_moved"]["clear"]), (2, True))
         self.assertEqual(self.client.writes, [])
 
-    def assert_the_final_mains_planner_selects_more(self, final, missing):
+    def assert_the_final_mains_planner_needs_more(self, final, error, suites=("cross-read-scan", "mobile"), skipped=None):
         """main moves during the CI wait, onto a planner final(real) makes: the clear names that main, so its planner
-        picks the suites and their jobs, not only the one at collection."""
+        checks the run, not only the one at collection. The receipt ran suites, each job passed in GitHub's record but
+        skipped."""
         self.pr_commit({"mobile/lib/screen.dart": "x\n"})
         m1 = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
         real = merger.queue.planner
         self.patch(merger.queue.planner, "main_planner",
                    side_effect=lambda root, main: real if main == m1 else final(real))
-        self.covering_receipt(["cross-read-scan", "mobile"])
+        self.covering_receipt(list(suites))
+        for job in self.client.gate_jobs:
+            if job["name"] == skipped:
+                job["conclusion"] = "skipped"
         self.move_main_at_the_final_check({"docs/third.md": "y\n"}, m1)
         result = self.finish(automatic=True)
-        self.assertNotEqual(self.client.actual_base, m1)
+        m2 = self.client.actual_base
+        self.assertNotEqual(m2, m1)
         self.assertEqual(result["status"], "not_merged")
-        self.assertEqual(result["error"], f"main moved during the CI wait and its planner selects more (missing: {missing}): "
-                                          "press Update branch and merge once CI is green on the new head")
+        self.assertEqual(result["error"], f"main moved during the CI wait to {m2[:12]}; {error}: {WAY_ON}")
         self.assertIs(result["main_moved"]["clear"], False)
         self.assertEqual(self.client.writes, [])
+        return result
+
+    @staticmethod
+    def with_desktop(real):
+        """main's planner, selecting desktop for every diff too."""
+        def pr_selection(root, base, head):
+            paths, present, suites, reasons = real.pr_selection(root, base, head)
+            return paths, present, set(suites) | {"desktop"}, reasons
+        return types.SimpleNamespace(**dict(vars(real), pr_selection=pr_selection))
 
     def test_ci_that_ran_fewer_suites_than_the_final_mains_planner_selects_gets_no_clear(self):
-        def final(real):
-            def pr_selection(root, base, head):
-                paths, present, suites, reasons = real.pr_selection(root, base, head)
-                return paths, present, set(suites) | {"desktop"}, reasons
-            return types.SimpleNamespace(pr_selection=pr_selection, refused=real.refused, JOBS=real.JOBS)
-        self.assert_the_final_mains_planner_selects_more(final, "desktop, desktop-tests")
+        self.assert_the_final_mains_planner_needs_more(self.with_desktop, "this PR's CI ran fewer suites than main's "
+                                                       "planner selects for its diff (missing: desktop)")
 
     def test_ci_that_ran_fewer_jobs_than_the_final_mains_planner_selects_gets_no_clear(self):
         def final(real):
             jobs = dict(real.JOBS, mobile=real.JOBS["mobile"] | {"mobile-extra"})
-            return types.SimpleNamespace(pr_selection=real.pr_selection, refused=real.refused, JOBS=jobs)
-        self.assert_the_final_mains_planner_selects_more(final, "mobile-extra")
+            return types.SimpleNamespace(**dict(vars(real), JOBS=jobs))
+        self.assert_the_final_mains_planner_needs_more(final, "main's plan requires mobile-extra, and run 123 has no "
+                                                       "such job")
+
+    def test_main_moved_during_the_wait_and_the_final_mains_plan_needs_a_job_the_run_skipped_gets_no_clear(self):
+        # The receipt lists desktop and its jobs passed; GitHub records desktop-tests skipped. Only the final main's
+        # plan needs it.
+        self.assert_the_final_mains_planner_needs_more(
+            self.with_desktop, "main's plan requires desktop-tests, and it did not pass in run 123",
+            suites=("cross-read-scan", "desktop", "mobile"), skipped="desktop-tests")
+
+    def test_main_moved_and_the_final_mains_local_checks_need_a_receipt_the_run_lacks_gets_no_clear(self):
+        def final(real):
+            checks = types.SimpleNamespace(**dict(vars(real.local_checks),
+                                                  required_checks=lambda paths, core: ["cli-core"]))
+            return types.SimpleNamespace(**dict(vars(real), local_checks=checks))
+        self.assert_the_final_mains_planner_needs_more(
+            final, "Missing or invalid local check receipts: cli-core. Run python3 scripts/local-checks.py --run on the "
+                   "tested commit and paste its output into the PR body. Main's local checks need them for this PR's "
+                   "diff")
 
     def assert_reuse_refused_after_the_ci_wait(self, collected):
         # main's planner verified the reuse against the main read at collection, not the one the merge would land on.
@@ -1351,7 +1400,8 @@ class MergeTests(unittest.TestCase):
 
     def test_ci_for_a_different_tree_is_retained_but_cannot_merge(self):
         self.client.run["head_sha"] = self.base
-        self.client.jobs[0]["head_sha"] = self.base
+        for job in self.client.jobs:
+            job["head_sha"] = self.base
         result = self.finish()
         self.assertEqual(result["status"], "not_merged")
         self.assertEqual(self.client.writes, [])
@@ -1568,6 +1618,8 @@ class FakeClient:
         self.jobs = [dict(id=1, name="process-checks", run_id=123, run_attempt=1, head_sha=fixture.head,
                           status="completed", conclusion="success", steps=[],
                           started_at="2026-10-03T00:00:01Z", completed_at="2026-10-03T00:01:00Z")]
+        # main's plan requires its own job on the legacy path too.
+        self.jobs.append(dict(self.jobs[0], id=0, name="plan"))
         # GitHub's record of an automatic run's jobs.
         self.gate_jobs = [dict(self.jobs[0], id=index, name=name)
                           for index, name in enumerate(["plan", "process-checks", "ci/required"], start=2)]
