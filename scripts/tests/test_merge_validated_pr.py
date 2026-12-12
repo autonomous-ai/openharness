@@ -555,7 +555,7 @@ class MergeTests(unittest.TestCase):
                 self.assertTrue(result["error"].endswith(
                     f': {{ test "$(gh api repos/owner/repo/git/ref/heads/main --jq .object.sha)" = {main} || '
                     f'{{ echo "main is no longer at {main}: run the helper again" >&2; false; }}; }} && '
-                    f"gh pr merge 5 --repo owner/repo --squash --admin --match-head-commit {self.head}"), result["error"])
+                    f"gh pr merge 5 --repo owner/repo --squash --match-head-commit {self.head}"), result["error"])
                 self.assertEqual(result["main_moved"], dict(overlap=False, main_files=1, pr_files=1, overlapping_files=0,
                                                             overlapping_components=0, clear=True))
                 self.assertIn("**clear**", (self.output / "merge.md").read_text())
@@ -580,7 +580,9 @@ class MergeTests(unittest.TestCase):
                                                    FAKE_MAIN=live, MERGED=str(merged)))
                     if live == main:
                         self.assertEqual((done.returncode, done.stderr), (0, ""))
-                        self.assertIn("pr merge 5 --repo owner/repo --squash", merged.read_text())
+                        # No --admin: GitHub enforces main's rules, review threads resolved among them, at the merge.
+                        self.assertEqual(merged.read_text(),
+                                         f"pr merge 5 --repo owner/repo --squash --match-head-commit {self.head}\n")
                     else:
                         self.assertNotEqual(done.returncode, 0)
                         self.assertEqual(done.stderr, f"main is no longer at {main}: run the helper again\n")
