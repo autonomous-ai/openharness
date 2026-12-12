@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import py_compile
+import re
 import select
 import shutil
 import signal
@@ -40,13 +41,29 @@ class MergeTests(unittest.TestCase):
         self.git("commit", "-qam", "reviewed")
         self.head = self.git("rev-parse", "HEAD")
         self.tree = self.git("rev-parse", "HEAD^{tree}")
+        # The PM's checkout: main's commit, the PR's commits fetched beside it.
+        self.git("checkout", "-q", "--detach", self.base)
         self.output = Path(self.tmp.name) / "result"
         self.client = FakeClient(self)
         self.patch(merger.ci, "print", create=True)
         self.patch(merger.time, "sleep")
+        # main's commit holds this planner: the fixture's own commits carry no scripts/ to load it from.
+        self.patch(merger.queue.planner, "main_planner", return_value=merger.queue.planner)
 
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+
+    def at_main(self):
+        """Checks out main's live commit, clean, as the PM does before each PR; a main this clone lacks stays out."""
+        main = self.client.actual_base
+        if isinstance(main, str) and re.fullmatch(r"[0-9a-f]{40}", main) and subprocess.run(
+                ["git", "cat-file", "-e", f"{main}^{{commit}}"], cwd=self.root, capture_output=True).returncode == 0:
+            self.git("checkout", "-q", "--detach", main)
+
+    def pr_trees_left(self):
+        """The worktrees beside the main one."""
+        return [line for line in self.git("worktree", "list", "--porcelain").splitlines()
+                if line.startswith("worktree ")][1:]
 
     def patch(self, obj, name, **kwargs):
         patcher = mock.patch.object(obj, name, **kwargs)
@@ -55,7 +72,7 @@ class MergeTests(unittest.TestCase):
         return value
 
     def main_commit(self, files, parent=None, repo=None):
-        """A commit on main beside the PR, made without touching the checkout, which stays clean at the head."""
+        """A commit on main beside the PR, made without touching the checkout, which stays clean."""
         repo = repo or self.root
         index = Path(self.tmp.name) / "main-index"
         # The identity rides in the env: a repo it commits into, such as a bare origin, has no user config, and CI's
@@ -78,17 +95,16 @@ class MergeTests(unittest.TestCase):
         return commit
 
     def pr_commit(self, files):
-        for path, text in files.items():
-            if text is None:
-                (self.root / path).unlink()
-            else:
-                (self.root / path).parent.mkdir(parents=True, exist_ok=True)
-                (self.root / path).write_text(text)
-        self.git("add", "-A")
-        self.git("commit", "-qm", "pr")
-        self.head = self.git("rev-parse", "HEAD")
-        self.tree = self.git("rev-parse", "HEAD^{tree}")
+        """The PR's next commit, made as main's are: beside the checkout, which stays at main."""
+        self.head = self.main_commit(files, parent=self.head)
+        self.tree = self.git("rev-parse", f"{self.head}^{{tree}}")
         self.client = FakeClient(self)
+
+    def covering_receipt(self, suites):
+        """A passed receipt that ran these suites, each with its jobs."""
+        jobs = sorted({"process-checks"}.union(*(merger.queue.planner.JOBS[suite] for suite in suites)))
+        self.client.receipt_patch = dict(suites=sorted(suites), required_jobs=jobs,
+                                         results={"plan": "success", **{job: "success" for job in jobs}})
 
     def owners_planner(self, error=None):
         main = types.SimpleNamespace(owners=lambda path: {"cli"} if path.startswith("cli/") else set())
@@ -98,6 +114,7 @@ class MergeTests(unittest.TestCase):
 
     def finish(self, merge=True, automatic=False):
         self.client.required_gate = automatic
+        self.at_main()
         result = merger.finish(self.client, self.root, 5, None if automatic else 123,
                                None if automatic else "process", self.head, self.base,
                                self.output, merge=merge)
@@ -219,46 +236,61 @@ class MergeTests(unittest.TestCase):
                                          reuse=dict(status="applied", passed_head="e" * 40, main_parent=self.base))
         return record
 
-    def main_planner(self, verify):
-        calls = []
+    def main_planner(self, verify, selection=True):
+        calls, trees = [], []
 
         def verify_reuse(root, receipt, base, evidence):
-            calls.append((root, receipt["reused"], base, evidence))
+            # Reuse is read from a temporary tree of the PR head; main's checkout stays where it is.
+            trees.append(Path(root))
+            calls.append((subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
+                          receipt["reused"], base, evidence))
             return verify(receipt)
         main = types.SimpleNamespace(GitHubEvidence=lambda client: ("main's reader", client), verify_reuse=verify_reuse)
+        if selection:
+            main.pr_selection = merger.queue.planner.pr_selection
         loader = self.patch(merger.queue.planner, "main_planner", return_value=main)
-        return loader, calls
+        return loader, calls, trees
+
+    def assert_read_in_a_tree_now_gone(self, trees):
+        self.assertEqual(len(trees), 1)
+        self.assertNotEqual(trees[0].parent, self.root.parent)
+        self.assertFalse(trees[0].parent.exists())
+        self.assertEqual(self.pr_trees_left(), [])
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.client.actual_base)
 
     def test_reused_results_are_rederived_by_mains_planner_before_merging(self):
         record = self.reused_receipt()
-        loader, calls = self.main_planner(lambda receipt: receipt["reused"])
+        loader, calls, trees = self.main_planner(lambda receipt: receipt["reused"])
         result = self.finish(automatic=True)
         self.assertEqual(result["status"], "merged")
         loader.assert_called_once_with(self.root, self.base)
-        self.assertEqual(calls, [(self.root, {"mobile": record}, self.base, ("main's reader", self.client))])
+        self.assertEqual(calls, [(self.head, {"mobile": record}, self.base, ("main's reader", self.client))])
+        self.assert_read_in_a_tree_now_gone(trees)
         self.assertEqual(result["pr_evidence"]["reused"], {"mobile": record})
         self.assertIn("reused mobile from https://github.com/owner/repo/actions/runs/99", (self.output / "merge.md").read_text())
 
     def test_on_a_moved_main_reuse_is_rederived_by_live_mains_planner_against_the_reviewed_base(self):
         # A reviewed base may be a commit main merged from a branch, never main's own tip: its planner is not main's.
         record = self.reused_receipt()
-        loader, calls = self.main_planner(lambda receipt: receipt["reused"])
+        loader, calls, trees = self.main_planner(lambda receipt: receipt["reused"])
         main = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
         result = self.finish(automatic=True)
         self.assertEqual(result["status"], "clear", result.get("error"))
         loader.assert_called_once_with(self.root, main)
-        self.assertEqual(calls, [(self.root, {"mobile": record}, self.base, ("main's reader", self.client))])
+        self.assertEqual(calls, [(self.head, {"mobile": record}, self.base, ("main's reader", self.client))])
+        self.assert_read_in_a_tree_now_gone(trees)
 
     def test_reuse_that_mains_planner_refuses_or_cannot_check_blocks_the_merge(self):
         self.reused_receipt()
 
         def refuse(receipt):
             raise ValueError("reused mobile refused: main changed its input backend/src/types/productUsage.ts")
-        self.main_planner(refuse)
+        _, _, trees = self.main_planner(refuse)
         result = self.finish(automatic=True)
         self.assertEqual(result["status"], "not_merged")
         self.assertIn("productUsage", result["error"])
         self.assertEqual(self.client.writes, [])
+        self.assert_read_in_a_tree_now_gone(trees)
         self.output = self.output.with_name("no-verifier")
         self.patch(merger.queue.planner, "main_planner", side_effect=ValueError("main's planner cannot verify reused results (X)"))
         result = self.finish(automatic=True)
@@ -270,6 +302,67 @@ class MergeTests(unittest.TestCase):
         result = self.finish(automatic=True)
         self.assertIn("does not run every suite", result["error"])
         self.assertEqual(self.client.writes, [])
+
+    def test_ci_that_ran_fewer_suites_than_mains_planner_selects_is_refused_before_any_clear(self):
+        # PR CI ran the PR's own planner; main's copy picks the suites the diff needs.
+        self.pr_commit({"mobile/lib/screen.dart": "x\n"})
+        main = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})  # else the answer is clear
+        self.covering_receipt(["cross-read-scan"])
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["error"], "this PR's CI ran fewer suites than main's planner selects for its diff "
+                                          "(missing: mobile)")
+        self.assertIs(result["main_moved"]["clear"], False)
+        self.assertEqual(self.client.writes, [])
+        self.output = self.output.with_name("covered")
+        self.client = FakeClient(self)
+        self.client.actual_base = main
+        self.covering_receipt(["cross-read-scan", "mobile"])
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "clear", result.get("error"))
+        self.assertEqual(result["pr_evidence"]["selection"], {"selected": 2, "missing": 0})
+
+    def test_ci_that_ran_fewer_suites_than_mains_planner_selects_cannot_merge(self):
+        self.pr_commit({"mobile/lib/screen.dart": "x\n"})
+        result = self.finish(merge=False, automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("(missing: cross-read-scan, mobile)", result["error"])
+        self.assertEqual(self.client.writes, [])
+
+    def test_a_mains_planner_that_cannot_select_suites_refuses(self):
+        self.main_planner(lambda receipt: receipt["reused"], selection=False)
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("main's planner cannot select", result["error"])
+        self.assertEqual(self.client.writes, [])
+
+    def test_legacy_evidence_of_a_scope_narrower_than_mains_selection_is_refused(self):
+        self.pr_commit({"mobile/lib/screen.dart": "x\n"})
+        result = self.finish()
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["error"], "this PR's CI ran fewer suites than main's planner selects for its diff "
+                                          "(missing: cross-read-scan, mobile)")
+        self.assertEqual(self.client.writes, [])
+
+    def test_a_pr_that_adds_a_root_make_file_other_than_makefile_is_refused_before_ci(self):
+        # Once merged, make would read GNUmakefile or makefile before Makefile; a case-insensitive checkout holds
+        # MAKEFILE as Makefile.
+        reviewed = self.head
+        for index, name in enumerate(["GNUmakefile", "MAKEFILE", "makefile", "GNUMakefile"]):
+            with self.subTest(name):
+                self.head = reviewed
+                self.pr_commit({name: "merge-pr:\n\t@echo planted\n"})
+                self.output = self.output.with_name(f"make-{index}")  # a case-insensitive disk holds one per name
+                result = self.finish(automatic=True)
+                self.assertEqual(result["status"], "not_merged")
+                self.assertEqual(result["error"], f"this PR adds a root make file ({name}); only Makefile is read")
+                self.assertEqual((self.client.run_reads, self.client.run_list_reads, self.client.writes), (0, 0, []))
+
+    def test_a_pr_that_changes_makefile_is_not_refused_as_a_root_make_file(self):
+        self.pr_commit({"Makefile": "merge-pr:\n\t@echo reviewed\n", "os/GNUmakefile": "x\n"})
+        result = self.finish(merge=False, automatic=True)
+        self.assertNotIn("root make file", result["error"])
+        self.assertGreater(self.client.run_list_reads, 0)
 
     def test_default_command_uses_direct_merge_unless_github_requires_queue(self):
         direct = self.patch(merger, "finish", return_value={"status": "ready"})
@@ -572,6 +665,7 @@ class MergeTests(unittest.TestCase):
     def test_main_is_compared_from_the_newest_main_the_head_contains(self):
         # The PR took an earlier main with Update branch; its review named the older base.
         m1 = self.main_commit({"docs/m1.md": "1\n"})
+        self.git("checkout", "-q", "--detach", self.head)  # the builder's merge; finish() checks main out again
         self.git("merge", "--no-edit", "-q", m1)
         self.head = self.git("rev-parse", "HEAD")
         self.tree = self.git("rev-parse", "HEAD^{tree}")
@@ -744,6 +838,7 @@ class MergeTests(unittest.TestCase):
             for key, value in client.items():
                 setattr(self.client, key, value)
             self.output = self.output.with_name("main-" + name)
+            self.at_main()
             argv = ["merge-validated-pr.py", "5", "--reviewed-head", self.head, "--reviewed-base", self.base,
                     "--merge", "--output", str(self.output)]
             with mock.patch.object(merger.sys, "argv", argv):
@@ -803,13 +898,19 @@ class MergeTests(unittest.TestCase):
         self.assertFalse((self.root / "pwned").exists())
 
     def test_main_missing_locally_is_fetched_from_origin_by_sha(self):
-        # The PM fetched origin/main, then main moved again: its commit is not in this clone yet.
+        # The PM fetched origin/main, then main moved again during the CI wait: its commit is not in this clone yet.
         origin = Path(self.tmp.name) / "origin.git"
         subprocess.run(["git", "clone", "--bare", "-q", str(self.root), str(origin)], check=True, capture_output=True)
         main = self.main_commit({"source.txt": "main\n"}, repo=origin)
         subprocess.run(["git", "update-ref", "refs/heads/main", main], cwd=origin, check=True, capture_output=True)
         self.git("remote", "add", "origin", str(origin))
-        self.client.actual_base = main
+        original = merger.preflight
+
+        def moved(*args, **kwargs):
+            if kwargs.get("ready"):
+                self.client.actual_base = main
+            return original(*args, **kwargs)
+        self.patch(merger, "preflight", side_effect=moved)
 
         def here():
             return subprocess.run(["git", "cat-file", "-e", f"{main}^{{commit}}"], cwd=self.root,
@@ -823,7 +924,7 @@ class MergeTests(unittest.TestCase):
 
     def test_main_is_fetched_by_sha_only_bounded_and_never_prompting(self):
         main = "d" * 40
-        self.patch(merger, "has_commit", side_effect=[False, True])
+        self.patch(merger.queue, "has_commit", side_effect=[False, True])
         popen = self.patch(merger.subprocess, "Popen")
         fetch = popen.return_value.__enter__.return_value
         fetch.wait.return_value = 0
@@ -840,7 +941,7 @@ class MergeTests(unittest.TestCase):
                           ["GIT_TERMINAL_PROMPT", "GCM_INTERACTIVE", "GIT_ASKPASS", "SSH_ASKPASS_REQUIRE"]},
                          dict(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_ASKPASS="", SSH_ASKPASS_REQUIRE="never"))
         fetch.wait.return_value = 128
-        self.patch(merger, "has_commit", side_effect=[False, True])
+        self.patch(merger.queue, "has_commit", side_effect=[False, True])
         self.assertFalse(merger.fetched(self.root, main))
 
     def fake_git_with_a_child(self):
@@ -875,7 +976,7 @@ class MergeTests(unittest.TestCase):
                 return super().wait(timeout)
         self.patch(merger.subprocess, "Popen", new=Started)
         self.patch(merger, "FETCH_SECONDS", new=0.2)
-        self.patch(merger, "has_commit", return_value=False)
+        self.patch(merger.queue, "has_commit", return_value=False)
         self.assertFalse(merger.fetched(self.root, "d" * 40))
         self.assertEqual(ready, [b"ready\n"])
         self.assertEqual(read(), b"")  # the pipe's end: no process the fetch started is left
@@ -892,7 +993,7 @@ class MergeTests(unittest.TestCase):
                     raise KeyboardInterrupt
                 return super().wait(timeout)
         self.patch(merger.subprocess, "Popen", new=Interrupted)
-        self.patch(merger, "has_commit", return_value=False)
+        self.patch(merger.queue, "has_commit", return_value=False)
         with self.assertRaises(KeyboardInterrupt):
             merger.fetched(self.root, "d" * 40)
         self.assertEqual(ready, [b"ready\n"])
@@ -905,15 +1006,18 @@ class MergeTests(unittest.TestCase):
         fetch = popen.return_value.__enter__.return_value
         fetch.returncode, fetch.wait.side_effect = None, KeyboardInterrupt
         killpg = self.patch(merger.os, "killpg", side_effect=PermissionError)
-        self.patch(merger, "has_commit", return_value=False)
+        self.patch(merger.queue, "has_commit", return_value=False)
         with self.assertRaises(KeyboardInterrupt):
             merger.fetched(self.root, "d" * 40)
         killpg.assert_called_once_with(fetch.pid, signal.SIGKILL)
 
     def test_main_the_helper_cannot_read_or_that_was_rewritten_is_refused_without_clear(self):
+        # A main commit this clone cannot read or fetch can only be met at the final check: the checkout is at the first.
+        with self.assertRaisesRegex(ValueError, r"^main moved since review and its commit d{40} could not be read; "
+                                                r"no direct path\. Run the helper again\.$"):
+            merger.compare_with_main(self.root, self.head, self.base, "d" * 40)
         moved = lambda: self.main_commit({"docs/other.md": "x\n"})
-        cases = [("unreadable", lambda: "d" * 40, None, "could not be read; no direct path. Run the helper again."),
-                 ("rewritten", lambda: self.git("commit-tree", self.tree, "-m", "rewritten"), None, "no longer contains"),
+        cases = [("rewritten", lambda: self.git("commit-tree", self.tree, "-m", "rewritten"), None, "no longer contains"),
                  # The file lists cannot be read: git fails.
                  ("git-fails", moved, subprocess.CalledProcessError(128, ["git", "diff"]), "could not be compared")]
         for name, main, failure, error in cases:
@@ -933,6 +1037,7 @@ class MergeTests(unittest.TestCase):
         self.pr_commit({"docs/b.md": "b\n"})
         b1 = self.head
         a1 = self.main_commit({"docs/a.md": "a\n"})
+        self.git("checkout", "-q", "--detach", self.head)  # the builder's merge; finish() checks main out again
         self.git("merge", "--no-edit", "-q", a1)
         self.head = self.git("rev-parse", "HEAD")
         self.tree = self.git("rev-parse", "HEAD^{tree}")
@@ -959,14 +1064,37 @@ class MergeTests(unittest.TestCase):
                 self.assertTrue(result["error"].startswith("main moved since review"))
                 self.assertEqual(result["main_moved"], {"overlap": None, "clear": False})
 
-    def test_untracked_work_or_different_local_head_cannot_merge(self):
+    def test_the_helper_runs_only_from_a_clean_checkout_of_mains_live_commit(self):
+        # make merge-pr runs main's code; no file of the PR runs, so the checkout is never at its head.
+        at_main = f"run make merge-pr from a clean checkout of origin/main at {self.base[:12]}"
+        self.git("checkout", "-q", "--detach", self.head)
+        with self.assertRaisesRegex(ValueError, f"^{at_main}$"):
+            merger.preflight(self.client, self.root, 5, self.head, self.base)
+        self.git("checkout", "-q", "--detach", self.base)
         (self.root / "unreviewed.txt").write_text("change\n")
-        with self.assertRaisesRegex(ValueError, "local checkout"):
+        with self.assertRaisesRegex(ValueError, f"^{at_main}$"):
             merger.preflight(self.client, self.root, 5, self.head, self.base)
         (self.root / "unreviewed.txt").unlink()
-        self.git("commit", "--allow-empty", "-qm", "later")
-        with self.assertRaisesRegex(ValueError, "local checkout"):
+        # main moved past the checkout: an older main's code is not main's.
+        main = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        with self.assertRaisesRegex(ValueError, f"^run make merge-pr from a clean checkout of origin/main at {main[:12]}$"):
             merger.preflight(self.client, self.root, 5, self.head, self.base)
+        self.git("checkout", "-q", "--detach", main)
+        self.assertEqual(merger.preflight(self.client, self.root, 5, self.head, self.base)[1], main)
+
+    def test_a_checkout_off_main_is_refused_before_ci(self):
+        self.git("checkout", "-q", "--detach", self.head)
+        self.client.required_gate = True
+        result = merger.finish(self.client, self.root, 5, None, None, self.head, self.base, self.output, merge=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("clean checkout of origin/main", result["error"])
+        self.assertEqual((self.client.run_reads, self.client.run_list_reads, self.client.writes), (0, 0, []))
+
+    def test_a_pr_head_missing_from_the_clone_is_refused_saying_to_fetch_it(self):
+        missing = "d" * 40
+        self.client.pr["head"]["sha"] = missing
+        with self.assertRaisesRegex(ValueError, r"git fetch origin pull/5/head"):
+            merger.preflight(self.client, self.root, 5, missing, self.base)
 
     def test_reviewed_head_must_include_reviewed_main(self):
         unrelated = self.git("commit-tree", self.tree, "-m", "unrelated")
@@ -1075,9 +1203,9 @@ class MergeTests(unittest.TestCase):
 
 
 class MakeTargetTests(unittest.TestCase):
-    """make merge-pr runs only the reviewed source: no module a PR adds beside it, no bytecode a PR commits."""
+    """make's Python targets run only the reviewed source: no module a PR adds beside it, no bytecode a PR commits."""
 
-    def merge_pr(self, plant, args="--help"):
+    def merge_pr(self, plant, args="--help", target="merge-pr"):
         root = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as folder:
             copy, temporary = Path(folder) / "clone", Path(folder) / "tmp"
@@ -1087,7 +1215,7 @@ class MakeTargetTests(unittest.TestCase):
             plant(copy / "scripts")
             # A folder's mtime changes when an entry is made or removed in it: the bytecode folder was made here.
             os.utime(temporary, (1_000_000_000, 1_000_000_000))
-            done = subprocess.run(["make", "--no-print-directory", "merge-pr", f"ARGS={args}"], cwd=copy, timeout=60,
+            done = subprocess.run(["make", "--no-print-directory", target, f"ARGS={args}"], cwd=copy, timeout=60,
                                   env=dict(os.environ, TMPDIR=str(temporary)), capture_output=True, text=True)
             self.assertNotEqual(temporary.stat().st_mtime, 1_000_000_000)
             self.assertEqual(list(temporary.iterdir()), [])  # the bytecode folder is removed, pass or fail
@@ -1113,6 +1241,16 @@ class MakeTargetTests(unittest.TestCase):
         self.assertNotIn("planted json ran", done.stdout)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("usage: merge-validated-pr.py", done.stdout)
+
+    def test_the_other_python_targets_run_isolated_too(self):
+        def plant(scripts):
+            (scripts / "json.py").write_text("print('planted json ran')\nraise SystemExit(7)\n")
+        for target, script in [("validate", "validate-change.py"), ("desktop-test", "test-desktop.py")]:
+            with self.subTest(target):
+                done = self.merge_pr(plant, target=target)
+                self.assertNotIn("planted json ran", done.stdout)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn(f"usage: {script}", done.stdout)
 
     def test_committed_bytecode_never_runs_in_place_of_the_reviewed_source(self):
         tag = subprocess.check_output(["python3", "-I", "-c", "import sys; print(sys.implementation.cache_tag)"],

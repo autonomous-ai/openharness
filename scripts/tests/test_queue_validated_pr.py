@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -31,30 +32,134 @@ class QueueTests(unittest.TestCase):
         (self.root / "README.md").write_text("reviewed")
         self.git("commit", "-qam", "reviewed")
         self.head = self.git("rev-parse", "HEAD")
+        # The PM's checkout: main's commit, the PR's commits fetched beside it.
+        self.git("checkout", "-q", "--detach", self.base)
         self.output = Path(self.tmp.name) / "result"
         self.client = FakeClient(self)
-        p = mock.patch.object(queue.time, "sleep")
-        p.start()
-        self.addCleanup(p.stop)
-        p = mock.patch("builtins.print")
-        p.start()
-        self.addCleanup(p.stop)
+        for patcher in [mock.patch.object(queue.time, "sleep"), mock.patch("builtins.print"),
+                        # main's commit holds this planner: the fixture's commits carry no scripts/ to load it from.
+                        mock.patch.object(queue.planner, "main_planner", return_value=queue.planner)]:
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+
+    def pr_commit(self, path, text):
+        """The PR's next commit; the checkout goes back to main."""
+        self.git("checkout", "-q", "--detach", self.head)
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / path).write_text(text)
+        self.git("add", "--", path)
+        self.git("commit", "-qm", "pr")
+        self.head = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "--detach", self.base)
+        self.client = FakeClient(self)
+
+    def worktrees(self):
+        return [line for line in self.git("worktree", "list", "--porcelain").splitlines() if line.startswith("worktree ")]
 
     def finish(self, merge=True):
         result = queue.finish(self.client, self.root, 5, self.head, self.base, self.output, merge=merge)
         self.assertEqual(json.loads((self.output / "receipt.json").read_text()), result)
         return result
 
-    def test_reused_results_without_the_reviewed_checkout_are_refused(self):
-        # Merge-group candidates never reuse; only a PR run's receipt, checked against the reviewed checkout, can.
+    def test_a_pr_run_without_mains_checkout_is_refused(self):
+        # Merge-group candidates are not checked; a PR run's receipt is, with main's planner, from main's checkout.
+        record = dict(origin_sha="e" * 40, origin_tree="f" * 40, run_id=99, run_attempt=1,
+                      run_url="https://github.com/owner/repo/actions/runs/99", reason="x")
+        for patch in [{}, dict(suites=["mobile"], reused={"mobile": record})]:
+            with self.subTest(reused=bool(patch)):
+                self.client.receipt_patch = patch
+                with self.assertRaisesRegex(ValueError, "main's checkout"):
+                    queue.gate_evidence(self.client, self.client.runs[123], self.output / "gate")
+
+    def test_reuse_is_verified_in_a_temporary_tree_of_the_head_removed_after(self):
         record = dict(origin_sha="e" * 40, origin_tree="f" * 40, run_id=99, run_attempt=1,
                       run_url="https://github.com/owner/repo/actions/runs/99", reason="x")
         self.client.receipt_patch = dict(suites=["mobile"], reused={"mobile": record})
-        with self.assertRaisesRegex(ValueError, "reviewed checkout"):
-            queue.gate_evidence(self.client, self.client.runs[123], self.output / "gate")
+        seen = []
+
+        def verify_reuse(root, receipt, base, evidence):
+            seen.append((Path(root), subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
+                         (Path(root) / "README.md").read_text(), base))
+            if len(seen) == 2:
+                raise ValueError("reused mobile refused")
+            return receipt["reused"]
+        main = mock.Mock(pr_selection=queue.planner.pr_selection, verify_reuse=verify_reuse)
+        with mock.patch.object(queue.planner, "main_planner", return_value=main):
+            evidence = queue.gate_evidence(self.client, self.client.runs[123], self.output / "gate", self.root,
+                                           self.base, self.base)
+            self.assertEqual(evidence["reused"], {"mobile": record})
+            with self.assertRaisesRegex(ValueError, "reused mobile refused"):
+                queue.gate_evidence(self.client, self.client.runs[123], self.output / "gate", self.root,
+                                    self.base, self.base)
+        for tree, head, text, base in seen:
+            self.assertEqual((head, text, base), (self.head, "reviewed", self.base))
+            self.assertFalse(tree.parent.exists())
+        self.assertEqual(len(self.worktrees()), 1)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.base)
+
+    def test_no_hook_or_filter_of_the_pr_runs_while_its_tree_is_made_or_read(self):
+        marks = Path(self.tmp.name) / "marks"
+        marks.mkdir()
+        # The PM's clone defines a filter and a hook; the PR's .gitattributes names the filter for every file.
+        self.git("config", "filter.mark.smudge", f"touch {marks}/smudge; cat")
+        self.git("config", "filter.mark.clean", f"touch {marks}/clean; cat")
+        hook = Path(self.git("rev-parse", "--git-path", "hooks")) / "post-checkout"
+        hook = hook if hook.is_absolute() else self.root / hook
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        hook.write_text(f"#!/bin/sh\ntouch {marks}/hook\n")
+        hook.chmod(0o755)
+        self.pr_commit(".gitattributes", "* filter=mark\n")
+        self.pr_commit("README.md", "the PR's\n")
+        ran = list(marks.iterdir())  # the fixture's own checkouts ran them: the filter and the hook are live
+        self.assertLessEqual({"smudge", "hook"}, {path.name for path in ran})
+        for path in ran:
+            path.unlink()
+        environment = dict(os.environ)
+        with queue.pr_tree(self.root, self.head) as tree:
+            self.assertEqual((tree / "README.md").read_text(), "the PR's\n")
+            self.assertEqual(subprocess.check_output(["git", "status", "--porcelain"], cwd=tree, text=True), "")
+            self.assertEqual(len(self.worktrees()), 2)
+        self.assertEqual(sorted(path.name for path in marks.iterdir()), [])
+        self.assertEqual(dict(os.environ), environment)
+        self.assertFalse(tree.parent.exists())
+        self.assertEqual(len(self.worktrees()), 1)
+
+    def test_the_temporary_tree_is_removed_when_the_check_raises(self):
+        with self.assertRaises(KeyboardInterrupt), queue.pr_tree(self.root, self.head) as tree:
+            self.assertTrue((tree / "README.md").is_file())
+            raise KeyboardInterrupt
+        self.assertFalse(tree.parent.exists())
+        self.assertEqual(len(self.worktrees()), 1)
+
+    def test_ci_that_ran_fewer_suites_than_mains_planner_selects_cannot_enqueue(self):
+        self.pr_commit("mobile/lib/screen.dart", "x\n")
+        result = self.finish()
+        self.assertEqual(result["status"], "not_queued")
+        self.assertEqual(result["error"], "this PR's CI ran fewer suites than main's planner selects for its diff "
+                                          "(missing: cross-read-scan, mobile)")
+        self.assertEqual(self.client.writes, [])
+
+    def test_a_pr_that_adds_a_root_make_file_cannot_enqueue(self):
+        self.pr_commit("GNUmakefile", "merge-pr:\n\t@echo planted\n")
+        result = self.finish()
+        self.assertEqual(result["status"], "not_queued")
+        self.assertEqual(result["error"], "this PR adds a root make file (GNUmakefile); only Makefile is read")
+        self.assertEqual((self.client.read_paths, self.client.writes), ([], []))
+
+    def test_the_helper_runs_only_from_a_clean_checkout_of_mains_live_commit(self):
+        at_main = f"run make merge-pr from a clean checkout of origin/main at {self.base[:12]}"
+        self.git("checkout", "-q", "--detach", self.head)
+        result = self.finish()
+        self.assertEqual((result["status"], result["error"]), ("not_queued", at_main))
+        self.git("checkout", "-q", "--detach", self.base)
+        self.output = self.output.with_name("moved")
+        self.client.main = self.git("commit-tree", f"{self.base}^{{tree}}", "-p", self.base, "-m", "main moved")
+        result = self.finish()
+        self.assertEqual(result["error"], f"run make merge-pr from a clean checkout of origin/main at {self.client.main[:12]}")
+        self.assertEqual((self.client.read_paths, self.client.writes), ([], []))
 
     def test_preview_collects_automatic_evidence_without_writes(self):
         self.assertEqual(self.finish(False)["status"], "ready_for_queue")
@@ -127,7 +232,9 @@ class QueueTests(unittest.TestCase):
 
     def test_dirty_or_unreviewed_checkout_cannot_enqueue(self):
         (self.root / "unreviewed.txt").write_text("change")
-        self.assertEqual(self.finish()["status"], "not_queued")
+        result = self.finish()
+        self.assertEqual(result["status"], "not_queued")
+        self.assertIn("clean checkout of origin/main", result["error"])
         self.assertEqual(self.client.writes, [])
 
 
@@ -135,7 +242,7 @@ class FakeClient:
     repository = "owner/repo"
 
     def __init__(self, fixture):
-        self.fixture = fixture
+        self.fixture, self.main = fixture, fixture.base
         self.writes, self.enqueued, self.polls = [], False, 0
         self.read_paths = []
         self.drop = self.change_head = self.lost_response = False
@@ -149,7 +256,7 @@ class FakeClient:
 
     def archive(self, run):
         receipt = dict(schema=1, kind="ci-required", status="passed", source_sha=run["head_sha"],
-            source_tree=self.fixture.git("rev-parse", "HEAD^{tree}") if run["id"] == 123 else self.candidate_tree,
+            source_tree=self.fixture.git("rev-parse", f"{self.fixture.head}^{{tree}}") if run["id"] == 123 else self.candidate_tree,
             event=run["event"], run_id=run["id"], run_attempt=1, suites=[], required_jobs=["process-checks"],
             results={"process-checks": "success", "plan": "success"})
         if run["id"] == 123:
@@ -160,11 +267,13 @@ class FakeClient:
         return stream.getvalue()
 
     def api(self, path):
+        if path == "git/ref/heads/main":
+            return dict(ref="refs/heads/main", object=dict(type="commit", sha=self.main))
         if path.startswith("actions/runs/"):
             return copy.deepcopy(self.runs[int(path.split("/")[2])])
         if path.startswith("git/commits/"):
             head = path.split("/")[-1]
-            tree = self.fixture.git("rev-parse", "HEAD^{tree}") if head == self.fixture.head else self.candidate_tree
+            tree = self.fixture.git("rev-parse", f"{head}^{{tree}}") if head == self.fixture.head else self.candidate_tree
             if head == "e" * 40:
                 tree = "f" * 40
             return dict(sha=head, tree={"sha": tree})
