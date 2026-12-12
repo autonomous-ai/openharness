@@ -162,6 +162,14 @@ def check_run(run, repository, run_id):
         raise ValueError(f"CI has not passed: {run.get('status')}/{run.get('conclusion')}; follow the same run")
 
 
+def same_run(client, run):
+    """Re-read the run after its evidence: a rerun or update since then would pair new verdicts with old evidence."""
+    after = client.api(f"actions/runs/{run['id']}")
+    check_run(after, client.repository, run["id"])
+    if any(after[key] != run[key] for key in ["head_sha", "run_attempt", "updated_at"]):
+        raise ValueError("CI changed during queue evidence collection")
+
+
 def wait_for_run(client, run_id):
     """Observe one immutable run attempt; never dispatch, cancel, or rerun it."""
     identity, previous_state, announced_at = None, None, 0
@@ -207,21 +215,30 @@ def check_jobs(run, jobs, scope):
             raise ValueError(f"job contains a failed or unfinished step: {job['name']}")
 
 
-def summary_contents(artifact, archive, run, name):
+def artifact_members(artifact, archive, run, name, members, limit=8 * 1024 ** 2):
+    """Exactly the named members of one run's artifact, each read bounded; never extracted to disk."""
     provenance = artifact.get("workflow_run", {})
     if (artifact.get("name") != name or artifact.get("expired") is not False
             or provenance.get("id") != run["id"] or provenance.get("head_sha") != run["head_sha"]):
-        raise ValueError("summary artifact is expired or belongs to another source/run")
+        raise ValueError(f"{name} artifact is expired or belongs to another source/run")
     digest = "sha256:" + hashlib.sha256(archive).hexdigest()
     if artifact.get("digest") != digest:
-        raise ValueError("summary archive digest mismatch")
+        raise ValueError(f"{name} archive digest mismatch")
     with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-        entry = bundle.infolist()[0] if bundle.namelist() == [name + ".json"] else None
-        if entry is None or entry.file_size > 8 * 1024 ** 2:
-            raise ValueError("unexpected summary archive contents")
-        # The uploader writes file_size. read(n) inflates at most n bytes; read() inflates all of a lying member first.
-        with bundle.open(entry) as member:
-            summary = json.loads(member.read(entry.file_size))
+        entries = bundle.infolist()
+        if (sorted(bundle.namelist()) != sorted(members) or len(set(members)) != len(members)
+                or any(entry.file_size > limit for entry in entries)):
+            raise ValueError(f"unexpected {name} archive contents")
+        contents = {}
+        for entry in entries:
+            # The uploader writes file_size. read(n) inflates at most n bytes; read() inflates all of a lying member first.
+            with bundle.open(entry) as member:
+                contents[entry.filename] = member.read(entry.file_size)
+    return contents
+
+
+def summary_contents(artifact, archive, run, name):
+    summary = json.loads(artifact_members(artifact, archive, run, name, [name + ".json"])[name + ".json"])
     if not isinstance(summary, dict):
         raise ValueError("invalid summary object")
     return summary
