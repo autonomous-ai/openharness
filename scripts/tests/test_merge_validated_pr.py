@@ -517,11 +517,38 @@ class MergeTests(unittest.TestCase):
                 self.assertIn(f"clear for main {main}", result["error"])
                 # The command, last so it copies whole, checks main is still at the sha it names, in this repository.
                 self.assertTrue(result["error"].endswith(
-                    f': test "$(gh api repos/owner/repo/git/ref/heads/main --jq .object.sha)" = {main} && '
+                    f': {{ test "$(gh api repos/owner/repo/git/ref/heads/main --jq .object.sha)" = {main} || '
+                    f'{{ echo "main is no longer at {main}: run the helper again" >&2; false; }}; }} && '
                     f"gh pr merge 5 --repo owner/repo --squash --admin --match-head-commit {self.head}"), result["error"])
                 self.assertEqual(result["main_moved"], dict(overlap=False, main_files=1, pr_files=1, overlapping_files=0,
                                                             overlapping_components=0, clear=True))
                 self.assertIn("**clear**", (self.output / "merge.md").read_text())
+
+    def test_the_clear_command_merges_only_while_main_is_at_its_sha_and_says_why_it_stops(self):
+        main = "d" * 40
+        command = merger.clear_answer("owner/repo", 5, self.head, main).partition("else run the helper again: ")[2]
+        fake = Path(self.tmp.name) / "bin"
+        fake.mkdir()
+        # gh api prints main's sha, or fails when FAKE_MAIN is empty; gh pr merge records its arguments.
+        (fake / "gh").write_text('#!/bin/sh\nif [ "$1" = api ]; then [ -n "$FAKE_MAIN" ] || exit 1; echo "$FAKE_MAIN"; '
+                                 'else echo "$@" >"$MERGED"; fi\n')
+        (fake / "gh").chmod(0o755)
+        shells = [shell for shell in ["bash", "zsh"] if shutil.which(shell)]
+        self.assertIn("bash", shells)
+        for shell in shells:
+            for name, live in [("at the sha", main), ("moved", "e" * 40), ("unreadable", "")]:
+                with self.subTest(shell=shell, main=name):
+                    merged = Path(self.tmp.name) / f"merged-{shell}-{name}"
+                    done = subprocess.run([shell, "-c", command], capture_output=True, text=True, timeout=30,
+                                          env=dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}",
+                                                   FAKE_MAIN=live, MERGED=str(merged)))
+                    if live == main:
+                        self.assertEqual((done.returncode, done.stderr), (0, ""))
+                        self.assertIn("pr merge 5 --repo owner/repo --squash", merged.read_text())
+                    else:
+                        self.assertNotEqual(done.returncode, 0)
+                        self.assertEqual(done.stderr, f"main is no longer at {main}: run the helper again\n")
+                        self.assertFalse(merged.exists())
 
     def test_a_moved_main_gets_no_clear_unless_github_reports_the_pr_mergeable(self):
         main = self.main_commit({"docs/other.md": "x\n"})
