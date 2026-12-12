@@ -132,7 +132,7 @@ def compare_with_main(root, head, base, main):
         merge_base = bases[0]
         main_files = queue.planner.changed_paths(root, merge_base, main)
         pr_files = queue.planner.changed_paths(root, merge_base, head)
-    except (subprocess.SubprocessError, OSError, UnicodeDecodeError):
+    except (subprocess.SubprocessError, OSError):
         raise ValueError("main moved since review and could not be compared with this PR; no direct path. "
                          "Run the helper again.") from None
     if max(len(main_files), len(pr_files)) > FILES_MAX:

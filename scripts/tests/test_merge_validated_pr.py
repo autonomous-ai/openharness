@@ -914,9 +914,7 @@ class MergeTests(unittest.TestCase):
         moved = lambda: self.main_commit({"docs/other.md": "x\n"})
         cases = [("unreadable", lambda: "d" * 40, None, "could not be read; no direct path. Run the helper again."),
                  ("rewritten", lambda: self.git("commit-tree", self.tree, "-m", "rewritten"), None, "no longer contains"),
-                 # The file lists cannot be read: a path that does not decode, or git failing.
-                 ("undecodable", moved, UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
-                  "could not be compared"),
+                 # The file lists cannot be read: git fails.
                  ("git-fails", moved, subprocess.CalledProcessError(128, ["git", "diff"]), "could not be compared")]
         for name, main, failure, error in cases:
             with self.subTest(name):
