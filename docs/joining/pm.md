@@ -58,7 +58,7 @@ bell. A leader reads them at once through its GitHub watch, on a ring, or at its
   a file `make merge-pr` runs (the [validation doc](../validation-and-release.md#reuse-after-update-branch) lists them)
   also has the two security reviews it asks, since `make merge-pr` runs the PR's own copy. In the clean clone,
   `git fetch origin main pull/<PR>/head` and `git checkout --detach <head SHA>` (`make merge-pr` runs at the reviewed
-  head), then
+  head); `git status --porcelain` then prints nothing, else a case twin overwrote a file: refuse and tell the user. Then
   `make merge-pr ARGS="<PR> --reviewed-head <head SHA> --reviewed-base <base SHA> --merge"`, the base SHA being
   `git merge-base origin/main <head SHA>`. If it refuses only because `main` moved (as it does whenever `main` has
   commits the branch lacks, such as the batch's earlier merges) and answers `clear` (status line `clear: <path>`) for

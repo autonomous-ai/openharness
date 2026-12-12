@@ -205,10 +205,12 @@ declared by hand. It refuses to merge on any mismatch, or when main's copy canno
 To run everything again, push a commit to the PR.
 
 `make merge-pr` itself runs from the PR checkout, and its `clear` answer gives the merge
-command. A change to one of these files needs two independent security reviews before it
-merges: the root makefiles `Makefile`, `GNUmakefile` and `makefile` (`Makefile: ;` stops
-make from remaking `Makefile` from any other file), and the five scripts `make merge-pr`
-loads, `scripts/merge-validated-pr.py`, `queue-validated-pr.py`, `record-ci-validation.py`,
+command. A change to one of these files, in any letter case (on a case-insensitive
+checkout an added `scripts/Merge-validated-pr.py` or `MAKEFILE` overwrites the reviewed
+file), needs two independent security reviews before it merges: the root makefiles
+`Makefile`, `GNUmakefile` and `makefile` (`Makefile: ;` stops make from remaking
+`Makefile` from any other file), and the five scripts `make merge-pr` loads,
+`scripts/merge-validated-pr.py`, `queue-validated-pr.py`, `record-ci-validation.py`,
 `ci-plan.py` and `local-checks.py`.
 
 The `plan` and `ci/required` jobs run `scripts/ci-plan.py` from the PR head. A branch
