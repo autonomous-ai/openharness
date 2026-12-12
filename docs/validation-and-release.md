@@ -50,7 +50,9 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   `gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head>`. Never add `--admin`; if `gh pr merge`
   refuses, run the helper again. If it names files `main` changed
   too, **Update branch**: CI reruns the affected checks. On a conflict, integrate `main`, review the combined change, rerun only the
-  affected checks, and finish the authorized merge without asking again.
+  affected checks, and finish the authorized merge without asking again. A PR that changes `.github/workflows/` or
+  `.github/actions/` is refused by `make merge-pr` and merged by hand after its two security reviews
+  ([pm.md](joining/pm.md)).
 - Once required checks pass, do the authorized merge or release without another validation cycle, then verify the
   published versions and checksums. A release failure is a code failure: fix it and cut the next version; never move a
   published tag.
@@ -213,15 +215,16 @@ the PR head: no file of the PR runs. That checkout is the merge clone: a separat
 worktree of a clone where PR code runs, since a worktree shares that clone's `.git` config and hooks, which the
 helper's git commands trust. make runs the scripts beside its own `Makefile`, and the helper refuses a working
 folder outside the checkout that holds it. Before the CI wait it also refuses a path main's
-planner would refuse (not plain ASCII, case twins). Its `clear` answer gives the merge command. A change
-to one of these files, in any letter case (on a case-insensitive checkout an added
+planner would refuse (not plain ASCII, case twins) and a change under `.github/workflows/` or `.github/actions/`, in
+any letter case (merged by hand, [below](#merge-an-already-reviewed-pr)). Its `clear` answer gives the merge
+command. A change to one of these files, in any letter case (on a case-insensitive checkout an added
 `scripts/Merge-validated-pr.py` overwrites main's file once merged), needs two independent
 security reviews before it merges, since once merged it becomes the code `make merge-pr`
 runs: the root `Makefile` (`Makefile: ;` stops make from remaking it from any other file;
 `make merge-pr` refuses a PR that adds a `GNUmakefile`, `makefile` or `MAKEFILE`, which
-make or a case-insensitive checkout would read instead, or a folder named as any of them or `Makefile`), and the five scripts
+make or a case-insensitive checkout would read instead, or a folder named as any of them or `Makefile`), and the six scripts
 `make merge-pr` loads, `scripts/merge-validated-pr.py`, `queue-validated-pr.py`,
-`record-ci-validation.py`, `ci-plan.py` and `local-checks.py`.
+`record-ci-validation.py`, `ci-plan.py`, `local-checks.py` and `verify-cli-test-shards.py`.
 
 The `plan` and `ci/required` jobs run `scripts/ci-plan.py` from the PR head. A branch
 created before #991 still carries the old planner, which expects removed jobs and
@@ -577,8 +580,8 @@ and rerun only validation invalidated by the merge. Native checks absent from CI
 still need their own evidence.
 
 Prepare the PR description and review the diff while CI is running. For a normal
-merge you need nothing more: `make merge-pr` collects and verifies the
-`ci/required` receipt itself. The collector below is for manual runs only, and its
+merge you need nothing more: `make merge-pr` reads the `ci/required` receipt and
+checks the run itself. The collector below is for manual runs only, and its
 `cli` and `desktop` scopes still expect the job set from before #991, so they fail
 on current runs; `process` still works. To collect a manual run's record:
 
@@ -726,16 +729,31 @@ Run it in the merge clone from a clean checkout of `origin/main` with the PR's h
 fetch again before each PR, as `main` moves after each merge). It refuses, before any
 CI wait, a linked worktree of another clone, a checkout that is not clean at main's current commit, a head it cannot
 find (fetch it), a PR that adds a root make file or folder other than the `Makefile` file, in any letter case, and a
-path main's planner refuses (not plain ASCII, a Windows short name's shape, a case twin). It refuses a `ci/required`
-receipt that ran fewer suites than main's planner selects for the PR's diff, from the merge base of `main` and the head (legacy
-`--run/--scope`: a scope narrower than that selection). The reviewed head must include
+path main's planner refuses (not plain ASCII, a Windows short name's shape, a case twin). It also refuses, before any
+CI read, a PR that changes anything under `.github/workflows/` or `.github/actions/`, in any letter case: its run
+defines its own jobs, so no check of the run holds. Such a PR is merged by hand with
+`gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head>` after the two security reviews it names, and
+only then ([pm.md](joining/pm.md)). It refuses a run that ran fewer suites than main's planner selects for the PR's
+diff, from the merge base of `main` and the head (legacy `--run/--scope`: a scope narrower than that selection, or a
+job of its scope that GitHub's record shows missing or not passed). The reviewed head must include
 the reviewed `main` commit. The helper follows the latest automatic PR CI for that head whose
-plan is not a draft, verifies its immutable `ci/required` receipt, rechecks the
-source and GitHub mergeability, then directly squash-merges with the exact
+plan is not a draft, reads its immutable `ci/required` receipt for its source and run, checks the run (below),
+rechecks the source and GitHub mergeability, then directly squash-merges with the exact
 reviewed head. It verifies that the merged full tree matches the reviewed and
 tested tree. It retains source, run, attempt, artifact digest and phase timings
 under `.harness/validation/*-merge-*/`.
 Omit `--merge` for a read-only preview.
+
+The run check holds GitHub's record of the run to main's plan for the PR's diff; the receipt is the PR's own, so of it
+only the suites the run ran and reused, and the local-check receipts, count. Every job main's plan requires (`plan`,
+`process-checks` and each selected suite's) passed in GitHub's record, and a reused suite's jobs did not run again.
+Within the suites: the `windows-e2e` arm64 leg and each Device build row main's plan asks for, and `linux-e2e` on
+shards 1 to N, N at least main's count. Main's shard verifier reads the `linux-e2e-shard-*` artifacts: every
+discovered file ran once and passed, main's canary passed when main's plan runs it, and every file main's plan selects
+ran. These artifacts are kept 7 days; a run whose artifacts expired is refused. The PR's local-check receipts must
+cover the local checks main requires for the diff, read with the head's core lists (the ones CI's checkout read). A
+merge group's run is held to `plan` and `process-checks`. A refusal names what main's plan needs; the way on is
+**Update branch** and a merge once CI is green on the new head.
 
 A merge queue is not a prerequisite for merging or releasing. Do not add `--queue`
 to ordinary commands or stop an authorized merge to request queue setup. If GitHub
@@ -750,7 +768,7 @@ counting, refuses at once, before the CI wait: the helper names the files, and t
 way on is **Update branch**, whose CI reruns the affected checks and reuses the rest
 ([Reuse after Update branch](#reuse-after-update-branch)). With none, it still waits
 for and verifies CI, the suites main's planner selects among them, reads `main` and the PR's mergeability again (a
-`main` that moved meanwhile has its own planner select the suites and their jobs too; if it selects more, the way on is
+`main` that moved meanwhile has its own planner check the whole run again; on a refusal the way on is
 **Update branch** and a merge once CI is green on the new head) and only then
 answers `clear` for the `main` commit it names (the status line `clear: <path>`, and
 `status` in the receipt); it makes no merge itself. GitHub must report the PR `clean`.
