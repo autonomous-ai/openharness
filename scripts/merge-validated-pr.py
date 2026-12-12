@@ -5,6 +5,7 @@ The caller selects required checks and completes code/native review first.
 Only --merge writes to GitHub; this command never publishes a product release.
 """
 import argparse
+import contextlib
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -93,9 +94,13 @@ def fetched(root, main):
                 if fetch.wait(timeout=FETCH_SECONDS) != 0:
                     return False
             except subprocess.TimeoutExpired:
-                # What git started (ssh, a credential helper) is in its new process group: kill them all, not git alone.
-                os.killpg(fetch.pid, signal.SIGKILL)
                 return False
+            finally:
+                # What git started (ssh, a credential helper) is in its new process group: kill them all, not git alone.
+                # Also on Ctrl-C or any other error: in its own session the fetch never gets the terminal's Ctrl-C.
+                if fetch.returncode is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(fetch.pid, signal.SIGKILL)
     except (subprocess.SubprocessError, OSError):
         return False
     return has_commit(root, main)
