@@ -70,17 +70,18 @@ function files(root: string): string[] {
 }
 
 const gitEnv = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
-/** What each commit starts in the background (`git maintenance run --auto --detach`), run here at once: it may repack
- *  the folder's objects at any moment of a test (#5287). */
+/** A repack like the one each commit may start in the background (`git maintenance run --auto --detach`), run here at
+ *  once: that one may repack the folder's objects at any moment of a test (#5287). */
 function upkeep(root: string): void {
   execFileSync('git', ['-C', root, 'maintenance', 'run', '--task=gc', '--quiet'], { env: gitEnv, stdio: 'pipe' })
 }
 
-/** The lessons folder as its owner sees it: its files outside .git, and git's own record of it (its commit, its
- *  changes, its settings). Not git's internal files, which git's upkeep repacks at any moment (#5287). */
-function lessonsFolder(root: string): { files: string[], head: string, status: string, config: string } {
+/** The lessons folder as its owner sees it: its files outside .git, and git's own record of it (its branch and refs,
+ *  its changes, its settings). Not git's internal files, which git's upkeep repacks at any moment (#5287). */
+function lessonsFolder(root: string): { files: string[], refs: string, status: string, config: string } {
   const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { env: gitEnv, encoding: 'utf8' })
-  return { files: files(root).filter((f) => f.split(/[\\/]/)[0] !== '.git'), head: git('rev-parse', 'HEAD'),
+  return { files: files(root).filter((f) => f.split(/[\\/]/)[0] !== '.git'),
+    refs: git('symbolic-ref', 'HEAD') + git('show-ref', '--head'),
     status: git('status', '--porcelain', '--untracked-files=all', '--ignored'), config: git('config', '--local', '--list') }
 }
 
