@@ -77,5 +77,5 @@ required check or start an extra CI run. Run the local gates PR CI does not (`np
 touch their area, and record them in the pull request. Merge with `make merge-pr`. If it refuses only because `main`
 moved and says the direct path is clear for main's current commit, and the required checks are green on the head and
 GitHub shows the pull request mergeable with no conflict and no unresolved review conversation, merge with the command
-`make merge-pr`'s answer gives (it checks `main` is still at that commit). On a conflict, integrate `main`, review the
+`make merge-pr`'s answer gives (it checks `main` just before it merges). On a conflict, integrate `main`, review the
 combined change and rerun only the affected checks.
