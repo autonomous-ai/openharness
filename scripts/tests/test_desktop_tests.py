@@ -17,6 +17,25 @@ spec = importlib.util.spec_from_file_location("test_desktop", SCRIPT)
 driver = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(driver)
 
+# Runs the driver (argv[2:]) with a clock that stands still until the fake Flutter
+# records its call (argv[1]), then runs on: a slow process start on a loaded machine
+# costs the budget nothing (#5276). The driver and validate-change.py look up
+# time.monotonic at each call, so replacing the module attribute covers both.
+CLOCK_WAITS_FOR_CALL = """
+import os, runpy, sys, time
+calls, real, start, resumed = sys.argv[1], time.monotonic, time.monotonic(), None
+def monotonic():
+    global resumed
+    if resumed is None:
+        if not os.path.exists(calls):
+            return start
+        resumed = real()
+    return real() - (resumed - start)
+time.monotonic = monotonic
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
 
 class WorkerCountTests(unittest.TestCase):
     def test_large_host_capacity_keeps_small_host_limits_and_an_upper_bound(self):
@@ -218,10 +237,13 @@ class DesktopProcessTests(unittest.TestCase):
         for args in [["init", "-q"], ["add", "."], ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "fixture"]]:
             subprocess.run(["git", *args], cwd=self.root, capture_output=True, check=True)
 
-    def run_driver(self, scenario="pass", extra=()):
+    def run_driver(self, scenario="pass", extra=(), clock_waits_for_call=False):
         (self.root / ".harness" / "scenario").write_text(scenario)
-        result = subprocess.run([sys.executable, str(self.root / "scripts" / "test-desktop.py"),
-                                 "--flutter", str(self.flutter), "--timeout", "10", *extra],
+        driver_path = str(self.root / "scripts" / "test-desktop.py")
+        python = [sys.executable, driver_path]
+        if clock_waits_for_call:
+            python = [sys.executable, "-I", "-c", CLOCK_WAITS_FOR_CALL, str(self.root / ".harness" / "calls.jsonl"), driver_path]
+        result = subprocess.run([*python, "--flutter", str(self.flutter), "--timeout", "10", *extra],
                                 cwd=self.root, capture_output=True, text=True, timeout=20)
         receipts = sorted((self.root / ".harness" / "validation").glob("*/receipt.json"))
         receipt = json.loads(receipts[-1].read_text()) if receipts else None
@@ -296,7 +318,7 @@ class DesktopProcessTests(unittest.TestCase):
     def test_timeout_does_not_grant_a_fresh_budget_for_recovery(self):
         # The fake starts slower than the whole budget, as on a loaded machine (#5276).
         (self.root / ".harness" / "delay").write_text("1.5")
-        result, receipt, calls = self.run_driver("budget", ["--timeout", "1"])
+        result, receipt, calls = self.run_driver("budget", ["--timeout", "1"], clock_waits_for_call=True)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(len(calls), 1)
         self.assertEqual(receipt["checks"][0]["status"], "timeout")
