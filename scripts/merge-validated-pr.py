@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -81,13 +82,20 @@ def fetched(root, main):
     clone last fetched. main is a validated sha, so it cannot read as an option."""
     if has_commit(root, main):
         return True
+    # No prompt: no git or credential manager prompt, no askpass program for git or ssh, and in a new session no
+    # terminal for ssh to ask on.
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_ASKPASS="", SSH_ASKPASS_REQUIRE="never")
     try:
-        # No git or credential manager prompt. ssh and askpass ask on the terminal, not stdin: in a new session there
-        # is none, so they fail at once rather than wait, or outlive the timeout, which kills only git.
-        subprocess.run(["git", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance",
-                        "origin", main], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never"),
-                       timeout=FETCH_SECONDS, check=True, start_new_session=True)
+        with subprocess.Popen(["git", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance",
+                               "origin", main], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, env=env, start_new_session=True) as fetch:
+            try:
+                if fetch.wait(timeout=FETCH_SECONDS) != 0:
+                    return False
+            except subprocess.TimeoutExpired:
+                # What git started (ssh, a credential helper) is in its new process group: kill them all, not git alone.
+                os.killpg(fetch.pid, signal.SIGKILL)
+                return False
     except (subprocess.SubprocessError, OSError):
         return False
     return has_commit(root, main)
