@@ -117,10 +117,12 @@ class MergeTests(unittest.TestCase):
         self.client = FakeClient(self)
 
     def covering_receipt(self, suites):
-        """A passed receipt that ran these suites, each with its jobs."""
-        jobs = sorted({"process-checks"}.union(*(merger.queue.planner.JOBS[suite] for suite in suites)))
-        self.client.receipt_patch = dict(suites=sorted(suites), required_jobs=jobs,
-                                         results={"plan": "success", **{job: "success" for job in jobs}})
+        """A passed receipt that ran these suites, each with its jobs, and GitHub's record of those jobs passed."""
+        jobs = set().union(*(merger.queue.planner.JOBS[suite] for suite in suites))
+        required = sorted(jobs | {"process-checks"})
+        self.client.receipt_patch = dict(suites=sorted(suites), required_jobs=required,
+                                         results={"plan": "success", **{job: "success" for job in required}})
+        self.client.gate_jobs += [dict(self.client.jobs[0], name=job) for job in sorted(jobs)]
 
     def owners_planner(self, error=None):
         main = types.SimpleNamespace(owners=lambda path: {"cli"} if path.startswith("cli/") else set())
@@ -261,10 +263,11 @@ class MergeTests(unittest.TestCase):
             calls.append((subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
                           receipt["reused"], base, evidence))
             return verify(receipt)
-        main = types.SimpleNamespace(GitHubEvidence=lambda client: ("main's reader", client), verify_reuse=verify_reuse,
-                                     refused=merger.queue.planner.refused)
-        if selection:
-            main.pr_selection = merger.queue.planner.pr_selection
+        main = types.SimpleNamespace(**{**vars(merger.queue.planner),
+                                        "GitHubEvidence": lambda client: ("main's reader", client),
+                                        "verify_reuse": verify_reuse})
+        if not selection:
+            del main.pr_selection
         loader = self.patch(merger.queue.planner, "main_planner", return_value=main)
         return loader, calls, trees
 
@@ -318,11 +321,22 @@ class MergeTests(unittest.TestCase):
         self.assertIn("cannot verify reused results", result["error"])
         self.assertEqual(self.client.writes, [])
 
-    def test_a_receipt_that_skips_a_suite_it_did_not_reuse_blocks_the_merge(self):
-        self.client.receipt_patch = dict(suites=["mobile"])
+    def test_a_job_the_receipt_says_passed_but_github_records_skipped_cannot_merge(self):
+        # The receipt is the PR's own run's word: main's plan holds GitHub's record of the run's jobs (#5281).
+        self.pr_commit({"mobile/lib/screen.dart": "x\n"})
+        self.covering_receipt(["cross-read-scan", "mobile"])
+        next(job for job in self.client.gate_jobs if job["name"] == "mobile-checks")["conclusion"] = "skipped"
         result = self.finish(automatic=True)
-        self.assertIn("does not run every suite", result["error"])
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["error"], "main's plan requires mobile-checks, and it did not pass in run 123: press "
+                                          "Update branch and merge once CI is green on the new head")
         self.assertEqual(self.client.writes, [])
+        self.output = self.output.with_name("passed")
+        self.client = FakeClient(self)
+        self.covering_receipt(["cross-read-scan", "mobile"])
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "merged", result.get("error"))
+        self.assertEqual(result["pr_evidence"]["run_check"], dict(jobs=5, required_jobs=4, reused_jobs=0))
 
     def test_ci_that_ran_fewer_suites_than_mains_planner_selects_is_refused_before_any_clear(self):
         # PR CI ran the PR's own planner; main's copy picks the suites the diff needs.
@@ -332,7 +346,8 @@ class MergeTests(unittest.TestCase):
         result = self.finish(automatic=True)
         self.assertEqual(result["status"], "not_merged")
         self.assertEqual(result["error"], "this PR's CI ran fewer suites than main's planner selects for its diff "
-                                          "(missing: mobile)")
+                                          "(missing: mobile): press Update branch and merge once CI is green on the "
+                                          "new head")
         self.assertIs(result["main_moved"]["clear"], False)
         self.assertEqual(self.client.writes, [])
         self.output = self.output.with_name("covered")
@@ -362,7 +377,8 @@ class MergeTests(unittest.TestCase):
         result = self.finish()
         self.assertEqual(result["status"], "not_merged")
         self.assertEqual(result["error"], "this PR's CI ran fewer suites than main's planner selects for its diff "
-                                          "(missing: cross-read-scan, mobile)")
+                                          "(missing: cross-read-scan, mobile): press Update branch and merge once CI "
+                                          "is green on the new head")
         self.assertEqual(self.client.writes, [])
 
     def test_a_pr_that_adds_a_root_make_file_other_than_makefile_is_refused_before_ci(self):
@@ -1547,7 +1563,9 @@ class FakeClient:
         self.jobs = [dict(id=1, name="process-checks", run_id=123, run_attempt=1, head_sha=fixture.head,
                           status="completed", conclusion="success", steps=[],
                           started_at="2026-10-03T00:00:01Z", completed_at="2026-10-03T00:01:00Z")]
-        self.gate_jobs = [dict(self.jobs[0], name="ci/required")]
+        # GitHub's record of an automatic run's jobs.
+        self.gate_jobs = [dict(self.jobs[0], id=index, name=name)
+                          for index, name in enumerate(["plan", "process-checks", "ci/required"], start=2)]
 
     def api(self, path):
         if path.startswith("pulls/5/commits"):

@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import select
 import shutil
 import subprocess
@@ -22,6 +23,7 @@ spec.loader.exec_module(queue)
 GIT = queue.git_version() or (0, 0)
 # A real pr_tree reads the PR's files with GIT_ATTR_SOURCE, which an older git refuses.
 needs_attr_source = unittest.skipIf(GIT < queue.ATTR_SOURCE_GIT, "needs git 2.41 or newer: GIT_ATTR_SOURCE")
+WAY_ON = "press Update branch and merge once CI is green on the new head"
 
 
 def without_killpg():
@@ -81,6 +83,17 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(json.loads((self.output / "receipt.json").read_text()), result)
         return result
 
+    def ran(self, suites, record=None):
+        """PR CI ran these suites: its receipt says every job passed, and GitHub's record of the run shows each suite's
+        jobs passed but for record's conclusions (None: no such job)."""
+        jobs = set().union(*(queue.planner.JOBS[suite] for suite in suites))
+        required = sorted(jobs | {"process-checks"})
+        self.client.receipt_patch = dict(suites=sorted(suites), required_jobs=required,
+                                         results={"plan": "success", **{job: "success" for job in required}})
+        conclusions = {**{job: "success" for job in jobs}, **(record or {})}
+        self.client.jobs[123] += [self.client.job(123, job, conclusion)
+                                  for job, conclusion in sorted(conclusions.items()) if conclusion]
+
     def test_a_pr_run_without_mains_checkout_is_refused(self):
         # Merge-group candidates are not checked; a PR run's receipt is, with main's planner, from main's checkout.
         record = dict(origin_sha="e" * 40, origin_tree="f" * 40, run_id=99, run_attempt=1,
@@ -104,7 +117,7 @@ class QueueTests(unittest.TestCase):
             if len(seen) == 2:
                 raise ValueError("reused mobile refused")
             return receipt["reused"]
-        main = mock.Mock(pr_selection=queue.planner.pr_selection, verify_reuse=verify_reuse)
+        main = types.SimpleNamespace(**{**vars(queue.planner), "verify_reuse": verify_reuse})
         with mock.patch.object(queue.planner, "main_planner", return_value=main):
             evidence = queue.gate_evidence(self.client, self.client.runs[123], self.output / "gate", self.root,
                                            self.base, self.base)
@@ -378,8 +391,109 @@ class QueueTests(unittest.TestCase):
         result = self.finish()
         self.assertEqual(result["status"], "not_queued")
         self.assertEqual(result["error"], "this PR's CI ran fewer suites than main's planner selects for its diff "
-                                          "(missing: cross-read-scan, mobile)")
+                                          f"(missing: cross-read-scan, mobile): {WAY_ON}")
         self.assertEqual(self.client.writes, [])
+
+    def test_a_job_the_receipt_says_passed_but_github_records_failed_skipped_or_missing_is_refused(self):
+        # The receipt is the PR's own run's word: GitHub's record of the run's jobs is what passed (#5281).
+        self.pr_commit("mobile/lib/screen.dart", "x\n")
+        for index, conclusion in enumerate(["failure", "skipped", "cancelled", None]):
+            with self.subTest(conclusion=conclusion):
+                self.client = FakeClient(self)
+                self.ran(["cross-read-scan", "mobile"], {"mobile-checks": conclusion})
+                self.output = self.output.with_name(f"record-{index}")
+                result = self.finish(False)
+                self.assertEqual(result["status"], "not_queued")
+                state = "it did not pass in run 123" if conclusion else "run 123 has no such job"
+                self.assertEqual(result["error"], f"main's plan requires mobile-checks, and {state}: {WAY_ON}")
+        self.client = FakeClient(self)
+        self.ran(["cross-read-scan", "mobile"])
+        self.output = self.output.with_name("record-passed")
+        result = self.finish(False)
+        self.assertEqual(result["status"], "ready_for_queue", result.get("error"))
+        self.assertEqual(result["pr_evidence"]["run_check"], dict(jobs=5, required_jobs=4, reused_jobs=0))
+
+    def test_a_job_record_of_another_run_source_or_attempt_is_refused(self):
+        # filter=latest holds each job's latest attempt: never one after the run's own, or of another run or head.
+        for index, (key, value) in enumerate([("run_id", 99), ("head_sha", "e" * 40), ("run_attempt", 2),
+                                              ("run_attempt", 0), ("name", None)]):
+            with self.subTest(key=key, value=value):
+                self.client = FakeClient(self)
+                self.client.jobs[123][1][key] = value  # process-checks
+                self.output = self.output.with_name(f"job-{index}")
+                result = self.finish(False)
+                self.assertEqual(result["status"], "not_queued")
+                self.assertEqual(result["error"], f"run 123's job record holds a job that is not this run's: {WAY_ON}")
+
+    @needs_attr_source
+    def test_a_reused_suites_jobs_that_ran_again_are_refused(self):
+        # ci/required accepts a reused suite's jobs only skipped: GitHub's record holds the run to that.
+        record = dict(origin_sha="e" * 40, origin_tree="f" * 40, run_id=99, run_attempt=1,
+                      run_url="https://github.com/owner/repo/actions/runs/99", reason="x")
+        verified = []
+
+        def verify_reuse(root, receipt, base, evidence):
+            verified.append(receipt["reused"])
+            return receipt["reused"]
+        main = types.SimpleNamespace(**{**vars(queue.planner), "verify_reuse": verify_reuse})
+        with mock.patch.object(queue.planner, "main_planner", return_value=main):
+            for index, conclusion in enumerate(["success", "failure", "skipped", None]):
+                with self.subTest(conclusion=conclusion):
+                    self.client = FakeClient(self)
+                    self.client.receipt_patch = dict(suites=["mobile"], reused={"mobile": record})
+                    if conclusion:
+                        self.client.jobs[123].append(self.client.job(123, "mobile-checks", conclusion))
+                    output = self.output / f"reused-{index}"
+                    if conclusion in {"success", "failure"}:
+                        with self.assertRaises(ValueError) as refused:
+                            queue.gate_evidence(self.client, self.client.runs[123], output, self.root, self.base,
+                                                self.base)
+                        self.assertEqual(str(refused.exception),
+                                         f"run 123 ran mobile-checks again, a job of a suite it reused: {WAY_ON}")
+                    else:
+                        evidence = queue.gate_evidence(self.client, self.client.runs[123], output, self.root,
+                                                       self.base, self.base)
+                        self.assertEqual(evidence["run_check"], dict(jobs=3 + bool(conclusion), required_jobs=2,
+                                                                     reused_jobs=1))
+        self.assertEqual(verified, [{"mobile": record}] * 2)  # only the runs that skipped it reached reuse
+
+    def test_a_merge_group_run_is_held_to_plan_and_process_checks(self):
+        # A merge group selects no suites (make_plan): its run must still have planned and passed the process checks.
+        since = "2026-10-07T00:00:00Z"
+        for index, (name, conclusion, state) in enumerate([("process-checks", "failure", "it did not pass in run 124"),
+                                                           ("plan", None, "run 124 has no such job")]):
+            with self.subTest(name):
+                self.client = FakeClient(self)
+                jobs = self.client.jobs[124]
+                job = next(job for job in jobs if job["name"] == name)
+                if conclusion:
+                    job["conclusion"] = conclusion
+                else:
+                    jobs.remove(job)
+                with self.assertRaises(ValueError) as refused:
+                    queue.merged_gate(self.client, self.client.candidate_tree, "main", since,
+                                      self.output / f"group-{index}")
+                self.assertEqual(str(refused.exception), f"main's plan requires {name}, and {state}: {WAY_ON}")
+        self.client = FakeClient(self)
+        evidence = queue.merged_gate(self.client, self.client.candidate_tree, "main", since, self.output / "group")
+        self.assertEqual(evidence["run_check"], dict(jobs=3, required_jobs=2, reused_jobs=0))
+
+    def test_job_names_main_requires_match_only_their_own_ci_jobs(self):
+        # GitHub names a job by its name (its matrix values filled in), else by its id, and a job of a workflow it calls
+        # "id / name": each name main's plan requires finds its own job in ci.yml and no other.
+        text = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        jobs = {}
+        for found in re.finditer(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)*)", text.split("\njobs:\n", 1)[1]):
+            name = re.search(r"(?m)^    name: (.+)$", found.group(2))
+            jobs[found.group(1)] = name.group(1) if name else found.group(1)
+        self.assertIn("required", jobs)  # live: the read reaches the last job
+        for name in sorted({"plan", "process-checks", "device-app-build"}.union(*queue.planner.JOBS.values())):
+            with self.subTest(name):
+                self.assertIn(name, jobs)
+                self.assertTrue(queue.jobs_named([dict(name=jobs[name])], name), jobs[name])
+                others = [job for job, shown in jobs.items()
+                          if job != name and queue.jobs_named([dict(name=job), dict(name=shown)], name)]
+                self.assertEqual(others, [])
 
     def test_a_pr_that_adds_a_root_make_file_cannot_enqueue(self):
         self.pr_commit("GNUmakefile", "merge-pr:\n\t@echo planted\n")
@@ -483,13 +597,21 @@ class QueueTests(unittest.TestCase):
 
     def test_receipt_tampering_wrong_attempt_or_incomplete_jobs_blocks_enqueue(self):
         for patch in [{"source_sha": "f" * 40}, {"run_attempt": 2}, {"source_tree": "e" * 40},
-                      {"results": {"process-checks": "skipped", "plan": "success"}}, {"event": "workflow_dispatch"}]:
+                      {"event": "workflow_dispatch"}]:
             self.client = FakeClient(self)
             self.client.receipt_patch = patch
             self.output = Path(self.tmp.name) / ("receipt-" + list(patch)[0])
             with self.subTest(patch=patch):
                 self.assertEqual(self.finish()["status"], "not_queued")
                 self.assertEqual(self.client.writes, [])
+        # Incomplete jobs: the receipt says every job passed, GitHub's record shows the process checks skipped.
+        self.client = FakeClient(self)
+        self.client.jobs[123][1]["conclusion"] = "skipped"
+        self.output = Path(self.tmp.name) / "record-process-checks"
+        result = self.finish()
+        self.assertEqual(result["status"], "not_queued")
+        self.assertEqual(result["error"], f"main's plan requires process-checks, and it did not pass in run 123: {WAY_ON}")
+        self.assertEqual(self.client.writes, [])
 
     def test_dirty_or_unreviewed_checkout_cannot_enqueue(self):
         (self.root / "unreviewed.txt").write_text("change")
@@ -514,6 +636,13 @@ class FakeClient:
             head_sha=fixture.head if run_id == 123 else self.candidate,
             event="pull_request" if run_id == 123 else "merge_group", head_branch="topic" if run_id == 123 else "gh-readonly-queue/main/pr-5-head",
             html_url=f"https://github.com/owner/repo/actions/runs/{run_id}") for run_id in [123, 124]}
+        # GitHub's record of each run's jobs.
+        self.jobs = {run_id: [self.job(run_id, name) for name in ["plan", "process-checks", "ci/required"]]
+                     for run_id in self.runs}
+
+    def job(self, run_id, name, conclusion="success"):
+        return dict(name=name, status="completed", conclusion=conclusion, run_id=run_id,
+                    head_sha=self.runs[run_id]["head_sha"], run_attempt=1)
 
     def archive(self, run):
         receipt = dict(schema=1, kind="ci-required", status="passed", source_sha=run["head_sha"],
@@ -546,7 +675,7 @@ class FakeClient:
             return [copy.deepcopy(self.runs[123 if "event=pull_request" in path else 124])]
         run = self.runs[int(path.split("/")[2])]
         if key == "jobs":
-            return [dict(name="ci/required", status="completed", conclusion="success", head_sha=run["head_sha"], run_attempt=1)]
+            return copy.deepcopy(self.jobs[run["id"]])
         if key == "artifacts":
             archive = self.archive(run)
             return [dict(id=run["id"], name="ci-required", expired=False, size_in_bytes=len(archive),
