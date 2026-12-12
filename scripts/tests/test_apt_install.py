@@ -341,6 +341,20 @@ class AptInstallTests(unittest.TestCase):
                 self.assertEqual(self.sources_left, sources)
                 self.assertNotIn("apt: dropped", done.stdout)
 
+    def test_run_as_root_without_being_told_it_is_on_a_github_hosted_runner_it_says_the_sources_stay(self):
+        # sudo resets the environment: a caller that does not pass RUNNER_ENVIRONMENT through is seen in the log.
+        sources = {**SOURCES, "sources.list.d/microsoft-prod.list": MICROSOFT_LIST}
+        done, _ = self.install("tmux", "zsh", sources=sources, extra_env={"SUDO_USER": "runner"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.sources_left, sources)
+        notices = [line for line in done.stdout.splitlines() if "GitHub-hosted" in line]
+        self.assertEqual(notices, [NOT_HOSTED_NOTICE], done.stdout)
+
+    def test_on_a_github_hosted_runner_it_says_nothing_of_where_it_runs(self):
+        done, _ = self.install("tmux", "zsh", runner_environment="github-hosted", extra_env={"SUDO_USER": "runner"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn(NOT_HOSTED_NOTICE, done.stdout)
+
     def test_a_file_apt_reads_another_host_from_or_that_is_unclear_stays(self):
         cases = [("sources.list.d/kept.sources", name, text) for name, text in KEPT_SOURCES.items()]
         cases += [("sources.list.d/kept.list", name, text) for name, text in KEPT_LISTS.items()]
@@ -411,6 +425,14 @@ class AptInstallTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+# What the script says when it was not told it runs on a GitHub-hosted runner, and so drops no source.
+NOT_HOSTED_NOTICE = (
+    "apt: the sources stay as they are: RUNNER_ENVIRONMENT does not say this is a GitHub-hosted runner"
+)
+# A line that runs apt-install.sh, and the one way to run it: sudo resets the environment, so the caller passes
+# RUNNER_ENVIRONMENT through, empty where it is unset (`set -u` scripts).
+RUNS_APT_INSTALL = re.compile(r"\b(sudo|bash)\b.*apt-install\.sh")
+PASSES_RUNNER_ENVIRONMENT = re.compile(r'\bsudo RUNNER_ENVIRONMENT="\$\{RUNNER_ENVIRONMENT:-\}" bash .*apt-install\.sh\b')
 # A line that runs apt itself: apt-get or apt, after any flags, then a command that reads or changes sources or
 # packages; or add-apt-repository.
 INLINE_APT = re.compile(
@@ -450,6 +472,25 @@ class OneInstallScriptTests(unittest.TestCase):
             if not line.strip().startswith("#") and INLINE_APT.search(line)
         ]
         self.assertEqual(own_apt, [])
+
+    def test_every_caller_tells_apt_install_sh_it_runs_on_a_github_hosted_runner(self):
+        files = maintained_workflows_and_actions()
+        files += sorted((ROOT / "device-app/scripts").glob("*.sh")) + sorted((ROOT / "device-app/scripts/e2e").glob("*.sh"))
+        runs = [
+            (path, number, line.strip())
+            for path in files
+            for number, line in enumerate(path.read_text().splitlines(), 1)
+            if not line.strip().startswith("#") and RUNS_APT_INSTALL.search(line)
+        ]
+        callers = {str(path.relative_to(ROOT)) for path, _, _ in runs}
+        self.assertIn(".github/workflows/ci.yml", callers)
+        self.assertIn("device-app/scripts/release-setup.sh", callers)
+        self.assertIn("device-app/scripts/e2e/linux-install.sh", callers)
+        not_passed = [
+            f"{path.relative_to(ROOT)}:{number}: {line}"
+            for path, number, line in runs if not PASSES_RUNNER_ENVIRONMENT.search(line)
+        ]
+        self.assertEqual(not_passed, [])
 
     def test_the_scan_sees_each_way_a_line_runs_apt(self):
         runs = [
