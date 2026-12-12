@@ -53,15 +53,16 @@ def state(client, number, head, branch):
     return pr
 
 
-def gate_evidence(client, run, output, root=None, base=None):
+def gate_evidence(client, run, output, root=None, base=None, main=None):
     receipt, artifact, archive = planner.read_gate(client, run)
     reused = receipt.get("reused") or {}
     if reused:
-        # PR CI ran the PR's own planner. Re-derive its reuse with main's copy, from the reviewed checkout.
+        # PR CI ran the PR's own planner. Re-derive its reuse with main's copy, from the reviewed checkout. The copy
+        # loads from main's live commit when the caller read it (it contains base), else from the reviewed base.
         if root is None or base is None or run.get("event") != "pull_request":
             raise ValueError("reused CI results can only be verified for a PR run against the reviewed checkout")
-        main = planner.main_planner(root, base)
-        main.verify_reuse(root, receipt, base, main.GitHubEvidence(client))
+        mains_planner = planner.main_planner(root, main or base)
+        mains_planner.verify_reuse(root, receipt, base, mains_planner.GitHubEvidence(client))
     output.mkdir(parents=True, exist_ok=True)
     (output / "ci-required.zip").write_bytes(archive)
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")

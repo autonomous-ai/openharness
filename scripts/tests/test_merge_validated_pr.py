@@ -3,7 +3,12 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import py_compile
+import select
+import shutil
+import signal
 import subprocess
 import tempfile
 import types
@@ -26,6 +31,8 @@ class MergeTests(unittest.TestCase):
         self.git("config", "user.name", "Fixture")
         self.git("config", "user.email", "fixture@example.test")
         (self.root / "source.txt").write_text("base\n")
+        (self.root / "cli/src/cable").mkdir(parents=True)
+        (self.root / "cli/src/cable/cableSession.ts").write_text("".join(f"line {n}\n" for n in range(1, 6)))
         self.git("add", ".")
         self.git("commit", "-qm", "base")
         self.base = self.git("rev-parse", "HEAD")
@@ -46,6 +53,48 @@ class MergeTests(unittest.TestCase):
         value = patcher.start()
         self.addCleanup(patcher.stop)
         return value
+
+    def main_commit(self, files, parent=None, repo=None):
+        """A commit on main beside the PR, made without touching the checkout, which stays clean at the head."""
+        repo = repo or self.root
+        index = Path(self.tmp.name) / "main-index"
+        # The identity rides in the env: a repo it commits into, such as a bare origin, has no user config, and CI's
+        # runner has no global identity for git to fall back on.
+        env = dict(os.environ, GIT_INDEX_FILE=str(index), GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
+                   GIT_AUTHOR_EMAIL="fixture@example.test", GIT_COMMITTER_EMAIL="fixture@example.test")
+
+        def git(*args, stdin=None):
+            return subprocess.run(["git", *args], cwd=repo, env=env, input=stdin, check=True, capture_output=True,
+                                  text=True).stdout.strip()
+        parent = parent or self.base
+        git("read-tree", parent)
+        for path, text in files.items():
+            if text is None:
+                git("update-index", "--force-remove", "--", path)
+            else:
+                git("update-index", "--add", "--cacheinfo", "100644", git("hash-object", "-w", "--stdin", stdin=text), path)
+        commit = git("commit-tree", git("write-tree"), "-p", parent, "-m", "main")
+        index.unlink()
+        return commit
+
+    def pr_commit(self, files):
+        for path, text in files.items():
+            if text is None:
+                (self.root / path).unlink()
+            else:
+                (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+                (self.root / path).write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "pr")
+        self.head = self.git("rev-parse", "HEAD")
+        self.tree = self.git("rev-parse", "HEAD^{tree}")
+        self.client = FakeClient(self)
+
+    def owners_planner(self, error=None):
+        main = types.SimpleNamespace(owners=lambda path: {"cli"} if path.startswith("cli/") else set())
+        if error:
+            return self.patch(merger.queue.planner, "main_planner", side_effect=error)
+        return self.patch(merger.queue.planner, "main_planner", return_value=main)
 
     def finish(self, merge=True, automatic=False):
         self.client.required_gate = automatic
@@ -190,6 +239,16 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(result["pr_evidence"]["reused"], {"mobile": record})
         self.assertIn("reused mobile from https://github.com/owner/repo/actions/runs/99", (self.output / "merge.md").read_text())
 
+    def test_on_a_moved_main_reuse_is_rederived_by_live_mains_planner_against_the_reviewed_base(self):
+        # A reviewed base may be a commit main merged from a branch, never main's own tip: its planner is not main's.
+        record = self.reused_receipt()
+        loader, calls = self.main_planner(lambda receipt: receipt["reused"])
+        main = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "clear", result.get("error"))
+        loader.assert_called_once_with(self.root, main)
+        self.assertEqual(calls, [(self.root, {"mobile": record}, self.base, ("main's reader", self.client))])
+
     def test_reuse_that_mains_planner_refuses_or_cannot_check_blocks_the_merge(self):
         self.reused_receipt()
 
@@ -228,6 +287,22 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(merger.main(), 0)
         queued.assert_called_once()
         direct.assert_not_called()
+
+    def test_a_repository_that_is_not_a_plain_owner_and_name_is_refused_before_any_read(self):
+        # The repository goes into the clear command a person pastes into a shell: only owner/name passes.
+        client = self.patch(merger.ci, "Client")
+        git = self.patch(merger, "git")
+        for repo in ["o/r;touch x", "$(x)/r", "o/r r", "-o/r", "o/r\n", "o/`x`"]:
+            with self.subTest(repo=repo):
+                argv = ["merge-validated-pr.py", "5", "--reviewed-head", self.head, "--reviewed-base", self.base,
+                        f"--repo={repo}"]
+                with mock.patch.object(merger.sys, "argv", argv), mock.patch("sys.stderr", new=io.StringIO()) as err, \
+                        self.assertRaises(SystemExit) as exited:
+                    merger.main()
+                self.assertEqual(exited.exception.code, 2)
+                self.assertIn("a valid repository", err.getvalue())
+        client.assert_not_called()
+        git.assert_not_called()
 
     def test_preview_verifies_full_evidence_without_mutating_github(self):
         result = self.finish(merge=False)
@@ -339,11 +414,550 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(self.client.run_reads, 0)
 
     def test_live_main_movement_is_detected_even_when_pr_base_snapshot_is_stale(self):
-        self.client.actual_base = self.head
+        main = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "clear")
+        self.assertIn("main moved", result["error"])
+        self.assertIn(f"clear for main {main}", result["error"])
+        self.assertEqual(self.client.writes, [])
+
+    def test_legacy_ci_evidence_never_clears_a_moved_main(self):
+        # Only automatic PR CI may lead to a clear; legacy --run/--scope evidence is refused once main moved.
+        self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
         result = self.finish()
         self.assertEqual(result["status"], "not_merged")
-        self.assertIn("main moved", result["error"])
+        self.assertEqual(result["error"], "main moved; use automatic CI")
+        self.assertEqual((self.client.run_reads, self.client.writes), (0, []))  # before any CI wait
+        self.output = self.output.with_name("legacy-final")
+        self.client = FakeClient(self)
+        self.move_main_at_the_final_check({"docs/other.md": "x\n"}, self.base)
+        result = self.finish()
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["error"], "main moved; use automatic CI")
+        self.assertGreater(self.client.run_reads, 0)
         self.assertEqual(self.client.writes, [])
+
+    def test_main_that_changed_a_file_the_pr_changed_is_refused_before_ci_naming_it(self):
+        # #5199/#5202: both changed cableSession.ts on different lines; GitHub saw no conflict.
+        loader = self.owners_planner()
+        self.pr_commit({"cli/src/cable/cableSession.ts": "line 1\nline 2\nline 3\nline 4\nline 5 (PR)\n"})
+        main = self.client.actual_base = self.main_commit(
+            {"cli/src/cable/cableSession.ts": "line 1 (main)\nline 2\nline 3\nline 4\nline 5\n"})
+        subprocess.run(["git", "merge-tree", "--write-tree", self.head, main], cwd=self.root, check=True, capture_output=True)
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("cli/src/cable/cableSession.ts", result["error"])
+        self.assertIn("Update branch", result["error"])
+        self.assertNotIn("clear", result["error"])
+        self.assertEqual((self.client.run_reads, self.client.run_list_reads, self.client.writes), (0, 0, []))
+        self.assertEqual(result["main_moved"], dict(overlap=True, main_files=1, pr_files=2, overlapping_files=1,
+                                                    overlapping_components=1, clear=False))
+        self.assertNotIn("cableSession", json.dumps(result["main_moved"]))
+        loader.assert_called_once_with(self.root, main)  # main's live commit, which contains the reviewed base
+
+    def test_components_are_unknown_when_mains_planner_cannot_load_and_the_overlap_still_refuses(self):
+        self.owners_planner(error=ValueError("main's planner cannot verify reused results (X)"))
+        self.client.actual_base = self.main_commit({"source.txt": "main\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("source.txt", result["error"])
+        self.assertIs(result["main_moved"]["overlap"], True)
+        self.assertIsNone(result["main_moved"]["overlapping_components"])
+        self.assertEqual(self.client.writes, [])
+
+    def test_a_file_deleted_or_renamed_on_one_side_and_changed_on_the_other_overlaps(self):
+        self.owners_planner()
+        edited = "line 1\nline 2 (edited)\nline 3\nline 4\nline 5\n"
+        cases = [("main renames", {"cli/src/cable/cableSession.ts": edited},
+                  {"cli/src/cable/cableSession.ts": None, "cli/src/cable/session.ts": "line 1\n"}),
+                 ("PR deletes", {"cli/src/cable/cableSession.ts": None}, {"cli/src/cable/cableSession.ts": edited})]
+        for name, pr, main in cases:
+            with self.subTest(name):
+                self.pr_commit(pr)
+                self.client.actual_base = self.main_commit(main)
+                self.output = self.output.with_name(name.replace(" ", "-"))
+                result = self.finish(automatic=True)
+                self.assertEqual(result["status"], "not_merged")
+                self.assertIn("cableSession.ts", result["error"])
+                self.assertIs(result["main_moved"]["overlap"], True)
+                self.assertEqual(self.client.run_list_reads, 0)
+                self.assertEqual(self.client.writes, [])
+
+    def test_paths_of_other_characters_are_compared_exactly_and_named_safely(self):
+        self.owners_planner()
+        self.pr_commit({"docs/we`ird name.md": "PR\n"})
+        self.client.actual_base = self.main_commit({"docs/we`ird name.md": "main\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["main_moved"]["overlapping_files"], 1)
+        self.assertIn("a path of other characters", result["error"])
+        self.assertNotIn("we`ird", result["error"])
+        self.assertNotIn("we`ird", (self.output / "merge.md").read_text())
+
+    def test_paths_that_differ_only_in_case_or_unicode_form_overlap_naming_the_prs_path(self):
+        # On a case-insensitive or normalizing file system both name one file.
+        self.owners_planner()
+        self.pr_commit({"docs/A.ts": "PR\n"})
+        self.client.actual_base = self.main_commit({"docs/a.ts": "main\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("changed 1 file this PR changed: docs/A.ts.", result["error"])
+        self.assertEqual(result["main_moved"]["overlapping_files"], 1)
+        self.assertEqual(self.client.writes, [])
+        # git on a Mac stores a path's NFC form, so a decomposed one on main comes from the file list.
+        self.output = self.output.with_name("unicode-form")
+        self.client = FakeClient(self)
+        main = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        self.patch(merger.queue.planner, "changed_paths", side_effect=lambda root, old, new: (
+            ["docs/cafe\u0301.md"] if new == main else ["docs/caf\u00e9.md"]))
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("a path of other characters", result["error"])
+        self.assertEqual(result["main_moved"]["overlapping_files"], 1)
+
+    def test_the_second_of_two_prs_that_each_add_a_case_twin_is_refused(self):
+        # Each passes CI alone; merged together a case-insensitive checkout holds one file for both.
+        self.owners_planner()
+        self.pr_commit({"a/foo.ts": "PR\n"})
+        self.client.actual_base = self.main_commit({"a/Foo.ts": "earlier PR\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("changed 1 file this PR changed: a/foo.ts.", result["error"])
+        self.assertEqual(self.client.writes, [])
+
+    def test_paths_equal_under_the_canonical_caseless_match_overlap(self):
+        # ΐ folds to a decomposed form that NFC then casefold leaves apart from Ϊ́; only NFD(casefold(NFD)) joins them.
+        self.owners_planner()
+        self.pr_commit({"docs/ΐ.md": "PR\n"})
+        self.client.actual_base = self.main_commit({"docs/Ϊ́.md": "main\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["main_moved"]["overlapping_files"], 1)
+        self.assertEqual(self.client.writes, [])
+
+    def test_paths_equal_only_under_full_case_folding_overlap(self):
+        # ß folds to ss, as SS does; lowercasing alone keeps them apart.
+        self.owners_planner()
+        self.pr_commit({"docs/straße.md": "PR\n"})
+        self.client.actual_base = self.main_commit({"docs/STRASSE.md": "main\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["main_moved"]["overlapping_files"], 1)
+        self.assertEqual(self.client.writes, [])
+
+    def test_a_dotless_i_and_an_i_overlap_as_a_file_system_that_upper_cases_holds_them(self):
+        # ı casefolds to itself but upper-cases to I: only the fold of the upper-cased path joins it with i and I.
+        self.owners_planner()
+        self.pr_commit({"docs/ı.md": "PR\n"})
+        for name, twin in [("lower", "docs/i.md"), ("upper", "docs/I.md")]:
+            with self.subTest(twin):
+                self.client = FakeClient(self)
+                self.client.actual_base = self.main_commit({twin: "main\n"})
+                self.output = self.output.with_name("dotless-" + name)
+                result = self.finish(automatic=True)
+                self.assertEqual(result["status"], "not_merged")
+                self.assertEqual(result["main_moved"]["overlapping_files"], 1)
+                self.assertEqual(self.client.writes, [])
+
+    def test_more_than_five_overlapping_files_are_named_with_a_count(self):
+        self.owners_planner()
+        self.pr_commit({f"docs/f{n}.md": "PR\n" for n in range(7)})
+        self.client.actual_base = self.main_commit({f"docs/f{n}.md": "main\n" for n in range(7)})
+        result = self.finish(automatic=True)
+        for n in range(5):
+            self.assertIn(f"docs/f{n}.md", result["error"])
+        self.assertIn("and 2 more", result["error"])
+        self.assertNotIn("docs/f5.md", result["error"])
+        self.assertEqual(result["main_moved"]["overlapping_files"], 7)
+
+    def test_main_is_compared_from_the_newest_main_the_head_contains(self):
+        # The PR took an earlier main with Update branch; its review named the older base.
+        m1 = self.main_commit({"docs/m1.md": "1\n"})
+        self.git("merge", "--no-edit", "-q", m1)
+        self.head = self.git("rev-parse", "HEAD")
+        self.tree = self.git("rev-parse", "HEAD^{tree}")
+        self.client = FakeClient(self)
+        self.client.actual_base = self.main_commit({"docs/m2.md": "2\n"}, parent=m1)
+        result = self.finish(automatic=True)
+        self.assertIs(result["main_moved"]["overlap"], False)
+        self.assertEqual((result["main_moved"]["main_files"], result["main_moved"]["pr_files"]), (1, 1))
+
+    def test_main_that_changed_other_files_is_clear_after_ci_naming_its_sha(self):
+        main = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "clear", result.get("error"))
+        self.assertEqual(self.client.writes, [])
+        self.assertEqual(result["pr_evidence"]["source_sha"], self.head)  # CI was verified first
+        self.assertIn(f"clear for main {main}", result["error"])
+        # The command, last so it copies whole, checks main is still at the sha it names, in this repository.
+        self.assertTrue(result["error"].endswith(
+            f': {{ test "$(gh api repos/owner/repo/git/ref/heads/main --jq .object.sha)" = {main} || '
+            f'{{ echo "main is no longer at {main}: run the helper again" >&2; false; }}; }} && '
+            f"gh pr merge 5 --repo owner/repo --squash --match-head-commit {self.head}"), result["error"])
+        self.assertEqual(result["main_moved"], dict(overlap=False, main_files=1, pr_files=1, overlapping_files=0,
+                                                    overlapping_components=0, clear=True))
+        self.assertIn("**clear**", (self.output / "merge.md").read_text())
+
+    def test_the_clear_command_checks_main_just_before_it_merges_and_says_why_it_stops(self):
+        main = "d" * 40
+        command = merger.clear_answer("owner/repo", 5, self.head, main).partition("else run the helper again: ")[2]
+        fake = Path(self.tmp.name) / "bin"
+        fake.mkdir()
+        # gh api prints main's sha, or fails when FAKE_MAIN is empty; gh pr merge records its arguments.
+        (fake / "gh").write_text('#!/bin/sh\nif [ "$1" = api ]; then [ -n "$FAKE_MAIN" ] || exit 1; echo "$FAKE_MAIN"; '
+                                 'else echo "$@" >"$MERGED"; fi\n')
+        (fake / "gh").chmod(0o755)
+        shells = [shell for shell in ["bash", "zsh"] if shutil.which(shell)]
+        self.assertIn("bash", shells)
+        for shell in shells:
+            for name, live in [("at the sha", main), ("moved", "e" * 40), ("unreadable", "")]:
+                with self.subTest(shell=shell, main=name):
+                    merged = Path(self.tmp.name) / f"merged-{shell}-{name}"
+                    done = subprocess.run([shell, "-c", command], capture_output=True, text=True, timeout=30,
+                                          env=dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}",
+                                                   FAKE_MAIN=live, MERGED=str(merged)))
+                    if live == main:
+                        self.assertEqual((done.returncode, done.stderr), (0, ""))
+                        # No --admin: GitHub enforces main's rules, review threads resolved among them, at the merge.
+                        self.assertEqual(merged.read_text(),
+                                         f"pr merge 5 --repo owner/repo --squash --match-head-commit {self.head}\n")
+                    else:
+                        self.assertNotEqual(done.returncode, 0)
+                        self.assertEqual(done.stderr, f"main is no longer at {main}: run the helper again\n")
+                        self.assertFalse(merged.exists())
+
+    def test_a_moved_main_gets_no_clear_unless_github_reports_the_pr_mergeable(self):
+        # Only clean clears: gh refuses to merge a PR behind main without --admin, which the clear command never adds.
+        main = self.main_commit({"docs/other.md": "x\n"})
+        cases = [(True, "behind", "true"), (True, "blocked", "true"), (True, "dirty", "true"), (True, "unstable", "true"),
+                 (True, "unknown", "true"), (True, "has_hooks", "true"), (False, "behind", "false"), (None, "clean", "null"),
+                 (True, None, "true"), (True, "Bad`state", "true")]
+        for mergeable, state, shown in cases:
+            with self.subTest(mergeable=mergeable, state=state):
+                self.client = FakeClient(self)
+                self.client.actual_base = main
+                self.client.pr.update(mergeable=mergeable, mergeable_state=state)
+                self.output = self.output.with_name(f"mergeable-{shown}-{state}")
+                result = self.finish(automatic=True)
+                self.assertEqual(result["status"], "not_merged")
+                expected = {None: "null", "Bad`state": "unreadable"}.get(state, state)
+                self.assertIn(f"GitHub reports mergeable_state {expected}, mergeable {shown}", result["error"])
+                self.assertTrue(result["error"].endswith("Run the helper again once GitHub reports it clean."))
+                self.assertNotIn("clear", result["error"])
+                self.assertEqual(result["pr_evidence"]["source_sha"], self.head)  # read at the final check, after CI
+                self.assertIs(result["main_moved"]["clear"], False)
+                self.assertEqual(self.client.writes, [])
+
+    def test_mergeability_at_the_final_check_is_read_fresh_on_a_moved_main(self):
+        self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        original = merger.preflight
+
+        def conflicted(*args, **kwargs):
+            if kwargs.get("ready"):
+                self.client.pr["mergeable_state"] = "dirty"
+            return original(*args, **kwargs)
+        self.patch(merger, "preflight", side_effect=conflicted)
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("mergeable_state dirty", result["error"])
+        self.assertEqual(self.client.writes, [])
+
+    def test_no_overlap_but_failed_or_missing_ci_is_refused_without_clear(self):
+        main = self.main_commit({"docs/other.md": "x\n"})
+        for name in ["failed", "missing"]:
+            with self.subTest(name):
+                self.client = FakeClient(self)
+                self.client.actual_base = main
+                if name == "failed":
+                    self.client.run["conclusion"] = "failure"
+                else:
+                    self.client.gate_jobs = []
+                self.output = self.output.with_name("no-ci-" + name)
+                result = self.finish(automatic=True)
+                self.assertEqual(result["status"], "not_merged")
+                self.assertNotIn("clear", result["error"])
+                self.assertIs(result["main_moved"]["clear"], False)
+                self.assertEqual(self.client.writes, [])
+
+    def move_main_at_the_final_check(self, files, parent):
+        original = merger.preflight
+
+        def moved(*args, **kwargs):
+            if kwargs.get("ready"):
+                self.client.actual_base = self.main_commit(files, parent=parent)
+            return original(*args, **kwargs)
+        self.patch(merger, "preflight", side_effect=moved)
+
+    def test_main_moving_onto_an_overlap_before_the_final_check_is_refused_naming_it(self):
+        m1 = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        self.move_main_at_the_final_check({"source.txt": "main\n"}, m1)
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("source.txt", result["error"])
+        self.assertIn("Update branch", result["error"])
+        self.assertNotIn("clear", result["error"])
+        self.assertGreater(self.client.run_list_reads, 0)
+        self.assertIs(result["main_moved"]["overlap"], True)
+        self.assertIs(result["main_moved"]["clear"], False)
+        self.assertEqual(self.client.writes, [])
+
+    def test_main_moving_again_without_overlap_is_clear_for_the_newest_main(self):
+        m1 = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        self.move_main_at_the_final_check({"docs/third.md": "y\n"}, m1)
+        result = self.finish(automatic=True)
+        m2 = self.client.actual_base
+        self.assertEqual(result["status"], "clear", result.get("error"))
+        self.assertIn(f"clear for main {m2}", result["error"])
+        self.assertNotIn(m1, result["error"])
+        self.assertEqual((result["main_moved"]["main_files"], result["main_moved"]["clear"]), (2, True))
+        self.assertEqual(self.client.writes, [])
+
+    def assert_reuse_refused_after_the_ci_wait(self, collected):
+        # main's planner verified the reuse against the main read at collection, not the one the merge would land on.
+        self.reused_receipt()
+        loader, _ = self.main_planner(lambda receipt: receipt["reused"])
+        self.client.actual_base = collected
+        self.move_main_at_the_final_check({"docs/third.md": "y\n"}, collected)
+        result = self.finish(automatic=True)
+        loader.assert_called_once_with(self.root, collected)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["error"], "main moved during the CI wait; run the helper again")
+        self.assertIs(result["main_moved"]["overlap"], False)
+        self.assertIs(result["main_moved"]["clear"], False)
+        self.assertEqual(self.client.writes, [])
+
+    def test_main_moving_again_during_the_ci_wait_refuses_reused_results_without_clear(self):
+        self.assert_reuse_refused_after_the_ci_wait(self.main_commit({"docs/other.md": "x\n"}))
+
+    def test_main_moving_first_during_the_ci_wait_refuses_reused_results_without_clear(self):
+        self.assert_reuse_refused_after_the_ci_wait(self.base)
+
+    def test_the_clear_answer_exits_4_and_every_other_refusal_keeps_not_merged_and_exits_1(self):
+        self.patch(merger.ci, "Client", side_effect=lambda *args: self.client)
+        self.patch(merger.Path, "cwd", return_value=self.root)
+        printed = self.patch(merger, "print", create=True)
+        main = self.main_commit({"docs/other.md": "x\n"})
+        overlapping = self.main_commit({"source.txt": "main\n"})
+
+        def run(name, actual_base, **client):
+            self.client = FakeClient(self)
+            self.client.required_gate, self.client.actual_base = True, actual_base
+            for key, value in client.items():
+                setattr(self.client, key, value)
+            self.output = self.output.with_name("main-" + name)
+            argv = ["merge-validated-pr.py", "5", "--reviewed-head", self.head, "--reviewed-base", self.base,
+                    "--merge", "--output", str(self.output)]
+            with mock.patch.object(merger.sys, "argv", argv):
+                code = merger.main()
+            return code, json.loads((self.output / "receipt.json").read_text())
+
+        code, result = run("clear", main)
+        self.assertEqual((code, result["status"]), (4, "clear"))
+        printed.assert_any_call(result["error"], file=merger.sys.stderr)
+        self.assertIn(f"--match-head-commit {self.head}", result["error"])
+        self.assertEqual(self.client.writes, [])
+        failed = dict(FakeClient(self).run, conclusion="failure")
+        for name, actual_base, client in [("overlap", overlapping, {}), ("failed-ci", main, dict(run=failed))]:
+            with self.subTest(name):
+                code, result = run(name, actual_base, **client)
+                self.assertEqual((code, result["status"]), (1, "not_merged"))
+                self.assertNotIn("clear", result["error"])
+                self.assertEqual(self.client.writes, [])
+
+    def test_a_mains_planner_that_cannot_count_components_leaves_them_unknown(self):
+        # A planner may predate owners(); the count is a measure, never the decision.
+        def broken(path):
+            raise KeyError(path)
+        for name, planner in [("no owners", types.SimpleNamespace()), ("owners fails", types.SimpleNamespace(owners=broken))]:
+            with self.subTest(name):
+                self.patch(merger.queue.planner, "main_planner", return_value=planner)
+                self.client = FakeClient(self)
+                self.client.actual_base = self.main_commit({"source.txt": "main\n"})
+                self.output = self.output.with_name("components-" + name.replace(" ", "-"))
+                result = self.finish(automatic=True)
+                self.assertEqual(result["status"], "not_merged")
+                self.assertIn("source.txt", result["error"])
+                self.assertIs(result["main_moved"]["overlap"], True)
+                self.assertIsNone(result["main_moved"]["overlapping_components"])
+                self.assertEqual(self.client.writes, [])
+
+    def assert_undecided(self, result, error):
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn(error, result["error"])
+        self.assertNotIn("clear", result["error"])
+        self.assertEqual((self.client.run_reads, self.client.run_list_reads, self.client.writes), (0, 0, []))
+
+    def test_a_malformed_main_ref_is_refused_before_git_reads_it(self):
+        main = self.main_commit({"docs/other.md": "x\n"})
+        cases = [("option", "--upload-pack=touch pwned", "commit", "refs/heads/main"),
+                 ("upper", "A" * 40, "commit", "refs/heads/main"), ("short", "abc", "commit", "refs/heads/main"),
+                 ("not-text", None, "commit", "refs/heads/main"), ("tag", "d" * 40, "tag", "refs/heads/main"),
+                 ("other-ref", main, "commit", "refs/heads/main-old")]  # a valid commit, of another branch
+        for name, sha, kind, ref in cases:
+            with self.subTest(name):
+                self.client = FakeClient(self)
+                self.client.actual_base, self.client.main_type, self.client.main_ref = sha, kind, ref
+                self.output = self.output.with_name("ref-" + name)
+                result = self.finish(automatic=True)
+                self.assert_undecided(result, "could not be read")
+                self.assertNotIn("main_moved", result)
+        self.assertFalse((self.root / "pwned").exists())
+
+    def test_main_missing_locally_is_fetched_from_origin_by_sha(self):
+        # The PM fetched origin/main, then main moved again: its commit is not in this clone yet.
+        origin = Path(self.tmp.name) / "origin.git"
+        subprocess.run(["git", "clone", "--bare", "-q", str(self.root), str(origin)], check=True, capture_output=True)
+        main = self.main_commit({"source.txt": "main\n"}, repo=origin)
+        subprocess.run(["git", "update-ref", "refs/heads/main", main], cwd=origin, check=True, capture_output=True)
+        self.git("remote", "add", "origin", str(origin))
+        self.client.actual_base = main
+
+        def here():
+            return subprocess.run(["git", "cat-file", "-e", f"{main}^{{commit}}"], cwd=self.root,
+                                  capture_output=True).returncode == 0
+        self.assertFalse(here())
+        result = self.finish(automatic=True)
+        self.assertTrue(here())
+        self.assertEqual(result["status"], "not_merged")
+        self.assertIn("source.txt", result["error"])
+        self.assertIs(result["main_moved"]["overlap"], True)
+
+    def test_main_is_fetched_by_sha_only_bounded_and_never_prompting(self):
+        main = "d" * 40
+        self.patch(merger, "has_commit", side_effect=[False, True])
+        popen = self.patch(merger.subprocess, "Popen")
+        fetch = popen.return_value.__enter__.return_value
+        fetch.wait.return_value = 0
+        self.assertTrue(merger.fetched(self.root, main))
+        popen.assert_called_once()
+        fetch.wait.assert_called_once_with(timeout=60)
+        args, kwargs = popen.call_args
+        self.assertEqual(args[0], ["git", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
+                                   "--no-auto-maintenance", "origin", main])
+        # A new session has no terminal, and neither git nor ssh has an askpass program to ask with.
+        self.assertEqual((kwargs["cwd"], kwargs["stdin"], kwargs.get("start_new_session")),
+                         (self.root, subprocess.DEVNULL, True))
+        self.assertEqual({name: kwargs["env"].get(name) for name in
+                          ["GIT_TERMINAL_PROMPT", "GCM_INTERACTIVE", "GIT_ASKPASS", "SSH_ASKPASS_REQUIRE"]},
+                         dict(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_ASKPASS="", SSH_ASKPASS_REQUIRE="never"))
+        fetch.wait.return_value = 128
+        self.patch(merger, "has_commit", side_effect=[False, True])
+        self.assertFalse(merger.fetched(self.root, main))
+
+    def fake_git_with_a_child(self):
+        """Puts a fake git first on PATH that starts a child, as git starts ssh. Returns a read of the pipe both hold
+        open: it reads to its end once both are gone."""
+        folder = Path(self.tmp.name)
+        fake, hold = folder / "bin", folder / "hold"
+        fake.mkdir()
+        (fake / "git").write_text('#!/bin/sh\nexec >"$HOLD"\nsleep 60 &\necho ready\nexec sleep 60\n')
+        (fake / "git").chmod(0o755)
+        os.mkfifo(hold)
+        reader = os.open(hold, os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, reader)
+        env = mock.patch.dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}", HOLD=str(hold))
+        env.start()
+        self.addCleanup(env.stop)
+
+        def read():
+            self.assertTrue(select.select([reader], [], [], 30)[0], "the fake git or its child still runs")
+            return os.read(reader, 64)
+        return read
+
+    def test_a_fetch_over_its_time_is_killed_with_every_process_it_started(self):
+        # A helper git starts (ssh, a credential helper) shares its process group; killing git alone would leave it.
+        read = self.fake_git_with_a_child()
+        ready = []
+
+        class Started(subprocess.Popen):
+            def wait(self, timeout=None):
+                if timeout is not None:  # the bounded wait starts once the fake git has started its child
+                    ready.append(read())
+                return super().wait(timeout)
+        self.patch(merger.subprocess, "Popen", new=Started)
+        self.patch(merger, "FETCH_SECONDS", new=0.2)
+        self.patch(merger, "has_commit", return_value=False)
+        self.assertFalse(merger.fetched(self.root, "d" * 40))
+        self.assertEqual(ready, [b"ready\n"])
+        self.assertEqual(read(), b"")  # the pipe's end: no process the fetch started is left
+
+    def test_a_fetch_interrupted_while_it_runs_is_killed_with_every_process_it_started(self):
+        # In its own session the fetch never gets the terminal's Ctrl-C, and Popen's exit waits for it only briefly.
+        read = self.fake_git_with_a_child()
+        ready = []
+
+        class Interrupted(subprocess.Popen):
+            def wait(self, timeout=None):
+                if timeout is not None:  # Ctrl-C once the fake git has started its child
+                    ready.append(read())
+                    raise KeyboardInterrupt
+                return super().wait(timeout)
+        self.patch(merger.subprocess, "Popen", new=Interrupted)
+        self.patch(merger, "has_commit", return_value=False)
+        with self.assertRaises(KeyboardInterrupt):
+            merger.fetched(self.root, "d" * 40)
+        self.assertEqual(ready, [b"ready\n"])
+        self.assertEqual(read(), b"")  # the pipe's end: no process the fetch started is left
+
+    def test_a_fetch_whose_group_cannot_be_killed_keeps_the_ctrl_c(self):
+        # On macOS, killpg of a group left with only zombies raises PermissionError: Ctrl-C must still stop the helper.
+        popen = self.patch(merger.subprocess, "Popen")
+        popen.return_value.__exit__.return_value = False
+        fetch = popen.return_value.__enter__.return_value
+        fetch.returncode, fetch.wait.side_effect = None, KeyboardInterrupt
+        killpg = self.patch(merger.os, "killpg", side_effect=PermissionError)
+        self.patch(merger, "has_commit", return_value=False)
+        with self.assertRaises(KeyboardInterrupt):
+            merger.fetched(self.root, "d" * 40)
+        killpg.assert_called_once_with(fetch.pid, signal.SIGKILL)
+
+    def test_main_the_helper_cannot_read_or_that_was_rewritten_is_refused_without_clear(self):
+        moved = lambda: self.main_commit({"docs/other.md": "x\n"})
+        cases = [("unreadable", lambda: "d" * 40, None, "could not be read; no direct path. Run the helper again."),
+                 ("rewritten", lambda: self.git("commit-tree", self.tree, "-m", "rewritten"), None, "no longer contains"),
+                 # The file lists cannot be read: git fails.
+                 ("git-fails", moved, subprocess.CalledProcessError(128, ["git", "diff"]), "could not be compared")]
+        for name, main, failure, error in cases:
+            with self.subTest(name):
+                self.client = FakeClient(self)
+                self.client.actual_base = main()
+                self.output = self.output.with_name("undecided-" + name)
+                with mock.patch.object(merger.queue.planner, "changed_paths", side_effect=failure,
+                                       wraps=merger.queue.planner.changed_paths):
+                    result = self.finish(automatic=True)
+                self.assert_undecided(result, error)
+                self.assertTrue(result["error"].startswith("main moved since review"))
+                self.assertEqual(result["main_moved"], {"overlap": None, "clear": False})
+
+    def test_a_criss_cross_history_with_two_merge_bases_is_refused_without_clear(self):
+        # The PR merged main's a1 while main merged the PR's b1: no single newest main the head contains.
+        self.pr_commit({"docs/b.md": "b\n"})
+        b1 = self.head
+        a1 = self.main_commit({"docs/a.md": "a\n"})
+        self.git("merge", "--no-edit", "-q", a1)
+        self.head = self.git("rev-parse", "HEAD")
+        self.tree = self.git("rev-parse", "HEAD^{tree}")
+        self.client = FakeClient(self)
+        self.client.actual_base = self.git("commit-tree", self.tree, "-p", a1, "-p", b1, "-m", "main merges the PR")
+        self.assertEqual(len(self.git("merge-base", "--all", self.head, self.client.actual_base).split()), 2)
+        result = self.finish(automatic=True)
+        self.assert_undecided(result, "more than one merge base")
+        self.assertTrue(result["error"].startswith("main moved since review"))
+        self.assertEqual(result["main_moved"], {"overlap": None, "clear": False})
+
+    def test_a_file_list_over_the_bound_is_refused_without_clear(self):
+        self.patch(merger, "FILES_MAX", new=1)
+        cases = [("main", {}, {"docs/a.md": "a\n", "docs/b.md": "b\n"}), ("pr", {"docs/a.md": "a\n"}, {"docs/c.md": "c\n"})]
+        for name, pr, main in cases:
+            with self.subTest(name):
+                if pr:
+                    self.pr_commit(pr)
+                self.client = FakeClient(self)
+                self.client.actual_base = self.main_commit(main)
+                self.output = self.output.with_name("bound-" + name)
+                result = self.finish(automatic=True)
+                self.assert_undecided(result, "over 1 files")
+                self.assertTrue(result["error"].startswith("main moved since review"))
+                self.assertEqual(result["main_moved"], {"overlap": None, "clear": False})
 
     def test_untracked_work_or_different_local_head_cannot_merge(self):
         (self.root / "unreviewed.txt").write_text("change\n")
@@ -387,17 +1001,33 @@ class MergeTests(unittest.TestCase):
 
         def moved(*args, **kwargs):
             if kwargs.get("ready"):
-                self.client.actual_base = self.head
+                self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
             return original(*args, **kwargs)
 
         self.patch(merger, "preflight", side_effect=moved)
-        result = self.finish()
-        self.assertEqual(result["status"], "not_merged")
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "clear")
         self.assertIn("main moved", result["error"])
+        self.assertIn(f"clear for main {self.client.actual_base}", result["error"])
+        self.assertEqual(self.client.writes, [])
+
+    def test_a_reviewed_source_that_changed_on_a_moved_main_is_refused_without_clear(self):
+        self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
+        original = merger.preflight
+
+        def changed(*args, **kwargs):
+            if kwargs.get("ready"):
+                self.client.pr["html_url"] = "https://github.com/owner/repo/pull/6"
+            return original(*args, **kwargs)
+        self.patch(merger, "preflight", side_effect=changed)
+        result = self.finish(automatic=True)
+        self.assertEqual(result["status"], "not_merged")
+        self.assertEqual(result["error"], "reviewed source changed before merge")
+        self.assertIs(result["main_moved"]["clear"], False)
         self.assertEqual(self.client.writes, [])
 
     def test_unknown_or_blocked_github_mergeability_never_bypasses_rules(self):
-        for state in ["unknown", "blocked", "unstable", "dirty"]:
+        for state in ["unknown", "blocked", "unstable", "dirty", "behind"]:
             self.output = Path(self.tmp.name) / state
             self.client.pr["mergeable_state"] = state
             result = self.finish()
@@ -444,11 +1074,91 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(self.client.writes, [])
 
 
+class MakeTargetTests(unittest.TestCase):
+    """make merge-pr runs only the reviewed source: no module a PR adds beside it, no bytecode a PR commits."""
+
+    def merge_pr(self, plant, args="--help"):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as folder:
+            copy, temporary = Path(folder) / "clone", Path(folder) / "tmp"
+            temporary.mkdir()
+            shutil.copytree(root / "scripts", copy / "scripts", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+            shutil.copy(root / "Makefile", copy)
+            plant(copy / "scripts")
+            # A folder's mtime changes when an entry is made or removed in it: the bytecode folder was made here.
+            os.utime(temporary, (1_000_000_000, 1_000_000_000))
+            done = subprocess.run(["make", "--no-print-directory", "merge-pr", f"ARGS={args}"], cwd=copy, timeout=60,
+                                  env=dict(os.environ, TMPDIR=str(temporary)), capture_output=True, text=True)
+            self.assertNotEqual(temporary.stat().st_mtime, 1_000_000_000)
+            self.assertEqual(list(temporary.iterdir()), [])  # the bytecode folder is removed, pass or fail
+        return done
+
+    def test_a_newer_makefile_source_never_remakes_the_makefile(self):
+        # make never remakes the Makefile: its built-in rules would, from a newer Makefile.sh (or an SCCS or RCS
+        # file where get or co exists), and then run the planted recipe.
+        def plant(scripts):
+            planted = scripts.parent / "Makefile.sh"
+            planted.write_text("merge-pr:\n\t@echo planted recipe ran\n")
+            os.utime(scripts.parent / "Makefile", (1_000_000_000, 1_000_000_000))
+            os.utime(planted, (1_100_000_000, 1_100_000_000))
+        done = self.merge_pr(plant)
+        self.assertNotIn("planted recipe ran", done.stdout)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("usage: merge-validated-pr.py", done.stdout)
+
+    def test_a_module_beside_the_helper_never_shadows_a_standard_one(self):
+        def plant(scripts):
+            (scripts / "json.py").write_text("print('planted json ran')\nraise SystemExit(7)\n")
+        done = self.merge_pr(plant)
+        self.assertNotIn("planted json ran", done.stdout)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("usage: merge-validated-pr.py", done.stdout)
+
+    def test_committed_bytecode_never_runs_in_place_of_the_reviewed_source(self):
+        tag = subprocess.check_output(["python3", "-I", "-c", "import sys; print(sys.implementation.cache_tag)"],
+                                      text=True, timeout=30).strip()
+
+        def plant(scripts):
+            source = scripts.parent / "planted.py"
+            source.write_text("print('planted bytecode ran')\nraise SystemExit(8)\n")
+            py_compile.compile(str(source), cfile=str(scripts / "__pycache__" / f"record-ci-validation.{tag}.pyc"),
+                               invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH, doraise=True)
+        done = self.merge_pr(plant)
+        self.assertNotIn("planted bytecode ran", done.stdout)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_an_interrupted_target_leaves_no_bytecode_folder(self):
+        # Ctrl-C signals the whole foreground group: make, its shell and the helper.
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as folder:
+            temporary, fake = Path(folder) / "tmp", Path(folder) / "bin"
+            temporary.mkdir()
+            fake.mkdir()
+            shutil.copy(root / "Makefile", folder)
+            (fake / "python3").write_text("#!/bin/sh\necho started\nexec sleep 60\n")
+            (fake / "python3").chmod(0o755)
+            env = dict(os.environ, TMPDIR=str(temporary), PATH=f"{fake}{os.pathsep}{os.environ['PATH']}")
+            with subprocess.Popen(["make", "--no-print-directory", "merge-pr"], cwd=folder, env=env, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as make:
+                self.assertIn("started\n", iter(make.stdout.readline, ""))  # read past the recipe make prints
+                self.assertEqual(len(list(temporary.iterdir())), 1)
+                os.killpg(make.pid, signal.SIGINT)
+                make.communicate(timeout=30)
+            self.assertNotEqual(make.returncode, 0)
+            self.assertEqual(list(temporary.iterdir()), [])
+
+    def test_the_helpers_failure_still_fails_the_target(self):
+        done = self.merge_pr(lambda scripts: None, args="0 --reviewed-head x --reviewed-base y")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("supply positive IDs", done.stderr)
+        self.assertIn("Error 2", done.stderr)
+
+
 class FakeClient:
     repository = "owner/repo"
 
     def __init__(self, fixture):
-        self.fixture, self.actual_base = fixture, fixture.base
+        self.fixture, self.actual_base, self.main_type, self.main_ref = fixture, fixture.base, "commit", "refs/heads/main"
         self.deadline, self.run_reads = 0, 0
         self.writes, self.behavior = [], "success"
         self.merged_sha, self.merged_tree = "c" * 40, fixture.tree
@@ -482,7 +1192,7 @@ class FakeClient:
         if path == "pulls/5":
             return copy.deepcopy(self.pr)
         if path == "git/ref/heads/main":
-            return dict(ref="refs/heads/main", object=dict(type="commit", sha=self.actual_base))
+            return dict(ref=self.main_ref, object=dict(type=self.main_type, sha=self.actual_base))
         if path == "actions/runs/123":
             self.run_reads += 1
             return copy.deepcopy(self.run)

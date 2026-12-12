@@ -13,8 +13,9 @@ validate:
 
 ## merge-pr: wait for required CI and verify an already-reviewed PR; add --merge to squash it.
 ## See docs/validation-and-release.md for reviewed source arguments and non-CI checks.
+## -I: a PR's scripts/json.py cannot shadow a standard module; a fresh bytecode folder: a committed .pyc never runs.
 merge-pr:
-	python3 scripts/merge-validated-pr.py $(ARGS)
+	cache=$$(mktemp -d "$${TMPDIR:-/tmp}/merge-pr.XXXXXX") && trap 'rm -rf "$$cache"' EXIT INT TERM HUP && python3 -I -X pycache_prefix="$$cache" scripts/merge-validated-pr.py $(ARGS)
 
 ## desktop-test: bounded VM tests, host-sized workers and recorded startup recovery.
 ## ARGS="test/affected_test.dart --workers 2"; omit paths for the full VM suite.
@@ -135,3 +136,8 @@ upload-max:
 ## parsing, and a test that needed hardware attached is a test nobody runs.
 device-test:
 	bash devices/harness-device/firmware/test/run.sh
+
+# make never remakes this file: its built-in rules would, from a newer Makefile.sh, SCCS or RCS file a PR adds, and then
+# run that file's recipe in place of the reviewed one. Last, so it never becomes the default target.
+Makefile: ;
+.SUFFIXES:

@@ -55,18 +55,24 @@ bell. A leader reads them at once through its GitHub watch, on a ring, or at its
   commands: the label still on and no `hold`, `ci/required` green on the head, mergeable with no conflict and no
   unresolved review conversation (a PR still `UNKNOWN` goes last; still so, to the next batch), the evidence and
   local-check receipts in the body, and the change (`gh pr diff <PR>`) what its approved issue asks; one that changes
-  the merge helper or planner also has the two security reviews
-  [the validation doc](../validation-and-release.md#reuse-after-update-branch) asks, since `make merge-pr` runs the PR's
-  own copy. In the clean clone, `git fetch origin main pull/<PR>/head` and `git checkout --detach <head SHA>`
-  (`make merge-pr` runs at the reviewed head), then
+  a file `make merge-pr` runs (the [validation doc](../validation-and-release.md#reuse-after-update-branch) lists them)
+  also has the two security reviews it asks, since `make merge-pr` runs the PR's own copy. In the clean clone,
+  `git fetch origin main pull/<PR>/head` and `git checkout --detach <head SHA>` (`make merge-pr` runs at the reviewed
+  head); `git status --porcelain` then prints nothing, else a case twin overwrote a file: refuse and tell the user. Then
   `make merge-pr ARGS="<PR> --reviewed-head <head SHA> --reviewed-base <base SHA> --merge"`, the base SHA being
-  `git merge-base origin/main <head SHA>`. If it refuses only because `main` moved ("main moved since review", as it
-  does whenever `main` has commits the branch lacks, such as the batch's earlier merges), merge with
-  `gh pr merge <PR> --squash --admin --match-head-commit <head SHA>`: the checks just made are AGENTS.md's conditions.
-  No branch update and no CI wait between merges.
+  `git merge-base origin/main <head SHA>`. If it refuses only because `main` moved (as it does whenever `main` has
+  commits the branch lacks, such as the batch's earlier merges) and answers `clear` (status line `clear: <path>`) for
+  main's current commit, merge with the command its answer gives: it checks `main` just before it merges with
+  `gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head SHA>`. The checks just made
+  are AGENTS.md's conditions. Never add `--admin`; if `gh pr merge` refuses, run the helper again. If `main` moved
+  again first, the command stops and says so: run the helper again. When it names files `main` changed too:
+  `gh pr update-branch <PR>`, keep `ready-to-merge`, and merge it in a later batch once `ci/required` is green on the
+  new head; it goes back to the builder only if the update conflicts or the rerun goes red. No branch update and no CI
+  wait between merges otherwise.
   - A PR that conflicts once an earlier one lands: swap `ready-to-merge` for `needs-rebase` and comment why. One that
     fails another check of phase 6 or does not do what its issue approved: swap it for `changes-requested`, with a
-    comment saying what. Any other refusal: take the label off, comment its words, and tell the user. Ring the leader
+    comment saying what. A refusal that says to run the helper again: run it once more; refused the same way, it is
+    any other refusal. Any other refusal: take the label off, comment its words, and tell the user. Ring the leader
     of each PR sent back. The rest of the batch goes on.
   - After the batch: one summary line in its own chat, rung to `all` when the batch took a PR. It releases and deploys
     only on the user's word, through the make targets the validation doc names, and comments the version on the issue

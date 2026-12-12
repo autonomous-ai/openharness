@@ -42,10 +42,13 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   run link. The account runs at most 20 jobs at once, 5 on macOS: never several heavy workflows together.
 - Merge by hand with `make merge-pr ARGS="N --reviewed-head SHA --reviewed-base SHA --merge"`. No `--queue`, no
   `--run/--scope`. Never replay an uncertain merge; inspect the PR. If `make merge-pr` refuses only because `main`
-  moved, and the required checks are green on the head and GitHub shows the PR mergeable with no conflict and
-  no unresolved review conversation, merge with `gh pr merge <PR> --squash --admin --match-head-commit <head>`.
-  On a conflict, integrate `main`, review the combined change, rerun only the affected checks, and finish the
-  authorized merge without asking again.
+  moved and says the direct path is clear for main's current commit (status line `clear: <path>`), and the required
+  checks are green on the head and GitHub shows the PR mergeable with no conflict and no unresolved review
+  conversation, merge with the command its answer gives: it checks `main` just before it merges with
+  `gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head>`. Never add `--admin`; if `gh pr merge`
+  refuses, run the helper again. If it names files `main` changed
+  too, **Update branch**: CI reruns the affected checks. On a conflict, integrate `main`, review the combined change, rerun only the
+  affected checks, and finish the authorized merge without asking again.
 - Once required checks pass, do the authorized merge or release without another validation cycle, then verify the
   published versions and checksums. A release failure is a code failure: fix it and cut the next version; never move a
   published tag.
@@ -189,8 +192,8 @@ A component's result is reused only when all of these hold; otherwise it runs as
 
 The `ci/required` receipt lists each reused component with its run id, attempt, link,
 tested commit and tree, and the reason. The run summary also says why each other
-component ran again. `make merge-pr` loads the planner from main's tree, the reviewed
-base, and uses it to re-derive every reuse from Git and from the runs it names. In the
+component ran again. `make merge-pr` loads the planner from main's tree (main's current
+commit, which contains the reviewed base), and uses it to re-derive every reuse from Git and from the runs it names. In the
 reviewed checkout it also scans the reused component's sources for reads `DEPENDS` is
 missing: relative paths (`../backend/...`) and quoted paths from the repository root
 (`ROOT / 'cli/src/cable/serial.ts'`), outside comments. A path that could name a file inside
@@ -201,10 +204,14 @@ run by hand) are listed with a reason in `NOT_READS`; a path built from parts mu
 declared by hand. It refuses to merge on any mismatch, or when main's copy cannot verify reuse.
 To run everything again, push a commit to the PR.
 
-`make merge-pr` itself runs from the PR checkout. Any change to the merge helper or the
-planner (`scripts/merge-validated-pr.py`, `scripts/queue-validated-pr.py`,
-`scripts/ci-plan.py`, `scripts/record-ci-validation.py`, `scripts/local-checks.py`) needs two independent
-security reviews before it merges.
+`make merge-pr` itself runs from the PR checkout, and its `clear` answer gives the merge
+command. A change to one of these files, in any letter case (on a case-insensitive
+checkout an added `scripts/Merge-validated-pr.py` or `MAKEFILE` overwrites the reviewed
+file), needs two independent security reviews before it merges: the root makefiles
+`Makefile`, `GNUmakefile` and `makefile` (`Makefile: ;` stops make from remaking
+`Makefile` from any other file), and the five scripts `make merge-pr` loads,
+`scripts/merge-validated-pr.py`, `queue-validated-pr.py`, `record-ci-validation.py`,
+`ci-plan.py` and `local-checks.py`.
 
 The `plan` and `ci/required` jobs run `scripts/ci-plan.py` from the PR head. A branch
 created before #991 still carries the old planner, which expects removed jobs and
@@ -719,11 +726,34 @@ actually enforces a queue, the helper detects its rule and uses it, verifying th
 merged tree against successful candidate CI. Explicit `--queue` is only for an
 intentionally configured queue, such as a disposable integration trial.
 
-If the helper refuses only because `main` moved ("main moved since review; inspect
-the new source before merging"), and the required checks are green on the head and
-GitHub shows the PR mergeable with no conflict and
-no unresolved review conversation, merge with
-`gh pr merge <PR> --squash --admin --match-head-commit <head>`. On a conflict,
+If `main` moved since the reviewed base, the helper compares the files main's new
+commits changed with the files the PR changed, both from the newest `main` the head
+contains (their merge base). A file changed on both sides, a deletion on one
+counting, refuses at once, before the CI wait: the helper names the files, and the
+way on is **Update branch**, whose CI reruns the affected checks and reuses the rest
+([Reuse after Update branch](#reuse-after-update-branch)). With none, it still waits
+for and verifies CI, reads `main` and the PR's mergeability again and only then
+answers `clear` for the `main` commit it names (the status line `clear: <path>`, and
+`status` in the receipt); it makes no merge itself. GitHub must report the PR `clean`.
+Then run the command the answer gives: it checks `main` just before it merges with
+`gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head>`, though
+`main` can still move in the second between, since GitHub's merge takes no base sha. `main` has
+no up-to-date rule, so the merge needs no bypass, and GitHub enforces main's rules, an
+unresolved review conversation among them, at the merge. Never add `--admin`; if
+`gh pr merge` refuses, run the helper again. If `main` moved or cannot be
+read, the command prints "main is no longer at <sha>: run the helper again" and merges
+nothing. A rewritten `main`, a `main` commit it cannot read or compare, more than one
+merge base, or over 5,000 changed files on either side gets no `clear`; so does a
+`main` that moved during the CI wait when CI reused results, since main's planner
+checked them against the earlier `main`, and any moved `main` under legacy
+`--run/--scope` evidence ("main moved; use automatic CI"). Paths equal under Unicode's
+canonical caseless match (case, `ß` and `ss`, normal forms), or whose upper cases are
+(a dotless `ı` and `i`), count as one file. Only
+files are compared, not what imports them: a move that changed only shared inputs,
+`.github/`, `scripts/`, lockfiles, the root make files or the root Git files (`.gitattributes`,
+`.gitignore`, `.gitmodules`), still clears unless the PR changed the same file. A
+directory that `main` renamed, where the PR added a new file, has no overlapping path:
+that relies on GitHub reporting a conflict. On a conflict,
 integrate `main`, review the combined change, then supply the updated reviewed
 head/base. Reuse validation only for unchanged inputs; rerun only the checks the
 integration affects. This is routine handling of concurrent merges: continue the

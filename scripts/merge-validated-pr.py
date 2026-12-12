@@ -5,14 +5,18 @@ The caller selects required checks and completes code/native review first.
 Only --merge writes to GitHub; this command never publishes a product release.
 """
 import argparse
+import contextlib
 from datetime import datetime, timezone
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import time
+import unicodedata
 
 spec = importlib.util.spec_from_file_location("ci_evidence", Path(__file__).with_name("record-ci-validation.py"))
 ci = importlib.util.module_from_spec(spec)
@@ -27,7 +31,15 @@ def git(root, *args):
     return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.PIPE, timeout=15, text=True).strip()
 
 
+def reported(value):
+    """A value GitHub reports, as a refusal shows it: a plain word, or "unreadable"."""
+    if value is None or isinstance(value, bool):
+        return json.dumps(value)
+    return value if isinstance(value, str) and re.fullmatch(r"[a-z_]{1,32}", value) else "unreadable"
+
+
 def preflight(client, root, number, head, base, ready=False):
+    """The reviewed source, and live main's sha: when main moved, finish compares it with the PR."""
     pr = client.api(f"pulls/{number}")
     if (pr.get("number") != number or pr.get("state") != "open" or pr.get("draft") is not False
             or pr.get("merged") is not False or pr.get("head", {}).get("sha") != head
@@ -36,16 +48,129 @@ def preflight(client, root, number, head, base, ready=False):
         raise ValueError("PR is not the open, reviewed head targeting this repository's main")
     # PR base.sha can lag a new main commit. Read the actual ref, not its snapshot.
     ref = client.api("git/ref/heads/main")
+    main = ref.get("object", {}).get("sha")
+    # main's sha becomes a git argument: only a full lowercase sha, so no value from GitHub reads as an option.
     if (ref.get("ref") != "refs/heads/main" or ref.get("object", {}).get("type") != "commit"
-            or ref["object"].get("sha") != base):
-        raise ValueError("main moved since review; inspect the new source before merging")
+            or not isinstance(main, str) or not re.fullmatch(r"[0-9a-f]{40}", main)):
+        raise ValueError("main could not be read from GitHub; no direct path. Run the helper again.")
     if git(root, "rev-parse", "HEAD") != head or git(root, "status", "--porcelain", "--untracked-files=normal"):
         raise ValueError("the local checkout must remain clean at the reviewed head")
     git(root, "merge-base", "--is-ancestor", base, head)
+    # No merge unless GitHub reports the PR clean at the final check, after CI: while CI runs it reports the PR blocked.
+    # Not "behind" either: gh refuses to merge a PR behind main without --admin, which the clear command never adds.
     if ready and (pr.get("mergeable") is not True or pr.get("mergeable_state") != "clean"):
-        raise ValueError("GitHub does not report this PR ready to merge; no rules are bypassed")
+        if main == base:
+            raise ValueError("GitHub does not report this PR ready to merge; no rules are bypassed")
+        raise ValueError(f"main moved since review and GitHub reports mergeable_state {reported(pr.get('mergeable_state'))}, "
+                         f"mergeable {reported(pr.get('mergeable'))}; no direct path. Run the helper again once "
+                         "GitHub reports it clean.")
     return {"head": head, "base": base, "tree": git(root, "rev-parse", f"{head}^{{tree}}"),
-            "url": pr["html_url"]}
+            "url": pr["html_url"]}, main
+
+
+SHOWN_PATHS = 5
+FILES_MAX = 5000
+FETCH_SECONDS = 60
+
+
+def has_commit(root, sha):
+    return subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=root, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, timeout=15).returncode == 0
+
+
+def fetched(root, main):
+    """Whether main's commit is here, fetched from origin by its sha when missing: main may have moved after the
+    clone last fetched. main is a validated sha, so it cannot read as an option."""
+    if has_commit(root, main):
+        return True
+    # No prompt: no git or credential manager prompt, no askpass program for git or ssh, and in a new session no
+    # terminal for ssh to ask on.
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_ASKPASS="", SSH_ASKPASS_REQUIRE="never")
+    try:
+        with subprocess.Popen(["git", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance",
+                               "origin", main], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, env=env, start_new_session=True) as fetch:
+            try:
+                if fetch.wait(timeout=FETCH_SECONDS) != 0:
+                    return False
+            except subprocess.TimeoutExpired:
+                return False
+            finally:
+                # What git started (ssh, a credential helper) is in its new process group: kill them all, not git alone.
+                # Also on Ctrl-C or any other error: in its own session the fetch never gets the terminal's Ctrl-C.
+                # On macOS a group left with only zombies refuses the kill with EPERM; that must not replace the error.
+                if fetch.returncode is None:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.killpg(fetch.pid, signal.SIGKILL)
+    except (subprocess.SubprocessError, OSError):
+        return False
+    return has_commit(root, main)
+
+
+def fold(path):
+    # Unicode's canonical caseless match: casefold can undo a normal form, so normalize before and after.
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", path).casefold())
+
+
+def compare_with_main(root, head, base, main):
+    """The files main's new commits and the PR both changed, each side from the newest main the head contains.
+
+    Returns counts for the receipt (never a path) and the sorted overlapping paths. Raises ValueError, never "clear",
+    when it cannot decide.
+    """
+    try:
+        if not fetched(root, main):
+            raise ValueError(f"main moved since review and its commit {main} could not be read; no direct path. "
+                             "Run the helper again.")
+        if not queue.planner.is_ancestor(root, base, main):
+            raise ValueError("main moved since review and no longer contains the reviewed main; no direct path. "
+                             "A person looks.")
+        bases = git(root, "merge-base", "--all", head, main).split()
+        if len(bases) != 1:
+            raise ValueError("main moved since review and has more than one merge base with this PR; no direct path. "
+                             "A person looks.")
+        merge_base = bases[0]
+        main_files = queue.planner.changed_paths(root, merge_base, main)
+        pr_files = queue.planner.changed_paths(root, merge_base, head)
+    except (subprocess.SubprocessError, OSError):
+        raise ValueError("main moved since review and could not be compared with this PR; no direct path. "
+                         "Run the helper again.") from None
+    if max(len(main_files), len(pr_files)) > FILES_MAX:
+        raise ValueError(f"main moved since review and the change is over {FILES_MAX} files; no direct path. "
+                         "Update branch, then CI reruns the affected checks.")
+    # A case-insensitive or normalizing file system holds paths that differ only so as one file: they overlap too. Some
+    # compare by simple upper case, where a dotless i is I, so the folds of the upper-cased paths are compared as well.
+    plain, upper = {fold(path) for path in main_files}, {fold(path.upper()) for path in main_files}
+    overlap = sorted(path for path in pr_files if fold(path) in plain or fold(path.upper()) in upper)
+    components = 0
+    if overlap:
+        try:
+            # main's planner, from main's live commit as for reuse: no code from the PR runs.
+            components = len(set().union(*map(queue.planner.main_planner(root, main).owners, overlap)))
+        except Exception:  # An older planner may lack owners(); the count is a measure, never the decision.
+            components = None
+    return dict(overlap=bool(overlap), main_files=len(main_files), pr_files=len(pr_files),
+                overlapping_files=len(overlap), overlapping_components=components), overlap
+
+
+def overlap_refusal(paths):
+    names = ", ".join(map(queue.planner.shown, paths[:SHOWN_PATHS]))
+    if len(paths) > SHOWN_PATHS:
+        names += f" and {len(paths) - SHOWN_PATHS} more"
+    return (f"main moved since review and changed {len(paths)} file{'s' if len(paths) > 1 else ''} this PR changed: "
+            f"{names}. Update branch, then CI reruns the affected checks.")
+
+
+def clear_answer(repository, number, head, main):
+    # The command checks main first: the answer holds only for that commit, and it says why it stops when main moved or
+    # cannot be read. Every value in it was validated; it pastes the same into bash and zsh. No --admin: GitHub
+    # enforces main's rules, review threads resolved among them, at the merge.
+    command = (f'{{ test "$(gh api repos/{repository}/git/ref/heads/main --jq .object.sha)" = {main} || '
+               f'{{ echo "main is no longer at {main}: run the helper again" >&2; false; }}; }} && '
+               f"gh pr merge {number} --repo {repository} --squash --match-head-commit {head}")
+    return (f"main moved since review; the direct path is clear for main {main}: no file changed on both sides, CI is "
+            "verified and GitHub reports the PR mergeable. Run this; it checks main just before it merges, "
+            f"else run the helper again: {command}")
 
 
 HARNESS_NAME, HARNESS_EMAIL = "Harness by Autonomous", "noreply@autonomous.ai"
@@ -160,9 +285,22 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             detail.update(finished_at=ci.utc_now(), duration_seconds=round(time.monotonic() - started, 3))
             save()
 
+    def checked(ready):
+        source, main = preflight(client, root, number, head, base, ready=ready)
+        if main != base and not automatic:
+            raise ValueError("main moved; use automatic CI")  # only automatic PR CI may lead to a clear
+        if main != base:
+            record["main_moved"] = {"overlap": None, "clear": False}
+            counts, paths = compare_with_main(root, head, base, main)
+            record["main_moved"].update(counts)
+            if paths:
+                raise ValueError(overlap_refusal(paths))
+        return source, main
+
     try:
         client.deadline = time.monotonic() + timeout
-        record["reviewed_source"] = phase("preflight", lambda: preflight(client, root, number, head, base))
+        # An overlap with a moved main refuses here, before any CI wait.
+        record["reviewed_source"], main = phase("preflight", lambda: checked(False))
         if automatic:
             run = phase("find_automatic_ci", lambda: queue.pr_run(client, head))
             record["run_id"] = run_id = run["id"]
@@ -172,7 +310,7 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
         evidence_dir = output / "ci"
         evidence_dir.mkdir()
         if automatic:
-            evidence = phase("collection", lambda: queue.gate_evidence(client, observed, evidence_dir, root, base))
+            evidence = phase("collection", lambda: queue.gate_evidence(client, observed, evidence_dir, root, base, main))
             record["pr_evidence"] = evidence
             if (evidence["source_sha"] != head
                     or evidence["source_tree"] != record["reviewed_source"]["tree"]):
@@ -189,8 +327,17 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             if evidence["status"] != "passed":
                 raise ValueError("CI evidence requires source review; no merge requested")
             tested_tree = evidence["source"]["tested_tree"]
-        if phase("final_source_check", lambda: preflight(client, root, number, head, base, ready=True)) != record["reviewed_source"]:
+        source, final_main = phase("final_source_check", lambda: checked(True))
+        if source != record["reviewed_source"]:
             raise ValueError("reviewed source changed before merge")
+        # main's planner verified reused results against the main read at collection, not the one the merge lands on.
+        if final_main != main and evidence.get("reused"):
+            raise ValueError("main moved during the CI wait; run the helper again")
+        main = final_main
+        if main != base:
+            # An overlap already refused inside checked(True); the person merges with a command that checks main first.
+            record["main_moved"]["clear"] = True
+            raise ValueError(clear_answer(client.repository, number, head, main))
         record["status"] = "ready"
         save()
         if merge:
@@ -216,7 +363,8 @@ def finish(client, root, number, run_id, scope, head, base, output, *, merge=Fal
             record["status"] = "merged" if record["merge"]["same_reviewed_tree"] else "merged_source_review_required"
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError, ci.zipfile.BadZipFile) as error:
         record["error"] = str(error)
-        record["status"] = "merge_not_confirmed" if "merge_requested_at" in record else "not_merged"
+        record["status"] = ("merge_not_confirmed" if "merge_requested_at" in record
+                            else "clear" if record.get("main_moved", {}).get("clear") else "not_merged")
     record["finished_at"] = ci.utc_now()
     save()
     lines = [f"PR #{number}: **{record['status']}**.",
@@ -277,7 +425,8 @@ def main():
     print(f"{record['status']}: {output / 'merge.md'}")
     if "error" in record:
         print(record["error"], file=sys.stderr)
-    return {"merged": 0, "ready": 0, "ready_for_queue": 0, "merged_source_review_required": 3}.get(record["status"], 1)
+    return {"merged": 0, "ready": 0, "ready_for_queue": 0, "merged_source_review_required": 3,
+            "clear": 4}.get(record["status"], 1)
 
 
 if __name__ == "__main__":
