@@ -1,4 +1,5 @@
 import copy
+import errno
 import hashlib
 import importlib.util
 import io
@@ -9,6 +10,7 @@ import select
 import shutil
 import subprocess
 import tempfile
+import types
 import unittest
 from unittest import mock
 import zipfile
@@ -20,6 +22,13 @@ spec.loader.exec_module(queue)
 GIT = queue.git_version() or (0, 0)
 # A real pr_tree reads the PR's files with GIT_ATTR_SOURCE, which an older git refuses.
 needs_attr_source = unittest.skipIf(GIT < queue.ATTR_SOURCE_GIT, "needs git 2.41 or newer: GIT_ATTR_SOURCE")
+
+
+def without_killpg():
+    """os as Windows has it: no os.killpg."""
+    module = types.ModuleType("os")
+    module.__dict__.update((name, value) for name, value in vars(os).items() if name != "killpg")
+    return module
 
 
 class QueueTests(unittest.TestCase):
@@ -249,15 +258,14 @@ class QueueTests(unittest.TestCase):
         self.assertFalse(Path(made[0]).exists())
         self.assertEqual(len(self.worktrees()), 1)
 
-    def fake_git_hanging_on_add(self):
-        """Puts a fake git first on PATH whose worktree add starts a child, as git may start a filter or a helper, and
-        hangs; every other command runs the real git. Returns a read of the pipe both hold open: it reads to its end
-        once both are gone."""
+    def fake_git_on_add(self, add):
+        """Puts a fake git first on PATH whose worktree add runs the shell lines add, which write ready to $HOLD and
+        hang; every other command runs the real git. Returns a read of the pipe: it reads to its end once every process
+        holding it is gone."""
         folder = Path(self.tmp.name)
         fake, hold = folder / "bin", folder / "hold"
         fake.mkdir()
-        (fake / "git").write_text('#!/bin/sh\nif [ "$1" = worktree ] && [ "$2" = add ]; then\n'
-                                  '  exec >"$HOLD"\n  sleep 30 &\n  echo ready\n  exec sleep 30\nfi\n'
+        (fake / "git").write_text('#!/bin/sh\nif [ "$1" = worktree ] && [ "$2" = add ]; then\n' + add + 'fi\n'
                                   'exec "$REAL_GIT" "$@"\n')
         (fake / "git").chmod(0o755)
         os.mkfifo(hold)
@@ -273,24 +281,89 @@ class QueueTests(unittest.TestCase):
             return os.read(reader, 64)
         return read
 
-    @needs_attr_source
-    def test_a_tree_add_over_its_time_is_killed_with_every_process_it_started(self):
-        read = self.fake_git_hanging_on_add()
-        ready = []
+    def assert_an_add_over_its_time_leaves_nothing(self, add):
+        read = self.fake_git_on_add(add)
+        ready, made, mkdtemp = [], [], tempfile.mkdtemp
 
         class Started(subprocess.Popen):
             def wait(self, timeout=None):
                 if timeout is not None and list(self.args[1:3]) == ["worktree", "add"]:
-                    ready.append(read())  # the bounded wait starts once the fake git has started its child
+                    ready.append(read())  # the bounded wait starts once the fake git is ready
                 return super().wait(timeout)
+
+        def recorded(**kwargs):
+            made.append(mkdtemp(**kwargs))
+            return made[-1]
         with mock.patch.object(queue.subprocess, "Popen", new=Started), \
                 mock.patch.object(queue, "TREE_SECONDS", new=0.2, create=True), \
+                mock.patch.object(queue.tempfile, "mkdtemp", side_effect=recorded), \
                 self.assertRaises(ValueError) as refused, queue.pr_tree(self.root, self.head):
             self.fail("a tree was made")
         self.assertEqual(str(refused.exception), "the PR's tree could not be made for reuse checks")
         self.assertEqual(ready, [b"ready\n"])
         self.assertEqual(read(), b"")  # the pipe's end: no process the add started is left
         self.assertEqual(len(self.worktrees()), 1)
+        self.assertEqual(len(made), 1)
+        self.assertFalse(Path(made[0]).exists())
+
+    @needs_attr_source
+    def test_a_tree_add_over_its_time_is_killed_with_every_process_it_started(self):
+        # A child, as git may start a filter or a helper.
+        self.assert_an_add_over_its_time_leaves_nothing('  exec >"$HOLD"\n  sleep 30 &\n  echo ready\n  exec sleep 30\n')
+
+    @needs_attr_source
+    def test_a_tree_add_over_its_time_is_killed_where_there_is_no_process_group_kill(self):
+        # Windows has no os.killpg: the add itself is killed.
+        with mock.patch.object(queue, "os", new=without_killpg()):
+            self.assert_an_add_over_its_time_leaves_nothing('  exec >"$HOLD"\n  echo ready\n  exec sleep 30\n')
+
+    @needs_attr_source
+    def test_a_tree_add_cut_short_after_it_registered_a_locked_tree_leaves_nothing(self):
+        # git locks a worktree while it adds it: an add killed after that leaves an entry only a twice-forced remove
+        # takes away.
+        self.assert_an_add_over_its_time_leaves_nothing(
+            '  shift 2\n  "$REAL_GIT" worktree add --lock "$@" || exit 1\n'
+            '  exec >"$HOLD"\n  echo ready\n  exec sleep 30\n')
+
+    @needs_attr_source
+    def test_the_folder_and_environment_are_restored_when_the_removal_itself_fails(self):
+        # A second Ctrl-C can stop the removal, and a closed terminal fails the line that says it failed (EIO).
+        run, made, mkdtemp = subprocess.run, [], tempfile.mkdtemp
+
+        def recorded(**kwargs):
+            made.append(mkdtemp(**kwargs))
+            return made[-1]
+
+        def interrupted(args, **kwargs):
+            if list(args[1:3]) == ["worktree", "remove"]:
+                raise KeyboardInterrupt
+            return run(args, **kwargs)
+
+        def unregistered(args, **kwargs):
+            if list(args[1:3]) == ["worktree", "remove"]:
+                return subprocess.CompletedProcess(args, 1, b"", b"")
+            return run(args, **kwargs)
+
+        class Checked(Exception):
+            """The check inside the tree ended."""
+        environment = mock.patch.dict(os.environ)  # put back even when pr_tree leaves its guard set
+        environment.start()
+        self.addCleanup(environment.stop)
+        before = dict(os.environ)
+        cases = [("interrupted", interrupted, None, KeyboardInterrupt),
+                 ("closed terminal", unregistered, OSError(errno.EIO, "Input/output error"), Checked)]
+        for name, removal, printed, raised in cases:
+            with self.subTest(name):
+                with mock.patch.object(queue.subprocess, "run", side_effect=removal), \
+                        mock.patch.object(queue, "print", create=True, side_effect=printed), \
+                        mock.patch.object(queue.tempfile, "mkdtemp", side_effect=recorded), \
+                        self.assertRaises(raised), queue.pr_tree(self.root, self.head):
+                    raise Checked
+                after = dict(os.environ)
+                os.environ.clear()  # the next case starts from the same environment
+                os.environ.update(before)
+                self.assertFalse(Path(made[-1]).exists())
+                self.assertEqual(after, before)
 
     @needs_attr_source
     def test_the_temporary_tree_is_removed_when_the_check_raises(self):

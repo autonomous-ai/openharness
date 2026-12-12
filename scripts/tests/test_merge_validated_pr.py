@@ -26,6 +26,13 @@ GIT = merger.queue.git_version() or (0, 0)
 needs_attr_source = unittest.skipIf(GIT < merger.queue.ATTR_SOURCE_GIT, "needs git 2.41 or newer: GIT_ATTR_SOURCE")
 
 
+def without_killpg():
+    """os as Windows has it: no os.killpg."""
+    module = types.ModuleType("os")
+    module.__dict__.update((name, value) for name, value in vars(os).items() if name != "killpg")
+    return module
+
+
 class MergeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -53,6 +60,11 @@ class MergeTests(unittest.TestCase):
         self.patch(merger.time, "sleep")
         # main's commit holds this planner: the fixture's own commits carry no scripts/ to load it from.
         self.patch(merger.queue.planner, "main_planner", return_value=merger.queue.planner)
+        # main() and stop() set these handlers: each test leaves them as it found them.
+        for name in ["SIGTERM", "SIGHUP", "SIGINT"]:
+            if hasattr(signal, name):
+                number = getattr(signal, name)
+                self.addCleanup(signal.signal, number, signal.getsignal(number))
 
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
@@ -435,6 +447,7 @@ class MergeTests(unittest.TestCase):
         # A closed terminal or a kill ends the helper through its finally blocks, which remove the PR's tree.
         installed = {}
         self.patch(merger.signal, "signal", side_effect=lambda number, handler: installed.__setitem__(number, handler))
+        self.patch(merger.signal, "getsignal", return_value=signal.SIG_DFL)  # as if the runner was not started by nohup
         trees = []
 
         def finish(*args, **kwargs):
@@ -455,6 +468,76 @@ class MergeTests(unittest.TestCase):
                 self.assertEqual(exited.exception.code, 128 + number)
                 self.assertFalse(trees[-1].parent.exists())
                 self.assertEqual(self.pr_trees_left(), [])
+
+    @needs_attr_source
+    def test_a_second_hangup_while_the_prs_tree_is_removed_never_cuts_the_removal_short(self):
+        # A closing terminal often sends SIGHUP twice: the first ends the helper, the second must not end its cleanup.
+        def hangup():
+            handler = signal.getsignal(signal.SIGHUP)
+            if callable(handler):  # an ignored signal runs nothing
+                handler(signal.SIGHUP, None)
+        signal.signal(signal.SIGHUP, merger.stop)  # as main() installs it; setUp restores every handler
+        run = subprocess.run
+
+        def remove(args, **kwargs):
+            if list(args[1:3]) == ["worktree", "remove"]:
+                hangup()
+            return run(args, **kwargs)
+        self.patch(merger.queue.subprocess, "run", side_effect=remove)
+        made, mkdtemp = [], tempfile.mkdtemp
+
+        def recorded(**kwargs):
+            made.append(mkdtemp(**kwargs))
+            return made[-1]
+        self.patch(merger.queue.tempfile, "mkdtemp", side_effect=recorded)
+        environment = mock.patch.dict(os.environ)  # put back even when the helper leaves its guard set
+        environment.start()
+        self.addCleanup(environment.stop)
+        before = dict(os.environ)
+        with self.assertRaises(SystemExit) as exited, merger.queue.pr_tree(self.root, self.head):
+            hangup()
+            self.fail("the hangup did not end the helper")
+        self.assertEqual(exited.exception.code, 128 + signal.SIGHUP)
+        self.assertEqual(self.pr_trees_left(), [])
+        self.assertEqual(len(made), 1)
+        self.assertFalse(Path(made[0]).exists())
+        self.assertEqual(dict(os.environ), before)
+
+    def test_a_hangup_ignored_before_the_helper_starts_stays_ignored(self):
+        # nohup make merge-pr ...: the person asked for the helper to outlive the terminal.
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)  # setUp restores every handler
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        argv = ["merge-validated-pr.py", "5", "--reviewed-head", self.head, "--reviewed-base", self.base,
+                "--repo=o/r r"]  # refused right after the handlers are set
+        with mock.patch.object(merger.sys, "argv", argv), mock.patch("sys.stderr", new=io.StringIO()), \
+                self.assertRaises(SystemExit):
+            merger.main()
+        self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+        self.assertIs(signal.getsignal(signal.SIGTERM), merger.stop)
+
+    def test_a_linked_worktree_of_another_clone_is_refused_before_any_read(self):
+        # A worktree shares its clone's config and hooks: git status in it could run what that clone sets.
+        linked = Path(self.tmp.name) / "linked"
+        self.git("worktree", "add", "-q", "--detach", str(linked), self.base)
+        client = self.patch(merger.ci, "Client", side_effect=AssertionError("GitHub read before the clone check"))
+        commands = []
+
+        def recorded(real):
+            def call(args, **kwargs):
+                commands.append(list(args))
+                return real(args, **kwargs)
+            return call
+        for name in ["run", "check_output"]:
+            self.patch(merger.subprocess, name, side_effect=recorded(getattr(subprocess, name)))
+        self.patch(merger, "__file__", new=str(linked / "scripts/merge-validated-pr.py"))
+        self.patch(merger.Path, "cwd", return_value=linked)
+        argv = ["merge-validated-pr.py", "5", "--reviewed-head", self.head, "--reviewed-base", self.base]
+        with mock.patch.object(merger.sys, "argv", argv), mock.patch("sys.stderr", new=io.StringIO()) as err:
+            self.assertEqual(merger.main(), 1)
+        self.assertEqual(err.getvalue(), "run make merge-pr in the merge clone, not a worktree of another clone\n")
+        client.assert_not_called()
+        self.assertTrue(commands)  # live: git ran for the check
+        self.assertEqual([command for command in commands if "status" in command], [])
 
     def test_preview_verifies_full_evidence_without_mutating_github(self):
         result = self.finish(merge=False)
@@ -865,29 +948,37 @@ class MergeTests(unittest.TestCase):
         self.assertEqual((result["main_moved"]["main_files"], result["main_moved"]["clear"]), (2, True))
         self.assertEqual(self.client.writes, [])
 
-    def test_ci_that_ran_fewer_suites_than_the_final_mains_planner_selects_gets_no_clear(self):
-        # The clear names the main read at the final check: its planner picks the suites, not only the one at collection.
+    def assert_the_final_mains_planner_selects_more(self, final, missing):
+        """main moves during the CI wait, onto a planner final(real) makes: the clear names that main, so its planner
+        picks the suites and their jobs, not only the one at collection."""
         self.pr_commit({"mobile/lib/screen.dart": "x\n"})
         m1 = self.client.actual_base = self.main_commit({"docs/other.md": "x\n"})
         real = merger.queue.planner
-
-        def loaded(root, main):
-            if main == m1:
-                return real
-
-            def pr_selection(root, base, head):
-                paths, present, suites, reasons = real.pr_selection(root, base, head)
-                return paths, present, set(suites) | {"desktop"}, reasons
-            return types.SimpleNamespace(pr_selection=pr_selection, refused=real.refused)
-        self.patch(merger.queue.planner, "main_planner", side_effect=loaded)
+        self.patch(merger.queue.planner, "main_planner",
+                   side_effect=lambda root, main: real if main == m1 else final(real))
         self.covering_receipt(["cross-read-scan", "mobile"])
         self.move_main_at_the_final_check({"docs/third.md": "y\n"}, m1)
         result = self.finish(automatic=True)
         self.assertNotEqual(self.client.actual_base, m1)
         self.assertEqual(result["status"], "not_merged")
-        self.assertIn("missing: desktop", result["error"])
+        self.assertEqual(result["error"], f"main moved during the CI wait and its planner selects more (missing: {missing}): "
+                                          "press Update branch and merge once CI is green on the new head")
         self.assertIs(result["main_moved"]["clear"], False)
         self.assertEqual(self.client.writes, [])
+
+    def test_ci_that_ran_fewer_suites_than_the_final_mains_planner_selects_gets_no_clear(self):
+        def final(real):
+            def pr_selection(root, base, head):
+                paths, present, suites, reasons = real.pr_selection(root, base, head)
+                return paths, present, set(suites) | {"desktop"}, reasons
+            return types.SimpleNamespace(pr_selection=pr_selection, refused=real.refused, JOBS=real.JOBS)
+        self.assert_the_final_mains_planner_selects_more(final, "desktop, desktop-tests")
+
+    def test_ci_that_ran_fewer_jobs_than_the_final_mains_planner_selects_gets_no_clear(self):
+        def final(real):
+            jobs = dict(real.JOBS, mobile=real.JOBS["mobile"] | {"mobile-extra"})
+            return types.SimpleNamespace(pr_selection=real.pr_selection, refused=real.refused, JOBS=jobs)
+        self.assert_the_final_mains_planner_selects_more(final, "mobile-extra")
 
     def assert_reuse_refused_after_the_ci_wait(self, collected):
         # main's planner verified the reuse against the main read at collection, not the one the merge would land on.
@@ -1032,13 +1123,14 @@ class MergeTests(unittest.TestCase):
         self.patch(merger.queue, "has_commit", side_effect=[False, True])
         self.assertFalse(merger.fetched(self.root, main))
 
-    def fake_git_with_a_child(self):
+    def fake_git_with_a_child(self, child=True):
         """Puts a fake git first on PATH that starts a child, as git starts ssh. Returns a read of the pipe both hold
         open: it reads to its end once both are gone."""
         folder = Path(self.tmp.name)
         fake, hold = folder / "bin", folder / "hold"
         fake.mkdir()
-        (fake / "git").write_text('#!/bin/sh\nexec >"$HOLD"\nsleep 60 &\necho ready\nexec sleep 60\n')
+        (fake / "git").write_text('#!/bin/sh\nexec >"$HOLD"\n' + ("sleep 60 &\n" if child else "")
+                                  + "echo ready\nexec sleep 60\n")
         (fake / "git").chmod(0o755)
         os.mkfifo(hold)
         reader = os.open(hold, os.O_RDONLY | os.O_NONBLOCK)
@@ -1052,9 +1144,8 @@ class MergeTests(unittest.TestCase):
             return os.read(reader, 64)
         return read
 
-    def test_a_fetch_over_its_time_is_killed_with_every_process_it_started(self):
-        # A helper git starts (ssh, a credential helper) shares its process group; killing git alone would leave it.
-        read = self.fake_git_with_a_child()
+    def assert_a_fetch_over_its_time_is_killed(self, child):
+        read = self.fake_git_with_a_child(child)
         ready = []
 
         class Started(subprocess.Popen):
@@ -1068,6 +1159,16 @@ class MergeTests(unittest.TestCase):
         self.assertFalse(merger.fetched(self.root, "d" * 40))
         self.assertEqual(ready, [b"ready\n"])
         self.assertEqual(read(), b"")  # the pipe's end: no process the fetch started is left
+
+    def test_a_fetch_over_its_time_is_killed_with_every_process_it_started(self):
+        # A helper git starts (ssh, a credential helper) shares its process group; killing git alone would leave it.
+        self.assert_a_fetch_over_its_time_is_killed(child=True)
+
+    def test_a_fetch_over_its_time_is_killed_where_there_is_no_process_group_kill(self):
+        # Windows has no os.killpg: the fetch itself is killed.
+        for module in [merger, merger.queue]:
+            self.patch(module, "os", new=without_killpg())
+        self.assert_a_fetch_over_its_time_is_killed(child=False)
 
     def test_a_fetch_interrupted_while_it_runs_is_killed_with_every_process_it_started(self):
         # In its own session the fetch never gets the terminal's Ctrl-C, and Popen's exit waits for it only briefly.
