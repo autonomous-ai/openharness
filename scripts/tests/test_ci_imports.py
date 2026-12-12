@@ -1031,8 +1031,8 @@ class CompiledFileTests(unittest.TestCase):
 
     def test_every_script_runs_the_source_of_what_it_loads(self):
         outside = guarded_scripts()
-        self.assertLessEqual(
-            {"desktop/scripts/build-macos-variants.py", ".github/actions/setup-gcloud/check-installed.py"}, set(outside))
+        self.assertLessEqual({"desktop/scripts/build-macos-variants.py",
+                              ".github/actions/setup-gcloud/check-installed.py"}, set(outside))
         for script in [*sorted(self.scripts.glob("*.py")), *(self.root / path for path in outside)]:
             with self.subTest(script=script.relative_to(self.root).as_posix()):
                 run = self.python("-I", "-c", "import runpy, sys; runpy.run_path(sys.argv[1], run_name='loaded')",
@@ -1057,6 +1057,46 @@ class CompiledFileTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stderr)
                 self.assertIn("Ran 1 test", run.stderr)
         self.assertSourceRan()
+
+
+# The scripts the workflows now run isolated, each with its cheapest entry that changes nothing. ci-health.py and the
+# two GCS checks have none: each reads GitHub or the bucket at once.
+NEWLY_ISOLATED = {
+    "scripts/prune-finished-caches.py": ("--help",),
+    "scripts/verify-cli-test-shards.py": ("--help",),
+    "scripts/codex-hook-trust-result.py": ("--help",),
+    "scripts/publish-desktop-manifest.py": ("--help",),
+    "scripts/desktop-release-candidate.py": ("--help",),
+    "scripts/verify-desktop-release.py": ("--help",),
+    "desktop/scripts/build-macos-variants.py": ("--help",),
+    # With no gcloud on its PATH it reports a new install and probes nothing.
+    ".github/actions/setup-gcloud/check-installed.py": (),
+}
+
+
+class IsolatedScriptTests(unittest.TestCase):
+    """The scripts the workflows run as python3 -I start, beside a module named after the standard library that they
+    never import."""
+
+    def test_the_newly_isolated_scripts_start_isolated(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            shutil.copytree(SCRIPTS, root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+            for path in guarded_scripts():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(SCRIPTS.parent / path, root / path)
+            for path in NEWLY_ISOLATED:
+                (root / path).with_name("json.py").write_text("open(__file__ + '.imported', 'w').close()\n")
+            (root / "empty").mkdir()
+            env = {**os.environ, "PATH": str(root / "empty"), "GITHUB_OUTPUT": str(root / "output")}
+            for path, args in NEWLY_ISOLATED.items():
+                with self.subTest(script=path):
+                    run = subprocess.run([sys.executable, "-I", path, *args], cwd=root, env=env, capture_output=True,
+                                         text=True, timeout=60)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertRegex(run.stdout, "usage:" if args else "Installing Google Cloud CLI")
+            self.assertEqual((root / "output").read_text(), "reusable=false\n")
+            self.assertEqual(list(root.rglob("*.imported")), [])
 
 
 def unisolated_runs(source):
