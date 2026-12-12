@@ -32,6 +32,11 @@ planner_spec = importlib.util.spec_from_file_location("queue_ci_plan", Path(__fi
 planner = importlib.util.module_from_spec(planner_spec)
 planner_spec.loader.exec_module(planner)
 
+shards_spec = importlib.util.spec_from_file_location("queue_cli_shards",
+                                                     Path(__file__).with_name("verify-cli-test-shards.py"))
+cli_shards = importlib.util.module_from_spec(shards_spec)
+shards_spec.loader.exec_module(cli_shards)
+
 STATE_QUERY = """query($owner:String!,$name:String!,$number:Int!) {
   repository(owner:$owner,name:$name) { pullRequest(number:$number) {
     id number state isDraft headRefOid baseRefName mergedAt
@@ -223,6 +228,71 @@ def require_rows(run, jobs, e2e, most_shards):
     return dict(arm64_jobs=len(arm64), build_rows=len(e2e["device_app_builds"]), linux_shards=shards)
 
 
+# A linux-e2e shard's zip: its Vitest inventory and report, each at most artifact_members' 8 MiB.
+SHARD_BYTES = 16 * 1024 ** 2
+
+
+def linux_e2e_root(repository):
+    """Where linux-e2e's Vitest ran: GitHub's hosted runner checks the repository out at /home/runner/work/<name>/<name>
+    (GITHUB_WORKSPACE), and ci.yml runs the job in cli/."""
+    name = repository.split("/")[1]
+    return f"/home/runner/work/{name}/{name}/cli"
+
+
+def require_linux_files(client, run, e2e, shards, canary):
+    """The run's linux-e2e shard artifacts, read as its summary job reads them, by main's own shard verifier: every
+    discovered file once and passed, main's canary passing a case when main's plan runs it, and each file main's plan
+    selects among them. The PR's planner may have run more. Returns the counts."""
+    if not shards:
+        return dict(linux_files=0, shard_artifacts=0)
+    listed = client.pages(f"actions/runs/{run['id']}/artifacts", "artifacts")
+    artifacts = []
+    # Every one checked before any download: an old run is refused for its age, not for what it no longer holds.
+    for shard in range(1, shards + 1):
+        name = f"linux-e2e-shard-{shard}"
+        found = [artifact for artifact in listed if artifact.get("name") == name]
+        if not found:
+            raise refusal(run, f"run {run['id']} has no {name} artifact")
+        if len(found) > 1:
+            raise refusal(run, f"run {run['id']} has more than one {name} artifact")
+        if found[0].get("expired") is not False:
+            raise refusal(run, f"run {run['id']}'s linux-e2e shard artifacts have expired, so its files cannot be "
+                               "checked")
+        if type(found[0].get("size_in_bytes")) is not int or found[0]["size_in_bytes"] > SHARD_BYTES:
+            raise refusal(run, f"run {run['id']}'s {name} artifact is over 16 MiB")
+        artifacts += found
+    # main's plan runs the canary as outputs() names it to the summary job.
+    must_pass = canary if e2e["linux_full"] or canary in e2e["linux_files"] else None
+    with tempfile.TemporaryDirectory(prefix="merge-pr-shards-") as folder:
+        for shard, artifact in enumerate(artifacts, start=1):
+            name, members = artifact["name"], [f"inventory-{shard}.json", f"result-{shard}.json"]
+            archive = client.command("api", f"repos/{client.repository}/actions/artifacts/{artifact['id']}/zip",
+                                     binary=True)
+            try:
+                contents = ci.artifact_members(artifact, archive, run, name, members)
+            except (ValueError, ci.zipfile.BadZipFile) as error:
+                raise refusal(run, f"run {run['id']}'s {name} artifact cannot be read ({error})") from None
+            # Under the names verify() reads; the zip's own names are never a path.
+            for member in members:
+                (Path(folder) / member).write_bytes(contents[member])
+        try:
+            # "success": the jobs check found every shard passed in GitHub's record, whatever the receipt says.
+            summary = cli_shards.verify(Path(folder), linux_e2e_root(client.repository), shards, "success", None, "e2e",
+                                        must_pass=must_pass)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError):
+            # Fixed: verify()'s text holds what the run wrote, and an error the folder's path.
+            canary_rule = f", and main's canary cli/{must_pass} passing a case and skipping none" if must_pass else ""
+            raise refusal(run, f"run {run['id']}'s linux-e2e shards do not hold every discovered file once, "
+                               f"passed{canary_rule}") from None
+    ran = set(summary["verified_files"])
+    missing = [planner.shown("cli/" + file) for file in e2e["linux_files"] if file not in ran]
+    if missing:
+        more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
+        raise refusal(run, f"run {run['id']}'s linux-e2e shards did not run {', '.join(missing[:5])}{more}, which "
+                           "main's plan runs")
+    return dict(linux_files=len(ran), shard_artifacts=shards)
+
+
 def check_pr_run(client, run, mains_planner, selection, root, receipt):
     """GitHub's record of a passed CI run, against main's own plan for the PR's diff (#5281). The run's planner and
     receipt are the PR's, so of the receipt only the suites the run ran and those it reused are read; selection is
@@ -230,7 +300,8 @@ def check_pr_run(client, run, mains_planner, selection, root, receipt):
     ValueError naming what main's plan needs."""
     # Else an AttributeError, which no merge path catches as a refusal.
     if not all(hasattr(mains_planner, name) for name in ("pr_selection", "e2e_plan", "JOBS", "local_checks",
-                                                          "LINUX_E2E_RUNNERS", "LINUX_E2E_FULL_SHARDS")):
+                                                          "LINUX_E2E_RUNNERS", "LINUX_E2E_FULL_SHARDS",
+                                                          "LINUX_E2E_CANARY")):
         raise ValueError("main's planner cannot check this PR's run")
     paths, present, suites, _ = selection
     head = run["head_sha"]
@@ -247,9 +318,11 @@ def check_pr_run(client, run, mains_planner, selection, root, receipt):
     jobs = run_jobs(client, run)
     require_jobs(run, jobs, required, skipped)
     rows = require_rows(run, jobs, e2e, max(mains_planner.LINUX_E2E_RUNNERS, mains_planner.LINUX_E2E_FULL_SHARDS))
+    files = require_linux_files(client, run, e2e, rows["linux_shards"],
+                                mains_planner.LINUX_E2E_CANARY.removeprefix("cli/"))
     # Last, after every read of the run: a rerun or an update since would pair this record with other verdicts.
     ci.same_run(client, run)
-    return selected, dict(jobs=len(jobs), required_jobs=len(required), reused_jobs=len(skipped), **rows)
+    return selected, dict(jobs=len(jobs), required_jobs=len(required), reused_jobs=len(skipped), **rows, **files)
 
 
 # git's empty tree. As the attribute source, it leaves the PR's .gitattributes naming no filter or driver.
