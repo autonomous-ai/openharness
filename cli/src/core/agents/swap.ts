@@ -5,7 +5,6 @@
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 11: docs/design/2026-10-03-harnessd.md).
  */
-import { homedir } from 'node:os'
 import { checkPidRuntime, terminateDeletedAgent } from '../../lib/deleteAgentFallback.js'
 import { buildEngineCommandArgv, buildEngineLaunchArgv, engineLaunchEnv } from '../../lib/engineLaunch.js'
 import { engineBin } from '../../lib/engineBin.js'
@@ -25,6 +24,7 @@ import type { StopAgentServiceDeps } from '../../lib/stopAgentService.js'
 import { paneReadIdentity } from '../transcripts/readIdentity.js'
 import { transcriptSize, type RelaunchMarks } from '../transcripts/relaunch.js'
 import { isOtherEngine, keepsStore } from '../../engines/otherEngines.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 export interface PaneSwapDeps {
   restartJobs?: AgentRestartCoordinator
@@ -132,7 +132,7 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         const result = await backend.respawn(runtime, {
           command: argv,
           ...(current ? { current } : {}),
-          cwd: homedir(),
+          cwd: accountHome(),
           // Windows: the workspace to start in, what this launch alone must not inherit from the host (its own
           // `clearEnv`, a grid's keys: none for a swap that sets no grid), and the shell the pane becomes after the
           // engine (lib/windows/engineStart.ts). Never merged with `clearPaneEnv`, which only takes names out of

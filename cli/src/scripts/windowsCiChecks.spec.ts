@@ -1,18 +1,16 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { once } from 'node:events'
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { windowsRunnerSpecs } from '../testing/windowsRunnerSpecs.js'
 
 const checkInstall = readFileSync(join(process.cwd(), 'scripts', 'windows-ci', 'check-install.ps1'), 'utf8')
+const boundedPs1 = join(process.cwd(), 'scripts', 'windows-ci', 'bounded.ps1')
 const windowsYml = readFileSync(join(process.cwd(), '..', '.github', 'workflows', 'windows.yml'), 'utf8')
 const diagnosis = checkInstall.match(/^function Show-Diagnosis[\s\S]*?^}\n/m)?.[0] ?? ''
 const watchPowerShell = process.platform === 'win32' ? 'powershell.exe' : process.env.HARNESS_TEST_POWERSHELL
-// The supervisor needs .NET's ArgumentList, absent from Windows PowerShell 5.1. Do not substitute that shell.
-const supervisorPowerShell = process.env.HARNESS_TEST_PWSH || (process.platform === 'win32'
-  ? join(process.env.ProgramFiles ?? 'C:\\Program Files', 'PowerShell', '7', 'pwsh.exe') : undefined)
 
 // Most cases here read the scripts as text: Linux CI has no PowerShell to run them. The `win32` cases run the real
 // PowerShell, on the Windows jobs (windows.yml) and on the VM; the VM end to end (B5.14) ran the whole scripts.
@@ -140,6 +138,110 @@ Write-Output ([pscustomobject]@{ Count = $watch.Count; IsArray = ($watch -is [ar
     expect(check).not.toMatch(/Fail "[^"\n]*\$out/)
   })
 
+  // #5072: an engine allow rule names only files the install wrote. The daemon writes Codex's rules file and Claude
+  // Code's permissions.allow at its start whether or not either engine is there (core/engines/hooks.ts
+  // installEngineHooks), so on the runner both are always read.
+  describe('the engine allow rules', () => {
+    const block = checkInstall.match(/^# The engine allow rules[\s\S]*?(?=^# The Store packages)/m)?.[0] ?? ''
+
+    it('reads both files once the daemon runs, each path as a file that must be there', () => {
+      expect(block).toBeTruthy()
+      expect(checkInstall.indexOf(block)).toBeGreaterThan(checkInstall.indexOf('if ($status -notmatch $running)'))
+      expect(block).toContain("'rules\\harness.rules'")
+      expect(block).toContain("'.claude\\settings.json'")
+      expect(block).toContain('Test-Path -LiteralPath $_.Path -PathType Leaf')
+      // Bounded: a wait with a deadline, and no file read past 1 MiB.
+      expect(block).toMatch(/\$deadline = \(Get-Date\)\.AddSeconds\(30\)/)
+      expect(block).toContain('-gt 1MB')
+    })
+
+    /** Runs the block under Windows PowerShell (its paths are Windows paths) against a profile at [home] holding [files]; its output and exit code. */
+    const runBlock = (home: string, files: Record<string, string>, codexHome = '') => {
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(join(home, name, '..'), { recursive: true })
+        writeFileSync(join(home, name), text)
+      }
+      const quoted = (text: string) => `'${text.replace(/'/g, "''")}'`
+      const script = `
+$ErrorActionPreference = 'Stop'
+$env:USERPROFILE = ${quoted(home)}
+$env:CODEX_HOME = ${quoted(codexHome)}
+function Fail([string]$message) { Write-Output "FAIL $message"; exit 1 }
+$script:clock = 0
+function Get-Date { $script:clock++; if ($script:clock -eq 1) { [datetime]'2026-12-10T00:00:00' } else { [datetime]'2026-12-10T00:01:00' } }
+function Start-Sleep { }
+${block}
+exit 0
+`
+      const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 30_000 })
+      expect(result.error).toBeUndefined()
+      return { status: result.status, out: `${result.stdout}${result.stderr}` }
+    }
+
+    // As harnessRules writes them on Windows (engines/kit/hookSettings.ts): Codex's paths as Starlark strings, `\\` for
+    // `\`; Claude Code's as they are, inside Bash(…). A folder with a space and an apostrophe in its name (ASCII: the
+    // output comes back in the console's code page).
+    const rules = (harness: string, node: string, cli: string) => [
+      '# Written by Harness, which rewrites it: do not edit.',
+      `host_executable(name="harness", paths=[${JSON.stringify(harness)}])`,
+      'prefix_rule(pattern=["harness", ["ps", "send"]], decision="allow")',
+      `prefix_rule(pattern=[${JSON.stringify(node)}, ${JSON.stringify(cli)}, ["ps", "send"]], decision="allow")`,
+      'prefix_rule(pattern=["harness", "device", "notify"], decision="allow")', ''].join('\n')
+    const settings = (launcher: string) => JSON.stringify({ hooks: {}, permissions: { allow: ['Bash(harness --help)',
+      `Bash(${launcher} --help)`, 'Bash(harness ps:*)', `Bash(${launcher} ps:*)`, `Bash(${launcher} device notify:*)`, 'mcp__harness__ps'] } }, null, 2)
+
+    it.runIf(process.platform === 'win32')('passes when every path is a file, and names the kind and path of one that is not', () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'check-allow-rules-'))
+      try {
+        const home = join(scratch, "Van A' x")
+        const harness = `${home}\\.harness\\bin\\harness.exe`
+        const node = `${home}\\.harness\\runtime\\node-v24.22.2-win-x64\\node.exe`
+        const cli = `${home}\\.harness\\cli\\0.0.1\\cli.js`
+        const present = { '.harness/bin/harness.exe': '', '.harness/runtime/node-v24.22.2-win-x64/node.exe': '', '.harness/cli/0.0.1/cli.js': '' }
+
+        const ok = runBlock(home, { ...present, '.codex/rules/harness.rules': rules(harness, node, cli), '.claude/settings.json': settings(harness) })
+        expect(ok.out).toContain("ok   the engine allow rules name only files that exist: 3 path(s) in Codex's harness.rules, 3 in Claude Code's settings.json")
+        expect(ok.status).toBe(0)
+
+        // The bundle where install.ps1 never writes it.
+        const stale = `${home}\\.harness\\cli\\cli.js`
+        const noCli = runBlock(home, { '.codex/rules/harness.rules': rules(harness, node, stale) })
+        expect(noCli.out).toContain(`FAIL an engine allow rule names a path that is not a file: {cli} ${stale} in Codex's harness.rules`)
+        expect(noCli.status).toBe(1)
+
+        const gone = `${home}\\.harness\\bin\\old\\harness.exe`
+        const noLauncher = runBlock(home, { '.codex/rules/harness.rules': rules(harness, node, cli), '.claude/settings.json': settings(gone) })
+        expect(noLauncher.out).toContain(`FAIL an engine allow rule names a path that is not a file: {launcher} ${gone} in Claude Code's settings.json`)
+        expect(noLauncher.status).toBe(1)
+      } finally {
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 90_000)
+
+    it.runIf(process.platform === 'win32')('reads Codex\'s rules from CODEX_HOME, and fails when a file was never written', () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'check-allow-rules-'))
+      try {
+        const home = join(scratch, 'home')
+        const codexHome = join(scratch, 'codex home')
+        const harness = `${home}\\.harness\\bin\\harness.exe`
+        mkdirSync(join(home, '.harness', 'bin'), { recursive: true })
+        writeFileSync(join(home, '.harness', 'bin', 'harness.exe'), '')
+
+        const noCodex = runBlock(home, { '.claude/settings.json': settings(harness) }, codexHome)
+        expect(noCodex.out).toContain(`FAIL Harness wrote no ${codexHome}\\rules\\harness.rules within 30 s of the daemon's start`)
+        expect(noCodex.status).toBe(1)
+
+        mkdirSync(join(codexHome, 'rules'), { recursive: true })
+        writeFileSync(join(codexHome, 'rules', 'harness.rules'), rules(harness, harness, harness))
+        const noAllow = runBlock(home, { '.claude/settings.json': JSON.stringify({ hooks: {} }) }, codexHome)
+        expect(noAllow.out).toContain(`FAIL Harness wrote no permissions.allow in ${home}\\.claude\\settings.json within 30 s of the daemon's start`)
+        expect(noAllow.status).toBe(1)
+      } finally {
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 90_000)
+  })
+
   it('stays ASCII, which Windows PowerShell reads a .ps1 without a BOM in', () => {
     expect(checkInstall).toMatch(/^[\x00-\x7f]*$/)
   })
@@ -158,14 +260,15 @@ Write-Output ([pscustomobject]@{ Count = $watch.Count; IsArray = ($watch -is [ar
       expect(diagnosis).toContain("$ErrorActionPreference = 'Continue'")
     })
 
-    it('shows the status, the local API, the processes, the host and every log tail', () => {
+    it('shows the status, the processes, the host, every log tail and the harnesses', () => {
       expect(diagnosis).toContain('& $harness status')
-      expect(diagnosis).toContain('/api/status')
-      expect(diagnosis).toContain('discoveryError')
       expect(diagnosis).toContain("Get-Process -Name 'harness*'")
       expect(diagnosis).toContain('current-pty')
       for (const tree of ["'cli\\data'", "'pty\\logs'", "'logs'"]) expect(diagnosis).toContain(tree)
       expect(diagnosis).toContain('-Tail 80')
+      expect(diagnosis).toContain("-ArgumentList 'ps', '--all', '--json'")
+      expect(diagnosis).not.toContain('/api/status')
+      expect(diagnosis).not.toContain('discoveryError')
     })
 
     it('never prints the host\'s token from its discovery file', () => {
@@ -174,38 +277,386 @@ Write-Output ([pscustomobject]@{ Count = $watch.Count; IsArray = ($watch -is [ar
       expect(diagnosis).not.toMatch(/\.token\b|Select-Object[^|]*\btoken\b/)
     })
 
-    it('asks only the local API that status names', () => {
+    // The daemon's TCP port wants the local credential (audit H1) and answers a cut-down status without it; the CLI
+    // reaches the daemon over its pipe.
+    it('reaches the daemon only through the CLI', () => {
+      expect(diagnosis).not.toContain('/api/')
+      expect(diagnosis).not.toMatch(/Invoke-RestMethod|Invoke-WebRequest/)
       expect(diagnosis).not.toContain('18473')
     })
+
+    // harness ps waits for the daemon with no bound of its own: a daemon that takes the pipe and never answers would
+    // hold the job to its 30-minute timeout, so it runs after everything else, through bounded.ps1, which ends its
+    // whole tree past 20 s. One way to bound a command: no copy of bounded.ps1's own pattern here.
+    it('asks for the harnesses last, only through bounded.ps1, bounded to 20 s', () => {
+      expect(checkInstall).toMatch(/^\$bounded = Join-Path \$PSScriptRoot 'bounded\.ps1'\r?$/m)
+      const call = diagnosis.split('\n').find((line) => line.includes("'ps', '--all', '--json'")) ?? ''
+      expect(call).toMatch(/& \$bounded -Seconds 20 -Name 'harness ps --all --json' -FilePath \$harness -ArgumentList 'ps', '--all', '--json'/)
+      expect(diagnosis.indexOf(call)).toBeGreaterThan(diagnosis.lastIndexOf('-Tail 80'))
+      expect(diagnosis).not.toMatch(/Start-Process|taskkill|WaitForExit/)
+    })
+
+    /**
+     * Runs Show-Diagnosis under Windows PowerShell with nothing installed under [home] but what [harness] names. 80 s:
+     * the 20 s bound and the first command's module autoload (up to 29 s on windows-11-arm, windowsPowerShell.ts).
+     */
+    const runDiagnosis = (home: string, harness: string) => {
+      const script = `$root = '${home}'\n$harness = '${harness}'\n$bounded = '${boundedPs1}'\n${diagnosis}\nShow-Diagnosis\nWrite-Output 'diagnosis done'`
+      return execFileSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8', timeout: 80_000 })
+    }
 
     it.runIf(process.platform === 'win32')('runs to its end with nothing installed, under Windows PowerShell', () => {
       const home = mkdtempSync(join(tmpdir(), 'check-install-'))
       try {
-        const script = `$root = '${home}'\n$harness = '${join(home, 'bin', 'harness.exe')}'\n${diagnosis}\nShow-Diagnosis\nWrite-Output 'diagnosis done'`
-        const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8' })
+        const out = runDiagnosis(home, join(home, 'bin', 'harness.exe'))
         expect(out).toContain('diagnosis done')
-        expect(out).toContain('harness status names no local api')
+        const ps = out.indexOf('--- diagnosis: harness ps --all --json')
+        expect(ps).toBeGreaterThan(out.lastIndexOf('no *.log under'))
+        // harness.exe is not there: the catch names why and the diagnosis goes on.
+        expect(out).toMatch(/^harness ps --all --json: /m)
+        expect(out).not.toContain('harness status names no local api')
       } finally {
         rmSync(home, { recursive: true, force: true })
       }
-    }, 30_000)
+    }, 90_000)
+
+    it.runIf(process.platform === 'win32')('ends a harness ps that never answers after 20 s, its children too', () => {
+      const home = mkdtempSync(join(tmpdir(), 'check-install-'))
+      try {
+        mkdirSync(join(home, 'bin'))
+        const harness = join(home, 'bin', 'harness.cmd')
+        // Only `ps` hangs, as a wedged daemon makes it: `status` runs unbounded before it. The ping is a child that
+        // outlives a kill of cmd.exe alone.
+        writeFileSync(harness, '@if "%~1"=="ps" ping -n 119 127.0.0.1 >nul\r\n')
+        const out = runDiagnosis(home, harness)
+        expect(out).toContain('harness ps --all --json: killed after 20 s')
+        expect(out).toContain('diagnosis done')
+        const left = execFileSync('powershell.exe', ['-NoProfile', '-Command',
+          "@(Get-CimInstance Win32_Process -Filter \"Name = 'PING.EXE'\" | Where-Object { $_.CommandLine -like '*-n 119 127.0.0.1*' }).Count"], { encoding: 'utf8' })
+        expect(left.trim()).toBe('0')
+      } finally {
+        rmSync(home, { recursive: true, force: true })
+      }
+    }, 90_000)
   })
 })
 
+// Run 48392824396: the install job's OpenCode step hung from 20:28 to the job's 30-minute limit, past its own 10. The
+// runner ends a step once the shell's stdout and stderr pipes close, and its kill reaches only the shell's tree, so a
+// process holding an inherited copy of those pipes outside that tree would hold the step past every timeout.
+// bounded.ps1 starts a command with none of its handles, its output in files, and ends on its bound. Runs 48485187304,
+// 48490726042 and 48467047107 then showed the runner running out of memory, which runs no timeout: it also ends at a
+// memory floor.
+describe('bounded.ps1', () => {
+  const text = () => readFileSync(boundedPs1, 'utf8')
+
+  it('stays ASCII, which Windows PowerShell reads a .ps1 without a BOM in', () => {
+    expect(text()).toMatch(/^[\x00-\x7f]*$/)
+  })
+
+  // Run 48413282406: with -NoNewWindow or -RedirectStandard*, Start-Process calls CreateProcess with every inheritable
+  // handle of the shell, and under Windows PowerShell 5.1 one of them was the runner's pipe even with the standard
+  // handles made non-inheritable: an orphan of the command held the step past the bound. Without both, Start-Process
+  // goes through ShellExecuteEx, which hands the new process no handle at all, in both PowerShells.
+  it('starts the command through ShellExecute, which hands it none of this shell\'s handles', () => {
+    const script = text()
+    const start = script.split('\n').find((line) => line.includes('$p = Start-Process ')) ?? ''
+    expect(start).toContain('-FilePath $env:ComSpec')
+    expect(start).toContain('-WindowStyle Hidden')
+    expect(start).toContain('-PassThru')
+    const code = script.split('\n').filter((line) => !/^\s*#/.test(line)).join('\n')
+    expect(code).not.toMatch(/NoNewWindow|RedirectStandard|UseShellExecute|Add-Type|SetHandleInformation/)
+  })
+
+  // cmd.exe, so started, writes the command's stdout and stderr to the files itself.
+  it('sends what the command writes to the files through cmd\'s own redirection', () => {
+    const start = text().split('\n').find((line) => line.includes('$p = Start-Process ')) ?? ''
+    expect(start).toMatch(/-ArgumentList "\/d \/v:off \/s \/c `"\$line > \$\(Quote \$out\) 2> \$\(Quote \$err\)`""/)
+  })
+
+  // Inside quotes cmd.exe still expands %VAR% and ends a command at a line break, and a double quote would leave the
+  // rest of a line outside quotes, where & | < > ( ) ^ act: such a part is refused, never escaped, and nothing runs.
+  it('refuses a part of the command line cmd would read as its own, before anything starts', () => {
+    const script = text()
+    const refused = script.split('\n').find((line) => line.includes("-match '[\"%\\r\\n]'")) ?? ''
+    expect(refused).toContain('@($FilePath) + $ArgumentList + @($out, $err)')
+    expect(script.indexOf(refused)).toBeLessThan(script.indexOf('$p = Start-Process '))
+    const verdict = script.split('\n').find((line) => line.includes('not started:')) ?? ''
+    expect(verdict).toContain('$code = 127')
+  })
+
+  // The reason a command failed is in what it wrote: printed on both paths, after the kill, at the top level.
+  it('prints what the command wrote whether it exited or the bound fired', () => {
+    const script = text()
+    const print = script.search(/^foreach \(\$file in @\(\$out, \$err\)\) \{/m)
+    expect(print).toBeGreaterThan(script.indexOf('taskkill.exe'))
+    expect(script.slice(print)).toContain("[IO.File]::Open($file, 'Open', 'Read', 'ReadWrite, Delete')")
+  })
+
+  // Windows PowerShell 5.1 leaves ExitCode empty unless the handle was read while the process ran; the time bound
+  // exits 124, as GNU timeout does, and the memory floor 125.
+  it('exits with the command\'s exit code, 124 on the time bound or 125 at the memory floor', () => {
+    const script = text()
+    const handle = script.indexOf('$null = $p.Handle')
+    const loop = script.indexOf('while ($true) {')
+    expect(handle).toBeGreaterThan(-1)
+    expect(handle).toBeLessThan(loop)
+    expect(script.indexOf('$p.WaitForExit(', loop)).toBeGreaterThan(loop)
+    expect(script).toContain('$code = $p.ExitCode')
+    expect(script).toMatch(/\$code = 124; \$bound = "after \$Seconds s"/)
+    expect(script).toContain('$code = 125')
+    expect(script.trimEnd().split('\n').at(-1)).toBe('exit $code')
+  })
+
+  // A runner out of memory runs no timeout (run 48467047107), so the floor is read between waits of at most 2 s, and a
+  // read that fails ends nothing.
+  it('reads the free commit between waits of at most 2 s', () => {
+    const script = text()
+    expect(script).toMatch(/^ *\[int\]\$MinFreeMB = 2048,?\r?$/m)
+    expect(script).toMatch(/\$p\.WaitForExit\(\[int\]\[Math\]::Max\(0, \[Math\]::Min\(2000, /)
+    expect(script).toMatch(/try \{ \$free = .*\(Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 5 -ErrorAction Stop\)\.FreeVirtualMemory \/ 1024\) \} catch \{ \}/)
+  })
+
+  // The memory lines go to the live log: they name processes by name and pid only, as a command line or a path can carry
+  // a token.
+  it('names the processes holding the most memory with no command line or path', () => {
+    const lines = text().split('\n')
+    const from = lines.findIndex((line) => line.includes('$byId = @{}'))
+    const to = lines.findIndex((line) => line.includes('the most memory: '))
+    expect(from).toBeGreaterThan(-1)
+    expect(to).toBeGreaterThan(from)
+    const code = lines.slice(from, to + 1).filter((line) => !/^\s*#/.test(line)).join('\n')
+    expect(code).not.toMatch(/CommandLine|ExecutablePath|(?<!IO)\.Path\b|MainModule/)
+  })
+
+  // Over SSH a standard user is refused taskkill (docs/windows-rules.md: "Access denied", nothing ended): the command
+  // runs on, so "killed" is said only once it has ended, and otherwise the line says so with taskkill's own words.
+  // taskkill /T can end the command and be refused a child (it then exits non-zero): the "killed" line says that too.
+  // A short runner's WMI can stall: no read waits on it past 5 s, or neither bound would fire. On the memory bound what
+  // grows is outside the tree, so the -AlsoEnd folders are ended first, while the margin lasts.
+  it('waits on WMI 5 s at most, and ends the -AlsoEnd folders before the command\'s tree', () => {
+    const script = text()
+    const reads = script.match(/Get-CimInstance [^\n]*/g) ?? []
+    expect(reads.length).toBeGreaterThan(0)
+    for (const read of reads) expect(read).toContain('-OperationTimeoutSec 5')
+    expect(script.indexOf('foreach ($folder in $AlsoEnd)')).toBeGreaterThan(script.indexOf('if ($bound) {'))
+    expect(script.indexOf('foreach ($folder in $AlsoEnd)')).toBeLessThan(script.indexOf('taskkill.exe'))
+  })
+
+  it('says the command was killed only when it ended, and otherwise what taskkill said', () => {
+    const lines = text().split('\n')
+    const at = lines.findIndex((line) => line.includes('taskkill.exe'))
+    expect(lines[at]).toContain('/PID $p.Id /T /F')
+    expect(lines[at]).not.toContain('Out-Null')
+    const said = lines[at].match(/^\s*(\$\w+) = /)?.[1] ?? '$said'
+    const refused = lines[at + 1].match(/^\s*(\$\w+) = \$LASTEXITCODE\b/)?.[1]
+    expect(refused, lines[at + 1]).toBeTruthy()
+    // $bound is "after $Seconds s" on the time bound (the exit-code case above pins it), the memory floor otherwise.
+    const killed = lines.find((line) => line.includes(': killed $bound')) ?? ''
+    expect(killed).toMatch(/^\s*if \(\$p\.WaitForExit\(5000\)\) \{ \$verdict \+= /)
+    expect(killed).toContain(refused ?? '$refused')
+    expect(killed).toContain(said)
+    const notEnded = lines.find((line) => line.includes('could not be ended')) ?? ''
+    expect(notEnded).toMatch(/^\s*else \{ \$verdict \+= "/)
+    expect(notEnded).toContain(said)
+  })
+
+  // A process of the command's tree that taskkill /T left running is named, not silent: the tree is listed before the
+  // kill, which leaves nothing to list.
+  it('names each process of the command\'s tree still running after taskkill', () => {
+    const script = text()
+    const listed = script.indexOf('Get-CimInstance Win32_Process')
+    expect(listed).toBeGreaterThan(-1)
+    expect(listed).toBeLessThan(script.indexOf('taskkill.exe'))
+    expect(script).toContain('$_.ParentProcessId -eq $parent.ProcessId')
+    const named = script.split('\n').find((line) => line.includes('still running after taskkill')) ?? ''
+    expect(named).toContain('$($_.Name) (pid $($_.ProcessId))')
+  })
+
+  // Start-Process joins -ArgumentList with spaces, unquoted: "C:\a b" would be two arguments. Every part is quoted, so
+  // cmd.exe takes none of its characters for its own.
+  it('quotes the program and each argument as the command line is read back', () => {
+    expect(text()).toMatch(/^ *\$line = @\(@\(\$FilePath\) \+ \$ArgumentList \| ForEach-Object \{ Quote \$_ \}\) -join ' '\r?$/m)
+  })
+
+  /** Runs bounded.ps1 as a step calls it, with `&` and its exit code passed on, under [shell]. */
+  const quote = (value: string) => `'${value.replace(/'/g, "''")}'`
+  const runBounded = (shell: string, seconds: number, args: string[], limitMs: number, more = '') => new Promise<{ code: number | null; stdout: string; ms: number }>((resolve) => {
+    const script = `& ${quote(boundedPs1)} -Seconds ${seconds} -Name 'bounded test' -FilePath ${quote(process.execPath)} -ArgumentList @(${args.map(quote).join(', ')})${more}\nexit $LASTEXITCODE`
+    const started = Date.now()
+    const child = spawn(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = '', code: number | null = null, exited = false, ms = Infinity
+    const timer = setTimeout(() => { child.kill(); resolve({ code, stdout, ms }) }, limitMs)
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk })
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk })
+    const done = () => { if (exited && ms !== Infinity) { clearTimeout(timer); resolve({ code, stdout, ms }) } }
+    child.on('exit', (status) => { code = status; exited = true; done() })
+    // The stdout's end, not the exit: what holds a step is a process holding a copy of the pipe, after the exit.
+    child.stdout.on('end', () => { ms = Date.now() - started; done() })
+  })
+
+  /** The machine's free commit in MB, what a process that allocates takes from: Win32_OperatingSystem's FreeVirtualMemory. */
+  const freeCommitMb = () => Number(execFileSync('powershell.exe', ['-NoProfile', '-Command', '(Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory'], { encoding: 'utf8' }).trim()) / 1024
+
+  /**
+   * A command that never exits and starts [body] in a node.exe under its own folder, outside the command's tree (its
+   * parent exits at once), as the daemon starts OpenCode outside the step's. [body] writes its pid to the pid file.
+   */
+  const outsideTree = (scratch: string, body: string) => {
+    const folder = join(scratch, 'outside')
+    mkdirSync(folder)
+    const node = join(folder, 'node.exe')
+    copyFileSync(process.execPath, node)
+    const pidFile = join(scratch, 'outside.pid')
+    const started = `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); ${body}`
+    const intermediate = `require('node:child_process').spawn(${JSON.stringify(node)}, ['-e', ${JSON.stringify(started)}], { detached: true, stdio: 'ignore' }).unref()`
+    const command = join(scratch, 'command.cjs')
+    writeFileSync(command, `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(intermediate)}], { stdio: 'inherit' })\nprocess.stdout.write('written before the bound\\n')\nsetInterval(() => {}, 1000)\n`)
+    const pid = () => Number(readFileSync(pidFile, 'utf8'))
+    const alive = () => { try { process.kill(pid(), 0); return true } catch { return false } }
+    const end = () => { if (existsSync(pidFile)) try { process.kill(pid()) } catch { /* already gone */ } }
+    return { folder, command, pid, alive, end }
+  }
+
+  // Both: check-install.ps1 runs it under Windows PowerShell 5.1, the OpenCode steps under pwsh 7 (`shell: pwsh`), and
+  // each PowerShell has its own Start-Process.
+  for (const shell of ['powershell.exe', 'pwsh.exe']) {
+    it.runIf(process.platform === 'win32')(`ends on its bound while an orphan of the command holds its output, and prints it, under ${shell}`, async () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
+      const pidFile = join(scratch, 'sleeper.pid')
+      // The sleeper is detached and its parent exits at once, so no tree from the command reaches it, and it holds the
+      // command's stdout and stderr as esbuild's service holds node's. The command itself never exits.
+      const sleeper = `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 600000)`
+      const intermediate = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(sleeper)}], { detached: true, stdio: 'inherit' }).unref()`
+      const command = join(scratch, 'command.cjs')
+      writeFileSync(command, `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(intermediate)}], { stdio: 'inherit' })\nprocess.stdout.write('written before the bound\\n')\nsetInterval(() => {}, 1000)\n`)
+      try {
+        // Slack for Windows PowerShell's first command, which costs up to 29 s on windows-11-arm (windowsPowerShell.ts).
+        const run = await runBounded(shell, 10, [command], 90_000)
+        expect(run.ms, run.stdout).toBeLessThan(90_000)
+        expect(run.code, run.stdout).toBe(124)
+        expect(run.stdout).toContain('written before the bound')
+        expect(run.stdout).toContain('bounded test: killed after 10 s')
+        // The case is the one it says: the orphan still runs, holding the command's output.
+        expect(() => process.kill(Number(readFileSync(pidFile, 'utf8')), 0)).not.toThrow()
+      } finally {
+        if (existsSync(pidFile)) try { process.kill(Number(readFileSync(pidFile, 'utf8'))) } catch { /* already gone */ }
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 120_000)
+
+    // Runs 48485187304 and 48490726042: the bind step hung to the job's limit and left no log, as a runner out of memory
+    // runs no timeout and uploads nothing; run 48467047107 shows it, its pwsh dying "Out of memory." 5 min into the
+    // bind. What grew is outside the step's tree (OpenCode, started by the daemon), so the memory floor ends what runs
+    // from the -AlsoEnd folders too, and names the processes holding the most memory first.
+    it.runIf(process.platform === 'win32')(`ends at the memory floor what grows outside the command's tree, naming the processes using the most, under ${shell}`, async () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
+      // 100 MB every 100 ms, each page written so it is committed, up to 3 GB.
+      const grower = outsideTree(scratch, 'const kept = []; setInterval(() => { if (kept.length < 30) kept.push(Buffer.alloc(100 * 2 ** 20, 1)) }, 100)')
+      // A floor 1 GB under what is free now: the shells and nodes this starts take about 300 MB of it, and the grower
+      // reaches it without starving the runner.
+      const floor = Math.floor(freeCommitMb() - 1024)
+      try {
+        const run = await runBounded(shell, 300, [grower.command], 90_000, ` -MinFreeMB ${floor} -AlsoEnd ${quote(grower.folder)}`)
+        expect(run.ms, run.stdout).toBeLessThan(90_000)
+        expect(run.code, run.stdout).toBe(125)
+        expect(run.stdout).toContain('written before the bound')
+        expect(run.stdout).toMatch(new RegExp(`^bounded test: ended with \\d+ MB of memory free, under ${floor} MB\\r?$`, 'm'))
+        expect(run.stdout).toMatch(new RegExp(`^bounded test: the most memory: .*\\bnode \\(pid ${grower.pid()}, parent [^)]*\\) \\d+ MB`, 'm'))
+        expect(run.stdout).toContain(`bounded test: ended under ${grower.folder}: node (pid ${grower.pid()})`)
+        expect(grower.alive(), run.stdout).toBe(false)
+      } finally {
+        grower.end()
+        // The copied node.exe may still be closing.
+        rmSync(scratch, { recursive: true, force: true, maxRetries: 10 })
+      }
+    }, 120_000)
+
+    it.runIf(process.platform === 'win32')(`ends on its time bound what runs from the -AlsoEnd folders too, under ${shell}`, async () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
+      const sleeper = outsideTree(scratch, 'setTimeout(() => {}, 600000)')
+      try {
+        const run = await runBounded(shell, 10, [sleeper.command], 90_000, ` -AlsoEnd ${quote(sleeper.folder)}`)
+        expect(run.code, run.stdout).toBe(124)
+        expect(run.stdout).toContain('bounded test: killed after 10 s')
+        expect(run.stdout).toContain(`bounded test: ended under ${sleeper.folder}: node (pid ${sleeper.pid()})`)
+        expect(sleeper.alive(), run.stdout).toBe(false)
+      } finally {
+        sleeper.end()
+        // The copied node.exe may still be closing.
+        rmSync(scratch, { recursive: true, force: true, maxRetries: 10 })
+      }
+    }, 120_000)
+
+    it.runIf(process.platform === 'win32')(`passes on the exit code of a command that exits, its arguments whole and its output printed, under ${shell}`, async () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
+      mkdirSync(join(scratch, 'a folder'))
+      const command = join(scratch, 'a folder', 'command.cjs')
+      writeFileSync(command, 'process.stdout.write(JSON.stringify(process.argv.slice(2)) + "\\n"); process.stderr.write("err-line\\n"); process.exitCode = 3\n')
+      // A space, backslashes before a space and at the end, an empty one, and what cmd.exe acts on outside quotes.
+      const args = ['a b', 'c\\ d\\', 'e\\', '', 'f&(g)^h|i<j>k!l!']
+      try {
+        const run = await runBounded(shell, 60, [command, ...args], 110_000)
+        expect(run.code, run.stdout).toBe(3)
+        expect(run.stdout).toContain(JSON.stringify(args))
+        expect(run.stdout).toContain('err-line')
+        expect(run.stdout).not.toContain('killed after')
+      } finally {
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 120_000)
+
+    it.runIf(process.platform === 'win32')(`refuses an argument cmd would expand, and runs nothing, under ${shell}`, async () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
+      const command = join(scratch, 'command.cjs')
+      writeFileSync(command, 'process.stdout.write("the command ran\\n")\n')
+      try {
+        const run = await runBounded(shell, 60, [command, '%PATH%'], 110_000)
+        expect(run.code, run.stdout).toBe(127)
+        expect(run.stdout).toMatch(/^bounded test: not started: .*%PATH%/m)
+        expect(run.stdout).not.toContain('the command ran')
+      } finally {
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 120_000)
+  }
+})
+
 describe('the install job', () => {
-  // Keep the artifact contract even though the bounded collector now retains content-free summaries, not raw logs.
+  // Run 48392824396 (bounded.ps1 above): each OpenCode step runs opencode.mts through bounded.ps1, ended before the
+  // step's own timeout, which stays as the backstop.
+  it('runs opencode.mts only through bounded.ps1, bounded below each step\'s timeout', () => {
+    // Each step to the next line indented less than its keys; `\r?` for a CRLF checkout.
+    const steps = windowsYml.match(/^ {6}- name: OpenCode[^\n]*\n(?: {8}[^\n]*\n)+/gm) ?? []
+    expect(steps).toHaveLength(2)
+    for (const step of steps) {
+      const minutes = Number(/^ {8}timeout-minutes: (\d+)\r?$/m.exec(step)?.[1])
+      const seconds = Number(/^ {10}& \.\\scripts\\windows-ci\\bounded\.ps1 -Seconds (\d+) [^\n]*opencode\.mts/m.exec(step)?.[1])
+      expect(seconds, step).toBeGreaterThan(0)
+      expect(seconds, step).toBeLessThan(minutes * 60)
+      expect(step).not.toMatch(/^ {10}node /m)
+    }
+  })
+
+  // Run 48467047107: OpenCode, started by the daemon outside the step's tree, is what runs from the prefix the install
+  // step puts it in; the bind step ends it there on either bound.
+  it('ends what runs from the OpenCode prefix when the bind step\'s bound fires', () => {
+    const bind = windowsYml.match(/^ {6}- name: OpenCode binds[^\n]*\n(?: {8}[^\n]*\n)+/m)?.[0] ?? ''
+    expect(bind).toMatch(/^ {10}& \.\\scripts\\windows-ci\\bounded\.ps1 [^\n]* -AlsoEnd "\$env:RUNNER_TEMP\\opencode"\r?$/m)
+  })
+
+  // Every tree it keeps is under a dot folder (.harness, .local), which upload-artifact v4 takes for hidden and leaves
+  // out by default: run 39083518767 copied the logs and uploaded "No files were found".
   it('uploads the logs it kept, dot folders and all', () => {
     const keep = windowsYml.match(/- name: Keep the logs[\s\S]*?\n {6}- /)?.[0] ?? ''
-    expect(keep).toContain("opencode.mjs') logs")
-    expect(keep).not.toMatch(/Get-ChildItem|Copy-Item|Get-Content/)
+    expect(keep).toContain("'.harness\\cli\\data'")
     // \r?: a Windows checkout may have the workflow in CRLF (core.autocrlf; .gitattributes pins only .ps1 and .cmd).
     const upload = windowsYml.match(/- uses: actions\/upload-artifact@v4\r?\n(?: {8}[^\n]*\n)+/g)?.find((step) => step.includes('install-logs-')) ?? ''
     expect(upload).toContain('include-hidden-files: true')
   })
 
   it('runs these checks on Windows, where the PowerShell ones run at all', () => {
-    expect(windowsYml).toContain("'src/scripts/windowsCiChecks.spec.ts'")
-    expect(windowsYml).toContain("'src/scripts/opencodeCi.spec.ts'")
+    expect(windowsRunnerSpecs()).toContain('src/scripts/windowsCiChecks.spec.ts')
   })
 })
 
@@ -237,7 +688,7 @@ describe('check-pty-signatures.ps1', () => {
     writeFileSync(join(dir, 'm.json'), JSON.stringify({ pty: { 'win32-x64': entry, 'win32-arm64': entry } }))
     return join(dir, 'm.json')
   }
-  const names = ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe']
+  const names = ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe']
   const check = (manifest: string, version = '9.9.9') => spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Version', version, '-ManifestUrl', manifest], {
     encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: '', GITHUB_STEP_SUMMARY: '', HARNESS_ALLOW_UNSIGNED: '1' }, timeout: 120_000,
   })
@@ -255,556 +706,18 @@ describe('check-pty-signatures.ps1', () => {
     expect(other.stdout).toContain("::error::win32-x64: conpty.dll is signed by 'OpenJS Foundation', not 'Microsoft Corporation'")
   }, 240_000)
 
+  // install.ps1's rule, the updater's: exactly the payload's files, before any signature is read.
+  it.runIf(process.platform === 'win32')('refuses a zip that holds any other file, before it reads a signature', () => {
+    const more = check(manifestOf(Object.fromEntries([...names, 'version.dll'].map((name) => [name, Buffer.from(name)]))))
+    expect(more.status).toBe(1)
+    for (const key of ['win32-x64', 'win32-arm64']) expect(more.stdout).toContain(`::error::${key}: the zip does not hold exactly ${names.join(', ')}`)
+    expect(more.stdout).not.toContain('is UnknownError')
+    expect(more.stdout).not.toContain('PTY_SIGNED_ZIPS=')
+  }, 240_000)
+
   it.runIf(process.platform === 'win32')('refuses a manifest that names another version', () => {
     const wrong = check(manifestOf({ 'harness.exe': Buffer.from('x') }), '9.9.8')
     expect(wrong.status).toBe(1)
     expect(wrong.stdout).toContain('::error::win32-x64: the staging manifest names 9.9.9, not 9.9.8')
   }, 120_000)
-})
-
-describe('opencode-supervise.ps1', () => {
-  const script = join(process.cwd(), 'scripts', 'windows-ci', 'opencode-supervise.ps1')
-  const source = readFileSync(script, 'utf8')
-
-  it('uses a retained direct child, literal arguments and inherited output only', () => {
-    expect(source).toContain('#Requires -Version 7.0')
-    expect(source).toContain('$start.FileName = $NodePath')
-    expect(source).toContain('[IO.Path]::IsPathFullyQualified($NodePath)')
-    expect(source).toContain('[IO.Path]::IsPathFullyQualified($HelperPath)')
-    expect(source).toContain('$start.UseShellExecute = $false')
-    expect(source).toContain('$start.CreateNoWindow = $true')
-    expect(source).toContain('$start.RedirectStandardInput = $true')
-    expect(source).toContain('$Child.StandardInput.Close()')
-    expect(source.indexOf('$null = $Child.Handle')).toBeLessThan(source.indexOf('$Child.StandardInput.Close()'))
-    expect(source.indexOf('$Child.StandardInput.Close()')).toBeLessThan(source.indexOf('$Child.WaitForExit('))
-    expect(source).toContain('$start.ArgumentList.Add($HelperPath)')
-    expect(source).toContain("$start.ArgumentList.Add('bind')")
-    expect(source).toContain('$start.ArgumentList.Add($Folder)')
-    expect(source.indexOf('$null = $Child.Handle')).toBeLessThan(source.indexOf('$Child.WaitForExit('))
-    expect(source).toContain('$Child.Kill()')
-    expect(source).not.toMatch(/\.Kill\(\s*[^)\s]|WaitForExit\(\s*\)|RedirectStandard(?:Output|Error)|StandardInput\.Write|ReadToEnd|BeginOutputReadLine|Start-Process|Stop-Process|Get-Process|taskkill|cmd\.exe/i)
-    expect(source).toContain('[int]$TimeoutMs = 480000')
-    expect(source).toContain('[int]$StopWaitMs = 5000')
-    expect(source).toContain('$runDeadline = $TimeoutMs - $StopWaitMs')
-    expect(source).toContain("$MyInvocation.InvocationName -ne '.'")
-  })
-
-  // File-backed output also bounds the test harness: a child inheriting a pipe cannot hold spawnSync's drain open.
-  function runPowerShell(scratch: string, args: string[], env: NodeJS.ProcessEnv = {}) {
-    const output = join(scratch, 'supervisor-output.txt')
-    const fd = openSync(output, 'w')
-    const started = Date.now()
-    try {
-      const result = spawnSync(supervisorPowerShell!, ['-NoProfile', '-NonInteractive', ...args], {
-        stdio: ['ignore', fd, fd], windowsHide: true, timeout: 20_000,
-        env: { ...process.env, ...env },
-      })
-      return { ...result, output: readFileSync(output, 'utf8'), elapsed: Date.now() - started }
-    } finally { closeSync(fd) }
-  }
-
-  /** A read-only presence probe. A reused PID causes a conservative failure, never a signal to another process. */
-  async function confirmRecordedExit(pidFile: string): Promise<boolean> {
-    const until = Date.now() + 15_000
-    while (Date.now() < until) {
-      if (existsSync(pidFile)) {
-        const pid = Number(readFileSync(pidFile, 'utf8'))
-        if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return false
-        try { process.kill(pid, 0) } catch (error) {
-          return (error as NodeJS.ErrnoException).code === 'ESRCH'
-        }
-      }
-      await new Promise(resolve => setTimeout(resolve, 25))
-    }
-    return false
-  }
-
-  /** Only a ChildProcess owned directly by this test may be signalled during cleanup. */
-  async function stopOwnedChild(child: ReturnType<typeof spawn>): Promise<boolean> {
-    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return true
-    child.on('error', () => {}) // A failed kill still needs exit confirmation, not an uncaught error.
-    const exited = new Promise<boolean>(resolve => {
-      const done = () => { clearTimeout(timer); child.removeListener('exit', done); resolve(true) }
-      const timer = setTimeout(() => { child.removeListener('exit', done); resolve(false) }, 5_000)
-      child.once('exit', done)
-    })
-    try { child.kill('SIGKILL') } catch { /* Await the exit even when the kill request fails. */ }
-    return exited
-  }
-
-  it.skipIf(!supervisorPowerShell)('bounds all waits, retains identity and keeps timeout failure across exit races', () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'opencode-supervisor-fake-'))
-    try {
-      const result = runPowerShell(scratch, ['-Command', `
-$ErrorActionPreference = 'Stop'
-. $env:SUPERVISOR_SCRIPT
-Add-Type -TypeDefinition @'
-using System;
-using System.Collections.Generic;
-public sealed class ProbeClock { public long ElapsedMilliseconds { get; set; } }
-public sealed class ProbeChild {
-    public ProbeClock Clock;
-    public string Mode;
-    public bool Retained;
-    public bool HasExited { get; set; }
-    public int ExitCode { get { return Mode == "nonzero" ? 17 : 0; } }
-    public int Kills;
-    public int StdinCloses;
-    public bool StdinClosed;
-    public ProbeInput StandardInput { get { return new ProbeInput(this); } }
-    public List<int> Waits = new List<int>();
-    public IntPtr Handle { get {
-        Retained = true;
-        if (Mode == "slowStart") Clock.ElapsedMilliseconds += 23;
-        if (Mode == "expired") Clock.ElapsedMilliseconds += 101;
-        return new IntPtr(1);
-    } }
-    public bool WaitForExit(int ms) {
-        if (!Retained || ms < 0) throw new Exception("invalid wait");
-        Waits.Add(ms);
-        if (Mode.StartsWith("stdinClose")) {
-            if (Mode == "stdinCloseUnconfirmed") { Clock.ElapsedMilliseconds += ms; return false; }
-            HasExited = true;
-            return true;
-        }
-        if (Waits.Count == 1) {
-            if (Mode == "success" || Mode == "nonzero") { HasExited = true; return true; }
-            Clock.ElapsedMilliseconds += ms;
-            if (Mode == "lateExit") { Clock.ElapsedMilliseconds++; HasExited = true; return true; }
-            return false;
-        }
-        if (Mode == "unconfirmed" || Mode == "killFailed") { Clock.ElapsedMilliseconds += ms; return false; }
-        HasExited = true;
-        return true;
-    }
-    public void Kill() {
-        Kills++;
-        if (Mode == "killRace") { HasExited = true; throw new InvalidOperationException("already exited"); }
-        if (Mode == "killFailed" || Mode == "stdinCloseUnconfirmed") throw new InvalidOperationException("stop failed");
-    }
-}
-public sealed class ProbeInput {
-    private readonly ProbeChild Child;
-    public ProbeInput(ProbeChild child) { Child = child; }
-    public void Close() {
-        if (!Child.Retained) throw new InvalidOperationException("handle not retained before stdin close");
-        Child.StdinCloses++;
-        if (Child.Mode.StartsWith("stdinClose")) {
-            if (Child.Mode == "stdinCloseExited") Child.HasExited = true;
-            if (Child.Mode == "stdinCloseUnconfirmed") Child.Clock.ElapsedMilliseconds += 95;
-            throw new InvalidOperationException("stdin close failed");
-        }
-        Child.StdinClosed = true;
-    }
-}
-'@
-$rows = foreach ($mode in @('success', 'nonzero', 'hang', 'lateExit', 'unconfirmed', 'killRace', 'killFailed', 'slowStart', 'expired', 'stdinCloseConfirmed', 'stdinCloseExited', 'stdinCloseUnconfirmed')) {
-    $clock = [ProbeClock]::new()
-    $child = [ProbeChild]::new()
-    $child.Clock = $clock
-    $child.Mode = $mode
-    $code = Wait-OpenCodeProcess -Child $child -Clock $clock -TimeoutMs 100 -StopWaitMs 20
-    [pscustomobject]@{ Mode = $mode; Code = $code; Kills = $child.Kills; Waits = @($child.Waits.ToArray()); Retained = $child.Retained; Elapsed = $clock.ElapsedMilliseconds; StdinCloses = $child.StdinCloses; StdinClosed = $child.StdinClosed }
-}
-'RESULT=' + (ConvertTo-Json -InputObject @($rows) -Compress -Depth 4)
-`], { SUPERVISOR_SCRIPT: script })
-      expect(result.error, result.output).toBeUndefined()
-      expect(result.status, result.output).toBe(0)
-      const rowLine = result.output.split(/\r?\n/).find((line) => line.startsWith('RESULT='))
-      expect(rowLine, result.output).toBeDefined()
-      const rows = JSON.parse(rowLine!.slice(7))
-      const expected = [
-        ['success', 0, 0, [80], 0], ['nonzero', 17, 0, [80], 0],
-        ['hang', 124, 1, [80, 20], 80], ['lateExit', 124, 0, [80, 19], 81],
-        ['unconfirmed', 125, 1, [80, 20], 100], ['killRace', 124, 1, [80, 20], 80],
-        ['killFailed', 125, 1, [80, 20], 100], ['slowStart', 124, 1, [57, 20], 80],
-        ['expired', 124, 1, [0, 0], 101],
-        ['stdinCloseConfirmed', 125, 1, [20], 0], ['stdinCloseExited', 125, 0, [20], 0],
-        ['stdinCloseUnconfirmed', 125, 1, [5], 100],
-      ]
-      expect(rows, result.output).toEqual(expected.map(([Mode, Code, Kills, Waits, Elapsed]) => ({
-        Mode, Code, Kills, Waits, Elapsed, Retained: true, StdinCloses: 1, StdinClosed: !String(Mode).startsWith('stdinClose'),
-      })))
-      expect(result.output).toContain('helper exit unconfirmed within the total deadline')
-      expect(result.output).toContain('stop raced exit or failed')
-    } finally { rmSync(scratch, { recursive: true, force: true }) }
-  }, 30_000)
-
-  it.skipIf(!supervisorPowerShell)('closes stdin to EOF, forwards literal arguments and output, and propagates nonzero exit', async () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'opencode-supervisor-real-'))
-    const root = join(scratch, "Nguyễn Văn A' & 100%")
-    // A double quote cannot occur in a Windows filename; it can still be passed literally as folder data.
-    const folder = join(root, 'folder "quoted" & %PATH%')
-    mkdirSync(root)
-    const helper = join(root, "bind ' & %.mjs")
-    let helperExited = true
-    try {
-      writeFileSync(helper, `import { writeFileSync } from 'node:fs';
-setTimeout(() => process.exit(98), 12000).unref();
-writeFileSync(process.env.PROBE_PID, String(process.pid));
-let inputBytes = 0;
-const inputDeadline = setTimeout(() => { console.error('stdin EOF deadline'); process.exit(97) }, 6000);
-process.stdin.on('data', chunk => { inputBytes += chunk.length });
-process.stdin.once('end', () => {
-  clearTimeout(inputDeadline);
-  console.log('stdin-eof:' + inputBytes);
-  console.log(JSON.stringify(process.argv.slice(2)));
-  console.error('helper-stderr');
-  process.exitCode = inputBytes === 0 ? Number(process.env.PROBE_EXIT) : 96;
-});
-process.stdin.resume();`)
-      for (const code of [0, 17]) {
-        const pidFile = join(scratch, String(code) + '.pid')
-        helperExited = false
-        try {
-          const result = runPowerShell(scratch, ['-File', script, '-NodePath', process.execPath, '-HelperPath', helper,
-            '-Folder', folder, '-TimeoutMs', '8000', '-StopWaitMs', '1000'], { PROBE_EXIT: String(code), PROBE_PID: pidFile })
-          expect(result.error, result.output).toBeUndefined()
-          expect(result.status, result.output).toBe(code)
-          const argv = result.output.split(/\r?\n/).find((line) => line.startsWith('["bind"'))
-          expect(argv, result.output).toBeDefined()
-          expect(JSON.parse(argv!), result.output).toEqual(['bind', folder])
-          expect(result.output).toContain('stdin-eof:0')
-          expect(result.output).toContain('helper-stderr')
-          expect(result.output).not.toContain('timed out')
-        } finally {
-          helperExited = await confirmRecordedExit(pidFile)
-          if (!helperExited) throw new Error(`helper exit unconfirmed; scratch preserved at ${scratch}`)
-        }
-      }
-    } finally {
-      if (!helperExited) throw new Error(`helper exit unconfirmed; scratch preserved at ${scratch}`)
-      rmSync(scratch, { recursive: true, force: true })
-    }
-  }, 90_000)
-
-  it.skipIf(!supervisorPowerShell)('ends hung and exit-held helpers but leaves an unrelated Node sentinel alive', async () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'opencode-supervisor-hang-'))
-    const helper = join(scratch, 'hang.mjs')
-    const sentinel = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(98), 60000)'], { stdio: 'ignore', windowsHide: true })
-    let helpersExited = true
-    try {
-      await once(sentinel, 'spawn')
-      // Install an independent finite lifetime before writing the receipt. A broken supervisor cannot leave this
-      // deliberately hung fixture alive indefinitely; its receipt is used only for signal-0 observation, never kills.
-      writeFileSync(helper, `import { writeFileSync } from 'node:fs';
-setTimeout(() => process.exit(98), 12000);
-writeFileSync(process.env.PROBE_PID, String(process.pid));
-if (process.env.PROBE_MODE === 'exit-held') { console.log('bound; work done'); process.exitCode = 0 }
-setInterval(() => {}, 1000)`)
-      for (const mode of ['hang', 'exit-held']) {
-        const pidFile = join(scratch, mode + '.pid')
-        helpersExited = false
-        try {
-          const result = runPowerShell(scratch, ['-File', script, '-NodePath', process.execPath, '-HelperPath', helper,
-            '-Folder', scratch, '-TimeoutMs', '4000', '-StopWaitMs', '1000'], { PROBE_PID: pidFile, PROBE_MODE: mode })
-          expect(result.error, result.output).toBeUndefined()
-          expect(result.status, result.output).toBe(124)
-          expect(result.output).toContain('bind timed out')
-          expect(result.output).not.toContain('exit unconfirmed')
-          if (mode === 'exit-held') expect(result.output).toContain('bound; work done')
-          expect(result.elapsed).toBeLessThan(15_000)
-          const pid = Number(readFileSync(pidFile, 'utf8'))
-          expect(pid).toBeGreaterThan(0)
-          // The supervisor must have confirmed exit already, not merely leave it to the fail-safe below.
-          expect(() => process.kill(pid, 0)).toThrow()
-          expect(sentinel.exitCode).toBeNull()
-          expect(sentinel.kill(0)).toBe(true)
-        } finally {
-          // Applies even when PowerShell times out, the PID receipt is missing, or an assertion throws.
-          helpersExited = await confirmRecordedExit(pidFile)
-          if (!helpersExited) throw new Error(`helper exit unconfirmed; scratch preserved at ${scratch}`)
-        }
-      }
-    } finally {
-      const sentinelExited = await stopOwnedChild(sentinel)
-      if (!helpersExited || !sentinelExited) throw new Error(`fixture exit unconfirmed; scratch preserved at ${scratch}`)
-      rmSync(scratch, { recursive: true, force: true })
-    }
-  }, 90_000)
-
-  it.skipIf(!supervisorPowerShell)('bounds an actual launch failure without touching an unrelated sentinel', async () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'opencode-supervisor-no-exe-'))
-    const missing = join(scratch, 'absolute-missing-node.exe')
-    const sentinel = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(98), 60000)'], { stdio: 'ignore', windowsHide: true })
-    try {
-      await once(sentinel, 'spawn')
-      const result = runPowerShell(scratch, ['-File', script, '-NodePath', missing, '-HelperPath', script,
-        '-Folder', scratch, '-TimeoutMs', '4000', '-StopWaitMs', '1000'])
-      expect(result.error, result.output).toBeUndefined()
-      expect(result.status, result.output).toBe(125)
-      expect(result.output).toContain('could not start the helper')
-      expect(result.elapsed).toBeLessThan(15_000)
-      expect(sentinel.exitCode).toBeNull()
-      expect(sentinel.kill(0)).toBe(true)
-    } finally {
-      if (!await stopOwnedChild(sentinel)) throw new Error(`sentinel exit unconfirmed; scratch preserved at ${scratch}`)
-      rmSync(scratch, { recursive: true, force: true })
-    }
-  }, 30_000)
-
-  it.skipIf(!supervisorPowerShell)('rejects relative executable paths and invalid budgets before launching', () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'opencode-supervisor-invalid-'))
-    try {
-      for (const [node, timeout, stop] of [['node', '100', '20'], [process.execPath, '20', '20'], [process.execPath, '0', '1']]) {
-        const result = runPowerShell(scratch, ['-File', script, '-NodePath', node, '-HelperPath', script,
-          '-Folder', scratch, '-TimeoutMs', timeout, '-StopWaitMs', stop])
-        expect(result.error, result.output).toBeUndefined()
-        expect(result.status, result.output).not.toBe(0)
-      }
-    } finally { rmSync(scratch, { recursive: true, force: true }) }
-  }, 70_000)
-})
-
-
-describe('installer failure cleanup', () => {
-  const normalized = windowsYml.replace(/\r\n/g, '\n')
-  const installJob = normalized.slice(normalized.indexOf('  install:'))
-  const steps = installJob.split(/^      - /m).slice(1)
-  const step = (id: string) => steps.find(text => text.includes(`        id: ${id}\n`)) ?? ''
-  const body = (text: string) => (text.split('        run: |\n')[1] ?? '').replace(/^          /gm, '')
-  const attempted = "always() && (steps.install.outcome == 'success' || steps.install.outcome == 'failure' || steps.install.outcome == 'cancelled')"
-
-  it('runs both cleanup steps after an attempted install, independent of optional failures or one another', () => {
-    expect(step('install')).toBeTruthy()
-    expect(installJob).toContain('timeout-minutes: 30')
-    for (const id of ['uninstall', 'verify-uninstall']) {
-      expect(step(id)).toContain(`if: ${attempted}`)
-      expect(step(id)).not.toContain('continue-on-error')
-      expect(step(id)).toMatch(/timeout-minutes: \d+/)
-    }
-    expect(steps.indexOf(step('verify-uninstall'))).toBeGreaterThan(steps.indexOf(step('uninstall')))
-    expect(body(step('uninstall'))).toContain('uninstall --yes')
-    expect(body(step('uninstall'))).not.toMatch(/Test-Path|Get-Content|Write-Host/)
-    expect(body(step('verify-uninstall'))).toContain('check-uninstall.ps1')
-  })
-
-  it('keeps the x64 probe optional and ARM refusal required; uploads even on tolerated failure', () => {
-    expect(step('opencode-bind')).toContain('continue-on-error: true')
-    expect(step('opencode-bind')).toContain('timeout-minutes: 10')
-    expect(step('opencode-bind')).toContain("if: matrix.arch == 'x64'")
-    expect(step('opencode-bind')).toContain('opencode-supervise.ps1 -NodePath')
-    expect(step('opencode-refused')).toContain("if: matrix.arch == 'arm64'")
-    expect(step('opencode-refused')).not.toContain('continue-on-error')
-    const upload = steps.find(text => text.includes('name: install-logs-')) ?? ''
-    expect(upload).toContain("steps.opencode-bind.outcome == 'failure'")
-    expect(upload).toContain("steps.opencode-install.outcome == 'failure'")
-    expect(upload).toContain('always() && (failure() || cancelled()')
-  })
-
-  it('keeps diagnostic upload best-effort without weakening mandatory cleanup', () => {
-    const upload = step('upload-install-logs')
-    expect(upload).toContain('uses: actions/upload-artifact@v4')
-    expect(upload).toContain('continue-on-error: true')
-    expect(upload).toContain('timeout-minutes: 3')
-    const warning = steps.find(text => text.includes("if: always() && steps.upload-install-logs.outcome == 'failure'")) ?? ''
-    expect(warning).toContain('::warning::')
-    expect(warning).toContain('continue-on-error: true')
-    expect(warning).toContain('timeout-minutes: 1')
-    for (const id of ['uninstall', 'verify-uninstall']) expect(step(id)).not.toContain('continue-on-error')
-  })
-
-  // Run the exact workflow bodies with only the uninstall executable replaced by a disposable fixture.
-  // GHA's always() conditions are checked above; a separate step retains a failure even if the next step succeeds.
-  it.runIf(process.platform === 'win32')('attempts verification after uninstall errors and keeps the earlier failure', () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'installer-cleanup-'))
-    const root = join(scratch, "Nguyễn Văn A' & 100%")
-    const checks = join(root, 'cli', 'scripts', 'windows-ci')
-    mkdirSync(checks, { recursive: true })
-    const fake = join(root, 'uninstall.ps1')
-    const receipt = join(root, 'calls.txt')
-    const uninstall = body(step('uninstall'))
-    const command = '& "$env:USERPROFILE\\.harness\\bin\\harness.exe"'
-    expect(uninstall.split(command)).toHaveLength(2)
-    const replaced = uninstall.replace(command, '& $env:FAKE_UNINSTALL')
-    writeFileSync(fake, "[IO.File]::AppendAllText($env:CALLS, 'uninstall;'); exit ([int]$env:UNINSTALL_CODE)")
-    writeFileSync(join(checks, 'check-uninstall.ps1'), "param([string]$HookFiles)\n[IO.File]::AppendAllText($env:CALLS, 'verify;'); exit ([int]$env:VERIFY_CODE)")
-    try {
-      for (const [prior, remove, verify] of [[0, 0, 0], [1, 0, 0], [0, 17, 0], [0, 0, 19], [1, 17, 19]]) {
-        writeFileSync(receipt, '')
-        const program = `
-$ErrorActionPreference = 'Stop'
-$failed = [int]$env:PRIOR_FAILED
-try {
-${replaced}
-} catch { $failed = 1 }
-try {
-${body(step('verify-uninstall'))}
-} catch { $failed = 1 }
-exit $failed
-`
-        const result = spawnSync(supervisorPowerShell!, ['-NoProfile', '-NonInteractive', '-Command', program], {
-          env: { ...process.env, USERPROFILE: root, GITHUB_WORKSPACE: root, FAKE_UNINSTALL: fake, CALLS: receipt,
-            PRIOR_FAILED: String(prior), UNINSTALL_CODE: String(remove), VERIFY_CODE: String(verify) },
-          encoding: 'utf8', windowsHide: true, timeout: 20_000,
-        })
-        expect(result.error).toBeUndefined()
-        expect(result.status, result.stdout + result.stderr).toBe(prior || remove || verify ? 1 : 0)
-        expect(readFileSync(receipt, 'utf8')).toBe('uninstall;verify;')
-      }
-    } finally { rmSync(scratch, { recursive: true, force: true }) }
-  }, 120_000)
-})
-
-// Get-Command with Application can return every PATH installation; neither a [string] parameter nor & accepts that list.
-describe('workflow Node executable resolution', () => {
-  const steps = windowsYml.replace(/\r\n/g, '\n').split(/^      - /m)
-  const callers = ['opencode-bind', 'keep-logs'].map(id => {
-    const step = steps.find(text => text.includes(`        id: ${id}\n`)) ?? ''
-    const body = (step.split('        run: |\n')[1] ?? '').replace(/^          /gm, '')
-    return { id, body }
-  })
-
-  it('selects and validates one precedence-selected path before either invocation', () => {
-    for (const { id, body } of callers) {
-      expect(body, id).toContain('$commands = @(Get-Command -Name node.exe -CommandType Application -TotalCount 1 -ErrorAction Stop)')
-      expect(body, id).toContain("if ($commands.Count -ne 1) { throw 'Expected one Node executable' }")
-      expect(body, id).toContain('$node = $commands[0].Path')
-      for (const check of ['$node -isnot [string]', '[string]::IsNullOrWhiteSpace($node)', '[IO.Path]::IsPathFullyQualified($node)', '[IO.File]::Exists($node)']) {
-        expect(body, id).toContain(check)
-        expect(body.indexOf(check), id).toBeLessThan(body.indexOf('\n& '))
-      }
-      expect(body, id).toContain("throw 'Node executable resolution failed'")
-      expect(body, id).not.toMatch(/\.Source|\$env:PATH\s*=|node\s+-p|Out-String|\$commands\s*-join/i)
-    }
-    expect(callers[0].body).toContain('opencode-supervise.ps1 -NodePath $node')
-    expect(callers[1].body).toContain('& $node (Join-Path')
-  })
-
-  // Only PowerShell itself is started. Fake executables are looked up, never run; the invocation test uses .ps1 recorders.
-  async function runFixture(scratch: string, program: string) {
-    const output = join(scratch, 'output.txt')
-    const fd = openSync(output, 'w')
-    try {
-      const child = spawn(supervisorPowerShell!, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(program, 'utf16le').toString('base64')], {
-        cwd: scratch, stdio: ['ignore', fd, fd], windowsHide: true,
-        env: { ...process.env, RUNNER_TEMP: scratch, GITHUB_WORKSPACE: scratch },
-      })
-      const result = await new Promise<{ confirmed: boolean; code: number | null; error: string | null }>(resolve => {
-        let failure: string | null = null
-        let confirmation: ReturnType<typeof setTimeout> | undefined
-        const finish = (confirmed: boolean, code: number | null) => {
-          clearTimeout(deadline); clearTimeout(confirmation)
-          resolve({ confirmed, code, error: failure })
-        }
-        const deadline = setTimeout(() => {
-          failure = 'PowerShell fixture timed out'
-          // This exact child handle is the only kill target. Do not remove scratch until its exit is confirmed.
-          confirmation = setTimeout(() => finish(false, null), 5_000)
-          try { child.kill('SIGKILL') } catch { /* Still require the exit event. */ }
-        }, 20_000)
-        child.once('error', error => { failure = error.message })
-        child.once('exit', code => finish(true, code))
-        child.once('close', code => { if (!child.pid) finish(true, code) })
-      })
-      return { ...result, output: result.confirmed ? readFileSync(output, 'utf8') : '' }
-    } finally { closeSync(fd) }
-  }
-  const psString = (value: string) => `'${value.replace(/'/g, "''")}'`
-
-  it.runIf(process.platform === 'win32')('uses actual PATH precedence, including reversed spaces and Unicode paths, without launching Node', async () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'node-resolution-path-'))
-    let confirmed = false
-    try {
-      const paths = [join(scratch, "first Nguyễn ' &", 'node.exe'), join(scratch, 'second space', 'node.exe')]
-      for (const file of paths) { mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, '') }
-      const blocks = callers.map(({ id, body }) => {
-        const at = body.indexOf('\n& ')
-        expect(at, id).toBeGreaterThan(0)
-        return `[pscustomobject]@{ Id = ${psString(id)}; Code = ${psString(body.slice(0, at))} }`
-      }).join(',\n')
-      const result = await runFixture(scratch, `
-$ErrorActionPreference = 'Stop'
-$original = $env:PATH
-$rows = @()
-try {
-  foreach ($order in @(@(${paths.map(psString).join(',')}), @(${[...paths].reverse().map(psString).join(',')}))) {
-    $env:PATH = ($order | ForEach-Object { [IO.Path]::GetDirectoryName($_) }) -join ';'
-    foreach ($block in @(${blocks})) {
-      $rows += & {
-        . ([scriptblock]::Create($block.Code))
-        [pscustomobject]@{ Id = $block.Id; Path = $node; IsString = ($node -is [string]); Count = $commands.Count }
-      }
-    }
-  }
-} finally { $env:PATH = $original }
-'RESULT=' + (ConvertTo-Json -InputObject @($rows) -Compress)
-`)
-      confirmed = result.confirmed
-      expect(result.error, result.output).toBeNull()
-      expect(result.code, result.output).toBe(0)
-      const line = result.output.split(/\r?\n/).find(text => text.startsWith('RESULT='))
-      expect(line, result.output).toBeDefined()
-      expect(JSON.parse(line!.slice(7))).toEqual(paths.flatMap(Path => callers.map(({ id: Id }) => ({ Id, Path, IsString: true, Count: 1 }))))
-    } finally {
-      if (!confirmed) throw new Error(`PowerShell exit unconfirmed; scratch preserved at ${scratch}`)
-      rmSync(scratch, { recursive: true, force: true })
-    }
-  }, 30_000)
-
-  it.skipIf(!supervisorPowerShell)('runs both actual callers with scalar paths and rejects bad discovery before helper invocation', async () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'node-resolution-callers-'))
-    let confirmed = false
-    try {
-      const checks = join(scratch, 'cli', 'scripts', 'windows-ci')
-      mkdirSync(checks, { recursive: true })
-      const fakeNode = join(scratch, "node Nguyễn ' &.ps1")
-      writeFileSync(fakeNode, `param($HelperPath, $Mode, $Destination)
-$global:calls += [pscustomobject]@{ Path = $MyInvocation.MyCommand.Path; IsString = ($MyInvocation.MyCommand.Path -is [string]); Mode = $Mode }
-$global:LASTEXITCODE = 0`)
-      writeFileSync(join(checks, 'opencode-supervise.ps1'), `param($NodePath, $HelperPath, $Folder)
-$global:calls += [pscustomobject]@{ Path = $NodePath; IsString = ($NodePath -is [string]); Mode = 'bind' }
-$global:LASTEXITCODE = 0`)
-      const result = await runFixture(scratch, `
-$ErrorActionPreference = 'Stop'
-$valid = ${psString(fakeNode)}
-function Get-Command {
-  [CmdletBinding()]
-  param([string]$Name, [string]$CommandType, [int]$TotalCount)
-  if ($Name -ne 'node.exe' -or $CommandType -ne 'Application' -or $TotalCount -ne 1 -or $PSBoundParameters['ErrorAction'] -ne 'Stop') { throw 'Unexpected discovery contract' }
-  if ($script:mode -eq 'discovery-error') { Write-Error 'Fixture discovery failure' }
-  $script:found
-}
-$cases = @(
-  @{ Name = 'valid'; Found = @([pscustomobject]@{ Path = $valid }) },
-  @{ Name = 'missing'; Found = @() },
-  @{ Name = 'discovery-error'; Found = @() },
-  @{ Name = 'no-path'; Found = @([pscustomobject]@{ Source = $valid }) },
-  @{ Name = 'null'; Found = @([pscustomobject]@{ Path = $null }) },
-  @{ Name = 'blank'; Found = @([pscustomobject]@{ Path = '  ' }) },
-  @{ Name = 'non-string'; Found = @([pscustomobject]@{ Path = 123 }) },
-  @{ Name = 'array'; Found = @([pscustomobject]@{ Path = @($valid, $valid) }) },
-  @{ Name = 'relative'; Found = @([pscustomobject]@{ Path = 'node.exe' }) },
-  @{ Name = 'nonexistent'; Found = @([pscustomobject]@{ Path = (Join-Path $env:RUNNER_TEMP 'missing.exe') }) },
-  @{ Name = 'multiple'; Found = @([pscustomobject]@{ Path = $valid }, [pscustomobject]@{ Path = $valid }) }
-)
-$rows = foreach ($block in @(${callers.map(({ id, body }) => `[pscustomobject]@{ Id = ${psString(id)}; Code = ${psString(body)} }`).join(',\n')})) {
-  foreach ($case in $cases) {
-    $script:mode = $case.Name
-    $script:found = $case.Found
-    $global:calls = @()
-    $failed = $false
-    try { & ([scriptblock]::Create($block.Code)) } catch { $failed = $true }
-    [pscustomobject]@{ Id = $block.Id; Case = $case.Name; Failed = $failed; Calls = @($global:calls) }
-  }
-}
-'RESULT=' + (ConvertTo-Json -InputObject @($rows) -Compress -Depth 5)
-`)
-      confirmed = result.confirmed
-      expect(result.error, result.output).toBeNull()
-      expect(result.code, result.output).toBe(0)
-      const line = result.output.split(/\r?\n/).find(text => text.startsWith('RESULT='))
-      expect(line, result.output).toBeDefined()
-      const rows = JSON.parse(line!.slice(7))
-      expect(rows).toHaveLength(22)
-      for (const row of rows) {
-        expect(row.Failed, JSON.stringify(row)).toBe(row.Case !== 'valid')
-        expect(row.Calls, JSON.stringify(row)).toEqual(row.Case === 'valid'
-          ? [{ Path: fakeNode, IsString: true, Mode: row.Id === 'opencode-bind' ? 'bind' : 'logs' }] : [])
-      }
-    } finally {
-      if (!confirmed) throw new Error(`PowerShell exit unconfirmed; scratch preserved at ${scratch}`)
-      rmSync(scratch, { recursive: true, force: true })
-    }
-  }, 30_000)
 })

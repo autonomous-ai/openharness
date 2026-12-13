@@ -228,6 +228,24 @@ describe('local CLI WebSocket', () => {
     ws.close()
   })
 
+  it('keeps the first 8 unread rows, each text cut to 4,096 characters on a whole character', async () => {
+    const backend = new FakeBackend(), unread = vi.fn()
+    const ws = new WebSocket(await start(backend, { onAppUnread: unread }))
+    await onceOpen(ws)
+    const connected = onceMessage(ws)
+    ws.send(JSON.stringify({ type: 'machine_select', payload: { machineId, localProtocolVersion: 1 } }))
+    await connected
+    const rows = Array.from({ length: 9 }, (_, i) => ({ agentId: `a${i}`, machineId: 'm', question: false, text: `t${i}` }))
+    ws.send(JSON.stringify({ type: 'app_unread', payload: { items: [{ agentId: '', machineId: 'm', text: 'x' }, ...rows] } }))
+    const texts = ['a'.repeat(5000), 'a'.repeat(4095) + '😀' + 'b', 'a'.repeat(4094) + '😀']
+    ws.send(JSON.stringify({ type: 'app_unread', payload: { items: texts.map((text) => ({ agentId: 'a', machineId: 'm', text })) } }))
+    await vi.waitFor(() => expect(unread).toHaveBeenCalledTimes(2))
+    expect(unread.mock.calls[0][0]).toEqual(rows.slice(0, 8))
+    expect(unread.mock.calls[1][0].map((item: { text: string }) => item.text))
+      .toEqual(['a'.repeat(4096), 'a'.repeat(4095), 'a'.repeat(4094) + '😀'])
+    ws.close()
+  })
+
   it('serves the same endpoint over the daemon socket, with no Host to name and no Origin allowed', async () => {
     const dir = mkdtempSync('/tmp/hsock-')
     const socketPath = join(dir, 'daemon.sock')

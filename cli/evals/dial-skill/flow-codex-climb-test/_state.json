@@ -820,5 +820,6 @@
       "id": "rings",
       "label": "Rings"
     }
-  ]
+  ],
+  "climb": {}
 }

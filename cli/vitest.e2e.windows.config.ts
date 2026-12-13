@@ -13,7 +13,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     setupFiles: ['./vitest.setup.ts', './e2e/harness/artifactsSetup.ts'],
-    globalSetup: ['./e2e/harness/bundle.ts'],
+    // The daemons the run's bundle starts never write the account's real profile (src/testing/realProfile.ts, #5070).
+    globalSetup: ['./e2e/harness/bundle.ts', './src/testing/realProfile.ts'],
     include: ['e2e/dialWindows.e2e.ts', 'e2e/dialWindowsTools.e2e.ts', 'e2e/dialWindowsAppSessions.e2e.ts'],
     testTimeout: 180_000,
     hookTimeout: 180_000,

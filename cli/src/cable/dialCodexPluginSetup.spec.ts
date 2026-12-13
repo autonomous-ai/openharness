@@ -13,6 +13,7 @@ import * as codexPlugin from '../devices/codexPlugin.js'
 import { carriedCodexHash, type CodexRun, HASHES_ON_FAILURE_CODEX, installedRoot, MIN_CODEX } from '../devices/codexPlugin.js'
 import { readConfigText, writePluginTrust } from '../devices/codexPluginTrust.js'
 import { MAX_HOMES } from '../devices/dialSkillFiles.js'
+import { RACY_WINDOW_MS } from '../engines/kit/identityScan.js'
 import type { DialCodexPluginState, DialCodexVersion } from '../lib/dialUsageContract.js'
 import type { RunningCommand } from '../lib/engineRuns.js'
 import { CODEX_SETUP_COUNTS, createDialCodexPluginSetup, TURN_GRACE_MS, TURN_HOLD_MS, type DialCodexPluginSetup, type DialCodexPluginSetupDeps } from './dialCodexPluginSetup.js'
@@ -20,6 +21,19 @@ import { createEngineTally } from './engineTally.js'
 
 // A copy of the module, so a test can watch what the pass asks of it.
 vi.mock('../devices/codexPlugin.js', async (original) => ({ ...await original<object>() }))
+/** Paths whose stat a test froze: each answers its first stat after, as a Windows folder does within one tick, whose
+ *  size is 0 and whose times move per ~15.6 ms (#4924). */
+const frozen = vi.hoisted(() => ({ paths: new Set<string>(), first: new Map<string, unknown>() }))
+vi.mock('node:fs', async (original) => {
+  const actual = await original<typeof import('node:fs')>()
+  const statSync = ((...args: Parameters<typeof actual.statSync>) => {
+    const path = String(args[0])
+    if (!frozen.paths.has(path)) return actual.statSync(...args)
+    if (!frozen.first.has(path)) frozen.first.set(path, actual.statSync(...args))
+    return frozen.first.get(path)
+  }) as typeof actual.statSync
+  return { ...actual, statSync }
+})
 
 const PLUGIN = 'harness-device@openharness'
 const ADD = `plugin add ${PLUGIN} --json`
@@ -55,6 +69,8 @@ const folders: string[] = []
 /** Folders a spec made unreadable, made readable again before they are removed. */
 const locked: string[] = []
 afterEach(() => {
+  frozen.paths.clear()
+  frozen.first.clear()
   vi.useRealTimers()
   vi.restoreAllMocks()
   for (const dir of locked.splice(0)) chmodSync(dir, 0o700)
@@ -86,12 +102,14 @@ const withoutTrust = (home: string): void => {
   writeFileSync(configFile(home), text.slice(0, text.indexOf('[hooks.state')))
 }
 
-/** The carried copy written into [home] as Codex installs it, with no `codex` run. */
+/** The carried copy written into [home] as Codex installs it, with no `codex` run, old as an install is by the next pass:
+ *  a folder made this moment is inside the racy window, whose stamp is never kept (#4924). */
 const installCarried = (home: string): void => {
   for (const [path, text] of Object.entries(DEVICE)) {
     mkdirSync(join(installedRoot(home), path, '..'), { recursive: true })
     writeFileSync(join(installedRoot(home), path), text)
   }
+  touch(home)
 }
 
 let tick = 0
@@ -157,6 +175,8 @@ function fakeCodex(home: string, folder: string, options: FakeOptions = {}) {
       rmSync(installedRoot(home), { recursive: true, force: true })
       cpSync(join(folder, 'plugins', 'harness-device'), installedRoot(home), { recursive: true })
       installed?.(installedRoot(home))
+      // Old, as an install is by the next pass: a folder made this moment is inside the racy window (#4924).
+      touch(home)
       if (!configOf(home).includes(`[plugins."${PLUGIN}"]`)) append(`[plugins."${PLUGIN}"]\nenabled = true\n`)
       return answer(printed ?? JSON.stringify({ pluginId: PLUGIN, version: 'local', installedPath: installedRoot(home) }))
     }
@@ -390,6 +410,48 @@ describe('createDialCodexPluginSetup', () => {
     expect(hashed).toHaveBeenCalledTimes(1)
   })
 
+  it('looks again at a plugin folder changed in the same tick as a look', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    await r.setup.pass()
+    // Dated ahead: an mtime ahead of the clock is always inside the racy window, so a stall cannot age the frozen folder out of it (#4924).
+    const future = new Date(Date.now() + 60_000)
+    utimesSync(installedRoot(home), future, future)
+    frozen.paths.add(installedRoot(home))
+    await r.setup.pass()
+    r.trust.mockClear()
+
+    // A file added within the same tick: the folder's stat is the one the last look took.
+    writeFileSync(join(installedRoot(home), 'added.md'), 'added\n')
+    await r.setup.pass()
+    expect(r.trust).toHaveBeenCalledWith(home, installedRoot(home), EXPECTED)
+  })
+
+  it('a folder inside the racy window is looked at once more, then kept, with no codex step but its version', async () => {
+    const r = rig()
+    const at = clocks(r)
+    const home = codexHome()
+    r.state.homes = [home]
+    await r.setup.pass()
+    const calls = r.fake(home).calls.length
+    // A whole second, which every filesystem keeps exactly: NTFS can round a fraction up past the window's edge below.
+    const changed = new Date(Math.floor(Date.now() / 1000) * 1000)
+    utimesSync(installedRoot(home), changed, changed)
+    r.trust.mockClear()
+
+    await r.setup.pass()
+    expect(r.trust).toHaveBeenCalledTimes(1)
+    await r.setup.pass()
+    expect(r.trust).toHaveBeenCalledTimes(2)
+    at(RACY_WINDOW_MS)
+    await r.setup.pass()
+    expect(r.trust).toHaveBeenCalledTimes(3)
+    await r.setup.pass()
+    expect(r.trust).toHaveBeenCalledTimes(3)
+    expect(new Set(r.fake(home).calls.slice(calls))).toEqual(new Set(['--version']))
+  })
+
   it('the re-check writes trust again for a folder that matches', async () => {
     const r = rig()
     const home = codexHome()
@@ -415,6 +477,7 @@ describe('createDialCodexPluginSetup', () => {
     r.trust.mockClear()
     rmSync(installedRoot(home), { recursive: true, force: true })
     cpSync(join(r.marketplace, 'plugins', 'harness-device'), installedRoot(home), { recursive: true })
+    touch(home)
     writeFileSync(configFile(home), configOf(home).replaceAll(EXPECTED, `sha256:${'0'.repeat(64)}`))
 
     await r.setup.pass()
@@ -935,6 +998,7 @@ describe('createDialCodexPluginSetup', () => {
         mkdirSync(join(installedRoot(home), path, '..'), { recursive: true })
         writeFileSync(join(installedRoot(home), path), text)
       }
+      touch(home)
       const oldHash = carriedCodexHash(carried(old), process.platform)
       // A hooks file that does not parse gets no records.
       writePluginTrust(home, installedRoot(home), oldHash)

@@ -223,6 +223,310 @@ if (($script:Steps -join ',') -ne 'stop,write,verify,start') { throw 'callback f
     expect(result.stderr).toContain("could not refresh the flashed board");
   }, 25_000);
 
+  // The esptool install against a fake mirror (#5155): Save-Url and Get-UrlText serve local files and text by URL and
+  // record every request; the vendor release serves nothing. The pin is the hash of a zip made here, so the real
+  // install code checks, unpacks and finds it with no network. PATH has no esptool.exe: a refusal ends in Die.
+  const mirrorUrl = "https://mirror.invalid/flasher/esptool/5.3.1/esptool-v5.3.1-windows-amd64.zip";
+  const mirrorEnvironment = {
+    FLASHER_BASE: "https://mirror.invalid/flasher", ESPTOOL_VERSION: "5.3.1",
+    ESPTOOL_RELEASE_BASE: "https://vendor.invalid/download",
+  };
+  const mirrorFixture = `
+$script:Requests = New-Object 'Collections.Generic.List[string]'
+$script:Files = @{}; $script:Texts = @{}
+function Save-Url([string]$Url, [string]$OutFile) {
+  $script:Requests.Add($Url)
+  if (-not $script:Files.ContainsKey($Url)) { return $false }
+  Copy-Item -LiteralPath $script:Files[$Url] -Destination $OutFile -Force
+  return $true
+}
+function Get-UrlText([string]$Url) {
+  $script:Requests.Add($Url)
+  if ($script:Texts.ContainsKey($Url)) { $script:Texts[$Url] } else { $null }
+}
+function New-FakeZip([string]$Name, [string]$Text) {
+  $folder = Join-Path $CACHE_DIR "served\\$Name"
+  New-Item -ItemType Directory -Force -Path $folder | Out-Null
+  Set-Content -LiteralPath (Join-Path $folder 'esptool.exe') -Value $Text -Encoding ascii
+  $zip = Join-Path $CACHE_DIR "served\\$Name.zip"
+  Compress-Archive -LiteralPath (Join-Path $folder 'esptool.exe') -DestinationPath $zip
+  $zip
+}
+$pinnedZip = New-FakeZip 'pinned' 'the pinned esptool'
+$otherZip = New-FakeZip 'other' 'not the pinned esptool'
+$script:Pin = Get-Sha256 $pinnedZip
+function Get-PinnedEsptoolSha([string]$Asset) { $script:Pin }
+$mirror = '${mirrorUrl}'
+$installDir = Join-Path $CACHE_DIR 'esptool\\5.3.1'
+$cacheZip = Join-Path $CACHE_DIR 'esptool-v5.3.1-windows-amd64.zip'
+# A cached install folder: its esptool.exe says <Text>, and a stray file shows whether the folder was replaced whole.
+function Set-CachedFolder([string]$Text) {
+  New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+  Set-Content -LiteralPath (Join-Path $installDir 'esptool.exe') -Value $Text -Encoding ascii
+  Set-Content -LiteralPath (Join-Path $installDir 'stray.txt') -Value 'stray' -Encoding ascii
+}
+function Assert-PinnedInstalled {
+  if (-not $script:ESPTOOL -or (Get-Content -LiteralPath $script:ESPTOOL) -ne 'the pinned esptool') { throw ('not the pinned esptool: ' + $script:ESPTOOL) }
+  if (Test-Path -LiteralPath (Join-Path $installDir 'stray.txt')) { throw 'the cached folder was not replaced whole' }
+  if (-not (Test-Path -LiteralPath $cacheZip) -or (Get-Sha256 $cacheZip) -ne $script:Pin) { throw 'the pinned zip was not kept in the cache' }
+}
+function Invoke-Install {
+  try { Install-Esptool } catch { if ($_.Exception.Message -ne $StopMarker) { throw } }
+  if (@($script:Requests | Where-Object { $_ -like '*.sha256' }).Count) { throw ('read the mirror''s sha256: ' + ($script:Requests -join ' ')) }
+}
+`;
+
+  windowsIt("installs the pinned zip from the mirror even when the mirror's own sha256 is wrong", () => {
+    expectFixture(`${mirrorFixture}
+$script:Files[$mirror] = $pinnedZip
+$script:Texts["$mirror.sha256"] = '0' * 64
+Invoke-Install
+if (-not $script:ESPTOOL -or (Get-Content -LiteralPath $script:ESPTOOL) -ne 'the pinned esptool') { throw 'the pinned zip from the mirror was not installed' }
+if (($script:Requests -join ' ') -ne $mirror) { throw ('unexpected requests: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
+  windowsIt("refuses a mirror zip that its own sha256 vouches for, naming both hashes", () => {
+    const result = expectFixture(`${mirrorFixture}
+$script:Files[$mirror] = $otherZip
+$script:Texts["$mirror.sha256"] = Get-Sha256 $otherZip
+Say ('hashes ' + $script:Pin + ' ' + (Get-Sha256 $otherZip))
+Invoke-Install
+if ($script:ESPTOOL -or (Find-Esptool $installDir)) { throw 'installed a zip that is not the pinned one' }
+`, mirrorEnvironment);
+    const hashes = /hashes ([0-9a-f]{64}) ([0-9a-f]{64})/.exec(result.stdout);
+    expect(hashes, result.stdout).not.toBeNull();
+    const [, pin, got] = hashes!;
+    expect(result.stderr).toContain(
+      `sha256 mismatch for esptool-v5.3.1-windows-amd64.zip from ${mirrorUrl} (pinned ${pin.slice(0, 12)}, got ${got.slice(0, 12)})`,
+    );
+    expect(result.stderr).toContain("not installing");
+  }, 25_000);
+
+  windowsIt("downloads nothing for a version with no pin, though the mirror vouches for its zip", () => {
+    expectFixture(`${mirrorFixture}
+$script:Pin = ''
+$script:Files[$mirror] = $pinnedZip
+$script:Texts["$mirror.sha256"] = Get-Sha256 $pinnedZip
+Invoke-Install
+if ($script:ESPTOOL -or (Find-Esptool $installDir)) { throw 'installed an esptool with no pin' }
+if ($script:Requests.Count) { throw ('downloaded with no pin: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
+  windowsIt("runs no cached esptool for a version with no pin", () => {
+    // One an older flasher installed on the mirror's own .sha256.
+    expectFixture(`${mirrorFixture}
+$script:Pin = ''
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+Set-Content -LiteralPath (Join-Path $installDir 'esptool.exe') -Value 'cached' -Encoding ascii
+Invoke-Install
+if ($script:ESPTOOL) { throw ('ran a cached esptool with no pin: ' + $script:ESPTOOL) }
+if ($script:Requests.Count) { throw ('downloaded with no pin: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
+  // The cached esptool is checked on every run (#5167): the pin is the zip's sha256, so the zip stays in the cache and
+  // the folder that runs is unpacked from it afresh whenever it differs.
+  windowsIt("runs no cached esptool that has no zip to check, and fetches the pinned one again", () => {
+    // Every cache a flasher before #5167 left: the folder alone.
+    const result = expectFixture(`${mirrorFixture}
+Set-CachedFolder 'cached with no zip'
+$script:Files[$mirror] = $pinnedZip
+Invoke-Install
+Assert-PinnedInstalled
+if (($script:Requests -join ' ') -ne $mirror) { throw ('unexpected requests: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+    expect(result.stderr).toMatch(/cached esptool .+esptool\\5\.3\.1 has no archive to check/);
+    expect(result.stderr).toContain("fetching again");
+  }, 25_000);
+
+  windowsIt("refuses a cached zip that is not the pinned one, naming both hashes, and fetches the pinned one again", () => {
+    const result = expectFixture(`${mirrorFixture}
+Set-CachedFolder 'cached beside the wrong zip'
+Copy-Item -LiteralPath $otherZip -Destination $cacheZip
+$script:Files[$mirror] = $pinnedZip
+Say ('hashes ' + $script:Pin + ' ' + (Get-Sha256 $otherZip))
+Invoke-Install
+Assert-PinnedInstalled
+if (($script:Requests -join ' ') -ne $mirror) { throw ('unexpected requests: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+    const hashes = /hashes ([0-9a-f]{64}) ([0-9a-f]{64})/.exec(result.stdout);
+    expect(hashes, result.stdout).not.toBeNull();
+    const [, pin, got] = hashes!;
+    expect(result.stderr).toContain(
+      `sha256 mismatch for esptool-v5.3.1-windows-amd64.zip in the cache (pinned ${pin.slice(0, 12)}, got ${got.slice(0, 12)})`,
+    );
+    expect(result.stderr).toContain("fetching again");
+  }, 25_000);
+
+  windowsIt("unpacks a cached zip that matches its pin afresh over a changed esptool.exe, and downloads nothing", () => {
+    expectFixture(`${mirrorFixture}
+Set-CachedFolder 'changed after the install'
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+Invoke-Install
+Assert-PinnedInstalled
+if ($script:Requests.Count) { throw ('downloaded with a pinned zip in the cache: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
+  // Another flash may be running that esptool.exe, and Windows refuses to delete a running program: the fixture holds
+  // it open as one does, readable and not deletable.
+  windowsIt("leaves a cached folder that matches its zip as it is, though another run holds its esptool.exe", () => {
+    expectFixture(`${mirrorFixture}
+[System.IO.Compression.ZipFile]::ExtractToDirectory($pinnedZip, $installDir)
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+$held = [IO.File]::Open((Join-Path $installDir 'esptool.exe'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+try { Invoke-Install; Assert-PinnedInstalled } finally { $held.Dispose() }
+if ($script:Requests.Count) { throw ('downloaded with a pinned zip in the cache: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
+  windowsIt("unpacks a cached zip that matches its pin afresh over a folder holding a file it does not", () => {
+    expectFixture(`${mirrorFixture}
+[System.IO.Compression.ZipFile]::ExtractToDirectory($pinnedZip, $installDir)
+Set-Content -LiteralPath (Join-Path $installDir 'stray.txt') -Value 'stray' -Encoding ascii
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+Invoke-Install
+Assert-PinnedInstalled
+if ($script:Requests.Count) { throw ('downloaded with a pinned zip in the cache: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
+  // A junction needs no admin, so any program running as the same user can make one: the esptool that runs would come
+  // from a folder the zip never wrote, which can change after the check.
+  windowsIt("unpacks a cached zip afresh over an esptool folder that is a junction, and leaves the junction's target as it was", () => {
+    expectFixture(`${mirrorFixture}
+$target = Join-Path $CACHE_DIR 'elsewhere'
+[System.IO.Compression.ZipFile]::ExtractToDirectory($pinnedZip, $target)
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $installDir) | Out-Null
+New-Item -ItemType Junction -Path $installDir -Target $target | Out-Null
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+Invoke-Install
+if ((Get-Item -LiteralPath $installDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'the junction was kept as the esptool folder' }
+Assert-PinnedInstalled
+if ($script:Requests.Count) { throw ('downloaded with a pinned zip in the cache: ' + ($script:Requests -join ' ')) }
+if ((Get-Content -LiteralPath (Join-Path $target 'esptool.exe')) -ne 'the pinned esptool') { throw 'the junction target was changed' }
+`, mirrorEnvironment);
+  }, 25_000);
+
+  windowsIt("unpacks a cached zip afresh over an esptool folder holding a junction, and deletes the junction as a link", () => {
+    expectFixture(`${mirrorFixture}
+$outside = Join-Path $CACHE_DIR 'outside'
+New-Item -ItemType Directory -Force -Path $outside | Out-Null
+Set-Content -LiteralPath (Join-Path $outside 'keep.txt') -Value 'keep' -Encoding ascii
+[System.IO.Compression.ZipFile]::ExtractToDirectory($pinnedZip, $installDir)
+New-Item -ItemType Junction -Path (Join-Path $installDir 'link') -Target $outside | Out-Null
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+try { Invoke-Install } catch { throw ('the install failed on the junction: ' + $_.Exception.Message) }
+if (-not (Test-Path -LiteralPath (Join-Path $outside 'keep.txt'))) { throw 'the folder was deleted through the junction' }
+if (@(Get-ChildItem -LiteralPath $installDir -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count) { throw 'the junction was kept in the esptool folder' }
+Assert-PinnedInstalled
+if ($script:Requests.Count) { throw ('downloaded with a pinned zip in the cache: ' + ($script:Requests -join ' ')) }
+`, mirrorEnvironment);
+  }, 25_000);
+
+  windowsIt("keeps a download that matches its pin in the cache, for the next run to check", () => {
+    expectFixture(`${mirrorFixture}
+$script:Files[$mirror] = $pinnedZip
+Invoke-Install
+Assert-PinnedInstalled
+`, mirrorEnvironment);
+  }, 25_000);
+
+  // A download lands under a name of its own and one run at a time unpacks (#5237). The lock is <folder>.lock, opened
+  // with no sharing; Windows lets it go when its process ends.
+  windowsIt("fetches under a name of its own, so a download cut short is never read as the cache's zip", () => {
+    const result = expectFixture(`${mirrorFixture}
+$script:Outs = New-Object 'Collections.Generic.List[string]'
+$script:Cut = $true
+function Save-Url([string]$Url, [string]$OutFile) {
+  $script:Requests.Add($Url); $script:Outs.Add($OutFile)
+  $bytes = [IO.File]::ReadAllBytes($pinnedZip)
+  if ($script:Cut) {
+    [IO.File]::WriteAllBytes($OutFile, [byte[]]$bytes[0..([int]($bytes.Length / 2))])
+    throw 'fixture: the download was cut short'
+  }
+  [IO.File]::WriteAllBytes($OutFile, $bytes)
+  return $true
+}
+try { Install-Esptool; throw 'a cut download was ignored' } catch { if ($_.Exception.Message -ne 'fixture: the download was cut short') { throw } }
+if (Test-Path -LiteralPath $cacheZip) { throw 'a cut download was left at the cache zip name' }
+if (@(Get-ChildItem -LiteralPath $CACHE_DIR -Filter '*.part.*').Count) { throw 'a cut download left its temp file' }
+$script:Cut = $false
+Invoke-Install
+Assert-PinnedInstalled
+if (@($script:Outs | Where-Object { $_ -eq $cacheZip }).Count) { throw 'downloaded straight to the cache zip name' }
+if (@(Get-ChildItem -LiteralPath $CACHE_DIR -Filter '*.part.*').Count) { throw 'a download left its temp file' }
+`, mirrorEnvironment);
+    expect(result.stderr).not.toContain("sha256 mismatch");
+  }, 25_000);
+
+  // The holder is another Windows PowerShell; the run's polls for the lock go through a Start-Sleep that lets the
+  // holder go on the first one, by a file it waits for, or by ending it.
+  windowsIt.each(["released", "ended"])("waits for a lock another process holds until it is %s, then uses the cached zip", (how) => {
+    expectFixture(`${mirrorFixture}
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $installDir) | Out-Null
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+$held = Join-Path $CACHE_DIR 'held'
+$release = Join-Path $CACHE_DIR 'release'
+$code = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("\`$f = [IO.File]::Open('$installDir.lock', 'OpenOrCreate', 'ReadWrite', 'None'); [IO.File]::WriteAllText('$held', 'held'); \`$i = 0; while (-not (Test-Path -LiteralPath '$release') -and \`$i -lt 300) { Start-Sleep -Milliseconds 50; \`$i++ }; \`$f.Dispose()"))
+$holder = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-EncodedCommand', $code -PassThru -WindowStyle Hidden
+[IO.File]::WriteAllText((Join-Path $CACHE_DIR 'child-pid'), [string]$holder.Id)
+for ($i = 0; -not (Test-Path -LiteralPath $held) -and $i -lt 200; $i++) { Microsoft.PowerShell.Utility\\Start-Sleep -Milliseconds 50 }
+if (-not (Test-Path -LiteralPath $held)) { throw 'the holder never took the lock' }
+$script:Polls = 0
+function Start-Sleep([int]$Seconds, [int]$Milliseconds) {
+  $script:Polls++
+  if ($script:Polls -eq 1) { ${how === "released" ? "[IO.File]::WriteAllText($release, 'go')" : "Stop-Process -Id $holder.Id -Force"} }
+  Microsoft.PowerShell.Utility\\Start-Sleep -Milliseconds ($Milliseconds + 1000 * $Seconds)
+}
+Invoke-Install
+if ($script:Polls -lt 1) { throw 'did not wait for the held lock' }
+Assert-PinnedInstalled
+if ($script:Requests.Count) { throw ('downloaded with a pinned zip in the cache: ' + ($script:Requests -join ' ')) }
+[void]$holder.WaitForExit(5000)
+`, mirrorEnvironment);
+  }, 25_000);
+
+  // The wait is counted in polls, so a Start-Sleep that returns at once and adds up each poll shows the bound in full.
+  windowsIt("waits about 120 s for a held lock, then stops with what to do", () => {
+    const result = runFixture(`${mirrorFixture}
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $installDir) | Out-Null
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+$script:Files[$mirror] = $pinnedZip
+$script:Slept = 0
+function Start-Sleep([int]$Seconds, [int]$Milliseconds) { $script:Slept += $Milliseconds + 1000 * $Seconds }
+$held = [IO.File]::Open("$installDir.lock", [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+try { Install-Esptool; throw 'a held lock was ignored' }
+catch { if ($_.Exception.Message -ne $StopMarker) { throw } }
+finally { $held.Dispose() }
+if ($script:Slept -lt 119800 -or $script:Slept -gt 120200) { throw ('waited ' + $script:Slept + ' ms') }
+if ($script:ESPTOOL -or $script:Requests.Count) { throw 'went on without the lock' }
+exit $script:ExitCode
+`, mirrorEnvironment);
+    expect(result.error, result.stderr).toBeUndefined();
+    expect(result.status, result.stderr || result.stdout).toBe(1);
+    expect(result.stderr).toContain("error: another flash is unpacking esptool");
+    expect(result.stderr).toContain("wait for it to finish, then run this again");
+  }, 25_000);
+
+  // A run ended mid-download with no finally (taskkill /F, a power cut) leaves its .part file: a day on, no download is
+  // still writing it. A fresh one may be another run's, and a file of another name is not the flasher's.
+  windowsIt("deletes a download a run left over a day ago, and keeps a fresh one another run may be writing", () => {
+    expectFixture(`${mirrorFixture}
+Copy-Item -LiteralPath $pinnedZip -Destination $cacheZip
+$old = "$cacheZip.part.old123"; $fresh = "$cacheZip.part.new123"; $other = Join-Path $CACHE_DIR 'other.zip.part.old123'
+foreach ($file in @($old, $fresh, $other)) { Set-Content -LiteralPath $file -Value 'part of a download' -Encoding ascii }
+foreach ($file in @($old, $other)) { (Get-Item -LiteralPath $file).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-2) }
+Invoke-Install
+Assert-PinnedInstalled
+if (Test-Path -LiteralPath $old) { throw 'a download left two days ago was kept' }
+if (-not (Test-Path -LiteralPath $fresh)) { throw 'a fresh download was deleted' }
+if (-not (Test-Path -LiteralPath $other)) { throw 'a file of another name was deleted' }
+`, mirrorEnvironment);
+  }, 25_000);
+
   windowsIt("quotes Unicode, spaces, punctuation, quotes and trailing backslashes as individual child arguments", () => {
     expectFixture(`
 $script:ESPTOOL = (Get-Process -Id $PID).Path

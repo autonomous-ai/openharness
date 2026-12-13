@@ -6,16 +6,15 @@
 // menus; whether it is open, and its width (220–480, 280 at first), are
 // remembered per tab on this computer.
 //
-// Harnesses come from `tab_activity` on this computer's daemon: the leader
-// first with `Leader`, then each with a state mark (● working, ○ idle, ⚠ its
-// computer away: "waiting for <owner>'s computer", or "computer away" for this
-// account's), its name, its owner in a shared tab, the one-line summary (or,
-// without one, its state) and the issue number of its task. A summary from
-// another account is plain text on one line, cut with an ellipsis, never wider
-// than the row. While the first read is pending the rows are skeletons, and
-// "No harnesses in this tab." is never drawn for them. A tab the daemon does
-// not know yet (NOT_A_TAB) lists its panes instead and asks again on the next
-// read, never an error.
+// Harnesses come from `tab_activity` on this computer's daemon, each with a
+// state mark (● working, ○ idle, ⚠ its computer away: "waiting for <owner>'s
+// computer", or "computer away" for this account's), its name, its owner in a
+// shared tab, the one-line summary (or, without one, its state) and the issue
+// number of its task. A summary from another account is plain text on one
+// line, cut with an ellipsis, never wider than the row. While the first read
+// is pending the rows are skeletons, and "No harnesses in this tab." is never
+// drawn for them. A tab the daemon does not know yet (NOT_A_TAB) lists its
+// panes instead and asks again on the next read, never an error.
 //
 // Tasks come from `share_tasks`, ordered by step (working, building, waiting
 // for review, merging, merged); a merged task leaves after 24 hours. A row
@@ -30,8 +29,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness/agent_messages/tab_settings.dart'
-    show AgentMessageLeader;
 import 'package:harness/agent_messages/shared_tabs_model.dart'
     show memberDeskTabId;
 import 'package:harness/agent_messages/tab_activity_sidebar.dart';
@@ -508,21 +505,6 @@ void main() {
         expect(_key('tab-activity-harness:ma/c0'), findsOneWidget);
       },
     );
-
-    testWidgets('the leader is first, with Leader', (tester) async {
-      final (app, d, tab) = await _started(tester, panes: ['m/a0', 'm/a1']);
-      app.agentMessages.applyTabSetting(
-        tab,
-        const AgentMessageLeader('m', 'a1'),
-      );
-      d.harnesses = [_row('m', 'a0'), _row('m', 'a1')];
-      await _pump(tester, app, tab);
-      final first = tester.getTopLeft(_key('tab-activity-harness:m/a1')).dy;
-      final second = tester.getTopLeft(_key('tab-activity-harness:m/a0')).dy;
-      expect(first, lessThan(second));
-      expect(_key('tab-activity-leader:m/a1'), findsOneWidget);
-      expect(find.text('Leader'), findsOneWidget);
-    });
 
     testWidgets(
       'the summary switch off on the other account: no summary, the state still shown',

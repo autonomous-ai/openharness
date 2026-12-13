@@ -38,7 +38,7 @@ describe('install.ps1, as written', () => {
 
   it('installs harness.exe, a program, as the harness command: no batch file re-parses the arguments', () => {
     expect(source).not.toMatch(/@echo off|%\*/i)
-    expect(source).toContain("$HarnessPtyFiles = @('harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe')")
+    expect(source).toContain("$HarnessPtyFiles = @('harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe')")
     expect(source).toContain("$command = Join-Path $bin 'harness.exe'")
     // An earlier install's harness.cmd is removed, not left beside it.
     expect(source).toContain("$old = Join-Path $bin 'harness.cmd'")
@@ -120,8 +120,16 @@ describe('install.ps1, as written', () => {
     expect(done).toContain('This computer is signed in and Harness is running: nothing more to set up.')
   })
 
-  it('installs hn from the payload, as the same program by that name, and never a tmux', () => {
-    expect(source).toContain("(Join-Path $PtyFolder 'harness.exe') -Destination (Join-Path $bin 'hn.exe')")
+  // The terminal app is no longer on Windows (#5058): no hn.exe is laid, one an earlier install laid goes, and the
+  // payload it checks holds no harness-tui.exe.
+  it('lays no hn.exe and takes away an earlier one, checks no harness-tui.exe, and never a tmux', () => {
+    expect(source).not.toContain("-Destination (Join-Path $bin 'hn.exe')")
+    const command = source.match(/^function Install-HarnessCommand[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    expect(command).toContain("$hn = Join-Path $bin 'hn.exe'")
+    // An archive published before it still holds harness-tui.exe: it goes before the folder moves into place.
+    const pty = source.match(/Test-HarnessPtyFolder \$unpacked[\s\S]*?Move-Item/)?.[0] ?? ''
+    expect(pty).toContain('foreach ($name in $HarnessRetiredPtyFiles)')
+    expect(source.match(/^\$HarnessPtyFiles = .*$/m)?.[0]).not.toContain('harness-tui.exe')
     expect(source).not.toMatch(/tmux/i)
   })
 
@@ -428,7 +436,7 @@ describe.runIf(windows)('install.ps1 building blocks, in Windows PowerShell 5.1'
   it('names each terminal host file that is unsigned or signed by someone else, also under PowerShell 7\'s modules', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-ps1-sig-'))
     scratch.push(dir)
-    const names = ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe']
+    const names = ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe']
     for (const name of names) writeFileSync(join(dir, name), name)
     // Not programs at all: Windows reads no signature format there (UnknownError; an unsigned program is NotSigned).
     const unsigned = await ps(`Get-HarnessPtySignatureProblems '${dir}'`, {}, 'powershell7')
@@ -520,9 +528,10 @@ describe.runIf(windows)('install.ps1, installing for real from a local manifest'
    * that still runs (bytes after a program's end are ignored). [inbox] is the follower's inbox.mjs, named in the
    * manifest (with [inboxSha] in place of its digest); [rawInbox] is written as the manifest's `inbox` as it is, with
    * the fake inbox.mjs beside it, so a rule that took it would find a file to install. [warns]: its CLI writes a line to
-   * stderr at every command. [reason]: its `service install` writes that to stderr and exits 6.
+   * stderr at every command. [reason]: its `service install` writes that to stderr and exits 6. [ptyExtra]: more entries
+   * in the terminal host's zip, each a file or a folder holding one.
    */
-  function build(platform: string, overrides: { cliSha?: string; exeSuffix?: string; ptyVersion?: string; inbox?: string; inboxSha?: string; rawInbox?: unknown; warns?: boolean; reason?: string } = {}) {
+  function build(platform: string, overrides: { cliSha?: string; exeSuffix?: string; ptyVersion?: string; inbox?: string; inboxSha?: string; rawInbox?: unknown; warns?: boolean; reason?: string; ptyExtra?: Record<string, 'file' | 'folder'> } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'harness-ps1-build-'))
     scratch.push(dir)
     const tar = join(process.env.SystemRoot!, 'System32', 'tar.exe')
@@ -531,9 +540,14 @@ describe.runIf(windows)('install.ps1, installing for real from a local manifest'
     writeFileSync(join(dir, 'src', archiveRoot, 'node.exe'), readFileSync(process.execPath))
     spawnSync(tar, ['-a', '-cf', join(dir, 'node.zip'), '-C', join(dir, 'src'), archiveRoot])
     mkdirSync(join(dir, 'payload'))
-    for (const name of ['harness-pty.exe', 'harness-launch.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe']) writeFileSync(join(dir, 'payload', name), name)
+    for (const name of ['harness-pty.exe', 'harness-launch.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe']) writeFileSync(join(dir, 'payload', name), name)
     writeFileSync(join(dir, 'payload', 'harness.exe'), Buffer.concat([harnessExe(), Buffer.from(overrides.exeSuffix ?? '')]))
-    spawnSync(tar, ['-a', '-cf', join(dir, 'pty.zip'), '-C', join(dir, 'payload'), 'harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe'])
+    const extra = Object.entries(overrides.ptyExtra ?? {})
+    for (const [name, kind] of extra) {
+      if (kind === 'file') writeFileSync(join(dir, 'payload', name), name)
+      else { mkdirSync(join(dir, 'payload', name)); writeFileSync(join(dir, 'payload', name, 'inside.dll'), name) }
+    }
+    spawnSync(tar, ['-a', '-cf', join(dir, 'pty.zip'), '-C', join(dir, 'payload'), 'harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', ...extra.map(([name]) => name)])
     writeFileSync(join(dir, 'cli.js'), [
       "import { existsSync } from 'node:fs'",
       'const a = process.argv.slice(2)',
@@ -724,6 +738,46 @@ describe.runIf(windows)('install.ps1, installing for real from a local manifest'
     expect(run.stdout).toContain('Harness could not be installed. The step that failed: Installing the Harness CLI.')
     expect(run.stdout).toContain('failed its checksum')
     expect(() => readFileSync(join(home, '.harness', 'cli', 'current'))).toThrow()
+  })
+
+  // The updater's rule (lib/windows/ptyPayload.ts PTY_PAYLOAD_FILES): exactly the payload's files, each a plain file,
+  // and an earlier release's harness-tui.exe only as a plain file, which goes before the folder moves into place.
+  it.each([
+    ['a file', { 'version.dll': 'file' }],
+    ['a folder', { 'more': 'folder' }],
+    ['a folder by the retired name', { 'harness-tui.exe': 'folder' }],
+  ] as const)('refuses a terminal host archive that holds %s more, and moves nothing into place', async (_kind, ptyExtra) => {
+    const home = profile()
+    const run = install(home, build(await platform(), { ptyExtra }), freshKey())
+    expect(run.status).toBe(1)
+    expect(run.stdout).toContain('The terminal host archive does not hold exactly harness-pty.exe, harness-launch.exe, harness.exe, conpty.dll, OpenConsole.exe, harness-serial.exe.')
+    expect(existsSync(join(home, '.harness', 'runtime', 'pty', '9.8.7'))).toBe(false)
+  })
+
+  it('takes an earlier archive that still holds harness-tui.exe, without it', async () => {
+    const home = profile()
+    const run = install(home, build(await platform(), { ptyExtra: { 'harness-tui.exe': 'file' } }), freshKey())
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
+    expect(readdirSync(join(home, '.harness', 'runtime', 'pty', '9.8.7')).sort()).toEqual(
+      ['OpenConsole.exe', 'conpty.dll', 'harness-launch.exe', 'harness-pty.exe', 'harness-serial.exe', 'harness.exe'])
+  })
+
+  it('downloads a version folder again that holds anything more, and keeps one that holds only the retired file', async () => {
+    const key = await platform()
+    const home = profile()
+    const manifest = build(key)
+    expect(install(home, manifest, freshKey()).status).toBe(0)
+    const folder = join(home, '.harness', 'runtime', 'pty', '9.8.7')
+    writeFileSync(join(folder, 'version.dll'), 'more')
+    let run = install(home, manifest, freshKey())
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
+    expect(run.stdout).toContain('Downloading the terminal host 9.8.7')
+    expect(existsSync(join(folder, 'version.dll'))).toBe(false)
+    // A folder an install before #5058 laid holds harness-tui.exe: complete, and not downloaded again.
+    writeFileSync(join(folder, 'harness-tui.exe'), 'hn')
+    run = install(home, manifest, freshKey())
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
+    expect(run.stdout).not.toContain('Downloading the terminal host')
   })
 
   it.each(['-NoService', '-Desktop'])('refuses with %s, before it downloads anything, when computer-id cannot be opened', async (mode) => {
@@ -1056,7 +1110,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     const ptyRoot = join(root, 'runtime', 'pty')
     for (const version of ['1.0.0', '2.0.0']) {
       mkdirSync(join(ptyRoot, version), { recursive: true })
-      for (const name of ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe']) writeFileSync(join(ptyRoot, version, name), name)
+      for (const name of ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe']) writeFileSync(join(ptyRoot, version, name), name)
     }
     const marker = join(ptyRoot, 'pty-pending.json')
     writeFileSync(join(ptyRoot, 'current-pty'), '1.0.0\r\n')

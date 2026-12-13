@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { windowsRunnerSpecs } from '../testing/windowsRunnerSpecs.js'
 
 const workflows = join(process.cwd(), '..', '.github', 'workflows')
 const read = (name: string) => readFileSync(join(workflows, name), 'utf8')
@@ -44,18 +45,14 @@ describe('the Windows release workflows', () => {
     expect(pty).toMatch(/- name: 'Rust: two versions side by side'\n\s+if: \$\{\{ !inputs\.release \}\}\n[\s\S]*?HARNESS_PTY_BIN_OLD: \$\{\{ github\.workspace \}\}\\pty\\target\\\$\{\{ matrix\.target \}\}\\previous\\harness-pty\.exe\n\s+run: cargo test --locked --target \$\{\{ matrix\.target \}\} --test control two_versions_serve_side_by_side -- --nocapture\n/)
     for (const spec of ['src/lib/hostMove/hostMove.real.spec.ts', 'src/lib/ptyHost/drain.spec.ts', 'src/lib/windows/ptyInstall.windows.real.spec.ts']) expect(pty).toContain(spec)
     // The PowerShell that installPs1.spec.ts makes its library calls in has a spec of its own, for Windows only, and PR CI
-    // runs no Windows: it runs here, in the same step.
-    const paths = pty.match(/^ +\$paths = @\(([^\n]*'src\/scripts\/installPs1\.spec\.ts'[^\n]*)\)$/m)?.[1] ?? ''
-    expect(paths.split(', ')).toContain("'src/testing/windowsPowerShell.spec.ts'")
+    // runs no Windows: it runs here, in the same step, which runs REAL_BUILD_SPECS.
+    expect(pty).toContain("          $paths = $env:REAL_BUILD_SPECS -split ' '\n")
+    expect(pty.match(/^ +REAL_BUILD_SPECS: (.+)$/m)?.[1].split(' ')).toEqual(expect.arrayContaining(['src/scripts/installPs1.spec.ts', 'src/testing/windowsPowerShell.spec.ts']))
   })
 
   // Vitest takes each name as a filter, so a spec that was deleted or renamed matches nothing and fails nothing.
-  it('names only specs and folders that exist in its Windows spec lists', () => {
-    const lists = [...read('windows.yml').matchAll(/^ +\$paths = @\((.+)\)$/gm)].map((found) => found[1])
-    expect(lists).toHaveLength(2)
-    const missing = lists.flatMap((list) => [...list.matchAll(/'([^']+)'/g)].map((found) => found[1]))
-      .filter((path) => !existsSync(join(process.cwd(), path)))
-    expect(missing).toEqual([])
+  it('names only specs and folders that exist in its Windows spec list', () => {
+    expect(windowsRunnerSpecs().filter((path) => !existsSync(join(process.cwd(), path)))).toEqual([])
   })
 
   // With every step run the arm64 job takes about 43 minutes and the x64 job 16 (2026-11-14). One limit of 40 for both

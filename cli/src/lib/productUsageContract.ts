@@ -231,14 +231,31 @@ export const AGENT_BROWSER_FAILED_STATES = ['needs_setup', 'podman_install_faile
   'device_failed'] as const
 export const AGENT_BROWSER_CLOSE_REASONS = ['closed', 'agent', 'rate', 'backlog', 'route'] as const
 /** The agent browser's outcomes, each a counter of its own (`browser_open` already counts a pane opening an address):
- * from the daemon's service and core, and `agent_browser_opened` from the Desktop. Never an id, URL, host or reason. */
+ * from the daemon's service and core, and `agent_browser_opened` from the Desktop; `agent_browser_agent_started` and
+ * `agent_browser_agent_stopped` the agent's own start and stop (`harness browser`, #5080). Never an id, URL, host or
+ * reason. */
 export const PRODUCT_USAGE_AGENT_BROWSER_METRICS = ['agent_browser_enabled', 'agent_browser_setup_ok', 'agent_browser_setup_failed',
   'agent_browser_start_ok', 'agent_browser_start_failed', ...AGENT_BROWSER_FAILED_STATES.map(state => `agent_browser_failed_${state}` as const),
   'agent_browser_limit_dropped', 'agent_browser_proxy_set', 'agent_browser_proxy_removed',
   'agent_browser_proxy_test_ok', 'agent_browser_proxy_test_failed', 'agent_browser_stream_opened',
   ...AGENT_BROWSER_CLOSE_REASONS.map(reason => `agent_browser_stream_closed_${reason}` as const), 'agent_browser_opened',
-  'agent_browser_started', 'agent_browser_stopped', 'agent_browser_command_ok', 'agent_browser_command_failed',
+  'agent_browser_started', 'agent_browser_stopped', 'agent_browser_agent_started', 'agent_browser_agent_stopped',
+  'agent_browser_command_ok', 'agent_browser_command_failed',
   'agent_browser_notice_failed'] as const
+/** `harness keys`' commands (docs/plans/2026-12-08-leader-sends-keys-design.md, section 6): one counter per command that
+ * reaches the sending computer's Agent Messages, sent or refused by reason (a command line with no teammate or key is
+ * refused before it). Never a key, a name, a tab or an id. `not_leader` and `leads_tab` went with the tab leader
+ * (docs/plans/2026-12-11-remove-tab-leader-design.md): an older CLI's report naming them keeps its other counters. */
+export const AGENT_KEYS_REFUSALS = ['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_in_tab', 'not_yours',
+  'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other'] as const
+export const PRODUCT_USAGE_AGENT_KEYS_METRICS = ['agent_keys_sent',
+  ...AGENT_KEYS_REFUSALS.map(reason => `agent_keys_refused_${reason}` as const)] as const
+/** Agent Messages across the whole account (docs/plans/2026-12-10-account-agent-messages-design.md), counted on the
+ * computer that asked, once each: a message or a key command to a harness that shares no tab with its sender, a `show`
+ * by name, and a refusal by its code (`not_yours` on the computer that refused it). Never a name, a tab or an id. */
+export const AGENT_MESSAGES_REFUSALS = ['unknown', 'ambiguous', 'other_account', 'not_yours', 'too_old'] as const
+export const PRODUCT_USAGE_AGENT_MESSAGES_METRICS = ['agent_messages_sent_across_tabs', 'agent_messages_show_by_name',
+  'agent_keys_sent_across_tabs', ...AGENT_MESSAGES_REFUSALS.map(reason => `agent_messages_refused_${reason}` as const)] as const
 /** Hachi's counters (docs/design/2026-11-12-hachi.md, Measures), named here before the App and the daemon send them.
  * Counts only, no goal text, harness, machine, project or id. A Hachi launch is a twin of the launch counters, by the
  * started harness's engine, so Hachi's share of all launches reads off them as the `launch_agent_*` twins' does. How soon a
@@ -255,6 +272,9 @@ export const PRODUCT_USAGE_HACHI_METRICS = [
   ...(['under_1m', '1m_to_15m', 'over_15m'] as const).map(bucket => `hachi_needs_person_answer_${bucket}` as const),
   'hachi_open_failed_home_asleep', 'hachi_open_failed_create_failed', 'hachi_mailbox_failed',
 ] as const
+/** The Layout palette's choice (docs/plans/2026-12-11-desktop-list-layout-design.md, Design): one count per choice
+ * applied, List or a grid shape. Names only: never a pane count, a tab or a shape. */
+export const PRODUCT_USAGE_LAYOUT_METRICS = ['ui_desktop_layout_chosen_list', 'ui_desktop_layout_chosen_grid'] as const
 export const PRODUCT_USAGE_METRICS = [
   ...PRODUCT_HEALTH_METRICS,
   'active_installation_days', 'working_installation_days', 'first_work_installations',
@@ -294,7 +314,10 @@ export const PRODUCT_USAGE_METRICS = [
   ...PRODUCT_USAGE_ADD_PHONE_PAIRED_METRICS,
   'ui_phone_first_open',
   ...PRODUCT_USAGE_AGENT_BROWSER_METRICS,
+  ...PRODUCT_USAGE_AGENT_KEYS_METRICS,
+  ...PRODUCT_USAGE_AGENT_MESSAGES_METRICS,
   ...PRODUCT_USAGE_HACHI_METRICS,
+  ...PRODUCT_USAGE_LAYOUT_METRICS,
   // Written by the backend itself: a report that named counters this backend does not know yet, which
   // it kept without them (routes/productUsage.ts). One per report, never the names.
   'health_cli_report_unknown_metric', 'health_desktop_report_unknown_metric', 'health_phone_report_unknown_metric',

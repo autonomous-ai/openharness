@@ -8,8 +8,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type TestCo
 import { CableDecoder, CableType, encodeCableFrame } from '../../../cable/cableFrame.js'
 import { buildProSim, proSimDeps, type ProSimBuilt, type ProSimGap } from '../proSim.js'
 import { installClock, quiet, settle } from './clock.js'
-import { ProSimDial } from './proSimDial.js'
+import { HEADER_TAP, ProSimDial } from './proSimDial.js'
 
+/** The agent screen's top band, its header (pod_glue.h): a tap there opens the agent's app. */
+const POD_BAR_H = 72
 /** A cold build of the sim takes about 13 s; a warm one reads the cache. */
 const BUILD_WITHIN_MS = 120_000
 /** The Pro greets every quarter second or so once a host drives its port (pro_cable.c hello_task). */
@@ -18,6 +20,8 @@ const HELLO_WITHIN_MS = 5_000
 const LAND_WITHIN_MS = 5_000
 /** The bound openRoom is given for each of its waits: the apps frame, then the room. */
 const OPEN_WITHIN_MS = 10_000
+/** A notice's toast is drawn at the next render, well within its 5 s on the glass (POD_TOAST_MS). */
+const TOAST_WITHIN_MS = 2_000
 
 // As the daemon greets a Pro (cableSession.ts): the window's tab list, and the apps with Claude's shown, made up.
 const WELCOME = { t: 'welcome', proto: 3, app: 'Harness', machine: { id: 'eval-mac', name: 'Eval Mac' }, selected: 'eval-mac',
@@ -74,11 +78,13 @@ async function plugged(dial: ProSimDial) {
     if (frame.type === CableType.Pcm) pcm++
   }), (why) => { closed = why })
   const tell = async (...messages: object[]): Promise<void> => {
-    for (const message of messages) await port.write(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8')))
+    for (const message of messages) await port.write(framed(message))
   }
   const said = (t: string) => heard.filter((m) => m.t === t)
-  return { tell, said, pcm: () => pcm, closed: () => closed }
+  return { tell, write: (bytes: Uint8Array) => port.write(bytes), said, pcm: () => pcm, closed: () => closed }
 }
+
+const framed = (message: object): Uint8Array => encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8'))
 
 /** Greeted, welcomed and told the window's tabs and the apps, on Home. */
 async function welcomed(dial: ProSimDial) {
@@ -154,6 +160,35 @@ describe("tier A's Pro on the Pro sim", () => {
     expect(dial.faces.at(-1)?.screen?.stack.at(-1)).toEqual({ view: 'agent', tab: 'app', tabId: 'claude', agent: 'eval-a' })
   })
 
+  it('picks the last app from the Working card, past the Harness card', async (ctx) => {
+    const dial = pro(ctx)
+    const end = await plugged(dial)
+    await run(dial, HELLO_WITHIN_MS, () => end.said('hello').length > 0)
+    // The agents and a turn before the apps frame: Home's only page is the Working card, and level 1 keeps it there.
+    await end.tell(WELCOME, SWARMS, ...RING, { t: 'turn.started', agentId: 'eval-a' }, APPS)
+    await quiet(() => dial.pending())
+    const hits = dial.faces.at(-1)?.screen?.hits.map((h) => h.action) ?? []
+    expect(hits).toContain('follow')
+    expect(hits).not.toContain('pick_app')
+    await dial.pick('claude')
+    expect(end.said('app.pick')).toEqual([expect.objectContaining({ app: 'claude' })])
+  })
+
+  it("from Harness's tabs taps Apps, then swipes past the Harness card", async (ctx) => {
+    const dial = pro(ctx)
+    const end = await plugged(dial)
+    await run(dial, HELLO_WITHIN_MS, () => end.said('hello').length > 0)
+    // The window's tab holds eval-a, so Harness has a window and Home has its two levels.
+    await end.tell(WELCOME, { ...SWARMS, items: [{ ...SWARMS.items[0], agents: 1, panes: 1, agentIds: ['eval-a'] }] }, ...RING, APPS)
+    // pod_nav_follow opens the tab's room; up from it, Home lands on level 2 on that tab.
+    await end.tell({ t: 'focus', agentId: 'eval-a' })
+    await quiet(() => dial.pending())
+    await dial.home()
+    expect(dial.faces.at(-1)?.screen?.hits.map((h) => h.action)).toContain('home_apps')
+    await dial.pick('codex')
+    expect(end.said('app.pick')).toEqual([expect.objectContaining({ app: 'codex' })])
+  })
+
   it('records each face from the answer that drew it: a daemon write already queued behind that answer is not in it', async (ctx) => {
     const dial = pro(ctx)
     const end = await inRoom(dial)
@@ -176,6 +211,37 @@ describe("tier A's Pro on the Pro sim", () => {
     // No ring answers the pick here: the open fails, and the pick is what this case reads.
     await dial.openRoom('claude', OPEN_WITHIN_MS).catch(() => {})
     expect(end.said('app.pick')).toEqual([expect.objectContaining({ app: 'claude' })])
+  })
+
+  it('a lost frame never reaches the Pro: the next `count` frames of its kind are not in its input nor heard, and the ones after them are', async (ctx) => {
+    const dial = pro(ctx)
+    const end = await plugged(dial)
+    await run(dial, HELLO_WITHIN_MS, () => end.said('hello').length > 0)
+    dial.lose('apps', 2)
+    await end.tell(WELCOME, SWARMS, APPS, APPS)
+    // The Pro's Home lists the apps of the last apps frame it read: none came.
+    const listed = (): string[] => dial.faces.at(-1)?.screen?.apps.map((app) => app.id) ?? []
+    await run(dial, LAND_WITHIN_MS, () => listed().length > 0)
+    expect([dial.welcomed, listed()]).toEqual([true, []])
+    await end.tell(APPS)
+    await run(dial, LAND_WITHIN_MS, () => listed().length > 0)
+    expect(listed()).toEqual(['codex', 'claude'])
+    expect(dial.frames.map((f) => f.message.t)).toEqual(['welcome', 'swarms', 'apps'])
+  })
+
+  it('a frame split across writes reaches the Pro whole, also when its first part shares a write with a lost frame', async (ctx) => {
+    const dial = pro(ctx)
+    const end = await plugged(dial)
+    await run(dial, HELLO_WITHIN_MS, () => end.said('hello').length > 0)
+    await end.tell(WELCOME, SWARMS)
+    dial.lose('apps', 1)
+    const apps = framed(APPS)
+    await end.write(Buffer.concat([apps, apps.subarray(0, 10)]))
+    await end.write(apps.subarray(10))
+    const listed = (): string[] => dial.faces.at(-1)?.screen?.apps.map((app) => app.id) ?? []
+    await run(dial, LAND_WITHIN_MS, () => listed().length > 0)
+    expect(listed()).toEqual(['codex', 'claude'])
+    expect(dial.frames.map((f) => f.message.t)).toEqual(['welcome', 'swarms', 'apps'])
   })
 
   it('a start the devices send no apps frame fails, saying so', async (ctx) => {
@@ -223,12 +289,64 @@ describe("tier A's Pro on the Pro sim", () => {
     }
   })
 
-  it("taps by the swipe: the agent screen's own tap talks, so the open is the swipe's and no recording starts", async (ctx) => {
+  // #4844: a tap on the agent screen's header opens its app, as the round's tap does; a tap below it talks.
+  it("taps the header once it shows the agent: the swipe's agent.open, then the tap's with no reason, and no recording starts", async (ctx) => {
     const dial = pro(ctx)
     const end = await inRoom(dial)
     await dial.tap('eval-b')
-    expect(opens(end)).toEqual([['eval-b', 'swipe']])
+    expect(opens(end)).toEqual([['eval-b', 'swipe'], ['eval-b', undefined]])
     expect(end.said('voice.begin')).toEqual([])
+  })
+
+  it("taps the header of the agent already shown: its agent.open with no reason alone", async (ctx) => {
+    const dial = pro(ctx)
+    const end = await inRoom(dial)
+    await dial.tap('eval-a')
+    expect(opens(end)).toEqual([['eval-a', undefined]])
+  })
+
+  it('taps the header at a point in the top band that no hit of the agent screen covers', async (ctx) => {
+    const dial = pro(ctx)
+    await inRoom(dial)
+    const [x, y] = HEADER_TAP
+    expect(y).toBeLessThan(POD_BAR_H)
+    const screen = dial.faces.at(-1)?.screen
+    expect(screen?.stack.at(-1)?.view).toBe('agent')
+    expect(screen?.hits.filter((h) => x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h)).toEqual([])
+  })
+
+  // Another agent's notice toasts over the room for 5 s (ph_toast.c): a tap on the toast opens Notices, so the header
+  // tap must fall clear of it, or a scenario's tap during a toast would open Notices and leave the Pro there.
+  it("taps the header clear of another agent's toast: its agent.open, and Notices stay closed", async (ctx) => {
+    const dial = pro(ctx)
+    const end = await inRoom(dial)
+    await end.tell({ t: 'turn.error', agentId: 'eval-b', message: 'Eval: it broke' })
+    await run(dial, TOAST_WITHIN_MS, () => dial.faces.at(-1)?.screen?.hits.some((h) => h.action === 'banner') === true)
+    const screen = dial.faces.at(-1)?.screen
+    expect(screen?.hits.map((h) => h.action)).toContain('banner')
+    const [x, y] = HEADER_TAP
+    expect(screen?.hits.filter((h) => x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h)).toEqual([])
+    await dial.tap('eval-a')
+    expect(opens(end)).toEqual([['eval-a', undefined]])
+    expect(dial.faces.at(-1)?.screen?.stack.at(-1)?.view).toBe('agent')
+  })
+
+  // #4816: a Needs you card that waits on the person (a Voice or Clarify button, so not progress-only) and is set aside
+  // leaves the `Needs you · N` band hanging from the top edge's middle (ph_chrome.c ph_band); a tap on the band reopens
+  // the card, so the header tap must fall beside it.
+  it('taps the header beside the Needs you band once the card is set aside: its agent.open, and the card stays down', async (ctx) => {
+    const dial = pro(ctx)
+    const end = await inRoom(dial)
+    await end.tell({ ...NEED, items: [{ ...NEED.items[0], act: 'vc' }] })
+    await run(dial, CARD_WITHIN_MS, () => dial.faces.at(-1)?.screen?.card.up === true)
+    expect(dial.faces.at(-1)?.screen?.card.up).toBe(true)
+    await dial.tap('eval-a')
+    expect(opens(end)).toEqual([['eval-a', undefined]])
+    const screen = dial.faces.at(-1)?.screen
+    expect(screen?.card.up).toBe(false)
+    expect(screen?.hits.map((h) => h.action)).toContain('need_band')
+    const [x, y] = HEADER_TAP
+    expect(screen?.hits.filter((h) => x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h)).toEqual([])
   })
 
   it("strokes the agent screen: the host's scroll, down, moves and up", async (ctx) => {

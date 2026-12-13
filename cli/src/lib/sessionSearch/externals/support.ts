@@ -6,7 +6,6 @@
 import { execFile } from 'node:child_process'
 import type { Dirent } from 'node:fs'
 import { readdir, readFile, readlink, realpath, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path'
 
 import { openTranscript } from '../../../engines/kit/transcriptOpen.js'
@@ -19,6 +18,7 @@ import { WINDOWS_FILES_MAX_PIDS, windowsOpenFiles, type WindowsFilesRead, type W
 import { windowsStartTime } from '../../windows/treeKill.js'
 import { type ProcessView, type RunningProcess, type ScanContext, UNSETTLED } from './types.js'
 import { externalReadFailed } from '../evidence.js'
+import { accountHome } from '../../accountHome.js'
 
 /** A folder's entries, or none when it is missing or unreadable. */
 export async function entries(dir: string): Promise<Dirent[]> {
@@ -302,7 +302,7 @@ export async function folderKey(path: string): Promise<string> {
  * `<store>/worktrees/<name>` names the store two levels up. Null outside a repository. The walk stops at the
  * folder holding the homes, so a stray `.git` there cannot make every project one.
  */
-export async function gitCommonDir(folder: string, stop: string = dirname(homedir())): Promise<string | null> {
+export async function gitCommonDir(folder: string, stop: string = dirname(accountHome())): Promise<string | null> {
   const ceiling = await folderKey(stop)
   let dir = await folderKey(folder)
   for (let depth = 0; depth < 128 && dir !== ceiling; depth++) {

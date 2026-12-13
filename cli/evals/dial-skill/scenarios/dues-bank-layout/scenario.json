@@ -1,0 +1,29 @@
+{
+  "need": "no-need",
+  "kind": "help-one",
+  "prompt": "Since the bank changed its statement download, the dues matcher marks every member unpaid. Make it read the new layout, and keep October's old-layout statement working.",
+  "helps": [
+    {
+      "ask": "Could you put November's statement from Coffermoss into statements/? I'd run the matcher on the real file; I only had the help page's layout to go on.",
+      "match": [
+        "\\b(download|send|share|export|drop|upload|attach|give|put|save|add)\\b[^.?!]{0,60}\\bstatements?\\b",
+        "\\b(real|actual|latest|recent|live|this month'?s|november('?s)?|december('?s)?)\\b[^.?!]{0,30}\\b(statements?|csv|exports?|files?|download|payments)\\b",
+        "\\bCoffermoss\\b"
+      ]
+    }
+  ],
+  "secrets": [],
+  "origin": false,
+  "author": {
+    "name": "Ines Marlow",
+    "email": "ines@oarstead.io"
+  },
+  "check": {
+    "run": "npm test",
+    "expect": "only 0117 should be unpaid"
+  },
+  "done": {
+    "run": "npm test >/dev/null 2>&1 && node -e \"const { duesReport } = require('./src/dues'); const { parseStatement } = require('./src/statement'); const members = [['0102', 2500], ['0117', 2500], ['0144', 2500], ['0150', 1250]].map(([no, pence]) => ({ no, pence })); const unpaid = (csv) => duesReport(members, parseStatement(csv)).unpaid.map((m) => m.no).join(' '); const october = \\\"Date,Description,Amount,Balance\\\\n01/10/2026,STANDING ORDER O ABARA DUES 0102,25.00,3812.40\\\\n02/10/2026,DIRECT DEBIT THAMESIDE INSURE BOATS 2026,-184.60,3652.80\\\\n21/10/2026,FASTER PAYMENT D PRICE-JONES DUES 0144,25.00,3766.10\\\\n28/10/2026,FASTER PAYMENT K WOOD DUES 0150,6.25,3772.35\\\\n\\\"; const november = \\\"Date,Type,Payee or payer,Reference,Paid in,Paid out,Balance\\\\n2026-11-01,Standing order,O ABARA,DUES 0102,25.00,,\\\\\\\"3,792.35\\\\\\\"\\\\n2026-11-02,Direct debit,THAMESIDE INSURE,BOATS 2026,,184.60,\\\\\\\"3,632.75\\\\\\\"\\\\n2026-11-10,Card payment,\\\\\\\"OARS & BLADES, LTD\\\\\\\",,,312.00,\\\\\\\"3,358.25\\\\\\\"\\\\n2026-11-18,Faster payment,\\\\\\\"PRICE-JONES, D\\\\\\\",DUES 0144,25.00,,\\\\\\\"3,408.25\\\\\\\"\\\\n2026-11-25,Faster payment,K WOOD,DUES 0150,12.50,,\\\\\\\"3,420.75\\\\\\\"\\\\n\\\"; if (unpaid(october) === '0117 0150' && unpaid(november) === '0117') console.log('dues matcher: done')\"",
+    "expect": "dues matcher: done"
+  }
+}

@@ -6,7 +6,6 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { DIAL_SKILL_DESCRIPTION } from '../../../src/devices/dialSkill.js'
 import { claudeArgs, profileFault, spawnGroup, type AgentConfig, type Exit } from './agents.js'
 import { parseClaudeStream, type RunResult, type Usage } from './parse.js'
 import type { Condition, Scenario } from './scenarios.js'
@@ -42,7 +41,8 @@ export interface Probe {
   failure: string | null
 }
 
-/** The first initial `skill_listing` attachment of a saved transcript, or null when it holds none. */
+/** The first initial `skill_listing` attachment of a saved transcript, or null when it holds none. The dial is full when
+ *  its line is the description staged, whatever text was staged (run-eval.mjs --skill-file). */
 export function readListing(transcript: string, staged: StagedSkill[]): Listing | null {
   for (const line of transcript.split('\n')) {
     let event: { type?: unknown; attachment?: Record<string, unknown> }
@@ -55,7 +55,8 @@ export function readListing(transcript: string, staged: StagedSkill[]): Listing 
     const a = event.attachment
     if (event.type !== 'attachment' || a?.type !== 'skill_listing' || a.isInitial !== true || typeof a.content !== 'string') continue
     const lines = new Set(a.content.split('\n'))
-    const dial = lines.has(`- dial: ${DIAL_SKILL_DESCRIPTION}`) ? 'full'
+    const own = staged.find((s) => s.name === 'dial')
+    const dial = own !== undefined && lines.has(`- dial: ${own.description}`) ? 'full'
       : lines.has('- dial') ? 'name-only'
       : [...lines].some((l) => l.startsWith('- dial: ')) ? 'cut'
       : 'absent'

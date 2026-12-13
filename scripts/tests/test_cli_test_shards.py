@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "verify-cli-test-shards.py"
 spec = importlib.util.spec_from_file_location("cli_shards", SCRIPT)
@@ -96,7 +97,7 @@ class ShardTests(unittest.TestCase):
 
     def test_command_writes_a_verified_summary_and_fails_on_incomplete_artifacts(self):
         output = self.directory / "summary.json"
-        command = [sys.executable, str(SCRIPT), str(self.directory), "--root", str(self.root),
+        command = [sys.executable, "-I", str(SCRIPT), str(self.directory), "--root", str(self.root),
                    "--shards", "4", "--tests-result", "success", "--contracts-result", "success", "--output", str(output)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -117,6 +118,11 @@ class ShardTests(unittest.TestCase):
     def test_the_unit_suite_still_requires_its_contract_job(self):
         with self.assertRaisesRegex(ValueError, "upstream jobs"):
             self.verify(contracts=None)
+
+    def test_paths_are_checked_by_name_and_never_looked_up(self):
+        # merge-pr reads a run's shards on the PM's machine: a named path (/net/<host>/...) must not touch the disk.
+        with mock.patch.object(verifier.Path, "resolve", side_effect=AssertionError("looked up on disk")):
+            self.assertEqual(self.verify()["files"], 4)
 
 
 class EndToEndShardTests(ShardTests):
@@ -160,9 +166,17 @@ class EndToEndShardTests(ShardTests):
         with self.assertRaisesRegex(ValueError, "unexpected test path"):
             verifier.verify(self.directory, self.root, 4, "success", "success")
 
+    def test_a_path_with_a_parent_part_is_refused(self):
+        # Checked by name, so a ".." part is refused rather than followed, even when it would land in the suite.
+        for name in (str(self.root / "e2e" / ".." / ".." / "x.e2e.ts"), str(self.root / "e2e" / ".." / "x.e2e.ts"),
+                     str(self.root / "e2e" / ".." / "e2e" / "case-0.e2e.ts")):
+            self.edit("result-1.json", lambda r: r["testResults"][0].update(name=name))
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unexpected test path"):
+                self.verify()
+
     def test_command_writes_a_verified_summary_and_fails_on_incomplete_artifacts(self):
         output = self.directory / "summary.json"
-        command = [sys.executable, str(SCRIPT), str(self.directory), "--root", str(self.root),
+        command = [sys.executable, "-I", str(SCRIPT), str(self.directory), "--root", str(self.root),
                    "--shards", "4", "--tests-result", "success", "--suite", "e2e", "--output", str(output)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -186,7 +200,7 @@ class EndToEndShardTests(ShardTests):
 
     def test_the_command_warns_on_missing_hints_and_still_passes(self):
         hints_file = self.directory / "ci-e2e-durations.json"
-        command = [sys.executable, str(SCRIPT), str(self.directory), "--root", str(self.root), "--shards", "4",
+        command = [sys.executable, "-I", str(SCRIPT), str(self.directory), "--root", str(self.root), "--shards", "4",
                    "--tests-result", "success", "--suite", "e2e", "--output", str(self.directory / "summary.json"),
                    "--hints", str(hints_file)]
         for hinted, warns in ((1, True), (2, False)):
@@ -201,7 +215,7 @@ class EndToEndShardTests(ShardTests):
         # The hints only steer the split: a hints file the summary cannot read (moved, malformed) is a warning, never a
         # failed check.
         hints_file = self.directory / "ci-e2e-durations.json"
-        command = [sys.executable, str(SCRIPT), str(self.directory), "--root", str(self.root), "--shards", "4",
+        command = [sys.executable, "-I", str(SCRIPT), str(self.directory), "--root", str(self.root), "--shards", "4",
                    "--tests-result", "success", "--suite", "e2e", "--output", str(self.directory / "summary.json"),
                    "--hints", str(hints_file)]
         for content in (None, "{", json.dumps({"schema": 1}), json.dumps({"durationMs": 5})):
@@ -250,7 +264,7 @@ class SelectedFilesTests(unittest.TestCase):
 
     def command(self, *extra, suite="e2e"):
         self.write()
-        command = [sys.executable, str(SCRIPT), str(self.directory), "--root", str(self.root), "--shards", "2",
+        command = [sys.executable, "-I", str(SCRIPT), str(self.directory), "--root", str(self.root), "--shards", "2",
                    "--tests-result", "success", "--contracts-result", "success", "--suite", suite,
                    "--output", str(self.directory / "summary.json"), *extra]
         return subprocess.run(command, capture_output=True, text=True, timeout=5)

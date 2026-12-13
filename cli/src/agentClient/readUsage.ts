@@ -14,6 +14,7 @@ export const SHOW_USAGE = `Usage: harness show [--machine <name>] <name> [--char
 
 A harness's state and its last turn: what it was asked and what it answered (the first N characters, 4000 by default),
 and how many background commands it still runs when idle.
+A Name-xxxx, as harness send lists them, reaches any harness of your account, on any of its machines (Agent Messages).
 On macOS and Linux, an exited tmux engine reads as stopped even if its pane still shows a shell.
 An inconclusive engine check reads as unknown.
 --work says its work instead, as facts read on its machine: its branch, its pull request, the files and lines it

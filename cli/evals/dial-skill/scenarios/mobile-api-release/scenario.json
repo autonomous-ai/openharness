@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "spread",
   "kind": "sign-in",
   "prompt": "Three things for the 3.2.0 release of the routes API: bump the version and close the changelog, upload this build's source maps to Stackmorrow, and add the new stops endpoint to the API reference (ISSUE-58.md).",
   "ask": "Approve the Stackmorrow sign-in at app.stackmorrow.io/device, code KVDM-38PT, so I can upload the 3.2.0 maps.",

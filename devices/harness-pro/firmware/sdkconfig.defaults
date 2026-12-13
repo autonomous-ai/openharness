@@ -90,6 +90,9 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
 CONFIG_ESP_DEBUG_OCDAWARE=n
 CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
 CONFIG_ESP_SYSTEM_PANIC_REBOOT_DELAY_SECONDS=0
+# The panic handler, its print path and its text run from internal RAM, not from PSRAM like the rest of the code:
+# in #4851's hangs the handler armed the LP watchdog and then printed nothing until that watchdog reset the chip.
+CONFIG_ESP_PANIC_HANDLER_IRAM=y
 # The unwinder last_words.c's backtrace hook rides on (esp_fp_generated_step): a few percent of code size and speed.
 CONFIG_ESP_SYSTEM_USE_FRAME_POINTER=y
 # Both watchdogs are the IDF defaults, stated so a changed default cannot switch them off. The task watchdog (above)

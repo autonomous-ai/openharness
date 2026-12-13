@@ -571,18 +571,6 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
         action: 'shareAgent',
         enabled: _paneAction('shareAgent'),
       ),
-      // Make Leader / Remove Leader for the focused harness, as the Mac's File
-      // menu: shown only where the pane can take it.
-      if (_state.paneActions['toggleLeader'] == true)
-        _swarmRow(
-          key: 'menu-bar-toggle-leader',
-          icon: AppIcons.users,
-          label: _state.leaderAction == 'remove'
-              ? 'Remove Leader'
-              : 'Make Leader',
-          action: 'toggleLeader',
-          enabled: _paneAction('toggleLeader'),
-        ),
       const AppMenuDivider(),
       _swarmRow(
         key: 'menu-bar-new-tab',

@@ -25,7 +25,7 @@ import { clearTaskStopped, taskStoppedThisBoot } from './platformDaemon.js'
 import { lockOwnerAlive, lockStartMarker } from './processLiveness.js'
 import type { ProcessRow } from './processTable.js'
 import { judgePidFileOwner } from './windows/daemonProcesses.js'
-import { windowsProcessRows } from './windows/processTable.js'
+import { installedProcessRows } from './windows/installedHost.js'
 
 export type IfDown = { start: true } | { start: false; why: string }
 
@@ -150,7 +150,7 @@ function defaultIfDownIo(): IfDownIo {
     pidFileWrittenMs: () => pidFileWrittenMs(),
     // Not recursive: a folder at the pid file's name is not ours to delete.
     forgetPid: (pid) => { if (readPid() === pid) { try { rmSync(PID_FILE, { force: true }) } catch { /* the next tick looks again */ } } },
-    rows: () => windowsProcessRows(null),
+    rows: installedProcessRows,
     readLockOwner: () => readSpawnLockOwner(),
     lockOwnerAlive: (owner) => lockOwnerAlive(owner.pid, lockStartMarker(owner)),
     releaseAbandoned: (owner, row) => releaseAbandonedSpawnLock(owner, row),

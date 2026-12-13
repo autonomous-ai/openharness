@@ -8,6 +8,7 @@ const session: TranscriptSession = { sessionId: 'conversation', transcriptPath: 
 const page = { events: [], timestamp: '2026-10-07T00:00:00.000Z' }
 const turn = { userMessage: 'hello', assistantText: 'world' }
 const pages = {} as Parameters<EngineTranscript['historyPage']>[2]
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
 const deferred = <T>() => { let resolve!: (value: T) => void; const promise = new Promise<T>((r) => { resolve = r }); return { promise, resolve } }
 
 function setup() {
@@ -46,21 +47,113 @@ describe('the core reader port', () => {
     expect(await answer).toEqual(turn)
   })
 
-  it('bounds concurrent reads per engine, rejects excess without queueing, and releases slots on failure', async () => {
+  // Seven windows open on one agent at once: their seven history reads all reach the core's reader port before the
+  // worker answers the first. Each is a plain read the socket admitted (16 at a time).
+  it('answers seven windows reading one engine at once, the worker never asked more than four at a time', async () => {
+    let inFlight = 0, most = 0
+    const waiting: Array<() => void> = []
+    const call = vi.fn(() => {
+      inFlight++; most = Math.max(most, inFlight)
+      return new Promise<Record<string, unknown>>((resolve) => waiting.push(() => { inFlight--; resolve({ version: READER_VERSION, answer: page }) }))
+    })
+    const port = createEngineReaders({ isolated: new Set(Object.values(READER_SERVICES)), call })
+    port.connected('engine-claude')
+    const reads = Promise.allSettled(Array.from({ length: 7 }, () => port.forEngine('claude')!.historyPage(session, { limit: 50 }, pages)))
+    // The worker answers one read at a time, as a slow first import or a busy machine makes it.
+    while (waiting.length) { waiting.shift()!(); await settle() }
+    expect((await reads).map((o) => o.status === 'fulfilled' ? 'answered' : (o.reason as { code?: string }).code)).toEqual(Array(7).fill('answered'))
+    expect(call).toHaveBeenCalledTimes(7)
+    expect(most).toBe(READER_IN_FLIGHT)
+  })
+
+  it('lets reads wait their turn first come first served, refuses one past a full line, and holds back no other engine', async () => {
     const p = setup()
-    const requests = Array.from({ length: READER_IN_FLIGHT }, () => p.history())
-    const settled = Promise.allSettled(requests)
-    await expect(p.history()).rejects.toMatchObject({ code: 'ENGINE_BUSY' })
+    const read = (i: number) => p.forEngine('claude')!.historyPage(session, { limit: 2, before: `cursor-${i}` }, pages)
+    const reads = Promise.allSettled(Array.from({ length: READER_IN_FLIGHT + 16 }, (_, i) => read(i)))
+    await expect(read(-1)).rejects.toMatchObject({ code: 'ENGINE_BUSY' })
+    expect(p.call).toHaveBeenCalledTimes(READER_IN_FLIGHT)
     const codex = p.forEngine('codex')!.lastTurnText(session)
     p.connected('engine-codex')
     p.replies[READER_IN_FLIGHT].resolve({ version: READER_VERSION, answer: null })
     expect(await codex).toBeNull()
-    for (const reply of p.replies.slice(0, READER_IN_FLIGHT)) reply.resolve({ error: 'SERVICE_UNAVAILABLE' })
-    expect((await settled).every(r => r.status === 'rejected')).toBe(true)
+    // A failed read hands its place to the next in line.
+    for (let i = 0; i < p.replies.length; i++) { if (i !== READER_IN_FLIGHT) p.replies[i].resolve({ error: 'SERVICE_UNAVAILABLE' }); await settle() }
+    expect((await reads).every(r => r.status === 'rejected')).toBe(true)
+    const asked = p.call.mock.calls.map((c) => (c as unknown[])[2] as { ask?: { before: string } }).filter(c => c.ask).map(c => c.ask!.before)
+    expect(asked).toEqual(Array.from({ length: READER_IN_FLIGHT + 16 }, (_, i) => `cursor-${i}`))
     const next = p.history()
     p.connected('engine-claude')
     p.replies.at(-1)!.resolve({ version: READER_VERSION, answer: page })
     expect(await next).toEqual(page)
+  })
+
+  it('refuses reads whose wait outlives their deadline, gives their places back, and spends the wait from a read\'s deadline', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    try {
+      const p = setup(); p.connected('engine-claude')
+      const busy = Array.from({ length: READER_IN_FLIGHT }, () => p.history())
+      const line = Array.from({ length: 16 }, () => p.history().catch((error: EngineReadError) => error.code))
+      vi.advanceTimersByTime(READER_WAIT_MS)
+      expect(await Promise.all(line)).toEqual(Array(16).fill('ENGINE_BUSY'))
+      const late = p.history()
+      vi.advanceTimersByTime(2_000)
+      p.replies[0].resolve({ version: READER_VERSION, answer: page })
+      expect(await busy[0]).toEqual(page)
+      await settle()
+      // Only the read still waiting reaches the worker, with what is left of its deadline.
+      expect(p.call).toHaveBeenCalledTimes(READER_IN_FLIGHT + 1)
+      expect(p.call).toHaveBeenLastCalledWith('engine-claude', READER_HISTORY, expect.anything(), READER_WAIT_MS - 2_000)
+      for (const reply of p.replies.slice(1)) reply.resolve({ version: READER_VERSION, answer: page })
+      expect(await Promise.all([...busy.slice(1), late])).toEqual(Array(READER_IN_FLIGHT).fill(page))
+    } finally { vi.useRealTimers() }
+  })
+
+  it('refuses a read handed its turn after its deadline, sends it nothing, and passes the turn on', async () => {
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      const p = setup(); p.connected('engine-claude')
+      const busy = Array.from({ length: READER_IN_FLIGHT }, () => p.history())
+      const stale = p.history()
+      now = READER_WAIT_MS
+      const next = p.history()
+      p.replies[0].resolve({ version: READER_VERSION, answer: page })
+      await expect(stale).rejects.toMatchObject({ code: 'ENGINE_BUSY' })
+      await settle()
+      expect(p.call).toHaveBeenCalledTimes(READER_IN_FLIGHT + 1)
+      expect(p.call).toHaveBeenLastCalledWith('engine-claude', READER_HISTORY, expect.anything(), READER_WAIT_MS)
+      for (const reply of p.replies.slice(1)) reply.resolve({ version: READER_VERSION, answer: page })
+      expect(await Promise.all([...busy, next])).toEqual(Array(READER_IN_FLIGHT + 1).fill(page))
+    } finally { clock.mockRestore() }
+  })
+
+  it('takes the answer of a worker that restarted while a read waited its turn', async () => {
+    const p = setup(); p.connected('engine-claude')
+    const busy = Array.from({ length: READER_IN_FLIGHT }, () => p.history())
+    const waited = p.history()
+    p.disconnected('engine-claude'); p.connected('engine-claude')
+    p.replies[0].resolve({ version: READER_VERSION, answer: page })
+    await expect(busy[0]).rejects.toMatchObject({ code: 'ENGINE_STALE_REPLY' })
+    await settle()
+    p.replies[READER_IN_FLIGHT].resolve({ version: READER_VERSION, answer: page })
+    expect(await waited).toEqual(page)
+    for (const reply of p.replies.slice(1, READER_IN_FLIGHT)) reply.resolve({ version: READER_VERSION, answer: page })
+    expect((await Promise.allSettled(busy.slice(1))).every(r => r.status === 'rejected')).toBe(true)
+  })
+
+  // The worker holds its history and last-turn reads to one bound (engines/worker/process.ts), so the core lines them up together.
+  it('lines a last-turn read up behind its engine\'s history reads', async () => {
+    const p = setup(); p.connected('engine-claude')
+    const busy = Array.from({ length: READER_IN_FLIGHT }, () => p.history())
+    const recap = p.forEngine('claude')!.lastTurnText(session)
+    expect(p.call).toHaveBeenCalledTimes(READER_IN_FLIGHT)
+    p.replies[0].resolve({ version: READER_VERSION, answer: page })
+    await settle()
+    expect(p.call).toHaveBeenLastCalledWith('engine-claude', READER_LAST_TURN, { version: READER_VERSION, session }, expect.any(Number))
+    p.replies[READER_IN_FLIGHT].resolve({ version: READER_VERSION, answer: turn })
+    expect(await recap).toEqual(turn)
+    for (const reply of p.replies.slice(1, READER_IN_FLIGHT)) reply.resolve({ version: READER_VERSION, answer: page })
+    expect(await Promise.all(busy)).toEqual(Array(READER_IN_FLIGHT).fill(page))
   })
 
   it.each(['disconnect', 'replacement', 'reconnect'] as const)('rejects an old connection after %s without replaying the read', async (kind) => {
@@ -185,15 +278,17 @@ describe('the other engines\' readers, in their one worker', () => {
 
   it('bounds reads per engine, so one busy engine holds back no other', async () => {
     const p = others()
-    const busy = Array.from({ length: READER_IN_FLIGHT }, () => p.forEngine('pi')!.historyPage(pi, {}, pages))
-    const settled = Promise.allSettled(busy)
-    await expect(p.forEngine('pi')!.historyPage(pi, {}, pages)).rejects.toMatchObject({ code: 'ENGINE_BUSY' })
+    const busy = Promise.allSettled(Array.from({ length: READER_IN_FLIGHT + 1 }, () => p.forEngine('pi')!.historyPage(pi, {}, pages)))
+    expect(p.call).toHaveBeenCalledTimes(READER_IN_FLIGHT)
     const cursor = p.forEngine('cursor')!.historyPage(pi, {}, pages)
     p.connected('engine-others')
     p.replies[READER_IN_FLIGHT].resolve({ version: READER_VERSION, answer: page })
     expect(await cursor).toEqual(page)
     for (const reply of p.replies.slice(0, READER_IN_FLIGHT)) reply.resolve({ error: 'SERVICE_UNAVAILABLE' })
-    expect((await settled).every(r => r.status === 'rejected')).toBe(true)
+    await settle()
+    p.replies.at(-1)!.resolve({ error: 'SERVICE_UNAVAILABLE' })
+    expect((await busy).every(r => r.status === 'rejected')).toBe(true)
+    expect(p.call).toHaveBeenCalledTimes(READER_IN_FLIGHT + 2)
   })
 
   it('leaves out the events it cannot check, keeps the rest of the page, and says how many', async () => {

@@ -4,16 +4,28 @@
 Requires GitHub run/attempt IDs. Never accepts a production metadata path, and
 always removes only its own fixture prefix. No application is built or released.
 """
+import atexit
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).with_name("tests")))
-from desktop_publication_fixture import FixtureSigner, artifact_upload_script, make_parts, publisher
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
+
+spec = importlib.util.spec_from_file_location("desktop_publication_fixture",
+                                              Path(__file__).with_name("desktop_publication_fixture.py"))
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
+FixtureSigner, artifact_upload_script, make_parts, publisher = (
+    fixture.FixtureSigner, fixture.artifact_upload_script, fixture.make_parts, fixture.publisher)
 
 
 def must_reject(operation):

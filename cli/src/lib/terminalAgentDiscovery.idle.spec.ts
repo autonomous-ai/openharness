@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcessRow } from './processTable.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import type { TerminalRootObservation } from './terminalTypes.js'
@@ -12,9 +12,12 @@ import type { TerminalRootObservation } from './terminalTypes.js'
 const processRows = vi.hoisted(() => vi.fn())
 const agentCommandOwnershipSnapshotAsync = vi.hoisted(() => vi.fn())
 
+// The row's pid is made up: the real image probe would read whatever process has it on the machine running the spec
+// (#4985). It stands in with what that gave for a pid no process has: no image.
 vi.mock('./processTable.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('./processTable.js')>(),
   processRows,
+  enrichProcessRows: vi.fn(async (rows: unknown) => rows),
 }))
 vi.mock('./engineBin.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./engineBin.js')>()
@@ -32,6 +35,8 @@ const backendWith = (roots: TerminalRootObservation[]): TerminalBackend =>
   ({ name: 'tmux', instanceId: 'tmux', inventory: async () => ({ state: 'available', roots }) }) as unknown as TerminalBackend
 
 beforeEach(async () => {
+  // The pass that sees a pane reads PATH: never the machine's, whose folders decide what engineBin.ts covers.
+  vi.stubEnv('PATH', '')
   processRows.mockReset()
   processRows.mockResolvedValue([row(10, 1, 'bash')])
   // A pass that sees no pane, so the next one starts as a daemon at rest does.
@@ -39,6 +44,7 @@ beforeEach(async () => {
   processRows.mockClear()
   agentCommandOwnershipSnapshotAsync.mockClear()
 })
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('a discovery pass with no pane', () => {
   it('reads neither the process table nor the engines on PATH, and finds nothing', async () => {

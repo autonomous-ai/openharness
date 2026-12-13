@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from './registry.js'
 import type { TerminalBackend } from './terminalBackend.js'
-import { prepareTerminalBackends, TerminalBackendCoordinator } from './terminalBackendCoordinator.js'
+import { prepareTerminalBackends, TerminalBackendCoordinator, terminalLogicalKey } from './terminalBackendCoordinator.js'
 import { terminalRouteKey } from './terminalRuntime.js'
 import { TERMINAL_LEASE_REFUSED, type TerminalRuntimeRef, type TerminalStreamHandle, type TerminalStreamSink } from './terminalTypes.js'
 
@@ -70,6 +70,21 @@ describe('TerminalBackendCoordinator', () => {
       : await coordinator.sendLegacyKey(row, 'Enter', allowed)
     expect(result).toMatchObject({ state: 'failed', dispatch: 'not_started' })
     expect(native.sendKey).toHaveBeenCalledWith(expect.anything(), 'enter', allowed)
+  })
+
+  // What every object inherits (`toString`, `constructor`, `__proto__`) is no key: found in the table, it was handed on
+  // to the terminal as a function or an object.
+  it.each(['toString', 'constructor', '__proto__', 'hasOwnProperty'])('takes %s for no key, on either route', async name => {
+    expect(terminalLogicalKey(name)).toBeNull()
+    const native = backend('tmux:default', vi.fn())
+    native.sendKey = vi.fn<TerminalBackend['sendKey']>(async () => ({ state: 'succeeded', dispatch: 'executed' }))
+    const coordinator = new TerminalBackendCoordinator([native], ['tmux'])
+    const row = session(), lease = await coordinator.acquireLease(row)
+    if (lease.state !== 'succeeded') throw new Error('fixture lease was refused')
+    const unsupported = { state: 'failed', dispatch: 'not_started', reason: 'unsupported logical terminal key' }
+    expect(await coordinator.sendLegacyKeyLease(lease.value, name)).toEqual(unsupported)
+    expect(await coordinator.sendLegacyKey(row, name)).toEqual(unsupported)
+    expect(native.sendKey).not.toHaveBeenCalled()
   })
 
   it('opens a retained terminal runtime even when engine discovery marked the agent dormant', async () => {

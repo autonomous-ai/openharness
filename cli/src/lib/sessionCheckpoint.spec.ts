@@ -1,9 +1,9 @@
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { link, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { link, lstat, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { SessionCheckpointStore } from './sessionCheckpoint.js'
+import { reusableCheckpointFile, SessionCheckpointStore } from './sessionCheckpoint.js'
 import { registry, type RegisteredSession } from './registry.js'
 import { sqliteReadAll } from './sqliteRead.js'
 import { env } from '../config/env.js'
@@ -219,6 +219,28 @@ it('reuses an unchanged checkpoint and replaces it only after a complete new sav
   expect(last.file).not.toBe(first.file)
   expect(await readFile(join(directory, last.file), 'utf8')).toContain('last flushed response')
   expect((await readdir(directory)).filter(f => f.endsWith('.history'))).toEqual([last.file])
+})
+// NTFS reports no POSIX mode (every write bit is set, #4919), so on Windows a checkpoint is trusted by where it is.
+it('reuses on Windows a checkpoint file NTFS reports with every write bit, in the data folder', async () => {
+  const data = await mkdtemp(join(env.ADAPTER_DATA_DIR, 'checkpoints-'))
+  try {
+    const inside = join(data, 'kept.history')
+    await writeFile(inside, 'conversation', { mode: 0o644 })
+    expect(reusableCheckpointFile(inside, await lstat(inside), 'win32')).toBe(true)
+    expect(reusableCheckpointFile(inside, await lstat(inside), 'linux')).toBe(false)
+    const outside = join(root, 'outside.history')
+    await writeFile(outside, 'conversation', { mode: 0o644 })
+    expect(reusableCheckpointFile(outside, await lstat(outside), 'win32')).toBe(false)
+    const linked = join(data, 'linked.history')
+    await symlink(inside, linked)
+    for (const platform of ['win32', 'linux'] as const) expect(reusableCheckpointFile(linked, await lstat(linked), platform)).toBe(false)
+    const owned = join(data, 'private.history')
+    await writeFile(owned, 'conversation', { mode: 0o600 })
+    expect(reusableCheckpointFile(owned, await lstat(owned), 'linux')).toBe(true)
+    await link(owned, join(data, 'second-link'))
+    for (const platform of ['win32', 'linux'] as const) expect(reusableCheckpointFile(owned, await lstat(owned), platform)).toBe(false)
+    expect(reusableCheckpointFile(inside, null, 'win32')).toBe(false)
+  } finally { await rm(data, { recursive: true, force: true }) }
 })
 it.each(['missing', 'empty', 'outside profile', 'unbound'])('refuses %s history without destroying an earlier checkpoint', async mode => {
   await store.save(row)

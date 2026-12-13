@@ -47,7 +47,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'path'
 import { execFile, spawn } from 'child_process'
 import { createServer, type Server } from 'http'
-import { homedir, hostname } from 'os'
+import { hostname } from 'os'
 import { backendName, env } from '../config/env.js'
 import { VERSION } from '../version.js'
 import { isLocalOnly, withoutUpdate } from '../lib/cardUpdate.js'
@@ -148,7 +148,7 @@ import { writeBrowserShim } from '../lib/browserShim.js'
 import { backgroundCommands } from '../lib/backgroundCommands.js'
 import { createAgentEvents } from './agents/events.js'
 import { createSessionNormalizers } from './transcripts/normalizers.js'
-import { createInput } from './input.js'
+import { createInput, createKeyRequest } from './input.js'
 import { createQuestionResponse, createQuestions } from './questions.js'
 import { createCloudAgents, type CloudAgents } from './agents/cloud.js'
 import { createCloudLink } from './cloudLink.js'
@@ -280,6 +280,7 @@ import { createRuntimeTransport } from './engines/runtimeTransport.js'
 import { RuntimeProfileController } from '../lib/runtimeControl.js'
 import { installTimestampedConsole, sid, errorKind, prepareLogFile, trimLogFile, LOG_CHECK_INTERVAL_MS, ts } from '../lib/log.js'
 import { enterHome } from '../lib/workingFolder.js'
+import { accountHome } from '../lib/accountHome.js'
 
 // Daemon stdout/stderr. Capped at LOG_MAX_BYTES — see prepareLogFile/trimLogFile in lib/log.ts.
 const LOG_FILE = DAEMON_LOG_FILE
@@ -1463,6 +1464,12 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.sessionsProvider = history.sessionsList
   // An agent whose turns keep ending at once has its automatic writes held a while (core/turns/shortTurnGuard.ts).
   const shortTurns = createShortTurnGuard({ now: Date.now, log: (line) => console.warn(line) })
+  // The turn's last text, for its recap, whatever the engine (core/transcripts/lastTurn.ts).
+  const readLastTurn = createLastTurnReader({
+    readerFor: engineReaders.forEngine,
+    bySession: (sessionId) => registry.bySession(sessionId),
+    storeOf,
+  })
   // Everything the core writes into a pane, and the device's pane lock (core/input.ts).
   const inputs = createInput({
     shortTurns,
@@ -1495,6 +1502,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     moveGate,
     // Its waitingFor changed: every window gets the agent's frame again.
     sync: (id) => { const session = registry.resolve(id); if (session) syncSession(session) },
+    // Cursor's box still echoes the last prompt after a restart, which only the transcript tells from a draft.
+    lastTurn: readLastTurn,
     // A first task typed stays on its row until a turn takes it (core/input.ts). Typed again as the binding pass types it,
     // once the pass's registry transaction commits (core/agents/bind.ts `takeFirstTask`).
     firstTask: {
@@ -1565,12 +1574,6 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const questionWatcher = asking.questionWatcher
 
 
-  // The turn's last text, for its recap, whatever the engine (core/transcripts/lastTurn.ts).
-  const readLastTurn = createLastTurnReader({
-    readerFor: engineReaders.forEngine,
-    bySession: (sessionId) => registry.bySession(sessionId),
-    storeOf,
-  })
   // Recaps: turn cards, notifications, cut by the recaps (services/recaps.ts) from the lifecycle the core tells (core/turns/recaps.ts).
   const recaps = createRecaps({
     port: () => ports.recaps, turnActivity, clients: backend, deviceIsWatching, cableWatchingLocal, sessionTurnOpen,
@@ -2314,7 +2317,10 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     onAdmissionStop: attach.holdAdmissionStop,
     captureAdmissionStop: attach.captureAdmissionStop,
     onRegistered: handleRegistered,
-    onSessionEnd: engineHooks.onSessionEnd,
+    // A Claude Code AskUserQuestion's words, masked by its hook, for a dialog cut by its pane (#4874); they end with
+    // the session.
+    onHookQuestion: ({ sessionId, questions }) => questionWatcher.noteHookQuestions(sessionId, questions),
+    onSessionEnd: (sessionId, reason) => { questionWatcher.forgetHookQuestions(sessionId); engineHooks.onSessionEnd(sessionId, reason) },
     // What the engines' own hooks say about a turn (core/turns/turnHooks.ts).
     onTurnStart: turnHooks.onTurnStart,
     onToolStart: turnHooks.onToolStart,
@@ -2626,7 +2632,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     backendFor: (runtime) => terminals.backendFor(runtime),
     newPanesOn: (backend) => isDrainBackend(backend) ? createBackend : null,
     listTmuxPanes: () => listTmuxPanes(),
-    cwd: homedir(),
+    cwd: accountHome(),
     label: (engine) => buildHarnessSessionLabel(engine),
   })
   // The receipts of creates asked with a creationId: the launches write them, a restore reads a held first launch's
@@ -3214,6 +3220,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   }
   backend.onCancelOrchestratorMessage = id => input.cancelDelivery(id)
   backend.inputAckProvider = deliveries.acknowledged
+  backend.keysProvider = createKeyRequest({ resolve: (id) => registry.byAgent(id), held: (id) => input.controlHeld(id), moveGate,
+    key: (id, k) => terminalControl.keyTerminalAction(id, k), alone: (id, until, write) => deviceInput.exclusiveWrite(id, until, write) })
   deliveries.ready() // The input is wired: what was delivered meanwhile (Agent Messages' queue resuming) is written now.
 
   // Keep the log file under its cap. This daemon writes it through an inherited stdout fd, so a size

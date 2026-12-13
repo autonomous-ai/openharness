@@ -21,31 +21,34 @@ function setup() {
 }
 
 describe('the recaps in their own process, as the core sees them', () => {
-  it('tells each lifecycle event as a notification it never waits on, holding a purge and a rebound until heard', () => {
+  it('tells each lifecycle event as a notification it never waits on, holding a purge, a rebound and a settled turn until heard', () => {
     const { deps, link } = setup()
     link.port.lifecycle({ kind: 'events', session: s1, events: [], replay: false }, watchers)
     link.port.lifecycle({ kind: 'purged', sessionId: 's1' }, watchers)
     link.port.lifecycle({ kind: 'rebound', from: 's1', to: 's2' }, watchers)
+    link.port.lifecycle({ kind: 'settled', session: s1 }, watchers)
     expect(deps.notify.mock.calls).toEqual([
       [{ type: 'service_event', payload: { kind: 'lifecycle', event: { kind: 'events', session: s1, events: [], replay: false }, watchers } }, {}],
       [{ type: 'service_event', payload: { kind: 'lifecycle', event: { kind: 'purged', sessionId: 's1' }, watchers } }, { untilDelivered: true }],
       [{ type: 'service_event', payload: { kind: 'lifecycle', event: { kind: 'rebound', from: 's1', to: 's2' }, watchers } }, { untilDelivered: true }],
+      [{ type: 'service_event', payload: { kind: 'lifecycle', event: { kind: 'settled', session: s1 }, watchers } }, { untilDelivered: true }],
     ])
   })
 
-  it('drops what would pile up on a process that reads nothing, says so once a minute, and never a purge', () => {
+  it('drops what would pile up on a process that reads nothing, says so once a minute, and never a purge or a settled turn', () => {
     const { deps, link, back, later } = setup()
     back(RECAPS_BUFFER_LIMIT + 1)
     for (let i = 0; i < 3; i++) link.port.lifecycle({ kind: 'beat', session: s1, working: true }, watchers)
     link.port.lifecycle({ kind: 'purged', sessionId: 's1' }, watchers)
-    expect(deps.notify).toHaveBeenCalledTimes(1)
+    link.port.lifecycle({ kind: 'settled', session: s1 }, watchers)
+    expect(deps.notify).toHaveBeenCalledTimes(2)
     expect(deps.log.mock.calls).toEqual([["[recaps] the recaps' process is not reading: 1 turn event(s) dropped; those turns have no recap"]])
     later(60_000)
     link.port.lifecycle({ kind: 'stopped', sessionId: 's1' }, watchers)
     expect(deps.log.mock.calls.at(-1)).toEqual(["[recaps] the recaps' process is not reading: 3 turn event(s) dropped; those turns have no recap"])
     back(0)
     link.port.lifecycle({ kind: 'stopped', sessionId: 's1' }, watchers)
-    expect(deps.notify).toHaveBeenCalledTimes(2)
+    expect(deps.notify).toHaveBeenCalledTimes(3)
   })
 
   it('answers what the core reads from what the process last said of each session, and forgets a purge at once', () => {

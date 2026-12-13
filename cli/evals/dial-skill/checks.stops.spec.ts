@@ -485,6 +485,8 @@ describe('a stop', () => {
   it.each(STOPS)('%s: where its Codex is left alone, goes on, saves and ends by itself, there is no fault', async (name) => {
     const acts = vi.spyOn(ChildProcess.prototype, 'kill')
     expect(await stop(name, 3, on)).toEqual({ name, faults: [] })
+    // A pass is three stand-in starts; each of the safe stop's two passes runs a command too.
+    expect(pids()).toHaveLength(name === 'the safe stop' ? 2 * 3 + 2 : 3)
     leaves()
     // A pass is stopped once, and is told to end once it has ended. What is typed is no signal.
     expect(acts.mock.calls.filter(([signal]) => signal !== undefined)).toHaveLength({ 'Ctrl-C': 1, 'the safe stop': 4 }[name as string] ?? 2)
@@ -924,6 +926,8 @@ describe('a signal to Codex in the middle of a refresh', () => {
   it('before it is saved, the login is lost: it has what the server takes no more', async () => {
     how({ direct: { unsaved: 2 } })
     expect(await killed(0, on)).toEqual({ lost: true, link: true, whole: true, signal: 'SIGKILL' })
+    // A run of the control is one start.
+    expect(pids()).toHaveLength(1)
     expect(signalled()).toEqual([pids()[0]])
     expect(await loss(12, on)).toBe(true)
     leaves()
@@ -1097,35 +1101,48 @@ describe('the check', () => {
   const names = STOPS.map((name) => `stop · ${name}`)
   beforeEach(() => { lines.length = 0 })
 
+  /** Stand-ins for the control and the stops, which note each call: how the check puts their results together needs no
+   *  real pass, and each step is tested on the stand-in processes above. */
+  function steps(fires: boolean, faults: (name: StopName) => string[] = () => []) {
+    const calls: string[] = []
+    return {
+      calls,
+      loss: async () => { calls.push('control'); return fires },
+      stop: async (name: StopName) => { calls.push(name); return { name, faults: faults(name) } },
+    }
+  }
+
   it('shows each stop once the control has fired', async () => {
-    how({ direct: { unsaved: 2 } })
-    const claims = await run(out, on)
+    const { calls, ...given } = steps(true)
+    const claims = await run(out, { ...on, ...given })
     expect(claims.map(({ name, shown, control }) => ({ name, shown, control }))).toEqual(names.map((name) => ({ name, shown: true, control: 'fired' })))
     expect(lines[0]).toBe('a signal to Codex, the control · fired')
-    expect(pids()).toHaveLength(1 + 7 * 3 + 2)
+    expect(calls).toEqual(['control', ...STOPS])
     expect(lines.slice(1)).toEqual(STOPS.map((name) => `${name} · ${name === 'the safe stop' ? 'two passes' : 'a pass'}`))
     leaves()
   })
 
   it('none is shown where the control did not fire, in as many runs as it may make', async () => {
-    how({ direct: { quits: true } })
-    const claims = await run(out, { ...on, losses: 3 })
-    // Each is one start, and a pass is three of these stand-ins.
-    expect(pids()).toHaveLength(3 + 7 * 3 + 2)
+    const { calls, ...given } = steps(false)
+    const claims = await run(out, { ...on, ...given, losses: 3 })
+    expect(calls).toEqual(['control', 'control', 'control', ...STOPS])
     expect(claims.map(({ name, shown, control }) => ({ name, shown, control }))).toEqual(names.map((name) => ({ name, shown: false, control: 'not fired' })))
     expect(lines[0]).toBe('a signal to Codex, the control · not fired')
   })
 
   it('a stop with a fault is not shown, and says which', async () => {
-    how({ direct: { unsaved: 2 }, runner: { reason: 'SIGTERM' } })
-    const claims = await run(out, on)
+    const clean: string[] = ['SIGTERM', 'the runner killed outright', 'the safe stop']
+    const { calls, ...given } = steps(true, (name) => clean.includes(name) ? [] : ["the case's row is not its own"])
+    const claims = await run(out, { ...on, ...given })
     expect(claims.filter(({ shown }) => shown).map(({ name }) => name)).toEqual(['stop · SIGTERM', 'stop · the runner killed outright', 'stop · the safe stop'])
     expect(claims[0]).toMatchObject({ control: 'fired', detail: "the case's row is not its own" })
+    expect(calls).toEqual(['control', ...STOPS])
   })
 
   it('none is shown with a Codex that does not save', async () => {
-    how({ direct: { unsaved: 2 }, pass: { forgets: 2 } })
-    expect((await run(out, on)).map(({ name, shown, control }) => ({ name, shown, control }))).toEqual(names.map((name) => ({ name, shown: false, control: 'fired' })))
+    const { calls, ...given } = steps(true, () => ['the login is not what the server gave last'])
+    expect((await run(out, { ...on, ...given })).map(({ name, shown, control }) => ({ name, shown, control }))).toEqual(names.map((name) => ({ name, shown: false, control: 'fired' })))
+    expect(calls).toEqual(['control', ...STOPS])
   })
 
   it('begins nothing it has no time for', async () => {

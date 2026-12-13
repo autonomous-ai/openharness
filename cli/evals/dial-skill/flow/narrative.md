@@ -39,6 +39,7 @@ estimates for real sessions. Comparisons between versions saw the same cue.
 | 9 | clean | The ask in a few sentences |  |  |  | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | n/a | n/a | n/a | n/a | $0.00 | $282.45 |
 | 10 | clean | v10 |  |  |  | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | n/a | n/a | n/a | n/a | $0.00 | $282.45 |
 | 11 | clean | v11 |  |  |  | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | n/a | n/a | n/a | n/a | $0.00 | $282.45 |
+| 14 | clean | The dial lists every need |  |  |  | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | n/a | n/a | n/a | n/a | $0.00 | $282.45 |
 <!-- /status -->
 
 Held out: val and test pooled, as counts.
@@ -67,6 +68,7 @@ Held out: val and test pooled, as counts.
 | v9 | clean | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | n/a | n/a | n/a |
 | v10 | clean | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | n/a | n/a | n/a |
 | v11 | clean | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | n/a | n/a | n/a |
+| v14 | clean | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | n/a | n/a | n/a |
 <!-- /held-out -->
 
 Closes: held-out follow-up runs, as counts, with the close gates in crowd (metrics.md).

@@ -1,4 +1,4 @@
-.PHONY: release upload-desktop upload-node-runtime upload-tmux-runtime upload-grid-runtime terminal-local-manual terminal-local-e2e terminal-prod-e2e
+.PHONY: release upload-desktop upload-node-runtime upload-tmux-runtime upload-grid-runtime terminal-local-manual terminal-local-e2e
 
 ## release: tag this commit vX.Y.Z_desktop and push the tag — CI builds macOS + Linux, publishes to
 ## GCS, and cuts the GitHub Release. The version is bumped from max(last git tag, live metadata.json),
@@ -43,7 +43,3 @@ terminal-local-manual:
 ## terminal-local-e2e: run the local end-to-end terminal test.
 terminal-local-e2e:
 	bash scripts/test-terminal-local-e2e.sh
-
-## terminal-prod-e2e: run the opt-in production terminal test with explicit evidence variables.
-terminal-prod-e2e:
-	bash scripts/test-terminal-prod-e2e.sh

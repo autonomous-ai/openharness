@@ -5,6 +5,7 @@ Browser and native integration tests remain separate checks. All attempts, error
 per-file counts and source/toolchain identities are retained in the receipt.
 """
 import argparse
+import atexit
 import importlib.util
 import json
 import os
@@ -13,8 +14,14 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
+
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 
 SPEC = importlib.util.spec_from_file_location("validate_change", Path(__file__).with_name("validate-change.py"))
 validation = importlib.util.module_from_spec(SPEC)

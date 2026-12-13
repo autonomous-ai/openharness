@@ -1,5 +1,5 @@
 /** Disk checkpoints made only when closing a session, never by a resource sampler. */
-import { constants, existsSync } from 'node:fs'
+import { constants, existsSync, type Stats } from 'node:fs'
 import { lstat, open, rename, rm, type FileHandle } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
@@ -8,13 +8,25 @@ import { engineKeepsTranscriptFile, type RegisteredSession } from './registry.js
 import { controlTranscriptEvidence } from '../engines/transcriptBindings.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
-import { atomicWriteJson, readPrivateStateFile, secureStateDirectory } from './secureState.js'
+import { hostPlatform } from '../engines/kit/windowsFiles.js'
+import { atomicWriteJson, readPrivateStateFile, requireWindowsStateFile, secureStateDirectory } from './secureState.js'
 import { readStorePages, utf8Bytes, type PageColumn } from './sqlitePage.js'
 import { sqliteReadAll, type SqliteRow } from './sqliteRead.js'
 import { hermesDbPath } from '../engines/hermes/contract.js'
 import { OPENCLAW_COLUMNS } from '../engines/openclaw/contract.js'
 import { openclawSessionDb } from './openclawStore.js'
 import { findResumedTranscript } from './sessionRepair.js'
+
+/**
+ * Whether a saved checkpoint file, [info] its lstat, can be reused as it is: a plain file with no second name. On
+ * POSIX it must be private (0600). NTFS reports no such mode (#4919: every write bit is set), so on Windows it is
+ * trusted by where it is: inside the state roots, reached through no link that leaves them.
+ */
+export function reusableCheckpointFile(path: string, info: Stats | null, platform: NodeJS.Platform = hostPlatform()): boolean {
+  if (!info?.isFile() || info.nlink !== 1) return false
+  if (platform !== 'win32') return (info.mode & 0o777) === 0o600
+  try { requireWindowsStateFile(path); return true } catch { return false }
+}
 
 export class SessionCheckpointError extends Error {
   readonly code = 'HISTORY_NOT_SAVED'
@@ -204,16 +216,15 @@ export class SessionCheckpointStore {
           authority!.verify(nativeFileKey(before))
           if (!before.isFile() || !Number.isSafeInteger(Number(before.size))) throw new IdentityReadUnavailable('the source transcript has an unconfirmed type or size')
           if (before.size === 0n) throw new SessionCheckpointError('This conversation is still being saved. Keep it open and try again shortly.')
-          const previousFile = previous?.file && previousFileSafe(previous.file)
-            ? await lstat(join(this.directory, previous.file)).catch(() => null) : null
+          const previousPath = previous?.file && previousFileSafe(previous.file) ? join(this.directory, previous.file) : null
+          const previousFile = previousPath ? await lstat(previousPath).catch(() => null) : null
           before = await input.stat({ bigint: true }).catch(() => { throw new IdentityReadUnavailable('the source transcript became unreadable') })
           authority!.verify(nativeFileKey(before))
           // Older manifests did not bind a copied descriptor. Rebuild those once;
           // subsequent quiet exits can reuse this exact, completely saved incarnation.
           if (previous?.version === 1 && previous.source === source && previous.sourceKey === nativeFileKey(before)
             && previous.sourceSize === Number(before.size) && previous.sourceCtime === String(before.ctimeNs)
-            && previousFile?.isFile() && previousFile.nlink === 1 && (previousFile.mode & 0o777) === 0o600
-            && previousFile.size === Number(before.size)) {
+            && previousPath && reusableCheckpointFile(previousPath, previousFile) && previousFile?.size === Number(before.size)) {
             authority!.verify(nativeFileKey(before))
             reuseCheckpoint = true
           } else {

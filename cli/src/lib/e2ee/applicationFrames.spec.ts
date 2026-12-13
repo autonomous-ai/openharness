@@ -13,3 +13,11 @@ describe('agent browser stream frames', () => {
     for (const type of AGENT_BROWSER_UP_TYPES) expect(encryptRpcResult(type), type).toBe(true)
   })
 })
+
+describe('agent_keys', () => {
+  it('agent_keys is always sealed, and so is its result', () => {
+    expect(encryptDownFrame('agent_keys')).toBe(true)
+    expect(encryptDownFrameFor('agent_keys', { strictDown: false })).toBe(true)
+    expect(encryptRpcResult('agent_keys_result')).toBe(true)
+  })
+})

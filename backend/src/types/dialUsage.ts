@@ -37,6 +37,10 @@ export const DIAL_NOTICE_ENGINES = ['claude', 'codex', 'other'] as const
 export const DIAL_NOTICE_RESULTS = ['shown', 'no_dial', 'limited'] as const
 /** A notice's kind (NoticeKind of lib/dialNotice.ts). */
 export const DIAL_NOTICE_KINDS = ['proceeding', 'waiting', 'plain'] as const
+/** How many waiting and plain cards an agent held open at once: 1, 2 to 3, 4 and up (an agent's limit is 10, which
+ *  a move of restored cards can pass). Counted once a day in each bucket an agent reaches, so its day's peak is the
+ *  highest it counted in (docs/plans/2026-12-08-dial-needs-list-design.md). */
+export const DIAL_NOTICE_OPEN_BUCKETS = ['1', '2_3', '4_10'] as const
 /** The kinds of agent a waiting card is counted by (docs/plans/2026-12-01-waiting-answered-counts-design.md): those whose
  * person's prompt the devices hear, then those in a Harness pane, where Harness cannot tell who wrote a prompt, and a
  * caller that names no engine or session. */
@@ -59,9 +63,13 @@ export const DIAL_CODEX_VERSIONS = ['below_min', 'known', 'newer', 'unknown'] as
 /** Why an ask the devices answered no got no nudge: the first that held, in the answer's own order (services/devices.ts
  *  nudged). */
 export const DIAL_NO_NUDGE_REASONS = ['no_dial', 'rang', 'present', 'clarify', 'cooldown'] as const
+/** The rows of a dial's Needs you list (NeedRow of cable/needs.ts): `card` an agent's notice, `wait` an outside agent's
+ *  prompt waiting on the person, `pane` a question in a Harness pane (docs/plans/2026-12-11-pro-needs-ignore-design.md). */
+export const DIAL_NEEDS_ROW_KINDS = ['card', 'wait', 'pane'] as const
 export type DialCodexPluginState = typeof DIAL_CODEX_PLUGIN_STATES[number]
 export type DialCodexVersion = typeof DIAL_CODEX_VERSIONS[number]
 export type DialNoNudge = typeof DIAL_NO_NUDGE_REASONS[number]
+export type DialNeedsRowKind = typeof DIAL_NEEDS_ROW_KINDS[number]
 
 export const DIAL_USAGE_FILE = 'dial-usage.json'
 export const DIAL_USAGE_FILE_VERSION = 1
@@ -117,6 +125,12 @@ export const DIAL_DEVICE_METRICS = [
   ...DIAL_NOTICE_RESULTS.map(r => `dial_notice_${r}` as const),
   ...DIAL_NOTICE_KINDS.map(k => `dial_notice_${k}` as const),
   'dial_notice_present', 'dial_notice_present_roused',
+  // The open cards an agent keeps (docs/plans/2026-12-08-dial-needs-list-design.md, "Measures"): the reminders of them
+  // at its stops, the cards it closed and rang in the turn after one, each agent once a day in each open bucket it
+  // reached, and the cards refused at a full limit.
+  'dial_notice_reminded', 'dial_notice_reminder_closed', 'dial_notice_reminder_rang',
+  ...DIAL_NOTICE_OPEN_BUCKETS.map(b => `dial_notice_open_max_${b}` as const),
+  'dial_notice_limited_full',
   // Each waiting card by its kind of agent: shown on its day, and on the day it ended what it became.
   ...DIAL_WAITING_AGENTS.flatMap(a => [`dial_notice_waiting_${a}_installation_days`, `dial_notice_waiting_${a}_shown`,
     ...DIAL_WAITING_TIMES.map(t => `dial_notice_waiting_${a}_answered_${t}` as const)] as const),
@@ -124,6 +138,8 @@ export const DIAL_DEVICE_METRICS = [
     `dial_notice_waiting_${a}_none`] as const),
   ...DIAL_WAITING_UNHEARD.map(a => `dial_notice_waiting_${a}_unknown` as const),
   ...DIAL_WAITING_CLARIFIED.map(a => `dial_notice_waiting_${a}_clarified` as const),
+  // Each Needs you row a dial's ✕ cleared, by its kind alone (docs/plans/2026-12-11-pro-needs-ignore-design.md, "Measures").
+  ...DIAL_NEEDS_ROW_KINDS.map(k => `dial_needs_ignored_${k}` as const),
   // The second look (docs/plans/2026-11-26-needs-you-right-design.md, Part 5): `dial_nudge_<e>` a stop the devices said
   // yes to, `dial_nudge_<e>_rang` a notice of that agent rung while that stop was held after the yes, at most once a yes.
   ...DIAL_SKILL_ENGINES.flatMap(e => [`dial_nudge_${e}`, `dial_nudge_${e}_rang`] as const),

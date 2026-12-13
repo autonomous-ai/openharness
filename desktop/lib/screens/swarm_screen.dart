@@ -61,6 +61,7 @@ import '../shortcuts/keymap_native.dart';
 import '../shortcuts/keymap_settings.dart';
 import '../state/account_phones.dart';
 import '../state/app_state.dart';
+import '../state/harness_share_status.dart';
 import '../state/notification_inbox.dart';
 import '../state/status_menu.dart';
 import '../widgets/in_window_menu_bar.dart'
@@ -124,6 +125,7 @@ import '../widgets/machine_actions.dart';
 import '../widgets/rename_agent_dialog.dart';
 import '../widgets/delete_agent_dialog.dart';
 import '../widgets/delete_harness_dialog.dart';
+import '../widgets/desk_sync_snack_bar.dart';
 import '../widgets/fork_agent_dialog.dart';
 import '../widgets/restart_agent_action.dart';
 import '../measurement/product_measurement.dart' show AddPhoneOpening;
@@ -311,6 +313,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       SwarmProjectStore(storage: kUnderTest ? null : HarnessFileStore.shared);
   StreamSubscription<SpokenTaskRequest>? _spokenTasks;
   StreamSubscription<void>? _deviceWindowRequests;
+  StreamSubscription<void>? _deskRefusals;
   Timer? _deviceRevealCooldown;
   bool _deviceRevealInFlight = false;
   StreamSubscription<void>? _modelsRequests;
@@ -841,6 +844,10 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _deviceWindowRequests = app.deviceWindowRequests.listen(
       (_) => unawaited(_revealForDevice()),
     );
+    _deskRefusals = app.deskWriteRefusals.listen((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(deskSyncSnackBar);
+    });
     // The app's shared controller, so this menu and every pane's model picker show one reading.
     _modelsMenu = widget.modelsMenu ?? app.modelsMenu;
     _modelsMenu!.addListener(_subscriptionUsageChanged);
@@ -880,6 +887,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       app.addListener(_syncNative);
       app.agentMessages.addListener(_syncNative);
       app.sharedTabs.addListener(_syncNative);
+      app.shareStatus.addListener(_syncNative);
       _tabActivity.addListener(_syncNative);
       _syncNative();
     }
@@ -1049,6 +1057,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _startSearchFocus.dispose();
     unawaited(_spokenTasks?.cancel());
     unawaited(_deviceWindowRequests?.cancel());
+    unawaited(_deskRefusals?.cancel());
     _deviceRevealCooldown?.cancel();
     app.systemNotifications.onTap = null;
     // It sits in the page's overlay, above this screen: name and email must not
@@ -1059,6 +1068,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       app.removeListener(_syncNative);
       app.agentMessages.removeListener(_syncNative);
       app.sharedTabs.removeListener(_syncNative);
+      app.shareStatus.removeListener(_syncNative);
       _menuBus.setHandler(null);
       unawaited(_menuBus.send('update', {'tabs': [], 'enabled': false}));
     }
@@ -2010,6 +2020,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _syncMachines();
     final monitor = _harnessMonitor;
     final focused = WorkspacePaneContext.focused(app);
+    final share = _showShareButton ? _focusedShare(focused) : null;
+    final canShare = _canExecuteCommand('agent.share');
     final prefs = appearancePrefsStore.value.prompt;
     final parts = focused?.format(prefs);
     final links = focused == null
@@ -2155,30 +2167,31 @@ class _SwarmScreenState extends State<SwarmScreen> {
       'canClosePane': app.focusedPane != null,
       if (_showShareButton)
         'shareAction': {
-          'text': WorkspaceShareButton.text,
+          'text': WorkspaceShareButton.textFor(share),
           'label': _shareLabel(focused),
           'tooltip': _shareTooltip(focused),
-          'enabled': _canExecuteCommand('agent.share'),
+          'enabled': canShare,
           'paneId': focused?.pane.id,
           'machineId': focused?.pane.machineId,
           'agentId': focused?.agentId,
-          'background': WorkspaceShareButton.backgroundFor(
-            _canExecuteCommand('agent.share'),
-          ).toARGB32(),
-          'foreground': WorkspaceShareButton.foregroundFor(
-            _canExecuteCommand('agent.share'),
-          ).toARGB32(),
+          // Absent colors leave the native bar's own surface and text.
+          'background': ?WorkspaceShareButton.backgroundOf(
+            canShare,
+            share,
+          )?.toARGB32(),
+          'foreground': ?WorkspaceShareButton.foregroundOf(
+            canShare,
+            share,
+          )?.toARGB32(),
+          if (share != null) 'dot': grid.AppPalette.accent.toARGB32(),
         },
       'paneActions': {
         'restartAgent': _canExecuteCommand('agent.restart'),
         'shareAgent': _canExecuteCommand('agent.share'),
         'removeFromTab': _canRemoveFocusedFromTab,
-        'toggleLeader': _focusedLeaderAction != null,
         'toggleViewer': _canExecuteCommand('pane.toggle_viewer'),
         'toggleComposer': _canExecuteCommand('pane.toggle_composer'),
       },
-      // File's Make Leader / Remove Leader title, for the focused pane.
-      'leaderAction': ?_focusedLeaderAction,
       'canGoBack': _canStepHistory(-1),
       'canGoForward': _canStepHistory(1),
       'closedHistory': [
@@ -2713,8 +2726,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
         if (_canRemoveFocusedFromTab && pane?.agentId != null) {
           unawaited(app.removeFromSharedTab(pane!.machineId, pane.agentId!));
         }
-      case 'toggleLeader':
-        _toggleFocusedLeader();
       case 'toggleTabActivity':
         _toggleTabActivity();
       case 'toggleViewer':
@@ -2865,7 +2876,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
           'restartAgent',
           'shareAgent',
           'removeFromTab',
-          'toggleLeader',
           'toggleTabActivity',
           'toggleViewer',
           'toggleComposer',
@@ -3162,7 +3172,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
 
   /// Delete Harness: the focused pane's harness, or the row selected in Open
   /// Harness, running or stopped. Stop keeps a conversation to reopen; this
-  /// is how one leaves the list.
+  /// is how one leaves the list. A running terminal has no conversation for
+  /// Delete to add to Stop; a stopped one has only its record, which Delete
+  /// takes out of the list.
   Future<void> _deleteHarness(String machineId, String agentId) =>
       _dialog(() async {
         final machine = app.stateOf(machineId);
@@ -3170,10 +3182,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
             .where((agent) => agent.id == agentId)
             .firstOrNull;
         if (agent == null || machine!.machine.isShared) return;
-        if (isTerminalEngine(agent.engine)) {
-          _showPaneActionHint(
-            'A terminal keeps no conversation. Stop it instead.',
-          );
+        if (AppNotifier.purgeRefusal(agent) case final refusal?) {
+          _showPaneActionHint(refusal);
           return;
         }
         await confirmDeleteHarness(
@@ -3234,21 +3244,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
         app.canRemoveFromSharedTab(pane!.machineId, pane.agentId!);
   }
 
-  /// `'make'` or `'remove'` for the focused pane's harness, or null: what
-  /// File's Make Leader / Remove Leader and the palette offer.
-  String? get _focusedLeaderAction {
-    final pane = app.focusedPane;
-    return pane?.agentId == null
-        ? null
-        : app.leaderActionFor(pane!.machineId, pane.agentId!);
-  }
-
-  void _toggleFocusedLeader() {
-    final pane = app.focusedPane;
-    if (pane?.agentId == null) return;
-    unawaited(app.toggleLeaderOf(pane!.machineId, pane.agentId!));
-  }
-
   Future<void> _shareAgent() => _dialog(() async {
     final focused = WorkspacePaneContext.focused(app);
     final agent = focused?.agent;
@@ -3266,8 +3261,39 @@ class _SwarmScreenState extends State<SwarmScreen> {
     );
   });
 
-  String _shareLabel(WorkspacePaneContext? focused) =>
-      focused?.agent == null ? 'Share' : 'Share ${focused!.agent!.displayName}';
+  /// The harness [_focusedShare] last asked about.
+  HarnessShareKey? _shareAsked;
+
+  /// How the focused harness is shared, for its owner. Asked as the owner
+  /// focuses it and as its computer comes back, as a pane's share mark asks
+  /// as it shows: a failed answer is asked again then, never on each build.
+  /// The answer rebuilds the footer.
+  HarnessShare? _focusedShare(WorkspacePaneContext? focused) {
+    final agentId = focused?.agent?.id;
+    final machine = focused == null
+        ? null
+        : app.stateOf(focused.pane.machineId);
+    // Only the owner asks: a computer shared with this account refuses it.
+    final key =
+        agentId == null || machine == null || machine.belongsToOtherAccount
+        ? null
+        : (focused!.pane.machineId, agentId);
+    // A computer that is away fails the ask; ask as it comes back.
+    final ask = key == null || machine!.isOffline ? null : key;
+    if (ask != _shareAsked) {
+      _shareAsked = ask;
+      if (ask != null) app.shareStatus.ensure(ask.$1, ask.$2);
+    }
+    return key == null ? null : app.shareStatus.of(key.$1, key.$2);
+  }
+
+  String _shareLabel(WorkspacePaneContext? focused) {
+    if (focused?.agent == null) return 'Share';
+    return [
+      'Share ${focused!.agent!.displayName}',
+      _focusedShare(focused)?.detail,
+    ].whereType<String>().join(' · ');
+  }
 
   String _shareTooltip(WorkspacePaneContext? focused) {
     if (focused?.agent == null) return 'Focus a harness to share it';
@@ -4530,6 +4556,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
       );
     } on SwarmResumeFailure catch (failure) {
       _showResumeFailure(failure, target: target, placement: placement);
+      return;
+    } on SwarmFull {
+      // The tab is full and the window has said so; the result is still there.
       return;
     }
     if (!opened && mounted) {
@@ -7379,8 +7408,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
     'navigation.commands': _showSearchCommands,
     'agent_messages.show': () => _showAgentMessages(app.activeSwarmId),
     'agent_messages.activity': _toggleTabActivity,
-    'agent_messages.make_leader': _toggleFocusedLeader,
-    'agent_messages.remove_leader': _toggleFocusedLeader,
     'shared_tab.invite': () => _invitePeople(app.activeSwarmId),
     'shared_tab.stop': () => _stopSharingTab(app.activeSwarmId),
     'shared_tab.leave': () => _leaveTab(app.activeSwarmId),
@@ -7454,12 +7481,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
       return false;
     }
     if (id == 'keyboard.open_config') return _keymap.store != null;
-    if (id == 'agent_messages.make_leader') {
-      return _focusedLeaderAction == 'make';
-    }
-    if (id == 'agent_messages.remove_leader') {
-      return _focusedLeaderAction == 'remove';
-    }
     if (id == 'agent_messages.activity') return _tabActivityOffered;
     if (id.startsWith('agent_messages.')) {
       return app.agentMessagesOffered(app.activeSwarmId);
@@ -8295,13 +8316,17 @@ class _SwarmScreenState extends State<SwarmScreen> {
       workspaceBarControlHeight(context) +
       (_windowsCaption ? 0 : kWorkspaceInset);
 
-  Widget _statusBar() {
-    final compactFooter = widget.chrome?.compactFooter;
-    if (compactFooter != null && _compact(context)) {
-      return compactFooter(context, _workspaceFooter());
-    }
-    return _fullStatusBar();
-  }
+  // Share reads how the focused harness is shared.
+  Widget _statusBar() => ListenableBuilder(
+    listenable: app.shareStatus,
+    builder: (context, _) {
+      final compactFooter = widget.chrome?.compactFooter;
+      if (compactFooter != null && _compact(context)) {
+        return compactFooter(context, _workspaceFooter());
+      }
+      return _fullStatusBar();
+    },
+  );
 
   /// The host offers subscriptions once the account has a computer
   /// ([WorkspaceChrome.subscriptionsNeedComputer]): the machine list has
@@ -8463,8 +8488,12 @@ class _SwarmScreenState extends State<SwarmScreen> {
               segmentOffset: parts.segments.length,
             ).single.background;
       final available = math.max(0.0, constraints.maxWidth - cell.width * 2);
+      final share = _showShareButton ? _focusedShare(focused) : null;
       final shareWidth = _showShareButton
-          ? math.min(WorkspaceShareButton.widthOf(context), available * .3)
+          ? math.min(
+              WorkspaceShareButton.widthOf(context, share),
+              available * .3,
+            )
           : 0.0;
       final download = kIsWeb && !_compact(context);
       final downloadWidth = download ? available * .16 : 0.0;
@@ -8614,6 +8643,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
                       key: const ValueKey('workspace-share-button'),
                       label: _shareLabel(focused),
                       tooltip: _shareTooltip(focused),
+                      share: share,
                       onPressed: _canExecuteCommand('agent.share')
                           ? () => _runShortcut('agent.share')
                           : null,

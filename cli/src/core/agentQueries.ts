@@ -26,17 +26,20 @@ function pidsOf(value: unknown): number[] | null {
   return Array.isArray(value) && value.every(pid => Number.isSafeInteger(pid) && pid > 0) ? value as number[] : null
 }
 
+/** `count`: a counter a service hands on, one of `SERVICE_METRICS` and no other; Agent Messages' link asks it too. */
+export function answerCount(core: Pick<CoreApi, 'count'>, payload: Record<string, unknown>): Record<string, unknown> {
+  if (typeof payload.metric !== 'string' || !SERVICE_METRICS.has(payload.metric)) return INVALID
+  core.count?.(payload.metric as ProductUsageMetric)
+  return { ok: true }
+}
+
 export function answerAgentQuery(core: Pick<CoreApi, 'agents' | 'usage' | 'count' | 'clients'>, query: string, payload: Record<string, unknown> = {}): Record<string, unknown> | Promise<Record<string, unknown>> {
   if (query === 'hachi_goal_done') {
     const { agentId, goalId, title } = payload
     core.clients.hachiGoalDone?.({ agentId, goalId, title } as HachiGoalDone)
     return { ok: true }
   }
-  if (query === 'count') {
-    if (typeof payload.metric !== 'string' || !SERVICE_METRICS.has(payload.metric)) return INVALID
-    core.count?.(payload.metric as ProductUsageMetric)
-    return { ok: true }
-  }
+  if (query === 'count') return answerCount(core, payload)
   if (query === 'agentUsage') {
     const target = payload.target
     if (!validUsageTarget(target) || !core.agents.all().some(row => usageTargetKey(row) === usageTargetKey(target))) return { error: 'STALE_USAGE_TARGET' }

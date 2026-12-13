@@ -1877,7 +1877,15 @@ static void box_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
  * A RING ARC, analytically: each pixel's centre against the band (its distance from the circle's centre within
  * half the width of the radius; a one-pixel linear ramp is the coverage, in sixteenths) and against the slice
  * (the squared dot product with the middle direction against |d|^2 cos^2(half), so no angle is ever computed). Blended
- * onto what is there; one isqrt per pixel of the bounds, a few thousand at most, nothing on the heap.
+ * onto what is there; nothing on the heap.
+ *
+ * The full ring's bounds are the whole glass, so every area repainted under it comes through here (a pet frame too):
+ * a pixel the band cannot reach is told by its squared distance v alone, before the isqrt. Coverage needs
+ * |d - rad| <= half + 7, d = isqrt(v) the floor of sqrt(v): d >= rad - half - 7 exactly when v >= (rad - half - 7)^2,
+ * and d <= rad + half + 7 exactly when v <= (rad + half + 8)^2 - 1. All in 32 unsigned bits: rad - half - 7 is below
+ * 65536 (r16 is 16 bits), so its square fits; rad + half + 8 can pass 65535, and then no v is past the band. v itself
+ * is exact for a clip on the glass: |vx|, |vy| <= 465 * 16 + 8 + 0x7FFF (the farthest centre ht_ring_arc takes) =
+ * 40215, so v < 3.24e9 < 2^32.
  */
 static void ring_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
@@ -1885,18 +1893,22 @@ static void ring_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     int x1 = imax(clip.x, b.x), x2 = imin(clip.x + clip.w, b.x + b.w);
     int y1 = imax(clip.y, b.y), y2 = imin(clip.y + clip.h, b.y + b.h);
     int half = r->ring.w16 / 2, rad = r->ring.r16;
+    int in_r = rad - half - 7, out_r = rad + half + 8;
+    uint32_t first = in_r > 0 ? (uint32_t)in_r * (uint32_t)in_r : 0,
+             last = out_r > 0xFFFF ? UINT32_MAX : (uint32_t)out_r * (uint32_t)out_r - 1;
     for (int y = y1; y < y2; y++) {
         uint16_t *row = out + (y - clip.y) * clip.w - clip.x;
         int vy = r->ring.cy16 - (y * 16 + 8);
         for (int x = x1; x < x2; x++) {
             int vx = x * 16 + 8 - r->ring.cx16;
-            int d = (int)isqrt((uint32_t)(vx * vx + vy * vy));
-            int cov = half - (d > rad ? d - rad : rad - d) + 8;   // 16 inside the band, 0 a pixel out
-            if (cov <= 0) continue;
+            uint32_t v = (uint32_t)vx * (uint32_t)vx + (uint32_t)vy * (uint32_t)vy;
+            if (v < first || v > last) continue;
+            int d = (int)isqrt(v);
+            int cov = half - (d > rad ? d - rad : rad - d) + 8;   // 16 inside the band, at least 1 past the skip above
             // Inside the slice when cos(angle from mid) >= cos(half), compared squared and exactly (no truncated
             // distance): (ux, uy) is unit to 1e-5, hence the 1/4096 of slack at the two ends.
             int64_t dot = (int64_t)vx * r->ring.ux + (int64_t)vy * r->ring.uy;
-            int64_t lhs = dot * dot, rhs = (int64_t)(vx * vx + vy * vy) * r->ring.cosh * r->ring.cosh;
+            int64_t lhs = dot * dot, rhs = (int64_t)v * r->ring.cosh * r->ring.cosh;
             bool in = r->ring.cosh >= 0 ? dot >= 0 && lhs + (lhs >> 12) >= rhs : dot >= 0 || lhs <= rhs + (rhs >> 12);
             if (!in) continue;
             if (cov >= 16) row[x] = panel16(r->ring.colour);

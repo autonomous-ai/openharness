@@ -5,7 +5,10 @@ import { join } from 'node:path'
 import { resetBoard } from './boardReset.js'
 import { DialVerdicts } from './dialPortVerdicts.js'
 import type { P4Board } from './fwPush.js'
-import { findDialPorts, portInUse, SerialLink, serialPortName, watchDialArrivals, type DialPort } from './serial.js'
+import {
+  EYE_BAUD, EYE_INTERFACE, EYE_PRODUCT_ID, EYE_VENDOR_ID, findDialPorts, isEyePort, portInUse, SerialLink, serialPortName,
+  watchDialArrivals, type DialPort,
+} from './serial.js'
 import { isUsbConsoleUser } from './usbConsoleUser.js'
 import { errorKind } from '../lib/log.js'
 import type { CableSession, CableHost, CablePort, DialStatus, PortOpener } from './cableSession.js'
@@ -14,7 +17,18 @@ import type { DialLog } from './dialLog.js'
 type Surface = Pick<CableSession, keyof CableSession>
 type SessionConstructor = new (host: CableHost, log: DialLog, open: PortOpener) => Surface
 type Entry = { port: DialPort; session: Surface; attached: boolean; status: DialStatus; faults: number[] }
-type OpenPort = (path: string, onData: (chunk: Buffer) => void, onClosed: (why: string) => void) => Promise<CablePort>
+type OpenPort = (path: string, onData: (chunk: Buffer) => void, onClosed: (why: string) => void, options?: { baud?: number }) => Promise<CablePort>
+export type OpenEyePort = (port: DialPort, onData: (chunk: Buffer) => void, onClosed: (why: string) => void) => Promise<CablePort | null>
+export interface EyeDock {
+  /** Each scan: the Eye ports this account may use now, in discovery order; [] when USB passes to another account or
+   *  the fleet stops. `open` opens one at EYE_BAUD, or null: the fleet stopped, USB is not this account's, or another
+   *  program holds the port (portInUse). */
+  seen(ports: DialPort[], open: OpenEyePort): void
+  /** The link found this port not to be an Eye, by its memory or the store. */
+  judged(port: DialPort): boolean
+  /** Ends the link's own verdict on this port: a program held it and let go, a flash. */
+  forget(port: DialPort): void
+}
 /** A known Harness Pro or Max that has been silent since its port opened: being reset, reset and looked at again, or the
  *  person told. `board` is what it last greeted as, for its row. */
 type Unanswered = { port: DialPort; stage: 'resetting' | 'reset' | 'told'; board: P4Board }
@@ -42,6 +56,8 @@ export interface CableFleetOptions {
   reset?: (path: string) => Promise<boolean>
   /** Subscribe to the OS's device arrivals; returns the unsubscribe, or undefined where the OS gives none (serial.ts watchDialArrivals). */
   arrivals?: (signal: () => void) => (() => void) | undefined
+  /** Where the Eye's ports go (cable/eye/). The Eye is not a dial: a dial session's hello and frames would be its noise. */
+  eye?: EyeDock
 }
 
 /** Faults within a minute that drop one dial; a hostile stream drops it at once. */
@@ -81,7 +97,8 @@ function greetedAsP4(folder: string): P4Board | null {
  * Discovery for the end-to-end suite's dials, pseudo-terminals (e2e/harness/fakeDial.ts) named by
  * `HARNESSD_TEST_DIAL_PORT`: they are not on the USB bus that discovery reads, and they are the only ports
  * then looked at. A path is one dial; a `.json` file lists several, `[{ path, serial }]`, read at every scan,
- * so a test can plug and unplug them. Nothing otherwise: a real daemon finds its dials on USB.
+ * so a test can plug and unplug them; a row with `eye: true` is the fake Eye's port. Nothing otherwise: a real daemon
+ * finds its dials on USB.
  */
 export function testDialDiscovery(path: string | undefined, read: (file: string) => string = (file) => readFileSync(file, 'utf8')): Pick<CableFleetOptions, 'discover'> {
   if (!path) return {}
@@ -92,8 +109,10 @@ export function testDialDiscovery(path: string | undefined, read: (file: string)
       let listed: unknown
       try { listed = JSON.parse(read(path)) } catch { return [] }
       return (Array.isArray(listed) ? listed : [])
-        .filter((row): row is { path: string; serial: string } => typeof row?.path === 'string' && typeof row?.serial === 'string')
-        .map((row) => dial(row.path, row.serial))
+        .filter((row): row is { path: string; serial: string; eye?: unknown } => typeof row?.path === 'string' && typeof row?.serial === 'string')
+        .map((row) => row.eye === true
+          ? { path: row.path, vendorId: EYE_VENDOR_ID, productId: EYE_PRODUCT_ID, serialNumber: row.serial, iface: EYE_INTERFACE }
+          : dial(row.path, row.serial))
     },
   }
 }
@@ -158,11 +177,6 @@ export class CableFleet {
   /** Is any connected dial showing one app's ring? */
   wantsApps(): boolean { return [...this.entries.values()].some(e => e.session.wantsApps) }
 
-  /** Does any connected Harness Pro or Max ask for the whole ring of the app it picked? It asks from its pick while it says
-   *  `appFilter`, until it unplugs or another dial greets on its port, and the host gives it only while that app is still
-   *  the one picked (cableHost.ts `pickedApp`): after, the read is the shown app's ring, as the Pro's own is. */
-  wantsWhole(): boolean { return [...this.entries.values()].some(e => e.session.wantsWhole) }
-
   /** Does any connected dial hold the Needs you rows? */
   wantsNeeds(): boolean { return [...this.entries.values()].some(e => e.session.wantsNeeds) }
 
@@ -188,6 +202,35 @@ export class CableFleet {
     await this.scanTask
     await Promise.allSettled([...this.entries.values()].map(e => e.session.stop()))
     this.entries.clear()
+    this.options.eye?.seen([], this.openEye)
+  }
+
+  /** The eye dock's opener: a dial session's checks, around the opening and after it, at the Eye's rate. */
+  private readonly openEye: OpenEyePort = async (port, onData, onClosed) => {
+    if (this.stopped || !this.canUseUsb(true)) return null
+    const held = () => {
+      // Fixed words: the Eye's macOS callout name carries its USB serial number.
+      if (!this.heldNotes.has(port.path)) this.host.log('[eye] link · port held by another program')
+      this.heldNotes.add(port.path)
+      return null
+    }
+    // Somebody's flash or monitor, as for a dial: two readers on one tty interleave bytes. Not asked on Windows: there
+    // the probe is harness-serial opening the port, each open reboots the Eye, and a COM port is exclusive, so the
+    // open itself fails with EBUSY while another program holds it.
+    if (process.platform !== 'win32' && await this.inUse(port.path)) return held()
+    let opened: CablePort
+    try {
+      opened = await this.open(port.path, onData, onClosed, { baud: EYE_BAUD })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EBUSY') return held()
+      throw error
+    }
+    this.heldNotes.delete(port.path)
+    if (this.stopped || !this.canUseUsb(true)) {
+      await opened.close('USB ownership changed while opening')
+      return null
+    }
+    return opened
   }
 
   private arrived(): void {
@@ -220,7 +263,8 @@ export class CableFleet {
    * When the port goes from held to free the verdict is forgotten and the board is looked at once more.
    * Checked every few seconds, not every scan: `lsof` is a process, and the answer changes slowly.
    */
-  private async workedOn(port: DialPort): Promise<boolean> {
+  private async workedOn(port: DialPort,
+                         said = `cable: ${serialPortName(port.path)} was in use and is free again — looking at it once more`): Promise<boolean> {
     const key = (port.serialNumber ?? port.path).toUpperCase()
     const watch = this.watched.get(key) ?? { at: 0, wasBusy: false }
     this.watched.set(key, watch)
@@ -230,7 +274,7 @@ export class CableFleet {
     if (!watch.wasBusy) return false
     watch.wasBusy = false
     this.verdicts.clear(port)
-    this.host.log(`cable: ${serialPortName(port.path)} was in use and is free again — looking at it once more`)
+    this.host.log(said)
     return true
   }
 
@@ -242,12 +286,28 @@ export class CableFleet {
       for (const [id, entry] of this.entries) this.keepFocus(id, entry.session)
       // A silent Pro's or Max's notice is this account's to see, and its board no longer ours to reset.
       if (this.entries.size || this.unanswered.size) { this.entries.clear(); this.unanswered.clear(); this.publish() }
+      this.options.eye?.seen([], this.openEye)
       return
     }
     this.waitingForConsole = false
-    const ports = await this.discover()
+    const found = await this.discover()
     if (this.stopped) return
-    this.dialSeen = ports.length > 0
+    // The CH342's MI_02 is the Eye's, for its dock alone. Its sibling channel, which shares its serial number, is no one's:
+    // a dial session would open it and write a greeting into a chip that is not the Eye's ESP32.
+    const eyes = found.filter(isEyePort)
+    const ports = found.filter(port => port.vendorId !== EYE_VENDOR_ID || port.productId !== EYE_PRODUCT_ID)
+    // An Eye counts: on Linux, whose screen it is is read only while something is on USB, and the dock must hear [] then.
+    this.dialSeen = ports.length + eyes.length > 0
+    // A board the Eye's link found not to be an Eye is looked at again once flashed, as a board not a dial is. Not on
+    // Windows, as in openEye: there the probe opens the port, which resets the board. The link's memory too, not the
+    // store alone: a marked Eye that stalls, or a bad hello, is judged there, and was never opened again until unplugged.
+    if (process.platform !== 'win32') {
+      for (const port of eyes) {
+        if (!this.verdicts.isNotEye(port) && !this.options.eye?.judged(port)) continue
+        // Fixed words: the Eye's macOS callout name carries its USB serial number. workedOn clears the stored verdict.
+        if (await this.workedOn(port, '[eye] link · port was in use and is free again')) this.options.eye?.forget(port)
+      }
+    }
     const present = new Map<string, DialPort>()
     for (const port of ports) {
       const serial = port.serialNumber?.toUpperCase()
@@ -367,6 +427,8 @@ export class CableFleet {
       this.entries.set(id, entry)
       entry.session.start()
     }
+    // Once stopped, stop() tells the dock [] after this scan.
+    if (!this.stopped) this.options.eye?.seen(eyes, this.openEye)
   }
 
   /**
@@ -523,6 +585,8 @@ export class CableFleet {
   replaceNotifications(...args: Parameters<Surface['replaceNotifications']>) { return this.send('replaceNotifications', ...args) }
   /** The Needs you rows changed: each dial that holds them is told, by what it was told before. */
   syncNeeds() { return this.send('syncNeeds') }
+  /** The Recents changed: each dial that says `recents` is told, by what it was told before. */
+  syncRecents() { return this.send('syncRecents') }
   agentSeen(...args: Parameters<Surface['agentSeen']>) { return this.send('agentSeen', ...args) }
   question(...args: Parameters<Surface['question']>) { return this.send('question', ...args) }
   hold(...args: Parameters<Surface['hold']>) { return this.send('hold', ...args) }

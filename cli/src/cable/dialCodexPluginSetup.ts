@@ -32,13 +32,14 @@
 // it was applied, never each pass. A copy whose hooks Codex already fails waits for neither: on Codex 0.173.0 or later
 // (not its pre-release) one whose hooks file gives a hook a field Harness's trust hash leaves out
 // (devices/codexPluginTrust.ts HASHED_HOOK_KEYS) has no working hook to keep, and is replaced at once, said once.
-import { existsSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, realpathSync, statSync, type Stats } from 'node:fs'
 import { join } from 'node:path'
 import type { ClaudePluginFiles, ClaudePluginSource, ClaudeRun } from '../devices/claudePlugin.js'
 import { carriedCodexHash, CODEX_RETRY_MS, codexFailureWords, codexHomeState, codexHooksFailing, codexMarketplace, codexRemove, codexSetUp, codexUpdate, codexVersionNow, installedRoot, type CodexFailure } from '../devices/codexPlugin.js'
 import type { TrustWrite } from '../devices/codexPluginTrust.js'
 import type { CodexRun } from '../devices/codexRunning.js'
 import { CODEX_NOT_SET_UP, listable, MAX_HOMES, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
+import { outsideRacyWindow } from '../engines/kit/identityScan.js'
 import type { DialCodexPluginState, DialCodexVersion } from '../lib/dialUsageContract.js'
 
 /** What a day's tally counts of the Codex plugin's setup: what Claude Code's counts, a folder left for Codex to ask
@@ -125,6 +126,8 @@ type Next = 'go' | 'stop' | 'end'
 type Looked = Next | 'swapped'
 /** What holds a swap that is due, as the log says it. */
 type Wait = typeof WAITS | typeof TURN_WAITS
+/** A home's stats as a look took them. [kept]: whether a later look that finds the same may skip the home. */
+interface Stamp { stats: string; kept: boolean }
 
 export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): DialCodexPluginSetup {
   /** When the start's grace began: the setup is created as the devices start. */
@@ -188,6 +191,9 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     // Only hours not yet up are kept, so the map holds no more homes than can fail within one.
     for (const [other, at] of waitFrom) if (deps.now() - at >= CODEX_RETRY_MS) waitFrom.delete(other)
     waitFrom.set(home, deps.now())
+  }
+  const keep = (home: string, stamp: Stamp): void => {
+    if (stamp.kept) stamps.set(home, stamp.stats)
   }
   const waiting = (home: string): boolean => {
     const at = waitFrom.get(home)
@@ -426,7 +432,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   /** [home] brought to the carried copy with `codex`: set up where it is not yet, updated where it is. [stamp]:
    *  [home]'s stats, given for a copy that is installed, on and differs, which a running session may be fingerprinting:
    *  that swap waits while something holds it, and until then only [home]'s stats and the pass's one answer are read. */
-  async function swap(home: string, lookup: (home: string) => Promise<ClaudeRun | null>, stamp?: string): Promise<Looked> {
+  async function swap(home: string, lookup: (home: string) => Promise<ClaudeRun | null>, stamp?: Stamp): Promise<Looked> {
     if (stopped || tooOld()) {
       states.set(home, stopState())
       return 'go'
@@ -438,7 +444,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     let failing = false
     if (stamp !== undefined && await (holdNow ??= hold()) && !(failing = await hooksFailing(home, lookup))) {
       waits.add(home)
-      stamps.set(home, stamp)
+      keep(home, stamp)
       states.set(home, 'update_waiting')
       return 'go'
     }
@@ -454,7 +460,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
       // No `codex`, or one too old, ran nothing: a swap that waited still waits, and is not said to wait again.
       if (waited && stamp !== undefined) {
         waits.add(home)
-        stamps.set(home, stamp)
+        keep(home, stamp)
       }
     }
     return next
@@ -465,10 +471,19 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   async function look(home: string, expected: string, lookup: (home: string) => Promise<ClaudeRun | null>): Promise<Looked> {
     if (waiting(home)) return 'go'
     const root = installedRoot(home)
+    // Before the stats, as a folder time is compared with it.
+    const lookedAt = Date.now()
     // Before the fingerprint: a change after it is a change the next pass sees.
-    const folder = statOf(root)
-    const stamp = `${folder} ${statOf(join(home, 'config.toml'))}`
-    if (stamp === stamps.get(home)) return waits.has(home) ? swap(home, lookup, stamp) : 'go'
+    const stats = statOf(root)
+    const folder = stampOf(stats)
+    // A folder changed within RACY_WINDOW_MS of this look can change again and keep every stat: a Windows folder's size
+    // is 0 and its times move per ~15.6 ms tick, and #4919's probe missed 494 of 500 additions (#4924). Its stamp is not
+    // kept, so the next pass looks again, until the folder is that old. Wall-clock time, as the folder's is.
+    const stamp: Stamp = {
+      stats: `${folder} ${stampOf(statOf(join(home, 'config.toml')))}`,
+      kept: typeof stats === 'string' || outsideRacyWindow(stats.mtimeMs, lookedAt),
+    }
+    if (stamp.stats === stamps.get(home)) return waits.has(home) ? swap(home, lookup, stamp) : 'go'
     const version = deps.recorded()[home]
     const set = version !== undefined && version !== CODEX_NOT_SET_UP
     // While Codex is held nothing is said, dropped or written of a home with files to read, and their stats are still
@@ -512,7 +527,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
       }
       // A write changed config.toml since its stat, and a stat taken now could hold another writer's change too: the
       // stamp is left, so the next pass checks the file as it is then.
-      if (!trust.changed) stamps.set(home, stamp)
+      if (!trust.changed) keep(home, stamp)
       states.set(home, 'on_trusted')
       return 'go'
     }
@@ -521,7 +536,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     // A plugin the person turned off or removed, or a folder or config.toml that cannot be read, is left as it is until a
     // stat changes again, and a folder said to differ is said again once it is back on.
     differs.delete(home)
-    stamps.set(home, stamp)
+    keep(home, stamp)
     // One whose files cannot be read is in no state it can tell.
     if (config === 'unknown' || folder === 'unread') states.delete(home)
     else states.set(home, 'absent')
@@ -627,15 +642,18 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   return setup
 }
 
-/** What a change of [path] changes: its device, inode, size and time; one that is missing or cannot be read is a word
- *  of its own. */
-function statOf(path: string): string {
+/** [path]'s stats; one that is missing or cannot be read is a word of its own. */
+function statOf(path: string): Stats | 'none' | 'unread' {
   try {
-    const stats = statSync(path, { throwIfNoEntry: false })
-    return stats ? `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}` : 'none'
+    return statSync(path, { throwIfNoEntry: false }) ?? 'none'
   } catch {
     return 'unread'
   }
+}
+
+/** What a change of a path changes: its device, inode, size and time, or the word for one missing or unread. */
+function stampOf(stats: Stats | 'none' | 'unread'): string {
+  return typeof stats === 'string' ? stats : `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}`
 }
 
 /** [ms] in whole seconds under a minute, else in whole minutes. */

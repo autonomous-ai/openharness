@@ -35,6 +35,8 @@ px, on the Pro daemons' clock. Frames are de-duplicated per pet, so the file hol
 the loops index it. Writes main/ui/habitat/pets.c: each pet's frames, loops and step_ms, and the
 registry ht_pets[] / ht_pet_count (declared in pets.h). Frames use the same encoding as
 gen_focus_marks.py: RGB565 in panel order plus alpha8 (0 or 255 only).
+Also writes main/ui/habitat/pets_xmas.c: Claude's and Codex's Christmas twins, ht_pets_xmas[] (pets_xmas.h; CHRISTMAS
+below). --check covers both files.
 """
 import json
 import math
@@ -264,7 +266,7 @@ def cell_frames(prefix, items, palette_name, cell=1):
     return code, order, len(refs), nbytes
 
 
-def generate_pack_scene(prefix, kind):
+def generate_pack_scene(prefix, kind, xmas=False):
     """One Codex scene from the pack: robot frames + overlay (none while working), in the ht_pet_scene_t layout."""
     if kind == 'work':
         frames, seq, step_ms, levels, bias = pack_frames('running', 6), XWORK_STEPS, XWORK_MS, 1, 4
@@ -273,11 +275,25 @@ def generate_pack_scene(prefix, kind):
     else:
         frames, seq, step_ms, levels, bias = pack_frames('waving', 4), XSEND_STEPS, XSEND_MS, 1, 0
     steps = len(seq)
+    # The overlay on the robot canvas, one image per step (none while working).
+    if kind == 'listen':
+        images = [listen_bubble()]               # one frame: the bars are drawn in code, the loop is all zeros
+    elif kind == 'send':
+        images = [send_overlay(s, steps) for s in range(steps)]
+    else:
+        images = []
     ink = [f.getchannel('A').getbbox() for f in frames]
     box = (min(b[0] for b in ink), min(b[1] for b in ink), max(b[2] for b in ink), max(b[3] for b in ink))
     w, h = box[2] - box[0], box[3] - box[1]
+    if xmas:
+        today = (w, h)
+        dressed, pad = xmas_dress('codex', kind, [f.crop(box) for f in frames])
+        box = (box[0] - pad[0], box[1] - pad[1], box[2] + pad[2], box[3] + pad[3])
+        w, h = box[2] - box[0], box[3] - box[1]
+        clear = set().union(*(x_ink(im, -RX - box[0], -RY - box[1]) for im in images))
+        xmas_snow(dressed, 'codex', kind, steps * step_ms, clear=clear)
     assert w < 256 and h < 256
-    grids, palette = quantise_robot(frames, box)
+    grids, palette = quantise_pieces(dressed, XMAS_COLOURS) if xmas else quantise_robot(frames, box)
     out = [f'static const uint16_t {prefix}_pal[{len(palette)}] = {{' + ','.join(str(0 if k == 0 else rgb565_panel(c)) for k, c in enumerate(palette)) + '};\n']
     code, order, n, nbytes = cell_frames(prefix, [(w, h, g) for g in grids], f'{prefix}_pal')
     out += code
@@ -288,13 +304,9 @@ def generate_pack_scene(prefix, kind):
     # The overlay, one image per (level, step) like the loop.
     x0, y0 = (466 - CW) // 2 + RX + box[0], (466 - CH) // 2 + RY + box[1]
     if kind == 'work':
-        dx, dy = mascot_centred(w, h, bias)
+        dx, dy = xmas_moved(mascot_centred(*today, bias), today, (w, h), pad) if xmas else mascot_centred(w, h, bias)
         out.append(f'static const ht_pet_scene_t {prefix} = {{{w},{h},{prefix}_frames,{prefix}_loop,{steps},{step_ms},NULL,{dx},{dy},NULL,NULL,NULL,NULL,NULL}};\n')
         return out, n, nbytes + len(palette) * 2
-    if kind == 'listen':
-        images = [listen_bubble()]               # one frame: the bars are drawn in code, the loop is all zeros
-    else:
-        images = [send_overlay(s, steps) for s in range(steps)]
     shapes, opal = exact_overlay(images)
     ov = prefix + '_ov'
     out.append(f'static const uint16_t {ov}_pal[{len(opal)}] = {{' + ','.join(str(0 if k == 0 else rgb565_panel(c)) for k, c in enumerate(opal)) + '};\n')
@@ -351,16 +363,23 @@ def union_box(frames):
     return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
-def quantise_pieces(pieces):
+def quantise_pieces(pieces, keep=()):
     """Like quantise_robot for images of different sizes (already cropped): per image a grid of palette
-    indices (1..) and 0 where it is transparent or pure black; one <= 255 colour palette for all."""
+    indices (1..) and 0 where it is transparent or pure black; one <= 255 colour palette for all. Colours in `keep`
+    (the Christmas look's) are entries of their own, exact, and the median cut shares out the rest."""
     black = [Image.alpha_composite(Image.new('RGBA', p.size, (0, 0, 0, 255)), p).convert('RGB') for p in pieces]
     strip = Image.new('RGB', (sum(f.width for f in black), max(f.height for f in black)))
     x = 0
     for f in black:
         strip.paste(f, (x, 0))
         x += f.width
-    pal = strip.quantize(colors=255, method=Image.Quantize.MEDIANCUT)
+    if keep:
+        spx = strip.load()
+        for y in range(strip.height):
+            for x in range(strip.width):
+                if spx[x, y] in keep:
+                    spx[x, y] = (0, 0, 0)
+    pal = strip.quantize(colors=255 - len(keep), method=Image.Quantize.MEDIANCUT)
     rgb = pal.getpalette()
     grids, used = [], {}
     for f, src in zip(black, pieces):
@@ -370,10 +389,12 @@ def quantise_pieces(pieces):
             if not a or px == (0, 0, 0):
                 grid.append(0)
                 continue
+            if px in keep:
+                qv = px
             used.setdefault(qv, len(used) + 1)
             grid.append(used[qv])
         grids.append(grid)
-    palette = [(0, 0, 0)] + [tuple(rgb[3 * k:3 * k + 3]) for k in sorted(used, key=used.get)]
+    palette = [(0, 0, 0)] + [k if isinstance(k, tuple) else tuple(rgb[3 * k:3 * k + 3]) for k in sorted(used, key=used.get)]
     assert len(palette) <= 256
     return grids, palette
 
@@ -564,15 +585,26 @@ def half(im):
     return rgb
 
 
-def generate_claude_scene(prefix, name, levels, bias, pet=None, scenes=None):
+def generate_claude_scene(prefix, name, levels, bias, pet=None, scenes=None, xmas=False):
     """A body scene (Clawd's; Fo's, laid out the same): poses at body_at, each step's dy, a props sprite per step."""
     pet, meta = pet or CLAUDE, (scenes or CLAUDE_SCENES)[name]
     bodies = [im for im in png_frames(pet, f'{name}/body', alpha_cut=pet != CLAUDE)]
     props = [im for im in png_frames(pet, f'{name}/props', alpha_cut=pet != CLAUDE)]
+    steps = meta['steps']
+    soft = set(meta.get('cell2', []))
+    pieces = [half(p) if i in soft else p for i, p in enumerate(props)]
+    x0, y0 = meta['body_at']
+    today = bodies[0].size
+    if xmas:
+        bodies, pad = xmas_dress('claude', name, bodies)
+        x0, y0 = x0 - pad[0], y0 - pad[1]
+        # the props at each step from the frame, which that step moves by its dy
+        clear = set().union(*(x_ink(pieces[st[1]], st[2] - x0, st[3] - y0 - st[4], 2 if st[1] in soft else 1)
+                              for st in steps if st[1] >= 0))
+        xmas_snow(bodies, 'claude', name, len(steps) * meta['step_ms'], clear=clear)
     w, h = bodies[0].size
     assert w < 256 and h < 256
-    steps = meta['steps']
-    grids, palette = quantise_pieces(bodies)
+    grids, palette = quantise_pieces(bodies, XMAS_COLOURS if xmas else ())
     out = [f'static const uint16_t {prefix}_pal[{len(palette)}] = {{' + ','.join(str(0 if k == 0 else rgb565_panel(c)) for k, c in enumerate(palette)) + '};\n']
     code, order, n, nbytes = cell_frames(prefix, [(w, h, g) for g in grids], f'{prefix}_pal')
     out += code
@@ -582,11 +614,8 @@ def generate_claude_scene(prefix, name, levels, bias, pet=None, scenes=None):
     out.append(f'static const uint8_t {prefix}_loop[{len(loop)}] = {{' + ','.join(map(str, loop)) + '};\n')
     out.append(f'_Static_assert(sizeof {prefix}_loop == {len(steps)} * {"HT_PET_SCENE_LEVELS" if levels > 1 else 1}, "{prefix}: steps x levels");\n')
     out.append(f'static const int8_t {prefix}_dy[{len(dys)}] = {{' + ','.join(map(str, dys)) + '};\n')
-    x0, y0 = meta['body_at']
     ov_ref, on, obytes = 'NULL', 0, 0
     if props:
-        soft = set(meta.get('cell2', []))
-        pieces = [half(p) if i in soft else p for i, p in enumerate(props)]
         ogrids, opal = quantise_pieces(pieces)
         shapes = [(p.width, p.height, g, 2 if i in soft else 1) for i, (p, g) in enumerate(zip(pieces, ogrids))]
         shapes.append((1, 1, [0]))                     # "nothing now"
@@ -602,8 +631,8 @@ def generate_claude_scene(prefix, name, levels, bias, pet=None, scenes=None):
         out.append(f'static const ht_pet_overlay_t {ov} = {{{ov}_frames,{ov}_loop,{ov}_at}};\n')
         ov_ref, obytes = '&' + ov, obytes + len(opal) * 2
     dx, dy = x0 - (466 - w) // 2, y0 - (233 - h // 2 + bias)
-    if name in ('work', 'build'):
-        dx, dy = mascot_centred(w, h, bias)
+    if name in ('work', 'build'):      # today's frame centred; a Christmas frame grown by its pompom keeps that place
+        dx, dy = xmas_moved(mascot_centred(*today, bias), today, (w, h), pad) if xmas else mascot_centred(w, h, bias)
     waves = 'NULL'
     if 'waves' in meta:
         wv = meta['waves']
@@ -674,7 +703,7 @@ PETS = (
 CELL_PETS = {'claude': 1, 'codex': 1, 'muse': 1, 'fo': 1}
 
 
-def generate_pet(prefix, states, draw, size, cells_out=False, cell=1):
+def generate_pet(prefix, states, draw, size, cells_out=False, cell=1, keep=()):
     frames, index, loops = [], {}, []
     for state in states:
         steps = []
@@ -689,7 +718,7 @@ def generate_pet(prefix, states, draw, size, cells_out=False, cell=1):
     if cells_out:
         # One palette for the pet's frames; cell_frames de-duplicates again, so the loops follow its order.
         images = [draw(cells) for cells in frames]
-        grids, palette = quantise_pieces(images)
+        grids, palette = quantise_pieces(images, keep)
         out.append(f'static const uint16_t {prefix}_pal[{len(palette)}] = {{' + ','.join(str(0 if k == 0 else rgb565_panel(c)) for k, c in enumerate(palette)) + '};\n')
         code, order, n, nbytes = cell_frames(prefix, [(im.width, im.height, g) for im, g in zip(images, grids)], f'{prefix}_pal', cell)
         out += code
@@ -833,16 +862,21 @@ def relax_shapes(prefix, shapes, x0, y0):
     return out, len(rows) * 14
 
 
-def generate_json_relax(prefix, folder):
+def generate_json_relax(prefix, folder, xmas=False):
     """Claude's or Muse's relaxing scene from assets/pets/<engine>/relax (poses) and relax.json (steps, shapes)."""
     meta = json.loads((folder.parent / 'relax.json').read_text())
     bodies = [Image.open(p).convert('RGBA') for p in sorted(folder.glob('*.png'))]
     bodies = [im.copy() for im in bodies]
     for im in bodies:
         im.putalpha(im.getchannel('A').point(lambda a: 255 if a >= 128 else 0))
+    x0, y0 = meta['body_at']
+    if xmas:
+        bodies, pad = xmas_dress('claude', 'relax', bodies)
+        xmas_snow(bodies, 'claude', 'relax', len(meta['steps']) * meta['step_ms'])
+        x0, y0 = x0 - pad[0], y0 - pad[1]
     w, h = bodies[0].size
     assert w < 256 and h < 256 and len(meta['steps']) == RELAX_N
-    grids, palette = quantise_pieces(bodies)
+    grids, palette = quantise_pieces(bodies, XMAS_COLOURS if xmas else ())
     out = [f'static const uint16_t {prefix}_pal[{len(palette)}] = {{' + ','.join(str(0 if k == 0 else rgb565_panel(c)) for k, c in enumerate(palette)) + '};\n']
     code, order, n, nbytes = cell_frames(prefix, [(w, h, g) for g in grids], f'{prefix}_pal')
     out += code
@@ -855,7 +889,6 @@ def generate_json_relax(prefix, folder):
         out.append(f'static const int8_t {prefix}_dy[{len(dys)}] = {{' + ','.join(map(str, dys)) + '};\n')
         dy_ref = f'{prefix}_dy'
         nbytes += len(dys)
-    x0, y0 = meta['body_at']
     scode, sbytes = relax_shapes(prefix, meta['shapes'], x0, y0)
     out += scode
     dx, dy = x0 - (466 - w) // 2, y0 - (233 - h // 2 + RELAX_BIAS)
@@ -893,20 +926,22 @@ def relax_loop_at(k):
     return XHAND[0] + (ex - XHAND[0]) * w, XHAND[1] + (ey - XHAND[1]) * w, math.sin(a)
 
 
-def codex_relax_step(n, wave, idle):
-    """The robot frame and the plane's overlay image (both glass-sized) at step n."""
+def codex_relax_robot(n, wave, idle):
+    """The robot frame at step n."""
     if n < XTHROW:
-        robot = wave[1]
-    elif n == XTHROW:
-        robot = wave[2]
-    elif n < XCATCH - 1:
-        robot = idle[1 if 8 <= n <= 12 else 0]
-    elif n == XCATCH - 1:
-        robot = wave[2]
-    else:
-        robot = wave[1]
-    body = Image.new('RGBA', (466, 466), (0, 0, 0, 0))
-    body.alpha_composite(robot, XROBOT_AT)
+        return wave[1]
+    if n == XTHROW:
+        return wave[2]
+    if n < XCATCH - 1:
+        return idle[1 if 8 <= n <= 12 else 0]
+    if n == XCATCH - 1:
+        return wave[2]
+    return wave[1]
+
+
+def codex_relax_plane(n, body):
+    """The plane's overlay image (glass-sized) at step n; `body` (glass-sized) is the robot it hides behind, the
+    Christmas twin's dressed one with its hat."""
     props = Image.new('RGBA', (466, 466), (0, 0, 0, 0))
     d = ImageDraw.Draw(props)
     if XTHROW < n < XCATCH:
@@ -927,27 +962,39 @@ def codex_relax_step(n, wave, idle):
     else:                                              # in the hand, nose up and out
         relax_plane(d, XHAND[0] - 2, XHAND[1] - 14, -1.1, 1.25)
     props.putalpha(props.getchannel('A').point(lambda v: 255 if v >= 128 else 0))
-    return robot, props
+    return props
 
 
-def generate_codex_relax(prefix):
+def generate_codex_relax(prefix, xmas=False):
     wave, idle = pack_frames('waving', 4), pack_frames('idle', 6)
-    steps = [codex_relax_step(n, wave, idle) for n in range(RELAX_N)]
     robots = [wave[1], wave[2], idle[0], idle[1]]
     ink = [f.getchannel('A').getbbox() for f in robots]
     box = (min(b[0] for b in ink), min(b[1] for b in ink), max(b[2] for b in ink), max(b[3] for b in ink))
+    which = [next(i for i, r in enumerate(robots) if r is codex_relax_robot(n, wave, idle)) for n in range(RELAX_N)]
+    shown = [(r, XROBOT_AT) for r in robots]
+    if xmas:
+        dressed, pad = xmas_dress('codex', 'relax', [f.crop(box) for f in robots])
+        box = (box[0] - pad[0], box[1] - pad[1], box[2] + pad[2], box[3] + pad[3])
+        gx, gy = XROBOT_AT[0] + box[0], XROBOT_AT[1] + box[1]          # the grown frame's top-left on the glass
+        shown = [(f, (gx, gy)) for f in dressed]                         # the plane goes behind the hat too
+    bodies = []
+    for im, at in shown:
+        bodies.append(Image.new('RGBA', (466, 466), (0, 0, 0, 0)))
+        bodies[-1].alpha_composite(im, at)
+    props = [codex_relax_plane(n, bodies[i]) for n, i in enumerate(which)]
+    if xmas:
+        xmas_snow(dressed, 'codex', 'relax', RELAX_N * XRELAX_MS, clear=set().union(*(x_ink(p, -gx, -gy) for p in props)))
     w, h = box[2] - box[0], box[3] - box[1]
     assert w < 256 and h < 256
-    grids, palette = quantise_robot(robots, box)
+    grids, palette = quantise_pieces(dressed, XMAS_COLOURS) if xmas else quantise_robot(robots, box)
     out = [f'static const uint16_t {prefix}_pal[{len(palette)}] = {{' + ','.join(str(0 if k == 0 else rgb565_panel(c)) for k, c in enumerate(palette)) + '};\n']
     code, order, n, nbytes = cell_frames(prefix, [(w, h, g) for g in grids], f'{prefix}_pal')
     out += code
-    which = [next(i for i, r in enumerate(robots) if r is robot) for robot, _ in steps]
     loop = [order[i] for i in which]
     out.append(f'static const uint8_t {prefix}_loop[{len(loop)}] = {{' + ','.join(map(str, loop)) + '};\n')
     out.append(f'_Static_assert(sizeof {prefix}_loop == {RELAX_N}, "{prefix}: steps");\n')
     x0, y0 = XROBOT_AT[0] + box[0], XROBOT_AT[1] + box[1]       # the scene's origin on the glass
-    shapes, opal = exact_overlay([p for _, p in steps])
+    shapes, opal = exact_overlay(props)
     ov = prefix + '_ov'
     out.append(f'static const uint16_t {ov}_pal[{len(opal)}] = {{' + ','.join(str(0 if k == 0 else rgb565_panel(c)) for k, c in enumerate(opal)) + '};\n')
     ocode, oorder, on, obytes = cell_frames(ov, [(c, r, g) for c, r, g, _ in shapes], f'{ov}_pal')
@@ -962,7 +1009,7 @@ def generate_codex_relax(prefix):
     return out, n + on, nbytes + obytes + (len(palette) + len(opal)) * 2
 
 
-RELAX = {'claude': ('claude_relax', lambda p: generate_json_relax(p, CLAUDE / 'relax')),
+RELAX = {'claude': ('claude_relax', lambda p, xmas=False: generate_json_relax(p, CLAUDE / 'relax', xmas)),
          'codex': ('codex_relax', generate_codex_relax),
          'muse': ('muse_relax', lambda p: generate_json_relax(p, MUSE / 'relax')),
          'fo': ('fo_relax', lambda p: generate_json_relax(p, FO / 'relax'))}
@@ -981,6 +1028,366 @@ SCENES = {
 # 32 steps of 55 ms). The alert stays the chef's (generate_alert reads SCENES' working scene); focus.c places its bubble
 # from the scene that plays, which puts it beside the builder's hat as beside the chef's.
 WORKING_ALT = {'claude': 'claude_build'}
+
+
+# ---- CHRISTMAS (#5142: #5140's look A, the PM's pick; Builder08's xmas.c on #5142 ported to the dial's frames) ----
+# pets_xmas.c holds a twin of Claude's and Codex's pets (ht_pets_xmas[], pets_xmas.h) made from today's sources with
+# today's loops, steps, timing and frame list: a Santa hat on the pet (Claude's chef and builder hats turned red with
+# a white band instead), a gift beside it in the relaxing scene, and snow on the frame's bare black. Every shape is
+# whole cells of the pet's art grid (1 px in a scene, 2 px in the small pet's 2x drawing), never anti-aliased. The art
+# is in the frame, so what focus.c draws after it (props, bubbles, bars, waves, balls) stays on top. A frame grows to
+# hold a hat or the gift, and its scene's place moves by as much, so the pet is where it is today on the glass.
+XRED, XRED_D, XWHITE, XGREEN, XGREEN_D = (212, 47, 47), (154, 29, 34), (246, 243, 238), (47, 154, 78), (31, 110, 55)
+XMAS_COLOURS = (XRED, XRED_D, XWHITE, XGREEN, XGREEN_D)
+XMAS_PETS = ('claude', 'codex')
+XMAS_MARGIN = 160            # room around a frame while the art is drawn; the frame is then cut to its ink
+
+
+def x_body(c):
+    r, g, b = c
+    return r >= 150 and r - g >= 40 and r - b >= 60 and g - b < 75 and g >= 50
+
+
+def x_chef(c):
+    return min(c) >= 150 and max(c) - min(c) <= 50
+
+
+def x_hard_hat(c):
+    r, g, b = c
+    return r >= 170 and g >= 100 and b <= 130 and g - b >= 60
+
+
+def x_screen(c):
+    r, g, b = c
+    return r < 70 and g < 80 and 30 <= b <= 150 and b > r + 8
+
+
+def x_pixels(im):
+    """A frame as quantise_pieces sees it: per px its colour over black as the panel's RGB565 reads back (what
+    xmas.c's tests see; the hard hat's shade is body-coloured in 8 bits, not in 565), None where nothing is drawn."""
+    rgb = Image.alpha_composite(Image.new('RGBA', im.size, (0, 0, 0, 255)), im).convert('RGB').get_flattened_data()
+    return [((r >> 3) * 255 // 31, (g >> 2) * 255 // 63, (b >> 3) * 255 // 31) if a and (r, g, b) != (0, 0, 0) else None
+            for (r, g, b), a in zip(rgb, im.getchannel('A').get_flattened_data())]
+
+
+def claude_measure(m, w, h, z):
+    """Clawd's body block (xmas.c claude_measure): its top and bottom rows and, at its narrowest (no arms), its x span."""
+    rs, re_, maxrun = [-1] * h, [-1] * h, 0
+    for y in range(h):
+        row, x, best = m[y * w:(y + 1) * w], 0, 0
+        while x < w:
+            if row[x] is None:
+                x += 1
+                continue
+            s, nb = x, 0               # a run of ink (eyes and highlights in it), counted when mostly body
+            while x < w and row[x] is not None:
+                nb += x_body(row[x])
+                x += 1
+            if nb * 2 >= x - s and x - s > best:
+                best, rs[y], re_[y] = x - s, s, x
+        maxrun = max(maxrun, best)
+    if not maxrun:
+        return None
+    wide = maxrun * 45 // 100
+    y = 0
+    while y < h and (rs[y] < 0 or re_[y] - rs[y] < wide):
+        y += 1
+    ty = y
+    # down while the row is as wide and over the same x (a prop beside the feet, the builder's plank, is not the body)
+    while y < h and rs[y] >= 0 and re_[y] - rs[y] >= wide and min(re_[y], re_[ty]) - max(rs[y], rs[ty]) > (re_[ty] - rs[ty]) // 2:
+        y += 1
+    by = y - 1
+    rows = range(ty + 4 * z, by - 4 * z + 1)
+    narrow = min(rows, key=lambda r: re_[r] - rs[r]) if rows else ty
+    return ty, by, rs[narrow], re_[narrow]
+
+
+def codex_measure(m, w, h):
+    """The robot's face screen (xmas.c codex_measure): its box, the head's top over it, and the head's tilt."""
+    ys = [i // w for i, c in enumerate(m) if c is not None]
+    if not ys:
+        return None
+    iy0, iy1 = min(ys), max(ys)
+    lim = iy0 + (iy1 - iy0) * 55 // 100
+    rowc = [sum(1 for c in m[y * w:(y + 1) * w] if c and x_screen(c)) if iy0 <= y <= lim else 0 for y in range(h)]
+    best = max(rowc)
+    if not best:
+        return None
+    sy0 = sy1 = rowc.index(best)
+    while sy0 > 0 and rowc[sy0 - 1] >= best * 35 // 100:
+        sy0 -= 1
+    while sy1 < h - 1 and rowc[sy1 + 1] >= best * 35 // 100:
+        sy1 += 1
+    colc = [sum(1 for y in range(sy0, sy1 + 1) if m[y * w + x] and x_screen(m[y * w + x])) for x in range(w)]
+    best = max(colc)
+    sx0 = sx1 = colc.index(best)
+    while sx0 > 0 and colc[sx0 - 1] >= best * 35 // 100:
+        sx0 -= 1
+    while sx1 < w - 1 and colc[sx1 + 1] >= best * 35 // 100:
+        sx1 += 1
+    # The tilt: the screen's top edge a fifth in from each side.
+    sw = sx1 - sx0
+    edge = [next((y for y in range(max(0, sy0 - 20), sy1) if m[y * w + x] and x_screen(m[y * w + x])), None)
+            for x in (sx0 + sw // 5, sx1 - sw // 5)]
+    ang = math.atan2(edge[1] - edge[0], sw - 2 * (sw // 5)) if None not in edge else 0.0
+    ang = max(-0.45, min(0.45, ang))
+    scx = (sx0 + sx1) // 2
+    top = next((y for y in range(sy0) if m[y * w + scx] is not None), sy0)
+    return sx0, sx1, sy0, sy1, top, ang
+
+
+class XCanvas:
+    """A frame on a larger canvas while the art is drawn: cells of z px, cell (0, 0) at the frame's top-left."""
+
+    def __init__(self, im, z, protect=None):
+        self.im = Image.new('RGBA', (im.width + 2 * XMAS_MARGIN, im.height + 2 * XMAS_MARGIN), (0, 0, 0, 0))
+        self.im.paste(im, (XMAS_MARGIN, XMAS_MARGIN))
+        self.px, self.z, self.protect = self.im.load(), z, protect
+        self.art = None                                  # the box of what the art drew, for the frame's growth
+
+    def snap(self, v):
+        return v - (v - XMAS_MARGIN) % self.z
+
+    def cell(self, x, y, ink):
+        for py in range(y, y + self.z):
+            for qx in range(x, x + self.z):
+                if not (0 <= qx < self.im.width and 0 <= py < self.im.height):
+                    continue
+                if self.protect and self.protect(self.px[qx, py]):
+                    continue
+                self.px[qx, py] = ink + (255,)
+                a = self.art or (qx, py, qx + 1, py + 1)
+                self.art = (min(a[0], qx), min(a[1], py), max(a[2], qx + 1), max(a[3], py + 1))
+
+    def cells(self, x0, y0, x1, y1):
+        """The cells whose top-left lies in [x0, x1) x [y0, y1), each with its centre."""
+        z = self.z
+        for y in range(self.snap(math.floor(y0)), math.ceil(y1), z):
+            for x in range(self.snap(math.floor(x0)), math.ceil(x1), z):
+                yield x, y, x + z / 2, y + z / 2
+
+    def disc(self, cx, cy, r):
+        """The cells whose centre is within r of (cx, cy)."""
+        z = self.z
+        for y in range(self.snap(math.floor(cy - r - z)), math.ceil(cy + r) + 1, z):
+            dy = y + z / 2 - cy
+            if dy * dy > r * r:
+                continue
+            half = math.sqrt(r * r - dy * dy)
+            for x in range(self.snap(math.floor(cx - half - z)), math.ceil(cx + half) + 1, z):
+                if abs(x + z / 2 - cx) <= half:
+                    yield x, y
+
+
+def santa_hat(cv, cx, cy, W, ang, sign):
+    """xmas.c santa_hat: a brim 0.2 W tall with round ends at (cx, cy), a cone curving up from it to a tip 0.05 W wide
+    that leans toward `sign`, the pompom at (0.5 W sign, -0.66 W); the hat turned by `ang`. The cone's lower edge on
+    the far side is the red's shade."""
+    ca, sa = math.cos(ang), math.sin(ang)
+
+    def local(x, y):
+        dx, dy = x - cx, y - cy
+        return dx * ca + dy * sa, -dx * sa + dy * ca
+
+    def tile(lx, ly):
+        return cx + lx * ca - ly * sa, cy + lx * sa + ly * ca
+
+    hb, p2x, p2y = 0.2 * W, 0.5 * W * sign, -0.66 * W
+    p1x, p1y, p0y = 0.06 * W * sign, -W, -hb * 0.2
+    part, z = {}, cv.z
+    for i in range(65):            # the cone: discs along a quadratic curve, above the brim's middle
+        s = i / 64
+        bx, by = 2 * s * (1 - s) * p1x + s * s * p2x, (1 - s) ** 2 * p0y + 2 * s * (1 - s) * p1y + s * s * p2y
+        for x, y in cv.disc(*tile(bx, by), 0.43 * W * (1 - s) + 0.05 * W * s):
+            if local(x + z / 2, y + z / 2)[1] <= 0:
+                part.setdefault((x, y), 1)
+    reach = W / 2 + hb
+    for x, y, mx, my in cv.cells(cx - reach, cy - reach, cx + reach, cy + reach):
+        lx, ly = local(mx, my)
+        rr = hb / 2
+        ex = abs(lx) - (W / 2 - rr)
+        if abs(ly) <= rr and abs(lx) <= W / 2 and (ex <= 0 or ex * ex + ly * ly <= rr * rr):
+            part[(x, y)] = 2
+    for xy in cv.disc(*tile(p2x, p2y), 0.13 * W):
+        part[xy] = 3
+    for (x, y), p in part.items():
+        cv.cell(x, y, XWHITE if p > 1 else XRED_D if (x + z * sign, y + z) not in part else XRED)
+
+
+def x_gift(cv, x0, ground, gw, gh):
+    """xmas.c gift: a green box under a lid, a red ribbon down its middle, a bow of two loops and a knot on top,
+    standing on `ground`."""
+    z, y0, mid = cv.z, ground - gh, gw / 2
+    lid, rib = gh * 0.28, max(z * 2, int(gw * 0.16))
+    for x, y, mx, my in cv.cells(x0 - gw, ground - gh * 1.6, x0 + gw * 2, ground + 1):
+        u, v = mx - x0, my - y0
+        ink = None
+        for k in (-1, 1):
+            ex, ey = (u - (mid + k * gw * 0.17)) / (gw * 0.20), (v + gh * 0.10) / (gh * 0.16)
+            if ex * ex + ey * ey <= 1 and v < 0:
+                ink = XRED if ex * ex + ey * ey > 0.35 else 0          # a loop: its ring, open in the middle
+                break
+        if ink is None:
+            if abs(u - mid) <= z * 1.5 and -z * 2.5 <= v < 0:
+                ink = XRED_D
+            elif v < 0 or v >= gh or u < 0 or u >= gw or (v >= lid and (u < z or u >= gw - z)):
+                ink = 0                                                  # the box a cell narrower than the lid
+            elif abs(u - mid) <= rib / 2:
+                ink = XRED
+            elif v < lid:
+                ink = XGREEN_D if v >= lid - z else XGREEN
+            else:
+                ink = XGREEN_D if u >= gw - 3 * z else XGREEN
+        if ink:
+            cv.cell(x, y, ink)
+
+
+def x_recolour(cv, m, w, h, body, scene):
+    """xmas.c claude_paint for the chef's toque and the builder's hard hat: red (its shade where the hat is darker), a
+    white band at the bottom, a white pompom on top, in place of a second hat."""
+    ty, _, lx, rx = body
+    is_hat, z, wb3 = (x_chef if scene == 'work' else x_hard_hat), cv.z, (rx - lx) / 3
+    hat = [(x, y) for y in range(min(h, ty + 2 * z)) for x in range(w)
+           if m[y * w + x] and is_hat(m[y * w + x]) and lx - wb3 < x < rx + wb3]
+    if not hat:
+        return
+    x0, x1 = min(x for x, _ in hat), max(x for x, _ in hat)
+    y0, y1 = min(y for _, y in hat), max(y for _, y in hat)
+
+    def count(y):
+        return sum(1 for x in range(x0, x1 + 1) if m[y * w + x] and is_hat(m[y * w + x]))
+    if scene == 'work':          # the toque's band: the rows at the bottom as wide as its last ones (xmas.c takes the
+        # last row alone, which at 1 px is its rounded corners' and stops the band after two rows)
+        band, wb = y1, max(count(y) for y in range(max(y0, y1 - 3 * z + 1), y1 + 1))
+        while band > y0 and abs(count(band - 1) - wb) <= 3 * z:
+            band -= 1
+    else:                        # the hard hat's brim
+        band = y1 - (y1 - y0) * 18 // 100
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            c = m[y * w + x]
+            if c and is_hat(c):
+                ink = XWHITE if y >= band else XRED if sum(c) // 3 >= (215 if scene == 'work' else 150) else XRED_D
+                cv.cell(XMAS_MARGIN + x, XMAS_MARGIN + y, ink)
+    r = (x1 - x0) * (0.11 if scene == 'work' else 0.09)
+    for x, y in cv.disc(XMAS_MARGIN + (x0 + x1) / 2, XMAS_MARGIN + y0 + r * 0.35, r):
+        cv.cell(x, y, XWHITE)
+
+
+def x_snow(im, engine, scene, period, z, clear):
+    """xmas.c xmas_snow at its loop's start (t 0), the same moment for every frame of a scene, so a flake stays put
+    while the poses change: one drift down per `period`, swaying; a flake comes and goes small. Drawn only where the
+    frame is bare (transparent or black); a flake on or beside `clear` (the overlay's ink, frame px) is left out
+    whole."""
+    px, w, h = im.load(), im.width, im.height
+    seed = 2166136261
+    for ch in engine + scene:
+        seed = ((seed ^ ord(ch)) * 16777619) & 0xFFFFFFFF
+
+    def rnd():
+        nonlocal seed
+        seed = (seed * 1664525 + 1013904223) & 0xFFFFFFFF
+        return (seed >> 8) / 16777216
+    drift = min(200.0, max(70.0, period * 0.045))
+    for _ in range(max(8, w * h // 13000)):
+        fx, fy, ph, sz = rnd(), rnd(), rnd(), rnd()
+        u = ph
+        x = 6 + fx * (w - 12) + 2.5 * z * math.sin(6.2831853 * (u * 2 + ph))
+        y = -drift * 0.2 + fy * (h - drift * 0.6) + u * drift
+        big = 0.14 < u < 0.86 and sz > 0.35
+        r = (1.6 * z if z >= 2 else 2.3) if big else (0.8 * z if z >= 2 else 1.2)
+        flake = [(qx, py) for yy in range(int(y - r - z), int(y + r + z) + 1)
+                 for xx in range(int(x - r - z), int(x + r + z) + 1)
+                 if not (xx % z or yy % z or (xx + z / 2 - x) ** 2 + (yy + z / 2 - y) ** 2 > r * r)
+                 for py in range(yy, yy + z) for qx in range(xx, xx + z) if 0 <= qx < w and 0 <= py < h]
+        if any((qx + a, py + b) in clear for qx, py in flake for a in (-1, 0, 1) for b in (-1, 0, 1)):
+            continue
+        for qx, py in flake:
+            if not px[qx, py][3] or px[qx, py][:3] == (0, 0, 0):
+                px[qx, py] = XWHITE + (255,)
+
+
+def x_ink(im, x0, y0, cell=1):
+    """An overlay image's ink as frame px: its top-left at (x0, y0) in the frame, each of its px `cell` px square."""
+    a = im.getchannel('A').load()
+    return {(x0 + x * cell + i, y0 + y * cell + j) for y in range(im.height) for x in range(im.width) if a[x, y]
+            for i in range(cell) for j in range(cell)}
+
+
+def xmas_snow(frames, engine, scene, period, z=1, clear=frozenset()):
+    """One snow on a scene's dressed frames (xmas_dress), each stored picture once, at the start of the scene's
+    `period` ms loop; no flake on or beside `clear`, the overlay's ink at any step (frame px)."""
+    for im in {id(f): f for f in frames}.values():
+        x_snow(im, engine, scene, period, z, clear)
+
+
+def xmas_moved(d, today, size, pad):
+    """A scene's dx, dy that keep its frames' old pixels where they were on the glass, the frame grown to `size` by
+    `pad` (left, top, right, bottom) from `today`'s size (focus.c scene_origin centres w x h)."""
+    return (d[0] + (466 - today[0]) // 2 - (466 - size[0]) // 2 - pad[0], d[1] + size[1] // 2 - today[1] // 2 - pad[1])
+
+
+def xmas_dress(engine, scene, frames, z=1):
+    """The look on a scene's frames (one size, RGBA): returns them dressed, all one size again, and how far that
+    grew each side (left, top, right, bottom); the chef's and the builder's grow by their pompom. Frames that today's
+    palette makes one (cell_frames stores them once) stay one picture, so the frame list keeps its length. The snow
+    is xmas_snow's, once the overlay's place in the grown frame is known."""
+    w, h = frames[0].size
+    pixels = [x_pixels(f) for f in frames]
+    same = [tuple(g) for g in quantise_pieces(frames)[0]]
+    if scene == 'relax':               # the pet's reach over every frame: the gift stands past it
+        ink = [(i % w, i // w) for m in pixels for i, c in enumerate(m) if c is not None]
+        reach, ground = max(x for x, _ in ink), max(y for _, y in ink)
+    done, canvases = {}, []
+    for f, m, key in zip(frames, pixels, same):
+        if key not in done:
+            # Claude's listening hat goes under the headphones' band.
+            cv = XCanvas(f, z, (lambda p: p[3] and p[2] > p[0] + 10) if (engine, scene) == ('claude', 'listen') else None)
+            if scene == 'relax':           # the gift first, on the scene's ground just past the pet's reach
+                gw, gh, gap = (30 * z, 24 * z, 6 * z) if engine == 'claude' else (56, 46, 10)
+                x_gift(cv, cv.snap(XMAS_MARGIN + reach + gap), cv.snap(XMAS_MARGIN + ground + 1), gw, gh)
+            if engine == 'claude':
+                body = claude_measure(m, w, h, z)
+                assert body, f'claude {scene}: no body'
+                if scene in ('work', 'build'):
+                    x_recolour(cv, m, w, h, body, scene)
+                else:
+                    ty, _, lx, rx = body
+                    hw = 0.74 * (rx - lx)
+                    santa_hat(cv, XMAS_MARGIN + (lx + rx) / 2 - (rx - lx) * 0.04, XMAS_MARGIN + ty + hw * 0.03, hw, 0.0, 1)
+            else:
+                face = codex_measure(m, w, h)
+                assert face, f'codex {scene}: no face'
+                sx0, sx1, sy0, sy1, top, ang = face
+                scx, scy = (sx0 + sx1) / 2, (sy0 + sy1) / 2
+                d = scy - (top + 0.36 * (sy0 - top))      # from the screen's centre up to where the brim sits
+                santa_hat(cv, XMAS_MARGIN + scx + d * math.sin(ang), XMAS_MARGIN + scy - d * math.cos(ang),
+                          (sx1 - sx0) * 1.05, ang, 1)
+            done[key] = cv
+        canvases.append(done[key])
+    box = [XMAS_MARGIN, XMAS_MARGIN, XMAS_MARGIN + w, XMAS_MARGIN + h]
+    for cv in done.values():
+        if cv.art:
+            box = [min(box[0], cv.art[0]), min(box[1], cv.art[1]), max(box[2], cv.art[2]), max(box[3], cv.art[3])]
+    box[0], box[1] = box[0] - (box[0] - XMAS_MARGIN) % z, box[1] - (box[1] - XMAS_MARGIN) % z
+    crops = {id(cv): cv.im.crop(tuple(box)) for cv in done.values()}
+    out = [crops[id(cv)] for cv in canvases]
+    return out, (XMAS_MARGIN - box[0], XMAS_MARGIN - box[1], box[2] - XMAS_MARGIN - w, box[3] - XMAS_MARGIN - h)
+
+
+def xmas_small_pet(engine, states, draw, step_ms):
+    """The small pet's frames dressed (2 px cells of its 2x drawing, one size for all), as generate_pet meets them:
+    returns the draw that gives them and the pet's 1x size."""
+    seen, images = {}, []
+    for state in states:
+        for cells, _ in state():
+            key = tuple(sorted(cells.items()))
+            if key not in seen:
+                seen[key] = len(images)
+                images.append(draw(cells))
+    dressed, _ = xmas_dress(engine, 'rest', images, z=2)
+    xmas_snow(dressed, engine, 'rest', len(states[0]()) * step_ms[0], z=2)
+    return (lambda cells: dressed[seen[tuple(sorted(cells.items()))]]), half_size(dressed[0].size)
 
 
 ARRAY = re.compile(r'^static const (\S+) (\w+)((?:\[[^\]]*\])+) = \{(.*)\};$')
@@ -1007,14 +1414,26 @@ def dedupe_arrays(text):
     return ''.join(lines)
 
 
-def generate():
-    out = ['// Generated by scripts/gen_pets.py. Do not edit.\n'
-           '// The pets: per engine the de-duplicated frames and the idle/working/done/asking loops.\n'
-           '#include "pets.h"\n']
+def generate(xmas=False):
+    """pets.c's text, or (xmas) pets_xmas.c's: Claude's and Codex's Christmas twins (CHRISTMAS)."""
+    if xmas:
+        out = ['// Generated by scripts/gen_pets.py. Do not edit.\n'
+               "// The Christmas pets (#5142): Claude and Codex in #5140's look A, on pets.c's loops and timing.\n"
+               '#include "pets_xmas.h"\n']
+    else:
+        out = ['// Generated by scripts/gen_pets.py. Do not edit.\n'
+               '// The pets: per engine the de-duplicated frames and the idle/working/done/asking loops.\n'
+               '#include "pets.h"\n']
+    pre = 'xmas_' if xmas else ''
+    pets = [p for p in PETS if p[0] in XMAS_PETS] if xmas else PETS
     table, counts, scene_stats = [], [], []
-    for engine, prefix, (w, h), states, draw, step_ms in PETS:
+    for engine, prefix, (w, h), states, draw, step_ms in pets:
+        prefix = pre + prefix
         cells_out = engine in CELL_PETS
-        code, n_frames, loops, nbytes, rep = generate_pet(prefix, states, draw, (w, h), cells_out, CELL_PETS.get(engine, 1))
+        if xmas:
+            draw, (w, h) = xmas_small_pet(engine, states, draw, step_ms)
+        code, n_frames, loops, nbytes, rep = generate_pet(prefix, states, draw, (w, h), cells_out, CELL_PETS.get(engine, 1),
+                                                          XMAS_COLOURS if xmas else ())
         out += code
         counts.append((n_frames, nbytes))
         n_steps = len(loops[0])
@@ -1028,61 +1447,65 @@ def generate():
             if not spec:
                 refs_to.append('NULL')
                 continue
+            sprefix = pre + spec[0]
             if spec[1] in ('cwork', 'clisten', 'csend'):
-                sprefix = spec[0]
                 name = spec[1][1:]
                 code, n, nbytes = generate_claude_scene(sprefix, name, LEVELS if name == 'listen' else 1,
-                                                        {'work': 4, 'listen': -6, 'send': 0}[name])
+                                                        {'work': 4, 'listen': -6, 'send': 0}[name], xmas=xmas)
             elif spec[1] in ('mwork', 'mlisten', 'msend'):
-                sprefix = spec[0]
                 code, n, nbytes = generate_muse_scene(sprefix, spec[1][1:])
             elif spec[1] in ('fwork', 'flisten', 'fsend'):
-                sprefix = spec[0]
                 name = spec[1][1:]
                 code, n, nbytes = generate_claude_scene(sprefix, name, LEVELS if name == 'listen' else 1,
                                                         {'work': 4, 'listen': -6, 'send': 0}[name], FO, FO_SCENES)
             elif spec[1] in ('work', 'listen', 'send'):
-                sprefix = spec[0]
-                code, n, nbytes = generate_pack_scene(sprefix, spec[1])
+                code, n, nbytes = generate_pack_scene(sprefix, spec[1], xmas)
             out += code
             scene_stats.append((sprefix, n, nbytes))
             refs_to.append('&' + sprefix)
         alt = 'NULL'
         if engine in WORKING_ALT:
-            code, n, nbytes = generate_claude_scene(WORKING_ALT[engine], 'build', 1, 4)
+            aprefix = pre + WORKING_ALT[engine]
+            code, n, nbytes = generate_claude_scene(aprefix, 'build', 1, 4, xmas=xmas)
             out += code
-            scene_stats.append((WORKING_ALT[engine], n, nbytes))
-            alt = '&' + WORKING_ALT[engine]
-        code, n, nbytes = generate_alert(f'{engine}_alert', engine, ''.join(out), SCENES[engine][0][0])
+            scene_stats.append((aprefix, n, nbytes))
+            alt = '&' + aprefix
+        code, n, nbytes = generate_alert(f'{pre}{engine}_alert', engine, ''.join(out), pre + SCENES[engine][0][0])
         out += code
-        scene_stats.append((f'{engine}_alert', n, nbytes))
+        scene_stats.append((f'{pre}{engine}_alert', n, nbytes))
         relax = 'NULL'
         if engine in RELAX:
             rprefix, gen = RELAX[engine]
-            code, n, nbytes = gen(rprefix)
+            rprefix = pre + rprefix
+            code, n, nbytes = gen(rprefix, xmas) if xmas else gen(rprefix)
             out += code
             scene_stats.append((rprefix, n, nbytes))
             relax = '&' + rprefix
-        table.append(f'{{"{engine}",{w},{h},{"NULL" if cells_out else prefix + "_frames"},{prefix}_loops,{prefix}_step_ms,{",".join(refs_to)},{prefix + "_frames" if cells_out else "NULL"},&{engine}_alert,{0 if n_steps == STEPS else n_steps},{relax},{alt}}}')
-    out.append('const ht_pet_t ht_pets[] = {' + ','.join(table) + '};\n')
-    out.append(f'const unsigned ht_pet_count = {len(PETS)};\n')
+        table.append(f'{{"{engine}",{w},{h},{"NULL" if cells_out else prefix + "_frames"},{prefix}_loops,{prefix}_step_ms,{",".join(refs_to)},{prefix + "_frames" if cells_out else "NULL"},&{pre}{engine}_alert,{0 if n_steps == STEPS else n_steps},{relax},{alt}}}')
+    if xmas:
+        out.append('const ht_pet_t ht_pets_xmas[] = {' + ','.join(table) + '};\n')
+        out.append(f'const unsigned ht_pets_xmas_count = {len(pets)};\n')
+    else:
+        out.append('const ht_pet_t ht_pets[] = {' + ','.join(table) + '};\n')
+        out.append(f'const unsigned ht_pet_count = {len(PETS)};\n')
     return dedupe_arrays(''.join(out)), counts, scene_stats
 
 
 def main():
-    text, counts, scene_stats = generate()
-    target = root / 'main/ui/habitat/pets.c'
+    habitat = root / 'main/ui/habitat'
+    outputs = [(habitat / name, *generate(xmas)) for name, xmas in (('pets.c', False), ('pets_xmas.c', True))]
     if '--check' in sys.argv[1:]:
-        if not target.exists() or target.read_text() != text:
+        stale = [target for target, text, *_ in outputs if not target.exists() or target.read_text() != text]
+        for target in stale:
             print(f'{target} is stale: run scripts/gen_pets.py', file=sys.stderr)
-            return 1
-        return 0
-    target.write_text(text)
-    for (engine, *_), (n, nbytes) in zip(PETS, counts):
-        print(f'{engine}: {n} frames, {nbytes} bytes')
-    for name, n, nbytes in scene_stats:
-        print(f'{name}: {n} frames, {nbytes} bytes')
-    print(f'wrote {target}')
+        return 1 if stale else 0
+    for (target, text, counts, scene_stats), pets in zip(outputs, (PETS, [p for p in PETS if p[0] in XMAS_PETS])):
+        target.write_text(text)
+        for (engine, *_), (n, nbytes) in zip(pets, counts):
+            print(f'{engine}: {n} frames, {nbytes} bytes')
+        for name, n, nbytes in scene_stats:
+            print(f'{name}: {n} frames, {nbytes} bytes')
+        print(f'wrote {target}: {sum(b for _, b in counts) + sum(b for *_, b in scene_stats)} bytes')
     return 0
 
 

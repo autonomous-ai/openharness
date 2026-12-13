@@ -315,7 +315,7 @@ describe('the terminal', () => {
   it('one window holds four terminals at once, and each keystroke reaches only its own agent', async () => {
     const d = await fresh()
     const client = await LocalClient.connect(d)
-    const agents = []
+    const agents: Awaited<ReturnType<typeof create>>[] = []
     for (const [i, engine] of (['claude', 'codex', 'claude', 'codex'] as const).entries()) agents.push(await create(d, client, engine, `grid-${i}`))
     const terminals = await Promise.all(agents.map((agent) => Terminal.open(client, agent.id)))
     await Promise.all(terminals.map((terminal) => terminal.keyframe()))

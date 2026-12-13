@@ -68,7 +68,7 @@ describe('Claude Code and Codex readers in their own processes', () => {
       const resumed = await c.request('agent_resume', { agentId: agent.id }, 90_000)
       expect(resumed.error, JSON.stringify(resumed)).toBeUndefined()
       const askers = readFileSync(join(d.engineConfig.root, 'background-job-queries'), 'utf8').trim().split('\n').map(Number)
-      expect(askers).toEqual([env.HARNESSD_SERVICES ? d.corePid() : readerPid(d, 'claude')])
+      expect(askers).toEqual(['HARNESSD_SERVICES' in env ? d.corePid() : readerPid(d, 'claude')])
       await turn(c, agent, 'after-the-resume')
     })
 

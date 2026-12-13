@@ -2,10 +2,10 @@
 
 send_hello is lifted out of main/cable/pro_cable.c and compiled against stubs that record each key and value, so this
 checks the real builder. The capability keys (swarms, recap, activity, stats, player, ota, appFilter, questionTier,
-appCards, needs) are what make the daemon send the Pro extra fields; the round dial's carry, draft, form, visit, workspace, selection and metrics, and speech, must not appear.
+appCards, needs, clock, recents) are what make the daemon send the Pro extra fields; the round dial's carry, draft, form, visit, workspace, selection and metrics, and speech, must not appear.
 
-A Harness Max compiles the same file with CABLE_BOARD="max" and CABLE_HELLO_OTA=0: its hello names its board and offers
-no update path."""
+A Harness Max compiles the same file with CABLE_BOARD="max", CABLE_HELLO_OTA=1 and CABLE_SCREEN_MODES=0: its hello names
+its board, offers the update path, and has no clock, recents or screen."""
 from pathlib import Path
 import re
 import subprocess
@@ -19,10 +19,12 @@ body = match.group(0)
 settings = re.search(r"^static bool msg_settings\(cJSON \*\*root\)\n\{.*?^\}", source, re.M | re.S)
 assert settings, "msg_settings not found in pro_cable.c"
 body = re.search(r"^static int bright_pct.*$", source, re.M).group(0) + "\n" + settings.group(0) + "\n" + body
-defaults = re.search(r"^#ifndef CABLE_BOARD\n.*?^#ifndef CABLE_HELLO_OTA\n.*?^#endif\n", source, re.M | re.S)
-assert defaults, "the CABLE_BOARD and CABLE_HELLO_OTA defaults not found in pro_cable.c"
+defaults = re.search(r"^#ifndef CABLE_BOARD\n.*?^#ifndef CABLE_HELLO_OTA\n.*?^#ifndef CABLE_SCREEN_MODES\n.*?^#endif\n",
+                     source, re.M | re.S)
+assert defaults, "the CABLE_BOARD, CABLE_HELLO_OTA and CABLE_SCREEN_MODES defaults not found in pro_cable.c"
 
 code = defaults.group(0) + r'''
+#include "terminal.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -48,6 +50,7 @@ static cJSON *cJSON_AddStringToObject(cJSON *o, const char *k, const char *v) { 
 static uint8_t config_load_brightness(void) { return 220; }
 static bool config_load_muted(void) { return true; }
 static void config_load_voicelang(char *o, size_t n) { snprintf(o, n, "en"); }
+static uint8_t config_load_screen(void) { return 0; }
 #define CFG_VLANG_MAX 8
 #define CABLE_PRODUCT "harness"
 #define CABLE_PROTO_VERSION 3
@@ -55,29 +58,32 @@ static void config_load_voicelang(char *o, size_t n) { snprintf(o, n, "en"); }
 int main(void) { send_hello(); return 0; }
 '''
 
-def hello_pairs(defines):
-    """Compile the hello with these -D flags, run it, check its settings object and return its (key, value) pairs."""
+def hello_pairs(defines, face, screen):
+    """Compile the hello with these -D flags, run it, check its settings object (`face`: the glass's width in pixels;
+    `screen`: whether it reports the screen mode) and return its (key, value) pairs."""
     with tempfile.TemporaryDirectory() as d:
         src = Path(d) / "hello.c"
         src.write_text(code)
         exe = Path(d) / "hello"
-        subprocess.run(["cc", "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Werror", *defines, "-o", str(exe), str(src)],
+        subprocess.run(["cc", "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Werror", f"-I{main / 'display'}", *defines, "-o", str(exe), str(src)],
                        check=True)
         lines = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout.split()
 
     # The settings object: every key the app's DeviceSettings.fromJson requires, with its JSON type. Otherwise the app
     # drops the whole object.
     sett = {l[2:].split("=", 1)[0]: l.split("=", 1)[1] for l in lines if l.startswith("S.")}
-    want = {"brightness": "num:86", "character": "num:0", "face": "num:0", "voiceLang": "str:en", "muted": "bool:1",
+    want = {"brightness": "num:86", "character": "num:0", "face": f"num:{face}", "voiceLang": "str:en", "muted": "bool:1",
             "quiet": "bool:0", "straightTitle": "bool:0", "focusFace": "bool:0", "scrollReversed": "bool:0",
             "round": "bool:0"}
+    if screen:
+        want["screen"] = "str:pets"   # no key stored: Pets
     assert sett == want, sett
     lines = [l for l in lines if not l.startswith("S.")]
 
     assert lines[0] == "type=hello", lines
     return [tuple(x.split("=", 1)) for x in lines[1:]]
 
-pairs = hello_pairs([])
+pairs = hello_pairs([], 720, True)
 # Exactly these keys, in this order (owner decision 7 + the activity capability).
 assert pairs == [
     ("fw", "0.0.0"),
@@ -97,13 +103,18 @@ assert pairs == [
     ("mac", "aa"),
     ("settings", "{"),
     ("needs", "v1"),
+    ("clock", "v1"),
+    ("recents", "v1"),
 ], pairs
-# A Harness Max build: its own board, and no update offer (the daemon then offers it nothing).
-max_pairs = hello_pairs(['-DCABLE_BOARD="max"', "-DCABLE_HELLO_OTA=0"])
-assert max_pairs == [("board", "max") if p == ("board", "pro") else p for p in pairs if p != ("ota", "v1")], max_pairs
+# A Harness Max build: its own board, the update offer (the daemon offers it the harness-max manifest key), and no
+# Inbox mode.
+max_pairs = hello_pairs(['-DCABLE_BOARD="max"', "-DCABLE_HELLO_OTA=1", "-DCABLE_SCREEN_MODES=0", "-DHT_WIDTH=1920",
+                         "-DHT_HEIGHT=480"], 1920, False)
+assert max_pairs == [("board", "max") if p == ("board", "pro") else p for p in pairs
+                     if p not in (("clock", "v1"), ("recents", "v1"))], max_pairs
 keys = {k for k, _ in pairs}
 for round_only in ("carry", "draft", "speech", "form", "visit", "workspace", "selection", "metrics", "pcm16"):
     assert round_only not in keys and round_only not in body, f"hello mentions {round_only}"
 # The real hello is not conditional on a board define: nothing in it may be compiled out.
 assert "#if" not in body and "DEVICE_" not in body
-print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac settings needs, and no round-dial keys; Max hello: the same with board=max and no ota")
+print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac settings needs clock recents, and no round-dial keys; Max hello: the same with board=max, ota, and no clock, recents or screen")

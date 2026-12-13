@@ -10,7 +10,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { RegisteredSession } from '../lib/registry.js'
-import type { SessionInputDelivery } from '../lib/sessionInput.js'
+import { BOX_NOT_EMPTY, PANE_WAIT_MAX_MS, type SessionInputDelivery } from '../lib/sessionInput.js'
 import type { LiveEvent } from '../engines/kit/events.js'
 import { isMessageHold } from '../lib/messageHolds.js'
 import { enterWithheldReason, type TerminalActionResult } from '../lib/terminalTypes.js'
@@ -36,6 +36,8 @@ interface Input {
   retry: boolean
   retries: number
   observes: number
+  /** When its write was first held for a person's draft in the box ([BOX_NOT_EMPTY]), which it waits out up to PANE_WAIT_MAX_MS. */
+  draftSince?: number
 }
 interface State {
   busy: boolean
@@ -51,10 +53,14 @@ interface Writer {
   held: boolean
   legacy: number
   waiters: Array<() => void>
+  /** Writes that take the pane alone (`exclusiveWrite`), first come first: the first starts once no write is in the pane. */
+  alone: Array<() => void>
 }
 export interface DeviceInputDeps {
   getSession: (id: string) => RegisteredSession | undefined
   validateRuntime: (session: RegisteredSession) => Promise<boolean>
+  /** Typed only into an empty box: a person's draft holds it, nothing written ([BOX_NOT_EMPTY]). Its Enter retry
+   *  (`sendKey`) is not held, as its own text in the box reads as a draft. */
   inject: (id: string, text: string) => Promise<boolean | TerminalActionResult>
   sendKey: (id: string, key: string) => Promise<boolean | TerminalActionResult>
   capture: (id: string) => Promise<string | null>
@@ -82,6 +88,8 @@ function busyMode(policy: SubmissionPolicy | undefined, session: RegisteredSessi
   return version && (Number(version[1]) > major || (Number(version[1]) === major && Number(version[2]) >= minor)) ? 'steering' : busy.mode
 }
 const executed = (result: boolean | TerminalActionResult) => result === true || (typeof result !== 'boolean' && result.dispatch === 'executed')
+const draftHeld = (result: boolean | TerminalActionResult) => typeof result !== 'boolean' && result.state === 'failed'
+  && result.dispatch === 'not_started' && result.reason === BOX_NOT_EMPTY
 const rejected = (result: boolean | TerminalActionResult) => result === false || (typeof result !== 'boolean' && (result.dispatch === 'not_started' || result.dispatch === 'rejected'))
 
 /** A separate route, used exclusively by Autonomous Device turn.send. */
@@ -101,10 +109,10 @@ export class AutonomousDeviceInput {
   }
   private writer(id: string): Writer {
     let writer = this.writers.get(id)
-    if (!writer) { writer = { held: false, legacy: 0, waiters: [] }; this.writers.set(id, writer) }
+    if (!writer) { writer = { held: false, legacy: 0, waiters: [], alone: [] }; this.writers.set(id, writer) }
     return writer
   }
-  /** Legacy writes run unchanged unless a Device write currently owns this same pane.
+  /** Legacy writes run unchanged unless a Device write, or a write that takes the pane alone, currently owns this same pane.
    * This also covers a local validation that began before Device acquired the existing control lock.
    */
   legacyWrite<T>(id: string, operation: () => Promise<T>): Promise<T> {
@@ -112,10 +120,50 @@ export class AutonomousDeviceInput {
     const run = async () => {
       writer.legacy++
       try { return await operation() }
-      finally { writer.legacy-- }
+      finally { writer.legacy--; this.nextAlone(writer) }
     }
     if (!writer.held) return run()
     return new Promise<T>((resolve, reject) => writer.waiters.push(() => { void run().then(resolve, reject) }))
+  }
+
+  /**
+   * The pane alone, for a client's keys (`agent_keys`, core/input.ts): once no Device write holds it and every other write
+   * in it has ended, it is held as a Device write holds it, so a write that comes meanwhile (a Device's, a message's, its
+   * retry's) waits for [operation] to end. Legacy writes alone ran side by side, and a key landed between a message's paste
+   * and its Enter (#4886). First come, first served. One still waiting at [until] (epoch ms) runs nothing and comes back
+   * null: whoever asked has given up by then, and what it would write would land on whatever the pane shows later.
+   */
+  exclusiveWrite<T>(id: string, until: number, operation: () => Promise<T>): Promise<T | null> {
+    const writer = this.writer(id)
+    return new Promise<T | null>((resolve, reject) => {
+      const start = (): void => {
+        clearTimeout(timer)
+        // Woken by a write's end before its own timer ran: past [until] all the same.
+        if (Date.now() >= until) { resolve(null); this.nextAlone(writer); return }
+        writer.held = true
+        operation().then(resolve, reject).finally(() => {
+          writer.held = false
+          for (const resume of writer.waiters.splice(0)) resume()
+          this.nextAlone(writer)
+        })
+      }
+      const timer = setTimeout(() => {
+        writer.alone.splice(writer.alone.indexOf(start), 1)
+        resolve(null)
+      }, until - Date.now())
+      writer.alone.push(start)
+      this.nextAlone(writer)
+    })
+  }
+
+  /** Whether a write holds this pane alone: a Device write, or a client's keys (`exclusiveWrite`). */
+  paneHeld(id: string): boolean {
+    return this.writers.get(id)?.held === true
+  }
+
+  /** The first write waiting for the pane alone starts once no write is in it. */
+  private nextAlone(writer: Writer): void {
+    if (!writer.held && !writer.legacy) writer.alone.shift()?.()
   }
   private delivery(id: string, item: Input, state: SessionInputDelivery['state'], reason?: string): void {
     this.deps.onDelivery({ sessionId: id, deliveryId: item.deliveryId, state, ...(reason ? { reason } : {}) })
@@ -173,6 +221,8 @@ export class AutonomousDeviceInput {
       // Register delayed legacy writes before another Device write can acquire the pane.
       for (const resume of writer.waiters.splice(0)) resume()
       release()
+      // Only once the Device's control is let go too: a client's keys are refused while a caller holds one.
+      this.nextAlone(writer)
     }
     const item = state.queue.shift()!
     state.active = item
@@ -196,14 +246,7 @@ export class AutonomousDeviceInput {
       const blocked = this.deps.isAwaitingUser ? await this.deps.isAwaitingUser(session) : state.userAction
       if (this.states.get(id) !== state || item.cancelled) { this.finishWrite(id, state, item); return }
       state.userAction = blocked
-      if (blocked) {
-        state.queue.unshift(item)
-        this.status(id, item, 'waiting_for_user', 'daemon_queue')
-        // Do not immediately pump the item returned to the queue.
-        state.active = undefined; state.writing = false; state.release?.(); state.release = undefined
-        this.later(id, state)
-        return
-      }
+      if (blocked) { this.waitForUser(id, state, item); return }
       item.mode = !state.busy ? 'direct' : busyMode(this.deps.submission.policy(session.engine), session)
       this.deps.onDispatch?.(id, item.deliveryId, item.content)
       item.dispatched = true
@@ -211,6 +254,15 @@ export class AutonomousDeviceInput {
       const result = await this.deps.inject(session.agentId, item.content)
       if (this.states.get(id) !== state) return
       if (item.started) { this.finishWrite(id, state, item); return }
+      // A person's draft was in the box, nothing written (#4843): it waits for the box to empty as for a dialog to close,
+      // up to the wait a delivery is given for one (lib/sessionInput.ts), then it is given up.
+      if (draftHeld(result)) {
+        state.pending = state.pending.filter(next => next !== item)
+        item.dispatched = false
+        item.draftSince ??= Date.now()
+        if (Date.now() - item.draftSince < PANE_WAIT_MAX_MS) { this.waitForUser(id, state, item); return }
+        this.delivery(id, item, 'rejected', 'draft_open'); this.finishWrite(id, state, item); return
+      }
       if (enterWithheldReason(result)) {
         // Typed, its Enter not pressed: something opened before it, and the Enter is never pressed later.
         state.pending = state.pending.filter(next => next !== item)
@@ -237,6 +289,14 @@ export class AutonomousDeviceInput {
     } finally {
       if (this.states.get(id) !== state) { state.writing = false; state.release?.(); state.release = undefined }
     }
+  }
+  /** Back to the queue's head, nothing written, until the person is done with the pane: looked at again `later`. */
+  private waitForUser(id: string, state: State, item: Input): void {
+    state.queue.unshift(item)
+    this.status(id, item, 'waiting_for_user', 'daemon_queue')
+    // Do not immediately pump the item returned to the queue.
+    state.active = undefined; state.writing = false; state.release?.(); state.release = undefined
+    this.later(id, state)
   }
   private async verify(id: string, state: State, item: Input, allowRetry = true): Promise<void> {
     try {

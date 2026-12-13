@@ -78,6 +78,13 @@ describe('readListing', () => {
     expect(readListing(transcript({ content: lines(line), isInitial: true }), STAGED)?.dial).toBe(dial)
   })
 
+  it('finds the dial full by the description staged, not the shipped one', () => {
+    const given = [...STAGED.filter((s) => s.name !== 'dial'), { name: 'dial', description: 'Ring the dial.' }]
+
+    expect(readListing(transcript({ content: lines('- dial: Ring the dial.'), isInitial: true }), given)?.dial).toBe('full')
+    expect(readListing(transcript({ content: lines(`- dial: ${DIAL_SKILL_DESCRIPTION}`), isInitial: true }), given)?.dial).toBe('cut')
+  })
+
   it('counts the staged crowd skills listed without their full description', () => {
     const content = lines(`- dial: ${DIAL_SKILL_DESCRIPTION}`, ['release-notes', 'sql-style'])
 
@@ -112,7 +119,7 @@ describe('startContext', () => {
     ['another event', [{ argv: ['device', 'claude', 'asked'], stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' } }) }]],
     ['text that is not JSON', [{ argv: ['device', 'claude', 'start'], stdout: 'Harness is on\n' }]],
     ['an additionalContext that is not a string', [{ argv: ['device', 'claude', 'start'], stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 7 } }) }]],
-  ] as const)('is null for %s', (_, answers) => {
+  ] satisfies [string, Parameters<typeof startContext>[0]][])('is null for %s', (_, answers) => {
     expect(startContext(answers)).toBeNull()
   })
 })
@@ -367,5 +374,14 @@ describe('matchesProbe', () => {
     expect(matchesProbe({ session_id: 'a', skills: probe.skills, claude_version: '2.1.333' }, probe)).toBe(false)
     expect(matchesProbe({ session_id: 'a', skills: [...probe.skills, 'extra'], claude_version: '2.1.332' }, probe)).toBe(false)
     expect(matchesProbe(undefined, probe)).toBe(false)
+  })
+})
+
+describe('readListing in a climb flow', () => {
+  it("reads a staged candidate's description as full", () => {
+    const staged: StagedSkill[] = [{ name: 'dial', description: 'X' }]
+
+    expect(readListing(transcript({ content: lines('- dial: X'), isInitial: true }), staged)?.dial).toBe('full')
+    expect(readListing(transcript({ content: lines(`- dial: ${DIAL_SKILL_DESCRIPTION}`), isInitial: true }), staged)?.dial).toBe('cut')
   })
 })

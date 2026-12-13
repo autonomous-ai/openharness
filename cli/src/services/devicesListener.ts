@@ -4,7 +4,11 @@
  * tab (`tab`), the thread the ChatGPT app shows (`thread`), the Notifications setting (`notify`) and whether Harness
  * Device wrote a person's words to a tab (`wrote`), the harness-device mod the session the Claude app shows (`attach`),
  * `harness device notify` an agent's one line for the dial (`notice`), its open cards (`noticeList`) and the close of
- * one or all of them (`noticeDone`), and an agent's Stop hook whether its answer asks the person something (`nudge`);
+ * one or all of them (`noticeDone`), an agent's Stop hook whether its answer asks the person something (`nudge`),
+ * answered with whether it gets a second look and the open cards to remind it of, and `harness eye` an agent's look or
+ * listen, a stream keyed by the command's own id that waits its turn in the Eye's line and ends with its answer, the
+ * file's path or why there is none (`eyeAsk`), and its line on the Eye's screen (`eyeShow`), both answered by the Eye's
+ * module (cable/eye/eye.ts);
  * later device routes register a handler of their own beside these, each with its own body and rate limit.
  *
  * Who may connect is the core's own answer (lib/localSocket.ts): a 0600 socket in a folder that is this account's
@@ -20,12 +24,12 @@
  * and an empty body, and counted: what a sender wrote is never echoed or logged, since a front names the app a person
  * has in front of them.
  *
- * A stream type (`tabs`, `dial`) is answered with NDJSON lines that stay open: the way the devices process says something
- * to a watch without the watch asking each time. One of a type is open at once, across every connection, or, for a keyed
- * type, one per key up to its limit, a new key past it answered 409: a newer one ends the older with a last line,
- * `{"replaced":true}`, and one asked with `"standby":true` opens only while none is. A `tabs` stream carries a person's
- * words only when its watch said `"writes":true`, as it does once Harness Device has told it so: Harness Device 0.1.x
- * never does, and drops them.
+ * A stream type (`tabs`, `dial`, `eyeAsk`) is answered with NDJSON lines that stay open: the way the devices process says
+ * something to a watch without the watch asking each time. One of a type is open at once, across every connection, or,
+ * for a keyed type, one per key up to its limit, a new key past it answered 409: a newer one ends the older with a last
+ * line, `{"replaced":true}`, and one asked with `"standby":true` opens only while none is. A `tabs` stream carries a
+ * person's words only when its watch said `"writes":true`, as it does once Harness Device has told it so: Harness Device
+ * 0.1.x never does, and drops them.
  */
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -49,9 +53,11 @@ import {
   NOTICE_CARD_ID, NOTICE_FULL_MAX_BYTES, NOTICE_FULL_MAX_CHARS, NOTICE_SESSION, noticeFolder, noticeKind, noticeLine, type NoticeAsk,
   type NoticeCard, type NoticeResult,
 } from '../lib/dialNotice.js'
+import type { ReminderCard } from '../lib/dialReminder.js'
 
-/** Connections at once. Each type's rate across them is what this many could send at its rate on one, so a sender that
- *  opens one per message is held to that too. */
+/** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
+ *  across them is what this many could send at its rate on one, so a sender that opens one per message is held to that
+ *  too. */
 export const LISTENER_MAX_CONNECTIONS = 16
 /** Messages dropped in a second, of every kind and connection together, past which a message is refused before its body
  *  is read: a sender that keeps to the rates is refused a few, a loop thousands. */
@@ -75,14 +81,18 @@ export interface ListenerHandler {
 }
 
 /** Why a stream ended: its client went (it closed, its socket errored, or it sent a second message), a line did not
- *  drain in 2 s, a newer stream of its type opened, or `closed`: the listener closed, the handler's `onWritable` run
- *  threw, or its open was refused or threw. */
-export type StreamEnd = 'gone' | 'stalled' | 'replaced' | 'closed'
+ *  drain in 2 s, a newer stream of its type opened, `closed`: the listener closed, the handler's `onWritable` run
+ *  threw, or its open was refused or threw, or `finished`: its connection took the last line `finish` wrote. */
+export type StreamEnd = 'gone' | 'stalled' | 'replaced' | 'closed' | 'finished'
 
 export interface ListenerStream {
-  /** One NDJSON line. False, with nothing written, inside `open`, once the stream has ended or while an earlier line has
-   *  not drained. */
+  /** One NDJSON line. False, with nothing written, inside `open`, once the stream has ended or finished, or while an
+   *  earlier line has not drained. */
   write(line: unknown): boolean
+  /** Write [line] as the stream's last, once an earlier line has drained, and end it: `ended` aborts with 'finished'
+   *  once its connection took the line, or 'gone'/'stalled' when the client goes first or does not read it in 2 s.
+   *  Nothing after the first call; `write` is false from then on. */
+  finish(line: unknown): void
   /** `run` is called each time the stream can take a line: once it has opened, and each time a written line has drained.
    *  Never once it has ended. A later call replaces the listener. */
   onWritable(run: () => void): void
@@ -270,6 +280,8 @@ export async function openDevicesListener(
     let writable = false
     let stall: NodeJS.Timeout | undefined
     let whenWritable: (() => void) | undefined
+    // The last line, once `finish` named it: sent in place of the next `ready`, so nothing is written after it.
+    let last: string | undefined
     // The first reason stays: the close that follows any end reads as the client gone.
     const end = (reason: StreamEnd): void => {
       if (ended.signal.aborted) return
@@ -287,6 +299,16 @@ export async function openDevicesListener(
     // The handler's code, run from the socket's write callback too: a throw there would end the devices process, so it
     // ends only this stream.
     const ready = (): void => {
+      if (last !== undefined) {
+        stall = setTimeout(() => end('stalled'), LISTENER_TIMEOUT_MS).unref()
+        // A write's callback says whether the socket took the line; `end`'s is its 'finish', which Node emits for a client
+        // gone mid-write too. The end of the body then goes before the connection.
+        res.write(last, (error) => {
+          if (error) return end('gone')
+          res.end(() => end('finished'))
+        })
+        return
+      }
       writable = true
       try {
         whenWritable?.()
@@ -300,6 +322,14 @@ export async function openDevicesListener(
       answer = handler.open(message, {
         ended: ended.signal,
         onWritable: (run) => { whenWritable = run },
+        finish: (line) => {
+          if (last !== undefined || ended.signal.aborted) return
+          last = `${JSON.stringify(line)}\n`
+          // Writable: no line is draining and the stream is open, so nothing else will call `ready`.
+          if (!writable) return
+          writable = false
+          ready()
+        },
         write: (line) => {
           if (!writable) return false
           writable = false
@@ -391,7 +421,8 @@ export async function openDevicesListener(
     log(`[devices] listener not opened · ${(error as NodeJS.ErrnoException).code === 'EADDRINUSE' ? 'in use' : 'failed'}`)
     return null
   }
-  listening.server.maxConnections = LISTENER_MAX_CONNECTIONS
+  // Held streams never take a message's connection: a Stop hook's nudge or a notice still gets through with every one open.
+  listening.server.maxConnections = LISTENER_MAX_CONNECTIONS + streamsAtMost(handlers)
   // A deadline of its own, as Node's timeouts hold a slot far longer: it checks headersTimeout and requestTimeout every
   // 30 s, and keeps a connection idle after its answer for keepAliveTimeout and a second (measured: 30 s for a sender of
   // a byte at a time, 6 s for one that sends nothing more).
@@ -429,6 +460,11 @@ export async function openDevicesListener(
       if (pipe) removeDevicesRecord(pipe.dataDir, pipe.path)
     })(),
   }
+}
+
+/** The most streams open at once: one of each unkeyed type, a keyed type's limit of each keyed one. */
+function streamsAtMost(handlers: DevicesListenerOptions['handlers']): number {
+  return Object.values(handlers).reduce((sum, handler) => sum + ('open' in handler ? handler.keyed?.limit ?? 1 : 0), 0)
 }
 
 /** A JSON object with a string `type`, or null. */
@@ -583,22 +619,29 @@ export function noticeHandler(notify: (ask: NoticeAsk) => { result: NoticeResult
 
 /** One a second on a connection: each Stop hook opens its own and sends once. */
 export const NUDGE_PER_SECOND = 1
-/** The longest nudge, with a 128-character session id, is under 200 bytes. */
+/** The longest nudge, with a 128-character session id, is 203 bytes. */
 export const NUDGE_MAX_BYTES = 256
 
-export interface NudgeAsk { engine: 'claude' | 'codex'; sessionId: string; ask: boolean }
+/** [again]: the stop is the second look (`stop_hook_active`); absent from a hook older than the reminder, which reads no
+ *  answer but `{ nudge }` (its `isYes` refuses another key, and its cap is 1 KiB). */
+export interface NudgeAsk { engine: 'claude' | 'codex'; sessionId: string; ask: boolean; again?: boolean }
 
-/** A Stop hook's report, from `harness device claude stop` or `codex stop`: handed on as three typed fields, answered
- *  `{ nudge }`, whether the agent gets a second look. It keeps nothing and logs nothing: the id names a person's session. */
-export function nudgeHandler(nudge: (ask: NudgeAsk) => boolean): ListenerHandler {
+/** Whether the agent gets a second look, and, when it is reminded, its open cards (docs/plans/2026-12-08-dial-needs-list-design.md). */
+export interface NudgeAnswer { nudge: boolean; cards?: ReminderCard[] }
+
+/** A Stop hook's report, from `harness device claude stop` or `codex stop`: handed on as four typed fields, answered
+ *  `{ nudge }`, or `{ nudge, cards }` when the agent is reminded of its open cards. It keeps nothing and logs nothing: the
+ *  id names a person's session. A hook older than the reminder sends no `again`, handed on absent: the devices answer it
+ *  `{ nudge }` alone. */
+export function nudgeHandler(nudge: (ask: NudgeAsk) => NudgeAnswer): ListenerHandler {
   return {
     maxBytes: NUDGE_MAX_BYTES,
     perSecond: NUDGE_PER_SECOND,
-    handle: ({ engine, sessionId, ask }) => {
+    handle: ({ engine, sessionId, ask, again }) => {
       if (!NOTICE_ENGINES.has(engine)) return REFUSED
       if (typeof sessionId !== 'string' || !NOTICE_SESSION.test(sessionId)) return REFUSED
-      if (typeof ask !== 'boolean') return REFUSED
-      return { nudge: nudge({ engine: engine as NudgeAsk['engine'], sessionId, ask }) }
+      if (typeof ask !== 'boolean' || (again !== undefined && typeof again !== 'boolean')) return REFUSED
+      return nudge({ engine: engine as NudgeAsk['engine'], sessionId, ask, again })
     },
   }
 }

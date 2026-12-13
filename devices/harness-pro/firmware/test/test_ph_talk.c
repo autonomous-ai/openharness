@@ -90,11 +90,11 @@ static void scene_any_agent(void)
     // sending never has the hit, pet or not
     scene("codex", "backend", true, 5000);
     CHECK(F2.hit_count == 0);
-    // nobody: the room's ground alone
+    // nobody: the black ground alone
     scene("codex", NULL, false, 5000);
-    CHECK(S2.count == 0 && S2.background == ht_rgb(PH_ROOM_BG) && F2.hit_count == 0);
+    CHECK(S2.count == 0 && S2.background == ht_rgb(0x000000) && F2.hit_count == 0);
     scene("codex", "", false, 5000);
-    CHECK(S2.count == 0 && S2.background == ht_rgb(PH_ROOM_BG) && F2.hit_count == 0);
+    CHECK(S2.count == 0 && S2.background == ht_rgb(0x000000) && F2.hit_count == 0);
 }
 
 int main(void)
@@ -125,7 +125,7 @@ int main(void)
                 CHECK(b[k]->y + h / 2 == 360);
             }
             CHECK(sparks((const ht_run_t *[8]){0}) == 0 && others() == 0);
-            CHECK(S.background == ht_rgb(PH_ROOM_BG));
+            CHECK(S.background == ht_rgb(0x000000));   // the Max's black (#4900)
             int names = 0;
             for (int i = 0; i < S.count; i++) names += S.runs[i].pro_kind == K_TEXT;
             CHECK(names == 1 && S.runs[S.count - 8].pro_kind == K_TEXT);   // the name, then the 7 bars; no caption, logo or dots

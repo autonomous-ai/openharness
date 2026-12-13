@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { parse } from 'smol-toml'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { spawnGroup } from './lib/agents.js'
 import { CODEX_VERSION, doorEnv, placeFault, Refused, type Stub } from './lib/codex.js'
 import { configText, deniedPaths, DIAL_LINE, fakedNames, hooksText, realFiles, START_ANSWER, timezone, words } from './lib/codexConfig.js'
@@ -442,7 +442,7 @@ describe('the home', () => {
     expect(readFileSync(join(home.dir, 'skills', 'dial', 'SKILL.md'), 'utf8')).toBe(DIAL_SKILLS.codex)
     expect(st.skill).toBe(DIAL_SKILLS.codex)
     expect(st.skills.map(({ name }) => name)).toEqual([...theirs, 'dial'])
-    expect(st.skills.at(-1)).toEqual({ name: 'dial', description: DIAL_SKILL_DESCRIPTION })
+    expect(st.skills.at(-1)).toEqual({ name: 'dial', description: CODEX_SKILL_DESCRIPTION })
     expect(readFileSync(join(st.repo, 'AGENTS.md'))).toEqual(readFileSync(join(CROWD_DIR, 'instructions.md')))
     expect(names(st.root, ['node']).filter((path) => /SKILL\.md|skills/.test(path))).toEqual([])
   })
@@ -452,7 +452,7 @@ describe('the home', () => {
     expect(readdirSync(join(home.dir, 'skills')).sort()).toEqual(['dial', ...Object.keys(CROWD_SKILLS)])
     const st = staging()
     expect(readdirSync(join(home.dir, 'skills'))).toEqual(['dial'])
-    expect(st.skills).toEqual([{ name: 'dial', description: DIAL_SKILL_DESCRIPTION }])
+    expect(st.skills).toEqual([{ name: 'dial', description: CODEX_SKILL_DESCRIPTION }])
   })
 
   it('holds nothing but what the runner staged, whatever a run before left', () => {
@@ -612,7 +612,7 @@ describe('the home', () => {
     const st = staging({ condition: 'crowd' })
     expect(st.expected).toEqual({
       model: 'gpt-6.2-sol', effort: 'low', version: CODEX_VERSION, skills: [...Object.entries(CROWD_SKILLS).map(([name, description]) => ({ name, description })),
-        { name: 'dial', description: DIAL_SKILL_DESCRIPTION }], agentsMd: RULES, line: DIAL_LINE, denied: deniedPaths(st.shape), account,
+        { name: 'dial', description: CODEX_SKILL_DESCRIPTION }], agentsMd: RULES, line: DIAL_LINE, denied: deniedPaths(st.shape), account,
     })
     // The model is told the path of each skill in it.
     expect(st.expected.denied).not.toContain(home.dir)
@@ -981,5 +981,17 @@ describe('what a model could take for a measurement', () => {
       expect(one, args[0]).toEqual(other)
     }
     expect(readRings(st).map(({ line, code }) => ({ line, code }))).toEqual(readRings(as).map(({ line, code }) => ({ line, code })))
+  })
+})
+
+describe('a given skill text', () => {
+  it('stages a given text in the Codex home, and lists its description', () => {
+    const description = 'Use when: the person must answer, decide or act before you can go on.'
+    const text = `---\nname: dial\ndescription: ${JSON.stringify(description)}\n---\n\nRing the dial.\n`
+    const st = staging({}, { text })
+    expect(readFileSync(join(home.dir, 'skills', 'dial', 'SKILL.md'), 'utf8')).toBe(text)
+    expect(st.skill).toBe(text)
+    expect(st.expected.skills.find(({ name }) => name === 'dial')).toEqual({ name: 'dial', description })
+    expect(foreignFault(home.dir, st.place.staged!)).toBeNull()
   })
 })

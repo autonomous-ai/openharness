@@ -28,6 +28,7 @@ set(BOARD_SRCS
     "cable_scroll.c"
     "cable_json_guard.c"
     "cable_features.c"
+    "dial_clock.c"
     "last_words.c"
     "fw_update.c"
     "pet_store.c"
@@ -65,9 +66,12 @@ set(BOARD_SRCS
     "ui/habitat/fonts.c"
     "ui/habitat/lvgl_fonts.c"
     "ui/habitat/lvgl_icons.c"
+    "ui/habitat/needs_bubble.c"
+    "ui/habitat/needs_glow.c"
     "ui/habitat/focus_marks.c"
     "ui/habitat/focus_faces.c"
     "ui/habitat/pets.c"
+    "ui/habitat/pets_xmas.c"
 )
 
 set(BOARD_REQUIRES

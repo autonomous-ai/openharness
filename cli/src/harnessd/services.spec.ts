@@ -19,7 +19,7 @@ class FakeService implements CoreHandle {
   onMessage(listener: (message: unknown) => void): void { this.messageListeners.push(listener) }
   onExit(listener: (code: number | null, signal: NodeJS.Signals | null) => void): void { this.exitListeners.push(listener) }
   say(message: unknown): void { for (const listener of this.messageListeners) listener(message) }
-  beat(rssBytes = 100 * MIB, heapUsedBytes = rssBytes / 2): void { this.say({ type: 'harnessd:heartbeat', rssBytes, heapUsedBytes }) }
+  beat(rssBytes = 100 * MIB, heapUsedBytes = rssBytes / 2, externalBytes = 0): void { this.say({ type: 'harnessd:heartbeat', rssBytes, heapUsedBytes, externalBytes }) }
   exit(code: number | null, signal: NodeJS.Signals | null = null): void { for (const listener of this.exitListeners) listener(code, signal) }
 }
 
@@ -241,6 +241,24 @@ describe('ServiceSupervisor', () => {
     latest('devices').beat(9_000 * MIB, 10 * MIB)
     expect(latest('devices').kills).toEqual([])
     expect(lines.some((line) => line.includes('past 75% of its 512 MiB limit'))).toBe(true)
+  })
+
+  it('counts what a service holds outside its heap against its resident budget: a leak the OS took out of its RSS is still restarted', () => {
+    make([search], { parkCrashes: 99 }).start()
+    // Under the budget, however much of it is outside the heap: kept.
+    latest('search').beat(300 * MIB, 50 * MIB, 600 * MIB)
+    expect(latest('search').kills).toEqual([])
+    // macOS compresses and swaps a leak's untouched Buffers out of RSS (measured: 5 GB held at 240 MiB resident).
+    latest('search').beat(200 * MIB, 10 * MIB, 1_100 * MIB)
+    expect(latest('search').kills).toEqual(['SIGTERM'])
+    expect(lines.at(-1)).toBe('[harnessd] service search: it is using 1110 MiB in its heap and outside it, over its 1024 MiB budget — restarting it')
+  })
+
+  it('names resident memory when that is what is over the budget', () => {
+    make([search], { parkCrashes: 99 }).start()
+    latest('search').beat(1_100 * MIB, 10 * MIB, 20 * MIB)
+    expect(latest('search').kills).toEqual(['SIGTERM'])
+    expect(lines.at(-1)).toBe('[harnessd] service search: it is using 1100 MiB resident, over its 1024 MiB budget — restarting it')
   })
 
   it('SIGKILLs a service that outlives its grace to stop for memory', () => {

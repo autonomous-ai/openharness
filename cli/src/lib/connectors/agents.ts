@@ -11,7 +11,6 @@
  */
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { defaultCodexHome, listCodexProfiles } from '../codexProfiles.js'
 import { errorKind } from '../log.js'
@@ -26,6 +25,8 @@ import { socketPathIn } from '../localSocket.js'
 import { isPipePath } from '../windows/pipeAuth.js'
 import type { PipeTarget } from '../windows/pipeClient.js'
 import { BRIDGE_PIPE_FILE } from './bridge.js'
+import { pathEntries } from '../../config/localPath.js'
+import { envHome } from '../accountHome.js'
 
 const validPort = (port: unknown): port is number => typeof port === 'number' && Number.isInteger(port) && port >= 0 && port < 65536
 
@@ -153,11 +154,11 @@ function writeShim(vault: Store): string {
   return path
 }
 
-function home(env: NodeJS.ProcessEnv): string { return env.HOME || homedir() }
+function home(env: NodeJS.ProcessEnv): string { return envHome(env) }
 
 function onPath(binary: string, env: NodeJS.ProcessEnv): boolean {
   const names = process.platform === 'win32' ? [binary + '.cmd', binary + '.exe', binary] : [binary]
-  return (env.PATH ?? '').split(delimiter).some(dir => dir && names.some(name => existsSync(join(dir, name))))
+  return pathEntries(env.PATH).some(dir => names.some(name => existsSync(join(dir, name))))
 }
 
 /** Replace a config atomically, through a symlink, keeping its permissions. */

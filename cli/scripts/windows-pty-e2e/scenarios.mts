@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { Client, Stream, log, sleep, tail, screenText } from './driver.mts'
+import { Client, Stream, log, sleep, tail, screenText } from './driver.mjs'
 
 type Ctx = { c: Client; args: string[]; state: Record<string, any>; save: () => void; create: (e: string, cwd?: string, extra?: Record<string, unknown>) => Promise<any>; waitReady: (id: string, ms?: number) => Promise<any>; brief: (a: any) => any }
 

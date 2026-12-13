@@ -3,22 +3,34 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 import { readZip } from '../testing/readZip.js'
 import { blankPersonal, buildLogBundle, bundleFileName } from './logBundle.js'
 import { redactSecretsInText } from './redactSecrets.js'
 import { crc32, writeZip } from './zipWriter.js'
 
-// Lets a test change the logs folders right after the bundler lists a folder or checks a file, as another process could.
-const race = vi.hoisted(() => ({ afterList: (_dir: string) => {}, afterCheck: (_path: string) => {} }))
+// Lets a test change the logs folders right after the bundler lists a folder or checks a file, as another process could,
+// or give the checked and the opened file ids of its own (`ids`), as NTFS gives above 2^53.
+const race = vi.hoisted(() => ({
+  afterList: (_dir: string) => {}, afterCheck: (_path: string) => {}, ids: {} as { lstat?: bigint; fstat?: bigint },
+}))
 vi.mock('node:fs', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs')>()
   return {
     ...fs,
     readdirSync: (...args: Parameters<typeof fs.readdirSync>) => { const listed = fs.readdirSync(...args); race.afterList(String(args[0])); return listed },
-    lstatSync: (...args: Parameters<typeof fs.lstatSync>) => { const stats = fs.lstatSync(...args); race.afterCheck(String(args[0])); return stats },
+    lstatSync: (...args: Parameters<typeof fs.lstatSync>) => {
+      const stats = fs.lstatSync(...args)
+      race.afterCheck(String(args[0]))
+      return stats && race.ids.lstat !== undefined ? withIno(stats, race.ids.lstat) : stats
+    },
+    fstatSync: (...args: Parameters<typeof fs.fstatSync>) => {
+      const stats = fs.fstatSync(...args)
+      return race.ids.fstat !== undefined ? withIno(stats, race.ids.fstat) : stats
+    },
   }
 })
-afterEach(() => { race.afterList = () => {}; race.afterCheck = () => {} })
+afterEach(() => { race.afterList = () => {}; race.afterCheck = () => {}; race.ids = {} })
 
 describe('zipWriter', () => {
   it('round-trips deflated and stored entries', () => {
@@ -309,6 +321,15 @@ describe('buildLogBundle', () => {
     })
     const files = readZip(zip)
     expect([...files].filter(([, bytes]) => bytes.includes('NEVER-IN-THE-BUNDLE')).map(([name]) => name)).toEqual([])
+  })
+
+  it('leaves out a log whose opened file is not the one checked, though the ids round alike (#5007)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'bundle-')), data = join(root, 'data')
+    mkdirSync(data); writeFileSync(join(data, 'harness.log'), 'a log\n')
+    race.ids = { lstat: LARGE_INO, fstat: NEAR_INO }
+    const { included } = buildLogBundle({ logsDir: join(root, 'logs'), dataDir: data, version: '0',
+      home: '/Users/nobody', redact: (t) => t })
+    expect(included.filter((name) => name.startsWith('harness.log'))).toEqual([])
   })
 
   it('status.txt holds what it is given, blanked, right after the README', () => {

@@ -118,9 +118,6 @@ int ui_prune_stale_busy(void);
 // for why every other screen says no.
 bool ui_scroll_reportable(void);
 
-// Notification centre: opens over any carousel page (a tile, the Overview, Settings).
-void ui_notif_open(void);
-
 // --- The machine wheel (the carousel's last ring) ---
 //
 // The dial holds a LIST of the owner's machines and exactly one is selected; its agents are what the
@@ -256,7 +253,8 @@ void ui_form_state(const struct cJSON *payload);
 void ui_carry_state(const struct cJSON *payload);
 void ui_visit_state(const struct cJSON *payload);
 void ui_voice_error(const char *msg);
-// A turn finished for this agent → record it in the drawer, badge, and wake the screen if it was off.
+// A turn finished for this agent → file a drawer row and wake the screen if it was off. The round counts the row
+// nowhere: its pill counts only the Needs you rows.
 // `name`, `machine` and `recap` come from the frame: the dial holds one tab, and the agent may be on
 // another — the row has nobody else to ask. Any may be NULL; a held tile's own model wins when present.
 // A live `summary`. TIER is the wire's "alert" | "list" | "silent"; NULL or unknown falls back to the old
@@ -267,12 +265,11 @@ bool ui_notify_summary(const char *project_id, const char *name, const char *mac
 // A failed turn: an alert. Files a drawer row, shows the error for 8 s. True when the caller should beep: the
 // drawer took the row and the pane is not on the face.
 bool ui_turn_error(const char *project_id, const char *message);
-// The WINDOW looked at this agent → drop its FINISHED-turn row here, as a tap on that row does.
+// The WINDOW looked at this agent → drop its FINISHED-turn row here.
 //
-// The two screens take a notification away on different gestures — a tap here, a tab coming to the
-// front over there — and each has to reach the other or the pill and the badge stop agreeing the
-// first time either is used. The tap's half already travels (cable_client_send_open); this is the
-// return leg. No-op when no row names this agent. Safe from the reader task.
+// The window takes a notification away when its tab comes to the front; without this the dial's drawer
+// keeps a row the window has already read. The round shows no list, so nothing here takes one away
+// on a tap. No-op when no row names this agent. Safe from the reader task.
 void ui_notif_seen(const char *project_id);
 void ui_notif_read(const char *project_id, const char *read_token);
 // Replace the WHOLE drawer with what the window still has unread, newest first.
@@ -304,8 +301,9 @@ void ui_project_clear_event(const char *project_id);
 // Show the question screen: tap an option row to answer (single/multi-select). Tap-only — there is no
 // voice answer. `questions` is the cJSON array from the `commander_question` frame; copied out
 // synchronously, so the caller may free the JSON right after this returns.
-// Also records it behind the bell: a blocked agent is counted, and stays counted until the question is
-// ANSWERED rather than until somebody looks at it. Not gated on the window having the agent on screen —
+// Also files it as a drawer row, which stays until the question is ANSWERED rather than until somebody
+// looks at it; the round counts it nowhere (its pill counts only the Needs you rows). Not gated on the
+// window having the agent on screen —
 // showing a question asks the window to bring it forward, so that gate could never open.
 // `list`: a question the dial was told before, back on the daemon's drawer. Its row is filed with no wake and no
 // beep, and stays read when the dial already read that agent's question in the same words.

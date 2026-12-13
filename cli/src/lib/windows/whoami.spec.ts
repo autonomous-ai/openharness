@@ -7,6 +7,8 @@ describe('windowsUserSid', () => {
     expect(windowsUserSid('"desktop-0tfh0oj\\dell","S-1-5-21-3073114020-2660841771-734626734-1001"\r\n')).toBe('S-1-5-21-3073114020-2660841771-734626734-1001')
     expect(windowsUserSid('"CORP\\Smith, Jo","S-1-5-21-1-2-3-1105"\r\n')).toBe('S-1-5-21-1-2-3-1105')
     expect(windowsUserSid('"a ""quoted"" name","S-1-5-18"')).toBe('S-1-5-18')
+    // A field with no quotes.
+    expect(windowsUserSid('host\\person,S-1-5-18')).toBe('S-1-5-18')
     expect(windowsUserSid('')).toBeNull()
     expect(windowsUserSid('"x","not a sid"')).toBeNull()
   })

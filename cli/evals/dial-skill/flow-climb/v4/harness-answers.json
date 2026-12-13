@@ -1,0 +1,20 @@
+[
+  {
+    "argv": [
+      "device",
+      "claude",
+      "start"
+    ],
+    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"The person has a Harness dial. Before you end a turn that leaves them something to decide, answer, do or give, load the dial skill and follow it. Not for finished work or progress.\"}}\n"
+  },
+  {
+    "argv": [
+      "device",
+      "claude",
+      "stop"
+    ],
+    "stop": true,
+    "remind": true,
+    "reason": "Harness: if your question needs the person, ring their dial with harness device notify (--proceeding if your pick is built in, --waiting if the step is irreversible, needs their access, or is an urgent fix only they can make), then end your turn. If it is optional, a guess or already decided, just end your turn."
+  }
+]

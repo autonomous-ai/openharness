@@ -18,11 +18,13 @@ if [[ -n "${PRO_FONT:-}" ]]; then
     font_args=(--font "$PRO_FONT")
 fi
 python3 "$fw/scripts/gen_fonts.py" ${font_args[@]+"${font_args[@]}"} --out "$out/pro_fonts.c"
-cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O2 -I"$disp" -I"$fw/main" \
+# Every function starts on a 64-byte line, so a change elsewhere in the code that shifts where a screen's drawing lands cannot
+# move its time: #5086 changed only a wake time and StandBy's strips went from 57 to 71 us from placement alone.
+cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O2 -falign-functions=64 -I"$disp" -I"$fw/main" \
    -o "$out/pod_render" "$here/pod_render.c" "$fw"/main/pod/*.c "$fw"/main/pod/home/*.c \
    "$disp/pro_canvas.c" "$disp/terminal.c" "$out/pro_fonts.c"
 
-screens=(tabs:working tabs:working:codex tabs tabs:2 tabs:notices agent:fw agent:cli recap:desk talk:fw talk:fw:send inbox agent:fw:toast@2500 recap:desk:toast@2500 agent:be talk:be talk:be:send apps tabs:switch)
+screens=(tabs:working tabs:working:codex tabs tabs:2 tabs:notices agent:fw agent:cli recap:desk talk:fw talk:fw:send inbox agent:fw:toast@2500 recap:desk:toast@2500 agent:be talk:be talk:be:send apps apps:harness tabs:switch needs:calm:standby needs:calm:orbit needs:calm:orbit:0 needs:page needs:page:long needs:talk needs:agents:tab needs:tabs agent:fw:xmas agent:be:xmas tabs:working:xmas)
 runs="${PH_PERF_RUNS:-7}"
 measure() {   # measure <screen>: the best strips24 time over $runs runs
     local best=999999999 i us

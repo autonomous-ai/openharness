@@ -1,6 +1,7 @@
 // power_pro.c on board V3: which pins power_hold_init() touches and how, and power_init() switching the AXP2101's
 // chargers off through the real I2C adapter, against recorded GPIO calls and a fake AXP2101 register file.
 #include <assert.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -9,10 +10,26 @@
 #include "board_i2c.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
+#include "esp_log.h"
 #include "power.h"
 
 #define MAX_EVENTS 16
 #define MAX_XFERS 32
+#define MAX_LOGS 8
+
+// power_pro.c's ESP_LOGI lines (run.sh builds it with HOST_ESP_LOG_HOOK).
+static char s_log[MAX_LOGS][128];
+static int s_nlog;
+
+void host_esp_logi(const char *tag, const char *fmt, ...)
+{
+    (void)tag;
+    assert(s_nlog < MAX_LOGS);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(s_log[s_nlog++], sizeof s_log[0], fmt, ap);
+    va_end(ap);
+}
 
 // Every gpio_config and gpio_set_level, in call order, so "level before output" can be checked.
 typedef struct {
@@ -139,8 +156,27 @@ int main(void)
     s_reg[0x18] = 0x0F;
     s_reg[0x00] = 0x20;
     s_reg[0x01] = 0x00;
+    s_reg[0x20] = 0x04;
+    s_reg[0x21] = 0x08;
+    s_reg[0x14] = 0x06;
+    s_reg[0x15] = 0x06;
+    s_reg[0x16] = 0x01;
+    s_reg[0x22] = 0x0A;
+    s_reg[0x23] = 0x3F;
+    s_reg[0x24] = 0x03;
+    static const char power_line[] =
+        "AXP2101 power on=0x04 off=0x08 vsysmin=0x06 vindpm=0x06 ilim=0x01 offen=0x0A uvp=0x3F voff=0x03";
+
+    // Nothing read yet: nothing to report, and the report is still owed.
+    power_report();
+    assert(s_nlog == 0);
+
     const int gpio_events = s_nev;
     assert(power_init());
+    // The serial console gets the power line at boot.
+    bool at_boot = false;
+    for (int i = 0; i < s_nlog; i++) at_boot |= strcmp(s_log[i], power_line) == 0;
+    assert(at_boot);
     assert(s_nev == gpio_events);   // no pin is touched after power_hold_init
     assert(s_get_calls == 1 && s_add_calls == 1);
     assert(s_added.dev_addr_length == I2C_ADDR_BIT_LEN_7);
@@ -154,6 +190,13 @@ int main(void)
     const int xfers = s_xfers;
     assert(power_init());
     assert(s_get_calls == 1 && s_add_calls == 1 && s_xfers == xfers);
+
+    // After session up the kept line goes out once, without touching the bus; a later session up logs nothing.
+    const int logs = s_nlog;
+    power_report();
+    assert(s_nlog == logs + 1 && strcmp(s_log[logs], power_line) == 0);
+    power_report();
+    assert(s_nlog == logs + 1 && s_xfers == xfers);
 
     printf("test_power_pins: ok\n");
     return 0;

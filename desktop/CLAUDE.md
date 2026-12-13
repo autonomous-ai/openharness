@@ -117,7 +117,6 @@ Local stack / E2E scripts (the CLI comes from this repo's `../cli`; the backend 
 ```bash
 make terminal-local-manual   # boots backend+CLI locally and runs lib/main_local_manual.dart
 make terminal-local-e2e
-make terminal-prod-e2e       # opt-in, refuses without PROD_TERMINAL_E2E=1 + release evidence vars
 ```
 
 Release (`make release-desktop` from the repo root, which tags `vX.Y.Z_desktop` and lets CI build; `make upload-desktop VERSION=…` is the macOS
@@ -415,8 +414,9 @@ is joined, from the desk safety-net poll until one has answered, and when the ba
 each tab's `enabled` in the answer is not read. A 404 (an older CLI or backend) offers no Show
 Agent Messages (`agentMessagesOffered`, which also needs a desk tab). Traffic arrives as
 `messages_changed` — but a daemon sends that only to its own computer's windows, so
-`AgentMessagesRemoteWatch` reads the last messages of each desk tab with two or more harnesses
-from its other machines every 15 s while the window is in front. A tab's log is the
+`AgentMessagesRemoteWatch`, once the account's desk tabs hold two or more of its harnesses, reads the
+last messages of each offered tab with one of its harnesses on another computer from those computers
+every 15 s while the window is in front. A tab's log is the
 `agent_messages` `history` request to every daemon with a pane in it, merged by message id. The creature switch opens the account's
 `ZooController` collection; disabling it hides the creature without deleting eggs, individuals or progress.
 Window-only preview collections are test/render fixtures, not a user setting.

@@ -9,7 +9,10 @@ import threading
 import time
 import unittest
 
-import desktop_publication_fixture as fixture
+spec = importlib.util.spec_from_file_location("desktop_publication_fixture",
+                                              Path(__file__).resolve().parents[1] / "desktop_publication_fixture.py")
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
 
 SCRIPT = Path(__file__).resolve().parents[1] / "verify-desktop-release.py"
 spec = importlib.util.spec_from_file_location("verify_desktop", SCRIPT)

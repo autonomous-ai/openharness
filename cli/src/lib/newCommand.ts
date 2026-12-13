@@ -16,6 +16,7 @@ import { projectFolderSlug } from './agentNames.js'
 import { permissionModeFlags } from './engineLaunch.js'
 import { projectsRoot } from './projectFolder.js'
 import { NOT_RUNNING, SANDBOXED, refused } from './unreachable.js'
+import { refusedFlag, refusedFolder } from '../config/localPath.js'
 
 /** Engine names, so an unknown word is judged rather than cast (the shape `registry.ts` uses). */
 const ENGINE_NAMES: ReadonlySet<string> = new Set(ENGINES)
@@ -195,11 +196,16 @@ export function parseNewArgs(argv: string[], env: { cwd: string; home: string; p
     }
     else words.push(word)
   }
+  // Each path on this computer is checked where it resolves, before anything opens it: a relative one typed in a folder
+  // on another computer is on it too (config/localPath.ts).
+  const platform = env.platform ?? process.platform
+  const refuse = (refusal: string | null) => { if (refusal) throw new NewUsageError(refusal) }
   if (local !== null) {
     if (words[0] !== 'openclaw') throw new NewUsageError('--local is for OpenClaw only.')
     if (machine !== null) throw new NewUsageError('--local runs on this computer only.')
     // Resolved here, against where it was typed: the daemon's working directory is not the caller's.
     local = path.resolve(env.cwd, local)
+    refuse(refusedFlag('--local', local, platform))
     if (!(env.isFolder ?? isDirectory)(local)) throw new NewUsageError(`${local} is not a folder.`)
   }
   if ((repo !== null || acuLimit !== null) && !isCloudAgent(words[0])) {
@@ -246,6 +252,8 @@ export function parseNewArgs(argv: string[], env: { cwd: string; home: string; p
   }
   if (programTokenFile !== null && machine !== null) throw new NewUsageError('--program-token-file is for a harness on this computer: leave out --machine.')
   if (programTokenFile !== null) programTokenFile = path.resolve(env.cwd, programTokenFile)
+  refuse(refusedFlag('--program-token-file', programTokenFile, platform))
+  if (machine === null) refuse(refusedFolder(cwd, platform))
   return { agent: words[0] ?? 'claude', machine, cwd, projectName, mode, prompt, name, repo, acuLimit, model, local, goal, programTokenFile, json }
 }
 

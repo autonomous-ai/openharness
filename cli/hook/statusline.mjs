@@ -20,14 +20,33 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { homedir, userInfo } from 'node:os'
+import { delimiter, dirname, join, resolve, sep } from 'node:path'
 
 // Claude Code closes stdin once it has written the status. Should it not, the person's line still shows, a little late.
 const INPUT_WAIT_MS = 2000
 // Claude Code runs the status line at every message and on its refresh. The report is rewritten when the windows
 // change, and else at most once a minute, so its `at` says the numbers are current without a write per refresh.
 const REWRITE_AFTER_MS = 60_000
+
+/** The account's home: on Windows the profile Windows keeps for it (userInfo, the process's token), not USERPROFILE,
+ *  which whatever starts the hook may set (src/lib/accountHome.ts accountHome). Windows is told by the path module,
+ *  as homePath does: a test that names its platform win32 elsewhere keeps its own home. */
+function accountHome() {
+  return sep === '\\' ? userInfo().homedir : homedir()
+}
+
+/**
+ * On Windows, a path that names another computer or a device (two separators first: `\\host\share`, `\\?\…`,
+ * `\\.\…`, or `\??\`), or a drive with no separator after it (`C:data`, found from a current folder per drive):
+ * src/config/localPath.ts refusedPath, which every Harness process applies (#5070). The hook is a file of its own, so
+ * it carries a copy; localPath.hook.spec.ts runs it on the same vectors.
+ */
+function refusedPath(value, platform = process.platform) {
+  if (platform !== 'win32' || typeof value !== 'string') return false
+  const path = value.replace(/^[\s\u0085]+/, '')
+  return /^[\\/][\\/]/.test(path) || /^[\\/]\?\?[\\/]/.test(path) || /^[^\\/]:(?![\\/])/.test(path)
+}
 
 function option(name) {
   const at = process.argv.indexOf(name)
@@ -85,7 +104,7 @@ function reportKey(configDir) {
   const dir = configDir?.trim()
   if (!dir) return ''
   const key = realPath(resolve(dir))
-  return key === realPath(join(homedir(), '.claude')) ? '' : key
+  return key === realPath(join(accountHome(), '.claude')) ? '' : key
 }
 
 function record(input, data) {
@@ -162,11 +181,15 @@ function firstOnPath(env, folder) {
 
 async function main() {
   const input = await readInput()
-  try { record(input, option('--data')) } catch { /* never in the way of the person's own line */ }
+  // A folder off this computer is never opened (refusedPath): nothing is recorded there, and the person's own line still
+  // runs, as Claude Code runs with that folder. A shell off this computer is never run.
+  const data = option('--data'), bash = option('--bash')
+  if (!refusedPath(data) && !refusedPath(process.env.CLAUDE_CONFIG_DIR?.trim())) {
+    try { record(input, data) } catch { /* never in the way of the person's own line */ }
+  }
   const command = ownCommand()
-  if (!command) process.exit(0)
+  if (!command || refusedPath(bash)) process.exit(0)
   // Through the shell, as Claude Code runs a status line command. No window on Windows, and no `detached`.
-  const bash = option('--bash')
   const child = bash
     ? spawn(asGitBashRunsIt(command), { shell: bash, env: firstOnPath(process.env, dirname(bash)), stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true })
     : spawn(command, { shell: true, stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true })

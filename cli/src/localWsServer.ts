@@ -214,6 +214,29 @@ function appSwarmsFrom(payload: unknown): AppSwarms | null {
   return { active, swarms, tiles }
 }
 
+/**
+ * The window's unread list, checked row by row. This frame is parsed in a file the core loads, so it
+ * reaches the core bounded, not just by the 512 KiB frame: 8 rows, the window's own ceiling (the desktop
+ * sends the dial's eight), and each text cut to 4,096 UTF-16 units, far past what a drawer row shows, so
+ * the dial's words and read matching are unchanged. A cut never splits a surrogate pair.
+ */
+function appUnreadFrom(payload: unknown): UnreadNotification[] {
+  const raw = (payload as Record<string, unknown> | undefined)?.items
+  const items: UnreadNotification[] = []
+  for (const row of Array.isArray(raw) ? raw : []) {
+    const item = row as Record<string, unknown> | null
+    const agentId = item?.agentId
+    const machineId = item?.machineId
+    if (typeof agentId !== 'string' || !agentId || typeof machineId !== 'string') continue
+    let text = typeof item?.text === 'string' ? item.text.slice(0, 4096) : ''
+    if (/[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1)
+    const readToken = notificationReadToken(item?.readToken)
+    items.push({ agentId, machineId, question: item?.question === true, text, ...(readToken ? { readToken } : {}) })
+    if (items.length === 8) break
+  }
+  return items
+}
+
 /** [raw]'s length in bytes, with nothing copied or made: it is read for every message. */
 function rawBytes(raw: RawData): number {
   if (Array.isArray(raw)) { let total = 0; for (const part of raw) total += part.byteLength; return total }
@@ -587,20 +610,7 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
         // that may be busy.
         if (!isBinary && options.onAppUnread) {
           if (parsed?.type === 'app_unread') {
-            const raw = (parsed.payload as Record<string, unknown> | undefined)?.items
-            const items = Array.isArray(raw)
-              ? raw.flatMap((row) => {
-                  const item = row as Record<string, unknown> | null
-                  const agentId = item?.agentId
-                  const machineId = item?.machineId
-                  const text = typeof item?.text === 'string' ? item.text : ''
-                  return typeof agentId === 'string' && agentId && typeof machineId === 'string'
-                    ? [{ agentId, machineId, question: item?.question === true, text,
-                        ...(notificationReadToken(item?.readToken) ? { readToken: notificationReadToken(item?.readToken) } : {}) }]
-                    : []
-                })
-              : []
-            options.onAppUnread(items)
+            options.onAppUnread(appUnreadFrom(parsed.payload))
             return
           }
         }

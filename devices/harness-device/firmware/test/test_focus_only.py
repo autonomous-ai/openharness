@@ -52,7 +52,7 @@ int main(void) {
 }
 '''
 sources = ['character.c', 'character_motion.c', 'character_layout.c', 'focus.c', 'lvgl_fonts.c', 'lvgl_icons.c',
-           'focus_marks.c', 'focus_faces.c', 'pets.c', 'terminal.c', 'fonts.c', '../../pet_store.c', '../../elapsed.c']
+           'focus_marks.c', 'focus_faces.c', 'pets.c', 'pets_xmas.c', 'terminal.c', 'fonts.c', '../../pet_store.c', '../../elapsed.c', '../../dial_clock.c']
 with tempfile.TemporaryDirectory(prefix='harness-focus-only-') as directory:
     out = Path(directory)
     (out / 'test.c').write_text(code)

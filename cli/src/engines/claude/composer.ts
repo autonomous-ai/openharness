@@ -1,6 +1,6 @@
 import type { ComposerState } from '../facets/screen.js'
-import { screenLines, typedToken } from '../kit/composer.js'
-import { claudeWindowsComposer } from '../kit/pane.js'
+import { screenLines } from '../kit/composer.js'
+import { claudeCappedRule, claudePopupOpen, claudeTallDraftBottom, claudeWindowsComposer } from '../kit/pane.js'
 
 /**
  * A row of Claude Code's rule: all `─`, or `─` at both ends with text set in it. After `/rename`, Claude Code sets the
@@ -14,31 +14,36 @@ export function composerState(capture: string): ComposerState {
   const { lines } = screenLines(capture)
   // On Windows its marker can be `>` (kit/pane.ts `claudeWindowsComposer`): a resent message was refused as
   // `prompt_hidden` there (DESKTOP-0TFH0OJ, 2026-10-23).
-  let prompt = Math.max(lines.findLastIndex((line) => /^❯(?:\s|$)/.test(line)), claudeWindowsComposer(lines))
+  const prompt = Math.max(lines.findLastIndex((line) => /^❯(?:\s|$)/.test(line)), claudeWindowsComposer(lines))
   let bottom = lines.findIndex((line, index) => index > prompt && CLAUDE_RULE.test(line.trim()))
-  if (prompt < 1 || !CLAUDE_RULE.test(lines[prompt - 1].trim()) || bottom < 0) {
-    // A draft taller than the pane: Claude Code does not cap the prompt's height outside its fullscreen
-    // renderer (2.1.289 passes `maxVisibleLines` only there), so the box's top rule and its `❯` row
-    // scroll off, and the pane shows the draft's further rows, indented under the `❯`, down to the
-    // bottom rule. Every row above that rule is one of them; a dialog's are indented by one column, the
-    // conversation's start at the edge.
-    bottom = lines.findIndex((line) => CLAUDE_RULE.test(line.trim()))
-    if (bottom < 1 || !lines.slice(0, bottom).every((line) => !line || line.startsWith('  '))) return 'absent'
-    prompt = -1
+  let draft: string[]
+  if (prompt >= 1 && CLAUDE_RULE.test(lines[prompt - 1].trim()) && bottom >= 0) {
+    draft = [lines[prompt].replace(/^[❯>]\s?/, ''), ...lines.slice(prompt + 1, bottom)]
+  } else {
+    // A draft taller than the box: from 2.1.339 Claude Code caps it, its top rule reads `─── ↑ 12 more ───` and the `❯`
+    // row scrolls out of the box, which shows the draft's last rows, indented under the `❯`, down to the bottom rule; a
+    // long `harness send` was typed and its Enter held as `prompt_hidden` (#4815). Only Claude Code's own rule, at the
+    // edge: a row the person typed is indented, a dialog's by one column, the conversation's start at the edge.
+    const top = claudeCappedRule(lines)
+    if (top >= 0) {
+      bottom = lines.findIndex((line, index) => index > top && CLAUDE_RULE.test(line.trim()))
+      draft = lines.slice(top + 1, bottom)
+      if (bottom < 1 || !draft.every((line) => !line || line.startsWith('  '))) return 'absent'
+    } else {
+      // With no such rule, a draft taller than the pane, as before 2.1.339 (2.1.289 passed `maxVisibleLines` only in its
+      // fullscreen renderer), and every row above the bottom rule is one of its. A question taller than the pane in
+      // 2.1.337's fullscreen renderer shows the same rows over its inner rule, its question and `❯` row cut; read as the
+      // box, a message was typed into its free-text row (#4872). So the rule is the box's only over the box's own rows
+      // (blank, its footer, a popup), which such a dialog never leaves; kit/pane.ts finds the box its dialogs are read
+      // under the same way.
+      bottom = claudeTallDraftBottom(lines)
+      if (bottom < 0) return 'absent'
+      draft = lines.slice(0, bottom)
+    }
   }
   const below = lines.slice(bottom + 1)
   // Nothing ruled under the box: a dialog of Claude Code's own is drawn ruled, in its place.
   if (below.some((line) => CLAUDE_RULE.test(line.trim()))) return 'absent'
-  const draft = [prompt < 0 ? '' : lines[prompt].replace(/^[❯>]\s?/, ''), ...lines.slice(prompt + 1, bottom).map((line) => line.trim())].join(' ').trim()
-  const token = typedToken(draft)
-  const rows = below.map((line) => line.trim()).filter(Boolean)
-  if (token.startsWith('/') && rows.some((row) => /^\/[\w:.-]/.test(row))) return 'popup'
-  if (token.startsWith('@')) {
-    const typed = token.slice(1).toLowerCase()
-    // A file or agent suggestion, by what is typed after the `@`; with nothing typed yet, any row but the
-    // footer's own (its mode and its hints).
-    if (rows.some((row) => typed ? row.replace(/^@/, '').toLowerCase().startsWith(typed) : !/^(?:\?|⏵|esc\b)/.test(row))) return 'popup'
-  }
-  return 'ready'
+  return claudePopupOpen(draft, below) ? 'popup' : 'ready'
 }
 

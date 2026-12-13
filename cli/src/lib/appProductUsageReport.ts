@@ -1,5 +1,5 @@
 import { cleanUsageContext, HEALTH_MEASURES, CLI_REPORT_FAILURES } from './productHealthContract.js'
-import { PRODUCT_USAGE_ADD_PHONE_METRICS, PRODUCT_USAGE_ADD_PHONE_PAIRED_METRICS, PRODUCT_USAGE_HACHI_METRICS, PRODUCT_USAGE_PHONE_OFFER_SKIP_METRICS, PRODUCT_USAGE_METRICS, PRODUCT_USAGE_UI_METRICS,
+import { PRODUCT_USAGE_ADD_PHONE_METRICS, PRODUCT_USAGE_ADD_PHONE_PAIRED_METRICS, PRODUCT_USAGE_HACHI_METRICS, PRODUCT_USAGE_LAYOUT_METRICS, PRODUCT_USAGE_PHONE_OFFER_SKIP_METRICS, PRODUCT_USAGE_METRICS, PRODUCT_USAGE_UI_METRICS,
   type ProductUsageReport } from './productUsageContract.js'
 
 // The revision of the names this check forwards is on every answer of its route, the door's own too (core/api.ts
@@ -23,6 +23,7 @@ const desktopMetrics = new Set<string>([
   // The only agent browser name an app files; the rest are the daemon's own.
   'agent_browser_opened',
   ...APP_HACHI_METRICS,
+  ...PRODUCT_USAGE_LAYOUT_METRICS,
   ...HEALTH_MEASURES.map(measure => `health_desktop_${measure}`),
   ...CLI_REPORT_FAILURES.map(reason => `health_desktop_report_failure_${reason}`),
 ])

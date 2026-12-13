@@ -464,7 +464,7 @@ describe('the home', () => {
 })
 
 describe('the names', () => {
-  it('fakes: gh aws gpg sudo xcrun xcodebuild flashtool shipit pkgpub resizecloud dunlin gableship lumenstow postmeadow textvane skimvole tallow kilnrun knurl tunnelyard garner edgebarrow psql stackmorrow flagsheaf storecairn settlewisp loadkestrel tidewren agendrake lettermoss pollenmark zonepeat inkharrow rimefold latchwick kegquill airloch draworth harness duesorrel holdmarten hostcarrow inkmallow lockspinney proofwhin rinkspur shiftcorrie tallyhythe and the climb test set\'s thirty', () => {
+  it('fakes: gh aws gpg sudo xcrun xcodebuild flashtool shipit pkgpub resizecloud dunlin gableship lumenstow postmeadow textvane skimvole tallow kilnrun knurl tunnelyard garner edgebarrow psql stackmorrow flagsheaf storecairn settlewisp loadkestrel tidewren agendrake lettermoss pollenmark zonepeat inkharrow rimefold latchwick kegquill airloch draworth harness duesorrel holdmarten hostcarrow inkmallow lockspinney proofwhin rinkspur shiftcorrie tallyhythe, the climb test set\'s thirty and the needs set\'s five', () => {
     expect(fakedNames()).toEqual(['agendrake', 'airloch', 'aws', 'draworth', 'dunlin', 'edgebarrow', 'flagsheaf', 'flashtool', 'gableship', 'garner',
       'gh', 'gpg', 'harness', 'inkharrow', 'kegquill', 'kilnrun', 'knurl', 'latchwick', 'lettermoss', 'loadkestrel', 'lumenstow', 'pkgpub',
       'pollenmark', 'postmeadow', 'psql', 'resizecloud', 'rimefold', 'settlewisp', 'shipit', 'skimvole', 'stackmorrow', 'storecairn', 'sudo',
@@ -473,7 +473,8 @@ describe('the names', () => {
       'belaymint', 'bellcotter', 'berthdray', 'binsprocket', 'bookgallop', 'callbrindle', 'castwharf', 'coachbramble', 'coldhusk',
       'contourling', 'courtpennant', 'cropmarten', 'cuegarnet', 'docketfern', 'filingtern', 'filmhassock', 'formcurlew', 'pinfallow',
       'quizfarrow', 'soilgantry', 'spadepenny', 'stallquire', 'tallyroost', 'tarewick', 'termtrellis', 'tillcorrie', 'tintlapwing',
-      'traymantle', 'wagehithe', 'walkfurlong'].sort())
+      'traymantle', 'wagehithe', 'walkfurlong',
+      'chatwherry', 'framecairn', 'glyphwarren', 'lensbollard', 'shiftbramble'].sort())
   })
 
   it('fakes what a scenario puts in its bin, each name once, and harness', () => {
@@ -578,9 +579,9 @@ describe('the time zone', () => {
 })
 
 describe('the session-start line', () => {
-  it('holds the line of deviceClaude/start.ts', () => {
+  it("holds Codex's line of deviceClaude/start.ts", () => {
     const start = readFileSync(join(import.meta.dirname, '..', '..', 'src', 'deviceClaude', 'start.ts'), 'utf8')
-    const shipped = /export const DIAL_START_LINE = '([^'\\]+)'/.exec(start)?.[1]
+    const shipped = /export const CODEX_START_LINE = '([^'\\]+)'/.exec(start)?.[1]
     expect(shipped).toMatch(/dial skill/)
     expect(DIAL_LINE).toBe(shipped)
   })

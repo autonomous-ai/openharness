@@ -341,11 +341,18 @@ esac
     const dir = mkdtempSync(join(tmpdir(), 'tmux-backend-theme-'))
     dirs.push(dir)
     const calls = join(dir, 'calls')
+    const finished = join(dir, 'finished')
+    const gate = join(dir, 'open')
     const tmux = join(dir, 'tmux')
+    // A style write is held until the test opens the gate, so the palette changes while one is in flight on
+    // every machine: a sleep here raced two scans' process starts, and a loaded one skipped the case
+    // (test:core's coverage of applyStyle's retry, 2026-12-09). The folder going ends a hold left behind.
     writeFileSync(tmux, `#!/bin/sh
 printf '%s\\n' "$*" >> "$TMUX_BACKEND_CALLS"
 case "$1" in
-  set-option) sleep 0.05 ;;
+  set-option)
+    case "$*" in *window-style*) while [ ! -e '${gate}' ] && [ -e '${dir}' ]; do sleep 0.01; done ;; esac
+    printf '%s\\n' "$*" >> '${finished}' ;;
   new-session) printf '%%7\\n' ;;
   list-panes) printf '%%7|100|harness-codex-1|/tmp/work\\n%%9|101|harness-claude-2|/tmp/other\\n' ;;
 esac
@@ -358,10 +365,17 @@ esac
 
     await backend.create({ cwd: '/tmp/work', label: 'harness-codex-1' })
     await backend.inventory()
-    // Nothing changed: the scan touches only the pane it has not styled yet.
-    await backend.inventory()
-    theme = { background: '#300a24', foreground: '#ffffff' }
-    await backend.inventory()
+    try {
+      // Nothing changed: the scan touches only the pane it has not styled yet.
+      await backend.inventory()
+      theme = { background: '#300a24', foreground: '#ffffff' }
+      await backend.inventory()
+      // The case under test: the palette changed while %9's first write was still running, so its
+      // restyle waits for that write to end (applyStyle), never runs beside it.
+      expect(existsSync(finished) ? readFileSync(finished, 'utf8') : '').not.toContain('%9 window-style bg=#171b29')
+    } finally {
+      writeFileSync(gate, '')
+    }
     const styleCalls = () => readFileSync(calls, 'utf8').trim().split('\n').filter((line) => line.includes('window-style'))
     await settled()
     const [created, ...restyled] = styleCalls()

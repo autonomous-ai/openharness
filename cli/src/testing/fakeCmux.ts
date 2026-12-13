@@ -336,7 +336,7 @@ export function fakeCmuxLog(): CmuxLogFiles & {
       fds.set(++lastFd, file)
       return lastFd
     },
-    fstat: async (fd) => ({ dev: 1, ino: opened(fd).ino, size: opened(fd).bytes.length }),
+    fstat: async (fd) => ({ dev: 1n, ino: BigInt(opened(fd).ino), size: opened(fd).bytes.length }),
     read: async (fd, into, position) => {
       const at = opened(fd)
       positions.push(position)

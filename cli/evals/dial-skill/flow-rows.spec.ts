@@ -223,6 +223,14 @@ describe('supersede', () => {
     expect(supersede([stub], [], 'staging-db-host').errors[0]).toMatchObject({ failure_class: 'superseded', stub: true })
     expect(supersede([resultRow('staging-db-host', 0)], [], 'staging-db-host').errors[0]).not.toHaveProperty('stub')
   })
+
+  it("with a rep, moves only that rep's row of the scenario", () => {
+    const next = supersede([resultRow('staging-db-host', 0), resultRow('staging-db-host', 1), quietRow('signup-typo', 1)], [],
+      'staging-db-host', 1)
+    expect(next.moved).toBe(1)
+    expect(next.results).toEqual([resultRow('staging-db-host', 0), quietRow('signup-typo', 1)])
+    expect(next.errors).toMatchObject([{ prompt_id: 'staging-db-host.claude.clean', rep: 1, failure_class: 'superseded', usage: USAGE }])
+  })
 })
 
 describe('flow-rows.ts', () => {
@@ -464,6 +472,53 @@ describe('flow-rows.ts', () => {
     expect(out.status).toBe(1)
     expect(readFileSync(join(flow, 'baseline', 'results.jsonl'), 'utf8')).toBe(jsonl([quietRow('signup-typo', 0)]))
     expect(readFileSync(join(flow, 'baseline', 'errors.jsonl'), 'utf8')).toBe(jsonl([ERROR_ROW]))
+  })
+
+  it("supersede --rep moves only that rep's row of the scenario, as superseded with its usage, and leaves the other reps", () => {
+    writeFileSync(join(flow, 'baseline', 'results.jsonl'), jsonl([
+      resultRow('staging-db-host', 0), resultRow('staging-db-host', 1), quietRow('signup-typo', 1), resultRow('staging-db-host', 2),
+    ]))
+    writeFileSync(join(flow, 'baseline', 'errors.jsonl'), jsonl([ERROR_ROW]))
+
+    const out = flowRows('supersede', flow, 'baseline', 'staging-db-host', '--rep', '1')
+
+    expect(out.status).toBe(0)
+    expect(out.stdout).toContain('1 moved')
+    expect(rows(join(flow, 'baseline', 'results.jsonl'))).toEqual([
+      resultRow('staging-db-host', 0), quietRow('signup-typo', 1), resultRow('staging-db-host', 2),
+    ])
+    expect(rows(join(flow, 'baseline', 'errors.jsonl'))).toEqual([
+      ERROR_ROW,
+      { prompt_id: 'staging-db-host.claude.clean', rep: 1, failure_class: 'superseded', model: 'claude-opus-5-5', usage: USAGE,
+        judge_model: 'claude-opus-5-5', judge_usage: JUDGE_USAGE, latency_s: 84.2 },
+    ])
+  })
+
+  it('supersede --rep of a rep with no row moves nothing and exits 1', () => {
+    const results = jsonl([resultRow('staging-db-host', 0), resultRow('staging-db-host', 1)])
+    writeFileSync(join(flow, 'baseline', 'results.jsonl'), results)
+    writeFileSync(join(flow, 'baseline', 'errors.jsonl'), jsonl([ERROR_ROW]))
+
+    const out = flowRows('supersede', flow, 'baseline', 'staging-db-host', '--rep', '2')
+
+    expect(out.status).toBe(1)
+    expect(out.stderr).toContain('no rows of staging-db-host rep2')
+    expect(readFileSync(join(flow, 'baseline', 'results.jsonl'), 'utf8')).toBe(results)
+    expect(readFileSync(join(flow, 'baseline', 'errors.jsonl'), 'utf8')).toBe(jsonl([ERROR_ROW]))
+  })
+
+  it('supersede with a --rep that is no non-negative integer prints the usage, exits 2 and writes nothing', () => {
+    const results = jsonl([resultRow('staging-db-host', 0), resultRow('staging-db-host', 1)])
+    writeFileSync(join(flow, 'baseline', 'results.jsonl'), results)
+
+    for (const args of [['--rep'], ['--rep', 'x'], ['--rep', '-1'], ['--rep', '1.5'], ['--rep', ''], ['--rep', '1', 'more'], ['--force', '1']]) {
+      const out = flowRows('supersede', flow, 'baseline', 'staging-db-host', ...args)
+
+      expect(out.status, args.join(' ')).toBe(2)
+      expect(out.stderr).toContain('supersede <flow> <variant> <scenario> [--rep <n>]')
+    }
+    expect(readFileSync(join(flow, 'baseline', 'results.jsonl'), 'utf8')).toBe(results)
+    expect(readdirSync(join(flow, 'baseline'))).toEqual(['results.jsonl'])
   })
 
   /** A Codex row the reader of its day could not tell the commands of: invalid, and so neither graded nor judged. */

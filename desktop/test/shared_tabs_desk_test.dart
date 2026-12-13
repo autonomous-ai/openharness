@@ -25,6 +25,7 @@ import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/desk_api.dart' show applyBackendDeskOps;
 import 'swarm_state_test.dart' show MemoryStore;
 
 /// A shared tab id, as the daemon mints them (`roster.ts`: 24 hex).
@@ -91,18 +92,10 @@ class _Api extends ApiClient {
       }
     }
     board.batches.add(ops);
-    var tabs = board.doc.tabs;
-    for (final op in ops) {
-      // The backend holds 9 harnesses a tab (`DESK_MAX_PANES`).
-      if (op['op'] == 'pane.add' &&
-          (tabs.where((t) => t.id == op['tabId']).firstOrNull?.panes.length ??
-                  0) >=
-              9) {
-        continue;
-      }
-      tabs = applyDeskOps(tabs, [op]);
-    }
-    board.doc = DeskDoc(revision: board.doc.revision + 1, tabs: tabs);
+    board.doc = DeskDoc(
+      revision: board.doc.revision + 1,
+      tabs: applyBackendDeskOps(board.doc.tabs, ops),
+    );
     return board.json();
   }
 
@@ -692,17 +685,18 @@ void main() {
       expect(store.values['shared_tabs.placed.alice'], isNotNull);
     });
 
-    test('a member tab takes the desk\'s 9; the 10th waits, unrecorded, and is placed when room frees', () async {
+    test('a member tab takes the desk\'s 20; the 21st waits, unrecorded, and is placed when room frees', () async {
       final desk = _Desk();
       final store = MemoryStore();
-      final ten = [for (var i = 1; i <= 10; i++) 'ma/a$i'];
-      final daemon = _Daemon(_shares(foreign: ten));
+      const last = deskMaxPanes + 1;
+      final all = [for (var i = 1; i <= last; i++) 'ma/a$i'];
+      final daemon = _Daemon(_shares(foreign: all));
       final app = _app(_Api(desk), daemon, store: store);
       addTearDown(app.dispose);
       _addAliceMachine(
         app,
         agents: [
-          for (var i = 1; i <= 10; i++)
+          for (var i = 1; i <= last; i++)
             Agent(
               id: 'a$i',
               name: 'Harness a$i',
@@ -713,17 +707,17 @@ void main() {
       );
       await app.deskStartForTest();
       await _settle();
-      expect(desk.tab(_deskTab)!.panes, hasLength(9));
+      expect(desk.tab(_deskTab)!.panes, hasLength(20));
       expect(
         desk.tab(_deskTab)!.panes.map((p) => p.key),
-        isNot(contains(_key('ma', 'a10'))),
+        isNot(contains(_key('ma', 'a$last'))),
       );
       final placed = jsonDecode(store.values[_placedKey]!)[_tab] as List;
-      expect(placed, hasLength(9));
-      expect(placed, isNot(contains(_key('ma', 'a10'))));
+      expect(placed, hasLength(20));
+      expect(placed, isNot(contains(_key('ma', 'a$last'))));
 
       // a1 leaves the roster and its pane leaves the desk (another window).
-      daemon.shares = _shares(foreign: ten.skip(1).toList());
+      daemon.shares = _shares(foreign: all.skip(1).toList());
       desk.doc = DeskDoc(
         revision: desk.doc.revision + 1,
         tabs: [
@@ -743,14 +737,14 @@ void main() {
       await app.sharedTabs.refresh();
       await app.deskFetchForTest();
       await _settle();
-      expect(desk.tab(_deskTab)!.panes, hasLength(9));
+      expect(desk.tab(_deskTab)!.panes, hasLength(20));
       expect(
         desk.tab(_deskTab)!.panes.map((p) => p.key),
-        contains(_key('ma', 'a10')),
+        contains(_key('ma', 'a$last')),
       );
       expect(
         jsonDecode(store.values[_placedKey]!)[_tab] as List,
-        contains(_key('ma', 'a10')),
+        contains(_key('ma', 'a$last')),
       );
     });
 

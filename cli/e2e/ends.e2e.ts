@@ -3,11 +3,12 @@
  * its task (and that intent cancelled, or carried across a daemon restart, whether the turn ends while
  * the daemon is stopped or another begins meanwhile), and purged with its history — and the search
  * that finds a conversation until it is purged. A close never takes a turn that is still working unless
- * it was asked to; a purge leaves nothing of the conversation behind.
+ * it was asked to; a purge leaves nothing of the conversation behind, but a transcript it cannot prove, which it
+ * keeps untouched and names, and the harness still leaves.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import * as zlib from 'node:zlib'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
@@ -381,16 +382,6 @@ describe('how an agent\'s life ends', () => {
     const forged = await client.request('agent_purge', { agentId: agent.id, sessionId: agent.sessionId, createdAt, mode: 'delete', reviewId: 'not-a-review' }, 60_000)
     expect(forged.error).toBe('DELETE_REFUSED')
     expect((await row(client, agent.id))?.status).toBe('active')
-    // A location is not authority to delete it. Hold this exact unexpired confirmation while
-    // its native header is incomplete; restoring the same file permits the reviewed retry.
-    const transcript = files[0], original = readFileSync(transcript, 'utf8')
-    writeFileSync(transcript, '{')
-    const held = await client.request('agent_purge', { agentId: agent.id, sessionId: agent.sessionId, createdAt, mode: 'delete', reviewId: review.reviewId }, 60_000)
-    expect(held, JSON.stringify(held)).toMatchObject({ error: 'IDENTITY_UNAVAILABLE', retryable: true, stopped: false })
-    expect(held.detail).toEqual(expect.any(String))
-    expect((await row(client, agent.id))?.status).toBe('active')
-    expect(readFileSync(transcript, 'utf8')).toBe('{')
-    writeFileSync(transcript, original)
     const deleted = await client.request('agent_purge', { agentId: agent.id, sessionId: agent.sessionId, createdAt, mode: 'delete', reviewId: review.reviewId }, 90_000)
     expect(deleted, JSON.stringify(deleted)).toMatchObject({ deleted: true, sessionDeleted: true })
     for (const file of files) expect(existsSync(file), file).toBe(false)
@@ -400,6 +391,62 @@ describe('how an agent\'s life ends', () => {
       const found = await client.request('session_search', { query: word }, 30_000)
       return JSON.stringify(found).includes(agent.sessionId) ? null : found
     }, 30_000, 1_000)
+    client.close()
+  })
+
+  // A delete takes the harness out of Harness whatever its proofs say; the engine's conversation goes only on a proof
+  // made at the review and again before the erase (#4901). A transcript changed in between is kept as it is.
+  it.each(engines)('%s: a transcript changed after the review is kept untouched, and the harness still leaves', async (engine) => {
+    const d = await fresh()
+    const client = await LocalClient.connect(d)
+    const agent = await create(d, client, engine, `purge-changed-${engine}`)
+    const word = `walrus${engine}`
+    await turn(client, agent.id, `remember the ${word}`)
+    await until('search to find the conversation', async () => {
+      const found = await client.request('session_search', { query: word }, 30_000)
+      return JSON.stringify(found).includes(agent.sessionId) ? found : null
+    }, 60_000, 1_000)
+    // Stopped first: a running harness's stop reads the transcript's opening too, and a delete whose stop cannot is
+    // refused with nothing deleted (#4901). Here only the proof sees the change.
+    expect((await client.request('agent_delete', { agentId: agent.id }, 60_000)).error).toBeUndefined()
+    await stopped(client, agent.id)
+    const [transcript] = transcriptsOf(d, agent.sessionId)
+    expect(transcript).toBeTruthy()
+    const createdAt = Date.parse(agent.createdAt)
+    const review = await client.request('agent_purge', { agentId: agent.id, sessionId: agent.sessionId, createdAt, mode: 'inspect' }, 60_000)
+    expect(review.error, JSON.stringify(review)).toBeUndefined()
+    writeFileSync(transcript, '{')
+    const deleted = await client.request('agent_purge', { agentId: agent.id, sessionId: agent.sessionId, createdAt, mode: 'delete', reviewId: review.reviewId }, 90_000)
+    expect(deleted, JSON.stringify(deleted)).toMatchObject({ deleted: true, sessionDeleted: true })
+    expect(deleted.kept, JSON.stringify(deleted)).toEqual([{ what: 'engine-store', reason: expect.stringContaining(transcript) }])
+    expect(readFileSync(transcript, 'utf8')).toBe('{')
+    await until('the agent to be gone', async () => !(await row(client, agent.id)) || null, 30_000, 500)
+    await until('search to forget it', async () => {
+      const found = await client.request('session_search', { query: word }, 30_000)
+      return JSON.stringify(found).includes(agent.sessionId) ? null : found
+    }, 30_000, 1_000)
+    client.close()
+  })
+
+  // 102 stopped Claude Code harnesses could never be deleted once Claude Code had removed their project folders (#4901):
+  // a transcript whose folder is gone is proven absent from the nearest folder that is there.
+  it('claude: a stopped harness whose project folder is gone is deleted', async () => {
+    const d = await fresh()
+    const client = await LocalClient.connect(d)
+    const agent = await create(d, client, 'claude', 'purge-gone-folder')
+    await turn(client, agent.id, 'a turn before the folder goes')
+    expect((await client.request('agent_delete', { agentId: agent.id }, 60_000)).error).toBeUndefined()
+    await stopped(client, agent.id)
+    const [transcript] = transcriptsOf(d, agent.sessionId)
+    expect(transcript).toBeTruthy()
+    rmSync(dirname(transcript), { recursive: true })
+    const createdAt = Date.parse(agent.createdAt)
+    const review = await client.request('agent_purge', { agentId: agent.id, sessionId: agent.sessionId, createdAt, mode: 'inspect' }, 60_000)
+    expect(review.error, JSON.stringify(review)).toBeUndefined()
+    const deleted = await client.request('agent_purge', { agentId: agent.id, sessionId: agent.sessionId, createdAt, mode: 'delete', reviewId: review.reviewId }, 90_000)
+    expect(deleted, JSON.stringify(deleted)).toMatchObject({ deleted: true, sessionDeleted: true })
+    expect(deleted.kept, JSON.stringify(deleted)).toBeUndefined()
+    await until('the agent to be gone', async () => !(await row(client, agent.id)) || null, 30_000, 500)
     client.close()
   })
 })

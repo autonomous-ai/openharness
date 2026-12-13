@@ -61,7 +61,7 @@ class Release:
             data = f"{name} bytes".encode()
             (self.folder / name).write_bytes(data)
             (self.folder / f"{name}.sha256").write_text(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
-        (tools / "minisign").write_text(f"#!{sys.executable}\nMINISIG = {MINISIG!r}\n" + MINISIGN)
+        (tools / "minisign").write_text(f"#!{sys.executable} -I\nMINISIG = {MINISIG!r}\n" + MINISIGN)
         (tools / "minisign").chmod(0o755)
         for tool in TOOLS:
             real = shutil.which(tool)

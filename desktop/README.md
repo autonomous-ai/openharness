@@ -346,7 +346,7 @@ This requires the companion CLI support for `agent_create.codexHome`. Older CLIs
 show update guidance and keep default launches available; Desktop refuses an
 explicit profile when support is missing rather than silently using another login.
 
-## Local and production terminal E2E
+## Local terminal E2E
 
 The terminal E2E scripts exercise this desktop client together with source
 checkouts of the Harness backend and CLI. The CLI is this repo's own `cli/`;
@@ -368,11 +368,7 @@ this repo's root, i.e. `desktop/..`).
 ```bash
 bash scripts/start-terminal-local-manual.sh
 bash scripts/test-terminal-local-e2e.sh
-PROD_TERMINAL_E2E=1 ... bash scripts/test-terminal-prod-e2e.sh
 ```
-
-The production script deliberately requires release, deployment, machine, and
-commit evidence before it sends terminal traffic to production.
 
 ## Autonomous device pairing
 

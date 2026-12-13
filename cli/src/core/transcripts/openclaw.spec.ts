@@ -17,6 +17,7 @@ import type { RegisteredSession } from '../../lib/registry.js'
 import { SessionInputController } from '../../lib/sessionInput.js'
 import { TranscriptPager } from '../../lib/transcriptPages.js'
 import { readInlineScreen } from '../../testing/inlineScreen.js'
+import { fixtureStore } from '../../testing/fixtureStore.js'
 import { inlineSubmission } from '../../testing/inlineSubmission.js'
 import { createAttach, type AttachDeps } from './attach.js'
 import { createHistory } from './history.js'
@@ -58,13 +59,9 @@ afterEach(async () => {
 /** A store from the schema and one scenario (with none, the schema alone, as before the Gateway wrote any session), with a
  *  writer handle the test changes it through, as the Gateway would. */
 function store(scenario?: string): { path: string; db: DatabaseLike } {
-  const Database = builtinSqlite()
-  if (!Database) throw new Error('these specs need node:sqlite')
   const path = join(dir, 'openclaw-agent.sqlite')
-  const db = new Database(path, { readOnly: false })
+  const db = fixtureStore(path, fixture('schema'), ...scenario ? [fixture(scenario)] : [])
   open.push(db)
-  db.exec(fixture('schema'))
-  if (scenario) db.exec(fixture(scenario))
   return { path, db }
 }
 

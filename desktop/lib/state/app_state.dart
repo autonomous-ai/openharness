@@ -52,7 +52,6 @@ import '../agent_messages/shared_tab_placement.dart';
 import '../agent_messages/shared_tabs.dart';
 import '../agent_messages/shared_tabs_model.dart';
 import '../agent_messages/tab_activity.dart';
-import '../agent_messages/tab_settings.dart';
 import '../api/api_client.dart';
 import '../viewer/sign_in_browser.dart';
 import '../viewer/direct_link.dart';
@@ -143,12 +142,14 @@ import '../ws/local_daemon_transport.dart';
 import '../ws/ws_pool.dart';
 import 'pane_preset.dart';
 import 'pane_arrangement.dart';
+import 'pane_list.dart';
 import 'pending_question.dart';
 import 'search_when.dart';
 import 'session_content_search.dart';
 import 'session_preview.dart';
 import 'session_tail.dart';
 import 'window_names.dart';
+import 'workspace_status.dart' show workspaceTabNames;
 import '../shared/theme/appearance_prefs_store.dart';
 import '../usage/models_menu_controller.dart';
 import '../usage/remote_usage.dart';
@@ -744,6 +745,21 @@ enum AttachIntent { person, automatic }
 /// select there, or the first phone or app.
 typedef MachinesRequest = ({String? devicePub, bool phones});
 
+/// Delete Harness's answer ([AppNotifier.purgeAgent]): [error] when nothing was
+/// deleted; otherwise [kept] says, in the daemon's words, what stayed.
+typedef PurgeOutcome = ({String? error, List<String> kept});
+
+/// The daemon's `kept[].reason`s: at most three, each a non-empty string, so a
+/// reply of another shape still counts as deleted and never shows a raw map.
+List<String> _keptReasons(Object? kept) => kept is List
+    ? kept
+          .map((entry) => entry is Map ? entry['reason'] : null)
+          .whereType<String>()
+          .where((reason) => reason.isNotEmpty)
+          .take(3)
+          .toList()
+    : const [];
+
 class AppNotifier extends ChangeNotifier {
   final AuthSession session;
 
@@ -1012,6 +1028,13 @@ class AppNotifier extends ChangeNotifier {
   final void Function(int code) _exitApp;
   @visibleForTesting
   final WsConn Function(String machineId)? connectionForTest;
+
+  /// A loopback daemon fixture stands in for the Windows pipe under test
+  /// ([WsConn.allowLocalTcpFixture]) on the connection a guest's shared
+  /// pane opens itself, wherever the pane is drawn: alone or in the grid.
+  /// Read by that pane, so not `@visibleForTesting`; [WsConn] honours it
+  /// only under test.
+  bool allowLocalTcpFixtureForTest = false;
   final Map<String, Timer> _turnActivityWatchdogs = {};
 
   /// What each machine's daemon last said the account's grids serve — the one list the pane
@@ -1661,6 +1684,11 @@ class AppNotifier extends ChangeNotifier {
   Future<void> deskFetchForTest() => _deskFetch();
   @visibleForTesting
   Future<void> deskFlushForTest() => _deskFlush();
+
+  /// A write's body bound in place of [deskWriteMaxBytes], so a test sizes
+  /// writes without building megabytes of ops.
+  @visibleForTesting
+  int? deskWriteMaxBytesForTest;
   @visibleForTesting
   void persistLayoutForTest() => _persistLayout();
   String _activeSwarmId = 'swarm-1';
@@ -1709,7 +1737,7 @@ class AppNotifier extends ChangeNotifier {
     if (entry is! ClosedAgent) return false;
     final target = swarms.where((s) => s.id == entry.swarmId).firstOrNull;
     return target == null ||
-        target.panes.length < maxPanes ||
+        harnessRoom(target) > 0 ||
         target.panes.any(
           (p) => p.machineId == entry.machineId && p.agentId == entry.agentId,
         );
@@ -1719,7 +1747,12 @@ class AppNotifier extends ChangeNotifier {
     if (_disposed) return false;
     if (saved.kind == 'devices' && !devicesEnabled) return false;
     final target = swarms.where((swarm) => swarm.id == saved.id).firstOrNull;
-    if (target == null) return true;
+    // A new tab takes what the desk keeps of it: past that, the rest would be
+    // gone at the desk's next reply.
+    if (target == null) {
+      return saved.panes.where((pane) => pane.agentId != null).length <=
+          harnessRoom(null);
+    }
     final present = {
       for (final pane in target.panes) (pane.machineId, pane.agentId),
     };
@@ -1728,7 +1761,10 @@ class AppNotifier extends ChangeNotifier {
         if (!present.contains((pane.machineId, pane.agentId)))
           (pane.machineId, pane.agentId),
     };
-    return target.panes.length + missing.length <= maxPanes;
+    // Every view must fit, its harnesses within what the desk keeps too: a
+    // partial reopen would leave the rest with no way back.
+    return target.panes.length + missing.length <= maxPanes &&
+        missing.where((pane) => pane.$2 != null).length <= harnessRoom(target);
   }
 
   void _rememberClosed(ClosedWork entry) {
@@ -1782,6 +1818,8 @@ class AppNotifier extends ChangeNotifier {
     // the daemons file it under (R1).
     logTabsOf: (deskTabId) => sharedTabs.agentMessagesTabIds(deskTabId),
     deskTabOf: deskTabIdForMessages,
+    // A message between tabs names the other end's tab as the tab strip does.
+    tabNames: () => workspaceTabNames(this),
   );
 
   /// Tabs shared with other accounts, as this computer's daemon holds them
@@ -1984,13 +2022,11 @@ class AppNotifier extends ChangeNotifier {
           machine != null &&
           machine.agents.any((agent) => agent.id == add.agentId);
       final target = swarms.where((s) => s.id == add.deskTabId).firstOrNull;
-      // The desk holds 9 harnesses a tab (`DESK_MAX_PANES`); the rest of a
+      // The desk holds [deskMaxPanes] harnesses a tab; the rest of a
       // shared tab is listed under People. Counted as [assignAgentToPane]
       // counts, so placement asks only for what it takes, and never sets an
       // error nobody asked for (final review of 1c, M1).
-      final full =
-          target != null &&
-          (deskTabFull(target) || target.panes.length >= maxPanes);
+      final full = target != null && harnessRoom(target) == 0;
       if (!known || target == null || full) {
         // Not placed, so not seen: tried again at the next inventory change
         // (or roster read), once the grant has reached this window or a pane
@@ -2043,15 +2079,36 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// Whether a shared desk tab holds all the harnesses the desk keeps a tab
-  /// (`DESK_MAX_PANES`, [PaneLayoutStore.maxPanes]). The desk counts harness
-  /// panes only (a viewer or an empty tile is not on it), so placement, a
-  /// person's add and a move all count the same way (final review of 1c, M1).
-  /// An unshared tab is held to [maxPanes] alone, as before.
+  /// Whether the desk keeps [swarm]'s harnesses: a shared tab, or any tab the
+  /// desk tracks while this window has joined it. The desk drops a
+  /// `pane.add` past [deskMaxPanes] without a word, so such a tab is held to
+  /// that here. Signed out, a tab is held to [maxPanes] alone.
+  bool _deskHolds(Swarm swarm) =>
+      sharedTabs.isShared(swarm.id) || (_desk.enabled && _deskTracks(swarm));
+
+  /// Whether a tab the desk keeps holds all the harnesses the desk keeps a
+  /// tab ([deskMaxPanes]). The desk counts harness panes only (a viewer or an
+  /// empty tile is not on it), so placement, a person's add and a move all
+  /// count the same way (final review of 1c, M1).
   bool deskTabFull(Swarm swarm) =>
-      sharedTabs.isShared(swarm.id) &&
-      swarm.panes.where((p) => p.agentId != null).length >=
-          PaneLayoutStore.maxPanes;
+      _deskHolds(swarm) &&
+      swarm.panes.where((p) => p.agentId != null).length >= deskMaxPanes;
+
+  /// How many more harnesses [tab] takes: its tiles up to [maxPanes] and,
+  /// where the desk keeps it, its harnesses up to [deskMaxPanes]. A new tab
+  /// ([tab] null) takes [deskMaxPanes] while the desk is joined. Every path
+  /// that places a harness asks this, so none places one the desk would drop.
+  int harnessRoom(Swarm? tab) {
+    if (tab == null) return _desk.enabled ? deskMaxPanes : maxPanes;
+    final tiles = maxPanes - tab.panes.length;
+    final room = _deskHolds(tab)
+        ? min(
+            tiles,
+            deskMaxPanes - tab.panes.where((p) => p.agentId != null).length,
+          )
+        : tiles;
+    return room < 0 ? 0 : room;
+  }
 
   static bool _sameSeen(
     Map<String, Set<String>> a,
@@ -2203,11 +2260,10 @@ class AppNotifier extends ChangeNotifier {
   bool get agentMessagesOn =>
       experimentalFeatures.enabled(ExperimentalFeature.agentMessages);
 
-  /// Whether [tabId] offers what came with Tab Activity: the sidebar, Make
-  /// Leader and the Leader chip, and an unshared tab's People and Tasks. The
-  /// account's switch must be on, beside the support [agentMessagesOffered]
-  /// checks: support alone showed all of it to every account with the switch
-  /// off, the default (final review I1).
+  /// Whether [tabId] offers what came with Tab Activity: the sidebar, and an
+  /// unshared tab's People and Tasks. The account's switch must be on, beside
+  /// the support [agentMessagesOffered] checks: support alone showed all of it
+  /// to every account with the switch off, the default (final review I1).
   bool tabActivityOffered(String tabId) =>
       agentMessagesOn && agentMessagesOffered(tabId);
 
@@ -2244,33 +2300,39 @@ class AppNotifier extends ChangeNotifier {
         expected: _agentMessageMembers(tabId),
       );
 
-  /// The desk tabs with two or more of the owner's harnesses — the fewest
-  /// that can message each other — each with its connected machines other
-  /// than this computer: their daemons' `messages_changed` reaches only their
-  /// own computer's windows, so [agentMessagesRemote] asks them instead. In a
-  /// browser every machine is another computer. No tab has a switch to wait
-  /// for: a computer whose account has messaging off just answers with nothing
-  /// new.
+  /// Once the account's desk tabs hold two or more of the owner's harnesses —
+  /// the fewest that can message each other, in one tab or across tabs —
+  /// each desk tab with its connected machines other than this computer that
+  /// have a harness in it: their daemons' `messages_changed` reaches only
+  /// their own computer's windows, so [agentMessagesRemote] asks them
+  /// instead. In a browser every machine is another computer. No tab has a
+  /// switch to wait for: a computer whose account has messaging off just
+  /// answers with nothing new.
   List<AgentMessagesRemoteTab> agentMessagesRemoteTabs() {
     final local = localMachineState?.machine.machineId;
-    return [
+    final tabs = [
       for (final swarm in swarms)
-        if (agentMessagesOffered(swarm.id) && _messagingHarnesses(swarm) >= 2)
-          if ([
-                for (final id in agentMessageMachines(swarm.id))
-                  if (id != local) id,
-              ]
-              case final remote when remote.isNotEmpty)
-            (tabId: swarm.id, machineIds: remote),
+        if (agentMessagesOffered(swarm.id)) swarm,
+    ];
+    if (_messagingHarnesses(tabs) < 2) return const [];
+    return [
+      for (final swarm in tabs)
+        if ([
+              for (final id in agentMessageMachines(swarm.id))
+                if (id != local) id,
+            ]
+            case final remote when remote.isNotEmpty)
+          (tabId: swarm.id, machineIds: remote),
     ];
   }
 
-  /// How many of the owner's harnesses [swarm] holds, each once.
-  int _messagingHarnesses(Swarm swarm) => {
-    for (final pane in swarm.panes)
-      if (pane.agentId case final agentId?
-          when machineStates[pane.machineId]?.belongsToOtherAccount != true)
-        agentMessageKey(pane.machineId, agentId),
+  /// How many of the owner's harnesses [tabs] hold, each once.
+  int _messagingHarnesses(Iterable<Swarm> tabs) => {
+    for (final swarm in tabs)
+      for (final pane in swarm.panes)
+        if (pane.agentId case final agentId?
+            when machineStates[pane.machineId]?.belongsToOtherAccount != true)
+          agentMessageKey(pane.machineId, agentId),
   }.length;
 
   /// Polls [agentMessagesRemoteTabs] while the window is in front; the
@@ -3087,7 +3149,12 @@ class AppNotifier extends ChangeNotifier {
       // asking for its terminal, and the sweep above cannot do it — a watcher
       // is a live stream, so `_paneNeedsAttach` leaves it alone on purpose.
       for (final pane in panes) {
-        if (pane.session?.watching != true) continue;
+        final session = pane.session;
+        if (session == null || !session.watching) continue;
+        // A guest typing into a shared harness keeps it until a person here
+        // takes that pane itself, by Take control or a click in it (#5082):
+        // arriving at the tab is not aimed at it.
+        if (session.heldByGuest) continue;
         if (!_canAttachPane(pane)) continue;
         unawaited(_reattachPane(pane, intent: AttachIntent.person));
       }
@@ -3971,41 +4038,87 @@ class AppNotifier extends ChangeNotifier {
   /// The chosen shape for a grid of this size, or the shipped one.
   Map<int, PanePreset> get panePresets => activeSwarm.presets;
 
+  /// A tab in List is List at every count, past the [deskMaxPanes] it stores
+  /// `list` for too (20 harnesses and a viewer).
   PanePreset? presetFor(int paneCount) =>
-      panePresets[paneCount] ?? PanePreset.defaultFor(paneCount);
+      activeSwarm.inList && PanePreset.list.supportsCount(paneCount)
+      ? PanePreset.list
+      : panePresets[paneCount] ?? PanePreset.defaultFor(paneCount);
 
   /// Choosing a preset also resets custom sizes for that pane count. Selecting
   /// the current preset in Command-S is the quick way back to its proportions.
   void setPreset(int paneCount, PanePreset preset) {
     if (!preset.supportsCount(paneCount)) return;
-    final resized = activeSwarm.paneSizes.keys.any(
+    final tab = activeSwarm;
+    if (preset == PanePreset.list && !tab.inList) {
+      _enterList(paneCount);
+      return;
+    }
+    // A grid card leaves List for every count at once, and is always saved:
+    // the default shape may be the one chosen, and then nothing else changed.
+    final leavingList = preset != PanePreset.list && tab.inList;
+    if (leavingList) tab.presets.removeWhere((_, p) => p == PanePreset.list);
+    final resized = tab.paneSizes.keys.any(
       (key) => key.startsWith('$paneCount:'),
     );
     _paneLayoutRequest++;
-    if (presetFor(paneCount) == preset && !resized) {
+    if (!leavingList && presetFor(paneCount) == preset && !resized) {
       notifyListeners();
       return;
     }
-    panePresets[paneCount] = preset;
-    activeSwarm.paneSizes.removeWhere(
-      (key, _) => key.startsWith('$paneCount:'),
-    );
-    activeSwarm.arranged = null;
-    activeSwarm.arrangedKey = null;
+    // List is already written for every count it stores.
+    if (!tab.inList) tab.presets[paneCount] = preset;
+    tab.paneSizes.removeWhere((key, _) => key.startsWith('$paneCount:'));
+    tab.arranged = null;
+    tab.arrangedKey = null;
     notifyListeners();
     _persistLayout();
   }
 
+  /// List, chosen from a grid: the panes take the order the grid showed them
+  /// in, once, so the rows read as the grid did — and that is the one order,
+  /// synced as any reorder. Every other count's shape goes back to its
+  /// default: `list` is written for all of them, in one `tab.layout`.
+  void _enterList(int paneCount) {
+    final tab = activeSwarm;
+    final ordered = tab.panesInReadingOrder;
+    tab.panes
+      ..clear()
+      ..addAll(ordered);
+    _pinWhereTheyAre();
+    tab.presets
+      ..clear()
+      ..addAll({for (var n = 2; n <= deskMaxPanes; n++) n: PanePreset.list});
+    tab.paneSizes.removeWhere((key, _) => key.startsWith('$paneCount:'));
+    tab.arranged = null;
+    tab.arrangedKey = null;
+    _paneLayoutRequest++;
+    notifyListeners();
+    _persistLayout();
+  }
+
+  /// Whether the active tab draws as List ([paneListShownIn]).
+  bool get paneListShown => paneListShownIn(activeSwarm);
+
+  /// The row the active tab's List shows ([paneListSelectedIn]).
+  TerminalPane? get paneListSelected => paneListSelectedIn(activeSwarm);
+
   int _paneResizeRequest = 0;
   int get paneResizeRequest => _paneResizeRequest;
   void beginPaneResize() {
-    if (panes.length < 2 || zoomedPaneId != null) return;
+    // List draws one pane on the right: no divider to drag (#5144).
+    if (panes.length < 2 || zoomedPaneId != null || paneListShown) return;
     _paneResizeRequest++;
     notifyListeners();
   }
 
   PaneSplitRequest? preparePaneSplit(PaneResizeAxis axis, {int? paneId}) {
-    if (zoomedPaneId != null || panes.length >= maxPanes) return null;
+    // Two terminals side by side is not List's (#5144), as it is not zoom's.
+    if (zoomedPaneId != null ||
+        paneListShown ||
+        harnessRoom(activeSwarm) == 0) {
+      return null;
+    }
     final targetId = paneId ?? focusedPaneId;
     final before = activeSwarm.arranged;
     final minimum = activeSwarm.arrangedMinimum;
@@ -5080,10 +5193,27 @@ class AppNotifier extends ChangeNotifier {
   /// on screen is sent once and a repeat is not. Forgotten on (re)connect: a new daemon has no list.
   final Map<String, String> _announcedVisible = {};
 
+  /// The panes of [tab] drawn when it is in front: the zoomed one alone, List's selected row with
+  /// the viewers it owns (#5144), else every pane. A pane left out is offstage, so the daemon's
+  /// `visibleAgents` and this window's alerts both treat it as on a background tab.
+  List<TerminalPane> _panesOnScreen(Swarm tab) {
+    final zoom = tab.zoomedPaneId;
+    if (zoom != null) {
+      return [
+        for (final pane in tab.panes)
+          if (pane.id == zoom) pane,
+      ];
+    }
+    if (paneListShownIn(tab)) {
+      return paneListGroup(tab.panes, paneListSelectedIn(tab)!);
+    }
+    return tab.panes;
+  }
+
   /// The agents on [machineId] whose tiles a person can see in this window right now: the active
-  /// tab's mounted, non-`Offstage` tiles (the zoomed one alone while zoomed), and none while the
-  /// window is minimized or hidden to the tray. A window that is merely behind another app still
-  /// shows its tiles, so it still lists them; only hidden/paused/detached empty the list.
+  /// tab's mounted, non-`Offstage` tiles ([_panesOnScreen]), and none while the window is
+  /// minimized or hidden to the tray. A window that is merely behind another app still shows its
+  /// tiles, so it still lists them; only hidden/paused/detached empty the list.
   List<String> visibleAgentIds(String machineId) {
     switch (lifecycle()) {
       case AppLifecycleState.hidden:
@@ -5098,10 +5228,8 @@ class AppNotifier extends ChangeNotifier {
     final tab = activeSwarm;
     if (tab.isStore || tab.isOrchestrator) return const [];
     return [
-      for (final pane in tab.panes)
-        if (pane.machineId == machineId &&
-            (tab.zoomedPaneId == null || pane.id == tab.zoomedPaneId))
-          ?pane.agentId,
+      for (final pane in _panesOnScreen(tab))
+        if (pane.machineId == machineId) ?pane.agentId,
     ];
   }
 
@@ -9961,6 +10089,15 @@ class AppNotifier extends ChangeNotifier {
     await _rereadMachinesInBackground(pushed: false);
   }
 
+  /// A shared pane's own daemon read its share again on the owner's word, and
+  /// it is Can control now (#5035): the shares are read at once, so the pane
+  /// reopens as write. The account's notice would come too, but this
+  /// computer's daemon spreads it over 10 s, and [machinesPushCollapse] after.
+  void sharedHarnessChanged() {
+    api.sharesChanged();
+    unawaited(_rereadMachinesInBackground(pushed: true));
+  }
+
   /// Re-read the machine list because something other than the person asked:
   /// a `machines_changed` push, or the safety-net timer.
   ///
@@ -10556,6 +10693,16 @@ class AppNotifier extends ChangeNotifier {
   final StreamController<NewDeviceNotice> _deviceJoins =
       StreamController<NewDeviceNotice>.broadcast();
   Stream<NewDeviceNotice> get deviceJoins => _deviceJoins.stream;
+
+  /// Each desk write the backend refused for good ([_deskDropRefused]), at most one a minute: the
+  /// workspace says a tab change did not sync. Broadcast: with nobody listening, it is dropped,
+  /// like [deviceJoins].
+  final StreamController<void> _deskWriteRefusals =
+      StreamController<void>.broadcast();
+  Stream<void> get deskWriteRefusals => _deskWriteRefusals.stream;
+
+  /// When [deskWriteRefusals] last said so.
+  DateTime? _deskRefusalSaid;
 
   /// Devices taken out of the account by another device, not yet dismissed. Not persisted: the
   /// history is the durable record.
@@ -13770,7 +13917,8 @@ class AppNotifier extends ChangeNotifier {
   /// on screen at once, and the one holding the cursor is not the only one being
   /// watched — a turn finishing in the pane beside it is visible the moment it
   /// happens. The harnesses on other tabs are the ones nobody can see, and those
-  /// are what a notification is for.
+  /// are what a notification is for. So are the panes a zoom or List hides on
+  /// this tab ([_panesOnScreen]): they are drawn nowhere either.
   ///
   /// The window has to be in front as well. Every pane keeps its place on the
   /// tab while the app sits behind a browser, and treating that as "being
@@ -13793,10 +13941,9 @@ class AppNotifier extends ChangeNotifier {
       return const [];
     }
     return [
-      for (final pane in activeSwarm.panes)
-        if (zoomedPaneId == null || pane.id == zoomedPaneId)
-          if (pane.agentId case final agentId?)
-            (machineId: pane.machineId, agentId: agentId),
+      for (final pane in _panesOnScreen(activeSwarm))
+        if (pane.agentId case final agentId?)
+          (machineId: pane.machineId, agentId: agentId),
     ];
   }
 
@@ -14040,7 +14187,7 @@ class AppNotifier extends ChangeNotifier {
     if (revealAgentView(machineId, agentId)) return;
     if (activeSwarm.isUtility ||
         activeSwarm.isOrchestrator ||
-        activeSwarm.panes.length >= maxPanes) {
+        harnessRoom(activeSwarm) == 0) {
       newSwarm();
     }
     await addAgentToSwarm(machineId, agentId, swarmId: activeSwarmId);
@@ -15304,7 +15451,7 @@ class AppNotifier extends ChangeNotifier {
     if (placement != null && (target.isUtility || target.isOrchestrator)) {
       return 'Open a new tab to add a harness.';
     }
-    if (target.panes.length >= maxPanes) {
+    if (harnessRoom(target) == 0) {
       return 'This tab is full. Open a new tab to start a harness.';
     }
     return null;
@@ -16437,28 +16584,43 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
+  /// Why Delete Harness refuses [agent] before asking its machine anything, or
+  /// null. A running terminal keeps no conversation, so Stop is all there is to
+  /// do; a stopped one is deleted as any stopped harness is.
+  static String? purgeRefusal(Agent agent) =>
+      isTerminalEngine(agent.engine) && !agent.isStopped
+      ? 'A terminal keeps no conversation. Stop it instead.'
+      : null;
+
   /// Delete Harness: unlike Stop, which keeps the conversation to reopen, this
-  /// stops a running harness and deletes its saved conversation for good, so it
-  /// leaves Open Harness too. The daemon's reviewed deletion (`agent_purge`):
-  /// reviewed first, then deleted under that review. Project files and
-  /// worktrees are kept. Null on success, or a message for the prompt.
-  Future<String?> purgeAgent(String machineId, String agentId) async {
+  /// stops a running harness and takes it out of Open Harness for good. The
+  /// daemon's reviewed deletion (`agent_purge`): reviewed first, then deleted
+  /// under that review. The engine's conversation goes only when the daemon can
+  /// prove it safe; otherwise it stays and `kept` says why. Project files and
+  /// worktrees are kept. [PurgeOutcome.error] is a message for the prompt, and
+  /// then nothing was deleted.
+  Future<PurgeOutcome> purgeAgent(String machineId, String agentId) async {
+    PurgeOutcome failed(String error) => (error: error, kept: const []);
     final machine = machineStates[machineId];
     final agent = machine?.agents
         .where((agent) => agent.id == agentId)
         .firstOrNull;
     final createdAt = agent?.createdAt;
     if (machine == null || agent == null || createdAt == null) {
-      return 'This harness is no longer listed. Refresh and try again.';
+      return failed('This harness is no longer listed. Refresh and try again.');
     }
+    // Asked again here: a terminal started from elsewhere while the prompt was up.
+    if (purgeRefusal(agent) case final refusal?) return failed(refusal);
     final sessionId = agent.sessionId;
     final target = {
       'agentId': agentId,
       'sessionId': sessionId == null || sessionId.isEmpty ? null : sessionId,
       'createdAt': createdAt.millisecondsSinceEpoch,
     };
-    String refused(Object? code, Object? detail) =>
-        'Delete failed: ${detail is String && detail.isNotEmpty ? detail : code}';
+    PurgeOutcome refused(Object? code, Object? detail) => failed(
+      'Delete failed: ${detail is String && detail.isNotEmpty ? detail : code}',
+    );
+    final List<String> kept;
     try {
       final review = await _conn(machineId).request(
         'agent_purge',
@@ -16469,8 +16631,9 @@ class AppNotifier extends ChangeNotifier {
         return refused(review['error'], review['detail']);
       }
       final reviewId = review['reviewId'];
-      if (reviewId is! String)
-        return 'Could not review this harness for deletion.';
+      if (reviewId is! String) {
+        return failed('Could not review this harness for deletion.');
+      }
       final result = await _conn(machineId).request(
         'agent_purge',
         payload: {...target, 'mode': 'delete', 'reviewId': reviewId},
@@ -16480,19 +16643,24 @@ class AppNotifier extends ChangeNotifier {
         return refused(result['error'], result['detail']);
       }
       if (result['deleted'] != true) {
-        return 'Could not confirm the deletion. Refresh harnesses to check.';
+        return failed(
+          'Could not confirm the deletion. Refresh harnesses to check.',
+        );
       }
+      kept = _keptReasons(result['kept']);
     } on WsRequestFailure catch (failure) {
       return refused(failure.code, failure.detail);
     } on WsRequestTimeout {
-      return 'Could not confirm the deletion. Refresh harnesses to check.';
+      return failed(
+        'Could not confirm the deletion. Refresh harnesses to check.',
+      );
     } catch (_) {
-      return 'Could not delete the harness. Try again.';
+      return failed('Could not delete the harness. Try again.');
     }
     await _removeAgent(machine, agentId);
     unawaited(_loadMachineData(machine, force: true));
     notifyListeners();
-    return null;
+    return (error: null, kept: kept);
   }
 
   bool _restartCurrent(AgentRestartAttempt attempt, {bool beforeSend = false}) {
@@ -17800,11 +17968,11 @@ class AppNotifier extends ChangeNotifier {
     if (target == null || !swarms.contains(target)) {
       notice =
           'Fork created. Its original tab closed; use New Pane to open it.';
-    } else if (target.panes.length >= maxPanes && !keepFocus) {
+    } else if (harnessRoom(target) == 0 && !keepFocus) {
       notice =
           'Fork created. Its original tab is full; use New Tab to open it.';
     } else {
-      if (target.panes.length >= maxPanes) {
+      if (harnessRoom(target) == 0) {
         newSwarm(name: fork.name);
         target = activeSwarm;
       }
@@ -17847,7 +18015,7 @@ class AppNotifier extends ChangeNotifier {
     // pane's own menu or by the dial, which shows this tab too. `sourceAgentId`
     // is kept on the wire for a placement that wants the source's tab later.
     assert(sourceAgentId.isEmpty || sourceAgentId != agentId);
-    if (activeSwarm.panes.length >= maxPanes) {
+    if (harnessRoom(activeSwarm) == 0) {
       // Beside the source is the wish; a tab of its own is the honest fallback.
       newSwarm();
     }
@@ -17898,9 +18066,16 @@ class AppNotifier extends ChangeNotifier {
       machineId: machineId,
       child: child,
       now: DateTime.now(),
-      maxPanes: maxPanes,
+      room: harnessRoom,
     );
     if (place == null) return;
+    if (harnessRoom(place.tab) == 0) {
+      // It stays in ⌘O; the person is told why it did not open here.
+      _lastError = _tabFullText(place.tab);
+      _lastErrorRetryable = false;
+      notifyListeners();
+      return;
+    }
     unawaited(
       assignAgentToPane(
         null,
@@ -18123,7 +18298,10 @@ class AppNotifier extends ChangeNotifier {
           );
           if (!hasPane && selectedMachineId == machineId) {
             // A machine coming back is not a gesture: the tile opens, but as a
-            // watcher where the terminal is already somebody's.
+            // watcher where the terminal is already somebody's. A full tab
+            // drops an automatic attach without a word, so it gets a tab of
+            // its own, as a banner's does.
+            if (harnessRoom(activeSwarm) == 0) newSwarm();
             await addAgentToSwarm(
               machineId,
               agentId,
@@ -18451,10 +18629,16 @@ class AppNotifier extends ChangeNotifier {
             )
             .firstOrNull;
     if (existing == null) {
-      await _fromDevice(
-        () =>
-            addAgentToSwarm(machineId, agentId, intent: AttachIntent.automatic),
-      );
+      await _fromDevice(() {
+        // An automatic attach to a full tab is dropped without a word: the
+        // harness gets a tab of its own, as a banner's does.
+        if (harnessRoom(activeSwarm) == 0) newSwarm();
+        return addAgentToSwarm(
+          machineId,
+          agentId,
+          intent: AttachIntent.automatic,
+        );
+      });
       return;
     }
     _fromDevice(() => revealAgentView(machineId, agentId));
@@ -18466,13 +18650,23 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  Future<void> selectAgent(String machineId, String agentId) async {
+  /// [takeControl]: a person asked for this pane's terminal, by Take control
+  /// or a click in the pane (#5082). Only that takes a terminal a guest of a
+  /// shared harness holds; selecting the agent any other way (the rail, a
+  /// session brought forward) focuses its tile and leaves the guest typing
+  /// (#5035).
+  Future<void> selectAgent(
+    String machineId,
+    String agentId, {
+    bool takeControl = false,
+  }) async {
     final existing = paneOfAgent(machineId, agentId);
     if (existing != null) {
       selectedMachineId = machineId;
       machineStates[machineId]?.activeAgentId = agentId;
       focusPane(existing.id);
       final terminal = existing.session;
+      if (terminal != null && terminal.heldByGuest && !takeControl) return;
       if (terminal == null) {
         // The pane wanted this agent before `_attachSession` could actually attach it (the agent's
         // terminal wasn't verified yet, the machine was briefly offline, ...). Nothing else retries a
@@ -18571,114 +18765,6 @@ class AppNotifier extends ChangeNotifier {
   bool _ownsSharedTab(SharedTab tab) {
     final me = sharedTabs.snapshot.me?.accountId;
     return me != null && tab.ownedBy(me);
-  }
-
-  /// The leader of [deskTabId]: in a tab shared with this account the roster's
-  /// (the owner's setting, re-signed by the sharing computer; none when it names
-  /// none), otherwise the account's own setting.
-  AgentMessageLeader? tabLeader(String deskTabId) {
-    final tab = sharedTabs.tabForDesk(deskTabId);
-    if (tab != null && !_ownsSharedTab(tab)) {
-      final leader = tab.leader;
-      return leader == null
-          ? null
-          : AgentMessageLeader(leader.machineId, leader.agentId);
-    }
-    return agentMessages.leaderOf(deskTabId);
-  }
-
-  /// Make [machineId]'s [agentId] the leader of [deskTabId]. A refusal keeps the
-  /// old leader and is told in the transient notice.
-  Future<void> setTabLeader(
-    String deskTabId,
-    String machineId,
-    String agentId,
-  ) => _writeLeader(deskTabId, AgentMessageLeader(machineId, agentId));
-
-  Future<void> clearTabLeader(String deskTabId) =>
-      _writeLeader(deskTabId, null);
-
-  Future<void> _writeLeader(
-    String deskTabId,
-    AgentMessageLeader? leader,
-  ) async {
-    final auth = _authRevision;
-    try {
-      final answer = await api.setAgentMessageTab(
-        deskTabId,
-        leader: leader,
-        clearLeader: leader == null,
-      );
-      // An answer for a session that has ended is not this one's.
-      if (!_authWorkCurrent(auth)) return;
-      agentMessages.applyTabSetting(
-        deskTabId,
-        AgentMessageLeader.fromJson(answer['leader']),
-      );
-    } catch (error) {
-      if (!_authWorkCurrent(auth)) return;
-      _lastError = error is ApiException && error.message.isNotEmpty
-          ? error.message
-          : 'Could not change the leader. Try again.';
-      _lastErrorRetryable = false;
-      notifyListeners();
-    }
-  }
-
-  /// The desk tab whose panes hold this harness, or null.
-  String? deskTabHolding(String machineId, String agentId) {
-    for (final swarm in swarms) {
-      if (swarm.panes.any(
-        (p) => p.machineId == machineId && p.agentId == agentId,
-      )) {
-        return swarm.id;
-      }
-    }
-    return null;
-  }
-
-  /// Whether this harness is the leader of the tab its pane is in. A leader
-  /// whose pane left the tab is the leader of no pane anywhere. None while the
-  /// account's Agent Messages switch is off: a leader leads only agents that
-  /// may message.
-  bool isTabLeader(String machineId, String agentId) {
-    if (!agentMessagesOn) return false;
-    final tab = deskTabHolding(machineId, agentId);
-    final leader = tab == null ? null : tabLeader(tab);
-    return leader != null &&
-        leader.machineId == machineId &&
-        leader.agentId == agentId;
-  }
-
-  /// What File, the palette and the pane offer for this harness: `'make'`,
-  /// `'remove'` (it leads its tab) or null. Needs [tabActivityOffered].
-  /// A member of a shared tab never chooses; its owner does, from any of its
-  /// computers, among its own harnesses and the roster's members' harnesses
-  /// that are panes of the tab. Another account's harness in a tab that is not
-  /// shared with it is never offered.
-  String? leaderActionFor(String machineId, String agentId) {
-    final tabId = deskTabHolding(machineId, agentId);
-    if (tabId == null || !tabActivityOffered(tabId)) return null;
-    final own = machineStates[machineId]?.belongsToOtherAccount == false;
-    final shared = sharedTabs.tabForDesk(tabId);
-    if (shared != null) {
-      if (!_ownsSharedTab(shared)) return null;
-      if (!own && !_listedIn(shared, machineId, agentId)) return null;
-    } else if (!own) {
-      return null;
-    }
-    return isTabLeader(machineId, agentId) ? 'remove' : 'make';
-  }
-
-  /// Make Leader or Remove Leader for this harness, as [leaderActionFor] says.
-  Future<void> toggleLeaderOf(String machineId, String agentId) async {
-    final tabId = deskTabHolding(machineId, agentId);
-    switch (leaderActionFor(machineId, agentId)) {
-      case 'make':
-        await setTabLeader(tabId!, machineId, agentId);
-      case 'remove':
-        await clearTabLeader(tabId!);
-    }
   }
 
   /// The shared tab whose desk tab holds this harness, or null.
@@ -18867,6 +18953,25 @@ class AppNotifier extends ChangeNotifier {
     return changed;
   }
 
+  /// What a person is told when [tab] cannot take [count] more harnesses:
+  /// past the window's own [maxPanes] tiles, or past the desk's
+  /// [deskMaxPanes].
+  String _tabFullText(Swarm tab, [int count = 1]) =>
+      tab.panes.length + count > maxPanes
+      ? 'This tab holds $maxPanes harnesses. Open another tab to add more.'
+      : 'This tab holds $deskMaxPanes harnesses. Close one, then try again.';
+
+  /// Whether [tab] takes [count] more harnesses ([harnessRoom]). When it does
+  /// not, the person is told as for one, and the caller adds none: a picker
+  /// selection is refused whole, never placed in part.
+  bool takesHarnesses(Swarm tab, int count) {
+    if (count <= harnessRoom(tab)) return true;
+    _lastError = _tabFullText(tab, count);
+    _lastErrorRetryable = false;
+    notifyListeners();
+    return false;
+  }
+
   Future<void> assignAgentToPane(
     int? paneId,
     String machineId,
@@ -18956,19 +19061,17 @@ class AppNotifier extends ChangeNotifier {
     if (replaced == null &&
         existing == null &&
         targetPanes.length >= maxPanes) {
-      _lastError =
-          'This tab holds $maxPanes harnesses. Open another tab to add more.';
+      _lastError = _tabFullText(target);
       _lastErrorRetryable = false;
       notifyListeners();
       return;
     }
-    // A shared desk tab holds the desk's 9 harnesses: a 10th would never
-    // reach the desk ([deskTabFull]). Placement asks quietly and tries again
-    // later; a person is told.
+    // A tab the desk keeps holds the desk's [deskMaxPanes] harnesses: one more
+    // would never reach the desk ([deskTabFull]). Placement asks quietly and
+    // tries again later; a person is told.
     if (existing == null && replaced?.agentId == null && deskTabFull(target)) {
       if (intent == AttachIntent.person) {
-        _lastError =
-            'This tab holds ${PaneLayoutStore.maxPanes} harnesses. Close one, then try again.';
+        _lastError = _tabFullText(target);
         _lastErrorRetryable = false;
         notifyListeners();
       }
@@ -19035,7 +19138,7 @@ class AppNotifier extends ChangeNotifier {
     if (autoTile && split == null) {
       // A new pane reflows the whole tab. Old manual splits and remembered
       // sizes for this count must not silently override automatic placement.
-      target.presets.remove(targetPanes.length);
+      target.forgetPreset(targetPanes.length);
       target.paneSizes.removeWhere(
         (key, _) => key.startsWith('${targetPanes.length}:'),
       );
@@ -19212,6 +19315,10 @@ class AppNotifier extends ChangeNotifier {
       // needlessly; the forced-reconnect recovery still runs if it elapses.
       resyncTimeout: const Duration(seconds: 15),
     );
+    // A guest who takes a write-shared harness is watched, not lost: the pane
+    // follows what they type. Keyed on the taker alone, so the owner's app
+    // never asks who the harness is shared with (#5035).
+    terminal.keepWatchingAfterTakeover = (by) => by?.kind == 'guest';
     pane.session = terminal;
     terminal.addListener(_onSessionChanged);
     notifyListeners();
@@ -19267,7 +19374,11 @@ class AppNotifier extends ChangeNotifier {
     int targetPaneId,
     PaneSide side,
   ) {
-    if (paneId == targetPaneId || zoomedPaneId != null) return null;
+    // Zoom and List draw no grid, so a drop there would save a shape nobody
+    // sees (#5144).
+    if (paneId == targetPaneId || zoomedPaneId != null || paneListShown) {
+      return null;
+    }
     if (activeSwarm.isUtility || activeSwarm.isOrchestrator) return null;
     final shape = activeTileShape;
     final from = panes.indexWhere((pane) => pane.id == paneId);
@@ -19312,10 +19423,7 @@ class AppNotifier extends ChangeNotifier {
     final moved = panes.removeAt(panes.indexWhere((p) => p.id == paneId));
     final target = panes.indexWhere((p) => p.id == targetPaneId);
     panes.insert(side.before ? target : target + 1, moved);
-    // Pins stay with their panes, wherever the list moved them.
-    for (final (slot, pane) in panes.indexed) {
-      if (isPanePinned(pane)) _setPin(pane, slot);
-    }
+    _pinWhereTheyAre();
     final key = '${panes.length}:manual';
     final after = _balancedIfAsked(next, activeSwarm.arrangedMinimum);
     activeSwarm.savePaneSizes(key, after);
@@ -19334,6 +19442,30 @@ class AppNotifier extends ChangeNotifier {
   ) => appearancePrefsStore.value.panes.autobalanceSplits
       ? arrangement.balanced(minimum: minimum ?? Size.zero)
       : arrangement;
+
+  /// Pins stay with their panes, wherever the list moved them: a pin binds
+  /// the moves nobody asked for, never one a person made.
+  void _pinWhereTheyAre() {
+    for (final (slot, pane) in panes.indexed) {
+      if (isPanePinned(pane)) _setPin(pane, slot);
+    }
+  }
+
+  /// A List row dragged, or moved by ⇧⌘↑/⇧⌘↓, to [toRow] (#5144): taken out
+  /// with its viewers and put back there, never swapped. The tab's order is
+  /// what changes, so it reaches the desk as `pane.move`.
+  void movePaneRow(int paneId, int toRow) {
+    final row = paneListRowOf(panes, paneId);
+    if (row == null) return;
+    final moved = paneListMoved(panes, row, toRow);
+    if (listEquals(moved, panes)) return;
+    panes
+      ..clear()
+      ..addAll(moved);
+    _pinWhereTheyAre();
+    _persistLayout();
+    notifyListeners();
+  }
 
   void reorderPane(int paneId, int targetPaneId, {bool reveal = false}) {
     if (paneId == targetPaneId) return;
@@ -19395,6 +19527,14 @@ class AppNotifier extends ChangeNotifier {
   /// not as a step.
   void focusPaneVertically(int delta) {
     if (_enterGridFromTabStrip()) return;
+    // In List the arrows walk the rows in order and come round (#5144): the
+    // rows are one column, so the next one is the one the arrow points at.
+    if (paneListShown) {
+      final rows = paneListRows(panes);
+      final at = rows.indexOf(paneListSelected!);
+      focusPane(rows[(at + delta) % rows.length].id, reveal: true);
+      return;
+    }
     final to = _neighbour(dx: 0, dy: delta) ?? _wrapVertically(delta);
     if (to != null) focusPane(panes[to].id, reveal: true);
   }
@@ -19455,6 +19595,12 @@ class AppNotifier extends ChangeNotifier {
     // one end would make the same key mean "go left" in the middle of the grid
     // and "do nothing" at its edge, which is a key people stop trusting.
     if (_enterGridFromTabStrip()) return;
+    // In List the ring is the shown row's group and the rail: the side
+    // arrows never switch rows, which is ⌘↑/⌘↓'s job (#5144).
+    if (paneListShown) {
+      _focusInListGroup(delta);
+      return;
+    }
     if (railFocused) {
       if (panes.isEmpty) return;
       unfocusRail();
@@ -19486,9 +19632,38 @@ class AppNotifier extends ChangeNotifier {
   void movePaneDirection({required int dx, required int dy}) {
     final id = focusedPaneId;
     if (id == null) return;
+    // In List ⇧⌘↑/⇧⌘↓ move the shown row one place, a move and not a swap,
+    // stopping at the ends; a row has nothing beside it (#5144).
+    if (paneListShown) {
+      if (dy == 0) return;
+      final row = paneListSelected!;
+      final to = paneListRows(panes).indexOf(row) + dy.sign;
+      if (to >= 0) movePaneRow(row.id, to);
+      return;
+    }
     final to = _neighbour(dx: dx, dy: dy);
     if (to == null) return;
     reorderPane(id, panes[to].id, reveal: true);
+  }
+
+  /// ⌘← / ⌘→ in List: through the shown row's group as drawn (its viewers,
+  /// then the pane), then the rail, and back into the same group.
+  void _focusInListGroup(int delta) {
+    final group = paneListGroup(panes, paneListSelected!);
+    final edge = delta < 0 ? group.last : group.first;
+    if (railFocused) {
+      unfocusRail();
+      focusPane(edge.id, reveal: true);
+      return;
+    }
+    final to = group.indexWhere((pane) => pane.id == focusedPaneId) + delta;
+    if (to >= 0 && to < group.length) {
+      focusPane(group[to].id, reveal: true);
+      return;
+    }
+    if (hasNavigationRail) focusRail();
+    // An empty rail is no seat, as in the grid: come round the group.
+    if (!railFocused) focusPane(edge.id, reveal: true);
   }
 
   /// The index of the tile in the given direction, or null at the edge.
@@ -19707,9 +19882,7 @@ class AppNotifier extends ChangeNotifier {
     if (twin == null &&
         (target.panes.length >= maxPanes ||
             (pane.agentId != null && deskTabFull(target)))) {
-      final most = target.panes.length >= maxPanes
-          ? maxPanes
-          : PaneLayoutStore.maxPanes;
+      final most = target.panes.length >= maxPanes ? maxPanes : deskMaxPanes;
       _lastError =
           'That tab holds $most harnesses. Close one there to move this in.';
       _lastErrorRetryable = false;
@@ -19756,7 +19929,7 @@ class AppNotifier extends ChangeNotifier {
       // The destination reflows for a tile it has never held, exactly as it
       // would for a new one: remembered shapes for the old count cannot decide
       // where this lands.
-      target.presets.remove(target.panes.length);
+      target.forgetPreset(target.panes.length);
       target.paneSizes.removeWhere(
         (key, _) => key.startsWith('${target.panes.length}:'),
       );
@@ -19903,9 +20076,12 @@ class AppNotifier extends ChangeNotifier {
   // ── desk sync ────────────────────────────────────────────────────────────
 
   /// Which tabs are the desk's business: harness tabs that are not drafts. The
-  /// Store tab, orchestrator tabs and an untouched New Tab are this window's.
+  /// Store tab, orchestrator tabs, an untouched New Tab and the tabs of a
+  /// refused seed ([DeskSyncState.untracked]) are this window's.
   bool _deskTracks(Swarm swarm) =>
-      swarm.kind == 'harness' && !isDraftSwarm(swarm.id);
+      swarm.kind == 'harness' &&
+      !isDraftSwarm(swarm.id) &&
+      !_desk.untracked.contains(swarm.id);
 
   /// `swarms` as the desk would hold them.
   List<DeskTab> _deskProjection() => [
@@ -19926,12 +20102,20 @@ class AppNotifier extends ChangeNotifier {
 
   /// The tab's layout as the desk holds it: the chosen presets and the
   /// arrangements the window keeps (`paneSizes`), tiles as fractions. The
-  /// desk carries at most 16 arrangements; the newest are the ones a hand
-  /// just made, so those are what travel.
+  /// desk keeps them for up to [deskMaxPanes] tiles only (20 harnesses and a
+  /// viewer are 21), so the rest stay this window's and never travel. It
+  /// carries at most 16 arrangements; the newest are the ones a hand just
+  /// made, so those are what travel.
   static DeskLayout _deskLayoutOf(Swarm swarm) {
-    final sizes = swarm.paneSizes.entries.toList();
+    final sizes = [
+      for (final e in swarm.paneSizes.entries)
+        if (e.value.tiles.length <= deskMaxPanes) e,
+    ];
     return DeskLayout(
-      presets: {for (final e in swarm.presets.entries) '${e.key}': e.value.id},
+      presets: {
+        for (final e in swarm.presets.entries)
+          if (e.key <= deskMaxPanes) '${e.key}': e.value.id,
+      },
       sizes: {
         for (final e in sizes.skip((sizes.length - 16).clamp(0, sizes.length)))
           e.key: e.value.toJson(),
@@ -19947,10 +20131,11 @@ class AppNotifier extends ChangeNotifier {
     for (final swarm in swarms) {
       final count = swarm.panes.length;
       // Viewers and drafts are local. Their slots cannot be assigned to the
-      // desk's agent-only pane list. The desk currently accepts up to 9 panes.
+      // desk's agent-only pane list. A tab past the desk's cap (from another
+      // surface) keeps every pane and gets no layout the desk would refuse.
       if (!_deskTracks(swarm) ||
           count < 2 ||
-          count > 9 ||
+          count > deskMaxPanes ||
           swarm.panes.any((pane) => pane.agentId == null)) {
         continue;
       }
@@ -19979,10 +20164,14 @@ class AppNotifier extends ChangeNotifier {
 
   /// The desk's layout for a tab, made this window's: presets the shape
   /// supports, arrangements whose tile count matches their key. Replaces
-  /// what was there — a layout is one thing, not a merge of two.
+  /// what the desk holds of it — a layout is one thing, not a merge of two —
+  /// and keeps this window's own entries past [deskMaxPanes] tiles, which the
+  /// desk never holds ([_deskLayoutOf]).
   static void _applyDeskLayout(Swarm swarm, DeskLayout? layout) {
-    swarm.presets.clear();
-    swarm.paneSizes.clear();
+    swarm.presets.removeWhere((count, _) => count <= deskMaxPanes);
+    swarm.paneSizes.removeWhere(
+      (_, arrangement) => arrangement.tiles.length <= deskMaxPanes,
+    );
     if (layout == null) return;
     for (final e in layout.presets.entries) {
       final count = int.tryParse(e.key);
@@ -20132,6 +20321,20 @@ class AppNotifier extends ChangeNotifier {
   /// Called from [_persistLayout]: whatever just changed, said to the desk as ops.
   void _deskQueueDiff() {
     if (!_desk.enabled) return;
+    final projection = _deskWriteProjection();
+    final ops = deskDiff(_desk.synced, projection);
+    if (ops.isEmpty) return;
+    // Optimistic: this window believes its own edit. The desk's answer (or a
+    // document from elsewhere) is applied over it, with the pending ops laid
+    // back on top until they are acknowledged.
+    _desk.synced = projection;
+    _desk.pending.addAll(ops);
+    appLog.debug('desk', 'queued ${ops.map((o) => o['op']).join(' ')}');
+    unawaited(_deskFlush());
+  }
+
+  /// [_deskProjection] as this window writes it to the desk.
+  List<DeskTab> _deskWriteProjection() {
     // A peer can prune stopped sessions while Close or a replacement is still
     // pending. Keep their local slots for history, without publishing them back
     // to the desk. The operation owns the final layout change.
@@ -20160,35 +20363,44 @@ class AppNotifier extends ChangeNotifier {
         );
       }
     }
-    final ops = deskDiff(_desk.synced, projection);
-    if (ops.isEmpty) return;
-    // Optimistic: this window believes its own edit. The desk's answer (or a
-    // document from elsewhere) is applied over it, with the pending ops laid
-    // back on top until they are acknowledged.
-    _desk.synced = projection;
-    _desk.pending.addAll(ops);
-    appLog.debug('desk', 'queued ${ops.map((o) => o['op']).join(' ')}');
-    unawaited(_deskFlush());
+    return projection;
   }
 
   Future<void> _deskFlush() async {
-    if (!_desk.enabled ||
-        _desk.inFlight ||
-        _desk.pending.isEmpty ||
-        _disposed) {
-      return;
-    }
+    if (!_desk.enabled || _desk.inFlight || _disposed) return;
+    // A refused change the read cannot undo on screen (a name on a tab whose
+    // desk name is derived, a layout) is diffed again on the next apply; left
+    // out here, it is never refused twice.
+    if (_desk.refused.isNotEmpty) _desk.pending.removeWhere(_desk.wasRefused);
+    if (_desk.pending.isEmpty) return;
     _desk.inFlight = true;
     final authRevision = _authRevision;
-    final batch = List<Map<String, dynamic>>.from(_desk.pending);
+    // No more than the route takes in one write: a queue that grew while the
+    // backend was out of reach goes in the writes after, never refused whole.
+    final batch = _desk.pending.sublist(
+      0,
+      deskWriteLength(
+        _desk.pending,
+        maxBytes: deskWriteMaxBytesForTest ?? deskWriteMaxBytes,
+      ),
+    );
     Map<String, dynamic>? raw;
     try {
       raw = await api.deskOps(batch);
     } catch (error) {
       _desk.inFlight = false;
       if (_disposed || !_authWorkCurrent(authRevision)) return;
-      // Kept, not dropped: a tab closed while the backend was unreachable is
-      // still closed everywhere once it is back. Backoff, capped at a minute.
+      // Refused for good: the same body cannot pass (a 400 is the schema or
+      // the daemon's body bound, a 413 the backend's), and kept it would hold
+      // every later edit behind it.
+      if (error case ApiException(status: final int status)
+          when status == 400 || status == 413) {
+        await _deskDropRefused(batch, status);
+        return;
+      }
+      // Anything else is kept, not dropped: a tab closed while the backend was
+      // unreachable is still closed everywhere once it is back. Backoff,
+      // capped at a minute.
       _desk.failures++;
       final wait = Duration(
         seconds: (5 * (1 << (_desk.failures - 1).clamp(0, 4))).clamp(5, 60),
@@ -20223,6 +20435,66 @@ class AppNotifier extends ChangeNotifier {
     if (_desk.pending.isNotEmpty) unawaited(_deskFlush());
   }
 
+  /// [batch], refused for good with [status], leaves the queue. The desk is
+  /// read again, which puts the refused change back as the desk has it on
+  /// screen, and what queued behind it is sent.
+  Future<void> _deskDropRefused(
+    List<Map<String, dynamic>> batch,
+    int status,
+  ) async {
+    _desk.pending.removeRange(0, batch.length.clamp(0, _desk.pending.length));
+    _desk.failures = 0;
+    _deskRetry?.cancel();
+    _deskRetry = null;
+    // A status and a count only: the ops carry tab names and ids, and the
+    // server's message can repeat them.
+    appLog.warn(
+      'desk',
+      'write refused ($status, ${batch.length} ops), dropped',
+    );
+    if (_desk.rememberRefused(batch)) {
+      appLog.warn(
+        'desk',
+        'refused ops full ($deskRefusedMemory), oldest forgotten',
+      );
+    }
+    // Once a minute at most: a burst of refusals is one thing to know. A clock
+    // set back since counts as the minute gone, or the line would stay quiet
+    // for as long as it went back.
+    final now = clock.now();
+    final said = _deskRefusalSaid;
+    if (said == null ||
+        now.isBefore(said) ||
+        now.difference(said) >= const Duration(minutes: 1)) {
+      _deskRefusalSaid = now;
+      _deskWriteRefusals.add(null);
+    }
+    // A refused seed's tabs stay on screen as this window's own for the
+    // session (the PM, issue comment 7545630939): tracked, the read would
+    // close them, as `_deskReconcile` closes tracked tabs the desk lacks,
+    // losing their names and arrangements. Out of `synced` too, else the next
+    // diff sends a `tab.close` for each, and out of the queue every edit made
+    // to them while the seed was out.
+    final seeded = {
+      for (final op in batch)
+        if (op['op'] == 'seed')
+          for (final tab in op['tabs'] as List)
+            if ((tab as Map)['id'] case final String id) id,
+    };
+    if (seeded.isNotEmpty) {
+      _desk.untracked.addAll(seeded);
+      _desk.synced = [
+        for (final tab in _desk.synced)
+          if (!seeded.contains(tab.id)) tab,
+      ];
+      _desk.pending.removeWhere(
+        (op) => seeded.contains(op['id']) || seeded.contains(op['tabId']),
+      );
+    }
+    await _deskFetch();
+    await _deskFlush();
+  }
+
   Future<void> _deskFetch() async {
     if (!_desk.enabled || _disposed) return;
     final authRevision = _authRevision;
@@ -20248,6 +20520,19 @@ class AppNotifier extends ChangeNotifier {
     final believed = _desk.synced;
     _desk.synced = target;
     _deskReconcile(target, believed: believed, joining: joining);
+    // Refused ops stay remembered only while the window would write them
+    // again now: a change this document could not undo on screen (a name on
+    // a tab whose desk name is derived, a layout) is in this diff on every
+    // apply, so it stays left out of every write and is never refused twice.
+    // One it undid is not: forgotten, the same change made again by hand (a
+    // tab closed again, the same name again) is sent and tried again (the
+    // leader's decision B, 2026-12-10). A failed read applies nothing and
+    // forgets nothing. Diffed against the desk's own tabs, not [target]: a
+    // refused op queued again while a write was out is still pending, and
+    // laid over the document it would look written and be forgotten.
+    if (_desk.refused.isNotEmpty) {
+      _desk.keepRefused(deskDiff(doc.tabs, _deskWriteProjection()));
+    }
   }
 
   /// Make `swarms` say what [target] says, and no more: tabs the desk closed go
@@ -20389,9 +20674,13 @@ class AppNotifier extends ChangeNotifier {
         final inOrder = [for (final k in wantedOrder) byKey[k]!];
         if (slots.length == inOrder.length) {
           final pinnedAt = <TerminalPane, int>{};
+          // Where each pane was before this loop: it overwrites slots as it
+          // goes, so a pane bound for a later slot is no longer found in the
+          // list once its old slot has been filled, and its pin was lost.
+          final oldOrder = swarm.panes.toList();
           for (var j = 0; j < slots.length; j++) {
             final pane = inOrder[j];
-            final was = swarm.panes.indexOf(pane);
+            final was = oldOrder.indexOf(pane);
             final slot = swarm.pinnedSlots[pane.id] ?? pane.pinnedSlot;
             if (slot != null && slot == was) pinnedAt[pane] = slots[j];
             swarm.panes[slots[j]] = pane;
@@ -21076,6 +21365,10 @@ class AppNotifier extends ChangeNotifier {
           !session.watching) {
         continue;
       }
+      // A guest typing into a shared harness keeps it until a person here
+      // takes that pane itself, by Take control or a click in it (#5082): a
+      // gesture on another pane is not aimed at it.
+      if (session.heldByGuest) continue;
       if (!_canAttachPane(pane)) continue;
       // `force`: a person is asking, so this open may take the terminal. A
       // plain reopen would inherit the polite claim the session was opened
@@ -21851,8 +22144,6 @@ class AppNotifier extends ChangeNotifier {
         break;
       case 'desk_changed':
         unawaited(experimentalFeatures.refresh());
-        // A tab's leader is kept with the tabs and may have changed with them.
-        unawaited(agentMessages.refresh());
         // Another window — on another computer, or this one — changed the
         // tabs. The payload is only the revision; the document is fetched.
         final deskRevision = payload['revision'];
@@ -22442,6 +22733,7 @@ class AppNotifier extends ChangeNotifier {
     unawaited(_spokenTasks.close());
     unawaited(_deviceWindowRequests.close());
     unawaited(_deviceJoins.close());
+    unawaited(_deskWriteRefusals.close());
     unawaited(_zooPushes.close());
     unawaited(_daemonFrames.close());
     unawaited(_modelsRequests.close());

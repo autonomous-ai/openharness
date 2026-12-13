@@ -193,7 +193,7 @@ setInterval(() => {}, 1000)
             ...(firedAt ? { 'x-harness-hook-fired-at': String(firedAt) } : {}) },
           body: JSON.stringify({ engine: 'cursor', sessionId, tmuxPane: pane, cwd, callerPid, transcriptPath, hookEvent: event }),
         })
-        return { status: response.status, body: await response.json() }
+        return { status: response.status, body: await response.json() as { ok?: boolean; duplicate?: boolean; ignored?: boolean } }
       }
       const initial = await hook('sessionStart')
       expect(initial.status, JSON.stringify(initial)).toBeLessThan(300)

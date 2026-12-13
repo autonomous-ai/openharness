@@ -35,10 +35,19 @@ Full key list, in the order the Pro sends it:
 | `questionTier` | `"v1"` | capability |
 | `appCards` | `"v1"` | capability |
 | `mac` | `aa:bb:...` | existing |
-| `settings` | object | existing: brightness, character, face, voiceLang, muted, quiet, straightTitle, focusFace, scrollReversed, round |
+| `settings` | object | existing: brightness, character, face, voiceLang, muted, quiet, straightTitle, focusFace, scrollReversed, round; and `screen` on a Pro (below) |
 | `needs` | `"v1"` | capability |
+| `clock` | `"v1"` | capability: the Pro (the Inbox mode, #4962), and the round dial since #5142, which takes only the date, for its seasonal look |
+| `recents` | `"v1"` | capability: the Pro alone (the Inbox mode, #4962) |
 
 Dropped from the branch's hello: `speech` (`pcm16-v1`). The Pro does not take speech output.
+
+A Harness Max builds the same hello with `CABLE_SCREEN_MODES=0`: no `clock`, no `recents` and no `settings.screen`.
+
+**`settings.screen`** (the Pro alone): `"pets"` or `"inbox"`, the mode stored in the Pro's NVS (key `screen`). A Pro with
+no stored key reports `"pets"`. It rides in the hello's `settings` and in every `settings.state`. A `settings.set` may
+carry `screen: "pets" | "inbox"`; the Pro saves it, then switches; any other value is ignored, and the rest of the set is
+still taken. A device that does not report `screen` (an older Pro, a Max, the round dial) is never sent one.
 
 The daemon answers `appFilter`, `questionTier` and `appCards` (section 2). The Pro firmware that sends them is
 item B of the parity split (`docs/plans/2026-11-20-pro-parity-split.md`); until it lands, the Pro sends none of the three.
@@ -50,14 +59,16 @@ Capabilities are per session: they reset on a new port and on close, like the br
 
 | Capability | Turns on | JSON shape and limits |
 |---|---|---|
-| `swarms: "members-v1"` | `agentIds` and `members` on each `swarms` item | `{t:"swarms", selected, items:[{id, name, agents, panes, agentIds?:string[], members?:[{id, name, engine, machine, online:bool}]}], tiles:[{x1,y1,x2,y2,a}]}`. One frame, hard cap `CABLE_MAX_PAYLOAD` = 8192 B; the daemon budgets 8192 - 256 B. Shrink order when too big: ids + members for all tabs, then ids for all tabs, then ids for the selected tab only, then none. Firmware caps: 24 tabs (`SWARMS_MAX`), 24 ids per tab (`SWARM_MEMBERS_MAX`), id < 48 B (`ID_MAX`). `members` only names ids that are in `agentIds`; it covers ids the roster and library cannot name (an offline machine's agent). `online` is false only when the daemon knows that machine is `offline`; absent or unknown reads as online. A ring goes to such a device whole, never in two steps, and its `agent.open` with no row `id`, and with no reason or `reason: "swipe"`, of an agent in the list it holds, is recorded as its move. One with a row `id` is a tap on that row: not recorded as a swipe; an agent in another app is still brought forward by its open. |
+| `swarms: "members-v1"` | `agentIds` and `members` on each `swarms` item | `{t:"swarms", selected, items:[{id, name, agents, panes, agentIds?:string[], members?:[{id, name, engine, machine, online:bool}]}], tiles:[{x1,y1,x2,y2,a}]}`. One frame, hard cap `CABLE_MAX_PAYLOAD` = 8192 B; the daemon budgets 8192 - 256 B. Shrink order when too big: ids + members for all tabs, then ids for all tabs, then ids for all tabs without tiles, then ids for the selected tab only, then none; then fewer tabs. No window sends an empty list, which is not a trim. Firmware caps: 24 tabs (`SWARMS_MAX`), 24 ids per tab (`SWARM_MEMBERS_MAX`), id < 48 B (`ID_MAX`). `members` only names ids that are in `agentIds`; it covers ids the roster and library cannot name (an offline machine's agent). `online` is false only when the daemon knows that machine is `offline`; absent or unknown reads as online. A ring goes to such a device whole, never in two steps, and its `agent.open` with no row `id`, and with no reason or `reason: "swipe"`, of an agent in the list it holds, is recorded as its move. One with a row `id` is a tap on that row: not recorded as a swipe; an agent in another app is still brought forward by its open. |
 | `recap: "long-v1"` | `full` on `summary` (live and `restore:true`) | `{t:"summary", agentId, recap, text, full?:string, restore?:true, ...}`. `full` is the whole answer's prose: markdown stripped, whitespace collapsed, at most **1200 chars**, at most **3600 UTF-8 bytes**, cut on a word boundary with `…`. Omitted (not empty) when the answer has no text. Firmware recap buffer is 2048 B. `recap` and `text` are unchanged. |
 | `activity: "steps-v1"` | `step`, `action`, `elapsedSeconds` on `turn.activity` | `{t:"turn.activity", agentId, text, action?:string, elapsedSeconds?:int, step?:string}`. `step`: one tool card as `"Tool · arg"` (a path argument keeps its last segment), at most **120 chars**, sent as `{text:"", step}` the moment the tool starts; the firmware cuts at 400. `action`: latest assistant-written progress paragraph, whitespace collapsed, at most **188 bytes** (firmware keeps 192 B). `elapsedSeconds`: integer **0..2592000**, parsed from the engine footer (`1h 2m 3s`); anything else is omitted. `action` also rides on the first `turn.activity` right after `turn.started`. |
 | `player: "library-v1"` | feature `player.library` in `welcome.features`; the `player.library.get` request and the `player.library` reply | Request (device to host): `{t:"player.library.get", offset:int 0..1000000, request:int 0..4294967295}`; anything else is ignored. Reply: `{t:"player.library", request, offset, total, machines, rows:[...]}`. `rows` has at most **6** (page size); `offset` is clamped to `max(0, total-6)`; the page is never re-sorted (desktop order). Row: `{id, machineId, name, engine, status, ageSeconds}`; `id`, `machineId` non-empty and < 48 B; `name` <= 95 B, `engine` <= 15 B (control chars to spaces, UTF-8 safe); `status` one of `idle working question finished failed paused offline`; `ageSeconds` is -1 (unknown) or 0..315360000. The firmware rejects the whole page if `count != min(6, total - offset)`. `request` echoes the latest request; a reply for an older request is dropped. Resent at most every 10 s unless the page changed. |
-| `appFilter: "v1"` | the `apps` frame; `app.pick`; feature `apps.switch` in `welcome.features` (when the host can pick an app); the shown app's ring | `apps` (daemon to device): `{t:"apps", shown, apps:[{id, name, count, waiting, working?}]}`. At most **16** rows; on an app's ring the shown app is always among them, and on the window's tab `shown` is `"harness"` and the rows are the other apps. Sent before the ring it names. `waiting` is the Pro's "asking". `app.pick` (device to daemon): `{t:"app.pick", app}`; an `app` of 1-16 characters, anything else is ignored. With no window, or with a window while the view is an app's ring, the list is the shown app's ring and its `agents.end` says `tab: ""` and `view: "machine"`; otherwise the list is the window's tab. One app filter per computer, shared by every dial on it: a pick on one dial turns the ring on all of them. |
+| `appFilter: "v1"` | the `apps` frame; `app.pick`; feature `apps.switch` in `welcome.features` (when the host can pick an app); the shown app's ring | `apps` (daemon to device): `{t:"apps", shown, apps:[{id, name, count, waiting, working?}]}`. At most **16** rows; on an app's ring the shown app is always among them, and on the window's tab `shown` is `"harness"` and the rows are the other apps (to an `appCards` device, after a `harness` row: below). Sent before the ring it names. `waiting` is the Pro's "asking". `app.pick` (device to daemon): `{t:"app.pick", app}`; an `app` of 1-16 characters, anything else is ignored. With no window, or with a window while the view is an app's ring, the list is the shown app's ring and its `agents.end` says `tab: ""` and `view: "machine"`; otherwise the list is the window's tab. One app filter per computer, shared by every dial on it: a pick on one dial turns the ring on all of them. |
 | `questionTier: "v1"` | `tier` on a question told again; feature `question.tier` in `welcome.features` | A question the daemon tells again is sent with `tier: "list"`: a silent Notices row, no beep, wake or toast. A first `question` carries no `tier` (read it as `alert`). |
-| `appCards: "v1"` | `working` on each `apps` row | `working`: integer **0..count**, the app's agents mid-turn. A change of `working` alone pushes `apps`: at most once a second while the list is an app's ring (the machine list's gap), at once on the window's tab. No welcome feature: an older daemon sends no `working`, which reads as 0. A device that does not say `appCards` gets today's `apps` frame byte for byte. |
+| `appCards: "v1"` | `working` on each `apps` row; on the window's tab, a `harness` row first | `working`: integer **0..count**, the app's agents mid-turn. On the window's tab the rows start with `{id:"harness", name:"Harness", count, waiting, working}`: the window's agents, every tab's once each, any machine's, `waiting` and `working` by their last cards; no such row when the window lists no agent; the other apps after it, at most 15. A change of `working` alone pushes `apps`: at most once a second while the list is an app's ring (the machine list's gap), at once on the window's tab. No welcome feature: an older daemon sends no `working`, which reads as 0. A device that does not say `appCards` gets today's `apps` frame byte for byte. |
 | `needs: "v1"` | the `needs` frame, `agent.open.id`; feature `needs` in `welcome.features` | Below. |
+| `clock: "v1"` | the `clock` frame | `{t:"clock", epochS, offsetMin, h24}`. Below. No welcome feature. |
+| `recents: "v1"` | the `recents` frame | `{t:"recents", items:[{id, name, engine, host, state, ageS}]}`. Below. No welcome feature. |
 
 **`needs: "v1"`** (docs/plans/2026-11-30-notice-reply-design.md; no dial on sale says it yet). The Pro says it too
 (docs/plans/2026-12-03-pro-notice-design.md): each row is a page of its own over the screen, with Reply and Clarify, and
@@ -68,8 +79,8 @@ daemon to dial. It is the whole list, replaced on arrival: sent at attach after 
 sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
 voice's `voice.transcript`, or that draft's `draft.state`. A press of a card that is refused (no card to pin, a `clarify`
 the daemon looked at) is answered after the list, in case the frame that took the card was lost. The dial takes the frame
-only once its welcome lists `needs`. A Pro that says it gets at most 13 names in all (`needsText` among them),
-depending on the host, under the 16 its firmware reads.
+only once its welcome lists `needs`. A Pro that says it gets at most 14 names in all (`needsText` and `needsIgnore`
+among them), depending on the host, under the 16 its firmware reads.
 
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
@@ -85,8 +96,9 @@ depending on the host, under the 16 its firmware reads.
 | `.kind` | `"card"`, `"wait"`, `"pane"` | | |
 | `.act` | `""`, `"v"`, `"vc"` | | `v`: Voice answers it; `c`: Clarify too (below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words |
 | `.where` | string | 23 B | the app it is answered in; `""` on a proceeding card |
-| `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new. Not on a card shown while the person was with its agent, new as it is, until it is roused at its turn's end with the person gone (D1) |
-| `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, a card shown while the person was with its agent too, and its agent not going on without the person. A waiting or plain card takes it whoever is with its agent (D1), a proceeding card never; a wait or a pane question only while the person is not with its agent. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
+| `.app` | string | 15 B | only to a P4 board (the daemon's `seqOn`: the Pro and the Max; the Max ignores it). The agent's app id as the `apps` frame names it (`pagesOf(agent)[0]`), `""` when the agent is unknown. The Pro reads one absent or too long as `""` and keeps the row. The round dial's frames carry none (#4962) |
+| `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new. |
+| `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, and its agent not going on without the person. A waiting or plain card takes it whoever is with its agent (D1), a proceeding card never; a wait or a pane question only while the person is not with its agent. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
 | `.once` | integer or absent | 0..999999999999 | a waiting or plain card a Harness pane holds, where only `--done` closes a waiting one today. 0: never new; else the stamp of its last newness (the daemon's monotonic ms of it, whole, + 1), on every frame of the row, so a lost `ring` loses nothing; the dial reads any other value as none. The dial counts it on its bell until a person saw its page, and again once the stamp differs from the one it kept then; it stays on the list. Absent on every other row. A dial that does not know it ignores it |
 
 Such a dial gets no `question` frame and no drawer row of a card or a wait, so its drawer keeps that agent's news. A pane
@@ -115,7 +127,7 @@ to it is on its way) or `Not sent. Try again.` (malformed). At the send, another
 changed.`; the card stays, as at every refused send.
 
 **`needs.text`: a card's whole text** (docs/plans/2026-12-02-notice-long-design.md). `welcome.features` lists
-`needsText` only beside `needs` (at most 13 names in all to a Pro, depending on the host). The dial then asks, by
+`needsText` only beside `needs` (at most 14 names in all to a Pro, depending on the host). The dial then asks, by
 row id, for the whole text of the page on the glass and of the next page, and draws the row's `text` until it lands.
 
 | Message | Field | Type | Limit | Meaning |
@@ -129,6 +141,26 @@ that is no card of that frame gets nothing, and the log says `cable: needs.text 
 session, an unknown id counting; a faster one is dropped, with `cable: needs.text · fast`. Each of those log lines comes
 at most once a second and carries no id or text. An ask is not use of the dial. A dial whose welcome has no `needsText`
 asks nothing and draws the line.
+
+**`needs.ignore`: the Pro's ✕ clears a row everywhere** (docs/plans/2026-12-11-pro-needs-ignore-design.md, #5179).
+The person knows, and wants the row gone without sending the agent anything.
+
+| | |
+|---|---|
+| Feature | `needsIgnore` in `welcome.features`, beside `needs` and `needsText` (14 names at most to a Pro) |
+| Message | `needs.ignore` (dial to daemon): `{t:"needs.ignore", id}`, `id` 1..15 B, a row of the last `needs` frame sent to that dial |
+| Answer | that dial's `needs` list, at once, whether the press was taken or refused as unknown (as a refused `clarify` is answered), so a lost frame or a refused press never leaves the Pro without the row. A press refused as too fast gets no answer of its own: the presses refused in a second are answered with one list as it ends |
+
+A card ends `ignored`, as a `--done` ends it: it leaves the store and every dial, and the agent's `--list` no longer
+has it. A wait or a pane question is hidden from every dial's `needs` until its prompt is over; a new prompt shows
+again, even with the same text. The prompt stays live in its app or pane, and so does its `question` frame: a round
+dial keeps a wait's or a pane question's, a Pro or a Max shows a wait only as its row, and a pane question's frame stays
+where it is shown. Nothing reaches the agent: no input, no keys, no turn, no message. Once only: an id already gone or
+hidden changes nothing and counts nothing. The daemon takes it only from a dial that said `needs`. At most 4 a second
+a session; a faster one is dropped. The log says `cable: needs.ignore · card`, `wait`, `pane`, `unknown` or `fast`,
+each at most once a second, with no id. A press taken, or refused as unknown, is answered with the list at once; the
+presses dropped as too fast in a second get one list as it ends, so a dial that loops is sent at most about 5 lists a
+second. An older daemon names no `needsIgnore`, and the Pro's ✕ sets aside, as before.
 
 **`clarify` and `clarify.result`: on, for Claude Code.** Clarify asks a card's agent to ask its question again, in full,
 in its own app. One constant in the daemon's code turns it on (`cli/src/cable/noticeRules.ts`), so a release can turn it
@@ -169,7 +201,7 @@ What the daemon does with it on:
 - **The quiet turn.** The turn those words start rings no dial, where they went to an agent at rest: 2 s after its last
   stop or change, its record idle. Sent while it works, its turn rings as any. A `harness device notify` in it, to its
   first Stop, is answered `not needed`: no card, no row, nothing of the limits. Its end is `turn.done` and a `silent` `summary`; failed,
-  `turn.done` and a `list` one, no `turn.error`. A wait in it has its row, without `ring` or `take`, and a dial that does
+  `turn.error`, as any failed turn. A wait in it has its row, without `ring` or `take`, and a dial that does
   not say `needs` is not asked. Its other cards do not ring by it, and it gets no second look.
 - **On doubt it rings.** Nothing is held for a start that is not surely Clarify's, and such a start is nobody being there.
   The quiet ends at any next start, once a prompt in it is over, as the session ends, after 10 minutes and at a restart.
@@ -177,13 +209,56 @@ What the daemon does with it on:
   subagent's start, a further Stop, a failure or a yes says that the turn went on. A notice sent while it waits on a
   prompt rings as that closes. Another agent, and a session a Harness pane holds, ring as ever.
 
+**`clock: "v1"`: the computer's wall clock** (the Pro's Inbox mode, #4962). The daemon sends it to a device whose hello
+says `clock`: at session up, every 600 s, and when the offset changes. StandBy shows the time; the Pro runs it between
+frames and picks no StandBy before the first.
+
+| Field | Type | Limit | Meaning |
+|---|---|---|---|
+| `t` | `"clock"` | | |
+| `epochS` | int | 0..4294967295 | UTC seconds |
+| `offsetMin` | int | -720..840 | minutes east of UTC, `-new Date().getTimezoneOffset()`; local time is `epochS + offsetMin × 60` |
+| `h24` | bool | | the computer shows 24-hour time |
+
+The Pro takes the frame whole or not at all: a field missing, of another type, not whole or out of its range drops it,
+and the last clock stays. The info line names the first field that failed: `clock dropped: <epochS|offsetMin|h24>`.
+
+**`recents: "v1"`: Talk's Recents** (the Pro's Inbox mode, #4962). The agents the person last talked to, newest first,
+the whole list replaced. The daemon sends it to a device whose hello says `recents`: at session up and on a change, at
+most once a second. An older daemon sends none, and the Pro hides Recents.
+
+| Field | Type | Limit | Meaning |
+|---|---|---|---|
+| `t` | `"recents"` | | |
+| `items` | array | 10 | newest first; the Pro keeps up to 10, the daemon sends up to 10 (`RECENTS_MAX`, the Pro's `POD_TALKED_MAX`, #5122); the frame stays within 480 JSON tokens (the Pro's guard refuses past 512) and 2,048 B |
+| `.id` | string | 1..47 B | an agent with a longer id is left out of the frame |
+| `.name` | string | 39 B | `dialText(name, 39)` |
+| `.engine` | string | 11 B | |
+| `.host` | string | 15 B | the agent's app id as the `apps` frame names it (`pagesOf(agent)[0]`) |
+| `.state` | `"needs"`, `"working"`, `"done"`, `"idle"` | | `done` for a done or failed turn |
+| `.ageS` | int | 0..86400 | the Pro reads none: v7's Recents row shows no age |
+
+The Pro drops an item with no id, or one too long to keep whole, and keeps the rest; it cuts a name or an engine too
+long on a character, reads a host too long as `""`, and reads an unknown `state` as `idle`. An `items` that is not an
+array keeps the last list, and the info line says `recents dropped: items`. A frame that drops items says how many, never
+which: `recents: <kept> kept · <dropped> dropped`, past 10 among them. A `clock` or `recents` frame the guard or the
+parser refuses keeps the last values too; the warning says
+`frame refused by the guard: <recents|clock|other> · <reason> · <n> B` or `frame did not parse: <recents|clock|other> · <n> B`,
+with no name, id or text. A link loss keeps both until the next session: its welcome empties Recents (the daemon sends
+its own, an older one none) and keeps the clock. A reboot clears both.
+
+**Voice to the agent the board names.** For a device whose hello says `swarms: "members-v1"` (the Pro and the Max), the
+daemon never swaps a `voice.begin`'s `agentId` for the window's focused agent, in either Pro mode: the board sends the
+agent it shows, a Recents agent outside the ring among them. The round dial, which follows the window, keeps the swap.
+`voice.begin` keeps its shape.
+
 **`swarms` on an app's ring.** A device that says `swarms: "members-v1"` keeps getting the window's `swarms`
 (`selected`, `items`, `tiles`) while the view is an app's ring. A flip of the view sends no `swarms`; a real tab change
 still does. So `agents.end` can say `tab: ""` while the last `swarms` still holds the window's tabs: a window is open
 when the last `agents.end` has a non-empty `tab`, or the last `swarms` holds a tab. A device without `members-v1` (the
 round dial) gets an empty `swarms` on an app's ring, as before.
 
-**Welcome size.** With `appFilter`, `questionTier` and `needs`, the welcome to a Pro lists at most 13 names in `features`
+**Welcome size.** With `appFilter`, `questionTier` and `needs`, the welcome to a Pro lists at most 14 names in `features`
 (past 16 the firmware reads none of them, `cable_features.c`).
 
 Order of arrival the firmware tolerates: any. Every field above is optional on the device side; a missing one
@@ -203,7 +278,7 @@ reads below are `SRC/main/...`.
 | **Player activity**: `action` + `elapsedSeconds` on `turn.activity`; `terminalActivitySnapshot`; `activitySnapshot` host hook; `CommanderMirror.latestUpdate` and the `update` field on `processing`; `update` passthrough in `cableEventFor`, `FleetEvent`, `DeviceFleet`. `4051f87f4`. | Yes: `cable_client.c:1173-1177` -> `ui_project_player_activity` -> `pod_ui_turn("activity")` (`ui_habitat.c:5919-5940`). Inventory R3. | No. `terminalActivity` returns the footer text only. | **Yes**, gated on `activity=steps-v1`. `cable/terminalActivity.ts`, `cable/cableHost.ts` (`activitySnapshot`, `cableEventFor.update`), `cable/cableSession.ts` (`sendActivity`, `readActivity`, `turnStarted(..., update)`), `cable/machineFleet.ts` + `device/deviceFleet.ts` (carry `update`), `lib/commander.ts` (`playerUpdate`, `latestUpdate`, `update` on `processing`; `latestAction` is unused by the daemon wiring and can stay behind), `cli.ts` (`activitySnapshot` wiring). Check that `update` on the `commander_event` payload does not change what other consumers (WiFi device, desktop) receive; gate or strip it if it does. |
 | **Player library**: `cable/playerLibrary.ts` (`playerPage`, `PLAYER_PAGE_SIZE=6`), `player.library.get`, `syncPlayerLibrary`, welcome feature `player.library`, `host.playerLibrary` (overview sessions, else the flat agent list). `4051f87f4`, `07ea2fd55`. | Yes: `cable_client.c:1281-1283` (`pro_player_library_parse`), request at `cable_client.c:204`; feature bit in `cable_features.c`. | No. `listAgentsFlat` exists. | **Yes**, gated on `player=library-v1`. New `cable/playerLibrary.ts`; `cable/cableSession.ts` (`player.library.get` case, `syncPlayerLibrary` in the tick and after restore, `player.library` in `features`, per-session resets); `cable/cableHost.ts` (`playerLibrary()` fallback only). |
 | Player overview: `player.overview`, `player.context`, `syncPlayerOverview`, `AppSwarms.overview`, `appSwarmsFrom` overview parse in `localWsServer.ts`. `4051f87f4`. | **No.** `cable_client.c:1285-1316` parses them but `ui_player_context` has no Pod code and `pro_app_context` is a no-op (owner decision 4); `player.overview` is round-only (Pro ignores it). | No. | **No.** Not on the wire for the Pro, so nothing to port. The plan's Task 8 interface lists `player.context`; this document drops it because Pod does not read it. Add it later if a Pod view needs it. |
-| Library from the desktop inventory: `overview.sessions` in `app_swarms`, `playerSessions` parse in `localWsServer.ts`, `status`/`lastActivityAt` per session. `07ea2fd55`. | Partly: Pod reads `status` and `ageSeconds` from each row (`pro_player_library_parse`), but any valid value works. | No. | **Open decision** (section 6). Not ported by default: the daemon fallback lists every agent the router knows with `status:"idle"`, `ageSeconds:-1`. |
+| Library from the desktop inventory: `overview.sessions` in `app_swarms`, `playerSessions` parse in `localWsServer.ts`, `status`/`lastActivityAt` per session. `07ea2fd55`. | Partly: Pod reads `status` and `ageSeconds` from each row (`pro_player_library_parse`), but any valid value works. | No. | **Open decision** (section 6). Not ported by default: the daemon fallback lists every agent the router knows, each with the state its last card left (section 6). |
 | Creature voice: `creatureVoice.ts`, `creatureVoiceConfig.ts`, `CableHost.creatureVoice`. | No. It feeds `cableSpeech`, and the Pro drops `speech` from its hello. | No. | **No.** Speech synthesis for the round dial only. |
 | Speech frames: `cableSpeech.ts`, `cableSession.speech`, `CableType.Speech = 0x05`, `speech.state`. | No (`CABLE_TYPE_SPEECH` and `speech.*` are in the inventory's ignored list). | No. | **No.** Also avoids the frame-type 0x05 clash noted in memory (Pro Player Studio). |
 | Models menu: `models_menu_controller.dart` `validUntil`, `models_menu_test.dart`. | No. It only feeds `player.context` allowance. | No. | **No.** |
@@ -256,16 +331,18 @@ separately), every `speech.*` and the speech PCM frame (`0x05`), `models`, `noti
 The Pro does use: `welcome`, `ping`, `agents.*`, `agent.updated`, `machines.*`, `swarms`, `apps` (item B), `focus`,
 `turn.started/activity/done/error`, `summary`, `question`, `question.close`, `player.library`, `voice.transcript`,
 `voice.error`, `needs`, `needs.text`, `clarify.result`; and sends `hello`, `machines.list`, `agents.list`,
-`player.library.get`, `agent.open` (with a row `id` on a tap, `reason: "swipe"` on a swipe), `scroll`, `app.pick` (item B), `needs.text`, `clarify`,
+`player.library.get`, `agent.open` (with a row `id` on a tap, `reason: "swipe"` on a swipe), `scroll`, `app.pick` (item B), `needs.text`, `needs.ignore`, `clarify`,
 `pong`, the voice stream (`replyId` on a Reply's) and `voice.abort` (why "discarded").
 
 ## 6. Open points
 
-1. **Library status and age.** Without the desktop `overview.sessions` port, the host's rows are `status:"idle"` and
-   `ageSeconds:-1` for every session. The cable session overrides `status` with what it has seen itself: `working`
-   from `turn.started` (or a step, or a live footer) until `turn.done`, `turn.error` or a non-silent `summary`, and
-   `question` from `question` until `question.close` (then `working` again). Without that, the page the daemon resends
-   every 10 s put a working agent to `idle` on the Pro until its next event (2026-10-11). The age is still unknown.
+1. **Library status and age.** Without the desktop `overview.sessions` port, the host gives each of this computer's
+   agents the state its last device card left, as the round dial shows it (`working`, `question`, `finished` for Done,
+   `failed`), and `idle` to one with no card and to another machine's. The cable session lays over it what it has seen
+   itself: `working` from `turn.started` (or a step, or a live footer) until `turn.done`, `turn.error` or a non-silent
+   `summary`, and `question` from `question` until `question.close` (then `working` again). Without them, the page the
+   daemon resends every 10 s put a working agent to `idle` on the Pro until its next event (2026-10-11), and a Done one
+   to `idle` at once (2026-12-07). A local agent's age is its last activity; another machine's is still unknown.
    Porting the rest means `desktop/lib/state/app_state.dart` (`playerOverview`), `localWsServer.ts` (`playerSessions`) and
    `AppSwarms.overview`. Owner call.
 2. **`player.context` in the plan.** Plan Task 8 lists it as produced; Pod does not read it. Not ported here.
@@ -291,7 +368,12 @@ The USB-Serial/JTAG path of the Pro or the Max loses bytes host to device, each 
   Each `welcome` restarts the count at 0 (the welcome itself carries `seq:0`), so a keepalive hello restarts it too.
   Round dials get no `seq`: their frames are byte-identical to before. The Pro or the Max takes the first `seq` of a session as
   the base and expects each next one to be exactly +1; anything else is a gap (a frame was lost) and counts in
-  `seq_gaps` on the heartbeat. A frame without `seq` (an older daemon) is not checked.
+  `seq_gaps` on the heartbeat. A session whose welcome has no `seq` (an older daemon) is not checked. Inside one whose
+  welcome had it, a JSON frame without `seq` comes from a daemon that never sent that welcome: the devices process
+  restarted, and its pings come before the Pro's next hello. The Pro or the Max ends the link at its next tick
+  (`session down (daemon restarted)`), keeps what the screen shows and ends a Talk or Reply quietly; the welcome to its
+  next hello, at most 2 s later, relinks and asks for the machines, the agents and the library again. Before, the old
+  roster stayed until the keepalive hello, up to 15 s.
 - **A torn list.** An agent list with a gap between its `agents.begin` and its `agents.end`, or heard without one of
   them, is not installed: the Pro or the Max keeps the one it has, and logs `agents: torn <rows heard>` at the `agents.end` of one
   with a gap. It then sends `resync` every 2 s, outside a firmware transfer, until a whole list lands or the session
@@ -301,9 +383,21 @@ A gap, or a frame that failed its CRC, makes the Pro or the Max send `{t:"resync
 firmware transfer, which has its own resend). The daemon answers with a full snapshot, also rate-limited to once per
 2 s: `machines.*`, `swarms`, `apps` (with `appFilter`), `agents.*`, `notif.replace` (the notices, including question rows), a `question`
 frame for each question still open, and `needs` (with `needs`), its rows sent whole even when none changed; a `ring`
-told before is not told again (A4 of docs/plans/2026-12-03-pro-notice-design.md). It does not replay recent `summary` history (the attach push does); a lost
-`summary` is not repaired by a resync. The welcome of a Pro or a Max lists `resync` in `features`; one whose welcome does not (an older daemon) sends the old
+told before is not told again (A4 of docs/plans/2026-12-03-pro-notice-design.md). It does not replay every agent's recent `summary` history (the attach push does).
+The welcome of a Pro or a Max lists `resync` in `features`; one whose welcome does not (an older daemon) sends the old
 `swarms.list` and `agents.list` instead. A welcome without `seq` turns the gap check off for that session.
+
+A lost `summary` is repaired by its range. The firmware adds the lowest and highest seq its gaps skipped since its last
+resync, the frames between two gaps included: `{t:"resync", lost:[from,to]}`, two integers, `from <= to`. A resync no
+gap asked for (a bad CRC alone, a torn list asked again, a seq that went backwards) has no `lost`; a welcome, the
+session's end and a firmware transfer drop the range. The daemon remembers the agent of each of the last 256 `summary`
+frames it numbered since the welcome, and restores the history (`summary` with `restore:true`) of only the agents whose
+`summary` fell in that range, in the background. That repair is not rate-limited; the snapshot still is. A lost restore
+summary had left the Pro showing "z z z" for that agent until it re-entered the ring or the cable was replugged (#4771).
+Compatible both ways: a daemon without it (CLI 0.7.23 and older) reads only `t` of a resync and ignores `lost`; firmware
+without it sends no `lost` and gets the snapshot alone. A `lost` that is not two whole seqs, first to last, is read as
+none. Out of scope: a lost live `summary` while the Pro already holds an older live recap for that agent is not replaced
+by the restore, as `pod_model_recap` keeps a live recap over a restored one.
 
 ## `summary.tier`
 

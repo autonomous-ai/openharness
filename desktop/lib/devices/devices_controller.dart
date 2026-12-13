@@ -52,6 +52,10 @@ class HarnessDevice {
       ? !status.settings!.round
       : status.hw == 'harness-pro';
 
+  /// A Max's 8.8" bar screen; the board chooses its picture, as the shape
+  /// chooses the others', never the model label.
+  bool get hasBarDisplay => status.isMax;
+
   bool get canEdit =>
       hostOnline &&
       hostAvailable &&

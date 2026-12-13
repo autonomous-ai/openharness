@@ -61,8 +61,9 @@ const LEGACY_KEYS: Record<string, TerminalLogicalKey> = {
   '0': '0', '1': '1', '2': '2', '3': '3', '4': '4', '5': '5', '6': '6', '7': '7', '8': '8', '9': '9',
 }
 
+/** A key by its tmux name, or null: only the table's own names, never what every object inherits (`toString`, `__proto__`). */
 export function terminalLogicalKey(key: string): TerminalLogicalKey | null {
-  return LEGACY_KEYS[key] ?? null
+  return Object.hasOwn(LEGACY_KEYS, key) ? LEGACY_KEYS[key] : null
 }
 
 /** How long to wait before asking a runtime again when its validation could not answer: about 8 s in

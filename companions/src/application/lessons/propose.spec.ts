@@ -5,7 +5,7 @@
  * A real lessons folder (real git) in a temp dir, a real PairVoice, a fake clock.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LessonDistiller } from '../../memory/lessons/distill.js'
@@ -23,6 +23,7 @@ import type { PairFleet } from '../../companion/fleet.js'
 import type { PairTriage } from '../../companion/triage.js'
 import type { Autonomy } from '../../companion/floor.js'
 import type { DaemonSay } from '../../companion/protocol.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 type Frame = Record<string, unknown>
 
@@ -34,7 +35,7 @@ beforeEach(() => {
   mkdirSync(ws, { recursive: true })
   vi.useFakeTimers({ now: Date.UTC(2026, 9, 3, 15, 0) })
 })
-afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { vi.useRealTimers(); removeRootSync(dir) })
 
 let signalSeq = 0
 function stepsSignal(agentId = 'a1', steps = ['npm run db:reset', 'npm run migrate', 'npm test']): Signal {

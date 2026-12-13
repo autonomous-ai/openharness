@@ -21,6 +21,7 @@ import type { HerdrClient } from '../../../cable/hosts/herdrClient.js'
 import { createLinuxRaise, type LinuxRaise } from '../../../cable/hosts/linuxRaise.js'
 import type { OpencodeClient } from '../../../cable/hosts/opencodeClient.js'
 import type { OrcaChild, OrcaReadDeps } from '../../../cable/hosts/orca.js'
+import { NOTIFY_MODE_FILE } from '../../../cable/notifyMode.js'
 import { env } from '../../../config/env.js'
 import { emptyPorts, type AgentView, type CoreApi, type CorePorts } from '../../../core/api.js'
 import { createOrcaHomesCache, readOrcaHomes } from '../../../devices/orcaHomes.js'
@@ -252,6 +253,10 @@ export class World implements TierAWorld {
     vi.stubEnv('LOCALAPPDATA', platform === 'win32' ? join(root, LOCAL_APP_DATA) : '')
     // The welcome's voice language follows LANG (cableHost.ts voiceLang): the same on every host.
     vi.stubEnv('LANG', 'en_US.UTF-8')
+    // No folder of this machine's PATH, which holds its engines: the engine lookup (lib/engineBin.ts) reads PATH, and
+    // those folders would decide what engineBin.ts covers (#4983). Here, not in the spec: the driver unstubs every
+    // variable as a run stops, and one case runs two.
+    vi.stubEnv('PATH', '')
     // iTerm2 copies its server under the home, the world's, where the walk of a tab's parents looks for it.
     if (scenario.app === 'iterm') machine.itermHome = root
     // The Orca app the devices find on macOS is the eval's made-up one, whatever this machine has.
@@ -280,6 +285,8 @@ export class World implements TierAWorld {
     try {
       const dataDir = join(root, 'data')
       mkdirSync(dataDir)
+      // Notifications on All, as tier A was measured and its baseline kept, though Needs you is the default since #4906.
+      writeFileSync(join(dataDir, NOTIFY_MODE_FILE), '{"mode":"full"}\n')
       // The scenario's Harness agents, in its order, the first the oldest: the core's registry, which lists every one. A
       // ghost is never started, so never listed.
       const harness = scenario.sessions.filter((s) => s.harness && !s.ghost)
@@ -352,12 +359,12 @@ export class World implements TierAWorld {
   /** The clock's `inFlight`: the store's reads, and the writes to the dial it has not answered yet. */
   readonly inFlight = (): number => this.reads + this.dial.pending()
 
-  /** What the scenario saw, `at` from time 0, given the steps the driver ran; on the Pro, what it wrote too. */
+  /** What the scenario saw, `at` from time 0, given the steps the driver ran, and what the dial wrote. */
   seen(steps: Seen['steps']): Seen {
     const from0 = <T extends { at: number }>(rows: readonly T[]): T[] => rows.map((row) => ({ ...row, at: row.at - this.origin }))
     return { frames: from0(this.dial.frames), faces: from0(this.dial.faces), commands: from0(this.commands),
       deliveries: from0(this.deliveries), steps: from0(steps), streams: from0(this.streams), logs: from0(this.logs),
-      ...(this.dial instanceof ProSimDial ? { sent: from0(this.dial.sent) } : {}) }
+      sent: from0(this.dial.sent) }
   }
 
   /** The devices stopped, on virtual time still, and whatever they were reading landed; then the dial ends (the Pro's sim). */

@@ -17,7 +17,7 @@ vi.mock('node:fs/promises', async original => {
 vi.mock('node:fs', async original => {
   const fs = await original<typeof import('node:fs')>()
   const mapped = (name: string) => name.startsWith('/work/') ? join(root, 'workspaces', name.slice(6)) : name
-  return { ...fs, realpathSync: (name: string) => fs.realpathSync(mapped(name)), statSync: (name: string) => fs.statSync(mapped(name)) }
+  return { ...fs, realpathSync: (name: string) => fs.realpathSync(mapped(name)), statSync: (name: string, options?: Parameters<typeof fs.statSync>[1]) => fs.statSync(mapped(name), options) }
 })
 vi.mock('./inProcess.js', async original => ({ ...await original<object>(),
   loadEngine: () => { throw new Error('Optional engine loading is forbidden in this golden') },

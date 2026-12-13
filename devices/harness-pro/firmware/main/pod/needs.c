@@ -30,6 +30,25 @@ static int follower(const ht_needs_t *n, int at, int before, bool sent)
     for (int i = before; i >= 0; i--) if (may_follow(&n->row[i], sent)) return i;
     return -1;
 }
+// The page's row went and n->index is where the rows after it start (count > 0). An open page goes to the follower by
+// the rule `sent`; `open`: it is on the glass now, so it is not left to open by itself later, and it came under whatever
+// finger was on the page before. With no follower no page is open: the caller closes the screen.
+static void page_went(ht_needs_t *n, bool was_open, bool sent, bool open, uint32_t now)
+{
+    int to = was_open ? follower(n, n->index, n->index - 1, sent) : -1;
+    if (to >= 0) {
+        n->index = to;
+        if (open) {
+            n->row[to].state = HT_NEED_OPENED;
+            n->opened_ms = now;
+            n->by_itself = true;
+        }
+    } else {
+        if (n->index >= n->count) n->index = n->count - 1;
+        for (int i = 0; i < n->count; i++)
+            if (n->row[i].state == HT_NEED_OPENED) n->row[i].state = HT_NEED_ASIDE;
+    }
+}
 bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total, uint32_t now)
 {
     char old_id[HT_NEEDS_MAX][sizeof n->row[0].id] = {{0}};
@@ -65,28 +84,32 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         // The row after the last one that stood before the page.
         for (int i = 0; i < page; i++)
             if ((at = find(n, old_id[i])) >= n->index) n->index = at + 1;
-        int to = -1;
         bool sent = !strcmp(n->sending, old_id[page]);
-        if (old_state[page] == HT_NEED_OPENED) to = follower(n, n->index, n->index - 1, sent);
-        if (to >= 0) {
-            n->index = to;
-            // Under a Voice it is on nobody's glass, and whether it will be is what becomes of the words. Else it is there
-            // now: it is not left to open by itself later, and it came under whatever finger was on the page before.
-            if (!sent || n->sending_kind != HT_NEED_VOICE) {
-                n->row[to].state = HT_NEED_OPENED;
-                n->opened_ms = now;
-                n->by_itself = true;
-            }
-        } else {
-            if (n->index >= n->count) n->index = n->count - 1;
-            for (int i = 0; i < n->count; i++)
-                if (n->row[i].state == HT_NEED_OPENED) n->row[i].state = HT_NEED_ASIDE;
-        }
+        // Under a Voice the follower is on nobody's glass, and whether it will be is what becomes of the words.
+        page_went(n, old_state[page] == HT_NEED_OPENED, sent, !sent || n->sending_kind != HT_NEED_VOICE, now);
     }
     if (find(n, n->sending) < 0) n->sending[0] = 0;
     if (find(n, n->again) < 0) n->again[0] = 0;
     if (find(n, n->line_id) < 0) n->line_id[0] = 0;
     return rings;
+}
+bool ht_needs_drop(ht_needs_t *n, const char *id, uint32_t now)
+{
+    int at = find(n, id);
+    if (at < 0) return false;
+    bool page = at == n->index, was_open = n->row[at].state == HT_NEED_OPENED;
+    if (!strcmp(n->sending, id)) n->sending[0] = 0;
+    if (!strcmp(n->again, id)) n->again[0] = 0;
+    if (!strcmp(n->line_id, id)) n->line_id[0] = 0;
+    // In place: a copy of the rows would not fit this code's 1 KB frame.
+    memmove(&n->row[at], &n->row[at + 1], (size_t)(n->count - at - 1) * sizeof n->row[0]);
+    n->count--;
+    n->total--;
+    if (at < n->index) n->index--;
+    // Always on the glass: the Voice that leaves its follower closed is a send's alone.
+    if (page && n->count) page_went(n, was_open, true, true, now);
+    if (!n->count) n->index = 0;
+    return true;
 }
 const ht_need_t *ht_needs_due(const ht_needs_t *n, const ht_needs_guard_t *g, bool showing, uint32_t now)
 {
@@ -145,10 +168,22 @@ bool ht_needs_dead(const ht_needs_t *n, uint32_t touch_began, uint32_t now)
 }
 const ht_need_t *ht_needs_of(const ht_needs_t *n, const char *agent)
 {
-    // From the start: the frame comes newest first.
+    // From the start: the frame comes newest first. A card, proceeding or not, is skipped, so the agent's face keeps its
+    // last recap; only a card proceeds, so every row left waits on the person.
     for (int i = 0; agent && i < n->count; i++)
-        if (!ht_need_proceeds(&n->row[i]) && !strcmp(n->row[i].agent, agent)) return &n->row[i];
+        if (n->row[i].kind != HT_NEED_CARD && !strcmp(n->row[i].agent, agent)) return &n->row[i];
     return NULL;
+}
+int ht_needs_waiting(const ht_needs_t *n, int *first)
+{
+    int count = 0;
+    if (first) *first = -1;
+    for (int i = 0; i < n->count; i++) {
+        if (ht_need_proceeds(&n->row[i]) || n->row[i].state == HT_NEED_OPENED) continue;
+        if (first && *first < 0) *first = i;
+        count++;
+    }
+    return count;
 }
 bool ht_needs_send(ht_needs_t *n, const char *id, uint8_t kind, const char *request, uint32_t now)
 {

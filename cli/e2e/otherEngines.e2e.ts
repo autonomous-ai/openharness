@@ -294,7 +294,7 @@ console.log('fixture-pi-ready'); setInterval(() => {}, 1000);
   it.runIf(!!process.env.OTHER_ENGINES_PERF)('measures attach, the core at rest and history reads', async () => {
     const { d, c } = await fresh()
     const TURNS = 500
-    const agents = []
+    const agents: Awaited<ReturnType<typeof pi>>[] = []
     for (let i = 0; i < 4; i++) agents.push(await pi(d, c, `warm-${i}`, `pi-${i}`))
     for (const agent of agents) {
       let text = ''

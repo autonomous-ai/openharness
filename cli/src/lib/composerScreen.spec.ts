@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { shortPane } from '../testing/shortPane.js'
 import { composerState } from './composerScreen.js'
 import { CODEX_PARAGRAPH_DRAFT } from './__fixtures__/codexParagraphDraft.js'
 
@@ -11,6 +12,8 @@ const claudeBox = (prompt: string, footer: string[] = ['  \u001b[2m? for shortcu
   rule(width), `\u001b[39m❯ ${prompt}`, ...more, rule(width), ...footer,
 ].join('\n')
 const CLAUDE_EMPTY = claudeBox('\u001b[2mTry "fix lint errors"\u001b[0m')
+/** The rows of a draft taller than the pane, over the box's bottom rule: its top rule and `❯` row have scrolled off. */
+const TALL_DRAFT = Array.from({ length: 20 }, (_, index) => `  line ${index + 2} of a long draft 下一步 🎉`)
 
 /** Codex 0.160's composer (snapshots `empty`, `draft_composer`): a blank row, bold `›` and the draft or
  *  the dim placeholder, a blank row, the footer. */
@@ -39,13 +42,26 @@ describe('Claude Code\'s prompt', () => {
 
   it('is ready with a draft taller than the pane, its top rule and `❯` row scrolled off', () => {
     // 2.1.289 caps the prompt's height only in its fullscreen renderer; inline, the box outgrows the pane.
-    const rows = Array.from({ length: 20 }, (_, index) => `  line ${index + 2} of a long draft 下一步 🎉`)
+    const rows = TALL_DRAFT
     expect(composerState('claude', [...rows, rule(), ''].join('\n'))).toBe('ready')
+    expect(composerState('claude', [...rows, rule(), '', '  ⏵⏵ auto mode on (shift+tab to cycle)'].join('\n'))).toBe('ready')
     expect(composerState('claude', [...rows.slice(0, 18), '', '  /mo', rule(), '', '', '', '', '', '  /model          Set the AI model'].join('\n'))).toBe('popup')
     // Not a dialog's rows (indented by one column), nor the conversation's (at the edge).
     expect(composerState('claude', [' Bash command', '   printf hi', ' Do you want to proceed?', rule(), ''].join('\n'))).toBe('absent')
     expect(composerState('claude', ['⏺ the answer', '  more of it', rule(), ''].join('\n'))).toBe('absent')
     expect(composerState('claude', [rule(), ''].join('\n'))).toBe('absent')
+  })
+
+  // A question dialog taller than the pane in Claude Code 2.1.327-2.1.337's fullscreen renderer loses its question and
+  // `❯` row: its options are indented as a draft's rows are, and its inner rule reads as the box's bottom. Read as the box,
+  // a message was typed into its free-text row (#4872). Only the box's own rows under the rule say it is the box; a custom
+  // statusLine is not told apart from a dialog's rows, so a draft taller than the pane over one is held.
+  it('is absent with a draft taller than the pane over anything but the box\'s own rows: a cut question, a statusLine', () => {
+    expect(composerState('claude', [...TALL_DRAFT, rule(), '  6. Chat about this', '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'].join('\n'))).toBe('absent')
+    expect(composerState('claude', [...TALL_DRAFT, rule(), '  ~/repo main 42%'].join('\n'))).toBe('absent')
+    expect(composerState('claude', shortPane(fixture('question-single.txt')))).toBe('absent')
+    // With its `❯` row on screen, the box needs no footer.
+    expect(composerState('claude', claudeBox('next', ['  ~/repo main 42%']))).toBe('ready')
   })
 
   it('has a popup open while a /command or an @mention is suggested under it, and only then', () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { visibleRows, memory, number, age, storageTotal, sumReading, formatValue } from '../viewer/table.js'
+import { visibleRows, memory, number, age, storageTotal, sumReading, formatValue, deletedMessage } from '../viewer/table.js'
 const rows = [
   { id: 'm1/a', name: 'Agent 10', cpu: 5, activity: 'working', live: true, branch: 'fix/hello', machine: 'office' },
   { id: 'm2/a', name: 'Agent 2', cpu: 0, activity: 'idle', live: true, branch: 'main', machine: 'studio' },
@@ -59,4 +59,13 @@ test('stopped filter makes saved harnesses available for permanent deletion', ()
   const saved = { id: 'saved', name: 'History', state: 'stopped', activity: 'stopped', live: false }
   assert.deepEqual(visibleRows([...rows, saved], { filter: 'stopped' }), [saved])
   assert.deepEqual(visibleRows([{ ...saved, online: false }], { filter: 'stopped' }), [])
+})
+
+test('a delete says what it kept: the engine conversation first, else the project and worktree', () => {
+  const kept = ["OpenCode's conversation is kept: other OpenCode data refers to it. Delete it in OpenCode.", 'Second reason.']
+  assert.equal(deletedMessage({ sessionDeleted: true, kept }), 'Deleted. ' + kept.join(' '))
+  assert.equal(deletedMessage({ sessionDeleted: true, worktreeDeleted: true, kept }), 'Deleted. ' + kept.join(' '))
+  assert.equal(deletedMessage({ sessionDeleted: true, kept: [] }), 'Session data deleted. Project and worktree files kept.')
+  assert.equal(deletedMessage({ sessionDeleted: true, worktreeDeleted: true }), 'Session and worktree data deleted. Main project and branch kept.')
+  assert.equal(deletedMessage({ worktreeDeleted: true }), 'Worktree data deleted. Conversation, main project and branch kept.')
 })

@@ -11,8 +11,8 @@ import { placeFault, Refused, type Stub } from './codex.js'
 import { SCENARIOS_DIR } from './scenarios.js'
 import type { HarnessAnswer } from './stage.js'
 
-/** src/deviceClaude/start.ts's DIAL_START_LINE, word for word: importing it would load the CLI's config, whose migration
- *  renames files in the person's own folder. */
+/** src/deviceClaude/start.ts's CODEX_START_LINE, word for word: importing it would load the CLI's config, whose
+ *  migration renames files in the person's own folder. */
 export const DIAL_LINE = 'The person has a Harness dial. Before you end a turn that leaves them something to decide, answer or do, load the dial skill and follow it. Not for finished work or progress.'
 
 /** What the harness answers the SessionStart hook, as the product does. */

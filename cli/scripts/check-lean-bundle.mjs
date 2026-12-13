@@ -1,7 +1,8 @@
 /**
- * Before a release is uploaded (scripts/upload-cli.sh): the lean bundle cli.js carries for harnessd's
- * master, its services and its core (src/harnessd/leanBundle.ts) must start a master and load every
- * service's module and the core's.
+ * Before a release is uploaded (scripts/upload-cli.sh, and staging's scripts/publish-cli-staging.sh): the lean bundle
+ * cli.js carries for harnessd's master, its services and its core (src/harnessd/leanBundle.ts) must start a master and
+ * load every service's module and the core's, and cli.js and every lean file must start with this checkout's guarded
+ * require.
  *
  * A master started on cli.js runs only a lean bundle that answers its probe, and a service or a core that
  * cannot start from it is started from cli.js, so a broken one costs memory and two restarts, not the
@@ -11,6 +12,12 @@
  * would, to see it load and refuse, and imports the module each process starts on, each in a Node of its
  * own, in a throwaway home and data folder.
  *
+ * The build checks that no file it writes loads a module by name (scripts/lib/bundleLoads.mjs checkBuild), and that
+ * check cannot run again on a finished, minified file. But --no-build uploads dist/ as it is, which an older checkout
+ * may have built: it passes every load check here. What tells it apart is the require build-bundle.mjs puts first in
+ * every file it builds (bundleRuntime), which loads Node's built-ins only. It is read from bundleLoads.mjs as this runs,
+ * so a dist/ built before that require last changed is refused too.
+ *
  *   node scripts/check-lean-bundle.mjs dist/cli.js
  */
 import { execFileSync } from 'node:child_process'
@@ -18,10 +25,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { startsGuarded } from './lib/bundleLoads.mjs'
 import { readLeanBlock } from './lib/leanBlock.mjs'
 
+const unguarded = "does not start with this checkout's guarded require (scripts/lib/bundleLoads.mjs); bundle it again"
+
 const cli = resolve(process.argv[2] ?? 'dist/cli.js')
-const files = readLeanBlock(readFileSync(cli))
+const bundle = readFileSync(cli)
+const files = readLeanBlock(bundle)
 const fail = (why) => { console.error(`error: ${cli}: ${why}`); process.exit(1) }
 if (!files) fail('carries no lean bundle, or one that does not match its checksum')
 if (!files['harnessd.mjs']) fail('its lean bundle has no harnessd.mjs')
@@ -57,3 +68,7 @@ try {
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
+if (!startsGuarded(bundle.toString('latin1'))) fail(unguarded)
+const lean = Object.keys(files).find((name) => !startsGuarded(files[name]))
+if (lean) fail(`its lean file ${lean} ${unguarded}`)
+console.log(`>> cli.js and its ${Object.keys(files).length} lean files start with the guarded require`)

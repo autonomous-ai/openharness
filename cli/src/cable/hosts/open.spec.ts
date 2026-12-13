@@ -10,6 +10,7 @@ import { createLinuxRaise, type LinuxRaise, type RaiseTarget } from './linuxRais
 import { createGnomeRaise } from './linuxRaiseGnome.js'
 import { bundleOf, createOpenActions, type OpenTarget } from './open.js'
 import { createOrcaAdapter, type OrcaDeps } from './orca.js'
+import { createOrcaChatAdapter, ORCA_CHAT_ADAPTER } from './orcaChat.js'
 import { createTabsAdapter } from './tabs.js'
 import { createWeztermAdapter } from './wezterm.js'
 import type { WindowsRaise } from './windowsRaise.js'
@@ -467,8 +468,9 @@ describe('a tap on Linux on an app\'s row with no process', () => {
   ]
 
   /** The raise itself, over a sway it found and the apps' own classes: only its backend is made up. No window is known
-   *  of any agent; xdg-mime names [handler] for every scheme, and xdg-open exits 1. */
-  async function onLinux(handler: string) {
+   *  of any agent; xdg-mime names [handler] for every scheme, and xdg-open exits 1. The opener holds [more] adapters
+   *  too. */
+  async function onLinux(handler: string, more: readonly HostAdapter[] = []) {
     const targets: RaiseTarget[] = []
     const raise = createLinuxRaise({
       find: async () => ({ kind: 'sway', socket: '/run/user/1000/sway-ipc.1000.7.sock' }),
@@ -487,7 +489,7 @@ describe('a tap on Linux on an app\'s row with no process', () => {
         ran.push({ file, args, timeoutMs })
         return file.endsWith('/xdg-mime') ? { code: 0, stdout: handler } : { code: 1, stdout: '' }
       },
-    })
+    }, [], more)
     return { ...r, ran, targets }
   }
 
@@ -512,6 +514,34 @@ describe('a tap on Linux on an app\'s row with no process', () => {
     expect(targets).toEqual([{ pids: [], classes: row.classes }, { pids: [], classes: row.classes }])
     // Only the first tap reached the link, so only it says the fallback.
     expect(logs).toEqual([`[device] open · ${row.app} · fallback`])
+  })
+
+  // A resting Orca chat has no process (orcaChatSource.ts): after its worktree's activate, Orca's window comes by its
+  // class alone, which a raise with no class never sent (#4875, tier A's O20 on Linux).
+  describe('a resting Orca chat', () => {
+    const CHAT = '07e187d9-544c-541d-955a-ff2ba013c46a'
+    const WORKTREE = 'f86dd618-4f2d-5977-bdb8-d719541298e7::/home/u/work/repo/wt'
+    const chat: OpenTarget = { bundle: 'com.stablyai.orca', pane: { adapter: ORCA_CHAT_ADAPTER, id: CHAT } }
+
+    it('a tap activates its worktree, then raises Orca by its class, with no process', async () => {
+      const activated: Call[] = []
+      const logs: string[] = []
+      const adapter = createOrcaChatAdapter({
+        // Orca's CLI as its .deb links it (/usr/bin/orca-ide), and an activate that worked.
+        run: async (file, args, timeoutMs) => { activated.push({ file, args, timeoutMs }); return { code: 0, stdout: '' } },
+        onPath: (name) => `/fake/bin/${name}`,
+        exists: () => false,
+        platform: 'linux',
+        worktreeOf: (id) => (id === CHAT ? WORKTREE : undefined),
+        log: (line) => { logs.push(line) },
+      })
+      const r = await onLinux('', [adapter])
+      expect(r.opener.can('a1', chat)).toBe(true)
+      expect(await r.opener.open('a1', chat)).toBe(true)
+      expect(activated).toEqual([run('/fake/bin/orca-ide', 'worktree', 'activate', '--worktree', `id:${WORKTREE}`, '--json')])
+      expect(r.targets).toEqual([{ pids: [], classes: ['orca'] }])
+      expect([...r.logs, ...logs]).toEqual([])
+    })
   })
 })
 

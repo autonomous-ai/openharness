@@ -1,0 +1,189 @@
+// Talk's rules (max_talk.h). Pure, so the host tests replay every interleaving of the touch, render and cable_link
+// tasks, alone and over the Pro's real pro_voice.c.
+#include "max_talk.h"
+
+#include <string.h>
+
+// One notice for every caller: cut on a codepoint, shown for MAX_TALK_NOTICE_MS. Each caller counts its own vfail.
+static void show(max_talk_t *t, const char *text, uint32_t now_ms)
+{
+    pod_copy_str(t->notice, sizeof t->notice, text);
+    t->notice_until = now_ms + MAX_TALK_NOTICE_MS;
+    t->notice_on = true;
+}
+
+// The page's Talk and a card's Reply start alike; only a Reply names a row (and its text, the quoted line).
+static max_talk_do_t start(max_talk_t *t, const char *agent, const char *name, const char *engine, const char *row,
+                           const char *quote, bool voice_open, uint32_t now_ms)
+{
+    if (t->phase != MAX_TALK_IDLE || t->begin_pending) return MAX_TALK_DO_NOTHING;
+    // Named before the refusal below too: a notice belongs to the card whose row this is (max_feed_card_line), and a
+    // page Talk's to no card.
+    pod_copy_str(t->reply, sizeof t->reply, row);
+    if (voice_open) {   // the last talk's clip is still out: pro_voice_begin would leave it and start nothing
+        show(t, "Still sending the last message", now_ms);
+        t->vfail++;
+        return MAX_TALK_DO_NOTHING;
+    }
+    pod_copy_str(t->agent, sizeof t->agent, agent);
+    pod_copy_str(t->name, sizeof t->name, name);
+    pod_copy_str(t->engine, sizeof t->engine, engine);
+    pod_copy_str(t->quote, sizeof t->quote, quote);
+    t->phase = MAX_TALK_STARTING;
+    t->begin_pending = true;
+    t->heard = false;
+    t->voice_gone = false;
+    memset(t->wave, 0, sizeof t->wave);
+    t->wave_head = 0;
+    t->notice_on = false;
+    t->talks++;
+    return MAX_TALK_DO_BEGIN;
+}
+
+max_talk_do_t max_talk_start(max_talk_t *t, const pod_agent_t *a, bool voice_open, uint32_t now_ms)
+{
+    return start(t, a->id, a->name, a->engine, "", "", voice_open, now_ms);
+}
+
+max_talk_do_t max_talk_reply(max_talk_t *t, const char *agent, const char *name, const char *engine, const char *row,
+                             const char *quote, bool voice_open, uint32_t now_ms)
+{
+    return start(t, agent, name, engine, row, quote, voice_open, now_ms);
+}
+
+void max_talk_begun(max_talk_t *t, bool voice_open, uint32_t now_ms)
+{
+    if (voice_open) t->begin_pending = false;
+    else max_talk_backed_out(t, "Can't talk right now", now_ms);   // no recorder, or the last clip still finishing
+}
+
+void max_talk_backed_out(max_talk_t *t, const char *why, uint32_t now_ms)
+{
+    t->begin_pending = false;
+    // Only a Talk still waiting for this begin is judged: a link lost meanwhile already took it down.
+    if (t->phase != MAX_TALK_STARTING) return;
+    t->phase = MAX_TALK_IDLE;
+    show(t, why, now_ms);
+    t->vfail++;
+}
+
+max_talk_do_t max_talk_tap(max_talk_t *t, bool on_close, bool start_pending, uint32_t now_ms)
+{
+    if (t->begin_pending || t->phase == MAX_TALK_IDLE) return MAX_TALK_DO_NOTHING;
+    if (t->phase == MAX_TALK_SENDING) {
+        if (!on_close) return MAX_TALK_DO_NOTHING;
+    } else if (!on_close && !start_pending) {
+        t->clock_s = max_talk_clock_s(t, now_ms);
+        t->phase = MAX_TALK_SENDING;
+        t->sent++;
+        return MAX_TALK_DO_SEND;
+    }
+    // The close, or a tap before the mic opened (nothing to send yet). While sending, the recorder's voice.abort
+    // takes the clip back.
+    t->phase = MAX_TALK_IDLE;
+    t->cancels++;
+    return MAX_TALK_DO_CANCEL;
+}
+
+max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms)
+{
+    // A reply is closing the voice outside the lock and ends Talk (and a Reply) itself once it has the lock, so the
+    // whole step waits for it: the voice gone or the silence rule would end them first and leave the reply nobody to
+    // answer, the orphan rule would abort the voice the reply closes, and the rest (the mic opening, the cap's send,
+    // the wave) is for a Talk the reply ends.
+    if (t->result_arriving) return MAX_TALK_DO_NOTHING;
+    // A voice open with no Talk on the glass is a cross-task race: ended, as the Pro's tick does. A begin in flight
+    // owns the voice it is opening, and a clip already sent (the cap's, as needs off took its Reply down) waits for
+    // its reply, as the Pro's orphan rule leaves it.
+    if (t->phase == MAX_TALK_IDLE)
+        return v->open && !v->waiting && !t->begin_pending ? MAX_TALK_DO_CANCEL : MAX_TALK_DO_NOTHING;
+    // The voice is over. pro_voice_tick's notice already said why, and a reply that read the voice open just before
+    // still says its own once it has the lock (voice_gone), so nothing is added here.
+    if (!v->open && !t->begin_pending) {
+        t->phase = MAX_TALK_IDLE;
+        t->voice_gone = true;
+        return MAX_TALK_DO_NOTHING;
+    }
+    // The capture task has tried the mic. Not pro_rec_recording(): it turns true inside pro_rec_start, before then.
+    // Only once the begin returned: pro_voice_begin opens the voice before pro_rec_start clears the last talk's mic
+    // tried and heard.
+    if (t->phase == MAX_TALK_STARTING && !t->begin_pending && v->open && !v->waiting && !v->start_pending) {
+        t->phase = MAX_TALK_LISTENING;
+        t->mic_ms = t->wave_ms = now_ms;
+    }
+    if (t->phase != MAX_TALK_LISTENING) return MAX_TALK_DO_NOTHING;
+    if (v->waiting) {   // pro_voice_tick's 600 s cap sent the clip
+        t->clock_s = max_talk_clock_s(t, now_ms);
+        t->phase = MAX_TALK_SENDING;
+        t->sent++;
+        return MAX_TALK_DO_NOTHING;
+    }
+    if (v->heard) t->heard = true;
+    if (!t->heard && now_ms - t->mic_ms >= MAX_TALK_SILENCE_MS) {   // with no words on the glass (decision 5)
+        t->phase = MAX_TALK_IDLE;
+        t->silent++;
+        return MAX_TALK_DO_CANCEL;
+    }
+    if (now_ms - t->wave_ms >= MAX_TALK_WAVE_MS) {
+        t->wave_head = (t->wave_head + 1) % MAX_TALK_WAVE;
+        t->wave[t->wave_head] = (uint8_t)(v->level < 4 ? v->level : 4);
+        t->wave_ms = now_ms;
+    }
+    return MAX_TALK_DO_NOTHING;
+}
+
+void max_talk_result_arriving(max_talk_t *t) { t->result_arriving = true; }
+
+void max_talk_result(max_talk_t *t, bool voice_was_open, bool ok, const char *text, uint32_t now_ms)
+{
+    t->result_arriving = false;   // first: no path out of here leaves a step held off
+    // Nobody waits for it: the close, the 65 s notice or the link already ended it (Talk idle: also when the close ran
+    // between the cable task's pro_voice_open() and this), unless a step took Talk down for a voice pro_voice_tick
+    // closed after this reply read it open (the reply's own close holds the step off).
+    if (!voice_was_open || (t->phase == MAX_TALK_IDLE && !t->voice_gone)) return;
+    t->phase = MAX_TALK_IDLE;      // begin_pending stays: a begin in flight clears its own
+    t->voice_gone = false;         // its words, once
+    if (ok) return;                // the turn that starts turns the page to Working
+    show(t, text && text[0] ? text : "Voice failed", now_ms);
+    t->vfail++;
+}
+
+void max_talk_notice(max_talk_t *t, const char *text, uint32_t now_ms)
+{
+    show(t, text, now_ms);
+    t->vfail++;
+}
+
+void max_talk_link_lost(max_talk_t *t)
+{
+    // Not connected takes the glass. begin_pending and the counters stay: a begin in flight clears its own flag.
+    t->phase = MAX_TALK_IDLE;
+    t->voice_gone = false;
+    t->notice_on = false;
+}
+
+void max_talk_drop(max_talk_t *t)
+{
+    // begin_pending stays: a begin in flight clears its own flag, and owns the voice until then.
+    t->phase = MAX_TALK_IDLE;
+    t->voice_gone = false;   // nobody waits for a result: the orphan's cancel is its end
+}
+
+uint32_t max_talk_clock_s(const max_talk_t *t, uint32_t now_ms)
+{
+    if (t->phase == MAX_TALK_SENDING) return t->clock_s;
+    if (t->phase != MAX_TALK_LISTENING) return 0;
+    const uint32_t s = (now_ms - t->mic_ms) / 1000;
+    return s < MAX_TALK_CAP_S ? s : MAX_TALK_CAP_S;
+}
+
+unsigned max_talk_bar(const max_talk_t *t, int i)
+{
+    if (t->phase != MAX_TALK_LISTENING || i < 0 || i >= MAX_TALK_WAVE) return 0;
+    return t->wave[(t->wave_head - i + MAX_TALK_WAVE) % MAX_TALK_WAVE];
+}
+
+const char *max_talk_notice_now(const max_talk_t *t, uint32_t now_ms)
+{
+    return t->notice_on && (int32_t)(now_ms - t->notice_until) < 0 ? t->notice : NULL;
+}

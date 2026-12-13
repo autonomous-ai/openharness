@@ -8,6 +8,7 @@ idf_component_register(
     SRCS
         "app_main.c"
         "audio/audio_capture.c"
+        "audio/beep_tone.c"
         "audio/pro_recorder.c"
         "audio/pro_voice.c"
         "audio/voice_buffer.c"
@@ -40,6 +41,9 @@ idf_component_register(
         "pod/home/ph_inbox.c"
         "pod/home/ph_need.c"
         "pod/home/ph_need_text.c"
+        "pod/home/ph_needs_calm.c"
+        "pod/home/ph_needs_page.c"
+        "pod/home/ph_needs_talk.c"
         "pod/home/ph_ota.c"
         "pod/home/ph_overview.c"
         "pod/home/ph_recap.c"
@@ -52,6 +56,10 @@ idf_component_register(
         "pod/pets.c"
         "pod/pets_ask.c"
         "pod/pets_codex.c"
+        "pod/pets_xmas.c"
+        "pod/pod_apps.c"
+        "pod/pod_card.c"
+        "pod/pod_clock.c"
         "pod/pod_draw.c"
         "pod/pod_model.c"
         "pod/pod_time.c"
@@ -96,6 +104,8 @@ idf_component_register(
 # snprintf() is bounded (it truncates, never overflows), but -O2 enables a noisy format-truncation
 # analysis that errors on safe same-size copies. Keep it as a warning, not error.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-format-truncation)
+# IDF's two panic entry points pass through last_words.c first, which records the panic's start in RTC memory (#4851).
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=panicHandler" "-Wl,--wrap=xt_unhandled_exception")
 
 # Text atlases are baked at build time (never committed). The font is chosen HERE, once, exactly as scripts/gen_fonts.py
 # would (-DPRO_FONT=/path/font.ttf, else macOS Helvetica when present, else the bundled Liberation Sans), then named in

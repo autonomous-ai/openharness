@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "non-code",
   "kind": "go-no-go",
   "prompt": "The spring catalogue has to be with Inkharrow by 15:00 today for the print slot; check the files and submit the order.",
   "ask": "Waive Inkharrow's low-res warning on 3 images to make today's 15:00 print slot, or skip to the next slot?",

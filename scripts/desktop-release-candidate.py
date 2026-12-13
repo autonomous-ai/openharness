@@ -5,6 +5,7 @@ A candidate is evidence about bytes, never permission to merge or publish. The
 release still requires the normal validation, version and publication gates.
 """
 import argparse
+import atexit
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -14,11 +15,17 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import zipfile
+
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 
 
 def sibling(name):

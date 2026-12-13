@@ -7,9 +7,14 @@ import { DAEMON_LOCAL_ONLY_TYPES } from '../lib/relayFrames.js'
 import { recipientHandshake, type ObserverCipher } from './crypto.js'
 import { BACKEND_IDLE_DEADLINE_MS, watchSocketLiveness } from '../lib/wsLiveness.js'
 import { declaredClientQuery } from '../lib/declaredClient.js'
+import { errorKind } from '../lib/log.js'
+import { encodeTerminalLocal, type TerminalBinaryClear } from '../lib/terminalBinary.js'
+import { INPUT_FRAME_MAX_BYTES, INPUT_PIECE_BYTES, inputFrame, inputKind } from './input.js'
 
 export interface SharedHarnessReference {
   id: string; agentId: string; name: string; engine: string | null; ownerPublicKey: string; expiresAt: string
+  /** Can control is `write`; absent, as from a backend before #5035, is Can view. */
+  permission?: 'read' | 'write'
 }
 export interface SharedMachineReference {
   machineId: string; name: string | null; ownerName: string; status: string; shares: SharedHarnessReference[]
@@ -26,11 +31,47 @@ const SHARES_LIST_MS = 60_000
  *  looked. Past it the window does not open. */
 const SHARE_LOOKUPS_MAX = 3
 
+/** The frames a window may send on any share: they read, ack or end a stream, or are its comments and viewers. The
+ *  owner repeats this check after decrypting; restricting here too keeps a local client from sending terminal
+ *  responses or anything else into an observer stream by accident. */
+const READ_FRAMES = new Set(['terminal_capabilities', 'terminal_open', 'terminal_alive', 'terminal_ack', 'terminal_resync',
+  'terminal_close', 'observer_viewer', 'observer_comments', 'observer_comment_post', 'observer_comment_remove'])
+/** What Can control adds: the input frames that come as JSON (`input.ts`). Keystrokes, pastes and an upload's chunks
+ *  come as binary. */
+const WRITE_FRAMES = new Set([...READ_FRAMES, 'terminal_resize', 'terminal_scroll', 'terminal_chunked_upload_begin',
+  'terminal_chunked_upload_cancel'])
+
+/** What leaves one connection in a second, at most: the server closes one past 120, input and acks together. */
+export const RELAY_MESSAGES_PER_SECOND = 60
+/** How many messages, a binary frame's pieces each counted, may be waiting to leave when input comes; past it that
+ *  input is refused whole and the window told it failed. 256 pieces are 8 MiB, four seconds at this pace. */
+const QUEUED_INPUT_MAX = 256
+/** Anything waiting to leave, at most, in messages. Acks and sizes fold into one a stream, scrolls into the one before
+ *  them, and the other frames come one a person's action, so only a broken window queues this many; it is closed, as
+ *  the server would have closed it. */
+const QUEUED_MAX = 512
+
+type Outer = 'observer_frame' | 'observer_input'
+/** A frame waiting to leave, `left` messages still to go: a binary one leaves as the owner's local API takes it
+ *  (`framed`), in pieces, and the rest whole. */
+interface Waiting { outer: Outer; frame: Frame; framed?: Buffer; left: number }
+/** A frame's payload as the window gave it, empty when it gave none. */
+const payloadOf = (frame: Frame): Record<string, unknown> => (frame.payload ?? {}) as Record<string, unknown>
+/** The next piece of `framed` to leave, `left` of them still to go: `binary` inside `observer_input` (input.ts
+ *  `inputPiece`). */
+function pieceOf(framed: Buffer, left: number): Frame {
+  const pieces = Math.ceil(framed.length / INPUT_PIECE_BYTES), piece = pieces - left
+  const bytes = framed.subarray(piece * INPUT_PIECE_BYTES, (piece + 1) * INPUT_PIECE_BYTES).toString('base64')
+  return { type: 'binary', payload: { bytes, piece, pieces } }
+}
+
 /** One invitation per connection. Never promoted into a full machine link or a shared connection pool. */
 export class HarnessShareRelay {
   private sessions = new Set<() => void>()
   private listed: { at: number; account: string; machines: SharedMachineReference[] } | null = null
   private reading: { account: string; machines: Promise<SharedMachineReference[]> } | null = null
+  /** The last read an owner's word began (`recheck`): while it is `reading`, a window told joins it. */
+  private rechecking: Promise<SharedMachineReference[]> | null = null
   /** Bumped whenever the list is put in doubt (a window failed to open or was no longer shared, or a refresh failed):
    *  a read begun before is neither kept nor joined, and a window that looked its share up across it looks again. */
   private generation = 0
@@ -47,15 +88,49 @@ export class HarnessShareRelay {
     const ephemeral = newEphemeral()
     let cipher: ObserverCipher | null = null, detached = false, settled = false
     let heartbeat: ReturnType<typeof watchSocketLiveness> | null = null
-    const detach = () => { detached = true; heartbeat?.stop(); this.sessions.delete(detach); ws.terminate() }
-    const failed = () => this.doubt()
+    // Can control on a write share whose owner's welcome says it reads input (one from before #5035 closes the guest at
+    // its first), until the owner or the server says otherwise (`WRITE_REMOVED`, `observer_input_refused`); both check
+    // it again anyway.
+    let writable = false
+    /** The owner's welcome says it reads input. */
+    let inputs = false
+    /** The owner said once that the share changed (`changed`). */
+    let rechecked = false
+    const queue: Waiting[] = []
+    let spacing: ReturnType<typeof setTimeout> | undefined
+    /** Take control opens queued or sent and not yet answered by the owner. Input the server or this relay drops never
+     *  reaches the owner, so the relay answers those itself, or the window would wait on them forever (#5035). */
+    const taking = new Set<unknown>()
+    const viewOnly = (requestId: unknown) => {
+      if (!taking.delete(requestId)) return
+      sink.sendFrame({ type: 'terminal_error', payload: { requestId, code: 'VIEW_ONLY' } })
+    }
+    const detach = () => {
+      detached = true; heartbeat?.stop(); clearTimeout(spacing); queue.length = 0
+      this.sessions.delete(detach); ws.terminate()
+    }
+    const failed = () => this.invalidate()
+    /** The owner says it switched this invitation to Can control (owner.ts `tellWritable`, #5035). Its word is read as a
+     *  reason to look, never as the answer: the list is read again at once, and only when it says write is the window
+     *  told, so that it reopens as write. A switch to Can view reaches the window at once (`WRITE_REMOVED`); without
+     *  this, a switch to Can control reached it only through the account's notice, which this daemon spreads over 10 s
+     *  (backendSocket.ts). Once a window, and windows told at once share a read: an owner's word costs the list one. */
+    const changed = () => {
+      if (writable || !inputs || rechecked) return
+      rechecked = true
+      this.recheck().then((machines) => {
+        if (!detached && this.find(machines, machineId, shareId)?.permission === 'write') {
+          sink.sendFrame({ type: 'observer_share_changed', payload: {} })
+        }
+      }, (error: unknown) => console.log(`[sharing] a share its owner changed could not be read again (${errorKind(error)})`))
+    }
     this.sessions.add(detach)
     try {
       await new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => { reject(new Error('The owner’s machine is not responding.')); detach() }, 15_000)
         const ready = () => {
           settled = true; clearTimeout(timeout)
-          sink.sendFrame({ type: 'connected', payload: { machineId, e2ee: false, readOnly: true } })
+          sink.sendFrame({ type: 'connected', payload: { machineId, e2ee: false, readOnly: !writable } })
           resolve()
         }
         ws.on('error', () => { if (!settled) { clearTimeout(timeout); reject(new Error('Could not connect to the shared harness.')) } })
@@ -80,7 +155,15 @@ export class HarnessShareRelay {
               ws.send(JSON.stringify({ type: 'observer_hello', payload: { ephemeral: b64e(ephemeral.pub) } }))
             } else if (frame.type === 'observer_welcome' && !cipher) {
               cipher = recipientHandshake(ephemeral, machineId, shareId, share.ownerPublicKey, frame.payload)
+              inputs = frame.payload?.input === true
+              writable = share.permission === 'write' && inputs
               ready()
+            } else if (frame.type === 'observer_input_refused') {
+              // The server no longer passes this share's input (it read a switch to Can view first) and dropped some:
+              // the window reads from then on, and the list is in doubt. An older server never sends this.
+              writable = false
+              failed()
+              for (const requestId of taking) viewOnly(requestId)
             } else if (frame.type === 'observer_closed') {
               failed()
               onClosed(frame.payload?.retry === true ? 1012 : 4403, String(frame.payload?.reason || 'Sharing ended'))
@@ -92,7 +175,21 @@ export class HarnessShareRelay {
               if (clear.type === 'observer_binary') {
                 const bytes = (clear.payload as { bytes?: unknown })?.bytes
                 if (typeof bytes === 'string') sink.sendBinary(Buffer.from(bytes, 'base64'))
-              } else if (!(typeof clear.type === 'string' && DAEMON_LOCAL_ONLY_TYPES.has(clear.type))) sink.sendFrame(clear)
+                return
+              }
+              // The window hears it from this relay alone, once the list says so.
+              if (clear.type === 'observer_share_changed') { changed(); return }
+              // An open is answered by its ready or its error.
+              if (clear.type === 'terminal_ready' || clear.type === 'terminal_error') {
+                taking.delete(payloadOf(clear).requestId)
+              }
+              // The owner took Can control back (or the invitation went): what the list said of the share is in doubt,
+              // and the window, told by this very frame, reopens read only.
+              if (clear.type === 'terminal_closed' && (clear.payload as { code?: unknown } | undefined)?.code === 'WRITE_REMOVED') {
+                writable = false
+                failed()
+              }
+              if (!(typeof clear.type === 'string' && DAEMON_LOCAL_ONLY_TYPES.has(clear.type))) sink.sendFrame(clear)
             }
           } catch {
             clearTimeout(timeout); failed()
@@ -102,20 +199,96 @@ export class HarnessShareRelay {
         })
       })
     } catch (error) { detach(); throw error }
+    const gone = () => detached || ws.readyState !== WebSocket.OPEN
+    // Pacing (#5035, Review Focus 1). The server closes a connection past 120 messages in a second, a second it counts
+    // from the first message it takes after the last one ended (backend observerWs.ts). A hundred sent at once as each
+    // second here turns can put two of these seconds into one of the server's whenever the network carries the second
+    // hundred faster than the first: 200, in the spec's burst. One message at a time, 60 a second, also leaves room for
+    // what the network holds back and then hands over at once: after a pause of 500 ms, a second of the server's that
+    // begins with those 30 takes 90 (at 100 a second, 150). Each is sealed as it leaves, so the owner opens them in the
+    // order they were sealed.
+    // A binary frame leaves in pieces, one a message, each at this pace, and nothing goes between them.
+    const pump = () => {
+      spacing = undefined
+      // Input still waiting when the owner took Can control back would only be refused there, and so would the rest of
+      // a frame part of which has left: Share drops a frame it holds only part of.
+      while (queue[0]?.outer === 'observer_input' && !writable) {
+        const dropped = queue.shift()!
+        if (dropped.frame.type === 'terminal_open') viewOnly(payloadOf(dropped.frame).requestId)
+      }
+      const next = queue[0]
+      if (!next || ws.readyState !== WebSocket.OPEN) return
+      ws.send(JSON.stringify({ type: next.outer, payload: cipher!.seal(next.framed ? pieceOf(next.framed, next.left) : next.frame) }))
+      if (--next.left === 0) queue.shift()
+      // Node runs a timer at whole milliseconds, cut down: 16.7 would be 16, 62 a second.
+      spacing = setTimeout(pump, Math.ceil(1000 / RELAY_MESSAGES_PER_SECOND))
+    }
+    /** Whether `frame` took the place of one still waiting, which the owner reads alike: the stream manager reads only
+     *  the latest ack and the latest size of a stream, and a scroll goes on the input just before it when that one
+     *  scrolls the same stream the same way, so a turn of direction and every keystroke keep their place. At this pace a
+     *  trackpad or a dragged window would otherwise fill the queue until input is refused. */
+    const merged = (frame: Frame): boolean => {
+      const payload = payloadOf(frame)
+      if (frame.type === 'terminal_ack' || frame.type === 'terminal_resize') {
+        const waiting = queue.find(queued => queued.frame.type === frame.type
+          && payloadOf(queued.frame).streamId === payload.streamId)
+        if (waiting) waiting.frame = frame
+        return waiting !== undefined
+      }
+      const last = frame.type === 'terminal_scroll' ? queue.findLast(queued => queued.outer === 'observer_input') : undefined
+      const before = last ? payloadOf(last.frame) : {}
+      const goesOn = last?.frame.type === 'terminal_scroll' && before.streamId === payload.streamId
+        && before.direction === payload.direction
+      if (!goesOn) return false
+      last.frame = { ...frame, payload: { ...payload, lines: Number(before.lines) + Number(payload.lines) } }
+      return true
+    }
+    /** `frame` leaves sealed in `outer`, in its turn, or, given `framed`, those bytes in pieces. `refused` is what the
+     *  window is told if it is input refused. */
+    const post = (outer: Outer, frame: Frame, refused?: Record<string, unknown>, framed?: Buffer) => {
+      if (merged(frame)) return
+      const left = framed ? Math.ceil(framed.length / INPUT_PIECE_BYTES) : 1
+      const waiting = queue.reduce((messages, queued) => messages + queued.left, 0)
+      if (refused && waiting + left > QUEUED_INPUT_MAX) {
+        sink.sendFrame({ type: 'terminal_error', payload: { ...refused, code: 'TERMINAL_INPUT_FAILED' } }); return
+      }
+      if (waiting + left > QUEUED_MAX) {
+        console.log('[sharing] a window sent too many messages: closed')
+        onClosed(1008, 'Too many messages for the shared harness.'); detach(); return
+      }
+      queue.push({ outer, frame, framed, left })
+      if (outer === 'observer_input' && frame.type === 'terminal_open') taking.add(payloadOf(frame).requestId)
+      if (!spacing) pump()
+    }
     return {
       send: async (frame: Frame) => {
-        if (!cipher || detached || ws.readyState !== WebSocket.OPEN) return
-        // The owner repeats this check after decrypting. Restrict here too so a local client cannot
-        // accidentally send terminal responses, resize events or pasted data into an observer stream.
-        if (!['terminal_capabilities', 'terminal_open', 'terminal_alive', 'terminal_ack', 'terminal_resync',
-          'terminal_close', 'observer_viewer', 'observer_comments', 'observer_comment_post', 'observer_comment_remove'].includes(String(frame.type))) {
-          sink.sendFrame({ type: `${String(frame.type)}_result`, payload: {
-            requestId: (frame.payload as { requestId?: unknown })?.requestId, error: 'VIEW_ONLY',
-          } }); return
+        if (gone()) return
+        const type = String(frame.type), payload = (frame.payload ?? {}) as Record<string, unknown>
+        const input = inputFrame(type, payload)
+        if (input && !writable && type === 'terminal_open') {
+          sink.sendFrame({ type: 'terminal_error', payload: { requestId: payload.requestId, code: 'VIEW_ONLY' } }); return
         }
-        ws.send(JSON.stringify({ type: 'observer_frame', payload: cipher.seal(frame) }))
+        if (!(writable ? WRITE_FRAMES : READ_FRAMES).has(type)) {
+          sink.sendFrame({ type: `${type}_result`, payload: { requestId: payload.requestId, error: 'VIEW_ONLY' } }); return
+        }
+        // An open goes as the window sent it: one with no `takeover` key, as every older Desktop opens, is read on the
+        // owner's read path, so an old Desktop behind this relay stays read only (#5035, answer 3).
+        if (input) post('observer_input', frame, { streamId: payload.streamId, requestId: payload.requestId })
+        else post('observer_frame', frame)
       },
-      sendBinary: async () => { /* Observers never send terminal bytes. */ },
+      sendBinary: async (clear: TerminalBinaryClear) => {
+        // A read share's window has no bytes to send, and no window sends output up: what it sends goes nowhere.
+        if (gone() || !writable || !inputKind(clear.kind)) return
+        // The bytes as the owner's local API takes them: Share joins the pieces back into this frame and hands it to the
+        // core as it is. A write guest pastes and drops files as the owner does (#5035), so a frame past the backend's
+        // 512 KiB, or one it could not read, is refused as the backend refuses the owner's own remote pane.
+        const framed = encodeTerminalLocal(clear)
+        if (!framed || framed.length > INPUT_FRAME_MAX_BYTES) {
+          sink.sendFrame({ type: 'terminal_transport_error', payload: { code: 'TERMINAL_BINARY_REJECTED' } }); return
+        }
+        post('observer_input', { type: 'binary' }, { streamId: clear.streamId },
+          Buffer.from(framed.buffer, framed.byteOffset, framed.byteLength))
+      },
       detach,
     }
   }
@@ -140,11 +313,20 @@ export class HarnessShareRelay {
     }
   }
 
-  /** The list is in doubt: whatever was kept, or is being read, answers no window from now on. */
-  private doubt(): void {
+  /** The list is in doubt: whatever was kept, or is being read, answers no window from now on. Public so that a share
+   *  the backend says changed is read again at the next window, a switch to Can control or back included (#5035). */
+  invalidate(): void {
     this.generation++
     this.listed = null
     this.reading = null
+  }
+
+  /** The list read again at once, an owner having said a share changed: what was kept, or is being read, is in doubt.
+   *  Share tells every window on the invitation at once, and each read the whole list (#5035 review): a read another
+   *  window's word began, still under way, began after the change, and is joined. */
+  private recheck(): Promise<SharedMachineReference[]> {
+    if (this.reading === null || this.reading.machines !== this.rechecking) this.invalidate()
+    return this.rechecking = this.read()
   }
 
   /** The share in `machines`, if it holds it. A kept list's share past its expiry is read again; a list just read is
@@ -164,7 +346,7 @@ export class HarnessShareRelay {
       return list
     }, (error: unknown) => {
       // The list it was replacing is in doubt too, for windows already looking at it.
-      if (current()) this.doubt()
+      if (current()) this.invalidate()
       throw error
     }).finally(() => { if (this.reading?.machines === machines) this.reading = null })
     this.reading = { account, machines }

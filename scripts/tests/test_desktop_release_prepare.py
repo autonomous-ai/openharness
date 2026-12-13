@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -39,8 +40,8 @@ class DesktopPrepareTests(unittest.TestCase):
         self.git('commit', '--allow-empty', '-qm', 'tested change')
         self.git('push', '-qu', 'origin', 'candidate-branch')
         for name, body in {
-            'curl': '#!/usr/bin/env python3\nprint(\'{"desktop-macos":{"version":"1.2.54"}}\')\n',
-            'gh': '#!/usr/bin/env python3\nimport json, os, sys\nfrom pathlib import Path\nPath(os.environ["PREPARE_FIXTURE_LOG"]).write_text(json.dumps(sys.argv[1:]))\n',
+            'curl': f'#!{sys.executable} -I\n' + 'print(\'{"desktop-macos":{"version":"1.2.54"}}\')\n',
+            'gh': f'#!{sys.executable} -I\nimport json, os, sys\nfrom pathlib import Path\nPath(os.environ["PREPARE_FIXTURE_LOG"]).write_text(json.dumps(sys.argv[1:]))\n',
         }.items():
             path = self.bin / name
             path.write_text(body)

@@ -6,8 +6,12 @@ from unittest.mock import patch
 
 from isolation import (
     BENCHMARK_ID, BENCHMARK_NAME, PREVIEW_ID, RELEASE_ID,
-    benchmark_configuration, conflicting_previews, validate_benchmark_bundle,
+    benchmark_configuration, benchmark_info, conflicting_previews, native_host_code,
+    validate_benchmark_bundle,
 )
+
+TOOL = Path(__file__).resolve().parent
+RUNNER = TOOL.parents[1] / 'macos/Runner'
 
 
 class IsolationTests(unittest.TestCase):
@@ -91,6 +95,61 @@ class IsolationTests(unittest.TestCase):
             wrong, _ = self.app(folder, name, identifier, executable)
             with self.subTest(folder=folder), self.assertRaises(ValueError):
                 validate_benchmark_bundle(wrong)
+
+    def test_built_bundle_with_a_url_scheme_is_rejected(self):
+        bundle, _ = self.app('schemes', BENCHMARK_NAME, BENCHMARK_ID)
+        with (bundle / 'Contents/Info.plist').open('wb') as output:
+            plistlib.dump({'CFBundleIdentifier': BENCHMARK_ID, 'CFBundleExecutable': BENCHMARK_NAME,
+                           'CFBundleURLTypes': [{'CFBundleURLSchemes': ['harness']}]}, output)
+        with self.assertRaises(ValueError):
+            validate_benchmark_bundle(bundle)
+
+    def test_benchmark_copy_registers_no_url_scheme(self):
+        # Xcode reads the product's Info.plist with a comment plistlib refuses, so the copy is edited as text.
+        source = (RUNNER / 'Info.plist').read_text()
+        result = benchmark_info(source)
+        self.assertNotIn('CFBundleURLTypes', result)
+        self.assertNotIn('CFBundleURLSchemes', result)
+        kept = [key for key in source.split('<key>')[1:] if not key.startswith(('CFBundleURL', 'CFBundleTypeRole'))]
+        self.assertEqual([key.split('<')[0] for key in result.split('<key>')[1:]],
+                         [key.split('<')[0] for key in kept])
+        sample = ('<dict>\n\t<key>CFBundleURLTypes</key>\n\t<array><dict>\n'
+                  '\t\t<key>CFBundleURLSchemes</key><array><string>harness</string></array>\n'
+                  '\t</dict></array>\n\t<key>After</key>\n\t<array><string>kept</string></array>\n</dict>\n')
+        self.assertEqual(benchmark_info(sample),
+                         '<dict>\n\t<key>After</key>\n\t<array><string>kept</string></array>\n</dict>\n')
+        self.assertEqual(benchmark_info(result), result)
+
+    def test_connected_host_appends_the_resource_host_and_its_input_once(self):
+        window = (RUNNER / 'MainFlutterWindow.swift').read_text()
+        code = native_host_code(window, connected=True, tool=TOOL)
+        for name in ('ConnectedResourceHost.swift', 'ConnectedInput.swift'):
+            self.assertEqual(code.count((TOOL / name).read_text()), 1, name)
+        self.assertLess(code.index((TOOL / 'ConnectedResourceHost.swift').read_text()),
+                        code.index((TOOL / 'ConnectedInput.swift').read_text()))
+        self.assertNotIn((TOOL / 'NativeBenchmark.swift').read_text(), code)
+        install = '    ConnectedResourceHost.install(window: self, messenger: flutterViewController.engine.binaryMessenger)\n'
+        self.assertEqual(code.count(install), 1)
+        self.assertIn(install + '    super.awakeFromNib()', code)
+        self.assertIn('    ConnectedResourceHost.validateEnvironment()\n    let flutterViewController = FlutterViewController()',
+                      code)
+        self.assertTrue(code.startswith(window[:window.index('    let flutterViewController')]))
+
+    def test_fixture_host_appends_only_the_benchmark_driver(self):
+        window = (RUNNER / 'MainFlutterWindow.swift').read_text()
+        code = native_host_code(window, connected=False, tool=TOOL)
+        self.assertEqual(code.count((TOOL / 'NativeBenchmark.swift').read_text()), 1)
+        self.assertNotIn('ConnectedResourceHost', code)
+        self.assertNotIn('ConnectedInput', code)
+        self.assertIn('    NativeBenchmark.install(window: self, messenger: flutterViewController.engine.binaryMessenger)\n'
+                      '    super.awakeFromNib()', code)
+
+    def test_changed_insertion_points_fail_closed(self):
+        window = (RUNNER / 'MainFlutterWindow.swift').read_text()
+        for broken in (window.replace('    super.awakeFromNib()', ''),
+                       window.replace('    let flutterViewController = FlutterViewController()', '')):
+            with self.subTest(), self.assertRaises(RuntimeError):
+                native_host_code(broken, connected=True, tool=TOOL)
 
 
 if __name__ == '__main__':

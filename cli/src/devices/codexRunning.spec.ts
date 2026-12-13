@@ -1,6 +1,6 @@
 // Which processes are a Codex that may run a session, and how long ago the devices' Codex agents at work were last
 // active. Every process and agent here is made up: no test reads this machine's processes or transcripts.
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RunningProcess } from '../lib/sessionSearch/externals/types.js'
 import { codexRun, codexTurnAges, readCodexRun, type TurnRow } from './codexRunning.js'
 
@@ -34,6 +34,12 @@ const LIVE: [string, RunningProcess][] = [
   ['Windows', row(10, WINDOWS_CODEX, `${WINDOWS_CODEX} app-server`)],
   ['codex-acp', row(10, '/opt/bin/codex-acp', '/opt/bin/codex-acp')],
 ]
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('codexRun', () => {
   it.each(LIVE)('every Codex counts: %s', (_, process) => {

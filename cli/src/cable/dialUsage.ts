@@ -3,15 +3,16 @@
 // a name: the sink's file is read and sent by the gateway.
 
 import {
-  DIAL_FIRST_AGENT_BUCKETS, DIAL_USAGE_AGENTS_MAX, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_VOICE_OUTCOMES,
-  DIAL_WAIT_BUCKETS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES,
-  type DialCodexPluginState, type DialCodexVersion, type DialFileMetric, type DialNoNudge, type DialOpenEnd, type DialOtherApp,
-  type DialRecognition, type DialSkillEngine, type DialUsageEngine, type DialUsageHost, type DialUsageSink,
-  type DialValueCount, type DialVoiceEnd, type DialVoiceFailure, type DialWaitingAgent, type DialWaitingTime,
+  DIAL_FIRST_AGENT_BUCKETS, DIAL_NOTICE_OPEN_BUCKETS, DIAL_USAGE_AGENTS_MAX, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS,
+  DIAL_VOICE_OUTCOMES, DIAL_WAIT_BUCKETS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES,
+  type DialCodexPluginState, type DialCodexVersion, type DialFileMetric, type DialNeedsRowKind, type DialNoNudge,
+  type DialOpenEnd, type DialOtherApp, type DialRecognition, type DialSkillEngine, type DialUsageEngine,
+  type DialUsageHost, type DialUsageSink, type DialValueCount, type DialVoiceEnd, type DialVoiceFailure,
+  type DialWaitingAgent, type DialWaitingTime,
 } from '../lib/dialUsageContract.js'
 import type { NoticeKind, NoticeResult } from '../lib/dialNotice.js'
 import { UNKNOWN_APP } from './hosts/hostDetect.js'
-import type { NoticeCaller, NoticeEnd } from './notices.js'
+import { NOTICES_PENDING_MAX, type NoticeCaller, type NoticeEnd } from './notices.js'
 
 /** An agent as the dial sees it, by raw ids; held: every pane of it is held. */
 export interface DialAgent { engine: string; host: string; page: string; held: boolean }
@@ -53,22 +54,33 @@ export interface DialUsage {
   turnAnnounced(agentId: string): void
   turnAborted(agentId: string): void
   hooked(agentId: string, agent: HookedAgent): void
-  /** [notice]: the wait is a notice's, which words queued behind its agent's turn answer too. */
-  waitOpened(key: string, agentId: string, notice?: boolean): void
+  /** [notice]: the wait is a notice's, which words queued behind its agent's turn answer too. [quiet]: a notice's card
+   *  the limits made quiet, shown and never rung, so its answer is no ring answered. */
+  waitOpened(key: string, agentId: string, notice?: boolean, quiet?: boolean): void
+  /** That open wait is another agent's from now: a card found under another agent's id, as its agent left and its session
+   *  came back, is answered by a tap on that agent, or by words to it. */
+  waitMoved(key: string, agentId: string): void
   answeredOnDial(key: string): void
   tapped(agentId: string): void
   waitEnded(key: string, end: 'answered' | 'gone'): void
   /** Each notice the devices answer (cable/notices.ts `count`): `agent` is a notice naming no engine, counted `other`.
    *  One answered `not needed` is no use: the log's tally has it alone, as the backend's list of answers does not. */
   noticed(engine: 'claude' | 'codex' | 'agent', result: NoticeResult, kind: NoticeKind): void
-  /** A notice was shown now. [present]: held quiet, as the person was with that agent. */
-  noticeShown(present: boolean): void
-  /** A notice held quiet was asked at its turn's end, the person gone (cable/notices.ts `rouse`). */
-  noticeRoused(): void
+  /** The devices reminded an agent of its open cards at a stop (cable/noticeReminder.ts); then each card it closed in the
+   *  turn after, once a card, and each new card it rang there. No state, no dial needed. */
+  noticeReminded(): void
+  noticeReminderClosed(): void
+  noticeReminderRang(): void
+  /** [open]: the agent's open waiting and plain cards, told at each new card. The agent counts once a UTC day in each
+   *  bucket of DIAL_NOTICE_OPEN_BUCKETS it reaches, at the card that reaches it: no timer waits for the day's end. */
+  noticeOpen(agentId: string, open: number): void
   /** A waiting card was shown, and what one became (waitingOutcome). Neither asks for a dial attached: its agent may close
    *  it after an unplug. */
   waitingShown(agent: DialWaitingAgent): void
   waitingEnded(agent: DialWaitingAgent, outcome: WaitingOutcome): void
+  /** A dial's ✕ cleared a Needs you row of that kind: counted once a row, by the press that cleared it. No state, no dial
+   *  needed. */
+  needsIgnored(kind: DialNeedsRowKind): void
   /** A stop of that engine's agent the devices were told of, whatever they answered. [rang]: its agent ran `harness device
    *  notify` in this turn, read before the answer; it counts for an ask alone. */
   stopHeard(engine: DialSkillEngine, ask: boolean, rang: boolean): void
@@ -94,8 +106,6 @@ type VoiceOutcome = typeof DIAL_VOICE_OUTCOMES[number]
 /** What a waiting card became (docs/plans/2026-12-01-waiting-answered-counts-design.md, "Outcomes"; `clarified`, D3 of
  *  docs/plans/2026-12-02-notice-long-design.md). */
 export type WaitingOutcome = `answered_${DialWaitingTime}` | 'unprompted' | 'maybe' | 'none' | 'unknown' | 'clarified'
-/** The ends that are the person's own act, who may have answered another of that agent's asks. */
-const PERSONS: ReadonlySet<NoticeEnd> = new Set(['tapped', 'spoken', 'said'] as const)
 
 const DAY_MS = 86_400_000
 // The spec's measures: delivered is a turn within 10 s, the wrong-agent proxies are 30 s and 10 s.
@@ -114,9 +124,14 @@ const VOICES_WAITING_MAX = 16
 const DELIVERED_TURNS_MAX = 16
 const UNWAITED_TURNS_MAX = 16
 const ANNOUNCED_MAX = 16
-const WAITS_MAX = 64
+// Every open waiting and plain card is a wait of its own, up to the desk's forty, which can stay open for hours: the
+// prompts and pane questions beside them keep the 64 they had. As many can end at once (`--done all`), so as many are held.
+const WAITS_MAX = NOTICES_PENDING_MAX + 64
 // Far above the agents one person runs in a day; past it a day's later agents go uncounted, never twice.
 const HOOKED_MAX = 256
+const OPEN_AGENTS_MAX = 256
+// The fewest open cards of each bucket of DIAL_NOTICE_OPEN_BUCKETS, in its order.
+const OPEN_EDGES = [1, 2, 4]
 
 export function dialEngine(engine: string): DialUsageEngine {
   return (DIAL_USAGE_ENGINES as readonly string[]).includes(engine) ? engine as DialUsageEngine : 'other'
@@ -138,17 +153,18 @@ export function waitingAgent({ host, keys, who }: Pick<NoticeCaller, 'host' | 'k
 }
 
 /** What a waiting card became, [ms] after it was shown. Where the devices hear the person's prompt, an agent's close with
- *  none is no answer, and a card gone with none was answered by nobody; a tap and the dial's plain words are the person's,
- *  who may have answered. In a Harness pane, or with no engine named, the close is the agent's word alone, and any other end
- *  cannot be told. A Voice on the card that reached its agent is its answer, whatever was heard. Clarify asks its agent the
- *  question again, which is no answer, whoever prompted it: of the kinds it can end, a name of its own. */
+ *  none is no answer, and a card gone with none was answered by nobody; a tap is the person's, who may have answered (the
+ *  dial's plain words close no waiting card: they mark it prompted, 2026-12-07). In a Harness pane, or with no engine
+ *  named, the close is the agent's word alone, and any other end cannot be told. A Voice on the card that reached its agent
+ *  is its answer, whatever was heard. Clarify asks its agent the question again, which is no answer, whoever prompted it:
+ *  of the kinds it can end, a name of its own. */
 export function waitingOutcome(agent: DialWaitingAgent, end: NoticeEnd, prompted: boolean, ms: number): WaitingOutcome {
   if (end === 'clarified' && (DIAL_WAITING_CLARIFIED as readonly string[]).includes(agent)) return 'clarified'
   const heard = (DIAL_WAITING_HEARD as readonly string[]).includes(agent)
   if (end === 'replied' || (end === 'done' && (prompted || !heard))) return `answered_${bucket(ms, WAITING_EDGES, DIAL_WAITING_TIMES)}`
   if (end === 'done') return 'unprompted'
   if (!heard) return 'unknown'
-  return prompted || PERSONS.has(end) ? 'maybe' : 'none'
+  return prompted || end === 'tapped' ? 'maybe' : 'none'
 }
 
 /** A clock set back gives a time below 0, which lands under the first edge. */
@@ -177,6 +193,8 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   const shownToday = new Set<string>()
   const agentCounts = new Map<DialFileMetric, number>()
   const hookedToday = new Set<string>()
+  // agent → how many open buckets it counted in today, the lowest first.
+  const openToday = new Map<string, number>()
   const today = () => {
     const current = utcDay(now())
     if (current === day) return
@@ -184,6 +202,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     shownToday.clear()
     agentCounts.clear()
     hookedToday.clear()
+    openToday.clear()
   }
 
   const midnight = () => {
@@ -315,7 +334,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   }
 
   // away: read at the ring, as the person saw it then.
-  interface Wait { agentId: string; at: number; onDial: boolean; away: boolean; notice: boolean }
+  interface Wait { agentId: string; at: number; onDial: boolean; away: boolean; notice: boolean; quiet: boolean }
   const waits = new Map<string, Wait>() // oldest first
   let waitDropped = false
   // The waits answered, not yet the dial's, oldest first. No map: a key can come again while its earlier wait is held.
@@ -508,7 +527,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       countAgent(`dial_other_app_${app}_agents`)
     },
 
-    waitOpened(key, agentId, notice = false) {
+    waitOpened(key, agentId, notice = false, quiet = false) {
       if (attaches === 0 || waits.has(key)) return
       // The newest is the one the person is likeliest to answer: the oldest goes, and the first time is said.
       if (waits.size >= WAITS_MAX) {
@@ -516,7 +535,12 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         if (!waitDropped) deps.log(`[device] usage · wait dropped · over ${WAITS_MAX} open`)
         waitDropped = true
       }
-      waits.set(key, { agentId, at: now(), onDial: false, away: deps.away(agentId), notice })
+      waits.set(key, { agentId, at: now(), onDial: false, away: deps.away(agentId), notice, quiet })
+    },
+
+    waitMoved(key, agentId) {
+      const wait = waits.get(key)
+      if (wait) wait.agentId = agentId
     },
 
     answeredOnDial(key) {
@@ -544,7 +568,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         held.stop = after(DELIVERED_MS, () => release(held, 'elsewhere'))
         heldWaits.add(held)
       }
-      if (elapsed >= VALUE_MS) return
+      if (elapsed >= VALUE_MS || wait.quiet) return
       const answered = (ring: 'ring' | 'ring_away') => {
         if (elapsed < VALUE_SHORT_MS) valued(`${ring}_answered_2m`)
         valued(`${ring}_answered_10m`)
@@ -561,14 +585,31 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       add(`dial_notice_${e}_installation_days`)
       add(`dial_notice_${result === 'no dial' ? 'no_dial' : result}`)
       add(`dial_notice_${kind}`)
+      // From this CLI on, the devices refuse a card only at a full limit: an older CLI's `limited` was also its timing.
+      if (result === 'limited') add('dial_notice_limited_full')
     },
 
-    noticeShown(present) {
-      if (present) add('dial_notice_present')
+    noticeReminded() {
+      add('dial_notice_reminded')
     },
 
-    noticeRoused() {
-      add('dial_notice_present_roused')
+    noticeReminderClosed() {
+      add('dial_notice_reminder_closed')
+    },
+
+    noticeReminderRang() {
+      add('dial_notice_reminder_rang')
+    },
+
+    noticeOpen(agentId, open) {
+      today()
+      const counted = openToday.get(agentId) ?? 0
+      const reached = OPEN_EDGES.filter(edge => open >= edge).length
+      if (reached <= counted || (counted === 0 && openToday.size >= OPEN_AGENTS_MAX)) return
+      openToday.set(agentId, reached)
+      // A bucket reached counts those under it too, so cards that came at once (restored ones moved onto the agent)
+      // count as cards rung one by one would.
+      for (const b of DIAL_NOTICE_OPEN_BUCKETS.slice(counted, reached)) add(`dial_notice_open_max_${b}`)
     },
 
     waitingShown(agent) {
@@ -580,6 +621,10 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       add(`dial_notice_waiting_${agent}_installation_days`)
       // Each pair waitingOutcome gives is a name of the contract; the type cannot tell them from those it never gives.
       add(`dial_notice_waiting_${agent}_${outcome}` as DialFileMetric)
+    },
+
+    needsIgnored(kind) {
+      add(`dial_needs_ignored_${kind}`)
     },
 
     stopHeard(engine, ask, rang) {
@@ -637,6 +682,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       shownToday.clear()
       agentCounts.clear()
       hookedToday.clear()
+      openToday.clear()
     },
   }
 }

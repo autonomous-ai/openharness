@@ -12,7 +12,10 @@ const json = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
 export function inProcessOtherStreams(deps: Pick<OtherStreamsDeps, 'bySession' | 'frame'> & Partial<OtherStreamsDeps>
   & { watcher?: WorkerDeps['watcher'] }) {
-  const watcher = deps.watcher ?? new Watcher()
+  // Its own tailer never starts: it is read by drains alone. A watch of a folder (a transcript not there yet, or a folder
+  // at its path) is an FSEvents stream on macOS, and closing one holds the thread until fseventsd answers: past a
+  // case's 30 s on a loaded Mac.
+  const watcher = deps.watcher ?? Object.assign(new Watcher(), { start: () => {} })
   const worker = createWorkerStreams({ watcher })
   const requests = otherStreamRequests({ streams: worker })
   const streams = createOtherStreams({ reattach: () => {}, log: () => {}, ...deps,

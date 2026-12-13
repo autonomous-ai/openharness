@@ -36,7 +36,9 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
+import type { DatabaseLike } from '../lib/sqliteBuiltin.js'
 import { writeExecutable } from '../testing/executableFixture.js'
+import { fixtureStore } from '../testing/fixtureStore.js'
 
 const SRC = fileURLToPath(new URL('..', import.meta.url))
 const GOLDEN = fileURLToPath(new URL('./__fixtures__/other-transcripts.golden.json', import.meta.url))
@@ -537,15 +539,10 @@ describe('the other engines\' conversations, through the core', () => {
   }
 
   it('openclaw: each recorded store read live from half of its window, polled once, then history and the last turn', async () => {
-    const { DatabaseSync } = (process as unknown as { getBuiltinModule(name: string): unknown }).getBuiltinModule('node:sqlite') as {
-      DatabaseSync: new (path: string) => { exec(sql: string): void; prepare(sql: string): { all(...params: unknown[]): Array<Record<string, unknown>> }; close(): void }
-    }
     const fixtures = join(SRC, 'engines', 'openclaw', '__fixtures__')
     for (const scenario of OPENCLAW_SCENARIOS) {
       rmSync(OPENCLAW_DB(), { force: true })
-      const db = new DatabaseSync(OPENCLAW_DB())
-      db.exec(readFileSync(join(fixtures, 'schema.sql'), 'utf8'))
-      db.exec(readFileSync(join(fixtures, `${scenario}.sql`), 'utf8'))
+      const db = fixtureStore(OPENCLAW_DB(), readFileSync(join(fixtures, 'schema.sql'), 'utf8'), readFileSync(join(fixtures, `${scenario}.sql`), 'utf8'))
       const [{ key, window }] = db.prepare('SELECT session_key AS key, current_session_id AS window FROM session_nodes ORDER BY created_at LIMIT 1').all() as Array<{ key: string; window: string }>
       const [{ last }] = db.prepare('SELECT max(seq) AS last FROM transcript_events WHERE session_id = ?').all(window) as Array<{ last: number }>
       const half = Math.ceil(last / 2)
@@ -586,16 +583,18 @@ describe('the other engines\' conversations, through the core', () => {
 
 /** A database engine's store, written from the repository's own records of it. */
 async function store(engine: DbEngine): Promise<{ messages: unknown[]; write: (messages: unknown[]) => void }> {
-  // As lib/sqliteBuiltin.ts reaches it: this Node's types predate the module.
-  const { DatabaseSync } = (process as unknown as { getBuiltinModule(name: string): unknown }).getBuiltinModule('node:sqlite') as {
-    DatabaseSync: new (path: string) => { exec(sql: string): void; prepare(sql: string): { run(...params: unknown[]): unknown }; close(): void }
-  }
   const path = engine === 'hermes' ? await hermesDb() : dbs()[engine]
-  const fresh = (schema: string) => {
+  /** The store made anew from `schema`, `rows` written in one commit. */
+  const fresh = (schema: string, rows: (db: DatabaseLike) => void): void => {
     rmSync(path, { force: true })
-    const db = new DatabaseSync(path)
-    db.exec(schema)
-    return db
+    const db = fixtureStore(path, schema)
+    try {
+      db.exec('BEGIN')
+      rows(db)
+      db.exec('COMMIT')
+    } finally {
+      db.close()
+    }
   }
   const id = IDS[engine]
   if (engine === 'opencode' || engine === 'kilo') {
@@ -603,32 +602,28 @@ async function store(engine: DbEngine): Promise<{ messages: unknown[]; write: (m
     const messages = JSON.parse(readFileSync(join(fixturesDir, 'kilo-session.json'), 'utf8')) as Array<{ id: string; timeCreated: number; data: unknown; parts: Array<{ id: string; data: unknown }> }>
     return {
       messages,
-      write: (some) => {
-        const db = fresh('CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT);'
-          + 'CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT);')
+      write: (some) => fresh('CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT);'
+        + 'CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT);', (db) => {
         for (const m of some as typeof messages) {
-          db.prepare('INSERT INTO message VALUES (?, ?, ?, ?)').run(m.id, id, m.timeCreated, JSON.stringify(m.data))
-          m.parts.forEach((p, i) => db.prepare('INSERT INTO part VALUES (?, ?, ?, ?, ?)').run(p.id, m.id, id, m.timeCreated + i, JSON.stringify(p.data)))
+          db.prepare('INSERT INTO message VALUES (?, ?, ?, ?)').all(m.id, id, m.timeCreated, JSON.stringify(m.data))
+          m.parts.forEach((p, i) => db.prepare('INSERT INTO part VALUES (?, ?, ?, ?, ?)').all(p.id, m.id, id, m.timeCreated + i, JSON.stringify(p.data)))
         }
-        db.close()
-      },
+      }),
     }
   }
   if (engine === 'hermes') {
     const messages = JSON.parse(readFileSync(join(fixturesDir, 'hermes-async-delegation.json'), 'utf8')) as Array<Record<string, unknown>>
     return {
       messages,
-      write: (some) => {
-        const db = fresh('CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, tool_call_id TEXT,'
-          + ' tool_calls TEXT, tool_name TEXT, finish_reason TEXT, reasoning TEXT, timestamp REAL);'
-          + 'CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT NOT NULL);')
+      write: (some) => fresh('CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, tool_call_id TEXT,'
+        + ' tool_calls TEXT, tool_name TEXT, finish_reason TEXT, reasoning TEXT, timestamp REAL);'
+        + 'CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT NOT NULL);', (db) => {
         for (const m of some as typeof messages) {
           const text = (value: unknown) => value === null || value === undefined ? null : typeof value === 'string' ? value : JSON.stringify(value)
-          db.prepare('INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(m.id as number, id, text(m.role), text(m.content), text(m.toolCallId),
+          db.prepare('INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').all(m.id as number, id, text(m.role), text(m.content), text(m.toolCallId),
             text(m.toolCalls), text(m.toolName), text(m.finishReason), text(m.reasoning), m.id as number)
         }
-        db.close()
-      },
+      }),
     }
   }
   // Devin's rows as its reader spec writes them: a turn with a tool call and its result, a re-persisted user
@@ -644,11 +639,9 @@ async function store(engine: DbEngine): Promise<{ messages: unknown[]; write: (m
   ]
   return {
     messages,
-    write: (some) => {
-      const db = fresh(`CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, node_id INTEGER NOT NULL,
-        parent_node_id INTEGER, chat_message TEXT NOT NULL, created_at INTEGER NOT NULL, metadata TEXT);`)
-      some.forEach((m, node) => db.prepare('INSERT INTO message_nodes (session_id, node_id, chat_message, created_at) VALUES (?, ?, ?, 0)').run(id, node, JSON.stringify(m)))
-      db.close()
-    },
+    write: (some) => fresh(`CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, node_id INTEGER NOT NULL,
+        parent_node_id INTEGER, chat_message TEXT NOT NULL, created_at INTEGER NOT NULL, metadata TEXT);`, (db) => {
+      some.forEach((m, node) => db.prepare('INSERT INTO message_nodes (session_id, node_id, chat_message, created_at) VALUES (?, ?, ?, 0)').all(id, node, JSON.stringify(m)))
+    }),
   }
 }

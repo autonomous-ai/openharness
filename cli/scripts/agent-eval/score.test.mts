@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { callsFromClaude, callsFromCodex, evalEnv, harnessVerb, score, type Case } from './score.mts'
+import { callsFromClaude, callsFromCodex, evalEnv, harnessVerb, score, type Case } from './score.mjs'
 
 const claude = (calls: Array<[string, string, boolean]>, answer: string): string[] => [
   ...calls.flatMap(([command, output, isError], i) => [

@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { AskQuestionController, parseEngineQuestionPane, questionRequestId, type QuestionView } from './askQuestion.js'
+import { parseQuestionPane } from '../engines/kit/questionPane.js'
+import { shortPane } from '../testing/shortPane.js'
 import { messageHold } from './messageHold.js'
 import { CLAUDE_PROMPT, CODEX_PROMPT } from './__fixtures__/rewindPickers.js'
 import type { RegisteredSession } from './registry.js'
@@ -11,6 +13,30 @@ it('keeps a partial current Codex dialog open below an old composer', () => {
   const partial = `${CODEX_PROMPT}\n\n  3. None of the above\n  enter to submit answer | esc to interrupt`
   expect(parseEngineQuestionPane('codex', partial)).toMatchObject({ kind: 'question', partial: true })
   expect(messageHold('codex', partial)).toBe('question_open')
+})
+
+// Claude Code's fullscreen renderer keeps no history, so a dialog taller than its pane loses its question and its row 1
+// (#4872): what is left is its other rows over its footer. Still an open dialog, too little to announce.
+describe('a question dialog whose row 1 is cut', () => {
+  const cut = shortPane(fixture('question-single'))
+
+  it('is read from its footer at the bottom as an open dialog', () => {
+    expect(parseQuestionPane(cut)).toMatchObject({ kind: 'question', partial: true, question: '' })
+  })
+
+  // At 60 columns Claude Code wraps its footer, its `Esc to cancel` on a row of its own (2.1.337, typed-after-paste).
+  it('is read from a footer wrapped over two rows', () => {
+    const wrapped = cut.replace('navigate · Esc to cancel', 'navigate ·\nEsc to cancel')
+    expect(wrapped.split('\n')).toHaveLength(cut.split('\n').length + 1)
+    expect(parseQuestionPane(wrapped)).toMatchObject({ kind: 'question', partial: true, question: '' })
+  })
+
+  // An answered dialog whose top left the history stays in the scrollback over the prompt box that came back: read as
+  // open, it would hold that pane for good.
+  it('is not read once a prompt box is drawn under its footer', () => {
+    const rule = '─'.repeat(60)
+    expect(parseQuestionPane([cut, '', '⏺ done', '', rule, '❯ ', rule, '  ? for shortcuts'].join('\n'))).toBeNull()
+  })
 })
 
 // A capture includes scrollback. Compose the recorded dialog and the engine's composer to reproduce

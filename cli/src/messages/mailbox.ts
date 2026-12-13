@@ -3,8 +3,9 @@
  * "Delivery"). Each waits until it is delivered; none expires. Two routes race for it, decided by one rename
  * in the pane's inbox (inbox.ts):
  * 1. the messages hook takes it at the agent's next tool call (engines/kit/messagesHook.ts), while it works;
- * 2. the core types it into an idle agent: a team delivery (`team:` id), written only into an empty composer,
- *    never over a draft, a dialog or a running turn (engines/kit/screen.ts `teamHold`), and never twice.
+ * 2. the core types it into the agent's pane: a team delivery (`team:` id), written only into an empty composer,
+ *    never over a draft or a dialog (engines/kit/screen.ts `teamHold`), and never twice. Claude Code and Codex take
+ *    typing while a turn runs, as a person's, and get it at once (#4836); any other engine, only once its turn ends.
  * Before handing the core a typed attempt the mailbox takes the file back from the hook; a refusal that proves
  * nothing was typed gives it back, and the next attempt waits a little longer. A refusal that may have left
  * text in the composer ends the delivery there, its hook copy withdrawn: never delivered twice.
@@ -30,9 +31,10 @@ export const ATTEMPT_MS = 120_000
 /**
  * How long the core may hold a typed attempt it said it queued before the mailbox takes it for one held behind a
  * running turn. The core queues a delivery while the agent's turn is open and writes it only once the turn ends
- * (lib/sessionInput.ts `submit`); one it can write now it writes within seconds, a lease wait and a slow paste
- * included. Found end to end: a message for an agent twenty seconds into a turn sat in the core's queue, out of
- * the hook's reach, and was typed at the end. Long enough that a write in progress is never taken for one.
+ * (lib/sessionInput.ts `submit`), for every engine but Claude Code and Codex, which it types into at once (#4836);
+ * one it can write now it writes within seconds, a lease wait and a slow paste included. Found end to end: a message
+ * for an agent twenty seconds into a turn sat in the core's queue, out of the hook's reach, and was typed at the end.
+ * Long enough that a write in progress is never taken for one.
  */
 export const PARK_MS = 20_000
 /** How long a parked attempt is left with the core before it is forgotten: the core may have lost it. */
@@ -132,8 +134,10 @@ export class Mailbox {
     this.resume()
   }
 
+  /** Stops, saving what is left to save: the service stops the mailbox last of what changes the store. */
   stop(): void {
     this.pause()
+    this.deps.store.saveDue()
   }
 
   /**
@@ -176,7 +180,7 @@ export class Mailbox {
       delivery.nextTryAt = this.now()
       any = true
     }
-    if (any) { this.save(); this.deps.writable?.() }
+    if (any) { this.deps.store.saveNow(); this.deps.writable?.() }
   }
 
   /** A message for one of this machine's agents: it waits in the agent's inbox from now on. */
@@ -270,7 +274,7 @@ export class Mailbox {
       if (!this.deps.inbox.reclaim(delivery.pane, delivery.key)) continue
       delivery.tries += 1
       delivery.attempt = { id: `team:msg:${delivery.key}:${delivery.tries}`, at: this.now() }
-      this.save()
+      this.deps.store.saveNow()
       this.deps.deliver(delivery.agentId, this.deps.text(delivery, message), delivery.attempt.id, message)
     }
   }
@@ -312,7 +316,7 @@ export class Mailbox {
       attempt.parkedAt = now
       this.deps.inbox.restore(delivery.pane, delivery.key)
       this.report(delivery, this.idleReason(delivery))
-      this.save()
+      this.deps.store.saveNow()
       this.deps.writable?.()
     } else if ((attempt.parked && now - (attempt.parkedAt ?? now) > PARKED_MAX_MS)
       || (!attempt.parked && attempt.queuedAt === undefined && now - (attempt.at ?? now) > ATTEMPT_MS)) {
@@ -320,7 +324,7 @@ export class Mailbox {
       if (!attempt.parked) this.deps.inbox.restore(delivery.pane, delivery.key)
       delivery.attempt = undefined
       delivery.nextTryAt = now
-      this.save()
+      this.deps.store.saveNow()
       this.deps.writable?.()
     }
   }
@@ -386,6 +390,6 @@ export class Mailbox {
   }
 
   private save(): void {
-    try { this.deps.store.save() } catch { /* kept in memory; the next change saves again */ }
+    this.deps.store.saveSoon()
   }
 }

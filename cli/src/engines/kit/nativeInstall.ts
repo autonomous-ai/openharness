@@ -10,6 +10,7 @@ import { errorKind } from '../../lib/log.js'
 import { managedNodePath } from '../../lib/nodeRuntime.js'
 import { secureStateDirectory } from '../../lib/secureState.js'
 import type { AgentEngine } from '../types.js'
+import { listingHeldSync, mtimeMsUp } from './identityScan.js'
 import { LAUNCH_LOCATION_VARIABLES } from './nativeLocations.js'
 import { NativeEvidenceBudget } from './nativeEvidence.js'
 import { NativeFiles } from './nativeFiles.js'
@@ -201,7 +202,7 @@ export function createNativeInstallations({ directory, node = managedNodePath, d
       }
       const genesis = JSON.parse(authority.text) as Authority
       if (genesis.version !== 1 || withoutDevice(genesis.directory) !== withoutDevice(directoryId)) return hold('The engine installation history was replaced; its previous owner is still unconfirmed.')
-      const stamp = directoryStamp(directory)
+      const stampedAt = Date.now(), history = lstatSync(directory, { bigint: true }), stamp = version(history)
       // NativeFiles retains iterator acquisition and ancestor evidence, including ABA route swaps.
       const entries = new NativeFiles().entries(directory), names = entries.filter(name => /^\d{8}\.json$/.test(name)).sort()
       if (names.length > MAX_INSTALLATIONS) return hold('The engine installation history exceeds the automatic recovery limit. Its saved records need review before another installation.')
@@ -279,15 +280,18 @@ export function createNativeInstallations({ directory, node = managedNodePath, d
       }
       const historyOwner = () => {
         try {
-          const began = performance.now()
           verifyNativePathFacts([...routesByPath.values()])
-          for (const [file, stamp] of leaves) {
-            if (performance.now() - began > 20 || version(lstatSync(file, { bigint: true })) !== stamp) return false
-          }
+          // No clock here: MAX_INSTALLATIONS bounds this loop, and a time window only misread a process that lost
+          // the CPU for 21 ms on a busy machine as a change of owner, which held every launch of the engine (#4889).
+          for (const [file, stamp] of leaves) if (version(lstatSync(file, { bigint: true })) !== stamp) return false
           return physical()
         } catch { return false }
       }
+      // The folder's stamp cannot prove no record was added while its time is inside the racy window: Linux's coarse
+      // folder times can hold still while a record is added (#4924). There the history is listed again and compared
+      // with the names this examination used; a history older than the window is proven by its stamp.
       const historyCurrent = () => historyOwner() && directoryStamp(directory) === stamp
+        && listingHeldSync(directory, entries, mtimeMsUp(history), stampedAt)
       if (!current() || !historyCurrent()) return hold('Waiting to confirm current installation ownership.')
       // A helper may have linked its result just before its final directory sync failed.
       if (lastResult) await confirm(lastResult.file, lastResult.record, historyCurrent)

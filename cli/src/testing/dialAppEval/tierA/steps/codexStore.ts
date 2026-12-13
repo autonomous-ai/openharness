@@ -39,11 +39,8 @@ export const codexStoreSteps: { 'codex.write': StepHandler<'codex.write'> } = {
       ...step.sessions.filter((key) => !done.has(world.session(key).id)).map((key): [SessionKey, string] => [key, world.session(key).title]),
       ...Object.entries(step.names ?? {}),
     ]
-    for (const [key, name] of names) {
-      const { id } = world.session(key)
-      home.name(id, name)
-      done.add(id)
-    }
+    home.names(names.map(([key, name]) => [world.session(key).id, name] as const))
+    for (const [key] of names) done.add(world.session(key).id)
     if (names.length > 0) written.push(join(home.home, 'session_index.jsonl'))
     if (step.walBusy) {
       // The app's own writer, open with a write of its rows in the WAL, as while it runs: the reader reads past it. Closed

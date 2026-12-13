@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, win32 } from 'node:path'
 import { tmpdir } from 'node:os'
+import { LAUNCHER_UNSET_LINE } from './launchers.js'
 import { systemRoot } from './windows/powershell.js'
 
 /** A write of exactly `text` reaches the disk half way, then the disk is full. `events`: each flush (of a file or a
@@ -741,7 +742,7 @@ describe('ensureLauncher', () => {
     const { ensureLauncher } = await load()
     ensureLauncher(NODE)
 
-    expect(readFileSync(launcherPath(), 'utf8')).toBe(`#!/bin/sh\nexec '${NODE}' '${cliPath()}' "$@"\n`)
+    expect(readFileSync(launcherPath(), 'utf8')).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '${NODE}' '${cliPath()}' "$@"\n`)
   })
 
   it('repairs an absolute system-Node launcher from the public installer', async () => {
@@ -780,7 +781,7 @@ describe('ensureLauncher', () => {
   })
 
   it('leaves a launcher that already points at the right Node untouched', async () => {
-    const correct = `#!/bin/sh\nexec '${NODE}' '${cliPath()}' "$@"\n`
+    const correct = `#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '${NODE}' '${cliPath()}' "$@"\n`
     writeFileSync(launcherPath(), correct, { mode: 0o755 })
 
     const { ensureLauncher } = await load()

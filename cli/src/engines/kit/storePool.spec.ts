@@ -1,14 +1,19 @@
 /** Real private SQLite pools and controlled native races. No owner daemon, engine or home. */
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, opendirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { removeLink } from '../../lib/removePath.js'
+import { LARGE_INO, NEAR_INO, withIno } from '../../testing/largeFileId.js'
 
 const control = vi.hoisted(() => ({
   failures: new Map<string, string>(),
   afterQuery: undefined as undefined | ((path: string) => void | Promise<void>),
   afterStat: undefined as undefined | ((path: string) => void),
+  /** A frozen path answers every stat with its first one, as a Windows folder does within one clock tick (#4924). */
+  frozen: new Map<string, import('node:fs').Stats | import('node:fs').BigIntStats | undefined>(),
+  /** A listed path's every stat answers this file id, as NTFS gives one above 2^53 (#5007). */
+  ids: new Map<string, bigint>(),
   result: undefined as undefined | import('../../lib/sqliteRead.js').SqliteReadResult,
   now: undefined as number | undefined,
   queries: [] as Array<{ path: string; options: import('../../lib/sqliteRead.js').SqliteReadOptions }>,
@@ -38,15 +43,18 @@ vi.mock('node:perf_hooks', async original => {
 vi.mock('node:fs/promises', async original => {
   const fs = await original<typeof import('node:fs/promises')>()
   return { ...fs,
-    lstat: async (path: string) => {
+    lstat: async (...args: Parameters<typeof fs.lstat>) => {
+      const path = String(args[0])
       const code = control.failures.get(`lstat:${path}`)
       if (code) throw Object.assign(new Error('controlled file inspection failure'), { code })
-      return fs.lstat(path)
+      return withId(path, await fs.lstat(...args))
     },
-    stat: async (path: string) => {
+    stat: async (...args: Parameters<typeof fs.stat>) => {
+      const path = String(args[0])
       const code = control.failures.get(`stat:${path}`)
       if (code) throw Object.assign(new Error('controlled inspection failure'), { code })
-      const answer = await fs.stat(path)
+      const answer = control.frozen.get(path) ?? withId(path, await fs.stat(...args))
+      if (control.frozen.has(path)) control.frozen.set(path, answer)
       control.afterStat?.(path)
       return answer
     },
@@ -60,11 +68,12 @@ vi.mock('node:fs/promises', async original => {
 vi.mock('node:fs', async original => {
   const fs = await original<typeof import('node:fs')>()
   const guarded = (name: 'statSync' | 'lstatSync') => (...args: Parameters<typeof fs.statSync>) => {
-    const code = control.failures.get(`${name}:${args[0]}`)
+    const path = String(args[0])
+    const code = control.failures.get(`${name}:${path}`)
     if (code) throw Object.assign(new Error('controlled verification failure'), { code })
-    return fs[name](...args)
+    return control.frozen.get(path) ?? withId(path, fs[name](...args))
   }
-  return { ...fs, statSync: guarded('statSync'), lstatSync: guarded('lstatSync') }
+  return { ...fs, statSync: guarded('statSync'), lstatSync: guarded('lstatSync'), opendirSync: vi.fn(fs.opendirSync) }
 })
 vi.mock('../../lib/sqliteRead.js', async original => {
   const sqlite = await original<typeof import('../../lib/sqliteRead.js')>()
@@ -76,6 +85,12 @@ vi.mock('../../lib/sqliteRead.js', async original => {
     return answer
   } }
 })
+
+/** [info], with the file id the test lists for [path]. */
+function withId<T extends import('node:fs').Stats | import('node:fs').BigIntStats | undefined>(path: string, info: T): T {
+  const ino = control.ids.get(path)
+  return ino === undefined || !info ? info : withIno(info, ino)
+}
 
 let root: string, home: string
 let fixtureRegistry: typeof import('../../lib/registry.js')['registry'] | undefined
@@ -126,7 +141,8 @@ beforeEach(async () => {
 afterEach(async () => {
   await fixtureRegistry?.flush({ exiting: true })
   ;(await import('../../lib/sqliteBuiltin.js')).closeSqliteHandles()
-  control.failures.clear(); control.afterQuery = undefined; control.afterStat = undefined
+  control.failures.clear(); control.afterQuery = undefined; control.afterStat = undefined; control.frozen.clear()
+  control.ids.clear()
   control.result = undefined; control.now = undefined; control.queries = []
   control.processes = []
   vi.clearAllMocks()
@@ -217,6 +233,13 @@ it('deduplicates aliases to one physical store but retains all path evidence', a
   await held(find())
 })
 
+it('reads two profiles whose store ids round to one Number as two stores (#5007)', async () => {
+  store(home, [])
+  const a = store(join(home, 'profiles', 'a'), [id]), b = store(join(home, 'profiles', 'b'), [other])
+  control.ids.set(a, LARGE_INO); control.ids.set(b, NEAR_INO)
+  expect(await read()).toHaveLength(2)
+})
+
 it.each(['symlink', 'hardlink'])('holds a database %s whose actual live WAL is outside the declared home', async kind => {
   store(home)
   const target = store(join(root, 'outside'), [])
@@ -262,6 +285,29 @@ it.each(['store', 'profile', 'wal', 'journal'])('holds a new %s appearing while 
     else writeFileSync(join(home, `state.db-${change}`), 'pending native journal')
   }
   await held(find())
+})
+
+it('holds a profile added in the same tick as the profiles listing', async () => {
+  store(home)
+  mkdirSync(join(home, 'profiles', 'unwritten'), { recursive: true })
+  // Dated ahead: an mtime ahead of the clock is always inside the racy window, so a stall cannot age the frozen folder out of it (#4924).
+  const future = new Date(Date.now() + 60_000); utimesSync(join(home, 'profiles'), future, future)
+  control.frozen.set(join(home, 'profiles'), undefined)
+  control.afterQuery = () => {
+    control.afterQuery = undefined
+    store(join(home, 'profiles', 'new'))
+  }
+  await expect(read()).rejects.toThrow('native store pool changed')
+})
+
+it('proves a profiles folder older than the racy window without listing it again', async () => {
+  store(home)
+  store(join(home, 'profiles', 'one'), [other])
+  // A folder last changed before the racy window cannot hide a new entry behind its stamp (#4924).
+  const past = new Date(Date.now() - 60_000)
+  utimesSync(join(home, 'profiles'), past, past)
+  await read()
+  expect(vi.mocked(opendirSync).mock.calls.map(([path]) => path)).not.toContain(join(home, 'profiles'))
 })
 
 it.each(['selected', 'negative'])('holds a changed %s query while a later store is read', async kind => {

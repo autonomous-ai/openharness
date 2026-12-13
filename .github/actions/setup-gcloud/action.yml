@@ -8,7 +8,7 @@ runs:
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
-      run: python3 "$ACTION_PATH/check-installed.py"
+      run: python3 -I "$ACTION_PATH/check-installed.py"
     # skip_install only bypasses the download. The upstream action still configures
     # credentials from the preceding google-github-actions/auth step.
     - uses: google-github-actions/setup-gcloud@v2

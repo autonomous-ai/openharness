@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { WebSocket, WebSocketServer } from 'ws'
-import { listenLocalSocket, unixSocketPath } from '../../src/lib/localSocket.ts'
-import { NOT_RUNNING } from '../../src/lib/unreachable.ts'
-import { Client, machineId } from './driver.mts'
+import { listenLocalSocket, unixSocketPath } from '../../src/lib/localSocket.js'
+import { NOT_RUNNING } from '../../src/lib/unreachable.js'
+import { Client, machineId } from './driver.mjs'
 
 function captureOpen() {
   const client = new Client()

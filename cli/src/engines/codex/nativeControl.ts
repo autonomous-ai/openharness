@@ -11,6 +11,7 @@ import WebSocket from 'ws'
 import { engineBin } from '../../lib/engineBin.js'
 import { spawnTied } from '../../lib/tied.js'
 import type { EngineNativeControl, NativeConversation } from '../facets/nativeControl.js'
+import { programPath } from '../../lib/binaryOnPath.js'
 
 export interface CodexControl {
   request(method: string, params: Record<string, unknown>): Promise<any>
@@ -21,7 +22,10 @@ export interface CodexControl {
  * carries raw WebSocket bytes (not JSONL), as documented by Codex app-server. */
 export async function connectCodexControl(home: string): Promise<CodexControl> {
   // Tied: each crash of the Codex worker left its proxy running, one more per crash.
-  const child = spawnTied(engineBin('codex'), ['app-server', 'proxy'], {
+  // By its full path: a bare name would be looked for in the working folder and every PATH entry (lib/binaryOnPath.ts).
+  const codex = programPath(engineBin('codex'))
+  if (!codex) throw new Error('codex is not installed')
+  const child = spawnTied(codex, ['app-server', 'proxy'], {
     env: { ...process.env, CODEX_HOME: home }, stdio: ['pipe', 'pipe', 'ignore'],
   })
   const pipe = Duplex.from({ readable: child.stdout, writable: child.stdin })

@@ -27,7 +27,6 @@ SharedTab tab({
   ownerAccountId: owner,
   ownerEmail: '$owner@example.com',
   ownerMachineId: owner == 'alice' ? 'ma' : 'mb',
-  leader: null,
   members: const [],
   harnesses: [
     for (final key in foreign)

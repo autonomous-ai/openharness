@@ -137,7 +137,7 @@ it('forwards an opened agent Browser from a Desktop in vocabulary 9, and only th
 })
 
 it('forwards the window\'s Hachi counters from a Desktop in vocabulary 10, and never the daemon\'s', () => {
-  expect(APP_USAGE_VOCABULARY).toBe(10)
+  expect(APP_USAGE_VOCABULARY).toBeGreaterThanOrEqual(10)
   const window = ['ui_desktop_hachi_switch_on', 'ui_desktop_hachi_switch_off', 'ui_desktop_hachi_open_shortcut',
     'ui_desktop_hachi_open_tab', 'ui_desktop_hachi_open_palette', 'ui_desktop_hachi_open_welcome', 'hachi_notice_goal_done',
     'hachi_open_failed_home_asleep', 'hachi_open_failed_create_failed']
@@ -147,6 +147,13 @@ it('forwards the window\'s Hachi counters from a Desktop in vocabulary 10, and n
   for (const daemon of ['hachi_goal_done', 'hachi_turns_wake', 'launch_hachi_started_claude', 'hachi_mailbox_failed']) {
     expect(appProductUsageReport({ ...native, counters: { [daemon]: 1 } })).toBeUndefined()
   }
+})
+
+it('forwards the Layout palette\'s choice from a Desktop in vocabulary 11, and never from an older report', () => {
+  expect(APP_USAGE_VOCABULARY).toBe(11)
+  const report = { ...native, counters: { ui_desktop_layout_chosen_list: 1, ui_desktop_layout_chosen_grid: 1 } }
+  expect(appProductUsageReport(report)).toBe(report)
+  expect(appProductUsageReport({ ...old, counters: { ui_desktop_layout_chosen_list: 1 } })).toBeUndefined()
 })
 
 it('forwards Team account removal outcomes in vocabulary 8 (2026-11-10)', () => {

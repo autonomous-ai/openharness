@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { agentTmpRoot } from './agentTmp.js'
 import { checkFolder, checkFolderAgain } from './folderCheck.js'
 import { within, withinRoots } from './pathContainment.js'
+import { accountHome } from './accountHome.js'
 
 // Base64 inside an E2EE JSON envelope stays below 256 KiB per reply. The client
 // requests bounded chunks, so neither machine holds an entire video in memory.
@@ -47,7 +48,7 @@ function resolveTarget(root: string, target: string): { path: string; workspaceO
   } else if (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path)) {
     fail('MEDIA_INVALID_REQUEST')
   }
-  if (path.startsWith('~/')) path = resolve(homedir(), path.slice(2))
+  if (path.startsWith('~/')) path = resolve(accountHome(), path.slice(2))
   if (!extensions.has(extname(path).toLowerCase())) fail('MEDIA_UNSUPPORTED')
   return isAbsolute(path) ? { path, workspaceOnly: false } : { path: resolve(root, path), workspaceOnly: true }
 }

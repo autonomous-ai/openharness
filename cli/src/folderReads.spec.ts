@@ -94,6 +94,7 @@ const GUARDED: Record<string, Reviewed[]> = {
     ['realpathSync', "a session data file in the engine's home, not an agent folder"],
     ['existsSync', "the transcript in the engine's home, not an agent folder"],
     ['existsSync', "the reviewed missing transcript in the engine's home, not an agent folder"],
+    ['existsSync', "restOf, Antigravity's conversation folder above a transcript proven in the engine's home, not an agent folder"],
     ['realpathSync', 'blocksFolder, only while a worktree deletion runs, on a folder its review read'],
   ],
   'lib/restoreAgents.ts': [],

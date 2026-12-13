@@ -7,14 +7,16 @@
 //   TILE_MACHINE_ID=<id> …   the tile lives on THAT machine instead of this one (a hop between two
 //                            relayed boxes: the push must reach a window that is not on the tile's
 //                            machine, which is what `send()` rather than `sendLocal()` is for)
+//   ADAPTER_DATA_DIR and PORT name the daemon, as for the CLI; it is reached over its socket in that folder.
 //
 // Leaves nothing behind on a pass: both terminals are deleted at the end. Needs the remote machine
 // linked here (`harness link list`) — the interactive link is not driven by this script.
-import WebSocket from 'ws'
+import { env } from '../src/config/env.js'
+import { openLocalDaemonWs } from '../src/testing/localDaemon.js'
 import { randomUUID } from 'node:crypto'
 import { inflateSync } from 'node:zlib'
-import { encodeTerminalLocal, decodeTerminalLocal, TerminalBinaryKind } from '../src/lib/terminalBinary.ts'
-import { readAuthSession } from '../src/lib/authSession.ts'
+import { encodeTerminalLocal, decodeTerminalLocal, TerminalBinaryKind } from '../src/lib/terminalBinary.js'
+import { readAuthSession } from '../src/lib/authSession.js'
 
 const remoteMachineId = process.argv[2]
 const remoteLabel = process.argv[3] ?? remoteMachineId?.slice(0, 8)
@@ -22,11 +24,11 @@ if (!remoteMachineId) throw new Error('remoteMachineId required')
 const localMachineId = process.env.TILE_MACHINE_ID ?? readAuthSession()?.machineId
 if (!localMachineId) throw new Error('not signed in')
 const log = (m: string) => console.log(`[e2e] ${new Date().toISOString().slice(11, 19)} ${m}`)
-const fail = (m: string): never => { console.error(`[e2e] FAIL ${m}`); process.exit(1) }
+function fail(m: string): never { console.error(`[e2e] FAIL ${m}`); process.exit(1) }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 class Client {
-  ws = new WebSocket('ws://127.0.0.1:18473/api/local-ws')
+  ws = openLocalDaemonWs(env.ADAPTER_DATA_DIR, env.PORT)
   frames: Array<Record<string, any>> = []
   output = ''
   private waiters: Array<{ test: (f: Record<string, any>) => boolean; resolve: (f: Record<string, any>) => void }> = []

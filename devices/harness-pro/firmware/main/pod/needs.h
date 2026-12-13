@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "cable/cable_types.h"   // CABLE_APP_ID_MAX
 
 // The Needs you rows, in the frame's order (the daemon sends the newest first), and the screen that shows them (Diego,
 // 2026-11-30). Pure: every time is the caller's `now`, and what is drawn or sent is the caller's too. A row's state is of
@@ -12,9 +13,16 @@
 #define HT_NEEDS_TEXT_BYTES 960     // the daemon's 959 B and the end
 #define HT_NEEDS_TEXT_LINES 48      // the lines of a whole text the letter keeps; past them it is cut
 #define HT_NEEDS_TEXT_RETRY_MS 1000u
+// A build that sets these sets them for every file it compiles, so that needs.c's ht_needs_scroll_end and the view agree.
+#ifndef HT_NEEDS_PITCH
 #define HT_NEEDS_PITCH 46            // a line of the letter
+#endif
+#ifndef HT_NEEDS_WINDOW
 #define HT_NEEDS_WINDOW 372          // the letter's text window, 8 lines
+#endif
+#ifndef HT_NEEDS_WINDOW_LINE
 #define HT_NEEDS_WINDOW_LINE 326     // under the daemon's line, 7 lines
+#endif
 
 typedef enum { HT_NEED_CARD, HT_NEED_WAIT, HT_NEED_PANE } ht_need_kind_t;
 // BEHIND: in Notices only; AHEAD: may take the screen, once nothing stands in its way; OPENED: its page has been on the
@@ -27,6 +35,9 @@ typedef struct {
     uint8_t act, kind, state;
     bool ring, take;
     uint16_t scroll;   // the text's offset in px, of its id as `state` is
+    char app[CABLE_APP_ID_MAX];   // the app the agent is in, as the apps frame names it; "" unknown or an old daemon
+    // The age shown is age_s + (now - got_ms) / 1000: the daemon's age when the frame came, counted on from there.
+    uint32_t age_s, got_ms;
 } ht_need_t;
 typedef struct {
     ht_need_t row[HT_NEEDS_MAX];
@@ -38,6 +49,7 @@ typedef struct {
     uint8_t sending_kind;
     bool by_itself;
 } ht_needs_t;
+_Static_assert(sizeof(ht_needs_t) < 4096, "ht_needs_t stays under 4 KB");
 // All but `connected` is what the screen waits for. voice: Talk is up.
 typedef struct { bool connected, updating, voice, finger; uint32_t last_touch; } ht_needs_guard_t;
 // A card's whole text, asked of the daemon for the page on the glass and the next. Its own struct, not in ht_needs_t,
@@ -60,6 +72,11 @@ bool ht_need_proceeds(const ht_need_t *);
 // (the person left again, a quiet row's turn ended) is ahead again, but for one whose page was on the glass. True: some
 // row rings.
 bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total, uint32_t now);
+// The ✕ cleared the row of `id` (#5179): it leaves the list at once, `count` and `total` one less, and its send, `Again`
+// and line with it. An open page goes to the next row that does not proceed, after it first, then before it, whatever its
+// state; that one is open now and came by itself. With none no page is open: the caller closes the screen to what is under
+// it, never the agent's screen. False: no row has that id, and nothing changes.
+bool ht_needs_drop(ht_needs_t *, const char *id, uint32_t now);
 // The row to open by itself now, or NULL.
 const ht_need_t *ht_needs_due(const ht_needs_t *, const ht_needs_guard_t *, bool showing, uint32_t now);
 bool ht_needs_open(ht_needs_t *, const char *id, bool by_itself, uint32_t now);
@@ -71,8 +88,14 @@ bool ht_needs_turn(ht_needs_t *, int delta);          // false: past an end
 bool ht_needs_next(ht_needs_t *);
 // Whether a contact that began at `touch_began` counts for nothing.
 bool ht_needs_dead(const ht_needs_t *, uint32_t touch_began, uint32_t now);
-// The newest row of that agent that does not proceed, cards included (the Pro's asking face shows it); NULL: none.
+// The newest wait or pane row of that agent (the Pro's asking face shows it); NULL: none. A card never shows on the
+// agent's face, which keeps the agent's last recap: it is in Notices and on its own page, as on the round dial (Diego,
+// 2026-12-08).
 const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);
+// The rows held that wait on the person and are not on the glass (any state but OPENED), and in `first` (may be NULL)
+// the index of the first, -1: none. Not the daemon's `total`, which also counts progress-only rows and rows the device
+// does not hold: the band's N must match what a tap on it can open (Diego, 2026-12-08).
+int ht_needs_waiting(const ht_needs_t *, int *first);
 // One at a time, over every page. A Clarify has a request and ends at its result, with its row or after 80 s. A Voice
 // has none and ends at its result or with its row: a recording and its upload have limits of their own.
 bool ht_needs_send(ht_needs_t *, const char *id, uint8_t kind, const char *request, uint32_t now);

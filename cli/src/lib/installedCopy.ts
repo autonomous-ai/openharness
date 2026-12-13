@@ -16,5 +16,5 @@ export function isInstalledCopy(scriptPath: string, cliDir: string, platform: No
     return parts.length === 2 && VERSION_FOLDER.test(parts[0]!) && parts[1]!.toLowerCase() === 'cli.js'
   }
   const installed = join(cliDir, 'cli.js')
-  try { return statSync(scriptPath).ino === statSync(installed).ino } catch { return scriptPath === installed }
+  try { return statSync(scriptPath, { bigint: true }).ino === statSync(installed, { bigint: true }).ino } catch { return scriptPath === installed }
 }

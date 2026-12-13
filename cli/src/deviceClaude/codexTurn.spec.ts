@@ -9,8 +9,24 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 import { CODEX_REVIEWER_READ_BYTES, readTurnSetting } from './codexTurn.js'
+
+/** The ids a test gives the named file's lstat and the opened file's fstat; every argument passes through. */
+const ids = vi.hoisted((): { lstat?: bigint; fstat?: bigint } => ({}))
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  const lstatSync = (...args: Parameters<typeof fs.lstatSync>) => {
+    const info = fs.lstatSync(...args)
+    return ids.lstat === undefined || !info ? info : withIno(info, ids.lstat)
+  }
+  const fstatSync = (...args: Parameters<typeof fs.fstatSync>) => {
+    const info = fs.fstatSync(...args)
+    return ids.fstat === undefined ? info : withIno(info, ids.fstat)
+  }
+  return { ...fs, lstatSync, fstatSync }
+})
 
 const posix = it.skipIf(process.platform === 'win32')
 
@@ -64,6 +80,8 @@ const fromEnd = (text: string, line: string): number =>
 
 const roots: string[] = []
 afterEach(() => {
+  delete ids.lstat
+  delete ids.fstat
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
@@ -253,6 +271,12 @@ describe('readTurnSetting', () => {
       const homeLink = join(fx.root, 'home-link')
       symlinkSync(fx.home, homeLink)
       expect(readTurnSetting(fx.write(VALID), USER_TURN, homeLink)).toStrictEqual({ reviewer: 'user', mode: 'default' })
+    })
+
+    it('a rollout whose opened file is not the one named gives nothing, though the ids round alike (#5007)', () => {
+      const fx = codexHome(), rollout = fx.write(HEAD + lines(...FIXTURE))
+      ids.lstat = LARGE_INO; ids.fstat = NEAR_INO
+      expect(readTurnSetting(rollout, USER_TURN, fx.home)).toBeNull()
     })
   })
 })

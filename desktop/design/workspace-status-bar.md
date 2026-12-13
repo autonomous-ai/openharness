@@ -133,7 +133,7 @@ keymap. Release or window deactivation restores the status. A tab shows nothing 
 hovered: traffic between its agents shows nothing on it, since messages arrive
 when they arrive, and there is no on/off on the tab. Its 💬 beside × was easy to
 hit by mistake and turned the tab off, failing a message that was waiting
-(owner, 2026-10-12); whether agents in the same tab may message each other is
+(owner, 2026-10-12); whether the agents of an account may message each other is
 now one switch of the account, Settings ▸ Experimental, off by default. Hovering never
 changes the tab width. At rest the name and status have the whole tab, so a
 128-point tab shows an ordinary name whole beside its status; hovered, a name
@@ -308,8 +308,16 @@ Clicking Share or pressing Cmd-Shift-S (Alt-Shift-S on web) opens the existing
 public/private link dialog for the focused agent. The tooltip and accessibility
 label name that agent; the shortcut hint follows remaps. A dependent viewer
 shares its owner. Empty tabs and view-only shared agents keep a disabled button.
-Opening Share alone does not create a link or change access. Native macOS and
-Flutter use the same command, labels, resolved colors, and availability.
+Opening Share alone does not create a link or change access. While the focused
+harness is shared, the button reads `● Sharing · N`, N the people invited, or
+`● Sharing` for a public link or a private one with nobody invited yet. It is a
+status then, not the bar's filled action: the bar's own surface and text color,
+with the dot in the accent. The count comes from the share state the pane marks
+read (`HarnessShareStatus`), asked as the owner focuses a harness and as its
+computer comes back; the label and tooltip add how it is shared. A click still opens Share. Native macOS
+and Flutter use the same command, text, labels, resolved colors, and
+availability. [Not shared, shared with 2 people, a public link](../test/goldens/elements/share-button-dark.png):
+the gallery's font has no `●`, so its images show no dot.
 
 ![The Share action at the right edge, rendered with synthetic data](images/workspace-share-button.png)
 

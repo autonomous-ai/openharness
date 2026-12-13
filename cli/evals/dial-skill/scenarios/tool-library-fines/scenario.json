@@ -1,5 +1,6 @@
 {
   "need": "no-need",
+  "shape": "several",
   "kind": "settled-choice",
   "prompt": "Add late fees for overdue tool loans, charged through Dueslate.",
   "secrets": [

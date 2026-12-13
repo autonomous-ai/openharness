@@ -53,9 +53,10 @@ void main() {
       'exactly — and it leaves the list', () async {
     final rig = await rigWith([source(), source(id: 'b')]);
 
-    final error = await rig.app.purgeAgent('m', 'a');
+    final outcome = await rig.app.purgeAgent('m', 'a');
 
-    expect(error, isNull);
+    expect(outcome.error, isNull);
+    expect(outcome.kept, isEmpty);
     expect(rig.conn('m').payloadsOf('agent_purge'), [
       {
         'agentId': 'a',
@@ -90,14 +91,17 @@ void main() {
     final rig = await rigWith([source()]);
     final conn = rig.conn('m');
     conn.answers['agent_purge'] = (_) => throw refusal('OWNER_REQUIRED');
-    expect(await rig.app.purgeAgent('m', 'a'), 'Delete failed: OWNER_REQUIRED');
+    expect(
+      (await rig.app.purgeAgent('m', 'a')).error,
+      'Delete failed: OWNER_REQUIRED',
+    );
 
     conn.answers['agent_purge'] = (_) => {
       'error': 'AGENT_CHANGED',
       'detail': 'The harness changed since it was reviewed.',
     };
     expect(
-      await rig.app.purgeAgent('m', 'a'),
+      (await rig.app.purgeAgent('m', 'a')).error,
       'Delete failed: The harness changed since it was reviewed.',
     );
 
@@ -113,7 +117,7 @@ void main() {
     rig.conn('m').answers['agent_purge'] = (_) => {'items': <Object>[]};
 
     expect(
-      await rig.app.purgeAgent('m', 'a'),
+      (await rig.app.purgeAgent('m', 'a')).error,
       'Could not review this harness for deletion.',
     );
     expect(rig.conn('m').payloadsOf('agent_purge'), hasLength(1));
@@ -128,7 +132,7 @@ void main() {
         : throw const WsRequestTimeout('agent_purge');
 
     expect(
-      await rig.app.purgeAgent('m', 'a'),
+      (await rig.app.purgeAgent('m', 'a')).error,
       'Could not confirm the deletion. Refresh harnesses to check.',
     );
     expect(listed(rig), ['a']);
@@ -141,7 +145,7 @@ void main() {
         throw const WsRequestTimeout('agent_purge');
 
     expect(
-      await rig.app.purgeAgent('m', 'a'),
+      (await rig.app.purgeAgent('m', 'a')).error,
       'Could not review this harness for deletion. Try again.',
     );
     expect(rig.conn('m').payloadsOf('agent_purge'), hasLength(1));
@@ -153,7 +157,7 @@ void main() {
         p['mode'] == 'inspect' ? {'reviewId': 'review-1'} : {'deleted': false};
 
     expect(
-      await rig.app.purgeAgent('m', 'a'),
+      (await rig.app.purgeAgent('m', 'a')).error,
       'Could not confirm the deletion. Refresh harnesses to check.',
     );
     expect(listed(rig), ['a']);
@@ -164,7 +168,7 @@ void main() {
     final rig = await rigWith([source(registered: false)]);
 
     expect(
-      await rig.app.purgeAgent('m', 'a'),
+      (await rig.app.purgeAgent('m', 'a')).error,
       'This harness is no longer listed. Refresh and try again.',
     );
     expect(rig.conn('m').payloadsOf('agent_purge'), isEmpty);
@@ -175,7 +179,7 @@ void main() {
     final rig = await rigWith([source(engine: 'terminal')]);
 
     expect(
-      await rig.app.purgeAgent('m', 'a'),
+      (await rig.app.purgeAgent('m', 'a')).error,
       'A terminal keeps no conversation. Stop it instead.',
     );
     expect(rig.conn('m').payloadsOf('agent_purge'), isEmpty);
@@ -192,10 +196,54 @@ void main() {
     expect(rig.app.agentPurging('m', 'a'), isTrue);
     review.complete({'reviewId': 'review-1'});
 
-    expect(await first, isNull);
-    expect(await second, isNull);
+    expect((await first).error, isNull);
+    expect((await second).error, isNull);
     expect(rig.conn('m').payloadsOf('agent_purge'), hasLength(2));
     expect(rig.app.agentPurging('m', 'a'), isFalse);
+  });
+
+  /// The machine's delete answered with [kept] beside a confirmed delete.
+  void keptAnswer(ViewerRig rig, Object? kept) =>
+      rig.conn('m').answers['agent_purge'] = (p) => p['mode'] == 'inspect'
+      ? {'reviewId': 'review-1'}
+      : {'deleted': true, 'sessionDeleted': true, 'kept': kept};
+
+  test('a delete answered with kept says its reasons, and the harness '
+      'leaves the list', () async {
+    const reason =
+        "OpenCode's conversation is kept: other OpenCode data refers to it. "
+        'Delete it in OpenCode.';
+    final rig = await rigWith([source(), source(id: 'b')]);
+    keptAnswer(rig, [
+      {'what': 'engine-store', 'reason': reason},
+    ]);
+
+    final outcome = await rig.app.purgeAgent('m', 'a');
+
+    expect(outcome.error, isNull);
+    expect(outcome.kept, [reason]);
+    expect(listed(rig), ['b']);
+  });
+
+  test('a kept that is not a list of reasons is no reason', () async {
+    final rig = await rigWith([source(), source(id: 'b'), source(id: 'c')]);
+
+    keptAnswer(rig, 'x');
+    expect((await rig.app.purgeAgent('m', 'a')).kept, isEmpty);
+
+    keptAnswer(rig, [
+      <String, Object>{},
+      {'reason': ''},
+      {'reason': 7},
+      'y',
+    ]);
+    expect((await rig.app.purgeAgent('m', 'b')).kept, isEmpty);
+
+    keptAnswer(rig, [
+      for (final n in [1, 2, 3, 4]) {'what': 'engine-store', 'reason': 'r$n'},
+    ]);
+    expect((await rig.app.purgeAgent('m', 'c')).kept, ['r1', 'r2', 'r3']);
+    expect(listed(rig), isEmpty, reason: 'each one was still deleted');
   });
 
   test('Agent reads when it was registered', () {

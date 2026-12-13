@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, st
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentCreationReceiptError, AgentCreationReceipts, creationFingerprint, type AgentCreationOutcome } from './agentCreationReceipt.js'
+import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 
 const roots: string[] = []
 function fixture() {
@@ -18,16 +19,22 @@ const fingerprint = creationFingerprint({ engine: 'claude', cwd: '/work', bypass
 
 // A temporary Windows still holds (an antivirus, an indexer) throws EBUSY at its removal, by whichever call removes it.
 const holding = vi.hoisted(() => ({ temporaries: false }))
+// NTFS ids above 2^53 (#5007), faked by path: an fd answers for the path it was opened on.
+const ids = vi.hoisted(() => ({ fstat: new Map<string, bigint>(), lstat: new Map<string, bigint>(), opened: new Map<number, string>() }))
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>()
   const held = (path: Parameters<typeof actual.rmSync>[0]) => {
     if (holding.temporaries && String(path).endsWith('.tmp') && actual.existsSync(path)) throw Object.assign(new Error('held'), { code: 'EBUSY' })
   }
+  const faked = <T extends fs.Stats | fs.BigIntStats>(info: T, ino: bigint | undefined) => ino === undefined ? info : withIno(info, ino)
   return { ...actual, fsyncSync: vi.fn(actual.fsyncSync), linkSync: vi.fn(actual.linkSync), renameSync: vi.fn(actual.renameSync),
     rmSync: (...args: Parameters<typeof actual.rmSync>) => { held(args[0]); actual.rmSync(...args) },
-    unlinkSync: (...args: Parameters<typeof actual.unlinkSync>) => { held(args[0]); actual.unlinkSync(...args) } }
+    unlinkSync: (...args: Parameters<typeof actual.unlinkSync>) => { held(args[0]); actual.unlinkSync(...args) },
+    openSync: (...args: Parameters<typeof actual.openSync>) => { const fd = actual.openSync(...args); ids.opened.set(fd, String(args[0])); return fd },
+    fstatSync: (...args: Parameters<typeof actual.fstatSync>) => faked(actual.fstatSync(...args), ids.fstat.get(ids.opened.get(args[0]) ?? '')),
+    lstatSync: (...args: Parameters<typeof actual.lstatSync>) => faked(actual.lstatSync(...args)!, ids.lstat.get(String(args[0]))) }
 })
-afterEach(() => { holding.temporaries = false; vi.restoreAllMocks() })
+afterEach(() => { holding.temporaries = false; ids.fstat.clear(); ids.lstat.clear(); ids.opened.clear(); vi.restoreAllMocks() })
 
 describe('agent creation receipts', () => {
   // Task #3861 (stone7890's Mac, 11-06): the folder was owned by root, every status read threw CREATION_STORAGE_FAILED with nothing
@@ -192,6 +199,15 @@ describe('recoverable undispatched creation intents', () => {
       return async () => { expect(current()).toBe(true); return created }
     })).toEqual(created)
     expect(current()).toBe(false)
+  })
+
+  it('revokes a deferred callback when its receipt directory answers another id that rounds alike (#5007)', async () => {
+    const { directory, receipts } = fixture()
+    ids.fstat.set(directory, LARGE_INO); ids.lstat.set(directory, NEAR_INO)
+    const effect = vi.fn(async () => created)
+    const answer = await receipts.runIntent(id, fingerprint, request, held, async () => effect).catch((error) => error)
+    expect(answer).toMatchObject({ code: 'CREATION_STORAGE_FAILED' })
+    expect(effect).not.toHaveBeenCalled()
   })
 
   it('revokes preparation authority immediately when cancellation wins', async () => {

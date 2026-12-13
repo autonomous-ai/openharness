@@ -2,6 +2,7 @@
 which jobs run build code, which one holds the Tauri key and which ones hold the bucket. Nothing runs."""
 from pathlib import Path
 import re
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -52,9 +53,11 @@ def modules(path):
         pending += [path.parent / name for name in re.findall(r"""with_name\(['"]([\w-]+\.py)['"]\)""", text)]
         pending += [path.parent / f"{name}.py" for name in re.findall(r"""\bsibling\(['"]([\w-]+)['"]\)""", text)]
         pending += [Path(name) for name in re.findall(r"""ROOT / ['"]([\w/-]+\.py)['"]""", text)]
-        # The GCS checks put scripts/tests/ on sys.path for the fixture they share with the tests.
-        pending += [path.parent / "tests" / f"{name}.py" for name in re.findall(r"(?m)^from (\w+) import", text)
-                    if (ROOT / path.parent / "tests" / f"{name}.py").is_file()]
+        # A module beside the script, imported the plain way, loads from there; `import a, b as c` loads each name.
+        names = re.findall(r"(?m)^\s*from (\w+)", text)
+        names += [part.split()[0] for listed in re.findall(r"(?m)^\s*import ([\w ,]+)", text)
+                  for part in listed.split(",") if part.strip()]
+        pending += [path.parent / f"{name}.py" for name in names if (ROOT / path.parent / f"{name}.py").is_file()]
     return loaded
 
 
@@ -84,6 +87,11 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         upload = steps(job)[self.step(job, "actions/upload-artifact@")]
         self.assertIn("name: desktop-linux-${{ matrix.arch }}\n", upload)
         self.assertIn("path: desktop/build/linux-release/\n", upload)
+
+    def test_build_linux_checks_out_the_apt_installer_it_runs(self):
+        job = self.job("build-linux")
+        self.step(job, "bash ../scripts/apt-install.sh ")
+        self.assertIn("scripts/apt-install.sh", checkout(job))
 
     def test_build_linux_runs_appimagetool_only_when_its_pinned_sha256_matches(self):
         # What appimagetool packages gets Harness's signature, so the tool is pinned by its bytes, not only its tag.
@@ -146,7 +154,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         # very files that go up.
         job = self.job("upload-linux")
         check = self.step(job, "--signed")
-        self.assertIn('python3 scripts/verify-desktop-release.py "$VERSION"', steps(job)[check])
+        self.assertIn('python3 -I scripts/verify-desktop-release.py "$VERSION"', steps(job)[check])
         for name in ("Harness-linux-x64.AppImage", "Harness-linux-arm64.AppImage"):
             with self.subTest(checked=name):
                 self.assertIn(f"linux-release/{name}", steps(job)[check])
@@ -181,7 +189,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         # Only a dispatched run uses this checkout, and the only real runs of the create-only uploads, seal and promote
         # are there: a file left out fails them with FileNotFoundError.
         job = self.job("publication-test")
-        checks = re.findall(r"python3 (scripts/[\w-]+\.py)", job)
+        checks = re.findall(r"python3 -I (scripts/[\w-]+\.py)", job)
         self.assertEqual(sorted(checks), ["scripts/check-desktop-candidate-gcs.py", "scripts/check-desktop-publication-gcs.py"])
         needed = set().union(*(modules(check) for check in checks))
         # Reached only through the fixture and the publisher, so a walk that stopped at the checks would miss it.
@@ -190,6 +198,16 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         uploads = re.findall(r'"([\w-]+\.sh)"', (ROOT / "scripts/check-desktop-publication-gcs.py").read_text())
         needed |= {f"desktop/scripts/{name}" for name in uploads}
         self.assertEqual(sorted(needed - checkout(job)), [])
+
+
+class ModulesTests(unittest.TestCase):
+    def test_modules_follows_each_name_of_one_import(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, body in (("main.py", "import os, first, second as other\n"), ("first.py", ""), ("second.py", "")):
+                (Path(folder) / name).write_text(body)
+            # An absolute path stays itself under ROOT /.
+            self.assertEqual(modules(Path(folder) / "main.py"),
+                             {f"{folder}/{name}.py" for name in ("main", "first", "second")})
 
 
 if __name__ == "__main__":

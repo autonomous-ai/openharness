@@ -7,8 +7,9 @@
  * and Codex are as before.
  *
  * An isolated daemon with stand-in grok, Command Code, Copilot and Cursor that note each key and each submitted line,
- * with their pid and the time, in typed.log (a C-u clears the line, as Cursor's composer before each paste,
- * sessionInput.ts), and hooks the test posts as the engine would; Claude Code and Codex are the fake engines.
+ * with their pid and the time, in typed.log, and hooks the test posts as the engine would; Claude Code and Codex are the
+ * fake engines. No stand-in draws Cursor's `→` row, so no Ctrl+U is pressed before a paste (sessionInput.ts presses it only
+ * over the echo of the last prompt): one would show in the submitted line.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -105,7 +106,7 @@ process.stdin.on('data', (keys) => {
   if (keys.includes(3)) { note('CTRL-C'); return }
   const text = keys.toString('utf8').replace(/\\x1b\\[20[01]~/g, '');
   note('KEYS ' + JSON.stringify(text));
-  for (const ch of text) { if (ch === '\\r' || ch === '\\n') { if (line.trim()) note('SUBMIT ' + JSON.stringify(line)); line = '' } else if (ch === '\\x15') line = ''; else line += ch }
+  for (const ch of text) { if (ch === '\\r' || ch === '\\n') { if (line.trim()) note('SUBMIT ' + JSON.stringify(line)); line = '' } else line += ch }
 });
 fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 console.log('fixture-ready'); setInterval(() => {}, 1000);

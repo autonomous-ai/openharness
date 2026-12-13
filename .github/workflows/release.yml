@@ -178,9 +178,9 @@ jobs:
   # No vitest gate here. The full suite (ci.yml) runs on demand — but NOTE that ci.yml has no
   # `push` trigger and main also takes direct pushes, so a tagged commit has NOT necessarily been
   # through it. What stands between a tag and the fleet is exactly what `publish` runs itself:
-  # `tsc --noEmit` below (esbuild only strips types, it never checks them) and upload-cli.sh's own
+  # `npm run typecheck` below (esbuild only strips types, it never checks them) and upload-cli.sh's own
   # bundle/version checks. The vitest run was dropped on 2026-09-11 after v0.2.16_cli was held up
-  # by a slow test on a cold runner rather than by a bug; typecheck stays because it is ~15s and is
+  # by a slow test on a cold runner rather than by a bug; typecheck stays because it is
   # the one thing cheap enough to keep in front of a publish that every daemon installs within a
   # minute and that cannot be undone.
   publish:
@@ -218,7 +218,7 @@ jobs:
 
       # Typecheck only — see the note above `publish` for why this one check stays and vitest does
       # not. Before auth on purpose: a type error should fail the release without ever touching GCP.
-      - run: npx tsc --noEmit
+      - run: npm run typecheck
         working-directory: cli
 
       # Same two-step auth as `preflight` above, and the same cutover note applies: delete the key

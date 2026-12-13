@@ -37,7 +37,7 @@ class FakeChannel extends EventEmitter implements MasterChannel {
   readonly beats: unknown[] = []
   readonly parentPid = 1
   send = (message: unknown) => { this.beats.push(message) }
-  memoryUsage() { return { rss: 10, heapUsed: 5 } }
+  memoryUsage() { return { rss: 10, heapUsed: 5, external: 3 } }
 }
 
 describe('the process the services run in', () => {
@@ -61,7 +61,7 @@ describe('the process the services run in', () => {
     const channel = new FakeChannel()
     host({ channel, env: {} }).leave(0)
     expect(loopMonitors.started).toBe(0)
-    expect(channel.beats).toEqual([{ type: 'harnessd:heartbeat', rssBytes: 10, heapUsedBytes: 5 }])
+    expect(channel.beats).toEqual([{ type: 'harnessd:heartbeat', rssBytes: 10, heapUsedBytes: 5, externalBytes: 3 }])
   })
 
   it('beats to the master as the core does, one beat for all it runs, and exits when the master goes', async () => {
@@ -69,7 +69,7 @@ describe('the process the services run in', () => {
     const running = host({ channel, env: { HARNESSD_WATCHDOG_MS: '3000' } })
     const stops = [vi.fn(), vi.fn()]
     for (const stop of stops) running.add({ stop })
-    expect(channel.beats).toEqual([{ type: 'harnessd:heartbeat', rssBytes: 10, heapUsedBytes: 5 }])
+    expect(channel.beats).toEqual([{ type: 'harnessd:heartbeat', rssBytes: 10, heapUsedBytes: 5, externalBytes: 3 }])
     vi.advanceTimersByTime(1_000)
     expect(channel.beats).toHaveLength(2)
     channel.emit('disconnect')
@@ -121,6 +121,69 @@ describe('the process the services run in', () => {
     expect(exits).toEqual([0])
   })
 
+  describe('with a service whose stop leaves a worker thread Node would join (the viewers, lib/folderWatches.ts)', () => {
+    let order: string[]
+    const killing = (over: Partial<ServiceHostOptions> = {}) => {
+      order = []
+      return host({ exit: (code) => { order.push(`exit ${code}`); exits.push(code) }, kill: () => order.push('kill'), ...over })
+    }
+    const slowStop = (name: string) => {
+      let done!: () => void
+      const stop = vi.fn(() => new Promise<void>((resolve) => { done = () => { order.push(`${name} stopped`); resolve() } }))
+      return { stop, done: () => done() }
+    }
+
+    it('ends its process by SIGKILL once every service has stopped, on the master\'s stop or its going', async () => {
+      for (const end of ['SIGTERM', 'disconnect', 'shutdown'] as const) {
+        const channel = new FakeChannel()
+        const running = killing({ channel })
+        const viewers = slowStop('viewers')
+        const store = slowStop('store')
+        running.add({ stop: viewers.stop, exitsByKill: true })
+        running.add({ stop: store.stop })
+        if (end === 'SIGTERM') sigterm!()
+        else if (end === 'disconnect') channel.emit('disconnect')
+        else channel.emit('message', { type: 'harnessd:shutdown' })
+        await vi.advanceTimersByTimeAsync(0)
+        viewers.done()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(order).toEqual(['viewers stopped'])
+        store.done()
+        await vi.advanceTimersByTimeAsync(LEAVE_GRACE_MS)
+        expect(order).toEqual(['viewers stopped', 'store stopped', 'kill'])
+      }
+      expect(exits).toEqual([])
+    })
+
+    it('ends by SIGKILL when a stop failed too: that service is as stopped as it will get', async () => {
+      const running = killing()
+      running.add({ stop: () => Promise.reject(new Error('a watch would not close')), exitsByKill: true })
+      running.leave(0)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(order).toEqual(['kill'])
+    })
+
+    it('keeps the exit code of a crash, and exits when the stops outlive their grace', async () => {
+      const crashed = killing({ env: { HARNESSD_TEST_FAULTS: 'edge.crash' } })
+      crashed.add({ stop: vi.fn(), exitsByKill: true })
+      await vi.advanceTimersByTimeAsync(200)
+      expect(order).toEqual(['exit 1'])
+      const hung = killing({ leaveGraceMs: 300 })
+      hung.add({ stop: () => new Promise<void>(() => {}), exitsByKill: true })
+      hung.leave(0)
+      await vi.advanceTimersByTimeAsync(300)
+      expect(order).toEqual(['exit 0'])
+    })
+
+    it('a process without one exits as ever, never by SIGKILL', async () => {
+      const running = killing()
+      running.add({ stop: vi.fn() })
+      running.leave(0)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(order).toEqual(['exit 0'])
+    })
+  })
+
   it('exits all the same when a service never finishes stopping', async () => {
     const running = host({ leaveGraceMs: 300 })
     running.add({ stop: () => new Promise<void>(() => {}) })
@@ -166,6 +229,27 @@ describe('the process the services run in', () => {
     } finally {
       ;(process as { send?: unknown }).send = send
       on.mockRestore()
+      exit.mockRestore()
+    }
+  })
+
+  it('ends this process by SIGKILL by default, for a service that asks it', async () => {
+    const send = process.send
+    ;(process as { send?: unknown }).send = undefined
+    const on = vi.spyOn(process, 'once').mockImplementation(() => process)
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true)
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
+    try {
+      hostServices({ name: 'viewers', services: ['viewers'] }).add({ stop: vi.fn(), exitsByKill: true })
+      const leave = on.mock.calls.find(([event]) => event === 'disconnect')![1] as () => void
+      leave()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(kill).toHaveBeenCalledWith(process.pid, 'SIGKILL')
+      expect(exit).not.toHaveBeenCalled()
+    } finally {
+      ;(process as { send?: unknown }).send = send
+      on.mockRestore()
+      kill.mockRestore()
       exit.mockRestore()
     }
   })

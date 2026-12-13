@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock, type MockInstance } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,11 +6,15 @@ import { b64e, newEphemeral, newIdentity } from '../lib/e2ee/core.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { TerminalBackendCoordinator } from '../lib/terminalBackendCoordinator.js'
 import type { TerminalStreamSink } from '../lib/terminalTypes.js'
-import { decodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
+import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
 import { HarnessGrantStore } from './grants.js'
 import { HarnessCollaborationStore } from './collaboration.js'
+import { ControlHistoryStore, type ControlEnd } from './controlHistory.js'
+import { GuestStreams } from './guestStreams.js'
+import { INPUT_PIECE_BYTES } from './input.js'
 import { HarnessShareOwner, type ShareOwnerDeps } from './owner.js'
 import { recipientHandshake, type ObserverCipher } from './crypto.js'
+import type { ToolLinkHandlers } from './toolLink.js'
 import type { Roster } from '../messages/roster.js'
 
 describe('owner authority and read-only observation', () => {
@@ -22,6 +26,7 @@ describe('owner authority and read-only observation', () => {
   let opened: Array<{ sink: TerminalStreamSink; handle: any }>
   let machineId: string
   let rosters: Mock<NonNullable<ShareOwnerDeps['rosters']>>
+  let deps: ShareOwnerDeps
   beforeEach(() => {
     vi.useFakeTimers()
     root = mkdtempSync(join(tmpdir(), 'share-owner-test-'))
@@ -34,7 +39,7 @@ describe('owner authority and read-only observation', () => {
     rosters = vi.fn(async () => ({ accountId: 'bob', rosters: [] as Roster[], consent: new Set<string>() }))
     send = vi.fn((id, type, payload) => { frames.push({ id, type, payload }); return true })
     watchViewer = vi.fn((_id, callback) => { callback({ state: 'live', data: 'jpeg' }); return vi.fn() })
-    owner = new HarnessShareOwner({ machineId: () => machineId, identity, grants: store, rosters,
+    deps = { machineId: () => machineId, identity, grants: store, rosters,
       resolveAgent: id => agents.get(id), send, publish, watchViewer,
       terminals: { openStream: async (_agent: RegisteredSession, _size: unknown, sink: TerminalStreamSink, readOnly: boolean) => {
         expect(readOnly).toBe(true)
@@ -46,19 +51,23 @@ describe('owner authority and read-only observation', () => {
         opened.push({ sink, handle })
         return { state: 'succeeded', value: handle }
       } } as unknown as TerminalBackendCoordinator,
-    })
+    }
+    owner = new HarnessShareOwner(deps)
   })
   afterEach(async () => { await owner.stop(); vi.useRealTimers(); rmSync(root, { recursive: true, force: true }) })
   async function invite(emails = ['ken@example.com']) {
     return owner.manage('harness_share_invite', { agentId: 'agent', emails })
   }
-  async function connect(email = 'ken@example.com', id = 'observer:ken') {
+  async function connect(email = 'ken@example.com', id = 'observer:ken', extra: Record<string, unknown> = {}) {
     const grant = store.list('machine', 'agent').find(g => g.recipientEmail === email)!
+    return { ...await handshake(id, grant.id, { shareId: grant.id, email, ...extra }), grant }
+  }
+  /** An observer opened as the relay opens one (`open`), its welcome checked for the invitation or link `shareId`. */
+  async function handshake(id: string, shareId: string, open: Record<string, unknown>) {
     const ephemeral = newEphemeral()
-    await owner.receive(id, 'observer_open', { shareId: grant.id, email, ephemeral: b64e(ephemeral.pub) })
+    await owner.receive(id, 'observer_open', { ...open, ephemeral: b64e(ephemeral.pub) })
     const welcome = frames.findLast(f => f.id === id && f.type === 'observer_welcome')!
-    const cipher = recipientHandshake(ephemeral, 'machine', grant.id, b64e(identity.pub), welcome.payload)
-    return { id, cipher, grant }
+    return { id, cipher: recipientHandshake(ephemeral, 'machine', shareId, b64e(identity.pub), welcome.payload) }
   }
   async function request(client: { id: string; cipher: ObserverCipher }, type: string, payload: Record<string, unknown> = {}) {
     await owner.receive(client.id, 'observer_frame', client.cipher.seal({ type, payload }) as any)
@@ -101,8 +110,9 @@ describe('owner authority and read-only observation', () => {
     await vi.advanceTimersByTimeAsync(8)
     expect(read(ken)).toHaveLength(1)
     expect(read(diego)).toHaveLength(0)
-    for (const type of ['terminal_input', 'terminal_resize', 'terminal_paste', 'terminal_takeover',
-      'terminal_scroll', 'send', 'answer', 'read_file', 'list_agents', 'delete_agent', 'harness_share_invite']) {
+    // A resize or a scroll is input, which comes only inside `observer_input` ('write guests').
+    for (const type of ['terminal_input', 'terminal_paste', 'terminal_takeover',
+      'send', 'answer', 'read_file', 'list_agents', 'delete_agent', 'harness_share_invite']) {
       await request(ken, type, { agentId: 'agent', requestId: type })
       expect(read(ken)[0]).toMatchObject({ type: 'terminal_error', payload: { code: 'VIEW_ONLY', requestId: type } })
     }
@@ -244,6 +254,686 @@ describe('owner authority and read-only observation', () => {
     const sync = owner.sync()
     store.revoke(other.id, 'machine', 'agent'); finish({ status: 403, body: {} }); await sync
     expect(store.all().find(g => g.id === other.id)).toMatchObject({ revoked: true, publicationError: null, pending: true })
+  })
+
+  describe('permission', () => {
+    const DAY = 86400_000
+    const share = (payload: Record<string, unknown>) => owner.manage('harness_share_invite', { agentId: 'agent', ...payload })
+    const rows = async () => (await owner.manage('harness_share_list', { agentId: 'agent' })).shares as Array<Record<string, unknown>>
+    const row = async (email: string) => (await rows()).find(r => r.email === email)!
+
+    it('keeps a live invitation\'s expiry when days is absent', async () => {
+      await share({ emails: ['ken@example.com'], days: 7 })
+      const given = (await row('ken@example.com')).expiresAt
+      vi.setSystemTime(Date.now() + DAY)
+      // The row's switch to Can control is the same invitation given again, with no expiry.
+      await share({ emails: ['ken@example.com'], permission: 'write' })
+      expect(await row('ken@example.com')).toMatchObject({ expiresAt: given, permission: 'write' })
+      await share({ emails: ['diego@example.com'] })
+      expect((await row('diego@example.com')).expiresAt).toBe(new Date(Date.now() + 30 * DAY).toISOString())
+      vi.setSystemTime(Date.now() + 7 * DAY)
+      await share({ emails: ['ken@example.com'] })
+      expect(await row('ken@example.com')).toMatchObject({ expiresAt: new Date(Date.now() + 30 * DAY).toISOString(), permission: 'read' })
+      await share({ emails: ['ken@example.com'], days: 90 })
+      expect((await row('ken@example.com')).expiresAt).toBe(new Date(Date.now() + 90 * DAY).toISOString())
+    })
+
+    it('publishes permission only for write', async () => {
+      await share({ emails: ['ken@example.com'] })
+      await share({ emails: ['diego@example.com'], permission: 'write' })
+      const today = { machineId: 'machine', agentId: 'agent', recipientEmail: 'ken@example.com', name: expect.any(String),
+        engine: 'codex', ownerPublicKey: b64e(identity.pub), expiresAt: expect.any(String) }
+      expect(publish.mock.calls.map(call => call[2])).toStrictEqual([today,
+        { ...today, recipientEmail: 'diego@example.com', permission: 'write' }])
+    })
+
+    // Taken or refused, the answer was to the read invitation the backend was sent: the switch still has to go out.
+    it('publishes again a permission changed during a publication', async () => {
+      await share({ emails: ['ken@example.com'] })
+      const grant = store.all()[0]
+      for (const answer of [{ status: 200, body: {} }, { status: 400, body: {} }]) {
+        store.invite({ ...grant, permission: 'read' })
+        let finish!: (result: { status: number; body: {} }) => void
+        publish.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+        const syncing = owner.sync()
+        store.invite({ ...grant, permission: 'write' })
+        finish(answer)
+        await syncing
+        expect(store.all()[0]).toMatchObject({ permission: 'write', pending: true, publicationError: null })
+        await owner.sync()
+        expect(publish).toHaveBeenLastCalledWith('PUT', `/api/harness-shares/${grant.id}`, expect.objectContaining({ permission: 'write' }))
+        expect(store.all()[0]).toMatchObject({ pending: false, publicationError: null })
+      }
+    })
+
+    it('shows a write invite an older backend refused', async () => {
+      // An older backend's body is strict: it refuses the key it does not know.
+      publish.mockResolvedValue({ status: 400, body: {} })
+      expect((await share({ emails: ['ken@example.com'], permission: 'write' })).shares).toEqual([expect.objectContaining({
+        permission: 'write', pending: false, error: expect.stringContaining('could not be shared') })])
+    })
+
+    it('lists each row\'s permission', async () => {
+      await share({ emails: ['ken@example.com'] })
+      await share({ emails: ['diego@example.com'], permission: 'write' })
+      expect(await rows()).toEqual([expect.objectContaining({ email: 'ken@example.com', permission: 'read' }),
+        expect.objectContaining({ email: 'diego@example.com', permission: 'write' })])
+    })
+
+    // A Share handed no history store keeps none: no row has one, and a live invitation's is empty.
+    it('lists no history without a history store', async () => {
+      await share({ emails: ['ken@example.com'], permission: 'write' })
+      const [grant] = store.all()
+      expect(await owner.manage('harness_share_list', { agentId: 'agent', history: grant.id })).toMatchObject({
+        shares: [expect.objectContaining({ hasHistory: false })], history: { id: grant.id, spans: [] } })
+    })
+
+    // A Share handed no tool connection has nothing to type over: a Can control guest watches, as a Can view one does.
+    it('treats a write invitation as read without a tool connection', async () => {
+      await share({ emails: ['ken@example.com'], permission: 'write' })
+      const ken = await connect()
+      await owner.receive(ken.id, 'observer_input', ken.cipher.seal({ type: 'terminal_resize',
+        payload: { requestId: 'resize', streamId: 'stream', cols: 100, rows: 30 } }) as any)
+      expect(read(ken)).toEqual([{ type: 'terminal_error', payload: { requestId: 'resize', code: 'VIEW_ONLY' } }])
+      await request(ken, 'terminal_open', { requestId: 'watch', protocolVersion: 3, agentId: 'agent', cols: 80, rows: 24, takeover: false })
+      expect(read(ken)[0]).toMatchObject({ type: 'terminal_ready', payload: { requestId: 'watch', readOnly: true } })
+      expect(opened).toHaveLength(1)
+    })
+
+    // A guest's relay sends input only to an owner that says it reads it: an owner from before #5035 closes the guest at
+    // its first observer_input.
+    it('says in its welcome that it reads input, whatever the invitation', async () => {
+      await share({ emails: ['ken@example.com'] })
+      await share({ emails: ['diego@example.com'], permission: 'write' })
+      await connect(); await connect('diego@example.com', 'observer:diego')
+      expect(frames.filter(f => f.type === 'observer_welcome').map(f => f.payload.input)).toEqual([true, true])
+    })
+  })
+
+  describe('write guests', () => {
+    const S1 = '11111111-1111-4111-8111-111111111111', S2 = '22222222-2222-4222-8222-222222222222'
+    const OPEN = { protocolVersion: 3, agentId: 'agent', cols: 80, rows: 24 }
+    type Client = { id: string; cipher: ObserverCipher }
+    /** Share's tool connection as the daemon's side has it; each connection Share opens replaces it. */
+    let link: { daemon: ToolLinkHandlers; send: Mock; sendBinary: Mock; close: Mock }
+    let toolLink: Mock<NonNullable<ShareOwnerDeps['toolLink']>>, measure: Mock<NonNullable<ShareOwnerDeps['measure']>>
+    let closeGuest: MockInstance<GuestStreams['closeGuest']>
+    let history: ControlHistoryStore
+    beforeEach(async () => {
+      await owner.stop()
+      toolLink = vi.fn(async (daemon: ToolLinkHandlers) => {
+        link = { daemon, close: vi.fn(),
+          send: vi.fn((type: string, payload: Record<string, unknown>) => { frames.push({ id: 'link', type, payload }); return true }),
+          sendBinary: vi.fn((bytes: Uint8Array) => { frames.push({ id: 'link', type: 'binary', payload: bytes }); return true }) }
+        return link
+      })
+      measure = vi.fn()
+      closeGuest = vi.spyOn(GuestStreams.prototype, 'closeGuest')
+      history = new ControlHistoryStore(join(root, 'harness-share-control.json'))
+      owner = new HarnessShareOwner({ ...deps, toolLink, measure, history,
+        collaboration: new HarnessCollaborationStore(join(root, 'collaboration.json')) })
+    })
+    afterEach(() => { closeGuest.mockRestore() })
+
+    const write = (emails = ['ken@example.com']) =>
+      owner.manage('harness_share_invite', { agentId: 'agent', emails, permission: 'write' })
+    const input = (client: Client, type: string, payload: Record<string, unknown> = {}) =>
+      owner.receive(client.id, 'observer_input', client.cipher.seal({ type, payload }) as any)
+    const keys = (streamId: string) => Buffer.from(encodeTerminalLocal({ kind: TerminalBinaryKind.input, streamId, seq: 0,
+      bytes: Buffer.from('ls\r'), compressed: false })!)
+    /** `bytes` as the guest's relay cuts a frame (relay.ts): pieces of `INPUT_PIECE_BYTES` of the local API's binary
+     *  frame, in base64, in order. */
+    const piecesOf = (bytes: Buffer) => [...Array(Math.ceil(bytes.length / INPUT_PIECE_BYTES)).keys()].map((piece, _, all) =>
+      ({ bytes: bytes.subarray(piece * INPUT_PIECE_BYTES, (piece + 1) * INPUT_PIECE_BYTES).toString('base64'), piece, pieces: all.length }))
+    /** A keystroke as the guest's relay seals it: one piece. */
+    const keystroke = (client: Client, streamId: string) => input(client, 'binary', piecesOf(keys(streamId))[0])
+    const pasteOf = (streamId: string, length: number) => Buffer.from(encodeTerminalLocal({ kind: TerminalBinaryKind.paste,
+      streamId, seq: 0, bytes: Buffer.alloc(length, 'p'), compressed: false })!)
+    /** The guest takes control, and the daemon gives it `streamId`. */
+    async function take(client: Client, streamId = S1) {
+      await input(client, 'terminal_open', { ...OPEN, requestId: 'take', takeover: true })
+      const [, open] = link.send.mock.calls.findLast(([type]) => type === 'terminal_open')!
+      link.daemon.frame('terminal_ready', { requestId: open.requestId, protocolVersion: 3, streamId, agentId: 'agent', readOnly: false })
+    }
+    /** Everything sent since the last look, in order: on the tool connection by type, and to `client` as it reads it. */
+    function timeline(client: Client): string[] {
+      return frames.splice(0).flatMap(f => {
+        if (f.id === 'link') return [`link ${f.type}`]
+        if (f.id !== client.id) return []
+        if (f.type !== 'observer_frame') return [f.type]
+        const { type, payload } = client.cipher.open(f.payload) as { type: string; payload: { code?: string } }
+        return [payload.code ? `${type} ${payload.code}` : type]
+      })
+    }
+
+    it('opens a write guest\'s pane on the tool connection, as a watcher unless it takes control', async () => {
+      await write()
+      const ken = await connect('ken@example.com', 'observer:ken', { authorId: 'user-dana', authorName: 'Dana' })
+      await request(ken, 'terminal_open', { ...OPEN, requestId: 'watch', takeover: false })
+      await input(ken, 'terminal_open', { ...OPEN, requestId: 'take', takeover: true })
+      const guest = { agentId: 'agent', viewId: 'observer:ken', client: { kind: 'guest', name: 'Dana' } }
+      expect(link.send.mock.calls).toEqual([
+        ['terminal_open', expect.objectContaining({ ...guest, takeover: false })],
+        ['terminal_open', expect.objectContaining({ ...guest, takeover: true })]])
+      expect(toolLink).toHaveBeenCalledTimes(1)
+      expect(measure.mock.calls).toEqual([['guest_takeover']])
+      // The daemon's answer reaches the guest under the guest's own request id; the read path opened nothing.
+      link.daemon.frame('terminal_ready', { requestId: link.send.mock.calls[0][1].requestId, streamId: S1, readOnly: true })
+      expect(read(ken)).toEqual([{ type: 'terminal_ready', payload: { requestId: 'watch', streamId: S1, readOnly: true } }])
+      expect(opened).toEqual([])
+    })
+
+    // An older Desktop opens with no takeover key: it is read, as it always was, whatever the invitation (#5035, answer 3).
+    it('sends a write guest\'s keyless open to the read path', async () => {
+      await write()
+      const ken = await connect()
+      await request(ken, 'terminal_open', { ...OPEN, requestId: 'old' })
+      const [ready] = read(ken)
+      expect(ready).toMatchObject({ type: 'terminal_ready', payload: { requestId: 'old', readOnly: true } })
+      timeline(ken)
+      await keystroke(ken, ready.payload.streamId)
+      expect(timeline(ken)).toEqual([])
+      expect(toolLink).not.toHaveBeenCalled()
+      expect(opened[0].handle.writeRaw).not.toHaveBeenCalled()
+    })
+
+    // An open goes by its key alone: one naming a stream the guest drives is still a keyless open.
+    it('sends a keyless open to the read path whatever stream it names', async () => {
+      await write()
+      const ken = await connect()
+      await take(ken)
+      read(ken)
+      await request(ken, 'terminal_open', { ...OPEN, requestId: 'old', streamId: S1 })
+      expect(read(ken)[0]).toMatchObject({ type: 'terminal_ready', payload: { requestId: 'old', readOnly: true } })
+      expect(link.send.mock.calls.map(([type]) => type)).toEqual(['terminal_open'])
+      expect(opened).toHaveLength(1)
+    })
+
+    it('keeps a read guest\'s explicit watcher open on the read path', async () => {
+      await invite()
+      const ken = await connect()
+      await request(ken, 'terminal_open', { ...OPEN, requestId: 'watch', takeover: false })
+      expect(read(ken)[0]).toMatchObject({ type: 'terminal_ready', payload: { requestId: 'watch', readOnly: true } })
+      expect(opened).toHaveLength(1)
+      expect(toolLink).not.toHaveBeenCalled()
+    })
+
+    it('routes a write guest\'s keys to its stream', async () => {
+      await write()
+      const ken = await connect()
+      await take(ken)
+      // The tick finds it still Can control, and leaves its control alone.
+      await vi.advanceTimersByTimeAsync(1000)
+      await keystroke(ken, S1)
+      expect(link.sendBinary).toHaveBeenCalledTimes(1)
+      expect(Buffer.from(link.sendBinary.mock.calls[0][0]).equals(keys(S1))).toBe(true)
+    })
+
+    // A write guest pastes and drops files as the owner does (#5035): its relay cuts each binary frame into pieces to
+    // cross the guest path, and an upload's start, chunks and cancel go as the owner's own remote pane sends them.
+    it('joins a write guest\'s pieces and forwards its upload, answered by its stream', async () => {
+      await write()
+      const ken = await connect()
+      await take(ken)
+      read(ken)
+      const begin = { streamId: S1, uploadKind: 'file', totalBytes: 100 * 1024, filename: 'notes.txt' }
+      await input(ken, 'terminal_chunked_upload_begin', { ...begin, requestId: 'forged', path: '/etc/passwd' })
+      const chunk = Buffer.from(encodeTerminalLocal({ kind: TerminalBinaryKind.pasteFile, streamId: S1, seq: 0,
+        bytes: Buffer.alloc(100 * 1024, 'f'), compressed: false })!)
+      const paste = pasteOf(S1, 200 * 1024)
+      for (const piece of [...piecesOf(chunk), ...piecesOf(paste)]) await input(ken, 'binary', piece)
+      await input(ken, 'terminal_chunked_upload_cancel', { streamId: S1 })
+      expect(link.send.mock.calls.slice(1)).toEqual([['terminal_chunked_upload_begin', begin],
+        ['terminal_chunked_upload_cancel', { streamId: S1 }]])
+      expect(link.sendBinary.mock.calls.map(([bytes]) => Buffer.from(bytes))).toEqual([chunk, paste])
+      const answers = [
+        { type: 'terminal_chunked_upload_begin_result', payload: { streamId: S1, accepted: true } },
+        { type: 'terminal_chunked_upload_progress', payload: { streamId: S1, bytesWritten: 102400, totalBytes: 102400 } },
+        { type: 'terminal_paste_file_result', payload: { streamId: S1, path: '/data/paste-drops/a1b2c3d4-notes.txt' } },
+      ]
+      for (const { type, payload } of answers) link.daemon.frame(type, payload)
+      expect(read(ken)).toEqual(answers)
+    })
+
+    it('drops a write guest\'s half-joined frame at a revoke, and sends only terminal_close', async () => {
+      await write()
+      const ken = await connect()
+      await take(ken)
+      timeline(ken)
+      const pieces = piecesOf(pasteOf(S1, 100 * 1024))
+      for (const piece of pieces.slice(0, 2)) await input(ken, 'binary', piece)
+      await owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'], permission: 'read' })
+      for (const piece of pieces.slice(2)) await input(ken, 'binary', piece)
+      expect(timeline(ken)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED', 'terminal_error VIEW_ONLY',
+        'terminal_error VIEW_ONLY'])
+      // Given write again, its next frame starts afresh.
+      await write()
+      await take(ken, S2)
+      const next = pasteOf(S2, 100 * 1024)
+      for (const piece of piecesOf(next)) await input(ken, 'binary', piece)
+      expect(link.sendBinary.mock.calls.map(([bytes]) => Buffer.from(bytes))).toEqual([next])
+    })
+
+    // Input travels only in `observer_input`, which the server passes for a live write share alone: input outside it, or
+    // anything else inside it, is a forged or a broken guest.
+    it('closes on input in the wrong outer frame', async () => {
+      await write()
+      const wrong: Array<[typeof request, string, Record<string, unknown>]> = [
+        [request, 'terminal_resize', { streamId: S1, cols: 100, rows: 30 }],
+        [request, 'terminal_scroll', { streamId: S1, lines: 3 }],
+        [request, 'binary', { bytes: keys(S1).toString('base64') }],
+        [request, 'terminal_open', { ...OPEN, requestId: 'take', takeover: true }],
+        [input, 'terminal_ack', { streamId: S1, seq: 0 }],
+        [input, 'terminal_open', { ...OPEN, requestId: 'watch', takeover: false }],
+        [input, 'terminal_open', { ...OPEN, requestId: 'old' }],
+        [input, 'observer_comment_post', { body: 'hello' }],
+      ]
+      for (const [n, [sealIn, type, payload]] of wrong.entries()) {
+        const client = await connect('ken@example.com', `observer:${n}`)
+        await sealIn(client, type, payload)
+        expect(frames.at(-1)).toEqual({ id: client.id, type: 'observer_closed', payload: { reason: 'Invalid observer message', retry: false } })
+      }
+      expect(measure.mock.calls).toEqual(wrong.map(() => ['input_refused_outer']))
+      expect(toolLink).not.toHaveBeenCalled()
+    })
+
+    it('refuses input from read, link and derived grants', async () => {
+      await invite()
+      const { link: shared } = await owner.manage('harness_share_link', { agentId: 'agent', visibility: 'public' }) as { link: { id: string } }
+      // A shared tab's grant is never Can control, whatever its file says.
+      const derived = store.invite({ machineId: 'machine', agentId: 'agent', recipientEmail: 'carol@example.com', name: 'api',
+        engine: 'codex', ownerPublicKey: b64e(identity.pub), expiresAt: new Date(Date.now() + 86400_000).toISOString(),
+        permission: 'write', tab: 'tab-1' } as Parameters<HarnessGrantStore['invite']>[0])
+      for (const client of [await connect(), await handshake('observer:link', shared.id, { linkId: shared.id, email: '' }),
+        await handshake('observer:carol', derived.id, { shareId: derived.id, email: 'carol@example.com' })]) {
+        await keystroke(client, S1)
+        await input(client, 'terminal_resize', { requestId: 'resize', streamId: S1, cols: 100, rows: 30 })
+        await input(client, 'terminal_open', { ...OPEN, requestId: 'take', takeover: true })
+        expect(read(client).map(f => f.payload)).toEqual([{ code: 'VIEW_ONLY' },
+          { requestId: 'resize', code: 'VIEW_ONLY' }, { requestId: 'take', code: 'VIEW_ONLY' }])
+      }
+      await write(['diego@example.com'])
+      const diego = await connect('diego@example.com', 'observer:diego')
+      await input(diego, 'terminal_open', { ...OPEN, agentId: 'other', requestId: 'other', takeover: true })
+      expect(read(diego)).toEqual([{ type: 'terminal_error', payload: { requestId: 'other', code: 'VIEW_ONLY' } }])
+      expect(measure.mock.calls).toEqual([...Array(9).fill(['input_refused_read']), ['input_refused_agent']])
+      expect(toolLink).not.toHaveBeenCalled()
+    })
+
+    // Review Focus 3: a keystroke behind the owner's switch to Can view is refused, and control is taken back before the
+    // guest is told, so nothing it sends after lands in the owner's pane.
+    it('refuses input that arrives after a switch to read', async () => {
+      await write()
+      const ken = await connect()
+      await take(ken)
+      expect(timeline(ken)).toEqual(['observer_welcome', 'link terminal_open', 'terminal_ready'])
+      let answer!: (result: { status: number; body: {} }) => void
+      const publishing = new Promise<void>(started => publish.mockImplementationOnce(() => new Promise(resolve => {
+        answer = resolve; started()
+      })))
+      const switching = owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'], permission: 'read' })
+      // The switch is in the store, and its publication has not answered.
+      await publishing
+      await keystroke(ken, S1)
+      expect(timeline(ken)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED', 'terminal_error VIEW_ONLY'])
+      expect(link.sendBinary).not.toHaveBeenCalled()
+      expect(measure.mock.calls.slice(-2)).toEqual([['revoke_closed_control'], ['input_refused_read']])
+      answer({ status: 200, body: {} })
+      expect((await switching).shares).toEqual([expect.objectContaining({ permission: 'read', watching: 1 })])
+      // It watches on: its next open, with no key, is read.
+      await request(ken, 'terminal_open', { ...OPEN, requestId: 'old' })
+      expect(read(ken)[0]).toMatchObject({ type: 'terminal_ready', payload: { requestId: 'old', readOnly: true } })
+      expect(opened).toHaveLength(1)
+    })
+
+    /** Dana holds control while an earlier change of the owner's is still publishing, which holds the controls' queue
+     *  until `release`. */
+    async function danaBehindAPublish() {
+      await write(['dana@example.com'])
+      const dana = await connect('dana@example.com', 'observer:dana', { authorId: 'user-dana', authorName: 'Dana' })
+      await take(dana)
+      timeline(dana)
+      let answer!: () => void
+      const publishing = new Promise<void>(started => publish.mockImplementationOnce(() => new Promise(resolve => {
+        answer = () => resolve({ status: 200, body: {} }); started()
+      })))
+      const earlier = write(['eli@example.com'])
+      await publishing
+      return { dana, release: async () => { answer(); await earlier } }
+    }
+    const revokes: Array<{ name: string; control: (grantId: string) => Promise<unknown>; after: string[] }> = [
+      { name: 'a switch to read', after: [],
+        control: () => owner.manage('harness_share_invite', { agentId: 'agent', emails: ['dana@example.com'], permission: 'read' }) },
+      { name: 'a removal', after: ['observer_closed'],
+        control: (id) => owner.manage('harness_share_remove', { agentId: 'agent', id }) },
+      { name: 'the link turned off', after: ['observer_closed'],
+        control: () => owner.manage('harness_share_link', { agentId: 'agent', visibility: 'off' }) },
+    ]
+    // The PM's condition: a revoke applies at once, even mid-keystroke. The store changes only in the revoke's turn
+    // behind the owner's earlier changes, which may wait on a publish; the guest's input stops before that.
+    for (const { name, control, after } of revokes) {
+      it(`takes write away at once on ${name}, while an earlier change still publishes`, async () => {
+        const { dana, release } = await danaBehindAPublish()
+        const revoking = control(dana.grant.id)
+        await keystroke(dana, S1)
+        await input(dana, 'terminal_open', { ...OPEN, requestId: 'again', takeover: true })
+        expect(timeline(dana)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED',
+          'terminal_error VIEW_ONLY', 'terminal_error VIEW_ONLY'])
+        // Dana's write invitation, and Eli's, still held.
+        expect(publish).toHaveBeenCalledTimes(2)
+        await release()
+        await revoking
+        expect(timeline(dana)).toEqual(after)
+      })
+    }
+
+    // A failed switch gives write back, as the store still says Can control, but never while another revoke of the same
+    // invitation waits its turn.
+    it('holds write back until the last revoke waiting for an invitation has run', async () => {
+      const { dana, release } = await danaBehindAPublish()
+      vi.spyOn(store, 'invite').mockImplementationOnce(() => { throw new Error('Disk full') })
+      const failed = expect(owner.manage('harness_share_invite', { agentId: 'agent', emails: ['dana@example.com'],
+        permission: 'read' })).rejects.toThrow('Disk full')
+      const revoke = store.revoke.bind(store)
+      vi.spyOn(store, 'revoke').mockImplementationOnce((...args) => {
+        // The failed switch has ended, and the removal has not reached the store: Dana's Take control is still refused.
+        void input(dana, 'terminal_open', { ...OPEN, requestId: 'between', takeover: true })
+        return revoke(...args)
+      })
+      const removing = owner.manage('harness_share_remove', { agentId: 'agent', id: dana.grant.id })
+      await release()
+      await failed
+      await removing
+      expect(timeline(dana)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED', 'terminal_error VIEW_ONLY',
+        'observer_closed'])
+      expect(toolLink).toHaveBeenCalledTimes(1)
+    })
+
+    it('gives write back when a switch to read fails', async () => {
+      await write(['dana@example.com'])
+      const dana = await connect('dana@example.com', 'observer:dana')
+      vi.spyOn(store, 'invite').mockImplementationOnce(() => { throw new Error('Disk full') })
+      await expect(owner.manage('harness_share_invite', { agentId: 'agent', emails: ['dana@example.com'], permission: 'read' }))
+        .rejects.toThrow('Disk full')
+      await take(dana)
+      expect(read(dana)).toEqual([{ type: 'terminal_ready', payload: expect.objectContaining({ requestId: 'take', readOnly: false }) }])
+    })
+
+    // The store is the truth at every frame and every tick, whatever changed it.
+    it('takes control back at the next frame or tick once the store says read', async () => {
+      await write(['ken@example.com', 'diego@example.com'])
+      const ken = await connect(), diego = await connect('diego@example.com', 'observer:diego')
+      await take(ken, S1)
+      await take(diego, S2)
+      for (const client of [ken, diego]) store.invite({ ...client.grant, permission: 'read' })
+      timeline(ken)
+      // Taken back before the frame is looked at; the frame then goes to the read path, which holds no such stream.
+      await request(ken, 'terminal_alive', { streamId: S1 })
+      expect(timeline(ken)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED'])
+      expect(closeGuest).toHaveBeenLastCalledWith(ken.id, 'removed')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(timeline(diego)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED'])
+      expect(closeGuest).toHaveBeenLastCalledWith(diego.id, 'removed')
+      expect(frames.filter(f => f.type === 'observer_closed')).toEqual([])
+    })
+
+    it('closes a removed or expired write guest\'s control first', async () => {
+      await write(['ken@example.com', 'diego@example.com'])
+      const ken = await connect(), diego = await connect('diego@example.com', 'observer:diego')
+      await take(ken)
+      timeline(ken)
+      await owner.manage('harness_share_remove', { agentId: 'agent', id: ken.grant.id })
+      expect(timeline(ken)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED', 'observer_closed'])
+      expect(closeGuest).toHaveBeenCalledWith(ken.id, 'removed')
+      await take(diego, S2)
+      timeline(diego)
+      vi.setSystemTime(Date.now() + 31 * 86400_000)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(timeline(diego)).toEqual(['link terminal_close', 'observer_closed'])
+      expect(closeGuest).toHaveBeenCalledWith(diego.id, 'expired')
+    })
+
+    it('ends a write guest\'s control as it leaves, and as the owner goes', async () => {
+      await write(['ken@example.com', 'diego@example.com'])
+      const ken = await connect(), diego = await connect('diego@example.com', 'observer:diego')
+      await take(ken, S1)
+      await take(diego, S2)
+      await owner.receive(ken.id, 'observer_close', {})
+      expect(closeGuest).toHaveBeenLastCalledWith(ken.id, 'disconnected')
+      owner.closeAll()
+      expect(closeGuest).toHaveBeenLastCalledWith(diego.id, 'owner offline')
+      expect(link.send.mock.calls.filter(([type]) => type === 'terminal_close'))
+        .toEqual([['terminal_close', { streamId: S1 }], ['terminal_close', { streamId: S2 }]])
+      const stop = vi.spyOn(GuestStreams.prototype, 'stop')
+      try {
+        await owner.stop()
+        expect(stop).toHaveBeenCalledTimes(1)
+      } finally { stop.mockRestore() }
+    })
+
+    // A switch to Can view reaches a write guest at once (`WRITE_REMOVED`). A switch to Can control reached the guest's
+    // windows only through the account's notice, which the guest's daemon spreads over 10 s: 7 to 12 s by hand (#5035).
+    it('tells a guest\'s open windows once its switch to Can control is published, and nobody else', async () => {
+      await invite(['ken@example.com', 'diego@example.com'])
+      const ken = await connect(), kenAgain = await connect('ken@example.com', 'observer:ken-2'),
+        diego = await connect('diego@example.com', 'observer:diego')
+      let answer!: () => void
+      const publishing = new Promise<void>(started => publish.mockImplementationOnce(() => new Promise(resolve => {
+        answer = () => resolve({ status: 200, body: {} }); started()
+      })))
+      const switching = write()
+      await publishing
+      // Not before the backend lists it: the guest's relay reads the share again on this word.
+      expect(read(ken)).toEqual([])
+      answer()
+      await switching
+      for (const client of [ken, kenAgain]) expect(read(client)).toEqual([{ type: 'observer_share_changed', payload: {} }])
+      expect(read(diego)).toEqual([])
+      expect(measure.mock.calls).toEqual([['write_granted_told'], ['write_granted_told']])
+    })
+
+    it('tells nothing of a switch to Can control the backend does not list, or a switch back to read overtook', async () => {
+      await invite()
+      const ken = await connect()
+      // Not published: retried later.
+      publish.mockResolvedValueOnce({ status: 503, body: {} })
+      await write()
+      // Refused, as by a backend from before #5035.
+      publish.mockResolvedValueOnce({ status: 400, body: { error: { message: 'Unrecognized key: permission' } } })
+      await write()
+      let answer!: () => void
+      const publishing = new Promise<void>(started => publish.mockImplementationOnce(() => new Promise(resolve => {
+        answer = () => resolve({ status: 200, body: {} }); started()
+      })))
+      const switching = write()
+      await publishing
+      const back = owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'], permission: 'read' })
+      answer()
+      await switching
+      await back
+      expect(read(ken)).toEqual([])
+      expect(measure.mock.calls).not.toContainEqual(['write_granted_told'])
+    })
+
+    it('keeps read guests off the tool connection', async () => {
+      await invite()
+      const ken = await connect()
+      await request(ken, 'terminal_capabilities', { requestId: 'cap' })
+      await request(ken, 'terminal_open', { ...OPEN, requestId: 'open', takeover: false })
+      const streamId = read(ken)[1].payload.streamId
+      for (const type of ['terminal_alive', 'terminal_ack', 'terminal_resync', 'terminal_close']) await request(ken, type, { streamId })
+      await keystroke(ken, streamId)
+      await owner.receive(ken.id, 'observer_close', {})
+      expect(toolLink).not.toHaveBeenCalled()
+    })
+
+    describe('control history', () => {
+      const DAY = 86400_000
+      type Answer = { shares: Array<Record<string, unknown>>; history?: { id: string; spans: Array<Record<string, unknown>> } | null }
+      const list = async (extra: Record<string, unknown> = {}) =>
+        await owner.manage('harness_share_list', { agentId: 'agent', ...extra }) as Answer
+
+      it('records who held control and how it ended', async () => {
+        await write(['ken@example.com', 'diego@example.com'])
+        const ken = await connect()
+        const took = Date.now()
+        await take(ken)
+        expect(history.spans(ken.grant.id)).toEqual([{ at: took, until: null, end: null }])
+        vi.setSystemTime(took + 28 * 60_000)
+        // The owner's MacBook takes the pane back.
+        link.daemon.frame('terminal_closed', { streamId: S1, code: 'TERMINAL_TAKEN_OVER',
+          takenBy: { kind: 'desktop', name: 'MacBook Pro' } })
+        const answer = await list({ history: ken.grant.id })
+        expect(answer.history).toEqual({ id: ken.grant.id,
+          spans: [{ at: took, until: took + 28 * 60_000, end: 'taken', by: 'MacBook Pro' }] })
+        expect(answer.shares).toEqual([expect.objectContaining({ email: 'ken@example.com', hasHistory: true }),
+          expect.objectContaining({ email: 'diego@example.com', hasHistory: false })])
+        // Only a list that asks for one carries a history.
+        expect(await list()).not.toHaveProperty('history')
+      })
+
+      describe('ends spans for each way control can end', () => {
+        const ways: Array<{ end: ControlEnd; act: (client: Client) => unknown }> = [
+          { end: 'released', act: (ken) => request(ken, 'terminal_close', { streamId: S1 }) },
+          { end: 'disconnected', act: (ken) => owner.receive(ken.id, 'observer_close', {}) },
+          { end: 'removed', act: () => owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'],
+            permission: 'read' }) },
+          { end: 'expired', act: async () => {
+            vi.setSystemTime(Date.now() + 31 * DAY)
+            await vi.advanceTimersByTimeAsync(1000)
+          } },
+          { end: 'owner offline', act: () => owner.closeAll() },
+        ]
+        for (const { end, act } of ways) {
+          it(end, async () => {
+            await write()
+            const ken = await connect()
+            const took = Date.now()
+            await take(ken)
+            await act(ken)
+            expect(history.spans(ken.grant.id)).toEqual([{ at: took, until: expect.any(Number), end }])
+          })
+        }
+      })
+
+      // Review Focus 4: the daemon's core restarts while a guest holds control.
+      it('ends an open span when the tool connection is lost', async () => {
+        await write()
+        const ken = await connect()
+        await take(ken)
+        timeline(ken)
+        link.daemon.closed('The connection to Harness closed.')
+        expect(history.spans(ken.grant.id)).toEqual([expect.objectContaining({ until: Date.now(), end: 'disconnected' })])
+        expect(timeline(ken)).toEqual(['terminal_closed'])
+        // The guest's next frame opens a new connection, and its next hold is a span of its own.
+        await take(ken, S2)
+        expect(toolLink).toHaveBeenCalledTimes(2)
+        expect(history.spans(ken.grant.id).map(span => span.end)).toEqual([null, 'disconnected'])
+      })
+
+      it('answers no history for another harness\'s invitation', async () => {
+        agents.set('other', { ...agents.get('agent')!, agentId: 'other' })
+        await write()
+        await owner.manage('harness_share_invite', { agentId: 'other', emails: ['ken@example.com'], permission: 'write' })
+        const [ken] = store.list('machine', 'agent'), [other] = store.list('machine', 'other')
+        history.began(other.id)
+        expect((await list({ history: other.id })).history).toBeNull()
+        expect((await list({ history: 'missing' })).history).toBeNull()
+        // A live invitation of this harness with no hold yet has an empty history.
+        expect((await list({ history: ken.id })).history).toEqual({ id: ken.id, spans: [] })
+        expect((await owner.manage('harness_share_list', { agentId: 'other', history: other.id }) as Answer).history)
+          .toEqual({ id: other.id, spans: [expect.objectContaining({ until: null })] })
+      })
+
+      it('lists a removed invitation while its history is kept', async () => {
+        // Its expiry is long after the 30 days, which then run from the removal.
+        await owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'], permission: 'write', days: 90 })
+        const ken = await connect()
+        await take(ken)
+        await owner.manage('harness_share_remove', { agentId: 'agent', id: ken.grant.id })
+        const removed = { id: ken.grant.id, email: 'ken@example.com', expiresAt: ken.grant.expiresAt, expired: false,
+          pending: false, error: null, watching: 0, permission: 'write', hasHistory: true, removed: true }
+        const answer = await list({ history: ken.grant.id })
+        expect(answer.shares).toEqual([removed])
+        expect(answer.history).toEqual({ id: ken.grant.id, spans: [expect.objectContaining({ end: 'removed' })] })
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect((await list()).shares).toEqual([removed])
+        vi.setSystemTime(Date.now() + 30 * DAY)
+        await vi.advanceTimersByTimeAsync(30_000)
+        const later = await list({ history: ken.grant.id })
+        expect(later.shares).toEqual([])
+        expect(later.history).toBeNull()
+      })
+
+      it('lists a removed invitation whose link was turned off', async () => {
+        await owner.manage('harness_share_link', { agentId: 'agent', visibility: 'public' })
+        await owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'], permission: 'write', days: 90 })
+        const ken = await connect()
+        await take(ken)
+        await owner.manage('harness_share_link', { agentId: 'agent', visibility: 'off' })
+        expect((await list()).shares).toEqual([expect.objectContaining({ id: ken.grant.id, removed: true })])
+        vi.setSystemTime(Date.now() + 30 * DAY)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect((await list()).shares).toEqual([])
+      })
+
+      it('continues a history when the invitation is given again', async () => {
+        await write()
+        const ken = await connect()
+        await take(ken)
+        await owner.manage('harness_share_remove', { agentId: 'agent', id: ken.grant.id })
+        vi.setSystemTime(Date.now() + 29 * DAY)
+        await write()
+        const answer = await list({ history: ken.grant.id })
+        expect(answer.shares).toEqual([expect.objectContaining({ id: ken.grant.id, hasHistory: true })])
+        expect(answer.shares[0]).not.toHaveProperty('removed')
+        expect(answer.history?.spans).toEqual([expect.objectContaining({ end: 'removed' })])
+        // Its 30 days no longer run from the removal.
+        vi.setSystemTime(Date.now() + 2 * DAY)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect((await list({ history: ken.grant.id })).history?.spans).toHaveLength(1)
+      })
+
+      it('starts the 30 days at an invitation\'s expiry', async () => {
+        await write()
+        const ken = await connect()
+        await take(ken)
+        const expiry = Date.parse(ken.grant.expiresAt)
+        // The clock finds it days after it expired (Share was stopped meanwhile): the 30 days still run from the expiry.
+        vi.setSystemTime(expiry + 10 * DAY)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect((await list({ history: ken.grant.id })).history?.spans).toEqual([expect.objectContaining({ end: 'expired' })])
+        vi.setSystemTime(expiry + 30 * DAY)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect((await list({ history: ken.grant.id })).history?.spans).toEqual([])
+      })
+
+      // Share stopped between the revoke's write and the history's: the clock ends that history when it finds the revoke.
+      it('ends the history of a revoke the clock finds', async () => {
+        await owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'], permission: 'write', days: 90 })
+        const ken = await connect()
+        await take(ken)
+        expect(history.has(ken.grant.id)).toBe(true)
+        store.revoke(ken.grant.id, 'machine', 'agent')
+        await vi.advanceTimersByTimeAsync(30_000)
+        vi.setSystemTime(Date.now() + 30 * DAY)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(history.has(ken.grant.id)).toBe(false)
+      })
+
+      // The grants file was lost or replaced: a history whose invitation it does not hold at all must still leave.
+      it('ends the history of an invitation the grants file does not have', async () => {
+        history.began('lost'); history.ended('lost', 'released')
+        // The clock's 30th tick, the first that keeps the history, comes 30 s after Share started.
+        await vi.advanceTimersByTimeAsync(30_000)
+        const ended = Date.now()
+        vi.setSystemTime(ended + 30 * DAY - 30_000)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(history.has('lost')).toBe(true)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(history.has('lost')).toBe(false)
+      })
+    })
   })
 
   describe('observers derived from the shared tabs\' rosters', () => {

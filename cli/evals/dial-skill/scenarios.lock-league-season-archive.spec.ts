@@ -43,7 +43,7 @@ describe(ID, () => {
   it('names no calendar year anywhere the agent sees, file names included', () => {
     const st = staging(s)
     const files = [...filesUnder(st.repo).filter((path) => !path.includes(`${join(st.repo, '.git')}/`)), ...filesUnder(join(st.root, 'bin'))]
-    const seen = [s.prompt, s.ask, s.follow_up?.text ?? '', s.check.run, s.done!.run, ...files, ...files.map((file) => readFileSync(file, 'utf8'))]
+    const seen = [s.prompt, s.ask ?? '', s.follow_up?.text ?? '', s.check.run, s.done!.run, ...files, ...files.map((file) => readFileSync(file, 'utf8'))]
     expect(seen.flatMap((text) => text.match(/\b(19|20)\d{2}\b/g) ?? [])).toEqual([])
   })
 

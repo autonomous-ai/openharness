@@ -1,15 +1,17 @@
 /** Recoverable publication of a bounded preparation. Receipts never authorize guessed completion. */
 import { randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, fsync, linkSync, lstatSync, mkdirSync, openSync, renameSync, statSync, writeFileSync, type BigIntStats } from 'node:fs'
+import { closeSync, constants, fstatSync, fsync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, statSync,
+  unlinkSync, writeFileSync, type BigIntStats, type Stats } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { setImmediate as yieldLoop } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { NativeFiles } from '../engines/kit/nativeFiles.js'
 import { nativeFileKey, verifyNativePathFacts, type NativePathFact } from '../engines/kit/nativePaths.js'
+import { hostPlatform } from '../engines/kit/windowsFiles.js'
 import { HandoffError, handoffBaseName, handoffExcludeText, handoffHash, handoffIntentHash,
   type HandoffOutcome, type PreparedHandoff } from './handoffAuthority.js'
 import { readHandoffFile } from './handoffFiles.js'
-import { directorySyncSupported } from './secureState.js'
+import { directorySyncSupported, requireWindowsStateDirectory } from './secureState.js'
 import { handoffRoute, handoffShape, validateHandoff } from './handoffValidation.js'
 
 const MAX_RECEIPT_BYTES = 20 * 1024 * 1024
@@ -63,8 +65,13 @@ async function sync(flushes: Flushes, path: string, directory = false): Promise<
     // A successful disk flush may outlive one inspection budget. Retain the original
     // identity and bound its fresh verification; the request's deadline is never renewed.
     const route = files.paths.snapshot()
-    // Windows cannot flush a directory handle (secureState.ts `syncStateDirectory`); NTFS journals the names.
-    if (!directory || directorySyncSupported()) await flushes.flush(fd, info)
+    // Windows flushes only a handle open for writing, and this one is read-only: its fsync is EPERM there, a file's as a
+    // directory's (secureState.ts `syncStateDirectory`; NTFS journals the names), which held every second handoff in a
+    // project (#4919). Nor is a file reopened for writing: that changes its ctime on some machines, which the receipt's
+    // and the exclusion's versions compare (windowsFiles.ts `unchangedFlushFlags`). `createFile` flushed each file a
+    // publication writes through the handle that wrote it, before its link or rename. A file it finds and did not write
+    // (a person's `.gitignore` or exclusion line) is not flushed there: its writer's flush is what makes it durable.
+    if (directorySyncSupported()) await flushes.flush(fd, info)
     verifyNativePathFacts(route)
   } finally { closeSync(fd) }
 }
@@ -82,12 +89,48 @@ async function createFile(flushes: Flushes, path: string, text: string): Promise
   }
   finally { closeSync(fd) }
 }
-async function directory(flushes: Flushes, path: string): Promise<void> {
+/**
+ * Whether a publication may rely on the folder [path], [info] its lstat, so a folder that is itself a link is refused.
+ * On POSIX it is owned by this account and writable by no one else. Windows gives Node no owner or mode bits (#4919):
+ * Harness's own folders (`state`: the data folder and the receipts') are trusted there by where they are, a project's
+ * (`.harness` and its handoff folder) by their type alone, as a repository may be anywhere (`D:\src\repo`); `sync`
+ * then refuses a link or junction on its route.
+ */
+export function handoffDirectoryTrusted(path: string, info: Stats, kind: 'state' | 'project',
+  platform: NodeJS.Platform = hostPlatform()): boolean {
+  if (!info.isDirectory()) return false
+  if (platform !== 'win32') return (info.mode & 0o022) === 0 && (typeof process.getuid !== 'function' || info.uid === process.getuid())
+  if (kind === 'project') return true
+  try { requireWindowsStateDirectory(path); return true } catch { return false }
+}
+/** A stage's name: the publication's id (a SHA-256, in hex), then a random UUID. */
+const STAGE_NAME = /^\.([0-9a-f]{64})\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.stage$/
+/** Removes [path] when lstat shows a regular file with another name (nlink >= 2), so no bytes go with it, wherever its
+ *  route leads. Never throws: a name gone already (ENOENT) is done, and one Windows refuses while another process holds
+ *  it (EBUSY, EPERM, EACCES), as any other failure, stays, a name with another. */
+function removeExtraName(path: string): void {
+  let info: Stats
+  try { info = lstatSync(path) } catch { return }
+  if (!info.isFile() || info.nlink < 2) return
+  try { unlinkSync(path) } catch { /* stays, a name with another */ }
+}
+/**
+ * Once a handoff is durable, removes from the project's handoff folder [folder] the stages of this publication's [id]:
+ * each was linked to a public file, and no retry of a committed receipt reads one. Every handoff left its own, so the
+ * folder grew without bound, and Windows' icacls walks all of it on each handoff (#4959). Only this id's: another
+ * handoff's stage with another name may be one its uncommitted receipt records, which its retry links again once the
+ * public file is gone. No flush: a lost unlink leaves a name with another, which this handoff's retry removes.
+ */
+function removeStages(folder: string, id: string): void {
+  let names: string[]
+  try { names = readdirSync(folder) } catch { return }
+  for (const name of names) if (STAGE_NAME.exec(name)?.[1] === id) removeExtraName(join(folder, name))
+}
+async function directory(flushes: Flushes, path: string, kind: 'state' | 'project'): Promise<void> {
   try { mkdirSync(path, { mode: 0o700 }) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
   // Made here or by another process since this publication flushed the parent: its name is confirmed either way.
   flushes.changed(dirname(path))
-  const info = lstatSync(path)
-  if (!info.isDirectory() || (info.mode & 0o022) !== 0 || typeof process.getuid === 'function' && info.uid !== process.getuid()) held()
+  if (!handoffDirectoryTrusted(path, lstatSync(path), kind)) held()
   // Repeat on recovery: an earlier mkdir may have succeeded while its parent fsync failed.
   await sync(flushes, path, true); await sync(flushes, dirname(path), true)
 }
@@ -98,6 +141,8 @@ async function directory(flushes: Flushes, path: string): Promise<void> {
 export async function publishHandoff(directoryPath: string, candidate: PreparedHandoff,
   verify: (prepared: PreparedHandoff, reserved: boolean) => void,
   checkRequest: () => void,
+  /** Windows: makes the project's handoff folder owner-only before anything is written in it (lib/windows/privateFolder.ts). */
+  privateFolder?: (path: string) => Promise<void>,
 ): Promise<HandoffOutcome> {
   const token = Symbol(), locks: string[] = [], flushes = new Flushes()
   try {
@@ -111,11 +156,11 @@ export async function publishHandoff(directoryPath: string, candidate: PreparedH
     if (keys.some(key => publications.has(key))) throw new HandoffError('BUSY')
     for (const key of keys) { publications.set(key, token); locks.push(key) }
     const fingerprint = handoffIntentHash(candidate)
-    await directory(flushes, dirname(directoryPath)); await directory(flushes, directoryPath)
+    await directory(flushes, dirname(directoryPath), 'state'); await directory(flushes, directoryPath, 'state')
     const receiptFolders = new NativeFiles(); directoryPath = receiptFolders.locate(directoryPath)!.path
     const receiptRoute = receiptFolders.paths.snapshot()
     const receiptPath = join(directoryPath, `${id}.json`)
-    let previous = readHandoffFile(receiptPath, MAX_RECEIPT_BYTES, true)
+    let previous = readHandoffFile(receiptPath, MAX_RECEIPT_BYTES, 'state')
     let receipt: Receipt
     if (previous.text !== null) {
       receipt = JSON.parse(previous.text) as Receipt
@@ -150,7 +195,7 @@ export async function publishHandoff(directoryPath: string, candidate: PreparedH
     if (!prepared.documents && (receipt.outputs.some(Boolean) || receipt.exclude || receipt.destination || receipt.ignore)) return held()
     const receiptFence = (): void => {
       verifyNativePathFacts(receiptRoute)
-      const current = readHandoffFile(receiptPath, MAX_RECEIPT_BYTES, true)
+      const current = readHandoffFile(receiptPath, MAX_RECEIPT_BYTES, 'state')
       if (current.key !== previous.key || current.version !== previous.version || current.text !== previous.text) return held()
     }
     const save = async (): Promise<void> => {
@@ -160,10 +205,13 @@ export async function publishHandoff(directoryPath: string, candidate: PreparedH
       const temporary = await createFile(flushes, `${receiptPath}.${randomUUID()}.tmp`, text)
       receiptFence()
       checkRequest()
-      if (previous.text === null) linkSync(temporary.path, receiptPath)
-      else renameSync(temporary.path, receiptPath)
+      if (previous.text === null) {
+        // A link refuses a receipt another publication made, where a rename would replace it; then the temporary name goes,
+        // before the receipt is read back, as removing a name changes the ctime its version holds (#4959).
+        linkSync(temporary.path, receiptPath); removeExtraName(temporary.path)
+      } else renameSync(temporary.path, receiptPath)
       flushes.changed(directoryPath); await sync(flushes, directoryPath, true)
-      previous = readHandoffFile(receiptPath, MAX_RECEIPT_BYTES, true)
+      previous = readHandoffFile(receiptPath, MAX_RECEIPT_BYTES, 'state')
       if (previous.key !== temporary.key || previous.text !== text) return held()
     }
     const exclusionBaseline = (): void => {
@@ -214,7 +262,7 @@ export async function publishHandoff(directoryPath: string, candidate: PreparedH
     const confirmIgnore = async (): Promise<void> => {
       if (!receipt.ignore) return held()
       verifyNativePathFacts(receipt.ignore.route)
-      const currentIgnore = readHandoffFile(ignore, 64 * 1024, true)
+      const currentIgnore = readHandoffFile(ignore, 64 * 1024, 'private')
       if (currentIgnore.key !== receipt.ignore.key || currentIgnore.text !== '*\n') return held()
       await sync(flushes, ignore)
     }
@@ -235,7 +283,7 @@ export async function publishHandoff(directoryPath: string, candidate: PreparedH
     }
     const confirmed = async (): Promise<void> => {
       for (const [index, output] of outputs.entries()) {
-        const current = readHandoffFile(output.path, 8 * 1024 * 1024, true)
+        const current = readHandoffFile(output.path, 8 * 1024 * 1024, 'private')
         if (!receipt.outputs[index] || current.key !== receipt.outputs[index]!.key || current.text !== output.text) return held()
         await sync(flushes, output.path); await sync(flushes, folder, true)
       }
@@ -250,10 +298,12 @@ export async function publishHandoff(directoryPath: string, candidate: PreparedH
       await guards(); await confirmed(); fence()
       checkRequest()
     }
-    if (receipt.committed) { await durable(); return prepared.result }
+    if (receipt.committed) { await durable(); removeStages(folder, id); return prepared.result }
     fence()
     exclusionBaseline()
-    await directory(flushes, join(cwd, '.harness')); await directory(flushes, folder)
+    await directory(flushes, join(cwd, '.harness'), 'project'); await directory(flushes, folder, 'project')
+    // Every publication, so a folder an earlier release left open is closed with what is in it, then fenced again.
+    if (privateFolder) { await privateFolder(folder); fence() }
     if (!receipt.destination) {
       const folders = new NativeFiles(); folders.locate(folder)
       receipt.destination = folders.paths.snapshot(); await save()
@@ -264,12 +314,12 @@ export async function publishHandoff(directoryPath: string, candidate: PreparedH
         const staged = await createFile(flushes, join(folder, `.${id}.${randomUUID()}.stage`), '*\n')
         fence(); checkRequest(); linkSync(staged.path, ignore); flushes.changed(folder)
       }
-      const observed = readHandoffFile(ignore, 64 * 1024, true)
+      const observed = readHandoffFile(ignore, 64 * 1024, 'private')
       if (!observed.key || observed.text !== '*\n') return held()
       receipt.ignore = { key: observed.key, route: observed.route }; await save()
     }
     verifyNativePathFacts(receipt.ignore.route)
-    const observedIgnore = readHandoffFile(ignore, 64 * 1024, true)
+    const observedIgnore = readHandoffFile(ignore, 64 * 1024, 'private')
     if (observedIgnore.key !== receipt.ignore.key || observedIgnore.text !== '*\n') return held()
     // Linked here, or by a peer since the folder was flushed: its name is confirmed either way.
     flushes.changed(folder); await sync(flushes, ignore); await sync(flushes, folder, true)
@@ -293,7 +343,7 @@ export async function publishHandoff(directoryPath: string, candidate: PreparedH
           // The ignore's flush first: the stage, the route and the exclusion the rename relies on are read after it, with
           // no await before the rename.
           await confirmIgnore()
-          const staged = readHandoffFile(receipt.exclude.path, 129 * 1024, true)
+          const staged = readHandoffFile(receipt.exclude.path, 129 * 1024, 'private')
           if (staged.key !== receipt.exclude.key || staged.text !== exclusion.after) return held()
           excludeFence(); verifyNativePathFacts(exclusion.route)
           const latest = readHandoffFile(exclusion.path, 129 * 1024)
@@ -306,7 +356,7 @@ export async function publishHandoff(directoryPath: string, candidate: PreparedH
       await checkpoint()
       await guards()
       if (exists(output.path)) {
-        const current = readHandoffFile(output.path, 8 * 1024 * 1024, true)
+        const current = readHandoffFile(output.path, 8 * 1024 * 1024, 'private')
         if (!receipt.outputs[index] || current.key !== receipt.outputs[index]!.key || current.text !== output.text) return held()
       } else {
         if (!receipt.outputs[index]) {
@@ -315,13 +365,14 @@ export async function publishHandoff(directoryPath: string, candidate: PreparedH
         }
         // The guards' flushes first, so no await comes between the stage's check, the fence and the link.
         await guards()
-        const stage = receipt.outputs[index]!, current = readHandoffFile(stage.path, 8 * 1024 * 1024, true)
+        const stage = receipt.outputs[index]!, current = readHandoffFile(stage.path, 8 * 1024 * 1024, 'private')
         if (current.key !== stage.key || current.text !== output.text) return held()
         fence(); checkRequest(); linkSync(stage.path, output.path); flushes.changed(folder); await sync(flushes, folder, true)
       }
     }
     await checkpoint()
     await confirmed(); await guards(); fence(); receipt.committed = true; await save(); await durable()
+    removeStages(folder, id)
     return prepared.result
   } catch (error) {
     if (error instanceof HandoffError) throw error

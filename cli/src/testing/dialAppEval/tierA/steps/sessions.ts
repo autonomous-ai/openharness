@@ -15,10 +15,9 @@
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { APP_BUNDLES } from '../../../../cable/hosts/hostDetect.js'
-import { observedTitle } from '../../../../cable/hosts/observedTitle.js'
 import type { DevicesPort } from '../../../../core/api.js'
 import type { InboxAnswer } from '../../../../core/deviceHookCalls.js'
-import { parseObservedHook, type ObservedEvent, type ObservedEventName } from '../../../../core/observedHook.js'
+import { MAX_TITLE, parseObservedHook, type ObservedEvent, type ObservedEventName } from '../../../../core/observedHook.js'
 import { RECORDED_ORCA } from '../../../recordedOrca.js'
 import { engineOf, FRONT_NAMES, HELD_MAKER, hookHandle, itermPlaceOf, orcaAgentSessionId, orcaPaneHandle, placeOf, type App, type Editor, type Engine,
   type Platform, type SessionDef, type SessionKey } from '../../types.js'
@@ -349,12 +348,22 @@ function observe(world: TierAWorld, key: SessionKey, body: ObservedEvent): void 
   devices(world).observed(event)
 }
 
+/** The title as the hook sends it (hook/notify.mjs observedTitle, which cannot be imported: it runs as it loads). The
+ *  devices' copy masks keys, the hook's does not: a scenario's title is the hook's. */
+function hookTitle(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  let title = value.replace(/\s+/g, ' ').trim()
+  if (title.length > MAX_TITLE) title = title.slice(0, MAX_TITLE).replace(/[\ud800-\udbff]$/, '').trim()
+  // eslint-disable-next-line no-control-regex -- control characters are what this rejects
+  return title === '' || /[\u0000-\u001f\u007f]/.test(title) ? undefined : title
+}
+
 function tell(world: TierAWorld, key: SessionKey, live: Live, event: ObservedEventName): void {
   const s = world.session(key)
   const engine = engineOf(s)
   // Claude Code alone says its session's name, on these two (hook/notify.mjs observedBody); Codex's and Cursor's hooks
   // carry none.
-  const title = engine === 'claude' && (event === 'session-start' || event === 'turn-start') ? observedTitle(s.title) : undefined
+  const title = engine === 'claude' && (event === 'session-start' || event === 'turn-start') ? hookTitle(s.title) : undefined
   // Cursor's hook says its workspace's roots, and notify.mjs takes the first as the cwd.
   const cwd = engine === 'cursor' ? s.folders?.[0] ?? s.cwd : s.cwd
   observe(world, key, {

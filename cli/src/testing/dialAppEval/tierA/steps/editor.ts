@@ -72,6 +72,7 @@ function stream(world: TierAWorld, window: string, ended: AbortSignal): Listener
       }
       return true
     },
+    finish: () => {},
     // Every line is taken as it is written: none waits to drain, so the devices need never be told they can write.
     onWritable: () => {},
     ended,

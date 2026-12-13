@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { binaryOnPath, resolveBinaryOnPath, windowsLaunchCommand } from './binaryOnPath.js'
+import { binaryOnPath, programPath, resolveBinaryOnPath, windowsLaunchCommand } from './binaryOnPath.js'
 
 const dirs: string[] = []
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
@@ -50,6 +50,18 @@ describe('binaryOnPath', () => {
   it('handles an empty or absent PATH and an empty name', () => {
     expect(binaryOnPath('codex', {})).toBe(false)
     expect(binaryOnPath('', { PATH: dirWith('codex') })).toBe(false)
+  })
+})
+
+describe('programPath', () => {
+  it('names a program by its full path from PATH, and on Windows its .exe alone', () => {
+    const dir = dirWith('tool')
+    expect(programPath('tool', { PATH: dir })).toBe(join(dir, 'tool'))
+    expect(programPath('missing', { PATH: dir })).toBeNull()
+    // CreateProcess runs an .exe; a script by that name is no program there.
+    expect(programPath('tool', { PATH: dir }, 'win32')).toBeNull()
+    const exe = dirWith('tool.exe')
+    expect(programPath('tool.exe', { PATH: exe }, 'win32')).toBe(join(exe, 'tool.exe'))
   })
 })
 

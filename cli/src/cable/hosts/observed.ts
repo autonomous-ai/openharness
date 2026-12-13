@@ -11,6 +11,9 @@ import type { OpenSessions, SessionOwner, SessionRows } from '../../lib/sessionS
 import { type fileStamp, within } from '../../lib/sessionSearch/externals/support.js'
 import type { ExternalEngine, RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { errorKind } from '../../lib/log.js'
+import { maskSecrets } from '../../lib/secretMask.js'
+import { cutMasked, maskCut } from '../../lib/secretMaskCut.js'
+import { clarifies } from '../noticeRules.js'
 import { roundDrawable } from '../roundGlyphs.js'
 import type { HostAdapter, Outer, Pane, Place } from './adapter.js'
 import { homeOf } from './claudeRenderer.js'
@@ -20,6 +23,7 @@ import type { Served, ServedAsk, ServedClient } from './codexServed.js'
 import { agentPlaceName, APP_BUNDLES, detectApp, detectHost, EXTENSION_TAB, inOrca, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
 import type { Delivery } from './inbox.js'
 import { answerEngine, type AnswerEngine } from './lastAnswer.js'
+import { MAX_TITLE } from './observedTitle.js'
 import { bundleOf, type OpenTarget } from './open.js'
 import { MAX_TEXT } from './orca.js'
 import { FRESH_WITHIN_MS, type Nested, type NestedLookup, type NestedPlace, type OuterLookup } from './outer.js'
@@ -37,6 +41,9 @@ const END_DELAY_MS = 10_000
 const NO_GENERATION_TTL_MS = 12 * 60 * 60 * 1000
 /** The dial's card is small; keep what it can show. */
 const ANSWER_CHARS = 300
+/** How much of an answer is masked for its card: a transcript's answer runs to 256 KB and opencode's to 1 MB, 5-30 ms of
+ *  masking on the devices' event loop for 300 characters shown. */
+const MASKED_CHARS = 4096
 /** The core's Stop grace (STOP_HOOK_GRACE_MS, core/turns/turnHooks.ts, which this process must not load): Claude's
  *  transcript can lag its Stop hook, and an answer read at once is the last turn's or none. A turn is told done only
  *  once it passed with no word of the turn going on: a Stop another Stop hook keeps going is followed at once by a
@@ -80,6 +87,10 @@ export const OUTER_FRESH_WAIT_MS = 700
 export const CLAUDE_PLUGIN_OFF = 'For voice, run: harness device claude enable'
 /** The same with the plugin on: the session's mod does not poll, as in a session started before the plugin was. */
 export const CLAUDE_RESTART = 'Restart Claude Code for voice.'
+/** How long a card's press waits for a mod that may still poll (routeSoon), as words wait for its next poll (inbox.ts). */
+const MOD_WAIT_MS = 5_000
+/** Harness's plugin in a Claude Code home's settings (claudePluginState). */
+type PluginState = 'on' | 'off' | 'unknown'
 
 /** What a turn's start was: a prompt a person typed, one another session sent or the engine submitted itself, the dial's
  *  own words, or its Clarify, which is not the person there and answers nothing (Diego, 2026-11-30): each start that takes a
@@ -119,11 +130,14 @@ export function observedAgentId(engine: string, sessionId: string): string {
   return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`
 }
 
-/** An answer as the dial's card keeps it. By code point: a cut through an emoji's surrogate pair leaves a broken
- *  character on the card. Orca's chats' too (orcaChatSource.ts). */
-export function cutAnswer(text: string): string {
-  const chars = Array.from(text)
-  return chars.length > ANSWER_CHARS ? `${chars.slice(0, ANSWER_CHARS - 1).join('')}…` : text
+/** An outside agent's answer as the dial's card keeps it, opencode's and Orca's chats' too: masked before the cut, as a
+ *  key cut first would leave a part no shape matches any more, then cut by code point, never through a mask. A text [cut]
+ *  at its end by its maker (Orca's preview), or here past its first 4 KB, drops the run at that cut and ends in `…`; a
+ *  private key in what is masked runs to its end. */
+export function cutAnswer(text: string, cut = false): string {
+  if (!cut && text.length <= MASKED_CHARS) return cutMasked(maskSecrets(text).text, ANSWER_CHARS, '…')
+  const kept = maskCut(text.slice(0, MASKED_CHARS), { tail: true }).text
+  return cutMasked(kept.endsWith('…') ? kept : `${kept}…`, ANSWER_CHARS, '…')
 }
 
 /** The name of an agent with no title: its folder's, else its engine (a folder such as `/` has no name). */
@@ -230,6 +244,8 @@ export interface ObservedActions {
   adapters: readonly HostAdapter[]
   /** The session's mod has a poll open, or closed one moments ago, or the Claude app's wake waits for its first. */
   modReady(sessionId: string): boolean
+  /** Whether the session's mod polls within [ms], at once while it is ready (hosts/inbox.ts `polled`). */
+  modPolled(sessionId: string, ms: number): Promise<boolean>
   toMod(sessionId: string, text: string): Promise<Delivery>
   /** Whether a tap can open the target here (open.ts can): a pane its adapter brings forward, its app by bundle on macOS
    *  and Windows, or on Linux the agent's window, found by [agentId] (windowOf), as a target names no window. */
@@ -240,12 +256,13 @@ export interface ObservedActions {
   codexQueue: Pick<CodexQueue, 'can' | 'send'>
   /** The Codex homes Harness trusts, asked at each look, deepest first (lib/codexProfiles.ts trustedCodexHomes): its own
    *  (env.CODEX_HOME), the ones it adopted and the profiles the person linked. `codex queue` loads a home's config, so a
-   *  hook's path never names one: it only picks among these. */
-  codexHomes(): readonly TrustedCodexHome[]
+   *  hook's path never names one: it only picks among these. `orca` marks an Orca account's home, which Orca's own
+   *  `orca account list` names (devices/orcaHomes.ts): queued under only where no pane types the session (queueHome). */
+  codexHomes(): readonly (TrustedCodexHome & { orca?: boolean })[]
   /** dirname(CLAUDE_PROJECTS_DIR): the home of a session whose transcript path names none in Claude Code's own folders. */
   claudeHome: string
   /** devices/dialSkill.ts claudePluginState: read only at a voice start, never for caps. */
-  claudePluginState(settingsPath: string): 'on' | 'off' | 'unknown'
+  claudePluginState(settingsPath: string): PluginState
   /** The route (`codex`, `mod`, or the adapter that typed, said by its fixed id) or the refusal, the adapter that
    *  refused in its own sentence or did not send for a reason of the list, and a failed queue's reason and which
    *  `codex` ran. Fixed words or an adapter only: a string from a hook, a pane's id, a binary's path, cannot reach the
@@ -414,6 +431,9 @@ interface Entry {
   begun: number
   /** What was heard of it, counted: each hook, each prompt it asked and each yes to a stop of it. */
   heard: number
+  /** The prompts its hook asked (asked), the same one again too: a new one brings back a wait the dial's ✕ hid. Not
+   *  heard, which also counts Claude Code's Notification about 6 s after each prompt and would bring it back at once. */
+  prompts: number
   /** When a stop of it was last heard, or its state last told; 0 before both. */
   movedAt: number
   /** The prompt it waits on was asked in Clarify's turn. */
@@ -533,25 +553,37 @@ export class ObservedSource implements HostSource {
     }
   }
 
+  /** A live agent whose card's words reach its session (reaches), or a Claude Code they do not reach: its press waits for its
+   *  mod, else is answered with the sentence that says how to reach it, the card kept (replySends.ts, deliver), where a card
+   *  with no button said only "Answer in <app>" (#4829). Also in a pane that types, which takes no card's words without a
+   *  hook's caller (cardTyper): the same session in Terminal or iTerm2 had that button (Diego, 2026-12-08). Nothing is read:
+   *  a card's row asks it each second. */
   takesCard(agent: HostAgent): boolean {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
     if (!e || !actions || !this.live(e)) return false
-    if (e.agent.engine === 'codex') return this.queueHome(e, actions) !== undefined
-    return this.modReady(e, actions) || this.cardTyper(e) !== undefined
+    return e.agent.engine === 'claude' || this.reaches(e, actions)
   }
 
+  /** Never where no route reaches: Clarify's words go, and its turn begins, only where they reach the session. */
   takesClarify(agent: HostAgent): boolean {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
-    return e !== undefined && actions !== undefined && this.tellsTurn(e, actions) && this.takesCard(agent)
+    return e !== undefined && actions !== undefined && this.tellsTurn(e, actions) && this.live(e) && this.reaches(e, actions)
   }
 
-  /** Whether its hooks tell Clarify's turn: Claude Code's alone (Diego said yes to no other), with a hook heard and Harness's
-   *  plugin too, its mod or its Stop hook. With no plugin no hook tells of a prompt the person answered within 6 s, and what
-   *  its agent does next is work. */
+  /** Whether a card's words reach the session that rang: Codex's queue, which names its thread, Claude Code's mod, or a
+   *  pane cardTyper holds them to. */
+  private reaches(e: Entry, actions: ObservedActions): boolean {
+    return this.queueHome(e, actions, 'card') !== undefined || this.modReady(e, actions) || this.cardTyper(e) !== undefined
+  }
+
+  /** Whether its hooks tell Clarify's turn: Claude Code's and Codex's (clarifies), with a hook heard and Harness's plugin
+   *  too, Claude Code's mod or either's Stop hook. With no plugin no hook tells of a prompt the person answered within 6 s,
+   *  and what its agent does next is work. Codex's hooks tell its start (UserPromptSubmit, a queued message's too), its stop
+   *  (Stop, which the plugin reports) and an abort (Interrupt), and its record is its rollout's tail (Diego, 2026-12-08). */
   private tellsTurn(e: Entry, actions: ObservedActions): boolean {
-    return e.agent.engine === 'claude' && e.caller !== undefined && (this.modReady(e, actions) || e.secondLook.reported === true)
+    return clarifies(e.agent.engine) && e.caller !== undefined && (this.modReady(e, actions) || e.secondLook.reported === true)
   }
 
   /** Whether the agent is in Clarify's turn, before its first Stop, as that or its report tells: past it the turn may go on, and
@@ -591,14 +623,64 @@ export class ObservedSource implements HostSource {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
     if (!e || !actions || !this.live(e) || this.routed(e, actions)) return undefined
+    return this.howToReach(e, actions)
+  }
+
+  /** voiceRefusal's sentence, whatever routes there are: an adapter's, else Claude Code's, from Harness's plugin's [state] in
+   *  the session's home, read here when not given. */
+  private howToReach(e: Entry, actions: ObservedActions, state?: PluginState): string | undefined {
     const place = this.placeOf(e)
     for (const adapter of actions.adapters) {
       const sentence = adapter.voiceRefusal?.(place)
       if (sentence) return sentence
     }
     if (e.agent.engine !== 'claude') return undefined
-    const settings = join(this.claudeHomeOf(e, actions), 'settings.json')
-    return actions.claudePluginState(settings) !== 'on' ? CLAUDE_PLUGIN_OFF : CLAUDE_RESTART
+    return (state ?? this.pluginState(e, actions)) !== 'on' ? CLAUDE_PLUGIN_OFF : CLAUDE_RESTART
+  }
+
+  /** Harness's plugin's state in the session's own home (claudeHomeOf), read now. */
+  private pluginState(e: Entry, actions: ObservedActions): PluginState {
+    return actions.claudePluginState(join(this.claudeHomeOf(e, actions), 'settings.json'))
+  }
+
+  /**
+   * For a live Claude Code agent no route reaches, whose mod may still poll: whether it does within 5 s. Its first poll after
+   * the devices started, or its session's first, comes within moments, and a card's press before it was told the enable
+   * sentence for a plugin that was on (#4829, the e2e's restart: 135 ms). The press waits, as words wait for the mod's next
+   * poll (docs/plans/2026-11-30-notice-reply-design.md, "Routes"), and only then says voiceRefusal's sentence, an Orca
+   * chat's too, whose Claude Code runs the mod. None while Harness's plugin is off in the session's home: the mod asks that
+   * same entry before each poll (deviceClaude/plugin.ts claudePluginOn), so none comes, heard of before or not, and the
+   * press is told at once how to turn it on. Asked only of a press refused, so the settings are read at a press alone.
+   * Codex has no route that comes later: its queue is known at once (queueHome).
+   */
+  routeSoon(agent: HostAgent): Promise<boolean> | undefined {
+    if (!this.routeMayCome(agent)) return undefined
+    return this.deps.actions!.modPolled(this.entries.get(agent.id)!.agent.sessionId!, MOD_WAIT_MS)
+  }
+
+  /** Whether routeSoon would wait, with no wait begun: a card's press on the dial is let record by it, and its send waits
+   *  (#4829, the e2e's restart: refused at the voice start 140 ms after the list). Reads the settings as voiceRefusal does. */
+  routeMayCome(agent: HostAgent): boolean {
+    const un = this.unreachedClaude(agent)
+    return un !== undefined && this.pluginState(un.e, un.actions) !== 'off'
+  }
+
+  /** voiceRefusal's sentence while Harness's plugin is off in the session's home, when routeSoon says none will come: a
+   *  card's press on a window's tab, which asks no machine list, recorded and was told it only after the transcription.
+   *  None while the plugin may be on, so the send still waits for its mod (#4829). Reads the settings once. */
+  lastingRefusal(agent: HostAgent): string | undefined {
+    const un = this.unreachedClaude(agent)
+    if (!un) return undefined
+    const state = this.pluginState(un.e, un.actions)
+    return state === 'off' ? this.howToReach(un.e, un.actions, state) : undefined
+  }
+
+  /** A live Claude Code agent's entry that no route reaches now, with the actions its settings are read by. */
+  private unreachedClaude(agent: HostAgent): { e: Entry; actions: ObservedActions } | undefined {
+    const e = this.entries.get(agent.id)
+    const actions = this.deps.actions
+    if (!e || !actions || !this.live(e) || e.agent.engine !== 'claude' || this.routed(e, actions)) return undefined
+    return { e, actions }
   }
 
   /**
@@ -616,7 +698,7 @@ export class ObservedSource implements HostSource {
 
   /** Whether a route takes the agent's words: a pane whose app types, its mod, or Codex's queue. */
   private routed(e: Entry, actions: ObservedActions): boolean {
-    return !!this.first(e, words) || this.modReady(e, actions) || this.queueHome(e, actions) !== undefined
+    return !!this.first(e, words) || this.modReady(e, actions) || this.queueHome(e, actions, 'plain') !== undefined
   }
 
   /** Only Claude Code runs the mod; another engine's session id is no poll. */
@@ -629,26 +711,40 @@ export class ObservedSource implements HostSource {
     return e.panes.find(({ adapter, pane }) => can(adapter, pane))
   }
 
-  /** The pane a card's words are typed into: where plain words go, if its adapter holds them to the session (`pins`) and the
-   *  session is Claude Code's with a hook heard. No terminal says which conversation it holds: the hooks do, and for one the
-   *  scan found nothing tells that it has any. */
+  /** The pane a card's words are typed into: where plain words go, if its adapter holds them to the session (`pins`) and a
+   *  hook of that session named its caller, whatever its engine, Codex as Claude Code (Diego, 2026-12-08, #4829). No
+   *  terminal says which conversation it holds: the hook's caller ties the pane to the one that rang, and for a session the
+   *  scan found nothing tells that it has any. Never a session its Codex daemon serves: that caller is the daemon, run with
+   *  the first TUI's environment, and its place a Codex TUI found by its folder (codexServed.ts), whose pane may hold
+   *  another thread. Limit: Codex says no word of `/new` until the new thread's first turn (its SessionStart), so a pane
+   *  where the person began one since the card rang takes the words as that thread's first. */
   private cardTyper(e: Entry): Located | undefined {
     const typer = this.first(e, words)
-    if (!typer || e.agent.engine !== 'claude' || e.caller === undefined) return undefined
+    if (!typer || e.caller === undefined || this.servedBy(e)) return undefined
     const { pins } = typer.adapter
     return (typeof pins === 'function' ? pins(typer.pane) : pins) ? typer : undefined
+  }
+
+  /** The sessions listed that that one's latest start replaced in their process (replaced): Claude Code's `/clear` or
+   *  `/resume` there. */
+  replacedBy(agentId: string): string[] {
+    const e = this.entries.get(agentId)
+    return e ? [...this.entries.values()].filter((old) => this.replaces(e, old)).map(({ agent }) => agent.sessionId!) : []
   }
 
   /** Whether another session started or took a prompt in its process, or in [pane], since it last did: its own conversation
    *  is over there (`/clear`, `/resume`), though its session-end was lost or is still to come. An ended one counts until it is
    *  dropped. Any other hook of its own is no word of where it is: one of the turn before can come late. */
   private replaced(e: Entry, pane?: Pane): boolean {
-    for (const other of this.entries.values()) {
-      if (other === e || other.begun <= e.begun) continue
-      if (other.caller === (e.caller ?? e.pid)) return true
-      if (pane && other.panes.some(({ pane: { adapter, id } }) => adapter === pane.adapter && id === pane.id)) return true
-    }
+    for (const other of this.entries.values()) if (this.replaces(other, e, pane)) return true
     return false
+  }
+
+  /** Whether [other] started or took a prompt in [e]'s process, or in [pane], since [e] last did (replaced). */
+  private replaces(other: Entry, e: Entry, pane?: Pane): boolean {
+    if (other === e || other.begun <= e.begun) return false
+    return other.caller === (e.caller ?? e.pid)
+      || (pane !== undefined && other.panes.some(({ pane: { adapter, id } }) => adapter === pane.adapter && id === pane.id))
   }
 
   /**
@@ -657,12 +753,22 @@ export class ObservedSource implements HostSource {
    * path only picks among them: the first listed whose sessions folder holds the rollout, the deepest (a home may lie
    * inside another's sessions folder), and the spelling that matched the one codex runs under. Whether codex is there is
    * asked last: it looks for the binary.
+   *
+   * An Orca account's home only where no pane types [what] into the session: an Orca chat, or a session its Codex daemon
+   * serves, whose client's tab is a place to show (cardTyper). Orca types into its own terminals as it did before its homes
+   * were trusted (the PM's decision A, 2026-12-08, #4829: tier A's O10 lost its typed path to the queue).
    */
-  private queueHome(e: Entry, actions: ObservedActions): string | undefined {
+  private queueHome(e: Entry, actions: ObservedActions, what: SendKind): string | undefined {
     const rollout = e.transcriptPath
     if (e.agent.engine !== 'codex' || !rollout || !CODEX_THREAD.test(e.agent.sessionId!)) return undefined
-    const home = actions.codexHomes().find(({ sessions }) => within(sessions, rollout))?.home
-    return home !== undefined && actions.codexQueue.can(this.inCodexApp(e)) ? home : undefined
+    const trusted = actions.codexHomes().find(({ sessions }) => within(sessions, rollout))
+    if (trusted === undefined || (trusted.orca && !this.servedBy(e) && this.typerFor(e, what))) return undefined
+    return actions.codexQueue.can(this.inCodexApp(e)) ? trusted.home : undefined
+  }
+
+  /** The pane [what] would be typed into: plain words the first whose app types, a card's where cardTyper holds them. */
+  private typerFor(e: Entry, what: SendKind): Located | undefined {
+    return what === 'plain' ? this.first(e, words) : this.cardTyper(e)
   }
 
   /**
@@ -756,7 +862,8 @@ export class ObservedSource implements HostSource {
   /**
    * The dial's words for the agent, and nothing is held here. A Codex session's in a Codex home Harness trusts go to Codex's
    * own queue first, in every state: a queued message types nothing and answers no approval, and runs once the turn is over
-   * (docs/specs/2026-11-15-device-codex.md, the spike). Claude Code's go to its mod in every state, as a Harness agent's
+   * (docs/specs/2026-11-15-device-codex.md, the spike). An Orca account's home is no queue where a pane types them
+   * (queueHome): they are typed there, as before. Claude Code's go to its mod in every state, as a Harness agent's
    * are (lib/sessionInput.ts), whose `$.prompt.submit` types nothing and starts them once the turn is over. Else, and
    * after a queue that definitely failed, they are typed into the first of its panes whose app types (a herdr pane, an
    * Orca terminal), only at its prompt. A queue whose codex failed, for a session with no such pane, says what helps: a
@@ -765,8 +872,9 @@ export class ObservedSource implements HostSource {
    * (docs/plans/2026-11-18-dial-chatgpt-pick-and-voice-design.md, cause 2). Words its mod did not ask for in 5 s, for a
    * session with no such pane, are told `<name> is not listening yet. Try again in a moment.`
    *
-   * A card's words, which are not plain, go only where their own conversation is known: to Codex by its queue alone, which
-   * names the thread, and to Claude Code by its mod, or typed where cardTyper says.
+   * A card's words, which are not plain, go only where their own conversation is known: to Codex by its queue, which names
+   * the thread, to Claude Code by its mod, or, for any engine, typed where cardTyper says. A Codex queue that was tried is
+   * their only way: one that timed out may have queued them, and typed too they would run twice.
    * [lost] is told of a refusal whose words may have reached it.
    *
    * Clarify's words go in any state, as a card's do (Diego, 2026-12-03), and take what tells their start from any other with
@@ -777,7 +885,8 @@ export class ObservedSource implements HostSource {
     const actions = this.deps.actions
     const refuse = (what: 'waiting' | 'busy' | 'pending' | 'too-long' | 'no-answer', reason: string): SendResult => {
       actions?.count(what)
-      return { ok: false, reason }
+      // Busy alone may wait for its prompt (#5177); `pending` may not, as words before them still wait in the queue or mod.
+      return what === 'busy' ? { ok: false, reason, busy: true } : { ok: false, reason }
     }
     if (text.length > MAX_TEXT) return refuse('too-long', 'Too long. Say it shorter.')
     const name = (e?.agent ?? agent).name
@@ -793,13 +902,15 @@ export class ObservedSource implements HostSource {
     const waiting = (): SendResult => refuse('waiting', `${name} is waiting for your answer in ${agentPlaceName(e.agent)}.`)
     const notQueued = (): SendResult =>
       refuse('no-answer', this.inCodexApp(e) ? 'Update ChatGPT, then try again.' : 'Codex could not take it. Try again.')
-    const typer = what === 'plain' ? this.first(e, words) : this.cardTyper(e)
-    const home = this.queueHome(e, actions)
+    const typer = this.typerFor(e, what)
+    const home = this.queueHome(e, actions, what)
     if (home !== undefined) {
       // Recorded first: an idle Codex starts the queued turn, and its hook can be heard, before `codex queue` has exited.
-      const record = this.dialPrompt(e, what)
+      // Clarify's mark goes with them, as with the mod's words and a pane's; a queue that then fails drops it.
+      const record = this.dialPrompt(e, what, clarify)
       const queued = await actions.codexQueue.send(e.agent.sessionId!, text, this.inCodexApp(e), home)
       if (queued.outcome === 'queued') {
+        if (clarify) clarify.at = this.deps.now()
         actions.count('codex')
         return { ok: true }
       }
@@ -817,10 +928,23 @@ export class ObservedSource implements HostSource {
         actions.count(`codex-failed (${queued.reason} · ${queued.ran})`)
         if (!typer) return notQueued()
       }
+      // A card's words go by a queue that was tried and by nothing else: what failed says nothing of where they went, and
+      // the person is told the queue's own sentence (Diego, 2026-12-08, #4829). Plain words go on to a pane, as before.
+      if (what !== 'plain') return notQueued()
     }
-    // Only its queue names the thread a card's words are for: Codex sends no word of `/new` until the new thread's first
-    // turn (its SessionStart), so a terminal may hold another conversation than the one that rang.
-    if (what !== 'plain' && e.agent.engine === 'codex') return notQueued()
+    // With no queue, a pane whose hook named its caller, which its adapter holds them to (cardTyper), takes a card's words
+    // (#4829); else none does.
+    if (what !== 'plain' && e.agent.engine === 'codex' && !typer) return notQueued()
+    // Nor are they typed for a Claude Code with no mod polling and no such pane: one the scan found in Ghostty, an Orca or a
+    // VS Code terminal, no hook of it heard, as nothing ties that pane to the conversation that rang. Its press is answered
+    // as in a pane that does not type (replySends.ts): its mod waited for up to 5 s (routeSoon), none while Harness's plugin
+    // is off in its home, then how to reach it, the card kept (Diego, 2026-12-08, #4829). Plain words are typed as before.
+    if (what !== 'plain' && e.agent.engine === 'claude' && !typer && !this.modReady(e, actions)) {
+      const state = this.pluginState(e, actions)
+      if (state !== 'off') await actions.modPolled(e.agent.sessionId!, MOD_WAIT_MS)
+      if (!this.live(e)) return noAnswer()
+      if (!this.modReady(e, actions)) return { ok: false, reason: this.howToReach(e, actions, state)! }
+    }
     if (this.modReady(e, actions)) {
       // A poll is held up to 25 s, and what it is given is submitted in the conversation its process is in by then.
       if (what !== 'plain' && this.replaced(e)) return noAnswer()
@@ -1672,7 +1796,9 @@ export class ObservedSource implements HostSource {
   /** A pane name the person set wins; else the name they gave the session; else its pane's name, else its folder's. */
   private nameOf(e: Entry): string {
     const pane = this.paneName(e)
-    return pane?.renamed ? pane.title : e.title ?? pane?.title ?? folderName(e.agent.cwd, e.agent.engine)
+    // A pane's name is its app's whole text, uncut: masked whole.
+    if (pane?.renamed) return maskSecrets(pane.title).text
+    return e.title ?? (pane ? maskSecrets(pane.title).text : folderName(e.agent.cwd, e.agent.engine))
   }
 
   /** The name of its pane in the first adapter that names one, the pane a rest and a tap show there (placeIn). */
@@ -1688,6 +1814,11 @@ export class ObservedSource implements HostSource {
   /** What the permission prompt the agent waits on asks, while it waits; '' for a prompt that names nothing. */
   waitingOn(agentId: string): string | undefined {
     return this.entries.get(agentId)?.asked
+  }
+
+  /** How many prompts the agent's hook asked; 0 for an agent it does not list. */
+  promptsAsked(agentId: string): number {
+    return this.entries.get(agentId)?.prompts ?? 0
   }
 
   /** The transcript path the agent's latest hook or the scan gave, as given; none when neither gave one. Its user
@@ -1783,7 +1914,9 @@ export class ObservedSource implements HostSource {
     }
     this.locate(entry)
     if (e.event === 'session-start' || e.event === 'turn-start') {
-      if (e.title !== undefined) entry.title = e.title
+      // The hook cut it to MAX_TITLE and masks nothing (it ships alone), so a title that long may end in part of a key.
+      // One that is all such a part leaves the name to the pane or the folder.
+      if (e.title !== undefined) entry.title = maskCut(e.title, { tail: e.title.length >= MAX_TITLE }).text || undefined
       else if (e.engine === 'claude') entry.title = undefined
     }
     a.name = this.nameOf(entry)
@@ -2091,6 +2224,7 @@ export class ObservedSource implements HostSource {
     if (this.codexAskedBefore(entry, e)) return
     const now = this.deps.now()
     entry.heard++
+    entry.prompts++
     // It waited on another, which may be answered (its Notification alone is another's: Claude Code says it 6 s after its
     // prompt opened, the plugin's hook of that one over), or its turn goes on past its stop: what came between is work.
     const quiet = this.clarifyTurn(entry.agent.id)
@@ -2178,6 +2312,7 @@ export class ObservedSource implements HostSource {
       panes: [],
       begun: 0,
       heard: 0,
+      prompts: 0,
       movedAt: 0,
       dialPrompts: [],
       subagents: 0,

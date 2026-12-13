@@ -73,14 +73,14 @@ export async function runScenario(driver: EvalDriver, scenario: Scenario, platfo
   const gapped = runGaps.length > 0
   // A check the device has not is that check's gap alone: the run's other checks still score.
   const checkGaps = scenario.checks.flatMap((check) => {
-    const reason = deviceGap(check, device)
+    const reason = deviceGap(check, device, scenario)
     return reason === undefined ? [] : [{ ...gap(reason), check: check.id }]
   })
   // A wrong-session send fails the run whatever else holds, so a gap does not hide one.
   const wrong = wrongSends(scenario, seen).map((w) => ({ ...on, ...w }))
   // A probe the device has not is left out without a gap: probes are never scored.
   const score = (checks: readonly Check[]): CheckResult[] => gapped ? []
-    : checks.filter((check) => deviceGap(check, device) === undefined)
+    : checks.filter((check) => deviceGap(check, device, scenario) === undefined)
       .flatMap((check) => evaluate(check, scenario, seen, tier, platform, device))
   const own = (check: string, score: number, timed: boolean, evidence: string[]): CheckResult => ({ ...on,
     check, app: scenario.app, dim: scenario.dims[0]!, heldOut: scenario.heldOut, score, timed, evidence })

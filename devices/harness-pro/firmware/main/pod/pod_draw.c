@@ -39,11 +39,28 @@ static const uint8_t *cell_row(const uint8_t *cells, const uint16_t *row_at, int
     }
     return buf;
 }
+// Row `sy` of a frame as it is drawn: its cells' row with the edge patch's runs written over it (#4912; the runs hold
+// only non-zero indices, so a run is a copy). A frame without a patch is cell_row. Called once per row a raster
+// unpacks, never per pixel.
+static const uint8_t *frame_row(const ht_cell_frame_t *f, int sy, uint8_t *buf)
+{
+    const uint8_t *row = cell_row(f->cells, f->row_at, f->cols, sy, buf);
+    if (!f->patch) return row;
+    if (row != buf) memcpy(buf, row, (size_t)f->cols);   // a plain grid's own row: patched in buf, never in the grid
+    const uint8_t *p = f->patch + f->patch_at[sy];
+    for (int x = 0; x < f->cols;) {
+        int skip = *p++, n = *p++;
+        x += skip;
+        memcpy(buf + x, p, (size_t)n);
+        p += n; x += n;
+    }
+    return buf;
+}
 uint8_t ht_cell_at(const ht_cell_frame_t *f, int col, int row)
 {
     uint8_t buf[HT_CELL_COLS_MAX];
     if (!f || f->cols > HT_CELL_COLS_MAX || col < 0 || row < 0 || col >= f->cols || row >= f->rows) return 0;
-    return cell_row(f->cells, f->row_at, f->cols, row, buf)[col];
+    return frame_row(f, row, buf)[col];
 }
 bool pod_cell(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom8)
 {
@@ -66,7 +83,14 @@ bool pod_cell16(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned 
     r->radius = (uint8_t)zoom16; r->text[1] = 1;
     return true;
 }
-static uint16_t swapped(uint16_t v) { return __builtin_bswap16(v); }
+
+// text[2] marks it: cell_raster_core then softens no edge.
+bool pod_cell16_crisp(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom16)
+{
+    if (!pod_cell16(s, x, y, f, zoom16)) return false;
+    s->runs[s->count - 1].text[2] = 1;
+    return true;
+}
 
 // A few frame rows kept unpacked, by row index (a packed row is unpacked on a miss), so a pixel can look at the
 // cells around its own.
@@ -76,7 +100,7 @@ static const uint8_t *cache_row(const ht_cell_frame_t *f, row_cache_t *rc, int r
     for (int i = 0; i < 8; i++) if (rc->row[i] == row) return rc->buf[i];
     unsigned slot = rc->next++ & 7;
     rc->row[slot] = row;
-    const uint8_t *p = cell_row(f->cells, f->row_at, f->cols, row, rc->buf[slot]);
+    const uint8_t *p = frame_row(f, row, rc->buf[slot]);
     if (p != rc->buf[slot]) memcpy(rc->buf[slot], p, (size_t)f->cols);   // a plain grid's own row: copied so the slot is valid
     return rc->buf[slot];
 }
@@ -123,6 +147,32 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     static uint8_t E[5][HT_CELL_COLS_MAX];
     memset(rc.row, 0xff, sizeof rc.row);
     rc.next = 0;
+    // pod_cell16_crisp (the holiday look, drawn over the moving pet every frame): flat colour, no edge softened, no mean of what a glass
+    // pixel covers. At a whole zoom each cell fills its square; else each glass pixel takes the cell under its centre.
+    if (r->text[2]) {
+        const bool whole = !s16 && z % 8 == 0;
+        const int pc = cell * z / 8;
+        for (int y = top; y < bottom; y++) {
+            const int sy = whole ? (y - r->y) / (z / 8) : ((y - r->y) * G + G / 2) / z;
+            if (sy >= sh) continue;
+            const uint8_t *row = cache_row(f, &rc, sy / cell);
+            uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
+            if (whole) {
+                for (int c = (left - r->x) / pc, c1 = (right - 1 - r->x) / pc; c <= c1; c++) {
+                    if (!row[c]) continue;
+                    const uint16_t v = pod_palette_rgb(f->palette[row[c]]);
+                    for (int x = imax(left, r->x + c * pc), xb = imin(right, r->x + (c + 1) * pc); x < xb; x++) d[x] = v;
+                }
+                continue;
+            }
+            for (int x = left; x < right; x++) {
+                const int sx = ((x - r->x) * G + G / 2) / z;
+                const unsigned i = sx < sw ? row[sx / cell] : 0;
+                if (i) d[x] = pod_palette_rgb(f->palette[i]);
+            }
+        }
+        return;
+    }
     if (z == 16 && cell == 1) {   // exact 2x: one decision per source pixel (colour, edge flag, how far it softens), written to both output rows of its source row
         int rows = f->rows;
         for (int y = top; y < bottom;) {
@@ -137,7 +187,7 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             for (int c = c0; c <= c1; c++) {
                 const unsigned i = cur[c];
                 if (!i) continue;
-                const uint16_t v = swapped(f->palette[i]);
+                const uint16_t v = pod_palette_rgb(f->palette[i]);
                 const bool e = edge_row || c == 0 || c + 1 >= cols || !cur[c - 1] || !cur[c + 1] || !up[c] || !dn[c];
                 const int x = r->x + 2 * c, xa = x < left ? left : x, xb = x + 2 > right ? right : x + 2;
                 if (!e) {
@@ -163,7 +213,7 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             for (int x = left; x < right;) {
                 int c = (x - r->x) / pc, end = imin(right, r->x + (c + 1) * pc), n = end - x;
                 if (row[c]) {
-                    uint16_t v = swapped(f->palette[row[c]]);
+                    uint16_t v = pod_palette_rgb(f->palette[row[c]]);
                     if (edge_cell(f, &rc, c, cy)) for (int k = 0; k < n; k++) dst[k] = soften(v, dst[k]);
                     else for (int k = 0; k < n; k++) dst[k] = v;
                 }
@@ -186,7 +236,7 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             for (int x = left, c = left - r->x; x < right; x++, c++, dst++) {
                 unsigned i = cur[c];
                 if (!i) continue;
-                uint16_t v = swapped(f->palette[i]);
+                uint16_t v = pod_palette_rgb(f->palette[i]);
                 bool e = edge_row || c == 0 || c + 1 >= cols || !cur[c - 1] || !cur[c + 1] || !up[c] || !dn[c];
                 *dst = e ? soften(v, *dst) : v;
             }
@@ -201,7 +251,7 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             for (int x = left; x < right;) {
                 int c = (x - r->x) / cell, end = imin(right, r->x + (c + 1) * cell), n = end - x;
                 if (row[c]) {
-                    uint16_t v = swapped(f->palette[row[c]]);
+                    uint16_t v = pod_palette_rgb(f->palette[row[c]]);
                     if (edge_cell(f, &rc, c, cy)) for (int k = 0; k < n; k++) dst[k] = soften(v, dst[k]);
                     else for (int k = 0; k < n; k++) dst[k] = v;
                 }
@@ -240,7 +290,7 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
                     unsigned i = cu[sx];
                     if (!i) continue;
                     unsigned w = (unsigned)(wy * (imin(u1, (sx + 1) * z) - imax(u0, sx * z)));
-                    uint16_t c = swapped(f->palette[i]);
+                    uint16_t c = pod_palette_rgb(f->palette[i]);
                     if (E[k][sx]) c = soften(c, *dst);
                     rr += (unsigned)(c >> 11) * w; gg += (unsigned)((c >> 5) & 63) * w; bb += (unsigned)(c & 31) * w;
                     cover += w;
@@ -266,7 +316,7 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
                     unsigned i = cache_row(f, &rc, sy / cell)[sx / cell];
                     if (!i) continue;
                     unsigned w = (unsigned)(wy * (imin(u1, (sx + 1) * z) - imax(u0, sx * z)));
-                    uint16_t c = swapped(f->palette[i]);
+                    uint16_t c = pod_palette_rgb(f->palette[i]);
                     if (edge_cell(f, &rc, sx / cell, sy / cell)) c = soften(c, *dst);
                     rr += (unsigned)(c >> 11) * w; gg += (unsigned)((c >> 5) & 63) * w; bb += (unsigned)(c & 31) * w;
                     cover += w;
@@ -285,12 +335,12 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 // A frame drawn below 1x goes through the general resampler (13 to 19 ns a pixel, ten times an exact zoom) and a still one (the Notices faces, the
 // recap's small pet) is resampled again every frame. When the caller knows what is under the frame is one colour (pod_cell_flat), the first raster
 // resamples it once onto that colour into the arena and every later one is a row copy. The result is the very pixels the resampler writes onto
-// that ground: the golden screens do not change. Keyed by the frame's identity (its pointers and shape), zoom and ground, so another engine, another
+// that ground: the golden screens do not change. Keyed by the frame's identity (its pointers, its patch and shape), zoom and ground, so another engine, another
 // frame or another ground is another entry. When the table or the arena is full it starts over; a raster looks its entry up (and bakes it) when it
 // runs, so nothing holds an entry across rasters. Render task only.
 // 360 K pixels (720 KB of PSRAM): every frame the Notices faces and the recap's RELAX and REST scenes can show for all four pets at once come to 353 K.
 enum { BAKE_SLOTS = 64, BAKE_ARENA_PX = 360 * 1024 };
-typedef struct { const ht_cell_frame_t *f; const uint8_t *cells; const uint16_t *palette; uint16_t ground, w, h, cols, rows; uint8_t z, s16; uint32_t off; } bake_t;
+typedef struct { const ht_cell_frame_t *f; const uint8_t *cells, *patch; const uint16_t *palette; uint16_t ground, w, h, cols, rows; uint8_t z, s16; uint32_t off; } bake_t;
 static bake_t s_bake[BAKE_SLOTS];
 static unsigned s_nbake;
 static uint32_t s_arena_used;
@@ -316,7 +366,7 @@ static const bake_t *bake_of(const ht_run_t *r)
     const ht_cell_frame_t *f = r->bitmap.asset;
     for (unsigned i = 0; i < s_nbake; i++) {
         const bake_t *b = &s_bake[i];
-        if (b->f == f && b->cells == f->cells && b->palette == f->palette && b->z == r->radius && b->s16 == r->text[1] && b->ground == r->fg &&
+        if (b->f == f && b->cells == f->cells && b->patch == f->patch && b->palette == f->palette && b->z == r->radius && b->s16 == r->text[1] && b->ground == r->fg &&
             b->cols == f->cols && b->rows == f->rows && b->w == r->w && b->h == r->pro_height) return b;
     }
     size_t px = (size_t)r->w * (size_t)r->pro_height;
@@ -331,7 +381,7 @@ static const bake_t *bake_of(const ht_run_t *r)
     for (size_t i = 0; i < px; i++) dst[i] = r->fg;
     cell_raster_core(&plain, (ht_rect_t){0, 0, r->w, r->pro_height}, dst);
     bake_t *b = &s_bake[s_nbake++];
-    *b = (bake_t){f, f->cells, f->palette, r->fg, (uint16_t)r->w, (uint16_t)r->pro_height, f->cols, f->rows, r->radius, r->text[1], s_arena_used};
+    *b = (bake_t){f, f->cells, f->patch, f->palette, r->fg, (uint16_t)r->w, (uint16_t)r->pro_height, f->cols, f->rows, r->radius, r->text[1], s_arena_used};
     s_arena_used += (uint32_t)px;
     s_bakes_made++;
     return b;
@@ -451,6 +501,13 @@ static void arc_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     const int hi = rad + half + 8, lo = rad - half - 8;
     const bool bounded = hi < 32768;   // so every square below fits an int
     const int hi2 = bounded ? hi * hi : 0, hole2 = bounded && lo >= 0 ? (lo + 1) * (lo + 1) : 0;   // d <= lo  <=>  dd < (lo + 1)^2
+    // The band's solid core, |d - rad| <= half - 8, covers 16 whatever d is: dd in [core_lo, core_hi) needs no square root
+    // (d >= a <=> dd >= a^2, d <= b <=> dd < (b + 1)^2). Empty for a band under a pixel wide.
+    const int ca = rad - half + 8, cb = rad + half - 8;
+    const bool solid = bounded && cb >= ca;
+    const int core_lo = solid ? (ca > 0 ? ca * ca : 0) : 1, core_hi = solid ? (cb + 1) * (cb + 1) : 0;
+    // A whole ring is inside its slice at every pixel: with |u| <= -cosh, dot^2 <= |v|^2 |u|^2 <= |v|^2 cosh^2 (Cauchy-Schwarz).
+    const bool whole = p.cosh < 0 && (int64_t)p.ux * p.ux + (int64_t)p.uy * p.uy <= (int64_t)p.cosh * p.cosh;
     for (int y = y1; y < y2; y++) {
         uint16_t *row = out + (y - clip.y) * clip.w - clip.x;
         int vy = p.cy16 - (y * 16 + 8);
@@ -471,15 +528,21 @@ static void arc_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
         for (int x = xa; x < xb; x++) {
             if (x == ha && hb > ha) { x = hb - 1; continue; }
             int vx = x * 16 + 8 - p.cx16;
-            int d = (int)isqrt((uint32_t)(vx * vx + vy * vy));
-            int cov = half - (d > rad ? d - rad : rad - d) + 8;   // 16 inside the band, 0 a pixel out
-            if (cov <= 0) continue;
-            // Inside the slice when cos(angle from mid) >= cos(half); (ux, uy) is unit to 1e-5, hence the
-            // 1/4096 of slack at the two ends.
-            int64_t dot = (int64_t)vx * p.ux + (int64_t)vy * p.uy;
-            int64_t lhs = dot * dot, rhs = (int64_t)(vx * vx + vy * vy) * p.cosh * p.cosh;
-            bool in = p.cosh >= 0 ? dot >= 0 && lhs + (lhs >> 12) >= rhs : dot >= 0 || lhs <= rhs + (rhs >> 12);
-            if (!in) continue;
+            const int dd = vx * vx + vy * vy;
+            int cov = 16;
+            if (dd < core_lo || dd >= core_hi) {
+                int d = (int)isqrt((uint32_t)dd);
+                cov = half - (d > rad ? d - rad : rad - d) + 8;   // 16 inside the band, 0 a pixel out
+                if (cov <= 0) continue;
+            }
+            if (!whole) {
+                // Inside the slice when cos(angle from mid) >= cos(half); (ux, uy) is unit to 1e-5, hence the
+                // 1/4096 of slack at the two ends.
+                int64_t dot = (int64_t)vx * p.ux + (int64_t)vy * p.uy;
+                int64_t lhs = dot * dot, rhs = (int64_t)dd * p.cosh * p.cosh;
+                bool in = p.cosh >= 0 ? dot >= 0 && lhs + (lhs >> 12) >= rhs : dot >= 0 || lhs <= rhs + (rhs >> 12);
+                if (!in) continue;
+            }
             row[x] = cov >= 16 ? r->fg : mix565(r->fg, row[x], (unsigned)cov, 16);
         }
     }

@@ -23,6 +23,7 @@
 #include "audio/audio_capture.h"
 #include "audio/pro_recorder.h"
 #include "board/board.h"
+#include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
 #include "pro_display.h"
@@ -310,6 +311,9 @@ bool config_load_muted(void) { return g_muted; }
 bool config_save_muted(bool muted) { g_muted = muted; return true; }
 void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "%s", g_voicelang); }
 bool config_save_voicelang(const char *lang) { snprintf(g_voicelang, sizeof g_voicelang, "%s", lang); return true; }
+static uint8_t g_screen;   // no key: Pets
+uint8_t config_load_screen(void) { return g_screen; }
+bool config_save_screen(uint8_t screen) { g_screen = screen; return true; }
 
 // No image is written here: an offer is refused with the error the receiver sends for one it cannot take.
 bool fw_update_offer(const char *version, int size, const char *sha256_hex, bool busy)
@@ -325,9 +329,11 @@ void fw_update_tick(uint32_t now_ms) { (void)now_ms; }
 void fw_confirm_session_up(uint32_t uptime_ms) { (void)uptime_ms; }
 void fw_confirm_session_down(void) {}
 bool fw_was_updated(char *version, size_t cap) { (void)version; (void)cap; return false; }
+bool fw_update_unconfirmed(void) { return false; }
 void last_words_report(void) {}
 void last_words_phase(lw_task_t task, const char *phase) { (void)task; (void)phase; }
 void last_words_rx(uint32_t ms) { (void)ms; }
+void power_report(void) {}   // the sim has no AXP2101 to report
 esp_err_t esp_task_wdt_add(void *task) { (void)task; return ESP_OK; }
 esp_err_t esp_task_wdt_reset(void) { return ESP_OK; }
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }   // a counter: the same run every time
@@ -535,7 +541,8 @@ static const char *const ACTION[] = {
     [POD_A_OPEN_NOTIF] = "open_notif", [POD_A_FOLLOW] = "follow", [POD_A_SCROLL] = "scroll",
     [POD_A_ENTER_TAB] = "enter_tab", [POD_A_HOME_TABS] = "home_tabs", [POD_A_HOME_APPS] = "home_apps",
     [POD_A_PICK_APP] = "pick_app", [POD_A_NEED] = "need", [POD_A_NEED_ASIDE] = "need_aside",
-    [POD_A_NEED_REPLY] = "need_reply", [POD_A_NEED_CLARIFY] = "need_clarify", [POD_A_NEED_OPEN] = "need_open",
+    [POD_A_NEED_IGNORE] = "need_ignore", [POD_A_NEED_REPLY] = "need_reply", [POD_A_NEED_CLARIFY] = "need_clarify",
+    [POD_A_NEED_OPEN] = "need_open", [POD_A_RECAP_TEXT] = "recap_text", [POD_A_NEED_BAND] = "need_band",
 };
 static const char *const NEED_KIND[] = {[HT_NEED_CARD] = "card", [HT_NEED_WAIT] = "wait", [HT_NEED_PANE] = "pane"};
 static const char *const NEED_STATE[] = {
@@ -590,7 +597,9 @@ static void put_screen(void)
             put_str(ring[k]->id, sizeof ring[k]->id);
             fputs(",\"name\":", g_out);
             put_str(ring[k]->name, sizeof ring[k]->name);
-            fprintf(g_out, ",\"state\":\"%s\"}", NAME_OF(STATE, pod_model_eff(m, ring[k])));
+            // failed beside the state: a failed turn leaves the agent idle, and only the flag tells the two apart.
+            fprintf(g_out, ",\"state\":\"%s\",\"failed\":%s}", NAME_OF(STATE, pod_model_eff(m, ring[k])),
+                    ring[k]->failed ? "true" : "false");
         }
         fputs("]}", g_out);
     }

@@ -19,6 +19,7 @@ import { join, resolve, win32 } from 'node:path'
 import { resolveBinaryOnPath, windowsLaunchCandidates } from './binaryOnPath.js'
 import { startable } from './tied.js'
 import { windowsProgram } from './windows/program.js'
+import { refusedPath } from '../config/localPath.js'
 
 export type EngineStdio = 'pipe' | 'ignore' | number
 
@@ -95,7 +96,8 @@ function windowsCommand({ file, args, env = process.env, cwd }: EngineStart): Pi
   if (cwd !== undefined && !isDirectory(cwd)) return null
   // Each a full path, as the engine starts from `cwd` and is looked for from here. No file's name on Windows has a quote.
   const folders = (given(env, 'PATH') ?? '').split(';').map((folder) => folder.replaceAll('"', '')).filter(Boolean).map((folder) => resolve(folder))
-  const found = windowsFile(file, cwd, folders)
+  // Looked for on this computer only (config/localPath.ts); the engine's own PATH is the account's, kept whole.
+  const found = windowsFile(file, cwd, folders.filter((folder) => !refusedPath(folder, 'win32')))
   if (found === undefined) return null
   const program = windowsProgram(found, args, { platform: 'win32', environment: { ...env, PATH: folders.join(';') } })
   const whole = program.env ?? env

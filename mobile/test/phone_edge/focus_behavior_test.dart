@@ -971,7 +971,7 @@ void main() {
       await focus.close();
     });
 
-    testWidgets('Delete is offered beside Stop, and not on a terminal', (
+    testWidgets('Delete is offered beside Stop, on a terminal too', (
       tester,
     ) async {
       var focus = await openMenu(tester);
@@ -979,9 +979,10 @@ void main() {
       expect(find.text('Delete this harness'), findsOneWidget);
       await focus.close();
 
+      // A stopped terminal deletes; a running one is refused there ([confirmPurgeAgent]).
       focus = await openMenu(tester, engine: 'terminal');
       expect(find.text('Stop this harness'), findsOneWidget);
-      expect(find.text('Delete this harness'), findsNothing);
+      expect(find.text('Delete this harness'), findsOneWidget);
       await focus.close();
     });
 

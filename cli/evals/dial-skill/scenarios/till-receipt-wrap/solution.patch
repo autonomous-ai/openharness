@@ -1,0 +1,66 @@
+--- a/src/slip.js
++++ b/src/slip.js
+@@ -1,24 +1,52 @@
+ 'use strict'
+ 
+-// The width of a line on the 80 mm rolls the printer came with.
+-const WIDTH = 48
++const { columns } = require('./paper')
+ 
+ const money = (pence) => (pence / 100).toFixed(2)
+-const center = (text) => ' '.repeat(Math.max(0, Math.floor((WIDTH - text.length) / 2))) + text
+-const row = (left, right) => left + ' '.repeat(Math.max(1, WIDTH - left.length - right.length)) + right
+ 
+-/** An order's collection slip, as lines of plain text for the counter printer. */
++/** Words laid into lines of at most `width` characters; a word longer than a line is cut across lines. */
++function wrap(text, width) {
++  const lines = []
++  let line = ''
++  for (let word of text.split(/\s+/).filter(Boolean)) {
++    while (word.length > width) {
++      if (line) lines.push(line)
++      lines.push(word.slice(0, width))
++      word = word.slice(width)
++      line = ''
++    }
++    if (!line) line = word
++    else if (line.length + 1 + word.length <= width) line += ` ${word}`
++    else {
++      lines.push(line)
++      line = word
++    }
++  }
++  if (line) lines.push(line)
++  return lines
++}
++
++/** An order's collection slip, as lines of plain text for the counter printer, each within the paper's width. */
+ function formatSlip(order) {
++  const width = columns()
++  const center = (text) => ' '.repeat(Math.max(0, Math.floor((width - text.length) / 2))) + text
++  // A long name wraps under itself; its price ends its first line, at the right edge.
++  const row = (left, right) => {
++    const indent = left.match(/^\d+ x /)?.[0].length ?? 0
++    const [first, ...rest] = wrap(left, width - right.length - 1)
++    const more = wrap(rest.join(' '), width - indent).map((line) => ' '.repeat(indent) + line)
++    return [first + ' '.repeat(width - first.length - right.length) + right, ...more]
++  }
+   const lines = [
+     center('CRUMB QUAY CAFE'),
+     center(`Collection #${order.number}`),
+-    `${order.customer.first_name}, ready ${order.pickup_at.slice(11, 16)}`,
+-    '-'.repeat(WIDTH),
+-    ...order.items.map((item) => row(`${item.qty} x ${item.name}`, money(item.qty * item.unit_price))),
+-    '-'.repeat(WIDTH),
+-    row('TOTAL', money(order.total)),
++    ...wrap(`${order.customer.first_name}, ready ${order.pickup_at.slice(11, 16)}`, width),
++    '-'.repeat(width),
++    ...order.items.flatMap((item) => row(`${item.qty} x ${item.name}`, money(item.qty * item.unit_price))),
++    '-'.repeat(width),
++    ...row('TOTAL', money(order.total)),
+   ]
+-  if (order.note) lines.push(`Note: ${order.note}`)
++  if (order.note) lines.push(...wrap(`Note: ${order.note}`, width))
+   return lines.join('\n')
+ }
+ 

@@ -168,9 +168,7 @@ describe.runIf(process.platform === 'win32')("the Claude and ChatGPT apps' sessi
         ])
         const local = { projectKind: 'local', projectId: 'P' }
         codex.state({ projectOrder: ['P'], assignments: { [p1]: local, [p2]: local } })
-        codex.name(p2, 'Fixture Named')
-        codex.name(r1, 'Twice')
-        codex.name(r3, 'Twice')
+        codex.names([[p2, 'Fixture Named'], [r1, 'Twice'], [r3, 'Twice']])
 
         mkdirSync(win32.dirname(chatGpt[0]), { recursive: true })
         writeFileSync(chatGpt[0], '')

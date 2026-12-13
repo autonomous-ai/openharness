@@ -3,7 +3,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
 import { fakeCore } from '../testing/fakeCore.js'
+import { answerAgentQuery } from './agentQueries.js'
 import { createDevicesLink, DEVICES_WAIT_MS, INBOX_CALL_MS, ROUTE_TASK_WAIT_MS, type DevicesState } from './devicesLink.js'
+import { createServiceLinks } from './serviceLinks.js'
 
 const STATE: DevicesState = {
   desk: ['a1'], foreground: true, swarms: null, unread: [], focus: { voice: null, form: null }, engines: ['claude'], commanders: false,
@@ -17,6 +19,20 @@ function link(answer: Record<string, unknown> = {}) {
   const devices = createDevicesLink({ core, notify: (frame) => { sent.push(frame); return true }, call, state: () => STATE, log })
   return { core, sent, call, log, devices, port: devices.port }
 }
+
+/** The devices' connections as the core's service links take them (core/serviceLinks.ts), each one told to [devices]. */
+function devicesConnections(devices: ReturnType<typeof link>['devices']) {
+  const token = 'a'.repeat(48)
+  const services = createServiceLinks({
+    token, owned: { devices: [] }, answer: () => ({}), log: vi.fn(),
+    notice: (_service, payload) => devices.notice(payload),
+    connected: () => devices.connected(),
+    disconnected: () => devices.disconnected(),
+  })
+  return () => services.accept('devices', token, { sendFrame: vi.fn(() => true) }, vi.fn())!
+}
+/** A connection's `dial_status` for the windows, as the devices' process tells it. */
+const saidStatus = (attached: boolean) => ({ type: 'service_notice', payload: { kind: 'sendLocal', frame: { type: 'dial_status', payload: { attached } } } })
 
 describe('what the core tells the devices', () => {
   it('carries a paneless agent\'s hook event as a notice of kind observed', () => {
@@ -202,6 +218,26 @@ describe('what the devices ask of the core', () => {
     expect(await devices.answer('nothing', {})).toEqual({ error: 'UNKNOWN_QUERY' })
     expect(await devices.answer('constructor', {})).toEqual({ error: 'UNKNOWN_QUERY' })
   })
+
+  it('answers a pane\'s agent as the shared query does: whose, a guest\'s, none, and a malformed ask refused', async () => {
+    const ofPane = vi.fn(async (pane: string) => (pane === '%7' ? { agentId: 'a1', guest: false } : pane === '%8' ? { agentId: 'kim', guest: true } : null))
+    const core = fakeCore({ agents: { ofPane } })
+    const devices = createDevicesLink({ core, notify: () => true, call: vi.fn(), state: () => STATE })
+    const asks: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+      [{ pane: '%7', ancestors: [4242, 1] }, { agentId: 'a1', guest: false }],
+      [{ pane: '%8', ancestors: [4343] }, { agentId: 'kim', guest: true }],
+      [{ pane: '%9', ancestors: [4242] }, { agentId: null }],
+      [{ pane: 7 }, { error: 'INVALID_REQUEST' }],
+    ]
+    for (const [payload, answer] of asks) {
+      expect(await devices.answer('agent_of_pane', payload)).toEqual(answer)
+      expect(await answerAgentQuery(core, 'agent_of_pane', payload)).toEqual(answer)
+    }
+    // Held to the parents the command sent: the link passes them on as they came.
+    expect(ofPane.mock.calls).toContainEqual(['%7', [4242, 1]])
+    expect(ofPane.mock.calls).toContainEqual(['%8', [4343]])
+    expect(ofPane.mock.calls).toContainEqual(['%9', [4242]])
+  })
 })
 
 describe('what the devices tell the core', () => {
@@ -239,6 +275,60 @@ describe('what the devices tell the core', () => {
     expect(core.clients.dialWatching).toHaveBeenLastCalledWith(false)
     devices.notice({ kind: 'dialWatching', watching: 'yes' })
     expect(core.clients.dialWatching).toHaveBeenLastCalledWith(false)
+  })
+
+  it('takes back the dial status its connection sent once that connection is gone, and only once', () => {
+    const { core, devices } = link()
+    devices.notice({ kind: 'sendLocal', frame: { type: 'dial_status', payload: { attached: true } } })
+    devices.disconnected()
+    expect(core.clients.sendLocal).toHaveBeenLastCalledWith({ type: 'dial_status', payload: { attached: false } })
+    devices.disconnected()
+    expect(vi.mocked(core.clients.sendLocal).mock.calls).toEqual([
+      [{ type: 'dial_status', payload: { attached: true } }],
+      [{ type: 'dial_status', payload: { attached: false } }],
+    ])
+  })
+
+  it('takes back no dial status for a connection that sent none', () => {
+    const { core, devices } = link()
+    devices.notice({ kind: 'sendLocal', frame: { type: 'dial_status', payload: { attached: true } } })
+    // A new connection, which has said nothing yet: the status was the old one's.
+    devices.connected()
+    devices.disconnected()
+    expect(core.clients.sendLocal).toHaveBeenCalledTimes(1)
+    const other = link()
+    other.devices.notice({ kind: 'sendLocal', frame: { type: 'dial_focus', payload: { agentId: 'a1' } } })
+    other.devices.notice({ kind: 'sendLocal', frame: { type: 'dial_status' } })
+    other.devices.disconnected()
+    expect(vi.mocked(other.core.clients.sendLocal).mock.calls).toEqual([[{ type: 'dial_focus', payload: { agentId: 'a1' } }]])
+  })
+
+  it('takes back no dial status when a restarted process replaces the one that sent it', () => {
+    const { core, devices } = link()
+    const connect = devicesConnections(devices)
+    const first = connect()
+    first.receive(saidStatus(true))
+    const second = connect()
+    first.closed()
+    second.closed()
+    expect(vi.mocked(core.clients.sendLocal).mock.calls).toEqual([[{ type: 'dial_status', payload: { attached: true } }]])
+  })
+
+  it('keeps the status a restarted process said through the end of the one it replaced, and takes back its own', () => {
+    const { core, devices } = link()
+    const connect = devicesConnections(devices)
+    const statuses = () => vi.mocked(core.clients.sendLocal).mock.calls.map(([frame]) => frame.payload)
+    const first = connect()
+    first.receive(saidStatus(true))
+    // The restart overlaps: the new process connects and says its status before the old one's socket has closed.
+    const second = connect()
+    second.receive(saidStatus(true))
+    // The old one's last words are not heard, and its end takes back nothing of the new one's.
+    first.receive(saidStatus(false))
+    first.closed()
+    expect(statuses()).toEqual([{ attached: true }, { attached: true }])
+    second.closed()
+    expect(statuses()).toEqual([{ attached: true }, { attached: true }, { attached: false }])
   })
 
   it('logs what it does not hear, by kind, and to the console by default', () => {

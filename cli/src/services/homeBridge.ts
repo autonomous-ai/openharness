@@ -9,11 +9,11 @@
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, rmSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DEFAULT_TIMEOUT_MS, openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
 import { env } from '../config/env.js'
 import { harnessPath, harnessRoot, harnessRoots, legacyHarnessHome, thisComputer } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 import type { CoreApi, ServiceRequests } from '../core/api.js'
 import { bootId, BRIDGE_FILE, readBridge, removeBridge, serveOldPaths, type Served } from '../homeMove/bridge.js'
 import { oldUsers, procRows, type ProcRow } from '../homeMove/oldUsers.js'
@@ -127,7 +127,7 @@ export function startHomeBridgeInCore(core: CoreApi, given: Partial<HomeBridgeDe
 
 export function startHomeBridge(core: CoreApi, given: Partial<HomeBridgeDeps> = {}): { stop(): void; connected(): void } {
   const deps: HomeBridgeDeps = {
-    platform: process.platform, home: homedir(), environment: process.env, socket: unixSocketPath(core.dataDir, env.PORT),
+    platform: process.platform, home: accountHome(), environment: process.env, socket: unixSocketPath(core.dataDir, env.PORT),
     // The master's PATH, this process's, may hold no tmux: it runs the one the core finds, so the core's server.
     master: process.ppid, bootId, rows: procRows, tmuxAt: tmuxFinder(), tmux: listPanes, setupsPending: pendingSetups, askForStore,
     log: console.log, ...given,

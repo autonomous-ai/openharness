@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { inspectNativeLaunch } from './nativeLaunch.js'
 
 const fixture = vi.hoisted(() => ({ identity: '', calls: 0, stall: false, expireAtExit: false, expire: null as (() => void) | null, pipes: false, pipeCount: 0, root: '',
-  children: [] as import('node:child_process').ChildProcess[],
+  children: [] as import('node:child_process').ChildProcess[], closed: [] as Promise<void>[],
   help: 'stdout' as 'stdout' | 'stderr' | 'broken' }))
 vi.mock('./kit/launchExecutable.js', () => ({
   captureLaunchExecutable: async () => ({ state: 'ready',
@@ -49,6 +49,8 @@ vi.mock('node:child_process', async original => {
     }[fixture.help]
     const child = actual.execFile(process.execPath, ['-e', script], options, done)
     fixture.children.push(child)
+    // execFile adds its own close listener before it returns, so this one settles after the probe's slot is back (nativeLaunch.ts).
+    fixture.closed.push(new Promise(settle => child.once('close', () => settle())))
     // Same check-phase stall as e2e/stall.e2e.ts. Node's native timeout loses
     // unread output here even though the child already exited successfully.
     if (fixture.expireAtExit) child.once('exit', () => fixture.expire?.())
@@ -59,7 +61,7 @@ vi.mock('node:child_process', async original => {
 let installs = 0
 beforeEach(() => {
   fixture.identity = `install-${++installs}`; fixture.calls = 0; fixture.stall = false; fixture.expireAtExit = false; fixture.expire = null
-  fixture.pipes = false; fixture.pipeCount = 0; fixture.children = []; fixture.help = 'stdout'
+  fixture.pipes = false; fixture.pipeCount = 0; fixture.children = []; fixture.closed = []; fixture.help = 'stdout'
   fixture.root = mkdtempSync(join(tmpdir(), 'native-probe-'))
 })
 afterEach(async () => {
@@ -98,13 +100,17 @@ it('holds inherited output pipes within a bound and recovers probe capacity afte
   fixture.identity = 'held-8'
   const held = { ok: false, error: 'NATIVE_LAUNCH_HELD', unavailable: 'native', detail: 'Waiting to confirm the selected executable’s permission flags (/fixture/permission-engine).' }
   expect(await inspectNativeLaunch('claude')).toEqual(held)
+  // A core stall restarts every probe's deadline at once (patientExec.ts), so all eight answer in one turn: none of their
+  // slots is back yet when the test asks again.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600)
   let timer: ReturnType<typeof setTimeout> | undefined
   const answers = await Promise.race([Promise.all(pending), new Promise<'unsettled'>(done => { timer = setTimeout(() => done('unsettled'), 7000) })])
   clearTimeout(timer)
   expect(answers).toEqual(Array(8).fill(held))
   // Each native wrapper exited 0; the inherited pipes alone held its close.
   for (const child of fixture.children) { expect(child.exitCode).toBe(0); expect(child.killed).toBe(false) }
-  await new Promise<void>(done => setImmediate(done))
+  // A probe's slot comes back only as its child settles, after the held answer (nativeLaunch.ts): wait for all eight.
+  await Promise.all(fixture.closed)
   fixture.pipes = false
   // No answer is kept: the same install is asked again, and answers.
   fixture.identity = 'held-0'

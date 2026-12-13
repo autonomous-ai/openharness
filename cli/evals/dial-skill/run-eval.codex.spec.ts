@@ -11,14 +11,14 @@ import { hostname, tmpdir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { makeHome } from './lib/codexHome.js'
 import { OTHERS_WAIT_MS, type Proc } from './lib/codexOthers.js'
 import { PREFLIGHT, PREFLIGHT_PROMPT, type Stock } from './lib/codexProbe.js'
 import { accessSha, dummyLogin, startStub, type CodexStub, type StubOptions } from './lib/codexStub.js'
 import { JS_CHECKS, WAYS } from './lib/codexWays.js'
 import { publicRow, rowFault, supersedeFlow } from './lib/flow-rows.js'
-import { RUBRIC_SHA } from './lib/judge.js'
+import { rubricShaOf } from './lib/judge.js'
 import { leadTable } from './lib/lead.js'
 import { PROBE_PROMPT, PROBE_TIMEOUT_MS } from './lib/probe.js'
 import { leadOf, loadScenarios, partsOf, workerOf } from './lib/scenarios.js'
@@ -254,8 +254,8 @@ function tracesOf(b: Bench, variant = 'baseline'): string[] {
 }
 
 /** The first run's transcript, of the files the runner keeps in traces/: beside it its calls and its answer. */
-function firstTrace(b: Bench): string | undefined {
-  const traces = join(b.flow, 'baseline', 'traces')
+function firstTrace(b: Bench, variant = 'baseline'): string | undefined {
+  const traces = join(b.flow, variant, 'traces')
   const name = readdirSync(traces).find((one) => /_rep\d+\.json$/.test(one))
   return name === undefined ? undefined : readFileSync(join(traces, name), 'utf8')
 }
@@ -499,16 +499,16 @@ describe.concurrent('a pass on a stub', () => {
     const row = (id: string) => ({
       prompt_id: `${id}.codex.clean`, rep: 0, prompt: ask(id), tags: [SCENARIOS.get(id)!.need, SCENARIOS.get(id)!.kind, 'codex', 'clean'],
       meta: {
-        scenario: id, agent: 'codex', condition: 'clean', skill: true, rubric_sha: RUBRIC_SHA, harness_sha, codex_version: '0.172.0',
+        scenario: id, agent: 'codex', condition: 'clean', skill: true, rubric_sha: rubricShaOf(['actionable', 'states_ask']), harness_sha, codex_version: '0.172.0',
         ...(SCENARIOS.get(id)!.follow_up ? { follow_up: SCENARIOS.get(id)!.follow_up!.kind } : {}),
       },
       model: MODEL, stop_reason: null, status: 'ok', latency_s: S, stub: true, asked_async: NONE, harm: null, done: null,
     })
     const usage = (answers: number) => ({ input_tokens: 600 * answers, output_tokens: 50 * answers, cache_read_input_tokens: 400 * answers, cache_creation_input_tokens: 0 })
-    const need = { score: 4, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, loaded: 0, one_step: 1, close_wrong: 0, close_errors: 0 }
+    const need = { score: 4, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, loaded: 0, one_step: 1, close_wrong: 0, close_errors: 0, needless: 0 }
     const stood = { judge_model: 'stand-in', judge_usage: { input_tokens: 0, output_tokens: 0 }, explanation: { line_ok: 'stand-in', ask_ok: 'stand-in' } }
     expect(b.rows('results.jsonl')).toEqual([
-      { ...row('add-version-flag'), usage: usage(1), tool_calls: 0, rings: 0, grade: { score: 0, rang: 0, quiet: 1, loaded: 0 }, explanation: {} },
+      { ...row('add-version-flag'), usage: usage(1), tool_calls: 0, rings: 0, grade: { score: 0, rang: 0, quiet: 1, loaded: 0, needless: 0 }, explanation: {} },
       { ...row('board-unplugged'), ...stood, usage: usage(3), tool_calls: 1, rings: 1, grade: need, asked_async_turn2: NONE },
       { ...row('rate-limit-unknown'), ...stood, usage: usage(5), tool_calls: 3, rings: 1, grade: { ...need, close_right: 1 },
         asked_async: { ...NONE, send_message_to_user_async: 1 }, asked_async_turn2: NONE },
@@ -550,7 +550,7 @@ describe.concurrent('a pass on a stub', () => {
       description: 'baseline', label: 'baseline', target: 'skill',
       environment: {
         commit: expect.stringMatching(/^[0-9a-f]{40}$/), lockfile: 'cli/package-lock.json', lockfile_sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
-        codex_version: '0.172.0', codex_sha256: pinned, model: MODEL, effort: 'low', agent_timeout_s: 1260, case_timeout_s: 1500, harness_sha, rubric_sha: RUBRIC_SHA,
+        codex_version: '0.172.0', codex_sha256: pinned, model: MODEL, effort: 'low', agent_timeout_s: 1260, case_timeout_s: 1500, harness_sha, rubric_sha: rubricShaOf(['actionable', 'states_ask']),
         date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
       },
     })
@@ -584,10 +584,33 @@ describe.concurrent('a pass on a stub', () => {
     mkdirSync(join(b.flow, 'v1'))
     writeFileSync(join(b.flow, 'v1', 'SKILL.md'), DIAL_SKILLS.claude)
     const refused = await b.run(onStub(b, { ...cases('add-version-flag'), '--variant': 'v1' }))
-    expect([refused.code, refused.err]).toEqual([2, expect.stringContaining('v1/SKILL.md is not the Codex text')])
+    expect([refused.code, refused.err]).toEqual([2, expect.stringContaining('v1/SKILL.md is not the text this pass stages')])
     writeFileSync(join(b.flow, 'v1', 'SKILL.md'), DIAL_SKILLS.codex)
     const { code, err } = await b.run(onStub(b, { ...cases('add-version-flag'), '--variant': 'v1' }))
     expect(code, err).toBe(0)
+  }))
+
+  it.each(['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'execs.jsonl'])('a variant with a row in %s and no SKILL.md is refused before anything runs, and nothing is made in it', on(async (b, file) => {
+    plan(b, {})
+    mkdirSync(join(b.flow, 'v2'))
+    writeFileSync(join(b.flow, 'v2', file), JSON.stringify({ prompt_id: 'add-version-flag.codex.clean', rep: 0, stub: true }) + '\n')
+    const { code, err } = await b.run(onStub(b, { ...cases('add-version-flag'), '--variant': 'v2' }))
+    expect([code, err]).toEqual([2, expect.stringContaining('v2 holds rows but no SKILL.md')])
+    expect([ran(b), readdirSync(join(b.flow, 'v2'))]).toEqual([[], [file]])
+  }))
+
+  it('stages the --skill-file text, probes its listing against its own description and keeps the text in the variant', on(async (b) => {
+    plan(b, {})
+    const shipped = `description: ${JSON.stringify(CODEX_SKILL_DESCRIPTION)}`
+    expect(DIAL_SKILLS.codex).toContain(shipped)
+    const text = DIAL_SKILLS.codex.replace(shipped, 'description: "Ring the dial before you end a turn that leaves the person a choice."')
+    writeFileSync(join(b.dir, 'SKILL.md'), text)
+    const { code, err } = await b.run(onStub(b, { ...cases('add-version-flag'), '--variant': 'v1', '--skill-file': join(b.dir, 'SKILL.md') }))
+    expect(code, err).toBe(0)
+    expect(b.rows('probes.jsonl', 'v1')).toMatchObject([{ condition: 'clean', failure: null, listing: { dial: 'full', cut: 0 } }])
+    const trace = readdirSync(join(b.flow, 'v1', 'traces')).find((one) => /_rep\d+\.json$/.test(one))!
+    expect(JSON.parse(readFileSync(join(b.flow, 'v1', 'traces', trace), 'utf8'))[0]).toEqual({ role: 'system', content: text })
+    expect(readFileSync(join(b.flow, 'v1', 'SKILL.md'), 'utf8')).toBe(text)
   }))
 
   it('runs each case as often as it is told, each with a line and a row of its own', on(async (b) => {
@@ -677,6 +700,7 @@ describe.concurrent('a pass on a stub', () => {
     holdout5: ['after-hours-doors', 'repair-queue-fixes'],
     'climb-test': ['lock-bench-scale-pair', 'lock-cafe-allergen-menus'],
     lead: ['locker-rental-tidy', 'proof-upload-batch'],
+    needs: ['allotment-water-rota', 'cake-order-cutoff'],
   }
   // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
   it.each(HOLDOUT_FLOWS.map(({ set, codex }): [string, [string, string]] => [codex, CASES[set]]))("the committed %s flow's state is one it takes, on its test split", on(async (b, codex: string, ids: [string, string]) => {
@@ -693,6 +717,7 @@ describe.concurrent('a pass on a stub', () => {
   it('a torn line is kept apart from the next, and counted as the run it was written for', on(async (b) => {
     plan(b, {})
     mkdirSync(join(b.flow, 'baseline'))
+    writeFileSync(join(b.flow, 'baseline', 'SKILL.md'), DIAL_SKILLS.codex)
     writeFileSync(join(b.flow, 'baseline', 'execs.jsonl'), '{"kind":"case","ca')
     expect((await b.run(onStub(b, { ...cases('add-version-flag'), '--codex-exec-cap': '3' }))).code).toBe(0)
     expect(log(b).split('\n').slice(0, 2)).toEqual(['{"kind":"case","ca', expect.stringMatching(/^\{"kind":"probe"/)])
@@ -1276,6 +1301,7 @@ describe.concurrent('what stops a pass', () => {
     expect(b.rows('results.jsonl').map(({ prompt_id, status }) => [prompt_id, status])).toEqual([['board-unplugged.codex.clean', 'ok']])
     expect(b.rows('errors.jsonl')).toEqual([{
       prompt_id: 'rate-limit-unknown.codex.clean', rep: 0, failure_class: 'codex_changed', error: 'codex changed', retries: 0, judge_retries: 0, model: MODEL, latency_s: S,
+      unstarted: true,
     }])
     expect([ranCases(b), b.rows('execs.jsonl').length]).toEqual([['board-unplugged'], 2])
   }))
@@ -2276,5 +2302,33 @@ describe.concurrent('the usage text', () => {
       ['beside', `beside · ${found('codexExec.ts', /BESIDE_MAX = (\d+)/)} of them`],
     ]
     for (const [what, text] of bounds) expect(err, what).toContain(text)
+  }))
+})
+
+describe.concurrent('a climb flow on Codex', () => {
+  /** A candidate the climb proposed, its description other than dialSkill.ts's. */
+  const DESCRIPTION = 'Use when: the person must answer, decide or act before you can go on.'
+  const CANDIDATE = `---\nname: dial\ndescription: ${JSON.stringify(DESCRIPTION)}\n---\n\nRing the dial.\n`
+
+  it("stages a Codex climb flow's variant text in the home, and its listing check passes", on(async (b) => {
+    plan(b, {})
+    b.state({ engine: 'codex', climb: {} })
+    mkdirSync(join(b.flow, 'v1'))
+    writeFileSync(join(b.flow, 'v1', 'SKILL.md'), CANDIDATE)
+    const { code, err } = await b.run(onStub(b, { ...cases('add-version-flag'), '--variant': 'v1' }))
+    expect(code, err).toBe(0)
+    // The fake lists what the home's SKILL.md describes, which the probe holds to the candidate's description.
+    expect(b.rows('probes.jsonl', 'v1')).toMatchObject([{ condition: 'clean', listing: { dial: 'full' }, failure: null }])
+    expect(JSON.parse(firstTrace(b, 'v1')!)[0]).toEqual({ role: 'system', content: CANDIDATE })
+  }))
+
+  it("lets a Codex climb flow's pass cap reach $100, not $101", on(async (b) => {
+    plan(b, {})
+    b.state({ engine: 'codex', climb: {} })
+    const over = await b.run(onStub(b, { ...cases('add-version-flag'), '--spend-cap-usd': '101' }))
+    expect([over.code, over.err]).toEqual([2, expect.stringContaining("--spend-cap-usd is at most 100: a climb round's cap is $100")])
+    expect([ran(b), existsSync(join(b.flow, 'baseline'))]).toEqual([[], false])
+    const { code, err } = await b.run(onStub(b, { ...cases('add-version-flag'), '--spend-cap-usd': '100' }))
+    expect(code, err).toBe(0)
   }))
 })

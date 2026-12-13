@@ -1467,8 +1467,8 @@ class SwarmSearchController extends ChangeNotifier {
       : action(row);
 
   String get unavailableMessage => !adding && selected != null
-      ? selected!.isGroup && selected!.members.length > AppNotifier.maxPanes
-            ? 'Open up to ${AppNotifier.maxPanes} harnesses at once'
+      ? selected!.isGroup && selected!.members.length > app.harnessRoom(null)
+            ? 'Open up to ${app.harnessRoom(null)} harnesses at once'
             : 'No room to open this ${selected!.isSwarm || selected!.isGroup ? 'group' : 'harness'}'
       : split != null && !app.isPaneSplitCurrent(split!)
       ? 'The layout changed. Split the pane again.'

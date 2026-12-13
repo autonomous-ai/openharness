@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveEvent } from '../../lib/normalize.js'
-import { builtinSqlite, closeSqliteHandles, type DatabaseLike } from '../../lib/sqliteBuiltin.js'
+import { closeSqliteHandles, type DatabaseLike } from '../../lib/sqliteBuiltin.js'
+import { fixtureStore } from '../../testing/fixtureStore.js'
 import { OpenclawLive } from './live.js'
 
 const FIXTURES = join(import.meta.dirname, '__fixtures__')
@@ -26,10 +27,8 @@ afterEach(() => {
 /** A store holding a recorded scenario; with none, the schema alone, as before the Gateway wrote any session. */
 function store(scenario?: string): { path: string; db: DatabaseLike } {
   const path = join(dir, `${scenario ?? 'empty'}.sqlite`)
-  const db = new (builtinSqlite()!)(path, { readOnly: false })
+  const db = fixtureStore(path, fixture('schema'), ...scenario ? [fixture(scenario)] : [])
   open.push(db)
-  db.exec(fixture('schema'))
-  if (scenario) db.exec(fixture(scenario))
   return { path, db }
 }
 const windowOf = (db: DatabaseLike, key: string): string =>

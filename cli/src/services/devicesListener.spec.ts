@@ -14,7 +14,7 @@ import { newPipeNonce, PIPE_AUTH_HEADER, PIPE_PROOF_HEADER, pipeAuthValue, pipeP
 import {
   ATTACH_MAX_BYTES, ATTACH_PER_SECOND, attachHandler, DIAL_MAX_BYTES, DIAL_NAME_MAX, DIAL_PER_SECOND, dialStream, FRONT_MAX_BYTES, FRONT_PER_SECOND,
   frontHandler, LISTENER_DROPPED_PER_SECOND, LISTENER_MAX_CONNECTIONS, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES,
-  NOTICE_PER_SECOND, noticeDoneHandler, noticeHandler, noticeListHandler, NOTIFY_MAX_BYTES, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, nudgeHandler, type NudgeAsk,
+  NOTICE_PER_SECOND, noticeDoneHandler, noticeHandler, noticeListHandler, NOTIFY_MAX_BYTES, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, nudgeHandler, type NudgeAnswer, type NudgeAsk,
   NOTIFY_PER_SECOND, notifyHandler, openDevicesListener, ORCA_FRONT_MAX_BYTES, ORCA_FRONT_MAX_TERMINALS, ORCA_FRONT_MAX_WORKSPACE, ORCA_FRONT_PER_SECOND, orcaFrontHandler,
   REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, tabHandler, THREAD_MAX_BYTES, THREAD_PER_SECOND, threadHandler,
   TABS_MAX_BYTES, TABS_PER_SECOND, tabsStream, WRITES_PENDING, WROTE_MAX_BYTES, WROTE_PER_SECOND,
@@ -26,6 +26,8 @@ import { noticeCaller } from '../devices/notice.js'
 import { askDevices } from '../devices/listenerClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import type { NotifyMode } from '../cable/notifyMode.js'
+import { VSCODE_WINDOWS } from '../cable/hosts/vscodeTerminals.js'
+import { EYE_ASK_STREAMS } from '../cable/eye/eyeWire.js'
 
 const dirs: string[] = []
 const listeners: DevicesListener[] = []
@@ -729,7 +731,7 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       expect(head).toMatch(/\r\nConnection: close\r\n/)
     })
 
-    it('a stream outlives the 2 s deadline, and still counts as one of the 16', async () => {
+    it('a stream outlives the 2 s deadline, and leaves the 16 for messages beside it', async () => {
       const live = streamHandler()
       const { path } = await open({ front: frontHandler(() => {}), live: live.handler })
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -744,10 +746,10 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       expect(await client.got(2)).toEqual(['{"n":1}', '{"n":2}'])
 
       // Silent, so only the faked deadline could free their slots: a kept-alive answer's real 2 s timer would.
-      const fifteen = Array.from({ length: LISTENER_MAX_CONNECTIONS - 1 }, () => bare(path, ''))
-      await Promise.all(fifteen.map(({ socket }) => new Promise((connected) => socket.once('connect', connected))))
+      const sixteen = Array.from({ length: LISTENER_MAX_CONNECTIONS }, () => bare(path, ''))
+      await Promise.all(sixteen.map(({ socket }) => new Promise((connected) => socket.once('connect', connected))))
       expect(await bare(path, '').read).toBe('')
-      for (const { socket } of fifteen) expect(socket.destroyed).toBe(false)
+      for (const { socket } of sixteen) expect(socket.destroyed).toBe(false)
       expect(stream!.ended.aborted).toBe(false)
     })
 
@@ -982,6 +984,85 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       expect(reasons()).toEqual(['gone', 'gone', 'gone', 'stalled', 'replaced', 'closed'])
     })
 
+    it('finish writes the last line after an undrained one, ends the response, and ends the stream \'finished\'', async () => {
+      const live = streamHandler()
+      const { path } = await open({ live: live.handler })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const stopped = bare(path, post(LIVE))
+      stopped.socket.pause()
+      await live.handed(1)
+      const [stream] = live.opened
+      expect(stream!.write(UNDRAINABLE)).toBe(true)
+      stream!.finish({ done: true })
+      // The last line waits behind the undrained one: the stream is not over until its connection has taken it.
+      expect(stream!.ended.aborted).toBe(false)
+      stopped.socket.resume()
+      const read = await stopped.read
+      expect(stream!.ended.reason).toBe('finished')
+      // The last line, then the end of the chunked body: the response ended, not cut.
+      expect(read.endsWith('{"done":true}\n\r\n0\r\n\r\n')).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('a client gone before the last line is taken ends it \'gone\'', async () => {
+      const live = streamHandler()
+      const { path } = await open({ live: live.handler })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const stopped = bare(path, post(LIVE))
+      stopped.socket.pause()
+      await live.handed(1)
+      const [stream] = live.opened
+      stream!.finish(UNDRAINABLE)
+      stopped.socket.destroy()
+      await endOf(stream!)
+      await stopped.read
+      expect(stream!.ended.reason).toBe('gone')
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('a last line not read in 2 s ends it \'stalled\' and closes its connection', async () => {
+      const live = streamHandler()
+      const { path } = await open({ live: live.handler })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const stopped = bare(path, post(LIVE))
+      stopped.socket.pause()
+      await live.handed(1)
+      const [stream] = live.opened
+      stream!.finish(UNDRAINABLE)
+      vi.advanceTimersByTime(1_999)
+      expect(stream!.ended.aborted).toBe(false)
+      vi.advanceTimersByTime(1)
+      expect(stream!.ended.reason).toBe('stalled')
+      stopped.socket.resume()
+      await stopped.read
+      expect(stream!.ended.reason).toBe('stalled')
+    })
+
+    it('write is false after finish, and a second finish writes nothing', async () => {
+      let runs = 0
+      const live = streamHandler((message, stream) => {
+        if (!message.early) return
+        // Inside open: the last line goes once the stream has opened, and the stream is never writable.
+        stream.onWritable(() => { runs++ })
+        stream.finish({ only: true })
+      })
+      const { path } = await open({ live: live.handler })
+      const client = await asked(path, LIVE)
+      const [stream] = live.opened
+      stream!.finish({ n: 1 })
+      expect(stream!.write({ n: 2 })).toBe(false)
+      stream!.finish({ n: 3 })
+      await Promise.all([client.closed, endOf(stream!)])
+      expect(client.lines()).toEqual(['{"n":1}'])
+      expect(stream!.ended.reason).toBe('finished')
+
+      const early = await asked(path, '{"type":"live","early":true}')
+      await Promise.all([early.closed, endOf(live.opened[1]!)])
+      expect(early.lines()).toEqual(['{"only":true}'])
+      expect(live.opened[1]!.ended.reason).toBe('finished')
+      expect(runs).toBe(0)
+    })
+
     it('a stream whose open refused or threw is aborted as closed', async () => {
       let runs = 0
       const live = streamHandler((message, stream) => {
@@ -1079,6 +1160,19 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       expect(await d.got(1)).toEqual(['{"n":1}'])
     })
 
+    it('a finished keyed stream frees its key: a new key past the limit opens', async () => {
+      const opened: Array<{ key: string; stream: ListenerStream }> = []
+      const { path } = await open({ win: keyed(opened) })
+      const clients: Asked[] = []
+      for (const k of ['a', 'b', 'c']) clients.push(await asked(path, win(k)))
+      opened[1]!.stream.finish({ bye: true })
+      await Promise.all([clients[1]!.closed, endOf(opened[1]!.stream)])
+      expect(clients[1]!.lines()).toEqual(['{"bye":true}'])
+      const d = await asked(path, win('d'))
+      expect(d.status).toBe(200)
+      expect(reasons(opened)).toEqual([['a', undefined], ['b', 'finished'], ['c', undefined], ['d', undefined]])
+    })
+
     it('a message with no key is 400 and counted refused, and nothing is opened', async () => {
       const opened: Array<{ key: string; stream: ListenerStream }> = []
       const { path, lines } = await open({ win: keyed(opened) })
@@ -1144,25 +1238,32 @@ describe.skipIf(process.platform === 'win32')('the devices listener', () => {
       expect(reasons(opened)).toEqual([['a', 'closed'], ['b', 'closed'], ['c', 'closed']])
     })
 
-    it('eight keyed streams and the two unkeyed ones leave six connections for messages', async () => {
+    it('every stream type held to its limit leaves the 16 for messages: each gets its notice answered', async () => {
       const opened: Array<{ key: string; stream: ListenerStream }> = []
-      const live = streamHandler()
-      const other = streamHandler()
-      const { path } = await open({ win: keyed(opened, 8), live: live.handler, other: other.handler })
+      const tabs = streamHandler()
+      const dial = streamHandler()
+      const notified: NoticeAsk[] = []
+      const { path } = await open({
+        tabs: tabs.handler, dial: dial.handler, vscode: keyed(opened, VSCODE_WINDOWS), eyeAsk: keyed(opened, EYE_ASK_STREAMS),
+        notice: noticeHandler((ask) => { notified.push(ask); return { result: 'shown' } }),
+      })
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      for (let n = 0; n < 8; n++) await asked(path, win(`w${n}`))
-      await asked(path, LIVE)
-      await asked(path, '{"type":"other"}')
-      const streams = [...opened.map(({ stream }) => stream), ...live.opened, ...other.opened]
-      expect(streams.map(({ ended }) => ended.aborted)).toEqual(Array(10).fill(false))
+      await asked(path, TABS)
+      await asked(path, '{"type":"dial"}')
+      for (let n = 0; n < VSCODE_WINDOWS; n++) await asked(path, JSON.stringify({ type: 'vscode', k: `w${n}` }))
+      for (let n = 0; n < EYE_ASK_STREAMS; n++) await asked(path, JSON.stringify({ type: 'eyeAsk', k: `e${n}` }))
+      const streams = [...tabs.opened, ...dial.opened, ...opened.map(({ stream }) => stream)]
+      expect(streams).toHaveLength(2 + VSCODE_WINDOWS + EYE_ASK_STREAMS)
+      expect(streams.every(({ ended }) => !ended.aborted)).toBe(true)
 
-      // Silent, so only the faked deadline could free their slots: a kept-alive answer's real 2 s timer would.
-      const six = Array.from({ length: LISTENER_MAX_CONNECTIONS - 10 }, () => bare(path, ''))
-      expect(six).toHaveLength(6)
-      await Promise.all(six.map(({ socket }) => new Promise((connected) => socket.once('connect', connected))))
+      // Kept alive, so only the faked deadline could free their slots.
+      const senders = Array.from({ length: LISTENER_MAX_CONNECTIONS }, () => connection(path))
+      const answers = await Promise.all(senders.map((sender) => sender.send(JSON.stringify({ type: 'notice', text: 'Connect the VPN' }))))
+      expect(answers.map(({ status, body }) => [status, body])).toEqual(Array(LISTENER_MAX_CONNECTIONS).fill([200, '{"result":"shown"}']))
+      expect(notified).toHaveLength(LISTENER_MAX_CONNECTIONS)
+      // Still bounded: one more at once is closed.
       expect(await bare(path, '').read).toBe('')
-      for (const { socket } of six) expect(socket.destroyed).toBe(false)
-      expect(streams.map(({ ended }) => ended.aborted)).toEqual(Array(10).fill(false))
+      expect(streams.every(({ ended }) => !ended.aborted)).toBe(true)
     })
   })
 
@@ -1702,6 +1803,7 @@ describe('tabs', () => {
           return true
         },
         onWritable: (listener) => { run = listener },
+        finish: () => {},
         ended: ended.signal,
       }
       const drain = (): void => {
@@ -1984,6 +2086,7 @@ describe('tabs', () => {
           return true
         },
         onWritable: () => {},
+        finish: () => {},
         ended: new AbortController().signal,
       })
       expect(tabs.select(ITERM, false)).toBe(true)
@@ -2105,6 +2208,7 @@ describe('the dial stream', () => {
     const stream: ListenerStream = {
       write: (line) => { lines.push(line); return true },
       onWritable: (listener) => { run = listener },
+      finish: () => {},
       ended: ended.signal,
     }
     return { stream, lines, writable: () => run(), end: (reason: StreamEnd) => ended.abort(reason) }
@@ -2796,7 +2900,7 @@ describe('nudge', () => {
   const nudge = (fields: Record<string, unknown>): Record<string, unknown> => ({ type: 'nudge', ...fields })
 
   it('nudge refuses a message the hook did not send', () => {
-    const decide = vi.fn(() => true)
+    const decide = vi.fn((): NudgeAnswer => ({ nudge: true }))
     const handler = nudgeHandler(decide)
     const bad: Record<string, unknown>[] = [
       { sessionId: 's-1', ask: true }, { engine: 'cursor', sessionId: 's-1', ask: true }, { engine: 7, sessionId: 's-1', ask: true },
@@ -2804,39 +2908,60 @@ describe('nudge', () => {
       { engine: 'claude', sessionId: 'a'.repeat(129), ask: true }, { engine: 'claude', sessionId: '', ask: true },
       { engine: 'claude', sessionId: 's-1' }, { engine: 'claude', sessionId: 's-1', ask: 'true' },
       { engine: 'claude', sessionId: 's-1', ask: 1 }, { engine: 'claude', sessionId: 's-1', ask: null },
+      { engine: 'claude', sessionId: 's-1', ask: false, again: 'true' }, { engine: 'claude', sessionId: 's-1', ask: false, again: 1 },
+      { engine: 'claude', sessionId: 's-1', ask: false, again: null },
     ]
     for (const fields of bad) expect(handler.handle(nudge(fields), gone), JSON.stringify(fields)).toBe(REFUSED)
     expect(decide).not.toHaveBeenCalled()
   })
 
-  it('nudge hands on the three fields and answers what the devices say', () => {
+  it('nudge hands on the four fields and answers what the devices say', () => {
     const asks: NudgeAsk[] = []
-    let answer = true
+    let answer: NudgeAnswer = { nudge: true }
     const handler = nudgeHandler((ask) => { asks.push(ask); return answer })
-    expect(handler.handle(nudge({ engine: 'codex', sessionId: 's-1', ask: true, extra: 1 }), gone)).toStrictEqual({ nudge: true })
-    answer = false
-    expect(handler.handle(nudge({ engine: 'codex', sessionId: 's-1', ask: false }), gone)).toStrictEqual({ nudge: false })
+    expect(handler.handle(nudge({ engine: 'codex', sessionId: 's-1', ask: true, again: false, extra: 1 }), gone)).toStrictEqual({ nudge: true })
+    answer = { nudge: false }
+    expect(handler.handle(nudge({ engine: 'codex', sessionId: 's-1', ask: false, again: true }), gone)).toStrictEqual({ nudge: false })
     expect(asks).toStrictEqual([
-      { engine: 'codex', sessionId: 's-1', ask: true },
-      { engine: 'codex', sessionId: 's-1', ask: false },
+      { engine: 'codex', sessionId: 's-1', ask: true, again: false },
+      { engine: 'codex', sessionId: 's-1', ask: false, again: true },
+    ])
+  })
+
+  // A hook older than the reminder sends no `again`: handed on absent, the devices tell it from today's hook, which reads
+  // the cards.
+  it('nudge takes again, hands it on absent when absent, refuses a non-boolean, and answers cards when given', () => {
+    const asks: NudgeAsk[] = []
+    const cards = [{ id: 'a1b2c3d4', head: 'Waiting · Approve the deploy?' }, { id: '0f0f0f0f', head: 'Run the iOS smoke test' }]
+    let answer: NudgeAnswer = { nudge: false, cards }
+    const handler = nudgeHandler((ask) => { asks.push(ask); return answer })
+    expect(handler.handle(nudge({ engine: 'claude', sessionId: 's-1', ask: false }), gone)).toStrictEqual({ nudge: false, cards })
+    answer = { nudge: true, cards }
+    expect(handler.handle(nudge({ engine: 'claude', sessionId: 's-1', ask: true, again: false }), gone)).toStrictEqual({ nudge: true, cards })
+    expect(handler.handle(nudge({ engine: 'claude', sessionId: 's-1', ask: false, again: 'yes' }), gone)).toBe(REFUSED)
+    expect(asks).toStrictEqual([
+      { engine: 'claude', sessionId: 's-1', ask: false, again: undefined },
+      { engine: 'claude', sessionId: 's-1', ask: true, again: false },
     ])
   })
 
   it('the nudge handler is its two limits and handle; the longest nudge fits', () => {
-    const handler = nudgeHandler(() => false)
+    const handler = nudgeHandler(() => ({ nudge: false }))
     expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
     expect(handler).toMatchObject({ maxBytes: NUDGE_MAX_BYTES, perSecond: NUDGE_PER_SECOND })
     expect([NUDGE_MAX_BYTES, NUDGE_PER_SECOND]).toEqual([256, 1])
-    const longest = nudge({ engine: 'claude', sessionId: 'a'.repeat(128), ask: false })
+    const longest = nudge({ engine: 'claude', sessionId: 'a'.repeat(128), ask: false, again: false })
     expect(handler.handle(longest, gone)).toStrictEqual({ nudge: false })
     expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(NUDGE_MAX_BYTES)
   })
 
   describe.skipIf(process.platform === 'win32')('on a real listener', () => {
-    it('askDevices with a nudge gets the answer', async () => {
+    it('askDevices with a nudge gets the answer, its cards too', async () => {
       const dir = shortDir()
-      await open({ nudge: nudgeHandler(() => true) }, { path: devicesListenerPath(dir)! })
-      expect(await askDevices(dir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true })).toStrictEqual({ nudge: true })
+      const cards = [{ id: 'a1b2c3d4', head: 'Run the iOS smoke test' }]
+      await open({ nudge: nudgeHandler(({ again }) => again ? { nudge: false } : { nudge: true, cards }) }, { path: devicesListenerPath(dir)! })
+      expect(await askDevices(dir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true, again: false })).toStrictEqual({ nudge: true, cards })
+      expect(await askDevices(dir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: false, again: true })).toStrictEqual({ nudge: false })
     })
   })
 })

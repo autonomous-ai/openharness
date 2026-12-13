@@ -12,6 +12,10 @@ use crate::types::{
 /// The menu reads the account and the CLI's version again at most this often.
 const READ_EVERY_SECS: u64 = 60;
 
+/// Account reads in a round while the account is unknown: a CLI's first cold start can outlast a read's deadline, and
+/// an unknown account offers no sign-in.
+const ACCOUNT_TRIES: u32 = 4;
+
 /// The app asks for its own update at most this often: as often as the CLI's updater.
 const CHECK_EVERY_SECS: u64 = 60;
 
@@ -42,6 +46,12 @@ pub struct App {
     /// The last time an event told, for the keep-alive.
     now: u64,
     last_read: u64,
+    /// Account reads that have not answered: an empty answer asks again only when none runs, so runs never pile.
+    reading: u32,
+    /// Account reads in this round, the first included.
+    tries: u32,
+    /// An empty answer left the account unknown: the next tick asks again.
+    ask_again: bool,
     /// The app started the daemon: its first status line reads the account again, at once, as a read made while it
     /// was down may have needed it.
     read_when_up: bool,
@@ -98,6 +108,9 @@ impl App {
             awaiting_account: false,
             now,
             last_read: now,
+            reading: 0,
+            tries: 0,
+            ask_again: false,
             read_when_up: false,
             desktop_running: false,
             checked_at: None,
@@ -171,6 +184,11 @@ impl App {
                     CliState::Removed | CliState::InstallFailed => effects.push(Effect::FindCli),
                     CliState::Installing => {}
                 }
+                // A sign-in that finished meanwhile knows the account: no retry then.
+                let unknown = self.state.cli == CliState::Found && self.state.signed_in.is_none();
+                if std::mem::take(&mut self.ask_again) && unknown {
+                    self.ask(effects);
+                }
                 self.desktop_running = desktop_running;
                 // abs_diff: a clock set back checks too.
                 let due = self.checked_at.is_none_or(|at| now.abs_diff(at) >= CHECK_EVERY_SECS);
@@ -202,6 +220,8 @@ impl App {
                 self.state.signed_in = None;
                 self.state.cli_version = None;
                 self.awaiting_account = false;
+                self.reading = 0;
+                self.ask_again = false;
                 if self.window.is_some() {
                     self.show(None, effects);
                 }
@@ -250,10 +270,16 @@ impl App {
                     self.show(Some(screen_at(Screen::Install, Phase::Failed, lines)), effects);
                 }
             }
-            // A read that failed keeps the last answer.
+            // A read that failed keeps the last answer. Only a real answer chooses the first screen: unknown is not
+            // signed out.
             Event::Auth(answer) if self.state.cli == CliState::Found => {
-                self.state.signed_in = answer.or(self.state.signed_in);
-                self.first_screen(effects);
+                self.reading = self.reading.saturating_sub(1);
+                if answer.is_some() {
+                    self.state.signed_in = answer;
+                    self.first_screen(effects);
+                } else if self.state.signed_in.is_none() && self.reading == 0 {
+                    self.no_answer(effects);
+                }
             }
             Event::CliVersion(version) if self.state.cli == CliState::Found => {
                 self.state.cli_version = version.or(self.state.cli_version.take());
@@ -285,6 +311,11 @@ impl App {
                 MenuAction::Voice(lang) => {
                     effects.push(Effect::SetVoice(lang));
                     // As Sound's: the check moves when the watch's next line says the language was saved.
+                    effects.push(Effect::Menu(self.menu.clone()));
+                }
+                MenuAction::Screen(mode) => {
+                    effects.push(Effect::SetScreen(mode));
+                    // As Sound's: the check moves when the watch's next line says the mode was saved.
                     effects.push(Effect::Menu(self.menu.clone()));
                 }
                 MenuAction::Update => effects.push(Effect::OpenUrl(DEVICE_PAGE.into())),
@@ -500,6 +531,7 @@ impl App {
         self.login = None;
         self.state.signed_in = Some(true);
         self.remember(|saved| saved.asked_sign_in = true, effects);
+        self.reading += 1;
         effects.push(Effect::ReadAuth);
         if self.showing(Screen::SignIn) {
             self.next(effects);
@@ -536,9 +568,35 @@ impl App {
         self.show(Some(self.view_of(Screen::Install)), effects);
     }
 
+    /// A new round of reads, with its own tries. The menu's minute counts from a round's start.
     fn read(&mut self, effects: &mut Vec<Effect>) {
-        effects.extend([Effect::ReadAuth, Effect::ReadVersion]);
+        self.tries = 0;
+        self.ask_again = false;
         self.last_read = self.now;
+        effects.push(Effect::ReadVersion);
+        self.ask(effects);
+    }
+
+    /// The account alone: a retry asks no version, which only About shows, beside a slow cold start.
+    fn ask(&mut self, effects: &mut Vec<Effect>) {
+        effects.push(Effect::ReadAuth);
+        self.reading += 1;
+        self.tries += 1;
+    }
+
+    /// The account is still unknown and no read runs: the next tick asks again, while the round has tries left.
+    fn no_answer(&mut self, effects: &mut Vec<Effect>) {
+        if self.tries < ACCOUNT_TRIES {
+            self.ask_again = true;
+            let next = self.tries + 1;
+            effects.push(Effect::Log(format!("account: no answer; asking again ({next} of {ACCOUNT_TRIES})")));
+        } else {
+            effects.push(Effect::Log(format!("account: no answer after {ACCOUNT_TRIES} tries")));
+            // The install has finished: its screen gives way, as at an answer.
+            if self.showing(Screen::Install) {
+                self.next(effects);
+            }
+        }
     }
 
     /// At the account's first answer, the window shows the screen that is due. A window that shows another screen keeps
@@ -631,7 +689,7 @@ mod tests {
     use crate::model::UPDATING_APP;
     use crate::types::{
         Action, DialStatus, Effect, Event, ExportFailure, Exported, LoginEvent, MenuAction, MenuItem, NotifyMode,
-        Phase, Saved, Screen, UpdateFailure, View, VoiceLang,
+        Phase, Saved, Screen, ScreenMode, UpdateFailure, View, VoiceLang,
     };
     use std::path::PathBuf;
 
@@ -1034,6 +1092,115 @@ mod tests {
         assert_eq!(reads(&removed().handle(opened(B + 120, false))), [false; 2]);
     }
 
+    /// Whether the menu offers Sign in.
+    fn offers_sign_in(app: &App) -> bool {
+        app.menu.iter().any(|item| matches!(item, MenuItem::Action(MenuAction::SignIn, _)))
+    }
+
+    #[test]
+    fn an_account_read_with_no_answer_asks_again_at_the_next_tick() {
+        let reads = |effects: &[Effect]| [Effect::ReadAuth, Effect::ReadVersion].map(|read| has(effects, &read));
+        let mut app = found();
+        let effects = app.handle(Event::Auth(None));
+        assert_eq!(logs(&effects), ["account: no answer; asking again (2 of 4)"]);
+        assert_eq!(reads(&effects), [false; 2]);
+        assert!(shows(&effects).is_empty());
+        // Only the account is asked again: the version waits for the menu's next read, beside no second cold start.
+        assert_eq!(reads(&app.handle(tick(B + 5))), [true, false]);
+        assert_eq!(reads(&app.handle(tick(B + 10))), [false; 2]);
+
+        // Unknown is not signed out: the answer that comes then still offers sign-in, once.
+        let effects = answer(&mut app, false);
+        assert_eq!(shows(&effects), [shown(Screen::SignIn, Phase::Offer, &[])]);
+        assert!(rows(&effects).contains(&"Sign in…".to_string()));
+    }
+
+    #[test]
+    fn an_account_that_never_answers_is_asked_four_times_in_all() {
+        let mut app = found();
+        let mut asked = 1;
+        for now in [B + 5, B + 10, B + 15] {
+            app.handle(Event::Auth(None));
+            asked += count(&app.handle(tick(now)), &Effect::ReadAuth);
+        }
+        assert_eq!(asked, 4);
+        let effects = app.handle(Event::Auth(None));
+        assert_eq!(logs(&effects), ["account: no answer after 4 tries"]);
+        for now in [B + 20, B + 25] {
+            assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        // Left unknown: nothing is offered on a guess.
+        assert_eq!(app.view(), None);
+        assert!(!offers_sign_in(&app));
+
+        // A later read starts its own four, and its answer still offers sign-in.
+        assert!(has(&app.handle(Event::MenuOpened { now: B + 60, desktop_installed: false }), &Effect::ReadAuth));
+        assert_eq!(logs(&app.handle(Event::Auth(None))), ["account: no answer; asking again (2 of 4)"]);
+        assert!(has(&app.handle(tick(B + 65)), &Effect::ReadAuth));
+        assert_eq!(shows(&answer(&mut app, false)), [shown(Screen::SignIn, Phase::Offer, &[])]);
+        assert!(offers_sign_in(&app));
+    }
+
+    #[test]
+    fn the_install_screen_waits_for_the_tries_then_closes() {
+        let mut app = fresh();
+        app.handle(Event::InstallDone(Ok(())));
+        for now in [B + 5, B + 10, B + 15] {
+            assert!(shows(&app.handle(Event::Auth(None))).is_empty());
+            assert!(has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        assert_eq!(shows(&app.handle(Event::Auth(None))), [None]);
+    }
+
+    #[test]
+    fn a_known_account_is_not_asked_again_early() {
+        let mut app = found();
+        answer(&mut app, false);
+        assert!(has(&app.handle(Event::MenuOpened { now: B + 60, desktop_installed: false }), &Effect::ReadAuth));
+        let effects = app.handle(Event::Auth(None));
+        assert!(logs(&effects).is_empty(), "{effects:?}");
+        for now in [B + 65, B + 70] {
+            assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        assert!(offers_sign_in(&app));
+    }
+
+    #[test]
+    fn an_account_known_before_the_tick_is_not_asked_again() {
+        let mut app = found();
+        assert_eq!(logs(&app.handle(Event::Auth(None))), ["account: no answer; asking again (2 of 4)"]);
+        // A sign-in that finished meanwhile knows the account, and reads it once itself.
+        assert_eq!(count(&app.handle(login(LoginEvent::Done(Ok(())))), &Effect::ReadAuth), 1);
+        assert!(!has(&app.handle(tick(B + 5)), &Effect::ReadAuth));
+    }
+
+    #[test]
+    fn a_cli_found_again_counts_only_its_own_reads() {
+        let mut app = found();
+        // The first CLI goes with its read unanswered; its answer, late, is read by nothing.
+        app.handle(Event::Cli(false));
+        app.handle(Event::Auth(None));
+        app.handle(Event::Cli(true));
+        assert_eq!(logs(&app.handle(Event::Auth(None))), ["account: no answer; asking again (2 of 4)"]);
+        assert!(has(&app.handle(tick(B + 5)), &Effect::ReadAuth));
+    }
+
+    #[test]
+    fn no_account_read_is_asked_while_one_runs() {
+        let mut app = found();
+        for now in [B + 5, B + 10] {
+            assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        // The menu's read runs beside the first: the first's empty answer waits for it.
+        assert!(has(&app.handle(Event::MenuOpened { now: B + 60, desktop_installed: false }), &Effect::ReadAuth));
+        assert!(logs(&app.handle(Event::Auth(None))).is_empty());
+        for now in [B + 65, B + 70] {
+            assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        assert_eq!(logs(&app.handle(Event::Auth(None))), ["account: no answer; asking again (2 of 4)"]);
+        assert!(has(&app.handle(tick(B + 75)), &Effect::ReadAuth));
+    }
+
     /// Whether any effect is about Orca, which the devices service sets up on its own.
     fn of_orca(effects: &[Effect]) -> bool {
         effects.iter().any(|effect| format!("{effect:?}").to_lowercase().contains("orca"))
@@ -1071,6 +1238,7 @@ mod tests {
                 muted: None,
                 notify: None,
                 voice_lang: None,
+                screen: None,
             })
         };
 
@@ -1107,6 +1275,7 @@ mod tests {
             muted: None,
             notify: None,
             voice_lang: None,
+            screen: None,
         };
         let menu = menu_of(&app.handle(Event::WatchLine(line)));
         // Twice over: a click remembers nothing, so the same click gives the same effects.
@@ -1130,6 +1299,7 @@ mod tests {
             muted: None,
             notify: None,
             voice_lang: None,
+            screen: None,
         };
         let menu = menu_of(&app.handle(Event::WatchLine(line)));
         // Twice over: a click remembers nothing, so the same click gives the same effects.
@@ -1138,6 +1308,33 @@ mod tests {
                 assert_eq!(
                     app.handle(Event::Menu(MenuAction::Voice(lang))),
                     [Effect::SetVoice(lang), Effect::Menu(menu.clone())]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_screen_click_asks_the_pro_and_draws_the_menu_again() {
+        let mut app = found();
+        let line = DialStatus {
+            attached: true,
+            fw: Some("0.0.95".into()),
+            hw: None,
+            board: None,
+            updating: None,
+            problem: None,
+            muted: None,
+            notify: None,
+            voice_lang: None,
+            screen: Some(Some(ScreenMode::Pets)),
+        };
+        let menu = menu_of(&app.handle(Event::WatchLine(line)));
+        // Twice over: a click remembers nothing, so the same click gives the same effects.
+        for _ in 0..2 {
+            for mode in [ScreenMode::Inbox, ScreenMode::Pets] {
+                assert_eq!(
+                    app.handle(Event::Menu(MenuAction::Screen(mode))),
+                    [Effect::SetScreen(mode), Effect::Menu(menu.clone())]
                 );
             }
         }
@@ -1157,6 +1354,7 @@ mod tests {
                 muted: Some(muted),
                 notify: None,
                 voice_lang: None,
+                screen: None,
             })
         };
         let checks = |effects: &[Effect]| -> Vec<MenuItem> {
@@ -1195,6 +1393,7 @@ mod tests {
                 muted: None,
                 notify: None,
                 voice_lang,
+                screen: None,
             })
         };
         let submenus = |effects: &[Effect]| -> Vec<MenuItem> {
@@ -1249,6 +1448,7 @@ mod tests {
             muted: None,
             notify: Some(mode),
             voice_lang: None,
+            screen: None,
         })
     }
 
@@ -1316,6 +1516,7 @@ mod tests {
             muted: None,
             notify: None,
             voice_lang: None,
+            screen: None,
         };
         let effects = app.handle(Event::WatchLine(line.clone()));
         assert_eq!(rows(&effects)[0], "Device ready");

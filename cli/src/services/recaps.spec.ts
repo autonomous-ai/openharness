@@ -191,6 +191,28 @@ describe('the recaps', () => {
     expect(core.clients.turnCard).toHaveBeenCalledTimes(1)
   })
 
+  it('recaps once a settled turn heard twice at once, as a held queue replays two attaches when the process connects', async () => {
+    const { core, recaps, tell } = setup()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    tell({ kind: 'settled', session: s1 })
+    tell({ kind: 'settled', session: s1 })
+    await vi.waitFor(() => expect(core.clients.turnCard).toHaveBeenCalled())
+    await flush(); await flush()
+    expect(core.clients.turnCard).toHaveBeenCalledTimes(1)
+    expect(recaps.port.recaps('s1')?.history).toHaveLength(1)
+  })
+
+  it('keeps nothing of a conversation purged right after its settled turn was heard twice', async () => {
+    const { core, recaps, tell } = setup()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    tell({ kind: 'settled', session: s1 })
+    tell({ kind: 'settled', session: s1 })
+    tell({ kind: 'purged', sessionId: 's1' })
+    await flush(); await flush(); await flush()
+    expect(core.clients.turnCard).not.toHaveBeenCalledWith(expect.objectContaining({ payload: expect.objectContaining({ kind: 'summary' }) }))
+    expect(recaps.port.recaps('s1')).toBeNull()
+  })
+
   it('leaves a turn recapped live alone when its session attaches again', async () => {
     vi.useFakeTimers()
     const { core, recaps, tell } = setup()

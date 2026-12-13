@@ -55,10 +55,16 @@ export const RETRY_MS = 30_000
 /** How long a hello or a knock with no answer is left before another: a hello sent again on every try would replace
  *  the one whose welcome is on its way. */
 export const HELLO_RETRY_MS = 10_000
-/** How long a member's computer that could not take a tab's pin from another of its account's waits before asking
- *  again: every `desk_changed`, and every 30 s retry, reads the shares, and a computer whose others are asleep would
- *  otherwise ask them all each time. The one that accepts says when to ask at once (`pinChanged`). */
+/** How long a member's computer that could not take a tab's pin from another of its account's, past its own asks again
+ *  (PULL_BACKOFF_MS), waits before asking as the shares are read: every `desk_changed`, and every 30 s retry, reads
+ *  them, and a computer whose others are asleep would otherwise ask them all each time. The one that accepts says when
+ *  to ask at once (`pinChanged`). */
 export const PULL_RETRY_MS = 60_000
+/** The waits after an ask for a tab's pin that no computer of the account answered, before it is asked again on its own
+ *  (#5100): a computer that just woke asks as it reads the shares, often before the one holding the pin knows it, and
+ *  nothing may read the shares again for long (a computer holding no tab runs no RETRY_MS timer). Past these it is asked
+ *  only as the shares are read, at most once every PULL_RETRY_MS. */
+export const PULL_BACKOFF_MS: readonly number[] = [2_000, 4_000, 8_000, 16_000, 32_000]
 /** How long a tab's relay waits to be opened again after another socket of this machine took it over (4409): opened
  *  again at once, it would take the tab back from that socket, which would take it back in turn, and so on. Long
  *  enough for a socket that was only replacing this one (a gateway that restarted) to have settled. */
@@ -80,6 +86,7 @@ export const REQUEST_WINDOW_MS = 10 * 60_000
 type Wire = Record<string, unknown>
 type Me = { machineId: string; accountId: string; email: string }
 type Pane = { machineId: string; agentId: string; name: string; engine: string }
+type Pull = { at: number; failed: number; asking: boolean; timer: ReturnType<typeof setTimeout> | null }
 
 export interface SharedTabsDeps {
   key: TabKey
@@ -91,10 +98,6 @@ export interface SharedTabsDeps {
   /** The owner's own panes in a desk tab, with each harness's name and engine, from the account's directory; null when
    *  the directory cannot be read, so that a roster never loses the owner's harnesses to a failed read. */
   ownPanes(tabId: string): Promise<Pane[] | null>
-  /** The leader the account's tab setting names for a desk tab, from its directory: null for none, or one that may lead it
-   *  no more. Undefined when it is not known: the directory not read yet (a failed read keeps the last good listing), or
-   *  a backend that lists no leaders; the roster then keeps its own. Unset, a roster keeps its own leader too. */
-  ownLeader?(tabId: string): Promise<{ machineId: string; agentId: string } | null | undefined>
   /** This account's machines' identity keys, by machine id, each as that machine reports it; null when it cannot be asked. */
   machineKey(machineId: string): Promise<string | null>
   /** An `agent_messages` request to another machine of this account, over the paired relay: its answer;
@@ -176,11 +179,15 @@ export class SharedTabs {
   /** The desk tab each of this account's shares is shared from, as the shares list it: on every computer of the account,
    *  not only the one that shares it, whose harnesses in that tab are teammates of the members' too (`deskTab`). */
   private readonly desks = new Map<string, string>()
+  /** The tabs of other accounts this account is in, as the last read of the shares listed them (`memberTabs`). */
+  private members: ReadonlySet<string> | null = null
   private readonly noticed: NoticeStore
   /** The machines `checkOwn` looked at, for the version of each tab it last looked at: a roster is checked once. */
   private readonly checked = new Map<string, { version: number; machines: Set<string> }>()
-  /** When this computer last began, or failed, to take each tab's pin from another of its account's (`pull`). */
-  private readonly pulled = new Map<string, number>()
+  /** Each tab whose pin this computer could not take yet from another of its account's (`pull`): when its last ask
+   *  began or failed, how many failed, whether one is on its way, and the ask again a failed one left. An ask finding
+   *  another in its place (`pinChanged`, `drop`) was overtaken, and leaves nothing behind. */
+  private readonly pulled = new Map<string, Pull>()
   /** When this computer last asked for the key of the computer its account's tab moved to (`follow`). */
   private readonly followed = new Map<string, number>()
   /** Each tab's relay taken over (4409): when, within the last RELAY_TAKEOVER_WINDOW_MS; the wait to open it again; and
@@ -271,10 +278,13 @@ export class SharedTabs {
     return dataOf(await this.deps.backend(method, path, body))
   }
   /** The shares as the backend lists them; null when they cannot be read now. A backend without the route says so
-   *  (SHARED_TABS_UNSUPPORTED) rather than "cannot be read now", which no wait would change. */
+   *  (SHARED_TABS_UNSUPPORTED) rather than "cannot be read now", which no wait would change. The list never answers 404
+   *  itself, so any 404 is a backend without it, whatever code its body names: one that names NOT_FOUND (a proxy's, the
+   *  end-to-end tests' backend) kept the account unknown for good, and Agent Messages never crossed a tab (tester,
+   *  2026-12-11). */
   private async shares(): Promise<ShareView[] | null> {
     const reply = await this.deps.backend('GET', '/api/agent-messages/shares')
-    if (missing(reply)) throw unsupported()
+    if (reply.status === 404) throw unsupported()
     const list = reply.status === 200 && reply.body.success === true ? record(reply.body.data)?.shares : null
     return Array.isArray(list) ? list.flatMap((s) => { const view = shareOf(s); return view ? [view] : [] }) : null
   }
@@ -304,7 +314,7 @@ export class SharedTabs {
       if (held && held.sharedTabId !== sharedTabIdOf(me.accountId, tabId)) throw shareIdMismatch()
       if (held) { await this.reread(shares); return { sharedTabId: held.sharedTabId } }
       const own = await this.ownHarnesses(tabId, [])
-      const { roster: draft, cut } = composeCut(await this.empty(UNNAMED, name), { own: own ?? [], ...await this.leaderOf(tabId) })
+      const { roster: draft, cut } = composeCut(await this.empty(UNNAMED, name), { own: own ?? [] })
       // Version 1, or past the version a share of this tab stopped at: shared again, it carries on from there.
       const first = await this.put(tabId, draft)
       const sharedTabId = String(first.data.sharedTabId)
@@ -340,26 +350,6 @@ export class SharedTabs {
       await this.call('DELETE', `/api/agent-messages/invites/${encodeURIComponent(inviteId)}`)
       await this.reread(await this.shares())
     })
-  }
-
-  /**
-   * The person chose the tab's leader, from any computer of the owner's account: written to the owner's tab setting
-   * (`PATCH /api/agent-messages/tabs/<tabId>`), the one source of a tab's leader, shared or not (the spec's "A leader in
-   * every tab"). Nothing is signed here: the backend tells every computer of the account (`desk_changed`), and the one
-   * that shares the tab signs its next roster with it (`reshare`), at once or when it wakes. 1c let only that computer
-   * change the leader, so the owner could not from a laptop while the studio slept. The backend checks that the leader
-   * is a harness of the tab on a machine of the account (`INVALID_LEADER`).
-   */
-  async setLeader(sharedTabId: string, leader: { machineId: string; agentId: string } | null): Promise<void> {
-    const wanted = leader && harnessRef(leader)
-    if (leader && !wanted) throw new MessageError('INVALID_LEADER', 'Choose a harness in this tab.')
-    const shares = await this.shares()
-    if (!shares) throw unavailable()
-    const share = shares.find((s) => s.sharedTabId === sharedTabId && s.owner)
-    if (!share) throw new MessageError('NOT_OWNER', 'Only the account that shares this tab can choose its leader.')
-    // A share listed under an id the backend did not derive from the account and the tab names some other desk tab.
-    if (sharedTabId !== sharedTabIdOf((await this.self()).accountId, share.tabId)) throw shareIdMismatch()
-    await this.call('PATCH', `/api/agent-messages/tabs/${encodeURIComponent(share.tabId)}`, { leader: wanted })
   }
 
   removeMember(sharedTabId: string, accountId: string): Promise<void> {
@@ -470,7 +460,7 @@ export class SharedTabs {
       this.owned.set(sharedTabId, { tabId: share.tabId, floor: Math.max(share.version, base?.version ?? 0), ...(keyChange ? { keyChange } : {}) })
       const start = base ?? { ...await this.empty(sharedTabId, parseRoster(signedOf(share.roster)?.body ?? '')?.name ?? ''), version: 0 }
       const own = await this.ownHarnesses(share.tabId, start.harnesses)
-      await this.change(start, { members: share.members, invites: share.invites, ...(own ? { own } : {}), ...await this.leaderOf(share.tabId) }, true, true)
+      await this.change(start, { members: share.members, invites: share.invites, ...(own ? { own } : {}) }, true, true)
       return { sharedTabId, version: this.owned.get(sharedTabId)!.floor }
     })
   }
@@ -514,7 +504,8 @@ export class SharedTabs {
       // A backend from before shared tabs has nothing to read; the tabs held here still open their relays, which a
       // backend that has them again then carries.
       const shares = await this.shares().catch((error: unknown) => {
-        if (error instanceof MessageError && error.code === 'SHARED_TABS_UNSUPPORTED') return null
+        // Nor is this account in any tab of another account's there.
+        if (error instanceof MessageError && error.code === 'SHARED_TABS_UNSUPPORTED') { this.members ??= new Set(); return null }
         throw error
       })
       await this.reread(shares)
@@ -544,8 +535,16 @@ export class SharedTabs {
     return this.owned.get(sharedTabId)?.tabId ?? this.desks.get(sharedTabId) ?? null
   }
 
+  /** The tabs of other accounts this account is in, as the last read of the shares listed them, whether or not a roster
+   *  of each is held here (its owner's key pinned and trusted): the directory marks the desk tab its Desktop shows each
+   *  in as that tab's (sharedDirectory.ts `theirs`). Null before the shares were read, when no tab can be told apart. */
+  memberTabs(): ReadonlySet<string> | null {
+    return this.members
+  }
+
   private async reread(shares: ShareView[] | null): Promise<void> {
     if (!shares) return
+    this.members = new Set(shares.filter((share) => !share.owner).map((share) => share.sharedTabId))
     const me = await this.self()
     for (const share of shares) {
       // A share of this account under an id the backend did not derive from the account and the tab: signing for it
@@ -583,7 +582,7 @@ export class SharedTabs {
     }
     const base = held ?? { ...await this.empty(id, parseRoster(signed?.body ?? '')?.name ?? ''), version: 0 }
     const own = await this.ownHarnesses(share.tabId, base.harnesses)
-    await this.change(base, { members: share.members, invites: share.invites, ...(own ? { own } : {}), ...await this.leaderOf(share.tabId) }, !held)
+    await this.change(base, { members: share.members, invites: share.invites, ...(own ? { own } : {}) }, !held)
   }
 
   /** A share of another computer: a member's, whose owner key was pinned when the person accepted, on this computer or
@@ -648,14 +647,6 @@ export class SharedTabs {
     const me = await this.self()
     return { sharedTabId, version: 1, name: name.slice(0, 200), leader: null, members: [], harnesses: [], invites: [],
       owner: { accountId: me.accountId, email: me.email, machineId: me.machineId, machinePublicKey: await this.myPub() } }
-  }
-
-  /** The roster's leader as the owner's tab setting names it (`setLeader`): the setting is the one source, so a roster
-   *  this computer signs follows it, a leader that may lead no more included. Nothing while the setting is not known: the
-   *  roster keeps its own. `composeCut` drops one the roster does not list. */
-  private async leaderOf(tabId: string): Promise<{ leader?: Roster['leader'] }> {
-    const leader = await this.deps.ownLeader?.(tabId)
-    return leader === undefined ? {} : { leader }
   }
 
   /** The desk tab's panes as the owner's harnesses, each with its machine's key; a machine that cannot be asked keeps
@@ -985,7 +976,7 @@ export class SharedTabs {
   /** Another computer of this account pinned a tab (service.ts `tab_pin_changed`): it is asked at once, whatever wait an
    *  earlier failed ask left. */
   pinChanged(sharedTabId: string): Promise<void> {
-    this.pulled.delete(sharedTabId)
+    this.unpull(sharedTabId)
     return this.refresh()
   }
 
@@ -1003,24 +994,45 @@ export class SharedTabs {
    * computer of the same account vouches for it is the trust `tab_pub` and the owner's own `retake` already give the
    * account's machines: the paired relay carries only this account's machines, and a computer that lied could as well
    * have accepted the invitation itself. Asked together and beside the queue: one asleep costs one 8 s wait, and holds
-   * up no frame. A computer that could not take it asks again after PULL_RETRY_MS, or when told the pin changed.
+   * up no frame. One ask at a time; a computer that could not take it asks again on its own PULL_BACKOFF_MS apart, then
+   * as the shares are read at most once every PULL_RETRY_MS, or at once when told the pin changed.
    */
   private pull(id: string): void {
     const last = this.pulled.get(id)
-    if (last !== undefined && this.now() - last < PULL_RETRY_MS) return
-    this.pulled.set(id, this.now())
-    void this.pullFrom(id).catch(ignore)
+    if (last && (last.asking || last.timer || this.now() - last.at < PULL_RETRY_MS)) return
+    this.ask(id, last?.failed ?? 0)
   }
 
-  private async pullFrom(id: string): Promise<void> {
-    const me = await this.self()
-    const others = (await this.deps.ownMachines() ?? []).filter((m) => m !== me.machineId)
-    const taken = await Promise.all(others.map(async (machineId) => {
-      const answer = await this.deps.askMachine(machineId, { action: 'tab_pin', sharedTabId: id })
-      return !!answer && this.serial(() => this.takePin(id, answer))
-    }))
-    if (taken.includes(true)) this.pulled.delete(id)
-    else this.pulled.set(id, this.now())
+  /** One ask of every other computer of the account, `failed` having failed before it. Its ask again goes by its own
+   *  timer, not by `now`: a timer a moment early by the clock would otherwise be refused, and end the asking. */
+  private ask(id: string, failed: number): void {
+    const mine: Pull = { at: this.now(), failed, asking: true, timer: null }
+    this.pulled.set(id, mine)
+    void this.pullFrom(id, mine)
+  }
+
+  private async pullFrom(id: string, mine: Pull): Promise<void> {
+    try {
+      const me = await this.self()
+      const others = (await this.deps.ownMachines() ?? []).filter((m) => m !== me.machineId)
+      await Promise.all(others.map(async (machineId) => {
+        const answer = await this.deps.askMachine(machineId, { action: 'tab_pin', sharedTabId: id })
+        if (answer) await this.serial(() => this.takePin(id, answer))
+      }))
+    } catch { /* no computer to ask, or a pin that could not be kept: as an ask none answered */ }
+    if (this.pulled.get(id) !== mine || this.closed) return
+    if (this.deps.store.pinned(id)) { this.unpull(id); return }
+    Object.assign(mine, { at: this.now(), failed: mine.failed + 1, asking: false })
+    const wait = PULL_BACKOFF_MS[mine.failed - 1]
+    if (wait === undefined) return
+    mine.timer = setTimeout(() => { mine.timer = null; this.ask(id, mine.failed) }, wait)
+    mine.timer.unref()
+  }
+
+  /** The tab's pin was taken, is to be asked for at once, or is no longer wanted: no ask again is left. */
+  private unpull(id: string): void {
+    clearTimeout(this.pulled.get(id)?.timer ?? undefined)
+    this.pulled.delete(id)
   }
 
   /** One computer's answer: kept only when its roster is this tab's and verifies against the key it names. One that
@@ -1104,6 +1116,7 @@ export class SharedTabs {
     this.closed = true
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    for (const id of [...this.pulled.keys()]) this.unpull(id)
     for (const id of [...this.takeovers.keys()]) this.untake(id)
     for (const roster of this.deps.store.all()) this.deps.relay.close(roster.sharedTabId)
     for (const [k, link] of this.links) this.forget(k, link)
@@ -1119,6 +1132,7 @@ export class SharedTabs {
     else this.deps.store.forget(id)
     this.deps.relay.close(id)
     this.untake(id)
+    this.unpull(id)
     this.owned.delete(id)
     this.desks.delete(id)
     this.checked.delete(id)

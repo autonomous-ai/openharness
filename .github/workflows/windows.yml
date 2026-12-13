@@ -84,6 +84,9 @@ jobs:
     # target is dropped: it needs extra MSVC components and adds little signal.
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout }}
+    env:
+      # The specs the step 'Two real builds' runs, cli/-relative; the contract suite's step leaves them to it.
+      REAL_BUILD_SPECS: src/lib/hostMove/hostMove.real.spec.ts src/lib/ptyHost/drain.spec.ts src/lib/windows/ptyInstall.windows.real.spec.ts src/scripts/installPs1.spec.ts src/testing/windowsPowerShell.spec.ts
     steps:
       # The head ci.yml tested: a pull request's own head, not GitHub's merge commit; else the run's commit.
       - uses: actions/checkout@v7
@@ -100,7 +103,6 @@ jobs:
           workspaces: |
             pty
             serial
-            tui
           key: ${{ matrix.target }}
           cache-bin: false
       - uses: actions/setup-node@v7
@@ -162,15 +164,6 @@ jobs:
         env:
           HARNESS_PTY_VERSION: ${{ inputs.version }}
         run: cargo build --locked --release --target ${{ matrix.target }}
-      # hn (tui/): the terminal app. In the payload, so it is signed and updated with the terminal host, and finds conpty.dll
-      # beside itself. Its Windows tests run here; Mac and Linux keep theirs in release-tui.yml.
-      - name: 'hn: Rust tests'
-        if: ${{ !inputs.release }}
-        working-directory: tui
-        run: cargo test --locked --target ${{ matrix.target }}
-      - name: 'hn: build release'
-        working-directory: tui
-        run: cargo build --locked --release --target ${{ matrix.target }}
       # Every bin of the crate: harness-pty.exe, harness-launch.exe and harness.exe.
       - name: Build release
         working-directory: pty
@@ -186,7 +179,6 @@ jobs:
           $release = "pty/target/${{ matrix.target }}/release"
           Copy-Item "pty/vendor/conpty/${{ matrix.arch }}/conpty.dll", "pty/vendor/conpty/${{ matrix.arch }}/OpenConsole.exe" $release
           Copy-Item "serial/target/${{ matrix.target }}/release/harness-serial.exe" $release
-          Copy-Item "tui/target/${{ matrix.target }}/release/harness-tui.exe" $release
           Get-ChildItem $release -Filter '*.dll'
           Get-ChildItem $release -Filter 'OpenConsole.exe'
       - name: Check the release payload
@@ -225,7 +217,10 @@ jobs:
           # serialWindows.spec.ts runs the real harness-serial.exe, placed beside the host by the payload step.
           HARNESS_SERIAL_BIN: ${{ github.workspace }}\pty\target\${{ matrix.target }}\release\harness-serial.exe
         run: |
-          $paths = @('src/lib/ptyHostBackend.contract.spec.ts', 'src/lib/ptyHostBackend.spec.ts', 'src/lib/ptyHostBackend.restart.spec.ts', 'src/lib/ptyHost/', 'src/lib/windows/', 'src/scripts/windowsCiChecks.spec.ts', 'src/scripts/opencodeCi.spec.ts', 'src/lib/uninstall/', 'src/engines/kit/hookRemoval.spec.ts', 'src/engines/kit/windowsHooks.spec.ts', 'src/engines/kit/windowsFiles.spec.ts', 'src/engines/kit/nativePaths.windows.spec.ts', 'src/engines/kit/launchExecutable.windows.spec.ts', 'src/dsh/runtime.windows.spec.ts', 'src/engines/removeHooks.spec.ts', 'src/engines/windowsHomes.spec.ts', 'src/cable/windowsSerial.spec.ts', 'src/cable/serialWindows.spec.ts', 'src/engines/kit/folderTrust.spec.ts', 'src/lib/tied.spec.ts', 'src/lib/connectors/call.spec.ts', 'src/lib/secureState.spec.ts', 'src/lib/registryLock.publish.spec.ts', 'src/lib/pidFileSettle.spec.ts', 'src/devices/listenerPipe.windows.real.spec.ts', 'src/devices/claudePlugin.windows.real.spec.ts', 'src/devices/pluginFolder.windows.real.spec.ts', 'src/deviceClaude/inbox.windows.real.spec.ts', 'src/hookCaller.windows.real.spec.ts', 'src/harnessDevicePlugin.spec.ts', '../plugins/harness-device-vscode/src/', 'src/lib/engineBin.pathEntries.spec.ts', 'src/hookServer.wait.spec.ts', 'src/core/engines/sessionHookWait.spec.ts', 'src/deviceClaude/codexTurn.spec.ts', 'src/devices/codexPluginTrust.spec.ts', 'src/devices/codexPlugin.spec.ts', 'src/lib/engineCommand.spec.ts', 'src/lib/engineRuns.spec.ts', 'src/lib/fileLock.spec.ts')
+          # Read from the commit under test: GitHub takes this file from the merge commit, but the checkout is the pull
+          # request's own head, and a list written here would run main's specs against the head's older code (#4939).
+          $paths = @(python -I -c "import atexit, importlib.util as u, shutil, sys, tempfile; sys.pycache_prefix = tempfile.mkdtemp(); sys.dont_write_bytecode = True; atexit.register(shutil.rmtree, sys.pycache_prefix, True); s = u.spec_from_file_location('ci_plan', sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m); print('\n'.join(n for n in (p[4:] if p.startswith('cli/') else '../' + p for p in m.WINDOWS_SPECS) if n not in sys.argv[2].split()))" ../scripts/ci-plan.py $env:REAL_BUILD_SPECS)
+          if ($LASTEXITCODE -ne 0 -or $paths.Count -eq 0) { throw "scripts/ci-plan.py gave no Windows spec list (exit $LASTEXITCODE)" }
           npx vitest run @paths --maxWorkers=1
       # The dial end to end (e2e/dialWindows.e2e.ts): a daemon from the run's bundle in a temp root, and a stand-in dial
       # (e2e/harness/windowsDaemon.ts). It reaches nothing outside the runner: the daemon is signed out, its URLs local.
@@ -251,14 +246,14 @@ jobs:
           # installPs1.spec.ts runs the real harness.exe; a --target build is not where it looks by default.
           HARNESS_EXE_BIN: ${{ github.workspace }}\pty\target\${{ matrix.target }}\release\harness.exe
         run: |
-          $paths = @('src/lib/hostMove/hostMove.real.spec.ts', 'src/lib/ptyHost/drain.spec.ts', 'src/lib/windows/ptyInstall.windows.real.spec.ts', 'src/scripts/installPs1.spec.ts', 'src/testing/windowsPowerShell.spec.ts')
+          $paths = $env:REAL_BUILD_SPECS -split ' '
           npx vitest run @paths --maxWorkers=1 --reporter=verbose
       - name: Collect the payload
         shell: pwsh
         run: |
           $release = "pty/target/${{ matrix.target }}/release"
           New-Item -ItemType Directory -Force payload | Out-Null
-          Copy-Item "$release/harness-pty.exe", "$release/harness-launch.exe", "$release/harness.exe", "$release/conpty.dll", "$release/OpenConsole.exe", "$release/harness-serial.exe", "$release/harness-tui.exe" payload/
+          Copy-Item "$release/harness-pty.exe", "$release/harness-launch.exe", "$release/harness.exe", "$release/conpty.dll", "$release/OpenConsole.exe", "$release/harness-serial.exe" payload/
           Get-ChildItem payload
       - uses: actions/upload-artifact@v4
         with:
@@ -372,7 +367,6 @@ jobs:
       # OPENCODE_PATH names it for the daemon (lib/engineBin.ts), for the steps after this one and, at user level, for
       # the scheduled task. On Arm it is there to be refused (B4.12 outcome C); on x64 a failed install is not a failure.
       - name: Install OpenCode into a prefix
-        id: opencode-install
         continue-on-error: ${{ matrix.arch == 'x64' }}
         # About a minute: the package and its postinstall's platform download.
         timeout-minutes: 5
@@ -389,7 +383,6 @@ jobs:
           "OPENCODE_PATH=$shim" >> $env:GITHUB_ENV
           [Environment]::SetEnvironmentVariable('OPENCODE_PATH', $shim, 'User')
       - name: Install with Windows PowerShell, as a person does
-        id: install
         shell: pwsh
         run: |
           # No update may replace the build under test. It is 0.0.0-dev.ci<run>, a -dev version the updater never replaces
@@ -415,33 +408,33 @@ jobs:
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File cli\scripts\windows-ci\check-install.ps1 -Version $env:CLI_VERSION
       # Whether OpenCode's plugin binds a pane's conversation (B4.15 handed this to x64). Not gating: nothing signs in, so
       # OpenCode may have no model provider here. The step prints bound, or not bound and why.
+      # Both OpenCode steps run opencode.mts through bounded.ps1, 480 s, which hands it files for its output and ends its
+      # tree on the bound (bounded.ps1 says why). In runs 48485187304 and 48490726042 the bind still hung to the job's
+      # limit with no log, and in run 48467047107 the runner ran out of memory 5 minutes into it: pwsh died "Out of
+      # memory." and so did the next step's. A runner out of memory runs no timeout, so bounded.ps1 also ends the step
+      # once free memory falls under its floor, and the bind step ends what runs from the OpenCode prefix too, as the
+      # daemon starts OpenCode outside the step's tree. opencode.mts bounds itself to about 7 minutes (open 15 s,
+      # connected 15 s, create 120 s, bind 180 s, delete 60 s, exit 15 s); each step's timeout-minutes stays as the
+      # backstop.
       - name: OpenCode binds its session through the installed daemon (x64, not gating)
-        id: opencode-bind
         if: matrix.arch == 'x64'
         continue-on-error: true
-        # An independent owner bounds the helper to eight minutes, including confirmation of its termination.
         timeout-minutes: 10
+        # From cli/, through the tsx its npm ci installed above: the script imports the CLI's own pipe client.
+        working-directory: cli
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\oc-proj" | Out-Null
-          $commands = @(Get-Command -Name node.exe -CommandType Application -TotalCount 1 -ErrorAction Stop)
-          if ($commands.Count -ne 1) { throw 'Expected one Node executable' }
-          $node = $commands[0].Path
-          if ($node -isnot [string] -or [string]::IsNullOrWhiteSpace($node) -or
-              -not [IO.Path]::IsPathFullyQualified($node) -or
-              -not [IO.File]::Exists($node)) {
-            throw 'Node executable resolution failed'
-          }
-          & ./cli/scripts/windows-ci/opencode-supervise.ps1 -NodePath $node `
-            -HelperPath (Join-Path $env:GITHUB_WORKSPACE 'cli/scripts/windows-ci/opencode.mjs') -Folder "$env:RUNNER_TEMP\oc-proj"
+          & .\scripts\windows-ci\bounded.ps1 -Seconds 480 -Name 'opencode.mts bind' -FilePath (Get-Command node).Source -ArgumentList '--import', 'tsx', 'scripts/windows-ci/opencode.mts', 'bind', "$env:RUNNER_TEMP\oc-proj" -AlsoEnd "$env:RUNNER_TEMP\opencode"
           if ($LASTEXITCODE -ne 0) { Write-Host '::warning::OpenCode did not bind its session on this runner (the reason is in the log above)'; exit 1 }
       - name: OpenCode is refused on Windows on Arm before a pane opens (B4.12)
-        id: opencode-refused
         if: matrix.arch == 'arm64'
+        timeout-minutes: 10
+        working-directory: cli
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\oc-proj" | Out-Null
-          node cli/scripts/windows-ci/opencode.mjs refused "$env:RUNNER_TEMP\oc-proj"
+          & .\scripts\windows-ci\bounded.ps1 -Seconds 480 -Name 'opencode.mts refused' -FilePath (Get-Command node).Source -ArgumentList '--import', 'tsx', 'scripts/windows-ci/opencode.mts', 'refused', "$env:RUNNER_TEMP\oc-proj"
           if ($LASTEXITCODE -ne 0) { throw 'OpenCode was not refused the way B4.12 says' }
       # Not gating: in run 46889845591 pwsh itself crashed here ("Releasing the double mapped memory failed") before it
       # copied a file, and failed the job; the step after it says so instead, as a crashed pwsh runs no catch.
@@ -449,61 +442,51 @@ jobs:
         id: keep-logs
         if: always()
         continue-on-error: true
-        # The collector shares the helper's entry/file/byte/time budgets; this step is an outer backstop.
+        # It copies a few log files, in seconds.
         timeout-minutes: 3
         shell: pwsh
         run: |
-          # Bounded summaries of .harness\cli\data, .harness\pty\logs, .harness\logs and .local\share\opencode\log.
-          # No raw log lines, file names, prompts or credentials are retained.
-          $commands = @(Get-Command -Name node.exe -CommandType Application -TotalCount 1 -ErrorAction Stop)
-          if ($commands.Count -ne 1) { throw 'Expected one Node executable' }
-          $node = $commands[0].Path
-          if ($node -isnot [string] -or [string]::IsNullOrWhiteSpace($node) -or
-              -not [IO.Path]::IsPathFullyQualified($node) -or
-              -not [IO.File]::Exists($node)) {
-            throw 'Node executable resolution failed'
+          # Each tree under its own path below logs\ (the same file name is in more than one), as it is under the profile:
+          # the master's and the core's cli\data\harness.log, harness-launch.exe's cli\data\logs\launch.log, the terminal
+          # host's pty\logs\pty-host-<instance>.log, the dial's logs\dial-*.log. Every path starts with a dot, which upload-artifact
+          # takes for hidden and leaves out unless include-hidden-files says otherwise: run 39083518767 uploaded nothing.
+          # Each file copied is named here, so the job's own output says what the artifact holds.
+          $logs = "$env:RUNNER_TEMP\logs"
+          New-Item -ItemType Directory -Force $logs | Out-Null
+          foreach ($tree in @('.harness\cli\data', '.harness\pty\logs', '.harness\logs', '.local\share\opencode\log')) {
+            $from = Join-Path $env:USERPROFILE $tree
+            if (-not (Test-Path $from)) { Write-Host "absent  $from"; continue }
+            $files = @(Get-ChildItem $from -Filter '*.log' -Recurse -File -Force)
+            if (-not $files.Count) { Write-Host "no logs $from" }
+            $files | ForEach-Object {
+              $to = Join-Path (Join-Path $logs $tree) $_.FullName.Substring($from.Length).TrimStart('\')
+              New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+              Copy-Item $_.FullName $to
+              Write-Host "kept    $($_.FullName) ($($_.Length) bytes)"
+            }
           }
-          & $node (Join-Path $env:GITHUB_WORKSPACE 'cli/scripts/windows-ci/opencode.mjs') logs "$env:RUNNER_TEMP\logs"
-          if ($LASTEXITCODE -ne 0) { Write-Host '::warning::The diagnostic collector failed'; exit 1 }
       - name: Say the logs were not kept
         if: always() && steps.keep-logs.outcome == 'failure'
         shell: bash
         run: echo '::warning::The logs were not kept before the uninstall; the install-logs artifact may be empty'
-      - name: Uninstall the attempted install
-        id: uninstall
-        if: always() && (steps.install.outcome == 'success' || steps.install.outcome == 'failure' || steps.install.outcome == 'cancelled')
-        timeout-minutes: 5
+      - name: Uninstall, and check nothing is left
         shell: pwsh
         run: |
-          # Nothing diagnostic may prevent this attempt. Verification is an independent always() step even on error.
-          Set-Location $env:USERPROFILE
-          & "$env:USERPROFILE\.harness\bin\harness.exe" uninstall --yes
-          if ($LASTEXITCODE -ne 0) { throw "harness uninstall exited $LASTEXITCODE" }
-      - name: Verify uninstall even if uninstall failed
-        id: verify-uninstall
-        if: always() && (steps.install.outcome == 'success' || steps.install.outcome == 'failure' || steps.install.outcome == 'cancelled')
-        timeout-minutes: 3
-        shell: pwsh
-        run: |
-          # Check the engine files outside .harness too. A verification success never clears an uninstall failure.
+          # The engine files Harness wrote outside ~\.harness as the daemon started (its plugins, and Copilot's hook file),
+          # which the uninstall removes whole; check-uninstall.ps1 reads Claude Code's and Codex's settings itself.
           $hookFiles = @('.config\opencode\plugin\launcher-register.js', '.config\opencode\plugins\launcher-register\tui.js',
             '.config\kilo\plugin\launcher-register.js', '.pi\agent\extensions\launcher-register.ts', '.config\amp\plugins\launcher-register.ts',
             '.copilot\hooks\harness.json') | ForEach-Object { Join-Path $env:USERPROFILE $_ }
+          foreach ($file in $hookFiles) { Write-Host "$(if (Test-Path $file) { 'written' } else { 'absent ' }) $file" }
+          Set-Location $env:USERPROFILE
+          & "$env:USERPROFILE\.harness\bin\harness.exe" uninstall --yes
+          if ($LASTEXITCODE -ne 0) { throw "harness uninstall exited $LASTEXITCODE" }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:GITHUB_WORKSPACE\cli\scripts\windows-ci\check-uninstall.ps1" -HookFiles ($hookFiles -join ',')
           if ($LASTEXITCODE -ne 0) { throw 'harness uninstall left something behind' }
       - uses: actions/upload-artifact@v4
-        id: upload-install-logs
-        continue-on-error: true
-        timeout-minutes: 3
-        if: always() && (failure() || cancelled() || steps.opencode-install.outcome == 'failure' || steps.opencode-bind.outcome == 'failure' || steps.keep-logs.outcome == 'failure')
+        if: failure()
         with:
           name: install-logs-${{ matrix.arch }}
           path: ${{ runner.temp }}/logs
           include-hidden-files: true
           retention-days: 7
-      - name: Say the diagnostic upload failed
-        continue-on-error: true
-        timeout-minutes: 1
-        if: always() && steps.upload-install-logs.outcome == 'failure'
-        shell: bash
-        run: echo '::warning::The diagnostic upload failed; this does not change the mandatory cleanup results'

@@ -636,23 +636,26 @@ async function stopped(dir: string, name: StopName, offsetMs: number, way: Way |
 
 // The check.
 
+/** The control's one run and one stop's passes: the real ones unless a spec gives stand-ins. */
+export interface Steps { loss?: typeof loss; stop?: typeof stop }
+
 /** Runs the control until it fires, and gives which run that was; 0 where it did not: it is no pass. */
-export async function firstLoss(most: number, o: StopOptions = {}): Promise<number> {
-  for (let n = 0; n < most; n++) if (await loss(n % (WINDOW_MS + 1), o)) return n + 1
+export async function firstLoss(most: number, { loss: control = loss, ...o }: StopOptions & Pick<Steps, 'loss'> = {}): Promise<number> {
+  for (let n = 0; n < most; n++) if (await control(n % (WINDOW_MS + 1), o)) return n + 1
   return 0
 }
 
 /** `losses`: the most runs the control may take. */
-export interface RunOptions extends StopOptions { losses?: number }
+export interface RunOptions extends StopOptions, Steps { losses?: number }
 
-export async function run(out: Out, { losses = LOSSES_MAX, ...given }: RunOptions = {}): Promise<Claim[]> {
+export async function run(out: Out, { losses = LOSSES_MAX, loss: control = loss, stop: pass = stop, ...given }: RunOptions = {}): Promise<Claim[]> {
   const o: StopOptions = { until: performance.now() + CHECK_MS, ...given }
-  const lost = await firstLoss(losses, o)
+  const lost = await firstLoss(losses, { ...o, loss: control })
   out(`a signal to Codex, the control · ${lost > 0 ? 'fired' : 'not fired'}`)
   const claims: Claim[] = []
   for (const name of STOPS) {
     out(`${name} · ${name === SAFE ? 'two passes' : 'a pass'}`)
-    const { faults } = await stop(name, OFFSET_MS, o)
+    const { faults } = await pass(name, OFFSET_MS, o)
     claims.push(claim(`stop · ${name}`, faults.length === 0, lost > 0, faults.join(', ') || 'Codex went on, saved the login and ended with 0 by itself'))
   }
   return claims

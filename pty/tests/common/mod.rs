@@ -1,10 +1,16 @@
 //! Helpers shared by the integration tests: a host on a temporary home, connections to it on
-//! either transport (a Unix socket, a named pipe on Windows), and control calls.
+//! either transport (a Unix socket, a named pipe on Windows), and control calls; and, on Windows,
+//! a program started with a caller's environment exactly as given.
 #![allow(dead_code)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
+#[cfg(windows)]
+use std::{
+    ffi::{OsStr, OsString},
+    path::Path,
+};
 
 use harness_pty::protocol::PROTOCOL;
 pub use harness_pty::transport::Connection;
@@ -193,3 +199,120 @@ pub fn shell() -> serde_json::Value {
 
 /// The line ending a pane takes as Enter.
 pub const ENTER: &str = if cfg!(windows) { "\r" } else { "\n" };
+
+/// A fake CLI that writes to the file `HARNESS_TEST_REPORT` names, for each of `SystemRoot`,
+/// `windir`, `SystemDrive` and `NODE_OPTIONS`, how many names in its environment are that one in
+/// any case, and its value.
+pub const COPIES_CLI_JS: &str = "const names = ['SystemRoot', 'windir', 'SystemDrive', 'NODE_OPTIONS']\n\
+const keys = Object.keys(process.env)\n\
+const copies = (name) => keys.filter((key) => key.toLowerCase() === name.toLowerCase()).length\n\
+const report = names.map((name) => ({ name, copies: copies(name), value: process.env[name] ?? null }))\n\
+require('node:fs').writeFileSync(process.env.HARNESS_TEST_REPORT, JSON.stringify(report))\n";
+
+/// The computer's own Windows folder, as Windows keeps it.
+#[cfg(windows)]
+pub fn windows_folder() -> String {
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+    let mut folder = vec![0u16; 32 * 1024];
+    let len = unsafe { GetSystemWindowsDirectoryW(folder.as_mut_ptr(), folder.len() as u32) }
+        as usize;
+    assert!(len > 0 && len < folder.len(), "{}", std::io::Error::last_os_error());
+    String::from_utf16(&folder[..len]).unwrap()
+}
+
+/// What [COPIES_CLI_JS] reports for a node given the computer's own Windows folder once and no
+/// `NODE_OPTIONS`.
+#[cfg(windows)]
+pub fn each_name_once() -> serde_json::Value {
+    let folder = windows_folder();
+    serde_json::json!([
+        { "name": "SystemRoot", "copies": 1, "value": folder },
+        { "name": "windir", "copies": 1, "value": folder },
+        { "name": "SystemDrive", "copies": 1, "value": &folder[..2] },
+        { "name": "NODE_OPTIONS", "copies": 0, "value": null },
+    ])
+}
+
+/// [first], then this process's environment but for any of their names in any case, then
+/// [last]: a caller's environment that holds a name twice, in different case, before and after
+/// the others. A program started on that block as it is (`CreateProcessW`) gets both copies, where
+/// `Command` would merge them.
+#[cfg(windows)]
+pub fn environment_with(
+    first: &[(&str, &OsStr)],
+    last: &[(&str, &OsStr)],
+) -> Vec<(OsString, OsString)> {
+    let given =
+        |name: &OsStr| first.iter().chain(last).any(|(own, _)| name.eq_ignore_ascii_case(own));
+    let pair = |(name, value): &(&str, &OsStr)| (OsString::from(name), value.to_os_string());
+    first
+        .iter()
+        .map(pair)
+        .chain(std::env::vars_os().filter(|(name, _)| !given(name)))
+        .chain(last.iter().map(pair))
+        .collect()
+}
+
+/// Runs [program] with [args] and [environment] as its whole environment, each variable as given
+/// and in that order (`CreateProcessW`), with no window; its exit code once it has exited, within a
+/// minute.
+#[cfg(windows)]
+pub fn run_with_environment(
+    program: &Path,
+    args: &[&OsStr],
+    environment: &[(OsString, OsString)],
+) -> u32 {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, GetExitCodeProcess,
+        PROCESS_INFORMATION, STARTUPINFOW, WaitForSingleObject,
+    };
+    let wide = |text: &OsStr| text.encode_wide().collect::<Vec<u16>>();
+    let application: Vec<u16> = wide(program.as_os_str()).into_iter().chain([0]).collect();
+    // The program's own name quoted: Windows reads the first word by quotes alone.
+    let mut line = vec![b'"' as u16];
+    line.extend(wide(program.as_os_str()));
+    line.push(b'"' as u16);
+    for arg in args {
+        line.push(b' ' as u16);
+        harness_pty::launcher::quote_arg(&wide(arg), &mut line);
+    }
+    line.push(0);
+    let mut block = Vec::new();
+    for (name, value) in environment {
+        block.extend(wide(name));
+        block.push(b'=' as u16);
+        block.extend(wide(value));
+        block.push(0);
+    }
+    block.push(0);
+    let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
+    startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+    let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+    let created = unsafe {
+        CreateProcessW(
+            application.as_ptr(),
+            line.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+            block.as_ptr().cast(),
+            std::ptr::null(),
+            &startup,
+            &mut info,
+        )
+    };
+    assert_ne!(created, 0, "{}", std::io::Error::last_os_error());
+    let waited = unsafe { WaitForSingleObject(info.hProcess, 60_000) };
+    let mut code = 0;
+    let read = unsafe { GetExitCodeProcess(info.hProcess, &mut code) };
+    unsafe {
+        CloseHandle(info.hThread);
+        CloseHandle(info.hProcess);
+    }
+    assert_eq!(waited, WAIT_OBJECT_0, "{} did not exit within a minute", program.display());
+    assert_ne!(read, 0, "{}", std::io::Error::last_os_error());
+    code
+}

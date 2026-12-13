@@ -97,4 +97,5 @@ A gate with nothing measured fails.
 | v9 | clean | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | 0 | 0 | 0 |  |
 | v10 | clean | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | 0 | 0 | 0 |  |
 | v11 | clean | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | 0 | 0 | 0 |  |
+| v14 | clean | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | 0 | 0 | 0 |  |
 <!-- /aggregate -->

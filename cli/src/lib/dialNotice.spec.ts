@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  composeNotice, isNoticeCard, isNoticeResult, NOTICE_FULL, NOTICE_HOUR_MS, NOTICE_LINE, noticeFolder, noticeKind,
-  NoticeLimits, noticeLine, parseNotice,
+  composeNotice, isNoticeCard, isNoticeResult, NOTICE_FULL, NOTICE_HOUR_MS, NOTICE_LINE, NOTICE_LIST_ANSWER_MAX, noticeFolder,
+  noticeKind, NoticeLimits, noticeLine, parseNotice,
 } from './dialNotice.js'
+import { NOTICES_PENDING_MAX } from '../cable/notices.js'
 
 const clock = () => {
   let at = 0
@@ -96,6 +97,16 @@ describe('isNoticeCard', () => {
 
   it('refuses what is not a card', () => {
     for (const other of [null, undefined, 'x', 1, {}]) expect(isNoticeCard(other)).toBe(false)
+  })
+
+  // An agent rings ten waiting and plain cards and one proceeding card (cable/notices.ts), but a look keeps every card it
+  // moves onto it, up to the desk's forty: its `--list` answer must fit whole, every field at its widest, the line all
+  // quotes, each written as two bytes.
+  it('the desk\'s forty cards of the widest lines fit NOTICE_LIST_ANSWER_MAX', () => {
+    const widest = { id: 'ffffffff', ageS: Number.MAX_SAFE_INTEGER, kind: 'proceeding', line: '"'.repeat(239) }
+    expect(isNoticeCard(widest)).toBe(true)
+    const answer = JSON.stringify({ cards: Array.from({ length: NOTICES_PENDING_MAX }, () => widest) })
+    expect(Buffer.byteLength(answer)).toBeLessThanOrEqual(NOTICE_LIST_ANSWER_MAX)
   })
 })
 
@@ -270,65 +281,5 @@ describe('NoticeLimits', () => {
     expect(limits.take('a', 'y')).toBe(false)
     time.set(60_000)
     expect(limits.take('a', 'y')).toBe(true)
-  })
-
-  // A quiet card makes no beep: the hour bounds beeps, the agent's own limits bound a loop.
-  it('a quiet take counts for its agent and never for the hour', () => {
-    const time = clock()
-    const limits = new NoticeLimits(time.now)
-    for (let i = 0; i < 20; i++) expect(limits.take(`agent-${i}`, 'x')).toBe(true)
-    expect(limits.take('q', 'x', false)).toBe(true)
-    expect(limits.take('agent-20', 'x')).toBe(false)
-    time.set(59_999)
-    expect(limits.take('q', 'y', false)).toBe(false)
-    expect(limits.take('q', 'y')).toBe(false)
-    time.set(60_000)
-    expect(limits.take('q', 'y')).toBe(false)
-    expect(limits.take('q', 'y', false)).toBe(true)
-  })
-
-  it('quiet takes leave the hour\'s twenty for rings', () => {
-    const limits = new NoticeLimits(clock().now)
-    for (let i = 0; i < 25; i++) expect(limits.take(`quiet-${i}`, 'x', false)).toBe(true)
-    for (let i = 0; i < 20; i++) expect(limits.take(`agent-${i}`, 'x')).toBe(true)
-    expect(limits.take('agent-20', 'x')).toBe(false)
-  })
-
-  it('a quiet take holds its line for ten minutes', () => {
-    const time = clock()
-    const limits = new NoticeLimits(time.now)
-    expect(limits.take('a', 'L', false)).toBe(true)
-    time.set(599_999)
-    expect(limits.take('a', 'L')).toBe(false)
-    time.set(600_000)
-    expect(limits.take('a', 'L')).toBe(true)
-  })
-
-  // docs/plans/2026-11-26-needs-you-right-design.md, Part 2b: a quiet card asked at its turn's end rings, so it takes
-  // one of the hour's twenty then.
-  it('a rouse takes one of the hour\'s twenty', () => {
-    const limits = new NoticeLimits(clock().now)
-    for (let i = 0; i < 19; i++) expect(limits.take(`agent-${i}`, 'x')).toBe(true)
-    expect(limits.takeHour()).toBe(true)
-    expect(limits.take('agent-19', 'x')).toBe(false)
-  })
-
-  it('with the hour spent a rouse is refused and counts nothing', () => {
-    const time = clock()
-    const limits = new NoticeLimits(time.now)
-    for (let i = 0; i < 20; i++) expect(limits.take(`agent-${i}`, 'x')).toBe(true)
-    expect(limits.takeHour()).toBe(false)
-    time.set(NOTICE_HOUR_MS)
-    expect(limits.takeHour()).toBe(true)
-  })
-
-  // Its agent's own limits were taken when it was shown.
-  it('a rouse is read by no agent\'s own limits, and quiet takes leave it room', () => {
-    const limits = new NoticeLimits(clock().now)
-    expect(limits.takeHour()).toBe(true)
-    expect(limits.take('a', 'x')).toBe(true)
-    const quiet = new NoticeLimits(clock().now)
-    for (let i = 0; i < 25; i++) expect(quiet.take(`q-${i}`, 'x', false)).toBe(true)
-    expect(quiet.takeHour()).toBe(true)
   })
 })

@@ -9,8 +9,8 @@
  * socket and its gateway together (backendSocket.spec.ts).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BackendSocket } from '../backendSocket.js'
-import type { Asker } from '../core/api.js'
+import { BackendSocket } from '../backendSocket.js'
+import type { Asker, GatewayEvents } from '../core/api.js'
 import * as C from '../lib/e2ee/core.js'
 import { deriveTerminalBinaryKey, sealTerminalBinary } from '../lib/e2ee/terminalSeal.js'
 import { TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
@@ -19,7 +19,7 @@ import { dispatchDown, gatewayOf, relaySocket, upstreamOf } from '../testing/rel
 import type { DeviceLogTrustOutcome } from '../lib/e2ee/deviceLogSyncer.js'
 import { unknownHelloReader, unpairedHandler } from './start.js'
 import { StateFileUnreadable } from '../lib/secureState.js'
-import { UI_GATED_EVENTS, UI_QUIET_MS, UI_SNAPSHOT_MAX_MS } from './gateway.js'
+import { RelayGateway, UI_GATED_EVENTS, UI_QUIET_MS, UI_SNAPSHOT_MAX_MS } from './gateway.js'
 import { env } from '../config/env.js'
 
 /** The machine the sessions are bound to: every hello and welcome is signed over it. */
@@ -1037,5 +1037,23 @@ describe('unpairedHandler', () => {
     const unpaired = unpairedHandler({ unpaired: () => { throw new StateFileUnreadable('group-blocked.json', 'not valid JSON') } }, () => ({ remove }))
     expect(() => unpaired('pub-a')).toThrow(StateFileUnreadable)
     expect(remove).toHaveBeenCalledWith('pub-a')
+  })
+})
+
+describe('a share changed on the backend', () => {
+  it('re-reads the shared harnesses when a share changes', async () => {
+    const socket = new BackendSocket(MACHINE)
+    const order: string[] = []
+    const sharesChanged = vi.fn(() => { order.push('shares') })
+    const core: GatewayEvents = { ...socket.fromGateway, notice: (notice) => { order.push(notice.type); socket.fromGateway.notice(notice) } }
+    socket.useGateway(new RelayGateway({ machineId: MACHINE, core, sharesChanged }))
+    await dispatchDown(socket, { type: 'machines_changed', payload: { reason: 'harness_shares' } }, '')
+    expect(sharesChanged).toHaveBeenCalledTimes(1)
+    // Before the windows hear it, so a window that re-reads at once finds the relay's list already in doubt.
+    expect(order).toEqual(['shares', 'machines_changed'])
+    // A machine added, renamed or removed is not a share: the relay's list stays as it is.
+    await dispatchDown(socket, { type: 'machines_changed', payload: { reason: 'updated' } }, '')
+    expect(sharesChanged).toHaveBeenCalledTimes(1)
+    await socket.stop()
   })
 })

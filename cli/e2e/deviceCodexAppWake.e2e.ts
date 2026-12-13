@@ -171,7 +171,7 @@ describe.skipIf(process.platform === 'win32')('words to a resting ChatGPT app th
       { id: t1, cwd: codex.cwd, recencyAtMs: now - 1_000 },
       { id: t2, cwd: `/work/e2e-${t2.slice(0, 8)}`, recencyAtMs: now - 2_000 },
     ])
-    fixture.name(t1, 'Fixture Wake')
+    fixture.names([[t1, 'Fixture Wake']])
 
     const file = join(d.root, 'dials.json')
     d.env.HARNESSD_TEST_DIAL_PORT = file

@@ -37,7 +37,7 @@ const GAP = '[cmux] events · gap'
 /** The log's file by descriptor; injected so specs read a log in memory (testing/fakeCmux.ts fakeCmuxLog). */
 export interface CmuxLogFiles {
   open(path: string): Promise<number>
-  fstat(fd: number): Promise<{ dev: number; ino: number; size: number }>
+  fstat(fd: number): Promise<{ dev: bigint; ino: bigint; size: number }>
   /** Reads into `into`, at most its length, from `position`; the count read. */
   read(fd: number, into: Buffer, position: number): Promise<number>
   close(fd: number): Promise<void>
@@ -52,8 +52,9 @@ export function cmuxLogFiles(): CmuxLogFiles {
   return {
     open: (path) => opening(path, constants.O_RDONLY),
     fstat: async (fd) => {
-      const { dev, ino, size } = await stating(fd)
-      return { dev, ino, size }
+      // bigint: NTFS file ids pass 2^53, where two files would round to one number.
+      const { dev, ino, size } = await stating(fd, { bigint: true })
+      return { dev, ino, size: Number(size) }
     },
     read: async (fd, into, position) => (await reading(fd, into, 0, into.length, position)).bytesRead,
     close: (fd) => closing(fd),
@@ -82,8 +83,8 @@ export interface CmuxFocus {
 /** What one read leaves for the next. */
 interface Kept {
   /** The file read, and how far. */
-  dev: number
-  ino: number
+  dev: bigint
+  ino: bigint
   offset: number
   /** The last line's bytes so far, its newline not yet written; or, once they passed 16 KiB, that line is skipped. */
   partial: Buffer
@@ -98,7 +99,7 @@ interface Kept {
 }
 
 /** A read's bytes, and whether they go on from what was kept; or no log, or a read that failed. */
-type Loaded = { dev: number; ino: number; from: number; bytes: Buffer; resumed: boolean } | 'missing' | 'failed'
+type Loaded = { dev: bigint; ino: bigint; from: number; bytes: Buffer; resumed: boolean } | 'missing' | 'failed'
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined

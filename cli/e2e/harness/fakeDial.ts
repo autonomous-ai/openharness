@@ -42,9 +42,11 @@ function roundFirmwareVersion(): string {
 
 /** The rows a `settings.set` changes on the round firmware, and their type. It takes `character` and `straightTitle`
  *  and drops them (ui_settings_apply: Focus is its only face, drawn straight across), and never takes `face` or `round`,
- *  its glass. Voice language is held in 8 bytes, its end included (CFG_VLANG_MAX). */
+ *  its glass. Voice language is held in 8 bytes, its end included (CFG_VLANG_MAX). `screen` is the Harness Pro's, kept
+ *  only by a dial that greets with it, as `key in settings` below checks. */
 const KEPT_SETTINGS: Record<string, 'boolean' | 'number' | 'string'> = {
   brightness: 'number', muted: 'boolean', quiet: 'boolean', focusFace: 'boolean', scrollReversed: 'boolean', voiceLang: 'string',
+  screen: 'string',
 }
 
 /** Voice language as the firmware reads it back: cut to 7 bytes, not characters (snprintf into CFG_VLANG_MAX), and an
@@ -139,7 +141,8 @@ export class FakeDial {
       bridge.once('exit', (code) => { clearTimeout(timer); reject(new Error(`the pseudo-terminal bridge exited (${code}): ${said}`)) })
     })
     const dial = new FakeDial({
-      write: (bytes) => { bridge.stdin!.write(bytes) },
+      // A frame heard while close() lets the bridge go is still answered (a ping's pong); its ended input takes nothing.
+      write: (bytes) => { if (bridge.stdin!.writable) bridge.stdin!.write(bytes) },
       close: async () => {
         if (bridge.exitCode !== null) return
         const exited = new Promise<void>((done) => bridge.once('exit', () => done()))

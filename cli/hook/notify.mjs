@@ -40,7 +40,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
-import { homedir, uptime } from 'node:os'
+import { homedir, uptime, userInfo } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const BOOT_TOLERANCE_SEC = 120
@@ -93,6 +93,37 @@ function argPort() {
   const i = process.argv.indexOf('--port')
   if (i !== -1 && process.argv[i + 1]) return parseInt(process.argv[i + 1], 10)
   return parseInt(process.env.AGENT_ADAPTER_PORT || '18473', 10)
+}
+
+/** The account's home: on Windows the profile Windows keeps for it (userInfo, the process's token), not USERPROFILE,
+ *  which whatever starts the hook may set (src/lib/accountHome.ts accountHome). Windows is told by the path module,
+ *  as homePath does: a test that names its platform win32 elsewhere keeps its own home. */
+function accountHome() {
+  return sep === '\\' ? userInfo().homedir : homedir()
+}
+
+/**
+ * On Windows, a path that names another computer or a device (two separators first: `\\host\share`, `\\?\…`,
+ * `\\.\…`, or `\??\`), or a drive with no separator after it (`C:data`, found from a current folder per drive):
+ * src/config/localPath.ts refusedPath, which every Harness process applies (#5070). The hook is a file of its own, so
+ * it carries a copy; localPath.hook.spec.ts runs it on the same vectors.
+ */
+function refusedPath(value, platform = process.platform) {
+  if (platform !== 'win32' || typeof value !== 'string') return false
+  const path = value.replace(/^[\s\u0085]+/, '')
+  return /^[\\/][\\/]/.test(path) || /^[\\/]\?\?[\\/]/.test(path) || /^[^\\/]:(?![\\/])/.test(path)
+}
+
+/** The flags and settings the hook reads as folders or programs. One off this computer and the hook does nothing, as
+ *  for a payload it cannot read: it never opens it. A program named bare is looked up on PATH, below. */
+const PATH_FLAGS = ['--data-dir', '--claude-projects-dir', '--codex-home', '--grok-home', '--cursor-home', '--hermes-home',
+  '--commandcode-home', '--devin-home', '--copilot-home', '--agy-home']
+const PATH_SETTINGS = ['ADAPTER_DATA_DIR', 'ADAPTER_RUNTIME_DIR', 'HARNESS_HOOK_ROUTES_DIR', 'HARNESS_PTY_BIN', 'CLAUDE_PROJECTS_DIR',
+  'CODEX_HOME', 'GROK_HOME', 'CURSOR_DATA_DIR', 'CURSOR_HOME', 'HERMES_HOME', 'COMMANDCODE_HOME', 'DEVIN_HOME', 'COPILOT_HOME',
+  'AGY_HOME', 'CLAUDE_PATH', 'CODEX_PATH', 'CURSOR_PATH', 'HERMES_PATH', 'COMMANDCODE_PATH', 'DEVIN_PATH', 'MUSE_PATH',
+  'GROK_PATH', 'AGY_PATH', 'COPILOT_PATH', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR']
+function offComputer() {
+  return PATH_FLAGS.some((flag) => refusedPath(argValue(flag, ''))) || PATH_SETTINGS.some((name) => refusedPath(process.env[name]?.trim()))
 }
 
 function argValue(name, fallback) {
@@ -149,9 +180,9 @@ function agyStopStatus(input) {
  * XDG ones (a variable counts only as an absolute path); ~/.harness elsewhere.
  */
 function harnessRoots() {
-  const legacy = join(homedir(), '.harness')
+  const legacy = join(accountHome(), '.harness')
   if (process.platform !== 'linux') return { data: legacy, state: legacy }
-  const base = (name, ...fallback) => isAbsolute(process.env[name] || '') ? process.env[name] : join(homedir(), ...fallback)
+  const base = (name, ...fallback) => isAbsolute(process.env[name] || '') ? process.env[name] : join(accountHome(), ...fallback)
   const xdg = { data: join(base('XDG_DATA_HOME', '.local', 'share'), 'harness'), state: join(base('XDG_STATE_HOME', '.local', 'state'), 'harness') }
   return isRegularFile(join(xdg.data, '.harness-root')) || !existsSync(legacy) ? xdg : { data: legacy, state: legacy }
 }
@@ -163,7 +194,7 @@ function harnessRoots() {
  */
 function homePath(value) {
   if (!value) return value
-  return isAbsolute(value) && !(sep === '\\' && /^[\\/](?![\\/])/.test(value)) ? value : resolve(homedir(), value)
+  return isAbsolute(value) && !(sep === '\\' && /^[\\/](?![\\/])/.test(value)) ? value : resolve(accountHome(), value)
 }
 
 /** A regular file, through a link as the installers' `test -f` looks; a folder, or nothing, is none. */
@@ -174,15 +205,15 @@ function isRegularFile(path) {
 function paths() {
   // Every installed command names its data folder: the rule is looked up only for one that does not.
   const dataDir = routed?.dataDir ?? (argValue('--data-dir', '') || homePath(process.env.ADAPTER_DATA_DIR) || join(harnessRoots().data, 'cli', 'data'))
-  const claudeProjectsDir = argValue('--claude-projects-dir', process.env.CLAUDE_PROJECTS_DIR || join(homedir(), '.claude', 'projects'))
-  const codexHome = argValue('--codex-home', process.env.CODEX_HOME || join(homedir(), '.codex'))
-  const grokHome = argValue('--grok-home', process.env.GROK_HOME || join(homedir(), '.grok'))
-  const cursorHome = process.env.CURSOR_DATA_DIR?.trim() || argValue('--cursor-home', process.env.CURSOR_HOME || join(homedir(), '.cursor'))
-  const hermesHome = argValue('--hermes-home', process.env.HERMES_HOME || join(homedir(), '.hermes'))
-  const commandcodeHome = argValue('--commandcode-home', process.env.COMMANDCODE_HOME || join(homedir(), '.commandcode'))
-  const devinHome = argValue('--devin-home', process.env.DEVIN_HOME || join(homedir(), '.local', 'share', 'devin', 'cli'))
-  const copilotHome = argValue('--copilot-home', process.env.COPILOT_HOME || join(homedir(), '.copilot'))
-  const agyHome = argValue('--agy-home', process.env.AGY_HOME || join(homedir(), '.gemini', 'antigravity-cli'))
+  const claudeProjectsDir = argValue('--claude-projects-dir', process.env.CLAUDE_PROJECTS_DIR || join(accountHome(), '.claude', 'projects'))
+  const codexHome = argValue('--codex-home', process.env.CODEX_HOME || join(accountHome(), '.codex'))
+  const grokHome = argValue('--grok-home', process.env.GROK_HOME || join(accountHome(), '.grok'))
+  const cursorHome = process.env.CURSOR_DATA_DIR?.trim() || argValue('--cursor-home', process.env.CURSOR_HOME || join(accountHome(), '.cursor'))
+  const hermesHome = argValue('--hermes-home', process.env.HERMES_HOME || join(accountHome(), '.hermes'))
+  const commandcodeHome = argValue('--commandcode-home', process.env.COMMANDCODE_HOME || join(accountHome(), '.commandcode'))
+  const devinHome = argValue('--devin-home', process.env.DEVIN_HOME || join(accountHome(), '.local', 'share', 'devin', 'cli'))
+  const copilotHome = argValue('--copilot-home', process.env.COPILOT_HOME || join(accountHome(), '.copilot'))
+  const agyHome = argValue('--agy-home', process.env.AGY_HOME || join(accountHome(), '.gemini', 'antigravity-cli'))
   return {
     dataDir,
     registryFile: join(dataDir, 'registry.json'),
@@ -468,7 +499,6 @@ function post(port, path, body, onResponse, facts = {}) {
           'X-Harness-Hook-Fired-At': String(FIRED_AT),
           'X-Harness-Hook-Delivery-Id': DELIVERY_ID,
         },
-        timeout: Math.max(1, Math.min(500, remainingBudget())),
       },
       (res) => {
         // Before the body is read: an answer on the pipe without the daemon's proof is whatever took its name, not the
@@ -495,11 +525,20 @@ function post(port, path, body, onResponse, facts = {}) {
       if (!socket.connecting) connected = true
       else socket.once('connect', () => { connected = true })
     })
-    req.on('error', () => resolve(false))
-    req.on('timeout', () => {
+    const giveUp = () => {
       req.destroy()
       resolve(connected ? 'late' : false)
+    }
+    // A loaded machine can stall the hook right after req.end for longer than the answer's bound, and a request cut
+    // before it is written never reaches a daemon that is up. So until it is written only the hook's budget bounds it.
+    const writing = setTimeout(giveUp, Math.max(1, remainingBudget()))
+    req.on('finish', () => {
+      clearTimeout(writing)
+      // Written: a daemon slow to answer must still not hold the engine.
+      req.setTimeout(Math.max(1, Math.min(500, remainingBudget())))
     })
+    req.on('error', () => { clearTimeout(writing); resolve(false) })
+    req.on('timeout', giveUp)
     req.write(payload)
     req.end()
   })
@@ -508,8 +547,10 @@ function post(port, path, body, onResponse, facts = {}) {
 /**
  * post() for a session outside a pane, which only the devices hear of (core/observedHook.ts): written, never waited on.
  * The engine waits for this hook, and nothing in the daemon's answer changes what the hook does. So it resolves once
- * the request is handed to the socket ('finish'), which the exit in main()'s finally then cannot cut, or after 150 ms,
- * so a daemon that takes the request and never answers cannot hold the engine.
+ * the request is handed to the socket ('finish'), which the exit in main()'s finally then cannot cut, never on the
+ * answer, so a daemon that takes the request and never answers cannot hold the engine. Only a daemon that accepts no
+ * connection holds it, at most the hook's budget: a shorter timer would let a loaded machine, which can stall the hook
+ * past it right after req.end, end the hook before the request is written.
  */
 function postObserved(port, body) {
   return new Promise((resolve) => {
@@ -522,9 +563,10 @@ function postObserved(port, body) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), ...route.headers },
     })
-    setTimeout(resolve, 150)
-    req.on('finish', resolve)
-    req.on('error', resolve)
+    const writing = setTimeout(() => { req.destroy(); resolve() }, Math.max(1, remainingBudget()))
+    const done = () => { clearTimeout(writing); resolve() }
+    req.on('finish', done)
+    req.on('error', done)
     req.end(payload)
   })
 }
@@ -621,7 +663,7 @@ const WHOLE_HINTS = ['REX_SESSION', 'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'KI
 function onOwnRexServer() {
   if (process.platform !== 'darwin') return false
   const server = process.env.REX_SERVER
-  return !server || server === `unix://${encodeURI(join(homedir(), 'Library', 'Application Support', 'rex', 'server.sock'))}`
+  return !server || server === `unix://${encodeURI(join(accountHome(), 'Library', 'Application Support', 'rex', 'server.sock'))}`
 }
 /** The core's observed route takes no more (core/observedHook.ts MAX_HINTS, which hookNotify.spec.ts keeps this equal to). */
 const MAX_HINTS = 10
@@ -722,7 +764,7 @@ function ownGateway() {
 function ownCodexHome() {
   const home = process.env.CODEX_HOME
   const absolute = home && (process.platform === 'win32' ? /^[A-Za-z]:\\/.test(home) : home.startsWith('/'))
-  return absolute && home.length <= 1_024 && !CONTROL.test(home) && home !== join(homedir(), '.codex')
+  return absolute && home.length <= 1_024 && !CONTROL.test(home) && home !== join(accountHome(), '.codex')
     ? home : undefined
 }
 
@@ -1139,7 +1181,7 @@ function readHookCredential(name = 'hook-credential') {
  * refused.
  */
 function readWindowsStateFile(dataDir, file, maxBytes) {
-  const roots = [homedir(), dataDir].flatMap((root) => { try { return [realpathSync.native(root)] } catch { return [] } })
+  const roots = [accountHome(), dataDir].flatMap((root) => { try { return [realpathSync.native(root)] } catch { return [] } })
   const inside = (target) => roots.some((root) => {
     const rel = win32.relative(root, target)
     return rel === '' || (rel !== '..' && !rel.startsWith('..\\') && !win32.isAbsolute(rel))
@@ -1366,7 +1408,7 @@ async function routeToPaneOwner(pane) {
     const record = JSON.parse(readPrivateStateFile(join(dir, `${tag}.json`), 4096))
     const dataDir = record?.dataDir
     const port = record?.port
-    if (typeof dataDir !== 'string' || !isAbsolute(dataDir) || !Number.isInteger(port) || port < 1 || port > 65535) return null
+    if (typeof dataDir !== 'string' || !isAbsolute(dataDir) || refusedPath(dataDir) || !Number.isInteger(port) || port < 1 || port > 65535) return null
     // The record must be the tag's own, and its folder still there: a folder since removed would be
     // created again by the offline write, for a daemon that will never read it.
     if (daemonPaneOwner(dataDir) !== tag || !statSync(dataDir).isDirectory()) return null
@@ -1463,7 +1505,8 @@ const ENGINE_PATH_ENV = {
 function executableIdentity(path) {
   try {
     const realPath = realpathSync(path)
-    const stat = statSync(realPath)
+    // Exact ids: NTFS gives ids above 2^53, which a Number stat rounds, so two binaries could share one key (#5007).
+    const stat = statSync(realPath, { bigint: true })
     return stat.isFile() ? { realPath, fileKey: `${String(stat.dev)}:${String(stat.ino)}` } : null
   } catch {
     return null
@@ -1476,7 +1519,10 @@ function commandIdentity(command) {
     try { accessSync(command, constants.X_OK) } catch { return null }
     return executableIdentity(command)
   }
-  for (const dir of String(process.env.PATH || '').split(delimiter).filter(Boolean)) {
+  // On Windows a drive's full path only, as src/config/localPath.ts pathEntries: a share's is another computer, and
+  // any other entry is found from the folder the hook runs in.
+  const entries = String(process.env.PATH || '').split(delimiter).filter(Boolean)
+  for (const dir of process.platform === 'win32' ? entries.filter((entry) => /^[A-Za-z]:[\\/]/.test(entry)) : entries) {
     const path = join(dir, command)
     try { accessSync(path, constants.X_OK) } catch { continue }
     const identity = executableIdentity(path)
@@ -1576,7 +1622,7 @@ function ptyHostBinary() {
   const override = process.env.HARNESS_PTY_BIN?.trim()
   if (override) return override
   const binary = 'harness-pty.exe'
-  const root = join(homePath(process.env.ADAPTER_RUNTIME_DIR) || join(homedir(), '.harness', 'runtime'), 'pty')
+  const root = join(homePath(process.env.ADAPTER_RUNTIME_DIR) || join(accountHome(), '.harness', 'runtime'), 'pty')
   let version = ''
   try { version = readFileSync(join(root, 'current-pty'), 'utf8').trim() } catch { /* none installed */ }
   if (/^\d+(\.\d+)*$/.test(version)) {
@@ -2222,6 +2268,147 @@ const ENGINE_NAMES = {
   copilot: 'Copilot', openclaw: 'OpenClaw', terminal: 'Terminal',
 }
 
+// ---- AskUserQuestion's questions, as the daemon is told them (src/hookNotify.question.spec.ts) ----
+// The words of a Claude Code question its pane shows cut off (#4874). The hook cannot import the daemon's mask, and a
+// second shipped file would break every older installer's update, so this block keeps a copy, which that spec runs on
+// its own (Buffer its one global) and holds to the daemon's code.
+
+// How much /api/hook/question takes: src/hookServer.ts HOOK_QUESTION_BOUNDS, which that spec keeps this equal to.
+const QUESTION_BOUNDS = { questions: 4, options: 8, question: 2000, label: 200, bodyBytes: 49152 }
+
+// A copy of src/lib/secretMask.ts, every constant and regex as there: its comments give each rule's reason.
+const MASK = '[secret]'
+
+const SHAPES = new RegExp([
+  /-----BEGIN[A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/,
+  /(?<![A-Za-z0-9])sk-[\w-]{20,}/,
+  /(?<![A-Za-z0-9])gh[opsur]_[A-Za-z0-9]{36,}/,
+  /(?<![A-Za-z0-9])github_pat_\w{22,}/,
+  /(?<![A-Za-z0-9])xox[a-z]-[A-Za-z0-9-]{10,}/,
+  /(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/,
+  /(?<![A-Za-z0-9])glpat-[\w-]{20,}/,
+  /(?<![A-Za-z0-9])AIza[\w-]{35}/,
+  /(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{24,}/,
+  /(?<![A-Za-z\d-])eyJ(?:[A-Za-z\d-]|_(?!eyJ))+\.eyJ[\w-]+\.[\w-]*/,
+].map((shape) => shape.source).join('|'), 'g')
+
+const AUTH_TOKEN = /(\b(?:bearer|basic)\s+|\bauthorization:\s*(?:[a-z]+\s+)?)((?:[\w~+/-]|\[secret\])+(?:\.(?:[\w~+/-]|\[secret\])+)*={0,2})/gi
+const MIN_AUTH_TOKEN = 16
+
+const URL_PASSWORD = /(:\/\/[^\s:/?#]*:)([^\s/?#]+)(?=@)/g
+
+const AWS_SECRET = /(?<![^\s"'`=:])[A-Za-z\d/+]{40}(?=[.,;)]*(?![^\s"'`=:]))/g
+
+const TOKENS = /sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}|[\w+-]{32,}={0,2}/g
+const INTEGRITY = /^sha(?:256|384|512)-/
+
+const MIN_ENTROPY = 4.3
+const MIN_CLASS_CHANGES = 0.4
+const MIN_LETTER_DIGIT = 0.2
+
+function entropy(token) {
+  const counts = new Map()
+  for (const c of token) counts.set(c, (counts.get(c) ?? 0) + 1)
+  let bits = 0
+  for (const n of counts.values()) bits -= (n / token.length) * Math.log2(n / token.length)
+  return bits
+}
+
+const DIGIT = 2
+const OTHER = 3
+const charClass = (c) => (/[a-z]/.test(c) ? 0 : /[A-Z]/.test(c) ? 1 : /\d/.test(c) ? DIGIT : OTHER)
+
+function changes(token) {
+  let classes = 0
+  let letterDigit = 0
+  for (let i = 1; i < token.length; i++) {
+    const [a, b] = [charClass(token[i - 1]), charClass(token[i])]
+    if (a === b) continue
+    classes++
+    if (a !== OTHER && b !== OTHER && (a === DIGIT || b === DIGIT)) letterDigit++
+  }
+  return { classes: classes / (token.length - 1), letterDigit: letterDigit / (token.length - 1) }
+}
+
+function looksRandom(token) {
+  if (INTEGRITY.test(token) || !/[A-Za-z]/.test(token) || !/\d/.test(token) || entropy(token) < MIN_ENTROPY) return false
+  const { classes, letterDigit } = changes(token)
+  return classes >= MIN_CLASS_CHANGES || letterDigit >= MIN_LETTER_DIGIT
+}
+
+function looksLikeAuthToken(token) {
+  if (token.length < MIN_AUTH_TOKEN || !/[A-Z\d]/.test(token.slice(1))) return false
+  return /\d/.test(token) || changes(token).classes >= MIN_CLASS_CHANGES
+}
+
+function maskSecrets(text) {
+  let count = 0
+  const mask = () => {
+    count++
+    return MASK
+  }
+  const masked = text
+    .replace(SHAPES, mask)
+    .replace(AUTH_TOKEN, (match, scheme, token) =>
+      token.includes(MASK) ? scheme + MASK : looksLikeAuthToken(token) ? scheme + mask() : match)
+    .replace(URL_PASSWORD, (_match, user, password) => user + (password.includes(MASK) ? MASK : mask()))
+    .replace(AWS_SECRET, (key) => (!key.startsWith('/') && !key.includes('//') && looksRandom(key) ? mask() : key))
+    .replace(TOKENS, (token) => (looksRandom(token) ? mask() : token))
+  return { text: masked, count }
+}
+
+// A copy of src/lib/paneQuestionMask.ts's norm, DIAL_LABEL_BYTES, dialCut and alike: how the daemon reads a label, and
+// when it could take an answer meant for one label as another's.
+function norm(value) {
+  return value.toLowerCase().replace(/\s+/g, ' ').replace(/[.…]+$/, '').trim()
+}
+
+const DIAL_LABEL_BYTES = 80
+const dialCut = (label) => Buffer.from(label).subarray(0, DIAL_LABEL_BYTES).toString()
+
+function alike(a, b) {
+  return a.startsWith(b) || b.startsWith(a) || dialCut(a) === dialCut(b)
+}
+
+/** [text] on one line, as the daemon's join folds the screen's: Claude Code wraps a long question or label. */
+const foldText = (text) => text.replace(/\s+/g, ' ').trim()
+
+/**
+ * The questions of an AskUserQuestion call ([toolInput], Claude Code's own) in the one shape /api/hook/question takes
+ * (src/hookServer.ts hookQuestionBody): each question and its options' labels, with no header, multiSelect or
+ * description, shaped as src/lib/paneQuestionMask.ts maskPaneView shapes a whole dialog, so a cut dialog's rows on screen
+ * read as the start of these labels: masked, a label that reads as another only once masked gains its number, a question
+ * the mask changed in a call of two or more gains its place. Null for any other input, a text empty or holding a control
+ * character once folded, or one past its bound before or after the shaping: a cut text could pass for a whole one, and
+ * the raw bound comes first, so a huge input is never masked.
+ */
+function askedQuestions(toolInput) {
+  const asked = toolInput?.questions
+  if (!Array.isArray(asked) || asked.length < 1 || asked.length > QUESTION_BOUNDS.questions) return null
+  const shaped = []
+  for (const [i, entry] of asked.entries()) {
+    const options = entry?.options
+    if (typeof entry?.question !== 'string' || entry.question.length > QUESTION_BOUNDS.question
+      || !Array.isArray(options) || options.length < 1 || options.length > QUESTION_BOUNDS.options
+      || !options.every((option) => typeof option?.label === 'string' && option.label.length <= QUESTION_BOUNDS.label)) return null
+    const texts = [entry.question, ...options.map((option) => option.label)].map(foldText)
+    // C1 too, as the route refuses (src/hookServer.ts NOT_TEXT): U+009B is a terminal's CSI, U+0085 a break no fold takes.
+    if (texts.some((text) => !text || /[\u0000-\u001f\u007f-\u009f]/.test(text))) return null
+    const [question, ...labels] = texts
+    const maskedQuestion = maskSecrets(question).text
+    const masked = labels.map((label) => maskSecrets(label).text)
+    const read = masked.map(norm)
+    const raw = labels.map(norm)
+    const words = maskedQuestion !== question && asked.length >= 2 ? `(${i + 1}) ${maskedQuestion}` : maskedQuestion
+    const shapedLabels = masked.map((label, j) =>
+      (read.some((other, m) => alike(other, read[j]) && !alike(raw[m], raw[j])) ? `(${j + 1}) ${label}` : label))
+    if (words.length > QUESTION_BOUNDS.question || shapedLabels.some((label) => label.length > QUESTION_BOUNDS.label)) return null
+    shaped.push({ question: words, options: shapedLabels })
+  }
+  return shaped
+}
+// ---- end of AskUserQuestion's questions ----
+
 function validRegistryString(value, max = 4096) {
   return typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value)
 }
@@ -2490,6 +2677,7 @@ async function fallbackSessionEnd(sessionId, reason, engine, tmuxPane) {
 }
 
 async function main() {
+  if (offComputer()) return
   let port = argPort()
   const engine = argEngine()
   const raw = await readStdin()
@@ -2735,14 +2923,25 @@ async function main() {
   }
 
   // What Claude Code and Codex tell the daemon of a pane's turn beyond its registration: a wait on the person, a
-  // subagent of Claude Code's, and Codex's own turn end and interrupt. The event and the tool's name only, never a tool's
-  // input or what is asked. Every answer, none included, leaves the hook silent on stdout with exit 0, which both
-  // engines read as no decision (main()'s finally).
+  // subagent of Claude Code's, and Codex's own turn end and interrupt. The wait carries the event and the tool's name
+  // only, never a tool's input or what is asked; Claude Code's AskUserQuestion questions go on their own to
+  // /api/hook/question, masked and bounded (askedQuestions). Every answer, none included, leaves the hook silent on
+  // stdout with exit 0, which both engines read as no decision (main()'s finally).
   if (engine === 'claude' || engine === 'codex') {
     const sessionId = input.session_id
     if (event === 'PreToolUse' || event === 'PermissionRequest' || event === 'Elicitation') {
       if (waitsOnPerson(engine, event, input)) {
-        await post(port, '/api/hook/wait', { sessionId, hookEvent: event, toolName: input.tool_name, ...mutationFields })
+        const waited = await post(port, '/api/hook/wait', { sessionId, hookEvent: event, toolName: input.tool_name, ...mutationFields })
+        // After the wait, which a daemon of an older build takes while it has no such route: its 404 costs nothing. Only
+        // to a daemon that has the wait, answered or 'late': a busy one answers after this hook's 500 ms, and lost the
+        // words of every dialog it was slow on; it runs these after that wait (src/hookServer.ts). Not to one that
+        // refused it or none: Claude Code holds the dialog for this hook, and a hung daemon costs it one more 500 ms at
+        // most. Claude Code's PreToolUse waits on the person for AskUserQuestion alone (waitsOnPerson).
+        const taken = waited === true || waited === 'late'
+        const questions = taken && engine === 'claude' && event === 'PreToolUse' ? askedQuestions(input.tool_input) : null
+        const body = questions && { sessionId, questions, ...mutationFields }
+        // Past the route's own limit nothing is sent, never fewer questions.
+        if (body && Buffer.byteLength(JSON.stringify(body)) <= QUESTION_BOUNDS.bodyBytes) await post(port, '/api/hook/question', body)
       }
       return
     }

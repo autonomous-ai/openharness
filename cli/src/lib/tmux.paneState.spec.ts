@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // `tmux display-message` and `ps` as each version and failure answers them. An empty success is what
 // Node hands back when its own timeout fires on an answer a held event loop had not read yet, and each
@@ -19,6 +19,13 @@ const { tmuxPaneState } = await import('./tmux.js')
 const { lookupPaneEngineProcess } = await import('./paneEngineProcess.js')
 const { TmuxBackend } = await import('./tmuxBackend.js')
 const { processRows } = await import('./processTable.js')
+
+beforeEach(() => {
+  // lookupPaneEngineProcess takes the engine lookup, which reads PATH, once it has a pane's processes. No case here gets
+  // that far today; one that does reads no worker's PATH, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('what tmux says about a pane', () => {
   afterEach(() => { answer.err = null; answer.stdout = ''; answer.stderr = '' })

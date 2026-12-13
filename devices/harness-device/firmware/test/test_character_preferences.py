@@ -61,8 +61,8 @@ int main(void) {
 with tempfile.TemporaryDirectory(prefix='harness-character-pref-') as directory:
     out = Path(directory)
     (out / 'test.c').write_text(code)
-    sources = ['character.c', 'character_motion.c', 'character_layout.c', 'focus.c', 'lvgl_fonts.c', 'lvgl_icons.c', 'focus_marks.c', 'focus_faces.c', 'pets.c',
-               'terminal.c', 'fonts.c', '../../pet_store.c', '../../elapsed.c']
+    sources = ['character.c', 'character_motion.c', 'character_layout.c', 'focus.c', 'lvgl_fonts.c', 'lvgl_icons.c', 'focus_marks.c', 'focus_faces.c', 'pets.c', 'pets_xmas.c',
+               'terminal.c', 'fonts.c', '../../pet_store.c', '../../elapsed.c', '../../dial_clock.c']
     subprocess.run(['cc', '-std=c11', '-D_POSIX_C_SOURCE=200809L', '-Wall', '-Wextra', '-Werror', '-O1', '-g',
         '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds'),
         '-I', str(native), '-I', str(native.parent.parent), str(out / 'test.c'), *(str(native / f) for f in sources),

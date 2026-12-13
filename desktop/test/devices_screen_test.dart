@@ -249,6 +249,87 @@ void main() {
     }
   }
 
+  testWidgets('a Max shows its bar picture on its card and beside it; a Pro '
+      'keeps its square photograph', (tester) async {
+    final dial = DialState();
+    final controller = DevicesController(
+      dial: dial,
+      accountId: 'max-bar',
+      sendSettings: (_, _) async => true,
+    );
+    await controller.load();
+    report(dial, [
+      deviceStatus('max', board: 'max', round: false),
+      deviceStatus('pro', board: 'pro', round: false),
+    ]);
+    await pump(tester, controller);
+    final [max, pro] = controller.devices;
+    final bar = find.byKey(const Key('device-artwork-bar'));
+    final square = find.image(
+      const AssetImage('assets/devices/harness-square.png'),
+    );
+    Finder onCard(HarnessDevice device, Finder what) => find.descendant(
+      of: find.byKey(ValueKey('device-card-${device.key}')),
+      matching: what,
+    );
+
+    await tester.tap(find.byKey(ValueKey('device-card-${max.key}')));
+    await tester.pumpAndSettle();
+    // The Max's card and the showcase beside it: the bar, never the square photograph.
+    expect(onCard(max, bar), findsOneWidget);
+    expect(onCard(max, square), findsNothing);
+    expect(bar, findsNWidgets(2));
+    expect(onCard(pro, square), findsOneWidget);
+    expect(square, findsOneWidget);
+
+    await tester.tap(find.byKey(ValueKey('device-card-${pro.key}')));
+    await tester.pumpAndSettle();
+    expect(square, findsNWidgets(2));
+    expect(bar, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+    dial.dispose();
+  });
+
+  testWidgets('the facts line leaves out a display size the firmware did '
+      'not report', (tester) async {
+    final dial = DialState();
+    final controller = DevicesController(
+      dial: dial,
+      accountId: 'facts',
+      sendSettings: (_, _) async => true,
+    );
+    await controller.load();
+    final round = deviceStatus('round');
+    // Pro firmware before #4849 reports face 0.
+    final pro = DialStatus.fromJson({
+      'attached': true,
+      'id': 'pro',
+      'mac': '00:11:22:33:44:66',
+      'fw': '0.1.21',
+      'hw': 'harness-pro',
+      'board': 'pro',
+      'settings': {...round.settings!.toJson(), 'face': 0, 'round': false},
+    });
+    report(dial, [round, pro]);
+    await pump(tester, controller);
+    Future<void> select(String id) async {
+      final device = controller.devices.firstWhere((d) => d.status.id == id);
+      await tester.tap(find.byKey(ValueKey('device-card-${device.key}')));
+      await tester.pumpAndSettle();
+    }
+
+    await select('pro');
+    expect(find.text('Firmware 0.1.21'), findsOneWidget);
+    expect(find.textContaining('px display'), findsNothing);
+    await select('round');
+    expect(find.text('Firmware 0.0.101 · 466 px display'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+    dial.dispose();
+  });
+
   testWidgets(
     'unreachable computers have no cards or errors and return with saved names',
     (tester) async {
@@ -413,7 +494,7 @@ void main() {
   });
 
   testWidgets(
-    'a Max shows Harness Max and Brightness alone; a new Pro shows Harness Pro',
+    'a Max shows Brightness and Voice language; a new Pro shows Harness Pro',
     (tester) async {
       final dial = DialState();
       final controller = DevicesController(
@@ -466,10 +547,11 @@ void main() {
       expect(find.textContaining('Harness Max'), findsNWidgets(2));
       expect(find.text('Harness Max'), findsOneWidget);
       expect(find.textContaining('Harness Max · '), findsOneWidget);
-      expect(find.text('Brightness'), findsOneWidget);
+      for (final t in ['Brightness', 'Voice language']) {
+        expect(find.text(t), findsOneWidget, reason: t);
+      }
       for (final t in [
         'Sound',
-        'Voice language',
         'Reverse scrolling',
         'Still companion',
         'Faces',
@@ -745,6 +827,40 @@ void main() {
     controller.dispose();
     dial.dispose();
   });
+
+  testWidgets(
+    'Voice language: a person picks Deutsch on a Max and the Max is sent de',
+    (tester) async {
+      final dial = DialState();
+      final sent = <(String, Map<String, Object?>)>[];
+      final controller = DevicesController(
+        dial: dial,
+        accountId: 'a',
+        sendSettings: (id, patch) async {
+          sent.add((id, patch));
+          return true;
+        },
+      );
+      await controller.load();
+      report(dial, [deviceStatus('max', board: 'max', round: false)]);
+      await pump(tester, controller);
+      final key = controller.devices.single.key;
+      await tester.tap(find.byKey(ValueKey('device-card-$key')));
+      await tester.pumpAndSettle();
+      final field = find.byWidgetPredicate((w) => w is AppSelectField<String>);
+      await tester.ensureVisible(field);
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Deutsch').last);
+      await tester.pump();
+      expect(sent, hasLength(1));
+      expect(sent.single.$1, 'max');
+      expect(sent.single.$2, {'voiceLang': 'de'});
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+      dial.dispose();
+    },
+  );
 
   testWidgets(
     'Voice language: a dial holding de shows Deutsch when it cannot be changed',

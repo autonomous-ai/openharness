@@ -437,6 +437,87 @@ describe('VoiceSegments', () => {
     await expect(done).resolves.toBe('quiet loud')
     expect(segments.level().gain).toBe(18)
   })
+
+  // #5173: the retry of an empty transcript. Each way it ends is said, so the log tells a miss from a cut.
+  describe('again()', () => {
+    /** A quiet voice of 2 s, which goes up raised, transcribed with no words. */
+    async function missed() {
+      const set = setup()
+      const pcm = hum(2, 200)
+      set.segments.push(pcm)
+      const done = set.segments.finish()
+      set.calls[0]!.resolve('')
+      await expect(done).resolves.toBe('')
+      return { ...set, pcm }
+    }
+
+    it('sends the recording once more as the dial sent it, not raised, and only once', async () => {
+      const { segments, calls, transcribe, timeouts, pcm } = await missed()
+      expect(calls[0]!.pcm.equals(pcm)).toBe(false)
+      const again = segments.again(5_000)!
+      expect(calls[1]!.pcm.equals(pcm)).toBe(true)
+      calls[1]!.resolve(' xin chào ')
+      await expect(again).resolves.toEqual({ text: 'xin chào', end: 'answered' })
+      expect(timeouts.size).toBe(0)
+      expect(segments.again(5_000)).toBeUndefined()
+      expect(transcribe).toHaveBeenCalledTimes(2)
+    })
+
+    it('sends nothing for a recording a segment was cut from, one never sent, or with no time left', async () => {
+      const cut = setup({ transcribe: answering('', '') })
+      cut.segments.push(tone(61, 16_000, 1000))
+      await cut.segments.finish()
+      expect(cut.segments.again(5_000)).toBeUndefined()
+      expect(cut.sent()).toHaveLength(2)
+
+      const unsent = setup()
+      unsent.segments.push(tone(0.5, 16_000, 0))
+      await unsent.segments.finish()
+      expect(unsent.segments.again(5_000)).toBeUndefined()
+      expect(unsent.sent()).toEqual([])
+
+      const late = await missed()
+      expect(late.segments.again(0)).toBeUndefined()
+      expect(late.sent()).toHaveLength(1)
+    })
+
+    it('past its time is aborted, has no words and says it timed out; a late answer is ignored', async () => {
+      const { segments, calls, timeouts, fire } = await missed()
+      const again = segments.again(5_000)!
+      expect([...timeouts].map(timeout => timeout.ms)).toEqual([5_000])
+      fire()
+      expect(calls[1]!.signal.aborted).toBe(true)
+      await expect(again).resolves.toEqual({ text: '', end: 'timed out' })
+      calls[1]!.resolve('too late')
+      await flush()
+      expect(timeouts.size).toBe(0)
+    })
+
+    it('abort() aborts it: no words, and it says so', async () => {
+      const { segments, calls, timeouts } = await missed()
+      const again = segments.again(5_000)!
+      segments.abort()
+      expect(calls[1]!.signal.aborted).toBe(true)
+      await expect(again).resolves.toEqual({ text: '', end: 'aborted' })
+      expect(timeouts.size).toBe(0)
+    })
+
+    it('a failure has no words and says it failed, with no rejection left unhandled', async () => {
+      const unhandled = vi.fn()
+      process.on('unhandledRejection', unhandled)
+      try {
+        const { segments, calls, timeouts } = await missed()
+        const again = segments.again(5_000)!
+        calls[1]!.reject(new Error(UNAVAILABLE))
+        await expect(again).resolves.toEqual({ text: '', end: 'failed' })
+        await flush()
+        expect(timeouts.size).toBe(0)
+        expect(unhandled).not.toHaveBeenCalled()
+      } finally {
+        process.off('unhandledRejection', unhandled)
+      }
+    })
+  })
 })
 
 describe('realTimer', () => {

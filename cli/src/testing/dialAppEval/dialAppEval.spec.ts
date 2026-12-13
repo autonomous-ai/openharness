@@ -16,7 +16,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { FRONT_SETTLE_MS } from '../../cable/hosts/appFilter.js'
 import { FOCUS_POLL_MS } from '../../cable/hosts/focusPoll.js'
 import { flagOf, ORCA_PROGRAMS, programOf } from './argv.js'
-import { claudeGhost, claudeSessions, editorGhost, editorSession, itermGhost, itermSession, keys, listed, MAIN, orcaGhost, orcaOpening,
+import { claudeGhost, claudeSessions, editorGhost, editorSession, HELD_OUT, itermGhost, itermSession, keys, listed, MAIN, orcaGhost, orcaOpening,
   orcaSession, orcaStarted, scenario, scenariosFor, started, turned } from './catalog.js'
 import { rings } from './checks.js'
 import { loadBaseline, SKIP_RATCHET_ENV, tierAVerdict } from './grade.js'
@@ -49,8 +49,19 @@ const envBefore = await vi.hoisted(async () => {
 const { reached, refused } = await vi.hoisted(async () => await import('./tierA/refuseProcesses.js'))
 vi.mock('node:child_process', refused)
 vi.mock('child_process', refused)
-// Each read is counted from its call to its end, so the clock moves on only once it lands (tierA/clock.ts).
-const counted = vi.hoisted(() => async (real: () => Promise<object>) => (await import('./tierA/clock.js')).countFsCalls(await real()))
+// Each read is counted from its call to its end, so the clock moves on only once it lands (tierA/clock.ts). A case can
+// hold the reads of the paths `held.paths` matches for `held.ms` of real time, as a loaded host does.
+const held = vi.hoisted(() => ({ paths: undefined as RegExp | undefined, ms: 0 }))
+const counted = vi.hoisted(() => async (real: () => Promise<object>) => {
+  type Fs = typeof import('node:fs/promises')
+  const fs = await real() as Fs & { default: Fs }
+  const { setTimeout: sleep } = await import('node:timers/promises')
+  const holding = <A extends unknown[], R>(read: (...args: A) => Promise<R>) => (...args: A): Promise<R> =>
+    held.paths?.test(String(args[0])) ? sleep(held.ms).then(() => read(...args)) : read(...args)
+  // The reads the open scan and the Claude app's store make of a path.
+  const reads = { open: holding(fs.open), lstat: holding(fs.lstat), readdir: holding(fs.readdir) }
+  return (await import('./tierA/clock.js')).countFsCalls({ ...fs, ...reads, default: { ...fs.default, ...reads } })
+})
 vi.mock('node:fs/promises', counted)
 vi.mock('fs/promises', counted)
 // Every random UUID from the machine's count, as every time is virtual: a scenario run twice makes the same frames.
@@ -209,14 +220,14 @@ describe.skipIf(WINDOWS_HOST).each(PLATFORMS)('tier A on %s', (platform) => {
     expect(run.simFaults).toEqual([])
     expect(uncaughtProbes(run)).toEqual([])
   }
-  it.for(scenariosFor('a', platform))('$id', async (scenario) => {
-    graded(await runScenario(new TierADriver({ startDevices }), scenario, platform))
+  it.for(scenariosFor('a', platform))('$id', async (scenario, { signal }) => {
+    graded(await runScenario(new TierADriver({ startDevices, signal }), scenario, platform))
   })
   // Without a sim, each of the Pro's scenarios is a gap that says why it did not build.
-  it.for(scenariosFor('a', platform, 'pro'))('$id on the Pro', async (scenario) => {
+  it.for(scenariosFor('a', platform, 'pro'))('$id on the Pro', async (scenario, { signal }) => {
     const gap = process.env.PRO_SIM_GAP
     graded(gap === undefined
-      ? await runScenario(new TierADriver({ startDevices, device: 'pro', proSimBin: process.env.PRO_SIM_BIN }), scenario, platform)
+      ? await runScenario(new TierADriver({ startDevices, device: 'pro', proSimBin: process.env.PRO_SIM_BIN, signal }), scenario, platform)
       : gapRun(scenario, platform, 'pro', gap))
   })
 })
@@ -225,6 +236,25 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
   it('reaches no network: a fetch to example.invalid fails and the guard names it', async () => {
     await expect(fetch('http://example.invalid/')).rejects.toThrow()
     expect(guard.taken().map(describeAttempt)).toEqual(['node net example.invalid:80'])
+  })
+
+  // The fake clock and the machine are the process's: X7 still running after its test timed out put the real timers
+  // back under X8, which failed (#5099). A run started while another runs waits for it to stop.
+  it('two runs started together run one after the other, each on its own clock', async () => {
+    // X8 ends well before O12, whose minute of polls runs on.
+    const [x8, o12] = ['X8', 'O12'].map((id) => scenariosFor('a', 'linux').find((s) => s.id === id)!)
+    const run = (s: Scenario): Promise<ScenarioRun> => runScenario(new TierADriver({ startDevices }), s, 'linux')
+    const [short, long] = await Promise.all([run(x8!), run(o12!)])
+    expect([short!.error, long!.error]).toEqual([undefined, undefined])
+    expect(long!.results).toEqual((await run(o12!)).results)
+  })
+
+  it("a run whose test timed out ends at its next step or settle, saying so", async () => {
+    const x8 = scenariosFor('a', 'linux').find((s) => s.id === 'X8')!
+    const timedOut = new AbortController()
+    timedOut.abort(new Error('the test timed out'))
+    const run = await runScenario(new TierADriver({ startDevices, signal: timedOut.signal }), x8, 'linux')
+    expect(run.error).toBe('start threw: the test timed out')
   })
 
   it('a voice step whose target the face never shows leaves its scenario ungraded, and says so', async () => {
@@ -244,6 +274,19 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     expect(run.gaps.map((g) => g.reason)).toEqual(['voice step 4: the face never showed a'])
   })
 
+  it("a lose step whose frame never came fails the run, saying so: its checks passed without the loss they test", async () => {
+    // No turn of a ends, so no summary comes to lose.
+    const unlost = scenario({
+      id: 'S15', app: 'claude', title: 'Eval a lose step whose frame never comes', dims: ['D1'], tiers: ['a'],
+      sessions: [...claudeSessions(['a']), claudeGhost],
+      steps: [{ kind: 'lose', t: 'summary' }, { kind: 'claude.write', sessions: ['a'] }, ...listed('claude', ['a'])],
+      checks: [], probes: [],
+    })
+    const run = await runScenario(new TierADriver({ startDevices }), unlost, 'darwin')
+    expect(run.error).toBe("stop threw: a lose step's summary frame never came")
+    expect(run.results.map((r) => [r.check, r.score])).toContainEqual(['error', 0])
+  })
+
   it('C1 twice gives the same frames, faces, commands and deliveries at the same virtual times', async () => {
     const c1 = MAIN.find((s) => s.id === 'C1')!
     const seen = async () => {
@@ -256,6 +299,27 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     const second = await seen()
     expect(first.frames.length).toBeGreaterThan(0)
     expect(second).toEqual(first)
+  })
+
+  // After the restart the scan's read of c's record and the Claude app's store reads are in flight at one virtual
+  // instant: which lands first in real time must not decide what the dial is shown (#4921). Each order is forced by
+  // holding the other's reads: 1 ms forced it on a quiet Mac, but not on one at a load of 30, which 20 ms does.
+  it("IH4 gives the same frames whether the scan's read of c's record or the Claude app's store reads land last", async () => {
+    const ih4 = HELD_OUT.find((s) => s.id === 'IH4')!
+    const seen = async (paths: RegExp) => {
+      Object.assign(held, { paths, ms: 20 })
+      try {
+        const driver = new TierADriver({ startDevices })
+        await runScenario(driver, ih4, 'darwin')
+        const { frames, faces, commands, deliveries } = driver.seen()
+        return { frames, faces, commands, deliveries }
+      } finally {
+        Object.assign(held, { paths: undefined, ms: 0 })
+      }
+    }
+    const recordLast = await seen(/\/sessions\/[0-9]+\.json$/)
+    expect(recordLast.frames.length).toBeGreaterThan(0)
+    expect(await seen(/\/claude-code-sessions(\/|$)/)).toEqual(recordLast)
   })
 
   // A host that cannot build the sim runs every Pro scenario as a gap: there is no run to repeat.
@@ -456,8 +520,9 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
   /** O20: a in w1, c a chat in w2, d one in w1; its tap on c, then its rest on d. */
   const o20 = MAIN.find((s) => s.id === 'O20')!
 
-  // On macOS alone: Linux raises Orca by its window's class, which the product has not confirmed (frontApp.ts
-  // WINDOW_CLASSES), or by the agent's process, which a resting chat has none of. O20 grades that raise as it is.
+  // On macOS here. A resting chat has no process, so Linux raises Orca by its window's class alone (frontApp.ts
+  // WINDOW_CLASSES, seen on a running Orca in recordedLinuxApps.ts, #4875): O20's open.raise grades that raise on Linux,
+  // and open.spec.ts's "a resting Orca chat" pins it.
   it("O20's tap on a chat in the other worktree runs worktree activate for that worktree, then brings Orca forward, and no terminal switch", async () => {
     const driver = new TierADriver({ startDevices })
     const run = await runScenario(driver, o20, 'darwin')

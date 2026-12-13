@@ -76,15 +76,15 @@ describe('createDeviceHookCalls: inbox', () => {
     expect(calls.open().polls).toBe(0)
   })
 
-  it('the 65th open poll is off', async () => {
+  it('the 1025th open poll is off', async () => {
     const { calls, port } = setup()
-    for (let i = 0; i < 64; i += 1) void calls.onInbox({ sessionId: `s${i}` }, live())
-    expect(await calls.onInbox({ sessionId: 's64' }, live())).toBe('off')
-    expect(port.inboxPoll).toHaveBeenCalledTimes(64)
+    for (let i = 0; i < 1024; i += 1) void calls.onInbox({ sessionId: `s${i}` }, live())
+    expect(await calls.onInbox({ sessionId: 's1024' }, live())).toBe('off')
+    expect(port.inboxPoll).toHaveBeenCalledTimes(1024)
     // A newer poll for a session already open takes the older's place, so it is held even at the bound.
     void calls.onInbox({ sessionId: 's0' }, live())
-    expect(port.inboxPoll).toHaveBeenCalledTimes(65)
-    expect(calls.open().polls).toBe(64)
+    expect(port.inboxPoll).toHaveBeenCalledTimes(1025)
+    expect(calls.open().polls).toBe(1024)
   })
 
   it('the client going first tells inboxGone', async () => {
@@ -241,13 +241,13 @@ describe('createDeviceHookCalls: no dial watching', () => {
     expect(newer.value).toEqual({})
   })
 
-  it('holds 64 polls at most, one timer each: the 65th is off', async () => {
+  it('holds 1024 polls at most, one timer each: the 1025th is off', async () => {
     vi.useFakeTimers()
     const { calls } = unwatched()
-    for (let i = 0; i < 64; i += 1) void calls.onInbox({ sessionId: `s${i}` }, live())
-    expect(vi.getTimerCount()).toBe(64)
-    expect(await calls.onInbox({ sessionId: 's64' }, live())).toBe('off')
-    expect(calls.open()).toEqual({ polls: 64 })
+    for (let i = 0; i < 1024; i += 1) void calls.onInbox({ sessionId: `s${i}` }, live())
+    expect(vi.getTimerCount()).toBe(1024)
+    expect(await calls.onInbox({ sessionId: 's1024' }, live())).toBe('off')
+    expect(calls.open()).toEqual({ polls: 1024 })
   })
 })
 
@@ -273,8 +273,8 @@ describe('createDeviceHookCalls: counts', () => {
     expect(await calls.onInbox({ sessionId: 'secret\nsession' }, live())).toBe('invalid')
     expect(log.mock.calls).toEqual([[REFUSED]])
     expect(await calls.onInbox({ sessionId: 'secret-session'.repeat(10) }, live())).toBe('invalid')
-    for (let i = 0; i < 64; i += 1) void calls.onInbox({ sessionId: `poll-${i}` }, live())
-    expect(await calls.onInbox({ sessionId: 'poll-64' }, live())).toBe('off')
+    for (let i = 0; i < 1024; i += 1) void calls.onInbox({ sessionId: `poll-${i}` }, live())
+    expect(await calls.onInbox({ sessionId: 'poll-1024' }, live())).toBe('off')
     expect(log.mock.calls).toEqual([[REFUSED], [OVER]])
     vi.advanceTimersByTime(60_000)
     expect(log.mock.calls[2]).toEqual(['[devices] dial hook calls in the last minute: 1 refused, 0 over the bound'])

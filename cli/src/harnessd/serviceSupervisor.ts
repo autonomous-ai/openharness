@@ -11,7 +11,7 @@
  */
 import { SERVICE_EXIT_RESTART, describeStaged, heartbeatGraceMs, isCoreMessage, isUpdaterMessage, type StagedUpdate } from './protocol.js'
 import { UPDATER_PROCESS, type ServiceSpec } from './services.js'
-import { describeExit, type CoreHandle } from './supervisor.js'
+import { describeExit, overResidentBudget, type CoreHandle } from './supervisor.js'
 
 export interface ServiceSupervisorDeps {
   /** Start a process with these extra environment variables, running every service its spec names. */
@@ -184,10 +184,11 @@ class Service {
     if (this.state === 'starting' || this.state === 'restarting') this.setState('running')
     if (this.ending) return
     const heapBudget = this.spec.heapLimitMiB * MIB * this.options.heapRestartPercent / 100
+    const overBudget = overResidentBudget(message, this.spec.rssLimitMiB)
     if (heapBudget && message.heapUsedBytes > heapBudget) {
       this.restartForMemory(`its heap is at ${Math.round(message.heapUsedBytes / MIB)} MiB, past ${this.options.heapRestartPercent}% of its ${this.spec.heapLimitMiB} MiB limit`)
-    } else if (this.spec.rssLimitMiB && message.rssBytes > this.spec.rssLimitMiB * MIB) {
-      this.restartForMemory(`it is using ${Math.round(message.rssBytes / MIB)} MiB, over its ${this.spec.rssLimitMiB} MiB budget`)
+    } else if (overBudget) {
+      this.restartForMemory(overBudget)
     }
   }
 

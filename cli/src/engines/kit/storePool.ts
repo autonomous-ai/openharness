@@ -1,20 +1,25 @@
 /** Fresh, complete evidence from every declared native store; no optional reader or home cache. */
-import { lstatSync, statSync, type Stats } from 'node:fs'
+import { lstatSync, statSync, type BigIntStats } from 'node:fs'
 import { lstat, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { sqliteReadAll, type SqliteParam, type SqliteRow } from '../../lib/sqliteRead.js'
-import { identityEntries, IdentityReadUnavailable } from './identityScan.js'
+import { identityEntries, IdentityReadUnavailable, listingHeldSync, mtimeMsUp } from './identityScan.js'
+import { nativeFileKey } from './nativePaths.js'
 import type { StoreHomes } from './storeHomes.js'
 
-interface Evidence { path: string; stamp: string | null; file: boolean }
+interface Evidence {
+  path: string; stamp: string | null; file: boolean
+  listing?: { names: readonly string[]; mtimeMs: number | null; stampedAt: number }
+}
 interface Store { home: string; aliases: string[]; path: string; files: Evidence[] }
 export interface StorePoolRow { home: string; aliases: readonly string[]; row: SqliteRow }
 const MAX_POOL_BYTES = 64 * 1024 * 1024
 const MAX_POOL_ROWS = 8192
 
-function stamp(info: Stats): string {
-  return `${info.dev}:${info.ino}:${info.mode}:${info.nlink}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
+// Bigint stats: NTFS gives file ids above 2^53, which a Number stat rounds, so two stores read as one (#5007).
+function stamp(info: BigIntStats): string {
+  return `${nativeFileKey(info)}:${info.mode}:${info.nlink}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
 }
 function unavailable(reason: string): never { throw new IdentityReadUnavailable(reason) }
 function missing(error: unknown): boolean { return (error as NodeJS.ErrnoException).code === 'ENOENT' }
@@ -23,12 +28,19 @@ function missing(error: unknown): boolean { return (error as NodeJS.ErrnoExcepti
 function verify(evidence: readonly Evidence[]): void {
   for (const item of evidence) {
     let current: string | null
-    try { current = stamp(item.file ? lstatSync(item.path) : statSync(item.path)) }
+    try { current = stamp(item.file ? lstatSync(item.path, { bigint: true }) : statSync(item.path, { bigint: true })) }
     catch (error) {
       if (!missing(error)) unavailable('a native store could not be verified')
       current = null
     }
-    if (current !== item.stamp) unavailable('the native store pool changed during lookup')
+    // A folder's stamp cannot prove no entry was added while its mtime is inside the racy window: on Windows its size
+    // is 0 and its times move per ~15.6 ms tick, so a new profile can leave it unchanged (#4924). Only the profiles
+    // folder carries a listing, listed again only then.
+    const { listing } = item
+    if (current !== item.stamp
+      || (listing && !listingHeldSync(item.path, listing.names, listing.mtimeMs, listing.stampedAt))) {
+      unavailable('the native store pool changed during lookup')
+    }
   }
 }
 
@@ -56,10 +68,10 @@ export async function readStorePool(
     return ms
   }
   const evidence: Evidence[] = []
-  const inspect = async (path: string, kind: 'file' | 'directory' | 'entry'): Promise<Stats | null> => {
+  const inspect = async (path: string, kind: 'file' | 'directory' | 'entry'): Promise<BigIntStats | null> => {
     remaining()
-    let info: Stats | null
-    try { info = kind === 'file' ? await lstat(path) : await stat(path) }
+    let info: BigIntStats | null
+    try { info = kind === 'file' ? await lstat(path, { bigint: true }) : await stat(path, { bigint: true }) }
     catch (error) {
       if (!missing(error)) unavailable('a native store path could not be inspected')
       info = null
@@ -69,16 +81,20 @@ export async function readStorePool(
     }
     // SQLite resolves file symlinks and names journals beside the target; hard links may have a
     // journal beside another name. Neither can prove complete WAL evidence from this path.
-    if (info && kind === 'file' && info.nlink !== 1) unavailable('a native store has multiple file links')
+    if (info && kind === 'file' && info.nlink !== 1n) unavailable('a native store has multiple file links')
     evidence.push({ path, stamp: info ? stamp(info) : null, file: kind === 'file' })
     return info
   }
   await inspect(defaultHome, 'directory')
   const profiles = join(defaultHome, declared.profiles)
-  await inspect(profiles, 'directory')
+  // The stamp's own time, taken just before the stat that makes it (#4924).
+  const stampedAt = Date.now()
+  const profilesInfo = await inspect(profiles, 'directory')
+  const profilesEvidence = evidence[evidence.length - 1]
   const homes = [defaultHome]
   const entries = []
   for await (const entry of identityEntries(profiles, { remaining: declared.max + 1 })) entries.push(entry)
+  profilesEvidence.listing = { names: entries.map(entry => entry.name), mtimeMs: profilesInfo ? mtimeMsUp(profilesInfo) : null, stampedAt }
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     const home = join(profiles, entry.name)
     const info = await inspect(home, 'entry')
@@ -102,10 +118,10 @@ export async function readStorePool(
       if (wal || journal) unavailable('a native store is missing beside its journal')
       continue
     }
-    const identity = [main, wal, journal].map(info => info ? `${info.dev}:${info.ino}` : '-').join('/')
+    const identity = [main, wal, journal].map(info => info ? nativeFileKey(info) : '-').join('/')
     const alias = seen.get(identity)
     if (alias) { alias.aliases.push(home); continue }
-    bytes += main.size + (wal?.size ?? 0) + (journal?.size ?? 0)
+    bytes += Number(main.size + (wal?.size ?? 0n) + (journal?.size ?? 0n))
     if (bytes > MAX_POOL_BYTES) unavailable('the native store pool exceeds the 64 MiB read limit')
     const store = { home, aliases: [home], path, files: evidence.slice(start) }
     seen.set(identity, store)

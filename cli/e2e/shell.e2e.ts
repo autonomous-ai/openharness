@@ -110,7 +110,10 @@ describe('opening connected shells', () => {
     await witness.request('agents_list')
     const results = w.backend.webReceived.get(phone.connId!)!.filter(f => SHELL_REQUESTS.some(type => f.type === `${type}_result`))
     expect(results.length).toBeGreaterThan(4)
-    expect(results.every(f => f.payload?.__e2e?.k === 'p')).toBe(true)
+    expect(results.every(f => {
+      const sealed = f.payload?.__e2e
+      return typeof sealed === 'object' && sealed !== null && 'k' in sealed && sealed.k === 'p'
+    })).toBe(true)
     expect(witness.frames.some(f => SHELL_REQUESTS.some(type => f.type === `${type}_result`))).toBe(false)
     expect(JSON.stringify(w.backend.webSent.get(phone.connId!))).not.toContain(fixture.cwd)
     expect((await d.tmux.run('list-panes', '-a', '-F', '#{pane_id}')).split('\n')).toHaveLength(1)

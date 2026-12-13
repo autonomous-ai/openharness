@@ -4,17 +4,18 @@
  * store records what was asked of it; usage is the real tracker.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ARCHIVE_AFTER_MS, CURATE_EVERY_MS, LessonCurator, STALE_AFTER_MS } from './curate.js'
 import type { LessonRecord, LessonStore } from './store.js'
 import { LessonUsage } from './usage.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 const T0 = Date.UTC(2026, 0, 1)
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'learn-curate-')) })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => removeRootSync(dir))
 
 const record = (id: string, kind: 'skill' | 'note', name = `${kind}-${id}`): LessonRecord => ({
   id, kind, name, description: name, body: '', hash: id, signal: { kind: 'repeat-steps', key: id }, project: 'p', projectName: 'api',

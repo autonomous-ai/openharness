@@ -11,6 +11,11 @@ const fail = vi.hoisted(() => ({ stat: new Map<string, string>(), opendir: new M
 // waiting until `release()`. `reads` logs each call's start (1) and end (-1).
 const hold = vi.hoisted(() => ({ opendir: new Set<string>(), under: new Set<string>(), gate: Promise.resolve(), release: () => {} }))
 const reads = vi.hoisted(() => [] as [path: string, change: 1 | -1][])
+// #4924: a Windows folder's times move per ~15.6 ms tick, so a child added in the tick of its listing leaves the
+// folder's stat as it was. A frozen folder's `stat` gives its first answer to every later call, as one tick does.
+// A folder set here with no answer yet is frozen at its next `stat`. `listings` counts each folder's `opendir` calls.
+const frozen = vi.hoisted(() => new Map<string, unknown>())
+const listings = vi.hoisted(() => new Map<string, number>())
 // Every call answers from the real filesystem at once, through its synchronous form: a case that moves the fake clock
 // then knows that every read but a held one has ended, so only the held folder meets its bound.
 vi.mock('node:fs/promises', async original => {
@@ -32,11 +37,18 @@ vi.mock('node:fs/promises', async original => {
  }
  const listing = (names: readonly string[]) => (async function* () { for (const name of names) yield { name } })()
  return { ...fs,
-  stat: (path: string, options?: StatSyncOptions) => call('stat', path, fail.stat, () => statSync(path, options)),
+  stat: (path: string, options?: StatSyncOptions) => call('stat', path, fail.stat, () => {
+   if (!frozen.has(path)) return statSync(path, options)
+   if (frozen.get(path) === undefined) frozen.set(path, statSync(path, options))
+   return frozen.get(path)
+  }),
   lstat: (path: string) => call('lstat', path, undefined, () => lstatSync(path)),
-  opendir: (path: string) => call('opendir', path, fail.opendir, () => listing(path === fail.huge
-   ? Array.from({ length: 16_385 }, (_, index) => `unrelated-${index}`)
-   : readdirSync(path))),
+  opendir: (path: string) => {
+   listings.set(path, (listings.get(path) ?? 0) + 1)
+   return call('opendir', path, fail.opendir, () => listing(path === fail.huge
+    ? Array.from({ length: 16_385 }, (_, index) => `unrelated-${index}`)
+    : readdirSync(path)))
+  },
   access: (path: string, mode?: number) => call('access', path, undefined, () => accessSync(path, mode)),
   realpath: (path: string) => call('realpath', path, undefined, () => realpathSync(path)),
  }
@@ -60,6 +72,7 @@ afterEach(() => {
  hold.release(); reads.length = 0
  vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs()
  fail.stat.clear(); fail.opendir.clear(); fail.under.clear(); fail.file.clear(); fail.huge = ''
+ frozen.clear(); listings.clear()
  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 function folder(name: string, ...files: string[]): string {
@@ -101,6 +114,12 @@ it('ENOENT and ENOTDIR are folders with nothing in them, and are not counted', a
  }
  expect(warn).not.toHaveBeenCalled()
 })
+it('a PATH entry that is a file, not a folder, holds nothing and is not counted', async () => {
+ const good = folder('good', 'codex'), file = join(folder('file', 'go'), 'go')
+ onPath(file, good)
+ expect(await found()).toEqual([join(good, 'codex')])
+ expect(warn).not.toHaveBeenCalled()
+})
 it('a candidate file whose read fails is skipped, not the pass', async () => {
  const { bad, good } = badThenGood(); fail.file.set(join(bad, 'codex'), 'EPERM')
  expect(await found()).toEqual([join(good, 'codex')])
@@ -110,7 +129,9 @@ it('a relative entry that cannot be resolved is skipped under its kind', async (
  const good = folder('good', 'codex'); onPath('rel', good)
  vi.spyOn(process, 'cwd').mockImplementation(() => { throw Object.assign(new Error('ENOENT: process.cwd failed'), { code: 'ENOENT' }) })
  expect(await found()).toEqual([join(good, 'codex')])
- expect(warn.mock.calls).toEqual([['[engine] PATH: 1 folder skipped (ENOENT)']])
+ // On Windows a relative entry is no folder of this computer's lookups at all (config/localPath.ts pathEntries): never
+ // resolved, so nothing to say.
+ expect(warn.mock.calls).toEqual(process.platform === 'win32' ? [] : [['[engine] PATH: 1 folder skipped (ENOENT)']])
 })
 it('says the line once, again when it changes, and when everything is read again', async () => {
  const { bad, good } = badThenGood(), bad2 = folder('bad2', 'codex')
@@ -217,4 +238,24 @@ it('one hung folder never holds more than one filesystem read', async () => {
  const { bad: hung, good } = badThenGood('hung'); fail.opendir.set(hung, 'EACCES'); hold.under.add(hung); vi.useFakeTimers()
  for (let pass = 0; pass < 3; pass++) expect(await foundAfterTheBound()).toEqual([join(good, 'codex')])
  expect(mostAtOnce(hung)).toBe(1)
+})
+
+it('finds an engine added to a folder in the same tick as its listing at the next pass', async () => {
+ // Dated ahead: an mtime ahead of the clock is always inside the racy window, so a stall cannot age the frozen folder out of it (#4924).
+ const dir = folder('fresh'), future = new Date(Date.now() + 60_000); onPath(dir); utimesSync(dir, future, future)
+ frozen.set(dir, undefined)
+ expect(await found()).toEqual([])
+ writeFileSync(join(dir, 'codex'), 'codex', { mode: 0o700 })
+ expect(await found()).toEqual([join(dir, 'codex')])
+})
+it('lists a folder whose time is ahead of the clock at every pass', async () => {
+ // Clock skew on a network drive: such a folder never leaves the racy window.
+ const dir = folder('ahead'), future = new Date(Date.now() + 60_000); onPath(dir); utimesSync(dir, future, future)
+ await found(); await found()
+ expect(listings.get(dir)).toBe(2)
+})
+it('lists a folder older than the racy window once while it does not change', async () => {
+ const dir = folder('old', 'codex'), past = new Date(Date.now() - 60_000); onPath(dir); utimesSync(dir, past, past)
+ await found(); await found()
+ expect(listings.get(dir)).toBe(1)
 })

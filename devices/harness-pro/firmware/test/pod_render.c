@@ -1,19 +1,31 @@
 // Dev tool (not run by run.sh): renders one Pets screen of a fixed demo model to a 720 x 720 PPM.
 // Usage: pod_render [--spec out.json] <screen> <out.ppm> [now_ms]      pod_render.py builds it and converts the PPMs to PNG.
 //   screens: tabs[:<tab>[+<more tabs>] | :mock | :9 | :seven | :single | :long | :notices | :linkdown | :banner] (Home),
-//   agent:<id>, recap:<id>, talk:<id> (ids: fw ota be cli web desk docs vault site cur notes2 kilo; suffixes :long :offline :unread :viet ...),
+//   agent:<id>, recap:<id>, talk:<id> (ids: fw ota be cli web desk docs vault site cur notes2 kilo; suffixes :long :offline :unread :viet ...;
+//   recap:<id>:long:mid|long:end the long recap scrolled 115 px or to its end, recap:<id>:scroll a recap over 16 rows at its end),
 //   talk:listen|send, inbox[:viet|:quiet|:failed], ota:<pct>|ota:restart (the update screen), notice:updated|notice:failed (the Home screen with that pill),
 //   <room>:toast[@<ms after it showed>] (the notice toast), ":bell" / ":banner" on a screen (unread entries; banner adds the toast), and the other
-//   apps' screens: tabs:switch, tabs:notices:switch, apps, apps:noicon, apps:nowindow, agent:chatgpt:seeit (apps_fixture), and the Needs you
+//   apps' screens: tabs:switch, tabs:notices:switch, apps, apps:harness, apps:noicon, apps:nowindow, agent:chatgpt:seeit (apps_fixture), and the Needs you
 //   rows (needs_fixture): need:short|long|long:mid|long:end|one|answerin|pane|proceed|line|offline|again|sending|reply (the card over fw),
-//   inbox:needs, agent:fw:need, tabs:notices:needs. The demo is the
+//   need:ignored|ignored:last (need:short's ✕: the next row's page, k/N one less, or after the last row fw's screen, the card closed),
+//   inbox:needs, agent:fw:need, agent:be:needs (another room, the band), tabs:needs (Home on tab 0, the band), tabs:notices:needs, and a recap screen
+//   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need), and the Needs
+//   mode's empty screen: needs:calm:standby|standby:h12|standby:0|orbit|orbit:0|orbit:openapp|orbit:nocable (calm_screen), its Inbox page:
+//   needs:page[:3|long|said|sending|off|noapp] (page_screen), its sent check: needs:sent, and its Talk lists: needs:talk[:scrolled|
+//   norecents|band|offline], needs:tabs, needs:agents:tab|offline|app (talk_screen), and Talk's frame over its list, Pets' own screens
+//   with the lists' ‹: needs:pets:<id>:talk|send|w|r|r:long|ask[:band] (pets_screen). The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
+//   The holiday look (#5141): any screen with ":xmas" at its end is drawn in season (the glue switches it by the wall clock; this
+//   tool, which does not link the glue, by the suffix alone), and pet:<engine>:<scene>:xmas:<step> is one step of a Claude or Codex
+//   scene (rest work ask relax listen send work_alt) in season as the Agent room draws it: the snow and the pet at 2x on black in the
+//   room's square, at the step's time. `pod_render --pet-screens` lists every such screen.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #include "pod/home/ph.h"
+#include "pod/pod_card.h"
 #include "pod/pod_view.h"
 #include "pro_canvas.h"
 
@@ -196,11 +208,12 @@ static void cover_tabs(bool seven)
 }
 
 // The other apps' screens, apps.switch on: Harness (the demo's window), ChatGPT and VS Code. Their hosts, apps and the ChatGPT thread are
-// set only here, so the demo every older screen draws (and its golden) stays as it was.
-//   tabs:switch            Home on tab 0, the pill on Tabs
-//   tabs:notices:switch    Home on the Notices card, the pill on Tabs under its back sheet
-//   apps                   ChatGPT's ring shown (be and docs live in it): Apps chosen, on its card, VS Code peeking
-//   apps:noicon            Rex, an app with no style, in ChatGPT's place: Apps on its card, the Pro's own dark
+// set only here, so the demo every older screen draws (and its golden) stays as it was. The sync leaves Home on level 1, on the Harness card.
+//   tabs:switch            Tabs chosen (level 2), Home on tab 0, the pill on Tabs
+//   tabs:notices:switch    Tabs chosen, Home on the Notices card, the pill on Tabs under its back sheet
+//   apps                   ChatGPT's ring shown (be and docs live in it): level 1 on its card, the Harness card peeking left, VS Code right, no pill
+//   apps:harness           level 1 on the Harness card, as the sync leaves it: the Working card peeking left, ChatGPT right
+//   apps:noicon            Rex, an app with no style, in ChatGPT's place: level 1 on its card, the Pro's own dark
 //   apps:nowindow          no window (the view is the machine): Home lists the app cards itself, Harness first, no pill
 //   agent:chatgpt:seeit    a ChatGPT thread without v, followed into ChatGPT's ring; main() adds the "See it in ChatGPT" notice
 static void apps_fixture(const char *screen)
@@ -219,7 +232,12 @@ static void apps_fixture(const char *screen)
         pod_model_view(&M, true, false);
     }
     pod_nav_sync(&N, &M);   // as the glue does after every feed: Home's page follows its list
-    if (!strcmp(screen, "apps") || noicon) pod_nav_act(&N, &M, POD_A_HOME_APPS, 0, T0);
+    pod_frame_t *home = &N.stack[0];
+    if (!strncmp(screen, "tabs:", 5)) {   // the pill's Tabs cell lands on the selected tab: scroll back to tab 0
+        pod_nav_act(&N, &M, POD_A_HOME_TABS, 0, T0);
+        pod_nav_act(&N, &M, POD_A_SCROLL, -home->scroll, T0);
+    }
+    if (!strcmp(screen, "apps") || noicon) pod_nav_act(&N, &M, POD_A_SCROLL, POD_HOME_APP0 - home->scroll, T0);
     if (!strcmp(screen, "agent:chatgpt:seeit")) {
         pod_model_agent(&M, "chatgpt", "Launch email", "codex", "MacBook Pro");
         pod_model_agent_app(&M, "chatgpt", "codex", POD_CAP_S | POD_CAP_F);
@@ -242,7 +260,8 @@ static bool open_agent(const char *id)
 
 // The Needs you rows (a welcome with needs and needsText, then a needs frame), newest first: the mockup's three cards,
 // billing-migrate (Claude: Reply and Clarify), api-client (Codex: Reply alone) and deploy-web (a permission: Answer in Orca),
-// agents the Pro does not hold; then fw's card (its asking face), cli's pane question and ota's proceeding card (A2).
+// agents the Pro does not hold; then fw's wait (its asking face: a card never asks, as on the round dial), cli's pane
+// question and ota's proceeding card (A2).
 static ht_need_t need_row(const char *id, const char *agent, const char *name, const char *engine, uint8_t act, uint8_t kind,
                           const char *where, const char *text)
 {
@@ -279,7 +298,7 @@ static void needs_fixture(void)
                  "Tests pass on macOS and Linux, but the Windows job times out in the PTY suite at the same spec as yesterday. "
                  "Mark it flaky and merge, or look into it first?"),
         need_row("n3", "dw", "deploy-web", "claude", 0, HT_NEED_CARD, "Orca", "Claude needs your permission to use Bash: npm publish --tag next"),
-        need_row("n4", "fw", "firmware-pro", "claude", vc, HT_NEED_CARD, "Orca",
+        need_row("n4", "fw", "firmware-pro", "claude", 0, HT_NEED_WAIT, "Orca",
                  "Flash the new touch driver to the Pro on the desk now, or wait until the build on CI is green?"),
         need_row("n5", "cli", "harness-cli", "codex", 0, HT_NEED_PANE, "", "Run the migration on the dev database now?"),
         need_row("n6", "ota", "dial-ota", "claude", 0, HT_NEED_CARD, "", "Going on with the OTA build; nothing to answer until it is done."),
@@ -295,12 +314,24 @@ static bool need_screen(const char *screen)
     static const struct { const char *page, *row; } PAGES[] = {
         {"short", "n1"}, {"long", "n1"}, {"long:mid", "n1"}, {"long:end", "n1"}, {"one", "n2"}, {"answerin", "n3"}, {"pane", "n5"},
         {"proceed", "n6"}, {"line", "n1"}, {"offline", "n1"}, {"again", "n1"}, {"sending", "n1"}, {"reply", "n1"},
+        {"ignored", "n1"}, {"ignored:last", "n1"},
     };
     const char *page = screen + 5, *id = NULL;
     for (size_t i = 0; i < sizeof PAGES / sizeof PAGES[0]; i++)
         if (!strcmp(page, PAGES[i].page)) id = PAGES[i].row;
-    if (!id || !open_agent("fw") || !ht_needs_open(&M.needs, id, false, T0)) return false;
+    if (!id || !open_agent("fw")) return false;
+    if (!strcmp(page, "ignored:last")) {   // a frame with billing-migrate alone (needs_fixture's first row)
+        const ht_need_t one = M.needs.row[0];
+        pod_model_needs(&M, &one, 1, 1, T0);
+    }
+    if (!ht_needs_open(&M.needs, id, false, T0)) return false;
     N.card.up = true;
+    if (!strncmp(page, "ignored", 7)) {   // its ✕, to a daemon that takes needs.ignore
+        pod_card_res_t r;
+        N.card.ignore_on = true;
+        pod_card_act(&M, &N.card, POD_A_NEED_IGNORE, id, T0, &r);
+        return true;
+    }
     if (!strcmp(id, "n1") && strcmp(page, "short")) {   // the whole text has landed (short: the row's line, before it does)
         char ask[2][16];
         ht_need_texts_sync(&M.texts, &M.needs, true, T0, ask);
@@ -324,6 +355,172 @@ static bool need_screen(const char *screen)
         snprintf(N.card.reply_agent, sizeof N.card.reply_agent, "%s", r->agent);
         snprintf(N.card.reply_name, sizeof N.card.reply_name, "%s", r->name);
         snprintf(N.card.reply_engine, sizeof N.card.reply_engine, "%s", r->engine);
+    }
+    return true;
+}
+
+// needs:calm:<scene>: the Needs mode's empty screen over the demo (fw, ota, be, web and cur work; cli asks), the wall at 10:42 on Wed 9 Dec
+// in 24-hour time, set at 0 ms. standby:h12 is 17:42 in Vietnam in 12-hour time ("5:42"); standby:0 and orbit:0 (Claude asleep) have nobody
+// working; orbit:openapp and orbit:nocable are unlinked with pro_cable's hint (a host no daemon answers; no USB host).
+static bool calm_screen(const char *screen)
+{
+    static const struct { const char *name; pod_calm_t calm; } SCENES[] = {
+        {"standby", POD_CALM_STANDBY}, {"standby:h12", POD_CALM_STANDBY}, {"orbit", POD_CALM_ORBIT},
+        {"standby:0", POD_CALM_STANDBY}, {"orbit:0", POD_CALM_ORBIT}, {"orbit:openapp", POD_CALM_ORBIT}, {"orbit:nocable", POD_CALM_ORBIT},
+    };
+    const char *scene = screen + 11;
+    size_t i = 0;
+    while (i < sizeof SCENES / sizeof SCENES[0] && strcmp(scene, SCENES[i].name)) i++;
+    if (i == sizeof SCENES / sizeof SCENES[0]) return false;
+    pod_nav_init_needs(&N, &M);
+    N.calm = SCENES[i].calm;
+    const bool h12 = !strcmp(scene, "standby:h12");
+    pod_model_wall(&M, 1796812920u, h12 ? 420 : 0, !h12, 0);
+    if (!strcmp(scene, "standby:0") || !strcmp(scene, "orbit:0")) {
+        pod_model_question_close(&M, "cli");
+        for (unsigned k = 0; k < sizeof AGENTS / sizeof AGENTS[0]; k++) pod_model_turn(&M, AGENTS[k].id, "done", NULL, 0, T0);
+    }
+    if (strstr(scene, ":nocable") || strstr(scene, ":openapp")) {
+        pod_model_link(&M, false);
+        M.hint = strstr(scene, ":nocable") ? POD_HINT_NO_COMPUTER : POD_HINT_OPEN_APP;
+    }
+    return true;
+}
+// needs:page[:<variant>]: the Needs mode's Inbox page over the Needs you rows (needs_fixture), the apps frame naming orca and
+// vscode: billing-migrate in Orca at "billing", 4 minutes old when the frame came at 0 ms ("Orca · billing · 4m"). 3: the third page, deploy-web, whose
+// place is its app's name ("Orca · 12m"); long: billing-migrate's whole text landed; said: its Clarify answered with the agent's line;
+// sending: its Clarify on its way; off: the link down; noapp: the row names no app ("billing · 4m", no icon). needs:sent: the sent
+// check alone.
+static bool page_screen(const char *screen)
+{
+    static const pod_app_t apps[] = { {"orca", "Orca", 3, 2, 0}, {"vscode", "VS Code", 1, 1, 0} };
+    pod_model_apps(&M, apps, 2, "orca");
+    static const struct { const char *id, *app, *where; uint32_t age_s; } ROWS[] = {
+        {"n1", "orca", "billing", 240}, {"n2", "vscode", "api", 420}, {"n3", "orca", "Orca", 720},
+    };
+    for (size_t i = 0; i < sizeof ROWS / sizeof ROWS[0]; i++)
+        for (int k = 0; k < M.needs.count; k++) {
+            ht_need_t *r = &M.needs.row[k];
+            if (strcmp(r->id, ROWS[i].id)) continue;
+            snprintf(r->app, sizeof r->app, "%s", ROWS[i].app);
+            snprintf(r->where, sizeof r->where, "%s", ROWS[i].where);
+            r->age_s = ROWS[i].age_s;
+            r->got_ms = 0;   // the goldens draw at 0..5000 ms: the age reads as the frame gave it
+        }
+    const char *v = screen[10] == ':' ? screen + 11 : "";
+    if (screen[10] && screen[10] != ':') return false;
+    static const char *const VARIANTS[] = { "", "3", "long", "said", "sending", "off", "noapp" };
+    size_t i = 0;
+    while (i < sizeof VARIANTS / sizeof VARIANTS[0] && strcmp(v, VARIANTS[i])) i++;
+    if (i == sizeof VARIANTS / sizeof VARIANTS[0]) return false;
+    const char *id = !strcmp(v, "3") ? "n3" : "n1";
+    if (!ht_needs_open(&M.needs, id, false, T0)) return false;
+    if (!strcmp(v, "long")) {
+        char ask[2][16];
+        ht_need_texts_sync(&M.texts, &M.needs, true, T0, ask);
+        ht_need_texts_land(&M.texts, id, NEED_LONG);
+    }
+    static const char request[] = "c-0000000100000002";
+    if (!strcmp(v, "said") || !strcmp(v, "sending")) ht_needs_send(&M.needs, id, HT_NEED_CLARIFY, request, T0);
+    if (!strcmp(v, "said")) {   // the Clarify went through and the agent's line came back over the letter
+        ht_needs_result(&M.needs, id, request, true, NULL);
+        snprintf(M.needs.line_id, sizeof M.needs.line_id, "%s", id);
+        snprintf(M.needs.line, sizeof M.needs.line, "%s", "The dry run on staging took 41 minutes.");
+    }
+    if (!strcmp(v, "off")) pod_model_link(&M, false);
+    if (!strcmp(v, "noapp")) M.needs.row[M.needs.index].app[0] = 0;
+    N.card.up = true;
+    return true;
+}
+// needs:talk[:<variant>], needs:tabs, needs:agents:<variant>: the Needs mode's Talk lists over the demo, the apps frame listing Harness,
+// Terminal, VS Code (its ring shown: be, cli and web), Cursor, Claude and ChatGPT, and a recents frame of ten (vault's app unnamed).
+// scrolled: Talk 8 rows down, at Apps; norecents: no recents frame (an old daemon); band: the Needs you rows wait, so the content sits
+// 20 px lower, under the band; offline: be (Recents' third row) on an offline machine. tabs: Harness's tabs; agents:tab the Harness repo tab's six; agents:offline the
+// Backend tab with a member whose machine is offline; agents:app VS Code's ring.
+static bool talk_screen(const char *screen)
+{
+    static const pod_app_t apps[] = { {"harness", "Harness", 13, 1, 5}, {"terminal-app", "Terminal", 3, 1, 1}, {"vscode", "VS Code", 3, 1, 2},
+                                      {"cursor", "Cursor", 1, 0, 1}, {"claude", "Claude", 1, 0, 0}, {"codex", "ChatGPT", 2, 0, 1} };
+    static const char *const ring[] = {"be", "cli", "web"};
+    for (int i = 0; i < 3; i++) pod_model_agent_app(&M, ring[i], "vscode", POD_CAPS_ALL);
+    pod_model_apps(&M, apps, 6, "vscode");
+    static const struct { const char *id, *app; pod_talked_state_t st; } RECENTS[] = {
+        {"cli", "vscode", POD_TALKED_NEEDS}, {"fw", "harness", POD_TALKED_WORKING}, {"be", "vscode", POD_TALKED_WORKING},
+        {"cur", "cursor", POD_TALKED_WORKING}, {"desk", "harness", POD_TALKED_DONE}, {"web", "terminal-app", POD_TALKED_WORKING},
+        {"docs", "codex", POD_TALKED_DONE}, {"vault", "", POD_TALKED_IDLE}, {"ota", "harness", POD_TALKED_WORKING}, {"kilo", "terminal-app", POD_TALKED_IDLE},
+    };
+    pod_talked_t rows[10];
+    memset(rows, 0, sizeof rows);
+    for (int i = 0; i < 10; i++) {
+        const pod_agent_t *a = pod_model_find(&M, RECENTS[i].id);
+        snprintf(rows[i].id, sizeof rows[i].id, "%s", a->id);
+        snprintf(rows[i].name, sizeof rows[i].name, "%s", a->name);
+        snprintf(rows[i].engine, sizeof rows[i].engine, "%s", a->engine);
+        snprintf(rows[i].app, sizeof rows[i].app, "%s", RECENTS[i].app);
+        rows[i].state = RECENTS[i].st;
+    }
+    if (strcmp(screen, "needs:talk:norecents")) pod_model_talked(&M, rows, 10);
+    pod_frame_t *f = &N.stack[0];
+    memset(f, 0, sizeof *f);
+    N.depth = 1;
+    if (!strcmp(screen, "needs:talk") || !strcmp(screen, "needs:talk:norecents") || !strcmp(screen, "needs:talk:band")) f->view = POD_V_TALK_LIST;
+    else if (!strcmp(screen, "needs:talk:offline")) { f->view = POD_V_TALK_LIST; ((pod_agent_t *)pod_model_find(&M, "be"))->state = POD_OFFLINE; }
+    else if (!strcmp(screen, "needs:talk:scrolled")) { f->view = POD_V_TALK_LIST; f->scroll = 8; }
+    else if (!strcmp(screen, "needs:tabs")) f->view = POD_V_TABS_LIST;
+    else if (!strcmp(screen, "needs:agents:tab")) { f->view = POD_V_AGENTS_LIST; f->tab = 5; snprintf(f->tab_id, sizeof f->tab_id, "s5"); }
+    else if (!strcmp(screen, "needs:agents:app")) { f->view = POD_V_AGENTS_LIST; f->tab = POD_TAB_APP; snprintf(f->tab_id, sizeof f->tab_id, "vscode"); }
+    else if (!strcmp(screen, "needs:agents:offline")) {   // the demo's tabs again, Backend's with far (an offline machine's) after its own
+        static const char *const be_far[] = {"be", "cli", "web", "far"};
+        const char *const *ids[TABS];
+        uint8_t n[TABS];
+        cable_swarm_t sw[TABS];
+        static pod_member_meta_t meta[TABS][POD_PANES_MAX];
+        memset(sw, 0, sizeof sw);
+        memset(meta, 0, sizeof meta);
+        for (int i = 0; i < TABS; i++) {
+            ids[i] = i == 1 ? be_far : TAB_IDS[i];
+            n[i] = (uint8_t)(TAB_N[i] + (i == 1));
+            snprintf(sw[i].id, SWARM_ID_MAX, "s%d", i);
+            snprintf(sw[i].name, CABLE_NAME_MAX, "%s", TAB_NAMES[i]);
+            sw[i].panes = sw[i].agents = n[i];
+        }
+        meta[1][3] = (pod_member_meta_t){"stylist", "codex", "Studio Mac", true, false};
+        pod_model_swarms_meta(&M, sw, ids, n, TABS, "s5", NULL, 0, meta);
+        f->view = POD_V_AGENTS_LIST; f->tab = 1; snprintf(f->tab_id, sizeof f->tab_id, "s1");
+    } else return false;
+    return true;
+}
+
+// needs:pets:<id>:<state>[:band]: Talk's frame (#5127), opened by <id>'s Recents row on Talk's list (talk_screen's ten), Pets' own
+// screen with the lists' ‹ over it: talk listening since T0, send sending since T0 + 1000; w its send went and the room shows the
+// turn it began (its question closed, "Reading your message"), r that turn done with a short recap (r:long: an 8-row one, the most
+// the bubble shows with no scroll), ask that turn asking a question in the room. band: the Needs you rows wait, the band over the room
+// and the ‹ 20 px lower.
+#define RECAP_8_ROWS "Read your message and fixed the checkout test. The retry queue now drains before the nightly backup, the " \
+                     "fixtures are tidied and two helpers renamed. Everything is green on the host and on the device. Two commits are pushed."
+static bool pets_screen(const char *screen)
+{
+    char id[16] = "", state[8] = "";
+    if (sscanf(screen, "needs:pets:%15[a-z0-9]:%7[a-z]", id, state) != 2 || !talk_screen("needs:talk")) return false;
+    int row = -1;
+    for (int i = 0; i < M.talked_count; i++)
+        if (!strcmp(M.talked[i].id, id)) row = i;
+    const bool listen = !strcmp(state, "talk"), send = !strcmp(state, "send"), ask = !strcmp(state, "ask");
+    const bool w = !strcmp(state, "w") || ask, r = !strcmp(state, "r");
+    if (row < 0 || !(listen || send || w || r)) return false;
+    const uint32_t at = listen || send ? T0 : T0 - 2000;   // the room's: its words sent before the turn at T0
+    if (pod_nav_act(&N, &M, POD_A_TALK_TO, row, at).fx != POD_FX_VOICE_BEGIN) return false;
+    if (!listen) pod_nav_act(&N, &M, POD_A_TALK, 0, at + 1000);
+    if (w || r) {
+        pod_model_question_close(&M, id);
+        pod_model_turn(&M, id, "activity", "Reading your message", 3, T0);
+        if (r) {
+            pod_model_turn(&M, id, "done", NULL, 0, T0);
+            pod_model_recap(&M, id, strstr(screen, ":long") ? RECAP_8_ROWS : "Read your message and fixed the checkout test. Everything is green.", false);
+        }
+        if (ask) pod_model_question(&M, id, "Run the migration on the dev database now?");
+        N.sending = false;   // released by its turn, as pod_nav_flip_recaps does
+        N.stack[N.depth - 1].view = r ? POD_V_RECAP : POD_V_AGENT;
     }
     return true;
 }
@@ -396,7 +593,8 @@ static void write_spec(const char *path, const char *screen)
         fputc('}', f);
     }
     static const char *const act[] = {"NONE", "BACK", "BANNER", "OPEN_TAB", "OPEN_AGENT", "PREV", "NEXT", "TALK", "RECAP", "PANES", "TABS", "INBOX", "OPEN_NOTIF", "FOLLOW", "SCROLL", "ENTER_TAB",
-                                       "HOME_TABS", "HOME_APPS", "PICK_APP", "NEED", "NEED_ASIDE", "NEED_REPLY", "NEED_CLARIFY", "NEED_OPEN"};
+                                       "HOME_TABS", "HOME_APPS", "PICK_APP", "NEED", "NEED_ASIDE", "NEED_IGNORE", "NEED_REPLY",
+                                       "NEED_CLARIFY", "NEED_OPEN"};
     fprintf(f, "],\"hits\":[");
     for (int i = 0; i < F.hit_count; i++) {
         const pod_hit_t *h = &F.hits[i];
@@ -407,6 +605,59 @@ static void write_spec(const char *path, const char *screen)
     }
     fprintf(f, "]}\n");
     fclose(f);
+}
+
+// pet:<engine>:<scene>:xmas:<step>: the scene, how long a step lasts on the room's 66 ms beat, and how many there are.
+static const struct { const char *name; pod_scene_t scene; } PET_SCENES[] = {
+    {"rest", POD_SCENE_REST}, {"work", POD_SCENE_WORK}, {"ask", POD_SCENE_ASK}, {"relax", POD_SCENE_RELAX},
+    {"listen", POD_SCENE_LISTEN}, {"send", POD_SCENE_SEND}, {"work_alt", POD_SCENE_WORK_ALT},
+};
+enum { PET_SCENE_N = sizeof PET_SCENES / sizeof PET_SCENES[0] };
+static const char *const PET_ENGINES[] = {"claude", "codex"};
+static unsigned pet_steps(const char *engine, pod_scene_t scene, uint32_t *step_ms)
+{
+    const ht_pet_t *pet = pod_pet_for(engine);
+    const ht_pet_scene_t *e = NULL;
+    switch (scene) {
+    case POD_SCENE_WORK: e = pet->working_scene; break;
+    case POD_SCENE_WORK_ALT: e = pet->working_alt ? pet->working_alt : pet->working_scene; break;
+    case POD_SCENE_RELAX: e = pet->relaxing_scene; break;
+    case POD_SCENE_LISTEN: e = pet->listening_scene; break;
+    case POD_SCENE_SEND: e = pet->sending_scene; break;
+    case POD_SCENE_ASK: e = !strcmp(engine, "claude") ? &pod_claude_ask : &pod_codex_ask; break;
+    default: break;
+    }
+    *step_ms = e ? e->step_ms : pet->step_ms[HT_PET_IDLE];
+    if (*step_ms < POD_PH_ANIM_MS) *step_ms = POD_PH_ANIM_MS;   // pod_pet_draw_black's beat: a shorter step lasts one beat
+    return e ? e->steps : ht_pet_steps(pet);
+}
+static void pet_screens(void)
+{
+    for (unsigned e = 0; e < sizeof PET_ENGINES / sizeof PET_ENGINES[0]; e++)
+        for (unsigned k = 0; k < PET_SCENE_N; k++) {
+            uint32_t ms;
+            const unsigned n = pet_steps(PET_ENGINES[e], PET_SCENES[k].scene, &ms);
+            for (unsigned i = 0; i < n; i++) printf("pet:%s:%s:xmas:%u\n", PET_ENGINES[e], PET_SCENES[k].name, i);
+        }
+}
+// Draws pet:<engine>:<scene>:xmas:<step> into S; false for a screen that is not one.
+static bool pet_screen(const char *screen)
+{
+    char engine[16], scene[16];
+    unsigned step;
+    if (sscanf(screen, "pet:%15[a-z]:%15[a-z_]:xmas:%u", engine, scene, &step) != 3) return false;
+    unsigned e = 0, k = 0;
+    while (e < sizeof PET_ENGINES / sizeof PET_ENGINES[0] && strcmp(engine, PET_ENGINES[e])) e++;
+    while (k < PET_SCENE_N && strcmp(scene, PET_SCENES[k].name)) k++;
+    if (e == sizeof PET_ENGINES / sizeof PET_ENGINES[0] || k == PET_SCENE_N) return false;
+    uint32_t ms;
+    if (step >= pet_steps(engine, PET_SCENES[k].scene, &ms)) return false;
+    const int side = PET_SCENES[k].scene == POD_SCENE_WORK_ALT ? 280 : 260;   // ph_agent.c's PET_SIDE and ALT_SIDE
+    ht_scene_clear(&S, ht_rgb(PH_AGENT_BG));
+    pod_pet_season(true);
+    pod_pet_snow(&S, engine, 360 - side / 2, 360 - side / 2, side, step * ms);
+    pod_pet_draw_black(&S, 360 - side / 2, 360 - side / 2, side, engine, PET_SCENES[k].scene, step * ms, 0, 16);
+    return true;
 }
 
 // What the glue adds after pod_render, once the entry is still unread: the toast over a room (not Home or Notices) of another agent.
@@ -422,6 +673,21 @@ static void overlay(bool banner, bool toast, uint32_t now)
 }
 
 
+static bool write_ppm(const char *path, const uint16_t *px)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); return false; }
+    fprintf(f, "P6\n720 720\n255\n");
+    for (int i = 0; i < 720 * 720; i++) {
+        unsigned v = px[i];
+        unsigned char rgb[3] = {(unsigned char)((v >> 11) * 255 / 31), (unsigned char)(((v >> 5) & 63) * 255 / 63),
+                                (unsigned char)((v & 31) * 255 / 31)};
+        fwrite(rgb, 1, 3, f);
+    }
+    fclose(f);
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     const char *spec = NULL;
@@ -432,8 +698,13 @@ int main(int argc, char **argv)
     bool notice = false, notice_bad = false;
     const char *notice_text = "Didn't catch that";
     int ota_pct = -1;   // ota:<pct> | ota:restart (the update screen, the mockup's 0.1.2 -> 0.1.3); restart is -2
-    if (argc < 3) { fprintf(stderr, "usage: pod_render [--spec out.json] <screen> <out.ppm> [now_ms]\n"); return 2; }
+    if (argc == 2 && !strcmp(argv[1], "--pet-screens")) { pet_screens(); return 0; }
+    if (argc < 3) { fprintf(stderr, "usage: pod_render [--spec out.json] <screen> <out.ppm> [now_ms] | --pet-screens\n"); return 2; }
     const char *screen = argv[1];
+    static char plain[96];   // <screen>:xmas: the screen, drawn in season
+    const size_t len = strlen(screen);
+    const bool xmas = len > 5 && len < sizeof plain && !strcmp(screen + len - 5, ":xmas");
+    if (xmas && strncmp(screen, "pet:", 4)) { memcpy(plain, screen, len - 5); plain[len - 5] = 0; screen = plain; }
     if (!strcmp(screen, "talk:listen")) screen = "talk:fw";          // Talk, listening / sending (talk:<id>[:send] for any agent)
     else if (!strcmp(screen, "talk:send")) screen = "talk:fw:send";
     bool timing = !strncmp(screen, "time:", 5);   // time:<screen>: rasterise the screen 50 times, print the mean us per full frame
@@ -441,6 +712,13 @@ int main(int argc, char **argv)
     uint32_t now = argc > 3 ? (uint32_t)strtoul(argv[3], NULL, 10) : T0;
     const bool toast = strstr(screen, "toast") != NULL;   // <agent|recap>:<id>:toast[@<ms after it showed>], the notice toast over that room (shown at T0)
     if (toast && strchr(screen, '@')) now = T0 + (uint32_t)atoi(strchr(screen, '@') + 1);
+    if (!strncmp(screen, "pet:", 4)) {
+        if (!pet_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
+        static uint16_t pet_px[720 * 720];
+        ht_raster(&S, (ht_rect_t){0, 0, 720, 720}, pet_px);
+        return write_ppm(argv[2], pet_px) ? 0 : 1;
+    }
+    pod_pet_season(xmas);
     demo();
     bool banner = strstr(screen, "banner") != NULL, bell = banner || toast || strstr(screen, "bell") != NULL || !strncmp(screen, "tabs:notices", 12), inbox = !strncmp(screen, "inbox", 5);
     if ((!strncmp(screen, "agent:", 6) || !strncmp(screen, "recap:", 6) || !strncmp(screen, "talk:", 5) || !strncmp(screen, "inbox", 5)))
@@ -455,8 +733,24 @@ int main(int argc, char **argv)
         snprintf(((pod_unread_t *)pod_model_unread_find(&M, "be"))->text, POD_UNREAD_TEXT, "Đã sửa lỗi đồng bộ cáp. Mọi bài kiểm thử đều xanh trên máy chủ và thiết bị.");
         snprintf(((pod_unread_t *)pod_model_unread_find(&M, "ota"))->text, POD_UNREAD_TEXT, "Đã nạp mặt mới cho núm xoay, kênh cập nhật không đổi và mọi thứ vẫn chạy ổn định như trước đó.");
     }
-    if (strstr(screen, "need")) needs_fixture();   // only the screens that read it: the older goldens keep needs off
-    if (!strncmp(screen, "need:", 5)) {
+    const bool calm = !strncmp(screen, "needs:calm:", 11), page = !strncmp(screen, "needs:page", 10), sent = !strcmp(screen, "needs:sent");
+    const bool talk = !strncmp(screen, "needs:talk", 10) || !strcmp(screen, "needs:tabs") || !strncmp(screen, "needs:agents:", 13);
+    const bool pets = !strncmp(screen, "needs:pets:", 11);
+    // only the screens that read it: the older goldens keep needs off; nothing waits on a calm one, or on a Talk list or Talk's
+    // frame but :band
+    if (strstr(screen, "need") && !calm && (!(talk || pets) || strstr(screen, ":band"))) needs_fixture();
+    if (!strncmp(screen, "needs:", 6)) pod_model_mode(&M, POD_MODE_NEEDS);   // the Inbox mode: ph_render's Needs dispatch draws them
+    if (calm) {
+        if (!calm_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
+    } else if (page) {
+        if (!page_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
+    } else if (sent) {   // the check alone, after a send: nothing of the model shows
+        N.card.sent_check = true;
+    } else if (talk) {
+        if (!talk_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
+    } else if (pets) {
+        if (!pets_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
+    } else if (!strncmp(screen, "need:", 5)) {
         if (!need_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
     } else if (!strcmp(screen, "tabs:switch") || !strcmp(screen, "tabs:notices:switch") || !strncmp(screen, "apps", 4) || !strcmp(screen, "agent:chatgpt:seeit")) {   // before the tabs and agent branches
         apps_fixture(screen);
@@ -480,6 +774,7 @@ int main(int argc, char **argv)
     else if (!strcmp(screen, "tabs:seven") || !strcmp(screen, "tabs:single")) cover_tabs(!strcmp(screen, "tabs:seven"));
     else if (!strcmp(screen, "tabs:none")) { static const char *const *no_ids[1]; static const uint8_t no_n[1]; pod_model_swarms(&M, NULL, no_ids, no_n, 0, "", NULL, 0); pod_model_question_close(&M, "cli"); for (unsigned i = 0; i < sizeof AGENTS / sizeof AGENTS[0]; i++) pod_model_turn(&M, AGENTS[i].id, "done", NULL, 0, T0); }   // the first screen: no tabs, nobody working (else the Working card)
     else if (!strcmp(screen, "tabs:long")) snprintf(M.tabs[0].name, CABLE_NAME_MAX, "%.*s", CABLE_NAME_MAX - 1, "marketing-site-redesign-with-a-long-name");   // Home: a name as long as the model keeps one
+    else if (!strcmp(screen, "tabs:needs")) {}   // Home on tab 0 with the Needs you rows (the band), not tabs:<n>
     else if (!strncmp(screen, "tabs", 4)) {   // tabs, or tabs:<n>: Home on tab n
         if (screen[4] == ':' && !strcmp(screen + 5, "mock")) mock_tabs();
         else if (screen[4] == ':') {
@@ -492,6 +787,10 @@ int main(int argc, char **argv)
         snprintf(idbuf, sizeof idbuf, "%s", strchr(screen, ':') + 1);
         char *suffix = strchr(idbuf, ':');   // talk:<id>:send (the sending state, started 1 s after the talk) | agent:<id>:notice | agent:<id>:updated | agent:<id>:failed
         if (suffix) *suffix++ = 0;
+        if (suffix) {   // <suffix>:need: that screen with the Needs you rows (read above), its suffix matched without it
+            const size_t n = strlen(suffix);
+            if (n > 5 && !strcmp(suffix + n - 5, ":need")) suffix[n - 5] = 0;
+        }
         const char *id = idbuf;
         if (!open_agent(id)) { fprintf(stderr, "no such agent: %s\n", id); return 2; }
         if (screen[0] == 'a' && N.stack[N.depth - 1].view != POD_V_AGENT) pod_nav_act(&N, &M, POD_A_RECAP, 0, T0);
@@ -503,12 +802,14 @@ int main(int argc, char **argv)
             pod_model_unread_add(&M, id, ua ? ua->name : id, ua && ua->recap_lines ? ua->recap : "Fixed the checkout test. Nothing else changed.", 41, T0 - 2000u);
             if (!strcmp(suffix, "unreadfail")) ((pod_unread_t *)pod_model_unread_find(&M, id))->kind = POD_UNREAD_FAILED;
         }
-        if (suffix && !strcmp(suffix, "long")) pod_model_recap(&M, id, "I went through the whole checkout flow and fixed the failing test first, then tidied the fixtures, renamed two helpers, rewrote the retry loop so it backs off properly, added a regression test for the double charge, updated the docs and the changelog, and re-ran the full suite twice to be sure nothing else moved. Everything is green now and the branch is ready for review whenever you are.", false);
+        if (suffix && (!strcmp(suffix, "long") || !strcmp(suffix, "long:mid") || !strcmp(suffix, "long:end"))) pod_model_recap(&M, id, "I went through the whole checkout flow and fixed the failing test first, then tidied the fixtures, renamed two helpers, rewrote the retry loop so it backs off properly, added a regression test for the double charge, updated the docs and the changelog, and re-ran the full suite twice to be sure nothing else moved. Everything is green now and the branch is ready for review whenever you are.", false);
         if (suffix && !strcmp(suffix, "ask")) pod_model_question(&M, id, "Run the migration on the dev database now?");   // agent:<id>:ask, any agent asking (fw is Claude, web is Muse; cli asks already)
+        if (suffix && !strcmp(suffix, "builder")) ((pod_agent_t *)pod_model_find(&M, id))->work_alt = true;   // agent:<id>:builder: the turn plays Claude's builder (WORK_ALT)
         if (suffix && !strcmp(suffix, "short")) pod_model_recap(&M, id, "All green.", false);
         if (suffix && !strcmp(suffix, "medium")) pod_model_recap(&M, id, "Fixed the checkout test and tidied the fixtures. I also renamed two helpers.", false);
         if (suffix && !strcmp(suffix, "viet")) pod_model_recap(&M, id, "Tôi đã sửa lỗi thanh toán ở bước cuối, chỉnh lại vòng lặp thử lại và thêm kiểm thử cho trường hợp trụ hai lần. Tệp chính nằm ở /Users/duynguyen/go/src/github.com/autonomous-ai/autonomous-harness/devices/harness-pro/firmware/main/pod/home/ph_recap.c. Mọi thứ đều xanh, nhánh này sẵn sàng để xem lại khi bạn rảnh. Cứ gọi tôi nếu cần thêm gì nữa.", false);
-        if (suffix && !strcmp(suffix, "scroll")) N.stack[N.depth - 1].scroll = 3;
+        if (suffix && !strcmp(suffix, "long:mid")) N.stack[N.depth - 1].scroll = 115;   // px, mid-way: both fades
+        if (suffix && (!strcmp(suffix, "long:end") || !strcmp(suffix, "scroll"))) N.stack[N.depth - 1].scroll = INT16_MAX;   // the view clamps to the end
         if (suffix && !strcmp(suffix, "notice")) notice = true;
         if (suffix && (!strcmp(suffix, "updated") || !strcmp(suffix, "failed"))) {   // agent:<id>:updated|failed, the OTA pills
             notice = true;
@@ -579,16 +880,7 @@ int main(int argc, char **argv)
         return 0;
     }
     ht_raster(&S, all, px);
-    FILE *f = fopen(argv[2], "wb");
-    if (!f) { perror(argv[2]); return 1; }
-    fprintf(f, "P6\n720 720\n255\n");
-    for (int i = 0; i < 720 * 720; i++) {
-        unsigned v = px[i];
-        unsigned char rgb[3] = {(unsigned char)((v >> 11) * 255 / 31), (unsigned char)(((v >> 5) & 63) * 255 / 63),
-                                (unsigned char)((v & 31) * 255 / 31)};
-        fwrite(rgb, 1, 3, f);
-    }
-    fclose(f);
+    if (!write_ppm(argv[2], px)) return 1;
     printf("%s: %d runs, %d hits\n", screen, S.count, F.hit_count);
     return 0;
 }

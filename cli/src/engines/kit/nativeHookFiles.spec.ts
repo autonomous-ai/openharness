@@ -14,7 +14,7 @@ it('leaves the change time out of a file\'s version on Windows alone', () => {
   expect(hookFileVersion({ ...stat, mtimeNs: 70n, ctimeNs: 8n } as never, 'win32')).not.toBe(hookFileVersion(closed(8n), 'win32'))
 })
 
-const fault = vi.hoisted(() => ({ sync: false, write: false, windows: false, writableOpens: 0, onSync: undefined as ((fd: number) => void) | undefined, openAs: undefined as string | undefined, onStat: undefined as ((file: unknown, options: unknown) => void) | undefined }))
+const fault = vi.hoisted(() => ({ sync: false, write: false, windows: false, writableOpens: 0, onSync: undefined as ((fd: number) => void) | undefined, openAs: undefined as string | undefined, onStat: undefined as ((file: unknown, options: unknown) => void) | undefined, hold: undefined as ((settle: () => void) => void) | undefined }))
 vi.mock('./windowsFiles.js', async original => {
   const actual = await original<typeof import('./windowsFiles.js')>()
   return { ...actual, unchangedFlushFlags: (mode: number) => actual.unchangedFlushFlags(mode, fault.windows ? 'win32' : undefined) }
@@ -24,6 +24,7 @@ vi.mock('node:fs', async original => {
   return { ...fs,
     lstatSync: (...args: Parameters<typeof fs.lstatSync>) => { fault.onStat?.(...args); return fs.lstatSync(...args) },
     fsync: (fd: number, callback: (error: Error | null) => void) => {
+      if (fault.hold) { fault.hold(() => callback(null)); return }
       try { if (fault.sync) throw new Error('fixture sync unavailable'); fault.onSync?.(fd); fs.fsync(fd, callback) }
       catch (error) { queueMicrotask(() => callback(error as Error)) }
     },
@@ -51,7 +52,7 @@ function fixture() {
   roots.push(root)
   return { root, file: join(root, 'config.json') }
 }
-afterEach(() => { fault.sync = false; fault.write = false; fault.windows = false; fault.writableOpens = 0; fault.onSync = undefined; fault.openAs = undefined; fault.onStat = undefined; vi.restoreAllMocks(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
+afterEach(() => { vi.useRealTimers(); fault.hold = undefined; fault.sync = false; fault.write = false; fault.windows = false; fault.writableOpens = 0; fault.onSync = undefined; fault.openAs = undefined; fault.onStat = undefined; vi.restoreAllMocks(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
 it('publishes complete bytes durably, preserves private permissions and leaves no staging file', async () => {
   const { root, file } = fixture()
@@ -309,18 +310,81 @@ it.each([0o022, 0o077])('preserves an existing shared file mode under umask %s',
 })
 
 
-it('rechecks the deadline after the last filesystem observation before removal', async () => {
+it('rechecks the owner after the last filesystem observation before removal', async () => {
   const { file } = fixture()
   writeFileSync(file, 'owned')
-  let now = 0, leafChecks = 0
-  vi.spyOn(performance, 'now').mockImplementation(() => now)
+  let owned = true, leafChecks = 0
   const observed = inspectHookFile(file)
   await expect(runHookPreparation([file], attempt => {
     fault.onStat = (path, options) => {
-      if (path === file && options === undefined && ++leafChecks === 2) now = 20
+      if (path === file && options === undefined && ++leafChecks === 2) owned = false
     }
     return observed.remove(attempt)
-  }, { timeoutMs: 10 })).rejects.toThrow(/expired/)
+  }, { current: () => owned })).rejects.toThrow(/owner changed/)
   expect(leafChecks).toBe(2)
   expect(readFileSync(file, 'utf8')).toBe('owned')
+})
+
+/** The code's clock is the test's: performance.now() reads it, and the deadline timers wait for the test. */
+function testClock(): { now: number } {
+  const clock = { now: 0 }
+  vi.spyOn(performance, 'now').mockImplementation(() => clock.now)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  return clock
+}
+
+// The deadline bounds the disk. A Hermes config near its token limit takes 1.2 s to read on an M-series Mac, so a
+// machine four times slower or busier lost a healthy install to a deadline that counted the read (#4896).
+it('counts only the disk\'s waits against the deadline, not the work between them', async () => {
+  const clock = testClock()
+  const { file } = fixture()
+  writeFileSync(file, 'old')
+  const observed = inspectHookFile(file)
+  await runHookPreparation([file], attempt => { clock.now += 6_000; return observed.replace('new', attempt) })
+  expect(readFileSync(file, 'utf8')).toBe('new')
+})
+
+it('ends a preparation whose disk never answers within its budget, and frees it once the disk does', async () => {
+  const clock = testClock()
+  const { file } = fixture()
+  writeFileSync(file, 'old')
+  const held = new Promise<() => void>(resolve => { fault.hold = resolve })
+  const observed = inspectHookFile(file)
+  let outcome: string | undefined
+  const reply = runHookPreparation([file], attempt => { clock.now += 3_000; return observed.replace('new', attempt) })
+    .then(() => 'confirmed', (error: Error) => error.message)
+    .then(message => { outcome = message })
+  const answer = await held
+  await vi.advanceTimersByTimeAsync(4_999)
+  expect(outcome).toBeUndefined()
+  await vi.advanceTimersByTimeAsync(1)
+  await reply
+  expect(outcome).toMatch(/disk confirmation exceeded its deadline$/)
+  // The reservation outlives the reply until the disk answers: a late flush never reaches a recycled descriptor.
+  await expect(runHookPreparation([file], () => Promise.resolve(), { retainConflicts: true })).rejects.toThrow(/another preparation still owns/)
+  fault.hold = undefined
+  answer()
+  await new Promise(resolve => setImmediate(resolve))
+  expect(readFileSync(file, 'utf8')).toBe('old')
+  await prepared(file).replace('new')
+  expect(readFileSync(file, 'utf8')).toBe('new')
+})
+
+it('gives a caller that joins a long preparation the first caller\'s result', async () => {
+  const clock = testClock()
+  const { file } = fixture()
+  writeFileSync(file, 'old')
+  const observed = inspectHookFile(file)
+  let parse!: () => void
+  const parsed = new Promise<void>(resolve => { parse = resolve })
+  const first = runHookPreparation([file], async attempt => {
+    await parsed
+    clock.now += 6_000
+    return observed.replace('new', attempt)
+  }, { identity: 'same' })
+  const joined = runHookPreparation([file], () => Promise.reject(new Error('a joining caller runs no work')), { identity: 'same' })
+  parse()
+  const [publication, shared] = await Promise.all([first, joined])
+  expect(shared).toBe(publication)
+  expect(readFileSync(file, 'utf8')).toBe('new')
 })

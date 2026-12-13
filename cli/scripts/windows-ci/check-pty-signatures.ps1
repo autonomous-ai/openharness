@@ -39,7 +39,7 @@ try {
     Save-HarnessVerified -Source ([string]$entry.url) -Destination $zip -Sha256 ([string]$entry.sha256) -Size $entry.size
     $unpacked = Join-Path $dir 'payload'
     Expand-HarnessZip -Tar $tar -Archive $zip -Destination $unpacked
-    if (-not (Test-HarnessPtyFolder $unpacked)) { $problems += "${key}: the zip lacks one of $($HarnessPtyFiles -join ', ')"; continue }
+    if (-not (Test-HarnessPtyFolder $unpacked)) { $problems += "${key}: the zip does not hold exactly $($HarnessPtyFiles -join ', ')"; continue }
     $found = @(Get-HarnessPtySignatureProblems $unpacked)
     if ($found.Count -gt 0) { $problems += @($found | ForEach-Object { "${key}: $_" }); continue }
     Write-Host "ok   $key $Version, every file signed: $([string]$entry.url)"

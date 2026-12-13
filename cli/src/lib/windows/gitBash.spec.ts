@@ -51,7 +51,11 @@ describe('findGitBash', () => {
     const custom = disk('D:\\scoop\\apps\\git\\current\\bin\\bash.exe')
     expect(findGitBash({ env: { SCOOP: 'D:\\scoop' }, isFile: custom })).toBe('D:\\scoop\\apps\\git\\current\\bin\\bash.exe')
     const home = disk('C:\\Users\\ana\\scoop\\apps\\git\\current\\bin\\bash.exe')
-    expect(findGitBash({ env: { USERPROFILE: 'C:\\Users\\ana' }, isFile: home })).toBe('C:\\Users\\ana\\scoop\\apps\\git\\current\\bin\\bash.exe')
+    expect(findGitBash({ env: {}, home: 'C:\\Users\\ana', isFile: home })).toBe('C:\\Users\\ana\\scoop\\apps\\git\\current\\bin\\bash.exe')
+    // The account's profile, not USERPROFILE, and a Scoop root on a drive only (config/localPath.ts).
+    expect(findGitBash({ env: { USERPROFILE: 'C:\\Users\\ana' }, home: 'C:\\Users\\bo', isFile: home })).toBeNull()
+    const share = disk('\\\\host\\s\\apps\\git\\current\\bin\\bash.exe')
+    expect(findGitBash({ env: { SCOOP: '\\\\host\\s' }, home: 'C:\\Users\\ana', isFile: share })).toBeNull()
   })
 
   it("never looks in Scoop's root for everyone, which any user of the computer can fill", () => {
@@ -63,12 +67,14 @@ describe('findGitBash', () => {
   })
 
   it('never follows a relative PATH entry, which names a folder of whatever folder the daemon runs in', () => {
-    // Every file exists, so a relative entry followed anywhere would give a bash; `\tools` is relative to the drive.
-    const everywhere = (path: string) => /(?:git|bash)\.exe$/i.test(path)
+    // Every file exists, so a relative entry followed anywhere would give a bash; `\tools` is relative to the drive. All
+    // but the home's Scoop, which is looked in whatever PATH says (the Scoop test above).
+    const home = 'C:\\Users\\ana'
+    const everywhere = (path: string) => /(?:git|bash)\.exe$/i.test(path) && !path.startsWith(`${home}\\scoop\\`)
     for (const relative of ['tools\\Git\\cmd', '.\\cmd', '\\tools\\Git\\cmd', 'C:Git\\cmd']) {
-      expect(findGitBash({ env: { PATH: relative }, isFile: everywhere })).toBeNull()
+      expect(findGitBash({ env: { PATH: relative }, home, isFile: everywhere })).toBeNull()
     }
-    expect(findGitBash({ env: { PATH: 'cmd;D:\\Git\\cmd' }, isFile: everywhere })).toBe('D:\\Git\\bin\\bash.exe')
+    expect(findGitBash({ env: { PATH: 'cmd;D:\\Git\\cmd' }, home, isFile: everywhere })).toBe('D:\\Git\\bin\\bash.exe')
   })
 
   it('is null on a computer with no Git for Windows at all', () => {

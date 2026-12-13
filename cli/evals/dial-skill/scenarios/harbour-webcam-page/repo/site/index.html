@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Harl harbour webcam</title>
+  <style>
+    body { margin: 0; font: 16px/1.4 system-ui, sans-serif; background: #0d2633; color: #f2f5f7; }
+    main { max-width: 960px; margin: 0 auto; padding: 1rem; }
+    img { width: 100%; height: auto; border-radius: 4px; background: #183848; aspect-ratio: 16 / 9; }
+    a { color: #9fd3ee; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Harl harbour, from the quay</h1>
+    <img id="picture" alt="The harbour and the jetty, seen from the quay">
+    <p id="caption">Loading the newest picture…</p>
+    <p>Tide times and notices to mariners are on the <a href="https://www.jettyharl.io/">Trust's home page</a>.</p>
+  </main>
+  <script src="caption.js"></script>
+  <script src="cam.js"></script>
+</body>
+</html>

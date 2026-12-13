@@ -25,7 +25,7 @@ import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'
 import { createServer } from 'http'
 import { createInterface, emitKeypressEvents } from 'readline'
-import { homedir, hostname, release } from 'os'
+import { hostname, release } from 'os'
 import { env } from './config/env.js'
 import { VERSION } from './version.js'
 import { runCoreInForeground } from './core/main.js'
@@ -34,6 +34,7 @@ import { backendHttpBase } from './lib/backendHttpBase.js'
 import { GRID_MINT_TIMEOUT_MS, requestJson, postJson, controlPlaneAuth } from './lib/controlPlane.js'
 import { LEGACY_LOG_FILE, MACHINE_NAME_FILE, tildify, computerId, thisDeviceLabel, DAEMON_LOG_FILE, HARNESSD_STATUS_FILE, daemonPort, failForegroundStart, isAlive, readPid } from './lib/daemonState.js'
 import { onError } from './lib/commandFailure.js'
+import { LocalPathRefused, refusedPath } from './config/localPath.js'
 import { ComputerIdUnreadable } from './lib/computerIdentity.js'
 import { START_READ_MS, daemonCame, notWorkingLines, startExitCode } from './lib/startReport.js'
 import { daemonUnreachableText, sandboxed, startRefusalText } from './lib/unreachable.js'
@@ -79,6 +80,7 @@ import { apiCommand, apiUsage } from './lib/apiCommand.js'
 import { connectionsCommand, connectionsUsage } from './lib/connectors/command.js'
 // Static, not import(): --help prints DEVICE_USAGE, so the module loads at start anyway, and the core and services never load cli.ts.
 import { DEVICE_USAGE, runDeviceCommand } from './deviceClaude/command.js'
+import { EYE_USAGE, runEye } from './eye/command.js'
 import { writeStdoutLine } from './deviceClaude/inboxCommand.js'
 import { vscodeExtensionDeps } from './devices/vscodeExtension.js'
 import { carriedClaudePlugin, claudeRun, claudeRunIn } from './devices/claudePlugin.js'
@@ -98,6 +100,7 @@ import { askDataFolderServer, isLocalSocketName, localSocketPath, refuseServedDa
 import { nodeRow, readNodeStatus, type NodeStatus } from './lib/nodeStatus.js'
 import { legacyDaemonStatus, localDaemonCall, localDaemonStatus } from './lib/daemonEndpoint.js'
 import { openInBrowser } from './lib/openInBrowser.js'
+import { commandProcessTable } from './lib/windows/commandProcessTable.js'
 import { PipeUnproven } from './lib/windows/pipeClient.js'
 import { ptyManifestUrl, ptyPlatformKey, type PtyEntry } from './lib/windows/ptyPayload.js'
 import { newerPtyForUpdate } from './lib/windows/ptyUpdateCommand.js'
@@ -118,7 +121,7 @@ import { TrustGroupStore } from './lib/e2ee/trustGroup.js'
 import { fetchManifest, semverGt, isLocalDevBuild, type UpdateEntry } from './lib/selfUpdate.js'
 import { managedNodePath } from './lib/nodeRuntime.js'
 import { updateManagedTui } from './tui/manage.js'
-import { ensureHnLauncher, ensureLauncher } from './lib/launchers.js'
+import { ensureHnLauncher, ensureLauncher, ensureLauncherLine } from './lib/launchers.js'
 import { ensureManagedGrid, ensureManagedRuntime } from './lib/runtimeInstall.js'
 // Before ANY child is spawned: on Linux an absent locale makes tmux and ps mangle their output,
 // which silently costs the daemon every pane it would have discovered. See lib/childLocale.ts.
@@ -215,11 +218,14 @@ Machine:
   harness machines             list the machines on this account (this computer's is marked)
   harness search <words>       find the conversation on this computer that said them: every turn of
                                every harness, live or stopped (--limit=N, --json)
-  harness send <name> "text"   from an agent's pane: message a teammate in this tab (Agent Messages,
-                               Settings ▸ Experimental); \`harness send\` alone lists who is here
+  harness send <name> "text"   from an agent's pane: message a harness of your account (Agent Messages,
+                               Settings ▸ Experimental); \`harness send\` alone lists them
+  harness keys <name> <key>... press Enter, Esc, an arrow, Tab or a digit in another harness of your
+                               account; \`harness keys --help\` lists them
   harness whoami               who you are to Harness: which agent, which machine, whether you may start harnesses
   harness ps [--all]           the harnesses here: state, who started each, what each is about
-  harness show <name>          a harness's state and last turn: what it was asked and what it answered
+  harness show <name>          a harness's state and last turn: what it was asked and what it answered;
+                               a Name-xxxx reaches any harness of your account (Agent Messages)
   harness wait <name>[,<name>] wait until they stop working (--any, --timeout 30m); exit 3 = needs the person
   harness watch <name>         follow a harness: a line (--json: an object) each time it changes, until it stops
   harness close <name> [--now] save a harness's screen and stop it; an agent closes only what it started
@@ -268,6 +274,9 @@ ${apiUsage}
 ${connectionsUsage}
 
 ${DEVICE_USAGE}
+
+Harness Eye:
+  ${EYE_USAGE}
 
 Browser end-to-end encryption:
   harness autonomous-device <command>     pair/status/list/revoke an Autonomous device; addon state/propose/proposal
@@ -326,6 +335,7 @@ function supervisorRow(platform: string): string {
 
 /** The currently-running script — dist/cli.js when built, src/cli.ts under tsx. */
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
+ensureLauncherLine(SCRIPT_PATH)
 ensureHnLauncher(SCRIPT_PATH)
 
 
@@ -1331,8 +1341,8 @@ async function newerPtyFor(rootDir: string): Promise<PtyEntry | null> {
 function isInstalledCli(): boolean {
   const installedCli = join(env.ADAPTER_CLI_DIR, 'cli.js')
   try {
-    const running = statSync(SCRIPT_PATH)
-    const installed = statSync(installedCli)
+    const running = statSync(SCRIPT_PATH, { bigint: true })
+    const installed = statSync(installedCli, { bigint: true })
     return running.dev === installed.dev && running.ino === installed.ino
   } catch { return SCRIPT_PATH === installedCli }
 }
@@ -2846,7 +2856,7 @@ async function status(): Promise<void> {
     },
   })
   // Only Linux moves ~/.harness; a move that is held or failed says what to do.
-  const moveLine = process.platform === 'linux' ? moveStatusLine(readMoveRecord(homedir(), process.env)) : null
+  const moveLine = process.platform === 'linux' ? moveStatusLine(readMoveRecord(accountHome(), process.env)) : null
   if (moveLine) console.log(`  ${moveLine}\n`)
   const unreadable = unreadableTrustLines()
   if (unreadable.length) console.log(`${unreadable.join('\n')}\n`)
@@ -2855,6 +2865,7 @@ async function status(): Promise<void> {
 
 import { orchestratorCommand } from './orchestrator/command.js'
 import { paneOwner, sendCommand, sendPane } from './messages/command.js'
+import { keysCommand } from './messages/keysCommand.js'
 import { ensureCommand } from './agentClient/ensure.js'
 import { ensureDaemonForProgram } from './lib/programDaemon.js'
 import { agentOrigin, closeCommand, deleteCommand, goalCommand, psCommand, replyCommand, resumeCommand, routeCommand, showCommand, tellCommand, waitCommand, watchCommand, whoamiCommand } from './agentClient/commands.js'
@@ -2865,6 +2876,7 @@ import { settingsCommand } from './agentClient/settings.js'
 import { mcpServersCommand } from './agentClient/mcpServers.js'
 import { computerUseCommand } from './agentClient/computerUse.js'
 import { browserCommand } from './agentClient/browser.js'
+import { accountHome } from './lib/accountHome.js'
 
 // ── arg parse ──────────────────────────────────────────────────────────────────────────────────
 // `hn` is the terminal client's short name (like tmux, fzf): the same CLI, entered at `tui`. A call
@@ -2897,6 +2909,9 @@ if (cmd === 'version' || cmd === '--version' || cmd === '-v') {
   console.log(flags.includes('--json') ? JSON.stringify({ version: VERSION, ptyProtocol: PTY_PROTOCOL }) : VERSION)
   process.exit(0)
 }
+// On Windows a command reads the process table through the terminal host this account installed, never one its
+// environment names; harnessd's own processes read their host's (lib/windows/commandProcessTable.ts).
+commandProcessTable(cmd)
 
 switch (cmd) {
   case 'privacy':
@@ -2904,6 +2919,9 @@ switch (cmd) {
     break
   case 'send':
     sendCommand(rest).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'keys':
+    keysCommand(rest).then(code => { process.exitCode = code }).catch(onError)
     break
   // A pane's BROWSER script asking whether a phone takes the page (agentClient/openUrl.ts). Not for people.
   case 'open-url':
@@ -3002,7 +3020,10 @@ switch (cmd) {
     // `--device-dump[=<file>]`: the daemon (this process with -f, else the detached child, which inherits
     // the environment) records every frame to/from a paired Autonomous device — see lib/autonomous-device/dump.ts.
     const dump = flags.find((f) => f === '--device-dump' || f.startsWith('--device-dump='))
-    if (dump) process.env.HARNESS_DEVICE_DUMP = dump === '--device-dump' ? '1' : resolve(dump.slice('--device-dump='.length))
+    // Checked where it resolves: a relative file typed in a folder on another computer is on it too.
+    const dumpFile = dump?.startsWith('--device-dump=') ? resolve(dump.slice('--device-dump='.length)) : null
+    if (dumpFile !== null && refusedPath(dumpFile)) onError(new LocalPathRefused('--device-dump'))
+    if (dump) process.env.HARNESS_DEVICE_DUMP = dumpFile ?? '1'
     startCommand(foreground, repair, flags.includes('--if-down'), flags.includes(AT_LOGON_FLAG), flags.includes('--restart'))
       .catch(foreground ? failForegroundStart : onError)
     break
@@ -3088,7 +3109,7 @@ switch (cmd) {
     newCommand({
       argv: rest,
       cwd: process.cwd(),
-      home: homedir(),
+      home: accountHome(),
       port: daemonPort(),
       localMachineId: wantedDaemonIdentity(),
       daemonRunning: isDaemonRunning, unreachable: () => daemonUnreachableText(),
@@ -3110,7 +3131,7 @@ switch (cmd) {
       create: async (argv) => {
         const lines: string[] = []
         const code = await newCommand({
-          argv, cwd: process.cwd(), home: homedir(), port: daemonPort(), localMachineId: wantedDaemonIdentity(),
+          argv, cwd: process.cwd(), home: accountHome(), port: daemonPort(), localMachineId: wantedDaemonIdentity(),
           daemonRunning: isDaemonRunning, unreachable: () => daemonUnreachableText(), listMachines: usableMachines,
           connect: (url, headers) => new NewCommandSocket(url, { headers }),
           output: (line) => lines.push(line), error: (line) => lines.push(line),
@@ -3197,7 +3218,7 @@ switch (cmd) {
   case 'device':
     runDeviceCommand(rest, {
       dataDir: env.ADAPTER_DATA_DIR,
-      home: homedir(),
+      home: accountHome(),
       port: daemonPort(),
       platform: process.platform,
       stdin: process.stdin,
@@ -3214,6 +3235,15 @@ switch (cmd) {
       env: process.env,
       cwd: process.cwd(),
       write: writeStdoutLine,
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+    }).then((code) => { process.exitCode = code }).catch(onError)
+    break
+  case 'eye':
+    // An agent in a Harness pane asks the Eye to see or hear the device under test (eye/command.ts).
+    runEye(rest, {
+      dataDir: env.ADAPTER_DATA_DIR,
+      env: process.env,
       out: (line) => console.log(line),
       err: (line) => console.error(line),
     }).then((code) => { process.exitCode = code }).catch(onError)
@@ -3282,10 +3312,10 @@ switch (cmd) {
   case 'logs':
     if (args[0] === 'export') {
       logsExportCommand({
-        args: rest, logsDir: env.HARNESS_LOGS_DIR, dataDir: env.ADAPTER_DATA_DIR, version: VERSION, home: homedir(),
+        args: rest, logsDir: env.HARNESS_LOGS_DIR, dataDir: env.ADAPTER_DATA_DIR, version: VERSION, home: accountHome(),
         cwd: process.cwd(), now: new Date(), machineId: readAuthSession()?.machineId,
         facts: () => collectBundleFacts({
-          self: [process.execPath, ...process.execArgv, process.argv[1]], platform: process.platform, home: homedir(),
+          self: [process.execPath, ...process.execArgv, process.argv[1]], platform: process.platform, home: accountHome(),
           env: process.env, nodeVersion: process.version, osRelease: release(), exists: existsSync, run: runCommand,
         }),
         out: (line) => console.log(line),

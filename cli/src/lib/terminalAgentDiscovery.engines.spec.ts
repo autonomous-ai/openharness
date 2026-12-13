@@ -4,7 +4,7 @@
  * These cases were written against tmuxAgentDiscovery.ts's copy of the same rules, which nothing but its
  * tests ran; they now hold the code that runs.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentEngine } from '../engines/types.js'
 import { agentCommandOwnershipSnapshot, type AgentCommandOwnershipSnapshot } from './engineBin.js'
 import type { ProcessRow } from './processTable.js'
@@ -49,6 +49,12 @@ const ambiguous = (result: ReturnType<typeof discover>, paneId: string): boolean
 /** What makes two scans' agents the same agent: the engine, its pane and its process. */
 const identity = (agent: DiscoveredTerminalAgent | undefined): unknown =>
   agent && { engine: agent.engine, primaryRuntimeKey: agent.primaryRuntimeKey, processIdentity: agent.processIdentity }
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('which engine process owns a pane', () => {
   const fixtures: Array<[AgentEngine, string, string]> = [

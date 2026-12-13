@@ -1,5 +1,5 @@
 // The turn between the landscape glass and the portrait panel (main/display/max_turn.c): points, rectangles, the
-// pixels of a strip, and the touch coming back. Built alone, once per MAX_TURN_FLIPPED:
+// pixels of a strip, the touch coming back, and the strips the PPA cannot turn safely. Built alone, once per MAX_TURN_FLIPPED:
 // cc ... -DMAX_TURN_FLIPPED=0 -I main/display main/display/max_turn.c this.
 #include <stdbool.h>
 #include <stdio.h>
@@ -150,6 +150,39 @@ static void test_off_panel(void)
     }
 }
 
+// ESP-IDF 5.5.4 decides the PPA's DIG-734 bypass from the unturned block; a quarter turn needs it decided from the
+// turned one, or a small leftover tile never raises the DMA's EOF and the turn never lands. Each case by hand, at
+// RGB565 (64-pixel units, 16 bits), 32x32 macro blocks and a 1536-bit FIFO.
+static void test_ppa_safe(void)
+{
+    // The strip that hung the board: turned 2x190, its leftover 2x30x16 = 960 bits needs the bypass; 5.5.4 sees
+    // 190x2, leftover 62x2x16 = 1984 bits, and leaves it off.
+    CHECK(!max_turn_ppa_safe(190, 2));
+    // Turned 1x40: two units, leftover 1x8x16 = 128 bits; 5.5.4 sees 40x1, one unit, no bypass.
+    CHECK(!max_turn_ppa_safe(40, 1));
+    // Turned 12x33: leftover 12x1x16 = 192 bits; 5.5.4 sees 33x12, one unit.
+    CHECK(!max_turn_ppa_safe(33, 12));
+    // Turned 12x1890: leftover 12x2x16 = 384 bits; 5.5.4 sees 1890x12, leftover 34x12x16 = 6528 bits, no bypass.
+    CHECK(!max_turn_ppa_safe(1890, 12));
+    // A small edit taller than a strip goes in one transfer (pro_frame.c), under the same rule. Turned 62x33: leftover
+    // 62x1x16 = 992 bits; 5.5.4 sees 33x62, leftover 33x30x16 = 15840 bits, no bypass.
+    CHECK(!max_turn_ppa_safe(33, 62));
+    // Turned 400x4 needs it, and 5.5.4 sets it: 4x400 leaves 4x16x16 = 1024 bits.
+    CHECK(max_turn_ppa_safe(4, 400));
+
+    // A full strip: turned 12x1920 leaves a whole 12x32 block, 6144 bits.
+    CHECK(max_turn_ppa_safe(1920, 12));
+    // Turned 1x100 needs the bypass, and 5.5.4 sets it: 100x1 leaves 36x1x16 = 576 bits.
+    CHECK(max_turn_ppa_safe(100, 1));
+    // Turned 12x65 needs it, and 5.5.4 sets it: 65x12 leaves 1x12x16 = 192 bits.
+    CHECK(max_turn_ppa_safe(65, 12));
+    // One unit either way: no leftover to lose.
+    CHECK(max_turn_ppa_safe(1, 1));
+    CHECK(max_turn_ppa_safe(32, 12));
+    // Turned 12x64: leftover 12x32x16 = 6144 bits, no bypass needed.
+    CHECK(max_turn_ppa_safe(64, 12));
+}
+
 int main(void)
 {
     test_corners_and_edges();
@@ -158,6 +191,7 @@ int main(void)
     test_touch_round_trip();
     test_off_panel();
     test_ppa_angle();
+    test_ppa_safe();
     printf("test_max_turn (flipped=%d): %d checks passed\n", MAX_TURN_FLIPPED, checks);
     return 0;
 }

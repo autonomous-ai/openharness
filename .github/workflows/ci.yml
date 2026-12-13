@@ -19,7 +19,7 @@ on:
       scope:
         description: 'Affected component; full for core suites, all for every component'
         type: choice
-        options: [full, cli, tui, backend, desktop, process, all, companions, website, os, provider, firmware, pro, max, mobile, daemons, pty, device-app, store, windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop, device-app-install, cross-read-scan]
+        options: [full, cli, tui, backend, desktop, process, all, companions, website, os, provider, firmware, pro, max, eye, mobile, daemons, pty, device-app, store, windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop, device-app-install, cross-read-scan]
         default: full
       e2e_files:
         description: 'With scope linux-e2e: the cli/e2e files to run, separated by spaces'
@@ -70,15 +70,12 @@ jobs:
       backend: ${{ steps.select.outputs.backend }}
       companions: ${{ steps.select.outputs.companions }}
       website: ${{ steps.select.outputs.website }}
-      experience: ${{ steps.select.outputs.experience }}
-      authoring: ${{ steps.select.outputs.authoring }}
-      home-assistant: ${{ steps.select.outputs.home-assistant }}
-      desktop-logging: ${{ steps.select.outputs.desktop-logging }}
       os: ${{ steps.select.outputs.os }}
       provider: ${{ steps.select.outputs.provider }}
       firmware: ${{ steps.select.outputs.firmware }}
       pro: ${{ steps.select.outputs.pro }}
       max: ${{ steps.select.outputs.max }}
+      eye: ${{ steps.select.outputs.eye }}
       mobile: ${{ steps.select.outputs.mobile }}
       daemons: ${{ steps.select.outputs.daemons }}
       pty: ${{ steps.select.outputs.pty }}
@@ -105,10 +102,14 @@ jobs:
           fetch-depth: 0
           # Run 37659523265 spent the entire 5-minute planning budget fetching blobs for every
           # historical asset. Keep all commits/trees for merge-base and the complete diff, but
-          # materialize only the workflow and planner sources this job reads.
+          # materialize only the workflow and planner sources this job reads, and the core's two
+          # lists local-checks.py maps to cli-core. Literal patterns: cone mode adds whole folders.
           sparse-checkout: |
-            .github
-            scripts
+            /.github/
+            /scripts/
+            /cli/src/architecture.coreFiles.txt
+            /cli/src/architecture.coreSpecs.txt
+          sparse-checkout-cone-mode: false
       - name: Validate the integration workflows
         # actionlint needs Go 1.25 or newer, and `go run` otherwise switches to the newest toolchain it is told of.
         # On 2026-10-08 that was go1.26.9, listed before it was published (proxy and checksum database: 404), and
@@ -121,14 +122,14 @@ jobs:
           .github/workflows/website-checks.yml .github/workflows/experience-checks.yml
           .github/workflows/authoring-browser-checks.yml .github/workflows/home-assistant-checks.yml
           .github/workflows/desktop-logging-checks.yml .github/workflows/windows.yml .github/workflows/backend-cache.yml
-          .github/workflows/cli-e2e-dial-hosts.yml
+          .github/workflows/cli-e2e-dial-hosts.yml .github/workflows/codex-hook-trust.yml
       - id: select
         env:
           CI_SCOPE: ${{ inputs.scope || 'full' }}
           # Free text: through env and as one argument (never read as an option); the planner takes plain cli/e2e names.
           CI_E2E_FILES: ${{ inputs.e2e_files }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci-plan.py --scope "$CI_SCOPE" --e2e-files="$CI_E2E_FILES" --output "$RUNNER_TEMP/ci-plan.json"
+        run: python3 -I scripts/ci-plan.py --scope "$CI_SCOPE" --e2e-files="$CI_E2E_FILES" --output "$RUNNER_TEMP/ci-plan.json"
       - uses: actions/upload-artifact@v4
         with:
           name: ci-plan
@@ -144,6 +145,10 @@ jobs:
       group: ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.run_id }}-process-checks
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     needs: plan
+    # pull-requests: read for the PR's live body, where the local receipts are (scripts/local-checks.py).
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -156,6 +161,8 @@ jobs:
             /desktop/scripts/
             /cli/scripts/release-cli.sh
             /backend/scripts/release-be.sh
+            /cli/src/architecture.coreFiles.txt
+            /cli/src/architecture.coreSpecs.txt
             /device-app/src-tauri/tauri.conf.json
             /.gitattributes
             /.gitignore
@@ -163,7 +170,7 @@ jobs:
             /Makefile
           sparse-checkout-cone-mode: false
       - name: Verify declared source checkout
-        run: python3 scripts/ci-source-inputs.py process
+        run: python3 -I scripts/ci-source-inputs.py process
       # The plan job's record: its paths have no bound, and a step's env Linux limits to 128 KiB a string.
       - uses: actions/download-artifact@v4
         with:
@@ -173,7 +180,8 @@ jobs:
         id: local
         env:
           CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
-        run: python3 scripts/local-checks.py
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/local-checks.py
       - name: Validation deadlines, cleanup, receipts and release version guards
         # The fixtures commit in temporary repositories. Each commit starts a detached
         # `git maintenance run --auto`, which can still be writing objects/pack when the
@@ -182,9 +190,9 @@ jobs:
           GIT_CONFIG_COUNT: "1"
           GIT_CONFIG_KEY_0: maintenance.auto
           GIT_CONFIG_VALUE_0: "false"
-        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
+        run: python3 -I scripts/tests/run_tests.py discover -s scripts/tests -p 'test_*.py' -v
       - name: Record source inputs for CI evidence reuse
-        run: python3 scripts/ci-source-inputs.py process --record "$RUNNER_TEMP/ci-source-inputs.json"
+        run: python3 -I scripts/ci-source-inputs.py process --record "$RUNNER_TEMP/ci-source-inputs.json"
       - uses: actions/upload-artifact@v4
         with:
           name: ci-source-inputs
@@ -239,7 +247,7 @@ jobs:
             /Makefile
           sparse-checkout-cone-mode: false
       - name: Verify declared source checkout
-        run: python3 scripts/ci-source-inputs.py desktop
+        run: python3 -I scripts/ci-source-inputs.py desktop
       - id: toolchain
         run: |
           version="$(sed -n "s/^  FLUTTER_VERSION: '\([^']*\)'.*/\1/p" .github/workflows/release-desktop.yml)"
@@ -252,11 +260,16 @@ jobs:
         if: matrix.shard == 1
         # Named in full: a renamed test then fails here instead of matching nothing and passing (review of #3241).
         working-directory: scripts/tests
-        run: python3 -m unittest -v test_desktop_tests.DurationSplitTests.test_ci_split_leaves_every_shard_a_quarter_of_its_time_limit
+        run: python3 -I run_tests.py -v test_desktop_tests.DurationSplitTests.test_ci_split_leaves_every_shard_a_quarter_of_its_time_limit
+      - name: Analyze Desktop
+        if: matrix.shard == 1
+        # Tests compile only what they import, so nothing checked desktop/tool/ (#5013).
+        working-directory: desktop
+        run: flutter analyze --no-fatal-infos
       - name: Run bounded Desktop VM shard
         env:
           DESKTOP_SHARD: ${{ matrix.shard }}
-        run: python3 scripts/test-desktop.py --shard "$DESKTOP_SHARD/6" --workers 4 --timeout 600
+        run: python3 -I scripts/test-desktop.py --shard "$DESKTOP_SHARD/6" --workers 4 --timeout 600
       - name: Preserve complete test logs and receipts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -323,7 +336,7 @@ jobs:
           cache: npm
           cache-dependency-path: cli/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - run: npx tsc --noEmit
+      - run: npm run typecheck
 
   cli-tests:
     concurrency:
@@ -412,7 +425,7 @@ jobs:
           workspaces: tui
           shared-key: tui-pr
           cache-bin: false
-      - run: sudo apt-get update && sudo apt-get install -y tmux zsh
+      - run: sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash ../scripts/apt-install.sh tmux zsh
       - name: Unit tests
         env:
           TERM: xterm-256color
@@ -763,6 +776,103 @@ jobs:
           python3 -m pip install --user --break-system-packages pillow==12.1.1
           bash test/golden.sh --check
 
+  # Harness Eye's host contracts in a job of its own: an Eye failure never fails the Dial's, the Pro's or the Max's jobs.
+  eye-host-checks:
+    concurrency:
+      group: ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.run_id }}-eye-host-checks
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    needs: plan
+    if: needs.plan.outputs.ready == 'true' && needs.plan.outputs.eye == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      IDF_PATH: ${{ github.workspace }}/.ci-esp-idf
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+      # run.sh links the wire tests with the SDK's cJSON, as firmware-checks.
+      - uses: actions/checkout@v7
+        with:
+          repository: espressif/esp-idf
+          ref: 8c750b088c7cd857d079c0eeb495da199b359461 # v5.5
+          path: .ci-esp-idf
+          sparse-checkout: |
+            components/json
+      - name: Prepare the SDK's pinned cJSON source
+        run: git -C "$IDF_PATH" submodule update --init --depth 1 components/json/cJSON
+      - name: Use Clang for the host sanitizer contracts, as firmware-checks
+        run: |
+          clang-18 --version
+          mkdir -p "$RUNNER_TEMP/firmware-bin"
+          ln -s "$(command -v clang-18)" "$RUNNER_TEMP/firmware-bin/cc"
+          echo "$RUNNER_TEMP/firmware-bin" >> "$GITHUB_PATH"
+      # Also the vendored Seeed files' hashes: run.sh runs test_check_seeed.py, which runs check_seeed.py on the tree.
+      - name: Run the Harness Eye host contracts
+        run: |
+          python3 -m pip install --user --break-system-packages pillow==12.1.1
+          bash devices/harness-eye/firmware/test/run.sh
+
+  eye-firmware-build:
+    concurrency:
+      group: ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.run_id }}-eye-firmware-build
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    needs: plan
+    if: needs.plan.outputs.ready == 'true' && needs.plan.outputs.eye == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # The Pro's ESP-IDF release: Harness Eye compiles the Pro's compositor. Its CMakeLists.txt sets the esp32s3 target.
+    container: espressif/idf:v5.5.4
+    defaults:
+      run:
+        shell: bash
+        working-directory: devices/harness-eye/firmware
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+      - name: Build the ESP32-S3 firmware
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          # The font generator needs Pillow; the image's system python3 has no pip, so it goes in the IDF environment.
+          python -m pip install pillow==12.1.1
+          idf.py -B build -DPROJECT_VER=0.0.99-ci build
+      - name: Fit the app in its factory partition
+        run: |
+          python3 - <<'PY'
+          import csv
+          from pathlib import Path
+          rows = csv.reader(line for line in Path('partitions.csv').read_text().splitlines() if line.strip() and not line.startswith('#'))
+          limit = int(next(row[4] for row in rows if row[0].strip() == 'factory').strip(), 0)
+          size = Path('build/harness_eye.bin').stat().st_size
+          print(f'harness_eye.bin: {size} bytes of {limit} in factory ({100 * size / limit:.1f}%)')
+          if size > limit:
+              raise SystemExit('harness_eye.bin does not fit the factory partition')
+          PY
+
+  eye-golden:
+    concurrency:
+      group: ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.run_id }}-eye-golden
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    needs: plan
+    if: needs.plan.outputs.ready == 'true' && needs.plan.outputs.eye == 'true'
+    # macOS arm64, as pro-golden: the golden hashes are recorded there. Liberation, as the Pro's CI: test/golden.txt,
+    # drawn with the Mac's Helvetica, is checked locally.
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+      - name: Compare every screen with the golden hashes
+        working-directory: devices/harness-eye/firmware
+        env:
+          # golden.sh takes a relative PRO_FONT from the Pro's firmware folder.
+          PRO_FONT: fonts/LiberationSans-Regular.ttf
+        run: |
+          python3 -m pip install --user --break-system-packages pillow==12.1.1
+          bash test/golden.sh --check
+
   mobile-checks:
     concurrency:
       group: ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.run_id }}-mobile-checks
@@ -805,7 +915,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
-      - run: node --test daemons/tools/card.test.mjs daemons/tools/generate.test.mjs
+          cache: npm
+          cache-dependency-path: cli/package-lock.json
+      # daemons/e2e/client.test.mjs loads its packages from the cli's dependencies, as client.mjs does.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: cli
+      - run: node --test daemons/tools/card.test.mjs daemons/tools/generate.test.mjs daemons/e2e/client.test.mjs
 
   # The fast offline checks of store/tools/: the runtime helpers, the packages' runtimes.sh copies, the tools' own Node
   # tests and the local AI packages'. Browser and network suites stay in authoring-browser-checks.yml and
@@ -911,8 +1026,8 @@ jobs:
       # (brings a window to the front) and xterm (the X client brought there).
       - if: runner.os == 'Linux'
         run: >-
-          sudo bash scripts/apt-install.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
-          xvfb openbox xdotool xterm
+          sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh libwebkit2gtk-4.1-dev
+          libayatana-appindicator3-dev librsvg2-dev libxdo-dev xvfb openbox xdotool xterm
       - if: runner.os == 'Linux'
         uses: actions/setup-node@v7
         with:
@@ -1022,13 +1137,27 @@ jobs:
           node-version: ${{ env.CLI_NODE_VERSION }}
           packages: tcsh dash
           real-backend: 'true'
-      # Vitest runs every file when it is given none: an empty list runs the full suite only when the plan says so.
+      # Vitest runs every file when it is given none: an empty list runs the full suite only when the plan says so. Each
+      # word reaches Vitest's argv, so each is a plain e2e file name (ci-plan.py's E2E_FILE without cli/), never an
+      # option such as -t.
       - name: The plan gave files or a full run
         run: |
+          if [[ "$E2E_FULL" != true && "$E2E_FULL" != false ]]; then
+            echo "linux-e2e: the plan's full flag is neither true nor false"
+            exit 1
+          fi
           if [[ -z "$E2E_FILES" && "$E2E_FULL" != true ]]; then
             echo "linux-e2e: the plan gave no file and no full run"
             exit 1
           fi
+          file='^e2e/([A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.e2e\.ts$'
+          read -ra files <<<"$E2E_FILES"
+          for name in "${files[@]}"; do
+            if [[ ! "$name" =~ $file ]]; then
+              echo "linux-e2e: the plan named something other than an e2e file"
+              exit 1
+            fi
+          done
       # The file list before sharding: the summary holds the run to it.
       - name: Discover the selected files
         env:
@@ -1099,7 +1228,7 @@ jobs:
             --step-summary "$GITHUB_STEP_SUMMARY")
           if [[ "$E2E_FULL" != true ]]; then args+=(--selected "$E2E_FILES"); fi
           if [[ -n "$E2E_MUST_PASS" ]]; then args+=(--must-pass "$E2E_MUST_PASS"); fi
-          python3 scripts/verify-cli-test-shards.py "$RUNNER_TEMP/linux-e2e-shards" "${args[@]}"
+          python3 -I scripts/verify-cli-test-shards.py "$RUNNER_TEMP/linux-e2e-shards" "${args[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-e2e-summary
@@ -1183,8 +1312,9 @@ jobs:
       # clients (xprop from x11-utils), headless sway and foot, a session bus, the D-Bus Python of the fake tray host,
       # FUSE for the AppImage.
       - run: >-
-          sudo bash scripts/apt-install.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
-          file xvfb openbox xdotool x11-utils xterm sway foot dbus-x11 python3-dbus python3-gi libfuse2
+          sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh libwebkit2gtk-4.1-dev
+          libayatana-appindicator3-dev librsvg2-dev libxdo-dev file xvfb openbox xdotool x11-utils xterm sway foot
+          dbus-x11 python3-dbus python3-gi libfuse2
       - uses: actions/download-artifact@v4
         with:
           name: device-app-appimage-${{ matrix.arch }}
@@ -1222,7 +1352,10 @@ jobs:
         with:
           name: device-app-nsis-${{ matrix.arch }}
           path: ${{ runner.temp }}/device-app
+      # Its own bound, well under the job's: a step timed out fails, so the upload below runs; a job timed out is
+      # cancelled, which skips it (#5278). Green runs take under 4 minutes.
       - name: End to end
+        timeout-minutes: 15
         shell: pwsh
         run: |
           $setup = @(Get-ChildItem "$env:RUNNER_TEMP\device-app\*-setup.exe")
@@ -1266,7 +1399,8 @@ jobs:
       # the AppImage.
       - if: runner.os == 'Linux'
         run: >-
-          sudo bash scripts/apt-install.sh xvfb openbox xdotool xterm dbus-x11 python3-dbus python3-gi libfuse2
+          sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh xvfb openbox xdotool xterm
+          dbus-x11 python3-dbus python3-gi libfuse2
       - uses: ./.github/actions/device-app-setup
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
@@ -1275,11 +1409,14 @@ jobs:
         env:
           DEVICE_TARGET: ${{ runner.os == 'Windows' && 'x86_64-pc-windows-msvc' || '' }}
         run: bash device-app/scripts/e2e/update-pair.sh "$RUNNER_TEMP/pair"
+      # Each with its own bound, as device-app-windows' (#5278).
       - name: End to end
         if: runner.os == 'Linux'
+        timeout-minutes: 15
         run: bash device-app/scripts/e2e/linux.sh --update "$RUNNER_TEMP/pair"
       - name: End to end
         if: runner.os == 'Windows'
+        timeout-minutes: 15
         run: >-
           pwsh -NoProfile -File device-app/scripts/e2e/windows.ps1 -Update "$env:RUNNER_TEMP\pair"
           -Out "$env:RUNNER_TEMP\device-app-update"
@@ -1323,9 +1460,9 @@ jobs:
       # Tauri's and `file`, then the run's: a display (xauth for xvfb-run), a session bus, FUSE for the AppImage.
       - if: runner.os == 'Linux'
         run: >-
-          sudo bash scripts/apt-install.sh clang cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
-          liblzma-dev libstdc++-12-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev file xvfb xauth dbus-x11
-          libfuse2
+          sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh clang cmake ninja-build
+          pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev liblzma-dev libstdc++-12-dev libayatana-appindicator3-dev
+          librsvg2-dev libxdo-dev file xvfb xauth dbus-x11 libfuse2
       - uses: actions/download-artifact@v4
         with:
           name: device-app-${{ matrix.bundle }}-${{ matrix.arch }}
@@ -1458,8 +1595,8 @@ jobs:
       # A display (xauth for xvfb-run) and a session bus; then what every Ubuntu desktop has and a bare runner lacks:
       # the host's graphics and text stack, which an AppImage does not bundle. None of them brings libfuse2.
       - run: >-
-          sudo bash scripts/apt-install.sh xvfb xauth dbus-x11 libegl1 libgles2 libgbm1 libharfbuzz0b libfribidi0
-          libwayland-client0
+          sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh xvfb xauth dbus-x11 libegl1
+          libgles2 libgbm1 libharfbuzz0b libfribidi0 libwayland-client0
       - uses: actions/download-artifact@v4
         with:
           name: device-app-appimage-x64
@@ -1472,8 +1609,11 @@ jobs:
           bash device-app/scripts/e2e/linux-install.sh "${found[0]}"
 
   # test_ci_plan.CrossReadTests' repository-wide scan, which skips in process-checks' sparse checkout: here on a full
-  # one, for a change to a component, a file an end-to-end suite runs as its own, the planner, its test or the tables
-  # it reads (scripts/ci-plan.py ALSO and select()).
+  # one, for a change to a component, a file an end-to-end suite runs as its own, the planner, its test, the tables it
+  # reads or scripts/local-checks.py (scripts/ci-plan.py ALSO and select()). A change under scripts/, .github/workflows/
+  # or .github/actions/, or to a root make file, in any letter case, runs every suite, this one among them, but the
+  # planner's own scripts and scripts/tests/, exactly so named, which keep their own selection. A file under
+  # scripts/tests/ that only process checks run does not run it alone.
   cross-read-scan:
     concurrency:
       group: ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.run_id }}-cross-read-scan
@@ -1494,16 +1634,14 @@ jobs:
         # The names are FullCheckoutTests.NAMES, which its own test keeps complete; a name that is no test fails to
         # load, so a renamed one fails the job instead of leaving it out.
         working-directory: scripts/tests
-        run: >-
-          python3 -c 'import unittest, test_ci_plan;
-          unittest.main(module="test_ci_plan", argv=["cross-read-scan", "-v", *test_ci_plan.FullCheckoutTests.NAMES])'
+        run: python3 -I run_tests.py -v test_ci_plan.full_checkout_suite
 
   required:
     # A run by hand covers one scope: its gate is never the pull request's own check on the same head.
     name: ${{ github.event_name == 'workflow_dispatch' && 'ci/by-hand' || 'ci/required' }}
     needs: [plan, process-checks, desktop-tests, companion-subsystems, cli-typecheck, cli-tests, tui-test,
             backend-desk, backend-integration, website-checks, os-checks, provider-checks, firmware-checks, pro-firmware-build, pro-golden,
-            max-host-checks, max-firmware-build, max-golden,
+            max-host-checks, max-firmware-build, max-golden, eye-host-checks, eye-firmware-build, eye-golden,
             mobile-checks, daemons-checks, store-checks, pty-checks, device-app-checks, windows-e2e, linux-e2e, linux-e2e-summary,
             dial-hosts, device-app-build,
             device-app-linux, device-app-windows, device-app-update, device-app-desktop, device-app-install,
@@ -1515,7 +1653,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.CI_SOURCE_SHA }}
-          sparse-checkout: scripts/
+          # --verify maps the plan's paths again, so it needs the core's two lists beside scripts/.
+          sparse-checkout: |
+            /scripts/
+            /cli/src/architecture.coreFiles.txt
+            /cli/src/architecture.coreSpecs.txt
+          sparse-checkout-cone-mode: false
       # The plan job's record: its paths have no bound, and a step's env Linux limits to 128 KiB a string.
       - uses: actions/download-artifact@v4
         with:
@@ -1525,7 +1668,7 @@ jobs:
         env:
           CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
           CI_NEEDS: ${{ toJSON(needs) }}
-        run: python3 scripts/ci-plan.py --verify --output "$RUNNER_TEMP/ci-required.json"
+        run: python3 -I scripts/ci-plan.py --verify --output "$RUNNER_TEMP/ci-required.json"
       - uses: actions/upload-artifact@v4
         with:
           name: ci-required

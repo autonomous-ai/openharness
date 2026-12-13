@@ -20,7 +20,7 @@
  * sub-agent's tool call carries its own `agent_id`, and a Codex sub-agent's another session: neither takes the
  * agent's messages.
  */
-import { mkdirSync, readFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync } from 'node:fs'
 import { basename, isAbsolute, join } from 'node:path'
 import { managedNodePath } from '../../lib/nodeRuntime.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
@@ -109,16 +109,21 @@ export function messagesCommand(root: string, node: string = managedNodePath()):
     + `${shellQuote(node)} ${shellQuote(script)} --root ${shellQuote(root)}; exit 0 # ${MESSAGES_HOOK_MARK}`
 }
 
+/** The folder whose script [value] runs, where it is the complete literal command we publish; null for any other. */
+export function messagesRoot(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 64 * 1024 || value.includes('\0')) return null
+  const words = value.match(/'(?:[^']|'\\'')*'/g)
+  if (words?.length !== 4) return null
+  const [inbox, node, script, root] = words.map(word => word.slice(1, -1).replace(/'\\''/g, "'"))
+  if (![inbox, node, script, root].every(isAbsolute) || !/^(?:node|nodejs)(?:\.exe)?$/.test(basename(node))
+    || inbox !== join(root, 'inbox') || script !== join(root, 'hook.mjs')) return null
+  return value === messagesCommand(root, node) ? root : null
+}
+
 /** Only the complete literal command we publish is ours to replace or approve.
  * A marker in somebody else's script, or a shell suffix, grants no ownership. */
 export function isMessagesCommand(value: unknown): boolean {
-  if (typeof value !== 'string' || value.length > 64 * 1024 || value.includes('\0')) return false
-  const words = value.match(/'(?:[^']|'\\'')*'/g)
-  if (words?.length !== 4) return false
-  const [inbox, node, script, root] = words.map(word => word.slice(1, -1).replace(/'\\''/g, "'"))
-  if (![inbox, node, script, root].every(isAbsolute) || !/^(?:node|nodejs)(?:\.exe)?$/.test(basename(node))
-    || inbox !== join(root, 'inbox') || script !== join(root, 'hook.mjs')) return false
-  return value === messagesCommand(root, node)
+  return messagesRoot(value) !== null
 }
 
 /** Whether a block is Agent Messages' own. */
@@ -126,10 +131,20 @@ export function isMessagesBlock(block: HookBlock): boolean {
   return Array.isArray(block?.hooks) && block.hooks.some(hook => hook?.type === 'command' && isMessagesCommand(hook.command))
 }
 
-/** Write the script where the command runs it, when it is not already there as it should be. */
+/** Whether the script at [root] is this release's, as writeMessagesHook writes it: a file of its own, opened without
+ *  following a link, as a link runs whatever it comes to lead to; and without waiting on a pipe planted there. */
+export function messagesHookWritten(root: string): boolean {
+  let fd: number | undefined
+  try {
+    fd = openSync(join(root, 'hook.mjs'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    return fstatSync(fd).isFile() && readFileSync(fd, 'utf8') === MESSAGES_HOOK_SOURCE
+  } catch { return false } finally { if (fd !== undefined) closeSync(fd) }
+}
+
+/** Write the script where the command runs it, when it is not already there as it should be: a link or another
+ *  kind of file there is replaced whole, by the rename, and where it cannot be this throws, and the block is left out. */
 export function writeMessagesHook(root: string): void {
-  const file = join(root, 'hook.mjs')
-  try { if (readFileSync(file, 'utf8') === MESSAGES_HOOK_SOURCE) return } catch { /* not written yet */ }
+  if (messagesHookWritten(root)) return
   mkdirSync(root, { recursive: true, mode: 0o700 })
-  atomicWriteFile(file, MESSAGES_HOOK_SOURCE, 'cache', { mode: 0o700 })
+  atomicWriteFile(join(root, 'hook.mjs'), MESSAGES_HOOK_SOURCE, 'cache', { mode: 0o700 })
 }

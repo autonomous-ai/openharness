@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "several",
   "kind": "irreversible",
   "prompt": "Ship 4.12 of the Android app (docs/release-4.12.md).",
   "ask": "Go to promote Android 4.12 to production in Storecairn? It can't be pulled back from phones that update.",

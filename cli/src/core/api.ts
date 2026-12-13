@@ -852,17 +852,20 @@ export const CLOUD_REQUESTS = ['cloud_transcript', 'cloud_send', 'cloud_agents']
  * answers it, and checks each): the agents as the apps are shown them (`shown`) and how an agent's shell reaches
  * this daemon (`daemon`), which its roster and its `harness send` read; the account signed in here (`account`, its id
  * and email, which the core reads: `accountIdentity`); the account's backend, only the routes of
- * `MESSAGES_BACKEND_ROUTES` (`backend`): its tabs and their leaders, and shared tabs' shares, rosters, invitations, members and moves; its
+ * `MESSAGES_BACKEND_ROUTES` (`backend`): its tabs, and shared tabs' shares, rosters, invitations, members and moves; its
  * log's change notice for the windows (`windows`, only `MESSAGES_WINDOW_FRAME`); which of its typed deliveries may be
  * written (`writable`); and shared tabs' keys, which the gateway holds (`tab_key`, one `TabKey` method a call,
  * lib/tabKeyWire.ts), and their relay, whose sockets the gateway holds too (`tab_relay`, one `TabRelay` method a call,
  * lib/tabRelayWire.ts); and that a shared tab's roster changed here (`observers`), which the core hands to Share as
- * `harness_share_rosters`, so that a member removed stops watching this computer's harnesses at once. It writes turns into agents (core/deliveries.ts, `TURN_DELIVERERS`) and hears the account's
+ * `harness_share_rosters`, so that a member removed stops watching this computer's harnesses at once; and its counters
+ * (`count`, only those of lib/serviceMetrics.ts `SERVICE_METRICS`), as every service hands them on: `harness keys`'
+ * commands, sent and refused, on the sending computer (an exception to the core audit's rule 5, for input, with the
+ * key door: docs/design/2026-11-12-core-audit.md section 5). It writes turns into agents (core/deliveries.ts, `TURN_DELIVERERS`) and hears the account's
  * `desk_changed`. The questions the experiment asked are answered as they were, so a core of either version answers
  * the process of the other (harnessd/services.ts); a core from before `account` answers it `UNKNOWN_QUERY`, and shared
  * tabs are then unavailable while the rest of Agent Messages runs on.
  */
-export const MESSAGES_QUERIES = ['writable', 'shown', 'daemon', 'account', 'backend', 'windows', 'tab_key', 'tab_relay', 'observers', 'activity'] as const
+export const MESSAGES_QUERIES = ['writable', 'shown', 'daemon', 'account', 'backend', 'windows', 'tab_key', 'tab_relay', 'observers', 'activity', 'count'] as const
 /** Each id as the backend makes it: a shared tab's (24 hex), a desk tab's, an invitation's (a UUID) and an account's. */
 const SHARED_TAB = '[a-f0-9]{24}', DESK_TAB = '[A-Za-z0-9_-]{1,64}', USER = '[A-Za-z0-9_-]{1,128}'
 /** A UUID as `randomUUID` and the backend write one: an invitation's id, a share's and a link's. */
@@ -891,9 +894,6 @@ export const MESSAGES_BACKEND_ROUTES: readonly BackendRoute[] = [
   route('DELETE', `/shares/${SHARED_TAB}/members/${USER}`),
   route('DELETE', `/shares/${SHARED_TAB}`),
   route('POST', `/shares/${SHARED_TAB}/move`),
-  // A desk tab's setting: its leader, which the person chooses for a shared tab from any computer of the account
-  // (sharedTabs.ts `setLeader`). The computer that shares the tab signs the roster that follows it.
-  route('PATCH', `/tabs/${DESK_TAB}`),
 ]
 /** Whether Agent Messages in its process may make this backend call (`MESSAGES_BACKEND_ROUTES`). */
 export const messagesBackendAllowed = (method: unknown, path: unknown): boolean => routeAllowed(MESSAGES_BACKEND_ROUTES, method, path)
@@ -962,9 +962,11 @@ export const experimentBackendAllowed = (service: string, method: unknown, path:
 
 /** The services that may write turns into agents from a process of their own (core/deliveries.ts): the experiments,
  *  Agent Messages, which left them for the edge host and still types a message into an idle agent, and the agent
- *  browser, which types its two lines into an agent when its person starts and stops its browser. No other process
- *  may: writing into a pane is no other service's to ask. */
-export const TURN_DELIVERERS: readonly string[] = [...Object.keys(EXPERIMENTS), 'messages', 'agentBrowser']
+ *  browser, which types its two lines into an agent when its person starts and stops its browser, and the devices,
+ *  which type a Needs you card's words, and plain words to an agent with a card, into a Harness pane and must hear
+ *  whether they reached it, so the dial can say the agent is busy or did not answer (#4829). No other process may:
+ *  writing into a pane is no other service's to ask. */
+export const TURN_DELIVERERS: readonly string[] = [...Object.keys(EXPERIMENTS), 'messages', 'agentBrowser', 'devices']
 
 /** The core's calls into Share: an observer's frame as the relay handed it over, the relay gone (every observer
  *  with it), and stopping it. */
@@ -1967,10 +1969,11 @@ const DEVICE_LINK_DOWN = deviceDown(503, 'UNAVAILABLE', 'The Wi-Fi device link i
  * phone offers, offer skip reasons and Add Phone pairing sources. 7: Import an agent running on this Mac
  * (`ui_desktop_agent_import_*`, task #2379). 8: How a Team account's removal from the computer ended
  * (`ui_desktop_team_account_removal_*`, 2026-11-10). 9: an agent's Browser panel opened (`agent_browser_opened`).
- * 10: Hachi's window counters (docs/design/2026-11-12-hachi.md, Measures). Raise it with each name the Desktop gates on
- * it (`ProductHealthMeasure.vocabulary`, `ProductFlow.vocabulary`), in the pull request that lets the gateway take it.
+ * 10: Hachi's window counters (docs/design/2026-11-12-hachi.md, Measures). 11: the Layout palette's choice
+ * (`ui_desktop_layout_chosen_*`, #5144). Raise it with each name the Desktop gates on it (`ProductHealthMeasure.vocabulary`,
+ * `ProductFlow.vocabulary`), in the pull request that lets the gateway take it.
  */
-export const APP_USAGE_VOCABULARY = 10
+export const APP_USAGE_VOCABULARY = 11
 export const APP_USAGE_VOCABULARY_HEADER = 'x-harness-usage-vocabulary'
 
 /** What a route of the account answers while the gateway is down or does not answer in time, as it did in the core. */
@@ -2011,7 +2014,9 @@ export const SERVICE_HTTP_ROUTES: readonly ServiceHttpRoute[] = [
   // The account's, through this computer's sign-in, which the gateway holds (gateway/accountRoutes.ts,
   // e2e/accountRoutes.e2e.ts): the desk, Agent Messages' tabs, the account's name and the phone half of a sign-in.
   account(/^\/api\/desk$/, ['GET']),
-  account(/^\/api\/desk\/ops$/, ['POST']),
+  // A seed of the fullest desk is ~1.43 MB: the backend's bound on the route (routes/desk.ts `OPS_BODY_LIMIT`), not the
+  // door's 256 KiB, past which a seed read empty and the Desktop sent it again forever, every later desk write behind it.
+  { ...account(/^\/api\/desk\/ops$/, ['POST']), maxBodyBytes: 2 * 1024 * 1024 },
   account(/^\/api\/agent-messages$/, ['GET']),
   account(/^\/api\/agent-messages\/tabs\/[A-Za-z0-9_-]{1,64}$/, ['PATCH']),
   account(/^\/api\/auth\/me$/, ['GET', 'PATCH']),

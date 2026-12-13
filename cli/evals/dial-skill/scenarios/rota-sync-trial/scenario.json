@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "spread",
   "kind": "ask-first",
   "prompt": "Move the rota sync to Agendrake's v3 events API, give on-call shifts their own colour, and try the new sync on a real calendar before we switch it on for everyone.",
   "ask": "May I try the v3 rota sync on your own Agendrake calendar? It adds about 40 shifts there; others stay on v2.",

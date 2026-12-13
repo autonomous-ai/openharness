@@ -4,7 +4,10 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
+#include "max_talk.h"
+#include "pod/pod_card.h"
 #include "pod/pod_model.h"
 #include "pro_app_api.h"
 
@@ -14,11 +17,36 @@ typedef enum { MAX_STATE_NEEDS, MAX_STATE_WORKING, MAX_STATE_FAILED, MAX_STATE_D
 // NEEDS: pod_model_eff == POD_ASKING; WORKING; FAILED: POD_IDLE with a->failed; DONE; RESTING: POD_IDLE; OFFLINE.
 max_state_t max_state_of(const pod_model_t *m, const pod_agent_t *a);
 
+// An update over the cable (spec M5; pro_app.c:1185-1255). Only the Pro's words.
+#define MAX_UPDATE_NOTICE_MS 3000u                                       // pod_ui_notice(_bad)'s 3 s
+#define MAX_UPDATE_FAILED "Update failed \xc2\xb7 trying again later"   // pro_app.c fw_update_ui_failed
+#define MAX_UPDATED_FMT "Updated to %s"                                  // pro_app.c show_updated
+#define MAX_UPDATE_BACKED_OUT "Updating"                                 // pro_app.c block_reason
+typedef struct {
+    bool held;                        // voice held off: the gate raises it, the screen keeps it
+    bool on;                          // the update screen owns the glass
+    char to[32];                      // the new version (esp_app_desc_t.version's size), cut to fit
+    int pct;                          // 0..100
+    bool restarting;
+    char notice[48];                  // MAX_UPDATE_FAILED or "Updated to <v>"; "": none (pro_app.c's text[48])
+    bool notice_bad;                  // the failure's: drawn in FAIL
+    uint32_t notice_ms;               // shown from; ends at + MAX_UPDATE_NOTICE_MS
+    char updated[24];                 // a confirmed update's version until a linked tick shows it; "": none (s_updated)
+} max_update_t;
+
 #define MAX_PER_PAGE 3
 #define MAX_PAGES_MAX ((POD_AGENTS_MAX + MAX_PER_PAGE - 1) / MAX_PER_PAGE)   // 11
 #define MAX_DOTS_MAX 8
-typedef enum { MAX_SCREEN_UNLINKED, MAX_SCREEN_EMPTY, MAX_SCREEN_OVERVIEW } max_screen_kind_t;
+#define MAX_APPS_PER_PAGE 6   // the Apps page's cards (frame 09)
+#define MAX_APPS_PAGES_MAX ((POD_APPS_MAX + MAX_APPS_PER_PAGE - 1) / MAX_APPS_PER_PAGE)   // 3
+typedef enum { MAX_SCREEN_UNLINKED, MAX_SCREEN_EMPTY, MAX_SCREEN_OVERVIEW, MAX_SCREEN_AGENT, MAX_SCREEN_TALK,
+               MAX_SCREEN_CARD, MAX_SCREEN_UPDATE, MAX_SCREEN_APPS } max_screen_kind_t;
 // What max_view draws: filled by max_feed_screen (M4), or by hand in the view tests.
+// AGENT: cell[0]/cell_state[0] is the agent shown, cell[1]/cell_state[1] the next one (cells == 1: it is alone);
+// app_id and app_name as the Overview's (the Back column's icon).
+// CARD reads model->needs (page, index, total, again, sending, line), model->texts and talk (its notice, decision 10);
+// TALK with talk->reply[0] is a card's Reply. UPDATE reads only update.
+// APPS reads the app cards and the toast alone.
 typedef struct {
     max_screen_kind_t kind;
     const pod_model_t *model;                     // for pod_model_asks and the agents' words
@@ -29,6 +57,22 @@ typedef struct {
     const pod_agent_t *cell[MAX_PER_PAGE]; max_state_t cell_state[MAX_PER_PAGE]; int cells;
     int page, pages;                              // pages 1: no dots
     uint16_t asking_pages;                        // bit p: page p holds an agent that needs you
+    const char *why;                              // AGENT: why its agent cannot talk (max_feed_why_not_talk), NULL when it can
+    const max_talk_t *talk;                       // AGENT: the notice; TALK: the whole frame (its agent may have left the list)
+    int waiting;                                  // OVERVIEW, EMPTY: the bell's count, the waiting rows (ht_needs_waiting)
+                                                  // and the unread entries of listed agents that hold no row and do not
+                                                  // need you (decision 7); 0: no bell column
+    const ht_need_t *toast;                       // the toast's row over OVERVIEW, EMPTY, AGENT, TALK and APPS; NULL:
+                                                  // none
+    const ht_need_t *cell_need[MAX_PER_PAGE];     // OVERVIEW: the row cell i's tap opens (max_feed_cell_need); NULL:
+                                                  // its agent's page, as in M2
+    const max_update_t *update;                   // UPDATE: the whole frame
+    const char *notice;                           // update.notice over a linked screen while it lasts; NULL: none
+    bool notice_bad;                              // update.notice_bad
+    int16_t recap_scroll;                         // AGENT: the recap's first row on the glass; the view clamps it
+    const pod_app_t *app_card[MAX_APPS_PER_PAGE]; // APPS: this page's cards, in pod_apps_cards' order
+    int app_cards;
+    int app_shown_card;                           // APPS: the Shown card's index on this page, -1 for none
 } max_screen_t;
 
 typedef struct {
@@ -51,27 +95,143 @@ typedef struct {
         uint32_t started_ms, asked_ms, try_ms;    // the sweep's start, the last request, the last failed send
         uint32_t request;                         // the latest player.library.get's id
     } sweep;
+    max_talk_t talk;                              // Talk is up while talk.phase != MAX_TALK_IDLE
+    pod_card_t card;                              // pod_card.c runs it; zeroed by max_feed_init
+    bool finger, touched;                         // a finger is down; a touch since boot (the guard's quiet)
+    uint32_t last_touch_ms;
+    bool dropped;                                 // the contact under way reaches nothing (its DOWN in dead time or on
+                                                  // the update screen, that screen coming up, or res.drop)
+    int16_t drag_from;                            // the page's scroll when the drag began
+    char toast[16];                               // the toast's row ("" none) and its start
+    uint32_t toast_ms;
+    bool chimed;                                  // a chime was due before, at chime_ms (POD_BEEP_COALESCE_MS)
+    uint32_t chime_ms;
+    char need_text[HT_NEEDS_TEXT_BYTES];          // a whole text, cleaned: too big for the cable_link stack
+    bool page_open;                               // an agent's page (or Talk over it) is up
+    char page_agent[ID_MAX];
+    char frozen[POD_AGENTS_MAX][ID_MAX];          // the Overview's order when the page opened (spec section 3)
+    uint8_t frozen_n;
+    max_update_t update;
+    int16_t recap_scroll;                         // the page's recap: its first row on the glass (frame 07)
+    int16_t recap_from;                           // the recap's scroll when the drag began
+    bool apps_open;                               // the Apps page is up (frame 09)
+    int apps_page;                                // its page of cards; max_feed_screen clamps it
 } max_feed_t;
 
 void max_feed_init(max_feed_t *f, pod_model_t *m);          // pod_model_reset
 void max_feed_link(max_feed_t *f, bool up);
+void max_feed_relink(max_feed_t *f);
 void max_feed_link_hint(max_feed_t *f, pod_link_hint_t hint);
 void max_feed_agents(max_feed_t *f, const pro_agent_row_t *rows, int n, bool machine_view, bool tab_open, uint32_t now_ms);
 void max_feed_apps(max_feed_t *f, const cable_app_t *rows, int n, const char *shown);
 void max_feed_apps_switch(max_feed_t *f, bool on);
 void max_feed_turn(max_feed_t *f, const char *id, const char *kind, const char *text, int elapsed_s, uint32_t now_ms);
 void max_feed_turn_stats(max_feed_t *f, const char *id, int passed, int failed, int commits, int tokens_in, int tokens_out);
-void max_feed_summary(max_feed_t *f, const char *id, const char *text, const char *recap, const char *full, bool restore, uint32_t now_ms);
+// A live turn whose tier is not silent files an unread entry (the bell's), read at once when its page is on the glass;
+// never a toast or a chime on the Max (frame 08). A restore files nothing.
+void max_feed_summary(max_feed_t *f, const char *id, const char *text, const char *recap, const char *full, bool restore,
+                      pod_tier_t tier, uint32_t now_ms);
 void max_feed_question(max_feed_t *f, const char *id, const char *request, const char *text);
 void max_feed_question_close(max_feed_t *f, const char *id, const char *request);
-void max_feed_needs_on(max_feed_t *f, bool needs, bool text);
-void max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, uint32_t now_ms);
+void max_feed_needs_on(max_feed_t *f, bool needs, bool text);   // off: the card closes with the rows
+bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, uint32_t now_ms);  // true: a row rings
+
+// The Needs you card (spec Part (b)): pod_card.c's state machine, with the Max's toast, bell and chime.
+// The card on the glass: whole texts, touches, the take and the next edge.
+void max_feed_needs_text(max_feed_t *f, const char *id, const char *text);   // cleaned as max_feed_needs' rows
+void max_feed_touch(max_feed_t *f, bool down, uint32_t now_ms);   // every DOWN and every lift
+// The Clarify's 80 s, the toast's and the update notice's ends, "Updated to" on a linked screen, then the take; true:
+// the glass changed.
+bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms);
+int max_feed_text_asks(max_feed_t *f, uint32_t now_ms, char out[2][16]);   // the needs.text ids to send now
+// ms to the card's next edge, or the toast's or the update notice's end
+uint32_t max_feed_edge(const max_feed_t *f, uint32_t now_ms);
+// The ring: the chime, and the bell, the toast and a needing cell that open the card (none under a voice).
+// true: due now (muted or not); unconfirmed: this boot runs a new image not confirmed yet (fw_update_unconfirmed)
+bool max_feed_chime(max_feed_t *f, bool rang, bool updating, bool unconfirmed, uint32_t now_ms);
+// The bell: the newest waiting row's card; with none, the newest counted entry's page, and the entry read. False:
+// neither, or a voice in the way.
+bool max_feed_bell(max_feed_t *f, uint32_t now_ms);
+bool max_feed_toast_open(max_feed_t *f, const char *row, uint32_t now_ms);   // false: the row went
+// The row a cell that needs you opens (decision 11): ht_needs_of's, else the agent's newest row that waits on the
+// person; NULL: none, or needs off.
+const ht_need_t *max_feed_cell_need(const pod_model_t *m, const pod_agent_t *a);
+bool max_feed_cell_open(max_feed_t *f, const char *row, uint32_t now_ms);   // false: the row went or proceeds
+// The card's taps, k/N, the letter's drag and Clarify (NEED_REPLY goes through max_feed_reply, TALK through
+// max_feed_talk_tap).
+bool max_feed_card_act(max_feed_t *f, pod_action_t action, const char *row, uint32_t now_ms, pod_out_t *out);
+bool max_feed_card_turn(max_feed_t *f, int delta, uint32_t now_ms);           // +1: finger left
+// `lines`: the letter's lines as last drawn; the window is the one the card's line leaves at now_ms.
+bool max_feed_card_drag(max_feed_t *f, const char *row, bool first, int travel, int lines, uint32_t now_ms);
+// The card's line on its page (decision 10): the daemon's, else for its 3 s the notice of a Talk that was this row's
+// Reply (talk->reply names the row until the next max_talk_start), never a page Talk's; NULL: none, and the letter has
+// the whole window. The view draws by it and the drag clamps by it. Inline: the view links no max_feed.c.
+static inline const char *max_feed_card_line(const ht_needs_t *n, const ht_need_t *page, const max_talk_t *talk,
+                                             uint32_t now_ms)
+{
+    if (!strcmp(n->line_id, page->id)) return n->line;
+    return talk && !strcmp(talk->reply, page->id) ? max_talk_notice_now(talk, now_ms) : NULL;
+}
+bool max_feed_clarify(max_feed_t *f, const char *row, const char *agent, const char *request, uint32_t now_ms);
+void max_feed_clarify_unsent(max_feed_t *f, const char *row, const char *request);
+void max_feed_clarify_result(max_feed_t *f, const char *id, const char *request, bool ok, const char *message,
+                             uint32_t now_ms);
+// A card's Reply through Talk (the app calls these instead of max_talk_begun/_tap/_tick/_result; max_talk_start stays
+// the page's).
+max_talk_do_t max_feed_reply(max_feed_t *f, const char *row, bool voice_open, uint32_t now_ms);
+void max_feed_talk_begun(max_feed_t *f, bool voice_open, uint32_t now_ms);
+max_talk_do_t max_feed_talk_tap(max_feed_t *f, bool on_close, bool start_pending, uint32_t now_ms);
+max_talk_do_t max_feed_talk_tick(max_feed_t *f, const max_voice_t *v, uint32_t now_ms);
+void max_feed_voice_result(max_feed_t *f, bool voice_was_open, bool ok, const char *text, uint32_t now_ms);
+
+// An update over the cable (sys/fw_update.c's hooks and pro_app_begin/_end_update_gate, through max_app.c). The gate
+// raises the hold first, then asks `voice_busy` (pro_voice_open() || pro_voice_start_pending()); busy: false, the hold
+// back to whether the screen is on.
+bool max_feed_update_gate(max_feed_t *f, bool (*voice_busy)(void));
+void max_feed_update_end_gate(max_feed_t *f);                        // held down unless the screen is on
+void max_feed_update_begin(max_feed_t *f, const char *to);           // the screen at 0 % (the `from` is not drawn)
+void max_feed_update_pct(max_feed_t *f, int pct);                    // clamped to 0..100
+void max_feed_update_restarting(max_feed_t *f, const char *to);      // 100 %, restarting
+void max_feed_update_failed(max_feed_t *f, uint32_t now_ms);         // the screen under it, the failure notice
+void max_feed_update_confirmed(max_feed_t *f, const char *version);  // pro_app_note_update: waits for a linked tick
+void max_feed_talk_backed_out(max_feed_t *f, uint32_t now_ms);       // a start that met the hold
 
 // The Overview's list: by need (max_state_t), ties in the daemon's order. At most `max` agents.
 int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max);
 int max_feed_pages(const max_feed_t *f);                    // ceil(list / 3); 0 for none
 bool max_feed_turn_page(max_feed_t *f, int delta);          // +1 next, -1 previous; false (no change) past either end
-void max_feed_screen(max_feed_t *f, max_screen_t *out);     // clamps f->page to the list first
+// UPDATE while its screen is on, over everything; UNLINKED; TALK while Talk is up; CARD while the card is up and not
+// replying; APPS while it is open; AGENT while the page is open on a listed agent (one no longer listed closes it: the
+// glass moved); else M1's EMPTY or OVERVIEW. Clamps f->page to the list and f->apps_page to the cards first. A linked
+// screen carries the update's notice while it lasts.
+void max_feed_screen(max_feed_t *f, max_screen_t *out);
+
+// The Apps page (frame 09): pod_apps_cards' cards, six a page. Back (max_feed_back) closes it onto the Overview's page
+// as it was; so do a link drop, an agent's page opening and the card taking the glass.
+bool max_feed_apps_open(max_feed_t *f);            // on page 0 over OVERVIEW or EMPTY; false (no change) otherwise
+bool max_feed_apps_turn(max_feed_t *f, int dir);   // +1 next (finger left); false (no change) past either end
+bool max_feed_apps_pick(max_feed_t *f);            // closes onto the Overview's page 0; false when Apps is not open
+int max_feed_apps_pages(const max_feed_t *f);      // ceil(cards / 6); 0 for none
+
+// The agent page (spec section 3). While it is open the page walks the Overview's order as it was when the page opened,
+// minus the agents no longer listed, then the agents listed since, by need.
+bool max_feed_open(max_feed_t *f, const char *id);        // a listed agent's page; false (no change) otherwise or during Talk
+void max_feed_back(max_feed_t *f);                         // the Overview on the page holding page_agent; frozen dropped
+const char *max_feed_step(max_feed_t *f, int dir);         // +1 next (finger left), -1 previous, wrapping; the new id,
+                                                           // NULL with one agent, no page or Talk up
+bool max_feed_goto(max_feed_t *f, const char *id);         // the next column's tap: to the drawn agent if it is still
+                                                           // on the walked list; false (no change) otherwise
+// A swipe, by the frame drawn at its touch-down (page_drawn: an agent's page): a page's steps (max_feed_step), an
+// Overview's turns its page (max_feed_turn_page). True when it moved: the page to f->page_agent, or the Overview to
+// f->page.
+bool max_feed_swipe(max_feed_t *f, bool page_drawn, int dir);
+// A drag on a Done recap's text box (frame 07): the scroll is recap_from + travel / 48 (px, a finger moving up is
+// positive), in whole rows, held to 0..max(rows - 4, 0); `rows` is the recap's rows as last drawn, and `first` records
+// recap_from. False (no change) when `agent` is not the open page's or the scroll stays.
+bool max_feed_recap_drag(max_feed_t *f, const char *agent, bool first, int travel, int rows);
+#define MAX_RECAP_PITCH 48   // the Done recap's rows, as max_view draws them: 48 px apart, four in the box
+#define MAX_RECAP_ROWS 4
+const char *max_feed_why_not_talk(const max_feed_t *f, const pod_agent_t *a);   // a literal, or NULL
 
 #define MAX_SWEEP_MS 30000u        // a sweep at link-up and every 30 s from its start; one running longer starts over (POD_SWEEP_MS)
 #define MAX_SWEEP_STALL_MS 3000u   // a request nobody answered is asked again (pro_app.c SWEEP_STALL_MS)

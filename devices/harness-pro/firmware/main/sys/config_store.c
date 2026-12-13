@@ -85,3 +85,24 @@ bool config_save_muted(bool muted)
     ESP_LOGI(TAG, "save_muted %d: %s", (int)muted, ok ? "ok" : "FAILED");
     return ok;
 }
+
+uint8_t config_load_screen(void)
+{
+    nvs_handle_t h;
+    uint8_t screen = 0;   // no key: Pets
+    if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u8(h, "screen", &screen);
+        nvs_close(h);
+    }
+    return screen == 1 ? 1 : 0;   // a value a later firmware wrote reads as Pets
+}
+
+bool config_save_screen(uint8_t screen)
+{
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return false;
+    bool ok = nvs_set_u8(h, "screen", screen) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    ESP_LOGI(TAG, "save_screen %u: %s", (unsigned)screen, ok ? "ok" : "FAILED");
+    return ok;
+}

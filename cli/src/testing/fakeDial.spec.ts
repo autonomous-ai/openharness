@@ -9,6 +9,7 @@ import { shouldOffer } from '../cable/fwPush.js'
 
 const { FakeDial } = await import('../../e2e/harness/fakeDial.js' as string) as {
   FakeDial: {
+    open(): Promise<{ close(): Promise<void> }>
     listen(endpoint: string, options?: { settings?: Record<string, unknown>; keepsSettings?: boolean }): Promise<{
       readonly messages: unknown[]
       greet(ms?: number, since?: number): Promise<unknown>
@@ -117,4 +118,22 @@ it('cuts Voice language by bytes and reads an empty one back as English, as the 
 
   expect(cut.state).toEqual({ t: 'settings.state', ok: true, settings: { ...held, voiceLang: 'tiếng' } })
   expect(empty.state).toEqual({ t: 'settings.state', ok: true, settings: { ...held, voiceLang: 'en' } })
+})
+
+// A frame the daemon sent while the dial lets its pseudo-terminal go is still heard and answered (a ping's pong): that
+// answer must not be written to the bridge's ended input, or the run fails on an unhandled write after end.
+it.skipIf(process.platform === 'win32')('answers nothing on a pseudo-terminal it is letting go', async () => {
+  const dial = await FakeDial.open()
+  const failed: unknown[] = []
+  const onError = (error: unknown): void => { failed.push(error) }
+  process.on('uncaughtException', onError)
+  try {
+    const closing = dial.close()
+    const hear = (dial as unknown as { hear(decoder: CableDecoder, chunk: Buffer): void }).hear.bind(dial)
+    hear(new CableDecoder(), Buffer.from(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify({ t: 'ping' }), 'utf8'))))
+    await closing
+  } finally {
+    process.off('uncaughtException', onError)
+  }
+  expect(failed).toEqual([])
 })

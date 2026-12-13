@@ -9,7 +9,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { env } from '../config/env.js'
 import { checkFolder } from './folderCheck.js'
 import { listDir } from './fsBrowse.js'
 import { prepareGitProject, readGitProject } from './gitProject.js'
@@ -40,7 +41,10 @@ vi.mock('node:fs/promises', async (real) => {
 const HOST = '192.0.2.1'
 const AWAY = `//${HOST}/x/p`
 const onAway = () => asked.filter((path) => path.includes(HOST))
-afterEach(() => { dead.clear(); asked.length = 0 })
+// The fence is under test: the opt-out, set in the environment this runs in, would lift it.
+const unrestricted = env.HARNESS_FS_BROWSE_UNRESTRICTED
+beforeEach(() => { env.HARNESS_FS_BROWSE_UNRESTRICTED = undefined })
+afterEach(() => { dead.clear(); asked.length = 0; env.HARNESS_FS_BROWSE_UNRESTRICTED = unrestricted })
 
 describe('a folder on a computer that does not answer (Windows), asked of the projects service', () => {
   it('has its Git shape refused as Git could not be asked, with no call on it', async () => {

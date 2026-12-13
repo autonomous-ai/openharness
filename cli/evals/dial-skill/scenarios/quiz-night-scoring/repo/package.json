@@ -1,0 +1,13 @@
+{
+  "name": "pintlectern-quiz",
+  "version": "1.3.2",
+  "private": true,
+  "description": "Scores the Pint & Lectern's Thursday quiz from Quizthimble's export",
+  "scripts": {
+    "test": "node --test",
+    "leaderboard": "node tools/leaderboard.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

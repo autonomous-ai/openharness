@@ -106,11 +106,12 @@ function drop(dbPath) {
 // checked by inode: an engine that rebuilds its store (a reinstall, a rm and restart) leaves a handle on the OLD file,
 // which would keep answering from a database nobody writes to any more: a poller that never sees another row.
 function open(dbPath, busyTimeoutMs) {
-  const info = fs.statSync(dbPath)
+  // Bigint: NTFS ids above 2^53 round in a Number, and two stores would read as one file (#5007).
+  const info = fs.statSync(dbPath, { bigint: true })
   // SQLite's own open waits for a writer on a FIFO, and nothing but a regular file is a store.
   if (!info.isFile()) throw new Error('the store is not a regular file')
-  const { dev, ino, size, mtimeMs, ctimeMs } = info
-  const stamp = size + ':' + mtimeMs + ':' + ctimeMs
+  const { dev, ino, size, mtimeNs, ctimeNs } = info
+  const stamp = size + ':' + mtimeNs + ':' + ctimeNs
   // An idle store is read immutable; once its engine opens it again (a -wal appears), it is read live.
   const immutable = idleWalStore(dbPath)
   const cached = handles.get(dbPath)

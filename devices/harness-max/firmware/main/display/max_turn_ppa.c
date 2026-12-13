@@ -4,8 +4,12 @@
 
 #include "driver/ppa.h"
 #include "esp_attr.h"
+#include "sdkconfig.h"
 
 _Static_assert(MAX_TURN_CCW_DEGREES == 90 || MAX_TURN_CCW_DEGREES == 270, "the turn is a quarter either way");
+// ESP-IDF's PPA HAL picks the SRM's 32x32 macro blocks only for a build whose minimum chip revision is v3.0; below it,
+// 16x16. max_turn_ppa_safe assumes 32x32.
+_Static_assert(CONFIG_ESP_REV_MIN_FULL >= 300, "max_turn_ppa_safe assumes the SRM's 32x32 macro blocks");
 
 static ppa_client_handle_t s_srm;
 

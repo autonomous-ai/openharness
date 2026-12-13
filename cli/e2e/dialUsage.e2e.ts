@@ -12,25 +12,28 @@
  * devices then find.
  *
  * Each of the four sessions' waiting cards is counted shown, and once for what it became
- * (docs/plans/2026-12-01-waiting-answered-counts-design.md): the second's, closed after the person's prompt, answered, in
- * the one of five times the runner makes it; the third's, left open by a session that exits with no prompt, none; the
- * first's and the fourth's, closed before any prompt, unprompted.
+ * (docs/plans/2026-12-01-waiting-answered-counts-design.md): the second's and the fourth's, closed after the person's
+ * prompt, answered, each in the one of five times the runner makes it; the first's, closed before any prompt,
+ * unprompted. The third's, left open by a session that exits with no prompt, leaves the dial and is kept for that session
+ * to come back (Ken, 2026-12-07): still listed, it has no outcome and its wait stays open. Each session's agent reached
+ * one open card, once a day (docs/plans/2026-12-08-dial-needs-list-design.md).
  *
- * With the person there the notice is held quiet (docs/plans/2026-11-26-needs-you-right-design.md, Part 2): the person
- * just prompted the session, its app is in front and the dial shows it, so its turn end is silent and its notice is a
- * drawer row with no question frame, counted as held quiet and opening no wait. A second session, the same but for
- * another app in front, rings: a second notice of the first session within its minute would be limited, and waiting the
- * minute out is a fixed sleep.
+ * With the person there (docs/plans/2026-11-26-needs-you-right-design.md, Part 2) the person just prompted the session,
+ * its app is in front and the dial shows it, so its turn end is silent; its notice rings all the same
+ * (docs/plans/2026-12-07-dial-notice-always-rings-design.md), a question frame that opens its wait. A second session, the
+ * same but for another app in front, rings too: a second notice of the first session within its minute would be limited,
+ * and waiting the minute out is a fixed sleep.
  *
- * A third session's notice is held quiet the same way, mid-turn, and is asked once its turn ends with the person gone to
- * another app (Part 2b): a question frame under a new id, as the dial mutes the id it holds, the turn's end silent, and
- * the rouse counted.
+ * A third session's notice, with the person there mid-turn, rings the same way at once; its turn's end, with the person
+ * gone to another app, is silent behind the waiting card and asks it no second time.
  *
  * A fourth session gets a second look (Part 5), with the person gone to another app: its Stop hook's report, sent as
  * `harness device claude stop` sends it, marks it after its first turn; the devices say yes to its next turn's stop, and
  * its notice while that yes holds the turn is counted as the ring after the yes. The fake engine has no Stop hook of the
  * plugin's, so the test sends each report itself. Each of its three reports is counted, one an ask, none rung before it
- * (docs/plans/2026-12-01-dial-stop-counts-design.md).
+ * (docs/plans/2026-12-01-dial-stop-counts-design.md). Its card still open at the stop after the person's answer, that
+ * report is answered with the reminder of it, and the card its agent closes after is counted as the reminder's
+ * (docs/plans/2026-12-08-dial-needs-list-design.md, section 2).
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -186,7 +189,6 @@ describe('the dial\'s usage counts', () => {
       await session.idle(d)
       return dial.next((m) => m.t === 'summary' && m.agentId === session.id, 60_000, 'its answer', started)
     }
-    const items = (m: DialMessage) => (m.items ?? []) as Array<Record<string, unknown>>
     /** [session]'s agent closes its one card, as the dial skill says: by the id `--list` prints. */
     const done = async (session: Outside): Promise<void> => {
       const folder = join(d.projectsDir, session.folder)
@@ -196,27 +198,18 @@ describe('the dial\'s usage counts', () => {
       expect(await notify(caller(session), folder, ['--list'])).toMatchObject({ code: 0, out: '' })
     }
 
-    // The person there: the turn end draws the tile alone, and the notice is a drawer row, never asked.
+    // The person there: the turn end draws the tile alone, and the notice rings all the same.
     await withFront('ghostty', there)
     expect(await turn(there, 'first', 1)).toMatchObject({ tier: 'silent' })
     await until('the silent end in the daemon\'s log', () => d.log().includes('[cable] notify · silent · rule:present · present · 0ms'), 30_000, 50)
-    const quiet = dial.messages.length
+    const asked = dial.messages.length
     const line = 'Waiting · PRIVATE_LINE_CANARY needs the VPN · Suggest: connect it'
     expect(await notify(caller(there), join(d.projectsDir, there.folder),
       ['PRIVATE_LINE_CANARY needs the VPN', '--suggest', 'connect it', '--waiting'])).toMatchObject({ code: 0, out: expect.stringMatching(/^shown [0-9a-f]{8}$/) })
-    const drawer = await dial.next((m) => m.t === 'notif.replace' && items(m).some((item) => item.agentId === there.id), 45_000, 'the row', quiet)
-    expect(items(drawer).find((item) => item.agentId === there.id)).toMatchObject({ question: true, summary: line })
-    // The hold goes in its agent's order, a turn of the loop behind the drawer replace: the list asked first is the
-    // barrier before the row is opened.
-    let since = dial.messages.length
-    dial.send({ t: 'agents.list' })
-    await dial.next((m) => m.t === 'agents.end', 45_000, 'the list', since)
-    since = dial.messages.length
-    dial.send({ t: 'question.read', agentId: there.id, requestId: 'read-quiet' })
-    expect(await dial.next((m) => m.t === 'question.state' && m.requestId === 'read-quiet', 45_000, 'the row read', since))
-      .toMatchObject({ ok: true, questions: [{ key: 'notice', q: line, options: ['In Ghostty'] }] })
-    expect(dial.messages.slice(quiet).filter((m) => m.t === 'question' && m.agentId === there.id)).toEqual([])
-    await until('the quiet notice in the daemon\'s log', () => d.log().includes('[device] notify · claude · shown · waiting · present'), 30_000, 50)
+    expect(await dial.next((m) => m.t === 'question' && m.agentId === there.id, 45_000, 'its ring', asked))
+      .toMatchObject({ id: expect.stringMatching(/^shown:/), questions: [{ q: line }] })
+    await until('the notice in the daemon\'s log', () => d.log().includes('[device] notify · claude · shown · waiting'), 30_000, 50)
+    expect(d.log().split('\n').filter((entry) => entry.includes('[device] notify · ') && entry.endsWith('· present'))).toEqual([])
     await done(there)
     await turn(there, 'connected', 2)
 
@@ -228,38 +221,37 @@ describe('the dial\'s usage counts', () => {
       .toMatchObject({ code: 0, out: expect.stringMatching(/^shown [0-9a-f]{8}$/) })
     expect(await dial.next((m) => m.t === 'question' && m.agentId === away.id, 45_000, 'the ring', rung))
       .toMatchObject({ id: expect.stringMatching(/^shown:/) })
-    // The person answers, and the agent closes its card in the turn after: answered. That turn's end is silent, its card
-    // still open; the log reaches the test on a path of its own, so its line is waited for before the next end's is.
-    const silentEnds = (): number => d.log().split('\n').filter((entry) => entry.includes('[cable] notify · silent · rule:notice · notice · 0ms')).length
-    expect(await turn(away, 'connected', 2)).toMatchObject({ tier: 'silent' })
-    await until('its silent end in the daemon\'s log', () => silentEnds() === 1 || null, 30_000, 50)
+    // The person answers, and the agent closes its card in the turn after: answered. The card rang in the turn before, so
+    // that turn's end rings, its card still open (#4825).
+    expect(await turn(away, 'connected', 2)).toMatchObject({ tier: 'alert' })
     await done(away)
 
-    // The person there mid-turn: the notice is held quiet. Once they go to another app, its turn's end asks it, and the
-    // end itself makes no second sound.
+    // The person there mid-turn: the notice rings at once. Once they go to another app, its turn's end is silent behind
+    // the waiting card and asks it no second time.
     await withFront('ghostty', left)
-    const held = dial.messages.length
+    const midTurn = dial.messages.length
     left.type('!until left-turn')
-    await dial.next((m) => m.t === 'turn.started' && m.agentId === left.id, 45_000, 'its turn started', held)
+    await dial.next((m) => m.t === 'turn.started' && m.agentId === left.id, 45_000, 'its turn started', midTurn)
     expect(await notify(caller(left), join(d.projectsDir, left.folder), ['PRIVATE_LEFT_CANARY needs the VPN', '--waiting']))
       .toMatchObject({ code: 0, out: expect.stringMatching(/^shown [0-9a-f]{8}$/) })
-    const row = await dial.next((m) => m.t === 'notif.replace' && items(m).some((item) => item.agentId === left.id), 45_000, 'its row', held)
-    expect(items(row).find((item) => item.agentId === left.id)).toMatchObject({ question: true })
-    // The list asked after the turn to another app is the barrier: the hold, a turn of the loop behind the row, is in.
+    expect(await dial.next((m) => m.t === 'question' && m.agentId === left.id, 45_000, 'its ring', midTurn))
+      .toMatchObject({ id: expect.stringMatching(/^shown:/) })
     await withFront('kitty', left)
-    expect(dial.messages.slice(held).filter((m) => m.t === 'question' && m.agentId === left.id)).toEqual([])
     const released = dial.messages.length
     writeFileSync(join(d.engineConfig.root, 'left-turn.release'), '')
-    expect(await dial.next((m) => m.t === 'question' && m.agentId === left.id, 60_000, 'the rouse', released))
-      .toMatchObject({ id: expect.stringMatching(/^shown:/) })
     expect(await dial.next((m) => m.t === 'summary' && m.agentId === left.id, 60_000, 'its answer', released))
       .toMatchObject({ tier: 'silent' })
-    await until('the silent end in the daemon\'s log', () => silentEnds() === 2 || null, 30_000, 50)
+    // The log reaches the test on a path of its own, not behind the dial's frames.
+    await until('the silent end in the daemon\'s log', () => d.log().includes('[cable] notify · silent · rule:notice · notice · 0ms') || null, 30_000, 50)
+    expect(dial.messages.slice(midTurn).filter((m) => m.t === 'question' && m.agentId === left.id)).toHaveLength(1)
     await left.idle(d)
-    // Left: it exits with no prompt and its card open. The list drops an ended session after 10.5 s, and its card with it.
+    // Left: it exits with no prompt and its card open. The list drops an ended session after 10.5 s, and its card leaves
+    // the dial with it, still kept for that session.
     const exited = dial.messages.length
     left.type('!exit')
-    await dial.next((m) => m.t === 'question.close' && m.agentId === left.id, 45_000, 'its card gone with it', exited)
+    await dial.next((m) => m.t === 'question.close' && m.agentId === left.id, 45_000, 'its card off the dial', exited)
+    expect(await notify(caller(left), join(d.projectsDir, left.folder), ['--list']))
+      .toMatchObject({ code: 0, out: expect.stringMatching(/^[0-9a-f]{8} \d+[smh] waiting [^\n]+$/) })
 
     // The person in another app: a second look at the fourth session's stop, and its notice in the turn the yes holds.
     const look = await Outside.start(d, 'PRIVATE_LOOK_CANARY', { TERM_PROGRAM: 'ghostty' })
@@ -269,51 +261,64 @@ describe('the dial\'s usage counts', () => {
     // allows a nudge a second: one refused so is sent again. No answer at all is a failure, never retried.
     const report = async (ask: boolean) => {
       const { answer } = await until('the report taken', async () => {
-        const answer = await askDevices(d.dataDir, { type: 'nudge', engine: 'claude', sessionId: look.sessionId, ask })
+        const answer = await askDevices(d.dataDir, { type: 'nudge', engine: 'claude', sessionId: look.sessionId, ask, again: false })
         return answer !== 429 && { answer }
       }, 10_000, 200)
       if (answer === null) throw new Error('the devices listener gave no answer to the nudge report')
       return answer
     }
-    /** The person types [text] to it, and its Stop hook runs a [stops]th time: its stop, which waits for its report. */
+    /** The person types [text] to it, and its Stop hook runs a [stops]th time: its stop, which waits for its report. Its
+     *  turn's start on the dial is waited for: the prompt hook's run says the core has it, and the devices hear it after,
+     *  so a report sent at once could reach them first, and be read as the last turn's. */
     const stopped = async (text: string, stops: number): Promise<void> => {
+      const started = dial.messages.length
       look.type(text)
+      await dial.next((m) => m.t === 'turn.started' && m.agentId === look.id, 45_000, 'its turn started', started)
       await until('its Stop hook', () => look.ran(d, 'Stop', stops) || null, 60_000, 100)
     }
     await withFront('kitty', look)
     await turn(look, 'first', 1)
     expect(await report(false)).toEqual({ nudge: false })
+    const held = dial.messages.length
     await stopped('second', 2)
     expect(await report(true)).toEqual({ nudge: true })
-    expect(await notify(caller(look), join(d.projectsDir, look.folder), ['PRIVATE_LOOK_CANARY needs a key', '--waiting']))
-      .toMatchObject({ code: 0, out: expect.stringMatching(/^shown [0-9a-f]{8}$/) })
-    await done(look)
-    // The person's answer: the hold ends, and that turn's stop is told once its report came.
+    const lookLine = 'PRIVATE_LOOK_CANARY needs a key'
+    const lookShown = await notify(caller(look), join(d.projectsDir, look.folder), [lookLine, '--waiting'])
+    expect(lookShown).toMatchObject({ code: 0, out: expect.stringMatching(/^shown [0-9a-f]{8}$/) })
+    // The hold ends as the continuation goes quiet, and the turn is told: a prompt while it holds starts no turn the dial
+    // is told of. Then the person's answer. Its card still open, that turn's stop is reminded of it, as it neither rang nor
+    // closed one in the turn, and its end is told once the reminder's hold goes quiet. The agent closes its card after.
+    await dial.next((m) => m.t === 'summary' && m.agentId === look.id, 60_000, 'the held turn\'s end', held)
     const answered = dial.messages.length
     await stopped('connected', 3)
-    expect(await report(false)).toEqual({ nudge: false })
+    expect(await report(false)).toEqual({ nudge: false, cards: [{ id: lookShown.out.slice('shown '.length), head: `Waiting · ${lookLine}` }] })
     await dial.next((m) => m.t === 'summary' && m.agentId === look.id, 60_000, 'its answer', answered)
+    await done(look)
 
     // Claude Code's skill is written because the case's Harness Claude agent is listed (cable/dialHomeSetup.ts).
     const skill = { dial_notice_installation_days: 1, dial_notice_claude_installation_days: 1,
       dial_skill_claude_installation_days: 1, dial_skill_codex_installation_days: 1, dial_notice_claude: 4,
-      dial_notice_shown: 4, dial_notice_waiting: 4, dial_notice_present: 2, dial_notice_present_roused: 1,
+      dial_notice_shown: 4, dial_notice_waiting: 4,
       dial_notice_waiting_claude_installation_days: 1, dial_notice_waiting_claude_shown: 4,
-      dial_notice_waiting_claude_unprompted: 2, dial_notice_waiting_claude_none: 1,
+      dial_notice_waiting_claude_unprompted: 1,
       dial_nudge_claude: 1, dial_nudge_claude_rang: 1,
-      dial_stop_claude_installation_days: 1, dial_stop_claude: 3, dial_stop_claude_ask: 1 }
-    // The second session's: one of the five, which one depends on the runner.
+      dial_stop_claude_installation_days: 1, dial_stop_claude: 3, dial_stop_claude_ask: 1,
+      dial_notice_open_max_1: 4, dial_notice_reminded: 1, dial_notice_reminder_closed: 1 }
+    // The second session's and the fourth's: one of the five each, which one depends on the runner.
     const answerNames = DIAL_WAITING_TIMES.map((time) => `dial_notice_waiting_claude_answered_${time}`)
     const expected = { dial_connected_installation_days: 1, dial_used_installation_days: 1,
       dial_engine_claude_installation_days: 1, dial_host_harness_installation_days: 1, dial_open_ok: 1, ...skill }
     await until('the devices to write the day', () => {
       if (!existsSync(usageFile())) return null
       const counts = acrossDays((JSON.parse(readFileSync(usageFile(), 'utf8')) as { days: Record<string, Record<string, number>> }).days)
-      // Three waits, the two rung notices' and the roused one's: the quiet one never asked opened none.
+      // Three waits, one for each card rung but the third's, whose wait stays open with its card.
       const waits = Object.entries(counts).filter(([metric]) => metric.startsWith('dial_wait_')).reduce((n, [, value]) => n + value, 0)
       const answers = answerNames.reduce((n, metric) => n + (counts[metric] ?? 0), 0)
-      return (Object.entries(expected).every(([metric, value]) => counts[metric] === value) && waits === 3 && answers === 1) || null
+      return (Object.entries(expected).every(([metric, value]) => counts[metric] === value) && waits === 3 && answers === 2) || null
     }, 30_000, 500)
+    const day = acrossDays((JSON.parse(readFileSync(usageFile(), 'utf8')) as { days: Record<string, Record<string, number>> }).days)
+    expect(day).not.toHaveProperty('dial_notice_present')
+    expect(day).not.toHaveProperty('dial_notice_present_roused')
     // The gateway's tick took the day into its queue, which the restart keeps.
     await until('the gateway to take the day', () => taken().dial_open_ok === 1 || null, TAKEN_MS, 1_000)
 
@@ -331,7 +336,7 @@ describe('the dial\'s usage counts', () => {
     for (const metric of ['dial_connected_installation_days', 'dial_used_installation_days', 'dial_first_use_installations',
       'dial_engine_claude_installation_days', 'dial_host_harness_installation_days']) expect(sum(metric), metric).toBe(1)
     for (const [metric, value] of Object.entries(skill)) expect(sum(metric), metric).toBe(value)
-    expect(answerNames.reduce((n, metric) => n + sum(metric), 0)).toBe(1)
+    expect(answerNames.reduce((n, metric) => n + sum(metric), 0)).toBe(2)
 
     const wire = JSON.stringify(backend.productUsage!.reports)
     const file = readFileSync(usageFile(), 'utf8')

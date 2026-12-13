@@ -5,7 +5,6 @@
 // process can write a prompt there), so a name is matched against the tables and dropped, never kept, logged or sent.
 
 import { execFile } from 'node:child_process'
-import { homedir } from 'node:os'
 import { basename, win32 } from 'node:path'
 import { patientExec } from '../../lib/patientExec.js'
 import { processRows } from '../../lib/processTable.js'
@@ -13,6 +12,7 @@ import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { windowsStartTime } from '../../lib/windows/treeKill.js'
 import { frontAppId } from './frontApp.js'
 import { APP_IDS, UNKNOWN_APP } from './hostDetect.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 /** All the walk reads of a process: no command line to hand on. */
 export type ProcessName = Pick<RunningProcess, 'pid' | 'ppid' | 'executable'>
@@ -105,7 +105,7 @@ export interface ScannedAppDeps {
   /** On Windows with each process's start, which ends a walk at a reused pid (parentChain). */
   processes(): Promise<readonly WindowsProcess[]>
   bundleId(bundle: string): Promise<string | undefined>
-  /** The home whose iTerm2 folders hold iTerm2's server; homedir() when absent. */
+  /** The home whose iTerm2 folders hold iTerm2's server; accountHome() when absent. */
   home?: string
 }
 
@@ -158,7 +158,7 @@ export async function scannedApps(pids: readonly number[], deps: ScannedAppDeps)
     }
     return apps
   }
-  const home = deps.home ?? homedir()
+  const home = deps.home ?? accountHome()
   // A walk ends at its first fixed row, which answers it: a bundle past that would spend a read and a slot of the pass.
   const steps = walks.map(([pid, names]) => {
     const of: Step[] = []
@@ -420,6 +420,6 @@ export function learnApps(
     .map(({ pid, parentPid, executable, startMarker }) => ({ pid, ppid: parentPid, executable, startMarker }))
   const read = (): Promise<readonly WindowsProcess[]> => (platform === 'win32' ? readWindowsProcesses(windows) : readProcessNames(exec))
   return scannedApps(pids, {
-    platform, roots: appRoots(homedir()), processes: () => (rows ? Promise.resolve(rows) : read()), bundleId: readBundleId,
+    platform, roots: appRoots(accountHome()), processes: () => (rows ? Promise.resolve(rows) : read()), bundleId: readBundleId,
   })
 }

@@ -60,7 +60,7 @@ describe.skipIf(process.platform !== 'darwin')('the dial and the terminal apps f
    * real Harness Device's watch. Terminal is in front from its first line. Each stdout line is kept with when it came.
    */
   const watch = (d: IsolatedDaemon) => {
-    const env = { ...d.env, TMUX_PANE: '' }
+    const env: NodeJS.ProcessEnv = { ...d.env, TMUX_PANE: '' }
     expect(env.ADAPTER_DATA_DIR).toBe(d.dataDir)
     expect(d.dataDir.startsWith(d.root + sep)).toBe(true)
     expect(devicesListenerPath(d.dataDir, process.platform, env.HOME)).toBe(join(d.dataDir, 'devices.sock'))

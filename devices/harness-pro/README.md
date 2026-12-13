@@ -24,6 +24,8 @@ devices/harness-pro/firmware/scripts/flash.sh [--build-dir DIR]
 
 The script checks the chip revision (ESP32-P4 v3.2) and the MAC before it writes anything, and exits with status 2 if
 either differs. Never bypass it. The script stops the daemon for the flash and starts it again afterwards.
+Flash with one board per USB hub: while another Harness board (Pro, Max or round dial) shares the Pro's hub, the
+script names it and exits with status 3 before it stops the daemon.
 
 ## Factory image
 
@@ -80,6 +82,9 @@ Codex is HD and is not imported: `firmware/scripts/upscale_codex.py` upscales th
 The generator copies the round's Codex timings and geometry as literals, so a retime on the round does not propagate: update them by hand.
 `test/codex_size.py` holds its on-screen size.
 
+From 1 to 25 December by the device's local date (none without one), Claude and Codex wear a Santa hat, done has a gift and their
+room and Talk snow (`pod_xmas_on`, `pod_pet_season`). `firmware/scripts/gen_pro_xmas.sh` builds the art into `firmware/main/pod/pets_xmas.c`.
+
 ## Size
 
 No Wi-Fi: the Pro talks over the cable only, and the module's ESP32-C5 is held in reset. Fonts 42 and 56 carry masks
@@ -92,7 +97,8 @@ only for `# > _ ?`, and font 32 only for `> _` (`test_fonts.py` fails on any oth
   `render`, `cable.read`, `voice.*`), the last cable byte and the internal heap are kept in RTC memory
   (`sys/last_words.c`, `sys/crash_record.c`). After a panic or watchdog reset the next session logs them as
   `crumbs:` lines with the reset reason and the last log lines. Decode the backtrace with `addr2line` against the ELF of the
-  version the unit ran. A power cut clears RTC memory, so it leaves nothing.
+  version the unit ran. A power cut clears RTC memory, so it leaves no crumbs. Each boot's first session also logs an
+  `AXP2101 power` line: the PMIC's own power-on and power-off source and its supply limits, as raw register hex.
 - The task watchdog (10 s) covers the render task and the cable reader task; the interrupt watchdog is on. A hang
   becomes a TASK_WDT or INT_WDT panic with a backtrace. A bare `WATCHDOG` reason with no `panic backtrace` is a
   hardware watchdog: read the `crumbs:` task lines, the stale one is the stuck task.

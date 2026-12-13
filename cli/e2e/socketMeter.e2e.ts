@@ -211,21 +211,21 @@ describe('socket meter', () => {
       sockets: [
         // Two relays to a deleted machine, a second each.
         { endpoint: '/api/web-ws', client: 'relay', version: '1.0.0', openedAt: at, closedAt: at + 1_000, closeCode: 1011, closeReason: '',
-          selects: [{ machineId: DELETED, at, outcome: 'NOT_YOUR_MACHINE' }] },
+          selects: [{ machineId: DELETED, at, outcome: 'NOT_YOUR_MACHINE' }], via: null },
         { endpoint: '/api/web-ws', client: 'relay', version: '1.0.0', openedAt: at + 10_000, closedAt: at + 11_000, closeCode: 1011, closeReason: '',
-          selects: [{ machineId: DELETED, at: at + 10_000, outcome: 'NOT_YOUR_MACHINE' }] },
+          selects: [{ machineId: DELETED, at: at + 10_000, outcome: 'NOT_YOUR_MACHINE' }], via: null },
         // A web tab, selected, open to the end.
         { endpoint: '/api/web-ws', client: 'web', version: null, openedAt: at, closedAt: null, closeCode: null, closeReason: '',
-          selects: [{ machineId: KNOWN, at, outcome: 'accepted' }] },
+          selects: [{ machineId: KNOWN, at, outcome: 'accepted' }], via: null },
         // A second tab, selected, dropped after 30 s.
         { endpoint: '/api/web-ws', client: 'web', version: '2.0.0', openedAt: at + 20_000, closedAt: at + 50_000, closeCode: 1006, closeReason: '',
-          selects: [{ machineId: KNOWN, at: at + 20_000, outcome: 'accepted' }] },
+          selects: [{ machineId: KNOWN, at: at + 20_000, outcome: 'accepted' }], via: null },
         // A daemon relay that never selected, 90 s.
         { endpoint: '/api/web-ws', client: 'unknown', version: null, openedAt: at, closedAt: at + 90_000, closeCode: 1000, closeReason: '', selects: [], via: null },
         { endpoint: '/api/adapter-ws', client: 'daemon', version: '1.0.0', openedAt: at, closedAt: null, closeCode: null, closeReason: '', selects: [], via: null },
         // Opened before the clock started (the daemons' own start): outside the report.
         { endpoint: '/api/web-ws', client: 'relay', version: '1.0.0', openedAt: at - 5_000, closedAt: at - 4_000, closeCode: 1011, closeReason: '',
-          selects: [{ machineId: DELETED, at: at - 5_000, outcome: 'NOT_YOUR_MACHINE' }] },
+          selects: [{ machineId: DELETED, at: at - 5_000, outcome: 'NOT_YOUR_MACHINE' }], via: null },
       ],
       refused: [{ endpoint: '/api/web-ws', status: 401, at }],
       http: {},

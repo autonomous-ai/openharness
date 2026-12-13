@@ -1,12 +1,19 @@
 """PR CI's end-to-end jobs in ci.yml: what each runs, where, and that ci/required waits for it."""
+import importlib.util
+import os
 from pathlib import Path
 import re
+import subprocess
+import textwrap
 import unittest
 
-from test_cli_e2e_workflow import jobs
+from test_cli_e2e_workflow import jobs, steps
 
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / ".github/workflows/ci.yml"
+spec = importlib.util.spec_from_file_location("pr_e2e_ci_plan", ROOT / "scripts/ci-plan.py")
+PLANNER = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(PLANNER)
 DEVICE_SETUP = ROOT / ".github/actions/device-app-setup/action.yml"
 LOCK = ("ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-"
         "${{ github.event.pull_request.number || github.run_id }}-")
@@ -96,6 +103,20 @@ class DeviceAppE2ETests(unittest.TestCase):
         for output in ("device-app-e2e", "device-app-update", "device-app-desktop", "device-app-install",
                        "device-app-builds"):
             self.assertIn(f"      {output}: ${{{{ steps.select.outputs.{output} }}}}\n", self.jobs["plan"])
+
+    def test_each_end_to_end_step_ends_within_its_own_bound_and_keeps_its_evidence(self):
+        # A hung driver once ran into the job's own timeout (#5278): a job timed out is cancelled, which skips its
+        # `if: failure()` upload. A step timed out fails instead, so the job ends as failed and uploads.
+        for name, count in (("device-app-windows", 1), ("device-app-update", 2)):
+            job = self.jobs[name]
+            ends = [step for step in steps(job) if step.startswith("name: End to end\n")]
+            with self.subTest(job=name):
+                self.assertEqual(len(ends), count)
+                for step in ends:
+                    self.assertIn("\n        timeout-minutes: 15\n", step)
+                job_minutes = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", job).group(1))
+                self.assertLess(15, job_minutes)
+                self.assertRegex(job, r"(?m)^      - if: failure\(\)( && runner\.os == 'Windows')?\n        uses: actions/upload-artifact@")
 
     def test_the_builds_are_made_once_and_handed_on(self):
         build = self.jobs["device-app-build"]
@@ -244,7 +265,7 @@ class LinuxE2ETests(unittest.TestCase):
                      "E2E_FILES: ${{ needs.plan.outputs.linux-e2e-files }}\n",
                      "E2E_FULL: ${{ needs.plan.outputs.linux-e2e-full }}\n",
                      "E2E_TEST_RESULT: ${{ needs.linux-e2e.result }}\n",
-                     "python3 scripts/verify-cli-test-shards.py",
+                     "python3 -I scripts/verify-cli-test-shards.py",
                      "--suite e2e",
                      '--root "$GITHUB_WORKSPACE/cli"',
                      '--shards "$(jq length <<<"$SHARDS")"',
@@ -279,6 +300,32 @@ class LinuxE2ETests(unittest.TestCase):
                        "dial-hosts"):
             self.assertIn(f"      {output}: ${{{{ steps.select.outputs.{output} }}}}\n", self.jobs["plan"])
 
+    def test_linux_e2e_runs_vitest_only_on_plain_e2e_file_names_and_a_true_or_false_full_flag(self):
+        # The PR's planner gives the list, split into Vitest's argv: a word such as -t __none__ would skip every case of
+        # every file, which the summary and make merge-pr accept as passed (#5281). The guard holds each word to the
+        # planner's own E2E_FILE form, cli/ stripped as outputs() strips it, before any Vitest command.
+        guard = step(self.jobs["linux-e2e"], "The plan gave files or a full run")
+        script = textwrap.dedent(guard.split("        run: |\n", 1)[1])
+
+        def runs(files, full):
+            env = dict(PATH=os.environ["PATH"], E2E_FILES=files, E2E_FULL=full)
+            return subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True,
+                                  timeout=30).returncode == 0
+
+        for files, full in (("e2e/a.e2e.ts e2e/sub/b.spike.e2e.ts", "false"), ("", "true")):
+            with self.subTest(files=files, full=full):
+                self.assertTrue(runs(files, full))
+        for files, full in (("e2e/a.e2e.ts -t __none__", "false"), ("--shard=1/2", "false"), ("", "false"),
+                            ("e2e/a.e2e.ts", "TRUE"), ("e2e/a.e2e.ts", ""), ("e2e/a.e2e.ts", "true false"),
+                            ("e2e/a.e2e.ts\t--testNamePattern=x", "false")):
+            with self.subTest(files=files, full=full):
+                self.assertFalse(runs(files, full))
+        for word in ("e2e/a.e2e.ts", "e2e/sub/b.spike.e2e.ts", "e2e/_a-b.e2e.ts", "e2e/.a.e2e.ts", "e2e/a/.b/c.e2e.ts",
+                     "e2e/../a.e2e.ts", "e2e/a.e2e.ts/", "e2e/a.e2e.tsx", "cli/e2e/a.e2e.ts", "-t", "__none__",
+                     "e2e/a;b.e2e.ts", "e2e/$(x).e2e.ts", "e2e/*.e2e.ts", "e2e/a\\b.e2e.ts"):
+            with self.subTest(word=word):
+                self.assertEqual(runs(word, "false"), bool(PLANNER.E2E_FILE.fullmatch("cli/" + word)))
+
     def test_dial_hosts_is_the_workflow_cli_e2e_runs(self):
         job = self.jobs["dial-hosts"]
         for text in ("    uses: ./.github/workflows/cli-e2e-dial-hosts.yml\n",
@@ -298,10 +345,7 @@ class LinuxE2ETests(unittest.TestCase):
 
 # The planner tests that need every file of the repository, so only the scan's full checkout runs them: the names are
 # test_ci_plan.FullCheckoutTests.NAMES, whose own tests keep them complete and prove each fails, not skips, there.
-SCAN = """        run: >-
-          python3 -c 'import unittest, test_ci_plan;
-          unittest.main(module="test_ci_plan", argv=["cross-read-scan", "-v", *test_ci_plan.FullCheckoutTests.NAMES])'
-"""
+SCAN = "        run: python3 -I run_tests.py -v test_ci_plan.full_checkout_suite\n"
 
 
 class CrossReadScanTests(unittest.TestCase):

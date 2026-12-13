@@ -96,7 +96,7 @@ export function shareOf(v: unknown): ShareView | null {
 export function compose(prev: Roster, change: Change): Roster { return composeCut(prev, change).roster }
 
 type Change = { owner?: Roster['owner']; members?: Roster['members']; invites?: Roster['invites'];
-  own?: RosterHarness[]; others?: RosterHarness[]; leader?: Roster['leader'] }
+  own?: RosterHarness[]; others?: RosterHarness[] }
 
 /** `compose`, and how many harnesses it cut to keep to the limit: the owner tells the person (sharedTabs.ts `change`). */
 export function composeCut(prev: Roster, change: Change): { roster: Roster; cut: number } {
@@ -107,9 +107,9 @@ export function composeCut(prev: Roster, change: Change): { roster: Roster; cut:
     .filter((h) => h.accountId !== owner.accountId && members.some((m) => m.accountId === h.accountId))
   const all = unique([...own, ...others], (h) => `${h.machineId}/${h.agentId}`)
   const harnesses = all.slice(0, ROSTER_LIMITS.harnesses)
-  const wanted = change.leader === undefined ? prev.leader : change.leader
-  const leader = wanted && harnesses.some((h) => same(h, wanted)) ? wanted : null
-  return { roster: { ...prev, owner, leader, members, harnesses, invites: unique(change.invites ?? prev.invites, (i) => i.email.toLowerCase()).sort(by((i) => i.email)) },
+  // No tab has a leader (#5165): written null, whatever an older owner's computer signed, as a member's older release
+  // refuses a roster without the field (roster.ts).
+  return { roster: { ...prev, owner, leader: null, members, harnesses, invites: unique(change.invites ?? prev.invites, (i) => i.email.toLowerCase()).sort(by((i) => i.email)) },
     cut: all.length - harnesses.length }
 }
 

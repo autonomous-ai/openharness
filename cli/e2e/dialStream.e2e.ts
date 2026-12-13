@@ -392,14 +392,14 @@ describe('the dial stream, for Orca\'s Harness Device plugin', () => {
     const onA = [sessions.a2, sessions.a1]
     await lists(dial, all, 0, 'every Orca agent')
 
-    // 3. Orca in front: the worktree on screen, and the APPS page still counts every Orca agent.
+    // 3. Orca in front: the worktree on screen, and the APPS page counts that worktree's agents, as the ring does.
     const front = frontWatch(d)
     let since = dial.messages.length
     front(ORCA)
     const scoped = await lists(dial, onA, since, "A's agents")
     expect(scoped.end.total).toBe(2)
     const apps = dial.messages.filter((m) => m.t === 'apps').at(-1)?.apps as { id: string; count: number }[]
-    expect(apps.find((app) => app.id === 'orca')?.count).toBe(3)
+    expect(apps.find((app) => app.id === 'orca')?.count).toBe(2)
 
     // 4. The other worktree, then the one with no agent: an empty list.
     since = dial.messages.length
@@ -521,13 +521,13 @@ describe('the dial stream, for Orca\'s Harness Device plugin', () => {
     await lists(dial, [inT, chats.a1, chats.b1, chats.a2], 0, 'every Orca agent, its chats after its terminal')
 
     // 2. Orca in front, A on screen by its identity, which Orca's worktree list maps to A's id: T's agent, then A's chats,
-    // each named as Orca names it. The APPS page counts every Orca agent, chats included.
+    // each named as Orca names it. The APPS page counts the worktree on screen, as the ring does: T's agent and A's chats.
     let since = dial.messages.length
     front(ORCA)
     const scoped = await lists(dial, onScreenA, since, "A's terminal agent, then its chats")
     expect(scoped.end.total).toBe(3)
     expect(scoped.agents.slice(1).map((m) => m.name)).toEqual([chats.a1.title, chats.a2.title])
-    await until('APPS counting every Orca agent', () => orcaCount(dial) === 4 || undefined, 30_000, 50)
+    await until('APPS counting the worktree on screen', () => orcaCount(dial) === 3 || undefined, 30_000, 50)
 
     // 3. B on screen, which has no identity, by its own id as Orca names it: its chat alone, as it has no terminal.
     since = dial.messages.length

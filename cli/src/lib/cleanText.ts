@@ -1,4 +1,13 @@
-/** Untrusted display text: remove controls and format characters (including bidi overrides), then bound its size. */
+/** What untrusted display text may not hold: control and format characters (an escape sequence, a bidi override, a
+ *  zero-width space), which could redraw a terminal or pass one name for another, and line and paragraph separators
+ *  (U+2028, U+2029), which break a line as a newline does. */
+const UNSHOWN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu
+
+/** Untrusted display text without what it may not hold (`UNSHOWN`): the one cleaner of such text, so no reader of it
+ *  keeps a character another drops (security review, 2026-12-11: line separators survived in headers). */
+export const shownText = (value: string): string => value.replace(UNSHOWN, '')
+
+/** Untrusted display text: cleaned (`shownText`), then its size bound. */
 export function cleanText(value: unknown, max: number): string {
-  return typeof value === 'string' ? value.replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, max) : ''
+  return typeof value === 'string' ? shownText(value).slice(0, max) : ''
 }

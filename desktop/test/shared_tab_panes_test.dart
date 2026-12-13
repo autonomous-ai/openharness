@@ -1,6 +1,6 @@
 // Harnesses in a shared tab (1c, C4): a person's drag, New Harness or Move Pane
 // adds an own harness to the tab; Remove from Tab and moving out take it off;
-// placement never adds; the pane header says Leader, Joining… and Sharing ended.
+// placement never adds; the pane header says Joining… and Sharing ended.
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -158,7 +158,6 @@ class _Daemon extends WsConn {
 Map<String, dynamic> _shares({
   List<String> foreign = const ['ma/a1'],
   List<String> own = const [],
-  String? leader,
   String ownerMachine = 'ma',
   List<Map<String, dynamic>> pending = const [],
 }) => {
@@ -176,12 +175,7 @@ Map<String, dynamic> _shares({
         'machineId': ownerMachine,
         'machinePublicKey': 'k',
       },
-      'leader': leader == null
-          ? null
-          : {
-              'machineId': leader.split('/').first,
-              'agentId': leader.split('/').last,
-            },
+      'leader': null,
       'members': [],
       'invites': [],
       'harnesses': [
@@ -338,8 +332,8 @@ Future<(AppNotifier, _Daemon)> _started({_Daemon? daemon}) async {
   addTearDown(app.dispose);
   await app.deskStartForTest();
   await _settle();
-  // A shared tab's harnesses message each other: the account's switch is on,
-  // which the Leader chip needs (final review I1).
+  // A shared tab's harnesses message each other: the account's switch is on
+  // (final review I1).
   await agentMessagesSwitch(app, true);
   expect(app.swarms.any((s) => s.id == _deskTab), isTrue);
   return (app, d);
@@ -482,11 +476,11 @@ void main() {
       final (app, daemon) = (await tester.runAsync(_started))!;
       app.machineStates['m']!.agents = [
         ...app.machineStates['m']!.agents,
-        for (var i = 0; i < 8; i++)
+        for (var i = 0; i < deskMaxPanes - 1; i++)
           Agent(id: 'f$i', name: 'Fill $i', engine: 'codex', terminalAvailable: true),
       ];
       await tester.runAsync(() async {
-        for (var i = 0; i < 8; i++) {
+        for (var i = 0; i < deskMaxPanes - 1; i++) {
           await app.assignAgentToPane(
             null,
             'm',
@@ -497,13 +491,13 @@ void main() {
           );
         }
       });
-      expect(app.swarms.singleWhere((s) => s.id == _deskTab).panes, hasLength(PaneLayoutStore.maxPanes));
+      expect(app.swarms.singleWhere((s) => s.id == _deskTab).panes, hasLength(deskMaxPanes));
       await open(tester, app);
       await tester.tap(find.text('Own 0 · codex · This Mac'));
       await tester.pump();
       await tester.tap(find.byKey(const Key('shared-add-confirm')));
       await settleW(tester);
-      expect(find.text('This tab already shows 9 panes. Close one, then try again.'), findsOneWidget);
+      expect(find.text('This tab already shows 20 harnesses. Close one, then try again.'), findsOneWidget);
       expect(find.byKey(const Key('shared-add-confirm')), findsOneWidget);
       expect(daemon.named('share_add'), isEmpty);
     });
@@ -841,13 +835,16 @@ void main() {
     });
   });
 
-  group('the desk\'s 9 (final review of 1c, M1)', () {
+  group('the desk\'s cap (final review of 1c, M1)', () {
+    // One past every harness [filled] can use.
+    const extra = 'a${deskMaxPanes + 2}';
+
     /// Fill the shared desk tab with own harness panes up to [harnesses]
     /// (Alice's a1 is already one), plus [empty] tiles without a harness.
     Future<(AppNotifier, _Daemon)> filled(int harnesses, {int empty = 0}) async {
       final (app, daemon) = await _started();
       app.stateOf('m')!.agents = [
-        for (var i = 0; i < 12; i++)
+        for (var i = 0; i < deskMaxPanes + 3; i++)
           Agent(id: 'a$i', name: 'Own $i', engine: 'codex', terminalAvailable: true),
       ];
       final tab = app.swarms.singleWhere((s) => s.id == _deskTab);
@@ -860,31 +857,31 @@ void main() {
       return (app, daemon);
     }
 
-    test('a person\'s 10th harness is refused in words, with no share_add', () async {
-      final (app, daemon) = await filled(9);
-      await app.assignAgentToPane(null, 'm', 'a11', swarmId: _deskTab, focus: false, intent: AttachIntent.person);
+    test('a person\'s 21st harness is refused in words, with no share_add', () async {
+      final (app, daemon) = await filled(deskMaxPanes);
+      await app.assignAgentToPane(null, 'm', extra, swarmId: _deskTab, focus: false, intent: AttachIntent.person);
       await _settle();
-      expect(app.lastError, 'This tab holds 9 harnesses. Close one, then try again.');
+      expect(app.lastError, 'This tab holds 20 harnesses. Close one, then try again.');
       expect(daemon.named('share_add'), isEmpty);
-      expect(app.swarms.singleWhere((s) => s.id == _deskTab).panes.where((p) => p.agentId != null), hasLength(9));
+      expect(app.swarms.singleWhere((s) => s.id == _deskTab).panes.where((p) => p.agentId != null), hasLength(20));
     });
 
-    test('tiles without a harness do not count: the 9th harness lands beside them', () async {
-      final (app, daemon) = await filled(8, empty: 3);
-      await app.assignAgentToPane(null, 'm', 'a11', swarmId: _deskTab, focus: false, intent: AttachIntent.person);
+    test('tiles without a harness do not count: the 20th harness lands beside them', () async {
+      final (app, daemon) = await filled(deskMaxPanes - 1, empty: 3);
+      await app.assignAgentToPane(null, 'm', extra, swarmId: _deskTab, focus: false, intent: AttachIntent.person);
       await _settle();
       expect(app.lastError, isNull);
-      expect(daemon.named('share_add').single['harness'], containsPair('agentId', 'a11'));
+      expect(daemon.named('share_add').single['harness'], containsPair('agentId', extra));
     });
 
     test('a move into a full shared tab is refused like an add', () async {
-      final (app, _) = await filled(9);
+      final (app, _) = await filled(deskMaxPanes);
       app.newSwarm();
       final plain = app.activeSwarmId;
-      await app.assignAgentToPane(null, 'm', 'a11', swarmId: plain, focus: false);
+      await app.assignAgentToPane(null, 'm', extra, swarmId: plain, focus: false);
       final pane = app.swarms.singleWhere((s) => s.id == plain).panes.single;
       expect(app.movePaneToSwarm(pane.id, _deskTab, sourceSwarmId: plain), isFalse);
-      expect(app.lastError, 'That tab holds 9 harnesses. Close one there to move this in.');
+      expect(app.lastError, 'That tab holds 20 harnesses. Close one there to move this in.');
     });
 
     test('placement records a harness as seen only when its pane landed', () async {
@@ -940,40 +937,6 @@ void main() {
       ),
     );
 
-    testWidgets('Leader on the leading pane, nothing elsewhere', (
-      tester,
-    ) async {
-      late AppNotifier app;
-      await tester.runAsync(() async {
-        final started = await _started(
-          daemon: _Daemon(_shares(own: ['m/a0'], leader: 'm/a0')),
-        );
-        app = started.$1;
-        await app.assignAgentToPane(
-          null,
-          'm',
-          'a0',
-          swarmId: _deskTab,
-          focus: false,
-          intent: AttachIntent.automatic,
-        );
-        await app.assignAgentToPane(
-          null,
-          'm',
-          'a1',
-          swarmId: _deskTab,
-          focus: false,
-          intent: AttachIntent.automatic,
-        );
-        await app.sharedTabs.refresh();
-        await _settle();
-      });
-      await pumpChips(tester, app, 'm', 'a0');
-      expect(find.text('Leader'), findsOneWidget);
-      await pumpChips(tester, app, 'm', 'a1');
-      expect(find.text('Leader'), findsNothing);
-    });
-
     testWidgets(
       'Joining… while an add is pending, with the owner in the tooltip',
       (tester) async {
@@ -1019,13 +982,11 @@ void main() {
     );
 
     testWidgets(
-      'a foreign pane says its owner and View only; a leader foreign pane says Leader',
+      'a foreign pane says its owner and View only',
       (tester) async {
         late AppNotifier app;
         await tester.runAsync(() async {
-          final started = await _started(
-            daemon: _Daemon(_shares(leader: 'ma/a1')),
-          );
+          final started = await _started();
           app = started.$1;
           await app.sharedTabs.refresh();
           await _settle();
@@ -1055,7 +1016,6 @@ void main() {
         );
         await tester.pump();
         expect(find.text('View only'), findsOneWidget);
-        expect(find.text('Leader'), findsOneWidget);
         final detail = tester
             .widgetList<Text>(find.byType(Text))
             .firstWhere((t) => (t.data ?? '').startsWith('claude · Alice'));

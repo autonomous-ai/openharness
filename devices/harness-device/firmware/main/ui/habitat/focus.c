@@ -1,9 +1,11 @@
 #include "focus.h"
 #include "pets.h"
+#include "pets_xmas.h"
 #include "focus_faces.h"
 #include "theme.h"
 #include "../../pet_store.h"
 #include "../../elapsed.h"
+#include "../../dial_clock.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -192,12 +194,21 @@ static bool pet_holds(const ht_character_face_t *f)
 
 // The pet of the face's engine, or NULL: the face draws the engine's mark. A pack the person sent (pet_store.c:
 // the engine's own, else "all") wins over the built-in pet; its pointers stay good until ui_habitat.c's next
-// pet_store_release_frame, which comes only after the frame built from them has been painted.
+// pet_store_release_frame, which comes only after the frame built from them has been painted. From 1 to 25 December
+// by the dial's local date (dial_clock.c), an engine with a Christmas twin (pets_xmas.c: Claude, Codex) wears it.
+// Read on every call, so the season starts and ends on the next draw. A twin has its pet's scenes, steps and timing,
+// so a frame whose calls straddle midnight draws one whole scene from either set and wakes on time.
 static const ht_pet_t *pet_for(const ht_character_face_t *f)
 {
     if (!f->engine) return NULL;
     const ht_pet_t *custom = pet_store_lookup(f->engine);
     if (custom) return custom;
+    // The twin first: the date is worked out only for an engine that has one, so Fo, Muse and Cursor pay nothing.
+    for (unsigned i = 0; i < ht_pets_xmas_count; i++)
+        if (!strcmp(f->engine, ht_pets_xmas[i].engine)) {
+            if (dial_clock_xmas_season(dial_clock_now_ms())) return &ht_pets_xmas[i];
+            break;
+        }
     for (unsigned i = 0; i < ht_pet_count; i++)
         if (!strcmp(f->engine, ht_pets[i].engine)) return &ht_pets[i];
     return NULL;
@@ -247,96 +258,55 @@ static const ht_pet_scene_t *relaxing_scene(const ht_character_face_t *f, const 
     const ht_pet_state_t state = pet_state(f, recap);
     return state == HT_PET_IDLE || state == HT_PET_DONE ? pet->relaxing_scene : NULL;
 }
-static void scene_origin(const ht_pet_scene_t *sc, int bias, int *x, int *y);
-/*
- * THE ALERT (owner, 2026-10-05: no bell pill on the working face, the pet tells you; 2026-10-07, mockup/
- * alert_count.py: "keep the bell, the number beside it"): while the working scene shows and a notice is unread, the
- * pet's alert scene plays over it from f->notice_ms, its bubble the overlay placed from the working scene's origin
- * in the run after the working scene's overlay: popped in, the bell ringing for ~5 s, then its last step (the
- * bubble at rest) held until the notices are read. From the step the bubble is whole (count_at) the count is
- * written in it. NULL when there is none to show; *held when it is past its last step.
- */
-static const ht_pet_scene_t *alert_scene(const ht_character_face_t *f, const char *recap, uint32_t *step, bool *held)
+// Does row `r` of a cell frame hold ink? Read in place, plain or packed (terminal.h): ht_cell_at unpacks the whole row
+// for each cell it is asked, too slow for every pose of a loop on every frame drawn.
+static bool cell_row_inked(const ht_cell_frame_t *fr, int r)
 {
-    const ht_pet_scene_t *work = working_scene(f, recap);
-    const ht_pet_t *pet = pet_for(f);
-    if (!work || !pet || !pet->alert_scene || !f->notice_ms || !f->notices) return NULL;
-    const ht_pet_scene_t *a = pet->alert_scene;
-    uint32_t age = f->clock_ms - f->notice_ms;
-    bool past = age >= (uint32_t)a->steps * a->step_ms;
-    if (step) *step = past ? a->steps - 1u : age / a->step_ms;
-    if (held) *held = past;
-    return a;
-}
-/*
- * THE ALERT OF A PET WITHOUT ONE (a custom pack has no alert_scene: the person's art has no bubble): drawn in code, a
- * blue box ALERT_W x ALERT_H (gen_pets.py's bubble size) centred on the working scene's top-right corner inset
- * ALERT_INSET px, the count in it at once (there is no pop-in, so ht_focus_alert_pop_ms is 0). It takes the same run
- * slots the built-in bubble does (the second recap slot the box, the third the count), so the face's runs never change.
- * Pulled toward the glass's centre until its rounded outline lies inside r 230 (a scene placed far out by its dx, dy).
- */
-enum { ALERT_W = 68, ALERT_H = 44, ALERT_INSET = 8, ALERT_R = 13, ALERT_GLASS_R = 230 };
-#define ALERT_BLUE 0x006fffu
-static bool code_alert(const ht_character_face_t *f, const char *recap, ht_rect_t *box)
-{
-    const ht_pet_scene_t *work = working_scene(f, recap);
-    const ht_pet_t *pet = pet_for(f);
-    if (!work || !pet || pet->alert_scene || !f->notice_ms || !f->notices) return false;
-    if (box) {
-        int sx, sy;
-        scene_origin(work, 4, &sx, &sy);
-        int x = sx + work->w - ALERT_INSET - ALERT_W / 2, y = sy + ALERT_INSET - ALERT_H / 2;
-        for (int guard = 0; guard < 240; guard++) {   // the farthest corner's arc centre, plus the radius, inside r 230
-            int cx = x + ALERT_W / 2 >= HT_WIDTH / 2 ? x + ALERT_W - ALERT_R : x + ALERT_R;
-            int cy = y + ALERT_H / 2 >= HT_HEIGHT / 2 ? y + ALERT_H - ALERT_R : y + ALERT_R;
-            int dx = cx - HT_WIDTH / 2, dy = cy - HT_HEIGHT / 2, room = ALERT_GLASS_R - ALERT_R - 1;
-            if (dx * dx + dy * dy <= room * room) break;
-            if (x + ALERT_W / 2 > HT_WIDTH / 2) x--; else if (x + ALERT_W / 2 < HT_WIDTH / 2) x++;
-            if (y + ALERT_H / 2 > HT_HEIGHT / 2) y--; else if (y + ALERT_H / 2 < HT_HEIGHT / 2) y++;
-        }
-        *box = (ht_rect_t){x, y, ALERT_W, ALERT_H};
+    if (fr->cols > HT_CELL_COLS_MAX) return false;
+    if (!fr->row_at) {
+        const uint8_t *row = fr->cells + (size_t)r * fr->cols;
+        for (int c = 0; c < fr->cols; c++)
+            if (row[c]) return true;
+        return false;
     }
-    return true;
-}
-bool ht_focus_alert_shown(const ht_character_face_t *f, const char *recap, ht_rect_t *at)
-{
-    if (code_alert(f, recap, at)) return true;
-    uint32_t step = 0;
-    const ht_pet_scene_t *a = alert_scene(f, recap, &step, NULL);
-    if (!a) return false;
-    const ht_pet_scene_t *work = working_scene(f, recap);
-    if (!work) return false;
-    if (at) {   // the step's bubble on the glass (nothing while it has not popped in yet)
-        const ht_cell_frame_t *b = &a->overlay->frames[a->overlay->loop[step]];
-        int ox, oy;
-        scene_origin(work, 4, &ox, &oy);
-        bool none = !a->overlay->at[step][0] && !a->overlay->at[step][1];
-        *at = none ? (ht_rect_t){0} : (ht_rect_t){ox + a->overlay->at[step][0], oy + a->overlay->at[step][1],
-                                                  b->cols * b->cell, b->rows * b->cell};
+    const uint8_t *p = fr->cells + fr->row_at[r];
+    for (int c = 0; c < fr->cols;) {
+        int skip = p[0], n = p[1];
+        p += 2;
+        for (int i = 0; i < n; i++)
+            if (p[i]) return true;
+        if (skip + n == 0) break;
+        p += n;
+        c += skip + n;
     }
-    return true;
-}
-uint32_t ht_focus_alert_pop_ms(const ht_character_face_t *f)
-{
-    // The steps before the count shows: the bubble popping in, which a second notice does not play again.
-    const ht_pet_t *pet = pet_for(f);
-    const ht_pet_scene_t *a = pet ? pet->alert_scene : NULL;
-    if (!a || !a->count_at) return 0;
-    unsigned k = 0;
-    while (k < a->steps && !a->count_at[k][0] && !a->count_at[k][1]) k++;
-    return k * (uint32_t)a->step_ms;
+    return false;
 }
 // The first and one past the last row of a cell frame that holds ink; both 0 when it holds none.
 static void cell_ink_rows(const ht_cell_frame_t *fr, int *first, int *end)
 {
-    *first = *end = 0;
-    for (int r = 0; r < fr->rows; r++)
-        for (int c = 0; c < fr->cols; c++)
-            if (ht_cell_at(fr, c, r)) {
-                if (*end == 0) *first = r;
-                *end = r + 1;
-                break;
-            }
+    int r0 = 0, r1 = fr->rows;
+    while (r0 < r1 && !cell_row_inked(fr, r0)) r0++;
+    while (r1 > r0 && !cell_row_inked(fr, r1 - 1)) r1--;
+    *first = r0 < r1 ? r0 : 0;
+    *end = r0 < r1 ? r1 : 0;
+}
+// The rows a state's loop inks at zoom `z` (eighths of the 2x drawing), from its origin, each pose with its hop: the
+// highest and one past the lowest over every step; both 0 when no frame holds ink.
+static void loop_ink(const ht_pet_t *pet, ht_pet_state_t state, int z, int *lo, int *hi)
+{
+    *lo = *hi = 0;
+    bool any = false;
+    for (unsigned k = 0; k < ht_pet_steps(pet); k++) {
+        const ht_pet_step_t *p = &pet->loops[state][k];
+        const ht_cell_frame_t *fr = &pet->cells[p->frame];
+        int r0, r1;
+        cell_ink_rows(fr, &r0, &r1);
+        if (r1 == 0) continue;
+        int dy = p->dy * z / 4, a = r0 * fr->cell * z / 8 + dy, b = (r1 * fr->cell * z + 7) / 8 + dy;
+        if (!any || a < *lo) *lo = a;
+        if (!any || b > *hi) *hi = b;
+        any = true;
+    }
 }
 /*
  * The name's ink foot over a drawing `half` px either side of the glass's centre (owner, 2026-10-07: "the gap from the
@@ -352,6 +322,28 @@ static int title_foot(const ht_scene_t *s, int run, int half)
     if (half > reach) half = reach;
     if (half >= r) half = r - 1;
     return HT_HEIGHT / 2 - (int)sqrtf((float)(r * r - half * half));
+}
+/*
+ * One past the grey line's lowest ink over columns [x0, x1), found by drawing the scene a row at a time up from the
+ * foot of the line's box `box` to row `stop`; `stop` when no row there holds ink. The box is conservative (terminal.c
+ * arc_prop_walk: a pixel of halo and three of rounding), up to 4 px under the ink, and today's pets stand in those
+ * rows clear of the ink (Codex over two lines: ink from 76, the box's foot 80). Called only for a pet inside the box,
+ * while the scene holds the name and the line: the name's ink over the pet is above `stop`, its foot there.
+ */
+static int line_ink_foot(const ht_scene_t *s, ht_rect_t box, int x0, int x1, int stop)
+{
+    static uint16_t row[HT_WIDTH];
+    // ht_raster's ground: the background in the panel's byte order.
+    const uint16_t ground = (uint16_t)(s->background << 8 | s->background >> 8);
+    if (x0 < 0) x0 = 0;
+    if (x1 > HT_WIDTH) x1 = HT_WIDTH;
+    if (stop < box.y) stop = box.y;
+    for (int y = box.y + box.h - 1; y >= stop && x0 < x1; y--) {
+        ht_raster(s, (ht_rect_t){(int16_t)x0, (int16_t)y, (int16_t)(x1 - x0), 1}, row);
+        for (int i = 0; i < x1 - x0; i++)
+            if (row[i] != ground) return y + 1;
+    }
+    return stop;
 }
 static unsigned scene_step(const ht_pet_scene_t *sc, uint32_t clock_ms)
 {
@@ -533,14 +525,7 @@ uint32_t ht_focus_pet_next_ms(const ht_character_face_t *f, const char *recap)
         const ht_pet_scene_t *ss = sending_scene(f);
         return ss ? scene_next_ms(ss, 0, f->clock_ms) : 0;
     }
-    uint32_t alert_step;
-    bool held;
-    const ht_pet_scene_t *alert = alert_scene(f, recap, &alert_step, &held);
     const ht_pet_scene_t *sc = working_scene(f, recap);
-    if (alert && !held && sc) {   // its next step (the last one then holds), or the work's next frame if that comes first
-        uint32_t next = f->notice_ms + (alert_step + 1) * alert->step_ms, work = scene_next_ms(sc, 0, f->clock_ms);
-        return work && work < next ? work : next;
-    }
     if (sc) return scene_next_ms(sc, 0, f->clock_ms);
     const ht_pet_scene_t *rs = relaxing_scene(f, recap);
     if (rs) return scene_next_ms(rs, 0, f->clock_ms);
@@ -902,17 +887,17 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
     // The face's grey line, smaller on the curve under it, in the gap above the pet (option A, 2026-10-28): in the machine
     // view, the app an agent runs in.
     static const ht_arc_face_t chat_face = {.prop = &ht_lv_inter_20, .mid = 12};
+    int chat_run = s->count;
     if (f->chat && *f->chat) ht_arc_inner_face(s, ht_rgb(HT_THEME_SECONDARY), f->chat, &chat_face);
+    // Its laid-out box and that box's foot, 0 without one: conservative, line_ink_foot finds the ink inside it.
+    ht_rect_t chat_box = s->count > chat_run ? ht_run_bounds(&s->runs[chat_run]) : (ht_rect_t){0, 0, 0, 0};
+    int chat_foot = chat_box.h ? chat_box.y + chat_box.h : 0;
 
     // The engine's mark, in the middle of the glass. An unknown engine leaves the place empty.
     int engine = ht_focus_engine_index(f->engine);
     int mark_x = (HT_WIDTH - MARK_SIZE) / 2;
     const ht_pet_t *pet = pet_for(f);
     const ht_pet_scene_t *scene = working_scene(f, recap);
-    uint32_t alert_step = 0;
-    const ht_pet_scene_t *alert = scene ? alert_scene(f, recap, &alert_step, NULL) : NULL;   // never without its scene
-    ht_rect_t drawn_alert;
-    bool coded = !alert && code_alert(f, recap, &drawn_alert);   // a custom pet's alert, drawn in code
     if (scene || relax) {
         // The working (or relaxing) scene in the mark's slot: centred on the glass, a touch low for its hat.
         const ht_pet_scene_t *sc = scene ? scene : relax;
@@ -930,17 +915,36 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
             // first line, its hop scaled with it (zoom in eighths of the drawing: 4 = 1x, 6, 7, 8 = 2x).
             static const uint8_t zooms[4] = {4, 6, 7, 8};
             const ht_cell_frame_t *fr = &pet->cells[p->frame];
-            int z = codex_full ? 5 : zooms[size + 1];
-            int pw = (fr->cols * fr->cell * z + 7) / 8, ph = (fr->rows * fr->cell * z + 7) / 8;
-            // Centred by its ink, not its box (Codex's robot has empty rows over its head), and by the loop's first
-            // frame, so a pose that reaches higher does not move the pet.
-            int r0, r1;
-            cell_ink_rows(&pet->cells[pet->loops[state][0].frame], &r0, &r1);
-            int ink_top = r0 * fr->cell * z / 8, ink_h = (r1 - r0) * fr->cell * z / 8;
-            if (ink_h <= 0) { ink_top = 0; ink_h = ph; }
-            int px = (HT_WIDTH - pw) / 2, top = title_foot(s, title_run, pw / 2), foot = empty ? rest_cap : status[0] && !has_recap && !retry ? body_y + ht_pfont(sf)->ascent - RECAP_CAP : below;
-            int py = top + (foot - top - ink_h) / 2 - ink_top + p->dy * z / 4;
-            ht_cell_sprite_zoom(s, px, py, fr, (unsigned)z);
+            int zi = size + 1, z = codex_full ? 5 : zooms[zi];
+            int foot = empty ? rest_cap : status[0] && !has_recap && !retry ? body_y + ht_pfont(sf)->ascent - RECAP_CAP : below;
+            // Centred under the name, then moved down only where the loop would touch the grey line (#5142, decision
+            // b: today's pets stay where they were, the Christmas twins' hats reach higher): just clear of its ink,
+            // measured over every pose of the loop, hop included, as a raised hat counts too. Pushed onto the card or
+            // the line under it, the pet is drawn a step smaller, down to 1x, centred and pushed again.
+            int pw, ph, px, py;
+            for (;;) {
+                pw = (fr->cols * fr->cell * z + 7) / 8;
+                ph = (fr->rows * fr->cell * z + 7) / 8;
+                int top = title_foot(s, title_run, pw / 2);
+                // Centred by its ink, not its box (Codex's robot has empty rows over its head), and by the loop's
+                // first frame, so a pose that reaches higher does not move the pet.
+                int r0, r1;
+                cell_ink_rows(&pet->cells[pet->loops[state][0].frame], &r0, &r1);
+                int ink_top = r0 * fr->cell * z / 8, ink_h = (r1 - r0) * fr->cell * z / 8;
+                if (ink_h <= 0) { ink_top = 0; ink_h = ph; }
+                px = (HT_WIDTH - pw) / 2;
+                py = top + (foot - top - ink_h) / 2 - ink_top;
+                if (!chat_foot) break;
+                int lo, hi;
+                loop_ink(pet, state, z, &lo, &hi);
+                if (py + lo >= chat_foot) break;   // clear of even the line's box: nothing to measure
+                int line = line_ink_foot(s, chat_box, px, px + pw, top);
+                if (py + lo >= line) break;
+                py = line - lo;
+                if (py + hi <= foot || z <= 4) break;
+                z = z == 5 ? 4 : zooms[--zi];
+            }
+            ht_cell_sprite_zoom(s, px, py + p->dy * z / 4, fr, (unsigned)z);
         } else {
             int px = (HT_WIDTH - pet->w) / 2, py = mark_top + (MARK_SIZE - pet->h) / 2 + p->dy;
             ht_icon(s, px, py, &pet->frames[p->frame]);
@@ -955,44 +959,14 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
     if (has_recap) label_runs(s, &body, RECAP_LINES, RECAP_X, body_y, RECAP_PITCH, rf, ht_rgb(FOCUS_RECAP),
                               ht_rgb(FOCUS_CARD));
     else for (int n = 0; n < RECAP_LINES; n++) {
-        // The scene's overlay takes the first line's slot, empty without a recap; the alert's bubble the second, its
-        // count the third.
-        int sx = 0, sy = 0;
-        if (alert && scene) scene_origin(scene, 4, &sx, &sy);
-        if (alert && n == 1) {
-            ht_cell_sprite(s, sx + alert->overlay->at[alert_step][0], sy + alert->overlay->at[alert_step][1],
-                           &alert->overlay->frames[alert->overlay->loop[alert_step]]);
-        } else if (alert && n == 2 && (alert->count_at[alert_step][0] || alert->count_at[alert_step][1])) {
-            const ht_cell_frame_t *b = &alert->overlay->frames[alert->overlay->loop[alert_step]];
-            // One digit in Inter Medium 26; "9+" for more, smaller, so it stays clear of the bell in the same slot.
-            const ht_font_t *cf = f->notices > 9 ? &ht_lv_inter_20.base : &ht_lv_inter_med_26.base;
-            char count[4];
-            if (f->notices > 9) snprintf(count, sizeof count, "9+");
-            else snprintf(count, sizeof count, "%u", (unsigned)f->notices);
-            int cw = ht_measure(cf, count), cx = sx + alert->count_at[alert_step][0], cy = sy + alert->count_at[alert_step][1];
-            // On the bubble's own fill: the colour under the slot's centre in the step's frame (panel order there).
-            uint16_t p = b->palette[ht_cell_at(b, (cx - sx - alert->overlay->at[alert_step][0]) / b->cell,
-                                               (cy - sy - alert->overlay->at[alert_step][1]) / b->cell)];
-            uint16_t fill = (uint16_t)((p >> 8) | (p << 8));
-            ht_text(s, cx - cw / 2, cy - cf->height / 2, cw, cf, ht_rgb(0x006fff), fill, count);
-        } else if (coded && n == 1) {
-            ht_box(s, drawn_alert.x, drawn_alert.y, ALERT_W, ALERT_H, ALERT_R, ht_rgb(ALERT_BLUE), ht_rgb(ALERT_BLUE));
-        } else if (coded && n == 2) {
-            // The built-in count's fonts; on this blue bubble the digit is the soft white of the bell pill's.
-            const ht_font_t *cf = f->notices > 9 ? &ht_lv_inter_20.base : &ht_lv_inter_med_26.base;
-            char count[4];
-            if (f->notices > 9) snprintf(count, sizeof count, "9+");
-            else snprintf(count, sizeof count, "%u", (unsigned)f->notices);
-            int cw = ht_measure(cf, count);
-            ht_text(s, drawn_alert.x + (ALERT_W - cw) / 2, drawn_alert.y + (ALERT_H - cf->height) / 2, cw, cf,
-                    ht_rgb(FOCUS_FG), ht_rgb(ALERT_BLUE), count);
-        } else if (n == 0 && (scene ? scene : relax) && (scene ? scene : relax)->overlay)
+        // The scene's overlay takes the first line's slot, empty without a recap; the other slots stay empty.
+        if (n == 0 && (scene ? scene : relax) && (scene ? scene : relax)->overlay)
             scene_overlay(s, scene ? scene : relax, 4, 0, f->clock_ms, rf);
         else no_text(s, rf);
     }
 
-    // The scene's status: on the lower curve (the bell pill is raised clear of it), or — when a footer
-    // control has the bottom edge — a straight line under the scene, in this same slot.
+    // The scene's status: on the lower curve, or — when something has the bottom edge (footer_action) — a straight
+    // line under the scene, in this same slot.
     bool taken = f->footer_action;
     if (scene && taken) {
         const ht_font_t *lf = &ht_lv_inter_30.base;
@@ -1023,10 +997,10 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
         char arc[HT_TEXT_BYTES];
         status_fitted(arc, sizeof arc, f, NULL, &ht_arc_inter_lower, HT_ARC_SPAN);
         ht_arc_status_face(s, ht_rgb(FOCUS_VOICE), arc, &ht_arc_inter_lower);
-    } else if (relax && !f->notices && !f->footer_action)
+    } else if (relax && !f->footer_action)
         // The relaxing face's one line, in the working line's arc and font, quiet grey. Left out (an empty slot) when
-        // the bell pill (y 400, notices > 0; this face has no bubble to tell them) or a footer control (y 389..439)
-        // has the lower edge.
+        // something has the lower edge (footer_action: a footer control at y 389..439, or what ui_habitat.c draws
+        // there).
         ht_arc_status_face(s, ht_rgb(FOCUS_REST), relaxing_line(f), &ht_arc_inter_lower);
     if (s->count == before) no_text(s, sf);
 

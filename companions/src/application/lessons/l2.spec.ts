@@ -4,7 +4,7 @@
  * Real lessons folder and real git in a temp dir; every engine home and export folder is a temp folder.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { LessonBorrower, BORROW_EVERY_MS } from '../../memory/lessons/borrow.js'
@@ -19,6 +19,7 @@ import { projectHash, type Signal } from '../../memory/lessons/types.js'
 import { PairVoice } from '../../companion/voice.js'
 import type { DaemonSay } from '../../companion/protocol.js'
 import type { ExportDestination } from '../../companion/rules.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 const DAY = 24 * 60 * 60_000
 let dir: string
@@ -29,7 +30,7 @@ beforeEach(() => {
   mkdirSync(ws, { recursive: true })
   vi.useFakeTimers({ now: Date.UTC(2026, 9, 3, 15, 0) })
 })
-afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { vi.useRealTimers(); removeRootSync(dir) })
 
 function write(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true })

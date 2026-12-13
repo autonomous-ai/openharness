@@ -29,20 +29,22 @@ def bootloader(chip_id=18, size=0x100):
     return bytes(b)
 
 
-def app():
+def app(project=b"harness_pro"):
+    """An app image: version at 0x30, project_name at 0x50 (esp_app_desc_t), both NUL-padded."""
     a = bytearray(b"\x5a" * 0x400)
     a[0x30:0x37] = b"0.1.96\0"
+    a[0x50:0x70] = project.ljust(0x20, b"\0")
     return bytes(a)
 
 
-def build(root, name="build", lines=LINES, boot=None):
+def build(root, name="build", lines=LINES, boot=None, app_name="harness_pro.bin", project=b"harness_pro"):
     """A release build dir as ESP-IDF leaves it; returns the dir and its parts by offset."""
     d = root / name
     parts = {
         0x2000: ("bootloader/bootloader.bin", boot if boot is not None else bootloader()),
         0x8000: ("partition_table/partition-table.bin", b"\xaa" * 0xC00),
         0xF000: ("ota_data_initial.bin", b"\x0d" * 0x2000),
-        0x20000: ("harness_pro.bin", app()),
+        0x20000: (app_name, app(project)),
     }
     for path, data in parts.values():
         (d / path).parent.mkdir(parents=True, exist_ok=True)
@@ -52,13 +54,13 @@ def build(root, name="build", lines=LINES, boot=None):
 
 
 class Check:
-    """A fake app check: records the app it was given, returns the reason it was set up with."""
+    """A fake app check: records the app and board it was given, returns the reason it was set up with."""
 
     def __init__(self, reason=None):
         self.reason, self.got = reason, []
 
-    def __call__(self, path):
-        self.got.append(path)
+    def __call__(self, path, board):
+        self.got.append((path, board))
         return self.reason
 
 
@@ -66,9 +68,9 @@ def outputs(d):
     return sorted(p.name for p in d.glob("*factory*"))
 
 
-def refused(d, want, check=None):
+def refused(d, want, check=None, board="pro"):
     try:
-        fi.make(d, check or Check())
+        fi.make(d, check or Check(), board=board)
     except fi.Refused as e:
         assert want in str(e), (want, str(e))
         assert outputs(d) == [], outputs(d)
@@ -88,7 +90,86 @@ def test_good_build(root):
         assert img[off:off + len(data)] == data, hex(off)
         covered.update(range(off, off + len(data)))
     assert all(img[i] == 0xFF for i in range(len(img)) if i not in covered), "gaps are not 0xFF"
-    assert check.got == [d / "harness_pro.bin"], check.got
+    assert check.got == [(d / "harness_pro.bin", "pro")], check.got
+
+
+MAX_LINES = LINES[:3] + ["0x20000 harness_max.bin"]
+
+
+def test_max_good_build(root):
+    d, parts = build(root, lines=MAX_LINES, app_name="harness_max.bin", project=b"harness_max")
+    check = Check()
+    out = fi.make(d, check, board="max")
+    assert out == d / "harness-max-0.1.96-factory.bin", out
+    img = out.read_bytes()
+    assert len(img) == 0x20000 + len(app(b"harness_max")), hex(len(img))
+    covered = set()
+    for off, (_, data) in parts.items():
+        assert img[off:off + len(data)] == data, hex(off)
+        covered.update(range(off, off + len(data)))
+    assert all(img[i] == 0xFF for i in range(len(img)) if i not in covered), "gaps are not 0xFF"
+    assert check.got == [(d / "harness_max.bin", "max")], check.got
+
+
+def test_max_refuses_a_pro_build(root):
+    d, _ = build(root)
+    refused(d, "harness_pro.bin", board="max")
+
+
+def test_pro_refuses_a_max_build(root):
+    d, _ = build(root, lines=MAX_LINES, app_name="harness_max.bin", project=b"harness_max")
+    refused(d, "harness_max.bin", board="pro")
+
+
+def test_max_refuses_a_pro_app_by_its_project(root):
+    d, _ = build(root, lines=MAX_LINES, app_name="harness_max.bin", project=b"harness_pro")
+    refused(d, "want harness_max", board="max")
+
+
+def test_pro_refuses_a_max_app_by_its_project(root):
+    d, _ = build(root, project=b"harness_max")
+    refused(d, "want harness_pro", board="pro")
+
+
+@contextlib.contextmanager
+def fake_check_app(check):
+    """main() looks up fi.check_app when it runs, so a fake stands in for upload-firmware.sh."""
+    real = fi.check_app
+    fi.check_app = check
+    try:
+        yield
+    finally:
+        fi.check_app = real
+
+
+def test_main_board_max(root):
+    d, _ = build(root, lines=MAX_LINES, app_name="harness_max.bin", project=b"harness_max")
+    check = Check()
+    with fake_check_app(check), contextlib.redirect_stdout(io.StringIO()):
+        rc = fi.main(["--board", "max", str(d)])
+    assert rc == 0, rc
+    assert outputs(d) == ["harness-max-0.1.96-factory.bin"], outputs(d)
+    assert check.got == [(d / "harness_max.bin", "max")], check.got
+
+
+def test_main_unknown_board(root):
+    d, _ = build(root)
+    check = Check()
+    for argv in (["--board", "maxx", str(d)], ["--board"]):
+        err = io.StringIO()
+        with fake_check_app(check), contextlib.redirect_stderr(err):
+            rc = fi.main(argv)
+        assert rc == 2, (argv, rc)
+        assert err.getvalue().startswith("usage:"), (argv, err.getvalue())
+    assert outputs(d) == [], outputs(d)
+    assert check.got == [], check.got
+
+
+def test_make_unknown_board(root):
+    d, _ = build(root)
+    check = Check()
+    refused(d, "unknown board 'maxx'", check, board="maxx")
+    assert check.got == [], check.got
 
 
 def test_line_order(root):

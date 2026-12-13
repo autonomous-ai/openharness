@@ -2557,12 +2557,11 @@ private extension SwarmTitlebar {
       "New Terminal stays off the File menu; its chord lives in the keymap")
     let historyMenu = main.item(withTitle: "History")!.submenu!
     try checkTitlebar(agent.items.contains { $0.title == "Clone Harness" && $0.representedObject as? String == "cloneAgent" }, "Clone Harness preserves its action")
-    try checkTitlebar(agent.items.map { $0.isSeparatorItem ? "separator" : ($0.representedObject as? String ?? "") } == ["newAgent", "sessions", "addAgent", "cloneAgent", "restartAgent", "shareAgent", "removeFromTab", "toggleLeader", "separator", "new", "renameActive", "closeActive", "invitePeople", "showAgentMessages", "stopSharingTab", "moveTabHere", "leaveTab", "separator", "splitRight", "splitDown", "zoomPane", "movePaneToTab", "closePane"], "File groups harness, tab and pane actions, harnesses first")
+    try checkTitlebar(agent.items.map { $0.isSeparatorItem ? "separator" : ($0.representedObject as? String ?? "") } == ["newAgent", "sessions", "addAgent", "cloneAgent", "restartAgent", "shareAgent", "removeFromTab", "separator", "new", "renameActive", "closeActive", "invitePeople", "showAgentMessages", "stopSharingTab", "moveTabHere", "leaveTab", "separator", "splitRight", "splitDown", "zoomPane", "movePaneToTab", "closePane"], "File groups harness, tab and pane actions, harnesses first")
     for (action, title, menu) in [
       ("restartAgent", "Restart Harness", agent),
       ("shareAgent", "Share Harness", agent),
       ("removeFromTab", "Remove from Tab", agent),
-      ("toggleLeader", "Make Leader", agent),
       ("toggleViewer", "Toggle Viewer", main.item(withTitle: "View")!.submenu!),
       ("toggleComposer", "Toggle Message Composer", main.item(withTitle: "View")!.submenu!),
     ] {
@@ -2584,15 +2583,9 @@ private extension SwarmTitlebar {
       _ = try messenger.receive("update", arguments: ["enabled": true, "tabs": [], "paneActions": ["removeFromTab": offered]])
       try checkTitlebar(removeRow.isHidden == !offered, "File shows Remove from Tab only where the focused harness can leave its tab")
     }
-    // Make Leader / Remove Leader: one row whose title follows what Dart offers the focused pane, hidden when neither.
-    let leaderRow = agent.items.first { $0.representedObject as? String == "toggleLeader" }!
-    for (offered, action, title) in [(true, "make", "Make Leader"), (true, "remove", "Remove Leader"), (false, "make", "Make Leader"), (true, "none", "Make Leader")] {
-      var update: [String: Any] = ["enabled": true, "tabs": [], "paneActions": ["toggleLeader": offered]]
-      if action != "none" { update["leaderAction"] = action }
-      _ = try messenger.receive("update", arguments: update)
-      try checkTitlebar(leaderRow.title == title, "File says \(title) for a \(action) offer")
-      try checkTitlebar(leaderRow.isHidden == !(offered && action != "none"), "File shows Make Leader / Remove Leader only where Dart offers one")
-    }
+    // No tab leader (#5165): File has no Make Leader or Remove Leader row, even where an older Dart still offers one.
+    _ = try messenger.receive("update", arguments: ["enabled": true, "tabs": [], "paneActions": ["toggleLeader": true], "leaderAction": "make"])
+    try checkTitlebar(!agent.items.contains { ["Make Leader", "Remove Leader"].contains($0.title) }, "File has no Make Leader or Remove Leader row")
     // File's sharing rows (1c) for the active tab: shown and enabled only as Dart offers them.
     let shareRows = ["invitePeople": "Invite People", "stopSharingTab": "Stop Sharing Tab", "moveTabHere": "Move Here",
                      "leaveTab": "Leave Tab"]

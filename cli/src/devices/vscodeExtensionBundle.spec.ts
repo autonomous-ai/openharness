@@ -7,13 +7,8 @@ import { readFileSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
+import { extensionVersion, readVscodeExtensionBundle } from '../../scripts/lib/vscodeExtensionBundle.mjs'
 import { packVsix, type VscodeExtensionFiles } from './vscodeExtension.js'
-
-// @ts-expect-error — plain ESM with no declaration file
-const { extensionVersion, readVscodeExtensionBundle } = await import('../../scripts/lib/vscodeExtensionBundle.mjs') as {
-  extensionVersion: (version: string) => string
-  readVscodeExtensionBundle: (version: string) => Promise<string>
-}
 
 /** The names of a zip's entries, in order, from its local headers. */
 function zipNames(zip: Buffer): string[] {

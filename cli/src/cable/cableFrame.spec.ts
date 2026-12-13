@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { CABLE_FRAME_VERSION, CableDecoder, cableCrc16, encodeCableFrame } from './cableFrame.js'
+import { CABLE_FRAME_VERSION, CableDecoder, CableType, cableCrc16, encodeCableFrame } from './cableFrame.js'
 
 const VECTORS = join(__dirname, 'vectors', 'cable_frame.txt')
 
@@ -105,5 +105,15 @@ describe('cable framing', () => {
       expect(got).toEqual(want)
       expect({ discarded, corrupt }).toEqual({ discarded: c.discarded, corrupt: c.corrupt })
     })
+  })
+
+  // The Eye's image travels in its own type: 0x06 is agreed with the Eye's firmware (#5153), so it is a number, not a
+  // name, in this test.
+  it('carries an Img frame (0x06) through as it is', () => {
+    expect(CableType.Img).toBe(0x06)
+    const payload = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0xa5, 0x48, 0xff, 0xd9])
+    const { got, discarded, corrupt } = decode(encodeCableFrame(CableType.Img, payload), 1)
+    expect(got).toEqual([{ type: 0x06, payload: hex(payload) }])
+    expect({ discarded, corrupt }).toEqual({ discarded: 0, corrupt: 0 })
   })
 })

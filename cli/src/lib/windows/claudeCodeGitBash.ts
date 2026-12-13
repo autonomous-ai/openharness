@@ -5,6 +5,7 @@
  */
 import { statSync } from 'node:fs'
 import { win32 } from 'node:path'
+import { pathEntries } from '../../config/localPath.js'
 
 export interface ClaudeGitBashSearch {
   env?: NodeJS.ProcessEnv
@@ -22,7 +23,7 @@ export function claudeCodeGitBash({ env = process.env, isFile = fileExists }: Cl
   if (installed) return installed
   // `where git`: the first git on PATH, by PATHEXT; its bash is two folders up, in bin (<root>\cmd\git.exe: <root>\bin\bash.exe).
   const extensions = (env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
-  for (const dir of (env.PATH ?? env.Path ?? '').split(';').filter(Boolean)) {
+  for (const dir of pathEntries(env.PATH ?? env.Path, 'win32')) {
     const git = extensions.map((extension) => win32.join(dir, `git${extension.toLowerCase()}`)).find((path) => isFile(path))
     if (!git) continue
     const bash = win32.join(git, '..', '..', 'bin', 'bash.exe')

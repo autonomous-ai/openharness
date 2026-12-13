@@ -125,6 +125,48 @@ describe('Notices', () => {
     expect(core.typed.map(t => t.text)).toEqual([READY_LINE, STOPPED_LINE, READY_LINE])
   })
 
+  it("the agent's own stop clears the mark and types nothing, and the next ready is told again", () => {
+    notices.ready('a1')
+    core.hear(core.last().deliveryId, 'delivered')
+    notices.stoppedByAgent('a1')
+    expect(core.typed).toHaveLength(1)
+    expect(told()).toEqual({})
+    notices.ready('a1')
+    expect(core.typed.map(t => t.text)).toEqual([READY_LINE, READY_LINE])
+  })
+
+  it("the agent's own stop takes back a ready line still waiting, and no stop line follows", () => {
+    notices.ready('a1')
+    const ready = core.last().deliveryId
+    notices.stoppedByAgent('a1')
+    expect(core.turns.cancelDelivery).toHaveBeenCalledWith(ready)
+    core.hear(ready, 'delivered')
+    vi.advanceTimersByTime(10 * NOTICE_RETRY_MS)
+    expect(core.typed.map(t => t.text)).toEqual([READY_LINE])
+    expect(told()).toEqual({})
+    notices.ready('a1')
+    expect(core.typed.map(t => t.text)).toEqual([READY_LINE, READY_LINE])
+  })
+
+  it("the agent's own stop while the core already writes the ready line: no stop line follows, and no mark is left", () => {
+    core.cancels(false)
+    notices.ready('a1')
+    notices.stoppedByAgent('a1')
+    core.hear(core.last().deliveryId, 'delivered')
+    vi.advanceTimersByTime(10 * NOTICE_RETRY_MS)
+    expect(core.typed.map(t => t.text)).toEqual([READY_LINE])
+    expect(told()).toEqual({})
+    notices.ready('a1')
+    expect(core.typed.map(t => t.text)).toEqual([READY_LINE, READY_LINE])
+  })
+
+  it("the agent's own stop with no mark and no line types nothing", () => {
+    notices.stoppedByAgent('a1')
+    expect(core.typed).toEqual([])
+    expect(core.turns.cancelDelivery).not.toHaveBeenCalled()
+    expect(told()).toEqual({})
+  })
+
   it('a command that said the stop line: nothing is typed', () => {
     notices.ready('a1')
     core.hear(core.last().deliveryId, 'delivered')
@@ -371,7 +413,7 @@ describe('Notices', () => {
     expect(log).toHaveBeenCalledTimes(2)
     expect(log.mock.calls).toEqual([
       ['agent browser a1: the ready line is not typed · PodmanError STATE_UNREADABLE'],
-      ['agent browser a1: the stop line is not typed · PodmanError STATE_UNREADABLE'],
+      ['agent browser a1: the ready line\'s mark was not cleared · PodmanError STATE_UNREADABLE'],
     ])
   })
 

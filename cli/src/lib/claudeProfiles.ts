@@ -6,13 +6,13 @@
 
 import { randomUUID } from 'crypto'
 import { closeSync, constants, fchmodSync, fsyncSync, openSync, renameSync, writeFileSync } from 'fs'
-import { homedir } from 'os'
 import { env } from '../config/env.js'
 import { LINKED_FILE, linkedPathsToChange, listClaudeProfiles, MAX_LINKED, profileFor, profileId, resolveFolder, type ClaudeProfile,
   type ClaudeProfileError } from './claudeHomes.js'
 import { defaultCodexHome, listCodexProfiles } from './codexProfiles.js'
 import { removeQuietly } from './removePath.js'
 import { hardenPrivateStateFileIfPresent, secureStateDirectory } from './secureState.js'
+import { accountHome } from './accountHome.js'
 
 function writeLinkedPaths(paths: Set<string>): void {
   secureStateDirectory(env.ADAPTER_DATA_DIR)
@@ -42,7 +42,7 @@ export function linkClaudeProfile(path: string, machineId: string): { profile: C
   const linked = linkedPathsToChange()
   linked.add(path)
   writeLinkedPaths(linked)
-  return { profile: profileFor(machineId, path, resolved, homedir()) }
+  return { profile: profileFor(machineId, path, resolved, accountHome()) }
 }
 
 /**

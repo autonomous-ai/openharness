@@ -15,6 +15,7 @@ import { cleanupFixtureGit } from './native-fixture-git.js'
 import assert from 'node:assert/strict'
 import type { NativeResumeRequests } from '../src/testing/nativeResumeSocket.js'
 import { removeRegistryAgent, unbindRegistrySession } from '../src/testing/registryFixtures.js'
+import { darwinProcessImages } from '../src/testing/darwinProcessImages.js'
 const exec = promisify(execCallback)
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'harness-resume-native-')))
 const cliRoot = resolve('.')
@@ -25,6 +26,10 @@ const socket = `resume-e2e-${process.pid}`
 const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
 const bin = join(root, 'bin'); mkdirSync(bin)
 writeFileSync(join(bin, 'tmux'), `#!/bin/sh\nexec ${quote(tmuxBinary)} -L ${quote(socket)} -f /dev/null "$@"\n`, { mode: 0o700 })
+// The native process-image helper a release bundles: tsx runs the sources, where it is absent, and since #4480 reading
+// a resumed process's identity without it throws (IdentityReadUnavailable). Read before HARNESS_* is cleared below,
+// as it honours HARNESS_PROCESS_IMAGES_ARTIFACT.
+if (process.platform === 'darwin') Object.assign(globalThis, { __DARWIN_PROCESS_IMAGES__: darwinProcessImages() })
 // Do not propagate this agent's account or engine overrides into the disposable TUIs.
 for (const key of Object.keys(process.env)) {
   if (/^(HARNESS|CODEX|CLAUDE|ANTHROPIC|OPENAI)_/.test(key) || key === 'CLAUDECODE') delete process.env[key]
@@ -169,7 +174,7 @@ try {
     const stopJobs = new Map<string, Promise<void>>()
     const stopAgent = createStopAgentService({
       registry, stoppedAgents, restartJobs: jobs, stopJobs, backendFor: () => backend,
-      agentReconciler: { suppress: () => {}, holdRoute: () => {}, releaseRoute: () => {}, trigger: async () => {} },
+      agentReconciler: { suppress: () => {}, holdRoute: () => {}, releaseRoute: () => {}, nudge: () => {} },
       forgetSession: async (id, options) => {
         const publication = await registry.confirmEngineExit(id, 'remove', options?.authority)
         assert(publication.state === 'confirmed' && !registry.byAgent(id), 'fixture removal must be durable')
@@ -198,7 +203,7 @@ try {
       checkpoint: async (row, phase) => sessionCheckpoints.save(row, {
         screen: phase === 'before' ? await tmux('capture-pane', '-p', '-S', '-2000', '-t', row.tmuxPane) : null,
       }),
-      stop: stopAgent, changed: row => { void agentFrame(row, { selectedModel: null, terminalAvailable: true, dsh: null }).then(agent => socketBackend.send({ type: 'agent_synced', payload: { agent } })) },
+      stop: stopAgent, changed: row => { void agentFrame(row, { selectedModel: null, terminalAvailable: true }).then(agent => socketBackend.send({ type: 'agent_synced', payload: { agent } })) },
     })
     const resumeAgent = createResumeAgentService({
       registry, stoppedAgents, createBackend: backend, backendFor: () => backend, restartJobs: jobs, stopJobs, pinnedControls: new Set(),
@@ -408,7 +413,7 @@ try {
           const state = `${row.tmuxPane}:${row.launch?.state}`
           if (state !== announced) {
             announced = state
-            socketBackend.send({ type: 'agent_synced', payload: { agent: await agentFrame(row, { selectedModel: null, terminalAvailable: true, dsh: null }) } })
+            socketBackend.send({ type: 'agent_synced', payload: { agent: await agentFrame(row, { selectedModel: null, terminalAvailable: true }) } })
           }
           // The standalone native check already proved the deferred startup
           // hook. UI resume must behave like production: never submit a turn.

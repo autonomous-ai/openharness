@@ -38,3 +38,12 @@
 // controller is polled. 0x5D first: bench 1 found it there.
 #define MAX_TOUCH_ADDR        0x5D
 #define MAX_TOUCH_ADDR_ALT    0x14
+
+// ---- Audio: ES8311 codec on I2S, speaker amplifier enable ----
+// From Tony's spec and v4's pins_max.h; not yet measured on a board.
+#define MAX_I2S_MCLK          13
+#define MAX_I2S_BCLK          12
+#define MAX_I2S_WS            10
+#define MAX_I2S_DOUT          9           // to the codec's DAC
+#define MAX_I2S_DIN           11          // from the codec's ADC
+#define MAX_PA_IO             53          // the speaker amplifier's enable: high = on

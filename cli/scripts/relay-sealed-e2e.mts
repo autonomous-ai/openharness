@@ -4,11 +4,13 @@
 // daemon's `relayClient` envelope and the far daemon's gate.
 //
 //   E2E_BOX=machine-remote-1 npx tsx scripts/relay-sealed-e2e.mts <machineId> [label]
+//   ADAPTER_DATA_DIR and PORT name the daemon, as for the CLI; it is reached over its socket in that folder.
 //
 // A request refused with E2EE_REQUIRED means one end is older than strictDown (or wraps wrong).
 // With E2E_BOX set, a typed `message` is also proven to reach the far daemon's handler, by its log.
 // Leaves nothing behind: the dsh_install points at a port nothing listens on and the agent is removed.
-import WebSocket from 'ws'
+import { env } from '../src/config/env.js'
+import { openLocalDaemonWs } from '../src/testing/localDaemon.js'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 
@@ -20,7 +22,7 @@ const log = (m: string) => console.log(`[${label}] ${m}`)
 let failures = 0
 const check = (ok: boolean, m: string) => { log(`${ok ? 'ok  ' : 'FAIL'} ${m}`); if (!ok) failures++ }
 
-const ws = new WebSocket('ws://127.0.0.1:18473/api/local-ws')
+const ws = openLocalDaemonWs(env.ADAPTER_DATA_DIR, env.PORT)
 const frames: Array<Record<string, any>> = []
 ws.on('message', (raw, isBinary) => { if (!isBinary) frames.push(JSON.parse(raw.toString())) })
 await new Promise<void>((resolve, reject) => { ws.once('open', () => resolve()); ws.once('error', reject) })

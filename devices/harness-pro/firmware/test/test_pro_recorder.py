@@ -230,8 +230,10 @@ int main(void) {
 with tempfile.TemporaryDirectory(prefix='harness-pro-recorder-') as d:
     out = Path(d)
     (out / 'recorder.c').write_text(code)
+    # -fno-sanitize-recover=all: a sanitizer report aborts the test; by default UBSan prints it and exits 0.
     subprocess.run(['cc', '-std=c11', '-D_DEFAULT_SOURCE', '-Wall', '-Wextra', '-Werror', '-O1', '-g', '-pthread',
-                    '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds'), '-I', str(main),
+                    '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds'), '-fno-sanitize-recover=all',
+                    '-I', str(main),
                     '-I', str(main / 'audio'), str(out / 'recorder.c'), str(main / 'audio' / 'voice_buffer.c'),
                     '-o', str(out / 'recorder')], check=True)
     # run.sh has no per-file bound (the dial's CI gives each threaded test 120 s): a lost wakeup fails here, not at the

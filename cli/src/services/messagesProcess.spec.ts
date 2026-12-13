@@ -287,7 +287,7 @@ describe('Agent Messages in its own process', () => {
       const options = vi.mocked(runServiceProcess).mock.calls.at(-1)![0]
       options.onConnected!({ query: async (query, payload) => old(query, payload ?? {}) })
       await flush()
-      const ACTIONS = ['shares', 'share_tab', 'share_invite', 'share_revoke', 'share_accept', 'share_add', 'share_remove', 'share_leader',
+      const ACTIONS = ['shares', 'share_tab', 'share_invite', 'share_revoke', 'share_accept', 'share_add', 'share_remove',
         'share_remove_member', 'share_leave', 'share_stop', 'share_retrust_check', 'share_retrust', 'share_move', 'share_tasks']
       for (const action of ACTIONS) {
         expect(await options.requests.agent_messages!({ action, tabId: 'app', sharedTabId: 'a1b2c3d4e5f6a1b2c3d4e5f6' }, OWNER), action)
@@ -301,7 +301,8 @@ describe('Agent Messages in its own process', () => {
       expect(backend.mock.calls.map(([, path]) => path)).not.toContain('/api/agent-messages/shares')
       // Agent Messages within the account's own tab work as they did.
       const sent = await options.requests.agent_messages!({ action: 'send', pane: '%1', to: ['api'], text: 'Which port?' }, OWNER)
-      expect(sent).toMatchObject({ tab: 'app', recipients: [{ name: 'api' }] })
+      // A harness's name is `<name>-<id4>`: this one's name and id are both `api`.
+      expect(sent).toMatchObject({ tab: 'app', recipients: [{ name: 'api-api' }] })
       expect(sent).not.toHaveProperty('error')
       expect(asked).toContain('deliver')
       process.stop()
@@ -389,6 +390,17 @@ describe('Agent Messages in its own process', () => {
     options.onDisconnected?.()
     given().observers!()
     await flush()
+  })
+
+  it('hands a key command\'s count to the core, and loses it quietly when not connected', async () => {
+    const { options, api } = setup()
+    expect(() => api().count?.('agent_keys_sent')).not.toThrow()
+    const link = core({ count: new Error('the core is busy') })
+    options.onConnected!(link.connection)
+    await flush()
+    api().count?.('agent_keys_sent')
+    await flush()
+    expect(link.asked).toContainEqual(['count', { metric: 'agent_keys_sent' }])
   })
 
   it('tells the core a delivery may be written before handing it over, and keeps telling while any may', async () => {

@@ -4,16 +4,27 @@
 A PR runs the unit suite of each component it changes and of each suite that reads a changed file (PR_READS), and each
 end-to-end suite (E2E: windows-e2e, linux-e2e, dial-hosts, device-app-e2e, device-app-update, device-app-desktop,
 device-app-install) whose own path list names a changed file; linux-e2e runs the CLI e2e files the PR adds or modifies.
-A change to a component, to a file an end-to-end suite runs as its own, to this planner, its test, the tables it reads
-or the CLI lists they copy runs the repository-wide cross-read scan and the planner's other full-checkout tests on a
-full checkout.
+A PR or merge group's plan fails (refused()) when a changed path is not printable ASCII, when a part of it holds ~ then
+a digit, or when it or a folder on it matches another path or folder of the head when letter case is ignored.
+A change under scripts/, .github/workflows/ or .github/actions/, or to the root's make files (Makefile, makefile,
+GNUmakefile) or Git files (.gitattributes, .gitignore, .gitmodules), or a .gitattributes at any depth, in any letter
+case, runs every suite (linux-e2e: its canary; windows-e2e: at least x64, arm64 too for Windows-only code such as
+windows.yml): 14 of the last 100 merges to main up to fa58fc81d7 (5 before). The planner's own scripts
+(PLANNER_FILES: ci-plan.py and local-checks.py) and scripts/tests/, exactly so named, keep their own selection: the
+planner's scripts also run the jobs that run them (windows-e2e; the CLI suite for ci-plan.py), and scripts/tests/ runs
+in process checks, a file of it another job runs selecting that job's suite (ALSO).
+A change to a component, to a file an end-to-end suite runs as its own, to this planner, its test, the tables it reads,
+scripts/local-checks.py or the CLI lists they copy runs the repository-wide cross-read scan and the planner's other
+full-checkout tests on a full checkout. A file under scripts/tests/ that only process checks run runs neither.
 Merge groups run only the plan and process checks: the PR run already covered the code.
 After GitHub merges main into a PR head whose ci/required passed, a component whose
 inputs main's new commits left untouched reuses that run's result instead of running
-again (docs/validation-and-release.md#reuse-after-update-branch).
+again (docs/validation-and-release.md#reuse-after-update-branch). A shared input (shared(): what runs every suite, and
+the rest of .github/ and scripts/, in any letter case), whether main or the PR changed it, leaves nothing to reuse.
 Checks outside PR CI are listed in docs/validation-and-release.md#what-pr-ci-does-not-run.
 """
 import argparse
+import atexit
 import fnmatch
 import importlib.util
 import json
@@ -21,9 +32,17 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import subprocess
+import sys
+import tempfile
 import time
 import zipfile
+
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 
 _spec = importlib.util.spec_from_file_location("ci_evidence", Path(__file__).with_name("record-ci-validation.py"))
 ci = importlib.util.module_from_spec(_spec)
@@ -39,11 +58,12 @@ EXTRA = {"website", "os", "provider", "firmware", "mobile", "daemons", "pty", "d
 # End to end on Windows and Linux, each selected by its own path list (below).
 E2E = {"windows-e2e", "linux-e2e", "dial-hosts", "device-app-e2e", "device-app-update", "device-app-desktop",
        "device-app-install"}
-SUITES = CORE | EXTRA | {"pro", "max", "cross-read-scan"} | E2E
+SUITES = CORE | EXTRA | {"pro", "max", "eye", "cross-read-scan"} | E2E
 JOBS = {
     "cli": {"cli-typecheck", "cli-tests"},
     "pro": {"pro-firmware-build", "pro-golden"},
     "max": {"max-host-checks", "max-firmware-build", "max-golden"},
+    "eye": {"eye-host-checks", "eye-firmware-build", "eye-golden"},
     "desktop": {"desktop-tests"},
     # backend-integration: the Super Tab integration suite (backend/integration) in four shards (task #2459).
     "tui": {"tui-test"}, "backend": {"backend-desk", "backend-integration"}, "companions": {"companion-subsystems"},
@@ -74,8 +94,11 @@ COMPONENTS = {"cli": "cli", "tests": "cli", "desktop": "desktop", "tui": "tui", 
 ALSO = {"cli/src/lib/ptyHost/": "pty", "cli/src/lib/ptyHostBackend": "pty",
         "cli/src/lib/terminalBackend.contract.ts": "pty", "tui/vendor/": "pty", "term/": "tui"}
 # The Desktop VM runner and the measured file times it splits the shards by (task #3458): a change to either runs those
-# shards, so a split that runs short cannot merge on process checks alone.
-ALSO.update({"scripts/test-desktop.py": "desktop", "scripts/desktop-test-durations.json": "desktop"})
+# shards, so a split that runs short cannot merge on process checks alone. desktop-tests runs the runner's tests too,
+# and its split guard and the cross-read scan run through the scripts' test runner, so a change to it runs them too.
+ALSO.update({"scripts/test-desktop.py": "desktop", "scripts/desktop-test-durations.json": "desktop",
+             "scripts/tests/test_desktop_tests.py": "desktop", "scripts/tests/desktop_vm_fixture.py": "desktop",
+             "scripts/tests/run_tests.py": "desktop"})
 # The desktop test helper the phone's tests import (session_work_page_test.dart).
 ALSO.update({"desktop/test/support/real_fonts.dart": "mobile"})
 # The VS Code extension: the CLI's build inlines the folder and the CLI's vitest runs its tests.
@@ -95,18 +118,24 @@ ALSO.update({f"store/tools/{name}": "store" for name in (
     "test-folders.test.mjs", "test_runtimes.py")})
 # test_ci_plan's repository-wide scan and its other full-checkout tests skip in process-checks' sparse checkout, where
 # two undeclared reads slipped in: their own job runs them on a full checkout. They run for a change to the planner, its
-# test, the tables it reads (DEPENDS takes the desktop's from record-ci-validation.py) and the CLI's lists its tables
+# test, the files it loads beside it (DEPENDS takes the desktop's tables from record-ci-validation.py; CliNodeRangeTests
+# hold local-checks.py's Node guard to ci.yml's CLI_NODE_VERSION and cli/package.json) and the CLI's lists its tables
 # copy (dialHosts.ts's DIAL_HOST_FILES, the CI config's exclude), and select() adds them for any change to a file a
 # component or an end-to-end suite runs as its own: an undeclared read an ordinary component pull request added was
 # found only by the next planner pull request or make merge-pr's reuse check, and the scan costs about 0.5
 # runner-minutes (measured in #4526).
 ALSO.update({path: "cross-read-scan" for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py",
-                                                  "scripts/record-ci-validation.py", "cli/e2e/harness/dialHosts.ts",
-                                                  "cli/vitest.e2e.ci.config.ts")})
-# Narrower directories that add a suite on top of their component's (the ESP32-P4 builds and golden screens).
-SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max"}
+                                                  "scripts/record-ci-validation.py", "scripts/local-checks.py",
+                                                  "cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.ci.config.ts")})
+# The planner itself keeps its own selection (ALSO: the cross-read scan; PR_READS: windows-e2e, and the CLI suite for
+# ci-plan.py; plus select()) rather than every suite's: how main's planner judges every PR is handled apart, and a
+# change to these files already needs two reviews.
+PLANNER_FILES = frozenset({"scripts/ci-plan.py", "scripts/local-checks.py"})
+# Narrower directories that add a suite on top of their component's (the ESP32 builds and golden screens).
+SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max", "devices/harness-eye/": "eye"}
 
-# The end-to-end suites' own paths: what each one's jobs build, run or install. Narrow on purpose, and no PR_READS: each
+# The end-to-end suites' own paths: what each one's jobs build, run or install. Narrow on purpose, and no PR_READS but
+# the planner's scripts windows.yml loads: each
 # costs many times a unit suite (windows-e2e about 43 runner-minutes, the Device suites about 200 together), so only a
 # change to code its jobs exercise runs one, and a typical CLI pull request runs none. A file their tests merely read
 # runs its component's unit suite; reuse after Update branch still counts it (DEPENDS).
@@ -123,13 +152,20 @@ WINDOWS_SPECS = (
     "cli/src/lib/tied.spec.ts", "cli/src/lib/connectors/call.spec.ts", "cli/src/lib/secureState.spec.ts",
     "cli/src/lib/registryLock.publish.spec.ts", "cli/src/lib/pidFileSettle.spec.ts",
     "cli/src/devices/listenerPipe.windows.real.spec.ts", "cli/src/devices/claudePlugin.windows.real.spec.ts",
-    "cli/src/devices/pluginFolder.windows.real.spec.ts",
+    "cli/src/devices/pluginFolder.windows.real.spec.ts", "cli/src/eye/command.windows.real.spec.ts",
     "cli/src/deviceClaude/inbox.windows.real.spec.ts", "cli/src/hookCaller.windows.real.spec.ts",
     "cli/src/harnessDevicePlugin.spec.ts", "plugins/harness-device-vscode/src/",
     "cli/src/lib/engineBin.pathEntries.spec.ts", "cli/src/hookServer.wait.spec.ts",
     "cli/src/core/engines/sessionHookWait.spec.ts", "cli/src/deviceClaude/codexTurn.spec.ts",
     "cli/src/devices/codexPluginTrust.spec.ts", "cli/src/devices/codexPlugin.spec.ts",
     "cli/src/lib/engineCommand.spec.ts", "cli/src/lib/engineRuns.spec.ts", "cli/src/lib/fileLock.spec.ts",
+    "cli/src/lib/purgeAgentService.spec.ts", "cli/src/lib/nativeHistoryDeletion.spec.ts",
+    "cli/src/lib/nativeHistoryAuthority.spec.ts", "cli/src/engines/transcriptBindings.spec.ts",
+    "cli/src/engines/kit/sessionLocation.spec.ts", "cli/src/lib/worktreeDeletion.spec.ts",
+    "cli/src/core/handoffPublication.spec.ts", "cli/src/lib/agentHandoff.spec.ts", "cli/src/lib/handoffFiles.spec.ts",
+    "cli/src/lib/handoffPublication.spec.ts", "cli/src/engines/kit/homeAdoption.spec.ts",
+    "cli/src/engines/kit/homeCatalog.spec.ts", "cli/src/lib/engineHomes.spec.ts",
+    "cli/src/messages/fileReceive.windows.spec.ts", "cli/src/messages/command.windows.spec.ts",
     # The two real builds.
     "cli/src/lib/hostMove/hostMove.real.spec.ts", "cli/src/lib/ptyHost/drain.spec.ts",
     "cli/src/lib/windows/ptyInstall.windows.real.spec.ts", "cli/src/scripts/installPs1.spec.ts",
@@ -144,9 +180,10 @@ WINDOWS_E2E_HARNESS_PATHS = (
     *(f"cli/e2e/harness/{name}.ts" for name in ("artifacts", "artifactsSetup", "bundle", "client", "daemon", "desk",
                                                  "dialUsageDays", "fakeBackend", "fakeDial", "reaper")),
     *(f"cli/src/testing/{name}.ts" for name in ("claudeAppFixture", "codexAppFixture", "daemonEnvironment",
-                                                 "dialCarousel", "executableFixture", "ghStub", "isolatedTmux",
-                                                 "placeNode", "removeRoot", "rootProcesses", "socketPathRoom",
-                                                 "spawnedRuns", "startEnvFile", "testNode", "testPath")),
+                                                 "daemonStubs", "dialCarousel", "executableFixture", "ghStub",
+                                                 "isolatedTmux", "placeNode", "realProfile", "removeRoot", "rootProcesses",
+                                                 "socketPathRoom", "spawnedRuns", "startEnvFile", "testNode",
+                                                 "testPath")),
     # Run or read by a path the walk cannot see: bundle.ts and the desk's bundle.mjs build the daemon's CLI with
     # build-bundle.mjs, fakeDial.ts greets with the firmware's version, reaper.ts starts reaperProcess.mjs.
     "cli/build-bundle.mjs", "devices/harness-device/firmware/version.txt", "cli/e2e/harness/reaperProcess.mjs",
@@ -162,18 +199,19 @@ WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineProcess.ts", "cli/src/lib/engineLines
 # but types, and what it loads by new URL) that no other rule selects: the spec, whatever its name and wherever else it
 # runs, proves it on Windows there. test_ci_plan walks the specs.
 WINDOWS_SPEC_FOLDER_IMPORTS = (
-    "cli/src/cloud/bridge.ts", "cli/src/core/agents/create.ts", "cli/src/core/agents/heldLaunches.ts",
+    "cli/src/agentClient/ensure.ts", "cli/src/cloud/bridge.ts",
+    "cli/src/config/localPath.ts", "cli/src/core/agents/create.ts", "cli/src/core/agents/heldLaunches.ts",
     "cli/src/dsh/preparation.ts", "cli/src/dsh/shell.ts", "cli/src/harnessd/platform.ts", "cli/src/localWsServer.ts",
     "cli/src/testing/fakePid.ts", "cli/src/testing/sourceFiles.ts",
     *(f"cli/src/engines/{name}.ts" for name in ("claude/lists", "codex/hookContract", "commandcode/contract",
-                                                 "copilot/contract", "hooks", "kit/homeAdoption", "kit/nativeEvidence",
+                                                 "copilot/contract", "hooks", "kit/nativeEvidence",
                                                  "kit/nativeHookFiles", "kit/notifyHooks", "nativeHooks",
                                                  "nativeLaunch", "providerMoves")),
-    *(f"cli/src/lib/{name}.ts" for name in ("agentCreationReceipt", "autonomous-device/resultJournal",
-                                             "codexRateLimits", "connectors/agents", "connectors/bridge",
+    *(f"cli/src/lib/{name}.ts" for name in ("accountHome", "agentCreationReceipt", "autonomous-device/resultJournal",
+                                             "binaryOnPath", "codexRateLimits", "connectors/agents", "connectors/bridge",
                                              "connectors/mcpShimSource", "connectors/store", "daemonEndpoint",
                                              "daemonRecord", "daemonSpawnLock", "engineAccount", "guestAccounts",
-                                             "hookAuth", "localSocket", "localTransport", "log", "nativePaneHold",
+                                             "guestRunner", "handoffAuthority", "hookAuth", "localSocket", "localTransport", "log", "nativePaneHold",
                                              "oneshot", "peerAccount", "processLiveness", "processSignals",
                                              "processTable", "publishedGridConfig", "registry", "runtimeInstall",
                                              "selfUpdate", "sessionSearch/externals/support", "signOut",
@@ -238,11 +276,12 @@ DEVICE_APP_BUILDS = {"device-app-e2e": DEVICE_APP_PACKAGES, "device-app-desktop"
 # linux-e2e: a CLI e2e file the PR adds or modifies, but those another job runs: windows-e2e the dial and the apps'
 # sessions on it on Windows, diskfull.e2e.ts needs macOS, the dial app eval's iTerm2 file needs macOS (iTerm2 is a Mac
 # app; the tester runs it, docs/plans/2026-11-22-dial-eval-iterm2-design.md), so does Rex's (the Rex Server app is a Mac
-# app; docs/specs/2026-11-25-dial-rex.md), the agent browser's Podman file runs by hand (about 50 minutes), and
-# dial-hosts the files that need the hosts installed (cli/e2e/harness/dialHosts.ts's DIAL_HOST_FILES, which the CI
-# config leaves out).
+# app; docs/specs/2026-11-25-dial-rex.md), the agent browser's Podman file runs by hand (about 50 minutes), Codex hook
+# trust runs real Codex in a container, weekly and by hand (codex-hook-trust.yml), and dial-hosts the files that need
+# the hosts installed (cli/e2e/harness/dialHosts.ts's DIAL_HOST_FILES, which the CI config leaves out).
 LINUX_E2E_NEVER = {"cli/e2e/dialWindows.e2e.ts", "cli/e2e/dialWindowsAppSessions.e2e.ts", "cli/e2e/diskfull.e2e.ts",
-                   "cli/e2e/dialAppEvalIterm.e2e.ts", "cli/e2e/dialRex.e2e.ts", "cli/e2e/agentBrowserPodman.e2e.ts"}
+                   "cli/e2e/dialAppEvalIterm.e2e.ts", "cli/e2e/dialRex.e2e.ts", "cli/e2e/agentBrowserPodman.e2e.ts",
+                   "cli/e2e/codexHookTrust.e2e.ts"}
 # What every e2e file runs on but none tests itself: the jobs' setup action (its real backend, which dial-hosts does not
 # ask for), the harness, Vitest's e2e configs and the timing hints. A change to one runs linux-e2e's canary, a short file
 # (two daemons on the real backend, one case) beside the PR's own; the canary's own deletion runs it, so that PR fails.
@@ -275,8 +314,9 @@ LINUX_E2E_HOOK_WAIT_PATHS = ("cli/src/lib/registry.ts", "cli/src/engines/transcr
 # (its homes and the recorded app), the harness's loop that runs the plugin and its dial stream, Orca's fake CLI and
 # terminal-host stand-in, and InOrca; for every app, the rest of the harness the driver runs (its desk, dial, backend,
 # mod inbox, scheme apps and ChatGPT's Codex CLI; iTerm2's tmux and herdr with the recording wrapper and the herdr-only
-# process table: test_ci_plan walks the imports), and the clip its dial sends for the voice gate to hear. A change to
-# one runs them beside the PR's own files; its deletion too, as the Orca paths' does.
+# process table: test_ci_plan walks the imports), the clip its dial sends for the voice gate to hear, and whether
+# Clarify is on (cli/src/cable/noticeRules.ts), which the adapters read for a card's buttons. A change to one runs them
+# beside the PR's own files; its deletion too, as the Orca paths' does.
 LINUX_E2E_APP_EVAL_FILES = ("cli/e2e/dialAppEvalClaude.e2e.ts", "cli/e2e/dialAppEvalChatgpt.e2e.ts",
                             "cli/e2e/dialAppEvalVscode.e2e.ts", "cli/e2e/dialAppEvalCursor.e2e.ts",
                             "cli/e2e/dialAppEvalOrca.e2e.ts", "cli/e2e/dialAppEvalHeldOut.e2e.ts")
@@ -287,7 +327,7 @@ LINUX_E2E_APP_EVAL_PATHS = ("cli/src/cable/hosts/", "cli/src/testing/dialAppEval
                             "cli/src/cable/vscodeExtensionSetup.ts", "cli/src/engines/cursor/",
                             "cli/src/core/engines/cursorDiscovery.ts", "plugins/harness-device-orca/src/",
                             "cli/src/devices/orcaHomes.ts", "cli/src/testing/recordedOrca.ts",
-                            "cli/src/cable/__fixtures__/heardClip.ts",
+                            "cli/src/cable/__fixtures__/heardClip.ts", "cli/src/cable/noticeRules.ts",
                             *(f"cli/e2e/harness/{name}.ts" for name in ("vscodeWindow", "outsideAgent", "codexOutside",
                                                                          "cursorOutside", "editorWindow", "fakeOrca",
                                                                          "inOrca", "orcaHost", "pluginDial",
@@ -296,6 +336,59 @@ LINUX_E2E_APP_EVAL_PATHS = ("cli/src/cable/hosts/", "cli/src/testing/dialAppEval
                                                                          "herdrServer", "dialHosts", "ownTmux",
                                                                          "runLog")),
                             *LINUX_E2E_APP_EVAL_FILES)
+# The dial's cards, their Needs you rows and their counts (#4845): the notices, kept and closed in
+# cli/src/cable/notices.ts, and the devices process that rings, counts and draws them decide what deviceNotify and
+# dialNeeds assert, and dialUsage's --list and --done output, the waiting cards it counts, the limit on a second notice
+# and the tiers of the turn ends it counts. So do the line each of the three rings and its limits
+# (cli/src/lib/dialNotice.ts), the `notify` command's `shown <id>`, `--list` and `--done` that each reads
+# (cli/src/devices/notice.ts), and the cards kept through a restart (cli/src/cable/noticeFile.ts): each file restarts
+# with a card pending, dialUsage to count it no second time. So do the Notifications setting read from dial-notify.json
+# (cli/src/cable/notifyMode.ts): deviceNotify writes {"mode":"you"} and asserts the tile and drawer, and every other
+# case of the three runs in its default 'full', in which dialUsage asserts an alert turn end; and the listener that
+# carries the `notify` command, its --list and its --done (cli/src/services/devicesListener.ts), which all three run,
+# with the command's way there: `harness device` that runs it (cli/src/deviceClaude/command.ts) and the listener's
+# client side and path it asks through (cli/src/devices/listenerClient.ts, listenerPath.ts). A change to one runs them
+# beside the PR's own files; its deletion too, as the Orca paths' does.
+LINUX_E2E_DIAL_CARD_FILES = ("cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts")
+LINUX_E2E_DIAL_CARD_PATHS = ("cli/src/cable/notices.ts", "cli/src/services/devices.ts", "cli/src/lib/dialNotice.ts",
+                             "cli/src/devices/notice.ts", "cli/src/cable/noticeFile.ts", "cli/src/cable/notifyMode.ts",
+                             "cli/src/services/devicesListener.ts", "cli/src/deviceClaude/command.ts",
+                             "cli/src/devices/listenerClient.ts", "cli/src/devices/listenerPath.ts")
+# The rows of a dial that says `needs`, drawn by cli/src/cable/needs.ts, the words its Voice and Clarify send the agent
+# with the card quoted (cli/src/cable/noticeReply.ts), the send that answers that card alone or refuses
+# (cli/src/cable/replySends.ts) and whether Clarify is on (cli/src/cable/noticeRules.ts): dialNeeds alone plugs one in
+# and answers a card.
+LINUX_E2E_DIAL_NEEDS_FILES = ("cli/e2e/dialNeeds.e2e.ts",)
+LINUX_E2E_DIAL_NEEDS_PATHS = ("cli/src/cable/needs.ts", "cli/src/cable/noticeReply.ts", "cli/src/cable/replySends.ts",
+                              "cli/src/cable/noticeRules.ts")
+# The dial's usage counts: the devices count the day into dial-usage.json through cli/src/cable/dialUsage.ts and
+# cli/src/cable/dialUsageFile.ts, and dialUsage alone asserts those counts.
+LINUX_E2E_DIAL_USAGE_FILES = ("cli/e2e/dialUsage.e2e.ts",)
+LINUX_E2E_DIAL_USAGE_PATHS = ("cli/src/cable/dialUsage.ts", "cli/src/cable/dialUsageFile.ts")
+# The second look when a turn stops (docs/plans/2026-11-26-needs-you-right-design.md, Part 5): the devices process
+# decides it (cli/src/services/devices.ts), and deviceStopLook asserts it; dialUsage, which counts a yes of it, runs for
+# that file already as a card file. The Stop hook deviceStopLook runs is `harness device claude stop` and `codex stop`
+# (cli/src/deviceClaude/stop.ts, run by cli/src/deviceClaude/command.ts), whose line for a yes (stopOutput) it expects;
+# its report reaches the devices through the listener's client side and path (cli/src/devices/listenerClient.ts,
+# listenerPath.ts) and its nudge (cli/src/services/devicesListener.ts); and the hosts hold an outside session's stop for
+# that report and a yes's continuation until it ends (cli/src/cable/hosts/observed.ts, which runs the dial app eval's
+# files too, as the hosts' folder), which deviceStopLook times by their constants and whose missed report it reads in
+# the log.
+LINUX_E2E_DIAL_STOP_LOOK_FILES = ("cli/e2e/deviceStopLook.e2e.ts",)
+LINUX_E2E_DIAL_STOP_LOOK_PATHS = ("cli/src/services/devices.ts", "cli/src/services/devicesListener.ts",
+                                  "cli/src/deviceClaude/stop.ts", "cli/src/cable/hosts/observed.ts",
+                                  "cli/src/deviceClaude/command.ts", "cli/src/devices/listenerClient.ts",
+                                  "cli/src/devices/listenerPath.ts")
+# The Notifications setting from the menu-bar app: hardwareWatch sends `harness hardware watch`
+# (cli/src/devices/client.ts, which reads the mode line and prints the setting back) a mode, which reaches the devices
+# through the listener's client side and path (cli/src/devices/listenerClient.ts, listenerPath.ts) and its notify
+# (cli/src/services/devicesListener.ts). It asserts the exact dial-notify.json the setting writes
+# (cli/src/cable/notifyMode.ts), and that a finished turn ends silent under Needs you and alert under All again, as the
+# devices process (cli/src/services/devices.ts) keeps the setting, says it to the watch and lowers a turn's end by it.
+LINUX_E2E_HARDWARE_WATCH_FILES = ("cli/e2e/hardwareWatch.e2e.ts",)
+LINUX_E2E_HARDWARE_WATCH_PATHS = ("cli/src/cable/notifyMode.ts", "cli/src/services/devicesListener.ts",
+                                  "cli/src/services/devices.ts", "cli/src/devices/client.ts",
+                                  "cli/src/devices/listenerClient.ts", "cli/src/devices/listenerPath.ts")
 DIAL_HOST_FILES = ("cli/e2e/dialHost*.e2e.ts", "cli/e2e/deviceHerdr.e2e.ts")
 # dial-hosts: those files, the code they run and the job's own definition. The daemon runs every host adapter from its
 # bundle, and the adapters share their folder's code (observed.ts finds the hosts): the whole folder, and what it and the
@@ -303,7 +396,8 @@ DIAL_HOST_FILES = ("cli/e2e/dialHost*.e2e.ts", "cli/e2e/deviceHerdr.e2e.ts")
 # test_ci_plan walks the imports.
 DIAL_HOST_PATHS = (
     "cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.dialHosts.config.ts", "cli/src/cable/hosts/",
-    "cli/src/testing/dialCarousel.ts", *(f"cli/src/cable/{name}.ts" for name in ("cableFrame", "portAccess", "roundGlyphs")),
+    "cli/src/testing/dialCarousel.ts",
+    *(f"cli/src/cable/{name}.ts" for name in ("cableFrame", "noticeRules", "portAccess", "roundGlyphs")),
     "cli/src/cable/__fixtures__/heardClip.ts",
     *(f"cli/e2e/harness/{name}.ts" for name in ("desk", "fakeBackend", "fakeDial", "fakeOrca", "herdrServer", "inOrca",
                                                  "kittyWindow", "modInbox", "orcaHost", "outsideAgent", "runLog", "swayDesk",
@@ -319,6 +413,19 @@ LINUX_E2E_RUNNERS = 4
 LINUX_E2E_FILES_MAX = 40
 LINUX_E2E_RUNNER_MS = 600_000
 LINUX_E2E_FULL_SHARDS = 10
+
+# website/scripts/listings.spec.ts checks the files directories list Harness from: the root's server.json (the Official
+# MCP Registry; agents-site.spec.ts reads its npm name too), glama.json and the two marketplaces, and from the plugin
+# both name (their `source`) its Cursor, Claude Code and Codex manifests, its two MCP server files, the logo Cursor's
+# manifest names and its skill; it also holds the bundle's tools to the CLI's MCP server and Glama's image to its
+# Dockerfile. agents-site.spec.ts reads the CLI's verbs and checks that the repository pages the agents page links to
+# exist. A root file's name has no folder and the rest are joined from parts: the scan sees none.
+LISTING_FILES = ("server.json", "glama.json", ".claude-plugin/marketplace.json", ".cursor-plugin/marketplace.json",
+                 *(f"plugins/harness/{name}" for name in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json",
+                                                          ".cursor-plugin/plugin.json", ".mcp.json", "mcp.json",
+                                                          "assets/logo.svg", "skills/harness/SKILL.md")),
+                 "cli/src/agentClient/mcp.ts", "cli/docker/harness-mcp/Dockerfile", "cli/src/cli.ts", "README.md",
+                 "cli/README.md", "docs/design/2026-10-11-agent-client.md")
 
 # Reuse after Update branch. Reusing an earlier result needs every file a suite may read outside its own directory,
 # because main's commits were never tested together with this PR: these sets are broad on purpose, as the scan misses a
@@ -339,14 +446,23 @@ DEPENDS = {
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
-    "daemons": ("backend/src/lib/daemonRoster.g.ts", "companions/src/companion/", "desktop/assets/daemon-art/",
-                "desktop/lib/daemons/illustrated_alignment.g.dart", "desktop/lib/daemons/plates.g.dart",
+    # daemons/e2e/client.mjs and its test load their packages from cli/ (a path built from parts); daemons-checks
+    # installs them with npm ci in cli/, which reads its package files and any cli/.npmrc, and client.mjs loads
+    # cli/src/testing/localDaemon.ts with tsx (#4996): all of cli/, as for the companions and pty, which install there.
+    "daemons": ("backend/src/lib/daemonRoster.g.ts", "cli/", "companions/src/companion/",
+                "desktop/assets/daemon-art/", "desktop/lib/daemons/illustrated_alignment.g.dart",
+                "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
+    # The round's test_upload_flasher.py and the Pro's test_upload_checks.sh and test_flash_checks.sh read the flasher.
     "firmware": ("cli/scripts/", "cli/src/", "daemons/plates/tux.mjs", "daemons/review/traits.html",
-                 "daemons/tools/illustrated/daemon_art.py", "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png"),
+                 "daemons/tools/illustrated/daemon_art.py", "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png",
+                 "website/src/app/flash-circle.sh/flash-circle.sh"),
     # Harness Max still builds Pro sources: a Pro change on main reruns a Max PR's Max jobs rather than reusing them.
     # A Pro-only PR runs them only when it changes a file the Max compiles (PR_READS).
     "max": ("devices/harness-pro/",),
+    # Harness Eye builds the Pro's compositor and the dial's cable: a Pro or dial firmware change on main reruns an Eye
+    # PR's jobs. A PR that changes only those runs them when it changes a file the Eye reads (PR_READS).
+    "eye": ("devices/harness-device/firmware/", "devices/harness-pro/"),
     # Its tools also import the web release scripts; its tests see only the sparse inputs.
     "desktop": ci.SOURCE_INPUTS["desktop"] + ("website/scripts/harness-web-assets.mjs", "website/scripts/precompress.mjs"),
     # Its release tests read both release workflows (test_release_workflow.py) and the signing action's inputs
@@ -354,9 +470,9 @@ DEPENDS = {
     # app_list.rs holds its Linux app-list entry to the vectors every writer of it reads.
     "device-app": (".github/actions/windows-signing/action.yml", ".github/workflows/release-desktop.yml",
                    ".github/workflows/release-device.yml", "tests/fixtures/app-list-entry-vectors.json"),
-    "mobile": ("backend/src/types/productHealthContract.ts", "backend/src/types/productUsage.ts", "cli/src/",
-               "daemons/banner.json", "daemons/frames.json", "daemons/plates.json", "daemons/roster.json", "desktop/",
-               "docs/performance/"),
+    "mobile": ("backend/src/lib/desk.ts", "backend/src/routes/desk.ts", "backend/src/types/productHealthContract.ts",
+               "backend/src/types/productUsage.ts", "cli/src/", "daemons/banner.json", "daemons/frames.json",
+               "daemons/plates.json", "daemons/roster.json", "desktop/", "docs/performance/"),
     # pty-checks also runs the CLI's ptyhost contract, which imports CLI code.
     # os-checks reads the CLI's dial ids (cli/src/cable/serial.ts), its version and the TUI it packages;
     # term/ by hand: the update fixture copies `git ls-files -- tui term`, which the scan cannot see.
@@ -371,20 +487,21 @@ DEPENDS = {
     # THIRD_PARTY_NOTICES.md: tui/src/main.rs includes ../THIRD_PARTY_NOTICES.md, which names a root file too.
     "tui": ("THIRD_PARTY_NOTICES.md", "cli/package.json", "os/network.py", "os/onboarding.py", "os/root/usr/bin/hn",
             "tests/fixtures/shared-pane-layouts.json"),
-    # device-install.spec.ts holds the one-line installer's app-list entry to the vectors.
+    # device-install.spec.ts holds the one-line installer's app-list entry to the vectors. LISTING_FILES: above.
     "website": ("backend/src/", "cli/packages/harness-mcp/", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/lib/newCommand.ts",
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
                 "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
-                "tests/fixtures/app-list-entry-vectors.json"),
+                "tests/fixtures/app-list-entry-vectors.json", *LISTING_FILES),
 }
 # An end-to-end suite reads what the unit suites of the code it runs read, and all of that code: windows.yml builds the
-# PTY host, the serial bridge and the TUI, and runs the CLI's specs, the dial plugins' and the website's flasher; the
-# Device jobs run the app, Desktop's install of it and the website's one-line installer. linux-e2e and dial-hosts run the
-# CLI's e2e files on its build, which inlines the dial plugins and Claude Code's marketplace; linux-e2e also starts the
-# real backend.
+# PTY host (with the terminal vendored in tui/vendor/) and the serial bridge, and runs the CLI's specs, the dial
+# plugins' and the website's flasher; the Device jobs run the app, Desktop's install of it and the website's one-line
+# installer. linux-e2e and dial-hosts run the CLI's e2e files on its build, which inlines the dial plugins and Claude
+# Code's marketplace; linux-e2e also starts the real backend.
 DEPENDS.update({
-    "windows-e2e": DEPENDS["cli"] + DEPENDS["pty"] + DEPENDS["tui"] + (
-        "cli/", "tests/", "plugins/", ".claude-plugin/marketplace.json", "pty/", "serial/", "term/", "tui/", "website/"),
+    "windows-e2e": DEPENDS["cli"] + DEPENDS["pty"] + (
+        "cli/", "tests/", "plugins/", ".claude-plugin/marketplace.json", "pty/", "serial/", "term/", "tui/vendor/",
+        "website/"),
     # device-app/src-tauri/: dialAppFilterOnDial.e2e.ts starts the Device app's debug build (with a dial, by hand).
     # .github/actions/, in both: their setup action's folder (a shared input), where the scan also places the action's
     # `../backend`.
@@ -414,68 +531,129 @@ PR_READS = {
                 "cli/src/lib/dialUsageContract.ts", "daemons/frames.json",
                 "desktop/lib/measurement/", "mobile/lib/measurement/",
                 "provider/reference-provider/", "tests/fixtures/"),
+    # engine_identity.dart: engineLabs.spec.ts holds the CLI's engine labels and labs to the Desktop's (#5214).
     # cli/scripts/connector-assets.mjs, which a spec imports, names the connector icons' desktop and phone copies it writes.
     # store/: the dsh specs read its agents, viewers and starter (the scan skips them: paths outside every component).
     # focus_faces.c: roundGlyphs.spec.ts holds the daemon's copy of the dial's glyph table to the firmware's.
     # version.txt: the e2e fake dial greets with the round firmware's version (fakeDial.spec.ts).
     # devices/harness-pro/firmware/: proSim.ts hands the whole folder to pro_sim.sh, and a Pro or Max change that breaks
     # the Pro sim must run the dial app eval's tier A in cli-tests.
+    # scripts/ci-plan.py: cli/src/testing/windowsRunnerSpecs.ts reads its WINDOWS_SPECS, which CLI specs check.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
             "cli/e2e/harness/", "desktop/assets/connector-icons/",
             "desktop/lib/connectors/connector_icons.dart", "desktop/lib/measurement/product_health_contract.dart",
+            "desktop/lib/widgets/engine_identity.dart",
             "desktop/test/viewer/deviceAck.vectors.json", "desktop/test/viewer/deviceHistory.vectors.json",
             "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
             "devices/harness-pro/firmware/", "docs/contracts/", "mobile/assets/connector-icons/",
             "mobile/lib/phone/connector_icons.dart", "mobile/test/viewer/deviceAck.vectors.json",
             "mobile/test/viewer/deviceHistory.vectors.json",
-            "pty/", "store/", "tui/"),
+            "pty/", "scripts/ci-plan.py", "store/", "tui/"),
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
-    "daemons": ("backend/src/lib/daemonRoster.g.ts", "companions/src/companion/plates/",
-                "companions/src/companion/roster.g.ts", "desktop/assets/daemon-art/",
+    # daemons/e2e/client.mjs and its test load their packages from cli/ (a path built from parts); daemons-checks
+    # installs them, and client.mjs loads cli/src/testing/localDaemon.ts with tsx (#4996): the cli/src/ files here are
+    # the helper and every file it loads. test_ci_plan's test_every_file_the_daemon_helper_loads_selects_daemons
+    # follows its imports and fails on one missing here, or on one listed it no longer loads.
+    "daemons": ("backend/src/lib/daemonRoster.g.ts", "cli/package-lock.json", "cli/package.json",
+                "cli/src/config/env.ts", "cli/src/config/envFields.ts", "cli/src/config/harnessHome.ts",
+                "cli/src/config/loadEnv.ts", "cli/src/config/localPath.ts", "cli/src/config/terminalConfig.ts",
+                "cli/src/config/testIsolation.ts",
+                "cli/src/engines/kit/pane.ts", "cli/src/engines/openclaw/contract.ts", "cli/src/lib/accountHome.ts",
+                "cli/src/lib/authSession.ts",
+                "cli/src/lib/computerIdentity.ts", "cli/src/lib/daemonRecord.ts", "cli/src/lib/daemonState.ts",
+                "cli/src/lib/deleteSecretFile.ts", "cli/src/lib/hookAuth.ts", "cli/src/lib/localCredential.ts",
+                "cli/src/lib/localSocket.ts", "cli/src/lib/localTransport.ts", "cli/src/lib/log.ts",
+                "cli/src/lib/offThreadExec.ts", "cli/src/lib/ownProcess.ts", "cli/src/lib/patientExec.ts",
+                "cli/src/lib/processProof.ts", "cli/src/lib/ptyHost/client.ts", "cli/src/lib/ptyHost/instance.ts",
+                "cli/src/lib/ptyHost/launch.ts", "cli/src/lib/ptyHost/protocol.ts", "cli/src/lib/removePath.ts",
+                "cli/src/lib/secureState.ts", "cli/src/lib/terminalEnvironment.ts", "cli/src/lib/unreachable.ts",
+                "cli/src/lib/windows/daemonPipe.ts", "cli/src/lib/windows/installedHost.ts",
+                "cli/src/lib/windows/pipeAuth.ts", "cli/src/lib/windows/pipeClient.ts",
+                "cli/src/lib/windows/processTable.ts",
+                "cli/src/testing/localDaemon.ts", "cli/src/testing/socketPathRoom.ts",
+                "companions/src/companion/plates/", "companions/src/companion/roster.g.ts", "desktop/assets/daemon-art/",
                 "desktop/lib/daemons/illustrated_alignment.g.dart", "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
     # test_touch_ui.py holds the dial's host names and busy fuse to the daemon's (cli/src/cable/hosts/hostDetect.ts,
     # cli/src/services/devices.ts REMIND_MS). The Pro's run.sh checks main/pod/app_icons.c against every file in
     # .github/assets/apps (gen_app_icons.py --check, test_app_icons.py); .github/ already reruns every suite on reuse.
+    # The round's test_upload_flasher.py and the Pro's test_upload_checks.sh and test_flash_checks.sh read the flasher
+    # through ../ paths and upload-flasher.sh's FLASHER, which the cross-read scan cannot see.
     "firmware": (".github/assets/apps/", "cli/src/cable/hosts/hostDetect.ts", "cli/src/services/devices.ts",
                  "daemons/plates/tux.mjs", "daemons/review/traits.html", "daemons/tools/illustrated/daemon_art.py",
-                 "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png"),
-    # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt, test/run.sh and
-    # test/golden.sh); test_ci_plan's test_every_pro_file_the_max_builds_read_selects_max fails on one missing here.
+                 "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png",
+                 "website/src/app/flash-circle.sh/flash-circle.sh"),
+    # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt,
+    # bootloader_components/wdt_pc/CMakeLists.txt, test/run.sh and test/golden.sh; the bootloader compiles the Pro's
+    # wdt_pc.c, Talk the Pro's voice files, and the update the Pro's fw_update.c with its test_fw_update.c, on the host
+    # over the Pro's host_esp stubs). test_ci_plan's test_every_pro_file_the_max_builds_read_selects_max
+    # fails on one missing here.
     # By hand, as that scan cannot see them: the Pro's patched USB-Serial-JTAG driver, which the Max's top-level
     # CMakeLists.txt builds instead of IDF's (EXTRA_COMPONENT_DIRS), and gen_app_icons.py, which test_max_icons.py runs
     # with --max --check against main/app/max_app_icons.c and the art in .github/assets/apps, as the Pro's run.sh does.
     "max": (".github/assets/apps/",) + tuple(f"devices/harness-pro/firmware/{path}" for path in (
-        "components/esp_driver_usb_serial_jtag/",
+        "bootloader_components/wdt_pc/wdt_pc.c", "components/esp_driver_usb_serial_jtag/",
         "fonts/Inter-Bold.ttf", "fonts/Inter-Regular.ttf", "fonts/Inter-SemiBold.ttf", "fonts/JetBrainsMono-Medium.ttf",
-        "fonts/LiberationSans-Regular.ttf", "main/app/pro_voice.h", "main/board/board.h",
-        "main/cable/cable_features.c", "main/cable/cable_features.h", "main/cable/cable_frame.c",
-        "main/cable/cable_frame.h", "main/cable/cable_json_guard.c", "main/cable/cable_json_guard.h",
+        "fonts/LiberationSans-Regular.ttf", "main/app/pod_glue.h", "main/app/pro_app.h", "main/app/pro_voice.h",
+        "main/audio/audio_capture.h", "main/audio/beep_tone.c", "main/audio/beep_tone.h", "main/audio/pro_recorder.c",
+        "main/audio/pro_recorder.h", "main/audio/pro_voice.c", "main/audio/voice_buffer.c", "main/audio/voice_buffer.h",
+        "main/board/board.h", "main/board/power.h", "main/cable/cable_features.c", "main/cable/cable_features.h",
+        "main/cable/cable_frame.c", "main/cable/cable_frame.h", "main/cable/cable_json_guard.c",
+        "main/cable/cable_json_guard.h",
         "main/cable/cable_link.c", "main/cable/cable_link.h", "main/cable/cable_machines.c",
         "main/cable/cable_machines.h", "main/cable/cable_scroll.c", "main/cable/cable_scroll.h",
         "main/cable/cable_types.h", "main/cable/hello_pace.c", "main/cable/hello_pace.h", "main/cable/pro_cable.c",
         "main/cable/pro_cable.h", "main/display/display_fallbacks.inc", "main/display/pro_canvas.c",
         "main/display/pro_canvas.h", "main/display/pro_display.h", "main/display/pro_font_type.h",
-        "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/terminal.c", "main/display/terminal.h",
+        "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/scroll.h", "main/display/terminal.c",
+        "main/display/terminal.h",
         "main/pod/engine_logos.c", "main/pod/engine_logos.h", "main/pod/needs.c", "main/pod/needs.h", "main/pod/pets.c",
-        "main/pod/pets.h", "main/pod/pets_ask.c", "main/pod/pets_codex.c", "main/pod/pod_draw.c", "main/pod/pod_draw.h",
-        "main/pod/pod_mem.h", "main/pod/pod_model.c", "main/pod/pod_model.h", "main/pod/pod_nav.h",
-        "main/pod/pod_pet.c", "main/pod/pod_pet.h", "main/pod/pod_shared.c", "main/pod/pod_time.c",
-        "main/pod/pod_time.h", "main/pod/pod_types.h", "main/pod/pod_view.h", "main/pod/pod_view_shared.h",
+        "main/pod/pets.h", "main/pod/pets_ask.c", "main/pod/pets_codex.c", "main/pod/pets_xmas.c", "main/pod/pod_apps.c",
+        "main/pod/pod_apps.h", "main/pod/pod_card.c", "main/pod/pod_card.h",
+        "main/pod/pod_draw.c", "main/pod/pod_draw.h", "main/pod/pod_mem.h", "main/pod/pod_model.c",
+        "main/pod/pod_model.h", "main/pod/pod_nav.h", "main/pod/pod_pet.c", "main/pod/pod_pet.h",
+        "main/pod/pod_shared.c", "main/pod/pod_time.c", "main/pod/pod_time.h", "main/pod/pod_types.h",
+        "main/pod/pod_view.h", "main/pod/pod_view_shared.h",
         "main/pro_app_api.h",
         "main/sys/config_store.c", "main/sys/config_store.h", "main/sys/crash_record.c", "main/sys/crash_record.h",
         "main/sys/device_mac.c", "main/sys/device_mac.h", "main/sys/fw_update.c", "main/sys/fw_update.h",
-        "main/sys/last_words.c", "main/sys/last_words.h", "main/sys/wdt_pc.h", "main/task_stacks.h",
-        "scripts/gen_app_icons.py", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h", "test/host_esp/esp_err.h",
-        "test/host_esp/esp_log.h")),
+        "main/sys/last_words.c", "main/sys/last_words.h", "main/sys/ram_telemetry.c", "main/sys/ram_telemetry.h",
+        "main/sys/wdt_pc.h", "main/task_stacks.h",
+        "scripts/gen_app_icons.py", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h",
+        "test/host_esp/esp_app_desc.h", "test/host_esp/esp_app_format.h", "test/host_esp/esp_attr.h",
+        "test/host_esp/esp_err.h", "test/host_esp/esp_log.h", "test/host_esp/esp_ota_ops.h",
+        "test/host_esp/esp_partition.h", "test/host_esp/esp_random.h", "test/host_esp/esp_system.h",
+        "test/host_esp/esp_timer.h", "test/host_esp/freertos/FreeRTOS.h", "test/host_esp/freertos/task.h",
+        "test/host_esp/hal/efuse_hal.h", "test/host_esp/mbedtls/sha256.h", "test/test_fw_update.c")),
+    # The Pro and dial files the Eye's builds compile, include or bake fonts with (main/CMakeLists.txt, test/run.sh,
+    # test/golden.sh and test/eye_render.sh, over every source under its main/ and test/: they compile them by a glob).
+    # On the host they build over the Pro's host_esp stubs, and run.sh checks the dial's cable vectors and frame test.
+    # test_ci_plan's test_every_shared_file_the_eye_builds_read_selects_eye fails on one missing here.
+    "eye": tuple(f"devices/harness-device/firmware/{path}" for path in (
+        "main/cable_frame.c", "main/cable_frame.h", "main/cable_json_guard.c", "main/cable_json_guard.h",
+        "main/hello_pace.c", "main/hello_pace.h", "scripts/gen_cable_vectors.py", "test/test_cable_frame.c",
+        "test/vectors/cable_frame.txt")) + tuple(f"devices/harness-pro/firmware/{path}" for path in (
+        "fonts/Inter-Bold.ttf", "fonts/Inter-Regular.ttf", "fonts/Inter-SemiBold.ttf", "fonts/JetBrainsMono-Medium.ttf",
+        "fonts/LiberationSans-Regular.ttf", "main/display/display_fallbacks.inc", "main/display/pro_canvas.c",
+        "main/display/pro_canvas.h", "main/display/pro_display.h", "main/display/pro_font_type.h",
+        "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/terminal.c", "main/display/terminal.h",
+        "main/pod/engine_logos.h", "main/pod/pod_draw.c", "main/pod/pod_draw.h", "main/pod/pod_mem.h",
+        "main/pod/pod_types.h", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h", "test/host_esp/driver/i2s_std.h",
+        "test/host_esp/esp_app_desc.h", "test/host_esp/esp_attr.h", "test/host_esp/esp_err.h",
+        "test/host_esp/esp_heap_caps.h", "test/host_esp/esp_log.h", "test/host_esp/esp_random.h",
+        "test/host_esp/esp_task_wdt.h", "test/host_esp/esp_timer.h", "test/host_esp/freertos/FreeRTOS.h",
+        "test/host_esp/freertos/semphr.h",
+        "test/host_esp/freertos/task.h", "test/host_esp/mbedtls/sha256.h", "test/host_esp/sdkconfig.h")),
     # Its tests run in a sparse checkout (ci.SOURCE_INPUTS["desktop"]) and read these from it. By hand: the phone's P2P and
     # E2EE files test/p2p/mobile_parity_test.dart compares (its paths are built), the phone's lockfile, store/ (its
     # agents, branding and hands-on list) and docs/images/ (the Store's example images store_discover_test.dart opens);
     # the scan skips a path outside every component. Its tools also import the web release scripts.
     "desktop": ("backend/src/lib/communityContract.ts", "backend/src/lib/hubMetricsContract.ts", "cli/src/engines/",
+                # The agent browser's fix commands, shared with the CLI (#5080).
+                "cli/src/agentClient/__fixtures__/browser-fix-vectors.json",
                 "cli/src/lib/__fixtures__/github-repository-vectors.json", "cli/src/lib/e2ee/applicationFrames.ts",
                 "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineInstall.ts", "cli/src/lib/engineLaunch.ts",
                 "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts", "cli/src/lib/viewerFrames.ts",
@@ -502,12 +680,14 @@ PR_READS = {
     # The desktop files the phone's tests read: the words and helpers its tests compare; a desktop-only change to one once
     # failed only in a batch, two batches later (River, 2026-11-03). test_ci_plan's
     # test_every_desktop_file_the_phone_tests_read_selects_mobile scans mobile/test and fails on one missing here.
-    "mobile": ("backend/src/types/productHealthContract.ts", "backend/src/types/productUsage.ts", "cli/src/engines/",
+    # desk_write_bound_test.dart reads the desk write route's bounds and Desktop's copy of them.
+    "mobile": ("backend/src/lib/desk.ts", "backend/src/routes/desk.ts", "backend/src/types/productHealthContract.ts",
+               "backend/src/types/productUsage.ts", "cli/src/core/api.ts", "cli/src/engines/",
                "cli/src/lib/e2ee/applicationFrames.ts", "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineLaunch.ts",
                "cli/src/lib/productUsageSignals.ts", "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts",
                "cli/src/lib/viewerFrames.ts", "cli/src/messages/wire.ts", "cli/src/sharing/protocol.ts",
                "daemons/banner.json", "daemons/frames.json", "daemons/plates.json", "daemons/roster.json",
-               "desktop/lib/widgets/engine_identity.dart",
+               "desktop/lib/state/desk_sync.dart", "desktop/lib/widgets/engine_identity.dart",
                "docs/performance/"),
     # pty-checks also runs the CLI's ptyhost contract, which imports CLI code.
     # os-checks reads the CLI's dial ids (cli/src/cable/serial.ts), its version and the TUI it packages;
@@ -521,10 +701,13 @@ PR_READS = {
             "tests/fixtures/shared-pane-layouts.json"),
     # device-install.spec.ts holds the one-line installer's app-list entry to the vectors.
     # backend/src/lib/: its Hub contract specs import the backend's contract modules, named without an extension.
+    # LISTING_FILES: what listings.spec.ts and agents-site.spec.ts read or check from outside website/ (above).
     "website": ("backend/src/lib/", "cli/packages/harness-mcp/", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/lib/newCommand.ts",
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
                 "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
-                "tests/fixtures/app-list-entry-vectors.json"),
+                "tests/fixtures/app-list-entry-vectors.json", *LISTING_FILES),
+    # windows.yml loads ci-plan.py, and with it local-checks.py, for its spec list: x64 alone, neither is Windows-only.
+    "windows-e2e": tuple(sorted(PLANNER_FILES)),
 }
 # Folders inside a suite's own component that its PR jobs never read: the CLI's typecheck and unit
 # tests cover src/ (end to end runs elsewhere). backend/integration is read: backend-integration runs it.
@@ -569,10 +752,10 @@ NOT_READS = {
     "website/src/app/download/page.spec.tsx": ("test data: text the page must not show", {"desktop/"}),
     "website/src/app/hub/publish/page.spec.tsx": ("test data: a file in an upload", {"docs/"}),
 }
-# Inputs every suite shares: a change here reruns everything, and a PR that changes them
-# never reuses (PR CI runs the PR's own planner and workflow; the merge helper is in scripts/).
+# Inputs every suite shares (shared()): what runs every suite, and the rest of these folders, which keep their own
+# selection: the planner's scripts, scripts/tests/ and GitHub's other settings. A change on main reruns everything after
+# Update branch, and a PR that changes one never reuses (PR CI runs the PR's own planner and workflows).
 SHARED_PREFIXES = (".github/", "scripts/")
-SHARED_FILES = {"Makefile", ".gitattributes", ".gitignore", ".gitmodules"}
 LOCKS_AND_TOOLCHAINS = {
     "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "pnpm-workspace.yaml", "bun.lockb",
     "bun.lock", "Cargo.lock", "pubspec.lock", "go.sum", "go.mod", "go.work", "go.work.sum", "uv.lock", "poetry.lock",
@@ -602,10 +785,8 @@ def owners(path):
 
 
 def windows_docs(path):
-    """Docs and images in windows-e2e's folders: nothing windows.yml builds or runs reads them, but the notices the TUI
-    compiles in (tui/src/main.rs)."""
-    return (path.endswith((".md", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"))
-            and path != "tui/THIRD_PARTY_NOTICES.md")
+    """Docs and images in windows-e2e's folders: nothing windows.yml builds or runs reads them."""
+    return path.endswith((".md", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"))
 
 
 def windows_only(path):
@@ -625,13 +806,13 @@ def windows_only(path):
 
 def windows_e2e(path):
     """What windows-e2e tests: Windows-only code, cross-platform code with win32 branches that broke only on Windows
-    (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the TUI and the flasher windows.yml
-    runs, its specs with the modules they test, what its specs in cli/src/lib/windows/ run from outside it, the inbox
-    follower its install check runs, what starts an engine's command, the Store's pipe test with what it imports,
+    (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the flasher windows.yml runs, its
+    specs with the modules they test, what its specs in cli/src/lib/windows/ run from outside it, the inbox follower
+    its install check runs, what starts an engine's command, the Store's pipe test with what it imports,
     and the dial desk bundle dialWindowsTools.e2e.ts builds and runs, with the harness and the testing helpers it and
     windows.yml's e2e config run."""
     return windows_only(path) or not windows_docs(path) and (
-        path.startswith(("cli/src/lib/windows/", "cli/src/devices/", "cli/src/cable/", "cli/hook/", "tui/",
+        path.startswith(("cli/src/lib/windows/", "cli/src/devices/", "cli/src/cable/", "cli/hook/",
                          "website/src/app/flash-circle.ps1/", "cli/scripts/windows-dial-e2e/"))
         or re.match(r"plugins/harness-device[^/]*/", path) is not None
         or path in WINDOWS_SPEC_MODULES or path in WINDOWS_E2E_HARNESS_PATHS or path in WINDOWS_STORE_PIPE_PATHS
@@ -672,6 +853,31 @@ def linux_e2e_app_eval_path(path):
     return any(listed(entry, path) for entry in LINUX_E2E_APP_EVAL_PATHS)
 
 
+def linux_e2e_dial_card_path(path):
+    """What linux-e2e runs LINUX_E2E_DIAL_CARD_FILES for."""
+    return path in LINUX_E2E_DIAL_CARD_PATHS
+
+
+def linux_e2e_dial_needs_path(path):
+    """What linux-e2e runs LINUX_E2E_DIAL_NEEDS_FILES for."""
+    return path in LINUX_E2E_DIAL_NEEDS_PATHS
+
+
+def linux_e2e_dial_usage_path(path):
+    """What linux-e2e runs LINUX_E2E_DIAL_USAGE_FILES for."""
+    return path in LINUX_E2E_DIAL_USAGE_PATHS
+
+
+def linux_e2e_dial_stop_look_path(path):
+    """What linux-e2e runs LINUX_E2E_DIAL_STOP_LOOK_FILES for."""
+    return path in LINUX_E2E_DIAL_STOP_LOOK_PATHS
+
+
+def linux_e2e_hardware_watch_path(path):
+    """What linux-e2e runs LINUX_E2E_HARDWARE_WATCH_FILES for."""
+    return path in LINUX_E2E_HARDWARE_WATCH_PATHS
+
+
 def dial_hosts_path(path):
     """What the dial-hosts job runs: its files (a "*" stays within e2e/, as Vitest's glob does), adapters and helpers."""
     return any(listed(entry, path) for entry in (*DIAL_HOST_FILES, *DIAL_HOST_PATHS))
@@ -681,7 +887,9 @@ def e2e_owners(path):
     """The end-to-end suites whose own paths include this path."""
     suites = {"windows-e2e"} if windows_e2e(path) else set()
     if (linux_e2e_file(path) or linux_e2e_canary_path(path) or linux_e2e_orca_path(path)
-            or linux_e2e_hook_wait_path(path) or linux_e2e_app_eval_path(path)):
+            or linux_e2e_hook_wait_path(path) or linux_e2e_app_eval_path(path) or linux_e2e_dial_card_path(path)
+            or linux_e2e_dial_needs_path(path) or linux_e2e_dial_usage_path(path)
+            or linux_e2e_dial_stop_look_path(path) or linux_e2e_hardware_watch_path(path)):
         suites.add("linux-e2e")
     if dial_hosts_path(path):
         suites.add("dial-hosts")
@@ -701,8 +909,9 @@ def select(paths, present=None):
     """Each changed path runs its owners' suites, the end-to-end suites whose own paths include it, and every suite
     that declares reading it (PR_READS); a path a suite owns, a component or an end-to-end one, runs the cross-read
     scan too. linux-e2e runs an e2e file only when the diff leaves it in the tree (present: the paths it adds or
-    modifies; None, all of them), its canary for any change to what it runs for, and the Orca files, hookWait's and the
-    dial app eval's for any change to what they cover."""
+    modifies; None, all of them), its canary for any change to what it runs for, and the Orca files, hookWait's, the
+    dial app eval's, the dial's cards', their Needs you rows', their counts', the Stop look's and the hardware watch's
+    for any change to what they cover."""
     selected, reasons = set(), {}
     for path in paths:
         if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
@@ -714,7 +923,12 @@ def select(paths, present=None):
             scopes.add("cross-read-scan")
         if present is not None and path not in present and not (linux_e2e_canary_path(path) or linux_e2e_orca_path(path)
                                                                  or linux_e2e_hook_wait_path(path)
-                                                                 or linux_e2e_app_eval_path(path)):
+                                                                 or linux_e2e_app_eval_path(path)
+                                                                 or linux_e2e_dial_card_path(path)
+                                                                 or linux_e2e_dial_needs_path(path)
+                                                                 or linux_e2e_dial_usage_path(path)
+                                                                 or linux_e2e_dial_stop_look_path(path)
+                                                                 or linux_e2e_hardware_watch_path(path)):
             scopes.discard("linux-e2e")
         selected |= scopes
         reasons[path] = sorted(scopes)
@@ -722,62 +936,40 @@ def select(paths, present=None):
 
 
 CI_WORKFLOW = ".github/workflows/ci.yml"
+# What runs every suite, compared case-folded, and upper-cased then folded too: elsewhere the planner compares paths
+# exactly, and a runner's file system may not, some by simple upper case (a dotless i uppercases to I).
+# The root's Git files: they change what every job's checkout holds (line endings, submodules) or counts as untracked. A
+# .gitattributes at any depth changes the line endings of its folder's files, which any job may check out.
+EVERY_SUITE_FILES = frozenset({"makefile", "gnumakefile", ".gitattributes", ".gitignore", ".gitmodules"})
+# A run that changes these defines its own jobs; make merge-pr refuses such a PR by the same list.
+WORKFLOW_FOLDERS = (".github/workflows/", ".github/actions/")
+EVERY_SUITE_FOLDERS = ("scripts/", *WORKFLOW_FOLDERS)
 
 
-def yaml_entries(text):
-    """A YAML mapping's keys at its first key's indent, each with the rest of its line and the lines indented below it;
-    comment lines left out."""
-    text = re.sub(r"(?m)^[ \t]*#.*\n", "", text)
-    first = re.search(r"(?m)^([ \t]*)[\w-]", text)
-    if first is None:
-        return {}
-    indent = first.group(1)
-    return dict(re.findall(rf"(?m)^{indent}([\w-]+):(.*\n(?:(?:{indent}[ \t]+.*)?\n)*)", text))
+def folded(path):
+    """The path case-folded, and upper-cased then folded."""
+    return path.casefold(), path.upper().casefold()
 
 
-def ci_jobs(text):
-    """ci.yml's jobs: each id under `jobs:` and its definition."""
-    return yaml_entries(yaml_entries(text).get("jobs", ""))
+def runs_every_suite(path):
+    """Whether a change to the path runs every suite: anything under scripts/, .github/workflows/ or .github/actions/,
+    and the root's make and Git files, in any letter case, but the planner's own scripts and scripts/tests/, exactly so
+    named, which keep their own selection (scripts/tests/ runs in process checks; ALSO selects the job that runs one of
+    its files). A .gitattributes at any depth, in any letter case, runs every suite too."""
+    if path in PLANNER_FILES or path.startswith("scripts/tests/"):
+        return False
+    return any(name in EVERY_SUITE_FILES or name.startswith(EVERY_SUITE_FOLDERS)
+               or name.rpartition("/")[2] == ".gitattributes" for name in folded(path))
 
 
-# A YAML anchor (`key: &name`, `- &name`) and an alias of one (`key: *name`, `<<: *name`, `- *name`).
-YAML_ANCHOR = re.compile(r"(?m)(?:^[ \t]*-|:)[ \t]+&([\w-]+)")
-YAML_ALIAS = re.compile(r"(?m)(?:^[ \t]*-|:)[ \t]+\*([\w-]+)")
-
-
-def edited_job_suites(root, base, head):
-    """The suites whose ci.yml jobs head edits, adds or removes: a job's definition is part of what its suite tests, with
-    what it takes from the rest of the file (the env variables it names, the permissions, defaults and concurrency, the
-    anchors it names). device-app-build's are the Device suites that install its packages; the plan, process and gate
-    jobs run none."""
-    def top(commit):
-        try:
-            return yaml_entries(git(root, "show", f"{commit}:{CI_WORKFLOW}") + "\n")
-        except subprocess.CalledProcessError:
-            return {}  # No ci.yml there: every job of the other side changed.
-
-    old_top, new_top = top(base), top(head)
-    old, new = yaml_entries(old_top.get("jobs", "")), yaml_entries(new_top.get("jobs", ""))
-    jobs = old.keys() | new.keys()
-    edited = {job for job in jobs if old.get(job) != new.get(job)}
-    if any(old_top.get(key) != new_top.get(key) for key in ("permissions", "defaults", "concurrency")):
-        edited |= jobs
-    old_env, new_env = yaml_entries(old_top.get("env", "")), yaml_entries(new_top.get("env", ""))
-    variables = [re.escape(name) for name in old_env.keys() | new_env.keys() if old_env.get(name) != new_env.get(name)]
-    named = re.compile(rf"\b(?:{'|'.join(variables)})\b") if variables else None
-    edited |= {job for job in jobs if named and named.search(old.get(job, "") + new.get(job, ""))}
-    # An edited anchor reaches each job that names it, and through it what that job anchors.
-    sections = {key for key in old_top.keys() | new_top.keys() if key != "jobs" and old_top.get(key) != new_top.get(key)}
-    while True:
-        changed = "".join(old_top.get(key, "") + new_top.get(key, "") for key in sections)
-        changed += "".join(old.get(job, "") + new.get(job, "") for job in edited)
-        anchors = set(YAML_ANCHOR.findall(changed))
-        reached = {job for job in jobs - edited if anchors & set(YAML_ALIAS.findall(old.get(job, "") + new.get(job, "")))}
-        if not reached:
-            break
-        edited |= reached
-    return ({suite for suite, names in JOBS.items() if names & edited}
-            | (set(DEVICE_APP_BUILDS) if "device-app-build" in edited else set()))
+def shared(path):
+    """Why the path is an input every suite shares, or None: a change that runs every suite, or the rest of .github/
+    and scripts/, in any letter case."""
+    if runs_every_suite(path):
+        return "a change that runs every suite"
+    if any(name.startswith(SHARED_PREFIXES) for name in folded(path)):
+        return "the planner, a script's test or a GitHub setting"
+    return None
 
 
 def covers(entry, path):
@@ -792,8 +984,9 @@ def inert(path):
 
 def shared_input(path):
     """Why a changed path invalidates every suite, or None."""
-    if path.startswith(SHARED_PREFIXES) or path in SHARED_FILES:
-        return "workflow, CI script, merge tool or repository setting"
+    reason = shared(path)
+    if reason:
+        return reason
     if PurePosixPath(path).name in LOCKS_AND_TOOLCHAINS:
         return "lockfile or toolchain pin"
     if not owners(path) and not inert(path):
@@ -812,7 +1005,8 @@ def changed_paths(root, old, new, present_only=False):
     present = ["--diff-filter=d"] if present_only else []
     changed = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", *present, old, new], cwd=root,
                                       timeout=120)
-    return sorted(p.decode() for p in changed.split(b"\0") if p)
+    # A path git holds need not be UTF-8: it decodes as is, and refused() names the rule it breaks.
+    return sorted(p.decode(errors="surrogateescape") for p in changed.split(b"\0") if p)
 
 
 def is_ancestor(root, old, new):
@@ -834,17 +1028,60 @@ def update_parents(root, head, base):
 def own_shared_change(root, head, base):
     """A shared input this PR itself changes (its own CI runs its own planner), or None."""
     own = changed_paths(root, git(root, "merge-base", base, head), head)
-    return next((path for path in own if path.startswith(SHARED_PREFIXES) or path in SHARED_FILES), None)
+    return next((path for path in own if shared(path)), None)
 
 
 # A changed path the job summary's Markdown may name.
 PLAIN_PATH = re.compile(r"[A-Za-z0-9_./-]+")
+# A ~ then a digit in a part of a path: the shape of a Windows short name. A / is no digit, so a search of the whole
+# path finds it in any part.
+SHORT_NAME = re.compile(r"~[0-9]")
 
 
 def shown(path):
     """A changed path as a reason names it: the job summary writes reasons into its Markdown, and git allows backticks
     and newlines in a path."""
     return path if PLAIN_PATH.fullmatch(path) else "a path of other characters"
+
+
+def names_on(path):
+    """Each folder on the path, then the path."""
+    parts = path.split("/")
+    return ["/".join(parts[:end]) for end in range(1, len(parts) + 1)]
+
+
+def refused(paths, tracked):
+    """Why a PR or merge group's plan fails, or None: each changed path is printable ASCII, no part of it holds ~ then a
+    digit (a Windows short name's shape), and each the head's tree (tracked) holds, and each folder on it, is the only
+    one of the tree's paths and folders with its name when letter case is ignored. A deleted path is not in the tree,
+    and a case rename leaves only its new name."""
+    for path in paths:
+        if not (path.isascii() and path.isprintable()):
+            return "a changed path is not plain ASCII"
+        if SHORT_NAME.search(path):
+            return "a changed path has a part with ~ then a digit"
+    tracked = set(tracked)
+    present = [path for path in paths if path in tracked]
+    if not present:
+        return None
+    # Each name of the changed paths, in each of its folded forms, with every spelling the tree gives that form: folded
+    # as the every-suite rule folds, so the check holds for a tracked path that is not ASCII.
+    spellings = {form: set() for path in present for name in names_on(path) for form in folded(name)}
+    for path in tracked:
+        for name in names_on(path):
+            for form in folded(name):
+                if form in spellings:
+                    spellings[form].add(name)
+    for path in present:
+        if any(len(spellings[form]) > 1 for name in names_on(path) for form in folded(name)):
+            return "a changed path matches another tracked path when letter case is ignored: " + shown(path)
+    return None
+
+
+def tree_paths(root, commit):
+    """Every path the commit's tree holds."""
+    listed = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "-z", commit], cwd=root, timeout=120)
+    return [path.decode(errors="surrogateescape") for path in listed.split(b"\0") if path]
 
 
 def reuse_blocker(root, suite, origin, head):
@@ -1040,7 +1277,7 @@ def undeclared_reads(root, suite, known_paths=(), inputs=None):
         except (OSError, UnicodeDecodeError):
             if not os.path.lexists(Path(root) / source):
                 # A sparse checkout lists files it does not hold: skipping them would report no read.
-                raise ValueError(f"the cross-read scan needs a full checkout; {source} is not in it") from None
+                raise ValueError(f"the cross-read scan needs a full checkout; {shown(source)} is not in it") from None
             continue
         top = source.split("/", 1)[0]
         if not reads(suite, source, inputs):
@@ -1136,7 +1373,7 @@ def verify_reuse(root, receipt, base, evidence):
         raise ValueError(f"reused results refused: {refusal}") from None
     changed = own_shared_change(root, head, base)
     if changed:
-        raise ValueError(f"reused results refused: this PR changes {changed}, which its own CI run reads")
+        raise ValueError(f"reused results refused: this PR changes {shown(changed)}, which its own CI run reads")
     for suite, record in sorted(reused.items()):
         found = evidence.ran(record["origin_sha"], record["run_id"], record["run_attempt"], suite)
         if found["tree"] != record["origin_tree"]:
@@ -1151,14 +1388,15 @@ def verify_reuse(root, receipt, base, evidence):
         for source, target in undeclared_reads(root, suite, changed):
             hit = next((path for path in changed if covers(target, path)), None)
             if hit:
-                raise ValueError(f"reused {suite} refused: {source} reads {target}, which main changed ({hit}), "
+                raise ValueError(f"reused {suite} refused: {shown(source)} reads {shown(target)}, which main changed "
+                                 f"({shown(hit)}), "
                                  "and DEPENDS in scripts/ci-plan.py does not declare it; push a commit to run it again")
     return reused
 
 
 def main_planner(root, base):
-    """main's copy of this planner, loaded from the reviewed base commit rather than the PR checkout."""
-    import tempfile
+    """main's copy of this planner, loaded from the reviewed base commit rather than the PR checkout: make merge-pr's
+    path refusal, suite selection, run check and reuse verification all follow main's plan, never the PR's."""
     try:
         with tempfile.TemporaryDirectory(prefix="main-ci-plan-") as folder:
             names = ["ci-plan.py", "record-ci-validation.py"]
@@ -1179,8 +1417,48 @@ def main_planner(root, base):
     return module
 
 
-def read_gate(client, run):
-    """The verified ci/required receipt of one passed automatic CI run: (receipt, artifact, archive)."""
+# The ref each workflow a pull_request run references carries (ci.yml calls windows.yml and others): GitHub's merge of
+# the PR, whose workflows the run took.
+PR_MERGE_REF = re.compile(r"refs/pull/([1-9][0-9]*)/merge")
+
+
+def pr_merge(client, root, run, base):
+    """The number of the PR whose merge a pull_request run tested: GitHub's commit of the run's head merged into a
+    commit base holds in root, else ValueError. GitHub takes the run's workflows from that merge: one into another
+    branch ran that branch's ci.yml, whose jobs and receipt may be anything."""
+    refs = run.get("referenced_workflows")
+    # Only the repository's own workflows come from the merge: another repository's names its own ref. ci.yml calls at
+    # least one, each by its local path (test_queue_validated_pr).
+    own = f"{client.repository}/.github/workflows/".lower()
+    named = ({(str(entry.get("ref")), str(entry.get("sha"))) for entry in refs
+              if str(entry.get("path")).lower().startswith(own)}
+             if isinstance(refs, list) and all(isinstance(entry, dict) for entry in refs) else set())
+    ref, merge = next(iter(named)) if len(named) == 1 else ("", "")
+    number = PR_MERGE_REF.fullmatch(ref)
+    if not number or not is_sha(merge):
+        raise ValueError(f"run {run['id']} does not name one PR merge commit it tested")
+    # GitHub drops a PR's test merge in time: gh then fails the read.
+    try:
+        commit = client.api(f"git/commits/{merge}")
+    except RuntimeError:
+        commit = None
+    if not isinstance(commit, dict):
+        raise ValueError(f"run {run['id']}'s merge commit cannot be read")
+    parents = commit.get("parents")
+    parents = ([parent.get("sha") if isinstance(parent, dict) else None for parent in parents]
+               if isinstance(parents, list) else [])
+    if commit.get("sha") != merge or len(parents) != 2 or not is_sha(parents[0]) or parents[1] != run["head_sha"]:
+        raise ValueError(f"run {run['id']}'s merge commit is not its head merged into one commit")
+    # A commit the clone lacks is refused too: make merge-pr's clone fetches none here.
+    if not is_ancestor(root, parents[0], base):
+        raise ValueError(f"run {run['id']} tested its head merged into {parents[0][:12]}, which is not on the base "
+                         "branch")
+    return int(number[1])
+
+
+def read_receipt(client, run):
+    """The ci/required receipt of one passed automatic CI run, checked for its identity and reuse records but not its
+    job results: (receipt, artifact, archive). make merge-pr checks those against GitHub's own job record."""
     ci.check_run(run, client.repository, run["id"])
     if run.get("event") not in {"pull_request", "merge_group"}:
         raise ValueError("only automatic PR or merge-group CI can authorize queued integration")
@@ -1201,34 +1479,40 @@ def read_gate(client, run):
             or receipt.get("kind") != "ci-required" or receipt.get("status") != "passed"
             or receipt.get("source_sha") != run["head_sha"] or receipt.get("event") != run["event"]
             or receipt.get("source_tree") != commit.get("tree", {}).get("sha")
-            or receipt.get("run_id") != run["id"] or receipt.get("run_attempt") != gates[0].get("run_attempt")
-            or not receipt.get("required_jobs")
-            or any(receipt.get("results", {}).get(job) != "success" for job in receipt["required_jobs"])
-            or receipt.get("results", {}).get("plan") != "success"):
-        raise ValueError("required-gate receipt has inconsistent source, coverage or run identity")
+            or receipt.get("run_id") != run["id"] or receipt.get("run_attempt") != gates[0].get("run_attempt")):
+        raise ValueError("required-gate receipt has inconsistent source or run identity")
     suites = receipt.get("suites")
     if not isinstance(suites, list) or not set(suites) <= SUITES:
         raise ValueError("required-gate receipt has invalid suites")
-    reused = check_reused_records(receipt.get("reused", {}), suites, receipt["source_sha"], receipt["event"])
+    check_reused_records(receipt.get("reused", {}), suites, receipt["source_sha"], receipt["event"])
+    ci.same_run(client, run)
+    return receipt, artifact, archive
+
+
+def read_gate(client, run):
+    """read_receipt, and the receipt's own job results: what a reuse lookup of an earlier run relies on. make merge-pr
+    checks the run it merges against GitHub's job record instead (check_pr_run)."""
+    receipt, artifact, archive = read_receipt(client, run)
+    results, required = receipt.get("results", {}), receipt.get("required_jobs")
+    if (not required or any(results.get(job) != "success" for job in required)
+            or results.get("plan") != "success"):
+        raise ValueError("required-gate receipt has inconsistent job results")
     # Every job this planner requires must have run and passed (checked above for each listed job). A receipt may list more:
     # the merge helper runs from main, so a PR that adds a CI job brings jobs main does not know yet (#2804, batch #2815).
     # Only adding works: a PR that removes or renames a job main requires still fails here until main has the change.
-    required = receipt["required_jobs"]
+    reused = set(receipt.get("reused", {}))
     if (required != sorted(set(required))
-            or not {"process-checks"} | set().union(*(JOBS[name] for name in set(suites) - set(reused))) <= set(required)):
+            or not {"process-checks"} | set().union(*(JOBS[name] for name in set(receipt["suites"]) - reused)) <= set(required)):
         raise ValueError("required-gate receipt does not run every suite it did not reuse")
-    after = client.api(f"actions/runs/{run['id']}")
-    ci.check_run(after, client.repository, run["id"])
-    if any(after[key] != run[key] for key in ["head_sha", "run_attempt", "updated_at"]):
-        raise ValueError("CI changed during queue evidence collection")
     return receipt, artifact, archive
 
 
 class GitHubEvidence:
-    """Passed ci/required runs read from GitHub; every lookup is pinned to an exact run and attempt."""
+    """Passed ci/required runs read from GitHub; every lookup is pinned to an exact run and attempt, of a PR's merge
+    into a commit on base (pr_merge, in root)."""
 
-    def __init__(self, client):
-        self.client = client
+    def __init__(self, client, root, base):
+        self.client, self.root, self.base = client, root, base
         # (commit, run, attempt) -> (run, receipt): a run stands for several suites, each looked up inside one budget.
         self.gates = {}
 
@@ -1247,6 +1531,10 @@ class GitHubEvidence:
             raise ValueError("the recorded run belongs to another source or event")
         if run.get("run_attempt") != attempt:
             raise ValueError("the recorded run attempt is no longer its latest attempt")
+        # Of any PR: a batch's members ran on their own. Another PR's run may stand for a suite: a workflow change
+        # between its head and this one is a shared input, which blocks reuse, and this head can change no workflow
+        # (make merge-pr refuses that).
+        pr_merge(self.client, self.root, run, self.base)
         return run
 
     def passed_gate(self, sha_value):
@@ -1274,6 +1562,23 @@ class GitHubEvidence:
         return dict(tree=receipt["source_tree"], url=run["html_url"])
 
 
+def pr_selection(root, base, head):
+    """The suites a diff from base to head selects: (changed paths, those it adds or modifies, suites, each path's
+    reasons), or ValueError when refused() refuses its paths. make merge-pr calls main's copy for a PR's diff."""
+    # Treat renames as deletion + addition so both input boundaries apply.
+    paths = changed_paths(root, base, head)
+    reason = refused(paths, tree_paths(root, head))
+    if reason:
+        raise ValueError(reason)
+    present = set(changed_paths(root, base, head, present_only=True))
+    suites, reasons = select(paths, present)
+    every = [path for path in paths if runs_every_suite(path)]
+    if every:
+        suites = set(SUITES)
+        reasons.update({path: sorted(SUITES) for path in every})
+    return paths, present, suites, reasons
+
+
 def make_plan(root, event_name, event, scope="full", source=None, evidence=None, e2e_files=""):
     head = sha(source or git(root, "rev-parse", "HEAD"))
     if git(root, "rev-parse", "HEAD") != head:
@@ -1299,14 +1604,7 @@ def make_plan(root, event_name, event, scope="full", source=None, evidence=None,
     elif event_name not in {"workflow_dispatch", "workflow_call"}:
         raise ValueError("unsupported CI event")
     if base:
-        # Treat renames as deletion + addition so both input boundaries apply.
-        paths = changed_paths(root, base, head)
-        present = set(changed_paths(root, base, head, present_only=True))
-        suites, reasons = select(paths, present)
-        if CI_WORKFLOW in paths:
-            edited = edited_job_suites(root, base, head)
-            suites |= edited
-            reasons[CI_WORKFLOW] = sorted(set(reasons[CI_WORKFLOW]) | edited)
+        paths, present, suites, reasons = pr_selection(root, base, head)
         if event_name == "merge_group":
             suites = set()  # The PR run tested these changes; releases test the rest.
     else:
@@ -1339,9 +1637,10 @@ def make_plan(root, event_name, event, scope="full", source=None, evidence=None,
 def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
     """What the running end-to-end suites' jobs read besides their flags: whether windows-e2e adds arm64 (for a
     Windows-only path, or a run by hand, which names none), the Device packages to build, and linux-e2e's files
-    (cli/-relative; a run by hand's files, else the present paths', the Orca files, hookWait's and the dial app eval's for
-    what they cover, and the canary for what it runs for or when its job's definition changed alone) and rows, or the
-    full suite above LINUX_E2E_FILES_MAX files."""
+    (cli/-relative; a run by hand's files, else the present paths', the Orca files, hookWait's, the dial app eval's, the
+    dial's cards', their Needs you rows', their counts', the Stop look's and the hardware watch's for what they cover,
+    and the canary for what it runs for, or when a change that runs every suite runs it with none of its own files) and
+    rows, or the full suite above LINUX_E2E_FILES_MAX files, its files still listed."""
     arm64 = "windows-e2e" in running and (not paths or any(windows_only(path) for path in paths))
     builds = [dict(bundle=bundle, arch=arch) for bundle, arch in DEVICE_APP_PACKAGES
               if any((bundle, arch) in DEVICE_APP_BUILDS.get(suite, ()) for suite in running)]
@@ -1353,7 +1652,17 @@ def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
                                                 (linux_e2e_hook_wait_path, LINUX_E2E_HOOK_WAIT_FILES,
                                                  "LINUX_E2E_HOOK_WAIT_FILES"),
                                                 (linux_e2e_app_eval_path, LINUX_E2E_APP_EVAL_FILES,
-                                                 "LINUX_E2E_APP_EVAL_FILES")):
+                                                 "LINUX_E2E_APP_EVAL_FILES"),
+                                                (linux_e2e_dial_card_path, LINUX_E2E_DIAL_CARD_FILES,
+                                                 "LINUX_E2E_DIAL_CARD_FILES"),
+                                                (linux_e2e_dial_needs_path, LINUX_E2E_DIAL_NEEDS_FILES,
+                                                 "LINUX_E2E_DIAL_NEEDS_FILES"),
+                                                (linux_e2e_dial_usage_path, LINUX_E2E_DIAL_USAGE_FILES,
+                                                 "LINUX_E2E_DIAL_USAGE_FILES"),
+                                                (linux_e2e_dial_stop_look_path, LINUX_E2E_DIAL_STOP_LOOK_FILES,
+                                                 "LINUX_E2E_DIAL_STOP_LOOK_FILES"),
+                                                (linux_e2e_hardware_watch_path, LINUX_E2E_HARDWARE_WATCH_FILES,
+                                                 "LINUX_E2E_HARDWARE_WATCH_FILES")):
                 if not any(covered(path) for path in paths):
                     continue
                 at_head = git(root, "ls-tree", "-r", "--name-only", head, "--", *listed_files).splitlines()
@@ -1369,13 +1678,13 @@ def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
                 files.append(LINUX_E2E_CANARY)
         for path in files:
             if not E2E_FILE.fullmatch(path):
-                raise ValueError(f"linux-e2e: {path!r} is not a plain file name; name e2e files with letters, digits, "
-                                 "'_', '-' and '.'")
+                raise ValueError(f"linux-e2e: {shown(path)} is not a plain file name; name e2e files with letters, "
+                                 "digits, '_', '-' and '.'")
         files = sorted({path.removeprefix("cli/") for path in files})
-        if len(files) > LINUX_E2E_FILES_MAX:
-            linux.update(linux_shards=LINUX_E2E_FULL_SHARDS, linux_full=True)
-        else:
-            linux.update(linux_files=files, linux_shards=linux_e2e_shards(root, head, files))
+        # The full suite keeps its files: make merge-pr holds the run to them (outputs() passes none to Vitest).
+        full = len(files) > LINUX_E2E_FILES_MAX
+        linux.update(linux_files=files, linux_full=full,
+                     linux_shards=LINUX_E2E_FULL_SHARDS if full else linux_e2e_shards(root, head, files))
     return dict(windows_arm64=arm64, device_app_builds=builds, **linux)
 
 
@@ -1403,7 +1712,8 @@ def outputs(record):
     e2e = record["e2e"]
     values["windows-e2e-arm64"] = "true" if e2e["windows_arm64"] else "false"
     values["device-app-builds"] = json.dumps(e2e["device_app_builds"], separators=(",", ":"))
-    values["linux-e2e-files"] = " ".join(e2e["linux_files"])
+    # The full suite runs every file the CI config includes: Vitest gets no list.
+    values["linux-e2e-files"] = "" if e2e["linux_full"] else " ".join(e2e["linux_files"])
     values["linux-e2e-shards"] = json.dumps(list(range(1, e2e["linux_shards"] + 1)), separators=(",", ":"))
     values["linux-e2e-full"] = "true" if e2e["linux_full"] else "false"
     # The canary runs on the real backend: in the run, it must pass a case, never skip as without that backend.
@@ -1497,11 +1807,14 @@ def main():
         record = verify(plan, json.loads(os.environ["CI_NEEDS"]), os.environ["CI_SOURCE_SHA"])
     else:
         event_name = os.environ["GITHUB_EVENT_NAME"]
-        # Read-only Actions lookups with a one-minute budget; any failure reruns as before.
-        evidence = (GitHubEvidence(ci.Client(os.environ["GITHUB_REPOSITORY"], time.monotonic() + REUSE_LOOKUP_SECONDS))
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+        # Read-only Actions lookups with a one-minute budget, of runs into the PR's base, whose history the checkout
+        # holds; any failure reruns as before.
+        evidence = (GitHubEvidence(ci.Client(os.environ["GITHUB_REPOSITORY"], time.monotonic() + REUSE_LOOKUP_SECONDS),
+                                   Path.cwd(), base_sha(event))
                     if event_name == "pull_request" and os.environ.get("GH_TOKEN") else None)
-        record = make_plan(Path.cwd(), event_name, json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()),
-                           args.scope, os.environ["CI_SOURCE_SHA"], evidence, args.e2e_files)
+        record = make_plan(Path.cwd(), event_name, event, args.scope, os.environ["CI_SOURCE_SHA"], evidence,
+                           args.e2e_files)
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.writelines(f"{name}={value}\n" for name, value in outputs(record).items())
     args.output.write_text(json.dumps(record, indent=2) + "\n")

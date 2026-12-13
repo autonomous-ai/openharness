@@ -1,6 +1,6 @@
 import { existsSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
+import { accountHome } from '../lib/accountHome.js'
 
 /** The folder in the account's home that holds every Harness file: `~/.harness`. */
 export const HARNESS_HOME_NAME = '.harness'
@@ -81,11 +81,11 @@ export function xdgRoots(home: string, env: HomeLook['env']): { data: string; st
 }
 
 /** `<home>/.harness`, whatever the rule says: where Harness kept everything before. */
-export function legacyHarnessHome(home = homedir(), platform = process.platform): string {
+export function legacyHarnessHome(home = accountHome(), platform = process.platform): string {
   return joinFor(platform)(home, HARNESS_HOME_NAME)
 }
 
-export function legacyHarnessPath(entry: HarnessEntry, home = homedir(), platform = process.platform): string {
+export function legacyHarnessPath(entry: HarnessEntry, home = accountHome(), platform = process.platform): string {
   return joinFor(platform)(legacyHarnessHome(home, platform), entry)
 }
 
@@ -100,16 +100,16 @@ function roots(home: string, platform: NodeJS.Platform, look: HomeLook): Record<
   return !holdsMarker(xdg.data, look.isFile) && look.exists(legacy) ? { data: legacy, state: legacy } : xdg
 }
 
-export function harnessRoot(kind: HarnessRootKind, home = homedir(), platform = process.platform, look = thisComputer()): string {
+export function harnessRoot(kind: HarnessRootKind, home = accountHome(), platform = process.platform, look = thisComputer()): string {
   return roots(home, platform, look)[kind]
 }
 
 /** The distinct roots, the data root first. Whatever works on the whole tree goes through every one. */
-export function harnessRoots(home = homedir(), platform = process.platform, look = thisComputer()): string[] {
+export function harnessRoots(home = accountHome(), platform = process.platform, look = thisComputer()): string[] {
   return [...new Set(Object.values(roots(home, platform, look)))]
 }
 
-export function harnessPath(entry: HarnessEntry, home = homedir(), platform = process.platform, look = thisComputer()): string {
+export function harnessPath(entry: HarnessEntry, home = accountHome(), platform = process.platform, look = thisComputer()): string {
   return joinFor(platform)(harnessRoot(HARNESS_ENTRIES[entry], home, platform, look), entry)
 }
 
@@ -121,7 +121,7 @@ const forDoubleQuotes = (text: string): string => text.replace(/[\\"$`]/g, '\\$&
  * their bytes. A root outside the home is written out. [home] is the text to write for the home (`$HOME`); [realHome] the
  * folder the rule is run for.
  */
-export function harnessPathText(entry: HarnessEntry, home = '$HOME', platform = process.platform, look = thisComputer(), realHome = homedir()): string {
+export function harnessPathText(entry: HarnessEntry, home = '$HOME', platform = process.platform, look = thisComputer(), realHome = accountHome()): string {
   // Off Linux the root is always the home's .harness: today's text, whatever separator the platform's paths use.
   if (platform !== 'linux') return `${home}/${HARNESS_HOME_NAME}/${entry}`
   const root = harnessRoot(HARNESS_ENTRIES[entry], realHome, platform, look)

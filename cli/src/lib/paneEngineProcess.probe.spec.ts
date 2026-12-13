@@ -1,6 +1,9 @@
 import { expect, it, vi } from 'vitest'
 const lookup = vi.hoisted(() => vi.fn())
 vi.mock('./engineBin.js', async original => ({ ...await original<typeof import('./engineBin.js')>(), agentCommandOwnershipSnapshotAsync: lookup }))
+// The row's pid is made up: the real image probe would read whatever process has it on the machine running the spec
+// (#4985). It stands in with what that gave for a pid no process has: no image.
+vi.mock('./processTable.js', async original => ({ ...await original<typeof import('./processTable.js')>(), enrichProcessRows: vi.fn(async (rows: unknown) => rows) }))
 import { lookupPaneEngineProcess } from './paneEngineProcess.js'
 const lookupCodexPane = () => lookupPaneEngineProcess({ rootProcess: async () => 10 }, { backend: 'tmux', paneId: '%1' }, 'codex', async () => [
  { pid: 10, parentPid: 1, executable: 'codex', args: 'codex', startMarker: 'w:1' },

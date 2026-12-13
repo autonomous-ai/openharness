@@ -394,6 +394,70 @@ it('excludes legacy writes only during Device ownership of the same pane', async
   controller.forget('agent')
 })
 
+// A client's keys (`agent_keys`, core/input.ts) take the pane alone. Under the lock every write takes, they ran beside the
+// core's own writes: a key landed between a message's paste and its Enter, or between a retry's keys (#4886).
+describe('the pane alone (exclusiveWrite)', () => {
+  const gate = () => {
+    let open!: () => void
+    const shut = new Promise<void>(resolve => { open = resolve })
+    return { shut, open: () => open() }
+  }
+
+  it('waits for the writes in the pane, then holds every later write and a Device write until it ends, never another pane', async () => {
+    vi.useFakeTimers()
+    const writes: string[] = []
+    const message = gate(), keys = gate()
+    const device = makeDevice({ inject: async (_id, text) => { writes.push(`device ${text}`); return true } })
+    const pasted = device.legacyWrite('agent', async () => { writes.push('paste'); await message.shut; writes.push('Enter') })
+    const alone = device.exclusiveWrite('agent', Date.now() + 8_000, async () => {
+      writes.push('key Down'); await keys.shut; writes.push('key Enter'); return 'pressed'
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(writes).toEqual(['paste'])
+    expect(device.paneHeld('agent')).toBe(false)
+    message.open()
+    await pasted
+    expect(writes).toEqual(['paste', 'Enter', 'key Down'])
+    expect(device.paneHeld('agent')).toBe(true)
+    const retry = device.legacyWrite('agent', async () => { writes.push('retry') })
+    device.submit('agent', 'from the lamp', 'lamp-1')
+    await device.legacyWrite('other', async () => { writes.push('other pane') })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(writes).toEqual(['paste', 'Enter', 'key Down', 'other pane'])
+    keys.open()
+    expect(await alone).toBe('pressed')
+    await retry
+    await vi.advanceTimersByTimeAsync(200)
+    expect(writes).toEqual(['paste', 'Enter', 'key Down', 'other pane', 'key Enter', 'retry', 'device from the lamp'])
+    device.forget('agent')
+  })
+
+  it('runs nothing and comes back null once it waited past its deadline, and the next one waiting goes', async () => {
+    vi.useFakeTimers()
+    const device = makeDevice({})
+    const writing = gate(), ran: string[] = []
+    const held = device.legacyWrite('agent', () => writing.shut)
+    const late = device.exclusiveWrite('agent', Date.now() + 1_000, async () => { ran.push('late') })
+    const next = device.exclusiveWrite('agent', Date.now() + 8_000, async () => { ran.push('next'); return 'next' })
+    let answered: unknown = 'waiting'
+    void late.then(value => { answered = value })
+    await vi.advanceTimersByTimeAsync(999)
+    expect(answered).toBe('waiting')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(answered).toBeNull()
+    writing.open()
+    await held
+    expect(await next).toBe('next')
+    // A deadline already past when the pane is free runs nothing either.
+    expect(await device.exclusiveWrite('agent', Date.now() - 1, async () => { ran.push('past') })).toBeNull()
+    expect(ran).toEqual(['next'])
+    // One that throws lets the pane go all the same.
+    await expect(device.exclusiveWrite('agent', Date.now() + 1_000, async () => { throw new Error('pane gone') })).rejects.toThrow('pane gone')
+    expect(device.paneHeld('agent')).toBe(false)
+    expect(await device.exclusiveWrite('agent', Date.now() + 1_000, async () => 'free')).toBe('free')
+  })
+})
+
 it('says why a write the pane refused was not typed, when a dialog opened after the look for one', async () => {
   // The look before the write found the composer; the engine opened a permission prompt in between, and the
   // write refused it unwritten (core/input.ts, messageHold.ts). The refusal carries that reason, not a paste
@@ -409,6 +473,59 @@ it('says why a write the pane refused was not typed, when a dialog opened after 
   device.submit('agent', 'B', 'delivery-B')
   await vi.waitFor(() => expect(onDelivery).toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'delivery-B', state: 'rejected', reason: 'paste_failed' })))
   device.forget('agent')
+})
+
+// #4843: the lamp's message to a working Claude Code or Codex was typed into the composer as it stood, a person's draft
+// included, and the two were sent together. Its write is held, nothing written (core/input.ts), and it waits here.
+describe('a person\'s draft in the box', () => {
+  const draftHold: TerminalActionResult = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
+  const executedWrite: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
+
+  function drafted() {
+    let draft = true
+    const inject = vi.fn(async (_target: string, _text: string) => draft ? draftHold : executedWrite)
+    const sendKey = vi.fn(async () => true)
+    const onDelivery = vi.fn(), statuses: unknown[] = []
+    const device = makeDevice({ inject, sendKey, onDelivery, isAwaitingUser: async () => false,
+      onInputStatus: event => statuses.push(event), capture: async () => '› ' })
+    device.onTurnStarted('agent', 'existing task')
+    return { device, inject, sendKey, onDelivery, statuses, clear: () => { draft = false } }
+  }
+
+  it('pastes nothing while the draft stays, then pastes at the next look once it is gone', async () => {
+    vi.useFakeTimers()
+    const d = drafted()
+    d.device.submit('agent', 'A', 'A')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(d.statuses).toContainEqual({ sessionId: 'agent', deliveryId: 'A', mode: 'daemon_queue', phase: 'waiting_for_user' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(d.onDelivery).not.toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'A', state: 'rejected' }))
+    expect(d.onDelivery).not.toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'A', state: 'delivered' }))
+    expect(d.sendKey).not.toHaveBeenCalled()
+    d.clear()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(d.onDelivery).toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'A', state: 'delivered' }))
+    expect(d.inject).toHaveBeenLastCalledWith('agent', 'A')
+    d.device.forget('agent')
+  })
+
+  it('gives the message up as draft_open once the draft stays three minutes, and the next one goes', async () => {
+    vi.useFakeTimers()
+    const d = drafted()
+    d.device.submit('agent', 'A', 'A')
+    d.device.submit('agent', 'B', 'B')
+    await vi.advanceTimersByTimeAsync(179_000)
+    expect(d.onDelivery).not.toHaveBeenCalledWith(expect.objectContaining({ state: 'rejected' }))
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(d.onDelivery).toHaveBeenCalledWith({ sessionId: 'agent', deliveryId: 'A', state: 'rejected', reason: 'draft_open' })
+    expect(d.inject).toHaveBeenLastCalledWith('agent', 'B')
+    expect(d.sendKey).not.toHaveBeenCalled()
+    d.clear()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(d.onDelivery).toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'B', state: 'delivered' }))
+    expect(d.onDelivery).not.toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'A', state: 'delivered' }))
+    d.device.forget('agent')
+  })
 })
 
 // "Later" on a fake clock: past every retry the device could schedule (VERIFY_MS, 1.5 s) several times over,

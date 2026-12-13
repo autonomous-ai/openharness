@@ -152,6 +152,18 @@ enum HachiMeasure {
   static const vocabulary = 10;
 }
 
+/// The Layout palette's choice (#5144): List or a grid shape, by name alone.
+enum LayoutChoice {
+  list('ui_desktop_layout_chosen_list'),
+  grid('ui_desktop_layout_chosen_grid');
+
+  const LayoutChoice(this.wire);
+  final String wire;
+
+  /// The proxy revision that forwards them (cli `APP_USAGE_VOCABULARY`).
+  static const vocabulary = 11;
+}
+
 /// Where Add Phone was opened from, counted each time it opens
 /// (`ui_desktop_add_phone_<wire>`): which way in, nothing else.
 enum AddPhoneOpening {
@@ -640,6 +652,17 @@ class ProductMeasurement extends ChangeNotifier {
     );
   }
 
+  /// A choice applied in the Layout palette ([LayoutChoice]).
+  void layoutChosen(LayoutChoice choice) {
+    if (!healthEnabled || !sharing || _disposed) return;
+    _coverage();
+    _count(
+      'ui',
+      _now().toUtc().toIso8601String().substring(0, 10),
+      choice.wire,
+    );
+  }
+
   /// A new non-machine key joined while Add Phone was open, by its opening only.
   void addPhonePaired(AddPhoneOpening from) {
     if (!healthEnabled || !sharing || _disposed) return;
@@ -768,11 +791,14 @@ class ProductMeasurement extends ChangeNotifier {
 
   /// The proxy revision ([proxyVocabulary]) that forwards [metric]: the Add
   /// Phone card's flow and the ways Add Phone opened are 3, the card offered
-  /// after work or after time away 4, first-run/invite counters 5, an opened agent Browser 9 and Hachi's 10. Other
-  /// health measures use [health] to wait for support before counting.
+  /// after work or after time away 4, first-run/invite counters 5, an opened agent Browser 9, Hachi's 10 and
+  /// the Layout palette's choice 11. Other health measures use [health] to wait for support before counting.
   static int _vocabularyOf(String metric) {
     if (HachiMeasure.values.any((measure) => measure.wire == metric)) {
       return HachiMeasure.vocabulary;
+    }
+    if (LayoutChoice.values.any((choice) => choice.wire == metric)) {
+      return LayoutChoice.vocabulary;
     }
     if (metric == 'agent_browser_opened') return 9;
     if (metric.startsWith('ui_desktop_phone_offer_skipped_') ||

@@ -5,7 +5,6 @@
  * one that cannot be read or written is reported and the rest still go.
  */
 import { readFileSync, rmdirSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { env } from '../config/env.js'
 import { durableEngineHomes } from '../lib/engineHomes.js'
@@ -15,7 +14,7 @@ import { hookContracts } from './hooks.js'
 import { inspectHookFile } from './kit/nativeHookFiles.js'
 import { removeJsonHooks, removeOwnedFile, removeReviewedHooks } from './kit/hookRemoval.js'
 import type { HookFileRemoval } from './kit/hookRemovalOutcome.js'
-import { defaultHookHome, harnessRules, notifyHookEntry, RULES_OPENINGS } from './kit/hookSettings.js'
+import { defaultHookHome, harnessRules, notifyHookEntry, RULES_OPENINGS, writtenRuleFiles } from './kit/hookSettings.js'
 import { messagesCommand } from './kit/messagesHook.js'
 import { nativeHookHomes } from './kit/nativeHookHomes.js'
 import type { NativeHookSettings } from './kit/nativeHookSettings.js'
@@ -35,6 +34,7 @@ import { HERMES_HOOK_SETTINGS } from './hermes/contract.js'
 import { KILO_PLUGIN } from './kilo/contract.js'
 import { OPENCODE_LEGACY_PLUGIN, OPENCODE_TUI_PLUGIN } from './opencode/contract.js'
 import { PI_EXTENSION } from './pi/contract.js'
+import { accountHome } from '../lib/accountHome.js'
 
 export interface HookTargets {
   claude: { homes: string[]; allowRules: string[] }
@@ -71,7 +71,8 @@ export function defaultHookTargets(dataDir: string = env.ADAPTER_DATA_DIR, adopt
   try { moved = adopted() } catch (error) { unread = error instanceof Error ? error.message : String(error) }
   const profiles = profileHomes(dataDir)
   const claude = hookContracts.claude.settings
-  const allowRules = claude.allow && 'list' in claude.allow ? harnessRules(claude.allow.rules, platform).flat() : []
+  // Every rule an install may have written, whether or not the file it names is there now.
+  const allowRules = claude.allow && 'list' in claude.allow ? harnessRules(claude.allow.rules, writtenRuleFiles(platform)).flat() : []
   return {
     claude: { homes: unique([defaultHookHome(claude), ...moved.claude]), allowRules },
     codex: { homes: unique([defaultHookHome(hookContracts.codex.settings), ...moved.codex, ...profiles.codex]) },
@@ -92,7 +93,7 @@ export function defaultHookTargets(dataDir: string = env.ADAPTER_DATA_DIR, adopt
  */
 function commandCodeProfile(platform: NodeJS.Platform): NativeHookSettings[] {
   if (platform !== 'win32') return []
-  const file = join(homedir(), ...WINDOWS_ENGINE_HOMES.commandcode.folder, basename(COMMANDCODE_HOOK_SETTINGS.file))
+  const file = join(accountHome(), ...WINDOWS_ENGINE_HOMES.commandcode.folder, basename(COMMANDCODE_HOOK_SETTINGS.file))
   return file === COMMANDCODE_HOOK_SETTINGS.file ? [] : [{ ...COMMANDCODE_HOOK_SETTINGS, file }]
 }
 

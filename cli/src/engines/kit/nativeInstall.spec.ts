@@ -8,16 +8,27 @@ import type { EngineInstallRecipe } from '../../lib/engineInstall.js'
 import { ENUMERATION_ATTEMPTS } from './nativeFiles.js'
 import { createNativeInstallations, NATIVE_INSTALL_WORKER } from './nativeInstall.js'
 
-const fixture = vi.hoisted(() => ({ failSync: false, argv: [] as string[], onSync: undefined as undefined | (() => number | void), onDirectoryOpen: undefined as undefined | (() => void) }))
+const fixture = vi.hoisted(() => ({ failSync: false, argv: [] as string[], onSync: undefined as undefined | (() => number | void),
+  onDirectoryOpen: undefined as undefined | ((path: string) => void), onLstat: undefined as undefined | ((path: string) => void),
+  frozen: new Map<string, Map<boolean, unknown>>() }))
 vi.mock('../../lib/engineLaunch.js', () => ({ buildEngineInstallationArgv: () => fixture.argv }))
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual,
     opendirSync: (...args: Parameters<typeof actual.opendirSync>) => {
       const directory = actual.opendirSync(...args)
-      fixture.onDirectoryOpen?.()
+      fixture.onDirectoryOpen?.(String(args[0]))
       return directory
     },
+    lstatSync: ((...args: Parameters<typeof actual.lstatSync>) => {
+      fixture.onLstat?.(String(args[0]))
+      // A frozen path answers as it first did, with and without bigint: a folder's stat that holds still while an
+      // entry is added, as Linux's coarse folder times and a Windows tick do (#4924).
+      const answers = fixture.frozen.get(String(args[0])), bigint = !!(args[1] as { bigint?: boolean } | undefined)?.bigint
+      if (!answers) return actual.lstatSync(...args)
+      if (!answers.has(bigint)) answers.set(bigint, actual.lstatSync(...args))
+      return answers.get(bigint)
+    }) as typeof actual.lstatSync,
     fsync: (_fd: number, done: (error: Error | null) => void) => {
       const delay = fixture.onSync?.()
       const finish = () => done(fixture.failSync ? Error('fixture unavailable disk') : null)
@@ -33,7 +44,8 @@ beforeEach(() => {
   directory = join(root, 'claims')
   const home = join(root, 'home'); mkdirSync(home, { mode: 0o700 })
   environment = { HOME: home, PATH: '/usr/bin:/bin' }
-  fixture.failSync = false; fixture.onSync = undefined; fixture.onDirectoryOpen = undefined
+  fixture.failSync = false; fixture.onSync = undefined; fixture.onDirectoryOpen = undefined; fixture.onLstat = undefined
+  fixture.frozen.clear()
   fixture.argv = [process.execPath, '-e', `require('node:fs').appendFileSync(${JSON.stringify(join(root, 'installed'))}, 'one\\n')`]
 })
 afterEach(() => { rmSync(root, { recursive: true, force: true }); vi.restoreAllMocks() })
@@ -486,4 +498,78 @@ it('holds oversized installation history without replaying or changing saved rec
   expect(result).toMatchObject({ complete: false, detail: expect.stringContaining('automatic recovery limit') })
   expect(install.dispatch).not.toHaveBeenCalled()
   expect(readFileSync(join(directory, '00000000.json'), 'utf8')).toBe(original)
+})
+
+/** Reads once per lstat of the history's authority record, that one lstat taking 21 ms of the clock: the process losing
+ *  the CPU there on a busy machine. Every launch whose executable is there reads `status`, so one such stall held it. */
+async function eachAuthorityStall<T>(read: () => Promise<T>): Promise<T[]> {
+  const now = performance.now.bind(performance)
+  let lost = 0, lstats = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => now() + lost)
+  fixture.onLstat = path => { if (path === `${directory}.authority`) lstats++ }
+  await read()
+  const results: T[] = []
+  for (let stalled = 1; stalled <= lstats; stalled++) {
+    let seen = 0
+    fixture.onLstat = path => { if (path === `${directory}.authority` && ++seen === stalled) lost += 21 }
+    results.push(await read())
+  }
+  // The history's own check and the one inside the result's confirmation both read it.
+  expect(lstats).toBeGreaterThan(12)
+  return results
+}
+
+it('confirms a completed installation when the process loses the CPU while checking its history', async () => {
+  const physical = join(root, 'physical'), alias = join(root, 'alias')
+  mkdirSync(physical, { mode: 0o700 }); symlinkSync(physical, alias)
+  directory = join(alias, 'claims')
+  await controller().ensure('opencode', recipe, environment, 'request', () => true)
+  complete()
+  const results = await eachAuthorityStall(() => controller().status('opencode', 'request', () => true))
+  expect(results.filter(result => !result?.complete)).toEqual([])
+})
+
+it('finds no installation for another engine when the process loses the CPU while checking the history', async () => {
+  await controller().ensure('opencode', recipe, environment, 'failed-request', () => true)
+  complete(undefined, 1)
+  const results = await eachAuthorityStall(() => controller().status('codex', 'unrelated-request', () => true))
+  expect(results.filter(result => result !== null)).toEqual([])
+})
+
+it('holds when a history record changes while its ownership is confirmed', async () => {
+  await controller().ensure('opencode', recipe, environment, 'failed-request', () => true)
+  complete(undefined, 1)
+  const later = new Date(Date.now() + 60_000)
+  fixture.onSync = () => { utimesSync(`${directory}.authority`, later, later) }
+  expect(await controller().status('codex', 'unrelated-request', () => true))
+    .toMatchObject({ complete: false, detail: expect.stringContaining('installation ownership') })
+})
+
+it('holds an installation record added in the same tick as the history listing', async () => {
+  await controller().ensure('opencode', recipe, environment, 'request', () => true)
+  complete()
+  // Dated ahead: an mtime ahead of the clock is always inside the racy window, so a stall cannot age the frozen folder out of it (#4924).
+  const future = new Date(Date.now() + 60_000); utimesSync(directory, future, future)
+  fixture.frozen.set(directory, new Map())
+  let added = false
+  // The loop's read of the first record comes after the listing: a record another core adds then is not in it.
+  fixture.onLstat = path => {
+    if (added || path !== join(directory, '00000000.json')) return
+    added = true
+    writeFileSync(join(directory, '00000001.json'), '{}', { mode: 0o600 })
+  }
+  expect(await controller().status('opencode', 'request', () => true))
+    .toEqual({ complete: false, detail: 'Waiting to confirm current installation ownership.' })
+  expect(added).toBe(true)
+})
+
+it('proves a history older than the racy window with its one listing', async () => {
+  await controller().ensure('opencode', recipe, environment, 'request', () => true)
+  complete()
+  // A history last changed more than the racy window ago: its stamp proves no record was added (#4924).
+  const past = new Date(Date.now() - 60_000), opened: string[] = []
+  utimesSync(directory, past, past)
+  fixture.onDirectoryOpen = path => { opened.push(path) }
+  expect(await controller().status('opencode', 'request', () => true)).toEqual({ complete: true })
+  expect(opened.filter(path => path === directory)).toHaveLength(1)
 })

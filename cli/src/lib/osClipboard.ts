@@ -15,8 +15,9 @@ export type OsClipboardImageResult =
   /** No clipboard reachable at all right now (tool missing, or genuinely no X11/Wayland session) —
    *  not an error, just nothing to write to. Caller falls back to pasting a file path instead. */
   | { state: 'unavailable'; reason: string }
-  /** The clipboard mechanism is present but the write itself failed. */
-  | { state: 'failed'; reason: string }
+  /** The clipboard mechanism is present but the write itself failed. `code` names a known cause for the log, which
+   *  keeps no reason's words (they can carry what the tool printed). */
+  | { state: 'failed'; reason: string; code?: 'mac_clipboard_empty' }
 
 function runWithStdin(command: string, args: string[], input: Uint8Array): Promise<{ ok: boolean; message?: string }> {
   return new Promise((resolve) => {
@@ -59,17 +60,29 @@ function runWithStdin(command: string, args: string[], input: Uint8Array): Promi
 
 /** macOS: `osascript` ships with the OS, nothing to detect. Reads the PNG bytes back off disk (the
  *  `read … as «class PNGf»` idiom needs a POSIX file path, not stdin) — `pngPath` must already hold
- *  `pngBytes`. */
+ *  `pngBytes`. A zero exit is no proof here: a user with no GUI session (another user at the screen) has
+ *  no pasteboard, the write exits 0 and the clipboard holds nothing, so Ctrl+V attached no image and
+ *  nobody was told (Mac Studio, 2026-12-10, #5085). The same run reads back how many PNGs the clipboard
+ *  holds, which costs no second process. */
 function writeMacClipboard(pngPath: string): Promise<OsClipboardImageResult> {
   return new Promise((resolve) => {
     execFile(
       'osascript',
-      ['-e', `set the clipboard to (read (POSIX file ${JSON.stringify(pngPath)}) as «class PNGf»)`],
+      [
+        '-e', `set the clipboard to (read (POSIX file ${JSON.stringify(pngPath)}) as «class PNGf»)`,
+        '-e', 'try', '-e', 'return count of (clipboard info for «class PNGf»)', '-e', 'on error', '-e', 'return 0', '-e', 'end try',
+      ],
       { timeout: 5_000 },
-      (error, _stdout, stderr) => {
-        resolve(error
-          ? { state: 'failed', reason: (typeof stderr === 'string' && stderr.trim()) || error.message }
-          : { state: 'written' })
+      (error, stdout, stderr) => {
+        if (error) resolve({ state: 'failed', reason: (typeof stderr === 'string' && stderr.trim()) || error.message })
+        else if (Number(String(stdout).trim()) >= 1) resolve({ state: 'written' })
+        else {
+          resolve({
+            state: 'failed',
+            reason: 'the clipboard holds no image after the write (no GUI session for this user?)',
+            code: 'mac_clipboard_empty',
+          })
+        }
       },
     )
   })

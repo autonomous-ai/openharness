@@ -68,7 +68,7 @@ const name = (d: IsolatedDaemon, agent: Record<string, any>, title: string) => d
 const branchOf = async (client: LocalClient, agentId: string) => (await row(client, agentId))?.project?.branch ?? null
 /** The agent's branch is `login` on its frame, pushed to the window, and in git. */
 async function named(d: IsolatedDaemon, client: LocalClient, agent: Record<string, any>, cwd: string): Promise<void> {
-  await client.waitFor((frame) => frame.type === 'agent_synced' && frame.payload?.agent?.id === agent.id && frame.payload.agent.project?.branch === 'login',
+  await client.waitFor((frame) => frame.type === 'agent_synced' && frame.payload?.agent?.id === agent.id && frame.payload?.agent.project?.branch === 'login',
     45_000, 'the agent\'s frame with its branch named after its session')
   expect(await branchOf(client, agent.id)).toBe('login')
   expect(git(d, cwd, 'symbolic-ref', '--short', 'HEAD')).toBe('login')

@@ -327,13 +327,11 @@ describe('owning-machine token cache', () => {
   })
 
   it('sums an OpenClaw conversation\'s assistant usage from its store, per model', async () => {
-    const { builtinSqlite, closeSqliteHandles } = await import('./sqliteBuiltin.js')
-    const Database = builtinSqlite()!
+    const { closeSqliteHandles } = await import('./sqliteBuiltin.js')
+    const { fixtureStore } = await import('../testing/fixtureStore.js')
     const path = join(dir, 'openclaw-agent.sqlite')
-    const db = new Database(path, { readOnly: false })
     const fixtures = join(import.meta.dirname, '../engines/openclaw/__fixtures__')
-    db.exec(await readFile(join(fixtures, 'schema.sql'), 'utf8'))
-    db.exec(await readFile(join(fixtures, 'tool.sql'), 'utf8'))
+    const db = fixtureStore(path, await readFile(join(fixtures, 'schema.sql'), 'utf8'), await readFile(join(fixtures, 'tool.sql'), 'utf8'))
     db.close()
     store.dispose()
     const opened = vi.fn(async () => path)
@@ -348,13 +346,11 @@ describe('owning-machine token cache', () => {
   })
 
   it('counts an OpenClaw conversation from its cursor on: only the rows written since the last count are read', async () => {
-    const { builtinSqlite, closeSqliteHandles } = await import('./sqliteBuiltin.js')
-    const Database = builtinSqlite()!
+    const { closeSqliteHandles } = await import('./sqliteBuiltin.js')
+    const { fixtureStore } = await import('../testing/fixtureStore.js')
     const path = join(dir, 'openclaw-agent.sqlite')
-    const db = new Database(path, { readOnly: false })
     const fixtures = join(import.meta.dirname, '../engines/openclaw/__fixtures__')
-    db.exec(await readFile(join(fixtures, 'schema.sql'), 'utf8'))
-    db.exec(await readFile(join(fixtures, 'tool.sql'), 'utf8'))
+    const db = fixtureStore(path, await readFile(join(fixtures, 'schema.sql'), 'utf8'), await readFile(join(fixtures, 'tool.sql'), 'utf8'))
     store.dispose()
     // A `--profile` TUI's store, named by the folder its TUI held when bound.
     const opened = vi.fn(async () => path)

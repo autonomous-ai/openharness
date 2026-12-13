@@ -9,24 +9,44 @@ const index = Number(process.argv[2])
 assert(root?.startsWith('/private/tmp/harness-connected-') && dirname(root) === '/private/tmp')
 assert(process.env.HOME === join(root, 'home') && process.stdin.isTTY && process.stdout.isTTY)
 assert(Number.isInteger(index) && index >= 0 && index < 48)
-let timer, mode = 'idle-visible', ticks = 0, bytes = 0, skipped = 0, next = 0
+let timer, burstTimer, mode = 'idle-visible', ticks = 0, bytes = 0, skipped = 0, next = 0, bursts = 0
 function write(value) { bytes += Buffer.byteLength(value); process.stdout.write(value) }
-function state() { return { pid: process.pid, index, mode, ticks, bytes, skipped, at: performance.now() } }
+function state() { return { pid: process.pid, index, mode, ticks, bytes, skipped, bursts, at: performance.now() } }
+// Ticks every `period` ms, counting the ticks a busy event loop skipped.
+function every(period, draw) {
+  next = performance.now() + period
+  timer = setInterval(() => {
+    const now = performance.now()
+    skipped += Math.max(0, Math.floor((now - next) / period))
+    next = now + period
+    ticks++
+    draw()
+  }, period)
+}
+// An agent mid-turn: spinner and status on the bottom two rows, the cursor kept where the output goes.
+function drawAgent() {
+  const rows = process.stdout.rows || 24
+  write(`\x1b7\x1b[${rows - 1};1H\x1b[33m${'|/-\\'[ticks % 4]}\x1b[0m Working ${ticks}\x1b[K` +
+    `\x1b[${rows};1H\x1b[2mAGENT ${index} status ${ticks}\x1b[0m\x1b[K\x1b8`)
+}
+function burst() {
+  bursts++
+  write(Array.from({ length: 200 }, (_, line) => `AGENT ${index} BURST ${bursts} LINE ${line + 1}  numbered agent output\r\n`).join(''))
+}
 function setMode(value) {
-  assert(['idle-visible', 'idle-hidden', 'active'].includes(value))
+  assert(['idle-visible', 'idle-hidden', 'active', 'prompt', 'agent'].includes(value))
   clearInterval(timer)
+  clearInterval(burstTimer)
   mode = value
-  write(value === 'idle-visible' ? '\x1b[?25h' : '\x1b[?25l')
+  write(['idle-visible', 'prompt'].includes(value) ? '\x1b[?25h' : '\x1b[?25l')
+  if (value === 'prompt') write('\r\n$ ')
+  if (value === 'agent') {
+    every(100, drawAgent)
+    burstTimer = setInterval(burst, 5000)
+  }
   if (value === 'active') {
-    next = performance.now() + 50
-    timer = setInterval(() => {
-      const now = performance.now()
-      skipped += Math.max(0, Math.floor((now - next) / 50))
-      next = now + 50
-      ticks++
-      write('\x1b[H' + Array.from({ length: 8 }, (_, row) =>
-        `\x1b[${row % 2 ? 36 : 32}mRESOURCE ${index} FRAME ${ticks} ROW ${row}  deterministic output\x1b[0m\x1b[K\r\n`).join(''))
-    }, 50)
+    every(50, () => write('\x1b[H' + Array.from({ length: 8 }, (_, row) =>
+      `\x1b[${row % 2 ? 36 : 32}mRESOURCE ${index} FRAME ${ticks} ROW ${row}  deterministic output\x1b[0m\x1b[K\r\n`).join('')))
   }
 }
 process.stdin.setRawMode(true)

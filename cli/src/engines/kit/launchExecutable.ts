@@ -1,7 +1,6 @@
 /** A launch resolves once, then keeps that executable through probes and dispatch. */
 import { execFile } from 'node:child_process'
 import { accessSync, closeSync, constants, lstatSync, openSync, readSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { engineBin, enginePathOverride } from '../../lib/engineBin.js'
 import { engineInstallPaths, engineInstallRecipe, type EngineInstallRecipe } from '../../lib/engineInstall.js'
@@ -16,6 +15,8 @@ import type { AgentEngine } from '../types.js'
 import { NativeEvidenceBudget } from './nativeEvidence.js'
 import { NativePaths } from './nativePaths.js'
 import { executableSnapshot, nativeVersionProbe, type NativeExecutableSnapshot } from './nativeVersion.js'
+import { pathEntries } from '../../config/localPath.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 export type LaunchExecutableResult =
   | { state: 'ready'; executable: NativeExecutableSnapshot; environment: NodeJS.ProcessEnv }
@@ -33,7 +34,7 @@ const pickLocations = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => Obj
  * engine's launch environment" (the Windows VM E2E, 2026-10-15). The profile is the home there, as os.homedir() says.
  */
 function withWindowsHome(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return process.platform === 'win32' && !environment.HOME ? { ...environment, HOME: homedir() } : environment
+  return process.platform === 'win32' && !environment.HOME ? { ...environment, HOME: accountHome() } : environment
 }
 let probing = 0
 const MAX_PROBES = 8
@@ -119,7 +120,7 @@ export async function captureLaunchExecutable(engine: AgentEngine, shell?: strin
   // one is. It is not a reason to hold: `~/.dotnet/tools` is on the login PATH of every Mac with the .NET SDK
   // (its /etc/paths.d file says it that way), and 0.3.74 held every launch on such a computer for good.
   const listed = environment.PATH?.split(delimiter) ?? []
-  const entries = listed.filter(path => isAbsolute(path) && path.length <= 4096)
+  const entries = pathEntries(environment.PATH).filter(path => isAbsolute(path) && path.length <= 4096)
   if (entries.length === 0 || listed.length > 256) return held('Waiting for a bounded, absolute engine search path.')
   const recipe = override ? undefined : engineInstallRecipe(engine)
   const names = launchSearchNames(command, recipe?.executable.names ?? [])
@@ -225,7 +226,7 @@ export function withNodeForScript(path: string, environment: NodeJS.ProcessEnv, 
   const bin = dirname(node)
   if (!isAbsolute(node) || bin.includes(delimiter) || entries.length >= 256 || !runsOnPathNode(path)) return environment
   const executableFile = (file: string) => { try { accessSync(file, constants.X_OK); return statSync(file).isFile() } catch { return false } }
-  if (entries.some(entry => executableFile(join(entry, 'node')))) return environment
+  if (pathEntries(environment.PATH).some(entry => executableFile(join(entry, 'node')))) return environment
   return { ...environment, PATH: [...entries, bin].join(delimiter) }
 }
 

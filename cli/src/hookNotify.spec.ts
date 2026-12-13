@@ -2,12 +2,13 @@ import { execFileSync, spawn, spawnSync } from 'child_process'
 import { createHash, randomBytes } from 'crypto'
 import { createServer, type IncomingHttpHeaders } from 'http'
 import { connect as netConnect, createServer as createNetServer } from 'net'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
 import { homedir, tmpdir } from 'os'
 import { dirname, join, win32 } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { runInNewContext } from 'vm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type RunnerTestCase } from 'vitest'
+import { getCurrentTest } from 'vitest/suite'
 import { APP_BUNDLES } from './cable/hosts/hostDetect.js'
 import { observedTitle } from './cable/hosts/observedTitle.js'
 import { MAX_HINTS, MAX_TITLE, parseObservedHook } from './core/observedHook.js'
@@ -18,6 +19,7 @@ import { hookRouteFile, publishHookRoute } from './lib/hookRoutes.js'
 import { hookTokenPath } from './lib/hookAuth.js'
 import { isTrustedLocal, listenLocalSocket, localSocketName, socketPathIn } from './lib/localSocket.js'
 import { writeExecutable } from './testing/executableFixture.js'
+import { LARGE_INO, NEAR_INO } from './testing/largeFileId.js'
 import { notAFile } from './testing/notAFile.js'
 
 // Every case here spawns the real hook as a child process, and several spawn shell shims for tmux, ps
@@ -105,6 +107,9 @@ interface RunHookOpts {
   /** Override the fixture's ps `comm` and full argv to exercise install-root-independent matching. */
   processExecutable?: string
   processArgs?: string
+  /** Beside Grok, a separate cursor-agent whose file id rounds to the same Number as Grok's, as NTFS ids above 2^53
+   *  do in a Number stat (#5007). */
+  idsRoundAlike?: boolean
   /** The hook's parent is Hermes' shared gateway (a child of the pane's Hermes), as every hook is from Hermes 0.22. */
   viaHermesGateway?: boolean
   /** Kernel birth evidence for the synthetic process; never read an unrelated host pid. */
@@ -156,8 +161,106 @@ interface RunHookOpts {
   stderr?: string[]
 }
 
+/**
+ * The tools the hook runs, as fakes with fixed content, each in a folder of its own; a run says what they answer through
+ * the environment they inherit (HOOK_TEST_*). macOS checks each new executable on its first run (executableFixture.ts):
+ * written anew for each run, "holds sixteen" and "registers offline only a pane" ran past 30 s under 12 parallel copies
+ * of this file (#4910). So each is written once for the file.
+ */
+const SHIMS = {
+  // Logs each call to HOOK_TEST_TMUX_LOG when set; without HOOK_TEST_TMUX_REPLY it fails, as a tmux with no server.
+  tmux: ['tmux', `#!/bin/sh
+[ -z "$HOOK_TEST_TMUX_LOG" ] || echo "$*" >> "$HOOK_TEST_TMUX_LOG"
+[ -n "$HOOK_TEST_TMUX_REPLY" ] || exit 1
+[ -z "$HOOK_TEST_TMUX_DELAY" ] || sleep "$HOOK_TEST_TMUX_DELAY"
+printf '%s\\n' "$HOOK_TEST_TMUX_REPLY"
+`],
+  // In macOS's legacy mode `ps -e` lists every process's environment; this one answers nothing in it instead.
+  ps: ['ps', '#!/bin/sh\n[ -n "$HOOK_TEST_PS_ROWS" ] || exit 1\n[ "$COMMAND_MODE" = legacy ] && exit 1\nprintf \'%s\\n\' "$HOOK_TEST_PS_ROWS"\n'],
+  sqlite3: ['sqlite3', '#!/bin/sh\n[ -z "$HOOK_TEST_SQLITE_DELAY" ] || sleep "$HOOK_TEST_SQLITE_DELAY"\nprintf \'%s\\n\' "$HOOK_TEST_SQLITE_ROWS"\n'],
+  /** The pty host's `ps --json` and `ps --json --ancestors <pid>`, from ptyAnswers' folder. */
+  pty: ['harness-pty', `#!/bin/sh
+[ -z "$HOOK_TEST_PTY_LOG" ] || echo "$*" >> "$HOOK_TEST_PTY_LOG"
+if [ "$*" = "ps --json" ]; then cat "$HOOK_TEST_PTY_DIR/table.json"; exit 0; fi
+[ "$1 $2 $3" = "ps --json --ancestors" ] && [ $# = 4 ] || exit 2
+cat "$HOOK_TEST_PTY_DIR/chain-$4.json" 2>/dev/null || echo '{"rows":[]}'
+`],
+  ptyFails: ['harness-pty', '#!/bin/sh\nexit 1\n'],
+  /** A host that takes no --ancestors (0.6.22): the whole table for any `ps --json`. */
+  ptyWholeTable: ['harness-pty', '#!/bin/sh\n[ "$1 $2" = "ps --json" ] || exit 2\ncat "$HOOK_TEST_PTY_DIR/table.json"\n'],
+  ptyRefusesAncestors: ['harness-pty', '#!/bin/sh\n[ "$*" = "ps --json" ] || exit 2\ncat "$HOOK_TEST_PTY_DIR/table.json"\n'],
+} as const
+let shimsDir: string | undefined
+
+/** The path of the shim [kind], written on its first use. */
+function shim(kind: keyof typeof SHIMS): string {
+  shimsDir ??= mkdtempSync(join(tmpdir(), 'adapter-hook-shims-'))
+  const [name, content] = SHIMS[kind]
+  const path = join(shimsDir, kind, name)
+  if (!existsSync(path)) {
+    mkdirSync(dirname(path))
+    writeExecutable(path, content)
+  }
+  return path
+}
+
+afterAll(() => { if (shimsDir) rmSync(shimsDir, { recursive: true, force: true }) })
+
+/** A folder of what the pty host shims answer (HOOK_TEST_PTY_DIR): `ps --json` lists [table], and
+ *  `ps --json --ancestors <pid>` lists that pid's row and its parents', nearest first, at most 9 (pty/src/ps.rs). */
+function ptyAnswers(table: { rows: Array<{ pid: number; parentPid: number }> }): string {
+  const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-pty-'))
+  tmpDirs.push(dir)
+  writeFileSync(join(dir, 'table.json'), `${JSON.stringify(table)}\n`)
+  const byPid = new Map(table.rows.map((row) => [row.pid, row]))
+  for (const { pid } of table.rows) {
+    const rows: typeof table.rows = []
+    for (let row = byPid.get(pid); row && rows.length < 9 && !rows.includes(row); row = byPid.get(row.parentPid)) rows.push(row)
+    writeFileSync(join(dir, `chain-${pid}.json`), `${JSON.stringify({ rows })}\n`)
+  }
+  return dir
+}
+
+/** The hook's deadline in these specs (runHook), and the bound of one a case runs itself: what one hook may take under
+ *  load. */
+const HOOK_DEADLINE_MS = 30_000
+/** The timeout of a case that runs [hooks] hooks one after another, each with room for its deadline (countHook). */
+function hookCase(hooks: number): number {
+  return hooks * HOOK_DEADLINE_MS
+}
+/** Each case's hooks in its attempt: how many run now, and the deadlines of those it ran one after another. */
+const caseHooks = new WeakMap<RunnerTestCase, { running: number; inSeries: number; budget: number }>()
+
+/**
+ * Counts a hook against its case's timeout, and throws, naming the case, when the hooks it runs one after another
+ * could take longer than that timeout: at load ~124 a hook took ~12 s, and the offline Hermes cases ran 3 and 5 of
+ * them in series inside vitest's 30 s (#4961). A hook started while another of the case's runs counts once, with it.
+ * Returns what to call once the hook has ended.
+ */
+function countHook(deadlineMs: number): () => void {
+  const test = getCurrentTest()!
+  let hooks = caseHooks.get(test)
+  if (!hooks) {
+    hooks = { running: 0, inSeries: 0, budget: 0 }
+    caseHooks.set(test, hooks)
+    // A retry or repeat runs the same test again, with the whole timeout: its count starts again.
+    onTestFinished(() => { caseHooks.delete(test) })
+  }
+  if (hooks.running === 0) {
+    if (hooks.budget + deadlineMs > test.timeout) {
+      throw new Error(`"${test.name}" runs ${hooks.inSeries + 1} hooks in series, ${hooks.budget + deadlineMs} ms at`
+        + ` their deadlines, past its ${test.timeout} ms timeout`)
+    }
+    hooks.inSeries++
+    hooks.budget += deadlineMs
+  }
+  hooks.running++
+  return () => { hooks.running-- }
+}
+
 function runHook(opts: RunHookOpts): Promise<string> {
-  return new Promise((resolve, reject) => {
+  const ended = countHook(Number(opts.env?.HARNESS_HOOK_DEADLINE_MS ?? HOOK_DEADLINE_MS))
+  return new Promise<string>((resolve, reject) => {
     const env = { ...process.env }
     delete env.HARNESS_PANE
     // The hook abandons its optional work (including the offline registry fallback) when its 4.5s
@@ -165,7 +268,7 @@ function runHook(opts: RunHookOpts): Promise<string> {
     // the hook, and the assertion below then reads a registry nobody wrote — measured as roughly one
     // failure in five full-suite runs. Give the child room so these specs test behaviour, not the load
     // on the machine running them.
-    env.HARNESS_HOOK_DEADLINE_MS = '30000'
+    env.HARNESS_HOOK_DEADLINE_MS = String(HOOK_DEADLINE_MS)
     // Run inside a named herdr or Herdr Core session, the hook would leave out the HERDR_PANE_ID or HC_TERMINAL_ID a
     // spec sets.
     delete env.HERDR_SESSION
@@ -192,54 +295,43 @@ function runHook(opts: RunHookOpts): Promise<string> {
     tmpDirs.push(env.TMUX_TMPDIR)
     delete env.MACHINE_ID
     if (opts.launcherId !== null) env.MACHINE_ID = opts.launcherId ?? '11111111-2222-4333-8444-555555555555'
-    /** A `harness-pty` in [binDir] whose `ps --json` lists [table], as the hook's helper on Windows, and whose
-     *  `ps --json --ancestors <pid>` lists that pid's row and its parents', nearest first, at most 9 (pty/src/ps.rs). */
-    const fakePtyHost = (binDir: string, table: { rows: Array<{ pid: number; parentPid: number }> }) => {
-      const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'"
-      const runLog = opts.psRunLog ? `echo "$*" >> ${quote(opts.psRunLog)}\n` : ''
-      const byPid = new Map(table.rows.map((row) => [row.pid, row]))
-      const chain = (pid: number) => {
-        const rows: typeof table.rows = []
-        for (let row = byPid.get(pid); row && rows.length < 9 && !rows.includes(row); row = byPid.get(row.parentPid)) rows.push(row)
-        return rows
-      }
-      const chains = table.rows.map((row) => `${row.pid}) printf '%s\\n' ${quote(JSON.stringify({ rows: chain(row.pid) }))} ;;\n`).join('')
-      writeExecutable(join(binDir, 'harness-pty'), `#!/bin/sh\n${runLog}if [ "$*" = "ps --json" ]; then printf '%s\\n' ${quote(JSON.stringify(table))}; exit 0; fi
-[ "$1 $2 $3" = "ps --json --ancestors" ] && [ $# = 4 ] || exit 2\ncase "$4" in\n${chains}*) echo '{"rows":[]}' ;;\nesac\n`)
-      env.HARNESS_PTY_BIN = join(binDir, 'harness-pty')
+    /** The shared `harness-pty` (SHIMS) answering for [table], as the hook's helper on Windows. */
+    const fakePtyHost = (table: { rows: Array<{ pid: number; parentPid: number }> }) => {
+      env.HARNESS_PTY_BIN = shim('pty')
+      env.HOOK_TEST_PTY_DIR = ptyAnswers(table)
+      if (opts.psRunLog) env.HOOK_TEST_PTY_LOG = opts.psRunLog
     }
     if (opts.processEngine || opts.paneOwner !== undefined || opts.paneSession !== undefined) {
-      const binDir = mkdtempSync(join(tmpdir(), 'adapter-hook-bin-'))
-      tmpDirs.push(binDir)
-      const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'"
       // The pane as tmux describes it: its root process, and the session and tag that say whose agent it
       // is (a Harness session, untagged, unless the test says otherwise).
-      const paneFacts = `${opts.paneSession ?? 'harness-claude-1790000000000'}|${opts.paneOwner ?? ''}`
-      const tmuxDelay = opts.tmuxDelaySeconds ? `sleep ${opts.tmuxDelaySeconds}\n` : ''
-      writeExecutable(join(binDir, 'tmux'), `#!/bin/sh\n${tmuxDelay}printf '%s\\n' ${shellQuote(`7000|${paneFacts}`)}\n`)
-      env.PATH = `${binDir}:${env.PATH ?? ''}`
+      env.HOOK_TEST_TMUX_REPLY = `7000|${opts.paneSession ?? 'harness-claude-1790000000000'}|${opts.paneOwner ?? ''}`
+      if (opts.tmuxDelaySeconds) env.HOOK_TEST_TMUX_DELAY = String(opts.tmuxDelaySeconds)
+      env.PATH = `${dirname(shim('tmux'))}:${env.PATH ?? ''}`
     }
     if (opts.processEngine) {
       const binDir = mkdtempSync(join(tmpdir(), 'adapter-hook-bin-'))
       tmpDirs.push(binDir)
       const executable = opts.processExecutable ?? (opts.processEngine === 'cursor' ? 'agent' : opts.processEngine)
       const processArgs = opts.processArgs ?? executable
-      const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'"
+      // Without HOOK_TEST_PS_ROWS the shared `ps` fails, as `ps` does on Windows.
+      const tools = [dirname(shim('ps'))]
       if (opts.windowsProcessTable) {
         // The same three processes as the `ps` below, as the host lists them, with one it could not open.
         const table = { rows: [
-          { pid: 4, parentPid: 0, executable: 'System', startMarker: '', args: 'System', nativeArgv: ['System'] },
+          { pid: 4, parentPid: 0, executable: 'System', startMarker: '', args: 'System' },
           { pid: 7000, parentPid: 1, executable: 'pwsh.exe', startMarker: 'w:133000000000000000', args: 'pwsh.exe', nativeArgv: ['pwsh.exe'] },
           { pid: 7001, parentPid: 7000, executable, startMarker: 'w:133000000000000001', args: processArgs, nativeArgv: processArgs.split(' ') },
           { pid: process.pid, parentPid: 7001, executable: 'node.exe', startMarker: 'w:133000000000000002', args: 'hook-parent', nativeArgv: ['hook-parent'] },
         ] }
-        fakePtyHost(binDir, table)
-        writeFileSync(join(binDir, 'ps'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+        fakePtyHost(table)
       } else {
-        // Hermes 0.22+: the hook comes from the shared gateway the pane's Hermes started, not from that Hermes.
-        const gateway = opts.viaHermesGateway ? ` '7002 7001 python3 Mon Aug 10 10:00:02 2026 python3 -m hermes_cli.main gateway run --quiet --idle-exit'` : ''
-        // In macOS's legacy mode `ps -e` lists every process's environment; this one answers nothing in it instead.
-        writeExecutable(join(binDir, 'ps'), `#!/bin/sh\n[ "$COMMAND_MODE" = legacy ] && exit 1\nprintf '%s\\n' '7000 1 zsh Mon Aug 10 10:00:00 2026 -zsh' ${shellQuote(`7001 7000 ${executable} Mon Aug 10 10:00:01 2026 ${processArgs}`)}${gateway} '${process.pid} ${opts.viaHermesGateway ? 7002 : 7001} node Mon Aug 10 10:00:02 2026 hook-parent'\n`)
+        env.HOOK_TEST_PS_ROWS = [
+          '7000 1 zsh Mon Aug 10 10:00:00 2026 -zsh',
+          `7001 7000 ${executable} Mon Aug 10 10:00:01 2026 ${processArgs}`,
+          // Hermes 0.22+: the hook comes from the shared gateway the pane's Hermes started, not from that Hermes.
+          ...opts.viaHermesGateway ? ['7002 7001 python3 Mon Aug 10 10:00:02 2026 python3 -m hermes_cli.main gateway run --quiet --idle-exit'] : [],
+          `${process.pid} ${opts.viaHermesGateway ? 7002 : 7001} node Mon Aug 10 10:00:02 2026 hook-parent`,
+        ].join('\n')
       }
       const nativeFixture = join(binDir, 'native-process.mjs')
       writeFileSync(nativeFixture, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
@@ -278,15 +370,32 @@ fs.readFileSync = (path, ...args) => {
         writeFileSync(target, '#!/bin/sh\n', { mode: 0o755 })
         symlinkSync(target, join(binDir, 'agent'))
         symlinkSync(target, join(binDir, 'grok'))
+        if (opts.idsRoundAlike) {
+          const cursorTarget = join(binDir, 'cursor-agent-target')
+          writeFileSync(cursorTarget, '#!/bin/sh\n', { mode: 0o755 })
+          symlinkSync(cursorTarget, join(binDir, 'cursor-agent'))
+          const ids = { [realpathSync(target)]: String(LARGE_INO), [realpathSync(cursorTarget)]: String(NEAR_INO) }
+          const idsFixture = join(binDir, 'file-ids.mjs')
+          // As testing/largeFileId.ts withIno: exact in a bigint stat, rounded as Node rounds it in a Number one.
+          writeFileSync(idsFixture, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+const original = fs.statSync, ids = ${JSON.stringify(ids)};
+fs.statSync = (path, ...args) => {
+  const s = original(path, ...args), id = ids[String(path)];
+  if (!s || id === undefined) return s;
+  return Object.setPrototypeOf({ ...s, ino: typeof s.ino === 'bigint' ? BigInt(id) : Number(BigInt(id)) }, Object.getPrototypeOf(s));
+}; syncBuiltinESMExports();\n`)
+          env.NODE_OPTIONS = `${env.NODE_OPTIONS} --import ${idsFixture}`
+        }
       }
       if (opts.hermesSource !== undefined) {
         const rows = opts.hermesSource === null ? '[]'
           : JSON.stringify([typeof opts.hermesSource === 'object' ? opts.hermesSource : { source: opts.hermesSource }])
         const stepScale = Number(env.HARNESS_HOOK_DEADLINE_MS) / 4500
-        const delay = opts.hermesDelaySeconds ? `sleep ${opts.hermesDelaySeconds * stepScale}\n` : ''
-        writeExecutable(join(binDir, 'sqlite3'), `#!/bin/sh\n${delay}printf '%s\\n' '${rows}'\n`)
+        env.HOOK_TEST_SQLITE_ROWS = rows
+        if (opts.hermesDelaySeconds) env.HOOK_TEST_SQLITE_DELAY = String(opts.hermesDelaySeconds * stepScale)
+        tools.push(dirname(shim('sqlite3')))
       }
-      env.PATH = `${binDir}:${env.PATH ?? ''}`
+      env.PATH = `${binDir}:${tools.join(':')}:${env.PATH ?? ''}`
     }
     if (opts.procAncestors) {
       const fixtureDir = mkdtempSync(join(tmpdir(), 'adapter-hook-proc-'))
@@ -308,16 +417,13 @@ fs.readFileSync = (path, ...args) => {
       env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ''} --import ${fixture}`.trim()
     }
     if (opts.windowsAncestors) {
-      const binDir = mkdtempSync(join(tmpdir(), 'adapter-hook-bin-'))
-      tmpDirs.push(binDir)
       // The hook is this process's child; past the last row, the next pid is in no row.
       const pidAt = (index: number) => index === 0 ? process.pid : 9000 + index
-      fakePtyHost(binDir, { rows: opts.windowsAncestors.map((row, index) => row
+      fakePtyHost({ rows: opts.windowsAncestors.map((row, index) => row
         ? { pid: pidAt(index), parentPid: pidAt(index + 1), executable: row.executable,
             startMarker: row.startMarker ?? `w:${133000000000000100n - BigInt(index)}`, args: row.argv.join(' '), nativeArgv: row.argv,
             ...(row.imagePath ? { imagePath: row.imagePath } : {}) }
-        : { pid: pidAt(index), parentPid: pidAt(index + 1), executable: 'elevated.exe', startMarker: '', args: 'elevated.exe',
-            nativeArgv: ['elevated.exe'] }) })
+        : { pid: pidAt(index), parentPid: pidAt(index + 1), executable: 'elevated.exe', startMarker: '', args: 'elevated.exe' }) })
     }
     if (opts.procReadLog) {
       const fixtureDir = mkdtempSync(join(tmpdir(), 'adapter-hook-proc-'))
@@ -367,7 +473,7 @@ fs.readFileSync = (path, ...args) => {
       reason: 'logout',
     }))
     }, reject)
-  })
+  }).finally(ended)
 }
 
 /** A throwaway localhost adapter that records every hook POST. */
@@ -380,7 +486,9 @@ async function collect(response: Record<string, unknown> = {}, credential?: stri
     if (req.method !== 'POST') { res.writeHead(405).end(); return }
     if (credential && req.headers['x-harness-hook-token'] !== credential) { req.resume(); res.writeHead(401).end(); return }
     let raw = ''
-    req.on('data', (chunk) => { raw += chunk.toString() })
+    // Decoded as a stream: a body of a few chunks (AskUserQuestion's) splits a character between two.
+    req.setEncoding('utf8')
+    req.on('data', (chunk: string) => { raw += chunk })
     req.on('end', () => {
       requests.push({ url: req.url ?? '', body: JSON.parse(raw) as Record<string, unknown> })
       firedAts.push(req.headers['x-harness-hook-fired-at'] as string | undefined)
@@ -406,6 +514,52 @@ async function collect(response: Record<string, unknown> = {}, credential?: stri
 function received(requests: unknown[], count = 1): Promise<void> {
   return vi.waitFor(() => expect(requests.length).toBeGreaterThanOrEqual(count), { timeout: 10_000 })
 }
+
+/** NODE_OPTIONS for a hook the machine stalls for [ms] right after it sends, as a loaded machine does: a preload holds
+ *  the hook in a busy wait as each request is handed to Node, before Node has written it. */
+function stalledAfterSend(ms: number): Record<string, string> {
+  const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-stall-'))
+  tmpDirs.push(dir)
+  const preload = join(dir, 'stall.mjs')
+  writeFileSync(preload, `import http from 'node:http';
+const end = http.ClientRequest.prototype.end;
+http.ClientRequest.prototype.end = function (...args) {
+  const result = end.apply(this, args);
+  const until = performance.now() + ${ms};
+  while (performance.now() < until);
+  return result;
+};\n`)
+  return { NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` }
+}
+
+describe('runHook', () => {
+  // macOS checks each new executable on its first run, queued machine-wide (SHIMS, #4910).
+  it('writes no executable once the shims are written: the same runs again add none', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adapter-hook-shared-shims-'))
+    tmpDirs.push(dataDir)
+    const runs: Array<Partial<RunHookOpts>> = [
+      { processEngine: 'claude', tmuxDelaySeconds: 0.01 },
+      { processEngine: 'hermes', hermesSource: 'cli' },
+      { processEngine: 'codex', windowsProcessTable: true },
+      { windowsAncestors: [{ executable: 'claude.exe', argv: ['claude.exe'] }] },
+    ]
+    const round = async () => { for (const opts of runs) await runHook({ port: 9, tmuxPane: '%7', dataDir, ...opts }) }
+    await round()
+    // What the second round adds to this worker's temporary folder, wherever in it a run wrote.
+    const before = new Set(readdirSync(tmpdir()))
+    await round()
+    const added = readdirSync(tmpdir()).filter((entry) => !before.has(entry)).map((entry) => join(tmpdir(), entry))
+      .flatMap((path) => lstatSync(path).isDirectory() ? (readdirSync(path, { recursive: true }) as string[]).map((name) => join(path, name)) : [path])
+    const executables = added.filter((path) => { const stat = lstatSync(path); return stat.isFile() && (stat.mode & 0o111) !== 0 })
+    expect(executables.map((path) => path.split('/').pop())).toEqual([])
+  }, hookCase(8))
+  // A retried case is the same test, with the same timeout for each attempt: an attempt's hooks are not the next one's.
+  let attempts = 0
+  it('counts a retried case\'s hooks attempt by attempt', { retry: 1, timeout: hookCase(1) }, async () => {
+    await runHook({ port: 9 })
+    if (++attempts === 1) throw new Error('the first attempt fails, so that the case runs again')
+  })
+})
 
 describe('hook notify terminal scope', () => {
   it.each(['claude', 'codex'] as const)('ignores a stale %s memory response and only reports ordinary session registration', async engine => {
@@ -435,7 +589,7 @@ describe('hook notify terminal scope', () => {
     expect(stdout).toBe('')
     expect(requests[0]?.body).not.toHaveProperty('prompt')
     expect(await runHook({ port, engine, tmuxPane: '%42', input: { ...input, hook_event_name: 'SessionStart' } })).toBe('')
-  })
+  }, hookCase(2))
   // What tells a late Stop from the turn the next prompt opened (src/hookServer.ts hookFiredAt).
   it('says when its engine ran it: its own start, no later than it sends', async () => {
     const { port, firedAts } = await collect()
@@ -464,6 +618,15 @@ describe('hook notify terminal scope', () => {
     expect(Number(firedAts[0])).toBeGreaterThanOrEqual(before)
   })
 
+  // A loaded machine can hold the hook right after it sends for longer than the hook waits for the daemon's answer. That
+  // wait starts once the request is written: a stall before then must not cut a request the daemon would have taken.
+  it('a hook in a pane the machine stalls past the answer\'s bound right after it sends still delivers its request', async () => {
+    const { port, requests } = await collect()
+    await runHook({ port, tmuxPane: '%42', env: stalledAfterSend(700),
+      input: { hook_event_name: 'SessionStart', session_id: 'session-stalled', cwd: '/tmp/demo' } })
+    expect(requests.map((request) => request.url)).toEqual(['/api/hook/session-start'])
+  })
+
   it.each(['claude', 'codex', 'grok'] as const)('announces a %s prompt without its text', async engine => {
     const { port, requests } = await collect()
     const recordings = JSON.parse(readFileSync(new URL('./lib/__fixtures__/prompt-hooks.json', import.meta.url), 'utf8'))
@@ -487,7 +650,7 @@ describe('hook notify terminal scope', () => {
       expect(request).toMatchObject({ url: '/api/hook/session-start', body: { hookEvent: 'UserPromptSubmit', engine } })
       expect(request.body).not.toHaveProperty('prompt')
     }
-  })
+  }, hookCase(2))
   it('refuses a symlinked hook credential instead of authenticating with its target', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-credential-link-'))
     tmpDirs.push(dir)
@@ -512,11 +675,12 @@ describe('hook notify terminal scope', () => {
     const credential = join(dataDir, 'hook-credential')
     execFileSync('mkfifo', [credential])
 
-    const result = spawnSync(process.execPath, [HOOK, '--port', '9', '--data-dir', dataDir], {
+    // The hook starts 2 s late, as one on a loaded Mac took ~12 s: only a FIFO it opened and waited on blocks it.
+    const result = spawnSync('/bin/sh', ['-c', 'sleep 2; exec "$@"', 'hook', process.execPath, HOOK, '--port', '9', '--data-dir', dataDir], {
       encoding: 'utf8',
       env: { ...process.env, TMUX_PANE: '%42' },
       input: JSON.stringify({ hook_event_name: 'SessionEnd', session_id: 'fifo', reason: 'logout' }),
-      timeout: 1_500,
+      timeout: HOOK_DEADLINE_MS,
     })
 
     expect(result.error).toBeUndefined()
@@ -608,7 +772,7 @@ describe('hook notify terminal scope', () => {
       expect(JSON.parse(readFileSync(join(dataDir, 'cursor-pending-tasks.json'), 'utf8'))).toHaveLength(1)
     }
     else expect(() => readFileSync(join(dataDir, 'cursor-pending-tasks.json'), 'utf8')).toThrow()
-  })
+  }, hookCase(2))
 
   it('keeps a Cursor session\'s tasks when its end was not answered in time', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-cursor-late-'))
@@ -632,7 +796,7 @@ describe('hook notify terminal scope', () => {
     slow = true
     await hook({ hook_event_name: 'sessionEnd', session_id: 'cursor-session', reason: 'logout' })
     expect(tasks()).toHaveLength(1)
-  })
+  }, hookCase(2))
 
   // A session's end that waits behind its admission is not taken yet: it may still be refused once it runs.
   it('keeps a Cursor session\'s tasks when its end is kept pending', async () => {
@@ -654,7 +818,7 @@ describe('hook notify terminal scope', () => {
     expect(tasks()).toHaveLength(1)
     await hook({ hook_event_name: 'sessionEnd', session_id: 'cursor-session', reason: 'logout' })
     expect(tasks()).toHaveLength(1)
-  })
+  }, hookCase(2))
 
   it('ignores Cursor background agents without leaking them into the registry', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-cursor-background-'))
@@ -753,7 +917,7 @@ fs.readSync = (fd, ...args) => {
         PATH: process.env.PATH, HOME: dir, CODEX_HOME: codexHome, TMUX_PANE: '%8', TMUX_TMPDIR: dir,
         NODE_OPTIONS: `--import ${pathToFileURL(preload).href}`,
       },
-      encoding: 'utf8', timeout: 8_000, killSignal: 'SIGKILL',
+      encoding: 'utf8', timeout: HOOK_DEADLINE_MS, killSignal: 'SIGKILL',
     })
 
     expect(result.error).toBeUndefined()
@@ -783,7 +947,7 @@ fs.readSync = (fd, ...args) => {
     await runHook({ port: address.port, tmuxPane: '%42' })
     expect(requests).toHaveLength(2)
     expect(requests.map((request) => request.url)).toEqual(['/api/hook/session-end', '/api/hook/session-end'])
-  })
+  }, hookCase(2))
 
   // An agent's temporary folder on a Mac (~/.harness/cli/data/agent-tmp/…) leaves no room for a socket beside a test's
   // data folder. The hook then looks where the daemon would have put it (#4381): in a short folder under home, or, with
@@ -838,7 +1002,7 @@ fs.readSync = (fd, ...args) => {
         callerPid: expect.any(Number),
       },
     }])
-  })
+  }, hookCase(2))
 
   it.each(['linux', 'missing', 'changed', 'lock-replaced', 'boot-replaced', 'registry-replaced',
     'zombie', 'registry-zombie', 'registry-command', 'registry-reparented', 'short', 'wrong-pid'] as const)('retains exact offline process birth evidence: %s', async nativeProcess => {
@@ -876,7 +1040,7 @@ fs.readSync = (fd, ...args) => {
     expect(rows[0]).toMatchObject({ sessionId: 'session-current', processIdentity: { startTicks: 12345 } })
     expect(rows[0].agentId).not.toBe('old-boot-agent')
     expect(readFileSync(bootFile, 'utf8')).not.toBe(oldBoot)
-  })
+  }, hookCase(2))
 
   it('retains the offline agent and launch choices when precise birth ticks survive a clock adjustment', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-native-clock-')); tmpDirs.push(dir)
@@ -903,7 +1067,7 @@ fs.readSync = (fd, ...args) => {
     await runHook({ port: 9, tmuxPane: '%7', processEngine: 'claude', nativeProcess: 'linux', dataDir, claudeProjectsDir,
       input: { hook_event_name: 'SessionStart', session_id: 'session-clock', transcript_path: transcriptPath, cwd: '/tmp/demo' } })
     expect(readFileSync(join(dataDir, 'registry.json'), 'utf8')).toBe(invalid)
-  })
+  }, hookCase(2))
 
   it('falls back to registry.json when SessionStart cannot reach the adapter', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-offline-'))
@@ -1059,7 +1223,7 @@ syncBuiltinESMExports();\n`)
       // The same agent resumed into another session: only a hook that read the row keeps its id.
       await start('session-b')
       expect(rows()).toMatchObject([{ sessionId: 'session-b', agentId: first.agentId, registeredAt: first.registeredAt }])
-    })
+    }, hookCase(2))
 
     it('takes over the lock a dead hook left', async () => {
       const { dataDir, claudeProjectsDir, transcript, env } = ntfs()
@@ -1141,7 +1305,7 @@ syncBuiltinESMExports();\n`)
       })
       expect(readFileSync(registryFile, 'utf8')).toBe(bytes)
     }
-  })
+  }, hookCase(5))
 
   // A step's limit is cut to what is left of the hook's budget, and what is left is a fraction of a
   // millisecond off the whole: `execFile` refuses a fractional timeout (ERR_OUT_OF_RANGE), so once the
@@ -1227,63 +1391,44 @@ syncBuiltinESMExports();\n`)
     expect(() => readFileSync(join(dataDir, 'registry.json'), 'utf8')).toThrow()
   })
 
-  it.each(['cli', 'tui'] as const)('offline Hermes fallback binds source=%s and rejects delegation children or unknown rows', async (interactiveSource) => {
-    const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-hermes-source-'))
-    tmpDirs.push(dir)
-    const hermesHome = join(dir, 'hermes')
-    const cliData = join(dir, 'cli-data')
-    const common = {
-      port: 9,
-      tmuxPane: '%82',
-      engine: 'hermes' as const,
-      processEngine: 'hermes' as const,
-      processExecutable: 'python3',
-      processArgs: 'python3 /opt/venvs/hermes/lib/python3.12/site-packages/hermes-agent/hermes',
-      hermesHome,
-    }
-
-    await runHook({
-      ...common,
-      dataDir: cliData,
-      hermesSource: interactiveSource,
-      input: { hook_event_name: 'on_session_start', session_id: '20260810_120000_a1b2c3' },
-    })
-    expect(JSON.parse(readFileSync(join(cliData, 'registry.json'), 'utf8'))).toMatchObject([{
-      sessionId: '20260810_120000_a1b2c3', engine: 'hermes', tmuxPane: '%82',
-    }])
-
-    for (const [name, source] of [['child', 'subagent'], ['unknown', null]] as const) {
-      const dataDir = join(dir, `${name}-data`)
-      await runHook({
-        ...common,
-        dataDir,
-        hermesSource: source,
-        input: { hook_event_name: 'on_session_start', session_id: `20260810_12000${name === 'child' ? '1' : '2'}_a1b2c3` },
-      })
-      expect(() => readFileSync(join(dataDir, 'registry.json'), 'utf8')).toThrow()
-    }
+  // One hook a case, each with a data folder of its own: three and five hooks in series outran the case's timeout at
+  // load ~124 (#4961).
+  const hermesPane = (dir: string) => ({
+    port: 9, tmuxPane: '%82', engine: 'hermes' as const, processEngine: 'hermes' as const, processExecutable: 'python3',
+    processArgs: 'python3 /opt/venvs/hermes/lib/python3.12/site-packages/hermes-agent/hermes', hermesHome: join(dir, 'hermes'),
+    dataDir: join(dir, 'data'),
   })
 
-  it('offline Hermes fallback binds a Hermes 0.23 local session only when its CLI or TUI created it', async () => {
+  it.each([
+    ['binds source=cli', 'cli', '20260810_120000_a1b2c3', true],
+    ['binds source=tui', 'tui', '20260810_120000_a1b2c3', true],
+    ['rejects a delegation child', 'subagent', '20260810_120001_a1b2c3', false],
+    ['rejects an unknown row', null, '20260810_120002_a1b2c3', false],
+  ] as const)('offline Hermes fallback %s', async (_what, source, sessionId, binds) => {
+    const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-hermes-source-'))
+    tmpDirs.push(dir)
+    const pane = hermesPane(dir)
+    await runHook({ ...pane, hermesSource: source, input: { hook_event_name: 'on_session_start', session_id: sessionId } })
+    if (binds) {
+      expect(JSON.parse(readFileSync(join(pane.dataDir, 'registry.json'), 'utf8'))).toMatchObject([{
+        sessionId, engine: 'hermes', tmuxPane: '%82',
+      }])
+    } else expect(() => readFileSync(join(pane.dataDir, 'registry.json'), 'utf8')).toThrow()
+  })
+
+  it.each([
+    ['cli', { source: 'local', created_source: 'cli' }, true], ['tui', { source: 'local', created_source: 'tui' }, true],
+    ['acp', { source: 'local', created_source: 'acp' }, false], ['unknown', { source: 'local', created_source: 'unknown' }, false],
+    ['child', { source: 'subagent', created_source: null }, false],
+  ] as const)('offline Hermes fallback binds a Hermes 0.23 local session only when its CLI or TUI created it: %s', async (_name, row, binds) => {
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-hermes-local-'))
     tmpDirs.push(dir)
-    const common = {
-      port: 9, tmuxPane: '%82', engine: 'hermes' as const, processEngine: 'hermes' as const, processExecutable: 'python3',
-      processArgs: 'python3 /opt/venvs/hermes/lib/python3.12/site-packages/hermes-agent/hermes', hermesHome: join(dir, 'hermes'),
-    }
-    const local = (n: number) => `local-${String(n).padStart(2, '0').repeat(32)}`
-    const cases = [
-      ['cli', { source: 'local', created_source: 'cli' }, true], ['tui', { source: 'local', created_source: 'tui' }, true],
-      ['acp', { source: 'local', created_source: 'acp' }, false], ['unknown', { source: 'local', created_source: 'unknown' }, false],
-      ['child', { source: 'subagent', created_source: null }, false],
-    ] as const
-    for (const [index, [name, row, binds]] of cases.entries()) {
-      const dataDir = join(dir, `${name}-data`)
-      await runHook({ ...common, dataDir, hermesSource: row, input: { hook_event_name: 'on_session_start', session_id: local(index + 1) } })
-      if (binds) {
-        expect(JSON.parse(readFileSync(join(dataDir, 'registry.json'), 'utf8'))).toMatchObject([{ sessionId: local(index + 1), engine: 'hermes' }])
-      } else expect(() => readFileSync(join(dataDir, 'registry.json'), 'utf8')).toThrow()
-    }
+    const pane = hermesPane(dir)
+    const sessionId = `local-${'01'.repeat(32)}`
+    await runHook({ ...pane, hermesSource: row, input: { hook_event_name: 'on_session_start', session_id: sessionId } })
+    if (binds) {
+      expect(JSON.parse(readFileSync(join(pane.dataDir, 'registry.json'), 'utf8'))).toMatchObject([{ sessionId, engine: 'hermes' }])
+    } else expect(() => readFileSync(join(pane.dataDir, 'registry.json'), 'utf8')).toThrow()
   })
 
   it.each(['recovers', 'full', 'resolving', 'disconnects'] as const)('Hermes live admission %s retries within a bound and never writes an offline registry', async outcome => {
@@ -1370,7 +1515,7 @@ syncBuiltinESMExports();\n`)
     ])
     await runHook({ ...common, dataDir: join(dir, 'unrelated'), processArgs: `python3 worker.py -c ${source}` })
     expect(() => readFileSync(join(dir, 'unrelated', 'registry.json'), 'utf8')).toThrow()
-  })
+  }, hookCase(2))
 
   // From Hermes 0.22 every session's hook runs in one gateway, which the first Hermes client started and which sits under
   // that client's pane: the pane in the hook's environment and its parents are that one, whichever pane the session is in.
@@ -1388,7 +1533,7 @@ syncBuiltinESMExports();\n`)
     expect(JSON.parse(readFileSync(join(dir, 'direct', 'registry.json'), 'utf8'))).toMatchObject([{ engine: 'hermes', tmuxPane: '%84' }])
     await runHook({ ...common, dataDir: join(dir, 'gateway'), viaHermesGateway: true })
     expect(() => readFileSync(join(dir, 'gateway', 'registry.json'), 'utf8')).toThrow()
-  })
+  }, hookCase(2))
 
   it('still binds a CLI Hermes session when its store is slow to answer, as on a loaded machine', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-hermes-slow-'))
@@ -1555,7 +1700,7 @@ syncBuiltinESMExports();\n`)
     })
 
     expect(() => readFileSync(join(dataDir, 'registry.json'), 'utf-8')).toThrow()
-  })
+  }, hookCase(2))
 
   it('leaves offline registry ownership unchanged on SessionEnd', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-end-'))
@@ -1579,23 +1724,21 @@ syncBuiltinESMExports();\n`)
       input: { hook_event_name: 'SessionEnd', session_id: 'keep', reason: 'clear' },
     })
     expect(JSON.parse(readFileSync(join(dataDir, 'registry.json'), 'utf-8'))).toEqual([{ sessionId: 'keep' }, { sessionId: 'ended' }])
-  })
+  }, hookCase(2))
 
   it('keeps fallback registry entries when SessionEnd cannot prove the tmux app exited', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-end-unknown-'))
     tmpDirs.push(dir)
     const dataDir = join(dir, 'data')
-    const binDir = join(dir, 'bin')
     mkdirSync(dataDir, { recursive: true })
-    mkdirSync(binDir, { recursive: true })
     writeFileSync(join(dataDir, 'registry.json'), JSON.stringify([{ sessionId: 'maybe-alive' }]))
-    writeFileSync(join(binDir, 'tmux'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
 
     await runHook({
       port: 9,
       tmuxPane: '%13',
       dataDir,
-      env: { PATH: `${binDir}:${process.env.PATH ?? ''}` },
+      // The shared tmux, given no answer: it fails.
+      env: { PATH: `${dirname(shim('tmux'))}:${process.env.PATH ?? ''}` },
       input: { hook_event_name: 'SessionEnd', session_id: 'maybe-alive', reason: 'logout' },
     })
 
@@ -1690,7 +1833,7 @@ syncBuiltinESMExports();\n`)
       input: { hook_event_name: 'UserPromptSubmit', session_id: 'session-1', transcript_path: transcriptPath, cwd: '/tmp/demo', prompt: 'next' },
     })
     expect(JSON.parse(readFileSync(join(dataDir, 'registry.json'), 'utf-8'))[0]).toMatchObject({ resumeOnly: true, launch: { state: 'ready' }, ...CHOSEN })
-  })
+  }, hookCase(2))
 
   it('reads every engine the daemon can write a row for: its list is the daemon\'s', () => {
     // The hook cannot import the daemon's list (it runs without the adapter's modules), so it keeps a copy,
@@ -1809,7 +1952,7 @@ syncBuiltinESMExports();\n`)
       registeredAt: 1, touchedAt: 1, lastHookAt: 1, lastTranscriptAt: 1,
     }
     expect(await register('legacy-held', { paneSession: 'claude-1790000000000' }, [held])).toEqual(['legacy-held'])
-  })
+  }, hookCase(8))
 
   it('takes an engine typed into a terminal tile for that tile, as the daemon does', async () => {
     // The daemon adopts the tile (registry.adoptEngine): the same agent and name, now the engine's, and a
@@ -1897,7 +2040,7 @@ syncBuiltinESMExports();\n`)
       expect(rows[0].launch).toEqual({ state: 'ready' })
       expect(rows[0].touchedAt).toBeGreaterThan(1)
     }
-  })
+  }, hookCase(2))
 
   it('an offline re-register of the session a row already holds keeps the row\'s folder', async () => {
     // Claude's UserPromptSubmit carries the tracked shell directory — wherever the agent last
@@ -1935,7 +2078,7 @@ syncBuiltinESMExports();\n`)
       input: { hook_event_name: 'SessionStart', session_id: 'session-2', transcript_path: rotated, cwd: '/tmp/demo/cli' },
     })
     expect(JSON.parse(readFileSync(join(dataDir, 'registry.json'), 'utf-8'))[0]).toMatchObject({ agentId: 'agent-bound', sessionId: 'session-2', cwd: '/tmp/demo/cli' })
-  })
+  }, hookCase(2))
 
   it('drops stale registry entries when boot marker predates this boot', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-reboot-'))
@@ -2006,7 +2149,7 @@ syncBuiltinESMExports();\n`)
     await register('after', { NODE_OPTIONS: `--import ${CLOCK_SHIFT}`, E2E_CLOCK_SHIFT_FILE: shift })
     const rows = JSON.parse(readFileSync(join(dataDir, 'registry.json'), 'utf-8')) as Array<{ sessionId: string }>
     expect(rows.map((row) => row.sessionId).sort()).toEqual(['after', 'other'])
-  })
+  }, hookCase(2))
 })
 
 describe('hook notify Grok lifecycle', () => {
@@ -2049,7 +2192,7 @@ describe('hook notify Grok lifecycle', () => {
         callerPid: expect.any(Number),
       },
     }])
-  })
+  }, hookCase(3))
 
   it('writes an offline fallback registry entry under the trusted Grok root', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-grok-offline-'))
@@ -2078,7 +2221,23 @@ describe('hook notify Grok lifecycle', () => {
       input: { hookEventName: 'session_start', sessionId, cwd },
     })
     expect(() => readFileSync(join(rejectedDataDir, 'registry.json'), 'utf8')).toThrow()
-  })
+  }, hookCase(2))
+
+  it('owns a Grok `agent` though a separate cursor-agent\'s file id rounds to the same Number (#5007)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-grok-ids-'))
+    tmpDirs.push(dir)
+    const grokHome = join(dir, 'grok'), dataDir = join(dir, 'data'), cwd = '/tmp/grok-ids'
+    const sessionId = '5d1c7a52-8f0e-4b8b-9a51-3f6f0c2b7e10'
+    const transcript = join(grokHome, 'sessions', encodeURIComponent(cwd), sessionId, 'updates.jsonl')
+    mkdirSync(join(transcript, '..'), { recursive: true })
+    writeFileSync(transcript, '{}\n')
+    await runHook({
+      port: 9, tmuxPane: '%47', engine: 'grok', processEngine: 'grok', idsRoundAlike: true,
+      processExecutable: 'agent', processArgs: 'agent', grokHome, dataDir,
+      input: { hookEventName: 'session_start', sessionId, cwd },
+    })
+    expect(JSON.parse(readFileSync(join(dataDir, 'registry.json'), 'utf8'))).toMatchObject([{ sessionId, engine: 'grok' }])
+  }, hookCase(1))
 })
 
 /**
@@ -2130,7 +2289,7 @@ describe('hook notify Devin/claude disambiguation', () => {
     expect(requests).toHaveLength(1)
     expect(requests[0].url).toBe('/api/hook/session-start')
     expect(requests[0].body).toMatchObject({ engine: 'claude', sessionId: 'a3f1c2d4-0000-4000-8000-000000000001' })
-  })
+  }, hookCase(2))
 
   it('registers a Devin session with no transcript path and the hook process cwd', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-devin2-'))
@@ -2297,7 +2456,7 @@ describe('a hook reaches the daemon that made its pane', () => {
       env: { HARNESS_HOOK_ROUTES_DIR: routes }, input: sessionEnd,
     })
     expect(atRelease.requests).toHaveLength(2)
-  })
+  }, hookCase(3))
 
   it('the actual hook rejects malformed route records and uses its installed command', async () => {
     // These checks used to exercise an unused TypeScript reader, not the hook that consumes the file.
@@ -2317,7 +2476,7 @@ describe('a hook reaches the daemon that made its pane', () => {
     }
     expect(atRelease.requests).toEqual([])
     expect(atDev.requests).toHaveLength(bodies.length)
-  })
+  }, hookCase(8))
 
   it('keeps the command\'s own --port and --data-dir, as every installed command carried them, when the pane names no daemon it can trust', async () => {
     const { dir, routes, release, dev } = computer()
@@ -2355,7 +2514,7 @@ describe('a hook reaches the daemon that made its pane', () => {
     await daemonSocketFor(atRelease.port, release.dataDir)
     await hook(release.tag)
     expect(atRelease.requests).toHaveLength(1)
-  })
+  }, hookCase(7))
 
   it('offline, writes its registry row into the daemon that made the pane, which reads it when it is back', async () => {
     const { dir, routes, release, dev } = computer()
@@ -2462,7 +2621,7 @@ describe('the hook finds Harness\'s folders by the rule', () => {
     // ~/.harness is the bridge the move leaves: the XDG data folder's marker is what decides.
     const home = movedHome()
     expect(await fallbacks(home, asOn('linux', home), xdgDefaults(home))).toEqual(everyFallback)
-  })
+  }, hookCase(3))
 
   it.each([
     ['a legacy Linux home', 'linux', ['.harness']],
@@ -2475,7 +2634,7 @@ describe('the hook finds Harness\'s folders by the rule', () => {
     const home = homeWith(...folders)
     const legacy = join(home, '.harness')
     expect(await fallbacks(home, asOn(platform, home), { data: legacy, state: legacy })).toEqual(everyFallback)
-  })
+  }, hookCase(3))
 
   it('takes XDG_DATA_HOME and XDG_STATE_HOME only when each is an absolute path', async () => {
     for (const value of ['', 'xdg']) {
@@ -2486,7 +2645,7 @@ describe('the hook finds Harness\'s folders by the rule', () => {
     const home = movedHome('xd/harness')
     const env = asOn('linux', home, { XDG_DATA_HOME: join(home, 'xd'), XDG_STATE_HOME: join(home, 'xs') })
     expect(await fallbacks(home, env, { data: join(home, 'xd', 'harness'), state: join(home, 'xs', 'harness') })).toEqual(everyFallback)
-  })
+  }, hookCase(9))
 
   // An agent from before the move runs the command it started with: --data-dir ~/.harness/cli/data, which the bridge's
   // `cli` link turns into the moved folder, and in a pane the move retagged with that folder's tag.
@@ -2511,7 +2670,7 @@ describe('the hook finds Harness\'s folders by the rule', () => {
       input: { hook_event_name: 'SessionStart', session_id: 'session-old', transcript_path: transcriptPath, cwd: '/tmp/demo' },
     })
     expect(JSON.parse(readFileSync(join(moved, 'registry.json'), 'utf8'))).toMatchObject([{ sessionId: 'session-old' }])
-  })
+  }, hookCase(2))
 
   // The account's own runtime folder (XDG Base Directory), as the daemon finds it (lib/localSocket.ts): a link there, or
   // a folder another account could reach, is not one, and the short folder stays in the state root.
@@ -2541,7 +2700,7 @@ describe('the hook finds Harness\'s folders by the rule', () => {
         // Removed here, not with the folders: once its folder is gone the link dangles, which rmSync leaves on Node 23-24.3.
         unlinkSync(linked)
       }
-    })
+    }, hookCase(3))
 
     it('on macOS keeps it in ~/.harness/s, whatever XDG_RUNTIME_DIR says', async () => {
       const home = homeWith('.harness')
@@ -2554,7 +2713,7 @@ describe('the hook finds Harness\'s folders by the rule', () => {
     const env = asOn('linux', home, { ADAPTER_DATA_DIR: join(home, 'mine', 'data'), HARNESS_HOOK_ROUTES_DIR: join(home, 'mine', 'routes') })
     expect(await reachesData(join(home, 'mine', 'data'), env)).toBe(true)
     expect(await followsRoute(join(home, 'mine', 'routes'), home, env)).toBe(true)
-  })
+  }, hookCase(2))
 
   // As every other process reads them (config/envFields.ts homePath): the hook runs in the agent's project.
   it('a relative HARNESS_HOOK_ROUTES_DIR is the home\'s, not the project\'s', async () => {
@@ -2576,7 +2735,7 @@ describe('the hook\'s Harness folder override, with Windows paths', () => {
   const hookHomePath = (): ((value: string) => string) => {
     const source = /^function homePath\(value\) \{\n[\s\S]*?\n\}$/m.exec(readFileSync(HOOK, 'utf8'))?.[0]
     if (!source) throw new Error('hook/notify.mjs has no homePath')
-    return runInNewContext(`(${source})`, { ...win32, homedir: () => 'C:\\Users\\me' }) as (value: string) => string
+    return runInNewContext(`(${source})`, { ...win32, accountHome: () => 'C:\\Users\\me' }) as (value: string) => string
   }
 
   it('is under the home: relative, root-relative on its drive and drive-relative; absolute as given; empty as it is', () => {
@@ -2622,7 +2781,7 @@ describe('hook notify in a Harness pty host pane (Windows)', () => {
     await runHook({ port: empty.port, env: { HARNESS_PANE: '' }, input: sessionStart() })
     await received(empty.requests)
     expect(empty.requests.map((request) => request.url)).toEqual(['/api/hook/observed'])
-  })
+  }, hookCase(4))
 })
 
 /** [dataDir], by default a new one short enough for a socket, with the daemon's token, and a preload that runs the hook
@@ -2731,7 +2890,9 @@ describe('hook notify posts over the daemon\'s pipe on Windows (W1)', () => {
 
   // A Codex home on a share or a device would have the core open another computer's folder on every registration
   // (src/hookServer.ts hookFacts): the hook says only a drive's path, as the core takes one.
-  it('sends a Codex home on a drive, and none on a share, a device or no drive', async () => {
+  // A share or a device stops the hook before it reads anything (hook/notify.mjs offComputer, #5070); a home with no
+  // drive is sent without it.
+  it('sends a Codex home on a drive, none with no drive, and nothing at all for a share or a device', async () => {
     const { dataDir, token, id, socket, preload } = windowsData()
     const tcp = await collect()
     record(dataDir, tcp.port, { pipe: `\\\\.\\pipe\\harness-${id}`, pid: process.pid })
@@ -2742,10 +2903,10 @@ describe('hook notify posts over the daemon\'s pipe on Windows (W1)', () => {
       await run(tcp.port, dataDir, preload, { engine: 'codex', input: codex,
         env: { HARNESS_PANE: 'p1:%1', NODE_OPTIONS: `--import ${pathToFileURL(preload).href}`, CODEX_HOME: home } })
     }
-    expect(requests.map((request) => request.url)).toEqual(homes.map(() => '/api/hook/session-start'))
+    expect(requests.map((request) => request.url)).toEqual([0, 4, 5].map(() => '/api/hook/session-start'))
     expect(requests.map((request) => request.codexHome === undefined ? undefined : decodeURIComponent(String(request.codexHome))))
-      .toEqual([homes[0], undefined, undefined, undefined, undefined, undefined])
-  })
+      .toEqual([homes[0], undefined, undefined])
+  }, hookCase(6))
 
   // NTFS gives the hook no owner to check (secureStateDirectory): a route record is read from inside the profile or the
   // hook's data folder alone, never from a folder the environment names elsewhere (HARNESS_HOOK_ROUTES_DIR).
@@ -2953,7 +3114,7 @@ describe('hook notify: a session outside a pane', () => {
     await runHook({ port, tmuxPane: '%7', ...pane, input: recorded })
     await runHook({ port, tmuxPane: '%7', ...pane, input: waits })
     expect(urls(requests)).toEqual(['/api/hook/session-start'])
-  })
+  }, hookCase(2))
 
   // The shipped budget, so tmux's step limit is its 2 s: the shim answers after 3.
   it('tmux too slow to answer: a Notification in a pane is still told to nobody', async () => {
@@ -2991,7 +3152,7 @@ describe('hook notify: a session outside a pane', () => {
     await runHook({ port, engine: 'codex', codexHome, input: { ...start, session_id: 'parent', source: 'startup' } })
     await received(requests)
     expect(requests.map((request) => request.body.sessionId)).toEqual(['parent'])
-  })
+  }, hookCase(2))
 
   it('paneless cursor background agent posts nothing', async () => {
     const cursorHome = folder('adapter-hook-observed-cursor-')
@@ -3000,7 +3161,7 @@ describe('hook notify: a session outside a pane', () => {
     await runHook({ port, engine: 'cursor', cursorHome, input: { hook_event_name: 'sessionStart', session_id: 'foreground', is_background_agent: false } })
     await received(requests)
     expect(requests.map((request) => request.body.sessionId)).toEqual(['foreground'])
-  })
+  }, hookCase(2))
 
   // agy gives each sub-agent a conversation and hooks of its own; only a top-level one has a presence lock.
   it('paneless agy sub-agent posts nothing', async () => {
@@ -3013,7 +3174,7 @@ describe('hook notify: a session outside a pane', () => {
     }
     await received(requests)
     expect(requests.map((request) => request.body.sessionId)).toEqual(['top'])
-  })
+  }, hookCase(2))
 
   // Each engine's own names for the same moments (main() tells them apart for a pane), in its own session id field.
   it.each([
@@ -3249,7 +3410,7 @@ describe('hook notify: a session outside a pane', () => {
       expect(requests).toHaveLength(1)
       expect(requests[0].body).not.toHaveProperty('relayed')
     }
-  })
+  }, hookCase(9))
 
   it('a relayed body with every field at its bound keeps relayed and is under 4096 bytes', async () => {
     const { port, requests } = await collect()
@@ -3324,7 +3485,7 @@ describe('hook notify: a session outside a pane', () => {
     await received(requests)
     expect(Object.keys(requests[0].body.hostHints as object))
       .toEqual(SENT.filter((name) => !['HC_TERMINAL_ID', ...CMUX_IDS, ...WHOLE].includes(name)).slice(0, MAX_HINTS))
-  })
+  }, hookCase(11))
 
   // The core refuses the whole event for a path over its bound (core/observedHook.ts): the path goes, the event stays.
   it('leaves out a cwd the core would refuse, and still posts the event', async () => {
@@ -3378,7 +3539,7 @@ describe('hook notify: a session outside a pane', () => {
       expect(requests[0].body.hostHints, String(server)).toEqual({ TERM_PROGRAM: 'rex', REX_BLOCK: block, ...(sent ? { REX_SESSION: session } : {}) })
       expect(JSON.stringify(requests[0].body)).not.toMatch(/server\.sock|studio/)
     }
-  })
+  }, hookCase(4))
 
   // Left out before the cap counts it: a pane id never sent would cost the farthest hint its place, and so would the hc
   // address and cmux's ids beside it.
@@ -3408,7 +3569,7 @@ describe('hook notify: a session outside a pane', () => {
       await received(requests)
       expect(requests[0].body.hostHints, JSON.stringify(herdr)).toEqual(sent)
     }
-  })
+  }, hookCase(3))
 
   // HC_TERMINAL_ID is Herdr Core's address of the terminal the agent runs in (t1, t2… per session): an id, no credential.
   it.runIf(process.platform === 'darwin')('sends HC_TERMINAL_ID from an hc terminal', async () => {
@@ -3422,7 +3583,7 @@ describe('hook notify: a session outside a pane', () => {
       await received(requests)
       expect(requests[0].body.hostHints).toEqual({ TERM_PROGRAM: 'ghostty', HC_TERMINAL_ID: 't7' })
     }
-  })
+  }, hookCase(2))
 
   // A named hc session's terminal addresses start again at t1, and the devices follow the default session, where that
   // address is another terminal. The rest of the event still posts, and neither the session's name nor its socket is sent.
@@ -3495,7 +3656,7 @@ describe('hook notify: a session outside a pane', () => {
       await received(requests)
       expect(requests[0].body.hostHints, JSON.stringify(host)).toEqual(sent)
     }
-  })
+  }, hookCase(4))
 
   // The core reads 4096 bytes of a body at most (hookServer.ts): the transcript's path goes first, then the folder.
   it('leaves out transcriptPath when the body is over 4096 bytes, and keeps cwd', async () => {
@@ -3583,7 +3744,7 @@ describe('hook notify: a session outside a pane', () => {
     expect(body).not.toHaveProperty('cwd')
     expect(body).toMatchObject({ title: '日'.repeat(64), hostHints: wide })
     expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThanOrEqual(4096)
-  })
+  }, hookCase(2))
 
   it('a body with every field at its bound keeps its title and both paths', async () => {
     const hints = Object.fromEntries(panelessHints.map((name) => [name, 'h'.repeat(64)]))
@@ -3603,13 +3764,22 @@ describe('hook notify: a session outside a pane', () => {
     expect(emoji.title).toBe('😀'.repeat(32))
     const typed = await posted(titled('Thơ "gà" \\ 数学 🙂'))
     for (const body of [emoji, typed]) expect(parseObservedHook(body)).toEqual(body)
-  })
+  }, hookCase(2))
 
   // The hook cannot import the devices' cleaner (cable/hosts/observedTitle.ts): this keeps its copy of the rule the same.
   it.each([...POSTED_TITLES.map(([title]) => title), ...LEFT_OUT_TITLES].map((title) => [title]))(
     'the hook cleans a title %j as the devices\' cleaner does', async (title) => {
       expect((await posted(titled(title))).title).toBe(observedTitle(title))
     })
+
+  // The dial hears of a session outside a pane from this send alone: a loaded machine that holds the hook right after it
+  // sends must not make it exit before the request is written.
+  it('a hook the machine stalls right after it sends still delivers its turn-start', async () => {
+    const { port, requests } = await collect()
+    await runHook({ port, env: stalledAfterSend(300), input: { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', prompt: 'run the tests' } })
+    await received(requests)
+    expect(requests.map((request) => [request.url, request.body.event])).toEqual([['/api/hook/observed', 'turn-start']])
+  })
 
   it('the hook exits within 300 ms when the daemon never answers', async () => {
     const urls: string[] = []
@@ -3631,17 +3801,14 @@ describe('hook notify: a session outside a pane', () => {
 
   it('paneless never calls fallbackRegister or routeToPaneOwner', async () => {
     const dir = folder('adapter-hook-observed-')
-    // A tmux that leaves a mark when asked: the pane's routing and the offline fallback both ask it about the pane.
-    const bin = join(dir, 'bin')
-    mkdirSync(bin)
+    // The shared tmux leaves a mark when asked: the pane's routing and the offline fallback both ask it about the pane.
     const mark = join(dir, 'tmux-asked')
-    writeFileSync(join(bin, 'tmux'), `#!/bin/sh\ntouch '${mark}'\n`, { mode: 0o755 })
     const claudeProjectsDir = join(dir, 'claude-projects')
     mkdirSync(join(claudeProjectsDir, 'demo'), { recursive: true })
     const transcriptPath = join(claudeProjectsDir, 'demo', 'session-offline.jsonl')
     writeFileSync(transcriptPath, '{}\n')
     const input = { hook_event_name: 'SessionStart', session_id: 'session-offline', transcript_path: transcriptPath, cwd: '/tmp/demo', source: 'startup' }
-    const env = { PATH: `${bin}:${process.env.PATH ?? ''}` }
+    const env = { PATH: `${dirname(shim('tmux'))}:${process.env.PATH ?? ''}`, HOOK_TEST_TMUX_LOG: mark }
     const live = await collect()
     await runHook({ port: live.port, dataDir: join(dir, 'live'), claudeProjectsDir, env, input })
     await received(live.requests)
@@ -3650,7 +3817,7 @@ describe('hook notify: a session outside a pane', () => {
     await runHook({ port: 9, dataDir: join(dir, 'down'), claudeProjectsDir, env, input })
     expect(existsSync(join(dir, 'down', 'registry.json'))).toBe(false)
     expect(existsSync(mark)).toBe(false)
-  })
+  }, hookCase(2))
 
   // Cursor and VS Code both set TERM_PROGRAM=vscode, and no app sets __CFBundleIdentifier on Windows: the hook names the
   // editor from its own environment, or from the image name of VSCODE_PID's row in the pty host's table, and Alacritty
@@ -3670,12 +3837,6 @@ describe('hook notify: a session outside a pane', () => {
     const runLog = () => join(folder('adapter-hook-editor-'), 'ps-runs')
     /** How many times the fake `harness-pty` ran. */
     const runs = (log: string) => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0
-    /** A `harness-pty` that fails. */
-    const failingHelper = () => {
-      const file = join(folder('adapter-hook-editor-'), 'harness-pty')
-      writeExecutable(file, '#!/bin/sh\nexit 1\n')
-      return file
-    }
     /** The body a paneless Claude Code Stop posts on Windows. */
     const body = async (opts: Partial<RunHookOpts>) => {
       const requests = await onWindows({ engine: 'claude', ...opts, env: { ...noHints, ...opts.env } }, false)
@@ -3723,7 +3884,7 @@ describe('hook notify: a session outside a pane', () => {
     })
 
     it('from the panel, a helper that fails names no editor', async () => {
-      expect(await hints({ env: { ...panel, VSCODE_PID: '9001', HARNESS_PTY_BIN: failingHelper() } })).toEqual(panel)
+      expect(await hints({ env: { ...panel, VSCODE_PID: '9001', HARNESS_PTY_BIN: shim('ptyFails') } })).toEqual(panel)
     })
 
     it('Codex in the panel: one read of its own chain names the caller and the editor', async () => {
@@ -3736,14 +3897,13 @@ describe('hook notify: a session outside a pane', () => {
     })
 
     it('Codex in the panel, with a host that takes no --ancestors and lists the whole table (0.6.22): the same caller and editor', async () => {
-      const helper = join(folder('adapter-hook-editor-'), 'harness-pty')
       // The hook's PowerShell under codex.exe (9001), under VS Code (9002), each started after its parent.
       const row = (pid: number, parentPid: number, nativeArgv: string[], started: number) =>
         ({ pid, parentPid, executable: nativeArgv[0], startMarker: `w:${started}`, args: nativeArgv.join(' '), nativeArgv })
       const table = { rows: [{ pid: 4, parentPid: 0, executable: 'System', startMarker: '', args: 'System', nativeArgv: ['System'] },
         row(process.pid, 9001, powershell.argv, 3), row(9001, 9002, ['codex.exe'], 2), row(9002, 9003, ['Code.exe'], 1)] }
-      writeExecutable(helper, `#!/bin/sh\n[ "$1 $2" = "ps --json" ] || exit 2\nprintf '%s\\n' '${JSON.stringify(table)}'\n`)
-      const requests = await onWindows({ env: { ...noHints, VSCODE_PID: '9002', HARNESS_PTY_BIN: helper } }, false)
+      const requests = await onWindows({ env: { ...noHints, VSCODE_PID: '9002',
+        HARNESS_PTY_BIN: shim('ptyWholeTable'), HOOK_TEST_PTY_DIR: ptyAnswers(table) } }, false)
       expect(requests).toEqual([{ url: '/api/hook/observed', body: expect.objectContaining({
         engine: 'codex', callerPid: 9001, hostHints: { __CFBundleIdentifier: VSCODE } }) }])
     })
@@ -3888,7 +4048,7 @@ describe('hook notify: a session outside a pane', () => {
       expect(await hints({ env: { __CFBundleIdentifier: VSCODE } })).toEqual({})
       expect(await hints({ env: { __CFBundleIdentifier: 'com.apple.Terminal', VSCODE_GIT_ASKPASS_NODE: CURSOR_EXE } }))
         .toEqual({ __CFBundleIdentifier: CURSOR })
-    })
+    }, hookCase(2))
 
     it('sends the id alone: no askpass path, pid or log path', async () => {
       const envs: Array<Record<string, string>> = [
@@ -3900,7 +4060,7 @@ describe('hook notify: a session outside a pane', () => {
         expect(Object.values(sent.hostHints as object)).not.toContain('9001')
         expect(JSON.stringify(sent)).not.toMatch(/Microsoft VS Code|Code\.exe|Alacritty-4242/)
       }
-    })
+    }, hookCase(2))
 
     it('sends at most MAX_HINTS, the editor\'s id in its place among them', async () => {
       const set = Object.fromEntries(HINTS.filter((name) => name !== 'TMUX_PANE').map((name, index) => [name, `hint-${index}`]))
@@ -3936,7 +4096,7 @@ describe('hook notify: a session outside a pane', () => {
         const text = readFileSync(kept(dataDir), 'utf8')
         expect(text).not.toContain(IPC)
         expect(text).not.toMatch(/[\\/]|pipe|sock/)
-      })
+      }, hookCase(2))
 
       it('reads the answer it keeps', async () => {
         const dataDir = data(), log = runLog()
@@ -3951,7 +4111,7 @@ describe('hook notify: a session outside a pane', () => {
         expect(await named({ dataDir, psRunLog: log, windowsAncestors: [win('claude.exe'), win('Cursor.exe')],
           env: { VSCODE_IPC_HOOK: '\\\\.\\pipe\\9f8e7d6c-3.30.14-main-sock' } })).toBe(CURSOR)
         expect(runs(log)).toBe(2)
-      })
+      }, hookCase(2))
 
       it('keeps nothing without the editor\'s pipe', async () => {
         const dataDir = data(), log = runLog()
@@ -3959,16 +4119,16 @@ describe('hook notify: a session outside a pane', () => {
         expect(await named({ dataDir, psRunLog: log, env: { VSCODE_IPC_HOOK: '' } })).toBe(VSCODE)
         expect(runs(log)).toBe(2)
         expect(existsSync(kept(dataDir))).toBe(false)
-      })
+      }, hookCase(2))
 
       it('keeps no failure', async () => {
         const dataDir = data(), log = runLog()
         expect(await named({ dataDir, psRunLog: log, env: { VSCODE_PID: '9007' } })).toBeUndefined()
-        expect(await named({ dataDir, windowsAncestors: undefined, env: { HARNESS_PTY_BIN: failingHelper() } })).toBeUndefined()
+        expect(await named({ dataDir, windowsAncestors: undefined, env: { HARNESS_PTY_BIN: shim('ptyFails') } })).toBeUndefined()
         expect(existsSync(kept(dataDir))).toBe(false)
         expect(await named({ dataDir, psRunLog: log })).toBe(VSCODE)
         expect(runs(log)).toBe(2)
-      })
+      }, hookCase(3))
 
       it('holds sixteen', async () => {
         const dataDir = data()
@@ -3977,7 +4137,7 @@ describe('hook notify: a session outside a pane', () => {
         for (const pipe of pipes) expect(await named({ dataDir, env: { VSCODE_IPC_HOOK: pipe } })).toBe(VSCODE)
         expect(JSON.parse(readFileSync(kept(dataDir), 'utf8')).editors.map((editor: { ipc: string }) => editor.ipc))
           .toEqual(pipes.slice(4).reverse().map(key))
-      })
+      }, hookCase(20))
 
       // Each file would name Cursor if it were read.
       it('replaces a file it cannot read', async () => {
@@ -3993,7 +4153,7 @@ describe('hook notify: a session outside a pane', () => {
         symlinkSync(target, kept(dataDir))
         expect(await named({ dataDir })).toBe(VSCODE)
         expect(readFileSync(target, 'utf8')).toBe(keptCursor)
-      })
+      }, hookCase(3))
 
       it('serves only the hint: a Codex hook whose answer is kept still reads its own chain for its caller', async () => {
         const dataDir = data(), log = runLog()
@@ -4196,17 +4356,16 @@ describe('hook notify: the caller a hook names', () => {
       { pid: process.pid, parentPid: 9001, executable: shell[0], startMarker: 'w:2', args: shell.join(' '), nativeArgv: shell },
       { pid: 9001, parentPid: 9002, executable: 'codex.exe', startMarker: 'w:1', args: 'codex.exe', nativeArgv: ['codex.exe'] },
     ]
-    writeExecutable(join(pty, '1.2.3', 'harness-pty.exe'), `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify({ rows })}'\n`)
-    expect(await onWindows({ cwd: project, env: { HOME: home, HARNESS_PTY_BIN: '', ADAPTER_RUNTIME_DIR: 'rt' } })).toEqual([
+    // A link to the shared shim: the file at this path is the one the hook runs, without a new one for macOS to check.
+    symlinkSync(shim('ptyWholeTable'), join(pty, '1.2.3', 'harness-pty.exe'))
+    expect(await onWindows({ cwd: project,
+      env: { HOME: home, HARNESS_PTY_BIN: '', ADAPTER_RUNTIME_DIR: 'rt', HOOK_TEST_PTY_DIR: ptyAnswers({ rows }) } })).toEqual([
       { url: '/api/hook/turn-stop', body: expect.objectContaining({ callerPid: 9001 }) },
     ])
   })
 
   it('on Windows a helper that fails names the hook\'s parent', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-caller-'))
-    tmpDirs.push(dir)
-    writeExecutable(join(dir, 'harness-pty'), '#!/bin/sh\nexit 1\n')
-    expect(await onWindows({ env: { HARNESS_PTY_BIN: join(dir, 'harness-pty') } })).toEqual([
+    expect(await onWindows({ env: { HARNESS_PTY_BIN: shim('ptyFails') } })).toEqual([
       { url: '/api/hook/turn-stop', body: expect.objectContaining({ callerPid: pidAt(0) }) },
     ])
   })
@@ -4232,16 +4391,13 @@ describe('hook notify: the caller a hook names', () => {
   })
 
   it('on Windows a helper that refuses --ancestors (exit 2) names the hook\'s parent', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-caller-'))
-    tmpDirs.push(dir)
     // Its whole table would take the climb past the shell: the hook reads its chain alone.
     const shell = ['powershell.exe', '-NoProfile', '-Command', '& x']
     const table = { rows: [
       { pid: process.pid, parentPid: 9001, executable: shell[0], startMarker: 'w:1', args: shell.join(' '), nativeArgv: shell },
       { pid: 9001, parentPid: 9002, executable: 'codex.exe', startMarker: 'w:2', args: 'codex.exe', nativeArgv: ['codex.exe'] },
     ] }
-    writeExecutable(join(dir, 'harness-pty'), `#!/bin/sh\n[ "$*" = "ps --json" ] || exit 2\nprintf '%s\\n' '${JSON.stringify(table)}'\n`)
-    expect(await onWindows({ env: { HARNESS_PTY_BIN: join(dir, 'harness-pty') } })).toEqual([
+    expect(await onWindows({ env: { HARNESS_PTY_BIN: shim('ptyRefusesAncestors'), HOOK_TEST_PTY_DIR: ptyAnswers(table) } })).toEqual([
       { url: '/api/hook/turn-stop', body: expect.objectContaining({ callerPid: pidAt(0) }) },
     ])
   })
@@ -4314,7 +4470,7 @@ describe('hook notify: what the hook says of its own environment', () => {
     await runHook({ port, engine: 'claude', tmuxPane: '%42', env: own({ HOME: home, CODEX_HOME: codexHome }), input: registration('claude') })
     expect(requests).toHaveLength(7)
     expect(headers.slice(1).map((sent) => sent[CODEX_HOME_HEADER])).toEqual(Array(6).fill(undefined))
-  })
+  }, hookCase(7))
 
   it('sends no value of a key or an endpoint, and no fact in the body', async () => {
     const secret = 'sk-or-v1-secret'
@@ -4339,7 +4495,7 @@ describe('hook notify: what the hook says of its own environment', () => {
     expect(requests.map((request) => request.url)).toEqual(['/api/hook/session-start', '/api/hook/turn-stop'])
     expect(headers[0][GATEWAY_HEADER]).toBe('ori')
     expect([headers[1][GATEWAY_HEADER], headers[1][CODEX_HOME_HEADER]]).toEqual([undefined, undefined])
-  })
+  }, hookCase(2))
 })
 
 // The engine's own word, from a Harness pane, that it waits on the person, ended a turn, or runs a subagent.
@@ -4400,6 +4556,127 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
     expect(requests.map((request) => [request.url, request.body.sessionId, request.body.toolName])).toEqual([
       ['/api/hook/wait', 'sess-1', 'AskUserQuestion'], ['/api/hook/wait', 'sess-1', 'AskUserQuestion'],
     ])
+  }, hookCase(2))
+
+  describe('AskUserQuestion\'s questions', () => {
+    const fake = (...parts: string[]) => parts.join('')
+    const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+    /** Whether any 6 characters of [key] are in [text]. */
+    const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+    /** Claude Code's PreToolUse for AskUserQuestion, with its input as Claude Code gives it. */
+    const asking = (questions: unknown, fields: Record<string, unknown> = {}) => ({
+      hook_event_name: 'PreToolUse', session_id: 'sess-1', tool_name: 'AskUserQuestion', tool_input: { questions }, ...fields,
+    })
+    const described = (labels: unknown[]) => labels.map((label) => ({ label, description: 'what-it-does' }))
+    const one = (question: unknown, labels: unknown[]) => ({ question, header: 'Pick', multiSelect: false, options: described(labels) })
+
+    it('claude AskUserQuestion\'s PreToolUse posts its questions, masked, after the wait', async () => {
+      const { port, requests } = await collect()
+      const stdout = await runHook({ port, tmuxPane: '%4', input: asking([
+        { question: 'Which region should the deploy use?', header: 'Region', multiSelect: false, options: described(['us-east-1', `Use ${KEY}`]) },
+        { question: 'Which checks?', header: 'Checks', multiSelect: true, options: described(['Unit', 'End to end']) },
+      ]) })
+      // Claude Code reads any stdout of a PreToolUse as a decision.
+      expect(stdout).toBe('')
+      expect(urls(requests)).toEqual(['/api/hook/wait', '/api/hook/question'])
+      expect(requests[1].body).toEqual({
+        engine: 'claude', sessionId: 'sess-1', tmuxPane: '%4', runtimeHints: [{ backend: 'tmux', paneId: '%4' }], callerPid: expect.any(Number),
+        questions: [
+          { question: 'Which region should the deploy use?', options: ['us-east-1', 'Use [secret]'] },
+          { question: 'Which checks?', options: ['Unit', 'End to end'] },
+        ],
+      })
+      expect(requests[0].body).not.toHaveProperty('questions')
+      expect(leaks(JSON.stringify(requests), KEY)).toBe(false)
+      expect(JSON.stringify(requests)).not.toMatch(/what-it-does|Region|Checks|multiSelect/)
+    })
+
+    it('folds white space and sends nothing with a control character', async () => {
+      const { port, requests } = await collect()
+      await runHook({ port, tmuxPane: '%4', input: asking([one('Which\nregion\tshould  it use? ', [' us-east-1\n(Virginia)', 'No'])]) })
+      await runHook({ port, tmuxPane: '%4', input: asking([one('Which region\u001b[31m?', ['us-east-1', 'No'])]) })
+      await runHook({ port, tmuxPane: '%4', input: asking([one('Which region?', ['us-east-1\u007f', 'No'])]) })
+      expect(urls(requests)).toEqual(['/api/hook/wait', '/api/hook/question', '/api/hook/wait', '/api/hook/wait'])
+      expect(requests[1].body.questions).toEqual([{ question: 'Which region should it use?', options: ['us-east-1 (Virginia)', 'No'] }])
+    }, hookCase(3))
+
+    it('takes each bound exactly', async () => {
+      const { port, requests } = await collect()
+      const question = '😀'.repeat(1000) // 2,000 UTF-16 units
+      const label = '😀'.repeat(100) // 200
+      await runHook({ port, tmuxPane: '%4', input: asking(Array.from({ length: 4 }, () => one(question, Array.from({ length: 8 }, () => label)))) })
+      expect(urls(requests)).toEqual(['/api/hook/wait', '/api/hook/question'])
+      expect(requests[1].body.questions).toEqual(Array.from({ length: 4 }, () => ({ question, options: Array.from({ length: 8 }, () => label) })))
+    })
+
+    const yes = one('Ship it?', ['Yes', 'No'])
+    it.each([
+      ['five questions', asking([yes, yes, yes, yes, yes])],
+      ['nine options', asking([one('Ship it?', Array.from({ length: 9 }, (_, i) => `Option ${i + 1}`))])],
+      ['a question of 2,001 units', asking([one(`${'😀'.repeat(1000)}a`, ['Yes'])])],
+      ['a label of 201 units', asking([one('Ship it?', [`${'😀'.repeat(100)}a`])])],
+      // `://u:p@h` masks as `://u:[secret]@h`, 7 units longer.
+      ['a label its mask makes 201 units', asking([one('Ship it?', ['Use ://u:p@h '.padEnd(194, 'x')])])],
+      ['a label not a string', asking([one('Ship it?', [7])])],
+      ['no questions', asking([])],
+      ['questions not a list', asking('Ship it?')],
+      // A lone surrogate is 6 bytes in JSON: 14,400 of them pass the route's 48 KiB.
+      ['a body past the route\'s limit', asking(Array.from({ length: 4 }, () => one('\ud800'.repeat(2000), Array.from({ length: 8 }, () => '\ud800'.repeat(200)))))],
+    ])('sends only the wait when AskUserQuestion\'s input passes a bound: %s', async (_name, input) => {
+      const { port, requests } = await collect()
+      await runHook({ port, tmuxPane: '%4', input })
+      expect(urls(requests)).toEqual(['/api/hook/wait'])
+    })
+
+    it('codex request_user_input and claude AskUserQuestion\'s PermissionRequest send no question', async () => {
+      const { port, requests } = await collect()
+      await runHook({ port, engine: 'codex', tmuxPane: '%4', input: { ...asking([{ id: 'q1', header: 'Ship', question: 'Ship it?', options: described(['Yes', 'No']) }]), tool_name: 'request_user_input' } })
+      await runHook({ port, tmuxPane: '%4', input: asking([yes], { hook_event_name: 'PermissionRequest' }) })
+      expect(urls(requests)).toEqual(['/api/hook/wait', '/api/hook/wait'])
+    }, hookCase(2))
+
+    /** A fake daemon that answers the wait [answer]: a status, after the hook gave up on it ('late', once the question
+     *  came), never, or by dropping the connection; and the question at once. */
+    async function daemon(answer: number | 'late' | 'never' | 'drop') {
+      const seen: Array<{ url: string; body: Record<string, unknown> }> = []
+      let wait: import('http').ServerResponse | undefined
+      const server = createServer((req, res) => {
+        let raw = ''
+        req.setEncoding('utf8')
+        req.on('data', (chunk: string) => { raw += chunk })
+        req.on('end', () => {
+          seen.push({ url: req.url ?? '', body: JSON.parse(raw) as Record<string, unknown> })
+          if (req.url !== '/api/hook/wait') { res.end('{"ok":true}'); wait?.end('{"ok":true}'); return }
+          if (answer === 'drop') req.socket.destroy()
+          else if (typeof answer === 'number') res.writeHead(answer).end('{}')
+          else if (answer === 'late') wait = res
+        })
+      })
+      servers.push(server)
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('test server did not bind a TCP port')
+      return { port: address.port, seen, server }
+    }
+
+    // The daemon took the wait and answers it after the hook's 500 ms (a busy machine: it reads the process table per
+    // hook). It has the wait and runs it, so it is told the words too: the hook gave up on the reply, not the daemon on
+    // the wait. A daemon that never answers costs the dialog one more 500 ms, no more.
+    it.each(['late', 'never'] as const)('claude sends the question when the daemon answers the wait %s', async (answer) => {
+      const { port, seen, server } = await daemon(answer)
+      const stdout = await runHook({ port, tmuxPane: '%4', input: asking([yes]) })
+      server.closeAllConnections()
+      expect([stdout, urls(seen)]).toEqual(['', ['/api/hook/wait', '/api/hook/question']])
+      expect(seen[1].body.questions).toEqual([{ question: 'Ship it?', options: ['Yes', 'No'] }])
+    })
+
+    // A daemon that refused the wait, or none that took it, is not asked again: the words would wait on nothing.
+    it.each([403, 429, 'drop'] as const)('claude sends no question when the daemon answers the wait %s', async (answer) => {
+      const { port, seen, server } = await daemon(answer)
+      const stdout = await runHook({ port, tmuxPane: '%4', input: asking([yes]) })
+      server.closeAllConnections()
+      expect([stdout, urls(seen)]).toEqual(['', ['/api/hook/wait']])
+    })
   })
 
   it('codex Stop in a pane posts turn-stop; codex Interrupt posts turn-stop with status interrupted', async () => {
@@ -4412,7 +4689,7 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
     expect(requests[0].body.status).toBeUndefined()
     expect(requests[1].body).toMatchObject({ engine: 'codex', sessionId: 'sess-1', hookEvent: 'Interrupt', status: 'interrupted' })
     expect(JSON.stringify(requests)).not.toContain('text-secret')
-  })
+  }, hookCase(2))
 
   it('claude SubagentStart and SubagentStop post /api/hook/subagent with the lead\'s session', async () => {
     const { port, requests } = await collect()
@@ -4422,7 +4699,7 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
       ['/api/hook/subagent', 'lead-1', 'SubagentStart'], ['/api/hook/subagent', 'lead-1', 'SubagentStop'],
     ])
     expect(JSON.stringify(requests)).not.toContain('text-secret')
-  })
+  }, hookCase(2))
 
   // Claude Code's own helpers (prompt suggestions, /btw) end with a SubagentStop of no type, after no SubagentStart.
   it.each([[''], [undefined]])('claude SubagentStop with agent_type %j posts nothing', async (agentType) => {
@@ -4438,7 +4715,7 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
       await runHook({ port, tmuxPane: '%4', input: subagent(event, fields) })
     }
     expect(urls(requests)).toEqual(['/api/hook/subagent', '/api/hook/subagent'])
-  })
+  }, hookCase(2))
 
   // A resumed subagent, or a teammate taking a new message, sends a start with its own stop: the count stays even.
   it('a subagent resumed sends its start and then its stop', async () => {
@@ -4450,7 +4727,7 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
       ['/api/hook/subagent', 'SubagentStart'], ['/api/hook/subagent', 'SubagentStop'],
       ['/api/hook/subagent', 'SubagentStart'], ['/api/hook/subagent', 'SubagentStop'],
     ])
-  })
+  }, hookCase(4))
 
   // Codex's SubagentStop fires per child turn and never for a failed one (facts-codex §2): its subagents are not counted.
   it.each(['SubagentStart', 'SubagentStop'] as const)('codex %s posts no subagent event', async (event) => {
@@ -4485,7 +4762,7 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
       server.closeAllConnections()
       expect([answer, stdout, seen]).toEqual([answer, '', ['/api/hook/wait']])
     }
-  })
+  }, hookCase(3))
 
   // Outside a pane the devices hear Codex's own turn end and interrupt as Claude Code's Stop, and none of its words.
   it('outside a pane, a codex Stop tells the devices turn-stop, and its Interrupt turn-aborted', async () => {
@@ -4500,7 +4777,7 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
       ['/api/hook/observed', 'codex', 'sess-1', 'turn-stop'], ['/api/hook/observed', 'codex', 'sess-1', 'turn-aborted'],
     ])
     expect(JSON.stringify(requests)).not.toContain('text-secret')
-  })
+  }, hookCase(2))
 
   // A lead outside a pane stays working while its subagents run: each event carries the lead's session_id.
   it('outside a pane, claude SubagentStart and a typed SubagentStop tell the devices, with the lead\'s session and no title', async () => {
@@ -4514,7 +4791,7 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
     ])
     for (const { body } of requests) expect([body.title, body.relayed]).toEqual([undefined, undefined])
     expect(JSON.stringify(requests)).not.toContain('text-secret')
-  })
+  }, hookCase(2))
 
   it.each([[''], [undefined]])('outside a pane, claude SubagentStop with agent_type %j posts nothing', async (agentType) => {
     const { port, requests } = await collect()
@@ -4550,5 +4827,5 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
     await runHook({ port, engine: 'codex', tmuxPane: '%4', input: { ...child, hook_event_name: 'PermissionRequest', tool_name: 'exec_command' } })
     await runHook({ port, engine: 'codex', tmuxPane: '%4', input: { ...child, hook_event_name: 'PreToolUse', tool_name: 'request_user_input' } })
     expect(requests).toEqual([])
-  })
+  }, hookCase(2))
 })

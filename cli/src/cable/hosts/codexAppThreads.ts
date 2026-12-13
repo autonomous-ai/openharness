@@ -9,7 +9,7 @@
  * `-wal` and `-shm` after the app quits. Nothing is logged here; the listing source says what a read cost, in counts,
  * and a failed read's kind.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, statSync, type Stats } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, statSync, type BigIntStats, type Stats } from 'node:fs'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { errorKind } from '../../lib/log.js'
@@ -86,7 +86,9 @@ interface Names {
 interface Kept { id: string; cwd: string; at: number }
 
 const noProjects = (stamp: string): Projects => ({ stamp, places: new Map(), ids: null })
-const stampOf = (stats: Stats): string => `${stats.size}:${stats.mtimeMs}`
+/** Size and mtime at the stat's own precision: a bigint stat's `mtimeMs` is truncated, so it gives `mtimeNs`. */
+const stampOf = (stats: Stats | BigIntStats): string =>
+  `${stats.size}:${'mtimeNs' in stats ? stats.mtimeNs : stats.mtimeMs}`
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 /** Codex declares `recency_at_ms NOT NULL DEFAULT 0` and a nullable `updated_at_ms`: 0 is no time, as NULL is. */
@@ -268,8 +270,9 @@ export class CodexAppThreads {
    */
   private readProjects(ids: readonly string[]): Projects | Failed {
     const path = join(this.home, STATE)
-    let found: Stats
-    try { found = lstatSync(path) } catch { return noProjects('none') }
+    // Bigint stats, so `now.ino !== opened.ino` is exact for an NTFS file id above 2^53.
+    let found: BigIntStats
+    try { found = lstatSync(path, { bigint: true }) } catch { return noProjects('none') }
     const last = this.projects, known = last?.ids
     if (last?.stamp === stampOf(found) && (!known || ids.every((id) => known.has(id)))) return last
     // A link, a FIFO or a folder is never opened, and no file this large is the app's.
@@ -284,12 +287,12 @@ export class CodexAppThreads {
       return code === 'ENOENT' || code === 'ELOOP' ? noProjects(stampOf(found)) : failed(errorKind(error))
     }
     try {
-      const opened = fstatSync(fd)
+      const opened = fstatSync(fd, { bigint: true })
       if (!opened.isFile() || opened.size > MAX_STATE_BYTES) return noProjects(stampOf(opened))
       const bytes = this.readState(fd, MAX_STATE_BYTES + 1)
-      const after = fstatSync(fd)
-      let now: Stats
-      try { now = lstatSync(path) } catch { return failed('changed') }
+      const after = fstatSync(fd, { bigint: true })
+      let now: BigIntStats
+      try { now = lstatSync(path, { bigint: true }) } catch { return failed('changed') }
       const stamp = stampOf(opened)
       // Appended to, or a new file renamed over it: what was read may be half of one write.
       if (stampOf(after) !== stamp || stampOf(now) !== stamp || now.ino !== opened.ino) return failed('changed')

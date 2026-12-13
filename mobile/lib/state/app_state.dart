@@ -119,6 +119,21 @@ class AgentChangeResult {
   const AgentChangeResult({this.error, this.agentId, this.notice});
 }
 
+/// What became of a Delete Harness ([AppNotifier.purgeAgent]) — the desktop's `PurgeOutcome`.
+///
+/// `error` is a sentence to show as it is, and then `kept` is empty. Without it the harness is
+/// deleted, and `kept` holds the machine's sentences for what it kept instead of erasing.
+typedef PurgeOutcome = ({String? error, List<String> kept});
+
+/// The machine's `kept[].reason` sentences, at most three: anything else in the reply (not a list,
+/// an entry with no reason) is no reason, so the phone never shows a raw map.
+List<String> _keptReasons(Object? kept) => [
+  if (kept is List)
+    for (final entry in kept)
+      if (entry case {'reason': final String reason} when reason.isNotEmpty)
+        reason,
+].take(3).toList();
+
 /// What became of a Fork ([AppNotifier.forkAgent]) — the desktop's `ForkAgentResult`.
 ///
 /// [error] is a sentence to show as it is. Without it [agentId] is the fork to open now, and
@@ -204,6 +219,11 @@ class AgentCreationAttempt {
   /// The agent opens a desk tab of its own once started — the `+` at the end of Find's tab chips.
   /// See [PhoneDesk.adopt].
   bool _newDeskTab = false;
+
+  /// Change agent's new harness, which takes the place of one the tab already
+  /// holds: a full tab never refuses it before it is made, as the old one has
+  /// been stopped by then ([PhoneDesk.refusalForNewAgent]).
+  bool _replacesAHarness = false;
   Map<String, dynamic>? _choices;
   Future<String?>? _inFlight;
   bool _awaitingConfirmation = false, _finished = false;
@@ -238,6 +258,13 @@ class AgentCreationAttempt {
   /// list — a step nobody wants after naming a folder and an engine.
   String? get agentId => _agentId;
 
+  /// Why the started agent joined no tab — the tab it was for filled up while
+  /// it was being made ([PhoneDesk.tabFullText]; a tab full before is refused
+  /// first, [PhoneDesk.refusalForNewAgent]). The agent exists; the form says
+  /// this as it opens it.
+  String? get deskRefusal => _deskRefusal;
+  String? _deskRefusal;
+
   String? _complete(String? error) {
     _finished = true;
     _awaitingConfirmation = false;
@@ -267,7 +294,8 @@ class _AgentChange {
   final int revision;
 
   /// The new harness's creation receipt.
-  final AgentCreationAttempt creation = AgentCreationAttempt();
+  final AgentCreationAttempt creation = AgentCreationAttempt()
+    .._replacesAHarness = true;
   Future<AgentChangeResult>? pending;
 
   /// The conversation as the new engine's own session, written by the machine
@@ -442,11 +470,15 @@ const kAgentsListPayload = {'includeStopped': true};
 ///
 /// A terminal has ONE controller and an ordinary `terminal_open` wins it, so
 /// every attach has to say whether a person on THIS phone asked for it.
-/// [person] may take the terminal from whoever holds it; [automatic] never may
-/// — it opens as a watcher where the daemon supports that (`noTakeover`), and
-/// does not open at all where it does not. The dial turning, a reconnect, a
-/// desk another screen wrote, a push: all automatic.
-enum AttachIntent { person, automatic }
+/// [person] is somebody arriving on the agent (opening the app, a relaunch's
+/// restore, a swipe): it takes the terminal from whoever holds it but a guest
+/// of a write-shared harness (#5035). [takeControl] is a person's own gesture
+/// on the page (a tap, a scroll, a send): it takes the terminal from anyone, a
+/// guest included. [automatic] never takes it — it opens as a watcher where
+/// the daemon supports that (`noTakeover`), and does not open at all where it
+/// does not. The dial turning, a reconnect, a desk another screen wrote, a
+/// push: all automatic.
+enum AttachIntent { person, automatic, takeControl }
 
 class AppNotifier extends ChangeNotifier {
   final AuthSession session;
@@ -641,7 +673,13 @@ class AppNotifier extends ChangeNotifier {
     read: () => api.desk(),
     write: (ops) => api.deskOps(ops),
     onChanged: notifyListeners,
+    // Read when it fires, not now: the shell that says so comes up later.
+    onRefused: () => onDeskWriteRefused?.call(),
   );
+
+  /// Set by the phone shell: a tab change the desk refused for good was
+  /// dropped, and the tabs show the desk's state again.
+  VoidCallback? onDeskWriteRefused;
 
   // ── the zoo: the account's daemons and eggs ──────────────────────────────
   //
@@ -798,8 +836,9 @@ class AppNotifier extends ChangeNotifier {
   bool get deskWritable => _desk.enabled;
 
   /// An agent that already exists joins the tab the person picked — the `+` at
-  /// the foot of a tab's list. See [PhoneDesk.addToTab].
-  void addAgentToDeskTab(String tabId, AgentRef agent) =>
+  /// the foot of a tab's list. Returns why it was refused, for the screen to
+  /// say. See [PhoneDesk.addToTab].
+  String? addAgentToDeskTab(String tabId, AgentRef agent) =>
       _desk.addToTab(tabId, agent);
 
   /// A tab renamed by hand, from holding its chip in Find.
@@ -1237,13 +1276,13 @@ class AppNotifier extends ChangeNotifier {
     String machineId,
     String agentId, {
     String? swarmId,
-    bool takeControl = false,
+    AttachIntent intent = AttachIntent.automatic,
   }) => assignAgentToPane(
     null,
     machineId,
     agentId,
     swarmId: swarmId,
-    takeControl: takeControl,
+    intent: intent,
   );
 
   /// Which tile the keyboard, the dial and the rail's highlight all mean.
@@ -6903,7 +6942,7 @@ class AppNotifier extends ChangeNotifier {
     final target = swarms.where((s) => s.id == targetId).firstOrNull;
     if (target == null) return 'This tab was closed';
     if (target.panes.length >= maxPanes) {
-      return 'This tab is full. Open a new tab to create a harness.';
+      return PhoneDesk.tabFullForNewText;
     }
     return null;
   }
@@ -7053,7 +7092,14 @@ class AppNotifier extends ChangeNotifier {
     // A status check must remain possible even if the destination closed or a
     // capability probe changed while the first create was already in flight.
     if (!creation.awaitingConfirmation) {
-      final placementError = _creationPlacementError(targetId);
+      final placementError =
+          _creationPlacementError(targetId) ??
+          (creation._replacesAHarness
+              ? null
+              : _desk.refusalForNewAgent(
+                  tabId: creation._deskTabId,
+                  newTab: creation._newDeskTab,
+                ));
       if (placementError != null) return placementError;
       if (choices['codexHome'] != null) {
         if (choices['engine'] != 'codex') {
@@ -7286,7 +7332,7 @@ class AppNotifier extends ChangeNotifier {
     // created in a window joins that window's tab — or the tab picked for it,
     // or a tab of its own. See [PhoneDesk.adopt] for what happens when the
     // phone is in no tab.
-    _desk.adopt(
+    creation._deskRefusal = _desk.adopt(
       (machineId: machineId, agentId: agent.id),
       name: agent.displayName,
       tabId: creation._deskTabId,
@@ -8043,7 +8089,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// Deletes on their way, by machine and agent — what a second press joins rather than reviewing
   /// the same harness twice.
-  final Map<(String, String), Future<String?>> _agentPurges = {};
+  final Map<(String, String), Future<PurgeOutcome>> _agentPurges = {};
 
   /// Whether a Delete of this agent is on its way: the menu's row says so, as Restart does.
   bool agentPurging(String machineId, String agentId) =>
@@ -8056,11 +8102,13 @@ class AppNotifier extends ChangeNotifier {
   /// The machine's reviewed deletion (`agent_purge`): `inspect` first, then `delete` under that
   /// review's id, both naming the harness exactly — id, conversation and when it was registered —
   /// so a delete meant for one that has since been replaced under the same id is refused rather
-  /// than taking the replacement. Null on success, or the sentence to show.
+  /// than taking the replacement. [PurgeOutcome.error] is the sentence to show when it failed;
+  /// after a confirmed delete, [PurgeOutcome.kept] says what the machine could not prove safe to
+  /// erase and kept (its `kept[].reason`), at most three.
   ///
   /// ⚠️ **A lost reply is not a failed delete.** The second step may have run; the answer says to
   /// check rather than inviting another press that would only find nothing to delete.
-  Future<String?> purgeAgent(String machineId, String agentId) {
+  Future<PurgeOutcome> purgeAgent(String machineId, String agentId) {
     final key = (machineId, agentId);
     if (_agentPurges[key] case final pending?) return pending;
     final request = _purgeAgent(machineId, agentId).whenComplete(() {
@@ -8072,20 +8120,25 @@ class AppNotifier extends ChangeNotifier {
     return request;
   }
 
-  Future<String?> _purgeAgent(String machineId, String agentId) async {
+  /// Why Delete Harness refuses [agent] before asking its machine anything, or null. A running
+  /// terminal keeps no conversation, so Stop is all there is to do; a stopped one is deleted as any
+  /// stopped harness is, so it leaves the list.
+  static String? purgeRefusal(Agent agent) =>
+      agent.engine == 'terminal' && !agent.isStopped
+      ? 'A terminal keeps no conversation. Stop it instead.'
+      : null;
+
+  Future<PurgeOutcome> _purgeAgent(String machineId, String agentId) async {
+    PurgeOutcome failed(String error) => (error: error, kept: const []);
     final machine = machineStates[machineId];
     final agent = machine?.agents
         .where((agent) => agent.id == agentId)
         .firstOrNull;
     final createdAt = agent?.createdAt;
     if (machine == null || agent == null || createdAt == null) {
-      return 'This harness is no longer listed. Refresh and try again.';
+      return failed('This harness is no longer listed. Refresh and try again.');
     }
-    // The desktop's rule: a terminal keeps no conversation, so there is nothing to delete past
-    // what Stop already does.
-    if (agent.engine == 'terminal') {
-      return 'A terminal keeps no conversation. Stop it instead.';
-    }
+    if (purgeRefusal(agent) case final refusal?) return failed(refusal);
     final revision = _authRevision;
     final sessionId = agent.sessionId;
     final target = {
@@ -8098,6 +8151,7 @@ class AppNotifier extends ChangeNotifier {
     const unconfirmed =
         'Could not confirm the deletion. Refresh harnesses to check.';
     var deleting = false;
+    Object? kept;
     try {
       final review = await _conn(machineId).request(
         'agent_purge',
@@ -8105,14 +8159,14 @@ class AppNotifier extends ChangeNotifier {
         timeout: const Duration(seconds: 30),
       );
       if (review['error'] != null) {
-        return refused(review['error'], review['detail']);
+        return failed(refused(review['error'], review['detail']));
       }
       final reviewId = review['reviewId'];
       if (reviewId is! String) {
-        return 'Could not review this harness for deletion.';
+        return failed('Could not review this harness for deletion.');
       }
       if (!_machineWorkCurrent(machine, revision)) {
-        return 'The machine changed before the delete. Try again.';
+        return failed('The machine changed before the delete. Try again.');
       }
       deleting = true;
       final result = await _conn(machineId).request(
@@ -8121,26 +8175,30 @@ class AppNotifier extends ChangeNotifier {
         timeout: const Duration(seconds: 60),
       );
       if (result['error'] != null) {
-        return refused(result['error'], result['detail']);
+        return failed(refused(result['error'], result['detail']));
       }
-      if (result['deleted'] != true) return unconfirmed;
+      if (result['deleted'] != true) return failed(unconfirmed);
+      kept = result['kept'];
     } on WsRequestFailure catch (failure) {
-      return refused(failure.code, failure.detail);
+      return failed(refused(failure.code, failure.detail));
     } on WsRequestTimeout {
-      return deleting
-          ? unconfirmed
-          : 'Could not review this harness for deletion. Try again.';
+      return failed(
+        deleting
+            ? unconfirmed
+            : 'Could not review this harness for deletion. Try again.',
+      );
     } catch (_) {
-      return deleting
-          ? unconfirmed
-          : 'Could not delete the harness. Try again.';
+      return failed(
+        deleting ? unconfirmed : 'Could not delete the harness. Try again.',
+      );
     }
-    if (_disposed || !_machineWorkCurrent(machine, revision)) return null;
+    final outcome = (error: null, kept: _keptReasons(kept));
+    if (_disposed || !_machineWorkCurrent(machine, revision)) return outcome;
     await _removeAgent(machine, agentId);
     // Gone from the machine, so gone from the desk — as Stop does ([deleteAgent]).
     _desk.drop((machineId: machineId, agentId: agentId));
     notifyListeners();
-    return null;
+    return outcome;
   }
 
   /// Takes a harness off this phone's lists while its computer does not answer, so `agent_delete`
@@ -8732,7 +8790,7 @@ class AppNotifier extends ChangeNotifier {
     _upsertAgent(machine, fork, json: json);
     // Into the tab the phone is in — the source's, since Fork is asked from its terminal — the way
     // the desktop places a fork beside its source.
-    _desk.adopt((
+    final refused = _desk.adopt((
       machineId: machineId,
       agentId: fork.id,
     ), name: fork.displayName);
@@ -8740,6 +8798,7 @@ class AppNotifier extends ChangeNotifier {
     return ForkAgentResult(
       level: result['level'] == 'handoff' ? 'handoff' : 'native',
       agentId: fork.id,
+      notice: refused,
     );
   }
 
@@ -9008,8 +9067,9 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// The last step of Change agent, once the new agent is on screen: the old conversation deleted
-  /// ([purgeAgent]), so the switch is a move, not a copy. Null when it went; otherwise what to say —
-  /// both are kept, and the conversation is never lost to a failed delete.
+  /// ([purgeAgent]), so the switch is a move, not a copy. Null when it all went; otherwise what to
+  /// say — a failed delete keeps both, and the conversation is never lost to it; a delete whose
+  /// machine kept part of the old conversation says what it kept.
   ///
   /// ⚠️ **After the new agent opens, never before.** Deleted first, the old harness left the list
   /// while its page was still up, and the phone jumped to another harness mid-switch (Pixel 8 Pro,
@@ -9018,15 +9078,14 @@ class AppNotifier extends ChangeNotifier {
     String machineId,
     String agentId,
   ) async {
-    final refused = await purgeAgent(machineId, agentId);
+    final (:error, :kept) = await purgeAgent(machineId, agentId);
     appLog.info(
       'agents',
       'change agent ${_shortId(agentId)}: old conversation '
-          '${refused == null ? 'deleted' : 'kept'}',
+          '${error == null && kept.isEmpty ? 'deleted' : 'kept'}',
     );
-    return refused == null
-        ? null
-        : 'Switched. The old conversation was kept: $refused';
+    if (error != null) return 'Switched. The old conversation was kept: $error';
+    return kept.isEmpty ? null : 'Switched. ${kept.join(' ')}';
   }
 
   /// Has the machine write [change]'s conversation as the other engine's own session
@@ -9677,23 +9736,31 @@ class AppNotifier extends ChangeNotifier {
     machineStates[machineId]?.activeAgentId = agentId;
     focusPane(existing.id);
     if (existing.session == null) {
-      await _attachSession(existing, takeControl: false);
+      await _attachSession(existing, intent: AttachIntent.automatic);
     }
   }
 
   /// Open [agentId] on this phone, taking its terminal.
   ///
-  /// ⚠️ **Arriving IS the claim.** The daemon keeps ONE controller per agent, so every
-  /// `terminal_open` this sends takes the terminal from whoever held it — the desktop included.
-  /// That is the point: a phone is picked up to type at an agent, and asking politely first put a
-  /// read-only stream and a "Take control" band in front of every agent a desktop had open,
-  /// including the one the app opens on.
+  /// ⚠️ **Arriving IS the claim.** The daemon keeps ONE controller per agent, and a person
+  /// arriving takes the terminal from whoever held it — the desktop included. That is the point: a
+  /// phone is picked up to type at an agent, and stopping at a polite open put a read-only stream
+  /// and a "Take control" band in front of every agent a desktop had open, including the one the
+  /// app opens on. Where the daemon answers a polite open as a watcher naming the holder
+  /// (`noTakeover`), the arrival asks politely first and takes once answered; an older daemon is
+  /// taken from by the open itself.
   ///
   /// The displaced app is told who took it and has the same one press back; on the phone that
   /// press is a tap or a scroll on the terminal taken back off it.
   ///
-  /// The one open that stays polite is [warmAgentPane]'s guess about the next swipe, which is
-  /// nobody arriving anywhere. See [_attachSession].
+  /// What no person caused claims nothing: [AttachIntent.automatic] (a machine coming back, the
+  /// dial, a push), and [warmAgentPane]'s guess about the next swipe, which is nobody arriving
+  /// anywhere. See [_attachSession].
+  ///
+  /// ⚠️ **A guest of a write-shared harness keeps the terminal through an arrival (#5035).** An
+  /// arrival on a pane a guest is seen to hold reopens nothing, and one whose holder is not known
+  /// yet opens politely and takes only when no guest holds it ([TerminalSession.armArrival]).
+  /// Only [AttachIntent.takeControl], a person's own gesture on the page, takes it from a guest.
   Future<void> selectAgent(
     String machineId,
     String agentId, {
@@ -9702,7 +9769,7 @@ class AppNotifier extends ChangeNotifier {
     /// terminal — the road `_showAgentFromDevice` and recovery take.
     AttachIntent intent = AttachIntent.person,
   }) async {
-    final person = intent == AttachIntent.person;
+    final person = intent != AttachIntent.automatic;
     // ⚠️ **A person arriving does not wait out a reconnect backoff — see [_redialNow].** First,
     // before anything below can return early on a machine that is not up.
     if (person) _redialNow(machineId);
@@ -9721,17 +9788,29 @@ class AppNotifier extends ChangeNotifier {
       }
       final terminal = existing.session;
       if (terminal != null) {
+        // The guest keeps the terminal; the page watches what they do.
+        if (intent == AttachIntent.person && terminal.heldByGuest) return;
         // Arming the NEXT open, and only that one: the flag is lowered again the moment an open it
         // armed is answered (see the `terminal_ready` branch of `TerminalSession`), so a claim
         // cannot outlive the arrival that made it and come back as a reconnect hours later. Coming
-        // back to the agent raises it again, because that is another arrival.
-        terminal.takeover = person;
+        // back to the agent raises it again, because that is another arrival. A holder already
+        // known, and no guest, is taken at once: there is nothing for a polite open to learn.
+        final heldElsewhere =
+            terminal.watching ||
+            terminal.status == TerminalSessionStatus.takenOver;
+        _armOpen(
+          terminal,
+          machineId,
+          intent == AttachIntent.person && heldElsewhere
+              ? AttachIntent.takeControl
+              : intent,
+        );
       }
       if (terminal == null) {
         // The pane wanted this agent before `_attachSession` could actually attach it (the agent's
         // terminal wasn't verified yet, the machine was briefly offline, ...). Nothing else retries a
         // null session on its own — see `_attachPendingPanes` — so a click here has to.
-        await _attachSession(existing, takeControl: person);
+        await _attachSession(existing, intent: intent);
       } else if (terminal.watching && person) {
         // ⚠️ **The one reopen that replaces a perfectly live stream.** A watcher renders the
         // terminal without holding it (see [TerminalSession.watching]), so by every other measure
@@ -9755,7 +9834,31 @@ class AppNotifier extends ChangeNotifier {
       }
       return;
     }
-    await addAgentToSwarm(machineId, agentId, takeControl: person);
+    await addAgentToSwarm(machineId, agentId, intent: intent);
+  }
+
+  /// What the next open of [terminal] claims, for [intent]: [AttachIntent.automatic] nothing,
+  /// [AttachIntent.takeControl] the terminal from anyone, and [AttachIntent.person] the terminal
+  /// unless a guest holds it — asked politely first where the daemon answers a polite open as a
+  /// watcher naming the holder (`noTakeover`). An older daemon takes on every open anyway, and
+  /// has no guests to spare.
+  void _armOpen(
+    TerminalSession terminal,
+    String machineId,
+    AttachIntent intent,
+  ) {
+    switch (intent) {
+      case AttachIntent.automatic:
+        terminal.takeover = false;
+      case AttachIntent.takeControl:
+        terminal.takeover = true;
+      case AttachIntent.person:
+        if (machineStates[machineId]?.terminalNoTakeoverAvailable == true) {
+          terminal.armArrival();
+        } else {
+          terminal.takeover = true;
+        }
+    }
   }
 
   /// Dial [machineId] now if its socket is down and sitting out a reconnect backoff — somebody has
@@ -9837,7 +9940,7 @@ class AppNotifier extends ChangeNotifier {
     // Told, so the parked page for this agent builds its panel — which is what
     // measures the viewport `_attachSession` is about to wait for.
     notifyListeners();
-    await _attachSession(pane, takeControl: false);
+    await _attachSession(pane, intent: AttachIntent.automatic);
   }
 
   /// Show a MACHINE in the grid, for the states that belong to the machine
@@ -9891,7 +9994,7 @@ class AppNotifier extends ChangeNotifier {
     String machineId,
     String agentId, {
     String? swarmId,
-    bool takeControl = false,
+    AttachIntent intent = AttachIntent.automatic,
   }) async {
     final target = swarms
         .where((s) => s.id == (swarmId ?? activeSwarmId))
@@ -9976,7 +10079,7 @@ class AppNotifier extends ChangeNotifier {
     _stopOfflineRetry(machineId);
     notifyListeners();
     if (target == activeSwarm || pane.session != null) {
-      await _attachSession(pane, takeControl: takeControl);
+      await _attachSession(pane, intent: intent);
     }
   }
 
@@ -10000,9 +10103,10 @@ class AppNotifier extends ChangeNotifier {
   /// Separate from [assignAgentToPane] because a restored tile takes this path
   /// on its own, later, when its machine finally answers — the intent was
   /// settled at launch, and nothing about the selection should move again then.
-  /// ⚠️ **Every session built here CLAIMS the terminal** — [takeControl] is
-  /// true unless the caller is a guess about where the thumb goes next
-  /// ([warmAgentPane]), and nothing else opens a stream.
+  /// ⚠️ **Every session a person causes CLAIMS the terminal** — see
+  /// [AttachIntent] and [_armOpen]: an arrival spares only a guest of a
+  /// write-shared harness, and the polite open is a guess about where the
+  /// thumb goes next ([warmAgentPane]).
   ///
   /// The phone used to ask politely and land on a read-only stream with a "Take
   /// control" band over it, which is what opening the app looked like whenever
@@ -10012,7 +10116,7 @@ class AppNotifier extends ChangeNotifier {
   /// has the same button back.
   Future<void> _attachSession(
     TerminalPane pane, {
-    bool takeControl = true,
+    required AttachIntent intent,
   }) async {
     if (_disposed || !allPanes.contains(pane) || pane.session != null) return;
     final wantedAgentId = pane.agentId;
@@ -10080,12 +10184,13 @@ class AppNotifier extends ChangeNotifier {
           why: 'a terminal stream and its socket went quiet',
         );
       },
-      // ⚠️ **Opening IS taking, for everything a person does.** A page opened, swiped onto or
-      // restored at launch claims the terminal; the one open that still asks politely is the warm
-      // tile the pager builds ahead of the thumb, which is a guess and must not cost the desktop
-      // anything. See [TerminalSession.takeover] and [warmAgentPane].
-      takeover: takeControl,
     );
+    // ⚠️ **Opening IS taking, for everything a person does.** A page opened, swiped onto or
+    // restored at launch claims the terminal, from anyone but a guest. What no person caused — a
+    // machine coming back, the dial, a push, and the warm tile the pager builds ahead of the thumb,
+    // which is a guess — asks politely and must not cost the desktop anything. See
+    // [TerminalSession.takeover] and [warmAgentPane].
+    _armOpen(terminal, pane.machineId, intent);
     pane.session = terminal;
     // Back to an agent read a moment ago: its last screen, at once, until the stream's arrives.
     final keptKey = '${pane.machineId}/${agent.id}';
@@ -10544,9 +10649,11 @@ class AppNotifier extends ChangeNotifier {
     if (!_canAttachPane(pane)) return;
     final session = pane.session;
     if (session == null) {
-      await _attachSession(pane, takeControl: intent == AttachIntent.person);
+      await _attachSession(pane, intent: intent);
     } else {
-      if (intent == AttachIntent.person) session.takeover = true;
+      if (intent != AttachIntent.automatic) {
+        _armOpen(session, pane.machineId, intent);
+      }
       await session.reopen();
     }
   }

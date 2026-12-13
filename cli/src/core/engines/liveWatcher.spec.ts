@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { inChild } from '../../testing/inChild.js'
+import { isTranscriptFile, transcriptWaits } from '../../lib/transcriptWaits.js'
 import type { Watcher } from '../../watcher/watcher.js'
 import type { LiveSessionDeps } from './liveSessions.js'
 import { createLiveWatcher } from './liveWatcher.js'
@@ -17,6 +18,12 @@ const toWatch = vi.hoisted(() => ({ long: {} as Record<string, string | undefine
 vi.mock('../../lib/pathToWatch.js', () => ({
   guardTranscripts: (watcher: unknown) => watcher,
   pathToWatch: (path: string) => path in toWatch.long ? toWatch.long[path] : path,
+}))
+/** The transcripts that are regular files now; any other path is waited for. */
+const files = vi.hoisted(() => new Set<string>())
+vi.mock('../../lib/transcriptWaits.js', () => ({
+  transcriptWaits: { wait: vi.fn(() => true), cancel: vi.fn() },
+  isTranscriptFile: vi.fn(async (path: string) => files.has(path)),
 }))
 
 function setup() {
@@ -44,8 +51,14 @@ function setup() {
 
 afterEach(() => {
   toWatch.long = {}
+  files.clear()
   vi.clearAllMocks()
 })
+
+/** The `onPresent` the live watcher gave its last wait for `path`. */
+const onPresent = (path: string): (() => void) => vi.mocked(transcriptWaits.wait).mock.calls.findLast(([given]) => given === path)![1]
+/** Lets every check in flight settle: a stat answers in a microtask here. */
+const settled = (): Promise<void> => new Promise(done => setImmediate(done))
 
 describe('live file signals', () => {
   it('tracks paths before and after starting, forwards file signals and closes both watchers', async () => {
@@ -128,8 +141,8 @@ describe('live file signals', () => {
     expect(p.others.drainAll).toHaveBeenCalledOnce()
   })
 
-  // libuv aborts the core at the first change in a folder watched by an 8.3 short name, and chokidar watches the folder
-  // of a transcript not there yet.
+  // libuv aborts the core at the first change in a folder watched by an 8.3 short name (lib/pathToWatch.ts). Only files
+  // reach fs.watch now, a transcript not there yet once the waiter finds it, and each still by its long name.
   it('on Windows gives chokidar each transcript by its long name, and tells its changes as the path it was given', async () => {
     const p = setup()
     toWatch.long = { '/HXDIAL~1/before': '/hxdialtest/before', '/HXDIAL~1/after': '/hxdialtest/after', '/unreadable': undefined }
@@ -148,6 +161,152 @@ describe('live file signals', () => {
     // A change chokidar told before its unwatch took names no transcript followed.
     p.events.get('change')!('/hxdialtest/after')
     expect(p.remote.changed).toHaveBeenLastCalledWith('/hxdialtest/after')
+    await p.watcher.stop()
+  })
+})
+
+/** Closing a folder watch blocks the loop 0.5-6 s on macOS (#4890): a transcript not a regular file is waited for. */
+describe('waiting for a followed transcript', () => {
+  const wait = vi.mocked(transcriptWaits.wait), cancel = vi.mocked(transcriptWaits.cancel)
+
+  it('a followed transcript there now is watched and never waits', async () => {
+    const p = setup()
+    files.add('/before'); files.add('/there')
+    p.deps.watch('/before')
+    p.watcher.start()
+    p.deps.watch('/there')
+    expect(p.signals.add.mock.calls).toEqual([['/there']])
+    await vi.waitFor(() => expect(p.signals.add.mock.calls).toHaveLength(3))
+    expect(p.signals.add.mock.calls).toEqual(expect.arrayContaining([['/before'], ['/there'], ['/there']]))
+    expect(wait).not.toHaveBeenCalled()
+    await p.watcher.stop()
+  })
+
+  it('a followed transcript not there yet is waited for, and once it is, watched as a file and read', async () => {
+    const p = setup()
+    p.watcher.start()
+    p.deps.watch('/later')
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledExactlyOnceWith('/later', expect.any(Function)))
+    p.signals.add.mockClear()
+    onPresent('/later')()
+    expect(p.signals.unwatch).toHaveBeenCalledExactlyOnceWith('/later')
+    expect(p.signals.add).toHaveBeenCalledExactlyOnceWith('/later')
+    expect(p.remote.changed).toHaveBeenCalledExactlyOnceWith('/later')
+    await p.watcher.stop()
+  })
+
+  it('a deleted transcript is waited for, and once written again, watched as a file and read', async () => {
+    const p = setup()
+    files.add('/after'); files.add('/other')
+    p.watcher.start()
+    p.deps.watch('/other'); p.deps.watch('/after')
+    await settled()
+    expect(wait).not.toHaveBeenCalled()
+    p.events.get('unlink')!('/after')
+    expect(p.remote.changed).toHaveBeenCalledExactlyOnceWith('/after')
+    expect(wait).toHaveBeenCalledExactlyOnceWith('/after', expect.any(Function))
+    expect(p.remote.changed.mock.invocationCallOrder[0]).toBeLessThan(wait.mock.invocationCallOrder[0]!)
+    p.signals.add.mockClear(); p.remote.changed.mockClear()
+    onPresent('/after')()
+    expect(p.signals.unwatch).toHaveBeenCalledExactlyOnceWith('/after')
+    expect(p.signals.add).toHaveBeenCalledExactlyOnceWith('/after')
+    expect(p.remote.changed).toHaveBeenCalledExactlyOnceWith('/after')
+    await p.watcher.stop()
+  })
+
+  // The guard refuses what is no regular file once chokidar asks to watch it, and tells nobody: the watcher looks again.
+  it('a transcript found and gone again before chokidar watches it is waited for again', async () => {
+    const p = setup()
+    p.watcher.start()
+    p.deps.watch('/later')
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledOnce())
+    onPresent('/later')()
+    await settled()
+    expect(wait).toHaveBeenCalledTimes(2)
+    expect(wait).toHaveBeenLastCalledWith('/later', expect.any(Function))
+    await p.watcher.stop()
+  })
+
+  it('an unlink of a path no longer followed starts no wait', async () => {
+    const p = setup()
+    files.add('/x')
+    p.watcher.start()
+    p.deps.watch('/x'); p.deps.unwatch('/x')
+    await settled()
+    p.events.get('unlink')!('/x')
+    expect(p.remote.changed).toHaveBeenCalledExactlyOnceWith('/x')
+    expect(wait).not.toHaveBeenCalled()
+    await p.watcher.stop()
+  })
+
+  it('unwatch and stop end the waits', async () => {
+    const p = setup()
+    p.watcher.start()
+    p.deps.watch('/later')
+    p.deps.unwatch('/later')
+    expect(cancel.mock.calls).toEqual([['/later']])
+    p.deps.watch('/a'); p.deps.watch('/b')
+    cancel.mockClear()
+    await p.watcher.stop()
+    expect(cancel.mock.calls).toEqual([['/a'], ['/b']])
+  })
+
+  it('a check that settles after its unwatch, or after stop, does nothing', async () => {
+    const p = setup()
+    files.add('/there')
+    p.watcher.start()
+    p.deps.watch('/later'); p.deps.unwatch('/later')
+    p.deps.watch('/missing'); p.deps.watch('/there')
+    const stopped = p.watcher.stop()
+    p.signals.add.mockClear()
+    await settled()
+    await stopped
+    expect(isTranscriptFile).toHaveBeenCalledTimes(3)
+    expect(wait).not.toHaveBeenCalled()
+    expect(p.signals.add).not.toHaveBeenCalled()
+  })
+
+  it('start waits again for what is still missing', async () => {
+    const p = setup()
+    p.watcher.start()
+    p.deps.watch('/later')
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledOnce())
+    await p.watcher.stop()
+    expect(cancel).toHaveBeenCalledWith('/later')
+    p.watcher.start()
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledTimes(2))
+    expect(wait).toHaveBeenLastCalledWith('/later', expect.any(Function))
+    await p.watcher.stop()
+  })
+
+  it('onPresent for a path no longer followed does nothing', async () => {
+    const p = setup()
+    p.watcher.start()
+    p.deps.watch('/later')
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledOnce())
+    p.deps.unwatch('/later')
+    p.signals.add.mockClear(); p.signals.unwatch.mockClear()
+    onPresent('/later')()
+    expect(p.signals.add).not.toHaveBeenCalled()
+    expect(p.signals.unwatch).not.toHaveBeenCalled()
+    expect(p.remote.changed).not.toHaveBeenCalled()
+    await p.watcher.stop()
+  })
+
+  it('on Windows waits by the path given and watches the file again by its long name', async () => {
+    const p = setup()
+    toWatch.long = { '/HXDIAL~1/later': '/hxdialtest/later', '/unreadable': undefined }
+    p.watcher.start()
+    p.deps.watch('/HXDIAL~1/later'); p.deps.watch('/unreadable')
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledExactlyOnceWith('/HXDIAL~1/later', expect.any(Function)))
+    expect(isTranscriptFile).not.toHaveBeenCalledWith('/unreadable')
+    p.signals.add.mockClear()
+    onPresent('/HXDIAL~1/later')()
+    expect(p.signals.unwatch).toHaveBeenCalledExactlyOnceWith('/hxdialtest/later')
+    expect(p.signals.add).toHaveBeenCalledExactlyOnceWith('/hxdialtest/later')
+    expect(p.remote.changed).toHaveBeenCalledExactlyOnceWith('/HXDIAL~1/later')
+    p.events.get('unlink')!('/hxdialtest/later')
+    expect(wait).toHaveBeenLastCalledWith('/HXDIAL~1/later', expect.any(Function))
     await p.watcher.stop()
   })
 })
@@ -206,6 +365,54 @@ describe.skipIf(process.platform === 'win32')('a followed transcript that was no
     try {
       expect(inChild(REPLACED, [join(dir, 's.jsonl'), kind], 25_000))
         .toMatchObject({ ended: true, said: { first: true, watched: false, refused: kind !== 'followed again', again: true } })
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+/** With chokidar as it is: a followed transcript not there yet appears, is deleted and is written again. Counts the
+ *  folders that reach fs.watch, asked below the guard, which wraps chokidar's ask later, and whether each file is read. */
+const MISSING = `
+  const fs = await import('node:fs'), [file] = args, { default: chokidar } = await import('chokidar')
+  const { Watcher } = await src('watcher/watcher.ts'), { createLiveWatcher } = await src('core/engines/liveWatcher.ts')
+  const { transcriptWaits } = await src('lib/transcriptWaits.ts')
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms)), watch = chokidar.watch
+  const until = async (done) => { for (let i = 0; i < 200 && !done(); i++) await wait(50); return done() }
+  let folders = 0, good = 0
+  chokidar.watch = (...given) => {
+    const made = watch(...given), handler = made._nodeFsHandler, next = handler._watchWithNodeFs.bind(handler)
+    handler._watchWithNodeFs = (path, listener) => { if (fs.statSync(path, { throwIfNoEntry: false })?.isDirectory()) folders++; return next(path, listener) }
+    return made
+  }
+  const session = { agentId: 'a', sessionId: 's', engine: 'claude', transcriptPath: file, boundAt: 1, cwd: '/', model: null, cliVersion: null }
+  const transport = { connected() {}, disconnected() {}, close() {}, forget: async () => {}, pull: async () => {
+    good++
+    return { frames: [], prepared: true, content: false, more: false, records: 0, turnFrom: 0, profileFrom: 0, end: 10, lastStarted: null,
+      cursor: { serial: 1, origin: 10, offset: 10, turn: { identity: 't', turnOpen: false, continued: false }, closed: false, prepareEnd: null, completeUntil: null, stamp: null } }
+  } }
+  const attach = async () => { live.install(await live.prepare(session, { live: false }, () => {})) }
+  const { live, watcher } = createLiveWatcher(new Watcher(), { handles: () => true, transport, bySession: () => session, frame() {}, log() {},
+    reattach: async () => { const hold = await watcher.hold('s', file); await attach(); hold.release() } }, { drain: async () => {}, drainAll: async () => {} })
+  watcher.start()
+  await attach(); await watcher.addSession(session)
+  await until(() => transcriptWaits.waiting === 1)
+  let before = good
+  fs.writeFileSync(file, 'a\\n')
+  const heardAfterAppear = await until(() => good > before)
+  fs.rmSync(file)
+  // The delete is heard, and read, before the file is written again: the read after that is the new file's.
+  await until(() => transcriptWaits.waiting === 1 && good > before + 1)
+  before = good
+  fs.writeFileSync(file, 'b\\n')
+  const heardAfterRewrite = await until(() => good > before)
+  say({ folders, heardAfterAppear, heardAfterRewrite })
+  await watcher.stop()`
+
+describe('a followed transcript with chokidar as it is', () => {
+  it('a followed transcript not there yet, then deleted and written again, hands no folder to fs.watch and is read each time', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'live-watcher-'))
+    try {
+      expect(inChild(MISSING, [join(dir, 's.jsonl')], 25_000))
+        .toMatchObject({ ended: true, said: { folders: 0, heardAfterAppear: true, heardAfterRewrite: true } })
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })

@@ -1,7 +1,9 @@
 // How the wheel's rows are composed: the local row, and the fleet's rows around it.
+import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { CIRCLE_OTA_KEY } from './fwPush.js'
+import { CIRCLE_OTA_KEY, PRO_OTA_KEY } from './fwPush.js'
+import { hour24, localOffsetMin } from './dialClock.js'
 import { DaemonCableHost, HARNESS_OPEN_WAIT_MS, cableEventFor, cableStepFor, type CableHostWiring, type RingScope } from './cableHost.js'
 import { FleetError, type FleetMachine, type MachineFleet } from './machineFleet.js'
 import type { FleetRouting } from '../services/fleet.js'
@@ -17,6 +19,7 @@ import { observedAgentId } from './hosts/observed.js'
 import type { HostAgent, HostSource, PaneSwitch, SendKind, SendResult } from './hosts/types.js'
 import type { CableAgent, ClarifyOutcome, SendOutcome } from './cableSession.js'
 import type { NeedRow } from './needs.js'
+import type { RecentItem } from './recents.js'
 import type { PinAnswer, ReplyPin } from './notices.js'
 
 // The voice router as it runs, watched: what it weighs, and the ranking it asks of the backend, leave this computer.
@@ -79,6 +82,313 @@ it('looks for firmware on this computer alone in a unit run, never on the releas
   expect(await new DaemonCableHost(wiring()).firmwareFor('0.0.1', CIRCLE_OTA_KEY)).toBeNull()
   expect(fetched).toHaveBeenCalled()
   expect(fetched.mock.calls.map(([url]) => new URL(String(url)).host)).toEqual(['127.0.0.1:9'])
+})
+
+// Until a harness-max image is published the manifest has no entry for a Max, and a linked Max greets every 15 s:
+// with no answer kept, each greeting read the manifest again (#5116).
+describe('firmwareFor with no entry for the key', () => {
+  const noMax = () => new Response(JSON.stringify({ 'harness-pro': { version: '0.1.25', url: 'https://x.test/p.bin', sha256: 'a'.repeat(64), size: 10 } }))
+  const MISSING_KEEP_MS = 30 * 60_000
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('answers a keepalive from the miss it read, with no request', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => noMax())
+    const host = new DaemonCableHost(wiring())
+    expect(await host.firmwareFor('0.1.0', 'harness-max', true)).toBeNull()
+    vi.setSystemTime(Date.now() + 15_000)
+    expect(await host.firmwareFor('0.1.0', 'harness-max', true)).toBeNull()
+    expect(fetched).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the miss for its whole keep and reads again once it is that old', async () => {
+    // Both sides of the bound: two reads an hour per linked Max, and a first image reaches it within the keep.
+    const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => noMax())
+    const host = new DaemonCableHost(wiring())
+    const readAt = Date.now()
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    vi.setSystemTime(readAt + MISSING_KEEP_MS - 1)
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    expect(fetched).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(readAt + MISSING_KEEP_MS)
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    expect(fetched).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads again at a keepalive when the clock went back past the read', async () => {
+    // A kept answer stamped ahead of the clock would hold until the clock caught up: a day back, a day kept.
+    const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => noMax())
+    const host = new DaemonCableHost(wiring())
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    vi.setSystemTime(Date.now() - 24 * 60 * 60_000)
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    expect(fetched).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps no unreachable read, so the next keepalive reads again', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(new Response('nope', { status: 503 }))
+      .mockImplementation(async () => noMax())
+    const host = new DaemonCableHost(wiring())
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    expect(fetched).toHaveBeenCalledTimes(3)
+  })
+
+  it('reads at once for a new connection after a kept miss', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => noMax())
+    const host = new DaemonCableHost(wiring())
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    await host.firmwareFor('0.1.0', 'harness-max')
+    expect(fetched).toHaveBeenCalledTimes(2)
+    // That read refreshed the kept miss: the keepalive after it asks nothing.
+    await host.firmwareFor('0.1.0', 'harness-max', true)
+    expect(fetched).toHaveBeenCalledTimes(2)
+  })
+})
+
+// #5171: a kept release whose image could not be used (a 404, a hash that does not match) was downloaded again at
+// every keepalive, about 2.7 MB every 15 s per linked device.
+describe('firmwareFor after an image that cannot be used', () => {
+  const HOLD_MS = 15 * 60_000
+  const IMAGE = Buffer.alloc(64, 5)
+  const SHA = createHash('sha256').update(IMAGE).digest('hex')
+  const lines: string[] = []
+  const fwLines = () => lines.filter((l) => l.startsWith('cable: firmware'))
+
+  /** The manifest answers `entry()` for the dial's key; every other URL is an image, answered by `image` and counted. */
+  function serve(entry: () => unknown, image: () => Response) {
+    const images: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (!url.startsWith('https://img.test/')) return new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry() }))
+      images.push(url)
+      return image()
+    })
+    return images
+  }
+  const host = () => new DaemonCableHost(wiring({ log: (line: string) => lines.push(line) }))
+
+  beforeEach(() => {
+    lines.length = 0
+    vi.useFakeTimers({ toFake: ['Date'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  const failing: Array<[string, string, () => Response]> = [
+    ['a 404', '7.1.0', () => new Response('missing', { status: 404 })],
+    ['a sha256 mismatch', '7.1.1', () => new Response(Buffer.alloc(64, 6))],
+  ]
+  for (const [name, version, image] of failing) {
+    it(`downloads an image that fails with ${name} 4 times in an hour of keepalives, not at each`, async () => {
+      // The number for the PR: one linked device, a greeting every 15 s for one hour.
+      const images = serve(() => ({ version, url: 'https://img.test/a.bin', sha256: SHA, size: IMAGE.length }), image)
+      const h = host()
+      const start = Date.now()
+      for (let s = 0; s < 3600; s += 15) {
+        vi.setSystemTime(start + s * 1000)
+        expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)).toBeNull()
+      }
+      expect(images.length).toBe(4)
+    })
+  }
+
+  it('tries a changed release at once, and the same one again once the hold is over', async () => {
+    const first = { version: '7.2.0', url: 'https://img.test/b.bin', sha256: SHA, size: IMAGE.length }
+    let entry = first
+    const images = serve(() => entry, () => new Response('gone', { status: 404 }))
+    const h = host()
+    const t0 = Date.now()
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    vi.setSystemTime(t0 + 15_000)
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    // A fresh read of the unchanged manifest (a new connection) leaves the hold alone.
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+    expect(images).toHaveLength(1)
+    // The same image at a new URL: the read that sees it tries it at once.
+    entry = { ...first, url: 'https://img.test/b2.bin' }
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+    expect(images).toHaveLength(2)
+    // A new image.
+    entry = { ...first, sha256: 'e'.repeat(64) }
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+    expect(images).toHaveLength(3)
+    // Back to the first: its hold ended when the manifest moved off it.
+    entry = first
+    const failedAt = t0 + 30_000
+    vi.setSystemTime(failedAt)
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+    expect(images).toHaveLength(4)
+    // Held now, at keepalives, until the hold is over.
+    vi.setSystemTime(failedAt + HOLD_MS - 1)
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    expect(images).toHaveLength(4)
+    vi.setSystemTime(failedAt + HOLD_MS)
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    expect(images).toHaveLength(5)
+  })
+
+  it('tries again at a keepalive when the clock went back past the failure', async () => {
+    const images = serve(() => ({ version: '7.2.5', url: 'https://img.test/c.bin', sha256: SHA, size: IMAGE.length }),
+      () => new Response('gone', { status: 404 }))
+    const h = host()
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    vi.setSystemTime(Date.now() - 24 * 60 * 60_000)
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    expect(images).toHaveLength(2)
+  })
+
+  it('holds the same failing image under two keys apart, so neither ends the other\'s hold', async () => {
+    // Two linked dials of different keys whose entries name one image: each greeting used to find the other key's
+    // hold, drop it and download again, every 15 s for each.
+    const entry = { version: '7.2.8', url: 'https://img.test/shared.bin', sha256: SHA, size: IMAGE.length }
+    const images: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (!url.startsWith('https://img.test/')) return new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry, [PRO_OTA_KEY]: entry }))
+      images.push(url)
+      return new Response('gone', { status: 404 })
+    })
+    const h = host()
+    const start = Date.now()
+    for (let s = 0; s < 3600; s += 15) {
+      vi.setSystemTime(start + s * 1000)
+      await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+      await h.firmwareFor('0.1.0', PRO_OTA_KEY, true)
+    }
+    expect(images).toHaveLength(8)
+  })
+
+  it('logs each failure once, naming the key, version and reason, with no URL', async () => {
+    let image = () => new Response('missing', { status: 404 })
+    const images = serve(() => ({ version: '7.3.0', url: 'https://img.test/d.bin?X-Goog-Signature=secret', sha256: SHA, size: IMAGE.length }),
+      () => image())
+    const h = host()
+    const t0 = Date.now()
+    for (let s = 0; s < 120; s += 15) {
+      vi.setSystemTime(t0 + s * 1000)
+      await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    }
+    expect(fwLines()).toEqual(['cable: firmware commander 7.3.0 image unusable (HTTP 404); next try in 15 min'])
+    image = () => new Response(Buffer.alloc(64, 6))
+    vi.setSystemTime(t0 + HOLD_MS)
+    await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)
+    expect(images).toHaveLength(2)
+    expect(fwLines()).toEqual([
+      'cable: firmware commander 7.3.0 image unusable (HTTP 404); next try in 15 min',
+      'cable: firmware commander 7.3.0 image unusable (sha256 mismatch); next try in 15 min',
+    ])
+    expect(fwLines().join('\n')).not.toMatch(/img\.test|Signature|https?:|\?/)
+  })
+
+  it('offers an image that loads after a failed one, from the cache after that', async () => {
+    let image = () => new Response('missing', { status: 404 })
+    const images = serve(() => ({ version: '7.3.5', url: 'https://img.test/e.bin', sha256: SHA, size: IMAGE.length }), () => image())
+    const h = host()
+    const t0 = Date.now()
+    expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)).toBeNull()
+    image = () => new Response(IMAGE)
+    vi.setSystemTime(t0 + HOLD_MS)
+    expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)).toEqual({ version: '7.3.5', image: IMAGE, sha256: SHA })
+    vi.setSystemTime(t0 + HOLD_MS + 15_000)
+    expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true)).toEqual({ version: '7.3.5', image: IMAGE, sha256: SHA })
+    expect(images).toHaveLength(2)
+    expect(fwLines()).toHaveLength(1)
+  })
+})
+
+// #5171: with reads from several dials at once, an older manifest read that finished last overwrote a newer answer.
+it('keeps the manifest read that started last when two finish in reverse order', async () => {
+  const image = Buffer.alloc(48, 8)
+  const sha256 = createHash('sha256').update(image).digest('hex')
+  const older = { version: '7.4.1', url: 'https://img.test/older.bin', sha256, size: image.length }
+  const newer = { version: '7.4.2', url: 'https://img.test/newer.bin', sha256, size: image.length }
+  const answer: Array<(entry: unknown) => void> = []
+  const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+    if (String(input).startsWith('https://img.test/')) return Promise.resolve(new Response(image))
+    return new Promise((resolve) => answer.push((entry) => resolve(new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry })))))
+  })
+  onTestFinished(() => fetched.mockRestore())
+  const h = new DaemonCableHost(wiring())
+  const first = h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+  const second = h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+  await vi.waitFor(() => expect(answer).toHaveLength(2))
+  answer[1](newer)
+  expect((await second)?.version).toBe('7.4.2')
+  answer[0](older)
+  // Each greeting offers from its own read.
+  expect((await first)?.version).toBe('7.4.1')
+  // A keepalive answers from the read that started last.
+  expect((await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true))?.version).toBe('7.4.2')
+})
+
+it('keeps the newer read when an older one fails after it', async () => {
+  const image = Buffer.alloc(48, 9)
+  const entry = { version: '7.4.3', url: 'https://img.test/kept.bin', sha256: createHash('sha256').update(image).digest('hex'), size: image.length }
+  const answer: Array<(ok: boolean) => void> = []
+  const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+    if (String(input).startsWith('https://img.test/')) return Promise.resolve(new Response(image))
+    if (answer.length >= 2) return Promise.resolve(new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry })))
+    return new Promise((resolve, reject) => answer.push((ok) => ok
+      ? resolve(new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry })))
+      : reject(new Error('offline'))))
+  })
+  onTestFinished(() => fetched.mockRestore())
+  const h = new DaemonCableHost(wiring())
+  const first = h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+  const second = h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)
+  await vi.waitFor(() => expect(answer).toHaveLength(2))
+  answer[1](true)
+  expect((await second)?.version).toBe('7.4.3')
+  answer[0](false)
+  expect(await first).toBeNull()
+  // The older read's failure drops nothing: a keepalive answers from the newer read, with no read of its own.
+  expect((await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, true))?.version).toBe('7.4.3')
+  expect(fetched.mock.calls.filter(([u]) => !String(u).startsWith('https://img.test/'))).toHaveLength(2)
+})
+
+// #5171: an entry whose `version` was no string made shouldOffer throw, and the session offered nothing, silently.
+it('refuses a bad manifest entry with no throw, and logs it once per distinct entry', async () => {
+  const lines: string[] = []
+  const refused = () => lines.filter((l) => l.includes('entry refused'))
+  let entry: unknown = { version: 5, url: 'https://img.test/f.bin', sha256: 'a'.repeat(64), size: 10 }
+  const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ [CIRCLE_OTA_KEY]: entry })))
+  vi.useFakeTimers({ toFake: ['Date'] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+    fetched.mockRestore()
+  })
+  const h = new DaemonCableHost(wiring({ log: (line: string) => lines.push(line) }))
+  const start = Date.now()
+  // An hour of keepalives re-reads the manifest each time its answer is too old, and a new connection reads at once.
+  for (let s = 0; s < 3600; s += 15) {
+    vi.setSystemTime(start + s * 1000)
+    expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY, s % 600 !== 0)).toBeNull()
+  }
+  expect(fetched.mock.calls.length).toBeGreaterThan(2)
+  expect(refused()).toEqual(['cable: firmware commander entry refused (version: number)'])
+  // Another entry, though refused for the same reason, is logged once more; and so is the next.
+  entry = { version: 6, url: 'https://img.test/f.bin', sha256: 'a'.repeat(64), size: 10 }
+  expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)).toBeNull()
+  expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)).toBeNull()
+  entry = ['0.1.1']
+  expect(await h.firmwareFor('0.1.0', CIRCLE_OTA_KEY)).toBeNull()
+  expect(refused()).toEqual([
+    'cable: firmware commander entry refused (version: number)',
+    'cable: firmware commander entry refused (version: number)',
+    'cable: firmware commander entry refused (entry: array)',
+  ])
 })
 
 it('reads the current window selection for each recording instead of caching it with the roster', () => {
@@ -639,6 +949,21 @@ describe('DaemonCableHost.listAgentsFlat across machines, and the tab the dial g
     expect(host.describe('ghost')).toBeUndefined()
   })
 
+  // A P4 board's Needs you row shows no app for one of these: '' (D15).
+  it('describe gives no app for an agent known only by name', async () => {
+    AGENTS.length = 0
+    const noticeFrom = vi.fn((id: string) => id === 'n1' ? { name: 'api', engine: 'codex', machine: 'Mac' } : undefined)
+    const host = new DaemonCableHost(wiring({ noticeFrom }), crossFleet({ other: [{ id: 'r1', name: 'api' }] }))
+    await settled(host)
+    host.noteAgent('other', 'r9')
+    // Another machine's, listed or only heard from, and one that ended, known by its notice.
+    expect(['r1', 'r9', 'n1'].map((id) => host.describe(id))).toStrictEqual([
+      { name: 'api', engine: '', machine: 'office-imac' },
+      { name: '', engine: '', machine: 'office-imac' },
+      { name: 'api', engine: 'codex', machine: 'Mac' },
+    ])
+  })
+
   it('does not resurrect an agent that has no tile', async () => {
     // The memory is only a warrant for what the window is showing. An agent that was deleted must stay
     // deleted.
@@ -967,22 +1292,32 @@ describe('the dial with no window: this computer\'s agents', () => {
     expect([host.capsOf('h1'), host.hostOf('h1')]).toEqual([undefined, undefined])
   })
 
-  it('voice refusal comes from the agent\'s source with no window, and is undefined on a window\'s tab or for an agent no source lists', async () => {
+  // On a window's tab a card's press asks it too, of the agent's own entry as its send does: only a sentence no later route
+  // lifts (Harness's plugin off), so a mod that may still poll keeps its wait after the transcription (#4829).
+  it('voice refusal comes from the agent\'s source with no window, and on a window\'s tab only its lasting one; none for an agent no source lists', async () => {
     const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
     expect(host.voiceRefusal('o1')).toBeUndefined()
-    const voiceRefusal = vi.fn((agent: HostAgent) => (agent.id === 'o1' ? 'Its own sentence.' : undefined))
-    host.setRegistry(new HostRegistry([host.harness, { ...observed([observedAgent({ id: 'o1' })]), voiceRefusal }]))
+    const voiceRefusal = vi.fn((agent: HostAgent) => (agent.id === 'o1' || agent.id === 'o2' ? 'Its own sentence.' : undefined))
+    const lastingRefusal = vi.fn((agent: HostAgent) => (agent.id === 'o1' ? 'Its own sentence.' : undefined))
+    host.setRegistry(new HostRegistry([host.harness,
+      { ...observed([observedAgent({ id: 'o1' }), observedAgent({ id: 'o2' })]), voiceRefusal, lastingRefusal }]))
     await host.listAgentSnapshot()
-    expect([host.voiceRefusal('o1'), host.voiceRefusal('h1'), host.voiceRefusal('nobody')]).toEqual(['Its own sentence.', undefined, undefined])
-    expect(voiceRefusal.mock.calls.map(([agent]) => agent.id)).toEqual(['o1'])
+    expect([host.voiceRefusal('o1'), host.voiceRefusal('o2'), host.voiceRefusal('h1'), host.voiceRefusal('nobody')])
+      .toEqual(['Its own sentence.', 'Its own sentence.', undefined, undefined])
+    expect(voiceRefusal.mock.calls.map(([agent]) => agent.id)).toEqual(['o1', 'o2'])
+    expect(lastingRefusal).not.toHaveBeenCalled()
+    voiceRefusal.mockClear()
     onTab(host, ['h1'])
-    expect(host.voiceRefusal('o1')).toBeUndefined()
+    expect([host.voiceRefusal('o1'), host.voiceRefusal('o2'), host.voiceRefusal('h1'), host.voiceRefusal('nobody')])
+      .toEqual(['Its own sentence.', undefined, undefined, undefined])
+    expect(lastingRefusal.mock.calls.map(([agent]) => agent.id)).toEqual(['o1', 'o2'])
+    expect(voiceRefusal).not.toHaveBeenCalled()
   })
 
   it('describes an agent the fleet never listed from the registry, so its summary and question carry a name', () => {
     const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
     host.setRegistry(new HostRegistry([host.harness, observed([observedAgent({ id: 'o1', engine: 'codex' })])]))
-    expect(host.describe('o1')).toEqual({ name: 'scratch', engine: 'codex', machine: 'MacbookPro.local' })
+    expect(host.describe('o1')).toEqual({ name: 'scratch', engine: 'codex', machine: 'MacbookPro.local', app: 'ghostty' })
     expect(host.describe('nobody')).toBeUndefined()
   })
 
@@ -1087,9 +1422,29 @@ describe('the dial with no window: this computer\'s agents', () => {
     expect(host.describe('n1')).toEqual({ name: 'api', engine: 'codex', machine: 'Mac' })
     noticeFrom.mockClear()
     expect(host.describe('h1')).toMatchObject({ name: 'h1', engine: 'claude', machine: 'MacbookPro.local' })
-    expect(host.describe('o1')).toEqual({ name: 'scratch', engine: 'codex', machine: 'MacbookPro.local' })
+    expect(host.describe('o1')).toEqual({ name: 'scratch', engine: 'codex', machine: 'MacbookPro.local', app: 'ghostty' })
     expect(noticeFrom).not.toHaveBeenCalled()
     expect(new DaemonCableHost(wiring({ sessions }), fleetOf([])).describe('n1')).toBeUndefined()
+  })
+
+  // The app a P4 board's Needs you row shows (D15): the first page the `apps` frame lists the agent on.
+  it('describe gives an outside agent its first page as app', () => {
+    const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, observed([
+      observedAgent({ id: 'o1', host: 'orca', app: 'orca' }),
+      observedAgent({ id: 'o2', app: 'cursor', nest: 'tmux' }),
+      observedAgent({ id: 'o3', app: 'an-app-no-page-names', nest: 'tmux' }),
+    ])]))
+    expect(['o1', 'o2', 'o3'].map((id) => host.describe(id)?.app)).toEqual(['orca', 'cursor', 'tmux'])
+  })
+
+  // With a window on its tab too, where no machine list feeds the Harness source.
+  it('describe gives a local Harness agent the Harness page as app', async () => {
+    const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, observed([])]))
+    onTab(host, ['h1'])
+    await host.listAgentSnapshot()
+    expect(host.describe('h1')).toMatchObject({ name: 'h1', app: 'harness' })
   })
 
   describe('a tap on a Harness agent with no window', () => {
@@ -1646,7 +2001,7 @@ describe('the dial that shows one app at a time', () => {
     }
     const orcas = (n: number): HostAgent[] => Array.from({ length: n }, (_, i) => agent(`o${i + 1}`, 'orca'))
 
-    it('with Orca settled in front and a scope, the list is the in-scope agents in rank order, total is their count, and the app list is as it was', async () => {
+    it('with Orca settled in front and a scope, the list is the in-scope agents in rank order, total is their count, and Orca\'s card counts the scope', async () => {
       const { host, settle } = settling(mixed())
       settle('orca')
       host.setRank('orca', new Map([['o3', 0], ['o1', 1], ['o2', 2]]))
@@ -1656,10 +2011,44 @@ describe('the dial that shows one app at a time', () => {
       const scoped = await host.listAgentSnapshot({ apps: true })
       expect(ids(scoped)).toEqual(['o3', 'o1'])
       expect(scoped.total).toBe(2)
-      expect(scoped.apps?.apps).toEqual(before)
+      // The card says what a swipe moves through; the other apps' rows are as they were.
+      expect(scoped.apps?.apps).toEqual(before?.map((a) => a.id === 'orca' ? { ...a, count: 2 } : a))
     })
 
-    it('a scope that holds nobody gives an empty list and total 0', async () => {
+    it('Orca\'s card counts waiting and working over the scope', async () => {
+      const { host, settle } = settling([
+        agent('o1', 'orca', { state: 'working' }), agent('g1', 'ghostty'), agent('o2', 'orca', { state: 'needs-you' }),
+        agent('o3', 'orca'), agent('g2', 'ghostty'),
+      ])
+      settle('orca')
+      host.setScope('orca', without('o2'))
+      expect((await host.listAgentSnapshot({ apps: true })).apps?.apps)
+        .toContainEqual({ id: 'orca', name: 'Orca', count: 2, waiting: 0, working: 1 })
+    })
+
+    it('the card counts every Orca agent while the scope does not apply', async () => {
+      const { host, settle } = settling(mixed())
+      host.setScope('orca', without('o2'))
+      const orcaRow = async (): Promise<unknown> =>
+        (await host.listAgentSnapshot({ apps: true })).apps?.apps.find((a) => a.id === 'orca')
+      // Not settled yet.
+      expect(await orcaRow()).toEqual({ id: 'orca', name: 'Orca', count: 3, waiting: 0, working: 0 })
+      settle('ghostty')
+      expect(await orcaRow()).toEqual({ id: 'orca', name: 'Orca', count: 3, waiting: 0, working: 0 })
+    })
+
+    it('on the window\'s tab, the other apps\' cards count Orca\'s scope', async () => {
+      const { host, settle } = settling(mixed(), { sessions })
+      await host.listAgentSnapshot({ apps: true })
+      onTab(host, ['h1'])
+      settle('orca')
+      host.setScope('orca', without('o2'))
+      expect(host.pickApp('harness')).toBe('tabs')
+      expect((await host.listAgentSnapshot({ apps: true })).apps?.apps)
+        .toContainEqual({ id: 'orca', name: 'Orca', count: 2, waiting: 0, working: 0 })
+    })
+
+    it('a scope that holds nobody gives an empty list, total 0 and a card of 0, and Orca stays shown', async () => {
       const { host, settle } = settling(mixed())
       settle('orca')
       host.setScope('orca', without('o1', 'o2', 'o3'))
@@ -1667,6 +2056,7 @@ describe('the dial that shows one app at a time', () => {
       expect(ids(scoped)).toEqual([])
       expect(scoped.total).toBe(0)
       expect(scoped.apps?.shown).toBe('orca')
+      expect(scoped.apps?.apps).toContainEqual({ id: 'orca', name: 'Orca', count: 0, waiting: 0, working: 0 })
     })
 
     it('the scope waits for Orca to settle in front: nothing settled, another app settled and none settled give today\'s list', async () => {
@@ -1747,123 +2137,69 @@ describe('the dial that shows one app at a time', () => {
       expect(ids(await host.listAgentSnapshot({ apps: true }))).toContain('o17')
     })
 
-    describe('a pick of the app on a Pro lists its whole ring there (docs/plans/2026-11-30-pro-app-swipe-design.md §5)', () => {
+    describe("a Pro's pick lists the scope as a round dial's does (O19, #4862)", () => {
       const whole = ['o1', 'o2', 'o3']
       const narrowed = ['o1', 'o3']
-      /** The read of the Pro that picked. */
-      const list = async (host: DaemonCableHost): Promise<string[]> => ids(await host.listAgentSnapshot({ apps: true, whole: true }))
-      /** Any other dial's read. */
-      const scoped = async (host: DaemonCableHost): Promise<string[]> => ids(await host.listAgentSnapshot({ apps: true }))
+      /** The read of every dial that says appFilter, the Pro's as the round's. */
+      const list = async (host: DaemonCableHost): Promise<string[]> => ids(await host.listAgentSnapshot({ apps: true }))
       /** Orca picked over Ghostty in front, then in front itself as the pick brings it; o2 is in another worktree. */
       function picked(): ReturnType<typeof settling> {
         const on = settling(mixed())
         on.settle('ghostty')
         on.host.setScope('orca', without('o2'))
-        expect(on.host.pickApp('orca', 'pick', true)).toBe('switched')
+        expect(on.host.pickApp('orca')).toBe('switched')
         on.settle('orca')
         return on
       }
 
-      it('a pick of Orca lists its whole ring, through Orca\'s own settle', async () => {
+      it('a pick of Orca lists its whole ring until Orca\'s own settle, then the scope', async () => {
         const { host, settle } = settling(mixed())
         settle('ghostty')
         host.setScope('orca', without('o2'))
-        expect(host.pickApp('orca', 'pick', true)).toBe('switched')
-        const before = await host.listAgentSnapshot({ apps: true, whole: true })
+        expect(host.pickApp('orca')).toBe('switched')
+        const before = await host.listAgentSnapshot({ apps: true })
         expect(ids(before)).toEqual(whole)
         expect(before.total).toBe(3)
         settle('orca')
-        const after = await host.listAgentSnapshot({ apps: true, whole: true })
-        expect(ids(after)).toEqual(whole)
-        expect(after.total).toBe(3)
-        expect(after.agents).toHaveLength(after.apps!.apps.find((a) => a.id === 'orca')!.count)
+        const after = await host.listAgentSnapshot({ apps: true })
+        expect(ids(after)).toEqual(narrowed)
+        expect(after.total).toBe(2)
+        // The card and the ring agree.
+        expect(after.agents.length).toBe(after.apps!.apps.find((a) => a.id === 'orca')!.count)
       })
 
-      it('a pick answered same lists it whole', async () => {
+      it('a pick answered same lists the scope', async () => {
         const { host, settle } = settling(mixed())
         settle('orca')
         host.setScope('orca', without('o2'))
         expect(await list(host)).toEqual(narrowed)
-        expect(host.pickApp('orca', 'pick', true)).toBe('same')
-        expect(await list(host)).toEqual(whole)
-      })
-
-      it('another worktree on screen while the pick holds changes nothing', async () => {
-        const { host } = picked()
-        host.setScope('orca', without('o1'))
-        expect(await list(host)).toEqual(whole)
-      })
-
-      // With agents, with none, and no listed app in front.
-      it.each(['ghostty', 'vscode', 'none'])('another app settled (%s), then Orca by hand: narrowed', async (app) => {
-        const { host, settle } = picked()
-        expect(await list(host)).toEqual(whole)
-        settle(app)
-        settle('orca')
+        expect(host.pickApp('orca')).toBe('same')
         expect(await list(host)).toEqual(narrowed)
       })
 
-      it('the page turned to another app by a notice, then back by a notice: narrowed', async () => {
+      it('another worktree on screen after the pick lists the new scope, no pick needed', async () => {
         const { host } = picked()
-        expect(await list(host)).toEqual(whole)
-        expect(host.pickApp('ghostty', 'notice')).toBe('switched')
-        expect(host.pickApp('orca', 'notice')).toBe('switched')
-        expect(await list(host)).toEqual(narrowed)
-      })
-
-      it('a pick the dial ignored ends nothing', async () => {
-        const { host } = picked()
-        expect(host.pickApp('cursor', 'pick', true)).toBe('ignored')
-        expect(await list(host)).toEqual(whole)
-      })
-
-      it('a round dial\'s read is scoped through all of it', async () => {
-        const { host } = picked()
-        expect(await scoped(host)).toEqual(narrowed)
         host.setScope('orca', without('o1'))
-        expect([await scoped(host), await list(host)]).toEqual([['o2', 'o3'], whole])
+        expect(await list(host)).toEqual(['o2', 'o3'])
       })
 
-      it('a round dial\'s pick of Orca, switched, narrows as Orca settles, for a Pro too', async () => {
+      it('a round dial\'s pick of Orca, switched, narrows as Orca settles', async () => {
         const { host, settle } = settling(mixed())
         settle('ghostty')
         host.setScope('orca', without('o2'))
         expect(host.pickApp('orca')).toBe('switched')
-        expect([await scoped(host), await list(host)]).toEqual([whole, whole])
+        expect(await list(host)).toEqual(whole)
         settle('orca')
-        expect([await scoped(host), await list(host)]).toEqual([narrowed, narrowed])
+        expect(await list(host)).toEqual(narrowed)
       })
 
-      it('a round dial\'s pick of Orca, same, leaves it narrowed, for a Pro too', async () => {
+      it('a round dial\'s pick of Orca, same, leaves it narrowed', async () => {
         const { host, settle } = settling(mixed())
         settle('orca')
         host.setScope('orca', without('o2'))
-        expect(await scoped(host)).toEqual(narrowed)
+        expect(await list(host)).toEqual(narrowed)
         expect(host.pickApp('orca')).toBe('same')
-        expect([await scoped(host), await list(host)]).toEqual([narrowed, narrowed])
-      })
-
-      it('a Pro\'s pick of Orca after a round dial\'s, same, is the Pro\'s alone', async () => {
-        const { host, settle } = settling(mixed())
-        settle('ghostty')
-        host.setScope('orca', without('o2'))
-        expect(host.pickApp('orca')).toBe('switched')
-        settle('orca')
-        expect(host.pickApp('orca', 'pick', true)).toBe('same')
-        expect([await scoped(host), await list(host)]).toEqual([narrowed, whole])
-      })
-
-      it('a round dial\'s pick of Orca on its page leaves the Pro\'s as it is', async () => {
-        const { host } = picked()
-        expect(host.pickApp('orca')).toBe('same')
-        expect([await scoped(host), await list(host)]).toEqual([narrowed, whole])
-      })
-
-      it('a round dial\'s pick of another app ends the Pro\'s', async () => {
-        const { host } = picked()
-        expect(host.pickApp('ghostty')).toBe('switched')
-        expect(host.pickApp('orca')).toBe('switched')
-        expect([await scoped(host), await list(host)]).toEqual([narrowed, narrowed])
+        expect(await list(host)).toEqual(narrowed)
       })
 
       it('a notice of an Orca agent holds nothing', async () => {
@@ -1884,38 +2220,116 @@ describe('the dial that shows one app at a time', () => {
           on.settle('orca')
           on.host.setScope('orca', without('o2'))
           expect(await list(on.host)).toEqual(narrowed)
-          expect(on.host.pickApp('harness', 'pick', true)).toBe('tabs')
-          expect(on.host.pickApp('orca', 'pick', true)).toBe('switched')
+          expect(on.host.pickApp('harness')).toBe('tabs')
+          expect(on.host.pickApp('orca')).toBe('switched')
           return on
         }
 
-        it('picked off the window\'s tab: whole', async () => {
+        it('picked off the window\'s tab: narrowed', async () => {
           const { host } = await pickedOffTab()
-          expect(await list(host)).toEqual(whole)
+          expect(await list(host)).toEqual(narrowed)
         })
 
         it('Harness picked after it, then Orca by hand: narrowed', async () => {
           const { host, settle } = await pickedOffTab()
-          expect(await list(host)).toEqual(whole)
-          expect(host.pickApp('harness', 'pick', true)).toBe('tabs')
+          expect(await list(host)).toEqual(narrowed)
+          expect(host.pickApp('harness')).toBe('tabs')
           settle('harness')
           settle('orca')
           expect(await list(host)).toEqual(narrowed)
         })
 
-        // Nothing settles and the filter's page stays Orca's, so only the turn to the tab ends the pick of Orca here.
         it.each([
-          ['Harness picked after it by the Pro', (host: DaemonCableHost) => host.pickApp('harness', 'pick', true)],
-          ['Harness picked after it by a round dial', (host: DaemonCableHost) => host.pickApp('harness')],
+          ['Harness picked after it', (host: DaemonCableHost) => host.pickApp('harness')],
           ["a Harness agent's notice opened after it", (host: DaemonCableHost) => host.pickApp('harness', 'notice')],
         ])('%s, then the window closed: narrowed', async (_what, turn) => {
           const { host } = await pickedOffTab()
-          expect(await list(host)).toEqual(whole)
+          expect(await list(host)).toEqual(narrowed)
           expect(turn(host)).toBe('tabs')
           host.setSwarms(null)
           expect(await list(host)).toEqual(narrowed)
         })
       })
+    })
+  })
+
+  describe('with the window closed, the Harness ring keeps the last tab (#4860, decision 3)', () => {
+    /** h1 and h2 live; one read before the window opens feeds Harness's agents. `drop` ends one. */
+    async function harnessHost(): Promise<{ host: DaemonCableHost; drop: (id: string) => void }> {
+      let live = sessions()
+      const host = setup(five(), { sessions: () => live })
+      await host.listAgentSnapshot({ apps: true })
+      return { host, drop: (id) => { live = live.filter((s) => s.agentId !== id) } }
+    }
+    /** The last window goes as localWsServer's cleanup tells it: its panes, then its swarms. */
+    function close(host: DaemonCableHost): void {
+      host.setDesk([])
+      host.setSwarms(null)
+    }
+    /** The window closes on a tab that holds these panes, and Harness is picked on the dial. */
+    function closedOn(host: DaemonCableHost, agentIds: string[]): void {
+      onTab(host, agentIds)
+      close(host)
+      expect(host.pickApp('harness')).toBe('switched')
+    }
+
+    it('the last tab\'s live agents, and its card counts them', async () => {
+      const { host } = await harnessHost()
+      closedOn(host, ['h2'])
+      const read = await host.listAgentSnapshot({ apps: true })
+      expect(ids(read)).toEqual(['h2'])
+      expect(read.total).toBe(1)
+      // Decision 7: the card counts what a swipe moves through.
+      expect(read.apps?.apps.find((a) => a.id === 'harness')?.count).toBe(1)
+    })
+
+    it('none of the last tab live: every Harness agent, as before', async () => {
+      const { host, drop } = await harnessHost()
+      closedOn(host, ['h2'])
+      drop('h2')
+      const read = await host.listAgentSnapshot({ apps: true })
+      expect(ids(read)).toEqual(['h1'])
+      expect(read.total).toBe(1)
+    })
+
+    it('no tab ever shown: every Harness agent, as before', async () => {
+      const { host } = await harnessHost()
+      expect(host.pickApp('harness')).toBe('switched')
+      expect(ids(await host.listAgentSnapshot({ apps: true }))).toEqual(['h1', 'h2'])
+    })
+
+    it('the tab active when the window closed', async () => {
+      const { host } = await harnessHost()
+      host.setSwarms({ active: 't2', tiles: [], swarms: [
+        { id: 't1', name: 'One', agentIds: ['h1'], panes: 1 },
+        { id: 't2', name: 'Two', agentIds: ['h2'], panes: 1 },
+      ] })
+      close(host)
+      expect(host.pickApp('harness')).toBe('switched')
+      expect(ids(await host.listAgentSnapshot({ apps: true }))).toEqual(['h2'])
+    })
+
+    it('a window that opens again lists its own tab; closed, its last tab replaces the first', async () => {
+      const { host } = await harnessHost()
+      closedOn(host, ['h2'])
+      expect(ids(await host.listAgentSnapshot({ apps: true }))).toEqual(['h2'])
+      // While a window is open the last tab is never read.
+      onTab(host, ['h1'], 't2')
+      const open = await host.listAgentSnapshot({ apps: true })
+      expect(open.tab).toBe('t2')
+      expect(ids(open)).toEqual(['h1'])
+      close(host)
+      const closed = await host.listAgentSnapshot({ apps: true })
+      expect(closed.apps?.shown).toBe('harness')
+      expect(ids(closed)).toEqual(['h1'])
+    })
+
+    it('the single ring of a dial that does not say appFilter is as before', async () => {
+      const { host } = await harnessHost()
+      const before = ids(await host.listAgentSnapshot())
+      onTab(host, ['h2'])
+      close(host)
+      expect(ids(await host.listAgentSnapshot())).toEqual(before)
     })
   })
 
@@ -2735,6 +3149,53 @@ describe('the dial that shows one app at a time', () => {
     expect(appSwitched).not.toHaveBeenCalled()
   })
 
+  it('with a window, a dial that lists Harness among its apps (the Pro, #5087) gets its row too, first', async () => {
+    const host = setup(five(), { sessions })
+    onTab(host, ['h2'])
+    const tab = (await host.listAgentSnapshot({ apps: true, withHarness: true })).apps
+    expect(tab).toStrictEqual({ shown: 'harness', apps: [
+      { id: 'harness', name: 'Harness', count: 1, waiting: 0, working: 0 },
+      { id: 'ghostty', name: 'Ghostty', count: 3, waiting: 0, working: 0 },
+      { id: 'vscode', name: 'VS Code', count: 2, waiting: 0, working: 0 },
+    ] })
+    // The round dial's list is unchanged: its firmware draws every row, and on the tab it is in Harness already.
+    expect((await host.listAgentSnapshot({ apps: true })).apps?.apps.map((a) => a.id)).toEqual(['ghostty', 'vscode'])
+  })
+
+  it('on the tab, Harness\'s row counts the window\'s agents: every tab\'s, once each, another machine\'s too, by their cards', async () => {
+    const host = setup(five(), { sessions })
+    const remote: CableAgent = { id: 'r1', name: 'r1', engine: 'claude', machineId: 'other', machine: 'Studio' }
+    vi.spyOn(host, 'listAgentsFlat').mockResolvedValue([...await host.listAgentsFlat(), remote])
+    const harness = async () => (await host.listAgentSnapshot({ apps: true, withHarness: true })).apps?.apps.find((a) => a.id === 'harness')
+    // A window of another machine's agent alone: the row is there, for Tabs, which it opens, lists it.
+    onTab(host, ['r1'])
+    expect(await harness()).toStrictEqual({ id: 'harness', name: 'Harness', count: 1, waiting: 0, working: 0 })
+    // Two tabs sharing an agent, and a tile no machine lists: each listed agent once, as the Pets card counts them.
+    host.setSwarms({ active: 't1', swarms: [
+      { id: 't1', name: 'A', agentIds: ['h2', 'r1'], panes: 2 },
+      { id: 't2', name: 'B', agentIds: ['r1', 'gone'], panes: 2 },
+    ], tiles: [] })
+    host.harness.noteCard('r1', 'question')
+    host.harness.noteCard('h2', 'processing')
+    expect(await harness()).toStrictEqual({ id: 'harness', name: 'Harness', count: 2, waiting: 1, working: 1 })
+  })
+
+  it('on the tab, a window that lists no agent gives the Pro no Harness row, as no app with none is listed', async () => {
+    const host = setup(five(), { sessions })
+    const ids = async () => (await host.listAgentSnapshot({ apps: true, withHarness: true })).apps?.apps.map((a) => a.id)
+    onTab(host, [])
+    expect(await ids()).toEqual(['ghostty', 'vscode'])
+    onTab(host, ['gone'])
+    expect(await ids()).toEqual(['ghostty', 'vscode'])
+  })
+
+  it('eighteen other apps and a window agent: the Pro\'s tab apps are Harness and the first fifteen', async () => {
+    const others = APP_IDS.filter((app) => app !== 'harness')
+    const host = setup(others.map((app) => agent(`a-${app}`, app)), { sessions })
+    onTab(host, ['h1'])
+    expect((await host.listAgentSnapshot({ apps: true, withHarness: true })).apps?.apps.map((a) => a.id)).toEqual(['harness', ...others.slice(0, 15)])
+  })
+
   it('on the tab the list of apps switches no filter', async () => {
     const agents = five()
     const appSwitched = vi.fn()
@@ -3473,6 +3934,16 @@ describe('cableEventFor', () => {
     expect(cableEventFor({ ...base, payload: { ...base.payload, tier: 'loud' } })).not.toHaveProperty('tier')
     expect(cableEventFor({ ...base, payload: { kind: 'done', text: 'done', tier: 'alert' } })).not.toHaveProperty('tier')
   })
+
+  // An engine's error text is its own words, raw: the in-app card keeps them, the dial gets them masked. The other kinds
+  // come masked from the recaps, so they pass as sent.
+  it('an error card\'s text with a key reaches the dial masked', () => {
+    const fake = (...parts: string[]) => parts.join('')
+    const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+    const card = (kind: string) => ({ type: 'commander_event', agentId: 'a1', payload: { kind, text: `401 for ${KEY}` } })
+    expect(cableEventFor(card('error'))?.text).toBe('401 for [secret]')
+    expect(cableEventFor(card('summary'))?.text).toBe(`401 for ${KEY}`)
+  })
 })
 
 
@@ -3715,7 +4186,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     // Its answer, as heard: one entry, which an attach restores without a beep.
     expect(await host.recentSummaries('outside-1')).toEqual([{ recap: 'Fixed the login.', text: 'Fixed the login.', ask: '', fullText: 'Fixed the login.' }])
     // What rides on each of its cards, and its line while it waits, every refresh: read here too.
-    expect(host.describe('outside-1')).toEqual({ name: 'scratch', engine: 'claude', machine: 'MacbookPro.local' })
+    expect(host.describe('outside-1')).toEqual({ name: 'scratch', engine: 'claude', machine: 'MacbookPro.local', app: 'orca' })
     expect(await host.activityText('outside-1')).toBe('Waiting for you · Orca')
     expect(await host.activitySnapshot('outside-1')).toEqual({ text: 'Waiting for you · Orca' })
     // Not one call to the fleet's router, or to the core's doors this host holds, names it.
@@ -3741,6 +4212,48 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect(await host.recentAsks('outside-2')).toEqual([])
     const calls = [...Object.values(fleet), ...Object.values(w)].filter((fn) => vi.isMockFunction(fn)).flatMap((fn) => fn.mock.calls)
     expect(JSON.stringify(calls)).not.toContain('outside-2')
+  })
+
+  // A Harness pane's card words go by the core's delivery, which answers whether they reached the pane
+  // (cable/paneDelivery.ts), never by the router, which answers nothing of the kind.
+  describe('paneSend', () => {
+    function setup(paneSend: CableHostWiring['paneSend']) {
+      const fleet = port()
+      const w = wiring({ fleet: () => fleet, paneSend })
+      const host = new DaemonCableHost(w)
+      const outside: HostAgent = { id: 'o1', engine: 'claude', sessionId: 's-o1', name: 'scratch', host: 'orca', app: 'orca',
+        state: 'idle', lastActivityAt: 0, unseenDone: false }
+      host.setRegistry(new HostRegistry([host.harness, { id: 'observed', list: () => [outside],
+        capabilities: () => ({ status: true, voice: true, focus: false, answer: false }),
+        send: async () => ({ ok: true }) }]))
+      return { host, fleet, w }
+    }
+
+    it('a Harness agent\'s words go to paneSend when it takes them, and the router never hears them', async () => {
+      const paneSend = vi.fn((_agentId: string, _text: string, _what: SendKind): Promise<SendOutcome> | undefined =>
+        Promise.resolve({ ok: true }))
+      const { host, fleet, w } = setup(paneSend)
+      expect(await host.sendTurn('r1', 'ship it', 'card')).toEqual({ ok: true })
+      expect(await host.sendTurn('r1', 'and test it')).toEqual({ ok: true })
+      expect(paneSend.mock.calls).toEqual([['r1', 'ship it', 'card'], ['r1', 'and test it', 'plain']])
+      expect(fleet.sendTurn).not.toHaveBeenCalled()
+      expect(w.sendTurn).not.toHaveBeenCalled()
+    })
+
+    it('paneSend that takes none leaves the words to the router', () => {
+      const paneSend = vi.fn((): Promise<SendOutcome> | undefined => undefined)
+      const { host, fleet } = setup(paneSend)
+      expect(host.sendTurn('r1', 'ship it')).toEqual({ ok: true })
+      expect(paneSend).toHaveBeenCalledWith('r1', 'ship it', 'plain')
+      expect(fleet.sendTurn).toHaveBeenCalledWith('r1', 'ship it')
+    })
+
+    it('an outside agent\'s words never ask paneSend', async () => {
+      const paneSend = vi.fn((): Promise<SendOutcome> | undefined => Promise.resolve({ ok: true }))
+      const { host } = setup(paneSend)
+      expect(await host.sendTurn('o1', 'ship it', 'card')).toEqual({ ok: true })
+      expect(paneSend).not.toHaveBeenCalled()
+    })
   })
 
   it('says nothing of a fork that was refused before anyone was asked, and says a refused one that was', async () => {
@@ -4055,7 +4568,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
           const { host, w, observed, fleet } = setup()
           w.sendReply = vi.fn(async () => outcome)
           expect(await host.sendReply(PIN, 'ship it')).toEqual(outcome)
-          expect(w.sendReply).toHaveBeenCalledExactlyOnceWith(PIN, 'ship it')
+          expect(w.sendReply).toHaveBeenCalledExactlyOnceWith(PIN, 'ship it', undefined)
           expect(observed.send).not.toHaveBeenCalled()
           for (const call of Object.values(fleet)) expect(call).not.toHaveBeenCalled()
         })
@@ -4068,7 +4581,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
           const { host, w, observed, fleet } = setup()
           w.clarify = vi.fn(async () => outcome)
           expect(await host.clarify('0a1b2c3d')).toEqual(outcome)
-          expect(w.clarify).toHaveBeenCalledExactlyOnceWith('0a1b2c3d')
+          expect(w.clarify).toHaveBeenCalledExactlyOnceWith('0a1b2c3d', undefined)
           expect(observed.send).not.toHaveBeenCalled()
           for (const call of Object.values(fleet)) expect(call).not.toHaveBeenCalled()
         })
@@ -4373,7 +4886,7 @@ describe('DaemonCableHost player library and member ids', () => {
     host.setSwarms({ active: 'w', swarms: [{ id: 'w', name: 'Work', agentIds: ['b', 'a'], panes: 2 }], tiles: [] })
     expect(host.listSwarms().swarms).toEqual([{ id: 'w', name: 'Work', agents: 2, agentIds: ['b', 'a'], panes: 2 }])
   })
-  it('lists every agent the router knows, idle, aged by its last activity and never by its creation', async () => {
+  it('lists every agent the router knows, idle with no card, aged by its last activity and never by its creation', async () => {
     AGENTS.length = 0
     AGENTS.push({ agentId: 'a1', registeredAt: 1, active: true, terminalAvailable: true, engine: 'claude' },
       { agentId: 'a2', registeredAt: 2, active: true, terminalAvailable: true, engine: 'claude', lastHookAt: 5000 })
@@ -4381,6 +4894,45 @@ describe('DaemonCableHost player library and member ids', () => {
     const rows = await host.playerLibrary()
     expect(rows).toMatchObject([{ id: 'a1', machineId: 'mine', status: 'idle', lastActivityAt: null },
       { id: 'a2', machineId: 'mine', status: 'idle', lastActivityAt: 5000 }])
+    AGENTS.length = 0
+  })
+  it('gives each agent the state its last card left, so a library page never turns a finished turn back to idle', async () => {
+    AGENTS.length = 0
+    for (const [i, agentId] of ['a1', 'a2', 'a3', 'a4', 'a5'].entries()) {
+      AGENTS.push({ agentId, registeredAt: i, active: true, terminalAvailable: true, engine: 'claude' })
+    }
+    const host = new DaemonCableHost(wiring(), fleetOf([]))
+    host.harness.noteCard('a1', 'done')
+    host.harness.noteCard('a2', 'error')
+    host.harness.noteCard('a3', 'processing')
+    host.harness.noteCard('a4', 'question')
+    const rows = await host.playerLibrary()
+    expect(rows.map((r) => [r.id, r.status])).toEqual([['a1', 'finished'], ['a2', 'failed'], ['a3', 'working'],
+      ['a4', 'question'], ['a5', 'idle']])
+    AGENTS.length = 0
+  })
+  it('forgets the state of an agent the list no longer holds, with a window open too', async () => {
+    AGENTS.length = 0
+    AGENTS.push({ agentId: 'a1', registeredAt: 1, active: true, terminalAvailable: true, engine: 'claude' })
+    // Before the host: its harness source keeps the Date.now it is built with.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const host = new DaemonCableHost(wiring(), fleetOf([]))
+    host.setSwarms({ active: 'w', swarms: [{ id: 'w', name: 'Work', agentIds: ['a1'], panes: 1 }], tiles: [] })
+    host.harness.noteCard('a1', 'done')
+    host.harness.noteCard('gone', 'done')
+    vi.setSystemTime(Date.now() + 30_001)
+    await host.listAgentSnapshot()
+    expect([host.harness.stateOf('a1'), host.harness.stateOf('gone')]).toEqual(['done', undefined])
+    AGENTS.length = 0
+  })
+  it('keeps a Done the list read before its agent came, as another machine\'s list is asked every 5 s', async () => {
+    AGENTS.length = 0
+    const host = new DaemonCableHost(wiring(), fleetOf([]))
+    host.harness.noteCard('new', 'done')
+    await host.listAgentSnapshot()
+    AGENTS.push({ agentId: 'new', registeredAt: 1, active: true, terminalAvailable: true, engine: 'claude' })
+    expect((await host.playerLibrary()).map((r) => [r.id, r.status])).toEqual([['new', 'finished']])
     AGENTS.length = 0
   })
 })
@@ -4914,4 +5466,257 @@ describe('a plug-in whose first lane open fails', () => {
     expect(frames.find((frame) => frame.type === 'machine_select')?.payload?.machineId).toBe('mine')
     expect(link.status()).toBe('ready')
   }, 10_000)
+})
+
+describe('the recents of a Pro', () => {
+  it('are the devices\' at each read, and none where the devices give none', () => {
+    const item: RecentItem = { id: 'o1', name: 'scratch', engine: 'claude', host: 'iterm', state: 'working', ageS: 3 }
+    let items: RecentItem[] = []
+    const host = new DaemonCableHost(wiring({ recents: () => items }))
+    expect(host.recents()).toEqual([])
+    items = [item]
+    expect(host.recents()).toEqual([item])
+    expect(new DaemonCableHost(wiring()).recents()).toEqual([])
+  })
+
+  describe('this computer\'s Harness agents they list (D14)', () => {
+    const agent = (agentId: string, registeredAt: number, over: Partial<(typeof AGENTS)[number]> = {}) =>
+      ({ agentId, registeredAt, active: true, terminalAvailable: true, engine: 'claude', ...over })
+    beforeEach(() => { AGENTS.length = 0 })
+    afterEach(() => { AGENTS.length = 0 })
+
+    it('are the library\'s last read: no shell, no other machine\'s, aged by the activity read with them', async () => {
+      AGENTS.push(agent('term-1', 1, { engine: 'terminal' }), agent('a1', 2, { lastHookAt: 5000 }), agent('a2', 3))
+      const fleet = fleetOf([REMOTE])
+      fleet.listAgents = vi.fn(async () => [{ id: 'r1', name: 'api' }] as never)
+      const host = new DaemonCableHost(wiring(), fleet)
+      expect(host.harnessAgents()).toEqual([])
+      host.harness.noteCard('a2', 'question')
+      // The first read asks the other machine; the second reads its answer.
+      await host.playerLibrary()
+      await new Promise((r) => setTimeout(r, 0))
+      expect((await host.playerLibrary()).map((r) => r.id)).toEqual(['term-1', 'a1', 'a2', 'r1'])
+      expect(host.harnessAgents()).toEqual([
+        { id: 'a1', name: 'a1', engine: 'claude', host: 'harness', app: 'harness', state: 'idle', lastActivityAt: 5000, unseenDone: false },
+        { id: 'a2', name: 'a2', engine: 'claude', host: 'harness', app: 'harness', state: 'needs-you', lastActivityAt: 0, unseenDone: false },
+      ])
+    })
+
+    // With a window open the registry's Harness rows are the last machine list's: an agent renamed or busy since kept its
+    // old name and age in Recents.
+    it('are named and aged as the library last read them, with a window open', async () => {
+      AGENTS.push(agent('a1', 1, { lastHookAt: 1000 }))
+      const names = new Map([['a1', 'old']])
+      const host = new DaemonCableHost(wiring({ displayName: (s) => names.get(s.agentId) ?? s.agentId }), fleetOf([]))
+      host.setRegistry(new HostRegistry([host.harness]))
+      await host.listAgentSnapshot()
+      host.setSwarms({ active: 'w', swarms: [{ id: 'w', name: 'Work', agentIds: ['a1'], panes: 1 }], tiles: [] })
+      names.set('a1', 'new')
+      AGENTS[0]!.lastHookAt = 5000
+      await host.listAgentSnapshot()
+      await host.playerLibrary()
+      expect(host.harnessAgents()).toMatchObject([{ id: 'a1', name: 'new', lastActivityAt: 5000 }])
+    })
+  })
+})
+
+describe('the local clock', () => {
+  it("is this computer's offset and hour cycle", () => {
+    expect(new DaemonCableHost(wiring()).localClock()).toEqual({ offsetMin: localOffsetMin(Date.now()), h24: hour24() })
+  })
+})
+
+// Words to a busy agent outside a Harness pane are held and typed once at its prompt (#5177), for each family of sources
+// that refuses a busy one: pushed by the source's own change, never polled.
+describe('sendTurn to a busy agent outside Harness', () => {
+  const FAMILIES = ['observed', 'herdr-app', 'herdr', 'cmux', 'opencode'] as const
+  const BUSY = 'api is busy. Say it when it is done.'
+
+  function setup(family: string) {
+    const listeners = new Set<() => void>()
+    let agent: HostAgent | undefined = { id: 'o1', engine: 'claude', sessionId: 's-o1', name: 'api', host: family, app: family,
+      state: 'working', lastActivityAt: 0, unseenDone: false }
+    const typed: string[] = []
+    let gate: Promise<void> | undefined
+    const send = vi.fn(async (to: HostAgent, text: string, _what?: SendKind): Promise<SendResult> => {
+      if (gate) await gate
+      if (!agent || agent.sessionId !== to.sessionId) return { ok: false, reason: 'api did not answer.' }
+      if (agent.state === 'needs-you') return { ok: false, reason: `api is waiting for your answer in ${family}.` }
+      if (agent.state === 'working') return { ok: false, reason: BUSY, busy: true }
+      typed.push(text)
+      return { ok: true }
+    })
+    const source: HostSource = { id: family, list: () => agent ? [{ ...agent }] : [],
+      capabilities: () => ({ status: true, voice: true, focus: false, answer: false }), send,
+      onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } } }
+    const timers: Array<{ ms: number; run: () => void; cancelled: boolean }> = []
+    const w = wiring({ appTimer: (ms, run) => {
+      const timer = { ms, run: () => { timer.cancelled = true; run() }, cancelled: false }
+      timers.push(timer)
+      return () => { timer.cancelled = true }
+    } })
+    const host = new DaemonCableHost(w, fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, source]))
+    const said: string[] = []
+    const tell = { device: 'dial-1', say: (text: string) => { said.push(text) } }
+    const change = (over: Partial<HostAgent> | null) => {
+      agent = over === null ? undefined : agent && { ...agent, ...over }
+      for (const listener of [...listeners]) listener()
+    }
+    const hold = () => {
+      let open!: () => void
+      gate = new Promise((resolve) => { open = resolve })
+      return () => { gate = undefined; open() }
+    }
+    return { host, w, send, typed, said, tell, change, hold, listeners, live: () => timers.filter((t) => !t.cancelled) }
+  }
+  const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+  describe.each(FAMILIES)('%s', (family) => {
+    it('is queued at once, types nothing while it works, and sends once when its prompt shows', async () => {
+      const s = setup(family)
+      expect(await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)).toEqual({ ok: true, queued: true })
+      expect(s.said).toEqual(['Queued. Sent when api is done.'])
+      s.change({ lastActivityAt: 3 })
+      await settle()
+      expect(s.send).toHaveBeenCalledTimes(1)
+      s.change({ state: 'idle' })
+      await settle()
+      expect(s.typed).toEqual(['run the tests'])
+      expect(s.said.at(-1)).toBe('Sent to api.')
+      s.change({ state: 'done' })
+      await settle()
+      expect(s.send).toHaveBeenCalledTimes(2)
+      expect(s.listeners.size).toBe(0)
+    })
+
+    it('a second change while the held send is under way sends nothing more', async () => {
+      const s = setup(family)
+      await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+      const open = s.hold()
+      s.change({ state: 'idle' })
+      s.change({ lastActivityAt: 9 })
+      open()
+      await settle()
+      expect(s.typed).toEqual(['run the tests'])
+      expect(s.send).toHaveBeenCalledTimes(2)
+    })
+
+    it('another session in its place, or none: dropped, the device told, nothing typed', async () => {
+      const s = setup(family)
+      await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+      s.change({ sessionId: 's-other', state: 'idle' })
+      await settle()
+      expect(s.send).toHaveBeenCalledTimes(1)
+      expect(s.said.at(-1)).toBe('Not sent: api is no longer there.')
+      const t = setup(family)
+      await t.host.sendTurn('o1', 'run the tests', undefined, t.tell)
+      t.change(null)
+      await settle()
+      expect(t.said.at(-1)).toBe('Not sent: api is no longer there.')
+      expect([s.typed, t.typed]).toEqual([[], []])
+    })
+
+    it('expires by the injected timer', async () => {
+      const s = setup(family)
+      await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+      expect(s.live()).toHaveLength(1)
+      s.live()[0].run()
+      expect(s.said.at(-1)).toBe('Not sent: api stayed busy 10 minutes.')
+      s.change({ state: 'idle' })
+      await settle()
+      expect(s.typed).toEqual([])
+    })
+
+    it('newer words replace the held ones, without asking the source again', async () => {
+      const s = setup(family)
+      await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+      expect(await s.host.sendTurn('o1', 'run the linter', undefined, s.tell)).toEqual({ ok: true, queued: true })
+      expect(s.send).toHaveBeenCalledTimes(1)
+      expect(s.said).toContain('Replaced by your newer words to api.')
+      s.change({ state: 'idle' })
+      await settle()
+      expect(s.typed).toEqual(['run the linter'])
+    })
+
+    it('a retry of the same words is sent once', async () => {
+      const s = setup(family)
+      await s.host.sendTurn('o1', 'run the tests', 'card', s.tell)
+      expect(await s.host.sendTurn('o1', 'run the tests', 'card', s.tell)).toEqual({ ok: true, queued: true })
+      s.change({ state: 'idle' })
+      await settle()
+      expect(s.typed).toEqual(['run the tests'])
+      expect(s.send.mock.calls.map(([, , what]) => what)).toEqual(['card', 'card'])
+    })
+
+    it('a waiting prompt is refused as before, and nothing is held', async () => {
+      const s = setup(family)
+      s.change({ state: 'needs-you' })
+      expect(await s.host.sendTurn('o1', 'yes', undefined, s.tell)).toEqual({ ok: false, machine: '',
+        reason: `api is waiting for your answer in ${family}.`, message: `api is waiting for your answer in ${family}.` })
+      expect(s.listeners.size).toBe(0)
+    })
+
+    // Words wait for its prompt, and a prompt opens in the terminal: newer words are refused as they were with none
+    // waiting, never held in place of them, and the held go once at its prompt.
+    it('a prompt that opens while words wait refuses newer words as before, and the held go once at its prompt', async () => {
+      const s = setup(family)
+      await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+      s.change({ state: 'needs-you' })
+      const waiting = `api is waiting for your answer in ${family}.`
+      expect(await s.host.sendTurn('o1', 'yes', undefined, s.tell)).toEqual({ ok: false, machine: '', reason: waiting, message: waiting })
+      expect(s.said).toEqual(['Queued. Sent when api is done.'])
+      s.change({ state: 'idle' })
+      await settle()
+      expect(s.typed).toEqual(['run the tests'])
+      expect(s.said.at(-1)).toBe('Sent to api.')
+    })
+  })
+
+  it('a device holding its share is refused', async () => {
+    const s = setup('herdr')
+    const tell = { device: 'dial-1', say: () => {} }
+    const sources: HostSource[] = [1, 2, 3, 4].map((n) => ({ id: 'herdr', capabilities: () => ({ status: true, voice: true, focus: false, answer: false }),
+      list: () => [{ id: `x${n}`, engine: 'claude', sessionId: `s-x${n}`, name: `x${n}`, host: 'herdr', app: 'herdr', state: 'working' as const,
+        lastActivityAt: 0, unseenDone: false }],
+      send: async () => ({ ok: false as const, reason: BUSY, busy: true as const }), onChange: () => () => {} }))
+    s.host.setRegistry(new HostRegistry([s.host.harness, ...sources]))
+    for (const n of [1, 2, 3]) expect(await s.host.sendTurn(`x${n}`, 'go', undefined, tell)).toEqual({ ok: true, queued: true })
+    expect(await s.host.sendTurn('x4', 'go', undefined, tell))
+      .toEqual({ ok: false, machine: '', reason: '3 answers are waiting already.', message: '3 answers are waiting already.' })
+  })
+
+  it('a held send is marked on its way, as the first was', async () => {
+    const s = setup('herdr')
+    const told: unknown[] = []
+    s.w.wordsOut = (agentId, what) => {
+      told.push(['out', agentId, what])
+      return (refused) => { told.push(['answered', refused]) }
+    }
+    await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+    s.change({ state: 'idle' })
+    await settle()
+    const OUT = observedAgentId('claude', 's-o1')
+    expect(told).toEqual([['out', OUT, 'plain'], ['answered', false], ['out', OUT, 'plain'], ['answered', false]])
+  })
+
+  it('the log gives the id, the length and the outcome, never the words', async () => {
+    const s = setup('cmux')
+    await s.host.sendTurn('o1', 'the secret plan', undefined, s.tell)
+    s.change({ state: 'idle' })
+    await settle()
+    const lines = vi.mocked(s.w.log).mock.calls.map(([line]) => line)
+    expect(lines).toEqual(['cable: outside hold · held o1 · 15 chars · queued', 'cable: outside hold · sent o1 · 15 chars · ok'])
+  })
+
+  it('a reply and a Clarify carry the device\'s tell to the desk', async () => {
+    const s = setup('herdr')
+    const pin = { id: '0a1b2c3d', agentId: 'o1', session: 's-o1', engine: 'claude' } as unknown as ReplyPin
+    s.w.sendReply = vi.fn(async () => ({ ok: true as const, queued: true as const }))
+    s.w.clarify = vi.fn(async () => ({ ok: true as const, agentId: 'o1' }))
+    expect(await s.host.sendReply(pin, 'ship it', s.tell)).toEqual({ ok: true, queued: true })
+    expect(await s.host.clarify('0a1b2c3d', s.tell)).toEqual({ ok: true, agentId: 'o1' })
+    expect(s.w.sendReply).toHaveBeenCalledExactlyOnceWith(pin, 'ship it', s.tell)
+    expect(s.w.clarify).toHaveBeenCalledExactlyOnceWith('0a1b2c3d', s.tell)
+  })
 })

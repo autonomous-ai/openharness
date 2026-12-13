@@ -32,6 +32,7 @@ it('a regular file reads, through a link too, as today', async () => {
     expect(await read(path)).toBe('one\n')
     expect(readSync(path)).toBe('one\n')
     expect((await transcriptStat(path)).size).toBe(4)
+    expect((await transcriptStat(path, process.platform, { bigint: true })).size).toBe(4n)
   }
 })
 

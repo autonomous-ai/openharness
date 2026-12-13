@@ -92,8 +92,10 @@ export interface Caps {
  *  are not the person's. */
 export type SendKind = 'plain' | 'card' | 'clarify'
 
-/** What a source's send answers: `reason` is the sentence the dial shows when it refused. */
-export type SendResult = { ok: true } | { ok: false; reason: string }
+/** What a source's send answers: `reason` is the sentence the dial shows when it refused. `busy`: refused only because the
+ *  agent is in a turn, so the words may wait for its prompt (cable/outsideHolds.ts). Never for a prompt open in the
+ *  terminal, where Enter would answer it. */
+export type SendResult = { ok: true } | { ok: false; reason: string; busy?: true }
 
 /** Why a terminal tab's words were not sent (docs/plans/2026-11-25-dial-voice-codex-terminals-design.md): the log's
  *  word for each, while the dial says only "did not answer". `busy`: the agent left its prompt during the checks. */
@@ -119,6 +121,8 @@ export interface HostSource {
    *  `claude-app`, `codex-app`). */
   readonly id: string
   list(): HostAgent[]
+  /** Told whenever its list may have changed; returns the unsubscribe. A source without it tells nothing. */
+  onChange?(listener: () => void): () => void
   capabilities(agent: HostAgent): Caps
   /** The dial turned to the agent: its finished answer has been seen. A source that keeps no unseen answers has none. */
   markSeen?(agentId: string): void
@@ -133,6 +137,14 @@ export interface HostSource {
   /** A sentence that refuses the dial's words at every dictation's start, for an agent with `v` too (cableSession.ts),
    *  said in place of the generic one: so a source gives one only for an agent no route reaches; none lets them go. */
   voiceRefusal?(agent: HostAgent): string | undefined
+  /** A route that may still come for an agent voiceRefusal refuses, waited for before a card's press says the sentence:
+   *  whether it came. None when none will. A source without it has none. */
+  routeSoon?(agent: HostAgent): Promise<boolean> | undefined
+  /** Whether routeSoon would wait for that agent, asked with no wait begun: at a card's voice start. */
+  routeMayCome?(agent: HostAgent): boolean
+  /** voiceRefusal's sentence only when no route will come later either: asked at a voice start on a window's tab, where
+   *  the machine list is not, so a press that its send would refuse after any wait is refused before it records. */
+  lastingRefusal?(agent: HostAgent): string | undefined
   /** A tap: bring the agent's terminal forward; false when it did not come, `superseded` when a later tap replaced it
    *  before it acted (eval I13, PM 2026-11-24). [latest] says whether it is still the dial's latest tap, on any agent of
    *  any source: one that waits before it acts asks it then. A source without it opens nothing. */

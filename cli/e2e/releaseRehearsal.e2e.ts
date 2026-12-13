@@ -25,6 +25,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { TerminalBinaryKind } from '../src/lib/terminalBinary.js'
+import { localDaemonFetch, notYet } from '../src/testing/localDaemon.js'
 import { LocalClient, type Frame } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
@@ -51,7 +52,8 @@ describe.skipIf(!FROM)('a release rehearsal: the update from a published release
   const bundles = new Map<'from' | 'next', { cli: Buffer; notify: Buffer; version: string }>()
   const cliDir = () => join(scratch, 'cli')
   const status = async (): Promise<Row | null> =>
-    fetch(`http://127.0.0.1:${daemon!.port}/api/status`).then((response) => response.json() as Promise<Row>).catch(() => null)
+    localDaemonFetch(daemon!.dataDir, daemon!.configuredPort)(`http://127.0.0.1:${daemon!.port}/api/status`)
+      .then((response) => response.json() as Promise<Row>).catch((error) => notYet(error) || null)
   const rows = async (client: LocalClient): Promise<Row[]> =>
     (await client.request<{ agents: Row[] }>('agents_list', { includeStopped: true }, 30_000)).agents
   const isTurn = (type: string, agentId: string) => (frame: Frame) => frame.type === type && frame.agentId === agentId

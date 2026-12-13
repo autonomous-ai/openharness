@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { env } from '../config/env.js'
 import { localCredentialHeaders } from '../lib/localCredential.js'
 import { daemonFetch, openLocalWs } from '../lib/localTransport.js'
+import type { z } from 'zod'
 import type { ClientSocket } from '../lib/clientSocket.js'
 import { deviceSettingsPatchSchema } from '../lib/harnessDevices.js'
 import { frontAppId } from '../cable/hosts/frontApp.js'
@@ -69,7 +70,8 @@ export interface DialWatchDeps extends Pick<DevicesClientDeps, 'port' | 'dataDir
    *  prints, then a `{"front":"<bundle id or exe name>"}` line each time the app in front changes,
    *  a `{"tab":{"app","tty"}}` line each time the selected tab of a tab app in front does, a `{"thread":"<title>"}`
    *  line each time the title of ChatGPT's window in front does, a `{"muted":<bool>}` line each time its Sound item is
-   *  clicked, a `{"voiceLang":"<code>"}` line each time a Voice language item is, a `{"notify":"full"|"you"}` line
+   *  clicked, a `{"voiceLang":"<code>"}` line each time a Voice language item is, a `{"screen":"pets"|"inbox"}` line
+   *  each time a Screen item is, a `{"notify":"full"|"you"}` line
    *  each time a Notifications item is, and a `{"wrote":{"id","ok"}}` line each time it ran, or refused, a write or
    *  enter line the watch printed. */
   stdin: {
@@ -120,7 +122,7 @@ const STREAM_RETRY_MAX_MS = 30_000
 const SETTING_ANSWER_MS = 12_000
 // The same bound on a Notifications change: a hung devices process frees its slot, so the next click is sent.
 const NOTIFY_ANSWER_MS = 12_000
-// All of a refused Sound, Voice language or Notifications change that goes on stderr, and from there into the app's log:
+// All of a refused Sound, Voice language, Screen or Notifications change that goes on stderr, and from there into the app's log:
 // a code, never the daemon's words.
 const CODE = /^[A-Z][A-Z0-9_]{0,31}$/
 // The languages the dial's voice is heard in: the backend's `VOICE_LANGS` (backend/src/lib/deepgram.ts), which the CLI
@@ -128,6 +130,10 @@ const CODE = /^[A-Z][A-Z0-9_]{0,31}$/
 const VOICE_LANGS = ['en', 'vi', 'es', 'fr', 'ja', 'it', 'de'] as const
 type VoiceLang = (typeof VOICE_LANGS)[number]
 const isVoiceLang = (value: unknown): value is VoiceLang => (VOICE_LANGS as readonly unknown[]).includes(value)
+// The Harness Pro's screens, as the settings patch takes them: one rule for the watch line and a Screen item's click.
+type Screen = NonNullable<z.infer<typeof deviceSettingsPatchSchema.shape.screen>>
+const isScreen = (value: unknown): value is Screen =>
+  value !== undefined && deviceSettingsPatchSchema.shape.screen.safeParse(value).success
 
 /** One call per line of at most [max] bytes; a longer line is dropped whole, its start included. */
 function lines(max: number, line: (text: string) => void): (chunk: Buffer | string) => void {
@@ -145,10 +151,10 @@ function lines(max: number, line: (text: string) => void): (chunk: Buffer | stri
 }
 
 /**
- * A dial_status reduced to what the menu-bar app shows, so a change of any setting but `muted`, `voiceLang` and `notify`
- * prints nothing. `muted` and `voiceLang` only for a dial with an id, the one a Sound or Voice language change can name;
- * read from the primary's flat fields, never `devices`. `voiceLang` only on the settings patch's own pattern, so no
- * other text of the dial reaches the app. `notify`, the Notifications setting, only with a dial attached: it is this
+ * A dial_status reduced to what the menu-bar app shows, so a change of any setting but `muted`, `voiceLang`, `screen`
+ * and `notify` prints nothing. `muted`, `voiceLang` and `screen` only for a dial with an id, the one a Sound, Voice
+ * language or Screen change can name; read from the primary's flat fields, never `devices`. `voiceLang` and `screen`
+ * only on the settings patch's own schema, so no other text of the dial reaches the app. `notify`, the Notifications setting, only with a dial attached: it is this
  * computer's, kept by the devices' listener, and the status carries it beside the dial's own settings.
  */
 export function dialWatchLine(payload: unknown): string {
@@ -157,9 +163,10 @@ export function dialWatchLine(payload: unknown): string {
   for (const field of DIAL_FIELDS) if (typeof status[field] === 'string') line[field] = status[field]
   const settings = status.settings
   if (typeof status.id === 'string' && status.id !== '' && typeof settings === 'object' && settings !== null) {
-    const { muted, voiceLang } = settings as Record<string, unknown>
+    const { muted, voiceLang, screen } = settings as Record<string, unknown>
     if (typeof muted === 'boolean') line.muted = muted
     if (typeof voiceLang === 'string' && deviceSettingsPatchSchema.shape.voiceLang.safeParse(voiceLang).success) line.voiceLang = voiceLang
+    if (isScreen(screen)) line.screen = screen
   }
   if (line.attached === true && isNotifyMode(status.notify)) line.notify = status.notify
   return JSON.stringify(line)
@@ -307,7 +314,7 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
     // line read meanwhile, kept with the dial it was read for. Fast clicks never queue up, and a dial that became the
     // primary since is never changed by a click made for another. Each setting has a slot of its own, so a Sound click
     // never waits behind a Voice language one, nor is freed by its answer.
-    const dialSetting = <T>(key: 'muted' | 'voiceLang', word: 'sound' | 'voice') => {
+    const dialSetting = <T>(key: 'muted' | 'voiceLang' | 'screen', word: 'sound' | 'voice' | 'screen') => {
       let inFlight: { requestId: string; timer: ReturnType<typeof setTimeout> } | undefined
       let waiting: { id: string; value: T } | undefined
       const send = (id: string, value: T): void => {
@@ -344,6 +351,7 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
     }
     const sound = dialSetting<boolean>('muted', 'sound')
     const voice = dialSetting<VoiceLang>('voiceLang', 'voice')
+    const screen = dialSetting<Screen>('screen', 'screen')
     // Whether the last status said a dial is attached: the menu offers Notifications only then, though the setting is
     // this computer's. A change goes to the devices' listener, which keeps it, one at a time; the newest line read
     // meanwhile waits. The line moves only with the dial_status the devices send once they have kept it.
@@ -382,6 +390,7 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
       clearTimeout(reopen)
       sound.stop()
       voice.stop()
+      screen.stop()
       stream?.abort()
       deps.stdin.pause()
       try { socket?.close() } catch { /* already closed */ }
@@ -407,7 +416,7 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
     deps.stdin.on('close', quit)
     deps.stdin.on('data', lines(FRONT_LINE_MAX, line => {
       if (settled) return
-      let value: { front?: unknown; tab?: unknown; thread?: unknown; muted?: unknown; voiceLang?: unknown; notify?: unknown; wrote?: unknown; writes?: unknown } | null
+      let value: { front?: unknown; tab?: unknown; thread?: unknown; muted?: unknown; voiceLang?: unknown; screen?: unknown; notify?: unknown; wrote?: unknown; writes?: unknown } | null
       try { value = JSON.parse(line) } catch { return }
       // Harness Device's first line, `writes` alone, taken once: a stream already open without it is let go, and opened
       // again saying it on its usual wait.
@@ -421,6 +430,8 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
       if (typeof value?.muted === 'boolean' && Object.keys(value).length === 1) return sound.change(value.muted)
       // A Voice language item's click, held to the same: exactly one of the seven, alone.
       if (isVoiceLang(value?.voiceLang) && Object.keys(value).length === 1) return voice.change(value.voiceLang)
+      // A Screen item's click, held to the same: exactly one of the dial's screens, alone.
+      if (isScreen(value?.screen) && Object.keys(value).length === 1) return screen.change(value.screen)
       // A Notifications item's click, held to the same: exactly one known mode, alone.
       if (isNotifyMode(value?.notify) && Object.keys(value).length === 1) return notify(value.notify)
       // Harness Device's answer to a write, `wrote` alone: told at once, each in a tell of its own, as the devices wait
@@ -468,7 +479,7 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
         if (frame?.type === 'harness_device_settings_result') {
           const reply = frame.payload as { requestId?: unknown; ok?: unknown; error?: unknown } | null | undefined
           // The slot whose change it answers takes it; one that answers neither is dropped.
-          if (!sound.answer(reply)) voice.answer(reply)
+          if (!sound.answer(reply) && !voice.answer(reply)) screen.answer(reply)
           return
         }
         if (frame?.type !== 'dial_status' || typeof frame.payload !== 'object' || frame.payload === null) return

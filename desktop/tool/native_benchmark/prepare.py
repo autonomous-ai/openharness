@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 
-from isolation import benchmark_configuration, validate_benchmark_bundle
+from isolation import benchmark_configuration, benchmark_info, native_host_code, validate_benchmark_bundle
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--flutter', required=True, type=Path)
@@ -45,17 +45,7 @@ if source != tool_source.parents[1]:
     shutil.copytree(tool_source, desktop / 'tool/native_benchmark', dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns('__pycache__'))
 window = desktop / 'macos/Runner/MainFlutterWindow.swift'
-code = window.read_text()
-marker = '    super.awakeFromNib()'
-if code.count(marker) != 1:
-    raise RuntimeError('Native benchmark insertion point changed')
-host = 'ConnectedResourceHost' if args.connected_resource else 'NativeBenchmark'
-code = code.replace(marker, f'    {host}.install(window: self, messenger: flutterViewController.engine.binaryMessenger)\n' + marker)
-if args.connected_resource:
-    engine = '    let flutterViewController = FlutterViewController()'
-    if code.count(engine) != 1:
-        raise RuntimeError('Connected fixture startup insertion point changed')
-    code = code.replace(engine, '    ConnectedResourceHost.validateEnvironment()\n' + engine)
+code = native_host_code(window.read_text(), args.connected_resource, tool_source)
 if args.interactive or args.flutter_dispatch or args.primary_workflows or args.core_workflows:
     # Only this copied host gets fixture state. Launching through normal app
     # controls needs no shell environment and never opens a real transport.
@@ -76,8 +66,9 @@ if args.interactive or args.flutter_dispatch or args.primary_workflows or args.c
     if code.count(engine) != 1:
         raise RuntimeError('Native fixture startup insertion point changed')
     code = code.replace(engine, setup + '\n' + engine)
-code += '\n' + (tool_source / f'{host}.swift').read_text()
 window.write_text(code)
+plist = desktop / 'macos/Runner/Info.plist'
+plist.write_text(benchmark_info(plist.read_text()))
 if args.core_workflows:
     (root / 'run-config.json').write_text(json.dumps({
         'terminals': args.terminals, 'samples': args.samples,

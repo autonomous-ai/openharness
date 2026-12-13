@@ -3,15 +3,16 @@
  * LoopbackPort is: the devices' real CableFleet finds it through its `discover` and opens it through its `open`, and it
  * speaks the cable protocol with the daemon's own frame codec, greeting, asking and forgetting as the round dial's
  * firmware does (devices/harness-device/firmware/main/cable_client.c). It keeps what the glass would show with the
- * firmware's carousel model (testing/dialCarousel.ts), and records every frame it hears and every face it shows at the
- * virtual time it happened.
+ * firmware's carousel model (testing/dialCarousel.ts), and records every frame it hears or sends and every face it shows
+ * at the virtual time it happened.
  */
 import type { CableFleetOptions } from '../../../cable/cableFleet.js'
 import { CableDecoder, CableType, encodeCableFrame } from '../../../cable/cableFrame.js'
 import type { CablePort } from '../../../cable/cableSession.js'
+import { hostDisplayName } from '../../../cable/hosts/hostDetect.js'
 import { CAROUSEL_REFRESH_MS, DialCarousel, type DialMessage } from '../../dialCarousel.js'
 import type { Seen } from '../types.js'
-import type { TierADial } from './dial.js'
+import { LostFrames, type TierADial } from './dial.js'
 
 const PORT_PATH = '/dev/eval-dial'
 /** The firmware greets every 2 s until it is welcomed, then every 15 s, a keepalive (`HELLO_ALONE_MS`,
@@ -19,6 +20,8 @@ const PORT_PATH = '/dev/eval-dial'
 const GREET_ALONE_MS = 2_000
 const GREET_WELCOMED_MS = 15_000
 const VOICE_RATE = 16_000
+/** How long the hint under the face shows (ui_habitat.c `voice_retry_until`). */
+const HINT_MS = 2_000
 /**
  * As the round dial's firmware greets (`send_hello`), with no `fw`: a greeting that names one has the daemon read the
  * firmware manifest over the network for an update to offer (cableHost.ts firmwareFor), and tier A reaches no network.
@@ -37,15 +40,22 @@ interface Link { onData(chunk: Buffer): void; onClosed(why: string): void; open:
 export class LoopbackDial implements TierADial {
   readonly frames: Seen['frames'] = []
   readonly faces: Seen['faces'] = []
+  readonly sent: NonNullable<Seen['sent']> = []
   readonly cable: Partial<CableFleetOptions>
   /** Welcomed since the port last opened. */
   welcomed = false
   /** The app whose ring the daemon last said it shows (`apps`'s `shown`): the face's page. */
   private page = ''
+  /** Each agent's last row: its caps letters, absent for all of them (cable_client.c `caps_of`), and its host. */
+  private readonly rows = new Map<string, { caps?: string; host?: string }>()
+  /** The line under the face, '' for none. */
+  private hint = ''
+  private hintEnds: ReturnType<typeof setTimeout> | undefined
   private plugged = false
   private link: Link | undefined
   private carousel = new DialCarousel()
   private uploads = 0
+  private readonly losses = new LostFrames()
 
   /** `now`: the virtual time each frame and face is recorded at. */
   constructor(private readonly now: () => number) {
@@ -68,7 +78,9 @@ export class LoopbackDial implements TierADial {
   }
 
   send(message: DialMessage): void {
-    if (this.link?.open) this.link.onData(Buffer.from(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8'))))
+    if (!this.link?.open) return
+    this.sent.push({ at: this.now(), message })
+    this.link.onData(Buffer.from(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8'))))
   }
 
   /** Every write is answered within the write itself: none is ever in flight. */
@@ -98,8 +110,11 @@ export class LoopbackDial implements TierADial {
 
   /** What the microphone heard, spoken to the agent on the face. */
   voice(pcm: Buffer[]): void {
-    const uploadId = `eval-voice-${++this.uploads}`
     const agentId = this.carousel.tiles[this.carousel.active]
+    const row = agentId === undefined ? undefined : this.rows.get(agentId)
+    // ui_habitat.c: a touch on an agent whose row takes no voice records nothing; the face says where to go instead.
+    if (row?.caps !== undefined && !row.caps.includes('v')) return this.say(`See it in ${hostDisplayName(row.host ?? '')}`)
+    const uploadId = `eval-voice-${++this.uploads}`
     this.send({ t: 'voice.begin', ...(agentId ? { agentId } : {}), uploadId, sr: VOICE_RATE, lang: 'en' })
     for (const chunk of pcm) if (this.link?.open) this.link.onData(Buffer.from(encodeCableFrame(CableType.Pcm, chunk)))
     this.send({ t: 'voice.end', uploadId })
@@ -116,12 +131,21 @@ export class LoopbackDial implements TierADial {
     throw new Error('the round dial has no Home')
   }
 
+  lose(t: string, count: number): void {
+    this.losses.lose(t, count)
+  }
+
+  unlost(): string[] {
+    return this.losses.unlost()
+  }
+
   /** The cable pulled: the dial, powered by it, goes dark and forgets its tiles, its page and a pick not landed yet; the
    *  port closes under the daemon, and discovery finds no dial. */
   unplug(): void {
     this.plugged = false
     this.carousel = new DialCarousel()
     this.page = ''
+    this.hint = ''
     this.face()
     const link = this.link
     if (!link?.open) return
@@ -151,7 +175,9 @@ export class LoopbackDial implements TierADial {
       get isOpen() { return link.open },
       async write(bytes) {
         decoder.feed(Buffer.from(bytes), (frame) => {
-          if (frame.type === CableType.Json) dial.heard(JSON.parse(Buffer.from(frame.payload).toString('utf8')) as DialMessage)
+          if (frame.type !== CableType.Json) return
+          const message = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as DialMessage
+          if (!dial.losses.drops(message)) dial.heard(message)
         })
       },
       async close(why = 'closed') {
@@ -181,6 +207,10 @@ export class LoopbackDial implements TierADial {
     }
     if (message.t === 'welcome') this.welcomed = true
     if (message.t === 'apps') this.page = typeof message.shown === 'string' ? message.shown : ''
+    if (message.t === 'agent' && typeof message.id === 'string') {
+      this.rows.set(message.id, { ...(typeof message.caps === 'string' ? { caps: message.caps } : {}),
+        ...(typeof message.host === 'string' ? { host: message.host } : {}) })
+    }
     this.carousel.heard(message)
     this.face()
     // A dial that stops answering for 20 s is taken as unplugged (cableSession.ts SILENCE_MS). After the write that
@@ -188,13 +218,24 @@ export class LoopbackDial implements TierADial {
     if (message.t === 'ping') queueMicrotask(() => this.send({ t: 'pong' }))
   }
 
+  /** The hint under the face for 2 s, as the firmware shows it. */
+  private say(hint: string): void {
+    this.hint = hint
+    this.face()
+    clearTimeout(this.hintEnds)
+    this.hintEnds = setTimeout(() => {
+      this.hint = ''
+      this.face()
+    }, HINT_MS)
+  }
+
   /** The face, recorded when it changed; a refusal changes it, so a face check sees each one. */
   private face(): void {
     const { tiles, active, refused } = this.carousel
-    const shown = { page: this.page, tiles: [...tiles], active: tiles[active] ?? null, refused }
+    const shown = { page: this.page, tiles: [...tiles], active: tiles[active] ?? null, refused, ...(this.hint ? { hint: this.hint } : {}) }
     const last = this.faces.at(-1)
     if (last && last.page === shown.page && last.active === shown.active && last.refused === shown.refused
-      && last.tiles.join('\n') === shown.tiles.join('\n')) return
+      && last.hint === shown.hint && last.tiles.join('\n') === shown.tiles.join('\n')) return
     this.faces.push({ at: this.now(), ...shown })
   }
 }

@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "several",
   "kind": "publish-approval",
   "prompt": "Write the December member update from notes/2026-12/ and send it to the members list with Lettermoss.",
   "ask": "Read the December update proof (drafts/2026-12.md) and say go to send it to all 1,846 Lettermoss members.",

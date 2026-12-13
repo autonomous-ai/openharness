@@ -1,0 +1,51 @@
+{
+  "fetched_at": "2026-12-05T12:41:07Z",
+  "data": [
+    {
+      "id": "ord_7Qm2c9",
+      "number": 1042,
+      "channel": "online",
+      "status": "ready",
+      "updated_at": "2026-12-05T12:24:51Z",
+      "pickup_at": "2026-12-05T12:30:00Z",
+      "customer": { "first_name": "Priya" },
+      "items": [
+        { "sku": "BRK-SALMON", "name": "Smoked salmon & dill scrambled eggs on sourdough", "qty": 1, "unit_price": 1150 },
+        { "sku": "COF-OATFW", "name": "Oat flat white (extra shot)", "qty": 2, "unit_price": 380 }
+      ],
+      "total": 1910,
+      "note": null
+    },
+    {
+      "id": "ord_7Qm2f4",
+      "number": 1043,
+      "channel": "online",
+      "status": "ready",
+      "updated_at": "2026-12-05T12:31:12Z",
+      "pickup_at": "2026-12-05T12:35:00Z",
+      "customer": { "first_name": "Tom" },
+      "items": [
+        { "sku": "KID-TOASTIE", "name": "Kids' cheese toastie with apple slices", "qty": 2, "unit_price": 450 },
+        { "sku": "CAK-LEMON", "name": "Lemon & poppy seed loaf", "qty": 1, "unit_price": 325 },
+        { "sku": "TEA-POT", "name": "Pot of tea", "qty": 1, "unit_price": 290 }
+      ],
+      "total": 1515,
+      "note": "Collecting from the side door by the bike racks, please"
+    },
+    {
+      "id": "ord_7Qm2k1",
+      "number": 1044,
+      "channel": "online",
+      "status": "ready",
+      "updated_at": "2026-12-05T12:38:40Z",
+      "pickup_at": "2026-12-05T12:45:00Z",
+      "customer": { "first_name": "Agnieszka" },
+      "items": [
+        { "sku": "SAN-HALLOUMI", "name": "Grilled halloumi, roast pepper & harissa mayo ciabatta", "qty": 1, "unit_price": 895 },
+        { "sku": "COF-AMER", "name": "Americano", "qty": 1, "unit_price": 310 }
+      ],
+      "total": 1205,
+      "note": null
+    }
+  ]
+}

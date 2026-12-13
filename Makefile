@@ -4,26 +4,34 @@
 #   make install-cli ARGS="--no-restart"
 #   make release-cli ARGS="--dry-run"
 
-.PHONY: validate merge-pr desktop-test cli-test install-cli upload-cli-install-sh upload-cli-install-ps1 release-cli mcpb release-backend release-desktop release-device release-web remote-machine upload-circle upload-pro device-test
+.PHONY: validate merge-pr desktop-test cli-test install-cli upload-cli-install-sh upload-cli-install-ps1 release-cli mcpb release-backend release-desktop release-device release-web remote-machine upload-circle upload-pro upload-max device-test
+
+# Python runs only the script's own source: -I, so a scripts/json.py beside it cannot shadow a standard module, and a
+# fresh bytecode folder, removed on exit, so a committed .pyc never runs.
+ISOLATED_PYTHON = cache=$$(mktemp -d "$${TMPDIR:-/tmp}/python.XXXXXX") && trap 'rm -rf "$$cache"' EXIT INT TERM HUP && python3 -I -X pycache_prefix="$$cache"
+# The folder of this Makefile: its Python targets run the scripts beside it, never the working folder's (make -f).
+# Not abspath: make splits a path on spaces, and "./" for a Makefile in the working folder keeps a folder with spaces.
+# A make -f path with spaces is not supported: MAKEFILE_LIST splits it too.
+HERE := $(dir $(lastword $(MAKEFILE_LIST)))
 
 ## validate: bounded independent checks with logs and a source/timing receipt.
 ## See docs/validation-and-release.md. ARGS="path/to/plan.json".
 validate:
-	python3 scripts/validate-change.py $(ARGS)
+	$(ISOLATED_PYTHON) "$(HERE)scripts/validate-change.py" $(ARGS)
 
-## merge-pr: wait for required CI and verify an already-reviewed PR; add --merge to squash it.
-## See docs/validation-and-release.md for reviewed source arguments and non-CI checks.
+## merge-pr: wait for required CI and verify an already-reviewed PR; add --merge to squash it. Run it from a clean
+## checkout of origin/main. See docs/validation-and-release.md for reviewed source arguments and non-CI checks.
 merge-pr:
-	python3 scripts/merge-validated-pr.py $(ARGS)
+	$(ISOLATED_PYTHON) "$(HERE)scripts/merge-validated-pr.py" $(ARGS)
 
 ## desktop-test: bounded VM tests, host-sized workers and recorded startup recovery.
 ## ARGS="test/affected_test.dart --workers 2"; omit paths for the full VM suite.
 desktop-test:
-	python3 scripts/test-desktop.py $(ARGS)
+	$(ISOLATED_PYTHON) "$(HERE)scripts/test-desktop.py" $(ARGS)
 
 ## cli-test: typecheck + run the CLI test suite.
 cli-test:
-	cd cli && npx tsc --noEmit && npx vitest run
+	cd cli && npm run typecheck && npx vitest run
 
 ## release-cli: tag this commit vX.Y.Z_cli and push the tag — CI bundles the CLI, publishes it to
 ## GCS, and cuts the GitHub Release. The version is bumped from max(last git tag, live
@@ -112,8 +120,9 @@ remote-machine:
 ## authenticated `gcloud storage` and a sourced IDF env on the machine that runs it. There is no CI runner with
 ## a board attached to check the result. See devices/harness-device/firmware/RELEASE.md.
 ##
-## ARGS="--dry-run" to preview, ARGS="X.Y.Z" for an explicit version, ARGS="--no-bump" to rebuild and
-## upload what version.txt already says.
+## No --dry-run here: it stops as an unknown flag. ARGS="X.Y.Z" for an explicit version. A version that is not
+## higher than the one published in metadata.json stops the upload; to roll back, publish the older code under a
+## higher version. A failed read of metadata.json stops the upload, whatever the ARGS.
 upload-circle:
 	bash devices/harness-device/firmware/scripts/upload-firmware.sh $(ARGS)
 
@@ -123,9 +132,19 @@ upload-circle:
 upload-pro:
 	bash devices/harness-pro/firmware/scripts/upload-firmware.sh $(ARGS)
 
+## upload-max: the same for the Harness Max, with the Pro's script: it writes only the manifest's harness-max key and
+## refuses an app that is not harness_max. ARGS as for upload-pro.
+upload-max:
+	bash devices/harness-pro/firmware/scripts/upload-firmware.sh --board max $(ARGS)
+
 ## device-test: the firmware's host-side unit tests — frame codec, machine list, carousel ring.
 ##
 ## Plain `cc` on the host, no board and no ESP-IDF: the parts worth testing here are arithmetic and
 ## parsing, and a test that needed hardware attached is a test nobody runs.
 device-test:
 	bash devices/harness-device/firmware/test/run.sh
+
+# make never remakes this file: its built-in rules would, from a newer Makefile.sh, SCCS or RCS file a PR adds, and then
+# run that file's recipe in place of the reviewed one. Last, so it never becomes the default target.
+Makefile: ;
+.SUFFIXES:

@@ -188,6 +188,29 @@ void main() {
     );
   });
 
+  test('a move whose old conversation was kept says so', () async {
+    const reason =
+        "Claude Code's conversation is kept: Harness could not verify /c.jsonl.";
+    final rig = await rigWith([source()]);
+    rig.conn('m').answers['agent_purge'] = (p) => p['mode'] == 'inspect'
+        ? {'reviewId': 'r1'}
+        : {
+            'deleted': true,
+            'sessionDeleted': true,
+            'kept': [
+              {'what': 'engine-store', 'reason': reason},
+            ],
+          };
+
+    final result = await finished(rig, rig.app.changeAgent('m', 'a', 'codex'));
+
+    expect(result.agentId, 'b');
+    expect(
+      await rig.app.deleteMovedConversation('m', 'a'),
+      'Switched. $reason',
+    );
+  });
+
   test('a lost reply to the start: choosing it again checks on it, never '
       'converts, starts or stops twice', () async {
     final rig = await rigWith([source()]);

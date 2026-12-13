@@ -53,6 +53,9 @@ export interface RelayGatewayOptions {
   autonomousEnv?: string
   /** The core, as the gateway tells it what happened. */
   core: GatewayEvents
+  /** A harness was shared with this account or taken back (the backend's `harness_shares`): the Share relay's list of
+   *  shared harnesses is stale, so a write invite or a switch to Can view reaches an open guest window at once. */
+  sharesChanged?: () => void
 }
 
 /** Transcript events only the terminal app (`harness tui`, Harness OS) reads in full. Desktop, the web and the phone take
@@ -94,6 +97,7 @@ export class RelayGateway implements GatewayPort {
   readonly machineId: string
   private readonly link: UpstreamLink
   private readonly core: GatewayEvents
+  private readonly sharesChanged: () => void
   private readonly terminalP2p: TerminalP2pResponderPool
   /** The `terminal_open`s a client sent over its P2P channel, by request id, each with the E2EE counter it was
    *  sealed under: the stream its `terminal_ready` names starts on P2P, decided at that counter. */
@@ -184,9 +188,10 @@ export class RelayGateway implements GatewayPort {
    *  `onUnknownHello`). The hello waits for this, a few seconds at most. */
   onUnknownHello: ((identityPub: string) => Promise<void>) | null = null
 
-  constructor({ machineId, auth, computerId = '', autonomousEnv = 'prod', core }: RelayGatewayOptions) {
+  constructor({ machineId, auth, computerId = '', autonomousEnv = 'prod', core, sharesChanged = () => {} }: RelayGatewayOptions) {
     this.machineId = machineId
     this.core = core
+    this.sharesChanged = sharesChanged
     this.link = new UpstreamLink({
       machineId, auth, computerId, autonomousEnv,
       events: {
@@ -828,6 +833,8 @@ export class RelayGateway implements GatewayPort {
     // push is why it does not have to poll for that. Backend-only for the same reason as desk_changed.
     if (type === 'machines_changed') {
       const reason = (typeof frame.payload === 'object' && frame.payload !== null ? (frame.payload as { reason?: unknown }).reason : undefined)
+      // Before the windows hear it: one that re-reads at once then finds the relay's list already in doubt.
+      if (reason === 'harness_shares') this.sharesChanged()
       this.core.notice({ type: 'machines_changed', reason: typeof reason === 'string' ? reason : 'updated' })
       return
     }

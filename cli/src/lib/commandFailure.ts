@@ -3,6 +3,7 @@
  * the person who ran one, never a daemon's log, which Export logs sends (architecture.failureLogs.spec.ts `TERMINAL`).
  */
 
+import { LocalPathRefused } from '../config/localPath.js'
 import { ComputerIdUnreadable } from './computerIdentity.js'
 import { exitSaying } from './daemonState.js'
 import { computerIdSentence } from './startReport.js'
@@ -13,5 +14,7 @@ export const onError = (err: unknown, code = 1): never =>
   exitSaying(err, code, () => {
     // The person's computer to restart or permissions to check, not a fault in Harness: no stack.
     if (err instanceof ComputerIdUnreadable) console.error(computerIdSentence(err, process.platform))
+    // A path flag off this computer (config/localPath.ts): the person's to change, one line.
+    else if (err instanceof LocalPathRefused) console.error(`harness: ${err.message}`)
     else console.error('Failed to start adapter:', err)
   })

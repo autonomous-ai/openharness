@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The Pro sim (pro_sim.c): the Pro's own firmware built for the host and driven over JSON lines, as the dial eval's
-# tier A drives it. Builds it with pro_sim.sh, then checks the hello, the link's idle tick, a pick by touch, the screen
-# answer (with text JSON cannot carry as it is) and the screen in each answer that drew, the png, a refused clip, a
-# sanitizer fault and the tasks the sim cannot schedule. Needs cJSON at $IDF_PATH, as run.sh, and Pillow, as pro_sim.sh.
+# tier A drives it. Builds it with pro_sim.sh, then checks the hello, the link's idle tick, a pick by touch from the
+# Harness card, the screen answer (with text JSON cannot carry as it is) and the screen in each answer that drew, the
+# png, a refused clip, a sanitizer fault and the tasks the sim cannot schedule. Needs cJSON at $IDF_PATH, as run.sh,
+# and Pillow, as pro_sim.sh.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fw="$(cd "$here/.." && pwd)"
@@ -118,18 +119,25 @@ check(type(answers[1]["next"]) is int and answers[1]["next"] > 0, f"next is a ti
 a = sim.rx(300, FIXTURE[:1])
 check(a["next"] <= 400, f"after the welcome the next wake is at most the link's idle tick: {a['next']}")
 
-# 3. A pick through touches: Apps, a swipe to Claude's card, the tap; the ring lands after the pick.
+# 3. A pick through touches: from the Harness card to its tabs and back by Apps, a swipe to Claude's card, the tap;
+# the ring lands after the pick.
 sim.rx(300, FIXTURE[1:RING_AT])
 t = 1000
 sim.cmd({"at": t})
-pill = sim.hit("home_apps")
-check(pill is not None, "Home shows the Apps cell")
-if pill:
-    sim.tap(t, pill)
+harness = sim.hit("home_tabs", "harness")
+check(harness is not None and sim.hit("home_apps") is None, "Home opens on the app list: the Harness card, no pill")
+if harness:
+    sim.tap(t, harness)   # the Harness card: its tabs, with the pill
     t += 500
+pill = sim.hit("home_apps")
+check(pill is not None, "the tabs show the pill's Apps cell")
+if pill:
+    sim.tap(t, pill)      # Apps: back on the Harness card
+    t += 500
+check(sim.hit("home_apps") is None and sim.hit("home_tabs", "harness") is not None, "Apps leads back to the Harness card")
 card = sim.hit("pick_app")
 for _ in range(4):
-    if card is None or card["id"] == "claude":
+    if card is not None and card["id"] == "claude":
         break
     sim.cmd({"at": t + 200, "touch": [[1, 600, 360, t], [1, 480, 362, t + 50], [1, 360, 364, t + 100],
                                       [1, 240, 366, t + 150], [0, 240, 366, t + 200]]})
@@ -152,11 +160,12 @@ check(screen["stack"][-1] == want, f"the ring opens its first agent's room: {scr
 # 4. screen: the apps with their rings, named hits, the drawn text.
 claude = next((app for app in screen["apps"] if app["id"] == "claude"), {})
 check(claude.get("count") == 2, f"apps gives Claude's count: {claude}")
-check([(x["id"], x["name"], x["state"]) for x in claude.get("agents", [])] == [(m["id"], m["name"], "idle") for m in RING],
-      f"apps gives Claude's agents with their names and states: {claude}")
+check([(x["id"], x["name"], x["state"], x["failed"]) for x in claude.get("agents", [])]
+      == [(m["id"], m["name"], "idle", False) for m in RING],
+      f"apps gives Claude's agents with their names, states and failed flags: {claude}")
 check(screen["appShown"] == "claude", f"appShown: {screen['appShown']}")
 check(all(re.fullmatch(r"[a-z_]+", h["action"]) for h in home_hits) and
-      {"home_tabs", "home_apps", "pick_app"} <= {h["action"] for h in home_hits}, f"hits name their actions: {home_hits}")
+      {"pick_app"} <= {h["action"] for h in home_hits}, f"hits name their actions: {home_hits}")
 check(any(RING[0]["name"] in r.get("text", "") for r in screen["runs"]), "the room draws its agent's name")
 # A name with a quote, a backslash and a control byte, and over 200 bytes of UTF-8: every answer stays one JSON line.
 odd = dict(RING[0], id="5f1c0de0-0000-4000-8000-0000000000ff", name='Say "hi" \\ back\x01 ' + "đề" * 40)
@@ -170,12 +179,12 @@ names = [x["name"] for app in screen["apps"] for x in app["agents"]]
 check(any(n.startswith('Say "hi" \\ back\x01') for n in names), f"the odd name comes back as it is: {names}")
 check(any("Say" in r.get("text", "") for r in screen["runs"]), "the room draws the odd name")
 
-# 5. png: the scene rastered to a 720 x 720 PNG that decodes, its ground the room's: every view paints its own ground
+# 5. png: the scene rastered to a 720 x 720 PNG that decodes, its ground the room's (PH_AGENT_BG, #4900): every view paints its own ground
 # over the theme canvas (ph_view.c), in the RGB565 ht_rgb makes of it, widened as write_png widens it.
 png = os.path.join(out, "s.png")
 check(sim.cmd({"png": png}).get("png") is True, "png answers true")
 with open(os.path.join(fw, "main", "pod", "home", "ph.h"), encoding="utf-8") as f:
-    ground = int(re.search(r"\bPH_GROUND = (0x[0-9A-Fa-f]+)", f.read()).group(1), 16)
+    ground = int(re.search(r"\bPH_AGENT_BG = (0x[0-9A-Fa-f]+)", f.read()).group(1), 16)
 want = ((ground >> 19 & 31) * 255 // 31, (ground >> 10 & 63) * 255 // 63, (ground >> 3 & 31) * 255 // 31)
 with Image.open(png) as im:
     im.load()

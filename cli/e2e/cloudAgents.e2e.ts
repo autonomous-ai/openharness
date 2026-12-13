@@ -13,7 +13,7 @@ import { createServer, type Server } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { Store } from '../src/lib/connectors/store.js'
-import { LocalClient, type Frame } from './harness/client.js'
+import { LocalClient, payloadOf, type Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 
 /** Devin's v3 sessions: one session, which asks which branch, then finishes with a pull request. */
@@ -32,6 +32,11 @@ class FakeDevin {
   hold = false
   private messages: Array<{ event_id: string; source: string; message: string; created_at: string }> = []
   private pulls: Array<{ pr_url: string; pr_state: string }> = []
+
+  /** Devin writes a message of its own, as it does while a test holds its status. */
+  say(eventId: string, message: string, createdAt: string): void {
+    this.messages.push({ event_id: eventId, source: 'devin', message, created_at: createdAt })
+  }
 
   async start(): Promise<this> {
     this.server = createServer((request, response) => {
@@ -132,13 +137,13 @@ describe('cloud agents on the real daemon', () => {
     const listed = (await client.request<{ agents: Array<Record<string, any>> }>('agents_list', {})).agents.find((row) => row.id === agent.id)
     expect(listed).toMatchObject({ location: 'cloud', cloud: { place: "Devin's cloud", state: 'needs_input', providerStatus: { status: 'running', detail: 'waiting_for_user' } } })
 
-    const finished = client.next((frame: Frame) => frame.type === 'agent_synced' && frame.payload?.agent?.id === agent.id && frame.payload.agent.cloud?.state === 'idle', 60_000, 'the harness to finish')
+    const finished = client.next((frame: Frame) => frame.type === 'agent_synced' && frame.payload?.agent?.id === agent.id && frame.payload?.agent.cloud?.state === 'idle', 60_000, 'the harness to finish')
     // Answered as the dial and the windows answer any agent's question: under the question's own id.
-    const answered = client.next((frame: Frame) => frame.type === 'question_response_result' && frame.payload?.requestId === question.payload.requestId, 30_000, 'the answer\'s result')
-    client.send('question_response', { requestId: question.payload.requestId, agentId: agent.id, answers: { answer: 'main' } })
+    const answered = client.next((frame: Frame) => frame.type === 'question_response_result' && frame.payload?.requestId === payloadOf(question).requestId, 30_000, 'the answer\'s result')
+    client.send('question_response', { requestId: payloadOf(question).requestId, agentId: agent.id, answers: { answer: 'main' } })
     expect((await answered).payload).toMatchObject({ ok: true })
     expect(devin.sent).toEqual(['main'])
-    const done = (await finished).payload.agent
+    const done = payloadOf(await finished).agent
     expect(done.cloud.links).toContainEqual({ label: 'Pull request #42', url: 'https://github.com/acme/api/pull/42' })
     expect(done.cloud).toMatchObject({ state: 'idle', providerStatus: { status: 'running', detail: 'finished' } })
 
@@ -150,14 +155,14 @@ describe('cloud agents on the real daemon', () => {
     fake.hold = true
     fake.status = 'suspended'
     fake.detail = 'inactivity'
-    fake.messages.push({ event_id: 'e-sleep', source: 'devin', message: 'Still working through the tests.', created_at: '2026-10-11T10:04:00Z' })
-    const slept = client.next((frame: Frame) => frame.type === 'agent_synced' && frame.payload?.agent?.id === agent.id && frame.payload.agent.cloud?.providerStatus?.detail === 'inactivity', 60_000, 'asleep after inactivity')
+    fake.say('e-sleep', 'Still working through the tests.', '2026-10-11T10:04:00Z')
+    const slept = client.next((frame: Frame) => frame.type === 'agent_synced' && frame.payload?.agent?.id === agent.id && frame.payload?.agent.cloud?.providerStatus?.detail === 'inactivity', 60_000, 'asleep after inactivity')
     expect(await client.request('cloud_send', { agentId: agent.id, text: 'are you still there?' })).toMatchObject({ ok: true })
-    expect((await slept).payload.agent.cloud).toMatchObject({ state: 'stopped', activity: 'Devin went to sleep after inactivity.', providerStatus: { status: 'suspended', detail: 'inactivity' } })
+    expect(payloadOf(await slept).agent.cloud).toMatchObject({ state: 'stopped', activity: 'Devin went to sleep after inactivity.', providerStatus: { status: 'suspended', detail: 'inactivity' } })
     fake.detail = 'user_request'
-    const halted = client.next((frame: Frame) => frame.type === 'agent_synced' && frame.payload?.agent?.id === agent.id && frame.payload.agent.cloud?.providerStatus?.detail === 'user_request', 60_000, 'stopped by request')
+    const halted = client.next((frame: Frame) => frame.type === 'agent_synced' && frame.payload?.agent?.id === agent.id && frame.payload?.agent.cloud?.providerStatus?.detail === 'user_request', 60_000, 'stopped by request')
     expect(await client.request('cloud_send', { agentId: agent.id, text: 'stop there' })).toMatchObject({ ok: true })
-    expect((await halted).payload.agent.cloud).toMatchObject({ state: 'stopped', activity: 'The session was stopped by request.', providerStatus: { status: 'suspended', detail: 'user_request' } })
+    expect(payloadOf(await halted).agent.cloud).toMatchObject({ state: 'stopped', activity: 'The session was stopped by request.', providerStatus: { status: 'suspended', detail: 'user_request' } })
 
     expect(await client.request('agent_delete', { agentId: agent.id })).toMatchObject({ deleted: true })
     expect(devin.archived).toBe(1)
@@ -217,8 +222,8 @@ describe('cloud agents on the real daemon', () => {
       expect(question).toMatchObject({ agentId: agent.id, payload: { questions: [{ q: 'They have two times.\n1) 9:30\n2) 11:00\nWhich one?', options: ['9:30', '11:00'] }] } })
       expect(calls.map((call) => call.tool)).toEqual(['ask_fo', 'get_fo_reply', 'get_fo_reply'])
       expect(new Set(calls.map((call) => call.key))).toEqual(new Set(['wak_e2e']))
-      const answered = client.next((frame: Frame) => frame.type === 'question_response_result' && frame.payload?.requestId === question.payload.requestId, 30_000, 'the answer\'s result')
-      client.send('question_response', { requestId: question.payload.requestId, agentId: agent.id, answers: { answer: '9:30' } })
+      const answered = client.next((frame: Frame) => frame.type === 'question_response_result' && frame.payload?.requestId === payloadOf(question).requestId, 30_000, 'the answer\'s result')
+      client.send('question_response', { requestId: payloadOf(question).requestId, agentId: agent.id, answers: { answer: '9:30' } })
       expect((await answered).payload).toMatchObject({ ok: true })
       expect(calls.at(-1)).toMatchObject({ tool: 'ask_fo', args: { message: '9:30', conversation_id: 'c1' } })
       const booked = await until('Fo\'s booking', async () => {

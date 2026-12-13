@@ -1,12 +1,25 @@
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { Duplex } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import { WebSocketServer } from 'ws'
+import { writeDaemonRecord } from '../lib/daemonRecord.js'
+import { LOCAL_CREDENTIAL_REQUIRED } from '../lib/localCredential.js'
+import { listenLocalSocket, localSocketName, pipeProofOf, type LocalSocketServer } from '../lib/localSocket.js'
+import { NOT_RUNNING } from '../lib/unreachable.js'
+import { newPipePath, PIPE_PROOF_HEADER } from '../lib/windows/pipeAuth.js'
+import { windowsRunnerSpecs } from '../testing/windowsRunnerSpecs.js'
 
-const helper = join(process.cwd(), 'scripts', 'windows-ci', 'opencode.mjs')
+const CLI = join(import.meta.dirname, '..', '..')
+const helper = join('scripts', 'windows-ci', 'opencode.mts')
+const windowsYml = readFileSync(join(CLI, '..', '.github', 'workflows', 'windows.yml'), 'utf8')
+const windows = process.platform === 'win32'
+/** A valid-looking TCP local credential in the data folder: the run must never send it, as nothing may read it. */
 const credential = 'a'.repeat(43)
 const sentence = 'OpenCode does not run on Windows on Arm yet: its Arm build stops before its screen opens. Use another engine on this computer.'
 type Frame = { type: string; payload: Record<string, unknown> }
@@ -20,173 +33,154 @@ Date.now = () => start + (real() - start) * ${times}
 globalThis.setTimeout = (callback, ms = 0, ...args) => timeout(callback, ms / ${times}, ...args)
 `)}`
 
-/** Stop only the ChildProcess this fixture started; an exit event, not kill's return value, confirms teardown. */
-async function stopFixture(child: ReturnType<typeof spawn> | undefined): Promise<boolean> {
-  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return true
-  child.on('error', () => {}) // A failed kill remains unconfirmed until the exit wait settles.
-  const exited = new Promise<boolean>(resolve => {
-    const done = () => { clearTimeout(timer); child.removeListener('exit', done); resolve(true) }
-    const timer = setTimeout(() => { child.removeListener('exit', done); resolve(false) }, 5_000)
-    child.once('exit', done)
+/**
+ * The daemon's TCP port as it answers a client without its local credential since audit H1: 401
+ * LOCAL_CREDENTIAL_REQUIRED, to a request and to an upgrade. It counts each connection, and whether one carried the
+ * credential: the run must reach it never.
+ */
+async function tcpTrap(): Promise<{ server: Server; port: number; heard: { connections: number; credential: boolean } }> {
+  const heard = { connections: 0, credential: false }
+  const refusal = JSON.stringify({ error: LOCAL_CREDENTIAL_REQUIRED })
+  const server = createServer((req, res) => {
+    heard.credential ||= req.headers['x-harness-local'] !== undefined
+    res.writeHead(401, { 'content-type': 'application/json', connection: 'close' }).end(refusal)
   })
-  try { child.kill('SIGKILL') } catch { /* The exit wait, not a successful kill request, is the proof. */ }
-  return exited
+  server.on('connection', () => { heard.connections++ })
+  server.on('upgrade', (req: IncomingMessage, socket: Duplex) => {
+    heard.credential ||= req.headers['x-harness-local'] !== undefined
+    socket.end(`HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: ${refusal.length}\r\n\r\n${refusal}`)
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  return { server, port: (server.address() as AddressInfo).port, heard }
 }
 
-/** The real helper, an isolated installed profile, and a credential-protected disposable daemon protocol. */
+/**
+ * The installed daemon where `openLocalDaemonWs` looks for it, on the CLI's own listener: its Unix socket in the data
+ * folder on macOS and Linux; on Windows a pipe that takes only a request proving the token in the data folder, named
+ * with this process as the running daemon in the record of [port], as the core writes them.
+ */
+async function listenAsDaemon(data: string, port: number): Promise<LocalSocketServer> {
+  const answer = (_req: IncomingMessage, res: ServerResponse) => { res.writeHead(404).end() }
+  if (!windows) return listenLocalSocket(answer, join(data, localSocketName(port)))
+  const token = randomBytes(32), pipe = newPipePath()
+  writeFileSync(join(data, 'daemon-token'), `${token.toString('hex')}\n`)
+  const served = await listenLocalSocket(answer, pipe, { token })
+  writeDaemonRecord(data, port, port, { pipe, pid: process.pid })
+  return served
+}
+
+/** The real helper, an isolated installed profile, the daemon on its socket or pipe, and its TCP port as a trap. */
 async function run(options: {
-  credential?: string | null
+  /** The daemon answers the upgrade 401. */
   rejectUpgrade?: boolean
-  stallUpgrade?: boolean
-  missingSocket?: boolean
-  deleteError?: boolean
-  noSession?: boolean
-  logs?: boolean
-  failDiagnostics?: boolean
+  /** A squatter on the pipe: the upgrade is answered without the daemon's proof. */
+  unproven?: boolean
+  /** No socket, and on Windows no record. */
+  noDaemon?: boolean
   refusal?: string
   leftover?: boolean
-  mode?: 'refused' | 'bind' | 'logs'
-  denseLogs?: boolean
-  tinyLogs?: boolean
-  stallDiagnostics?: boolean
-  linkedLogs?: boolean
-  malformedList?: boolean
-  listResult?: Record<string, unknown>
+  mode?: 'refused' | 'bind'
   /** Requests the daemon never answers. */
   unanswered?: string[]
   /** How many times faster than the host's the helper's clock runs. */
   faster?: number
 } = {}) {
-  const profile = mkdtempSync(join(tmpdir(), 'opencode-ci-'))
+  const profile = mkdtempSync(join(tmpdir(), 'oc-'))
   const root = join(profile, '.harness')
   const data = join(root, 'cli', 'data')
   mkdirSync(data, { recursive: true, mode: 0o700 })
   writeFileSync(join(root, 'computer-id'), 'fixture-computer\n')
-  const file = join(data, 'hook-credential')
-  const given = options.credential === undefined ? `${credential}\n` : options.credential
-  if (given !== null) writeFileSync(file, given, { mode: 0o600 })
-  const logs = join(profile, '.local', 'share', 'opencode', 'log')
-  mkdirSync(logs, { recursive: true })
-  if (options.logs) {
-    // A sparse tail fixture exceeds the read budget, and a link must not expose another file's content.
-    writeFileSync(join(logs, 'large.log'), options.tinyLogs ? 'warn' : 'private prompt '.repeat(100_000) + '\nerror token=' + credential)
-    const outside = join(profile, 'outside')
-    mkdirSync(outside)
-    writeFileSync(join(outside, 'outside.log'), 'PRIVATE_SENTINEL')
-    // Junctions do not require symlink privilege on the hosted Windows runners.
-    symlinkSync(outside, join(logs, 'link'), process.platform === 'win32' ? 'junction' : 'dir')
-    if (options.denseLogs) for (let i = 0; i < 300; i++) writeFileSync(join(logs, `entry-${i}.txt`), 'private')
-    else for (let i = 0; i < 12; i++) writeFileSync(join(logs, `extra-${i}.log`), options.tinyLogs ? 'warn' : 'warn '.repeat(10_000))
-  }
-  if (options.linkedLogs) {
-    const outside = join(profile, 'linked-outside')
-    mkdirSync(outside)
-    writeFileSync(join(outside, 'secret.log'), 'error PRIVATE_SENTINEL')
-    rmSync(logs, { recursive: true })
-    symlinkSync(outside, logs, process.platform === 'win32' ? 'junction' : 'dir')
-  }
+  writeFileSync(join(data, 'hook-credential'), `${credential}\n`, { mode: 0o600 })
   const requests: Frame[] = []
   let upgrades = 0
-  const server = createServer()
-  const connections = new Set<import('node:net').Socket>()
-  server.on('connection', socket => { connections.add(socket); socket.on('close', () => connections.delete(socket)) })
+  let sentCredential = false
   const sockets = new WebSocketServer({ noServer: true })
-  server.on('upgrade', (req, socket, head) => {
-    upgrades++
-    if (options.stallUpgrade) return
-    if (options.rejectUpgrade || req.headers['x-harness-local'] !== credential) {
-      socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
-      return
-    }
-    sockets.handleUpgrade(req, socket, head, ws => sockets.emit('connection', ws, req))
+  // The daemon's local WebSocket proves the token back in its 101 over the pipe (localWsServer.ts); a squatter cannot.
+  sockets.on('headers', (headers, req) => {
+    const proof = pipeProofOf(req)
+    if (proof && !options.unproven) headers.push(`${PIPE_PROOF_HEADER}: ${proof}`)
   })
   sockets.on('connection', ws => {
     ws.on('message', raw => {
       const frame = JSON.parse(raw.toString()) as Frame
       requests.push(frame)
-      if (options.unanswered?.includes(frame.type)) return
       if (frame.type === 'machine_select') {
         ws.send(JSON.stringify({ type: 'connected', payload: { machineId: 'fixture-computer' } }))
         return
       }
+      if (options.unanswered?.includes(frame.type)) return
       let reply: Record<string, unknown> = {}
       if (frame.type === 'agent_create') reply = options.mode === 'bind'
         ? { agent: { id: 'fixture-agent', launch: { state: 'ready' } } }
         : { error: options.refusal ?? 'ENGINE_LAUNCH_REFUSED', detail: sentence }
       if (frame.type === 'agents_list') reply = { agents: options.mode === 'bind'
-        ? [{ id: 'fixture-agent', engine: 'opencode', sessionId: options.noSession ? null : 'fixture-session', status: 'running' }]
+        ? [{ id: 'fixture-agent', engine: 'opencode', sessionId: 'fixture-session', status: 'running' }]
         : options.leftover ? [{ id: 'leftover', engine: 'opencode' }] : [] }
-      if (frame.type === 'agents_list' && options.listResult) reply = options.listResult
-      if (frame.type === 'agents_list' && options.malformedList) reply = { agents: 42 }
-      if (frame.type === 'agent_delete') {
-        // This file cannot contribute to a diagnostic read made before the delete.
-        writeFileSync(join(logs, 'deleted.log'), 'error: deletion reached\n')
-        if (options.failDiagnostics) { rmSync(logs, { recursive: true }); writeFileSync(logs, 'not a directory') }
-        if (options.deleteError) reply = { error: 'FIXTURE_DELETE_FAILURE', detail: credential }
-      }
       ws.send(JSON.stringify({ type: `${frame.type}_result`, payload: { requestId: frame.payload.requestId, ...reply } }))
     })
   })
-  let child: ReturnType<typeof spawn> | undefined
+  let trap: Awaited<ReturnType<typeof tcpTrap>> | undefined
+  let served: LocalSocketServer | null = null
+  let child: ChildProcess | undefined
   try {
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-    const address = server.address()
-    if (!address || typeof address === 'string') throw new Error('fixture has no TCP address')
-    if (options.missingSocket) await new Promise<void>(resolve => server.close(() => resolve()))
+    trap = await tcpTrap()
+    if (!options.noDaemon) {
+      served = await listenAsDaemon(data, trap.port)
+      served.server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+        upgrades++
+        sentCredential ||= req.headers['x-harness-local'] !== undefined
+        if (options.rejectUpgrade) {
+          socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+          return
+        }
+        sockets.handleUpgrade(req, socket, head, ws => sockets.emit('connection', ws, req))
+      })
+    }
     const environment = { ...process.env }
     for (const name of Object.keys(environment)) {
       if (['home', 'userprofile', 'port', 'adapter_data_dir'].includes(name.toLowerCase())) delete environment[name]
     }
-    const stall = `data:text/javascript,${encodeURIComponent(
-      "import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; fs.promises.opendir = () => new Promise(() => {}); syncBuiltinESMExports()"
-    )}`
-    // Install the fail-safe before the accelerated test clock; it is independent of the code being tested.
-    const failsafe = `data:text/javascript,${encodeURIComponent("setTimeout(() => process.exit(97), 10000).unref()")}`
-    child = spawn(process.execPath, ['--import', failsafe, ...options.faster ? ['--import', fasterClock(options.faster)] : [],
-      ...options.stallDiagnostics ? ['--import', stall] : [],
+    // From cli/, through its tsx, as the install job runs it: `--import` resolves tsx from the working folder.
+    child = spawn(process.execPath, ['--import', 'tsx', ...options.faster ? ['--import', fasterClock(options.faster)] : [],
       helper, options.mode ?? 'refused', join(profile, 'project')], {
-      env: { ...environment, HOME: profile, USERPROFILE: profile, PORT: String(address.port) },
-      stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      cwd: CLI,
+      env: { ...environment, HOME: profile, USERPROFILE: profile, PORT: String(trap.port) },
+      stdio: ['ignore', 'pipe', 'pipe'],
     })
     let stdout = '', stderr = ''
-    child.stdout!.on('data', chunk => { stdout = (stdout + chunk).slice(0, 128 * 1024) })
-    child.stderr!.on('data', chunk => { stderr = (stderr + chunk).slice(0, 128 * 1024) })
-    const code = await new Promise<number | null>((resolve, reject) => {
-      const clear = () => {
-        clearTimeout(timer)
-        child!.removeListener('error', failed)
-        child!.removeListener('close', closed)
-      }
-      const failed = (error: Error) => { clear(); reject(error) }
-      const closed = (code: number | null) => { clear(); resolve(code) }
-      const timer = setTimeout(() => { clear(); reject(new Error('fixture helper completion timed out')) }, 8_000)
-      child!.once('error', failed)
-      child!.once('close', closed)
-    })
-    const summaryPath = join(profile, 'project', 'opencode-diagnostics.txt')
-    const summary = existsSync(summaryPath) ? readFileSync(summaryPath, 'utf8') : ''
-    return { code, stdout, stderr, requests, upgrades, summary, credentialAfter: existsSync(file) ? readFileSync(file, 'utf8') : null }
+    child.stdout!.on('data', chunk => { stdout += chunk })
+    child.stderr!.on('data', chunk => { stderr += chunk })
+    // A bound only, for tsx's start on the slowest runner (windows-11-arm): a passing run ends on its own.
+    const timer = setTimeout(() => child?.kill(), 60_000)
+    let code: number | null
+    try {
+      code = await new Promise<number | null>((resolve, reject) => {
+        child!.once('error', reject)
+        child!.once('close', resolve)
+      })
+    } finally { clearTimeout(timer) }
+    sentCredential ||= trap.heard.credential
+    return { code, stdout, stderr, requests, upgrades, tcpHeard: trap.heard.connections, sentCredential, data, port: trap.port }
   } finally {
-    const childExited = await stopFixture(child)
+    if (child && child.exitCode === null && child.signalCode === null) child.kill()
     for (const client of sockets.clients) client.terminate()
-    for (const socket of connections) socket.destroy()
-    server.closeAllConnections()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const closed = await Promise.race([
-      Promise.all([
-        new Promise<void>(resolve => sockets.close(() => resolve())),
-        new Promise<void>(resolve => server.close(() => resolve())),
-      ]).then(() => true),
-      new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 2_000) }),
-    ])
-    clearTimeout(timer)
-    if (!childExited || !closed) throw new Error(`fixture teardown unconfirmed; profile preserved at ${profile}`)
+    await new Promise<void>(resolve => sockets.close(() => resolve()))
+    await served?.close()
+    const server = trap?.server
+    if (server) await new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) })
     rmSync(profile, { recursive: true, force: true })
   }
 }
 
-describe('the OpenCode installed-daemon CI helper', { timeout: 20_000 }, () => {
-  it('authenticates with the installed credential and validates refusal before any pane is left', async () => {
+/** What every run must hold: nothing reached the TCP port, and the credential was never sent nor printed. */
+function expectNoTcpNoCredential(out: Awaited<ReturnType<typeof run>>) {
+  expect(out.tcpHeard, 'connections to the TCP port').toBe(0)
+  expect(out.sentCredential, 'an x-harness-local header sent').toBe(false)
+  expect(out.stdout + out.stderr).not.toContain(credential)
+}
+
+describe('the OpenCode installed-daemon CI helper', { timeout: 90_000 }, () => {
+  it('reaches the daemon over its socket or pipe, never the TCP port, and checks the refusal before any pane is left', async () => {
     const out = await run()
     expect(out.code, out.stderr).toBe(0)
     expect(out.stdout).toContain('ok   refused before a pane opened')
@@ -194,34 +188,24 @@ describe('the OpenCode installed-daemon CI helper', { timeout: 20_000 }, () => {
     expect(out.requests[0].payload).toEqual({ machineId: 'fixture-computer', localProtocolVersion: 1 })
     expect(out.requests[1].payload).toMatchObject({ engine: 'opencode', bypassPermission: false })
     expect(out.requests[1].payload).not.toHaveProperty('prompt')
-    expect(out.credentialAfter).toBe(`${credential}\n`)
-    expect(out.stdout + out.stderr).not.toContain(credential)
+    expectNoTcpNoCredential(out)
   })
 
-  it.each([null, 'not-a-valid-credential\n'])('refuses a missing or malformed credential without creating one (%s)', async given => {
-    const out = await run({ credential: given })
-    expect(out.code).toBe(1)
-    expect(out.stderr).toMatch(/valid local credential/i)
-    expect(out.upgrades).toBe(0)
-    expect(out.requests).toEqual([])
-    expect(out.credentialAfter).toBe(given)
-  })
-
-  it('reports a real HTTP 401 response rather than calling the live server absent', async () => {
+  it('reports a real 401 from the daemon', async () => {
     const out = await run({ rejectUpgrade: true })
     expect(out.code).toBe(1)
     expect(out.stderr).toContain('401')
-    expect(out.stderr).not.toContain('no daemon on')
     expect(out.upgrades).toBe(1)
     expect(out.requests).toEqual([])
-    expect(out.stdout + out.stderr).not.toContain(credential)
+    expectNoTcpNoCredential(out)
   })
 
-  it.each([{ refusal: 'OTHER_ERROR' }, { leftover: true }])('still rejects incorrect refusal or a leftover OpenCode pane (%j)', async options => {
+  it.each([{ refusal: 'OTHER_ERROR' }, { leftover: true }])('still rejects an incorrect refusal or a leftover OpenCode pane (%j)', async options => {
     const out = await run(options)
     expect(out.code).toBe(1)
     expect(out.stdout).toContain('FAIL')
     expect(out.requests.map(frame => frame.type)).toEqual(['machine_select', 'agent_create', 'agents_list'])
+    expectNoTcpNoCredential(out)
   })
 
   it('preserves bind mode prompt, session binding and deletion', async () => {
@@ -231,7 +215,7 @@ describe('the OpenCode installed-daemon CI helper', { timeout: 20_000 }, () => {
     expect(out.requests.map(frame => frame.type)).toEqual(['machine_select', 'agent_create', 'agents_list', 'agent_delete'])
     expect(out.requests[1].payload).toMatchObject({ engine: 'opencode', prompt: 'Reply with the single word ok.' })
     expect(out.requests[3].payload).toMatchObject({ agentId: 'fixture-agent' })
-    expect(out.stdout + out.stderr).not.toContain(credential)
+    expectNoTcpNoCredential(out)
   })
 
   // Run 46889845591 (windows-e2e, x64): a starved runner's daemon answered no agents_list, and the helper died on that
@@ -244,124 +228,43 @@ describe('the OpenCode installed-daemon CI helper', { timeout: 20_000 }, () => {
     expect(out.stdout).toContain('--- memory: ')
     expect(out.requests.map(frame => frame.type)).toEqual(['machine_select', 'agent_create', 'agents_list', 'agent_delete'])
     expect(out.requests[3].payload).toMatchObject({ agentId: 'fixture-agent' })
-  })
-})
-
-
-describe('bounded probe failures and cleanup', { timeout: 20_000 }, () => {
-  it.each([
-    { missingSocket: true }, { stallUpgrade: true }, { unanswered: ['machine_select'] },
-    { unanswered: ['agent_create'] },
-  ])('bounds a missing/unanswered socket or request, without guessing an owned id (%j)', async options => {
-    const out = await run({ mode: 'bind', faster: 100, ...options })
-    expect(out.code, out.stderr).toBe(1)
-    expect(out.requests.some(frame => frame.type === 'agent_delete')).toBe(false)
-    expect(out.stdout + out.stderr).not.toContain(credential)
+    expectNoTcpNoCredential(out)
   })
 
-  it('deletes before reading diagnostics; no raw prompts or credentials are printed', async () => {
-    const out = await run({ mode: 'bind', unanswered: ['agents_list'], faster: 100 })
+  // A daemon that is down must not be waited out on the 15 s open timer, nor looked for on the TCP port.
+  it('with no daemon there, ends at once with the reason', async () => {
+    const out = await run({ noDaemon: true })
     expect(out.code).toBe(1)
-    expect(out.stdout.indexOf('deleted fixture-agent')).toBeLessThan(out.stdout.indexOf('--- memory:'))
-    expect(out.stdout).toContain('error=1')
-    expect(out.stdout + out.stderr).not.toContain('deletion reached')
-  })
-
-  it.each([false, true])('makes delete failure nonzero and preserves any bind failure (%s)', async noSession => {
-    const out = await run({ mode: 'bind', deleteError: true, noSession, faster: 100 })
-    expect(out.code).toBe(1)
-    expect(out.stdout).toContain('not deleted fixture-agent')
-    if (noSession) expect(out.stdout).toContain('not bound')
-    expect(out.stdout + out.stderr).not.toContain(credential)
-    expect(out.requests.filter(frame => frame.type === 'agent_delete')).toHaveLength(1)
-  })
-
-  it('bounds an unanswered delete and leaves the primary failure visible', async () => {
-    const out = await run({ mode: 'bind', unanswered: ['agents_list', 'agent_delete'], faster: 100 })
-    expect(out.code).toBe(1)
-    expect(out.stdout).toContain('not bound')
-    expect(out.stdout).toContain('not deleted fixture-agent')
-  })
-
-  it('limits directory entries and log bytes without following links or printing content', async () => {
-    const out = await run({ mode: 'bind', unanswered: ['agents_list'], logs: true, denseLogs: true, faster: 100 })
-    expect(out.code).toBe(1)
-    expect(out.requests.at(-1)?.type).toBe('agent_delete')
-    expect(out.stdout.length).toBeLessThan(10_000)
-    expect(out.stdout).toMatch(/diagnostics: entries=\d+ files=\d+ bytes=\d+/)
-    const [, entries, files, bytes] = out.stdout.match(/diagnostics: entries=(\d+) files=(\d+) bytes=(\d+)/)!
-    expect(Number(entries)).toBeGreaterThan(0)
-    expect(Number(entries)).toBeLessThanOrEqual(256)
-    expect(Number(files)).toBeLessThanOrEqual(8)
-    expect(Number(bytes)).toBeLessThanOrEqual(65536)
-    for (const secret of [credential, 'PRIVATE_SENTINEL', 'private prompt']) expect(out.stdout + out.stderr).not.toContain(secret)
-  })
-
-  it('keeps cleanup and the primary failure when diagnostics cannot read their directory', async () => {
-    const out = await run({ mode: 'bind', unanswered: ['agents_list'], failDiagnostics: true, faster: 100 })
-    expect(out.code).toBe(1)
-    expect(out.stdout).toContain('deleted fixture-agent')
-    expect(out.stdout).toContain('not bound')
-  })
-
-  it.each([false, true])('uses the same bounded collector for workflow artifacts, with no daemon or raw content (%s)', async tinyLogs => {
-    const out = await run({ mode: 'logs', logs: true, tinyLogs })
-    expect(out.code, out.stderr).toBe(0)
-    expect(out.requests).toEqual([])
-    expect(out.upgrades).toBe(0)
-    if (tinyLogs) expect(out.summary).toContain('files=8')
+    expect(out.stderr).not.toContain('did not open within')
+    if (windows) expect(out.stderr).toContain(NOT_RUNNING)
     else {
-      expect(out.summary).toContain('bytes=65536')
-      expect(out.summary).toContain('tail=16384')
+      expect(out.stderr).toContain('ENOENT')
+      expect(out.stderr).toContain(join(out.data, localSocketName(out.port)))
     }
-    expect(out.summary.length).toBeLessThan(10_000)
-    for (const secret of [credential, 'PRIVATE_SENTINEL', 'private prompt', 'outside.log', 'large.log']) {
-      expect(out.summary + out.stdout + out.stderr).not.toContain(secret)
-    }
+    expectNoTcpNoCredential(out)
   })
 
-  it('returns within the diagnostic time budget when directory I/O never answers, after deleting', async () => {
-    const out = await run({ mode: 'bind', unanswered: ['agents_list'], stallDiagnostics: true, faster: 100 })
+  // Whatever took the pipe's name after the daemon died can accept the upgrade; it cannot prove the token back.
+  it.runIf(windows)('sends nothing to a pipe that answers without the daemon\'s proof', async () => {
+    const out = await run({ unproven: true })
     expect(out.code).toBe(1)
-    expect(out.stdout).toContain('deleted fixture-agent')
-    expect(out.stdout).toContain('diagnostics: entries=0 files=0 bytes=0')
-    expect(out.requests.filter(frame => frame.type === 'agent_delete')).toHaveLength(1)
+    expect(out.stderr).toContain('closed before the connection was established')
+    expect(out.requests).toEqual([])
+    expectNoTcpNoCredential(out)
   })
 
-
-  it('rejects a junction or symlink at the log root without reading outside it', async () => {
-    const out = await run({ mode: 'logs', linkedLogs: true })
-    expect(out.code).toBe(0)
-    expect(out.summary).toContain('files=0 bytes=0')
-    expect(out.summary).not.toContain('PRIVATE_SENTINEL')
+  it('the install job runs it through tsx from cli/', () => {
+    // Each step to the next line indented less than its keys; `\r?` for a CRLF checkout. Through bounded.ps1
+    // (windowsCiChecks.spec.ts says why).
+    const steps = windowsYml.match(/^ {6}- name: OpenCode[^\n]*\n(?: {8}[^\n]*\n)+/gm) ?? []
+    expect(steps.map(step => /-FilePath \(Get-Command node\)\.Source -ArgumentList '--import', 'tsx', 'scripts\/windows-ci\/opencode\.mts', '(\w+)', "\$env:RUNNER_TEMP\\oc-proj"(?: -AlsoEnd [^\n]*)?\r?$/m.exec(step)?.[1]))
+      .toEqual(['bind', 'refused'])
+    for (const step of steps) expect(step).toMatch(/^ {8}working-directory: cli\r?$/m)
+    expect(windowsYml).not.toContain('opencode.mjs')
   })
 
-  it('still deletes the returned id when an unexpected list result throws', async () => {
-    const out = await run({ mode: 'bind', malformedList: true })
-    expect(out.code).toBe(1)
-    expect(out.requests.at(-1)?.type).toBe('agent_delete')
-    expect(out.stdout).toContain('deleted fixture-agent')
-  })
-
-})
-
-
-describe('the required ARM refusal list check', () => {
-  it.each([{ error: 'FIXTURE_LIST_FAILURE', detail: credential }, {}, { agents: null }, { agents: 42 }])(
-    'fails closed on an error, missing or non-array list (%j)', async listResult => {
-      const out = await run({ mode: 'refused', listResult })
-      expect(out.code).toBe(1)
-      expect(out.stdout).toContain('FAIL could not verify the OpenCode harness list')
-      expect(out.stdout).not.toContain('ok   refused')
-      expect(out.stdout + out.stderr).not.toContain(credential)
-    })
-
-  it.each([
-    { agents: [], code: 0 },
-    { agents: [{ id: 'leftover', engine: 'opencode' }], code: 1 },
-  ])('accepts an empty list but fails for a leftover ($code)', async ({ agents, code }) => {
-    const out = await run({ mode: 'refused', listResult: { agents } })
-    expect(out.code).toBe(code)
-    expect(out.stdout).toContain(code ? 'FAIL the refusal left' : 'ok   refused')
+  // The helper runs on the Windows runners, so this spec is its evidence there too.
+  it('runs on the Windows runners', () => {
+    expect(windowsRunnerSpecs()).toContain('src/scripts/opencodeCi.spec.ts')
   })
 })

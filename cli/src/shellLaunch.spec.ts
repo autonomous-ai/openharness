@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { routedInvocation, shellLaunch } from './shellLaunch.js'
+import { routedInvocation, SHELL_LAUNCH_NOT_ON_WINDOWS, shellLaunch } from './shellLaunch.js'
 import { ENGINE_CLI_COMMANDS, PROCESS_ENGINES } from './lib/engineBin.js'
 import { engineInstallRecipe } from './lib/engineInstall.js'
 import { readFileSync } from 'node:fs'
@@ -96,5 +96,15 @@ describe('shell model launch', () => {
       expect(helpers).toContain(`function ${ENGINE_CLI_COMMANDS[engine]} { _hn_agent ${engine} "$@"; }`)
     }
     expect(helpers).not.toContain('function agent ')
+  })
+  // /bin/sh on Windows names a file on the current drive (#5070): nothing is run there.
+  it('refuses on Windows before it resolves or runs anything', async () => {
+    const resolve = vi.fn(), run = vi.fn(), error = vi.fn()
+    expect(await shellLaunch(['codex', '--native', '--'], { resolve, run, error }, 'win32')).toBe(1)
+    expect(await shellLaunch(['codex', 'test', 'model', '--'], { resolve, run, error }, 'win32')).toBe(1)
+    expect(error.mock.calls).toEqual([[SHELL_LAUNCH_NOT_ON_WINDOWS], [SHELL_LAUNCH_NOT_ON_WINDOWS]])
+    expect(SHELL_LAUNCH_NOT_ON_WINDOWS).toBe('harness shell-launch is not available on Windows.')
+    expect(resolve).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
   })
 })

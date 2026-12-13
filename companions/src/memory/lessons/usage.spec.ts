@@ -5,13 +5,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ARCHIVE_AFTER_MS, CURATE_EVERY_MS, LessonCurator, STALE_AFTER_MS } from './curate.js'
 import { LessonStore, type LessonRecord } from './store.js'
 import { projectHash, type Lesson, type Signal } from './types.js'
 import { LessonUsage, USAGE_GAP_MS, lessonReads } from './usage.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 const DAY = 24 * 60 * 60_000
 let dir: string
@@ -25,7 +26,7 @@ beforeEach(() => {
   store = new LessonStore({ root: join(dir, 'lessons'), now: () => clock, newId: () => `c0${(++n).toString(16).padStart(4, '0')}`, env: { PATH: process.env.PATH } })
   usage = new LessonUsage({ store, now: () => clock })
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => removeRootSync(dir))
 
 const ws = '/work/api'
 const signal = (key: string, project: string | null = projectHash(ws)): Signal => ({

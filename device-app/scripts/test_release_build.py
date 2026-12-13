@@ -567,17 +567,23 @@ class ReleaseSetupTests(Fakes):
     def setUp(self):
         super().setUp()
         bin_dir = self.root / "bin"
+        # sudo as it runs a command: the environment reset but PATH, and any NAME=value before the command set for it.
         for name, body in (("rustup", RECORD), ("npm", RECORD), ("brew", RECORD), ("apt-get", RECORD),
                            ("pwsh", RECORD), ("curl", CURL), ("sha256sum", SHA256SUM),
-                           ("sudo", '#!/bin/sh\nexec "$@"\n'),
+                           ("sudo", '#!/bin/sh\nexec env -i PATH="$PATH" "$@"\n'),
                            ("cygpath", '#!/bin/sh\nfor last; do :; done\necho "$last"\n')):
             (bin_dir / name).write_text(body)
             (bin_dir / name).chmod(0o755)
         (self.root / "device-app" / "ui").mkdir()
-        # PR CI's apt installer, at the repository's root: one line of its arguments a run.
+        # PR CI's apt installer, at the repository's root: one line of its arguments a run, and one of the runner it
+        # was told it runs on.
         self.apt_install_log = self.root / "apt-install.log"
+        self.apt_install_runners = self.root / "apt-install-runners.log"
         (self.root / "scripts").mkdir()
-        (self.root / "scripts" / "apt-install.sh").write_text(f'echo "$*" >>"{self.apt_install_log}"\n')
+        (self.root / "scripts" / "apt-install.sh").write_text(
+            f'echo "$*" >>"{self.apt_install_log}"\n'
+            f'echo "${{RUNNER_ENVIRONMENT-unset}}" >>"{self.apt_install_runners}"\n'
+        )
         self.setup_log, self.github_path = self.root / "setup.jsonl", self.root / "github-path"
         self.runner_temp = self.root / "runner-temp"
         self.runner_temp.mkdir()
@@ -629,6 +635,13 @@ class ReleaseSetupTests(Fakes):
         self.assertEqual(self.apt_installs(),
                          ["libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev file"])
         self.assertEqual(self.calls("apt-get"), [])
+
+    def test_the_apt_installer_is_told_it_runs_on_a_github_hosted_runner_through_sudo(self):
+        # sudo resets the environment, and apt-install.sh drops the runner's Microsoft source only when told (#5286).
+        result = self.setup(LINUX_X64, LINUX_MINISIGN[1], RUNNER_ENVIRONMENT="github-hosted")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runners = self.apt_install_runners.read_text().splitlines() if self.apt_install_runners.exists() else []
+        self.assertEqual(runners, ["github-hosted"])
 
     def test_macos_installs_minisign_with_brew(self):
         result = self.setup(MACOS, "0" * 64)

@@ -252,6 +252,9 @@ describe('the other engines\' live streams, in their worker', () => {
   /** One session's streams over the real tailer: opened by token, and read to where its transcript is now. */
   const tailing = (engine: string, path: string | null) => {
     const watcher = new Watcher()
+    // Read by its drains alone. A watch of a folder (a transcript not there yet, or a folder at its path) is an FSEvents
+    // stream on macOS, and closing one holds the thread until fseventsd answers: past this case's 30 s on a loaded Mac.
+    vi.spyOn(watcher, 'start').mockImplementation(() => {})
     const streams = createOtherStreams({ watcher, load: (async () => code) as never, log: vi.fn(), dataDir: '/no/such/data' })
     const requests = otherStreamRequests({ streams })
     const ask = async (type: string, payload: Record<string, unknown>) => await requests[type]({ version: STREAM_VERSION, ...payload }, { owner: true, local: true }) as Record<string, any>

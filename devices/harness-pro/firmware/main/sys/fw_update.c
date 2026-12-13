@@ -42,6 +42,9 @@ static char                   s_sha_hex[65];
 static char                   s_version[32];
 // Set by fw_mark_valid when this boot was a fresh install (PENDING_VERIFY); read by fw_was_updated.
 static bool                   s_updated;
+// fw_update_unconfirmed's answer: the running image's state, read once; fw_mark_valid's confirm makes it VALID.
+enum { FW_IMAGE_UNREAD, FW_IMAGE_UNCONFIRMED, FW_IMAGE_VALID };
+static atomic_int             s_image;
 
 // The hooks (fw_update_send_*, fw_update_ui_*) have no default here: pro_cable.c and pro_app.c define them, so a
 // missing or renamed one fails the link instead of silently doing nothing. The host test records its own.
@@ -96,8 +99,22 @@ void fw_mark_valid(void)
         return;
     }
     s_updated = true;
+    atomic_store(&s_image, FW_IMAGE_VALID);
     const esp_app_desc_t *me = esp_app_get_description();
     ESP_LOGW(TAG, "image confirmed (%s): rollback cancelled", me ? me->version : "?");
+}
+
+bool fw_update_unconfirmed(void)
+{
+    int image = atomic_load(&s_image);
+    if (image == FW_IMAGE_UNREAD) {
+        const esp_partition_t *run = esp_ota_get_running_partition();
+        esp_ota_img_states_t st;
+        const bool pending = run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
+        const int read = pending ? FW_IMAGE_UNCONFIRMED : FW_IMAGE_VALID;
+        if (atomic_compare_exchange_strong(&s_image, &image, read)) image = read;   // else fw_mark_valid's answer stands
+    }
+    return image == FW_IMAGE_UNCONFIRMED;
 }
 
 // ---- when a fresh image is confirmed ---------------------------------------------------------------------------
@@ -142,6 +159,7 @@ void fw_no_frame(void)
 void fw_confirm_test_reset(void)
 {
     atomic_store(&s_painted, false); atomic_store(&s_session_since, 0); atomic_store(&s_confirmed, false);
+    atomic_store(&s_image, FW_IMAGE_UNREAD);
 }
 #endif
 

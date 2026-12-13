@@ -1,0 +1,22 @@
+--- a/src/age.js
++++ b/src/age.js
+@@ -1,9 +1,17 @@
+ 'use strict'
+
++// docs/register-notes.md: each unit as the clerks abbreviated it.
++const UNITS = [[/^(yrs?|years?)$/, 'years'], [/^(mos?|months?)$/, 'months'], [/^(wks?|weeks?)$/, 'weeks'], [/^days?$/, 'days']]
++
+ /** An age as the register gives it (docs/register-notes.md): its number and unit, or null when it gives none. */
+ function parseAge(text) {
+-  const value = parseInt(String(text ?? '').trim(), 10)
+-  return Number.isNaN(value) ? null : { value, unit: 'years' }
++  const m = /^(\d+)\s*([A-Za-z]*)\.?$/.exec(String(text ?? '').trim())
++  if (!m) return null
++  const value = Number(m[1])
++  // A bare number is a grown person's age in years.
++  if (m[2] === '') return { value, unit: 'years' }
++  const unit = UNITS.find(([pattern]) => pattern.test(m[2].toLowerCase()))
++  return unit ? { value, unit: unit[1] } : null
+ }
+
+ /** An age in the index's words: `73 years`, `1 day`, blank for none. */

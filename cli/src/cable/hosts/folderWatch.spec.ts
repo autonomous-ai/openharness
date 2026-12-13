@@ -6,10 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PathToWatchDeps } from '../../lib/pathToWatch.js'
 import { watchNearest } from './folderWatch.js'
 
-// Each watch as it is, unless a spec puts fakes in its place.
+// No case reaches the real watch: each puts fakes in its place (fakeWatches()). watchNearest swallows what fs.watch
+// throws, so afterEach names a case that reached it.
+const realWatch = vi.hoisted(() => new Error('a spec reached the real fs.watch: use fakeWatches()'))
 vi.mock('node:fs', async (real) => {
   const fs = await real<typeof import('node:fs')>()
-  return { ...fs, watch: vi.fn(fs.watch) }
+  return { ...fs, watch: vi.fn(() => { throw realWatch }) }
 })
 /** This computer, unless a case says Windows. */
 const toWatch = vi.hoisted(() => ({ deps: undefined as PathToWatchDeps | undefined }))
@@ -20,7 +22,8 @@ vi.mock('../../lib/pathToWatch.js', async (importOriginal) => {
 
 afterEach(() => {
   toWatch.deps = undefined
-  // The real watch again (vitest's mockReset goes back to the function vi.fn was given).
+  expect(vi.mocked(watch).mock.results.map((result) => result.value)).not.toContain(realWatch)
+  // The throwing watch again (vitest's mockReset goes back to the function vi.fn was given).
   vi.mocked(watch).mockReset()
   vi.useRealTimers()
 })
@@ -363,18 +366,17 @@ describe('one watch on the nearest existing folder', () => {
     }
   })
 
-  it('a change in the folder it holds is told by name, on the real watch', async () => {
+  // On a fake watch, as every case here: real FSEvents can stay silent for tens of seconds on a busy Mac, and this spec
+  // is in the core's test:core gate.
+  it('a change in the folder it holds is told by the name of the file written', () => {
+    const watches = fakeWatches()
     const t = folder()
     const names: string[] = []
     const stop = watchNearest([t], (file) => { if (file !== undefined) names.push(file) })
     try {
-      // The stream starts after fs.watch returns and tells a change made before to no watch: the change is made again,
-      // under a new name each time, until one is told.
-      let tries = 0
-      await vi.waitFor(() => {
-        writeFileSync(join(t, `f-${tries++}`), '')
-        expect(names.some((name) => /^f-\d+$/.test(name))).toBe(true)
-      }, { timeout: 25_000, interval: 100 })
+      writeFileSync(join(t, 'f-0'), '')
+      watches.on(t).tell('f-0')
+      expect(names).toEqual(['f-0'])
     } finally {
       stop()
     }

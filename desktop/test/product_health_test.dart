@@ -662,6 +662,28 @@ void main() {
     });
   });
 
+  test('the Layout palette\'s choice counts its name alone, once a CLI '
+      'forwards it, at 11', () async {
+    await usage.flush();
+    usage.layoutChosen(LayoutChoice.list);
+    usage.layoutChosen(LayoutChoice.grid);
+    usage.proxyVocabulary = 10;
+    await usage.flush();
+    expect(
+      totals().keys.where((k) => k.startsWith('ui_desktop_layout_')),
+      isEmpty,
+    );
+    usage.proxyVocabulary = 11;
+    usage.layoutChosen(LayoutChoice.list);
+    await usage.flush();
+    expect(totals()['ui_desktop_layout_chosen_list'], 2);
+    expect(totals()['ui_desktop_layout_chosen_grid'], 1);
+    expect(
+      totals().keys.where((k) => k.startsWith('ui_desktop_layout_')).toSet(),
+      {'ui_desktop_layout_chosen_list', 'ui_desktop_layout_chosen_grid'},
+    );
+  });
+
   group('Add Phone', () {
     test(
       'returning flow, every skip and pairing way wait for vocabulary 6',

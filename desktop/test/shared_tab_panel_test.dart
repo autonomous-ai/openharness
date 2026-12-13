@@ -339,7 +339,7 @@ void main() {
     expect(find.text('claude · ma · working · api/main'), findsOneWidget);
   });
 
-  testWidgets('the owner\'s computer has Invite, Revoke, Make Leader, Remove and Remove member', (tester) async {
+  testWidgets('the owner\'s computer has Invite, Revoke, Remove and Remove member', (tester) async {
     await mount(
       tester,
       shares: _shares(
@@ -359,10 +359,6 @@ void main() {
     // Remove, which the sharing computer refuses (OWNER_PANE; final review of
     // 1c, I2). A member's harness keeps its Remove.
     expect(find.byKey(const ValueKey('people-remove:m/b1')), findsNothing);
-    expect(find.byKey(const ValueKey('people-leader:m/b1')), findsNothing);
-    // Make Leader is the tab's setting (`setTabLeader`), offered only where
-    // the app says so; this tab is not on the desk, so nothing here.
-    expect(find.byKey(const ValueKey('people-leader:mc/c1')), findsNothing);
     // Remove and Remove member ask first; Cancel sends nothing.
     await tester.tap(find.byKey(const ValueKey('people-remove:mc/c1')));
     await settle(tester);
@@ -413,7 +409,6 @@ void main() {
     );
     expect(find.byKey(const ValueKey('people-invite')), findsNothing);
     expect(find.byKey(const ValueKey('people-revoke:inv1')), findsNothing);
-    expect(find.byKey(const ValueKey('people-leader:mc/c1')), findsNothing);
     expect(find.byKey(const ValueKey('people-remove:mc/c1')), findsNothing);
     expect(find.byKey(const ValueKey('people-remove-member:carol')), findsNothing);
     expect(

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { fixtureStore } from '../testing/fixtureStore.js'
 import { KIB, MIB, pageReads, withinBudget } from '../testing/storePages.js'
 import type { RegisteredSession } from './registry.js'
 import { builtinSqlite, closeSqliteHandles, type DatabaseLike } from './sqliteBuiltin.js'
@@ -103,10 +104,8 @@ it('closes an OpenClaw session the Gateway never wrote with no checkpoint, and r
   expect(readdirSync(directory)).toEqual([])
   const path = join(root, 'agents', 'main', 'agent', 'openclaw-agent.sqlite')
   mkdirSync(dirname(path), { recursive: true })
-  const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as any
-  const database = new DatabaseSync(path)
+  const database = fixtureStore(path, readFileSync(join(import.meta.dirname, '..', 'engines', 'openclaw', '__fixtures__', 'schema.sql'), 'utf8'))
   databases.push(database)
-  database.exec(readFileSync(join(import.meta.dirname, '..', 'engines', 'openclaw', '__fixtures__', 'schema.sql'), 'utf8'))
   await save()
   expect(readdirSync(directory)).toEqual([])
   databases.pop()!.close()
@@ -126,10 +125,11 @@ withBuiltin('a conversation larger than the row cap', () => {
     directory = join(root, 'backups')
     mkdirSync(directory, { mode: 0o700 })
   })
-  /** A new store in WAL, as the engines' stores are: a reader in the middle of a large page must not lock the writer. */
-  const writer = (path: string): DatabaseLike => {
+  /** A new store from `sql`, then in WAL, as the engines' stores are: a reader in the middle of a large page must not lock
+   *  the writer. */
+  const writer = (path: string, ...sql: string[]): DatabaseLike => {
     mkdirSync(dirname(path), { recursive: true })
-    const database = new (builtinSqlite()!)(path, { readOnly: false })
+    const database = fixtureStore(path, ...sql)
     databases.push(database)
     database.exec('PRAGMA journal_mode = WAL')
     return database
@@ -181,10 +181,8 @@ withBuiltin('a conversation larger than the row cap', () => {
   })
 
   it('backs up an OpenClaw conversation larger than the row cap, a compressed row as hex and sized as hex', async () => {
-    const database = writer(join(root, 'agents', 'main', 'agent', 'openclaw-agent.sqlite'))
     const fixture = (name: string): string => readFileSync(join(import.meta.dirname, '..', 'engines', 'openclaw', '__fixtures__', `${name}.sql`), 'utf8')
-    database.exec(fixture('schema'))
-    database.exec(fixture('plain'))
+    const database = writer(join(root, 'agents', 'main', 'agent', 'openclaw-agent.sqlite'), fixture('schema'), fixture('plain'))
     const window = String((database.prepare("SELECT current_session_id AS id FROM session_nodes WHERE session_key = 'agent:main:plain'").all()[0] as { id: string }).id)
     const plain = database.prepare('INSERT INTO transcript_events (session_id, seq, event_json, created_at) VALUES (?, ?, ?, ?)')
     for (let seq = 8; seq < 88; seq++) plain.all(window, seq, 'x'.repeat(500 * KIB), seq)

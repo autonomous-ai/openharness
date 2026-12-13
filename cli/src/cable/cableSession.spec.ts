@@ -20,6 +20,7 @@ import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
 import type { NeedRow } from './needs.js'
 import type { ReplyPin } from './notices.js'
+import type { RecentItem } from './recents.js'
 import { NO_ACCESS, NO_ACCESS_YET, PortAccessError } from './portAccess.js'
 import type { PetStore } from './pets/store.js'
 import { DIAL_BRINGS_MS, FRONT_SETTLE_MS } from './hosts/appFilter.js'
@@ -32,9 +33,12 @@ import { HostRegistry } from './hosts/registry.js'
 import type { PtyProcess } from './hosts/scannedApp.js'
 import { createTmuxAdapter, createTmuxOuter, OUTER_EVERY_MS } from './hosts/tmux.js'
 import type { AppEntry, AppList, AppPick, HostAgent, HostSource, Nest } from './hosts/types.js'
+import { deriveLongRecap } from '../lib/deviceRecap.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
+import { FULL_TEXT_MAX_BYTES, maskFullText, maskRecapText } from '../lib/recapMask.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { ringOn } from '../testing/dialRing.js'
+import { jsonTokens } from '../testing/jsonTokens.js'
 
 // The voice router as it runs, watched: what it weighs, and the ranking it asks of the backend, leave this computer.
 const router = vi.hoisted(() => ({ routed: [] as unknown[], ranked: [] as unknown[] }))
@@ -198,6 +202,9 @@ const settle = () => new Promise((r) => setTimeout(r, 0))
  *  tick waits a whole one. vi.waitFor's default second raced that tick, and lost under load (a full unit run
  *  with 12 busy loops, load 93). Several ticks' room. */
 const NEXT_TICKS = { timeout: 5_000 }
+
+/** The dial each send names, told later what came of words held for a busy agent outside a pane (#5177). */
+const TELL = expect.objectContaining({ device: expect.stringMatching(/^dial-\d+$/), say: expect.any(Function) })
 
 describe('cable session', () => {
   const companionSettings = {
@@ -888,7 +895,7 @@ describe('cable session', () => {
       for (const frame of heardClip()) port.pcm(frame)
       port.say({ t: 'voice.end' })
       await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledOnce())
-      expect(host.sendTurn).toHaveBeenCalledWith('a2', 'Explain this.\n\nContext I selected from this agent\'s terminal:\n>   first line\n> second line')
+      expect(host.sendTurn).toHaveBeenCalledWith('a2', 'Explain this.\n\nContext I selected from this agent\'s terminal:\n>   first line\n> second line', undefined, TELL)
       expect(port.sent.find(x => x.t === 'voice.transcript')).toMatchObject({ text: 'Explain this.', uploadId: 'quoted' })
     } finally { await session.stop() }
   })
@@ -1062,6 +1069,53 @@ describe('cable session', () => {
     await session.stop()
   })
 
+  it('readSettings keeps screen pets and inbox and drops any other value', async () => {
+    const seen: any[] = []
+    const { session, port } = await connect(makeHost({ onDialStatus: (s) => seen.push(s) }))
+    const base = {
+      brightness: 80, character: 0, face: 720, muted: false, quiet: false, straightTitle: false,
+      focusFace: false, scrollReversed: false, round: false, voiceLang: 'en',
+    }
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', board: 'pro', proto: 3, settings: { ...base, screen: 'inbox' } })
+    await vi.waitFor(() => expect(seen.at(-1)?.settings?.screen).toBe('inbox'))
+    port.say({ t: 'settings.state', ok: true, settings: { ...base, brightness: 20, screen: 'pets' } })
+    await vi.waitFor(() => expect(seen.at(-1).settings.brightness).toBe(20))
+    expect(seen.at(-1).settings.screen).toBe('pets')
+    port.say({ t: 'settings.state', ok: true, settings: { ...base, brightness: 10, screen: 'focus' } })
+    await vi.waitFor(() => expect(seen.at(-1).settings.brightness).toBe(10))
+    expect(seen.at(-1).settings).not.toHaveProperty('screen')
+    await session.stop()
+  })
+
+  it('a screen write to a device that reported none is refused', async () => {
+    const lines: string[] = []
+    const { session, port } = await connect(makeHost({ log: (line) => lines.push(line) }))
+    const base = {
+      brightness: 80, character: 0, face: 720, muted: false, quiet: false, straightTitle: false,
+      focusFace: false, scrollReversed: false, round: false, voiceLang: 'en', uiSkin: 'classic',
+    }
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', board: 'pro', proto: 3, settings: base })
+    await settle()
+    const before = port.sent.length
+    expect(await session.setSettings({ screen: 'inbox' })).toBe(false)
+    expect(port.sent.length).toBe(before)
+    expect(lines.filter((line) => line.includes('screen'))).toEqual(['cable: screen write refused · not reported'])
+    await session.stop()
+  })
+
+  it('a screen write to a device that reported screen goes as settings.set', async () => {
+    const { session, port } = await connect(makeHost({}))
+    const base = {
+      brightness: 80, character: 0, face: 720, muted: false, quiet: false, straightTitle: false,
+      focusFace: false, scrollReversed: false, round: false, voiceLang: 'en',
+    }
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', board: 'pro', proto: 3, settings: { ...base, screen: 'pets' } })
+    await settle()
+    expect(await session.setSettings({ screen: 'inbox' })).toBe(true)
+    expect(port.sent.at(-1)).toEqual({ t: 'settings.set', screen: 'inbox' })
+    await session.stop()
+  })
+
   it('answers a repeat hello WITHOUT re-pushing the list', async () => {
     const { session, port } = await connect()
     port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
@@ -1166,8 +1220,54 @@ describe('cable session', () => {
     await settle()
     port.say({ t: 'turn.send', agentId: 'a2', text: 'flash it' })
     await settle()
-    expect(host.sendTurn).toHaveBeenCalledWith('a2', 'flash it')
+    expect(host.sendTurn).toHaveBeenCalledWith('a2', 'flash it', undefined, TELL)
     await session.stop()
+  })
+
+  // Words held for a busy agent outside a pane (#5177): the host tells this dial later, by its toast, and each dial is a
+  // device of its own for its share of them.
+  it('names itself to a turn it sends, and is told later by its toast', async () => {
+    const host = makeHost()
+    const { session, port } = await connect(host)
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+    await settle()
+    port.say({ t: 'turn.send', agentId: 'a2', text: 'flash it' })
+    await settle()
+    const tell = vi.mocked(host.sendTurn).mock.calls[0][3]!
+    const other = await connect(makeHost())
+    expect(tell.device).not.toBe((other.session as unknown as { tell: { device: string } }).tell.device)
+    port.sent.length = 0
+    tell.say('Sent to api.')
+    await settle()
+    expect(port.sent).toEqual([expect.objectContaining({ t: 'toast', text: 'Sent to api.' })])
+    await other.session.stop()
+    await session.stop()
+  })
+
+  // Told later, by no one awaited: a toast whose write and close both fail is no unhandled rejection, which ends the
+  // devices process (lib/log.ts exitOnFatal).
+  it('a toast told later that fails is no unhandled rejection', async () => {
+    const host = makeHost()
+    const { session, port } = await connect(host)
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+    await settle()
+    port.say({ t: 'turn.send', agentId: 'a2', text: 'flash it' })
+    await settle()
+    const tell = vi.mocked(host.sendTurn).mock.calls[0][3]!
+    port.write = async () => { throw new Error('the port') }
+    port.close = async () => { throw new Error('the close') }
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      tell.say('Sent to api.')
+      await settle()
+      await settle()
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally {
+      process.off('unhandledRejection', unhandled)
+      port.close = async () => {}
+      await session.stop()
+    }
   })
 
   it('says so when the port is another product\'s, or never speaks at all, and never of a real dial', async () => {
@@ -1439,6 +1539,22 @@ describe('cable session', () => {
     await settle()
     expect(firmwareFor).toHaveBeenCalledWith('0.0.1', 'harness-max')
     expect(port.types().filter((t) => t === 'fw.offer')).toHaveLength(1)
+    await session.stop()
+  })
+
+  it('a max with ota v1 and no harness-max image is offered nothing', async () => {
+    // The guard for the hello's flip: before the first harness-max image is published, firmwareFor finds no
+    // entry, so there is no offer, no transfer and no firmware log line, only the greeting.
+    const lines: string[] = []
+    const firmwareFor = vi.fn(async (_v: string, _k: string) => null)
+    const { session, port } = await connect(makeHost({ firmwareFor, log: (l: string) => lines.push(l) }))
+    port.say({ t: 'hello', product: 'harness', fw: '0.1.0', proto: 2, mac: 'aa:bb', hw: 'harness-max', board: 'max', ota: 'v1' })
+    await settle()
+    expect(firmwareFor).toHaveBeenCalledWith('0.1.0', 'harness-max')
+    expect(port.types()).not.toContain('fw.offer')
+    expect((session as unknown as { transfer: unknown }).transfer).toBeNull()
+    expect(lines.filter((l) => l.startsWith('cable: dial aa:bb on fw 0.1.0 proto 2 hw harness-max board max'))).toHaveLength(1)
+    expect(lines.filter((l) => l.includes('offering firmware') || l.includes('no image channel'))).toEqual([])
     await session.stop()
   })
 
@@ -2297,7 +2413,7 @@ describe('cable session', () => {
       await settle()
       expect(port.sent.filter((m) => String(m.t).startsWith('voice.'))).toEqual([])
       port.say({ t: 'voice.end' })
-      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen'))
+      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen', undefined, TELL))
       expect(host.sendTurn).toHaveBeenCalledTimes(1)
       expect(port.sent.filter((m) => String(m.t).startsWith('voice.'))).toEqual([
         expect.objectContaining({ t: 'voice.transcript', uploadId: 'new', agentId: 'a1' }),
@@ -2349,7 +2465,7 @@ describe('cable session', () => {
     await vi.waitFor(() => expect(port.types()).toContain('voice.transcript'))
 
     // The transcript went to the router's pick, and the dial was told which tile to land on.
-    expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen')
+    expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen', undefined, TELL)
     expect(port.sent.at(-1)).toMatchObject({ t: 'voice.transcript', agentId: 'a1', agentName: 'Fix login screen' })
     await session.stop()
   })
@@ -2442,7 +2558,7 @@ describe('cable session', () => {
     await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalled())
 
     // The dial keeps working with the window shut — this is the whole reason the old router stays.
-    expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen')
+    expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen', undefined, TELL)
     await session.stop()
   })
 
@@ -2460,7 +2576,7 @@ describe('cable session', () => {
 
     // Naming a tile IS the decision. Asking a router to confirm it is latency spent to reach the same answer.
     expect(route).not.toHaveBeenCalled()
-    expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen')
+    expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen', undefined, TELL)
     await session.stop()
   })
 
@@ -2485,7 +2601,7 @@ describe('cable session', () => {
       await vi.waitFor(() => expect(transcribe).toHaveBeenCalledOnce())
       finish('one two three four five')
       await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledOnce())
-      expect(host.sendTurn).toHaveBeenCalledWith('a2', 'one two three four five')
+      expect(host.sendTurn).toHaveBeenCalledWith('a2', 'one two three four five', undefined, TELL)
       expect(host.route).not.toHaveBeenCalled()
       expect(port.sent).toContainEqual(expect.objectContaining({ t: 'voice.transcript', agentId: 'a2' }))
     } finally { await session.stop() }
@@ -2542,7 +2658,7 @@ describe('cable session', () => {
         port.pcm(speech.subarray(0, 6_400))
         port.pcm(speech.subarray(6_400))
         port.say({ t: 'voice.end', uploadId: 'u1' })
-        await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith(focused, 'what is on my plate'))
+        await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith(focused, 'what is on my plate', undefined, TELL))
         return calls
       } finally { await session.stop() }
     }
@@ -2551,6 +2667,80 @@ describe('cable session', () => {
     expect(hachi).toHaveLength(1)
     expect(hachi).toEqual(ordinary)
     expect(hachi[0].pcm.equals(speech)).toBe(true)
+  })
+
+  // D21: a Pro (a Talk pick, an agent's room) and a Max name the agent on their own screen, which need not be the one the
+  // window focuses: the window's tab is on a2 throughout.
+  describe('a board that names its agent', () => {
+    // Each measure is matched whole, so none holds an agent's id or name.
+    const OUTSIDE = 'cable: voice outside the ring'
+    async function board(hello: Record<string, unknown>, over: Partial<CableHost> = {}) {
+      const lines: string[] = []
+      const host = makeHost({ appFocus: () => ({ machineId: 'mac-local', agentId: 'a2' }), route: vi.fn(),
+        log: (line) => lines.push(line), ...over })
+      const { session, port } = await connect(host)
+      onTestFinished(() => session.stop())
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...hello })
+      await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+      let turns = 0
+      const say = async (agentId: string, end: Record<string, unknown> = { t: 'voice.end' }) => {
+        const uploadId = `v${++turns}`
+        port.say({ t: 'voice.begin', agentId, uploadId })
+        for (const frame of heardClip()) port.pcm(frame)
+        port.say({ uploadId, ...end })
+        await vi.waitFor(() => expect(port.sent).toContainEqual(expect.objectContaining({ uploadId })))
+        return port.sent.find((m) => m.uploadId === uploadId)!
+      }
+      return { host, port, say, measures: () => lines.filter((line) => line.startsWith(OUTSIDE)) }
+    }
+
+    const named = async (hello: Record<string, unknown>) => {
+      const { host, say, measures } = await board(hello)
+      expect(await say('a1')).toMatchObject({ t: 'voice.transcript', agentId: 'a1', agentName: 'Fix login screen' })
+      expect(host.sendTurn).toHaveBeenCalledOnce()
+      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen', undefined, TELL)
+      // In the ring: no measure.
+      expect(measures()).toEqual([])
+    }
+
+    it.each([['pets'], ['inbox'], [undefined]])("a Pro's voice goes to the agent it names, not the window's focused one (screen %s)",
+      async (screen) => named({ ...PRO, needs: 'v1', ...(screen ? { settings: { screen } } : {}) }))
+
+    it("a Max's voice goes to the agent it names", () => named({ board: 'max', swarms: 'members-v1' }))
+
+    it(`a Pro's voice to an agent outside the ring logs ${OUTSIDE} · sent`, async () => {
+      const { host, say, measures } = await board({ ...PRO, needs: 'v1' })
+      // A Recents pick: an agent the registry knows, on no tile of the ring.
+      expect(await say('r7')).toMatchObject({ t: 'voice.transcript', agentId: 'r7' })
+      expect(host.sendTurn).toHaveBeenCalledWith('r7', 'fix the login screen', undefined, TELL)
+      expect(measures()).toEqual([`${OUTSIDE} · sent`])
+    })
+
+    it(`one to an agent not in the registry is refused as today, and logs ${OUTSIDE} · failed <code>`, async () => {
+      const { say, measures } = await board({ ...PRO, needs: 'v1' }, {
+        sendTurn: vi.fn((id: string) => (id === 'gone' ? { ok: false as const, machine: '', reason: 'unknown agent' } : undefined)),
+      })
+      expect(await say('gone')).toEqual({ t: 'voice.error', uploadId: 'v1',
+        message: 'Could not reach that harness. Check its connection and try again.' })
+      expect(measures()).toEqual([`${OUTSIDE} · failed refused`])
+    })
+
+    it(`one refused when it begins logs ${OUTSIDE} · failed <code> once, whether its voice.end comes or an abort takes it`, async () => {
+      // An Orca agent off the ring, that takes no voice: refused at voice.begin.
+      const { port, say, measures } = await board({ ...PRO, needs: 'v1' },
+        { capsOf: (id) => (id === 'o1' ? 's' : undefined), hostOf: (id) => (id === 'o1' ? 'orca' : undefined) })
+      expect(await say('o1')).toMatchObject({ t: 'voice.error', message: 'This agent is in Orca. Type your reply in Orca.' })
+      port.say({ t: 'voice.begin', agentId: 'o1', uploadId: 'dropped' })
+      port.say({ t: 'voice.abort', uploadId: 'dropped' })
+      await vi.waitFor(() => expect(measures()).toHaveLength(2))
+      expect(measures()).toEqual([`${OUTSIDE} · failed refused`, `${OUTSIDE} · failed refused`])
+    })
+
+    it('a round dial logs no measure, whatever it names', async () => {
+      const { say, measures } = await board({}, { appFocus: undefined })
+      await say('r7')
+      expect(measures()).toEqual([])
+    })
   })
 
   it('logs one line per voice turn: agent, command, language, rate, level, the gate, voice, floor, gain, whether it was sent and transcript length, never the words', async () => {
@@ -2620,6 +2810,167 @@ describe('cable session', () => {
       expect(transcribe).toHaveBeenCalledTimes(2)
       expect(sent()).toEqual(['0', '1', '1'])
     } finally { await session.stop() }
+  })
+
+  // #5173: Diego's 6 s Vietnamese Reply on the Pro, heard by the gate and raised by #4606 (gain=4), came back with no
+  // words, and the dial said "Didn't catch that".
+  describe('an empty transcript of a recording the gate heard', () => {
+    /** 1.5 s: 0.5 s of room, then 1 s of quiet voice the gate hears (±1000, over its 600) and #4606 raises (under 2000). */
+    const quietVoice = () => {
+      const pcm = Buffer.alloc(48_000)
+      for (let i = 0; i < 24_000; i++) pcm.writeInt16LE((i < 8_000 ? 100 : 1000) * (i % 2 ? -1 : 1), i * 2)
+      return pcm
+    }
+    /** One recording to a1, answered in turn by `answers` (then nothing): what the dial was told, and what the
+     *  transcriber was handed. */
+    async function speak(answers: string[], pcm = quietVoice()) {
+      const lines: string[] = []
+      const handed: Buffer[] = []
+      const transcribe = vi.fn(async (audio: Buffer) => { handed.push(Buffer.from(audio)); return answers.shift() ?? '' })
+      const host = makeHost({ log: (line) => lines.push(line), transcribe })
+      const { session, port } = await connect(host)
+      onTestFinished(() => session.stop())
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+      await settle()
+      port.say({ t: 'voice.begin', agentId: 'a1', lang: 'vi', sr: 16000, uploadId: 'reply' })
+      for (let at = 0; at < pcm.length; at += 8_000) port.pcm(pcm.subarray(at, at + 8_000))
+      port.say({ t: 'voice.end', uploadId: 'reply' })
+      await vi.waitFor(() => expect(port.sent.some((m) => m.uploadId === 'reply')).toBe(true))
+      for (let i = 0; i < 5; i++) await settle()
+      return { told: port.sent.filter((m) => m.uploadId === 'reply'), host, pcm, handed, lines, transcribe }
+    }
+
+    it('is transcribed once more, and the words it gives go to the agent once', async () => {
+      const { told, host, transcribe, lines } = await speak(['', 'xin chào'])
+      expect(told).toEqual([expect.objectContaining({ t: 'voice.transcript', text: 'xin chào', agentId: 'a1' })])
+      expect(host.sendTurn).toHaveBeenCalledTimes(1)
+      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'xin chào', undefined, TELL)
+      expect(transcribe).toHaveBeenCalledTimes(2)
+      expect(lines).toContain('cable: voice retry · transcript=8')
+      expect(lines.join('\n')).not.toContain('xin')
+    })
+
+    it('says "Didn\'t catch that" once when the second has no words either', async () => {
+      const { told, host, transcribe, lines } = await speak(['', ''])
+      expect(told).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
+      expect(transcribe).toHaveBeenCalledTimes(2)
+      expect(host.sendTurn).not.toHaveBeenCalled()
+      expect(lines).toContain('cable: voice retry · transcript=0')
+    })
+
+    it('is not transcribed again when the gate heard nothing', async () => {
+      // 1.2 s of silence: long enough to be sent, and nothing in it the gate hears.
+      const { told, transcribe, lines } = await speak(['', 'xin chào'], Buffer.alloc(38_400))
+      expect(told).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
+      expect(transcribe).toHaveBeenCalledTimes(1)
+      expect(lines.filter((l) => l.startsWith('cable: voice retry'))).toEqual([])
+    })
+
+    it('sends the second as the dial recorded it, not raised', async () => {
+      const { handed, pcm } = await speak(['', 'xin chào'])
+      expect(handed).toHaveLength(2)
+      expect(handed[0]!.equals(pcm)).toBe(false)   // the first went up raised
+      expect(handed[1]!.equals(pcm)).toBe(true)
+    })
+
+    /** Recordings to a1 whose transcripts the test answers by hand, call by call: the signal each was handed. */
+    async function byHand() {
+      const lines: string[] = []
+      const calls: Array<{ signal?: AbortSignal; answer(text: string): void }> = []
+      const transcribe = vi.fn((_audio: Buffer, _rate: number, _lang: string, signal?: AbortSignal) =>
+        new Promise<string>((resolve) => { calls.push({ signal, answer: resolve }) }))
+      const host = makeHost({ log: (line) => lines.push(line), transcribe })
+      const { session, port } = await connect(host)
+      onTestFinished(() => session.stop())
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+      await settle()
+      const record = (uploadId: string) => {
+        const pcm = quietVoice()
+        port.say({ t: 'voice.begin', agentId: 'a1', lang: 'vi', sr: 16000, uploadId })
+        for (let at = 0; at < pcm.length; at += 8_000) port.pcm(pcm.subarray(at, at + 8_000))
+        port.say({ t: 'voice.end', uploadId })
+      }
+      /** Runs on until `done`, by setImmediate: a test that fakes setTimeout cannot wait on it. */
+      const until = async (done: () => boolean) => {
+        for (let i = 0; i < 100 && !done(); i++) await new Promise((r) => setImmediate(r))
+        expect(done()).toBe(true)
+      }
+      const told = (uploadId: string) => port.sent.filter((m) => m.uploadId === uploadId)
+      /** Lets whatever a late answer would start run, by setImmediate too. */
+      const drained = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)) }
+      return { host, port, lines, calls, record, until, told, drained }
+    }
+
+    // The dial waits 65 s from Done for the answer: the second has until 55 s, so the words it finds still have time to
+    // reach their agent and the dial to hear it.
+    it('is not sent again once 55 s have gone by since Done', async () => {
+      const { host, lines, calls, record, until, told } = await byHand()
+      vi.useFakeTimers({ toFake: ['performance'] })
+      onTestFinished(() => { vi.useRealTimers() })
+      record('reply')
+      await until(() => calls.length === 1)
+      vi.advanceTimersByTime(55_000)
+      calls[0]!.answer('')
+      await until(() => told('reply').length === 1)
+      expect(told('reply')).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
+      expect(calls).toHaveLength(1)
+      expect(lines.filter((l) => l.startsWith('cable: voice retry'))).toEqual([])
+      expect(host.sendTurn).not.toHaveBeenCalled()
+    })
+
+    it('is cut at 55 s since Done: no words, and the log says it timed out', async () => {
+      const { host, lines, calls, record, until, told, drained } = await byHand()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      onTestFinished(() => { vi.useRealTimers() })
+      record('reply')
+      await until(() => calls.length === 1)
+      await vi.advanceTimersByTimeAsync(50_000)
+      calls[0]!.answer('')
+      await until(() => calls.length === 2)
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect(calls[1]!.signal?.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(calls[1]!.signal?.aborted).toBe(true)
+      await until(() => told('reply').length === 1)
+      expect(told('reply')).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
+      expect(lines).toContain('cable: voice retry · timed out')
+      calls[1]!.answer('xin chào')
+      await drained()
+      expect(host.sendTurn).not.toHaveBeenCalled()
+      expect(told('reply')).toHaveLength(1)
+    })
+
+    it('an abort during the second sends its words nowhere, and the log says it was aborted', async () => {
+      const { host, port, lines, calls, record, until, told } = await byHand()
+      record('reply')
+      await until(() => calls.length === 1)
+      calls[0]!.answer('')
+      await until(() => calls.length === 2)
+      port.say({ t: 'voice.abort', uploadId: 'reply' })
+      await until(() => calls[1]!.signal?.aborted === true)
+      calls[1]!.answer('xin chào')
+      for (let i = 0; i < 5; i++) await settle()
+      expect(host.sendTurn).not.toHaveBeenCalled()
+      expect(told('reply')).toEqual([])
+      expect(lines).toContain('cable: voice retry · aborted')
+    })
+
+    it('a newer voice during the second takes over: its words go nowhere, and the newer one is answered', async () => {
+      const { host, port, calls, record, until, told } = await byHand()
+      record('reply')
+      await until(() => calls.length === 1)
+      calls[0]!.answer('')
+      await until(() => calls.length === 2)
+      record('next')
+      await until(() => calls.length === 3)
+      expect(calls[1]!.signal?.aborted).toBe(true)
+      calls[1]!.answer('xin chào')
+      calls[2]!.answer('run the tests')
+      await until(() => told('next').length === 1)
+      expect(told('next')).toEqual([expect.objectContaining({ t: 'voice.transcript', text: 'run the tests', agentId: 'a1' })])
+      expect(told('reply')).toEqual([])
+      expect(vi.mocked(host.sendTurn).mock.calls).toEqual([['a1', 'run the tests', undefined, TELL]])
+    })
   })
 
   it('logs a routed voice turn by the pick and its confidence, never the words or the router\'s reason', async () => {
@@ -3399,15 +3750,28 @@ describe('cable session', () => {
     })
     session.start()
     await vi.waitFor(() => expect(port).toBeTruthy())
+    // The session holds the port only once its open returns: a hello before that went unwelcomed.
+    await settle()
 
     port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
     port.say({ t: 'machines.list' })
     port.say({ t: 'agents.list' })
+    // Since #5197 the asks made before the welcome join one send of each list: one machine list and one ring.
     await vi.waitFor(() => {
-      expect(port.sent.filter((m) => m.t === 'machines.end').length).toBeGreaterThanOrEqual(3)
-      expect(port.sent.filter((m) => m.t === 'agents.end').length).toBeGreaterThanOrEqual(2)
-      expect(port.sent.filter((m) => m.t === 'notif.replace').length).toBeGreaterThanOrEqual(2)
+      expect(port.sent.filter((m) => m.t === 'machines.end')).toHaveLength(1)
+      expect(port.sent.filter((m) => m.t === 'agents.end')).toHaveLength(1)
+      expect(port.sent.filter((m) => m.t === 'notif.replace').length).toBeGreaterThanOrEqual(1)
     })
+    for (let i = 0; i < 5; i++) await settle()
+    // Joined, those asks no longer overlap, so two lists of different kinds are asked for at once: only the push chain
+    // keeps their streams apart.
+    port.say({ t: 'machines.list' })
+    port.say({ t: 'agents.refresh' })
+    await vi.waitFor(() => {
+      expect(port.sent.filter((m) => m.t === 'machines.end')).toHaveLength(2)
+      expect(port.sent.filter((m) => m.t === 'agents.end')).toHaveLength(2)
+    })
+    for (let i = 0; i < 5; i++) await settle()
 
     // Walk the wire: a `begin` may never open inside another, and each pair must hold the rows of ONE list.
     let open = ''
@@ -3529,10 +3893,12 @@ describe('cable session', () => {
       await vi.waitFor(() => expect(port).toBeDefined())
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
       await vi.waitFor(() => expect(land).toBeDefined())
-      // The session's tick, inside the wait: its ping and machines go, its list does not.
+      // The session's tick, inside the wait: its ping goes, and no list (#5238; the machines went until then, as only the
+      // agents waited).
       await vi.advanceTimersByTimeAsync(1_000)
-      await vi.waitFor(() => expect(port.types()).toContain('machines.end'))
+      await vi.waitFor(() => expect(port.types()).toContain('ping'))
       for (let i = 0; i < 5; i++) await settle()
+      expect(port.types()).not.toContain('machines.begin')
       expect(port.types()).not.toContain('agents.begin')
       listed.push({ id: 'app-1', name: 'Fix the build', engine: 'claude' })
       land!()
@@ -3545,29 +3911,41 @@ describe('cable session', () => {
     }
   })
 
-  // A list read already under way as the dial greets ends inside the wait: it lacked the app's rows, and went first.
+  // A list read already under way as the dial greets ends inside the wait: it lacked the app's rows, and went first. A list
+  // waits for its port's first welcome (#5197), so the greeting is a dial's back on new firmware with its port open.
   it('a list read under way as the dial greets does not go while the greeting waits', async () => {
     const listed = [...AGENTS]
     const snapshot = () => ({ agents: [...listed], tab: '', total: listed.length, view: 'machine' as const })
+    let held = false
     let read: (() => void) | undefined
-    let land: (() => void) | undefined
+    const lands: Array<() => void> = []
     const { session, port } = await connect(makeHost({
-      listAgentSnapshot: () => read ? Promise.resolve(snapshot()) : new Promise((resolve) => { read = () => resolve(snapshot()) }),
-      onDialAttached: () => new Promise<void>((resolve) => { land = resolve }),
+      listAgentSnapshot: () => !held ? Promise.resolve(snapshot())
+        : new Promise((resolve) => { held = false; read = () => resolve(snapshot()) }),
+      onDialAttached: () => new Promise<void>((resolve) => { lands.push(resolve) }),
     }))
     try {
-      const pushed = session.syncAgents()
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', fw: '1.0.0' })
+      await vi.waitFor(() => expect(lands).toHaveLength(1))
+      lands[0]()
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      const from = port.sent.length
+      held = true
+      const pushed = session.syncAgents(true)
       await vi.waitFor(() => expect(read).toBeDefined())
-      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
-      await vi.waitFor(() => expect(land).toBeDefined())
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', fw: '2.0.0' })
+      await vi.waitFor(() => expect(lands).toHaveLength(2))
       read!()
       await pushed
       for (let i = 0; i < 5; i++) await settle()
-      expect(port.types()).not.toContain('agents.begin')
+      const since = () => port.sent.slice(from)
+      expect(since().map((m) => m.t)).not.toContain('agents.begin')
       listed.push({ id: 'app-1', name: 'Fix the build', engine: 'claude' })
-      land!()
-      await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
-      expect(firstList(port)).toEqual(['a1', 'a2', 'app-1'])
+      lands[1]()
+      await vi.waitFor(() => expect(since().map((m) => m.t)).toContain('agents.end'))
+      const begin = since().findIndex((m) => m.t === 'agents.begin')
+      const end = since().findIndex((m) => m.t === 'agents.end')
+      expect(since().slice(begin, end).filter((m) => m.t === 'agent').map((m) => m.id)).toEqual(['a1', 'a2', 'app-1'])
     } finally { await session.stop() }
   })
 
@@ -3701,7 +4079,7 @@ describe('task voice draft over the cable', () => {
       p=await command(port,p,'undo'); expect(p.text).toBe('Better idea.')
       const receipt=await command(port,p,'send'); expect(receipt.sent).toBe(true)
       await command(port,p,'send')
-      expect(host.sendTurn).toHaveBeenCalledExactlyOnceWith('a2','Better idea.')
+      expect(host.sendTurn).toHaveBeenCalledExactlyOnceWith('a2','Better idea.', undefined, TELL)
       expect(host.focus).not.toHaveBeenCalled()
     } finally { await session.stop() }
   })
@@ -4150,9 +4528,9 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         const now = Date.now()
         expect(await said()).toEqual(transcript('reply-1'))
         expect(replyPin.mock.calls).toEqual([['0a1b2c3d', 'o9']])
-        expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+        expect(sendReply.mock.calls).toEqual([[PIN, WORDS, TELL]])
         expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'o9', since: now, spoken: now, card: true }]])
-        // The send closed its card: spoke would close every card of that agent.
+        // The send closed its card: spoke would count these words as the person's prompt to that agent.
         for (const other of [spoke, appFocus, host.sendTurn, host.route, host.routeInWindow, host.focus, host.openAgent]) {
           expect(other).not.toHaveBeenCalled()
         }
@@ -4185,7 +4563,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       state.rows = []
       port.say({ t: 'voice.end', uploadId })
       await settled()
-      expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS, TELL]])
       expect(port.sent.filter((m) => m.uploadId)).toEqual(transcript(uploadId))
       expect(replyPin).toHaveBeenCalledTimes(1)
     })
@@ -4218,6 +4596,43 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       const { said } = await dial(host)
       expect(await said()).toEqual(error('reply-1', message))
       for (const call of [transcribe, sendReply]) expect(call).not.toHaveBeenCalled()
+    })
+
+    // A dial on a window's tab is asked of no machine list (cableHost.ts onMachine): its press was recorded and refused only
+    // after the transcription. The agent's own entry refuses it at once when no route will come (Harness's plugin off in
+    // its home); one that may still come keeps the send's wait for it (replySends.ts, #4829).
+    it.each<[string, string | undefined]>([
+      ['whose route will not come are not recorded', 'For voice, run: harness device claude enable'],
+      ['whose route may still come are recorded and sent', undefined],
+    ])('on a window\'s tab, for an outside agent %s', async (_, lasting) => {
+      vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_060_000 })
+      onTestFinished(() => { vi.useRealTimers() })
+      const replyPin = vi.fn(() => ({ ok: true as const, pin: PIN, name: NAME }))
+      const sendReply = vi.fn(async (): Promise<SendOutcome> => ({ ok: true }))
+      const host = new DaemonCableHost({
+        sessions: () => [{ agentId: 'h1', registeredAt: 1, active: true, terminalAvailable: true, engine: 'claude', sessionId: 's-h1' }] as unknown as RegisteredSession[],
+        displayName: (s) => s.agentId, machineName: () => 'this-mac', machineId: () => 'mac-local', computerId: () => 'abc',
+        sendTurn: vi.fn(), stopTurn: vi.fn(), answer: vi.fn(), recent: () => [], recentAsks: () => [], log: () => {},
+        needRows: () => [row(PIN)], replyPin, sendReply,
+      })
+      const o9: HostAgent = { id: 'o9', engine: 'claude', sessionId: 's-9', name: NAME, host: 'ghostty', app: 'ghostty',
+        state: 'needs-you', lastActivityAt: 0, unseenDone: false }
+      host.setRegistry(new HostRegistry([host.harness, { id: 'observed', list: () => [o9],
+        capabilities: () => ({ status: true, voice: true, focus: false, answer: false }),
+        voiceRefusal: () => 'For voice, run: harness device claude enable', lastingRefusal: () => lasting }]))
+      host.setSwarms({ active: 't1', swarms: [{ id: 't1', name: 'Tab', agentIds: ['h1'], panes: 1 }], tiles: [] })
+      vi.spyOn(host, 'appFocus')
+      const transcribe = vi.spyOn(host, 'transcribe').mockResolvedValue(WORDS)
+      onTestFinished(() => { vi.restoreAllMocks() })
+      const { said } = await dial(host)
+      const told = await said()
+      if (lasting) {
+        expect(told).toEqual(error('reply-1', lasting))
+        for (const call of [transcribe, sendReply]) expect(call).not.toHaveBeenCalled()
+      } else {
+        expect(told.map(({ t }) => t)).not.toContain('voice.error')
+        expect(sendReply.mock.calls).toEqual([[PIN, WORDS, TELL]])
+      }
     })
   })
 
@@ -4316,7 +4731,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       await settled()
       expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'cancelled', agentId: 'o9' }]])
       expect(await said({ agentId: 'a1' })).toMatchObject([{ t: 'voice.transcript', agentId: 'a2' }])
-      expect(host.sendTurn).toHaveBeenCalledExactlyOnceWith('a2', WORDS)
+      expect(host.sendTurn).toHaveBeenCalledExactlyOnceWith('a2', WORDS, undefined, TELL)
     })
   })
 
@@ -4433,7 +4848,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       replyPin.mockReturnValue({ ok: false, message: 'Answered elsewhere.' })
       expect(await draft(page, 'send')).toMatchObject({ t: 'draft.state', ok: true, sent: true })
       expect(await draft(page, 'send')).toMatchObject({ t: 'draft.state', ok: true, sent: true })
-      expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS, TELL]])
       expect(replyPin).toHaveBeenCalledTimes(1)
       expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'other' }], [{ outcome: 'draft_sent', agentId: 'o9', since: now, card: true }]])
       for (const call of [host.sendTurn, spoke]) expect(call).not.toHaveBeenCalled()
@@ -4459,7 +4874,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       transcribe.mockResolvedValue('Keep the tests.')
       const [edited] = await said({ draftId: page.id, draftRevision: page.revision, draftOp: 'append' })
       await draft(edited, 'send')
-      expect(sendReply.mock.calls).toEqual([[PIN, `${WORDS}\n\nKeep the tests.`]])
+      expect(sendReply.mock.calls).toEqual([[PIN, `${WORDS}\n\nKeep the tests.`, TELL]])
     })
 
     it('keeps the card at Discard', async () => {
@@ -4552,7 +4967,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       one.port.say({ t: 'voice.end', uploadId: uploads[0] })
       two.port.say({ t: 'voice.end', uploadId: uploads[1] })
       await settled()
-      expect(sendReply.mock.calls).toEqual([[PIN, WORDS], [OTHER, WORDS]])
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS, TELL], [OTHER, WORDS, TELL]])
       for (const { order } of [one, two]) expect(order).toEqual(['needs', 'voice.transcript'])
       expect(one.port.sent.at(-1)).toMatchObject({ t: 'voice.transcript', agentId: 'o9' })
       expect(two.port.sent.at(-1)).toMatchObject({ t: 'voice.transcript', agentId: 'a2' })
@@ -4573,7 +4988,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
     })
   })
 
-  // Words from the agent's face take all its cards with them (cable/notices.ts `spoken`), and its rows and the answer agree.
+  // Words from the agent's face take its card with them (cable/notices.ts `prompted`), and its rows and the answer agree.
   describe('plain words that reached an agent: the dial is told its rows before its answer', () => {
     /** A dial whose words, to the agent the window has selected, take its one card's row as the host is told of them. */
     async function talking(over: Partial<CableHost> = {}, says?: Record<string, unknown>) {
@@ -4671,7 +5086,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       const { host, clarify, replyPin, sendReply, transcribe, voiceEnded, spoke, appFocus } = desk({ route: vi.fn() })
       const { press, answers, order, rows } = await pressing(host)
       await press('press-1')
-      expect(clarify.mock.calls).toEqual([[CARD]])
+      expect(clarify.mock.calls).toEqual([[CARD, TELL]])
       expect(answers()).toEqual([result('press-1')])
       expect(order).toEqual(['needs', 'clarify.result'])
       expect(rows()).toEqual([[]])
@@ -4802,7 +5217,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         await later(1)
         await press('press-3', OTHER.id)
         expect(answers()).toEqual([result('press-1'), result('press-2', { ...NOT_OK, id: OTHER.id }), result('press-3', { ok: true, id: OTHER.id })])
-        expect(clarify.mock.calls).toEqual([[CARD], [OTHER.id]])
+        expect(clarify.mock.calls).toEqual([[CARD, TELL], [OTHER.id, TELL]])
       })
 
       // One pressed fast would otherwise be refused for as long as it is pressed.
@@ -4871,7 +5286,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         await press('press-2', OTHER.id)
         await later(2_000)
         await press('press-2', OTHER.id)
-        expect(clarify.mock.calls).toEqual([[CARD]])
+        expect(clarify.mock.calls).toEqual([[CARD, TELL]])
         const refused = result('press-2', { ...NOT_OK, id: OTHER.id })
         expect(answers().slice(1)).toEqual([refused, refused])
       })
@@ -5097,7 +5512,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       expect(voiceEnded).not.toHaveBeenCalled()
       port.say({ t: 'voice.end', uploadId })
       await settled()
-      expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS, TELL]])
       expect(port.sent.filter((m) => m.uploadId)).toEqual(transcript(uploadId))
     })
   })
@@ -5190,8 +5605,20 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       return told.map((line) => line.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<uuid>').replaceAll(String(now), '<now>'))
     }
 
-    it.each([['a round dial', ROUND], ['a round dial that says needs', NEEDS], ['a Harness Pro', { ...ROUND, ...PRO, fw: '0.1.16' }]])('%s', async (_, says) => {
+    it.each([['a round dial', ROUND], ['a round dial that says needs', NEEDS]])('%s', async (_, says) => {
       expect(await script(says)).toEqual(AS_IT_WAS)
+    })
+
+    // D21: a Pro names the agent on its own screen, so each plain voice naming a1 reaches a1 (u1, u2, the drafts of u12, u13
+    // and u15, u18, u20, u21 and the dropped one), not the window's a2. Every other line is as it was.
+    it('a Harness Pro', async () => {
+      const toA1 = new Set(['u1', 'u2', 'u12', 'u13', 'u15', 'u18', 'u20', 'u21'])
+      let at = ''
+      const proAsItWas = AS_IT_WAS.map((line) => {
+        if (line.startsWith('-- ')) at = line.slice(3)
+        return toA1.has(at) ? line.replaceAll('"a2"', '"a1"').replaceAll('Device firmware voice', 'Fix login screen') : line
+      })
+      expect(await script({ ...ROUND, ...PRO, fw: '0.1.16' })).toEqual(proAsItWas)
     })
 
     const AS_IT_WAS: string[] = [
@@ -5315,6 +5742,8 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       'cable: voice → error "Could not send. Check the terminal before trying again."',
       '{"t":"voice.error","message":"Could not send. Check the terminal before trying again.","uploadId":"u20"}',
       '-- u21',
+      'transcribe',
+      // Heard, with no words: transcribed once more, unraised (#5173).
       'transcribe',
       'voiceEnded {"outcome":"failed","code":"no_words","agentId":"a2"}',
       'cable: voice → error "Didn\'t catch that"',
@@ -5970,12 +6399,6 @@ describe('hello capabilities', () => {
   const swarmsOf = (agentIds: string[][]) => ({ selected: 't1', tiles: [] as never[],
     swarms: agentIds.map((ids, i) => ({ id: `t${i + 1}`, name: `Tab ${i + 1}`, agents: ids.length, agentIds: ids, panes: ids.length })) })
   const ofType = (port: LoopbackPort, t: string) => port.sent.filter((m) => m.t === t)
-  /** The firmware's JSON guard counts one token per object, array, string (keys included) and bare value. */
-  const jsonTokens = (value: unknown): number => {
-    if (Array.isArray(value)) return 1 + value.reduce((n: number, v) => n + jsonTokens(v), 0)
-    if (value && typeof value === 'object') return 1 + Object.entries(value).reduce((n, [, v]) => n + 1 + jsonTokens(v), 0)
-    return 1
-  }
 
   /** A host that offers everything a Pro could ask for, so only the hello decides what is sent. */
   function richHost(over: Partial<CableHost> = {}) {
@@ -6006,6 +6429,852 @@ describe('hello capabilities', () => {
       await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
       expect(port.seqs.every((q) => q === undefined)).toBe(true)
     } finally { await session.stop() }
+  })
+
+  // A Pro reads a JSON frame with no seq inside a numbered session as a restarted daemon's and drops the link
+  // (pro_cable.c track_seq): one unnumbered frame from this daemon would take a linked Pro down for up to 2 s.
+  describe('to a Pro, no frame goes unnumbered', () => {
+    it('from the welcome on, through each push, answer, voice error and firmware offer, one more each', async () => {
+      const row: NeedRow = { id: '0a1b2c3d', agentId: 'a1', engine: 'claude', text: 'Waiting · Merge it?', at: Date.now(),
+        kind: 'card', act: '', where: 'Orca', newAt: performance.now(), takes: true }
+      const rows = [row]
+      const { session, port } = await connect(richHost({
+        needRows: () => rows,
+        firmwareFor: async () => ({ version: '9.9.9', image: Buffer.alloc(2048, 9), sha256: 'x'.repeat(64) }),
+      }))
+      const restores = (agentId: string) => ofType(port, 'summary').filter((m) => m.restore && m.agentId === agentId)
+      try {
+        port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.16', proto: 3, ...PRO, needs: 'v1' })
+        await vi.waitFor(() => {
+          expect(port.types()).toEqual(expect.arrayContaining(['welcome', 'agents.end', 'notif.replace', 'needs', 'fw.offer']))
+          expect(restores('a1')).toHaveLength(1)
+        })
+        // The image's slices go as Fw frames among the JSON ones, and take no seq.
+        port.say({ t: 'fw.accept' })
+        await vi.waitFor(() => expect(port.frames.length).toBeGreaterThan(port.sent.length))
+        port.say({ t: 'fw.error', message: 'no' })
+
+        port.say({ t: 'agents.refresh' })
+        await session.syncAgents(true)
+        await session.syncMachines(true)
+        await session.syncSwarms(true)
+        await session.focusAgent('a2')
+        await session.turnStarted('a1', 'Fix the login screen')
+        await session.turnStep('a1', 'Reading the spec')
+        await session.turnReply('a1', 'Writing the fix')
+        await session.turnStats('a1', { commits: 1 })
+        await session.summary('a1', 'Shipped.', 'Shipped the fix.')
+        await session.turnDone('a1')
+        await session.turnError('a2', 'The agent stopped.')
+        await session.question('a1', 'q1', [{ key: 'k', q: 'Ship it?', options: ['yes', 'no'] }])
+        port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+        port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send-1', token: 'stale', choices: [0] })
+        await vi.waitFor(() => expect(port.types()).toEqual(expect.arrayContaining(['question.state', 'answer.receipt'])))
+        await session.questionClose('a1', 'q1')
+        rows.push({ ...row, id: 'w0000001', agentId: 'a2', engine: 'codex', text: 'Run the tests?', kind: 'wait', where: 'Ghostty' })
+        await session.syncNeeds(true)
+        await session.setSettings({ brightness: 40 })
+        await session.toast('Saved.')
+
+        const live = port.seqs[port.sent.findLastIndex((m) => m.t === 'summary' && m.agentId === 'a1' && !m.restore)]!
+        port.say({ t: 'resync', lost: [live, live] })
+        await vi.waitFor(() => expect(restores('a1')).toHaveLength(2))
+        port.say({ t: 'resync' })
+        port.say({ t: 'voice.begin', uploadId: 'u1', carryId: 'missing' })
+        for (const frame of heardClip()) port.pcm(frame)
+        port.say({ t: 'voice.end' })
+        await vi.waitFor(() => expect(port.types()).toContain('voice.error'))
+        await vi.waitFor(() => expect(ofType(port, 'notif.replace')).toHaveLength(2))   // the resync's snapshot
+
+        expect(port.types()).toEqual(expect.arrayContaining(['machines.end', 'swarms', 'focus', 'turn.started', 'turn.activity',
+          'turn.stats', 'turn.done', 'turn.error', 'question', 'question.close', 'settings.set', 'toast']))
+        expect(ofType(port, 'needs').length).toBeGreaterThanOrEqual(2)
+        expect(port.sent[0].t).toBe('welcome')
+        expect(port.seqs).toEqual(port.seqs.map((_, i) => i))   // 0 on the welcome, then every frame one more, none without
+      } finally { await session.stop() }
+    })
+
+    it('as JSON is framed in one place, the send that numbers it', () => {
+      const source = readFileSync(new URL('./cableSession.ts', import.meta.url), 'utf8')
+      expect(source.match(/encodeCableFrame\(CableType\.Json\b/g)).toHaveLength(1)
+    })
+  })
+
+  // A rebooted Pro's session_up drops what it held, the open list build too (#5197): a list sent before the welcome, or
+  // split across one, lands torn, and the Pro's resync asks for every list again.
+  describe('lists wait for the welcome, and a welcome never splits one', () => {
+    const LISTS = ['agents.begin', 'agent', 'agents.end', 'machines.begin', 'machine', 'machines.end', 'swarms']
+
+    /** Holds the write of the first `row` frame, as a USB write does, until `release`: the dial greets meanwhile. */
+    function holdFirstRow(port: LoopbackPort, row: string) {
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      const held = { on: false, release: () => release() }
+      const write = port.write.bind(port)
+      port.write = async (bytes) => {
+        await write(bytes)
+        if (!held.on && port.sent.at(-1)?.t === row) { held.on = true; await gate }
+      }
+      return held
+    }
+
+    it('a list asked for before the hello goes after the welcome', async () => {
+      const { session, port } = await connect(richHost())
+      try {
+        void session.syncAgents()
+        void session.syncSwarms()
+        await settle()
+        expect(port.types()).toEqual([])
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        expect(port.sent[0].t).toBe('welcome')
+      } finally { await session.stop() }
+    })
+
+    // The bound: a call joins the send of its kind still waiting, so what a burst asks for before a list's send starts
+    // goes once. Swarms can go twice: swarms.list's own send starts behind the machine list, before the greeting and the
+    // resync, which wait for that list, ask for theirs.
+    it('a greeting with agents.list, machines.list, swarms.list and resync behind it sends machines and agents once, swarms at most twice', async () => {
+      const { session, port } = await connect(richHost())
+      try {
+        port.say(PRO_HELLO)
+        port.say({ t: 'agents.list' })
+        port.say({ t: 'machines.list' })
+        port.say({ t: 'swarms.list' })
+        port.say({ t: 'resync' })
+        // All of it in-memory sends: a few turns drain it, through the resync's last frame.
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 3; i++) await settle()
+        expect(ofType(port, 'machines.end')).toHaveLength(1)
+        expect(ofType(port, 'agents.end')).toHaveLength(1)
+        expect(ofType(port, 'swarms').length).toBeLessThanOrEqual(2)
+      } finally { await session.stop() }
+    })
+
+    // A rebooted Pro greets as a keepalive, so its welcome cannot tell; its session_up, which drops the list it was building,
+    // asks for machines.list then agents.list (pro_cable.c session_up), and machines.list is what cuts the stream.
+    it.each([
+      ['agents', 'agent', ['a1', 'a2']],
+      ['machines', 'machine', ['m1', 'm2', 'm3']],
+    ] as const)('a %s list in flight as a rebooted Pro asks for its lists stops, and goes whole once after', async (kind, row, ids) => {
+      const machines: CableMachine[] = ids.map((id) => ({ id, name: id, state: 'ready', local: id === 'm1' }))
+      const { session, port } = await connect(richHost(kind === 'machines' ? { listMachines: async () => ({ machines, source: 'backend' as const }) } : {}))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        // The write of the list's first row holds, as a USB write does, while the Pro reboots and greets again.
+        const held = holdFirstRow(port, row)
+        const from = port.sent.length
+        const pushing = kind === 'agents' ? session.syncAgents(true) : session.syncMachines(true)
+        await vi.waitFor(() => expect(held.on).toBe(true))
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        // The Pro's session_up runs on the welcome, so its asks come once that write is done.
+        await settle()
+        port.say({ t: 'machines.list' })
+        port.say({ t: 'agents.list' })
+        held.release()
+        await pushing
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        expect(welcome).toBeGreaterThan(from)
+        const list = (m: Record<string, unknown>) => m.t === `${kind}.begin` || m.t === row || m.t === `${kind}.end`
+        // Before the welcome: the stream it cut, never ended.
+        expect(port.sent.slice(from, welcome).filter(list).map((m) => m.t)).toEqual([`${kind}.begin`, row])
+        // After it: the whole list again, once.
+        await vi.waitFor(() => expect(ofType(port, 'notif.replace').length).toBeGreaterThanOrEqual(2))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(port.sent.slice(welcome).filter(list).map((m) => m.t)).toEqual([`${kind}.begin`, ...ids.map(() => row), `${kind}.end`])
+        expect(port.sent.slice(welcome).filter((m) => m.t === row).map((m) => m.id)).toEqual(ids)
+      } finally { await session.stop() }
+    })
+
+    // A Pro's keepalive (every 15 s) keeps the list it builds: its session_up returns before it drops anything
+    // (pro_cable.c session_up), so a list in flight goes on, and goes once.
+    it.each([
+      ['agents', 'agent', ['a1', 'a2']],
+      ['machines', 'machine', ['m1', 'm2', 'm3']],
+    ] as const)('a Pro\'s keepalive hello lets a %s list in flight go on, sent once', async (kind, row, ids) => {
+      const machines: CableMachine[] = ids.map((id) => ({ id, name: id, state: 'ready', local: id === 'm1' }))
+      const { session, port } = await connect(richHost(kind === 'machines' ? { listMachines: async () => ({ machines, source: 'backend' as const }) } : {}))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const held = holdFirstRow(port, row)
+        const from = port.sent.length
+        const pushing = kind === 'agents' ? session.syncAgents(true) : session.syncMachines(true)
+        await vi.waitFor(() => expect(held.on).toBe(true))
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        held.release()
+        await pushing
+        for (let i = 0; i < 5; i++) await settle()
+        const list = (m: Record<string, unknown>) => m.t === `${kind}.begin` || m.t === row || m.t === `${kind}.end`
+        expect(port.sent.slice(from).filter(list).map((m) => m.t)).toEqual([`${kind}.begin`, ...ids.map(() => row), `${kind}.end`])
+      } finally { await session.stop() }
+    })
+
+    // The Pro's ask reads the machines again. A read that fails leaves the list to the tick's poll: the key kept would name
+    // the list the ask cut, and the poll would send nothing while the Pro holds none.
+    it('a machine list a rebooted Pro\'s ask stopped, whose own push cannot read, goes at the next poll', async () => {
+      const machines: CableMachine[] = ['m1', 'm2', 'm3'].map((id) => ({ id, name: id, state: 'ready', local: id === 'm1' }))
+      let failing = false
+      const { session, port } = await connect(richHost({
+        listMachines: async () => {
+          if (failing) { failing = false; throw new Error('backend unreachable') }
+          return { machines, source: 'backend' as const }
+        },
+      }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const held = holdFirstRow(port, 'machine')
+        const pushing = session.syncMachines(true)
+        await vi.waitFor(() => expect(held.on).toBe(true))
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        // The Pro's session_up runs on the welcome, so its asks come once that write is done.
+        await settle()
+        port.say({ t: 'machines.list' })
+        failing = true
+        held.release()
+        await pushing
+        await vi.waitFor(() => expect(failing).toBe(false))
+        for (let i = 0; i < 3; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const list = (m: Record<string, unknown>) => m.t === 'machines.begin' || m.t === 'machine' || m.t === 'machines.end'
+        // The tick's poll is an unforced sync.
+        await session.syncMachines()
+        expect(port.sent.slice(welcome).filter(list).map((m) => m.t))
+          .toEqual(['machines.begin', 'machine', 'machine', 'machine', 'machines.end'])
+      } finally { await session.stop() }
+    })
+
+    // The agents' cut forgets its key too. A Pro whose agents.list is lost on the wire still holds none after the cut, and
+    // the key kept would name the list cut: the tick's sync would send nothing.
+    it('an agents list a rebooted Pro\'s ask stopped, its agents.list lost, goes at the next sync', async () => {
+      const { session, port } = await connect(richHost())
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const held = holdFirstRow(port, 'agent')
+        const pushing = session.syncAgents(true)
+        await vi.waitFor(() => expect(held.on).toBe(true))
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        port.say({ t: 'machines.list' })
+        held.release()
+        await pushing
+        for (let i = 0; i < 3; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const list = (m: Record<string, unknown>) => m.t === 'agents.begin' || m.t === 'agent' || m.t === 'agents.end'
+        // The tick's sync is an unforced one.
+        await session.syncAgents()
+        expect(port.sent.slice(welcome).filter(list).map((m) => m.t)).toEqual(['agents.begin', 'agent', 'agent', 'agents.end'])
+      } finally { await session.stop() }
+    })
+
+    // A round dial's welcome keeps the list it is building (cable_client.c session_up), and it greets every 15 s: its
+    // keepalive lets a list in flight go on, and the list goes once.
+    it.each([
+      ['agents', 'agent', ['a1', 'a2']],
+      ['machines', 'machine', ['m1', 'm2', 'm3']],
+    ] as const)('a round dial\'s keepalive hello lets a %s list in flight go on, sent once', async (kind, row, ids) => {
+      const ROUND_HELLO = { t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.15', hw: 'round' }
+      const machines: CableMachine[] = ids.map((id) => ({ id, name: id, state: 'ready', local: id === 'm1' }))
+      const { session, port } = await connect(richHost(kind === 'machines' ? { listMachines: async () => ({ machines, source: 'backend' as const }) } : {}))
+      try {
+        port.say(ROUND_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const held = holdFirstRow(port, row)
+        const from = port.sent.length
+        const pushing = kind === 'agents' ? session.syncAgents(true) : session.syncMachines(true)
+        await vi.waitFor(() => expect(held.on).toBe(true))
+        port.say(ROUND_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        held.release()
+        await pushing
+        for (let i = 0; i < 5; i++) await settle()
+        const list = (m: Record<string, unknown>) => m.t === `${kind}.begin` || m.t === row || m.t === `${kind}.end`
+        expect(port.sent.slice(from).filter(list).map((m) => m.t)).toEqual([`${kind}.begin`, ...ids.map(() => row), `${kind}.end`])
+      } finally { await session.stop() }
+    })
+
+    // A dial that greets anew (here back on a new image, same port) has rebooted and drops rows it gets without a begin: its
+    // list in flight stops at the welcome, and the greeting's own push is the one whole list after it, never the cut
+    // stream's tail nor a send of its own beside that push. Each asks for its lists as its session starts (cable_client.c
+    // and pro_cable.c session_up). The attach reads end before the cut stream's next row (quick) or after it (held): quick,
+    // a re-send of the cut stream would start before the greeting's push asks, and could not join it; held, the dial's asks
+    // would go while that push waits.
+    it.each((['a round dial', 'a Pro'] as const).flatMap((device) => (['quick', 'held'] as const).flatMap((reading) => [
+      [device, 'agents', reading, 'agent', ['a1', 'a2']] as const,
+      [device, 'machines', reading, 'machine', ['m1', 'm2', 'm3']] as const,
+    ])))('%s greeting anew stops a %s list in flight, and each list goes whole once after its welcome (reads %s)', async (device, kind, reading, row, ids) => {
+      const hello = device === 'a Pro' ? { ...PRO_HELLO, fw: '0.1.25' } : { t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.15', hw: 'round' }
+      const machines: CableMachine[] = ids.map((id) => ({ id, name: id, state: 'ready', local: id === 'm1' }))
+      let reads = Promise.resolve()
+      const { session, port } = await connect(richHost({
+        onDialAttached: () => reads,
+        ...(kind === 'machines' ? { listMachines: async () => ({ machines, source: 'backend' as const }) } : {}),
+      }))
+      try {
+        port.say(hello)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const held = holdFirstRow(port, row)
+        const from = port.sent.length
+        const pushing = kind === 'agents' ? session.syncAgents(true) : session.syncMachines(true)
+        await vi.waitFor(() => expect(held.on).toBe(true))
+        let readsDone!: () => void
+        reads = new Promise<void>((resolve) => { readsDone = resolve })
+        port.say({ ...hello, fw: '0.1.26' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        port.say({ t: 'machines.list' })
+        port.say({ t: 'agents.list' })
+        if (reading === 'quick') {
+          readsDone()
+          await settle()
+        }
+        held.release()
+        await pushing
+        readsDone()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const list = (m: Record<string, unknown>) => m.t === `${kind}.begin` || m.t === row || m.t === `${kind}.end`
+        expect(port.sent.slice(from, welcome).filter(list).map((m) => m.t)).toEqual([`${kind}.begin`, row])
+        await vi.waitFor(() => expect(ofType(port, 'notif.replace').length).toBeGreaterThanOrEqual(2))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(port.sent.slice(welcome).filter(list).map((m) => m.t)).toEqual([`${kind}.begin`, ...ids.map(() => row), `${kind}.end`])
+        expect(['agents.end', 'machines.end'].map((t) => port.sent.slice(welcome).filter((m) => m.t === t).length)).toEqual([1, 1])
+      } finally { await session.stop() }
+    })
+
+    // While a greeting waits for its attach reads, its push has not asked yet: what a Pro asks for meanwhile (its session_up's
+    // machines.list and agents.list) is that push's to send, not a send of its own that goes ahead of it.
+    it('a Pro\'s asks while its greeting\'s attach reads are held go once, in the greeting\'s push', async () => {
+      let readsDone!: () => void
+      const reads = new Promise<void>((resolve) => { readsDone = resolve })
+      const { session, port } = await connect(richHost({ onDialAttached: () => reads }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('welcome'))
+        await settle()
+        port.say({ t: 'machines.list' })
+        port.say({ t: 'agents.list' })
+        for (let i = 0; i < 5; i++) await settle()
+        readsDone()
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'agents.end', 'player.library'].map((t) => ofType(port, t).length)).toEqual([1, 1, 1, 1])
+      } finally { await session.stop() }
+    })
+
+    // A greeting lasts past its lists: its restores and drawer follow them. A dial that reboots meanwhile greets as a keepalive
+    // (the same mac and image) and asks for its lists again (pro_cable.c and cable_client.c session_up). Those asks follow a
+    // welcome after the greeting's lists, which the reboot dropped: left to the greeting, the dial got neither list again.
+    it.each(['a round dial', 'a Pro'] as const)('%s that reboots while it still greets, its lists already sent, is sent them again', async (device) => {
+      const hello = device === 'a Pro' ? { ...PRO_HELLO, fw: '0.1.25' } : { t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.15', hw: 'round' }
+      let restoresDone!: () => void
+      const restores = new Promise<void>((resolve) => { restoresDone = resolve })
+      const { session, port } = await connect(richHost({
+        recentSummaries: async () => { await restores; return [] },
+      }))
+      try {
+        port.say(hello)
+        // The greeting's lists are out; its restores wait, and it still greets.
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        await settle()
+        port.say(hello)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        port.say({ t: 'machines.list' })
+        port.say({ t: 'agents.list' })
+        for (let i = 0; i < 5; i++) await settle()
+        restoresDone()
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const after = (t: string) => port.sent.slice(welcome).filter((m) => m.t === t).length
+        expect(after('machines.end')).toBeGreaterThanOrEqual(1)
+        expect(port.sent.slice(welcome).filter((m) => m.t === 'agents.begin' || m.t === 'agent' || m.t === 'agents.end').map((m) => m.t))
+          .toEqual(['agents.begin', 'agent', 'agent', 'agents.end'])
+      } finally {
+        restoresDone()
+        await session.stop()
+      }
+    })
+
+    // A Pro that says its boot hello twice: the second is a keepalive while the first still greets, and the asks of the
+    // first welcome's session_up come after it. Before the greeting's push starts, those asks are that push's to answer.
+    it('a Pro\'s second boot hello while its greeting\'s attach reads are held sends each list once', async () => {
+      let readsDone!: () => void
+      const reads = new Promise<void>((resolve) => { readsDone = resolve })
+      const { session, port } = await connect(richHost({ onDialAttached: () => reads }))
+      try {
+        port.say(PRO_HELLO)
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        // The Pro's session_up runs on the welcome, so its asks come once that write is done.
+        await settle()
+        port.say({ t: 'machines.list' })
+        await settle()
+        port.say({ t: 'agents.list' })
+        for (let i = 0; i < 5; i++) await settle()
+        readsDone()
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'agents.end', 'player.library', 'notif.replace'].map((t) => ofType(port, t).length))
+          .toEqual([1, 1, 1, 1, 1])
+      } finally {
+        readsDone()
+        await session.stop()
+      }
+    })
+
+    // While a greeting waits for its attach reads, no list goes: its push follows and sends each whole (#5238). A tick inside
+    // that wait sent the machines, the swarms, the library and the Recents, and the push sent each again.
+    it('a tick while a Pro\'s greeting\'s attach reads are held sends no list: each goes once, in the greeting\'s push', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      let readsDone!: () => void
+      const reads = new Promise<void>((resolve) => { readsDone = resolve })
+      const { session, port } = await connect(richHost({
+        onDialAttached: () => reads,
+        recents: () => [{ id: 'a1', name: 'Fix login screen', engine: 'claude', host: 'iterm', state: 'working', ageS: 5 }],
+      }))
+      try {
+        port.say({ ...PRO_HELLO, recents: 'v1' })
+        await vi.waitFor(() => expect(port.types()).toContain('welcome'))
+        await settle()
+        port.say({ t: 'machines.list' })
+        port.say({ t: 'agents.list' })
+        await vi.advanceTimersByTimeAsync(1_000)
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'player.library', 'recents'].map((t) => ofType(port, t).length)).toEqual([0, 0, 0, 0])
+        readsDone()
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'agents.end', 'player.library', 'recents'].map((t) => ofType(port, t).length))
+          .toEqual([1, 1, 1, 1, 1])
+      } finally {
+        readsDone()
+        vi.useRealTimers()
+        await session.stop()
+      }
+    })
+
+    // The host's own changes inside that wait (a machine, a tab, a Recents item, the drawer) are the push's to say too.
+    it('host syncs while a Pro\'s greeting\'s attach reads are held send nothing: each list and the drawer go once', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      let readsDone!: () => void
+      const reads = new Promise<void>((resolve) => { readsDone = resolve })
+      const { session, port } = await connect(richHost({
+        onDialAttached: () => reads,
+        recents: () => [{ id: 'a1', name: 'Fix login screen', engine: 'claude', host: 'iterm', state: 'working', ageS: 5 }],
+      }))
+      try {
+        port.say({ ...PRO_HELLO, recents: 'v1' })
+        await vi.waitFor(() => expect(port.types()).toContain('welcome'))
+        await settle()
+        await session.syncMachines()
+        await session.syncSwarms()
+        await session.syncRecents()
+        await session.replaceNotifications()
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'recents', 'notif.replace'].map((t) => ofType(port, t).length)).toEqual([0, 0, 0, 0])
+        readsDone()
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(['machines.end', 'swarms', 'agents.end', 'recents', 'notif.replace'].map((t) => ofType(port, t).length))
+          .toEqual([1, 1, 1, 1, 1])
+      } finally {
+        readsDone()
+        vi.useRealTimers()
+        await session.stop()
+      }
+    })
+
+    // A drawer asked for inside that wait sends nothing, so it reads nothing either: the window's unread list is read once,
+    // by the push.
+    it('a drawer asked for while a greeting anew\'s attach reads are held reads no unread list', async () => {
+      const listUnread = vi.fn(() => [{ agentId: 'a1', machineId: 'mac-local', question: false, text: 'Done' }])
+      let reads = Promise.resolve()
+      let readsDone = () => {}
+      const { session, port } = await connect(richHost({ onDialAttached: () => reads, listUnread }))
+      try {
+        port.say({ ...PRO_HELLO, fw: '0.1.25' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        reads = new Promise<void>((resolve) => { readsDone = resolve })
+        port.say({ ...PRO_HELLO, fw: '0.1.26' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        listUnread.mockClear()
+        await session.replaceNotifications()
+        expect(listUnread).toHaveBeenCalledTimes(0)
+        readsDone()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        await vi.waitFor(() => expect(port.sent.slice(welcome).filter((m) => m.t === 'notif.replace')).toHaveLength(1))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(listUnread).toHaveBeenCalledTimes(1)
+        expect(port.sent.slice(welcome).filter((m) => m.t === 'notif.replace')).toHaveLength(1)
+      } finally {
+        readsDone()
+        await session.stop()
+      }
+    })
+
+    // A page of the library the Pro asks for inside that wait: the greeting's push reads the page asked for, so its one
+    // library frame answers that ask.
+    it('a library page a Pro asks for while its greeting\'s attach reads are held is answered once, by the push', async () => {
+      let readsDone!: () => void
+      const reads = new Promise<void>((resolve) => { readsDone = resolve })
+      const { session, port } = await connect(richHost({ onDialAttached: () => reads }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('welcome'))
+        await settle()
+        port.say({ t: 'player.library.get', offset: 20, request: 7 })
+        for (let i = 0; i < 5; i++) await settle()
+        expect(ofType(port, 'player.library')).toHaveLength(0)
+        readsDone()
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(ofType(port, 'player.library').map((m) => [m.request, m.offset])).toEqual([[7, 20]])
+      } finally {
+        readsDone()
+        await session.stop()
+      }
+    })
+
+    // A send whose read was under way as a Pro greeted anew on its port (back on a new image) went when that read ended,
+    // inside the greeting's attach wait, and the push sent it again: the wait was checked as a send started, and after the
+    // read for the agents alone (#4580). The library's key is cleared by the greeting, so even the tick's went (#5238).
+    it.each(['machines.end', 'swarms', 'player.library', 'notif.replace'] as const)('a read under way as a Pro greets anew sends no %s while its attach reads are held, then one', async (frame) => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      let hold = false
+      let release: (() => void) | undefined
+      const read = async (kinds: string[]) => {
+        if (!hold || !kinds.includes(frame)) return
+        hold = false
+        await new Promise<void>((resolve) => { release = resolve })
+      }
+      let reads = Promise.resolve()
+      let readsDone = () => {}
+      const { session, port } = await connect(richHost({
+        onDialAttached: () => reads,
+        // The swarms of a dial that says members-v1 read the machines for their members' liveness.
+        listMachines: async () => { await read(['machines.end', 'swarms']); return { machines: [LOCAL_ROW], source: 'backend' as const } },
+        playerLibrary: async () => { await read(['player.library']); return library },
+        listUnread: () => [{ agentId: 'a1', machineId: 'mac-local', question: false, text: 'Done' }],
+        recentSummaries: async () => { await read(['notif.replace']); return [{ recap: 'r', text: 'b', fullText: answer }] },
+      }))
+      try {
+        port.say({ ...PRO_HELLO, fw: '0.1.25' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        for (let i = 0; i < 5; i++) await settle()
+        hold = true
+        const sync = frame === 'machines.end' ? session.syncMachines(true) : frame === 'swarms' ? session.syncSwarms(true)
+          : frame === 'player.library' ? session.syncPlayerLibrary(true) : session.replaceNotifications()
+        await vi.waitFor(() => expect(release).toBeDefined())
+        reads = new Promise<void>((resolve) => { readsDone = resolve })
+        port.say({ ...PRO_HELLO, fw: '0.1.26' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const since = (t: string) => port.sent.slice(welcome).filter((m) => m.t === t).length
+        release!()
+        await sync
+        for (let i = 0; i < 5; i++) await settle()
+        expect(since(frame)).toBe(0)
+        readsDone()
+        await vi.waitFor(() => expect(since('notif.replace')).toBe(1))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(since(frame)).toBe(1)
+      } finally {
+        readsDone()
+        vi.useRealTimers()
+        await session.stop()
+      }
+    })
+
+    // A Pro rebooted with its port open, nothing in flight: its machines.list sends the machines, and its agents.list's push
+    // must not send them again.
+    it('a rebooted Pro\'s machines.list then agents.list, nothing in flight, sends the machines once', async () => {
+      const { session, port } = await connect(richHost())
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        port.say({ t: 'machines.list' })
+        await settle()
+        port.say({ t: 'agents.list' })
+        await vi.waitFor(() => expect(ofType(port, 'notif.replace')).toHaveLength(2))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        expect(port.sent.slice(welcome).filter((m) => m.t === 'machines.end')).toHaveLength(1)
+      } finally { await session.stop() }
+    })
+
+    // A greeting anew whose push cannot read sends nothing after its welcome. The keys kept would name the lists sent before
+    // the dial rebooted, and the tick's unforced syncs would send nothing while it holds none.
+    it('a greeting anew whose push cannot read leaves every list to the next sync', async () => {
+      let failing = false
+      const { session, port } = await connect(richHost({
+        listMachines: async () => {
+          if (failing) { failing = false; throw new Error('backend unreachable') }
+          return { machines: [LOCAL_ROW], source: 'backend' as const }
+        },
+      }))
+      try {
+        port.say({ ...PRO_HELLO, fw: '0.1.25' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        failing = true
+        port.say({ ...PRO_HELLO, fw: '0.1.26' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await vi.waitFor(() => expect(failing).toBe(false))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        // The tick's syncs are unforced.
+        await session.syncMachines()
+        await session.syncSwarms()
+        await session.syncAgents()
+        const after = (t: string) => port.sent.slice(welcome).filter((m) => m.t === t).length
+        expect(['machines.end', 'swarms', 'agents.end'].map(after)).toEqual([1, 1, 1])
+      } finally { await session.stop() }
+    })
+
+    // The rest the tick sends by what it last sent: the apps of a dial that says appFilter, its Recents, its time. Kept, the
+    // apps' key named the list before the reboot, and the time waited out its ten minutes.
+    it('a greeting anew whose push cannot read leaves the apps, the Recents and the time to the tick', async () => {
+      let failing = false
+      const apps = { shown: 'harness', apps: [{ id: 'harness', name: 'Harness', count: 2, waiting: 0, working: 0 }] }
+      const { session, port } = await connect(richHost({
+        listMachines: async () => {
+          if (failing) { failing = false; throw new Error('backend unreachable') }
+          return { machines: [LOCAL_ROW], source: 'backend' as const }
+        },
+        listAgentSnapshot: async () => ({ agents: AGENTS, tab: 't1', total: AGENTS.length, apps }),
+        recents: () => [{ id: 'a1', name: 'Fix login screen', engine: 'claude', host: 'iterm', state: 'working', ageS: 5 }],
+        localClock: () => ({ offsetMin: 60, h24: true }),
+      }))
+      try {
+        const hello = { ...PRO_HELLO, appFilter: 'v1', recents: 'v1', clock: 'v1' }
+        port.say({ ...hello, fw: '0.1.25' })
+        await vi.waitFor(() => expect(port.types()).toEqual(expect.arrayContaining(['apps', 'recents', 'clock'])))
+        await settle()
+        failing = true
+        port.say({ ...hello, fw: '0.1.26' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await vi.waitFor(() => expect(failing).toBe(false))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const after = (t: string) => port.sent.slice(welcome).filter((m) => m.t === t).length
+        // The tick's syncs are unforced; the Recents go at most once a second.
+        await vi.waitFor(async () => {
+          await session.syncAgents()
+          await session.syncRecents()
+          await session['syncClock']()
+          expect(['apps', 'recents', 'clock'].map(after)).toEqual([1, 1, 1])
+        }, NEXT_TICKS)
+      } finally { await session.stop() }
+    })
+
+    // A rebooted Pro's agents.list asks because it holds none, as a greeting does: a push of it that cannot read leaves the
+    // lists to the tick too.
+    it('a rebooted Pro\'s agents.list whose push cannot read leaves the agents to the next sync', async () => {
+      let failing = false
+      const { session, port } = await connect(richHost({
+        listAgents: async () => {
+          if (failing) { failing = false; throw new Error('registry unreadable') }
+          return AGENTS
+        },
+      }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        port.say({ t: 'machines.list' })
+        await settle()
+        failing = true
+        port.say({ t: 'agents.list' })
+        await vi.waitFor(() => expect(failing).toBe(false))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        // The tick's sync is an unforced one.
+        await session.syncAgents()
+        expect(port.sent.slice(welcome).filter((m) => m.t === 'agents.end')).toHaveLength(1)
+      } finally { await session.stop() }
+    })
+
+    // The drawer is such a push's last send, and the tick sends none: one that failed before it left the dial with no rows.
+    it('a greeting anew whose push cannot read still sends the drawer, once', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      let failing = false
+      const { session, port } = await connect(richHost({
+        listMachines: async () => {
+          if (failing) { failing = false; throw new Error('backend unreachable') }
+          return { machines: [LOCAL_ROW], source: 'backend' as const }
+        },
+        listUnread: () => [{ agentId: 'a1', machineId: 'mac-local', question: false, text: 'Done' }],
+      }))
+      try {
+        port.say({ ...PRO_HELLO, fw: '0.1.25' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        failing = true
+        port.say({ ...PRO_HELLO, fw: '0.1.26' })
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await vi.waitFor(() => expect(failing).toBe(false))
+        for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(1_000)
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        expect(port.sent.slice(welcome).filter((m) => m.t === 'notif.replace')).toHaveLength(1)
+      } finally {
+        vi.useRealTimers()
+        await session.stop()
+      }
+    })
+
+    it('a rebooted Pro\'s agents.list whose push cannot read still sends the drawer, once', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      let failing = false
+      const { session, port } = await connect(richHost({
+        listAgents: async () => {
+          if (failing) { failing = false; throw new Error('registry unreadable') }
+          return AGENTS
+        },
+        listUnread: () => [{ agentId: 'a1', machineId: 'mac-local', question: false, text: 'Done' }],
+      }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        port.say({ t: 'machines.list' })
+        await settle()
+        failing = true
+        port.say({ t: 'agents.list' })
+        await vi.waitFor(() => expect(failing).toBe(false))
+        for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(1_000)
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        expect(port.sent.slice(welcome).filter((m) => m.t === 'notif.replace')).toHaveLength(1)
+      } finally {
+        vi.useRealTimers()
+        await session.stop()
+      }
+    })
+
+    // A machines.list whose own send cannot read sent nothing: the agents.list behind it sends the machines, as the key kept
+    // names the list before the reboot and the poll would send nothing while the Pro holds none.
+    it('a rebooted Pro\'s machines.list that cannot read leaves the machines to its agents.list', async () => {
+      let failing = false
+      const { session, port } = await connect(richHost({
+        listMachines: async () => {
+          if (failing) { failing = false; throw new Error('backend unreachable') }
+          return { machines: [LOCAL_ROW], source: 'backend' as const }
+        },
+      }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        failing = true
+        port.say({ t: 'machines.list' })
+        await vi.waitFor(() => expect(failing).toBe(false))
+        await settle()
+        port.say({ t: 'agents.list' })
+        await vi.waitFor(() => expect(ofType(port, 'notif.replace')).toHaveLength(2))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        const sent = () => port.sent.slice(welcome).filter((m) => m.t === 'machines.end')
+        // In the agents.list's push, not 15 s later at the poll; and the poll, an unforced sync, sends them not again.
+        expect(sent()).toHaveLength(1)
+        await session.syncMachines()
+        expect(sent()).toHaveLength(1)
+      } finally { await session.stop() }
+    })
+
+    // One whose read fails while the agents.list behind it already pushes without them: the poll sends them.
+    it('a rebooted Pro\'s machines.list that cannot read while its agents.list pushes leaves the machines to the poll', async () => {
+      let gate: Promise<void> | undefined
+      let fail!: () => void
+      const { session, port } = await connect(richHost({
+        listMachines: async () => {
+          if (gate) {
+            const held = gate
+            gate = undefined
+            await held
+            throw new Error('backend unreachable')
+          }
+          return { machines: [LOCAL_ROW], source: 'backend' as const }
+        },
+      }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(2))
+        await settle()
+        gate = new Promise<void>((resolve) => { fail = resolve })
+        port.say({ t: 'machines.list' })
+        // Its send has started, and reads.
+        await vi.waitFor(() => expect(gate).toBeUndefined())
+        port.say({ t: 'agents.list' })
+        await settle()
+        fail()
+        await vi.waitFor(() => expect(ofType(port, 'notif.replace')).toHaveLength(2))
+        for (let i = 0; i < 5; i++) await settle()
+        const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+        // The tick's poll is an unforced sync.
+        await session.syncMachines()
+        expect(port.sent.slice(welcome).filter((m) => m.t === 'machines.end')).toHaveLength(1)
+      } finally { await session.stop() }
+    })
+
+    it('a port that closes before its welcome sends none of the lists it held, and the next port only its own', async () => {
+      vi.useFakeTimers()
+      onTestFinished(() => { vi.useRealTimers() })
+      const ports: LoopbackPort[] = []
+      const session = new CableSession(richHost(), tmpLog(), async (onData, onClosed) => {
+        const next = new LoopbackPort(onData, onClosed)
+        ports.push(next)
+        return next
+      })
+      session.start()
+      try {
+        await vi.advanceTimersByTimeAsync(0)
+        const held = Promise.all([session.syncAgents(true), session.syncSwarms(true), session.syncMachines(true)])
+        await vi.advanceTimersByTimeAsync(0)
+        await ports[0].close('unplugged')
+        await held
+        expect(ports[0].sent.filter((m) => LISTS.includes(m.t as string))).toEqual([])
+        // The tick reopens a port 2 s after it last opened one.
+        await vi.advanceTimersByTimeAsync(2_000)
+        expect(ports).toHaveLength(2)
+        ports[1].say(PRO_HELLO)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(ports[1].sent[0].t).toBe('welcome')
+        expect(['machines.end', 'swarms', 'agents.end'].map((t) => ofType(ports[1], t).length)).toEqual([1, 1, 1])
+      } finally { await session.stop() }
+    })
   })
 
   it('a dial that greets anew is shown the questions still open again, after the drawer that clears them', async () => {
@@ -6092,6 +7361,44 @@ describe('hello capabilities', () => {
       host.onDialAttached = () => { void session.question('a2', 'q2', ask) }
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', fw: '1.0.0' })
       await vi.waitFor(() => expect(ofType(port, 'question')).toMatchObject([{ agentId: 'a2', id: 'q2' }]))
+    } finally { await session.stop() }
+  })
+
+  // A dial back on new firmware greets again inside its first greeting's wait. That greeting's end is not the last push:
+  // the questions it asked went ahead of the drawer that clears them, and one asked meanwhile rang at once.
+  it('a greeting inside another\'s wait asks each open question once, after the last push\'s drawer', async () => {
+    const lands: Array<() => void> = []
+    let holding = false
+    const { session, port } = await connect(richHost({
+      onDialAttached: () => holding ? new Promise<void>((resolve) => { lands.push(resolve) }) : undefined,
+    }))
+    const ask = [{ key: 'k', q: 'Ship it?', options: ['yes', 'no'] }]
+    try {
+      port.say({ ...PRO_HELLO, fw: '0.1.25' })
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      await session.question('a1', 'q1', ask)
+      holding = true
+      port.say({ ...PRO_HELLO, fw: '0.1.26' })
+      await vi.waitFor(() => expect(lands).toHaveLength(1))
+      port.say({ ...PRO_HELLO, fw: '0.1.27' })
+      await vi.waitFor(() => expect(lands).toHaveLength(2))
+      const welcome = port.sent.findLastIndex((m) => m.t === 'welcome')
+      const since = () => port.sent.slice(welcome)
+      lands[0]()
+      for (let i = 0; i < 5; i++) await settle()
+      // Asked while the second greeting still waits for its reads.
+      await session.question('a2', 'q2', ask)
+      for (let i = 0; i < 5; i++) await settle()
+      expect(since().filter((m) => m.t === 'question')).toEqual([])
+      lands[1]()
+      await vi.waitFor(() => expect(since().filter((m) => m.t === 'question')).toHaveLength(2))
+      for (let i = 0; i < 5; i++) await settle()
+      const asked = since().filter((m) => m.t === 'question')
+      expect(asked.filter((m) => m.id === 'q1')).toHaveLength(1)
+      expect(asked.filter((m) => m.id === 'q2')).toHaveLength(1)
+      const drawer = since().findIndex((m) => m.t === 'notif.replace')
+      expect(drawer).toBeGreaterThanOrEqual(0)
+      expect(since().findIndex((m) => m.t === 'question')).toBeGreaterThan(drawer)
     } finally { await session.stop() }
   })
 
@@ -6584,6 +7891,204 @@ describe('hello capabilities', () => {
     } finally { await session.stop() }
   })
 
+  describe('a resync that names the seqs it lost', () => {
+    const historyHost = () => richHost({ recentSummaries: async (id) => [{ recap: `${id} before`, text: `${id} before` }] })
+    const restores = (port: LoopbackPort, agentId: string) => ofType(port, 'summary').filter((m) => m.restore && m.agentId === agentId)
+
+    /** A Pro holding both agents' history, then a live summary of a1: the seqs a1's restore summary and that live summary
+     *  went out with. */
+    async function afterLiveSummary(host = historyHost()) {
+      const { session, port } = await connect(host)
+      port.say({ ...PRO_HELLO })
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      await vi.waitFor(() => { expect(restores(port, 'a1')).toHaveLength(1); expect(restores(port, 'a2')).toHaveLength(1) })
+      await session.summary('a1', 'Shipped.', 'Shipped.')
+      const seqOf = (restore: boolean) => port.seqs[port.sent.findLastIndex((m) => m.t === 'summary' && m.agentId === 'a1' && !m.restore === !restore)]!
+      const restoreSeq = seqOf(true)
+      const seq = seqOf(false)
+      port.sent.length = 0
+      port.seqs.length = 0
+      return { session, port, seq, restoreSeq }
+    }
+
+    // #4771: the attach's restore summary lost on the USB path left the Pro on "z z z" for that agent.
+    it.each([['its restore summary', true], ['its live summary', false]])("restores the history of the agent that lost %s, and no other's", async (_, restore) => {
+      const { session, port, seq, restoreSeq } = await afterLiveSummary()
+      const lost = restore ? restoreSeq : seq
+      try {
+        port.say({ t: 'resync', lost: [lost, lost] })
+        await vi.waitFor(() => expect(restores(port, 'a1')).toMatchObject([{ recap: 'a1 before' }]))
+        await settle()
+        expect(restores(port, 'a2')).toEqual([])
+      } finally { await session.stop() }
+    })
+
+    it('restores the agent once when a second resync names it while the first one is still reading its history', async () => {
+      stillClock()
+      let gate: Promise<void> | undefined
+      let open!: () => void
+      let reading = 0
+      const { session, port, seq, restoreSeq } = await afterLiveSummary(richHost({ recentSummaries: async (id) => {
+        if (id === 'a1' && gate) { reading++; await gate }
+        return [{ recap: `${id} before`, text: `${id} before` }]
+      } }))
+      try {
+        // A snapshot first, so the two below fall inside its 2 s window: its ring push would start a walk of its own.
+        port.say({ t: 'resync' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.sent.length = 0
+        port.seqs.length = 0
+        gate = new Promise((resolve) => { open = resolve })
+        port.say({ t: 'resync', lost: [seq, seq] })
+        await vi.waitFor(() => expect(reading).toBe(1))
+        port.say({ t: 'resync', lost: [restoreSeq, restoreSeq] })   // un-marks a1 under the walk that is reading it
+        await settle()
+        gate = undefined
+        open()
+        await vi.waitFor(() => expect(restores(port, 'a1')).toHaveLength(1))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(restores(port, 'a1')).toHaveLength(1)
+        expect(restores(port, 'a2')).toEqual([])
+      } finally { await session.stop() }
+    })
+
+    it('remembers the last 256 summaries: an older one is past repair, however wide the range', async () => {
+      const { session, port, seq } = await afterLiveSummary()
+      try {
+        for (let i = 0; i < 256; i++) await session.summary('a2', 'More.', 'More.')
+        port.sent.length = 0
+        port.seqs.length = 0
+        port.say({ t: 'resync', lost: [seq, Number.MAX_SAFE_INTEGER] })
+        await vi.waitFor(() => expect(restores(port, 'a2')).toHaveLength(1))
+        await settle()
+        expect(restores(port, 'a1')).toEqual([])
+      } finally { await session.stop() }
+    })
+
+    it('forgets them at each welcome, as the count starts over', async () => {
+      const { session, port, seq } = await afterLiveSummary()
+      try {
+        port.say({ ...PRO_HELLO })   // the keepalive hello: its welcome numbers the frames from 0 again
+        await vi.waitFor(() => expect(port.types()).toContain('welcome'))
+        await settle()
+        port.sent.length = 0
+        port.seqs.length = 0
+        port.say({ t: 'resync', lost: [0, seq] })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        expect(ofType(port, 'summary')).toEqual([])
+      } finally { await session.stop() }
+    })
+
+    it('repairs its range inside the 2 s window, and does not repeat the snapshot', async () => {
+      stillClock()
+      const { session, port, seq } = await afterLiveSummary()
+      try {
+        port.say({ t: 'resync' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.sent.length = 0
+        port.say({ t: 'resync', lost: [seq, seq] })
+        await vi.waitFor(() => expect(restores(port, 'a1')).toHaveLength(1))
+        await settle()
+        expect(port.types()).toEqual(['summary'])
+      } finally { await session.stop() }
+    })
+
+    // Old firmware sends no `lost`; anything but two whole seqs, first to last, is read as none.
+    it.each([
+      ['no lost', () => undefined],
+      ['a number', (s: number) => s],
+      ['a string', (s: number) => `${s}`],
+      ['one seq', (s: number) => [s]],
+      ['three seqs', (s: number) => [s, s, s]],
+      ['a negative seq', (s: number) => [-1, s]],
+      ['from after to', (s: number) => [s + 1, s]],
+      ['strings', (s: number) => [`${s}`, `${s}`]],
+      ['fractions', (s: number) => [s - 0.5, s + 0.5]],
+      ['a null', (s: number) => [null, s]],
+    ])('answers a resync with %s as a resync without one, and restores nothing', async (_, lost) => {
+      stillClock()
+      const { session, port, seq } = await afterLiveSummary()
+      try {
+        port.say({ t: 'resync' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const plain = port.types()
+        port.sent.length = 0
+        vi.setSystemTime(Date.now() + 2_001)
+        port.say({ t: 'resync', lost: lost(seq) })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        expect(port.types()).toEqual(plain)
+        expect(ofType(port, 'summary')).toEqual([])
+      } finally { await session.stop() }
+    })
+  })
+
+  // #5173: the Pro's USB link drops frames (26 seq gaps and 23 corrupt frames on the Mac Studio's Pro in a day). A lost
+  // voice answer left it on "Sending" for 65 s and then "No response yet", though the words had reached the agent.
+  describe("a resync after a voice's answer", () => {
+    const PIN: ReplyPin = { id: '0a1b2c3d', agentId: 'a1', engine: 'claude', session: 'claude:s-1', line: 'Merge it?', at: 1_700_000_000_000 }
+
+    /** A Pro that said one voice and was answered, on a clock that moves only when the test moves it: that answer, and a
+     *  full resync (past the 2 s window) that hands back the frames it brought for that voice. */
+    async function answered(over: Partial<CableHost> = {}, begin: Record<string, unknown> = { agentId: 'a1' }) {
+      vi.useFakeTimers({ toFake: ['Date', 'performance'] })
+      onTestFinished(() => { vi.useRealTimers() })
+      const lines: string[] = []
+      const { session, port } = await connect(richHost({ log: (line) => lines.push(line), ...over }))
+      onTestFinished(() => session.stop())
+      port.say({ ...PRO_HELLO })
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      port.say({ t: 'voice.begin', uploadId: 'v1', ...begin })
+      for (const frame of heardClip()) port.pcm(frame)
+      port.say({ t: 'voice.end', uploadId: 'v1' })
+      await vi.waitFor(() => expect(port.sent.some((m) => m.uploadId === 'v1')).toBe(true))
+      const answer = port.sent.find((m) => m.uploadId === 'v1')!
+      await settle()
+      const resync = async () => {
+        vi.advanceTimersByTime(2_001)
+        port.sent.length = 0
+        port.say({ t: 'resync' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        return port.sent.filter((m) => m.uploadId === 'v1')
+      }
+      return { port, answer, resync, lines }
+    }
+
+    it('sends it again, once', async () => {
+      const { answer, resync, lines } = await answered()
+      expect(answer).toMatchObject({ t: 'voice.transcript', agentId: 'a1' })
+      expect(await resync()).toEqual([answer])
+      expect(lines.filter((l) => l === 'cable: voice result replayed')).toHaveLength(1)
+      expect(await resync()).toEqual([])
+    })
+
+    it('does not send it once a newer voice began', async () => {
+      const { port, resync } = await answered()
+      port.say({ t: 'voice.begin', uploadId: 'v2', agentId: 'a1' })
+      expect(await resync()).toEqual([])
+    })
+
+    it('does not send it 65 s on', async () => {
+      const { resync } = await answered()
+      vi.advanceTimersByTime(65_000)
+      expect(await resync()).toEqual([])
+    })
+
+    // The card's Again, after "Didn't catch that", is drawn only once that error arrives.
+    it('sends a Reply\'s "Didn\'t catch that" again', async () => {
+      const { answer, resync } = await answered(
+        { transcribe: async () => '', replyPin: () => ({ ok: true, pin: PIN, name: 'Fix login screen' }) },
+        { agentId: 'a1', replyId: PIN.id })
+      expect(answer).toEqual({ t: 'voice.error', message: "Didn't catch that", uploadId: 'v1' })
+      expect(await resync()).toEqual([answer])
+    })
+  })
+
   it('a held question is read when its row is opened, and never asked: not as it is held, at a greeting, a drawer replace or a resync', async () => {
     const { session, port } = await connect(richHost())
     const notice = [{ key: 'notice', q: 'Tests pass.', options: ['In Terminal'] }]
@@ -6880,6 +8385,65 @@ describe('hello capabilities', () => {
     } finally { await session.stop() }
   })
 
+  describe('a key in the long text', () => {
+    // Joined at run time: GitHub's push protection rejects a token-shaped literal.
+    const fake = (...parts: string[]) => parts.join('')
+    const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+    const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+    // As the recaps process stores a full text: cut at its byte cap with `…`. The blank lines between fold to one space
+    // in the long text, so its end shows there.
+    const atCap = (before: string, end: string) => {
+      const text = before + '\n'.repeat(FULL_TEXT_MAX_BYTES - Buffer.byteLength(before + end)) + end
+      expect(Buffer.byteLength(text)).toBe(FULL_TEXT_MAX_BYTES)
+      return text
+    }
+    const fullOf = (port: LoopbackPort) => (ofType(port, 'summary').at(-1) as { full?: string }).full
+
+    it('a card\'s full text at its 8192 B cap ending mid-key: the long text holds no fragment', async () => {
+      const { session, port } = await connect(richHost())
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await session.summary('a1', 'r', 'b', 'alert', atCap(`Use ${KEY} for staging.`, `${KEY.slice(0, 7)}…`))
+        expect(fullOf(port)).toBe('Use [secret] for staging.…')
+        expect(leaks(fullOf(port)!, KEY)).toBe(false)
+      } finally { await session.stop() }
+    })
+
+    it('a summary with a key still gets its long text from the stored turn', async () => {
+      const text = `Set ${KEY} in the env.`
+      // The host reads its stored turn back masked (FleetRouter.recentSummaries).
+      const stored = { recap: 'r', text: maskRecapText(text), fullText: maskFullText(`Set ${KEY} in the env, then restart.`) }
+      const { session, port } = await connect(richHost({ recentSummaries: async () => [stored] }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await session.summary('a1', 'r', text)
+        expect(fullOf(port)).toBe('Set [secret] in the env, then restart.')
+      } finally { await session.stop() }
+    })
+
+    it('a restored long text is masked once', async () => {
+      // Its first pass drops the cut ` a`, which leaves the text still at its cap: a second pass would drop `line` too.
+      const raw = atCap('The answer.', 'Its last line a…')
+      const once = deriveLongRecap(maskFullText(raw))
+      expect(once).toBe('The answer. Its last line…')
+      expect(deriveLongRecap(maskFullText(maskFullText(raw)))).not.toBe(once)
+      const stored = { recap: 'r', text: 'b', fullText: maskFullText(raw) }
+      const { session, port } = await connect(richHost({ recentSummaries: async () => [stored] }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'summary').some((m) => m.restore)).toBe(true))
+        expect(ofType(port, 'summary').find((m) => m.restore)).toMatchObject({ full: once })
+        await session.summary('a1', 'r', 'b')
+        expect(fullOf(port)).toBe(once)
+        // The core attaches the stored copy as it was written.
+        await session.summary('a1', 'r', 'b', 'alert', raw)
+        expect(fullOf(port)).toBe(once)
+      } finally { await session.stop() }
+    })
+  })
+
   it('pro hello gets members', async () => {
     const away: CableMachine = { id: 'm2', name: "Diego's Mac", state: 'offline', local: false }
     const who: Record<string, { name: string; engine: string; machine: string }> = {
@@ -6948,6 +8512,49 @@ describe('hello capabilities', () => {
       expect(frame.items.find((i) => i.id === 't7')!.agents).toBe(24)
       expect(port.closedWith).toBeNull()
     } finally { await session.stop() }
+  })
+
+  it('a Pro with no window gets an empty swarms frame and logs no trim', async () => {
+    const lines: string[] = []
+    const { session, port } = await connect(makeHost({ log: (l) => lines.push(l) }))
+    try {
+      port.say(PRO_HELLO)
+      await vi.waitFor(() => expect(ofType(port, 'swarms')).toHaveLength(1))
+      expect(ofType(port, 'swarms')[0]).toMatchObject({ selected: '', items: [], tiles: [] })
+      expect(lines.filter((l) => l.includes('too large'))).toEqual([])
+    } finally { await session.stop() }
+  })
+
+  it("drops the tiles before the other tabs' ids, so a Pro places every tab's agents (decision 11)", async () => {
+    const tabs = Array.from({ length: 8 }, (_, t) => Array.from({ length: 20 }, (_, i) => uuid(t * 100 + i)))
+    const tiles = Array.from({ length: 24 }, (_, k) => {
+      const x1 = (k % 6) * 166
+      const y1 = Math.floor(k / 6) * 250
+      return { x1, y1, x2: x1 + 166, y2: y1 + 250, agentId: k < 20 ? tabs[0][k] : '' }
+    })
+    const lines: string[] = []
+    const host = makeHost({ listSwarms: () => ({ ...swarmsOf(tabs), tiles }), log: (l) => lines.push(l) })
+    const pro = await connect(host)
+    try {
+      pro.port.say(PRO_HELLO)
+      await vi.waitFor(() => expect(ofType(pro.port, 'swarms')).toHaveLength(1))
+      const frame = ofType(pro.port, 'swarms')[0] as { items: Array<{ agentIds?: string[] }>; tiles: unknown[] }
+      expect(frame.items.map((i) => i.agentIds)).toEqual(tabs)
+      expect(frame.tiles).toEqual([])
+      expect(jsonTokens(frame)).toBeLessThanOrEqual(480)
+      const flat = tiles.map((t) => ({ x1: t.x1, y1: t.y1, x2: t.x2, y2: t.y2, a: t.agentId }))
+      expect(jsonTokens({ ...frame, tiles: flat })).toBeGreaterThan(480)
+      expect(lines.some((l) => l.includes('swarms too large for one frame — tiles dropped'))).toBe(true)
+      expect(lines.filter((l) => l.includes('ids of the other tabs'))).toEqual([])
+    } finally { await pro.session.stop() }
+    const plain = await connect(host)
+    try {
+      plain.port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+      await vi.waitFor(() => expect(ofType(plain.port, 'swarms')).toHaveLength(1))
+      const frame = ofType(plain.port, 'swarms')[0] as { items: Array<Record<string, unknown>>; tiles: unknown[] }
+      expect(frame.items.every((i) => !('agentIds' in i))).toBe(true)
+      expect(frame.tiles).toHaveLength(24)
+    } finally { await plain.session.stop() }
   })
 
   it('drops member names before ids when the frame is over the firmware\'s token budget', async () => {
@@ -7029,6 +8636,29 @@ describe('hello capabilities', () => {
       await session.syncPlayerLibrary(true)
       expect([statusOf('session-0'), statusOf('session-1')]).toEqual(['paused', 'paused'])
     } finally { await session.stop() }
+  })
+
+  it('a library sweep that says question or finished is state, not news: it sends the page and nothing else', async () => {
+    // The session's own tick is held: its ping, a second after the start, would land among the frames counted below.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const rows = library.slice(0, 2).map((row, i) => ({ ...row, status: i === 0 ? 'question' as const : 'finished' as const }))
+    const { session, port } = await connect(richHost({ playerLibrary: async () => rows }))
+    try {
+      port.say(PRO_HELLO)
+      // The greeting is all in-memory sends: one turn drains it, through its last frame.
+      await settle()
+      expect(port.types()).toContain('player.library')
+      expect(port.types().at(-1)).toBe('notif.replace')
+      const before = port.sent.length
+      await session.syncPlayerLibrary(true)
+      await settle()
+      expect(port.sent.slice(before).map((m) => m.t)).toEqual(['player.library'])
+      expect((ofType(port, 'player.library').at(-1)!.rows as Array<{ status: string }>).map((r) => r.status))
+        .toEqual(['question', 'finished'])
+    } finally {
+      vi.useRealTimers()
+      await session.stop()
+    }
   })
 
   it('ignores a malformed library request, and the capability resets with the port', async () => {
@@ -7202,8 +8832,8 @@ describe('hello capabilities', () => {
 })
 
 // A notice card stays open through its agent's turn start (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md,
-// rule 9). The Pro's firmware drops the agent's question there, so the Pro gets the card back held; the round dial keeps
-// it, and any question frame rings it.
+// rule 9). Pro firmware before 0.1.19 drops the agent's question there, so the Pro gets the card back held; the round
+// dial keeps it, and any question frame rings it.
 describe("a notice card after its agent's turn start", () => {
   const LINE = 'Ship the release?'
   const notice = [{ key: 'notice', q: LINE, options: ['In Terminal'] }]
@@ -7306,6 +8936,125 @@ describe("a notice card after its agent's turn start", () => {
       expect(ofType(port, 'turn.started')).toHaveLength(1)
       expect(ofType(port, 'notif.replace')).toEqual([])
       expect(ofType(port, 'question')).toEqual([])
+    } finally { await session.stop() }
+  })
+})
+
+// The round dial was told a failed turn once, as turn.error: one that failed while it was unplugged, or before it booted,
+// never showed on it. The drawer each attach sends carries it now, as the round's firmware reads `failed` on a row.
+describe('a failed turn in the drawer an attach sends', () => {
+  const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '1.0.0', questionTier: 'v1' }
+  const POD = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.16', ...PRO }
+  const FAILED = [{ agentId: 'a1', text: 'Build failed' }]
+  const failedRow = { agentId: 'a1', name: 'Fix login screen', machine: '', summary: 'Build failed', question: false, failed: true }
+  const news = (agentId: string, text: string): UnreadNotification => ({ agentId, machineId: 'mac-local', question: false, text })
+  const drawers = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'notif.replace')
+  /** The frames that ring or wake the round dial. */
+  const rings = (port: LoopbackPort) => port.sent.filter((m) => ['turn.error', 'summary', 'question'].includes(m.t as string))
+  const settled = async () => { for (let i = 0; i < 12; i++) await settle() }
+
+  async function attached(hello: Record<string, unknown>, over: Partial<CableHost> = {}) {
+    const { session, port } = await connect(makeHost({ failedRows: () => FAILED, ...over }))
+    port.say(hello)
+    await settled()
+    return { session, port }
+  }
+
+  it('gives the round dial a row of its own for an agent with no news row', async () => {
+    const { session, port } = await attached(ROUND)
+    try {
+      expect(drawers(port)).toEqual([{ t: 'notif.replace', items: [failedRow] }])
+    } finally { await session.stop() }
+  })
+
+  // An outside agent's failure carries no words, and the round dial draws a news row of no summary as done.
+  it("words the round dial's own row of a failure with no text as the round's empty turn.error", async () => {
+    const { session, port } = await attached(ROUND, { failedRows: () => [{ agentId: 'a1', text: '' }] })
+    try {
+      expect(drawers(port)).toEqual([{ t: 'notif.replace', items: [{ ...failedRow, summary: 'The turn failed' }] }])
+    } finally { await session.stop() }
+  })
+
+  it("marks the round dial's news row of that agent failed, in the window's words", async () => {
+    const { session, port } = await attached(ROUND, { listUnread: () => [news('a1', 'The login build broke on CI.')] })
+    try {
+      expect(drawers(port)).toEqual([{ t: 'notif.replace', items: [{ ...failedRow, summary: 'The login build broke on CI.' }] }])
+    } finally { await session.stop() }
+  })
+
+  it("puts the round dial's failed row after the questions, before the other news", async () => {
+    const { session, port } = await attached(ROUND, { listUnread: () => [
+      news('a3', 'Shipped the release notes today.'), { agentId: 'a2', machineId: 'mac-local', question: true, text: 'Ship it?' }] })
+    try {
+      expect((drawers(port)[0].items as Array<{ agentId: string }>).map((row) => row.agentId)).toEqual(['a2', 'a1', 'a3'])
+    } finally { await session.stop() }
+  })
+
+  // A row of few words waits for its agent's history, a cloud round trip for another machine's: a turn that started or a
+  // tap meanwhile ended the failure, and the drawer sent after it must not bring the failure back.
+  it('leaves out a failure that ended while the drawer read its history', async () => {
+    let finish!: (value: Array<{ recap: string; text: string }>) => void
+    const history = new Promise<Array<{ recap: string; text: string }>>((resolve) => { finish = resolve })
+    let held = false
+    let failures = [{ agentId: 'a1', text: 'Build failed' }, { agentId: 'a2', text: 'Tests failed' }]
+    const { session, port } = await attached(ROUND, { failedRows: () => failures, recentSummaries: async () => held ? history : [] })
+    try {
+      held = true
+      const drawer = session.replaceNotifications([news('a1', 'done')])
+      failures = []
+      finish([{ recap: 'The login build broke on CI.', text: 'The login build broke on CI.' }])
+      await drawer
+      expect((drawers(port).at(-1)!.items as Array<Record<string, unknown>>).map((row) => [row.agentId, row.failed])).toEqual([['a1', undefined]])
+    } finally { await session.stop() }
+  })
+
+  // A dial says what it is in its hello: a drawer sent before it, as a window's list changed while the dial booted, would
+  // have given a Pro the failed rows too.
+  it('gives a dial that has not said hello no failed row', async () => {
+    const { session, port } = await connect(makeHost({ failedRows: () => FAILED, listUnread: () => [news('a3', 'Shipped the release notes today.')] }))
+    try {
+      await session.replaceNotifications()
+      expect((drawers(port)[0].items as Array<Record<string, unknown>>).map((row) => [row.agentId, row.failed])).toEqual([['a3', undefined]])
+    } finally { await session.stop() }
+  })
+
+  it('gives a Pro no failed field and no row of its own', async () => {
+    const quiet = await attached(POD)
+    try {
+      expect(drawers(quiet.port)).toEqual([{ t: 'notif.replace', items: [] }])
+    } finally { await quiet.session.stop() }
+    const listed = await attached(POD, { listUnread: () => [news('a1', 'The login build broke on CI.')] })
+    try {
+      const { failed: _failed, ...row } = failedRow
+      expect(drawers(listed.port)).toEqual([{ t: 'notif.replace', items: [{ ...row, summary: 'The login build broke on CI.' }] }])
+    } finally { await listed.session.stop() }
+  })
+
+  // The drawer neither rings nor wakes the round dial (ui_notif_replace): a replug must not tell the failure as a new one.
+  it('tells the round dial again at its replug in the drawer alone, with no ring', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const ports: LoopbackPort[] = []
+    const session = new CableSession(makeHost({ failedRows: () => FAILED }), tmpLog(), async (onData, onClosed) => {
+      const next = new LoopbackPort(onData, onClosed)
+      ports.push(next)
+      return next
+    })
+    session.start()
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      ports[0].say(ROUND)
+      await vi.advanceTimersByTimeAsync(0)
+      await ports[0].close('unplugged')
+      // The tick reopens a port 2 s after it last opened one.
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(ports).toHaveLength(2)
+      ports[1].say(ROUND)
+      await vi.advanceTimersByTimeAsync(0)
+      for (const port of ports) {
+        expect(drawers(port)).toEqual([{ t: 'notif.replace', items: [failedRow] }])
+        expect(rings(port)).toEqual([])
+      }
     } finally { await session.stop() }
   })
 })
@@ -7543,16 +9292,21 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
   const marks = (port: LoopbackPort) => ofType(port, 'needs').map((m) =>
     (m.items as Array<{ id: string; ring?: true; take?: true }>).map(({ id, ring, take }) => `${id}${ring ? ' r' : ''}${take ? ' t' : ''}`))
   const clear = (port: LoopbackPort) => { port.sent.length = 0 }
-  // The session's clock stands still but for a tick, so everything a message sets off has gone after a few turns.
-  const settled = async () => { for (let i = 0; i < 5; i++) await settle() }
+  // The session's clock stands still but for a tick, so everything a message sets off has gone after a few turns. Turns of
+  // setImmediate, which no clock here holds: a desk's may hold the session's timeouts.
+  const settled = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)) }
   const tick = async () => {
     vi.advanceTimersByTime(1_000)
     await settled()
   }
 
-  /** What the devices hold: the rows, the drawer rows of the cards and the waits, and the window's news. */
-  function desk(over: Partial<CableHost> = {}) {
-    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_000_000 })
+  /** What the devices hold: the rows, the drawer rows of the cards and the waits, and the window's news. [timeouts]: the
+   *  session's timeouts are on the test's clock too. */
+  function desk(over: Partial<CableHost> = {}, timeouts = false) {
+    vi.useFakeTimers({
+      toFake: ['Date', 'performance', 'setInterval', 'clearInterval', ...(timeouts ? ['setTimeout', 'clearTimeout'] as const : [])],
+      now: 1_700_000_000_000,
+    })
     onTestFinished(() => { vi.useRealTimers() })
     const state = { rows: [] as NeedRow[], asked: [] as UnreadNotification[], news: [] as UnreadNotification[] }
     const listUnread = vi.fn((opts?: { needs?: boolean }) => {
@@ -7617,22 +9371,29 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       selectPassage: async () => ({ ok: false, error: 'test' }),
       answerReviewed: async () => ({ ok: false, error: 'test' }),
       needRows: () => [],
+      needsIgnore: () => false,
     }
     const NINE = ['voice.draft', 'agents.refresh', 'form', 'selection', 'visit', 'question.review', 'apps.switch', 'question.tier', 'settings']
 
-    it('needsText is an eleventh name, beside needs alone', async () => {
-      const eleven = features((await greeted(appHost(FULL).host)).port)
-      expect(eleven).toEqual([...NINE.slice(0, 8), 'needs', 'needsText', 'settings'])
+    it('needsIgnore is a twelfth name, after needsText', async () => {
+      const twelve = features((await greeted(appHost(FULL).host)).port)
+      expect(twelve).toEqual([...NINE.slice(0, 8), 'needs', 'needsText', 'needsIgnore', 'settings'])
       // The dial drops every feature of a welcome that lists more than 16 names.
-      expect(eleven.length).toBeLessThanOrEqual(16)
+      expect(twelve.length).toBeLessThanOrEqual(16)
       expect(features((await greeted(appHost(FULL).host, ROUND)).port)).toEqual(NINE)
     })
 
-    it('every name a welcome can carry is 13, under the 16 the dial reads', async () => {
+    it('every name a welcome can carry is 14, under the 16 the dial reads', async () => {
       const all = features((await greeted(appHost({ ...FULL, playerLibrary: async () => [] }).host, { ...POD, needs: 'v1' })).port)
       expect(all).toEqual(['voice.draft', 'agents.refresh', 'player.library', 'resync', 'form', 'selection', 'visit',
-        'question.review', 'apps.switch', 'question.tier', 'needs', 'needsText', 'settings'])
+        'question.review', 'apps.switch', 'question.tier', 'needs', 'needsText', 'needsIgnore', 'settings'])
       expect(all.length).toBeLessThanOrEqual(16)
+    })
+
+    it('a host with no needsIgnore names needs and needsText, and not needsIgnore', async () => {
+      const { session, port } = await greeted(appHost({ ...FULL, needsIgnore: undefined }).host)
+      expect(features(port)).toEqual([...NINE.slice(0, 8), 'needs', 'needsText', 'settings'])
+      expect(session.wantsNeeds).toBe(true)
     })
 
     it('is not named, nor on, with a host that has no rows', async () => {
@@ -7825,6 +9586,329 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(ofType(port, 'needs.text')).toHaveLength(1)
       expect(needRows).not.toHaveBeenCalled()
       expect(spies.filter(([, spy]) => spy.mock.calls.length).map(([key]) => key)).toEqual([])
+    })
+  })
+
+  describe('needs.ignore (docs/plans/2026-12-11-pro-needs-ignore-design.md)', () => {
+    const [CARD_ID, WAIT_ID, PANE_ID] = ['0a1b2c3d', 'w0000001', 'q0000001']
+    const press = (port: LoopbackPort, id: unknown) => port.say({ t: 'needs.ignore', id })
+    const said = (lines: string[]) => lines.filter((line) => line.startsWith('cable: needs.ignore'))
+    /** Each needs frame's rows, by their ids. */
+    const ids = (port: LoopbackPort) => ofType(port, 'needs').map((m) => (m.items as Array<{ id: string }>).map(({ id }) => id))
+
+    /** A dial greeted with a card, a wait and a pane question, on a desk whose clear takes the row from its list and says
+     *  whether it held it; every log line kept. The desk tells no dial of the change: what the dial is sent is its own. Its
+     *  clock holds the session's timeouts: the answer owed to presses refused as too fast waits on one. */
+    async function shown(over: Partial<CableHost> = {}, says: Record<string, unknown> = NEEDS) {
+      const lines: string[] = []
+      const needsIgnore = vi.fn((id: string, _kind: NeedRow['kind']) => {
+        const held = d.state.rows.some((row) => row.id === id)
+        d.state.rows = d.state.rows.filter((row) => row.id !== id)
+        return held
+      })
+      const d = desk({ log: (line) => { lines.push(line) }, needsIgnore, ...over }, true)
+      d.state.rows = [needRow(), waitRow(), paneRow()]
+      const c = await greeted(d.host, says)
+      clear(c.port)
+      return { ...d, ...c, needsIgnore, lines }
+    }
+
+    it.each<[NeedRow['kind'], string]>([['card', CARD_ID], ['wait', WAIT_ID], ['pane', PANE_ID]])(
+      "a %s's row is cleared by the host, and the dial is told its rows without it at once", async (kind, id) => {
+        const { port, needsIgnore, lines } = await shown()
+        press(port, id)
+        await settled()
+        expect(needsIgnore.mock.calls).toEqual([[id, kind]])
+        expect(port.types()).toEqual(['needs'])
+        expect(ids(port)[0]).toHaveLength(2)
+        expect(ids(port)[0]).not.toContain(id)
+        expect(said(lines)).toEqual([`cable: needs.ignore · ${kind}`])
+        expect(lines.filter((line) => line.includes(id))).toEqual([])
+      })
+
+    it('a row the host finds gone or cleared already is logged unknown, and the dial is told its rows', async () => {
+      const { port, needsIgnore, lines } = await shown()
+      needsIgnore.mockReturnValueOnce(false)
+      press(port, CARD_ID)
+      await settled()
+      expect(needsIgnore.mock.calls).toEqual([[CARD_ID, 'card']])
+      expect(said(lines)).toEqual(['cable: needs.ignore · unknown'])
+      expect(ids(port)).toEqual([[PANE_ID, WAIT_ID, CARD_ID]])
+    })
+
+    it('a second press of a row it cleared, before a frame without it, is logged unknown', async () => {
+      const { port, needsIgnore, lines } = await shown()
+      press(port, WAIT_ID)
+      press(port, WAIT_ID)
+      await settled()
+      expect(needsIgnore.mock.results.map(({ value }) => value as boolean)).toEqual([true, false])
+      expect(said(lines)).toEqual(['cable: needs.ignore · wait', 'cable: needs.ignore · unknown'])
+      // The second press lands while the first's rows send still waits, so it joins that send (#5199).
+      expect(ids(port)).toEqual([[PANE_ID, CARD_ID]])
+    })
+
+    it('presses back to back are each cleared and logged, and told their rows once, read after every clear', async () => {
+      const { port, needsIgnore, needRows, lines } = await shown()
+      needRows.mockClear()
+      press(port, CARD_ID)
+      press(port, WAIT_ID)
+      await settled()
+      expect(needsIgnore.mock.calls).toEqual([[CARD_ID, 'card'], [WAIT_ID, 'wait']])
+      expect(said(lines)).toEqual(['cable: needs.ignore · card', 'cable: needs.ignore · wait'])
+      expect(ids(port)).toEqual([[PANE_ID]])
+      expect(needRows).toHaveBeenCalledTimes(1)
+    })
+
+    it.each<[string, unknown]>([
+      ["an older frame's", '0a1b2c3f'], ['an unknown', 'nope'], ['an empty', ''], ['a 16 B', 'x'.repeat(16)],
+      ['a number', 42], ['a null', null], ['a list', [CARD_ID]], ['no', undefined],
+    ])('%s id is logged unknown, asks the host nothing, and the dial is told its rows', async (_, id) => {
+      const { session, port, state, needsIgnore, lines } = await shown()
+      // A card the frame before held: the last frame is what the dial shows.
+      const rows = state.rows
+      state.rows = [needRow({ id: '0a1b2c3f' })]
+      await session.syncNeeds(true)
+      state.rows = rows
+      await session.syncNeeds(true)
+      clear(port)
+      press(port, id)
+      await settled()
+      expect(needsIgnore).not.toHaveBeenCalled()
+      expect(said(lines)).toEqual(['cable: needs.ignore · unknown'])
+      expect(ids(port)).toEqual([[PANE_ID, WAIT_ID, CARD_ID]])
+    })
+
+    it('a row on a host with no clear is logged unknown, and the dial is told its rows', async () => {
+      const { port, lines } = await shown({ needsIgnore: undefined })
+      press(port, CARD_ID)
+      await settled()
+      expect(said(lines)).toEqual(['cable: needs.ignore · unknown'])
+      expect(ids(port)).toEqual([[PANE_ID, WAIT_ID, CARD_ID]])
+    })
+
+    it('a dial that did not say needs is logged unknown, asks the host nothing, and is sent no rows', async () => {
+      const { port, needsIgnore, lines } = await shown({}, ROUND)
+      press(port, CARD_ID)
+      await settled()
+      expect(needsIgnore).not.toHaveBeenCalled()
+      expect(said(lines)).toEqual(['cable: needs.ignore · unknown'])
+      expect(port.sent).toEqual([])
+    })
+
+    it('takes four a second, and a fifth is logged fast, asks the host nothing and is told its rows as its second ends', async () => {
+      const { port, needsIgnore, lines } = await shown()
+      needsIgnore.mockReturnValue(false)
+      for (let i = 0; i < 5; i++) {
+        press(port, CARD_ID)
+        await settled()
+      }
+      expect(needsIgnore).toHaveBeenCalledTimes(4)
+      expect(said(lines)).toEqual(['cable: needs.ignore · unknown', 'cable: needs.ignore · fast'])
+      expect(ids(port)).toEqual(Array(4).fill([PANE_ID, WAIT_ID, CARD_ID]))
+      vi.advanceTimersByTime(999)
+      await settled()
+      expect(ids(port)).toHaveLength(4)
+      vi.advanceTimersByTime(1)
+      await settled()
+      expect(ids(port)).toEqual(Array(5).fill([PANE_ID, WAIT_ID, CARD_ID]))
+      press(port, CARD_ID)
+      await settled()
+      expect(needsIgnore).toHaveBeenCalledTimes(5)
+      expect(ids(port)).toHaveLength(6)
+    })
+
+    // A dial that loops: each press answered at once had the daemon build and queue a frame of up to 7,936 B for each,
+    // some 2,000 a second (review of #5179). The presses refused in a second get one answer, as it ends.
+    it('a dial that loops is told its rows at most five times a second: each press taken, and once as the second ends', async () => {
+      const { port, needsIgnore, needRows } = await shown()
+      needRows.mockClear()
+      const start = performance.now()
+      // Four of an id it no longer holds, answered at once; then a row the Pro dropped as it sent each press, refused.
+      for (let i = 0; i < 100; i++) {
+        press(port, i < 4 ? 'nope' : CARD_ID)
+        await settled()
+        vi.advanceTimersByTime(5)
+      }
+      await settled()
+      expect(needsIgnore).not.toHaveBeenCalled()
+      expect(ids(port)).toHaveLength(4)
+      // The rows are read for each frame alone: none for a press refused. (The session's own tick reads them each second.)
+      expect(needRows).toHaveBeenCalledTimes(4)
+      vi.advanceTimersByTime(start + 999 - performance.now())
+      await settled()
+      expect(ids(port)).toHaveLength(4)
+      vi.advanceTimersByTime(1)
+      await settled()
+      // The row its refused presses dropped is back.
+      expect(ids(port)).toEqual(Array(5).fill([PANE_ID, WAIT_ID, CARD_ID]))
+      await tick()
+      expect(ids(port)).toHaveLength(5)
+    })
+
+    it('a dial that keeps looping is told its rows at most five times in each second', async () => {
+      const { port } = await shown()
+      const told: number[] = []
+      for (let second = 0; second < 5; second++) {
+        const before = ids(port).length
+        for (let i = 0; i < 100; i++) {
+          press(port, 'nope')
+          vi.advanceTimersByTime(10)
+          await settled()
+        }
+        told.push(ids(port).length - before)
+      }
+      expect(told).toEqual(Array(5).fill(5))
+    })
+
+    it.each(['unplugged', 'stopped'] as const)(
+      'one timer holds the answer owed, none while no press was refused, and none once the dial is %s', async (how) => {
+        const { session, port } = await shown()
+        const timers = vi.getTimerCount()
+        for (let i = 0; i < 4; i++) press(port, 'nope')
+        await settled()
+        expect(vi.getTimerCount()).toBe(timers)
+        for (let i = 0; i < 96; i++) press(port, 'nope')
+        await settled()
+        expect(vi.getTimerCount()).toBe(timers + 1)
+        const sent = ids(port).length
+        if (how === 'stopped') await session.stop()
+        else await port.close('unplugged')
+        // The session's own tick goes with a stop.
+        expect(vi.getTimerCount()).toBe(how === 'stopped' ? timers - 1 : timers)
+        await tick()
+        expect(ids(port)).toHaveLength(sent)
+      })
+
+    it('a press of an unknown id counts toward the four', async () => {
+      const { port, needsIgnore, lines } = await shown()
+      for (let i = 0; i < 4; i++) press(port, 'nope')
+      press(port, CARD_ID)
+      await settled()
+      expect(needsIgnore).not.toHaveBeenCalled()
+      expect(said(lines)).toEqual(['cable: needs.ignore · unknown', 'cable: needs.ignore · fast'])
+    })
+
+    it('each log word is at most one line a second', async () => {
+      const { port, needsIgnore, lines } = await shown()
+      needsIgnore.mockReturnValue(true)
+      for (let i = 0; i < 100; i++) {
+        press(port, i % 2 ? CARD_ID : 'nope')
+        vi.advanceTimersByTime(9)
+      }
+      await settled()
+      expect(said(lines)).toEqual(['cable: needs.ignore · unknown', 'cable: needs.ignore · card', 'cable: needs.ignore · fast'])
+      vi.advanceTimersByTime(1_000)
+      for (let i = 0; i < 100; i++) press(port, 'nope')
+      await settled()
+      expect(said(lines)).toEqual(['cable: needs.ignore · unknown', 'cable: needs.ignore · card', 'cable: needs.ignore · fast',
+        'cable: needs.ignore · unknown', 'cable: needs.ignore · fast'])
+    })
+
+    it("its four a second and its log lines are its own, apart from needs.text's", async () => {
+      const { port, needsIgnore, lines } = await shown()
+      for (let i = 0; i < 5; i++) port.say({ t: 'needs.text', id: 'nope' })
+      press(port, 'nope')
+      press(port, CARD_ID)
+      await settled()
+      expect(needsIgnore.mock.calls).toEqual([[CARD_ID, 'card']])
+      expect(lines.filter((line) => line.startsWith('cable: needs.'))).toEqual(['cable: needs.text · unknown',
+        'cable: needs.text · fast', 'cable: needs.ignore · unknown', 'cable: needs.ignore · card'])
+    })
+
+    it('nothing reaches an agent: the host is asked its clear and the rows alone, and no question closes', async () => {
+      const { session, port, host, needRows } = await shown({
+        replyPin: vi.fn(), sendReply: vi.fn(), clarify: vi.fn(), spoke: vi.fn(), bringAgent: vi.fn(), routeInWindow: vi.fn(),
+        voiceEnded: vi.fn(), markSeen: vi.fn(), readNotification: vi.fn(), answerReviewed: vi.fn(),
+      })
+      await session.question('h3', 'req-1', pane)
+      const spies = Object.entries(host).filter(([, value]) => typeof value === 'function').map(([key, value]) => {
+        const spy = vi.fn(value as (...args: unknown[]) => unknown)
+        ;(host as unknown as Record<string, unknown>)[key] = spy
+        return [key, spy] as const
+      })
+      await settled()
+      for (const [, spy] of spies) spy.mockClear()
+      needRows.mockClear()
+      clear(port)
+      for (const id of [CARD_ID, WAIT_ID, PANE_ID]) {
+        press(port, id)
+        await settled()
+      }
+      expect(spies.filter(([, spy]) => spy.mock.calls.length).map(([key]) => key).sort())
+        .toEqual(['describe', 'log', 'needRows', 'needsIgnore'])
+      expect(ids(port).at(-1)).toEqual([])
+      expect(ofType(port, 'question.close')).toEqual([])
+      expect(session.owedQuestions().map(({ id }) => id)).toEqual(['req-1'])
+    })
+
+    it("a round dial's question for that pane question stays open after another dial's press", async () => {
+      const { host, port, needsIgnore } = await shown()
+      const round = await greeted(host, { ...ROUND, mac: 'cc:dd' })
+      await round.session.question('h3', 'req-1', pane)
+      expect(ofType(round.port, 'question').map(({ id }) => id)).toEqual(['req-1'])
+      clear(round.port)
+      press(port, PANE_ID)
+      await settled()
+      await tick()
+      expect(needsIgnore.mock.calls).toEqual([[PANE_ID, 'pane']])
+      expect(ofType(round.port, 'question.close')).toEqual([])
+      expect(round.session.owedQuestions().map(({ id }) => id)).toEqual(['req-1'])
+    })
+  })
+
+  // A P4 board's header names each row's app; the round dial is told what it was (docs/plans/2026-12-09-pro-inbox-mode-design.md, D15).
+  describe("each row's app", () => {
+    const P4: Array<[string, Record<string, unknown>]> = [
+      ['a Pro', { ...POD, needs: 'v1' }], ['a Max', { ...POD, board: 'max', hw: 'harness-max', needs: 'v1' }],
+    ]
+    /** A dial greeted with [says] and the first needs frame it was sent, each agent of THREE on the page [apps] names. */
+    async function told(says: Record<string, unknown>, rows: NeedRow[], apps: Record<string, string>) {
+      const { host, state } = desk({ describe: (id) => {
+        const agent = THREE.find((a) => a.id === id)
+        return agent && { name: agent.name, engine: agent.engine ?? '', machine: 'Mac', app: apps[id] ?? '' }
+      } })
+      state.rows = rows
+      const { session, port } = await greeted(host, says)
+      return { session, port, needs: ofType(port, 'needs')[0] }
+    }
+
+    it.each(P4)("a P4 board's needs items carry app: %s", async (_, says) => {
+      const { needs } = await told(says, [needRow({ newAt: undefined })], { a1: 'orca' })
+      expect(needs.items).toEqual([{
+        id: '0a1b2c3d', agentId: 'a1', name: 'Fix login screen', machine: 'Mac', engine: 'claude', text: 'Waiting · Merge it?', ageS: 0,
+        kind: 'card', act: '', where: 'Orca', app: 'orca',
+      }])
+    })
+
+    it("an unknown agent's row carries app ''", async () => {
+      const { needs } = await told(P4[0][1], [needRow({ agentId: 'gone', newAt: undefined })], { gone: 'orca' })
+      expect(needs.items).toMatchObject([{ agentId: 'gone', name: '', machine: '', app: '' }])
+    })
+
+    // The dial keeps 15 bytes of it, and eight rows hold only the ids the `apps` frame names (needs.spec).
+    it("an app id of 16 bytes is sent as ''", async () => {
+      const rows = [needRow({ newAt: undefined }), needRow({ id: '1b2c3d4e', agentId: 'a2', newAt: undefined }),
+        needRow({ id: 'q0000001', agentId: 'h3', newAt: undefined })]
+      const { needs } = await told(P4[0][1], rows, { a1: 'x'.repeat(16), a2: 'y'.repeat(15), h3: 'terminal-app' })
+      expect(needs.items).toMatchObject([{ agentId: 'h3', app: 'terminal-app' }, { agentId: 'a2', app: '' }, { agentId: 'a1', app: '' }])
+    })
+
+    it("a round dial's frame is byte for byte as before", async () => {
+      const { needs } = await told(NEEDS, [needRow({ newAt: undefined })], { a1: 'orca' })
+      expect(JSON.stringify(needs)).toBe('{"t":"needs","total":1,"items":[{"id":"0a1b2c3d","agentId":"a1","name":"Fix login screen",'
+        + '"machine":"Mac","engine":"claude","text":"Waiting · Merge it?","ageS":0,"kind":"card","act":"","where":"Orca"}]}')
+    })
+
+    // The app is the Needs you rows' alone: a card's frames to the same board are what they were.
+    it("a Pro's question and summary carry no app", async () => {
+      const { session, port } = await told(P4[0][1], [], { a1: 'orca' })
+      await session.question('a1', CARD, notice)
+      port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+      await settled()
+      await session.summary('a1', 'Done.', 'Done. All checks passed.')
+      const cards = port.sent.filter(({ t }) => t === 'question.state' || t === 'summary')
+      expect(cards.map(({ t }) => t)).toEqual(['question.state', 'summary'])
+      for (const card of cards) expect(card).not.toHaveProperty('app')
     })
   })
 
@@ -8425,20 +10509,21 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
         CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING, needs(),
       ],
     ]
-    /** A Pro that says needs: the new round dial's, with its drawer after the turn starts, and at its resync the rows
-     *  again, unchanged. */
+    /** A Pro that says needs: the new round dial's, each row with its app (none the host knows here), with its drawer
+     *  after the turn starts, and at its resync the rows again, unchanged. */
+    const APP = ',"app":""'
     const NEW_PRO = [
       [
         welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(), needs(),
-        drawer(), PING, needs(ITEM.card(1, NEW)),
-        drawer(), ASK.pane, needs(ITEM.pane(1, NEW), ITEM.wait(1, NEW), ITEM.card(2, TAKE)),
+        drawer(), PING, needs(ITEM.card(1, APP + NEW)),
+        drawer(), ASK.pane, needs(ITEM.pane(1, APP + NEW), ITEM.wait(1, APP + NEW), ITEM.card(2, APP + TAKE)),
         STARTED, drawer(ROW.pane), SUMMARY, drawer(ROW.pane, ROW.a1News),
-        CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, TAKE)),
+        CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, APP + TAKE)),
       ],
       [
-        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
-        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
-        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
+        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0, APP)),
+        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0, APP)),
+        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0, APP)),
         CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING, needs(),
       ],
     ].map((port) => port.map((frame, seq) => `${frame.slice(0, -1)},"seq":${seq}}`))
@@ -9045,6 +11130,21 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       await vi.waitFor(() => expect(openEnded).toHaveBeenCalledTimes(3))
       expect(tapped.mock.calls.at(-1)).toEqual(['g1', '0a1b2c3d'])
     })
+
+    it("a Pro's pick of Orca lists the worktree on screen once Orca settles, as the round's (#4862)", async () => {
+      const { host, port, front, pushed, lists } = await plain([agent('o1', 'orca'), agent('o2', 'orca'), agent('o3', 'orca'), agent('g1', 'ghostty')])
+      host.setScope('orca', { inScope: (id) => id !== 'o2' })
+      const mark = port.sent.length
+      // Not `pick`: Orca's pick reports no bring.
+      port.say({ t: 'app.pick', app: 'orca' })
+      front('orca')
+      await pushed()
+      expect(lists(mark).at(-1)).toEqual({ o1: 'orca', o3: 'orca' })
+      // Another worktree on screen: the next push lists it, no pick needed.
+      host.setScope('orca', { inScope: (id) => id !== 'o1' })
+      await pushed()
+      expect(lists(mark).at(-1)).toEqual({ o2: 'orca', o3: 'orca' })
+    })
   })
 
   describe("over the observed source and the person's tmux", () => {
@@ -9097,6 +11197,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
           actions: {
             adapters: [createTmuxAdapter({ ...tmuxDeps, front: () => host().latestFront() })],
             modReady: () => false,
+            modPolled: async () => false,
             toMod: async () => 'busy',
             canOpen: () => true,
             // As open.ts: only a known app is brought. Terminal, in front already, reports nothing.
@@ -9206,7 +11307,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
     })
   })
 
-  describe('a Pro and a round dial on one host, Orca picked (§5)', () => {
+  describe('a Pro and a round dial on one host, Orca picked: both list the worktree on screen (§5, O19, #4862)', () => {
     const WHOLE = ['o1', 'o2', 'o3']
     const SCOPED = ['o1', 'o3']
 
@@ -9269,12 +11370,6 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
           },
           pick: (app: string) => picked({ t: 'app.pick', app }),
           tap: (agentId: string) => picked({ t: 'agent.open', agentId }),
-          replug: async () => {
-            await port().close('unplugged')
-            // The tick reopens a port 2 s after it last opened one.
-            vi.advanceTimersByTime(2_000)
-            await greet(ports.length + 1)
-          },
           unplug: () => port().close('unplugged'),
         }
       }
@@ -9292,17 +11387,17 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       return on
     }
 
-    it("picked on the Pro: whole there and the worktree's on the round dial, through a worktree change", async () => {
+    it("picked on the Pro: the worktree's on both, through a worktree change", async () => {
       const { scope, rings } = await picked()
-      expect(await rings()).toEqual([WHOLE, SCOPED])
+      expect(await rings()).toEqual([SCOPED, SCOPED])
       scope('o1')
-      expect(await rings()).toEqual([WHOLE, ['o2', 'o3']])
+      expect(await rings()).toEqual([['o2', 'o3'], ['o2', 'o3']])
     })
 
     it("the round dial's own pick of Orca after it changes neither", async () => {
       const { round, rings } = await picked()
       expect(await round.pick('orca')).toBe('same')
-      expect(await rings()).toEqual([WHOLE, SCOPED])
+      expect(await rings()).toEqual([SCOPED, SCOPED])
     })
 
     it('picked on the round dial, then on the Pro', async () => {
@@ -9311,23 +11406,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       front('orca')
       expect(await rings()).toEqual([SCOPED, SCOPED])
       expect(await pro.pick('orca')).toBe('same')
-      expect(await rings()).toEqual([WHOLE, SCOPED])
-    })
-
-    it("another app picked on the round dial ends the Pro's pick", async () => {
-      const { round, rings } = await picked()
-      expect(await round.pick('ghostty')).toBe('switched')
-      expect(await rings()).toEqual([['g1'], ['g1']])
-      expect(await round.pick('orca')).toBe('switched')
       expect(await rings()).toEqual([SCOPED, SCOPED])
-    })
-
-    it("the Pro unplugged and back: the worktree's, until it picks again", async () => {
-      const { pro, rings } = await picked()
-      await pro.replug()
-      expect(await rings()).toEqual([SCOPED, SCOPED])
-      expect(await pro.pick('orca')).toBe('same')
-      expect(await rings()).toEqual([WHOLE, SCOPED])
     })
 
     it("the round dial alone, the Pro unplugged after its pick: the worktree's", async () => {
@@ -10540,8 +12619,9 @@ describe('the app filter', () => {
     } finally { await session.stop(); vi.useRealTimers() }
   })
 
-  // The list alone is asked for whole: what else the host is asked is as before (docs/plans/2026-11-30-pro-app-swipe-design.md §5).
-  it.each(['switched', 'same', 'tabs', 'ignored'] as const)("a Harness Pro's pick asks for the whole ring, and so do its lists unless it was ignored: %s", async (answer) => {
+  // The Pro reads the scope as the round dial does (O19, #4862): its pick and every list it is sent ask as the round's,
+  // its lists with Harness kept among the tab's apps too (#5087).
+  it.each(['switched', 'same', 'tabs', 'ignored'] as const)("a Harness Pro's pick and its lists ask as a round dial's, its lists keeping Harness: %s", async (answer) => {
     const appFocus = vi.fn()
     const { host, pickApp, asked } = appHost({ appFocus })
     const { session, port } = await connect(host)
@@ -10549,69 +12629,15 @@ describe('the app filter', () => {
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO })
       await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
       await session.syncAgents()
-      expect(asked.at(-1)).toEqual({ apps: true })
+      expect(asked.at(-1)).toEqual({ apps: true, withHarness: true })
       pickApp.mockReturnValueOnce(answer)
       port.say({ t: 'app.pick', app: 'vscode' })
-      await vi.waitFor(() => expect(pickApp.mock.calls).toEqual([['vscode', 'pick', true]]))
+      await vi.waitFor(() => expect(pickApp.mock.calls).toEqual([['vscode']]))
       await session.syncAgents()
-      expect(asked.at(-1)).toEqual(answer === 'ignored' ? { apps: true } : { apps: true, whole: true })
+      for (const opts of asked) expect(opts).toEqual({ apps: true, withHarness: true })
       appFocus.mockClear()
       await session.viewChanged()
       expect(appFocus.mock.calls).toEqual([[{ apps: true }]])
-    } finally { await session.stop() }
-  })
-
-  it('wants the whole ring only while a Harness Pro that picked an app is connected', async () => {
-    const { host } = appHost()
-    const { session, port } = await connect(host)
-    try {
-      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO })
-      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
-      expect(session.wantsWhole).toBe(false)
-      port.say({ t: 'app.pick', app: 'vscode' })
-      await vi.waitFor(() => expect(session.wantsWhole).toBe(true))
-    } finally { await session.stop() }
-    expect(session.wantsWhole).toBe(false)
-  })
-
-  // The port does not close when a Pro reboots: one back on firmware that does not say appFilter keeps its pick, but holds
-  // the single ring, and a read of an app's ring for it would turn a page no dial on the port shows.
-  it('a Harness Pro that picked, back on the same port without appFilter, wants no whole ring', async () => {
-    const { host } = appHost()
-    const { session, port } = await connect(host)
-    try {
-      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO })
-      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
-      port.say({ t: 'app.pick', app: 'vscode' })
-      await vi.waitFor(() => expect(session.wantsWhole).toBe(true))
-      port.sent.length = 0
-      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO, appFilter: undefined })
-      await vi.waitFor(() => expect(port.types()).toContain('welcome'))
-      expect(session.wantsApps).toBe(false)
-      expect(session.wantsWhole).toBe(false)
-    } finally { await session.stop() }
-  })
-
-  // The port does not close when a dial reboots, or when its board is swapped behind it.
-  it.each([
-    ['a dial that does not say members-v1', { mac: 'aa:bb', fw: '0.2.0', appFilter: 'v1' }],
-    ['another Pro', { mac: 'cc:dd', ...PRO }],
-  ])("a Pro's pick is not the next dial's on the same port: %s", async (_who, next) => {
-    const { host, pickApp, asked } = appHost()
-    const { session, port } = await connect(host)
-    try {
-      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO })
-      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
-      port.say({ t: 'app.pick', app: 'vscode' })
-      await vi.waitFor(() => expect(pickApp).toHaveBeenCalled())
-      await session.syncAgents()
-      expect(asked.at(-1)).toEqual({ apps: true, whole: true })
-      port.sent.length = asked.length = 0
-      port.say({ t: 'hello', product: 'harness', ...next })
-      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
-      await session.syncAgents()
-      expect(asked.length).toBeGreaterThan(0)
-      expect(asked.every((opts) => !('whole' in (opts ?? {})))).toBe(true)
     } finally { await session.stop() }
   })
 
@@ -11237,7 +13263,7 @@ describe('the app filter', () => {
     try {
       speak(port, 'g2', 'u1')
       await vi.waitFor(() => expect(voiceAnswered(port)).toBe(true))
-      expect(vi.mocked(host.sendTurn).mock.calls).toEqual([['g2', 'run the tests']])
+      expect(vi.mocked(host.sendTurn).mock.calls).toEqual([['g2', 'run the tests', undefined, TELL]])
       expect(port.sent.find((m) => m.t === 'voice.transcript')).toMatchObject({ uploadId: 'u1', agentId: 'g2' })
     } finally { await session.stop() }
   })
@@ -11503,7 +13529,7 @@ describe('the app filter', () => {
         clear(port)
         port.say({ t: 'app.pick', app: 'vscode' })
         await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
-        expect(pickApp).toHaveBeenCalledWith('vscode', 'pick', true)
+        expect(pickApp.mock.calls).toEqual([['vscode']])
         const frames = listFrames(port)
         expect(frames[0]).toMatchObject({ t: 'apps', shown: 'vscode' })
         expect(frames.filter((m) => m.t === 'agent').map((m) => m.id)).toEqual(['v1', 'v2'])
@@ -11883,6 +13909,17 @@ describe('the app filter', () => {
       } finally { await session.stop() }
     })
 
+    it('an appCards dial (the Pro) asks for Harness among the tab\'s apps; a dial without appCards does not (#5087)', async () => {
+      for (const [fields, withHarness] of [[{ appCards: 'v1' }, true], [{}, undefined]] as const) {
+        const { host, asked } = appHost()
+        const { session } = await greet(host, fields)
+        try {
+          expect(asked.length).toBeGreaterThan(0)
+          for (const opts of asked) expect(opts).toEqual({ apps: true, ...(withHarness ? { withHarness } : {}) })
+        } finally { await session.stop() }
+      }
+    })
+
     it('a Pro and a round dial on one host: a working change alone pushes apps to the Pro only, held to the 1 s gap', async () => {
       vi.useFakeTimers({ toFake: ['Date', 'performance'] })
       const { host, state, cards } = appHost()
@@ -12078,7 +14115,7 @@ describe('what the dial cannot do for an agent', () => {
       port.say({ t: 'voice.begin', lang: 'en', sr: 16000, uploadId: 'u3' })
       for (const frame of heardClip()) port.pcm(frame)
       port.say({ t: 'voice.end', uploadId: 'u3' })
-      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen'))
+      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen', undefined, TELL))
       // a1 runs in Orca: its id and name are never weighed, and the router sends what it weighs to the backend.
       expect(route).toHaveBeenCalledWith('fix the login screen', [AGENTS[1]])
     } finally { await session.stop() }
@@ -12092,7 +14129,7 @@ describe('what the dial cannot do for an agent', () => {
       port.say({ t: 'voice.begin', lang: 'en', sr: 16000, uploadId: 'u3' })
       for (const frame of heardClip()) port.pcm(frame)
       port.say({ t: 'voice.end', uploadId: 'u3' })
-      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen'))
+      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen', undefined, TELL))
       expect(route).toHaveBeenCalledWith('fix the login screen', [AGENTS[1]])
     } finally { await session.stop() }
   })
@@ -12175,7 +14212,7 @@ describe('what the dial cannot do for an agent', () => {
         speak(port, 'a2', 'u2')
         port.say({ t: 'voice.end', uploadId: 'u2' })
         await vi.waitFor(() => expect(port.types()).toContain('voice.transcript'))
-        expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen')
+        expect(host.sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen', undefined, TELL)
         expect(port.types()).not.toContain('voice.error')
       } finally { await session.stop() }
     })
@@ -12223,7 +14260,7 @@ describe('what the dial cannot do for an agent', () => {
     try {
       speak(port, 'a2', 'u1')
       port.say({ t: 'voice.end', uploadId: 'u1' })
-      await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen'))
+      await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledWith('a2', 'fix the login screen', undefined, TELL))
       await settle()
       expect(port.types()).not.toContain('voice.error')
       expect(port.types()).not.toContain('voice.transcript')
@@ -12418,7 +14455,7 @@ describe('what the dial cannot do for an agent', () => {
     try {
       speak(port, 'a1', 'u1')
       port.say({ t: 'voice.end', uploadId: 'u1' })
-      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen'))
+      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen', undefined, TELL))
       port.say({ t: 'focus', agentId: 'a2' })
       await vi.waitFor(() => expect(host.focus).toHaveBeenCalledWith('a2'))
       port.say({ t: 'answer', agentId: 'a1', requestId: 'r1', answers: { q: 'yes' } })
@@ -13376,7 +15413,7 @@ describe('a long recording and its long transcript', () => {
       try {
         const answer = await record(port, 'named', SECOND)
         expect(host.sendTurn).toHaveBeenCalledOnce()
-        expect(host.sendTurn).toHaveBeenCalledWith('a1', LONG)
+        expect(host.sendTurn).toHaveBeenCalledWith('a1', LONG, undefined, TELL)
         expect(answer).toEqual({ ...SENT, uploadId: 'named', agentId: 'a1' })
         expect(lines.some(l => l.includes('dropped a voice.transcript'))).toBe(false)
       } finally { await session.stop() }
@@ -13465,7 +15502,7 @@ describe('a long recording is transcribed while the person talks', () => {
       expect(calls.map(c => c.bytes)).toEqual([SEGMENT, SEGMENT, 321_280])
       for (const call of calls) expect(call.signal).toBeInstanceOf(AbortSignal)
       expect(host.sendTurn).toHaveBeenCalledOnce()
-      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'one two three')
+      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'one two three', undefined, TELL)
       expect(lines.filter(l => l.startsWith('cable: voice segments='))).toEqual([
         expect.stringMatching(/^cable: voice segments=3 early=2 retries=0 tail=\d+ms$/)])
     } finally { await session.stop() }
@@ -13599,7 +15636,330 @@ describe('a long recording is transcribed while the person talks', () => {
       release('fix the login screen')
       await vi.waitFor(() => expect(port.sent).toContainEqual(
         expect.objectContaining({ t: 'voice.transcript', text: 'fix the login screen', uploadId: 'twice' })))
-      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen')
+      expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen', undefined, TELL)
     } finally { await session.stop() }
+  })
+})
+
+describe('the recents frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task A5)', () => {
+  const HELLO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.16', proto: 3, ...PRO, recents: 'v1' }
+  const item = (id: string, over: Partial<RecentItem> = {}): RecentItem =>
+    ({ id, name: `Agent ${id}`, engine: 'claude', host: 'iterm', state: 'working', ageS: 5, ...over })
+  const frames = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'recents')
+  /** Each recents frame's JSON as written, its seq included (the loopback takes it off `sent`). */
+  const written = (port: LoopbackPort) => {
+    const out: string[] = []
+    const decoder = new CableDecoder()
+    for (const bytes of port.frames) decoder.feed(Buffer.from(bytes), (frame) => {
+      const text = Buffer.from(frame.payload).toString('utf8')
+      if (frame.type === CableType.Json && (JSON.parse(text) as { t?: unknown }).t === 'recents') out.push(text)
+    })
+    return out
+  }
+  const settled = async () => { for (let i = 0; i < 5; i++) await settle() }
+  const tick = async () => {
+    vi.advanceTimersByTime(1_000)
+    await settled()
+  }
+
+  /** A dial greeted with `says`, the host's recents those of `state`; the clock stands still but for a tick. */
+  async function greeted(says: Record<string, unknown> = HELLO) {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_000_000 })
+    onTestFinished(() => { vi.useRealTimers() })
+    const state = { items: [item('a1'), item('a2')] }
+    const lines: string[] = []
+    const c = await connect(makeHost({ recents: () => state.items, log: (line) => lines.push(line) }))
+    onTestFinished(() => c.session.stop())
+    c.port.say(says)
+    await settled()
+    return { ...c, state, lines }
+  }
+
+  it('a hello with recents v1 gets the recents frame at the greeting', async () => {
+    const { port, state } = await greeted()
+    expect(frames(port).map((m) => m.items)).toEqual([state.items])
+  })
+
+  it('a hello without it gets none', async () => {
+    for (const recents of [undefined, 'v2', true]) {
+      const { session, port } = await greeted({ ...HELLO, recents })
+      await session.syncRecents(true)
+      await tick()
+      await tick()
+      expect(frames(port)).toEqual([])
+    }
+  })
+
+  it('a keepalive hello sends it not again', async () => {
+    const { port } = await greeted()
+    port.sent.length = 0
+    port.say(HELLO)
+    await settled()
+    expect(port.types()).toContain('welcome')
+    await tick()
+    expect(frames(port)).toEqual([])
+  })
+
+  it('a new order is sent at once', async () => {
+    const { session, port, state } = await greeted()
+    await tick()
+    await tick()
+    port.sent.length = 0
+    state.items = [item('a2'), item('a1')]
+    await session.syncRecents()
+    expect(frames(port).map((m) => m.items)).toEqual([state.items])
+  })
+
+  it('an ageS-only change sends nothing', async () => {
+    const { session, port, state } = await greeted()
+    port.sent.length = 0
+    state.items = state.items.map((i) => ({ ...i, ageS: 99 }))
+    for (let i = 0; i < 3; i++) await tick()
+    await session.syncRecents()
+    expect(frames(port)).toEqual([])
+  })
+
+  it('a second change within 1 s waits and the tick sends it', async () => {
+    const { session, port, state } = await greeted()
+    await tick()
+    await tick()
+    port.sent.length = 0
+    state.items = [item('a2'), item('a1')]
+    await session.syncRecents()
+    expect(frames(port)).toHaveLength(1)
+    vi.advanceTimersByTime(300)
+    const second = [item('a2', { state: 'done' }), item('a1')]
+    state.items = second
+    await session.syncRecents()
+    expect(frames(port)).toHaveLength(1)
+    await tick()
+    await tick()
+    expect(frames(port).map((m) => m.items)).toEqual([[item('a2'), item('a1')], second])
+  })
+
+  it('a resync sends it again', async () => {
+    const { port } = await greeted()
+    port.sent.length = 0
+    port.say({ t: 'resync' })
+    await settled()
+    expect(frames(port)).toHaveLength(1)
+  })
+
+  // Its RAM held them: a Pro that rebooted with its port open greets as a keepalive, then asks for its list as every
+  // session it starts does (pro_cable.c).
+  it('a Pro that rebooted with its port open gets it again when it asks for its list', async () => {
+    const { port, state } = await greeted()
+    port.sent.length = 0
+    port.say(HELLO)
+    port.say({ t: 'agents.list' })
+    await settled()
+    expect(frames(port).map((m) => m.items)).toEqual([state.items])
+  })
+
+  // It asks for its list at every session it starts, a new greeting's too, which has sent it already.
+  it("a new greeting's ask for the list sends it not again", async () => {
+    const { port } = await greeted()
+    port.sent.length = 0
+    port.say({ t: 'agents.list' })
+    await settled()
+    expect(port.types()).toContain('agents.end')
+    expect(frames(port)).toEqual([])
+  })
+
+  it("a P4 board's recents frame carries seq", async () => {
+    const pro = await greeted()
+    expect(typeof JSON.parse(written(pro.port)[0]).seq).toBe('number')
+    const round = await greeted({ t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.6', proto: 3, recents: 'v1' })
+    expect(written(round.port)).toHaveLength(1)
+    expect(JSON.parse(written(round.port)[0])).not.toHaveProperty('seq')
+  })
+
+  it('the log line is cable: recents · <n> items · <bytes> B and holds no id or name', async () => {
+    const { port, lines } = await greeted()
+    const said = lines.filter((line) => line.startsWith('cable: recents'))
+    expect(said).toEqual([`cable: recents · 2 items · ${Buffer.byteLength(written(port)[0], 'utf8')} B`])
+    for (const word of ['a1', 'a2', 'Agent']) expect(said[0]).not.toContain(word)
+  })
+
+  it('a recents frame of escaped names is cut to fit 2,048 B and 480 tokens', async () => {
+    // A name of quotes is 39 B cut, and twice that once JSON escapes it: ten such items pass 2,048 B.
+    const wide = Array.from({ length: 10 }, (_, n) => item(`${'i'.repeat(45)}${String(n).padStart(2, '0')}`, {
+      name: '"'.repeat(39), engine: 'e'.repeat(11), host: 'h'.repeat(15), ageS: 86_400,
+    }))
+    expect(Buffer.byteLength(JSON.stringify({ t: 'recents', items: wide, seq: 0 }), 'utf8')).toBeGreaterThan(2_048)
+    const { session, port, state } = await greeted()
+    await tick()
+    await tick()
+    port.sent.length = 0
+    state.items = wide
+    await session.syncRecents()
+    const json = written(port).at(-1)!
+    const items = JSON.parse(json).items as RecentItem[]
+    expect(Buffer.byteLength(json, 'utf8')).toBeLessThanOrEqual(2_048)
+    expect(jsonTokens(JSON.parse(json))).toBeLessThanOrEqual(480)
+    expect(items.length).toBeGreaterThan(0)
+    expect(items).toEqual(wide.slice(0, items.length))
+    expect(items.length).toBeLessThan(10)
+  })
+})
+
+describe('the clock frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task A3)', () => {
+  const HELLO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.16', proto: 3, ...PRO, clock: 'v1' }
+  const frames = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'clock')
+  const settled = async () => { for (let i = 0; i < 5; i++) await settle() }
+  const tick = async () => {
+    vi.advanceTimersByTime(1_000)
+    await settled()
+  }
+
+  /** A dial greeted with `says`, the host's clock that of `local`. Time moves only when the test moves it. */
+  async function greeted(says: Record<string, unknown> = HELLO) {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_000_000 })
+    onTestFinished(() => { vi.useRealTimers() })
+    const local = { offsetMin: 60, h24: true }
+    const lines: string[] = []
+    const c = await connect(makeHost({ localClock: () => local, log: (line) => lines.push(line) }))
+    onTestFinished(() => c.session.stop())
+    c.port.say(says)
+    await settled()
+    return { ...c, local, lines }
+  }
+  /** `ms` later on the wall clock with no tick between; the dial has just spoken, so silence does not close the port. */
+  const later = (port: LoopbackPort, ms: number) => {
+    vi.setSystemTime(Date.now() + ms)
+    port.say({ t: 'pong' })
+  }
+
+  it('a hello with clock v1 gets a clock frame after the welcome', async () => {
+    const { port, lines } = await greeted()
+    const types = port.types()
+    expect(types.indexOf('clock')).toBeGreaterThan(types.indexOf('welcome'))
+    expect(frames(port)).toEqual([{ t: 'clock', epochS: 1_700_000_000, offsetMin: 60, h24: true }])
+    expect(lines).toContain('cable: clock · session')
+  })
+
+  it('a hello without clock gets none', async () => {
+    for (const clock of [undefined, 'v2', true]) {
+      const { port } = await greeted({ ...HELLO, clock })
+      later(port, 600_000)
+      await tick()
+      expect(frames(port)).toEqual([])
+    }
+  })
+
+  it('the clock is sent again after 600 s', async () => {
+    const { port, lines } = await greeted()
+    port.sent.length = 0
+    later(port, 598_000)
+    await tick()
+    expect(frames(port)).toEqual([])
+    await tick()
+    expect(frames(port)).toEqual([{ t: 'clock', epochS: Math.floor(Date.now() / 1_000), offsetMin: 60, h24: true }])
+    expect(lines).toContain('cable: clock · tick')
+  })
+
+  it('an offset change sends at the next tick', async () => {
+    const { port, local, lines } = await greeted()
+    await tick()
+    port.sent.length = 0
+    local.offsetMin = 120
+    await tick()
+    expect(frames(port)).toEqual([expect.objectContaining({ t: 'clock', offsetMin: 120 })])
+    expect(lines).toContain('cable: clock · offset')
+    await tick()
+    expect(frames(port)).toHaveLength(1)
+  })
+
+  // Its RAM held the time: a Pro that rebooted with its port open greets as a keepalive, then asks for its list as every
+  // session it starts does (pro_cable.c).
+  it('a Pro that rebooted with its port open gets it again when it asks for its list', async () => {
+    const { port, lines } = await greeted()
+    port.sent.length = 0
+    lines.length = 0
+    port.say(HELLO)
+    port.say({ t: 'agents.list' })
+    await settled()
+    expect(frames(port)).toEqual([{ t: 'clock', epochS: 1_700_000_000, offsetMin: 60, h24: true }])
+    expect(lines).toContain('cable: clock · session')
+  })
+
+  // It asks for its list at every session it starts, a new greeting's too, which has sent it already.
+  it("a new greeting's ask for the list sends it not again", async () => {
+    const { port } = await greeted()
+    port.sent.length = 0
+    port.say({ t: 'agents.list' })
+    await settled()
+    expect(port.types()).toContain('agents.end')
+    expect(frames(port)).toEqual([])
+  })
+
+  // A lost frame may have been the clock: with the first one lost, the Pro would show no time for ten minutes.
+  it('a resync sends it again', async () => {
+    const { port, lines } = await greeted()
+    port.sent.length = 0
+    port.say({ t: 'resync' })
+    await settled()
+    expect(frames(port)).toEqual([{ t: 'clock', epochS: 1_700_000_000, offsetMin: 60, h24: true }])
+    expect(lines).toContain('cable: clock · resync')
+  })
+
+  // A greeting anew on its port (back on a new image) keeps the time last sent, unlike a first one: a tick inside its attach
+  // wait, the period up, sent the time ahead of the greeting's own (#5238).
+  it('a greeting anew sends no time while its attach reads are held, then the greeting\'s once', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_000_000 })
+    onTestFinished(() => { vi.useRealTimers() })
+    let reads = Promise.resolve()
+    let readsDone = () => {}
+    const lines: string[] = []
+    const { session, port } = await connect(makeHost({
+      localClock: () => ({ offsetMin: 60, h24: true }),
+      onDialAttached: () => reads,
+      log: (line) => lines.push(line),
+    }))
+    onTestFinished(() => { readsDone(); return session.stop() })
+    port.say(HELLO)
+    await settled()
+    expect(frames(port)).toHaveLength(1)
+    reads = new Promise<void>((resolve) => { readsDone = resolve })
+    later(port, 600_000)
+    port.say({ ...HELLO, fw: '0.1.17' })
+    await vi.waitFor(() => expect(port.sent.filter((m) => m.t === 'welcome')).toHaveLength(2))
+    await tick()
+    expect(frames(port)).toHaveLength(1)
+    readsDone()
+    await vi.waitFor(() => expect(frames(port)).toHaveLength(2))
+    await tick()
+    expect(frames(port)).toHaveLength(2)
+    expect(lines.filter((line) => line.startsWith('cable: clock'))).toEqual(['cable: clock · session', 'cable: clock · session'])
+  })
+
+  // The round dial asks for the computer's date too (#5142, its Christmas look). Its hello is send_hello in
+  // devices/harness-device/firmware/main/cable_client.c: no `board`, and `settings` as ui_settings_read gives them.
+  const ROUND_HELLO = {
+    t: 'hello', fw: '0.1.15', product: 'harness', proto: 3, appFilter: 'v1', questionTier: 'v1', needs: 'v1',
+    hw: 'cst9217+axp2101', mac: 'aa:bb',
+    settings: {
+      brightness: 80, character: 2, face: 466, muted: false, quiet: false, straightTitle: false, focusFace: false,
+      scrollReversed: false, round: true, voiceLang: 'en',
+    },
+    pets: 2, petIds: [], clock: 'v1',
+  }
+
+  it('a round dial that says clock v1 gets the same clock frame as the Pro, after the welcome', async () => {
+    const pro = await greeted()
+    const round = await greeted(ROUND_HELLO)
+    const types = round.port.types()
+    expect(types.indexOf('clock')).toBeGreaterThan(types.indexOf('welcome'))
+    expect(frames(round.port)).toEqual([{ t: 'clock', epochS: 1_700_000_000, offsetMin: 60, h24: true }])
+    expect(frames(round.port)).toEqual(frames(pro.port))
+    expect(round.lines).toContain('cable: clock · session')
+  })
+
+  it('a round dial that does not say clock gets none, even 600 s later', async () => {
+    const { clock: _, ...without } = ROUND_HELLO
+    const { port } = await greeted(without)
+    later(port, 600_000)
+    await tick()
+    expect(frames(port)).toEqual([])
   })
 })

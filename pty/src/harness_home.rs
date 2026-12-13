@@ -14,12 +14,17 @@ pub enum Root {
     State,
 }
 
-/// `%USERPROFILE%`, then `HOME` (off Windows, for the tests); none when unset or empty.
+/// The account's home: on Windows the profile Windows keeps for it (`local_path::account_profile`, the process's
+/// token), never USERPROFILE, which any process may set for its children to a folder on another computer (#5070);
+/// elsewhere `HOME`, for the tests. None when there is none.
 pub fn home(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    env("USERPROFILE")
-        .or_else(|| env("HOME"))
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from)
+    #[cfg(windows)]
+    {
+        let _ = env;
+        crate::local_path::account_profile()
+    }
+    #[cfg(not(windows))]
+    env("HOME").filter(|home| !home.is_empty()).map(PathBuf::from)
 }
 
 /// Both roots are the home's `.harness` until Harness keeps state apart from data.
@@ -43,20 +48,20 @@ pub fn harness_roots(home: &Path) -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))]
     #[test]
-    fn the_home_is_the_profile_then_home() {
-        let both = |key: &str| match key {
-            "USERPROFILE" => Some(OsString::from("P")),
-            "HOME" => Some(OsString::from("H")),
-            _ => None,
-        };
-        assert_eq!(home(both), Some(PathBuf::from("P")));
-        assert_eq!(
-            home(|key: &str| (key == "HOME").then(|| OsString::from("H"))),
-            Some(PathBuf::from("H"))
-        );
-        assert_eq!(home(|_| None), None);
+    fn the_home_is_home_off_windows() {
+        assert_eq!(home(|key: &str| (key == "HOME").then(|| OsString::from("H"))), Some(PathBuf::from("H")));
+        assert_eq!(home(|key: &str| (key == "USERPROFILE").then(|| OsString::from("P"))), None);
         assert_eq!(home(|_| Some(OsString::new())), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_home_on_windows_is_the_accounts_profile_whatever_the_environment_says() {
+        let profile = crate::local_path::account_profile();
+        assert!(profile.is_some());
+        assert_eq!(home(|_| Some(OsString::from(r"\\127.0.0.1\x"))), profile);
     }
 
     #[test]

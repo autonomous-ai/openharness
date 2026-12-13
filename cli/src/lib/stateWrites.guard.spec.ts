@@ -66,6 +66,7 @@ const STATE_MODULES: readonly string[] = [
   'messages/rosterStore.ts',
   'messages/store.ts',
   'sharing/collaboration.ts',
+  'sharing/controlHistory.ts',
   'sharing/grants.ts',
   'orchestrator/service.ts',
   'cloud/service.ts',

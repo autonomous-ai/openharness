@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
 """Verify complete Desktop VM coverage from bounded runner receipts and raw logs."""
 import argparse
+import atexit
 from collections import Counter
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import sys
+import tempfile
+
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 
 spec = importlib.util.spec_from_file_location("desktop_tests", Path(__file__).with_name("test-desktop.py"))
 driver = importlib.util.module_from_spec(spec)

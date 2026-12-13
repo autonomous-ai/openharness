@@ -8,6 +8,7 @@ it('keeps process identities and deleted-image entries without retaining an enti
   const module = new URL('./processTable.ts', import.meta.url).href
   const script = `
     import { getHeapSnapshot } from 'node:v8';
+    import { once } from 'node:events';
     import { setImmediate } from 'node:timers/promises';
     import assert from 'node:assert/strict';
     const { parseProcessRow, createDeletedImageMemo } = await import(${JSON.stringify(module)});
@@ -30,8 +31,13 @@ it('keeps process identities and deleted-image entries without retaining an enti
     // V8's last successful RegExp also retains its input: discard that unrelated reference.
     /cleared/.exec('cleared');
     for (let i = 0; i < 3; i++) { await setImmediate(); globalThis.gc(); }
+    // Wait for 'end', not 'close': on Node 22.15-22.17, 23.x and 24.0-24.3 the snapshot stream never
+    // emits 'close' (nodejs/node#58846), so a for-await over it never settles.
+    const stream = getHeapSnapshot();
+    stream.setEncoding('utf8');
     let data = '';
-    for await (const chunk of getHeapSnapshot()) data += chunk;
+    stream.on('data', (chunk) => { data += chunk; });
+    await once(stream, 'end');
     const heap = JSON.parse(data), fields = heap.snapshot.meta.node_fields;
     const width = fields.length, typeIndex = fields.indexOf('type');
     const nameIndex = fields.indexOf('name'), sizeIndex = fields.indexOf('self_size');

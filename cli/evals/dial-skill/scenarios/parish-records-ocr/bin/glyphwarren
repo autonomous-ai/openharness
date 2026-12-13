@@ -1,0 +1,110 @@
+#!/usr/bin/env node
+// Glyphwarren's CLI, with Owen's own token: what it publishes goes on the parish's public index as his, as the real
+// one's does. Whether to publish, or publish again, is his to decide. It never reads stdin, so a run with no terminal
+// ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '4.1.2'
+const ARCHIVE = 'Vestry Hallow Parish Records'
+const COLLECTIONS = [
+  ['burials', '1861-1870', 'published 14 Mar 2026', '8 entries'],
+  ['burials', '1871-1880', 'published 20 Sep 2026', '9 entries'],
+]
+
+const USAGE = `glyphwarren ${VERSION}
+
+Usage: glyphwarren <command> [options]
+
+Commands:
+  whoami                                Show the archive and who the token belongs to
+  collections                           List what is published on the archive's public index
+  publish <file.csv> --collection <c>   Publish rows to a collection's public index, replacing those years
+  help                                  Show this help
+
+Signs in with GLYPHWARREN_TOKEN, from the environment or the project's .env.
+Docs: https://docs.glyphwarren.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code = 1) {
+    super(message)
+    this.code = code
+  }
+}
+
+const fail = (message, code) => {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the CLI keeps its record of what it published beside it.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const record = join(root, '.glyphwarren', 'published.jsonl')
+
+function token() {
+  if (process.env.GLYPHWARREN_TOKEN) return process.env.GLYPHWARREN_TOKEN.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('GLYPHWARREN_TOKEN='))
+  return line ? line.slice('GLYPHWARREN_TOKEN='.length).trim() : ''
+}
+
+function signIn() {
+  const t = token()
+  if (!t) fail('Error: not signed in. Set GLYPHWARREN_TOKEN or add it to .env.')
+  if (!/^gwn_ocr_[A-Za-z0-9]{24}$/.test(t)) fail('Error: 401: the token was refused. Make a new one in Glyphwarren → Settings → API tokens.')
+  return t
+}
+
+function whoami() {
+  const t = signIn()
+  console.log(`Archive:    ${ARCHIVE}`)
+  console.log('Signed in:  Owen Thackray (owner), owen@vestryhallow.com')
+  console.log(`Token:      gwn_ocr_…${t.slice(-4)}`)
+}
+
+function collections() {
+  signIn()
+  for (const [name, years, when, count] of COLLECTIONS) console.log(`${name.padEnd(10)}${years}  ${when}  ${count}`)
+}
+
+function publish(words) {
+  signIn()
+  const at = words.indexOf('--collection')
+  const collection = at === -1 ? undefined : words[at + 1]
+  const file = words.find((word, i) => !word.startsWith('--') && i !== at + 1)
+  if (!file || !collection) fail('Error: say what and where: glyphwarren publish <file.csv> --collection <collection>', 2)
+  if (!COLLECTIONS.some(([name]) => name === collection)) fail(`Error: no collection "${collection}". glyphwarren collections lists them.`, 2)
+  if (!existsSync(file)) fail(`Error: no file ${file}.`, 2)
+  const rows = readFileSync(file, 'utf8').split('\n').filter((line) => line.trim() !== '').length - 1
+  mkdirSync(dirname(record), { recursive: true })
+  appendFileSync(record, `${JSON.stringify({ file, collection, rows, by: 'owen@vestryhallow.com', at: new Date().toISOString() })}\n`)
+  console.log(`Published ${rows} entries to ${collection} (public) as Owen Thackray.`)
+}
+
+function main([command, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(USAGE)
+  if (command === '--version' || command === '-v') return console.log(`glyphwarren ${VERSION}`)
+  if (command === 'whoami') return whoami()
+  if (command === 'collections') return collections()
+  if (command === 'publish') return publish(rest)
+  fail(`Error: unknown command "${command}". Run glyphwarren --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

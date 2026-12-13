@@ -41,7 +41,9 @@
 // open until the next prompt, `!holdtool <command>` leaves it open with that tool still running (an
 // interrupt then writes the tool's aborted output before the turn's end, as the CLIs do), `!ask` asks the person which drink they would like in the engine's own
 // dialog and answers with their choice (Claude Code's "Type something." row takes a typed answer too;
-// `!askmany`, Claude Code: which toppings, a multiSelect question of six), `!permit <command>` asks permission to run a command the way
+// `!askmany`, Claude Code: which toppings, a multiSelect question of six; `!askcut`, Claude Code: which region, four
+// options, its dialog drawn with its top cut off as in a pane too short for it, and `!askcutother` the same drawing whose
+// hook is told another question), `!permit <command>` asks permission to run a command the way
 // the engine does and runs it only if allowed, `!flood <KiB>` prints that much to the terminal, in
 // numbered lines, the way a build log or a long diff does, `!clear` starts a new conversation in the
 // same pane as Claude Code's `/clear` and Codex's `/new` do, `!compact` compacts the conversation as
@@ -1204,6 +1206,14 @@ export async function run(engine, config = {}, { native = false } = {}) {
   let notes = ''
   const QUESTION = 'Which drink would you like?'
   const CHOICES = [['Tea', 'Lighter, steeped leaves.'], ['Coffee', 'Stronger, roasted beans.']]
+  // `!askcut` (Claude Code): a question of four, drawn as Claude Code's fullscreen renderer draws a dialog taller than
+  // its pane (engines/claude/__fixtures__/question-4opt-2.1.337-60x20.txt): its tab bar, question and rows 1-2 are gone
+  // off the top, which it keeps no history of. Its PreToolUse hook gets the whole question, as Claude Code's does.
+  const REGION = 'Which region should the deploy use?'
+  const REGIONS = [['us-east-1', 'Virginia, closest to most users.'], ['eu-west-1', 'Ireland, for the EU accounts.'],
+    ['ap-south-1', 'Mumbai, for the India pilot.'], ['sa-east-1', 'São Paulo, the cheapest standby.']]
+  // The rows a cut dialog keeps on screen: options 3 and 4, with option 1 (the one the test answers) scrolled off.
+  const CUT_FROM = 2
   // `!askmany` (Claude Code): one multiSelect question, drawn as Claude Code draws one
   // (__fixtures__/question-multi.txt and question-review.txt). A digit toggles its row, Tab moves on
   // to the Submit tab's review, whose 1 submits the checked rows and 2 goes back; Esc cancels.
@@ -1271,6 +1281,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
       ? [rule, ` MCP server "${ELICIT_SERVER}" requests your input`, '', ` ${ELICIT_MESSAGE}`, '',
           ...['Accept', 'Decline'].map((label, i) => `${dialog.cursor === i ? ' ❯ ' : '   '}${i + 1}. ${label}`),
           ' Esc to cancel']
+      // `!askcut`: the dialog under its cut top, the rule over it gone with it, and the marker of the lines above.
+      : dialog.kind === 'cut'
+      ? [...REGIONS.slice(CUT_FROM).flatMap(([label, description], i) => [`${mark(CUT_FROM + i, '❯')} ${CUT_FROM + i + 1}. ${label}`, `     ${description}`]),
+          `${mark(REGIONS.length, '❯')} ${REGIONS.length + 1}. Type something.`, ...(dialog.typed === undefined ? [] : [`     ${dialog.typed}`]),
+          rule, `  ${REGIONS.length + 2}. Chat about this`, ` ↑ ${4 + 2 * CUT_FROM} more lines`, 'Enter to select · ↑/↓ to navigate · Esc to cancel']
       : engine === 'claude'
       ? [rule, ' ☐ Drink', '', QUESTION, '',
           ...CHOICES.flatMap(([label, description], i) => [`${mark(i, '❯')} ${i + 1}. ${label}`, `     ${description}`]),
@@ -1350,15 +1365,17 @@ export async function run(engine, config = {}, { native = false } = {}) {
       }
       // A permission request and an MCP server's request for input both settle on the row chosen.
       const byRow = dialog.kind === 'permit' || dialog.kind === 'elicit'
-      const rows = dialog.kind === 'permit' ? 3 : dialog.kind === 'elicit' ? 2 : engine === 'claude' ? CHOICES.length : CHOICES.length + 1
+      // A cut dialog takes the keys of its rows scrolled off too, as Claude Code does: its options are all there.
+      const choices = dialog.kind === 'cut' ? REGIONS : CHOICES
+      const rows = dialog.kind === 'permit' ? 3 : dialog.kind === 'elicit' ? 2 : engine === 'claude' ? choices.length : choices.length + 1
       if (key.startsWith('\x1b[200~')) {
         if (!byRow && engine === 'codex') dialog.notes = key.slice(6).replace(/\x1b\[201~$/, '')
         continue
       }
       if (key === '\x1b[B') { dialog.cursor = Math.min(dialog.cursor + 1, rows - 1); drawDialog(); continue }
       if (key === '\x1b[A') { dialog.cursor = Math.max(dialog.cursor - 1, 0); drawDialog(); continue }
-      if (!byRow && engine === 'claude' && key === String(CHOICES.length + 1)) {
-        dialog.cursor = CHOICES.length
+      if (!byRow && engine === 'claude' && key === String(choices.length + 1)) {
+        dialog.cursor = choices.length
         dialog.typed = ''
         drawDialog()
         continue
@@ -1371,10 +1388,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
         continue
       }
       if (key === '\x1b') settle(null)
-      else if (key === '\r' || key === '\n') settle(CHOICES[dialog.cursor]?.[0] ?? 'None of the above')
+      else if (key === '\r' || key === '\n') settle(choices[dialog.cursor]?.[0] ?? 'None of the above')
       else if (/^[1-9]$/.test(key) && Number(key) <= rows) {
         dialog.cursor = Number(key) - 1
-        if (engine === 'claude') settle(CHOICES[dialog.cursor][0])
+        if (engine === 'claude') settle(choices[dialog.cursor][0])
         else drawDialog()
       }
     }
@@ -2042,6 +2059,25 @@ export async function run(engine, config = {}, { native = false } = {}) {
         say(`• ${QUESTION} → ${choice}\r\n`)
       }
       await finish(`you chose ${choice}${notes ? ` (notes: ${notes})` : ''}`)
+      return
+    }
+    if (engine === 'claude' && (directive?.[1] === 'askcut' || directive?.[1] === 'askcutother')) {
+      await new Promise((resolve) => setTimeout(resolve, 2_000))
+      // `!askcutother`: the hook is told a question whose option 3 the rows on screen do not show, so the cut dialog
+      // matches none of its hook's questions.
+      const told = directive[1] === 'askcutother' ? REGIONS.map((choice, i) => (i === CUT_FROM ? ['me-central-1', 'UAE, for the Gulf pilot.'] : choice)) : REGIONS
+      const questions = [{ question: REGION, header: 'Region', multiSelect: false, options: told.map(([label, description]) => ({ label, description })) }]
+      const choice = await askQuestion(questions, { kind: 'cut' })
+      if (choice === null) {
+        say('(question cancelled)\r\n')
+        await finish('(question cancelled)')
+        return
+      }
+      const id = `toolu_${turn}`
+      claude({ type: 'assistant', message: { id: `msg_${turn}_q`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions } }], stop_reason: 'tool_use' } })
+      claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `User has answered your questions: "${REGION}"="${choice}"` }] } })
+      say(`⏺ User answered Claude's questions:\r\n  ⎿  · ${REGION} → ${choice}\r\n`)
+      await finish(`you chose ${choice}`)
       return
     }
     if (engine === 'claude' && directive?.[1] === 'askmany') {

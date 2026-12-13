@@ -116,10 +116,31 @@ function folderOf(worktreeId: string, platform: NodeJS.Platform | undefined): st
   return folder !== null && folder.length <= MAX_PATH ? folder : undefined
 }
 
-/** Orca's preview of the last answer as a card keeps it: on one line, cut as a hooked agent's (observed.ts cutAnswer). */
+/** Fewest of a key's characters (base64's `+/=` too, as an AWS secret holds them) that end a preview Orca may have cut
+ *  inside a key. */
+const KEY_RUN = 16
+
+/** Whether [words] end in what may be part of a key: KEY_RUN or more of a key's characters, letters and digits both. A
+ *  word, a number, a sentence end (`.`, `。`), a path (a run that starts with `/`) or a URL's path (a run with `/` in a
+ *  word that holds `//`), as secretMask.ts reads them, is none, so it stays whole; a URL's query value is read as any
+ *  run. Split, not matched from the end, so a long run costs no more than its length. */
+function endsInKey(words: string): boolean {
+  const word = words.slice(words.lastIndexOf(' ') + 1)
+  const run = word.split(/[^\w+/=-]/).at(-1) ?? ''
+  const path = run.startsWith('/') || (run.includes('/') && word.includes('//'))
+  return run.length >= KEY_RUN && !path && /[A-Za-z]/.test(run) && /\d/.test(run)
+}
+
+/** Orca's preview of the last answer as a card keeps it: on one line, masked and cut as a hooked agent's (observed.ts
+ *  cutAnswer). Orca cuts its preview itself, maybe mid-key past what any shape matches: a preview ending in Orca's `…`,
+ *  or in what may be part of a key with no white space after it, drops the run at that cut. */
 function answerOf(text: unknown): string | undefined {
-  const words = typeof text === 'string' ? text.replace(/[\s\p{Cc}]+/gu, ' ').trim() : ''
-  return words === '' ? undefined : cutAnswer(words)
+  if (typeof text !== 'string') return undefined
+  const words = text.replace(/[\s\p{Cc}]+/gu, ' ').trim()
+  const cut = words.endsWith('…') || (!/\s$/.test(text) && endsInKey(words))
+  const answer = cutAnswer(words, cut)
+  // A preview that was one run cut mid-key leaves `…` alone: no answer.
+  return answer === '' || answer === '…' ? undefined : answer
 }
 
 /** One row of Orca's list, or none: it is outside text, and a newer Orca may print rows this one does not know. A

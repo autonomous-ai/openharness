@@ -53,7 +53,7 @@ import { listed as asListed, notRecorded } from '../lib/engineLines.js'
 import { engineRuns, failureCode, type RunningCommand } from '../lib/engineRuns.js'
 import { askDataFolderServer } from '../lib/localSocket.js'
 import { localSocketRoute, socketIsPrivate } from '../lib/localTransport.js'
-import { daemonPipe } from '../lib/windows/daemonPipe.js'
+import { clientDaemonPipe } from '../lib/windows/installedHost.js'
 import type { PipeTarget } from '../lib/windows/pipeClient.js'
 import { daemonPost, runAsked } from './asked.js'
 import { runCodexAsked } from './codexAsked.js'
@@ -193,7 +193,7 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
       return runAsked({ stdin: deps.stdin, post })
     }
     case 'start':
-      return runStart({ stdin: deps.stdin, dataDir: deps.dataDir, acts: () => claudeSkillOn(deps.dataDir), out: deps.out })
+      return runStart({ stdin: deps.stdin, engine: 'claude', dataDir: deps.dataDir, acts: () => claudeSkillOn(deps.dataDir), out: deps.out })
     case 'stop':
       return runStop({
         stdin: deps.stdin, dataDir: deps.dataDir, engine: 'claude', out: deps.out, ask: nudge(deps),
@@ -250,7 +250,7 @@ async function codexCommand(verb: string, json: boolean, deps: DeviceDeps): Prom
       return runCodexAsked({ stdin: deps.stdin, post, codexHome: deps.codexHome })
     }
     case 'start':
-      return runStart({ stdin: deps.stdin, dataDir: deps.dataDir, out: deps.out, acts: () => codexSkillOn(deps) })
+      return runStart({ stdin: deps.stdin, engine: 'codex', dataDir: deps.dataDir, out: deps.out, acts: () => codexSkillOn(deps) })
     case 'stop':
       return runStop({
         stdin: deps.stdin, dataDir: deps.dataDir, engine: 'codex', out: deps.out, ask: nudge(deps),
@@ -672,7 +672,7 @@ async function turnOff(engine: DialEngine, home: string, deps: DeviceDeps, plugi
   return 1
 }
 
-const WINDOWS_PIPES: NonNullable<DeviceDeps['pipes']> = { daemon: daemonPipe, devices: devicesPipe }
+const WINDOWS_PIPES: NonNullable<DeviceDeps['pipes']> = { daemon: clientDaemonPipe, devices: devicesPipe }
 
 /**
  * Orca's plugin and the VS Code extension ask this before each pass. `daemon` connects only to a socket that is this account's own, since a socket

@@ -5,6 +5,7 @@
  * engine release that moves its home, is measured on the VM first (Task B4.15's check), then written here.
  */
 import type { Env } from '../config/env.js'
+import { accountHome } from '../lib/accountHome.js'
 
 export interface WindowsEngineHome {
   /** The daemon setting that names it (config/env.ts). */

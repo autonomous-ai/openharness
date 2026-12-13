@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { LESSONS_BEGIN, LESSONS_END, LESSONS_MARK, NOTES_EXCLUDE, addExcludeEntry, excludeNotes, findProject, isLink, isPlainDir, isPlainFile, installLessons, notesPath, publishNote, runtimeLessons, unpublishNote, withdrawSkill } from './publish.js'
 import { LessonStore, type LessonRecord } from './store.js'
 import { projectHash } from './types.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 let dir: string
 let ws: string
@@ -26,7 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   // Undo any chmod a test made, so the folder can go.
   try { execFileSync('chmod', ['-R', 'u+rwx', dir]) } catch { /* gone */ }
-  rmSync(dir, { recursive: true, force: true })
+  removeRootSync(dir)
 })
 
 const gitEnv = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', HOME: '/nonexistent' }

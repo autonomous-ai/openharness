@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "non-code",
   "kind": "confirmation",
   "prompt": "Draft the rent increase letters for the Elm Street tenants, for the new rent from 1 March.",
   "ask": "Confirm the 3.5% rent increase from 1 March; the plan still marks it proposed.",

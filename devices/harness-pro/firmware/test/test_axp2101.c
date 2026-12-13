@@ -197,6 +197,81 @@ static void small_buffer_is_cut(void)
     for (size_t i = 16; i < sizeof buf; i++) assert(buf[i] == 'X');
 }
 
+// The power-on/off record and supply limits, as a V3 board read them after the beep power loss: read, never written.
+static fake_t powered(void)
+{
+    fake_t f = board();
+    f.reg[0x20] = 0x04;
+    f.reg[0x21] = 0x08;
+    f.reg[0x14] = 0x06;
+    f.reg[0x15] = 0x06;
+    f.reg[0x16] = 0x01;
+    f.reg[0x22] = 0x0A;
+    f.reg[0x23] = 0x3F;
+    f.reg[0x24] = 0x03;
+    return f;
+}
+
+static void power_status(fake_t *f, char *line, size_t n)
+{
+    axp_bus_t bus = {.read = fake_read, .write = fake_write, .ctx = f};
+    axp2101_power_status(&bus, line, n);
+}
+
+static void power_status_is_raw_hex(void)
+{
+    fake_t f = powered();
+    char line[128];
+    power_status(&f, line, sizeof line);
+    assert(strcmp(line, "AXP2101 power on=0x04 off=0x08 vsysmin=0x06 vindpm=0x06 ilim=0x01 offen=0x0A uvp=0x3F "
+                        "voff=0x03") == 0);
+    assert(f.writes == 0);
+}
+
+static void power_status_failed_read_is_its_field_only(void)
+{
+    fake_t f = powered();
+    f.read_fails[0x21] = true;
+    char line[128];
+    power_status(&f, line, sizeof line);
+    assert(strcmp(line, "AXP2101 power on=0x04 off=? vsysmin=0x06 vindpm=0x06 ilim=0x01 offen=0x0A uvp=0x3F "
+                        "voff=0x03") == 0);
+    assert(f.writes == 0);
+}
+
+static void power_status_wrong_id_is_not_answering(void)
+{
+    fake_t f = powered();
+    f.reg[0x03] = 0x00;
+    char line[128];
+    power_status(&f, line, sizeof line);
+    assert(strcmp(line, "AXP2101 power: not answering") == 0);
+    assert(f.writes == 0);
+
+    f = powered();
+    f.read_fails[0x03] = true;
+    power_status(&f, line, sizeof line);
+    assert(strcmp(line, "AXP2101 power: not answering") == 0);
+    assert(f.writes == 0);
+}
+
+// Every buffer size from none to the whole line: cut and NUL-terminated, never written past n (the line is built
+// field by field, so each step must stay inside what is left).
+static void power_status_small_buffer_is_cut(void)
+{
+    static const char full[] =
+        "AXP2101 power on=0x04 off=0x08 vsysmin=0x06 vindpm=0x06 ilim=0x01 offen=0x0A uvp=0x3F voff=0x03";
+    for (size_t n = 0; n <= sizeof full; n++) {
+        fake_t f = powered();
+        char buf[sizeof full + 16];
+        memset(buf, 'X', sizeof buf);
+        power_status(&f, buf, n);
+        for (size_t i = n; i < sizeof buf; i++) assert(buf[i] == 'X');
+        if (n > 0) assert(strlen(buf) == n - 1 && strncmp(buf, full, n - 1) == 0);
+        assert(f.writes == 0);
+    }
+}
+
 int main(void)
 {
     chargers_on_are_switched_off();
@@ -210,6 +285,10 @@ int main(void)
     bit_still_set_is_not_off();
     status_fields();
     small_buffer_is_cut();
+    power_status_is_raw_hex();
+    power_status_failed_read_is_its_field_only();
+    power_status_wrong_id_is_not_answering();
+    power_status_small_buffer_is_cut();
     printf("test_axp2101: ok\n");
     return 0;
 }

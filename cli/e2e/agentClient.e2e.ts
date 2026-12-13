@@ -12,13 +12,14 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
 import { AGENTS_START_AGENTS_OFF } from '../src/agentClient/commands.js'
+import { HARNESS_SHELL_VERBS } from '../src/engines/facets/hooks.js'
 
 const HARNESS_INSTRUCTIONS = 'You are running in Harness, and the person can watch you. You can hand work to other agents (Claude Code, Codex) that run in their own harnesses: `harness new`, `harness wait`, `harness show`, `harness close` (see `harness --help`). Start one only for work that can run in parallel, needs another model, or takes long; do quick work yourself, and close each one once you have its answer. Only use or close harnesses you started.'
 const ME: FakeMachine = { machineId: 'b8'.repeat(16), computerId: 'e2e-computer-0000-0000-0000000000b8', name: 'studio', token: 'e2e-token-agent-client' }
@@ -153,7 +154,7 @@ describe('Harness for agents, end to end', () => {
     // They share no tab: neither messages the other, either way, as for any two harnesses, though the account has Agent
     // Messages on. Since #1180 the two messaged each other with no tab, and the owner found agents talking before
     // turning Agent Messages on.
-    const off = 'No other harness is in this tab. The person puts harnesses in one tab for them to message each other.'
+    const off = 'No other harness is in a tab you reach. The person puts harnesses in tabs for them to message each other.'
     const sent = await run('send', 'kid', 'Also check the footer.')
     expect(sent.code, sent.out + sent.err).toBe(1)
     expect(sent.err).toContain(off)
@@ -162,14 +163,14 @@ describe('Harness for agents, end to end', () => {
     // in the list and in the push a window first sees it by (desktop `Agent.parentAgentId`). The person's has none.
     expect(kid.parentAgentId).toBe(lead.id)
     expect(lead.parentAgentId).toBeNull()
-    expect(client.frames.some((f) => f.type === 'agent_synced' && f.payload?.agent?.id === kid.id && f.payload.agent.parentAgentId === lead.id)).toBe(true)
+    expect(client.frames.some((f) => f.type === 'agent_synced' && f.payload?.agent?.id === kid.id && f.payload?.agent.parentAgentId === lead.id)).toBe(true)
     const back = await harness(d, String(kid.tmuxPane), ['send', 'lead', 'Footer checked.'])
     expect(back.code, back.out + back.err).toBe(1)
     expect(back.err).toContain(off)
     // Nor does `harness send` alone name the other.
     const listed = await harness(d, String(kid.tmuxPane), ['send'])
     expect(listed.code, listed.err).toBe(0)
-    expect(listed.out.trim()).toBe('No teammates in this tab yet.')
+    expect(listed.out.trim()).toBe('No other harness is in a tab you reach.')
 
     // It closes what it started, and only that; the harness it started may not close it.
     const own = await run('close', 'lead')
@@ -486,12 +487,18 @@ describe('Harness for agents, end to end', () => {
     const settings = join(d.env.HOME!, '.claude', 'settings.json'), rules = join(d.env.CODEX_HOME!, 'rules', 'harness.rules')
     mkdirSync(join(d.env.HOME!, '.claude'), { recursive: true })
     writeFileSync(settings, JSON.stringify({ permissions: { allow: ['Bash(npm test:*)'], deny: ['Bash(harness close:*)'] } }))
+    // The launcher where install.sh writes it: a rule names only a file the install wrote (kit/hookSettings.ts
+    // installedFiles). This daemon runs from the sources, with no cli.js in its CLI folder and no current-node.
+    const launcher = join(d.env.HOME!, '.local', 'bin', 'harness')
+    mkdirSync(dirname(launcher), { recursive: true })
+    writeFileSync(launcher, '#!/bin/sh\n', { mode: 0o755 })
     await d.start()
     await until('Harness to allow its commands in Claude Code and Codex', () => existsSync(rules)
       && readFileSync(settings, 'utf8').includes('mcp__plugin_harness_harness__harness_send'), 30_000)
     const tools: Record<string, string> = { whoami: 'harness_whoami', ps: 'harness_list', search: 'harness_search', machines: 'harness_machines', show: 'harness_read', wait: 'harness_wait', new: 'harness_start', close: 'harness_close', send: 'harness_send', tell: 'harness_tell' }
-    // `browser` is a shell command only: its two `Bash` rules and no MCP tool.
-    const verbs = [...Object.keys(tools), 'browser'], launcher = join(d.env.HOME!, '.local', 'bin', 'harness')
+    // The shell-only verbs (`browser`, `keys`): their two `Bash` rules and no MCP tool. Read from the source, so a new
+    // one does not leave this test behind (#4886 added `keys` and this list, hard-coded, failed).
+    const verbs = [...Object.keys(tools), ...HARNESS_SHELL_VERBS]
     // The person's deny of `harness close` is theirs: no allow for it in either spelling (Claude Code does not count the
     // launcher's path as the same command). Its MCP tool is another tool, and is allowed by name. `harness --help`,
     // which every harness reads as it starts, comes first: it names no verb (#1239, which left this list as it was,
@@ -504,14 +511,11 @@ describe('Harness for agents, end to end', () => {
       deny: ['Bash(harness close:*)'],
     })
     // Codex: each verb runs outside the sandbox on its first try, by name or by the launcher's path (which Codex reads
-    // as `harness` only for that path); a file Harness owns.
+    // as `harness` only for that path); a file Harness owns. No `{node} {cli}` rule: no install wrote either here.
     const list = JSON.stringify(verbs).replace(/,/g, ', ')
     const written = readFileSync(rules, 'utf8').split('\n').filter((line) => line && !line.startsWith('#'))
-    expect(written).toHaveLength(4)
-    expect(written[0]).toBe(`host_executable(name="harness", paths=[${JSON.stringify(launcher)}])`)
-    expect(written[1]).toBe(`prefix_rule(pattern=["harness", ${list}], decision="allow")`)
-    expect(written[2]).toMatch(new RegExp(`^prefix_rule\\(pattern=\\["[^"]+", "[^"]+/cli\\.js", ${list.replace(/[[\]]/g, '\\$&')}\\], decision="allow"\\)$`))
-    expect(written[3]).toBe('prefix_rule(pattern=["harness", "device", "notify"], decision="allow")')
+    expect(written).toEqual([`host_executable(name="harness", paths=[${JSON.stringify(launcher)}])`,
+      `prefix_rule(pattern=["harness", ${list}], decision="allow")`, 'prefix_rule(pattern=["harness", "device", "notify"], decision="allow")'])
     expect(statSync(rules).mode & 0o777).toBe(0o600)
   })
 

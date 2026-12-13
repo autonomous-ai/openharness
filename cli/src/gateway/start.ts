@@ -209,6 +209,8 @@ export function startGateway(given: GatewayHost): StartedGateway {
   })
   const gateway = new RelayGateway({
     machineId: host.machineId, auth: host.tokens, computerId: host.computerId, autonomousEnv: host.autonomousEnv, core: host.events,
+    // `shareRelay` is made below; the gateway calls this only on a backend frame, after start has returned.
+    sharesChanged: () => shareRelay.invalidate(),
   })
   // Account separation is local only. Neither this filename nor the machine identity is uploaded.
   const usage = host.signedIn ? createProductUsage({

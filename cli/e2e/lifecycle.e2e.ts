@@ -59,7 +59,7 @@ describe('the daemon, end to end', () => {
     const back = await until(`${engine} to be back after a restart`, async () => {
       const agent = await row(again, agentId)
       seen.push(`${agent?.status}:${agent?.sessionId?.slice(0, 8)}`)
-      return agent?.sessionId === bound.sessionId && agent.status !== 'stopped' ? agent : null
+      return agent && agent.sessionId === bound.sessionId && agent.status !== 'stopped' ? agent : null
     }, 45_000, 250)
     console.log(`${engine} rows seen after the restart: ${seen.join(' ')}`)
     expect(back.status).not.toBe('stopped')

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../api/api_client.dart' show ApiException;
 import '../core/last_opened_agent.dart' show AgentRef;
 import '../logging/app_log.dart';
 import 'desk_sync.dart';
@@ -33,7 +34,10 @@ class PhoneDesk {
     required this.read,
     required this.write,
     required this.onChanged,
+    this.onRefused,
     this.pollInterval = const Duration(seconds: 15),
+    this.writeMaxBytes = deskWriteMaxBytes,
+    this.now = DateTime.now,
   });
 
   /// How often a phone in the FOREGROUND re-reads the desk on its own.
@@ -60,15 +64,42 @@ class PhoneDesk {
   /// The app has tabs it did not have a moment ago: rebuild.
   final VoidCallback onChanged;
 
+  /// A write the desk refused for good was dropped, and the tabs show the
+  /// desk's again: the person is told a tab change did not sync. Called at
+  /// most once a minute by [now], so a burst of refusals says so once.
+  final VoidCallback? onRefused;
+
+  /// The body bound a write is sized by: the route's, [deskWriteMaxBytes]. A
+  /// test passes a small one rather than build a 2 MiB queue.
+  final int writeMaxBytes;
+
+  /// The clock that keeps [onRefused] to once a minute.
+  final DateTime Function() now;
+
   /// The longest tab name the desk takes — backend `DESK_NAME_MAX`, in UTF-16
   /// units like [String.length].
   static const int nameMaxLength = 80;
+
+  /// What a person is told when a tab already holds [deskMaxPanes] harnesses —
+  /// the desktop's words. The desk ignores a `pane.add` past the cap, so a
+  /// harness the phone added anyway would show and then vanish unexplained.
+  static const String tabFullText =
+      'This tab holds $deskMaxPanes harnesses. Close one, then try again.';
+
+  /// What New Harness is told before it makes anything for a full tab — the
+  /// desktop's pre-creation words: nothing exists yet to close, so it points
+  /// to a new tab instead.
+  static const String tabFullForNewText =
+      'This tab is full. Open a new tab to start a harness.';
 
   final DeskSyncState _state = DeskSyncState();
   Timer? _retry;
   Timer? _poll;
   Future<void>? _joining;
   bool _disposed = false;
+
+  /// When [onRefused] was last called; kept in memory only.
+  DateTime? _refusalToldAt;
 
   /// Bumped by [reset] — a sign-out, or a switch of account. Everything in
   /// flight reads it on the way back and drops what it was carrying if it
@@ -242,13 +273,16 @@ class PhoneDesk {
   /// becomes everyone's tab once its first harness is in it. It travels with
   /// the request rather than being armed here, so only the agent asked for
   /// from that `+` gets the tab — never a fork or a form opened later.
-  void adopt(
+  ///
+  /// Returns [tabFullText] when the tab already holds [deskMaxPanes]: the
+  /// agent exists but joins no tab, and the caller says so.
+  String? adopt(
     AgentRef agent, {
     String? name,
     String? tabId,
     bool newTab = false,
   }) {
-    if (!_state.enabled) return;
+    if (!_state.enabled) return null;
     final wanted = newTab || _newTabForNextAgent;
     final wantedName = _newTabName;
     _newTabForNextAgent = false;
@@ -259,24 +293,40 @@ class PhoneDesk {
     );
     if (wanted) {
       createTabFor(agent, name: wantedName ?? name);
-      return;
+      return null;
     }
+    final (:tab, :picked) = _adoptingTab(tabId);
+    if (tab == null) return null;
+    // Before the write, so the notice it makes already has the phone in the tab.
+    if (picked) _activeTabId = tab.id;
+    return _add(tab, pane);
+  }
+
+  /// [tabFullForNewText] when a harness asked for now would join a full tab
+  /// ([adopt] with the same [tabId] and [newTab]), for New Harness to refuse
+  /// before anything is made — the desktop's rule. Changes nothing.
+  String? refusalForNewAgent({String? tabId, bool newTab = false}) {
+    if (!_state.enabled || newTab || _newTabForNextAgent) return null;
+    final tab = _adoptingTab(tabId).tab;
+    return tab != null && tab.panes.length >= deskMaxPanes
+        ? tabFullForNewText
+        : null;
+  }
+
+  /// The tab [adopt] puts an agent in: the one picked, when it is still on the
+  /// desk, else the one the phone is in.
+  ({DeskTab? tab, bool picked}) _adoptingTab(String? tabId) {
     final picked = tabId == null
         ? null
         : _state.synced.where((t) => t.id == tabId).firstOrNull;
+    if (picked != null) return (tab: picked, picked: true);
     final active = _activeTabId;
-    final tab =
-        picked ??
-        (active == null
-            ? null
-            : _state.synced.where((t) => t.id == active).firstOrNull);
-    if (tab == null) return;
-    // Before the write, so the notice it makes already has the phone in the tab.
-    if (picked != null) _activeTabId = picked.id;
-    if (tab.panes.contains(pane)) return;
-    _queue([
-      {'op': 'pane.add', 'tabId': tab.id, ...pane.toJson()},
-    ]);
+    return (
+      tab: active == null
+          ? null
+          : _state.synced.where((t) => t.id == active).firstOrNull,
+      picked: false,
+    );
   }
 
   /// A new tab holding [agent] alone, and the phone is in it from here.
@@ -329,8 +379,7 @@ class PhoneDesk {
   void renameTab(String tabId, String name) {
     if (!_state.enabled) return;
     final trimmed = name.trim();
-    // A name the backend refuses would fail the whole batch, and a refused
-    // write stops this phone writing to the desk at all.
+    // A name the backend refuses would be refused with every op in its write.
     if (trimmed.isEmpty || trimmed.length > nameMaxLength) return;
     final tab = _state.synced.where((t) => t.id == tabId).firstOrNull;
     if (tab == null || (tab.name == trimmed && tab.nameIsCustom)) return;
@@ -362,18 +411,26 @@ class PhoneDesk {
   /// An agent that already exists joins a tab the person picked — which need
   /// not be the tab the phone is in. Silent where the tab has it already: the
   /// panel offers agents a tab lacks, but the desk can have moved underneath.
-  void addToTab(String tabId, AgentRef agent) {
-    if (!_state.enabled) return;
+  /// Returns [tabFullText] for a tab that holds [deskMaxPanes] already.
+  String? addToTab(String tabId, AgentRef agent) {
+    if (!_state.enabled) return null;
     final tab = _state.synced.where((t) => t.id == tabId).firstOrNull;
-    if (tab == null) return;
-    final pane = DeskPaneRef(
-      machineId: agent.machineId,
-      agentId: agent.agentId,
+    if (tab == null) return null;
+    return _add(
+      tab,
+      DeskPaneRef(machineId: agent.machineId, agentId: agent.agentId),
     );
-    if (tab.panes.contains(pane)) return;
+  }
+
+  /// [pane] into [tab], unless it is there already, or the tab is full: then
+  /// nothing is sent and the refusal is returned.
+  String? _add(DeskTab tab, DeskPaneRef pane) {
+    if (tab.panes.contains(pane)) return null;
+    if (tab.panes.length >= deskMaxPanes) return tabFullText;
     _queue([
-      {'op': 'pane.add', 'tabId': tabId, ...pane.toJson()},
+      {'op': 'pane.add', 'tabId': tab.id, ...pane.toJson()},
     ]);
+    return null;
   }
 
   /// The next agent made on this phone opens a TAB of its own instead of
@@ -454,13 +511,26 @@ class PhoneDesk {
     }
     _state.inFlight = true;
     final generation = _generation;
-    final batch = List<Map<String, dynamic>>.from(_state.pending);
+    // Within the route's bounds: a queue that grew while the backend was out
+    // of reach would otherwise be refused whole, good edits included.
+    final batch = _state.pending.sublist(
+      0,
+      deskWriteLength(_state.pending, maxBytes: writeMaxBytes),
+    );
     Map<String, dynamic>? raw;
     try {
       raw = await write(batch);
     } catch (error) {
       _state.inFlight = false;
       if (_disposed || generation != _generation) return;
+      // Not kept: the same body can never pass (a 400 is the schema or the
+      // daemon's body bound, a 413 the backend's), and kept it would hold
+      // every later write behind it.
+      if (error case ApiException(status: final int status)
+          when status == 400 || status == 413) {
+        await _dropRefused(batch, status);
+        return;
+      }
       // Kept, not dropped: an agent created in a tunnel still joins that tab
       // once there is a network again. Backoff, capped at a minute.
       _state.failures++;
@@ -480,8 +550,8 @@ class PhoneDesk {
     _state.failures = 0;
     _retry?.cancel();
     _retry = null;
-    // Acknowledged, or refused for good — either way these are no longer this
-    // phone's to replay.
+    // Acknowledged, or not accepted (the desk is off here) — either way these
+    // are no longer this phone's to replay.
     _state.pending.removeRange(0, batch.length.clamp(0, _state.pending.length));
     final doc = DeskDoc.fromJson(raw);
     if (doc == null) {
@@ -493,6 +563,37 @@ class PhoneDesk {
     }
     _apply(doc);
     if (_state.pending.isNotEmpty) unawaited(_flush());
+  }
+
+  /// [batch] was refused for good with [status]. It leaves the queue, the desk
+  /// is read again so the tabs show what it holds (the phone rebuilds them from
+  /// the desk and what is still pending, so the refused change is undone on
+  /// screen), and what queued behind it is sent.
+  Future<void> _dropRefused(
+    List<Map<String, dynamic>> batch,
+    int status,
+  ) async {
+    _state.pending.removeRange(0, batch.length.clamp(0, _state.pending.length));
+    _state.failures = 0;
+    _retry?.cancel();
+    _retry = null;
+    // A count, never the ops or the server's message: they can carry tab names.
+    appLog.warn(
+      'desk',
+      'write refused ($status, ${batch.length} ops), dropped',
+    );
+    // A clock set back since counts as the minute gone, or the person would
+    // hear nothing for as long as it went back.
+    final at = now();
+    final told = _refusalToldAt;
+    if (told == null ||
+        at.isBefore(told) ||
+        at.difference(told) >= const Duration(minutes: 1)) {
+      _refusalToldAt = at;
+      onRefused?.call();
+    }
+    await _read(first: false);
+    await _flush();
   }
 
   /// Sign-out, or a different account signing in: everything about the last

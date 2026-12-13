@@ -2,13 +2,16 @@
  * What the probe says of a pane for an agent whose bound process `exec`ed into another name (#4259): the engine's
  * ancestors inside its pane, root included, are its former processes, and every process in a pane's tree is listed.
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcessRow } from './processTable.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import { terminalPlacementKey } from './terminalRuntime.js'
 import type { TerminalRootObservation } from './terminalTypes.js'
 
 const processRows = vi.hoisted(() => vi.fn())
+// Its Hermes pid is made up: the real held-file listing would read whatever process has it on the machine running the
+// spec (#4985). It stands in with what that gave for a pid no process has: no home.
+vi.mock('./processHeldFiles.js', async (real) => ({ ...await real<object>(), heldHome: vi.fn(async () => undefined) }))
 vi.mock('./processMounts.js', async (real) => ({ ...await real<object>(), processView: vi.fn(async () => ({ state: 'same' })) }))
 vi.mock('./processTable.js', async (real) => ({ ...await real<typeof import('./processTable.js')>(), processRows, enrichProcessRows: vi.fn(async (rows: unknown) => rows) }))
 
@@ -35,6 +38,12 @@ const SHELL = row(10, 5, 'zsh', '-zsh')
 const UNSHARE = row(11, 10, 'unshare', '/usr/bin/unshare --fork -- /usr/local/bin/hermes-ns')
 const HERMES = row(12, 11, 'python3', '/opt/hermes-agent/hermes')
 const GATEWAY = row(13, 12, 'python3', 'python3 -m hermes_cli.main gateway run')
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('the former processes of a pane\'s engine', () => {
   it('are its ancestors inside the pane, root included, and the Hermes gateway under it: nothing outside the pane', async () => {

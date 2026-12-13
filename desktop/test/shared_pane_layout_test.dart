@@ -6,12 +6,15 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/state/desk_sync.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
 
 void main() {
   test('desktop and hn share the complete layout catalogue and slot order', () {
     final cases = <Map<String, Object>>[];
+    // Counts 2-9 only: the terminal client reads this catalogue and is held
+    // at nine panes; the desk's larger counts are checked by the test below.
     for (var count = 2; count <= 9; count++) {
       for (final preset in PanePreset.forCount(count)) {
         cases.add({
@@ -54,7 +57,7 @@ void main() {
       expect(next.tiles.take(4), old.tiles.take(4));
       expect(next.tiles.last, const Rect.fromLTRB(1 / 3, .5, 1, 1));
       expect(identical(next.fillRowEnds(), next), isTrue);
-      for (var count = 2; count <= 9; count++) {
+      for (var count = 2; count <= deskMaxPanes; count++) {
         for (final preset in PanePreset.forCount(count)) {
           final layout = PaneArrangement(preset.tilesFor(count));
           expect(identical(layout.fillRowEnds(), layout), isTrue);

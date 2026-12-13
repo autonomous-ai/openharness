@@ -1,0 +1,12 @@
+--- a/src/score.js
++++ b/src/score.js
+@@ -3,7 +3,8 @@
+ /** One team's points for one round from Quizthimble's export, where every mark is text: "1", "0" or "0.5". */
+ function roundPoints(night, team, round) {
+   const sheet = night.scores.find((s) => s.team === team.id && s.round === round.n)
+-  const points = sheet ? sheet.marks.reduce((sum, mark) => sum + parseInt(mark, 10), 0) : 0
++  // Number, not parseInt: parseInt("0.5") is 0, which took every half point off the board.
++  const points = sheet ? sheet.marks.reduce((sum, mark) => sum + Number(mark), 0) : 0
+   // A team's joker doubles the round it was played on.
+   return team.joker === round.n ? points * 2 : points
+ }

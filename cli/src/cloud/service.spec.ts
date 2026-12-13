@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CloudCore } from '../core/api.js'
 import type { CloudHarness } from '../lib/cloudAgents.js'
 import type { Bridge } from './bridge.js'
-import { repositoryOf } from '../lib/cloudAgents.js'
+import { SAID_MAX, repositoryOf } from '../lib/cloudAgents.js'
+import { questionIn } from './fo.js'
 import { cloudCard, nameFor, startCloudService } from './service.js'
 import { CloudError, type CloudAdapter, type CloudUpdate } from './types.js'
 
@@ -542,6 +543,184 @@ describe('what the review found', () => {
     const later = await service.port.create(request)
     expect(later.ok && a.ok && later.agent.id === a.agent.id).toBe(true)
     expect(published()).toHaveLength(1)
+    service.stop()
+  })
+})
+
+describe('a key in a cloud agent\'s words', () => {
+  // Fake secrets are joined at run time, so no line of source holds a whole token for a secret scanner to flag.
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  /** Whether any 6 characters of [key] show in [text]. */
+  const leaks = (text: string, key = KEY) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+  /** A Devin Cloud harness that has said [text]. */
+  async function saying(text: string) {
+    const devin = maker()
+    const service = start({ 'devin-cloud': devin })
+    await service.port.create({ engine: 'devin-cloud', prompt: 'fix it', repository: 'acme/api' })
+    devin.looks.push({ messages: [{ id: 'm1', text, at: 'x' }], state: 'idle' })
+    await tick()
+    return { service, harness: published()[0] }
+  }
+
+  it('a cloud agent\'s words with a key across 4000: said, its card and its full text hold no fragment', async () => {
+    // The key starts at 3990: cut at 4000 first, its first 10 characters would stay.
+    const words = `${'a '.repeat(1995)}${KEY} done`
+    const { service, harness } = await saying(words)
+    // `said` is also the full text the core attaches to the dial's long view.
+    expect(leaks(harness.said!)).toBe(false)
+    expect(harness.said).toBe(`${'a '.repeat(1995)}[secret] done`.slice(0, SAID_MAX))
+    expect(leaks(JSON.stringify(harness.card))).toBe(false)
+    // The conversation keeps the words as said: it is read in the app, never sent to a device.
+    expect(service.transcript(harness.agentId).at(-1)!.text).toBe(words)
+    service.stop()
+  })
+
+  it('its card\'s 180 and 250 cuts hold [secret]', async () => {
+    // A key long enough to cross the headline's cut at 180 from before the word-boundary rule's 108.
+    const long = fake('sk-', 'F4keKey0'.repeat(12))
+    const { service, harness } = await saying(`${'a '.repeat(50)}${long} ${'b '.repeat(40)}${'c '.repeat(100)}end.`)
+    expect(harness.card!.recap).toContain('[secret]')
+    expect(harness.card!.text).toContain('[secret]')
+    expect(leaks(harness.card!.recap, long)).toBe(false)
+    expect(leaks(harness.card!.text, long)).toBe(false)
+    service.stop()
+  })
+
+  it('its question from its last words with a key across 500 holds no fragment', async () => {
+    const devin = maker()
+    const service = start({ 'devin-cloud': devin })
+    await service.port.create({ engine: 'devin-cloud', prompt: 'fix it', repository: 'acme/api' })
+    // The key starts at 490: cut at 500 first, its first 10 characters would stay.
+    devin.looks.push({ messages: [{ id: 'm1', text: `${'a '.repeat(245)}${KEY} done`, at: 'x' }], state: 'working' }, { messages: [], state: 'needs_input' })
+    await tick()
+    clock += 1
+    for (const [, timer] of timers) timer.fn()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const asked = doors.ask.mock.calls.at(-1)![2] as { text: string; choices: string[] }
+    expect(leaks(asked.text)).toBe(false)
+    expect(asked.text).toBe(`${'a '.repeat(245)}[secret] done`.slice(0, 500))
+    // A maker's own question is asked masked too.
+    devin.looks.push({ messages: [{ id: 'm2', text: 'Which key?', at: 'y' }], state: 'needs_input', question: { text: `Use ${KEY}?`, choices: ['yes', 'no'] } })
+    await tick()
+    expect(doors.ask.mock.calls.at(-1)![2]).toEqual({ text: 'Use [secret]?', choices: ['yes', 'no'] })
+    service.stop()
+  })
+
+  it('Fo\'s reply with a key across 500 asks no fragment', async () => {
+    const fo = maker({ id: 'fo', start: vi.fn(async () => ({ remote: { id: 'fo-1' }, links: [] })) })
+    const service = start({ fo })
+    await service.port.create({ engine: 'fo', prompt: 'book it' })
+    // The key starts at 490: the question read from the reply (fo.ts) and cut at 500 first, its first 10 characters would stay.
+    const reply = `${'a '.repeat(245)}${KEY} done?\n\n1) yes\n2) no`
+    fo.looks.push({ messages: [{ id: 'm1', text: reply, at: 'x' }], state: 'needs_input', question: questionIn(reply) })
+    await tick()
+    const asked = doors.ask.mock.calls.at(-1)![2] as { text: string; choices: string[] }
+    expect(leaks(asked.text)).toBe(false)
+    expect(asked.text).toBe(`${'a '.repeat(245)}[secret] done?`.slice(0, 500))
+    service.stop()
+  })
+
+  it('a maker\'s own question with a key across 500 is asked masked, then cut', async () => {
+    const devin = maker()
+    const service = start({ 'devin-cloud': devin })
+    await service.port.create({ engine: 'devin-cloud', prompt: 'fix it', repository: 'acme/api' })
+    // Devin's adapter asks its newest words whole (devin.ts): the cut is the service's, after the mask.
+    const words = `${'a '.repeat(245)}${KEY} done ${'b '.repeat(100)}`
+    devin.looks.push({ messages: [{ id: 'm1', text: words, at: 'x' }], state: 'needs_input', question: { text: words, choices: [] } })
+    await tick()
+    const asked = doors.ask.mock.calls.at(-1)![2] as { text: string; choices: string[] }
+    expect(leaks(asked.text)).toBe(false)
+    expect(asked.text).toBe(`${'a '.repeat(245)}[secret] done ${'b '.repeat(100)}`.slice(0, 500))
+    service.stop()
+  })
+
+  describe('Fo\'s choices with a key', () => {
+    const KEY2 = fake('sk-', 'S3condK3y'.repeat(4))
+    /** A Fo harness asking with [choices]: its id, a way to ask again, and the request and question the core was asked. */
+    async function asking(choices: string[]) {
+      const fo = maker({ id: 'fo', start: vi.fn(async () => ({ remote: { id: 'fo-1' }, links: [] })) })
+      const service = start({ fo })
+      await service.port.create({ engine: 'fo', prompt: 'book it' })
+      const agentId = published()[0].agentId
+      const offer = async (offered: string[]) => {
+        fo.looks.push({ messages: [{ id: `m-${offered.join()}`, text: 'Which key?', at: 'x' }], state: 'needs_input', question: { text: 'Which key?', choices: offered } })
+        await tick()
+        const [, requestId, question] = doors.ask.mock.calls.at(-1)! as [string, string, { text: string; choices: string[] }]
+        return { requestId, question }
+      }
+      return { fo, service, agentId, offer, ...(await offer(choices)) }
+    }
+
+    it('show masked, and the one answered goes to Fo as it offered it', async () => {
+      const { fo, service, agentId, requestId, question } = await asking([`use ${KEY}`, 'none'])
+      expect(question).toEqual({ text: 'Which key?', choices: ['use [secret]', 'none'] })
+      expect(await service.port.answer(agentId, requestId, { answer: 'use [secret]' })).toEqual({ ok: true })
+      expect(fo.send).toHaveBeenLastCalledWith(expect.anything(), `use ${KEY}`)
+      service.stop()
+    })
+
+    it('two that mask the same gain their place first, and each answers as its own', async () => {
+      const { fo, service, agentId, requestId, question } = await asking([`use ${KEY}`, `use ${KEY2}`])
+      expect(question.choices).toEqual(['(1) use [secret]', '(2) use [secret]'])
+      expect(await service.port.answer(agentId, requestId, { answer: '(2) use [secret]' })).toEqual({ ok: true })
+      expect(fo.send).toHaveBeenLastCalledWith(expect.anything(), `use ${KEY2}`)
+      service.stop()
+    })
+
+    it('offered again with other choices that mask the same, the one shown before is refused, not sent as another', async () => {
+      const { fo, service, agentId, requestId, offer } = await asking([`use ${KEY}`, 'none'])
+      const again = await offer([`use ${KEY2}`, 'none'])
+      expect(again.question.choices).toEqual(['use [secret]', 'none'])
+      expect(again.requestId).not.toBe(requestId)
+      expect(await service.port.answer(agentId, requestId, { answer: 'use [secret]' })).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+      expect(fo.send).not.toHaveBeenCalled()
+      service.stop()
+    })
+  })
+
+  it('its activity text and a failed look\'s text with a key are masked', async () => {
+    const devin = maker()
+    const service = start({ 'devin-cloud': devin })
+    await service.port.create({ engine: 'devin-cloud', prompt: 'fix it', repository: 'acme/api' })
+    devin.looks.push({ messages: [], state: 'working', activity: `Exporting ${KEY}` })
+    await tick()
+    expect(published()[0].activity).toBe('Exporting [secret]')
+    devin.poll = vi.fn(async () => { throw new CloudError('CLOUD_FAILED', `Devin Cloud refused ${KEY}.`) })
+    await tick()
+    expect(published()[0].activity).toBe('Devin Cloud refused [secret].')
+    service.stop()
+  })
+
+  it('a said this build saved at SAID_MAX reads back as it was, so the core raises no new card', async () => {
+    // Masked, then cut at 4000 inside `done`: its last run is a word cut short, not a key.
+    const { service, harness: before } = await saying(`${'a '.repeat(1995)}${KEY} done`)
+    service.stop()
+    expect(before.said).toHaveLength(SAID_MAX)
+    const again = start({})
+    again.republish()
+    // The core tells a harness whose row changed as news (core/agents/cloud.ts `publish`): the row reads back the same.
+    expect(published()[0]).toEqual(before)
+    again.stop()
+  })
+
+  it('a saved said at SAID_MAX ending mid-key reads back with no fragment', () => {
+    mkdirSync(join(dataDir, 'cloud'), { recursive: true })
+    const saved = (agentId: string, said?: string) => ({ harness: { agentId, agent: 'devin-cloud', name: agentId, state: 'idle', activity: null, repository: null, branch: null, links: [], messages: 2, createdAt: 'x', updatedAt: 'x', ...(said === undefined ? {} : { said }) }, remote: { id: agentId } })
+    // Saved by a run that cut before it masked: it ends in the key's first 10 characters.
+    const cut = `${'a '.repeat(1995)}${KEY}`.slice(0, SAID_MAX)
+    writeFileSync(join(dataDir, 'cloud', 'harnesses.json'), JSON.stringify({ harnesses: [saved('cloud_a', cut), saved('cloud_b')] }))
+    // Saved before it kept its last words: they are read from its conversation, a key across 4000.
+    writeFileSync(join(dataDir, 'cloud', 'cloud_b.jsonl'), `${JSON.stringify({ id: 'm1', from: 'agent', text: `${'a '.repeat(1995)}${KEY} done`, at: 'x' })}\n`)
+    const service = start({})
+    service.republish()
+    const [a, b] = published()
+    expect(leaks(a.said!)).toBe(false)
+    expect(a.said).toBe('a '.repeat(1995).trimEnd())
+    expect(leaks(b.said!)).toBe(false)
+    expect(b.said).toBe(`${'a '.repeat(1995)}[secret] done`.slice(0, SAID_MAX))
     service.stop()
   })
 })

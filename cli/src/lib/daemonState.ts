@@ -7,7 +7,7 @@
  */
 
 import { readFileSync, rmSync, statSync } from 'fs'
-import { homedir, hostname } from 'os'
+import { hostname } from 'os'
 import { join } from 'path'
 import { env } from '../config/env.js'
 import { hasAuthSession } from './authSession.js'
@@ -15,6 +15,7 @@ import { readOrMintComputerId } from './computerIdentity.js'
 import { savedDaemonPort } from './daemonRecord.js'
 import { errorKind } from './log.js'
 import { atomicWriteFile, probeState, StateFileUnreadable, unreadableSentence } from './secureState.js'
+import { accountHome } from './accountHome.js'
 
 export const PID_FILE = join(env.ADAPTER_DATA_DIR, 'adapter.pid')
 /** The daemon's console: the master's and its core's stdout and stderr. Capped (lib/log.ts). */
@@ -170,7 +171,7 @@ export const MACHINE_NAME_FILE = join(env.ADAPTER_DATA_DIR, 'machine-name')
 
 /** Compact a home-relative path with `~` for display. */
 export function tildify(p: string): string {
-  const h = homedir()
+  const h = accountHome()
   return p.startsWith(h) ? '~' + p.slice(h.length) : p
 }
 

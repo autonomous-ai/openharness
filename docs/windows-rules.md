@@ -91,7 +91,7 @@ everywhere), [Process Creation Flags](https://learn.microsoft.com/en-us/windows/
   `cli/src/lib/windows/systemProgram.spec.ts`, `desktop/test/windows_folder_test.dart`.
 - **git, gh and any program run in a project's folder run by an absolute path, found once.** Node and Dart on Windows
   run a `git.exe` in the child's working folder before PATH, so a `git.exe` committed to a repository would run as
-  `git` there, and adding a folder to PATH cannot stop it. Take PATH's drive or share folders only, the `.exe` alone
+  `git` there, and adding a folder to PATH cannot stop it. Take PATH's drive folders only (`pathEntries`), the `.exe` alone
   (a `.cmd` needs `cmd.exe`), then the installers' folders: `gitPath()` and `ghPath()` (`cli/src/lib/gitOnPath.ts`),
   `ProgramPath` in Desktop, for git, ssh and winget (`desktop/lib/core/program_path.dart`). Never Scoop's machine-wide
   root (`SCOOP_GLOBAL`, `%ProgramData%\scoop`): any user can write there. Tests: `cli/src/lib/gitOnPath.spec.ts`,
@@ -214,11 +214,42 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
 
 ## 3. Files
 
+- **Harness's path settings and flags take a full path on this computer.** One rule, `refusedPath` in
+  `cli/src/config/localPath.ts`, checked at every start for every setting in `HARNESS_PATH_SETTINGS` and at every path
+  flag. Harness's own PATH lookups use `pathEntries`, a program Harness starts itself is named by its full path
+  (`programPath`), and the home is `accountHome()`, the account's profile (the hooks' too). An agent's folder on
+  another computer is taken from a drive letter it is mapped to (`refusedFolder`); the Desktop's folder picker, where a
+  person chooses it, takes a share. The same rule is in the hooks and `pty/src/local_path.rs`, tied to one set of
+  vectors. `localPath.guard.spec.ts` holds every reader to them. Tests: `localPath.spec.ts`,
+  `cli/src/lib/windows/localPath.windows.real.spec.ts`.
+
 - **A file's change time moves when its last handle closes**, after a rename that published it. Measured 2026-11-05: `ctimeNs`
   differed before and after `close`. Do not compare it across a close: three plugins were written and then reported as failed
   (`hookFileVersion` in `cli/src/engines/kit/nativeHookFiles.ts`).
 - **A rename over a read-only file fails with `EPERM`.** A file we write read-only stops every later refresh unless it is made
   writable first.
+- **A file's mode and owner say nothing.** Node reports every file `0o100666` (`0o100444` read-only), every folder
+  `0o40666`, uid 0, and has no `process.getuid`, so a POSIX check refuses every file: the purge kept every Claude Code
+  transcript of a data folder holding the legacy catalog, and 61 to 69 of the purge specs failed on the Dell
+  (2026-12-08, #4919). Windows trusts a state file or folder by where it is (`requireWindowsStateFile`,
+  `requireWindowsStateDirectory` in `cli/src/lib/secureState.ts`), the platform decided by `hostPlatform()`. Tests: the
+  "on Windows" cases of `engines/kit/homeCatalog.spec.ts`, `engines/kit/homeAdoption.spec.ts`,
+  `lib/handoffFiles.spec.ts`, `lib/handoffPublication.spec.ts`, `lib/publishedGridConfig.spec.ts` and
+  `lib/sessionCheckpoint.spec.ts`.
+- **A file Harness writes outside the profile is as open as its folder.** A POSIX mode is ignored, so a file inherits
+  its folder's access: a repository on a second drive (`D:\src`) lets every account read it. Make such a folder private
+  by SID with icacls before writing in it (`privateFolders`, `cli/src/lib/windows/privateFolder.ts`; a handoff's folder,
+  #4946). Test: `cli/src/lib/windows/privateFolder.windows.real.spec.ts`.
+- **An fsync through a read-only handle fails with `EPERM`,** and opening a file for writing changes its ctime. So a
+  file is not flushed again on Windows, as a folder already is not (`directorySyncSupported`,
+  `cli/src/lib/handoffPublication.ts`): every second handoff in a project was held (#4919). Flush a file through the
+  handle that wrote it. Test: the "on Windows" case of `cli/src/core/handoffPublication.spec.ts`.
+- **Git prints a worktree's path with forward slashes** (`C:/…/tree`, where `realpath` names `C:\…\tree`). Compare a
+  path git prints to a real path with `sameWindowsPath` (`cli/src/lib/windows/guestShare.ts`), never as text: a fresh
+  worktree read as unregistered, so its cleanup was never offered (`cli/src/lib/worktreeDeletion.ts`, #4919). Test:
+  the "on Windows" cases of `cli/src/lib/worktreeDeletion.spec.ts`.
+- **A spec's temp folder cannot be removed while a SQLite handle in it is open.** Close the cached readers first
+  (`closeSqliteHandles`, `cli/src/lib/sqliteBuiltin.ts`).
 - **There is no `ps`.** Read the process table through `lib/windows/processTable.ts`. A check that treats a failed `ps` as "gone"
   quietly does nothing on Windows: viewers piled up for that reason (`dsh/viewerLedger.ts`).
 - **There is no `lsof`.** A process's open files and folder come from `harness-pty files --json`
@@ -231,6 +262,23 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
   (`nativeOpenFiles`, `cli/src/lib/nativeConversation.ts`).
   Tests: the "on Windows" cases of `cli/src/lib/sessionSearch/externals/support.spec.ts`, `pty/src/open_files.rs`,
   `cli/src/lib/openclawStore.spec.ts`.
+- **A path checked, then opened, can be two files.** Node looks every path up whole again and cannot open without
+  following links or name the file a handle holds. `harness send` reads its file through `harness-pty read-file`
+  (`pty/src/read_file.rs`, `cli/src/lib/windows/hostReadFile.ts`), which reads only inside the account's temporary
+  folder. It opens each name relative to the folder before it, from the root of the profile's drive in Windows' global
+  names, and follows no link or junction below the profile folder: one is refused as `outside`. It judges the handle
+  it opened by its final path, then reads through that same file reopened for reading, which keeps its names in place,
+  and judged again.
+  That folder is the account's profile folder (`GetUserProfileDirectoryW`) plus `AppData\Local\Temp`, never a `TEMP`
+  an environment or the account's registry names. `read-file` runs from its own folder. The CLI gives it `SystemRoot`
+  and a `PATH` of that folder's `System32` alone, and libuv copies a fixed set of the CLI's own variables Windows
+  programs expect when they are missing (`TEMP`, `USERPROFILE`, `SystemDrive` and a few more): `read-file` reads none
+  of them, and sets its own `SystemRoot` and `SystemDrive` before it names the folder. A host that cannot do the read
+  fails closed (`FILE_READER_OLD`, with its cause).
+  `harness send` runs only the installed terminal host, as every command's process table does
+  (`cli/src/lib/windows/installedHost.ts`), and on Windows it runs no program it finds by name.
+  Tests: `pty/tests/read_file.rs`, `cli/src/lib/windows/hostReadFile.spec.ts`, the Windows cases of
+  `cli/src/messages/command.windows.spec.ts`.
 - **What Git Bash runs has a parent that has gone.** Walking Windows' parent links does not reach it (`lib/windows/gitBashTree.ts`).
 - **A file Windows writes is read in Git Bash as Windows wrote it.** `current-node` holds `C:\…\node.exe` and a CRLF,
   and `${x%/*}` cuts nothing from it: every store package's `harness_node` failed under `set -e` on a computer whose
@@ -284,6 +332,14 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
   at the bound", "one call per root" and "at most two calls on roots not known to answer"; and
   `cli/src/folderReads.spec.ts`, which lists the reviewed synchronous fs and child_process calls in the files that ask
   the check, each with its reason, and fails on a new one.
+- **A file's id can pass 2^53, and a Number rounds it.** An NTFS file id is a 48-bit record number under a 16-bit
+  sequence number. Once a reused record's sequence reaches 32 the id is above 2^53, and a JS Number keeps it only to
+  the nearest 2, 4 … 2048: on Windows 11, 10414574138342295 read as 10414574138342296 (`cli/src/testing/largeFileId.ts`).
+  Two files then read as one: two Hermes profiles' stores folded into one, and 16 of 18 sessions were found (#4924's
+  Dell run, #5007). Read `dev` and `ino` from a `{ bigint: true }` stat, build a `dev:ino` key with `nativeFileKey`
+  (`cli/src/engines/kit/nativePaths.ts`), and compare times as `mtimeNs`/`ctimeNs`. Test:
+  `cli/src/architecture.fileIds.spec.ts`, which fails on a number `ino` or `inode` anywhere in `cli/src` but the places
+  its `HELD` list keeps, each with its reason. The hook `cli/hook/notify.mjs` is outside it and follows the rule by hand.
 
 ## 4. Screens a person sees
 
@@ -344,24 +400,6 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
   test's root cannot be removed while it runs. End it as `harness uninstall` does
   (`cli/src/lib/uninstall/ptyHosts.ts`). Test: `cli/e2e/dialWindows.e2e.ts`, which leaves no root behind.
 - Files and secrets: read a config file by key name. Never print `config.toml` or similar: it can hold a plain API key.
-
-- **An optional CI probe needs an owner outside its own event loop.** Run 47855499784's x64 install job exceeded
-  its 30-minute deadline with the OpenCode step still recorded in progress, no installer log artifact and no
-  uninstall receipt. This does not prove how long the helper ran; the runtime cause is not proven. The install job starts the Node probe through PowerShell 7's `opencode-supervise.ps1`, with absolute
-  executable/helper paths and `ProcessStartInfo.ArgumentList`, never a shell command string. It retains the one
-  child process handle, allows eight minutes including bounded termination confirmation, and kills only that child,
-  never a PID found later or a process tree. A kill race is still a timeout; an unconfirmed exit is a failure.
-  The daemon owns the engine, so the probe deletes only the agent id its own create returned, in `finally` before
-  diagnostics; an unanswered create gives it no id to guess. Delete failure stays nonzero without hiding bind
-  failure. Native supervisor fixtures run in `windowsCiChecks.spec.ts`; isolated socket and cleanup fixtures in
-  `opencodeCi.spec.ts` run in the same hosted Windows matrix. Linux checks do not prove the Windows process behavior.
-- **Diagnostics must not consume the cleanup budget or expose log content.** The probe and workflow share a five-second
-  collector: at most 256 directory entries, eight regular files, 16 KiB per tail and 64 KiB in total, no symbolic links
-  or junctions in the source path. It retains only memory, sizes and fixed event counts, not paths, raw lines, prompts,
-  credentials or full daemon error payloads. Async I/O has an outer process deadline too. Failure to collect is optional;
-  uninstall and its independent verification still run after any attempted installation, including probe or uninstall
-  failure. Both cleanup results remain gating. Artifact upload checks the optional steps' outcomes, not just
-  `failure()`, so a tolerated x64 failure still has its evidence. Tests: `opencodeCi.spec.ts`, `windowsCiChecks.spec.ts`.
 
 ## 6. Words
 

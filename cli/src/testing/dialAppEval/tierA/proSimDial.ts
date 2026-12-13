@@ -8,13 +8,14 @@
 import type { ChildProcess } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import type { Socket } from 'node:net'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { vi } from 'vitest'
 import type { CableFleetOptions } from '../../../cable/cableFleet.js'
-import { CableDecoder, CableType } from '../../../cable/cableFrame.js'
+import { CableDecoder, CableType, encodeCableFrame } from '../../../cable/cableFrame.js'
 import { SWIPE_REST_MS, type CablePort } from '../../../cable/cableSession.js'
+import { SYSTEM_FOLDERS } from '../../testPath.js'
 import type { ProScreen, ProView, Seen } from '../types.js'
-import type { TierADial } from './dial.js'
+import { LostFrames, type TierADial } from './dial.js'
 
 const PORT_PATH = '/dev/eval-pro'
 /** A step the sim does not answer within this much real time is a fault (design, "Faults are a gate"). */
@@ -31,6 +32,9 @@ const LANDING_MS = 5_000
 const NAV_DEPTH = 4
 /** A Needs you card that came by itself takes no touch this long (pod/needs.h HT_NEEDS_DEAD_MS). */
 const CARD_DEAD_MS = 700
+/** Home's pages before the app cards (pod_view.h): the Notices card, the Working card and, on the app list with a
+ *  Harness window, the Harness card. */
+const HOME_LEAD = 3
 /** The texts a gesture that cannot reach its target names: the top of the screen says where the Pro is. */
 const LOST_TEXTS = 6
 
@@ -50,6 +54,12 @@ const UP_FROM_BOTTOM: readonly Point[] = [[true, 360, 690], [true, 360, 640], [t
 const DRAG: readonly Point[] = [[true, 360, 300], [true, 360, 340], [true, 360, 380], [true, 360, 420], [false, 360, 420]]
 /** The middle of the glass: on the agent screen a tap there talks, and on Talk it sends. */
 const MIDDLE: readonly Point[] = [[true, 360, 360], [false, 360, 360]]
+/** The agent screen's header, the top band (y < POD_BAR_H 72, pod_glue.h): a tap there opens the agent's app (#4844).
+ *  Left of the Needs you band (ph_chrome.c ph_band, x 235..485 from the top edge: a tap on it reopens the card, #4816),
+ *  above another agent's notice toast (ph_toast.c, from y 24: a tap on it opens Notices) and the recap's bubble
+ *  (ph_recap.c, from y 40 at the highest): no hit of the agent screen covers it. */
+export const HEADER_TAP = [120, 12] as const
+const HEADER: readonly Point[] = [[true, ...HEADER_TAP], [false, ...HEADER_TAP]]
 const tapOn = (hit: ProScreen['hits'][number]): readonly Point[] => {
   const x = hit.x + Math.floor(hit.w / 2), y = hit.y + Math.floor(hit.h / 2)
   return [[true, x, y], [false, x, y]]
@@ -109,6 +119,7 @@ export class ProSimDial implements TierADial {
   private lastScreen = ''
   private shots = 0
   private readonly fromPro = new CableDecoder()
+  private readonly losses = new LostFrames()
 
   constructor(private readonly opts: ProSimDialOptions) {
     this.t0 = opts.now()
@@ -162,8 +173,9 @@ export class ProSimDial implements TierADial {
     }
   }
 
-  /** As the person picks an app: Home, the Apps pill, one swipe at a time to the app's card, then a tap on it
-   *  (ph_overview.c). The room opens once the daemon sends the app's ring. */
+  /** As the person picks an app: Home, Apps on the pill when Home shows Harness's tabs, then a swipe at a time past the
+   *  Notices, Working and Harness cards to the app's card, then a tap on it (ph_overview.c). The room opens once the
+   *  daemon sends the app's ring. */
   async pick(app: string): Promise<void> {
     let screen = await this.toHome('pick')
     if (!screen.hits.some((h) => h.action === 'pick_app')) {
@@ -177,7 +189,7 @@ export class ProSimDial implements TierADial {
     for (let swipes = 0; ; swipes++) {
       const card = screen.hits.find((h) => h.action === 'pick_app')
       if (card?.id === app) return this.contact(tapOn(card), 'pick')
-      if (swipes === order.length) throw await this.lost(`pick ${app}: Home shows no card of it`, screen)
+      if (swipes === order.length + HOME_LEAD) throw await this.lost(`pick ${app}: Home shows no card of it`, screen)
       await this.contact(card && order.indexOf(card.id) > order.indexOf(app) ? PREV : NEXT, 'pick')
       screen = await this.screen('pick')
     }
@@ -192,13 +204,14 @@ export class ProSimDial implements TierADial {
   }
 
   /**
-   * The Pro's agent screen has no control that opens its agent: a tap there talks (pod_glue.c `talk_target`), and the
-   * room draws no hit that sends `agent.open` as a tap. The Pro's open goes with the swipe that lands on the agent, as
-   * `agent.open` with `reason: "swipe"`, which the daemon opens as a tap does (cableHost.ts `openAgent`). So a tap is that
-   * swipe; on the agent already shown it sends nothing.
+   * The swipe that lands on the agent, then a tap on its screen's header, which sends `agent.open` with no reason, as the
+   * round's tap does (#4844): a tap below the header talks (pod_glue.c `talk_target`), and since #4786 the swipe's own
+   * open is a rest, its pane shown and its app not raised (cableSession.ts). On the agent already shown, the header tap
+   * alone.
    */
   async tap(agentId: string): Promise<void> {
     await this.reach(agentId, 'tap')
+    await this.contact(HEADER, 'tap')
   }
 
   async stroke(): Promise<void> {
@@ -221,6 +234,14 @@ export class ProSimDial implements TierADial {
     if ((await this.screen('voice')).stack.at(-1)?.view !== 'talk') return
     for (const chunk of pcm) await this.timed({ pcm: chunk.toString('base64') }, 'voice')
     await this.contact(MIDDLE, 'voice')
+  }
+
+  lose(t: string, count: number): void {
+    this.losses.lose(t, count)
+  }
+
+  unlost(): string[] {
+    return this.losses.unlost()
   }
 
   /** The cable pulled: the host goes, then the port closes under the daemon, and discovery finds no Pro. */
@@ -251,8 +272,10 @@ export class ProSimDial implements TierADial {
     // The one process tier A starts (refuseProcesses.ts): its spec refuses node:child_process, so the actual one is used.
     const { spawn } = await vi.importActual<typeof import('node:child_process')>('node:child_process')
     if (this.closing) return
-    // PATH alone: a host's ASAN_OPTIONS or UBSAN_OPTIONS would change what the sim reports, and so the gate.
-    const child = spawn(this.opts.bin, [], { stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH } })
+    // PATH alone: a host's ASAN_OPTIONS or UBSAN_OPTIONS would change what the sim reports, and so the gate. The system's
+    // folders, not the process's: the world empties its PATH (world.ts), and the sanitizer runs its symbolizer (atos,
+    // llvm-symbolizer) by name to name a report's lines.
+    const child = spawn(this.opts.bin, [], { stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: SYSTEM_FOLDERS.join(delimiter) } })
     this.child = child
     this.exited = new Promise((done) => {
       child.once('close', (code: number | null, signal: NodeJS.Signals | null) => {
@@ -400,13 +423,20 @@ export class ProSimDial implements TierADial {
       async write(bytes) {
         // Bytes to a closed port reach no board.
         if (!link.open) return
+        // Frame by frame, each once it is whole: a lost frame's bytes never reach the board, and every other frame reaches
+        // it in order as the daemon wrote it (its own encodeCableFrame), one split across writes too. Passing a write on
+        // raw unless it held a lost frame sent the board the tail of a frame whose head shared a write with a lost one.
+        const rx: Uint8Array[] = []
         decoder.feed(Buffer.from(bytes), (frame) => {
-          if (frame.type !== CableType.Json) return
-          const message = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as Answer
-          dial.frames.push({ at: dial.opts.now(), message })
-          if (message.t === 'welcome') dial.welcomed = true
+          if (frame.type === CableType.Json) {
+            const message = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as Answer
+            if (dial.losses.drops(message)) return
+            dial.frames.push({ at: dial.opts.now(), message })
+            if (message.t === 'welcome') dial.welcomed = true
+          }
+          rx.push(encodeCableFrame(frame.type, frame.payload))
         })
-        dial.timed({ rx: Buffer.from(bytes).toString('base64') }, 'rx').catch(unawaited)
+        if (rx.length > 0) dial.timed({ rx: Buffer.concat(rx).toString('base64') }, 'rx').catch(unawaited)
       },
       async close(why = 'closed') {
         if (!link.open) return

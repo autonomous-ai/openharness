@@ -14,12 +14,12 @@
  */
 import { execFile } from 'node:child_process'
 import { accessSync, constants, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, sep } from 'node:path'
 import { env as appEnv } from '../config/env.js'
 import { homePath } from '../config/envFields.js'
 import { binaryOnPath } from './binaryOnPath.js'
 import { interactiveEngineShell } from './engineLaunch.js'
+import { accountHome } from './accountHome.js'
 
 // `$0` is a label, `$1` the command being resolved — the same positional shape the engine
 // availability probe uses, so a command name can never be interpolated into shell source.
@@ -62,7 +62,7 @@ export function tmuxInstallDirectories(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): string[] {
-  const home = env.HOME || homedir()
+  const home = env.HOME || accountHome()
   const userBin = homePath(env.HARNESS_BIN_DIR ?? '', home) || join(home, '.local', 'bin')
   const brew = platform === 'darwin'
     ? (env.HARNESS_HOMEBREW_PREFIXES ?? '/opt/homebrew /usr/local').split(/\s+/).filter(Boolean)

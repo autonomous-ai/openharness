@@ -100,7 +100,8 @@ let root: string
 let ws: string
 let outside: string
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-handoff-')))
+  // The temp folder as git and the review name it: a runner's TEMP can be 8.3 (RUNNER~1), which JS realpathSync keeps.
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'agent-handoff-')))
   ws = join(root, 'ws')
   outside = join(root, 'outside')
   mkdirSync(ws)
@@ -328,10 +329,16 @@ describe('redactHandoffSecrets', () => {
   })
 
   it('does not spend quadratic time on a line of leading spaces', () => {
-    const started = performance.now()
+    // This process's CPU time, not the wall clock, which counts the time a loaded Mac keeps it waiting (101 ms at load
+    // 13-31, #4961). The two linear passes spend 3-12 ms of it; a backtracking regex quadratic in the run, as
+    // `/[ \t]+$/` on these 200,000 spaces, spends about 24 s (1.5 s at 50,000, on the same Mac): 1 s lies between.
+    const started = process.cpuUsage()
     redactHandoffSecrets(`${' '.repeat(200_000)}!\n-----END X-----`)
+    // The process is off the CPU for 100 ms between the passes, as on a loaded Mac.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
     redactHandoffSecrets(`${' '.repeat(200_000)}-----END X-----`)
-    expect(performance.now() - started).toBeLessThan(100)
+    const spent = process.cpuUsage(started)
+    expect((spent.user + spent.system) / 1_000).toBeLessThan(1_000)
   })
 
   it('secureText also applies the shared redaction', () => {
@@ -479,13 +486,18 @@ describe('prepareAgentHandoff: a repository', () => {
     expect(readFileSync(join(ws, '.git', 'info', 'exclude'), 'utf8')).toContain('**/.harness/handoff/')
   })
 
-  it('keeps the folder out of git, once, and locks the files down', async () => {
+  it('keeps the folder out of git, once', async () => {
     await prepareAgentHandoff(depsFor([session()]), request(cid(1)))
     await prepareAgentHandoff(depsFor([session()]), request(cid(2)))
     const exclude = readFileSync(join(ws, '.git', 'info', 'exclude'), 'utf8')
     expect(exclude.split('\n').filter((line) => line === '**/.harness/handoff/')).toHaveLength(1)
     expect(git('status', '--porcelain', '--untracked-files=all')).not.toContain('.harness')
     expect(readFileSync(join(hdir(), '.gitignore'), 'utf8')).toBe('*\n')
+  })
+
+  // Windows has no POSIX mode: Node reports 0o666 for a writable file there and 0o777 for a folder.
+  it.skipIf(process.platform === 'win32')('locks the files down', async () => {
+    await prepareAgentHandoff(depsFor([session()]), request(cid(1)))
     expect(mode(mdOf(cid(1)))).toBe(0o600)
     expect(mode(join(hdir(), `agent-1-${cid(1)}.transcript.md`))).toBe(0o600)
     expect(mode(join(ws, '.harness'))).toBe(0o700)
@@ -667,7 +679,8 @@ describe('prepareAgentHandoff: a repository', () => {
     expect(transcript).toContain('Tail sentence.')
   })
 
-  it('starts no git after a TIMEOUT', async () => {
+  // The fake git is a POSIX shell script, which Windows cannot run as a program.
+  it.skipIf(process.platform === 'win32')('starts no git after a TIMEOUT', async () => {
     const log = join(root, 'git.log')
     writeFileSync(log, '')
     const lines = () => readFileSync(log, 'utf8').split('\n').filter(Boolean)
@@ -692,7 +705,8 @@ describe('prepareAgentHandoff: a repository', () => {
   }, 30_000)
 
   // The git limits are raised: under a loaded suite a 2 s limit made the repository look "unclear" and nothing was written.
-  it('says a git field is not available when its command failed, and "(none)" when it ran and found nothing', async () => {
+  // The fake git is a POSIX shell script, which Windows cannot run as a program.
+  it.skipIf(process.platform === 'win32')('says a git field is not available when its command failed, and "(none)" when it ran and found nothing', async () => {
     const failed = await prepareAgentHandoff(depsFor([session()], { git: fakeGit('case " $* " in *" status "*) exit 1;; esac'), gitTimeoutMs: 30_000, deadlineMs: 60_000 }), request(cid(1)))
     expect(failed.file).not.toBeNull()
     const broken = readFileSync(mdOf(cid(1)), 'utf8')
@@ -706,7 +720,8 @@ describe('prepareAgentHandoff: a repository', () => {
     expect(section(clean, 'Uncommitted changes', 'Diff against HEAD')).not.toMatch(/not available/)
   })
 
-  it('finds the exclude file with the same git environment it found the repository with', async () => {
+  // The fake git is a POSIX shell script, which Windows cannot run as a program.
+  it.skipIf(process.platform === 'win32')('finds the exclude file with the same git environment it found the repository with', async () => {
     // A git that only works with the user's own config (as a repo needing safe.directory does): refuses when
     // handed the bare-config environment `publish.ts` gives its own git calls.
     const picky = fakeGit('if [ -n "$GIT_CONFIG_GLOBAL" ]; then case " $* " in *" --git-path "*) exit 128;; esac; fi')
@@ -722,7 +737,8 @@ describe('prepareAgentHandoff: a repository', () => {
     expect(existsSync(mdOf())).toBe(false)
   })
 
-  it('goes by one clock: past its deadline mid-read, or after the read and before git, it spawns and writes nothing more', async () => {
+  // The fake git is a POSIX shell script, which Windows cannot run as a program.
+  it.skipIf(process.platform === 'win32')('goes by one clock: past its deadline mid-read, or after the read and before git, it spawns and writes nothing more', async () => {
     const log = join(root, 'git.log')
     writeFileSync(log, '')
     const gitPath = fakeGit(`echo "$*" >> ${log}`)
@@ -1078,7 +1094,8 @@ describe('renderHandoff', () => {
 
   it('lists the files changed and skips turns with nothing said', () => {
     const md = render({ turns: [turn(0, { tools: 'Edit /w/src/a.ts' }), talk(1, 'q', 'a')] })
-    expect(section(md, '### Files changed', '## Looking')).toContain('- `src/a.ts`')
+    // A changed file is named relative to the folder with the host's separator: `src\a.ts` on Windows.
+    expect(section(md, '### Files changed', '## Looking')).toContain(`- \`${join('src', 'a.ts')}\``)
     expect(section(md, '## Conversation', '## Where')).not.toContain('### Turn 1')
   })
 
@@ -1109,7 +1126,8 @@ describe('renderHandoff', () => {
       summary: 'The user is building a reporting service.',
       git: { branch: 'main', head: 'abc123 init', commits: ['abc123 init'], status: [' M db/schema.sql'], statusMore: 0, diffStat: [' db/schema.sql | 4 ++'], diffMore: 0 },
     })
-    await expect(md).toMatchFileSnapshot('./__fixtures__/handoff-record.golden.md')
+    // The golden record is written with '/': Windows names the changed file with its own separator, as the case above checks.
+    await expect(md.replace(`- \`${join('db', 'schema.sql')}\``, '- `db/schema.sql`')).toMatchFileSnapshot('./__fixtures__/handoff-record.golden.md')
   })
 })
 

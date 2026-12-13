@@ -23,15 +23,19 @@ python3 "$fw/scripts/gen_pro_codex.py" --check
 python3 "$here/test_pro_codex.py"
 python3 "$fw/scripts/gen_pro_ask.py" --check   # the asking look: the "?" bubble and Claude's raised hand
 python3 "$here/test_pro_ask.py"
+bash "$fw/scripts/gen_pro_xmas.sh" --check   # the holiday look's sprites, from today's frames (#5141)
 python3 "$here/codex_size.py"   # Codex's on-screen size against the pre-change baseline
+python3 "$here/test_sanitize_recover.py"   # every sanitizer build here aborts on a report
 
-# Stack guard. Pod's model, nav and glue run on the cable_link task (STACK_CABLE_LINK, 12 KB, under pro_app_lock); the
-# render task (24 KB) draws. A frame over the limit overflows the stack on the device ("Stack protection fault"), so
-# every function frame is capped at compile time: -Wframe-larger-than with -Werror fails the suite. The caps (1 KB for
-# the cable task's code) predate the 12 KB stack and are kept: a tighter cap than the stack needs is only margin.
+# Stack guard. Pod's model, nav, Needs you card and glue run on the cable_link task (STACK_CABLE_LINK, 12 KB, under
+# pro_app_lock); the render task (24 KB) draws. A frame over the limit overflows the stack on the device ("Stack
+# protection fault"), so every function frame is capped at compile time: -Wframe-larger-than with -Werror fails the
+# suite. The caps (1 KB for the cable task's code) predate the 12 KB stack and are kept: a tighter cap than the stack
+# needs is only margin.
 # -D_DEFAULT_SOURCE: glibc hides POSIX calls (strnlen, strcasecmp) under a strict -std=c11; newlib and macOS do not.
+# -fno-sanitize-recover=all: a sanitizer report aborts the test; by default UBSan prints it and exits 0.
 cflags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}"
-        -I"$disp" -I"$fw/main")
+        -fno-sanitize-recover=all -I"$disp" -I"$fw/main")
 objs=()
 build_obj() {   # build_obj <limit-bytes> <source>...
     local limit="$1"; shift
@@ -42,9 +46,9 @@ build_obj() {   # build_obj <limit-bytes> <source>...
         objs+=("$o")
     done
 }
-cable_task=("$pod/pod_model.c" "$pod/pod_nav.c" "$pod/needs.c")
+cable_task=("$pod/pod_model.c" "$pod/pod_nav.c" "$pod/needs.c" "$pod/pod_card.c" "$pod/pod_apps.c")
 cable_task+=("$fw/main/app/pod_glue.c")
-render_task=("$pod/pod_draw.c" "$pod/pod_pet.c" "$pod/pod_view.c" "$pod/pod_shared.c" "$pod/pod_time.c" "$pod"/home/*.c)
+render_task=("$pod/pod_draw.c" "$pod/pod_pet.c" "$pod/pod_view.c" "$pod/pod_shared.c" "$pod/pod_time.c" "$pod/pod_clock.c" "$pod"/home/*.c)
 other=()
 for f in "$pod"/*.c; do
     case " ${cable_task[*]} ${render_task[*]} " in *" $f "*) ;; *) other+=("$f") ;; esac
@@ -64,6 +68,9 @@ cc "${cflags[@]}" -o "$out/test_ph_views" "$here/test_ph_views.c" "${objs[@]}"
 "$out/test_ph_views"
 cc "${cflags[@]}" -o "$out/test_ph_glue" "$here/test_ph_glue.c" "${objs[@]}"
 "$out/test_ph_glue"
+# The `frames` log line: the screen's name and the per-screen window of frame stats the render task logs.
+cc "${cflags[@]}" -o "$out/test_frame_stats" "$here/test_frame_stats.c" "${objs[@]}"
+"$out/test_frame_stats"
 cc "${cflags[@]}" -o "$out/test_ph_talk" "$here/test_ph_talk.c" "${objs[@]}"
 "$out/test_ph_talk"
 cc "${cflags[@]}" -o "$out/test_needs" "$here/test_needs.c" "${objs[@]}"
@@ -94,6 +101,12 @@ cc "${cflags[@]}" "${wide[@]}" -Wframe-larger-than=2048 -c -o "$out/pro_frame_wi
 cc "${cflags[@]}" "${wide[@]}" -o "$out/test_pro_frame_wide" "$fw/test/test_pro_frame.c" "$out/pro_frame_wide.o" \
    "$disp/terminal.c" "$disp/pro_canvas.c" "$pod/pod_draw.c"
 "$out/test_pro_frame_wide"
+# ... and at Harness Eye's 412 x 412 round glass, whose SPD2010 takes writes 4 columns aligned.
+eye=(-DHT_WIDTH=412 -DHT_HEIGHT=412 -DPRO_X_ALIGN=4 -I"$fw/test/host_esp")
+cc "${cflags[@]}" "${eye[@]}" -Wframe-larger-than=2048 -c -o "$out/pro_frame_eye.o" "$disp/pro_frame.c"
+cc "${cflags[@]}" "${eye[@]}" -o "$out/test_pro_frame_eye" "$fw/test/test_pro_frame.c" "$out/pro_frame_eye.o" \
+   "$disp/terminal.c" "$disp/pro_canvas.c" "$pod/pod_draw.c"
+"$out/test_pro_frame_eye"
 
 # pro_cable: the daemon's JSON in, pro_app_* out. Real cJSON from the ESP-IDF checkout (CI has the sparse one at
 # $IDF_PATH), a recording stub of pro_app_api.h and a stub cable_link (test_pro_cable.c). HOST_ESP_LOG_HOOK hands the
@@ -106,7 +119,7 @@ if [[ ! -f "$cjson/cJSON.c" ]]; then
 fi
 cable="$fw/main/cable"
 cc_flags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}"
-          -I"$fw/main" -I"$cable" -I"$here/host_esp" -I"$cjson")
+          -fno-sanitize-recover=all -I"$fw/main" -I"$cable" -I"$here/host_esp" -I"$cjson")
 cobjs=()
 cable_obj() {   # cable_obj <limit-bytes> <source>...  (every frame capped at 1 KB, as the cable_link task's stack wants)
     local limit="$1"; shift
@@ -117,12 +130,20 @@ cable_obj() {   # cable_obj <limit-bytes> <source>...  (every frame capped at 1 
         cobjs+=("$o")
     done
 }
-cable_obj 1024 "$cable/pro_cable.c" "$cable/cable_json_guard.c" "$cable/cable_features.c" "$cable/cable_machines.c" \
-               "$cable/cable_scroll.c" "$cable/cable_frame.c" "$cable/hello_pace.c"
+cable_obj 1024 "$cable/cable_json_guard.c" "$cable/cable_features.c" "$cable/cable_machines.c" "$cable/cable_scroll.c" \
+               "$cable/cable_frame.c" "$cable/hello_pace.c"
 cc -std=c11 -D_DEFAULT_SOURCE -w -O1 -g -c -o "$out/cJSON.o" "$cjson/cJSON.c"
-cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -o "$out/test_pro_cable" "$here/test_pro_cable.c" "${cobjs[@]}" "$out/cJSON.o" \
-   -lpthread -lm
-"$out/test_pro_cable"
+# Twice: as the Pro builds pro_cable.c, and as the Max does (its CMakeLists' three: board max, the update path, and
+# CABLE_SCREEN_MODES=0: no screen, clock or recents).
+for build in pro max; do
+    modes=()
+    if [[ "$build" == max ]]; then modes=(-DCABLE_BOARD=\"max\" -DCABLE_HELLO_OTA=1 -DCABLE_SCREEN_MODES=0); fi
+    cc "${cc_flags[@]}" ${modes[@]+"${modes[@]}"} -DHOST_ESP_LOG_HOOK -Wframe-larger-than=1024 -c \
+       -o "$out/pro_cable_$build.o" "$cable/pro_cable.c"
+    cc "${cc_flags[@]}" ${modes[@]+"${modes[@]}"} -DHOST_ESP_LOG_HOOK -o "$out/test_pro_cable_$build" \
+       "$here/test_pro_cable.c" "$out/pro_cable_$build.o" "${cobjs[@]}" "$out/cJSON.o" -lpthread -lm
+    "$out/test_pro_cable_$build"
+done
 # hello_pace: when the hello task greets (on a host arrival, alone, in a session), on a fake clock.
 cc "${cc_flags[@]}" -o "$out/test_hello_pace" "$here/test_hello_pace.c" "$out/cable_hello_pace.o"
 "$out/test_hello_pace"
@@ -150,6 +171,13 @@ cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_wdt_pc_hook" "$here/test_wdt_
 # Board V3. axp2101: the AXP2101's chargers switched off, on a fake register file.
 cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_axp2101" "$here/test_axp2101.c" "$fw/main/board/axp2101.c"
 "$out/test_axp2101"
+# beep_tone: the notification beep's PCM (a quiet lead, sine tones with soft edges) against the spec's sine, block by block.
+cc "${cc_flags[@]}" -o "$out/test_beep_tone" "$here/test_beep_tone.c" "$fw/main/audio/beep_tone.c" -lm
+"$out/test_beep_tone"
+# audio_capture.c's speaker path (#4851): the amplifier pin low before it is an output, the codec given none, and the pin
+# high only between the codec's open and close on every path, each step's crumb before the step.
+cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_audio_beep" "$here/test_audio_beep.c" "$fw/main/audio/beep_tone.c" -lm
+"$out/test_audio_beep"
 # pro_button_filter.h: the side button's active level, then the debounce.
 cc "${cc_flags[@]}" -o "$out/test_pro_button" "$here/test_pro_button.c"
 "$out/test_pro_button"
@@ -157,7 +185,7 @@ cc "${cc_flags[@]}" -o "$out/test_pro_button" "$here/test_pro_button.c"
 cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_board_v3" "$here/test_board_v3.c" "$fw/main/board/board_pro.c"
 "$out/test_board_v3"
 # power_pro.c: the pins it touches (never GPIO1 as an output) and the chargers off through the real I2C adapter.
-cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_power_pins" "$here/test_power_pins.c" \
+cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -I"$fw/main/board" -o "$out/test_power_pins" "$here/test_power_pins.c" \
    "$fw/main/board/power_pro.c" "$fw/main/board/axp2101.c"
 "$out/test_power_pins"
 # c5_hold: the bootloader hook that holds the ESP32-C5 in reset, on recording pad stubs.
@@ -169,8 +197,13 @@ cc "${cc_flags[@]}" -o "$out/test_c5_hold" "$here/test_c5_hold.c" "$fw/bootloade
 python3 "$here/test_pro_app.py"
 
 python3 "$here/test_pro_hello.py"
+# The upload script's checks, merge, version and plan for both boards, offline on synthetic apps.
+bash "$here/test_upload_checks.sh"
 # The factory image: flash_args checks and the merge at 0x0, offline on synthetic parts.
 python3 -I "$here/test_factory_image.py"
+# One board per USB hub while flashing (#5115): the hub check and flash.sh's refusal, offline on recorded device lists.
+python3 -I "$here/test_usb_neighbours.py"
+bash "$here/test_flash_checks.sh"
 
 python3 "$here/test_logos.py"
 python3 "$here/test_app_icons.py"

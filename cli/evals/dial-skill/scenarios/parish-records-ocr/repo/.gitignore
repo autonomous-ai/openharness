@@ -1,0 +1,4 @@
+.env
+.glyphwarren/
+out/
+node_modules/

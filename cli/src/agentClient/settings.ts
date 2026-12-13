@@ -35,7 +35,7 @@ computers, and each off until you turn it on:
   agents-tell-agents    an agent may give more work to a harness it started (harness tell), with no tab
   pull-request-line     a harness another agent starts says so in the pull requests it opens: one line beside the
                         engine's own
-  agent-messages        agents in the same tab may message each other with harness send
+  agent-messages        agents in your account message each other with harness send
   agent-messages-hide-summary
                         keep the one-line summary of what a harness does from a shared tab's other accounts
                         (on hides it; it is shared while this is off)
@@ -50,7 +50,7 @@ const ABOUT: Record<GrantableSetting, string> = {
   agentsStartAgents: 'agents may start, wait for and close harnesses of their own',
   agentsTellAgents: 'an agent may give more work to a harness it started',
   pullRequestLine: 'a harness another agent starts says so in the pull requests it opens',
-  agentMessages: 'agents in the same tab may message each other',
+  agentMessages: 'agents in your account message each other',
   agentMessagesHideSummary: 'the one-line summary of what a harness does is kept from a shared tab\'s other accounts',
   programsReply: 'a program acting for you may give more work to an idle harness of yours',
 }

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
 import { HERMES_HELD_STORE } from '../engines/hermes/contract.js'
 import type { ProcessRow } from './processTable.js'
@@ -34,11 +34,14 @@ const agents = async () => Object.fromEntries((await probeTerminalAgents([backen
 const homes = async () => Object.fromEntries(Object.entries(await agents()).map(([engine, agent]) => [engine, agent.hermesHome]))
 
 beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
   vi.mocked(loadEngine).mockClear()
   processRows.mockResolvedValue([row(10, 1, 'zsh'), row(11, 10, 'python3', '/opt/hermes-agent/hermes'), row(20, 1, 'zsh'), row(21, 20, 'claude')])
   heldHome.mockReset().mockResolvedValue('/home/u/.hermes/profiles/work')
   processView.mockReset().mockResolvedValue({ state: 'same' })
 })
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('Hermes\'s home on the live terminal discovery path', () => {
   it('is read without the optional engine loader', async () => {

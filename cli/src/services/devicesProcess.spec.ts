@@ -375,6 +375,105 @@ describe('the core\'s doors, across the link', () => {
     f.connect()
     expect(f.notices).toHaveLength(3)
   })
+
+  // The core closes a link silent for 40 s and takes back the dial status that link told (#5205): the same
+  // process, reconnected, says its last status again, or the windows show no dial while one is plugged in.
+  it('tell a core that connects the dial status they last told the windows, and nothing else they told them', () => {
+    const f = setup()
+    const api = f.api()
+    const status = (attached: boolean) => ['sendLocal', { frame: { type: 'dial_status', payload: { attached } } }]
+    f.connect()
+    api.clients.sendLocal({ type: 'dial_focus', payload: {} })
+    f.options().onDisconnected!()
+    f.connect()
+    // No dial status told yet: nothing is said again.
+    expect(f.notices).toEqual([['sendLocal', { frame: { type: 'dial_focus', payload: {} } }]])
+    api.clients.sendLocal({ type: 'dial_status', payload: { attached: false } })
+    api.clients.sendLocal({ type: 'dial_status', payload: { attached: true } })
+    api.clients.sendLocal({ type: 'dial_focus', payload: {} })
+    f.notices.length = 0
+    f.options().onDisconnected!()
+    f.connect()
+    expect(f.notices).toEqual([status(true)])
+  })
+
+  // A dial that says hello before its process is connected (the 2026-10-09 log above) had its status told to no core:
+  // the first core it connects to hears it, after whether a dial watches.
+  it('tell a core that connects the dial status they told while no core was there, after the dial watching', () => {
+    const f = setup()
+    const api = f.api()
+    const attached = { type: 'dial_status' as const, payload: { attached: true, id: 'serial-1' } }
+    api.clients.dialWatching(true)
+    api.clients.sendLocal(attached)
+    expect(f.notices).toEqual([])
+    f.connect()
+    expect(f.notices).toEqual([['dialWatching', { watching: true }], ['sendLocal', { frame: attached }]])
+  })
+
+  // `harness eye` names its caller by its pane: the core holds the pane's own process to the command's parents.
+  it('ask the core whose agent a pane is, with its parents, and an answer that does not say whose is none', async () => {
+    const f = setup()
+    f.connect()
+    const api = f.api()
+    f.answer('agent_of_pane', { agentId: 'a1', guest: false })
+    expect(await api.agents.ofPane!('%7', [4242, 1])).toEqual({ agentId: 'a1', guest: false })
+    expect(f.queries.at(-1)).toEqual(['agent_of_pane', { pane: '%7', ancestors: [4242, 1] }])
+    f.answer('agent_of_pane', { agentId: 'kim', guest: true })
+    expect(await api.agents.ofPane!('%8', [4343])).toEqual({ agentId: 'kim', guest: true })
+    for (const shape of [{ agentId: null }, { agentId: 'a1' }, { error: 'UNKNOWN_QUERY' }, new Error('the core went away')]) {
+      f.answer('agent_of_pane', shape)
+      expect(await api.agents.ofPane!('%7', [4242]), String(shape instanceof Error ? shape.message : JSON.stringify(shape))).toBeNull()
+    }
+  })
+
+  // A command waits on this: a core that does not answer is no agent, never a command left hanging.
+  it('a core that never answers a pane\'s agent is no agent after 10 s', async () => {
+    vi.useFakeTimers()
+    try {
+      const f = setup()
+      f.options().onConnected!({ query: () => new Promise(() => {}) } as CoreConnection)
+      const asked = f.api().agents.ofPane!('%7', [4242])
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await asked).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+// A Needs you card's words to a Harness pane go by delivery, so the dial hears whether they reached it (#4829).
+describe('the turns the devices deliver, across the link', () => {
+  it('delivers a turn by asking the core, and hears what became of it', async () => {
+    const f = setup()
+    f.connect()
+    const api = f.api()
+    const heard = vi.fn()
+    api.turns.onDelivery(heard)
+    api.turns.deliver('a1', 'yes', 'dial:1')
+    expect(f.queries.at(-1)).toEqual(['deliver', { agentId: 'a1', text: 'yes', deliveryId: 'dial:1' }])
+    f.event({ kind: 'delivery', event: { deliveryId: 'dial:1', sessionId: 'a1', state: 'started' } })
+    expect(heard).toHaveBeenCalledWith({ deliveryId: 'dial:1', sessionId: 'a1', state: 'started' })
+  })
+
+  // Words that never left this process are not `unknown`, which reads as perhaps typed: the dial says Not sent.
+  it('a delivery with no core is heard rejected (no_core), and nothing is asked', async () => {
+    const f = setup()
+    const api = f.api()
+    const heard = vi.fn()
+    api.turns.onDelivery(heard)
+    api.turns.deliver('a1', 'yes', 'dial:1')
+    expect(heard).not.toHaveBeenCalled()
+    await Promise.resolve()
+    expect(heard).toHaveBeenCalledWith({ deliveryId: 'dial:1', sessionId: 'a1', state: 'rejected', reason: 'no_core' })
+    expect(f.queries).toEqual([])
+  })
+
+  it('takes a delivery back by asking the core, and says false at once', () => {
+    const f = setup()
+    f.connect()
+    expect(f.api().turns.cancelDelivery('dial:1')).toBe(false)
+    expect(f.queries.at(-1)).toEqual(['cancel_delivery', { deliveryId: 'dial:1' }])
+  })
 })
 
 describe('what the core tells the devices, reaching their port', () => {

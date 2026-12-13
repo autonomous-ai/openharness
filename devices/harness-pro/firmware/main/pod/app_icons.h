@@ -2,5 +2,5 @@
 #pragma once
 #include <stdint.h>
 typedef struct { const uint16_t *rgb565; const uint8_t *alpha; uint16_t size; } pod_app_icon_t;
-typedef struct { const pod_app_icon_t *icon72, *icon44; uint16_t card_top, card_bottom; } pod_app_style_t;
+typedef struct { const pod_app_icon_t *icon72, *icon44, *icon60, *icon26, *icon24; uint16_t card_top, card_bottom; } pod_app_style_t;
 const pod_app_style_t *pod_app_style(const char *app_id);   // NULL for NULL, an unknown id or an app with no icon

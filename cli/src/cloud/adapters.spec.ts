@@ -195,6 +195,17 @@ describe('Devin Cloud', () => {
     expect(said.state).not.toBe('idle')
     expect(await devin.poll({ id: 'd' })).toMatchObject({ state: 'stopped', messages: [], activity: 'Devin went to sleep after inactivity.', providerStatus: { status: 'suspended', detail: 'inactivity' } })
   })
+
+  it('Devin\'s question is its newest words whole: the service masks it, then cuts it', async () => {
+    // Fake secrets are joined at run time, so no line of source holds a whole token for a secret scanner to flag.
+    const KEY = ['sk-', 'F4keKey0'.repeat(4)].join('')
+    // The key starts at 490: cut at 500 here, before the service's mask, its first 10 characters would stay.
+    const words = `${'a '.repeat(245)}${KEY} done`
+    const { bridge } = apiBridge([{ json: { org_id: 'o' } }, { json: { status: 'running', status_detail: 'waiting_for_user' } }, { json: { items: [{ event_id: 'e1', source: 'devin', message: words, created_at: 't' }] } }])
+    const polled = await devinAdapter(bridge, async () => 'd').poll({ id: 'x' })
+    expect(polled.question).toEqual({ text: words, choices: [] })
+    expect(polled.messages[0].text).toBe(words)
+  })
 })
 
 describe('Cursor Cloud', () => {

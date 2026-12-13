@@ -11,6 +11,22 @@ import { AgentClientError } from '../agentClient/daemon.js'
 const env = { cwd: '/work/repo', home: '/home/me', platform: 'linux' as const }
 
 describe('harness new: the words', () => {
+  it('takes a folder, --local and a token file on this computer only, on Windows', () => {
+    const windows = { cwd: 'C:\\work', home: 'C:\\Users\\u', platform: 'win32' as const, isFolder: () => true }
+    expect(() => parseNewArgs(['claude', '\\\\host\\share\\repo'], windows))
+      .toThrow(new NewUsageError('The folder must be on this computer: map a network folder to a drive letter.'))
+    expect(() => parseNewArgs(['openclaw', '--local', '\\\\host\\s'], windows)).toThrow(new NewUsageError('--local must be a full path on this computer.'))
+    expect(() => parseNewArgs(['claude', '--program-token-file', '//host/s/t'], windows))
+      .toThrow(new NewUsageError('--program-token-file must be a full path on this computer.'))
+    expect(parseNewArgs(['claude', 'Z:\\repo'], windows)).toMatchObject({ cwd: 'Z:\\repo' })
+    // Where each resolves: typed in a folder on another computer, `.` or a relative path is on it too.
+    const onShare = { ...windows, cwd: '\\\\host\\share\\work' }
+    expect(() => parseNewArgs(['claude'], onShare)).toThrow('map a network folder to a drive letter')
+    expect(() => parseNewArgs(['claude', '.\\api'], onShare)).toThrow('map a network folder to a drive letter')
+    expect(() => parseNewArgs(['claude', 'C:\\repo', '--program-token-file', 't'], onShare)).toThrow('--program-token-file must be a full path on this computer.')
+    expect(parseNewArgs(['claude', '--machine', 'mini', '~\\api'], onShare)).toMatchObject({ cwd: '~/api' })
+  })
+
   it('asks nothing: claude, here, on this machine', () => {
     expect(parseNewArgs([], env)).toEqual({
       agent: 'claude', machine: null, cwd: '/work/repo', projectName: null, mode: null, prompt: null, name: null, repo: null, acuLimit: null, model: null, local: null, goal: null, programTokenFile: null, json: false,
@@ -82,7 +98,8 @@ describe('harness new: the words', () => {
     expect(parseNewArgs(['terminal', 'C:\\Users\\me\\AppData\\Local\\Temp\\harness-check-proj', '--json'], windows))
       .toMatchObject({ agent: 'terminal', cwd: 'C:\\Users\\me\\AppData\\Local\\Temp\\harness-check-proj', projectName: null })
     expect(parseNewArgs(['codex', 'C:/code/api'], windows)).toMatchObject({ cwd: 'C:/code/api', projectName: null })
-    expect(parseNewArgs(['codex', '\\\\server\\share\\api'], windows).cwd).toBe('\\\\server\\share\\api')
+    // A share is taken from a drive letter it is mapped to (#5070).
+    expect(() => parseNewArgs(['codex', '\\\\server\\share\\api'], windows)).toThrow('map a network folder to a drive letter')
     expect(parseNewArgs(['codex', '.\\api'], windows).cwd).toBe('C:\\work\\repo\\api')
     expect(parseNewArgs(['codex', '..\\other'], windows).cwd).toBe('C:\\work\\other')
     expect(parseNewArgs(['codex', '~\\code\\auth'], windows).cwd).toBe('C:\\Users\\me\\code\\auth')

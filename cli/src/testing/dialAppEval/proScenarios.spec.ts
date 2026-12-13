@@ -7,8 +7,8 @@ const PRO = proScenarios()
 const byId = (id: string): Scenario => PRO.find((s) => s.id === id)!
 
 describe("the Pro's own regressions", () => {
-  it('are PR1, PR1b, PR5, PR5b and PR5c, each in the main set, none held out', () => {
-    expect(PRO.map((s) => s.id)).toEqual(['PR1', 'PR1b', 'PR5', 'PR5b', 'PR5c'])
+  it('are PR1, PR1b, PR1c, PR5, PR5b and PR5c, each in the main set, none held out', () => {
+    expect(PRO.map((s) => s.id)).toEqual(['PR1', 'PR1b', 'PR1c', 'PR5', 'PR5b', 'PR5c'])
     for (const s of PRO) expect(MAIN.filter((m) => m.id === s.id), s.id).toHaveLength(1)
     expect(PRO.every((s) => !s.heldOut)).toBe(true)
   })
@@ -23,6 +23,7 @@ describe("the Pro's own regressions", () => {
     const want: Record<string, [Scenario['app'], Dimension[], CheckKind[]]> = {
       PR1: ['claude', ['P2'], ['text', 'screen', 'ring']],
       PR1b: ['claude', ['P2'], ['screen', 'steady']],
+      PR1c: ['claude', ['P2'], ['ring']],
       PR5: ['orca', ['P1', 'D2'], ['screen', 'focus']],
       PR5b: ['orca', ['P1'], ['screen', 'screen']],
       PR5c: ['orca', ['D2', 'P1'], ['focus', 'screen']],
@@ -42,6 +43,17 @@ describe("the Pro's own regressions", () => {
       ['wait', 'wait', 'stopped', 'wait', 'hint', 'wait', 'back', 'wait', 'wait'])
     expect(byId('PR1').steps.find((s) => s.kind === 'wait' && s.until?.kind === 'apps'))
       .toMatchObject({ until: { kind: 'apps', shown: 'claude', counts: { claude: 1 } } })
+  })
+
+  it("PR1c restarts the devices, waits past the hello's 2 s, then starts them again with b written while they were stopped, and times b's arrival from that start", () => {
+    const steps = byId('PR1c').steps
+    expect(steps.filter((s) => s.kind !== 'wait' || s.until === undefined).map((s) => s.label ?? s.kind)).toEqual(
+      ['claude.write', 'wait', 'devices.restart', 'wait', 'devices.stop', 'claude.write', 'back', 'wait'])
+    expect(steps.find((s) => s.kind === 'wait' && s.until === undefined && s.ms > 1_000)).toMatchObject({ ms: 3_000 })
+    expect(steps.filter((s) => s.kind === 'claude.write').map((s) => s.kind === 'claude.write' && s.sessions)).toEqual([['a'], ['b']])
+    expect(byId('PR1c').checks).toEqual([
+      { id: 'ring', kind: 'ring', dim: 'P2', page: 'claude', expect: ['a', 'b'], after: 'back', timed: true },
+    ])
   })
 
   it("PR5 and PR5c pick the Claude app's room, with it in front, before Orca comes to the front", () => {

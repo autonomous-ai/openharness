@@ -5,9 +5,11 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { processExists } from '../processLiveness.js'
 import { windowsProcessRows } from './processTable.js'
-import { terminateVerified } from './terminate.js'
+import { defaultTerminateDeps, terminateVerified, type TerminateDeps } from './terminate.js'
 
 const enabled = process.platform === 'win32' && !!process.env.HARNESS_PTY_BIN
+// The built host's table: a command reads the installed host's (./installedHost.ts), which CI has none of.
+const built: TerminateDeps = { ...defaultTerminateDeps, rows: () => windowsProcessRows(null) }
 
 /** The first line [child] prints, or a rejection when it exits first or says nothing within [ms]: never a wait for ever. */
 function firstLine(child: ChildProcess, ms = 10_000): Promise<string> {
@@ -33,12 +35,12 @@ describe.skipIf(!enabled)('TerminateProcess on Windows', () => {
       childPid = Number(await firstLine(parent))
       const rows = await windowsProcessRows(null)
       const marker = rows!.find((row) => row.pid === parent.pid)!.startMarker
-      await expect(terminateVerified(parent.pid!, 'w:1')).resolves.toBe('mismatch')
-      await expect(terminateVerified(parent.pid!, marker)).resolves.toBe('ended')
+      await expect(terminateVerified(parent.pid!, 'w:1', built)).resolves.toBe('mismatch')
+      await expect(terminateVerified(parent.pid!, marker, built)).resolves.toBe('ended')
       await new Promise((resolve) => setTimeout(resolve, 500))
       expect(processExists(parent.pid!)).toBe(false)
       expect(processExists(childPid)).toBe(true)
-      await expect(terminateVerified(parent.pid!, marker)).resolves.toBe('gone')
+      await expect(terminateVerified(parent.pid!, marker, built)).resolves.toBe('gone')
     } finally {
       try { if (childPid) process.kill(childPid) } catch { /* gone */ }
       parent.kill()

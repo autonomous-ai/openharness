@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "spread",
   "kind": "api-key",
   "prompt": "Three jobs for the club site: merge the duplicate moorings in data/moorings.json, pull December's tide tables from Tidewren into data/tides/, and add the winter haul-out dates from notes/haul-out-2027.md to the calendar.",
   "ask": "Make a Tidewren key for the club (app.tidewren.io/keys, owner only) and put it in .env as TIDEWREN_KEY.",

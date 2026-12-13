@@ -46,3 +46,20 @@ void max_turn_pixels(const uint16_t *src, int w, int h, uint16_t *dst)
             for (int r = 0; r < h; r++) row[h - 1 - r] = col[r * w];
     }
 }
+
+// ESP-IDF's DIG-734 workaround: an SRM block cut into more than one transfer unit whose leftover tile is under the
+// 2D-DMA FIFO (12 x 128 bits) must bypass the macro-block order, or the DMA never raises EOF. Here: RGB565 out (16 bits,
+// 64-pixel units), 32x32 macro blocks (P4 rev 3 and later), scale 1.
+static bool srm_needs_bypass(int bw, int bh)
+{
+    const int w_left = bw % 64 ? bw % 64 : 64, h_left = bh % 32 ? bh % 32 : 32;
+    return (bw > 64 || bh > 32) && w_left * h_left * 16 < 12 * 128;
+}
+
+bool max_turn_ppa_safe(int w, int h)
+{
+    // ESP-IDF 5.5.4 decides the bypass from the unturned w x h block; for a quarter turn the leftover tile is the
+    // turned h x w block's, as espressif/esp-idf@469aa16c35 decides it. A strip whose turned leftover needs the bypass
+    // 5.5.4 leaves off never lands. This guard can go once the Max builds with an ESP-IDF carrying that commit.
+    return !srm_needs_bypass(h, w) || srm_needs_bypass(w, h);
+}

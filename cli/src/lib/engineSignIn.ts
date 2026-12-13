@@ -24,7 +24,7 @@
  */
 import type { ChildProcess } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, normalize } from 'node:path'
 import { recordTrustIn, replaceConfigFile } from '../engines/kit/folderTrust.js'
 import { launchContract } from '../engines/launches.js'
@@ -33,6 +33,7 @@ import { launchHomeOf, launchPersonalHome } from './engineHomes.js'
 import { projectsRoot } from './projectFolder.js'
 import { awakeTimeout, type AwakeTimeout } from './sleepAware.js'
 import { spawnTied } from './tied.js'
+import { accountHome } from './accountHome.js'
 
 type Json = Record<string, unknown>
 
@@ -70,7 +71,7 @@ export function loopbackRedirectOf(page: string): URL | null {
 /** [engine]'s executable here: where Harness installs it first (lib/engineInstall.ts), else the PATH's. */
 export function engineExecutable(engine: SignInEngine, exists: (path: string) => boolean = executable): string {
   const recipe = engineInstallRecipe(engine)
-  return (recipe ? engineInstallPaths(recipe, homedir()) : []).find(exists) ?? engine
+  return (recipe ? engineInstallPaths(recipe, accountHome()) : []).find(exists) ?? engine
 }
 
 function executable(path: string): boolean {

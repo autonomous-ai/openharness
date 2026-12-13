@@ -3,7 +3,7 @@
  * reuses pids, so the pid of a root's dead parent can go to a process the root started: the parent-to-children map
  * then has a cycle through the root. The walk down the pane had no end, in the daemon core, on every discovery pass.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcessRow } from './processTable.js'
 import { discoverTerminalAgentsFromSnapshot } from './terminalAgentDiscovery.js'
 import { terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
@@ -38,6 +38,12 @@ const discover = (roots: TerminalRootObservation[], rootParent: number) =>
   discoverTerminalAgentsFromSnapshot(roots, [counted({ ...ROOT, parentPid: rootParent }), SHELL, CLAUDE], 999, ['ptyhost'])
 const listed = (found: ReturnType<typeof discover>, paneId: string) =>
   found.paneProcesses.get(terminalPlacementKey(pane(paneId, 0).runtime))?.map((process) => process.pid)
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('a pane root whose parent pid names one of its own descendants', () => {
   it.each([

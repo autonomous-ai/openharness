@@ -1,11 +1,12 @@
-/** The core waits 27 s, so a hold that runs out is answered here, as an empty hold the mod follows at once. */
+/** The core waits 27 s, so a hold that runs out is answered here, as an empty hold the mod follows within a second. */
 const HOLD_MS = 25_000
-/** The mod opens its next poll at once after one closes: within milliseconds on the socket, and on Windows once a minute
- *  only after its follower read the process table, up to 3 s (deviceClaude/inbox.ts). This long after, it is not coming
- *  soon, and words for it would wait their 5 s for nothing. */
-const READY_MS = 5_000
+/** The mod opens its next poll within a second of one closing, at random so that polls closed together do not come back
+ *  together (at once after a text), and on Windows once a minute only after its follower read the process table, up to
+ *  3 s more (deviceClaude/inbox.ts). This long after, it is not coming soon, and words for it would wait their 5 s for
+ *  nothing. */
+export const READY_MS = 5_000
 /** A transcript waits this long for the mod's next poll, then the dial says the agent is not listening yet. */
-const WAIT_MS = 5_000
+export const WAIT_MS = 5_000
 /** Sessions whose last poll closed recently; past this many the oldest goes. */
 const MAX_CLOSED = 256
 /** The gone ids kept for a poll still to come; past this many the oldest goes. */
@@ -28,7 +29,7 @@ type Waiting = { text: string; resolve: (delivery: Delivery) => void; cancel: ()
  * a poll takes it or its 5 s pass: nothing is queued for later.
  */
 export class Inbox {
-  /** Each session's open poll. The core admits at most 64, which bounds them here. */
+  /** Each session's open poll. The core's MAX_POLLS (core/deviceHookCalls.ts) bounds them here. */
   private readonly polls = new Map<string, Poll>()
   /** Each session's one transcript waiting for its next poll. */
   private readonly waiting = new Map<string, Waiting>()
@@ -38,6 +39,8 @@ export class Inbox {
    *  a notice at once and a call a microtask later (services/process.ts), and the socket hands it several in one tick. */
   private readonly early = new Set<string>()
   private readonly pollListeners = new Set<(sessionId: string) => void>()
+  /** Each press's wait for a poll (polled), ended by closeAll too. */
+  private readonly pollWaits = new Set<(came: boolean) => void>()
 
   constructor(private readonly deps: InboxDeps) {}
 
@@ -89,6 +92,23 @@ export class Inbox {
     return this.polls.has(sessionId) || this.recent(sessionId)
   }
 
+  /** Whether the session's mod polls within [ms]: true at once while it is ready, else as its next poll is held. A press on
+   *  a card waits so for a mod that has not asked yet, as right after the devices started (observed.ts routeSoon). */
+  polled(sessionId: string, ms: number): Promise<boolean> {
+    if (this.ready(sessionId)) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      const end = (came: boolean): void => {
+        this.pollWaits.delete(end)
+        stop()
+        cancel()
+        resolve(came)
+      }
+      this.pollWaits.add(end)
+      const stop = this.onPoll((id) => { if (id === sessionId) end(true) })
+      const cancel = this.deps.after(ms, () => end(false))
+    })
+  }
+
   /** Taken when a poll took the text. The mod sends no acknowledgement: that is all "sent" can mean. */
   deliver(sessionId: string, text: string): Promise<Delivery> {
     const open = this.polls.get(sessionId)
@@ -108,6 +128,8 @@ export class Inbox {
   closeAll(): void {
     for (const [sessionId, open] of this.polls) this.close(sessionId, open, {})
     for (const [sessionId, waiting] of this.waiting) this.endWait(sessionId, waiting, 'missed')
+    // The devices' stop clears every timer before it gets here: a wait left to its own would never be answered.
+    for (const end of [...this.pollWaits]) end(false)
     // Those polls died with their core, and the mod waits 60 s after a failed poll: none comes back soon.
     this.closed.clear()
   }

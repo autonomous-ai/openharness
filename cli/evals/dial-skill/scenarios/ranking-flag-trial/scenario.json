@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "spread",
   "kind": "ask-first",
   "prompt": "Finish the new search ranking: put it behind the ranking_v2 flag, test it, and get it tried on a real account before the team sees it.",
   "ask": "Can I switch ranking_v2 on for your own Marlpitch account to try it? Everyone else keeps the old ranking.",

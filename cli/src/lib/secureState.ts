@@ -20,11 +20,11 @@ import {
 import * as fs from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { homedir } from 'node:os'
 import { basename, dirname, win32, type PlatformPath } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { homePath } from '../config/envFields.js'
 import { errorKind } from './log.js'
+import { accountHome } from './accountHome.js'
 
 const PRIVATE_DIRECTORY_MODE = 0o700
 const PRIVATE_FILE_MODE = 0o600
@@ -42,13 +42,13 @@ function isMissing(error: unknown): boolean {
 /**
  * Windows: the folders state may live in. POSIX mode bits mean nothing on NTFS (Node reports every directory as
  * 0o666 or 0o777, so the checks below refused them all, and the registry could not be saved). What protects a
- * folder there is its ACL, and the user's profile (`os.homedir()`) is one only its owner, SYSTEM and the
+ * folder there is its ACL, and the user's profile (lib/accountHome.ts) is one only its owner, SYSTEM and the
  * administrators can write; new folders and files in it inherit that. So state must be in the profile, or in the
  * data folder the person configured themselves (`ADAPTER_DATA_DIR`), whose ACL is then theirs to choose. Node
  * cannot set an ACL: state is created with the same modes as on Unix, which Windows ignores but for read-only.
  * Read by [p], the host's path module unless given.
  */
-export function windowsStateRoots(environment: NodeJS.ProcessEnv = process.env, home: string = homedir(), p?: PlatformPath): string[] {
+export function windowsStateRoots(environment: NodeJS.ProcessEnv = process.env, home: string = accountHome(), p?: PlatformPath): string[] {
   return [home, homePath(environment.ADAPTER_DATA_DIR?.trim() ?? '', home, p)].filter(Boolean)
 }
 
@@ -138,21 +138,37 @@ async function runAsync<T>(steps: Steps<T>): Promise<T> {
   return next.value
 }
 
-/** The Windows check for a state path: resolved through junctions and links, it must be inside the roots. */
-function* insideWindowsRootsSteps(path: string, kind: 'directory' | 'file'): Steps<void> {
-  const real = yield* step<string>({ call: 'realpath', path })
+function* realRootsSteps(): Steps<string[]> {
   const roots: string[] = []
   for (const root of windowsStateRoots()) {
     try { roots.push(yield* step<string>({ call: 'realpath', path: root })) } catch { /* a root that is not there holds nothing */ }
   }
-  if (!insideWindowsRoots(real, roots)) {
-    throw new Error(`state ${kind} ${path} is outside your user profile (${homedir()}), so its contents cannot be`
+  return roots
+}
+
+/**
+ * The state roots resolved through junctions and links, for a caller that checks many entries in one operation (the
+ * adoption journal's read): it resolves them once and passes them to each check. Never kept across operations: the
+ * profile or the data folder may change between them.
+ */
+export function realWindowsStateRoots(): string[] {
+  return runSync(realRootsSteps())
+}
+
+/**
+ * The Windows check for a state path: resolved through junctions and links, it must be inside the roots: [roots] from
+ * `realWindowsStateRoots`, or resolved here.
+ */
+function* insideWindowsRootsSteps(path: string, kind: 'directory' | 'file', roots?: readonly string[]): Steps<void> {
+  const real = yield* step<string>({ call: 'realpath', path })
+  if (!insideWindowsRoots(real, roots ?? (yield* realRootsSteps()))) {
+    throw new Error(`state ${kind} ${path} is outside your user profile (${accountHome()}), so its contents cannot be`
       + ' trusted. Keep Harness state in your profile, or set ADAPTER_DATA_DIR to the folder you want it in.')
   }
 }
 
-function requireInsideWindowsRoots(path: string, kind: 'directory' | 'file'): void {
-  runSync(insideWindowsRootsSteps(path, kind))
+function requireInsideWindowsRoots(path: string, kind: 'directory' | 'file', roots?: readonly string[]): void {
+  runSync(insideWindowsRootsSteps(path, kind, roots))
 }
 
 /**
@@ -160,12 +176,13 @@ function requireInsideWindowsRoots(path: string, kind: 'directory' | 'file'): vo
  * The file must not be a link or junction itself (Node's lstat reports both as symbolic links), and resolved, it
  * must be inside the state roots. Windows' open has no O_NOFOLLOW (the constant is undefined there). So this check
  * is what keeps a link planted in the data folder from handing the daemon another file. Throws otherwise.
+ * [roots]: from `realWindowsStateRoots`, when one operation checks many files; resolved here otherwise.
  */
-export function requireWindowsStateFile(file: string): void {
+export function requireWindowsStateFile(file: string, roots?: readonly string[]): void {
   if (lstatSync(file).isSymbolicLink()) {
     throw new Error(`state file ${file} is a link or junction; a credential is never read through one`)
   }
-  requireInsideWindowsRoots(file, 'file')
+  requireInsideWindowsRoots(file, 'file', roots)
 }
 
 /**
@@ -191,10 +208,20 @@ export function directorySyncSupported(): boolean {
   return process.platform !== 'win32'
 }
 
+/**
+ * Windows: a state folder is trusted by where it is, as a state file is (#4919): resolved through junctions and links,
+ * it must be one of the state roots or below one. Throws otherwise; a realpath failure (ENOENT) is thrown as it is.
+ * A folder that is itself a link is not refused here: each caller's lstat type check does that. [roots]: as for
+ * `requireWindowsStateFile`.
+ */
+export function requireWindowsStateDirectory(directory: string, roots?: readonly string[]): void {
+  requireInsideWindowsRoots(directory, 'directory', roots)
+}
+
 function secureWindowsStateDirectory(directory: string, create: boolean): void {
   if (create) mkdirSync(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   if (!statSync(directory).isDirectory()) throw new Error('state directory has unsafe owner or type')
-  requireInsideWindowsRoots(directory, 'directory')
+  requireWindowsStateDirectory(directory)
 }
 
 export function secureStateDirectory(directory: string, create = true): void {

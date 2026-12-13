@@ -1,7 +1,6 @@
 import { validProjectPath } from './projectPath.js'
 import { execFile, spawn } from 'node:child_process'
 import { cp, lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
 import { promisify } from 'node:util'
 import { plausibleBranchName } from './agentNames.js'
@@ -12,6 +11,7 @@ import { ownProcessGroup } from './windows/noWindow.js'
 import { systemProgram } from './windows/powershell.js'
 import { errorKind } from './log.js'
 import { gitPath } from './gitOnPath.js'
+import { accountHome } from './accountHome.js'
 
 const exec = promisify(execFile)
 
@@ -149,7 +149,7 @@ export async function readGitProject(requested: string, options: { refresh?: boo
   // report (exit 128) — a deleted folder is not a malformed request.
   try { path = await realpath(requested) } catch { return { isGit: false, branches: [] } }
   // Same word and same roots as projectPreview's fence, so the two read alike.
-  if (!(await withinRoots(path, [homedir(), ...(options.knownRoots ?? [])], checkFolder))) return { error: 'FORBIDDEN' }
+  if (!(await withinRoots(path, [accountHome(), ...(options.knownRoots ?? [])], checkFolder))) return { error: 'FORBIDDEN' }
   // A folder with no `.git` in it or above it is not a Git project, and saying so needs no git. On a
   // Mac without the Command Line Tools, `/usr/bin/git` is Apple's installer stub: it exits 1 (not
   // git's 128), so every new harness in an existing folder failed with "Could not check Git" on a

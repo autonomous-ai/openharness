@@ -12,7 +12,6 @@
  * returned immediately — only the registration race is retried. A storage refusal is neither a taken route nor tmux's:
  * its one pane is closed and it is answered at once as `PERSISTENCE_UNCONFIRMED`.
  */
-import { homedir } from 'node:os'
 import type { AgentEngine } from '../engines/types.js'
 import type { GridLaunchRecord } from './gridLaunchWire.js'
 import type { ScmLaunchRecord } from '../scm/types.js'
@@ -27,6 +26,7 @@ import type { WindowsPaneLaunch } from './windows/engineStart.js'
 import type { StartedBy } from './agentAttribution.js'
 import type { LaunchModel } from './launchModel.js'
 import { errorKind } from './log.js'
+import { accountHome } from './accountHome.js'
 
 const DEFAULT_MAX_ATTEMPTS = 3
 
@@ -147,7 +147,7 @@ export async function createAndRegisterPane<Ref extends TerminalRuntimeRef = Ter
       // The login shell starts somewhere stable; its argv enters the requested workspace after rc
       // files. `deps.cwd` still travels below, into the registry entry — this is only about where
       // the pane's OWN shell starts, not the workspace the agent ends up in.
-      cwd: deps.spawnCwd ?? deps.paneLaunch?.cwd ?? homedir(),
+      cwd: deps.spawnCwd ?? deps.paneLaunch?.cwd ?? accountHome(),
       ...(deps.paneLaunch?.afterExit ? { afterExit: deps.paneLaunch.afterExit } : {}),
       ...(deps.paneLaunch?.clearInherited?.length ? { clearInherited: deps.paneLaunch.clearInherited } : {}),
       label,

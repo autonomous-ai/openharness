@@ -108,6 +108,10 @@ values to creation, search and desktop presenters; it is not a second palette.
 `AppMenuItem` is the ordinary context-menu row. `AppDropdown` is every
 dropdown: however a click or a key opened it, the control that opened it holds
 focus, and Escape closes the menu from there and leaves focus on the control.
+The one exception is a row's menu inside a dialog that moves through its own
+rows with the arrow keys (Share's Can view / Can control, below): it is the
+shared overlay menu (`showPaneMenu`), which takes the keys while it is open and
+gives focus back when it closes, so the dialog's arrows never move behind it.
 Controllers, keymaps, pending receipts, transport state and persistence remain
 independent of presentation.
 
@@ -293,10 +297,12 @@ The gallery (`test/elements_gallery_test.dart`) draws these elements in light
 and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `browser-setup`,
-`browser-settings`, `browser-pane`, `hachi-tab` and `device-app`. Words are left out of the
+`browser-settings`, `browser-pane`, `hachi-tab`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
+`agent-messages`, `copied-chip` and `share-button`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
-new or changed element updates this document and the gallery, with its
+floating element is drawn without its shadow, which a test draws as a black
+frame. A new or changed element updates this document and the gallery, with its
 section's images, in the same pull request.
 
 ## Agent Browser
@@ -341,7 +347,10 @@ is never in the saved layout or the desk.
   sends the clipboard's text, only while the screen shows) and the pane's ×
   (`Close Browser`). × only hides the tile: the browser runs on. Off, one
   centred line in 13, `A sandboxed Chrome the agent drives`, and the blue
-  `Start` under it. Ready, the screen fills the panel:
+  `Start` under it. From the person's Start until the computer says the
+  browser is on, the spinner over `Starting browser…`; a Start the computer
+  did not take, or took and still shows off 20 s later, goes back to off.
+  Ready, the screen fills the panel:
   the bundled noVNC page in the native webview, which the person uses as the
   agent does. It shows Chrome's window at 1:1, and the window follows the
   panel: the panel asks the computer for its size when the screen opens and
@@ -357,19 +366,63 @@ is never in the saved layout or the desk.
   `Stopping browser…`, never the starting line; a Stop the computer did not
   take, or took and still shows on 20 s later, goes back to what the browser
   shows. Otherwise one centred line in
-  13 with at most one blue button under it: the failed states' words (`Podman
-  is not running` and Retry, `Browser isn't set up` and Install on that
-  computer, `Set up Browser on Ken Mac first` from another, `Browser data
-  can't be read` alone) and the panel's own: `Browser is slow here` and Retry,
+  13 with at most one blue button under it. A failed state the person or the
+  agent can fix shows its fix, for the browser's computer (macOS or Linux, as
+  the computer says): the line, then, for a browser on another computer,
+  `On Mac Studio` (its computer's name) in 12 grey, so no one runs the
+  commands on their own, then each command that does it in the app's
+  command row (`CommandRow`, `shared/widgets/command_row.dart`: 13 monospace
+  after `$`, selectable, the whole row a tap that copies it, its copy icon a
+  green check for 1.4 s), `or` in 12 grey between two, then `or ask the
+  agent to do it` in 12 grey, then the button; a tile too short for it
+  scrolls.
+  The commands are the ones the agent's CLI prints, and name the Podman
+  machine the browser runs on. On macOS: `Podman needs 3 GB of memory, 4 GB
+  advised. Stopping its machine stops what runs in it.` with `podman machine
+  stop && podman machine set --memory 4096 && podman machine start` and
+  Retry; `Podman isn't installed` with `brew install podman && podman machine
+  init --memory 4096 && podman machine start`, `Podman has no machine` with
+  `podman machine init --memory 4096 && podman machine start` and `Podman's
+  machine won't start` with `podman machine start`, each with Install on
+  that computer and none from another; `Install Podman yourself` with `brew
+  install podman`; `Podman is older than 4.6. Upgrade it with Homebrew, or
+  if Homebrew didn't install it, install the newer one from podman.io.` with
+  `brew upgrade podman`; `Podman's machine runs but isn't answering.
+  Restarting it stops what runs on it.` with `podman machine stop && podman
+  machine start`; each with Retry. On Linux, where Podman has no machine:
+  `Ken Mac has less than 3 GB for Podman; the browser can't run on it.`
+  alone with Retry; `Podman isn't installed. Install it with your package
+  manager. If it gives no 4.6 or newer, get one from podman.io.` with `sudo
+  apt install podman` or `sudo dnf install podman`, which the person runs
+  in their own terminal (nothing in the panel asks for a password), and
+  Install; `Install Podman yourself with your package manager. If it gives
+  no 4.6 or newer, get one from podman.io.` and `Podman is older than 4.6.
+  Update it with your package manager. If it gives no 4.6 or newer, get one
+  from podman.io.` with the same two commands and Retry; `Podman isn't
+  answering` with `podman info` and Retry. On both,
+  `Too many browsers on Ken Mac. Stop one, then retry.` alone with Retry. A
+  line with no command has no `or ask the agent to do it`, nor does one whose
+  command needs an admin password (`sudo`), which an agent can't give. A computer with an
+  older Harness, which does not say which it is, gets the failed states'
+  words alone (`Podman is not running` and Retry, `Browser isn't set up` and
+  Install on that computer, `Set up Browser on Mac Studio first` alone from
+  another, `Browser data can't be read` alone), as do the states no command
+  fixes (a setup with no cause too). Then the panel's own: `Browser is slow here` and Retry,
   `Browser lost its connection` and Retry (after the panel's one silent
   reconnect), `Browser is open in too many places`, `Only its owner can open
   this browser`, `Reconnect this machine to open its browser`, `This computer
   can't show the browser`. A request the computer did not take adds one 12
   grey line under what the panel shows: `Update Harness on Mac Studio first`
   from an older Harness, `Browser doesn't run on Windows yet`, `Only its owner
-  can open this browser`, any other `Browser isn't available on Mac Studio
-  right now`. The gallery draws the button plain, open and running, and the
-  tile off, running, failed and stopping.
+  can open this browser`, `Faye isn't running` (the agent's name as its pane
+  shows it, `Agent` with none), `Browser didn't answer. Try again.`, `Browser
+  isn't available for this agent`, any
+  other `Browser isn't available on Mac Studio right now`; it goes at the
+  next request or when the browser comes on. The gallery draws
+  the button plain, open and running, and the tile off, starting, refused
+  (`Faye isn't running` under Start), running, failed with its fix (too little
+  memory on a Mac's `podman-machine-default`, seen from another computer) and
+  stopping.
 - **Browser settings** (`BrowserSettingsPage`, `browser/browser_settings_page.dart`).
   Inside the agent's Browser tile, read from and saved to the agent's
   computer only. `‹ Browser settings` (a compact quiet `DesktopPill` with a
@@ -394,6 +447,54 @@ is never in the saved layout or the desk.
   Studio for this screen` when an older computer refuses a portrait screen,
   or for another save the machine refused, `Browser settings weren't saved.
   Check them and save again.`
+
+## Share
+
+Who may control a shared harness, in the Share dialog (`ShareHarnessDialog`,
+`sharing/share_harness_dialog.dart`; gallery `share`). A shared tab's dialog
+has none of it: its guests only view.
+
+- **Permission** (a form row under Options, after `Invite for`). `Can view`,
+  the default, or `Can control`, for the next invitations; its chooser lists
+  both, the current one ticked. Absent while the link is public: a link only
+  views.
+- **What control hands over** (`SharePermissionNotice`). `They type into your
+  own Claude Code login.` in 13 amber (`AppPalette.warn`), the agent's product
+  name in it (`Claude Code`, `Codex`, else the engine's label, `agent` when
+  unknown). Shown only while Permission is `Can control`: under that row,
+  under its chooser and under People's `Invited for …` line.
+- **After Add people.** `1 person can now control this harness.` (`3 people
+  can now …`), counting the rows the daemon answered `Can control`; else
+  `1 person now has view-only access.` A changed row says `Access updated.`
+  Either says first when a row could not be shared or waits for the
+  connection.
+- **A person's row** (People). The email, then one 13 grey line, `Can view` or
+  `Can control` and `· Until 1/15/2027` (`Watching now · Can control` while
+  they watch). Under it, in order: `Permission` with the row's value and a
+  down chevron, which opens the row's menu, `Can view` and `Can control`, the
+  current one on the menu's quiet fill; a choice invites that email again
+  with no days, so the expiry stays. Only on a row whose daemon reports its
+  permission (an older one does not). Then `History`, on an unexpired
+  `Can control` row and on any row with spans, its chevron up while open.
+  Then the red `Remove <email>`.
+- **An expired row.** `Expired · add again to renew` in amber, `History` when
+  it has spans, and `Remove`; no `Permission`: adding it again renews it.
+- **History** (`ShareControlHistoryList`, `sharing/share_control_history.dart`).
+  Under its row while open, newest first, one 12 grey line a span with
+  tabular figures: `Took control 14:02 – 14:30 · Taken by MacBook Pro`,
+  `– now` while it is held, the date first (`12/8 Took control …`) for an
+  earlier day. The end is `Taken by <device>`, `Released`, `Disconnected`,
+  `Removed`, `Expired` or `Owner offline`. It reads again with the list every
+  5 s while open. An empty list shows nothing.
+- **A removed row.** Listed while its history is kept (30 days after the
+  invitation ends): the email, `Removed` in grey, and only `History`. People's count
+  and the pane's share badge leave it out.
+- **The people note.** `Viewers can comment; they cannot control your
+  agent.` under the rows, only while no unexpired row is `Can control`.
+
+The gallery draws Permission at `Can view`, then at `Can control` with its
+notice, then People with a `Can control` row, its History open on three
+spans, and a removed row.
 
 ## Phone
 
@@ -463,6 +564,103 @@ overflows, including before the first scroll gesture. Text leaves 12 points of
 clearance for the thumb. Short content has no visible scroll furniture; nested
 editors keep their own input and scrolling behavior.
 
+**Pane area scrollbars** (`PaneGrid`; gallery `pane-area`) — a tile never
+shrinks below its floor (pane header and 12 terminal rows; 40 columns too in a
+layout sized by hand): the pane area scrolls instead. Its two scrollbars are
+drawn alike, in thickness, radius and color: the vertical one at the area's
+right edge, the horizontal one at its bottom, each shown only while the area
+overflows that way and held at the viewport's edge whatever the other axis'
+offset. A pane taller than the area is drawn as tall as the area and stays in
+place while the rest scrolls. When the area opens or the window changes size,
+the focused pane is scrolled into view, so its bottom stays above the footer; a
+tab does so when it is first shown, and when it is shown again at another window
+size.
+
+**Layout palette** (`showLayoutPalette`, `LayoutChoiceCard`; gallery
+`pane-list`) — ⇧⌘L (Alt+Shift+L on Linux and Windows) opens it on a tab of 2
+panes or more; one pane says `Add another pane to choose a layout.` Shapes are
+drawn, never listed: each card is its diagram, its label and its digit, the
+current one in the accent wash with a check, the arrow keys' cursor a 2-point
+accent ring. At most seven cards: the
+count's grid shapes (`PanePreset.paletteFor`), then List, always last, its
+diagram up to five short rows in a column 30% wide beside one full-height tile.
+Seven cards sit four over three; at large text a card narrows, never below 108
+points, so the lines stay. Click, Enter or a card's digit (1–7) applies; the
+arrows and hjkl move the cursor and wrap; the same key again steps it.
+
+**List layout** (`PaneListColumn`, `widgets/pane_list.dart`; gallery
+`pane-list`) — a tab in List draws its rows in a column on the left of the pane
+area and only the selected row's pane on its right, as a grid tile draws it,
+with the viewers it owns beside it in the 70/30 group. The column is one width,
+`kPaneListWidth` (280 points, Tab Activity's default), never resized, in its
+own pane frame: `AppPalette.windowBg`, the pane radius and rim.
+- One row per pane of the tab, in the tab's one order; a viewer another pane
+  owns has no row and shows, moves and closes with its owner. A row: the ⠿ handle (`AppIcons.gripVertical`, 16
+  points, hint ink), the activity mark (`ActivityMark`, idle shown too, an
+  empty cell when there is none, so names line up), the name in the control's
+  medium type as the pane header names it (a machine pane: the machine's name,
+  else `Machine`), and under it one line in metadata type, `<state> · <how
+  long> · <computer>`: `Working · 5m · Studio`. Working counts from the turn's
+  start, needs the person from the question, idle and the rest from the last
+  activity; a time this window never saw leaves the state alone
+  (`Working · Studio`); a pane with no agent activity has no mark and no state
+  (`3d · Studio`); a viewer of its own (a Finder whose owner is in another tab,
+  Companion, Devices) has its name only. Name and line are one line each, cut
+  with `…`. An agent that needs the person adds the alert at the row's end
+  (`AppIcons.circleAlert`, 16 points, in the needs-input colour); the list
+  never reorders itself.
+- The selected row is the focused pane's (an owned viewer's focus selects its
+  owner's row), else the first, in the soft selection tint
+  (`DesktopChrome.selection`) at the row radius; the shown pane is that row's.
+  A click selects a row. The column scrolls the least that keeps the selected
+  row in view, whatever selected or moved it.
+- Ages (`now`, `5m`, `2h`, `3d`) move at whole minutes from one clock all rows
+  share, running only while a column is on screen and the app is in front; no
+  row has a timer.
+- A drag starts on the handle only and moves the row (remove and insert, never a
+  swap); a drag from the name does nothing. The new order is the tab's, synced,
+  and a grid card shows the panes in it. A row added or closed elsewhere
+  mid-drag ends the drag, and nothing moves.
+- List shows from 2 rows: a one-row tab draws its pane full, as a grid does,
+  and List comes back with a second pane. Zoom wins: the zoomed pane fills the
+  area and the column hides. Split and divider resizing are off in List, as
+  while zoomed.
+- A hidden pane stays mounted, its session attached and its output read, laid
+  out at the size it has when its row is selected, so a switch never resizes a
+  terminal or reflows its program. The daemon is told only the shown pane is
+  on screen.
+- The Harness Device (dial) does not change in a List tab.
+
+| In List | macOS | Linux | Windows |
+|---|---|---|---|
+| Previous · next row, wrapping | ⌘↑ ⌘↓, ⌘K ⌘J | Alt+↑ Alt+↓, Alt+K Alt+J | Alt+↑ Alt+↓, Ctrl+Shift+K Ctrl+Shift+J |
+| Move the selected row up · down, stopping at the ends | ⇧⌘↑ ⇧⌘↓ | Alt+Shift+↑ Alt+Shift+↓ | Alt+Shift+↑ Alt+Shift+↓ |
+
+⌘← and ⌘→ (Alt+← and Alt+→ on Linux and Windows) walk the shown pane, its
+viewers, then the rail; they never switch rows. On a Mac, a focused text field
+(a composer, Find) that holds text keeps its own ⌘arrows; on Linux and Windows,
+Alt+arrows from a composer switch rows as anywhere else.
+
+While a Desktop older than this release is signed in to the account, it reads
+List as the default grid and writes that back, so List turns back into the
+default grid on every computer within seconds. Accepted for one release window
+(Leader01, 2026-12-11): Desktops update themselves.
+
+**The window's corner** (`AgentAlertBanners`) — an agent's banners stand in
+the window's top-right, and Add Phone's card (`PhoneOfferCard`) under them,
+below the top-right pane's header. The card stays away while a pane's band
+with something to press is on screen (Take control, or a notice's button:
+Open, Close, Link…, Machines, Restart, Check again) and comes back when the
+band goes or has nothing left to press: the band waits on a press, the card
+can wait. A band with nothing to press (Taking control…, Opening, Starting,
+Waiting, Connecting…, Reconnecting…) leaves the card where it is. Any such
+band on screen counts, not only one under the card: telling which one the
+card covers would take a look at every band after every frame. A band on a
+tab behind, in a pane hidden by zoom, or behind a shared pane's Comments or
+viewer does not count; one scrolled out of the pane area does.
+`test/attach_intent_test.dart` presses Take control with the card offered,
+and holds the rest with `test/shared_harness_panel_test.dart`.
+
 **Old Team Account** (`widgets/old_team_account.dart`) — the one task dialog
 the app opens by itself: once a launch, as the workspace opens on a computer
 whose old Harness Team account is still there. One line, "An old Harness Team
@@ -525,6 +723,32 @@ Windows and Linux:
 │ Follows the app in front.                                  │
 └────────────────────────────────────────────────────────────┘
 ```
+
+**Device artwork** (`devices/device_artwork.dart`; gallery `device-max`) — a
+device's card on the Devices page and the showcase beside it picture its
+hardware, never its live display. The round dial and the Pro keep their
+photographs; a Harness Max has none, so `DeviceArtwork(bar: true)` draws it: a
+near-black 4:1 bar (its 8.8" panel), a thin rim and a dark glass screen,
+centred on `DesktopChrome.field` with a soft shadow beneath. The board picks
+it (`HarnessDevice.hasBarDisplay`), never the model label, and it wins over the
+square photograph. Add a device keeps its side photograph.
+
+**Harness Eye** (`devices/eye_page.dart`; gallery `harness-eye`) — the Eye
+plugged into this computer, read from `dial_status.eye` and shown only in this
+computer's windows. It sits beside the dials' cards, after them, while plugged
+in. Its card is a device card's frame, with the eye mark on
+`DesktopChrome.field`, since no photograph ships. The card reads
+`Harness Eye` · `SenseCAP Watcher` · the computer's name · `USB`. Selected, the
+page below the cards holds two raised panels:
+- **State:** `Lens` `Clear`/`Covered`/`Not checked`, `Aimed` `Yes`/`No` and
+  `Eye` `On`/`Off`.
+- **Activity:** newest first, at most 20 rows. Each row is the time in
+  tabular figures, `Builder08 looked` or `Builder08 listened 5 s`, the lab
+  muted, then the outcome in words: `Sent`, `Cancelled`, `Busy`, `No turn`,
+  `Too dark`, `Nothing in view`, `Blurry`, `Lens covered`, `Eye off`,
+  `No frame` or `Unplugged`. With no entries there is no Activity panel.
+
+The page only reads: no button, no picture and no live view.
 
 **Intern 3** (`lib/harness_os/`) — a Harness OS box with no screen, set up and
 managed from the Machines picker as the phone does it. Every dialog is one
@@ -634,8 +858,8 @@ button's 28-point square target, centred on the tab's body with one equal gap
 above, below and to the body's straight right side (3 points in the 40-point
 row; 11 from the outer tab bounds). × is the tab's only control: Agent
 Messages' 💬 that sat left of it was removed, since it was easy to hit by mistake
-and turned the tab off (owner, 2026-10-12); the account's Settings ▸ Experimental
-holds that switch now, off by default. At rest the name and status have the whole tab; on hover a name that would run
+and turned the tab off (owner, 2026-10-12); the account's switch is
+Settings ▸ Experimental ▸ Agent Messages, off by default. At rest the name and status have the whole tab; on hover a name that would run
 into × moves left only as far as it needs, then truncates, so hover never
 crowds the name or status. Holding Command shows the original small shortcut
 label in each tab's status slot. Release or window deactivation restores the
@@ -688,6 +912,15 @@ border, or movement on hover or keyboard focus. Keep the controls on one
 line; the session title yields first, then the model truncates while the agent
 retains readable identity. Never shrink the close target.
 
+Agent Messages marks (`PaneMessageMarkView`; gallery `pane-marks`) follow the
+title and its activity mark, for about 5 seconds or until the pane is focused:
+`→ <names>` on a sender's pane, `← <sender>` on each recipient's, `<sender>`
+after the 14-point `AppIcons.keyboard` on a pane another harness of the account
+pressed keys in (an icon, never the ⌨ character, which Windows draws as a colour
+emoji), and `→ rate limited` in the warning colour. A mark is a quieter line of
+the title's type at 70%, its icon in the same ink, one line, truncated with an
+ellipsis, its full text on hover.
+
 Hovering within 44 points of the right or bottom edge reveals one 32-point
 target, inset 8 points and centered along that edge. Use the rounded
 `AppPaneIcon` with `AppPaneSymbol.splitRight` or `splitDown` at 16 points, not a plus. Keep the header
@@ -710,6 +943,34 @@ another where the pane has a picker) and a named state the daemon says only the
 person can fix (`Agent.namedState`, triangle mark, the daemon's sentence as it
 is, such as `OpenClaw Gateway is not running. Start it with openclaw gateway.`).
 A note is gone the moment the daemon stops sending it.
+
+**Copy on select** (`CopiedChip`; gallery `copied-chip`) — a mouse selection in
+a terminal pane (a drag, a double-click word, a triple-click line with its
+wrapped rows) goes to the clipboard as the button comes up, and stays selected.
+A chip, 16-point `AppIcons.check` and `Copied` on the tooltip's surface, shows
+8 points above the pointer, kept inside the pane, for 1 second; no motion. One
+click, even one that slips inside a letter, a selection the app makes (Find,
+select all, a restored selection) and touch copy nothing; a failed copy shows
+no chip. ⌘C and the platform's copy keys work as before.
+
+**Show Agent Messages rows** (`AgentMessagesView`) — one row per message,
+newest last: the time (`14:02` today, `Oct 9 14:02` before) in an 88-point
+column of tabular figures; then `<sender> → <recipients>` in the control's
+medium type with the state at the row's end in metadata type; then the text's
+first line in muted 13-point body. A message between tabs follows the route with
+` · from <tab>` or ` · to <tab>` in metadata type (`pm → builder · from app`),
+the other end's tabs by the tab strip's names, `another tab` for one the window
+has no tab for. Route and mark are one line that each takes as it needs, cut
+with `…` only when both do not fit, the whole line on hover. A message with a file shows `<name> · <size>`
+(`build.zip · 18.4 MB`) on a line of its own after its first line, in metadata
+type; a long name is cut, never the size. The file line opens nothing of its
+own: a click on it opens the recipient, as anywhere on the row. The state is
+one word (`queued`, `delivered`, `failed`), or each recipient's when they
+differ. A failed state is
+in the error colour, and its reason has a line of its own below the first line,
+up to two lines in the error colour, `<name>: <reason>` for several recipients.
+A key command reads `keys: 2 Enter` as its line and `sent` or `not sent` as its
+state, its refusal on the reason line.
 
 **Focused workspace footer** — `Harnesses N`, `Machines N`, `Models N`, then subscription
 icons with remaining percentages at the left; focused machine, project, branch and PR at the right.
@@ -771,6 +1032,12 @@ Off (Settings ▸ Experimental ▸ Hachi), none of them is drawn and ⇧⌘H is 
 | Goal done | the agent banner, sound and system notice | Title `Hachi: flaky login test is done`, then `Finished`. One per goal, none for the pane in view, at most one in two minutes, under Settings ▸ Notifications' three switches. |
 | Off | the pane's one-line snackbar | `Hachi is off. Its 2 harnesses keep running.` (`Its harness keeps running.`, or `Hachi is off.` alone), once, with nothing to click. |
 
+## Desk sync
+
+| Element | Where | Rule |
+|---|---|---|
+| Not synced | the workspace's one-line snackbar (`deskSyncSnackBar`); gallery `desk-sync` | `A tab change did not sync.` when the desk refuses a tab change for good. At most once a minute, with nothing to click: the tab already shows the desk's state again. |
+
 ## Harness Device
 
 Harness Device is the menu-bar app for the dial (`device-app/`), on macOS,
@@ -819,6 +1086,7 @@ theme: the app runs from macOS 13, older than WebKit's `color-mix()`.
   the check, a label that never changes. Sound is the first.
 - A choice among named options in the menu is one native submenu of check items,
   the one in force checked. Notifications is the first.
+- **Screen** (`Pets` or `Inbox`) is there only while a Harness Pro is attached.
 - A menu action that asks for more before it is done ends in `…`; one that acts at
   once has none.
 - The dial line names no firmware version: it reads `Updating device…`
@@ -854,6 +1122,7 @@ The menu, top to bottom:
   Signed in
 ✓ Sound
   Notifications ▸
+  Screen ▸
   Voice language ▸
 ──────────
   Open Harness

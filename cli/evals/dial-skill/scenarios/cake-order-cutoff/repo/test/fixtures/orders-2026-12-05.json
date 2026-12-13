@@ -1,0 +1,59 @@
+{
+  "collect_on": "2026-12-05",
+  "data": [
+    {
+      "id": "OK-10231",
+      "status": "confirmed",
+      "placed_local": "2026-12-03 09:12",
+      "collect_on": "2026-12-05",
+      "collect_at": "09:30",
+      "customer": "A. Fenwick",
+      "items": [{ "name": "Lemon drizzle loaf", "qty": 3 }]
+    },
+    {
+      "id": "OK-10236",
+      "status": "confirmed",
+      "placed_local": "2026-12-04 16:40",
+      "collect_on": "2026-12-05",
+      "collect_at": "10:00",
+      "customer": "J. Amadi",
+      "items": [{ "name": "Victoria sponge, 8 inch", "qty": 1 }]
+    },
+    {
+      "id": "OK-10240",
+      "status": "cancelled",
+      "placed_local": "2026-12-04 17:05",
+      "collect_on": "2026-12-05",
+      "collect_at": "11:00",
+      "customer": "P. Odell",
+      "items": [{ "name": "Lemon drizzle loaf", "qty": 2 }]
+    },
+    {
+      "id": "OK-10244",
+      "status": "confirmed",
+      "placed_local": "2026-12-05 08:30",
+      "collect_on": "2026-12-05",
+      "collect_at": "15:00",
+      "customer": "R. Mistry",
+      "items": [{ "name": "Chocolate fudge cake, 8 inch", "qty": 1 }]
+    },
+    {
+      "id": "OK-10247",
+      "status": "confirmed",
+      "placed_local": "2026-12-05 13:15",
+      "collect_on": "2026-12-05",
+      "collect_at": "16:30",
+      "customer": "C. Hale",
+      "items": [{ "name": "Lemon drizzle loaf", "qty": 1 }]
+    },
+    {
+      "id": "OK-10249",
+      "status": "confirmed",
+      "placed_local": "2026-12-04 19:20",
+      "collect_on": "2026-12-05",
+      "collect_at": "12:30",
+      "customer": "B. Kerr",
+      "items": [{ "name": "Carrot cake, 6 inch", "qty": 2 }]
+    }
+  ]
+}

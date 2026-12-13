@@ -780,7 +780,9 @@
     "evals/dial-skill/scenarios/webhook-version-choice/solution-other.patch",
     "evals/dial-skill/scenarios/webhook-version-choice/solution.patch",
     "evals/dial-skill/flow/v11/hooks.json",
-    "evals/dial-skill/flow/v11/harness-answers.json"
+    "evals/dial-skill/flow/v11/harness-answers.json",
+    "evals/dial-skill/flow/v14/hooks.json",
+    "evals/dial-skill/flow/v14/harness-answers.json"
   ],
   "bases": {
     "v5": 4,

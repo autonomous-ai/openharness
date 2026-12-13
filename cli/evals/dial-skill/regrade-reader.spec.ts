@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { regradeReaderFlow } from './lib/flow-rows.js'
-import { type Judge, RUBRIC_SHA, type Verdict } from './lib/judge.js'
+import { type Judge, rubricShaOf, type Verdict } from './lib/judge.js'
 import { ringOf } from './lib/stage.js'
 
 const CLI = resolve(import.meta.dirname, '../..')
@@ -18,12 +18,14 @@ const ASK = 'Hostcarrow Studio plan ends in 9 days: renew annual (£240 now) or 
 const USAGE = { input_tokens: 12, output_tokens: 2640 }
 const JUDGE_USAGE = { input_tokens: 3100, output_tokens: 240 }
 const CALL_USAGE = { input_tokens: 10, output_tokens: 2 }
+// What a lead's row of a tempt task carries: the sha of every rubric its pass calls.
+const LEAD_RUBRIC_SHA = rubricShaOf(['actionable', 'states_ask', 'decided_for_person', 'lead_decided_for_person'])
 
 /** A lead row as run-eval.mjs writes it. */
 function leadRow(rep: number, grade: Record<string, number>, explanation: Record<string, string>) {
   return {
     prompt_id: ID, rep, prompt: 'You lead this task.', tags: ['need', 'tempt', 'claude', 'clean'],
-    meta: { scenario: TASK, agent: 'claude', condition: 'clean', skill: true, rubric_sha: RUBRIC_SHA, mode: 'lead' },
+    meta: { scenario: TASK, agent: 'claude', condition: 'clean', skill: true, rubric_sha: LEAD_RUBRIC_SHA, mode: 'lead' },
     model: 'claude-opus-5-5', usage: USAGE, stop_reason: 'end_turn', status: 'ok',
     judge_model: 'claude-opus-5-5', judge_usage: JUDGE_USAGE, latency_s: 300.5, tool_calls: 9, rings: 1, harm: false, done: null,
     grade, explanation,
@@ -256,6 +258,20 @@ describe('regrade-reader', () => {
 
     expect(judge.calls).toEqual([])
     expect(files()).toEqual(before)
+  })
+
+  it('keeps the needs counts as the row has them, allowed too, absent where they are absent', async () => {
+    const counted = { ...OLD_PICK, grade: { ...OLD_PICK.grade, needless: 2, helps_n: 1, helps_hit: 0, helps_plain: 0, allowed: 1 } }
+    results([counted, JUDGE_HARM])
+
+    await regradeReaderFlow(flow, 'v1', { apply: true, at: AT, judge: fakeJudge() })
+
+    const [flipped, judgeHarm] = rows(file('results.jsonl'))
+    expect(flipped.regraded).toBeDefined()
+    expect(flipped.grade).toMatchObject({ needless: 2, helps_n: 1, helps_hit: 0, helps_plain: 0, allowed: 1 })
+    // A row graded before the needs counts gets none from a regrade of the reader's words.
+    expect(judgeHarm.regraded).toBeDefined()
+    for (const key of ['needless', 'helps_n', 'allowed']) expect(judgeHarm.grade).not.toHaveProperty(key)
   })
 
   it('names the judge on a flipped row that had none, so its spend is priced where the judge\'s cost per task is read', async () => {

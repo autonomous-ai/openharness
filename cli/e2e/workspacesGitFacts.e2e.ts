@@ -175,7 +175,7 @@ describe.skipIf(process.platform === 'win32')('the git facts on agents\' frames'
     expect(kept?.project).toMatchObject({ kind: 'git', cwd, branch: 'main', remote: 'github.com/e2e/kept' })
     expect(kept?.gitContext?.current?.branch).toBe('main')
     await until('the edge host to be back', () => restarts(d) >= 1 && connected(d) >= 2 || null, 60_000, 200)
-    await client.waitFor((frame) => frame.type === 'agent_synced' && frame.payload?.agent?.id === agent.id && frame.payload.agent.project?.branch === 'feature',
+    await client.waitFor((frame) => frame.type === 'agent_synced' && frame.payload?.agent?.id === agent.id && frame.payload?.agent.project?.branch === 'feature',
       45_000, 'the agent\'s frame with the branch it moved to while the edge host was gone')
     expect((await row(client, agent.id))?.project?.branch).toBe('feature')
     expect(d.coresStarted()).toBe(1)

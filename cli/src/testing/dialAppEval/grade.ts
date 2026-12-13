@@ -360,8 +360,15 @@ export function droppedKeys(baseline: Baseline | null, results: RunResults, tier
     }
     return scenario.checks.some((c) => c.id === check.split('.', 1)[0])
   }
+  // A gap of one check explains each of its parts' keys (`open.front` by a gap of `open`), and no other check's.
+  const checkGapped = new Set(results.gaps.filter((g) => g.check !== undefined).map((g) => `${runKey(g)}/${g.check}`))
+  const explained = (key: string): boolean => {
+    const check = key.split('/').slice(3).join('/')
+    return checkGapped.has(`${runOfKey(key)}/${check.split('.', 1)[0]}`)
+  }
   return Object.keys(baseline?.checks ?? {})
-    .filter((key) => subsets.has(subsetOfKey(key)) && !given.has(key) && !gapped.has(runOfKey(key)) && asked(key))
+    .filter((key) => subsets.has(subsetOfKey(key)) && !given.has(key) && !gapped.has(runOfKey(key)) && !explained(key)
+      && asked(key))
     .sort(byText)
 }
 

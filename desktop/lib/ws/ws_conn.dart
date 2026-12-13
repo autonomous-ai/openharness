@@ -209,6 +209,11 @@ class WsConn {
   final String? observerShareId;
   final bool observerLink;
   bool get _directObserver => !isLocal && observerShareId != null;
+
+  /// The local daemon's `connected.readOnly` for this machine, from its last
+  /// answer: a guest's daemon says whether it relays this share's input
+  /// (#5035). Null until it answers, or when it names neither.
+  bool? localReadOnly;
   final int localProtocolVersion;
 
   /// An auxiliary local client must not count as an active desktop window.
@@ -705,7 +710,11 @@ class WsConn {
     final payload = (message['payload'] as Map<String, dynamic>?) ?? {};
 
     if (type == 'connected') {
-      if (payload['machineId'] == machineId) _markReady();
+      if (payload['machineId'] == machineId) {
+        final readOnly = payload['readOnly'];
+        localReadOnly = readOnly is bool ? readOnly : null;
+        _markReady();
+      }
       return;
     }
     final normalized = <String, dynamic>{...message, 'payload': payload};

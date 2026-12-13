@@ -145,11 +145,48 @@ it('names Hachi\'s counters, as its design lists them, before any client sends o
   expect(PRODUCT_USAGE_METRICS.filter(m => m.includes('hachi')).sort()).toEqual([...hachi].sort())
 })
 
+it('names the Layout palette\'s counters before any Desktop sends one', () => {
+  // docs/plans/2026-12-11-desktop-list-layout-design.md: one count per choice applied, List or a grid shape. An older
+  // backend keeps a report without a counter it does not know, so the backend names them first.
+  const metrics = new Set<string>(PRODUCT_USAGE_METRICS)
+  const layout = ['ui_desktop_layout_chosen_list', 'ui_desktop_layout_chosen_grid']
+  for (const m of layout) expect(metrics.has(m), m).toBe(true)
+  expect(PRODUCT_USAGE_METRICS.filter(m => m.startsWith('ui_desktop_layout_')).sort()).toEqual([...layout].sort())
+})
+
+it('names harness keys\' counters, a busy pane among its refusals, before any CLI sends one', () => {
+  // docs/plans/2026-12-08-leader-sends-keys-design.md, section 6: one counter a command on the sending computer, sent or
+  // refused by reason. The backend deploys first: an older one keeps a report without a counter it does not know.
+  // `not_leader` and `leads_tab` went with the tab leader (#5165): an older CLI's are dropped as unknown names.
+  const keys = PRODUCT_USAGE_METRICS.filter(m => m.startsWith('agent_keys_'))
+  expect(keys).toEqual(['agent_keys_sent', ...['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_in_tab', 'not_yours',
+    'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other'].map(reason => `agent_keys_refused_${reason}`),
+    'agent_keys_sent_across_tabs'])
+})
+
+it('keeps a report naming Agent Messages across the account\'s counters, before any CLI sends one', async () => {
+  // docs/plans/2026-12-10-account-agent-messages-design.md: counts only, never a name, an id or content. The backend
+  // deploys first: an older one drops these from a report (health_cli_report_unknown_metric).
+  const messages = ['agent_messages_sent_across_tabs', 'agent_messages_show_by_name',
+    ...['unknown', 'ambiguous', 'other_account', 'not_yours', 'too_old'].map(reason => `agent_messages_refused_${reason}`)]
+  expect(PRODUCT_USAGE_METRICS.filter(m => m.startsWith('agent_messages_'))).toEqual(messages)
+  const counters = Object.fromEntries([...messages, 'agent_keys_sent_across_tabs', 'agent_keys_refused_busy'].map(name => [name, 1]))
+  expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })
+  await flushRelayUsage()
+  expect(db.$runCommandRaw.mock.calls[0][0].updates.map((u: { q: { metric: string } }) => u.q.metric))
+    .toEqual(Object.keys(counters))
+})
+
 it('names the browser-from-chat counters', () => {
   const metrics = new Set<string>(PRODUCT_USAGE_METRICS)
   expect(metrics.size).toBe(PRODUCT_USAGE_METRICS.length)
   for (const m of ['agent_browser_started', 'agent_browser_stopped', 'agent_browser_command_ok', 'agent_browser_command_failed',
     'agent_browser_notice_failed']) expect(metrics.has(m), m).toBe(true)
+})
+
+it('names the agent\'s own browser start and stop (#5080)', () => {
+  const metrics = new Set<string>(PRODUCT_USAGE_METRICS)
+  for (const m of ['agent_browser_agent_started', 'agent_browser_agent_stopped']) expect(metrics.has(m), m).toBe(true)
 })
 
 it('names every launch code in each of its families, once, as a fixed word that can carry no message', () => {

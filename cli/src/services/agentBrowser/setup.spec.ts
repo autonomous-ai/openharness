@@ -59,7 +59,11 @@ function rig(options: Rig = {}) {
       return { stdout: args[1] === 'list' ? JSON.stringify(options.machines ?? []) : '', stderr: '' }
     }),
     spawn: () => { throw new Error('setup never spawns') },
-    available: async (): Promise<Availability> => ({ state: 'needs_setup', ...(options.ownMachine ? { ownMachine: true as const } : {}) }),
+    available: async (): Promise<Availability> => (options.ownMachine
+      ? { state: 'needs_setup', cause: 'wont_start', ownMachine: true }
+      : { state: 'needs_setup', cause: options.installed ? 'no_machine' : 'no_podman' }),
+    machineName: () => null,
+    platform,
     startMachine: vi.fn(async () => { podmanRuns.push(['machine', 'start']); startedOn.push(connection) }),
     memoryBytes: async () => 0,
     connection: () => connection,

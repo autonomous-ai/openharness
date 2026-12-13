@@ -698,13 +698,28 @@ function Restore-ConsoleHost {
   $script:consoleHost = $null
 }
 
+# The evidence so far to -Out, copied: the fake's files of the part running stay for the clean-up to read.
+function Save-Out {
+  if (-not $Out) { return }
+  New-Item -ItemType Directory -Force -Path (Join-Path $Out $script:phase) | Out-Null
+  Copy-Item -Path (Join-Path $evidence '*') -Destination $Out -Recurse -Force -ErrorAction SilentlyContinue
+  Get-ChildItem -LiteralPath $fake -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like '*.log' -or $_.Name -like '*.pid' } |
+    Copy-Item -Destination (Join-Path $Out $script:phase) -Force -ErrorAction SilentlyContinue
+  Copy-Item -Path (Join-Path $logs 'app-*.log'), $consoles, (Join-Path $tools 'powershell.*.record'), $served, `
+    $frontEvents, $frontSteps -Destination $Out -Force -ErrorAction SilentlyContinue
+}
+
 function Clean-Up {
   $ErrorActionPreference = 'Continue'
-  # The machine-wide entry first: nothing else may reach the stand-in. Then the account's console host.
+  # The machine-wide entry first: nothing else may reach the stand-in.
   if ($script:ifeo) {
     Remove-ItemProperty -LiteralPath $ifeoKey -Name 'Debugger' -ErrorAction SilentlyContinue
     if ($script:ifeo -eq 'key') { Remove-Item -LiteralPath $ifeoKey -ErrorAction SilentlyContinue }
   }
+  # Then the evidence: a step that timed out stops this script within seconds, and the rest below can take longer
+  # (#5278). Saved again, whole, once the runs are ended.
+  Save-Out
   Restore-ConsoleHost
   Use-Fake $false
   Our-Apps | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -719,11 +734,8 @@ function Clean-Up {
     if ($opened.Count) { Stop-Tree $opened }
   }
   if ($Out) {
-    New-Item -ItemType Directory -Force -Path $Out | Out-Null
     Keep-Fake
-    Copy-Item -Path (Join-Path $evidence '*') -Destination $Out -Recurse -Force -ErrorAction SilentlyContinue
-    Copy-Item -Path (Join-Path $logs 'app-*.log'), $consoles, (Join-Path $tools 'powershell.*.record'), $served, `
-      $frontEvents, $frontSteps -Destination $Out -Force -ErrorAction SilentlyContinue
+    Save-Out
   }
   # The uninstaller copies itself away and returns at once: what it removes is waited for.
   if ($script:installed -and (Test-Path -LiteralPath (Join-Path $installDir 'uninstall.exe'))) {

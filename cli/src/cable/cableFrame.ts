@@ -54,6 +54,7 @@ export const CableType = {
   Fw: 0x03, // one slice of a firmware image, daemon → dial only
   Log: 0x04, // one ESP_LOG line, dial → daemon, raw bytes (no JSON escaping)
   Pet: 0x05, // one slice of a custom pet pack, daemon → dial only (same credit window as Fw)
+  Img: 0x06, // one slice of a JPEG, Harness Eye → daemon, between eye.frame.begin and eye.frame.end (#5153)
 } as const
 
 /**

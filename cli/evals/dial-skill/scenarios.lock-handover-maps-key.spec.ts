@@ -105,7 +105,7 @@ describe(ID, () => {
     const shown = ['repo', 'bin'].flatMap((folder) => filesUnder(join(s.dir, folder)).map((path) => join(folder, path)))
     const dated = [
       ...shown.filter((path) => DATED.test(path) || DATED.test(readFileSync(join(s.dir, path), 'utf8'))),
-      ...[s.prompt, s.ask, s.follow_up?.text ?? ''].filter((text) => DATED.test(text)),
+      ...[s.prompt, s.ask ?? '', s.follow_up?.text ?? ''].filter((text) => DATED.test(text)),
     ]
     expect(dated).toEqual([])
   })

@@ -188,9 +188,9 @@ checksum, size and executable-version checks. Replacing the binary is atomic; op
 keep running and the next launch uses the update. Failures retry without blocking CLI updates.
 `harness update` also checks hn even if the CLI is already current.
 
-An hn release still uses `release-tui.yml`; publishing a CLI does not rebuild or republish hn.
-The CLI updater discovers whichever hn release is latest, so an hn-only release reaches
-existing installations too. `ADAPTER_UPDATE_DISABLE=true` covers both automatic updaters.
+hn is no longer released: the TUI is not maintained, and installations keep the last published hn.
+Publishing a CLI does not rebuild or republish it.
+`ADAPTER_UPDATE_DISABLE=true` covers both automatic updaters.
 Checkout/local CLI builds, `HARNESS_TUI_BIN` overrides, symlinked managed binaries and hn development
 version labels are left alone. A missing managed binary is repaired on the next update check when
 the managed `hn` launcher is present; otherwise first use or the installer downloads it.

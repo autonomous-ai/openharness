@@ -147,8 +147,8 @@ describe('Inbox', () => {
     expect(forgotten.value).toBeUndefined()
   })
 
-  // The mod opens its next poll at once after one closes. Counted ready for 35 s, a mod waiting out its minute after a
-  // refused poll was offered words that then waited 5 s and were lost (Diego, CLI 0.6.90).
+  // The mod opens its next poll within a second of one closing. Counted ready for 35 s, a mod waiting out its minute
+  // after a refused poll was offered words that then waited 5 s and were lost (Diego, CLI 0.6.90).
   it('ready: open, closed 4,999 ms ago, not closed 5 s ago, never polled', () => {
     const t = setup()
     void t.inbox.poll('p1', 's1')
@@ -294,5 +294,58 @@ describe('Inbox', () => {
     const next = track(t.inbox.poll('p3', 's3'))
     await settle()
     expect(next.value).toBeUndefined()
+  })
+
+  // A press on a card of a session whose mod has not asked yet, as right after the devices started, waits for its poll
+  // (observed.ts routeSoon).
+  describe('polled', () => {
+    it('answers true as that session\'s poll is held, not another\'s, and leaves no timer of its own', async () => {
+      const t = setup()
+      const waited = track(t.inbox.polled('s1', 5_000))
+      void t.inbox.poll('p1', 's2')
+      t.advance(4_999)
+      await settle()
+      expect(waited.value).toBeUndefined()
+      void t.inbox.poll('p2', 's1')
+      await settle()
+      expect(waited.value).toBe(true)
+      // The two polls' holds alone.
+      expect(t.pending()).toBe(2)
+    })
+
+    it('answers true at once while the session is ready', async () => {
+      const t = setup()
+      polledOnce(t, 's1')
+      const waited = track(t.inbox.polled('s1', 5_000))
+      await settle()
+      expect(waited.value).toBe(true)
+      expect(t.pending()).toBe(0)
+    })
+
+    it('answers false once its time passed with no poll, and a later poll changes nothing', async () => {
+      const t = setup()
+      const waited = track(t.inbox.polled('s1', 5_000))
+      t.advance(5_000)
+      await settle()
+      expect(waited.value).toBe(false)
+      void t.inbox.poll('p1', 's1')
+      await settle()
+      expect(waited.value).toBe(false)
+      expect(t.pending()).toBe(1)
+    })
+
+    // The devices' stop clears every timer before it closes the inbox (devices.ts stop): a wait left to its timer would
+    // never be answered, and its press would hold its card's claim. The core gone, no poll comes back soon either.
+    it('closeAll answers false, and leaves no timer nor listener', async () => {
+      const t = setup()
+      const waited = track(t.inbox.polled('s1', 5_000))
+      t.inbox.closeAll()
+      await settle()
+      expect(waited.value).toBe(false)
+      expect(t.pending()).toBe(0)
+      void t.inbox.poll('p1', 's1')
+      await settle()
+      expect(waited.value).toBe(false)
+    })
   })
 })

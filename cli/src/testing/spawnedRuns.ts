@@ -124,10 +124,48 @@ export function alive(pid: number): boolean {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** `pid <n> <its command line>`, for a report, of the test's own [rows]. */
-const described = (rows: readonly ProcessRow[]): string[] => {
-  const commands = commandLines(rows.map((row) => row.pid))
-  return rows.map((row) => `pid ${row.pid} ${(commands.get(row.pid) ?? '').slice(0, 160)}`)
+/** One tmux command on a given server, its output trimmed: isolatedTmux's `run`, or a test's own call naming its socket. */
+export type TmuxCall = (...args: string[]) => Promise<string>
+
+/** The pid of each pane still running on the server [tmux] reaches; none when no server answers. Read before
+ *  kill-server, which takes the list with it. A pane kept after its process exited (remain-on-exit) still has that
+ *  process's pid, which may be any process's by now: never waited on. */
+export async function panePids(tmux: TmuxCall): Promise<number[]> {
+  const listed = await tmux('list-panes', '-a', '-F', '#{pane_dead} #{pane_pid}').catch(() => '')
+  return listed.split('\n').flatMap((line) => {
+    const [dead, pid] = line.split(' ').map(Number)
+    return dead === 0 && Number.isSafeInteger(pid) && pid! > 1 ? [pid!] : []
+  })
+}
+
+/** `pid <n> <its command line>`, for a report, of the test's own [pids]. */
+const described = (pids: readonly number[]): string[] => {
+  const commands = commandLines(pids)
+  return pids.map((pid) => `pid ${pid} ${(commands.get(pid) ?? '').slice(0, 160)}`)
+}
+
+/** How long panes get to end after kill-server. A zsh writing its history ends within milliseconds on a quiet Mac; the
+ *  removal's own retries (removeRoot.ts, about half a second) were not enough under load (#5028). */
+export const PANES_END_MS = 5_000
+
+/**
+ * Returns once every one of [pids] has ended, and fails naming those still alive after PANES_END_MS. kill-server returns
+ * before its panes' processes have exited, and a zsh among them writes its history into its home as it ends: a removal
+ * of that home meanwhile lost with ENOTEMPTY, failing a passing test in its teardown (#5028).
+ */
+export async function panesEnded(pids: readonly number[]): Promise<void> {
+  const deadline = Date.now() + PANES_END_MS
+  while (pids.some(alive) && Date.now() < deadline) await sleep(50)
+  const left = pids.filter(alive)
+  if (left.length) throw new Error(`tmux panes still running ${PANES_END_MS} ms after kill-server: ${described(left).join('; ')}`)
+}
+
+/** kill-server on the server [tmux] reaches, returning once its panes' processes have ended (panesEnded): only then is
+ *  a folder they write into safe to remove. */
+export async function killServer(tmux: TmuxCall): Promise<void> {
+  const pids = await panePids(tmux)
+  await tmux('kill-server').catch(() => { /* already gone */ })
+  await panesEnded(pids)
 }
 
 export class SpawnedRuns {
@@ -195,7 +233,7 @@ export class SpawnedRuns {
     const runs = this.runs.splice(0)
     const table = processTable()
     const leftBehind = runs.filter((run) => !this.expected.has(run)).flatMap((run) => [
-      ...described(this.belonging(run, table)).map((row) => `${run.label}: ${row}`),
+      ...described(this.belonging(run, table).map((row) => row.pid)).map((row) => `${run.label}: ${row}`),
       ...(tmuxServerRunning(run.root) ? [`${run.label}: a tmux server under ${run.root}`] : []),
     ])
     const survivors = await this.terminate(runs, table)
@@ -229,9 +267,10 @@ export class SpawnedRuns {
     signal('SIGKILL', runs.filter((run) => groupIsOurs(run, now)),
       rows.filter((row) => started.has(row.pid) && still.get(row.pid) === started.get(row.pid)).map((row) => row.pid))
     await gone(3_000)
-    // A tmux server daemonizes into a session of its own; it is found by the socket under the root.
-    for (const run of runs) killTmuxServer(run.root)
-    return described(rows.filter((row) => alive(row.pid)))
+    // A tmux server daemonizes into a session of its own; it is found by the socket under the root. Its panes are
+    // waited for, as the caller removes the root next and a zsh among them writes its history there (#5028).
+    const panes = await Promise.all(runs.map((run) => killTmuxServer(run.root).then(() => [], (error: Error) => [`${run.label}: ${error.message}`])))
+    return [...described(rows.filter((row) => alive(row.pid)).map((row) => row.pid)), ...panes.flat()]
   }
 }
 
@@ -279,8 +318,9 @@ function tmuxServerRunning(root: string): boolean {
   try { execFileSync('tmux', ['-S', tmuxSocket(root), 'list-sessions'], { stdio: 'ignore', timeout: 5_000 }); return true } catch { return false }
 }
 
-/** Stop a tmux server whose socket is under [root], if a run started one. */
-function killTmuxServer(root: string): void {
+/** Stop a tmux server whose socket is under [root], if a run started one, and wait for its panes (killServer). */
+async function killTmuxServer(root: string): Promise<void> {
   if (!existsSync(tmuxSocket(root))) return
-  try { execFileSync('tmux', ['-S', tmuxSocket(root), 'kill-server'], { stdio: 'ignore', timeout: 5_000 }) } catch { /* not running */ }
+  await killServer(async (...args) =>
+    execFileSync('tmux', ['-S', tmuxSocket(root), ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 }).trim())
 }

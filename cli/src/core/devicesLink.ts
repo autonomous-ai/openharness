@@ -13,7 +13,7 @@
  * computer's agents as the dial lists them (asked as the dial's tick or ⌘K needs them, and with them this
  * computer, the sign-in and whether a window is there), a turn, a stop, an answer, a pane's activity line,
  * a token for the transcriber and the fleet's lane, the lane's sealing (the gateway's), the machine list,
- * and the frames for the windows.
+ * a pane's agent, for `harness eye`, as the browser's link answers it, and the frames for the windows.
  * The one-way ones come as notices, the rest as queries.
  */
 import type { AppSwarms } from '../cable/cableSession.js'
@@ -21,6 +21,7 @@ import type { UnreadNotification } from '../lib/notificationRead.js'
 import type { ReviewedAnswer } from '../cable/questionInbox.js'
 import { DEVICES_FALLBACKS, readFallback, type CoreApi, type DeviceBridgeFrame, type DevicesPort, type DeviceWindowFrame, type InboxAnswer, type RouteAnswer, type SendResult, type WindowFocus } from './api.js'
 import { answerAccountQuery } from './accountQueries.js'
+import { answerAgentQuery } from './agentQueries.js'
 import type { ServiceFrame } from './serviceLinks.js'
 
 /** What the core keeps for the devices, and says again whenever they connect. */
@@ -67,6 +68,10 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
   const answered = <T>(answer: Record<string, unknown>, member: keyof typeof DEVICES_FALLBACKS, read: (answer: Record<string, unknown>) => T): T =>
     typeof answer.error === 'string' ? fallback<T>(member) : read(answer)
   let dialWatching = false
+  // This connection told the windows a dial_status: the core keeps the last one for every window that opens
+  // later (main.ts `lastDialStatus`), so it is taken back when this connection goes, or a dial that went with
+  // the process stays attached there (#5205).
+  let toldDialStatus = false
 
   const port: DevicesPort = {
     card: (frame) => event('card', { frame }),
@@ -133,6 +138,9 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
     // credential and no E2EE identity.
     access_token: async (payload) => (await answerAccountQuery(core.account, 'access_token', payload))!,
     lane: async (payload) => (await answerAccountQuery(core.account, 'lane', payload))!,
+    // The live agent of the pane `harness eye` runs in, held to the command's parents: the shared query, as the
+    // browser's link answers it, so the core has one way to name a pane's agent.
+    agent_of_pane: (payload) => answerAgentQuery(core, 'agent_of_pane', payload),
   }
 
   /** What the devices tell the core without asking (`service_notice`), by kind. */
@@ -141,7 +149,11 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
     stop: ({ agentId }) => core.turns.stop(text(agentId)),
     answer: ({ agentId, requestId, answers }) => core.questions.answer(text(agentId), text(requestId), (answers && typeof answers === 'object' ? answers : {}) as Record<string, string>),
     setRuntime: ({ agentId, model, effort }) => core.agents.setRuntime(text(agentId), typeof model === 'string' ? model : undefined, typeof effort === 'string' ? effort : undefined),
-    sendLocal: ({ frame }) => { if (isFrame(frame)) core.clients.sendLocal(frame as DeviceWindowFrame) },
+    sendLocal: ({ frame }) => {
+      if (!isFrame(frame)) return
+      if (frame.type === 'dial_status') toldDialStatus = true
+      core.clients.sendLocal(frame as DeviceWindowFrame)
+    },
     // A bridge's ask for one window: told, not asked, since the bridge answers a window that has gone by its
     // own deadline either way.
     sendToWindow: ({ connId, frame }) => { if (isFrame(frame)) core.clients.sendToWindow(text(connId), frame as DeviceBridgeFrame) },
@@ -163,12 +175,19 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
     },
     /** The devices connected (again): told everything the windows said meanwhile, and what the machine runs. */
     connected(): void {
+      // A new connection has said nothing yet: the status was the one it replaced.
+      toldDialStatus = false
       const state = deps.state()
       event('state', { ...state })
     },
     /** Their process is gone, and every dial with it: no cards are made for a dial that is not there. */
     disconnected(): void {
       if (dialWatching) watching(false)
+      // Only the current connection's end comes here (serviceLinks.ts `closed`): one a restart replaced takes nothing back.
+      if (toldDialStatus) {
+        toldDialStatus = false
+        core.clients.sendLocal({ type: 'dial_status', payload: { attached: false } })
+      }
     },
     /** The devices started in the core's process instead: told the same, as calls on their port. */
     started(started: DevicesPort): void {

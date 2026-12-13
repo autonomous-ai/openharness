@@ -1,0 +1,774 @@
+"""`make upload-circle` publishes against a fake bucket: merge, generation and image checks (#5051).
+
+scripts/upload-firmware.sh runs with --no-build and an explicit version (or bumping the published one,
+as `make upload-circle ARGS=--no-build` does), or with a fake `idf.py` build, from a temp copy of the
+firmware dir (so the tracked version.txt is never written), with a fake `gcloud` first on PATH and the
+published version read by curl from a file:// URL. Nothing touches a real bucket, the network or ESP-IDF.
+"""
+from pathlib import Path
+import hashlib
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+FIRMWARE = Path(__file__).resolve().parent.parent
+SCRIPT = Path(os.environ.get('UPLOAD_SCRIPT', str(FIRMWARE / 'scripts/upload-firmware.sh')))
+META = 'harness/esp32/ota/metadata.json'
+VER = '1.2.3'
+BIN_OBJ = f'harness/esp32/bin/{VER}.bin'
+
+
+def app_image(version):
+    """An image whose esp_app_desc_t says `version`: 24-byte image header + 8-byte segment header, then the
+    description (magic 0xABCD5432, secure_version, reserved, version[32], project_name[32])."""
+    desc = (struct.pack('<IIII', 0xABCD5432, 0, 0, 0) + version.encode().ljust(32, b'\0')
+            + b'interns_commander'.ljust(32, b'\0'))
+    return b'\xe9' + bytes(0x1f) + desc + b'fake commander image\x00' * 64
+
+
+IMAGE = app_image(VER)
+NO_DESC_IMAGE = b'\xe9fake commander image\x00' * 64   # no app description at 0x20
+NOCACHE = '--cache-control=no-cache, no-store, must-revalidate'
+
+# The fake gcloud: objects live under FAKE_GCS_ROOT (so curl can read them over file://), generations
+# and upload headers in FAKE_GCS_STATE, every call is appended to FAKE_GCS_LOG.
+FAKE_GCLOUD = r'''
+import json, os, sys, urllib.parse
+root, state_path, log = os.environ['FAKE_GCS_ROOT'], os.environ['FAKE_GCS_STATE'], os.environ['FAKE_GCS_LOG']
+args = sys.argv[1:]
+with open(log, 'a') as f:
+    f.write(json.dumps(args) + '\n')
+state = json.load(open(state_path))
+
+def save():
+    json.dump(state, open(state_path, 'w'))
+
+def obj(url):
+    assert url.startswith('gs://fake/'), url
+    path, _, gen = url[len('gs://fake/'):].partition('#')
+    return path, gen
+
+def die(msg):
+    sys.stderr.write(msg + '\n')
+    sys.exit(1)
+
+if args in (['--help'], ['storage', '--help']):
+    sys.exit(0)
+rest = args[3:] if args[:3] == ['storage', 'objects', 'describe'] else args[2:]
+flags = [a for a in rest if a.startswith('--')]
+pos = [a for a in rest if not a.startswith('--')]
+if args[:3] == ['storage', 'objects', 'describe']:
+    assert flags == ['--format=value(generation)'], flags
+    path, _ = obj(pos[0])
+    if path == os.environ.get('FAKE_FAIL_DESCRIBE'):
+        die(os.environ.get('FAKE_DESCRIBE_ERROR') or
+            'ERROR: (gcloud.storage.objects.describe) HTTPError 403: caller does not have storage.objects.get access')
+    gen = state['gens'].get(path)
+    if gen is None and path == os.environ.get('FAKE_RACE_AFTER_DESCRIBE'):
+        # Someone else uploads this object right after we saw it missing.
+        os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+        with open(os.path.join(root, path), 'wb') as f:
+            f.write(b'racer image')
+        state['counter'] += 1
+        state['gens'][path] = state['counter']
+        save()
+    if gen is None:
+        # gcloud names the object as its request URL does, '/' as %2F (googlecloudsdk api_lib/storage/errors.py).
+        die('ERROR: (gcloud.storage.objects.describe) gs://fake/%s not found: 404.' % urllib.parse.quote(path, safe=''))
+    print(os.environ.get('FAKE_DESCRIBE_STDOUT', gen))
+    sys.stderr.write(os.environ.get('FAKE_DESCRIBE_STDERR', ''))
+    sys.exit(0)
+if args[:2] == ['storage', 'cp'] and len(pos) == 2:
+    src, dst = pos
+    if src.startswith('gs://'):
+        path, gen = obj(src)
+        if path == os.environ.get('FAKE_FAIL_READ'):
+            die('ERROR: (gcloud.storage.cp) HTTPError 503: backend error')
+        cur = state['gens'].get(path)
+        if cur is None or (gen and int(gen) != cur):
+            die('ERROR: (gcloud.storage.cp) The following URLs matched no objects or files: %s' % src)
+        with open(os.path.join(root, path), 'rb') as f:
+            data = f.read()
+        with open(dst, 'wb') as f:
+            f.write(data)
+        if path == os.environ.get('FAKE_BUMP_AFTER_READ'):
+            # Someone else publishes right after our read.
+            with open(os.path.join(root, path), 'w') as f:
+                json.dump({'racer': {'version': '9.9.9'}}, f)
+            state['gens'][path] = cur + 1000
+            save()
+        sys.exit(0)
+    path, _ = obj(dst)
+    cur = state['gens'].get(path)
+    if '--no-clobber' in flags and any(fl.startswith('--if-generation-match=') for fl in flags):
+        die('ERROR: (gcloud.storage.cp) Cannot specify both generation precondition and no-clobber.')
+    if '--no-clobber' in flags and cur is not None:
+        sys.stderr.write('Skipping existing destination item (no-clobber): %s\n' % dst)
+        sys.exit(0)
+    for fl in flags:
+        if fl.startswith('--if-generation-match=') and int(fl.split('=', 1)[1]) != (cur or 0):
+            die('ERROR: (gcloud.storage.cp) HTTPError 412: At least one of the pre-conditions you specified did not hold.')
+    full = os.path.join(root, path)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(src, 'rb') as f:
+        data = f.read()
+    with open(full, 'wb') as f:
+        f.write(data)
+    state['counter'] += 1
+    state['gens'][path] = state['counter']
+    state['headers'][path] = sorted(fl for fl in flags if fl.startswith(('--content-type', '--cache-control')))
+    save()
+    sys.exit(0)
+die('fake gcloud: unsupported call %r' % (args,))
+'''
+
+MKTEMP_SHIM = r'''
+import os, sys, tempfile
+assert sys.argv[1:] == [], sys.argv
+fd, path = tempfile.mkstemp(prefix='tmp.', dir=os.environ['FAKE_SCRATCH'])
+os.close(fd)
+print(path)
+'''
+
+
+# The fake idf.py: `-C <dir> -B <build dir> ... build` writes <build dir>/interns_commander.bin stamped with
+# FAKE_BUILD_VERSION, or else the version.txt in <dir> (what a real build stamps); `fullclean` does nothing.
+# Every call is appended to FAKE_IDF_LOG. FAKE_BUILD_SIGNAL=INT is a Ctrl-C mid-build: SIGINT to the whole process
+# group (the script, this build and its tee), as a terminal sends it; run_upload starts each run in its own group.
+FAKE_IDF = r"""
+import json, os, signal, struct, sys
+args = sys.argv[1:]
+with open(os.environ['FAKE_IDF_LOG'], 'a') as f:
+    f.write(json.dumps(args) + '\n')
+src, build = args[args.index('-C') + 1], args[args.index('-B') + 1]
+if args[-1] != 'build':
+    sys.exit(0)
+if os.environ.get('FAKE_BUILD_SIGNAL'):
+    os.killpg(os.getpgid(0), getattr(signal, 'SIG' + os.environ['FAKE_BUILD_SIGNAL']))
+version = os.environ.get('FAKE_BUILD_VERSION') or open(os.path.join(src, 'version.txt')).read().strip()
+desc = (struct.pack('<IIII', 0xABCD5432, 0, 0, 0) + version.encode().ljust(32, b'\0')
+        + b'interns_commander'.ljust(32, b'\0'))
+os.makedirs(build, exist_ok=True)
+with open(os.path.join(build, 'interns_commander.bin'), 'wb') as f:
+    f.write(b'\xe9' + bytes(0x1f) + desc + b'fake commander image\x00' * 64)
+print('fake idf.py: built %s' % version)
+"""
+
+
+class UploadCircle(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='harness-upload-'))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.fw = self.tmp / 'firmware'
+        (self.fw / 'scripts').mkdir(parents=True)
+        shutil.copy(SCRIPT, self.fw / 'scripts/upload-firmware.sh')
+        shutil.copy(FIRMWARE / 'version.txt', self.fw / 'version.txt')
+        self.build = self.tmp / 'build'
+        self.build.mkdir()
+        (self.build / 'interns_commander.bin').write_bytes(IMAGE)
+        self.root = self.tmp / 'bucket'
+        self.root.mkdir()
+        self.state = self.tmp / 'state.json'
+        self.state.write_text(json.dumps({'counter': 100, 'gens': {}, 'headers': {}}))
+        self.log = self.tmp / 'gcloud.log'
+        self.log.write_text('')
+        self.idf_log = self.tmp / 'idf.log'
+        self.idf_log.write_text('')
+        # Every file the script's mktemp makes lands here and must be gone after a run. A shim, not TMPDIR:
+        # macOS mktemp does not honour TMPDIR.
+        self.scratch = self.tmp / 'scratch'
+        self.scratch.mkdir()
+        bindir = self.tmp / 'bin'
+        bindir.mkdir()
+        gcloud = bindir / 'gcloud'
+        gcloud.write_text('#!' + sys.executable + ' -I\n' + FAKE_GCLOUD)
+        gcloud.chmod(0o755)
+        mktemp = bindir / 'mktemp'
+        mktemp.write_text('#!' + sys.executable + ' -I\n' + MKTEMP_SHIM)
+        mktemp.chmod(0o755)
+        idf = bindir / 'idf.py'
+        idf.write_text('#!' + sys.executable + ' -I\n' + FAKE_IDF)
+        idf.chmod(0o755)
+        self.env = {k: v for k, v in os.environ.items()
+                    if k not in ('GCS_PATH', 'METADATA_PATH', 'OTA_KEY', 'BUILD_DIR', 'GCS_BUCKET', 'GCS_PUBLIC_BASE_URL')}
+        self.env.update(PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}', GCS_BUCKET='fake',
+                        GCS_PUBLIC_BASE_URL=self.root.as_uri(), BUILD_DIR=str(self.build), FAKE_SCRATCH=str(self.scratch),
+                        FAKE_GCS_ROOT=str(self.root), FAKE_GCS_STATE=str(self.state), FAKE_GCS_LOG=str(self.log),
+                        FAKE_IDF_LOG=str(self.idf_log))
+
+    def seed(self, path, data):
+        full = self.root / path
+        full.parent.mkdir(parents=True, exist_ok=True)
+        full.write_bytes(data if isinstance(data, bytes) else json.dumps(data).encode())
+        st = json.loads(self.state.read_text())
+        st['counter'] += 1
+        st['gens'][path] = st['counter']
+        self.state.write_text(json.dumps(st))
+
+    def gen(self, path):
+        return json.loads(self.state.read_text())['gens'].get(path)
+
+    def run_upload(self, *args, default=('--no-build', VER), **hooks):
+        ver_file = self.fw / 'version.txt'
+        before = ver_file.read_bytes() if ver_file.exists() else None
+        # Its own process group, so a FAKE_BUILD_SIGNAL reaches the script and never this test runner.
+        r = subprocess.run(['bash', str(self.fw / 'scripts/upload-firmware.sh'), *(args or default)],
+                           env={**self.env, **hooks}, capture_output=True, text=True, timeout=60,
+                           start_new_session=True)
+        self.out = r.stdout + r.stderr
+        # version.txt keeps the new version only once the manifest is written; any stop leaves it byte for byte
+        # as it was before the run (cleanup() puts back what it held, or removes one the run created).
+        after = ver_file.read_bytes() if ver_file.exists() else None
+        if r.returncode == 0:
+            self.assertEqual(after, f'{VER}\n'.encode(), self.out)
+        else:
+            self.assertEqual(after, before, self.out)
+            if '>> restored version.txt' in self.out:
+                self.assertIn('>> restored version.txt as it was before the run (release did not complete)', self.out)
+        self.assertEqual(list(self.scratch.iterdir()), [], self.out)
+        return r.returncode
+
+    def calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def writes_to(self, path):
+        return [c for c in self.calls() if c[:2] == ['storage', 'cp'] and c[-1] == f'gs://fake/{path}']
+
+    def manifest(self):
+        return json.loads((self.root / META).read_text())
+
+    def assert_commander(self, data):
+        self.assertEqual(data['commander'], {
+            'version': VER, 'url': f'{self.root.as_uri()}/{BIN_OBJ}',
+            'sha256': hashlib.sha256(IMAGE).hexdigest(), 'size': len(IMAGE)})
+
+    def test_empty_manifest_gets_commander(self):
+        # An empty manifest, not a missing one: the published version must be readable (#5068).
+        self.seed(META, {})
+        self.assertEqual(self.run_upload(), 0, self.out)
+        self.assertEqual(list(self.manifest()), ['commander'])
+        self.assert_commander(self.manifest())
+        self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
+        headers = json.loads(self.state.read_text())['headers']
+        self.assertEqual(headers[META], sorted(['--content-type=application/json', NOCACHE]))
+        self.assertEqual(headers[BIN_OBJ], [NOCACHE])
+
+    def test_other_boards_keys_survive(self):  # (b)
+        pro = {'version': '0.1.25', 'url': 'u-pro', 'sha256': 'a' * 64, 'size': 7}
+        mx = {'version': '0.0.3', 'url': 'u-max', 'sha256': 'b' * 64, 'size': 9}
+        self.seed(META, {'harness-pro': pro, 'harness-max': mx, 'commander': {'version': '1.2.2'}})
+        gen = self.gen(META)
+        self.assertEqual(self.run_upload(), 0, self.out)
+        data = self.manifest()
+        self.assertEqual((data['harness-pro'], data['harness-max']), (pro, mx))
+        self.assert_commander(data)
+        # The merge starts from exactly the generation it then writes against, so no key can be lost to a race.
+        reads = [c for c in self.calls() if c[:2] == ['storage', 'cp'] and c[2].startswith(f'gs://fake/{META}')]
+        self.assertEqual([c[2] for c in reads], [f'gs://fake/{META}#{gen}'])
+        self.assertIn(f'--if-generation-match={gen}', self.writes_to(META)[0])
+
+    def test_notice_on_stderr_after_a_describe_is_not_the_generation(self):
+        # gcloud can print a notice on stderr after a command that succeeded ("Updates are available ...").
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.seed(BIN_OBJ, IMAGE)
+        gen, bgen = self.gen(META), self.gen(BIN_OBJ)
+        notice = '\nUpdates are available for some Google Cloud CLI components.\n'
+        self.assertEqual(self.run_upload(FAKE_DESCRIBE_STDERR=notice), 0, self.out)
+        self.assertIn(f'--if-generation-match={gen}', self.writes_to(META)[0])
+        self.assertEqual((self.gen(BIN_OBJ), self.writes_to(BIN_OBJ)), (bgen, []))
+        self.assert_commander(self.manifest())
+
+    def assert_aborted_untouched(self, before, gen, message, **hooks):
+        self.assertNotEqual(self.run_upload(**hooks), 0, self.out)
+        self.assertIn(message, self.out)
+        self.assertNotIn('Traceback', self.out)
+        self.assertEqual((self.root / META).read_bytes(), before)
+        self.assertEqual(self.gen(META), gen)
+        self.assertEqual(self.writes_to(META) + self.writes_to(BIN_OBJ), [])
+
+    def test_failed_manifest_describe_stops(self):  # (a)
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
+                                      f'abort: cannot describe gs://fake/{META}', FAKE_FAIL_DESCRIBE=META)
+
+    def test_describe_errors_that_only_mention_not_found_stop(self):  # (a)
+        # Only gcloud's own 404 means "no manifest yet"; other errors that say "not found" or "404" stop the upload.
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        for err in ('ERROR: (gcloud.storage.objects.describe) Unable to read file [/creds/wif.json]: file not found',
+                    'ERROR: (gcloud.storage.objects.describe) HTTPError 503: backend error (request 404b7e)'):
+            with self.subTest(err=err):
+                self.log.write_text('')
+                self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
+                                              f'abort: cannot describe gs://fake/{META}',
+                                              FAKE_FAIL_DESCRIBE=META, FAKE_DESCRIBE_ERROR=err)
+
+    def test_404_without_a_url_means_absent(self):
+        # gcloud's other not-found form, used when the error carries no request URL (api_lib/storage/errors.py).
+        err = f'ERROR: (gcloud.storage.objects.describe) HTTPError 404: No such object: fake/{META}'
+        # The public copy reads (an empty manifest), while the bucket has none: written to the public root only,
+        # with no generation, so the fake's describe answers 404 and the merge creates the object.
+        (self.root / META).parent.mkdir(parents=True)
+        (self.root / META).write_text('{}')
+        self.assertEqual(self.run_upload(FAKE_FAIL_DESCRIBE=META, FAKE_DESCRIBE_ERROR=err), 0, self.out)
+        self.assertEqual(list(self.manifest()), ['commander'])
+        self.assertIn('--if-generation-match=0', self.writes_to(META)[0])
+
+    def test_manifest_missing_from_the_bucket_is_created(self):
+        # gcloud's usual not-found form for the manifest. The public copy reads (a cached copy of one since deleted):
+        # written to the public root only, with no generation, so the merge creates the object.
+        (self.root / META).parent.mkdir(parents=True)
+        (self.root / META).write_text('{}')
+        self.assertEqual(self.run_upload(), 0, self.out)
+        self.assertIn('(no existing metadata.json — creating a new one)', self.out)
+        self.assertEqual(list(self.manifest()), ['commander'])
+        self.assertIn('--if-generation-match=0', self.writes_to(META)[0])
+
+    def test_describe_that_prints_no_generation_stops(self):  # (a)
+        # An empty generation would reach the write as --if-generation-match=, which gcloud drops as unset
+        # (request_config_factory.py), so the manifest would be overwritten with no precondition at all.
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
+                                      f"abort: cannot describe gs://fake/{META}: generation '' is not a number",
+                                      FAKE_DESCRIBE_STDOUT='')
+
+    def test_failed_manifest_download_stops(self):  # (a)
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
+                                      f'abort: cannot fetch gs://fake/{META}#', FAKE_FAIL_READ=META)
+
+    # A FAILED READ OF THE PUBLISHED VERSION STOPS THE UPLOAD (#5068, #5069), as a failed read of the manifest
+    # does in the merge (#5051). version.txt is never the fallback: a stale one (1.2.2 here, with 1.2.3 or later
+    # possibly out) would be bumped, or published as it is, below the version already out. Every form stops
+    # before the build and the bucket, and leaves version.txt as it was.
+    UNREAD_FORMS = (('--no-build',), ('--no-build', VER), (), (VER,))
+
+    def assert_unread_stops(self, manifest, *messages, forms=UNREAD_FORMS):
+        for args in forms:
+            with self.subTest(args=args):
+                self.setUp()
+                (self.fw / 'version.txt').write_text('1.2.2\n')
+                if manifest is not None:
+                    self.seed(META, manifest)
+                self.assertNotEqual(self.run_upload(*args, default=()), 0, self.out)
+                self.assertIn(f'abort: cannot read {self.root.as_uri()}/{META}', self.out)
+                for message in messages:
+                    self.assertIn(message, self.out)
+                self.assertNotIn('Traceback', self.out)
+                self.assertNotIn('falling back', self.out)
+                self.assertEqual(self.idf_log.read_text(), '')
+                self.assertEqual(self.calls(), [['storage', '--help']])
+                self.assertEqual((self.fw / 'version.txt').read_text(), '1.2.2\n')
+                self.assertFalse((self.root / BIN_OBJ).exists())
+                if manifest is not None:
+                    self.assertEqual((self.root / META).read_bytes(), manifest)
+
+    def test_missing_public_manifest_stops(self):  # (1) curl fails
+        abort = f'/{META}: curl failed (its error is above)'   # after the URL, which each form's setUp() makes anew
+        self.assert_unread_stops(None, 'curl: (', abort)
+        # curl's own error goes to the terminal, never into the manifest, and comes just before the abort.
+        self.assertLess(self.out.index('curl: ('), self.out.index(abort), self.out)
+
+    def test_invalid_public_manifest_stops(self):  # (2)
+        self.assert_unread_stops(b'{"harness-pro": ', 'manifest is not valid JSON')
+
+    def test_non_object_public_manifest_stops(self):
+        self.assert_unread_stops(b'["harness-pro"]', 'manifest is not a JSON object')
+
+    # A commander entry whose version is not X.Y.Z stops the upload, as in devices/harness-pro's script: it is
+    # never bumped from, and an explicit version does not skip it.
+    def test_commander_version_not_xyz_stops(self):
+        for entry in ({'version': '1.2'}, {'version': '1.2.3-beta'}, {'version': 7}, {}):
+            with self.subTest(entry=entry):
+                self.assert_unread_stops(json.dumps({'commander': entry}).encode(), 'is not X.Y.Z')
+
+    # A commander entry that is not an object stops too, naming the key and what it found (#5109): falsy ones
+    # included, as only a missing key or null is absent. A long one is cut to 60 characters. The first runs every
+    # argument form; the others one each, as the entry is read the same way whatever the arguments (CI runs this
+    # file under a 120 s limit).
+    def test_non_object_commander_entry_stops(self):
+        long = list(range(100))
+        for i, (entry, found) in enumerate((
+                ([1, 2], 'array [1, 2]'), ('x', "string 'x'"), ('', "string ''"), (0, 'number 0'), ([], 'array []'),
+                (False, 'boolean False'), ('1.2.2', "string '1.2.2'"), (long, 'array ' + repr(long)[:60]))):
+            with self.subTest(entry=entry):
+                self.assert_unread_stops(json.dumps({'commander': entry}).encode(),
+                                         f'/{META}: manifest commander entry is {found}, not an object',
+                                         forms=self.UNREAD_FORMS if i == 0 else self.UNREAD_FORMS[:1])
+
+    # A readable manifest with no commander key (the first release of this key) starts from version.txt.
+    def test_manifest_without_commander_publishes_from_version_txt(self):
+        (self.fw / 'version.txt').write_text('1.2.2\n')
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.assertEqual(self.run_upload('--no-build'), 0, self.out)
+        self.assertIn('no commander entry', self.out)
+        self.assertIn('>> version: 1.2.2 -> 1.2.3', self.out)
+        self.assert_commander(self.manifest())
+        self.assertEqual(self.manifest()['harness-pro'], {'version': '0.1.25'})
+
+    # The user's .curlrc is never read (#5109): one that says `include` put the response headers before the body,
+    # so the manifest was not JSON and a good release stopped.
+    def test_user_curlrc_is_not_read(self):
+        home = self.tmp / 'home'
+        home.mkdir()
+        (home / '.curlrc').write_text('include\n')
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.assertEqual(self.run_upload('--no-build', CURL_HOME=str(home), HOME=str(home),
+                                         XDG_CONFIG_HOME=str(home)), 0, self.out)
+        self.assertIn('>> current published version (from metadata.json): 1.2.2', self.out)
+        self.assert_commander(self.manifest())
+
+    # The read asks caches for a fresh copy, as devices/harness-pro's script does: a cached manifest names an
+    # older version, and the merge's generation check covers only the write, never the version read here.
+    # What curl prints on stderr after a good read is not the manifest either: read together with the body (a
+    # .curlrc that said `verbose` did this before -q), it broke the JSON and stopped a good release.
+    def test_published_version_is_read_past_caches(self):
+        curl_log = self.tmp / 'curl.log'
+        curl = self.tmp / 'bin' / 'curl'   # first on PATH: logs its arguments, prints on stderr, runs the real curl
+        curl.write_text('#!' + sys.executable + ' -I\nimport json, os, sys\n'
+                        f'open({str(curl_log)!r}, "a").write(json.dumps(sys.argv[1:]) + "\\n")\n'
+                        'sys.stderr.write("* Connected to storage.googleapis.com\\n"); sys.stderr.flush()\n'
+                        f'os.execv({shutil.which("curl")!r}, ["curl"] + sys.argv[1:])\n')
+        curl.chmod(0o755)
+        self.seed(META, {'commander': {'version': '1.2.2'}})
+        self.assertEqual(self.run_upload('--no-build'), 0, self.out)
+        self.assertIn('* Connected to storage.googleapis.com', self.out)
+        self.assertIn('>> current published version (from metadata.json): 1.2.2', self.out)
+        calls = [json.loads(line) for line in curl_log.read_text().splitlines()]
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn(['-H', 'Cache-Control: no-cache'], [calls[0][i:i + 2] for i in range(len(calls[0]))])
+        # -q, which curl honours only as the first argument: no .curlrc is read (#5109).
+        self.assertEqual(calls[0][0], '-q', calls)
+
+    # The merge reads the bucket's own copy again (#5051), and one that is not a JSON object stops there even when
+    # the public copy read well in step 1 (a cached copy, or a write in between). Here the public copy is served
+    # from another folder, so only the bucket's is bad.
+    def test_invalid_or_non_object_bucket_manifest_stops(self):  # (a)
+        public = self.tmp / 'public'
+        (public / META).parent.mkdir(parents=True)
+        (public / META).write_text(json.dumps({'commander': {'version': '1.2.2'}}))
+        for bad, message in ((b'{"harness-pro": ', 'abort: manifest is not valid JSON'),
+                             (b'["harness-pro"]', 'abort: manifest is not a JSON object')):
+            with self.subTest(manifest=bad):
+                self.seed(META, bad)
+                self.log.write_text('')
+                self.assert_aborted_untouched(bad, self.gen(META), message, GCS_PUBLIC_BASE_URL=public.as_uri())
+                self.assertIn('>> current published version (from metadata.json): 1.2.2', self.out)
+
+    # The version step 1 read must still be the bucket's when the merge reads it (#5068), as devices/harness-pro's
+    # script checks: someone who published meanwhile (an explicit higher version mid-build) would otherwise be
+    # rolled back by our generation-matched write. The public copy is served from another folder, as above.
+    def assert_bucket_commander_differs_stops(self, public_manifest, bucket_manifest, message):
+        self.setUp()
+        public = self.tmp / 'public'
+        (public / META).parent.mkdir(parents=True)
+        (public / META).write_text(json.dumps(public_manifest))
+        if bucket_manifest is not None:
+            self.seed(META, bucket_manifest)
+        before = (self.root / META).read_bytes() if bucket_manifest is not None else None
+        gen = self.gen(META)
+        self.assertNotEqual(self.run_upload(GCS_PUBLIC_BASE_URL=public.as_uri()), 0, self.out)
+        self.assertIn(message, self.out)
+        self.assertIn('someone published meanwhile', self.out)
+        self.assertNotIn('Traceback', self.out)
+        # Nothing went to the bucket: no image, no manifest, and the manifest's bytes and generation are as seeded.
+        self.assertEqual([c for c in self.calls() if c[:2] == ['storage', 'cp'] and c[-1].startswith('gs://')], [])
+        self.assertFalse((self.root / BIN_OBJ).exists())
+        if bucket_manifest is None:
+            self.assertFalse((self.root / META).exists())
+        else:
+            self.assertEqual((self.root / META).read_bytes(), before)
+        self.assertEqual(self.gen(META), gen)
+
+    def test_bucket_commander_published_meanwhile_stops(self):
+        self.assert_bucket_commander_differs_stops(
+            {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}},
+            {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '2.0.0'}},
+            "abort: commander is '2.0.0' in the bucket but '1.2.2' publicly")
+
+    def test_bucket_commander_absent_on_one_side_stops(self):
+        pro = {'harness-pro': {'version': '0.1.25'}}
+        for public, bucket, message in (
+                ({**pro, 'commander': {'version': '1.2.2'}}, pro, "commander is absent in the bucket but '1.2.2' publicly"),
+                ({**pro, 'commander': {'version': '1.2.2'}}, None, "commander is absent in the bucket but '1.2.2' publicly"),
+                (pro, {**pro, 'commander': {'version': '1.2.2'}}, "commander is '1.2.2' in the bucket but absent publicly")):
+            with self.subTest(public=public, bucket=bucket):
+                self.assert_bucket_commander_differs_stops(public, bucket, 'abort: ' + message)
+
+    def test_generation_change_between_read_and_write_stops(self):  # (c)
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.assertNotEqual(self.run_upload(FAKE_BUMP_AFTER_READ=META), 0, self.out)
+        self.assertIn('someone else published', self.out)
+        self.assertEqual(self.manifest(), {'racer': {'version': '9.9.9'}})
+
+    def test_identical_existing_image_is_accepted(self):  # (d)
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.seed(BIN_OBJ, IMAGE)
+        gen = self.gen(BIN_OBJ)
+        self.assertEqual(self.run_upload(), 0, self.out)
+        self.assertIn('accepted', self.out)
+        self.assertEqual(self.writes_to(BIN_OBJ), [])
+        self.assertEqual(self.gen(BIN_OBJ), gen)
+        self.assert_commander(self.manifest())
+
+    def test_image_uploaded_by_someone_else_after_the_check_stops(self):
+        # --no-clobber would skip silently here, and the manifest would then name their bytes with our sha256.
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        before, mgen = (self.root / META).read_bytes(), self.gen(META)
+        self.assertNotEqual(self.run_upload(FAKE_RACE_AFTER_DESCRIBE=BIN_OBJ), 0, self.out)
+        self.assertIn(f'abort: cannot upload gs://fake/{BIN_OBJ}', self.out)
+        self.assertEqual((self.root / BIN_OBJ).read_bytes(), b'racer image')
+        self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, mgen))
+        self.assertEqual(self.writes_to(META), [])
+
+    def test_different_existing_image_stops(self):  # (e)
+        other = b'another image under the same version'
+        self.seed(BIN_OBJ, other)
+        self.seed(META, {'commander': {'version': '1.2.2'}})
+        gen, mgen = self.gen(BIN_OBJ), self.gen(META)
+        self.assertNotEqual(self.run_upload(), 0, self.out)
+        for part in ('abort:', str(len(other)), str(len(IMAGE)),
+                     hashlib.sha256(other).hexdigest(), hashlib.sha256(IMAGE).hexdigest()):
+            self.assertIn(part, self.out)
+        self.assertEqual((self.root / BIN_OBJ).read_bytes(), other)
+        self.assertEqual((self.gen(BIN_OBJ), self.gen(META)), (gen, mgen))
+        self.assertEqual(self.writes_to(BIN_OBJ) + self.writes_to(META), [])
+
+    # --no-build (#5067): the image in the build dir must be the version it goes out as. The real call is
+    # `make upload-circle ARGS=--no-build`, which bumps the published 1.2.2 to VER; both forms are run.
+    def assert_image_refused(self, image, image_says):
+        for args in (('--no-build',), ('--no-build', VER)):
+            with self.subTest(args=args):
+                self.setUp()
+                (self.build / 'interns_commander.bin').write_bytes(image)
+                self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+                before, gen = (self.root / META).read_bytes(), self.gen(META)
+                self.assertNotEqual(self.run_upload(*args), 0, self.out)
+                self.assertIn('abort:', self.out)
+                self.assertIn(image_says, self.out)
+                self.assertIn(f'{VER} is being published', self.out)
+                self.assertIn('fullclean', self.out)
+                self.assertIn('run again without --no-build', self.out)
+                self.assertIn('>> restored version.txt as it was before the run', self.out)
+                # Stopped before the bucket: no describe, no read, no write.
+                self.assertEqual(self.calls(), [['storage', '--help']])
+                self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
+                self.assertFalse((self.root / BIN_OBJ).exists())
+
+    def test_no_build_image_of_an_older_version_stops(self):
+        self.assert_image_refused(app_image('1.2.2'), 'app version 1.2.2')
+
+    def test_no_build_image_without_an_app_description_stops(self):
+        self.assert_image_refused(NO_DESC_IMAGE, 'no app description')
+
+    def test_no_build_matching_image_publishes_when_bumped(self):
+        # The explicit-version form is every other success case above (test_other_boards_keys_survive, ...).
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.assertEqual(self.run_upload('--no-build'), 0, self.out)
+        self.assertIn('>> version: 1.2.2 -> 1.2.3', self.out)
+        self.assert_commander(self.manifest())
+        self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
+
+    # A build (#5069): build-prod/ is reused between releases, so a PROJECT_VER cached in its CMake cache can
+    # beat version.txt, as 0.0.94-habitat did on 2026-09-29. A built image is checked like a --no-build one.
+    def test_build_stamped_with_another_version_stops(self):
+        for args in ((VER,), ()):
+            with self.subTest(args=args):
+                self.setUp()
+                (self.build / 'interns_commander.bin').unlink()
+                self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+                before, gen = (self.root / META).read_bytes(), self.gen(META)
+                self.assertNotEqual(self.run_upload(*args, default=(), FAKE_BUILD_VERSION='0.0.94-habitat'), 0, self.out)
+                self.assertIn('fake idf.py: built 0.0.94-habitat', self.out)
+                self.assertIn('abort:', self.out)
+                self.assertIn('app version 0.0.94-habitat', self.out)
+                self.assertIn(f'{VER} is being published', self.out)
+                self.assertIn('PROJECT_VER in its CMake cache', self.out)
+                self.assertIn('fullclean', self.out)
+                self.assertNotIn('--no-build', self.out)
+                self.assertIn('>> restored version.txt as it was before the run', self.out)
+                # Stopped before the bucket: no describe, no read, no write.
+                self.assertEqual(self.calls(), [['storage', '--help']])
+                self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
+                self.assertFalse((self.root / BIN_OBJ).exists())
+
+    def test_build_stamped_with_the_published_version_publishes(self):
+        (self.build / 'interns_commander.bin').unlink()
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.assertEqual(self.run_upload(default=()), 0, self.out)
+        self.assertIn(f'fake idf.py: built {VER}', self.out)
+        self.assert_commander(self.manifest())
+        self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
+
+    # A run that stops after writing version.txt puts back the bytes it found (#5110), not the published version it
+    # bumped from: a stale 1.2.2 with 1.2.3 out came back as 1.2.3, and a missing newline or a CRLF changed too.
+    def assert_stopped_build_restores(self, before, **hooks):
+        (self.build / 'interns_commander.bin').unlink()
+        if before is None:
+            (self.fw / 'version.txt').unlink()
+        else:
+            (self.fw / 'version.txt').write_bytes(before)
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': VER}})
+        meta, gen = (self.root / META).read_bytes(), self.gen(META)
+        self.assertNotEqual(self.run_upload(default=(), **hooks), 0, self.out)
+        self.assertIn(f'>> version: {VER} -> 1.2.4', self.out)
+        self.assertEqual(len(self.idf_log.read_text().splitlines()), 1, self.out)   # stopped in or after the build
+        if before is None:
+            self.assertFalse((self.fw / 'version.txt').exists(), self.out)
+        else:
+            self.assertEqual((self.fw / 'version.txt').read_bytes(), before, self.out)
+        self.assertEqual(self.calls(), [['storage', '--help']])
+        self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (meta, gen))
+
+    def test_failed_build_restores_version_txt_bytes(self):
+        for before in (b'1.2.2', b'1.2.2\r\n'):
+            with self.subTest(before=before):
+                self.setUp()
+                self.assert_stopped_build_restores(before, FAKE_BUILD_VERSION='0.0.94-habitat')
+                self.assertIn('>> restored version.txt as it was before the run (release did not complete)', self.out)
+
+    def test_interrupted_build_restores_version_txt_bytes(self):
+        self.assert_stopped_build_restores(b'1.2.2', FAKE_BUILD_SIGNAL='INT')
+        self.assertNotIn('fake idf.py: built', self.out)
+        self.assertIn('>> restored version.txt as it was before the run (release did not complete)', self.out)
+
+    def test_failed_build_removes_a_version_txt_it_created(self):
+        self.assert_stopped_build_restores(None, FAKE_BUILD_VERSION='0.0.94-habitat')
+        self.assertIn('>> removed version.txt, which the run created (release did not complete)', self.out)
+
+    # cleanup() acts only on what the run set, never on its names exported in the shell that starts the release:
+    # VER_SAVED=absent removed version.txt on a stop in step 1, a temp file name deleted that file, and PUBLISHED=1
+    # kept a failed build's version.txt.
+    def test_cleanup_takes_nothing_from_the_environment(self):
+        with self.subTest('stop in step 1'):
+            other = self.tmp / 'not-the-runs'
+            other.write_text('kept\n')
+            names = {n: str(other) for n in ('VER_SNAP', 'SRC', 'DST', 'REMOTE_BIN', 'DESCRIBE_ERR', 'BUILD_LOG')}
+            self.assertNotEqual(self.run_upload(VER_SAVED='absent', **names), 0, self.out)   # no manifest
+            self.assertIn('curl failed', self.out)
+            self.assertTrue((self.fw / 'version.txt').exists(), self.out)
+            self.assertTrue(other.exists(), self.out)
+        with self.subTest('failed build'):
+            self.setUp()
+            self.assert_stopped_build_restores(b'1.2.2', FAKE_BUILD_VERSION='0.0.94-habitat', PUBLISHED='1')
+
+    # A run that never changed version.txt does not write it, not even to put it back. A read-only one stopped the run
+    # at the bump, then the put-back failed too and, under set -e, ended cleanup() with its snapshot left behind; an
+    # absent one in a read-only folder was "removed, which the run created".
+    def test_version_txt_the_run_could_not_write_is_left_alone(self):
+        if os.geteuid() == 0:
+            self.skipTest('root writes read-only files')
+        for before in (b'1.2.2\n', None):
+            with self.subTest(before=before):
+                self.setUp()
+                ver_file = self.fw / 'version.txt'
+                if before is None:
+                    ver_file.unlink()
+                else:
+                    ver_file.write_bytes(before)
+                locked = self.fw if before is None else ver_file
+                locked.chmod(0o555)
+                self.addCleanup(locked.chmod, 0o755)
+                self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+                self.assertNotEqual(self.run_upload(), 0, self.out)
+                self.assertIn('version.txt: Permission denied', self.out)
+                self.assertNotIn('restored version.txt', self.out)
+                self.assertNotIn('removed version.txt', self.out)
+                self.assertEqual(self.calls(), [['storage', '--help']])
+
+    # A RELEASE ONLY GOES UP (#5075). A version that is not strictly higher than the published one stops in step 1,
+    # built or --no-build: before version.txt is written, before the build and before any bucket call. A rollback
+    # is the older code published under a higher version; no flag skips the check.
+    def assert_not_higher_stops(self, published, args):
+        with self.subTest(published=published, args=args):
+            self.setUp()
+            (self.fw / 'version.txt').write_text('1.2.2\n')
+            self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': published}})
+            before, gen = (self.root / META).read_bytes(), self.gen(META)
+            self.assertNotEqual(self.run_upload(*args), 0, self.out)
+            self.assertIn(f'abort: version {args[-1]} is not higher than the published {published}', self.out)
+            self.assertIn('to roll back, publish the older code under a higher version', self.out)
+            self.assertNotIn('Traceback', self.out)
+            self.assertNotIn('restored version.txt', self.out)   # never written, so nothing to put back
+            self.assertEqual((self.fw / 'version.txt').read_text(), '1.2.2\n')
+            self.assertNotIn('fake idf.py: built', self.out)
+            self.assertEqual(self.idf_log.read_text(), '')
+            self.assertEqual(self.calls(), [['storage', '--help']])
+            self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
+            self.assertFalse((self.root / BIN_OBJ).exists())
+
+    def test_lower_version_stops(self):
+        for args in (('1.0.0',), ('--no-build', '1.0.0')):
+            self.assert_not_higher_stops('1.2.2', args)
+
+    # The published version given again (what --no-bump did): devices already on it would never take the image.
+    def test_published_version_given_again_stops(self):
+        for args in ((VER,), ('--no-build', VER)):
+            self.assert_not_higher_stops(VER, args)
+
+    # Compared as numbers: as strings 1.2.3 sorts after 1.2.10, but it is the lower version.
+    def test_versions_compare_as_numbers(self):
+        for args in ((VER,), ('--no-build', VER)):
+            self.assert_not_higher_stops('1.2.10', args)
+
+    # Higher in its first differing part is higher, whatever the parts after it: a higher minor over a higher
+    # patch (an explicit 0.2.0 over 0.1.9, or the bump from 0.1.99 to 0.2.1), and a part of two digits (1.1.10).
+    def test_higher_version_with_a_lower_later_part_publishes(self):
+        for published in ('1.1.9', '1.1.10', '0.9.9'):
+            for args in ((VER,), ('--no-build', VER)):
+                with self.subTest(published=published, args=args):
+                    self.setUp()
+                    self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': published}})
+                    self.assertEqual(self.run_upload(*args), 0, self.out)
+                    self.assertIn(f'>> current published version (from metadata.json): {published}', self.out)
+                    self.assert_commander(self.manifest())
+                    self.assertEqual(self.manifest()['harness-pro'], {'version': '0.1.25'})
+
+    # --no-bump is gone: it stops as an unknown flag, before gcloud is called at all.
+    def test_no_bump_is_an_unknown_flag(self):
+        (self.fw / 'version.txt').write_text(f'{VER}\n')
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': VER}})
+        before, gen = (self.root / META).read_bytes(), self.gen(META)
+        self.assertNotEqual(self.run_upload('--no-bump'), 0, self.out)
+        self.assertIn("error: unknown flag '--no-bump'", self.out)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.idf_log.read_text(), '')
+        self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
+        self.assertFalse((self.root / BIN_OBJ).exists())
+
+    # Only a key's first release leaves version.txt alone: no commander entry yet, and the explicit version is the
+    # one version.txt holds. The build stamps it, unless a PROJECT_VER cached in the build dir beats it.
+    def test_first_release_of_version_txt_publishes(self):
+        (self.build / 'interns_commander.bin').unlink()
+        (self.fw / 'version.txt').write_text(f'{VER}\n')
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        self.assertEqual(self.run_upload(VER), 0, self.out)
+        self.assertIn('no commander entry', self.out)
+        self.assertIn(f'>> version: {VER} (unchanged)', self.out)
+        self.assertIn(f'fake idf.py: built {VER}', self.out)
+        self.assert_commander(self.manifest())
+        self.assertEqual((self.root / BIN_OBJ).read_bytes(), IMAGE)
+
+    def test_first_release_with_a_cached_version_names_the_cache(self):
+        (self.build / 'interns_commander.bin').unlink()
+        (self.fw / 'version.txt').write_text(f'{VER}\n')
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        before, gen = (self.root / META).read_bytes(), self.gen(META)
+        self.assertNotEqual(self.run_upload(VER, FAKE_BUILD_VERSION='0.0.94-habitat'), 0, self.out)
+        self.assertIn('app version 0.0.94-habitat', self.out)
+        self.assertIn(f'{VER} is being published', self.out)
+        self.assertIn('PROJECT_VER in its CMake cache', self.out)
+        self.assertIn('fullclean', self.out)
+        self.assertNotIn('version.txt, which holds', self.out)   # version.txt holds the right version
+        self.assertNotIn('--no-build', self.out)
+        self.assertEqual(self.calls(), [['storage', '--help']])
+        self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
+        self.assertFalse((self.root / BIN_OBJ).exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -2,28 +2,108 @@
 
 M1, the hello and the Overview, for a Waveshare ESP32-P4-NANO-WIFI6-DB with the 8.8-DSI-TOUCH-A panel (480 x 1920,
 used landscape as a 1920 x 480 glass). It speaks the Pro's cable over the P4's USB-Serial-JTAG: the hello says
-`board:"max"` and offers no update. The bar shows the computer's agents for the shown app, three to a page, with their
-pets and states; a tap opens the agent on the computer and a sideways swipe moves a page. With no session it shows
-Not connected; with a session and no agents, No agents yet. The Wi-Fi coprocessor stays in reset.
+`board:"max"` and offers updates (see "Release over the cable"). The bar shows the computer's agents for the shown
+app, three to a page, with their pets and states; a tap opens the agent on the computer and a sideways swipe moves a
+page. With no session it shows Not connected; with a session and no agents, No agents yet. The Wi-Fi coprocessor stays
+in reset.
 
-M1 leaves out the agent page and Talk (M2), Needs you cards, the bell, toasts and the chime (M3), Apps and recap (M4),
-OTA and the factory image (M5), screen sleep, following the computer's focus, held questions, Wi-Fi and Ethernet.
+M2 adds the agent page and Talk. A tap on a cell opens the agent on the computer, as in M1, and shows its page: Back,
+the state rail, the pet, the name, the state word or chip, the activity and the last three steps (working), or the
+recap or the question (settled), the turn's clock, `Tap to talk` and the next agent's column. When the agent cannot
+talk, the page says why in place of `Tap to talk`, and a tap on it does nothing. A sideways swipe, or a tap on the
+next column, moves to the next agent (finger left) or the previous one (finger right), in the Overview's order frozen
+when the page opened, wrapping. It opens that agent as a swipe, so its app is not brought forward. Back returns to the
+Overview, on the page holding that agent; the page also returns by itself when its agent leaves.
+
+A tap on the page opens Talk: `Listening`, the clock, the level wave, `Tap to send` and ✕. A tap anywhere but ✕ sends;
+✕ cancels. After a send it says `Sending` until the daemon replies: reached, the page; refused, the page with the
+daemon's words (`Voice failed` when it sent none). Nothing heard in the first 10 s closes the mic and sends nothing.
+The ES8311 records 16 kHz mono through its ADC.
+
+M3 adds Needs you, on the Pro's card (`pod_card.c`) and the round dial's rules. A question that may take the glass
+opens its card once the bar is free: no finger on it, 2 s since the last touch, and no Talk. The card shows the
+agent's pet with its `?`, its name, the app's icon and name (no age), the question, and Reply and Clarify, Reply
+alone, or `Answer in <app>` and `Tap to open` when the question has no buttons. The question holds up to the Pro's
+959 bytes and 48 lines; a vertical drag on it scrolls it. `k/N` shows when several wait, and a sideways swipe turns to
+the next or the previous one. ✕ sets the card aside. A tap on the question opens the agent on the computer. A card
+that came by itself takes no touch for its first 0.7 s.
+
+Reply opens Talk with the question quoted (`↳ <question>`). A message that reaches the agent shows the agent's page.
+One that does not brings the card back with the daemon's words on its line, or `Not sent. Try again.`; 10 s of
+silence gives `Again`, and Talk's own notice (`Can't talk right now`, `Still sending the last message`) stands on that
+line for 3 s. Clarify asks the agent again in its own app: `Sending`, then the agent's page, or the daemon's words (or
+`Not sent. Try again.`) on the card's line, and `No answer. Check your computer.` after 80 s.
+
+A card that arrives while the bar is in use (a finger on it, the 2 s after a touch, or Talk) shows a 5 s toast
+instead: the pet, the name, the `Needs you` chip and the question's first line. A tap on the toast opens the card,
+which otherwise takes the glass once the bar is free; a swipe that starts on the toast moves nothing under it, as on
+the Pro. While questions wait, the Overview and No agents yet show the bell column with their count, and at most 4
+page dots around the current page; a tap on the bell opens the newest waiting card. A tap on an Overview cell that
+needs you opens its card, with nothing sent to the computer; any other cell opens the agent's page as in M2. A card
+that rings chimes, at most once per 30 s and never with Sound off; a finished turn gets no chime and no toast. The
+chime is the Pro's, through the ES8311's DAC at volume 60, a first value to tune on the board. The mic and the chime
+take turns, and a recording stops a chime within 20 ms. The speaker amplifier (GPIO53) is held off from boot and
+enabled only while a chime plays.
+
+M3 leaves out choices (tap to answer), the `Needs you · N` band, Allow and Deny on the bar, the card's edge light, the
+speaker beyond the chime, OTA and the factory image (M5), the automatic microphone, held questions, screen sleep,
+following the computer's focus, Wi-Fi and Ethernet.
+
+M4 adds Apps and the Done page's own frame. A tap on the app column, on the Overview or on No agents yet, opens
+Apps: the Harness card first, then the other apps in the daemon's order, an app with no agents left out, six
+cards to a page, and a sideways swipe turns the page. Each card shows the app's 104 px icon (Terminal, the daemon's
+`terminal`, a drawn `>_` tile), its name, its agent count and dots, and `Shown` on the app the Overview shows. A tap on a card brings that app forward on the computer and shows
+the Overview's first page, which the app's agents then fill. Back returns to the Overview as it was; a link drop, an
+agent's page or a Needs you card taking the glass closes Apps too. On the agent page, Back is the app's 72 px icon.
+A done agent's page carries its own chip, `Done · now` for the first minute and then `Done · <age> ago`, and its recap
+in a box of four rows; a longer recap scrolls a row at a time with a vertical drag on the box, and a tap still opens
+Talk. A turn that asked to be told files a bell entry: it counts on the bell, with no toast and no chime, and is read
+at once when its page is on the glass. With no question waiting, a tap on the bell opens the newest such entry's page,
+its recap, and the count drops.
+
+M5 adds the update over the cable, with the Pro's `fw_update.c`. An offer is taken only behind the voice gate: while
+Talk or a Reply is open it is declined, and the daemon offers it again at the next hello. While the image is written,
+voice is held off (a start says `Updating`), no Needs you card takes the glass and no chime rings. The update screen
+shows `Updating to <version>`, `Writing the new firmware · keep the cable in` (`Checking the new firmware · keep the
+cable in` at 100) and the percent, then `Restarting into <version>` and `Almost there`. A finger already on the glass
+when the screen comes up reaches nothing. A failed update puts the screen under it back and, while linked, shows
+`Update failed · trying again later` for 3 s. After a confirmed update, the first linked screen shows `Updated to
+<version>` once, for 3 s. The hello offers updates (`CABLE_HELLO_OTA=1` in `main/CMakeLists.txt`, `ota: "v1"`): the
+daemon offers a Max the `harness-max` manifest key, and nothing while that key is absent. The Pro's upload and factory
+image scripts serve the Max with `--board max`.
 
 ## Layout
 
-- `main/app/max_app.c`: the cable's callbacks, the render and touch tasks, brightness and the log lines.
-- `main/app/max_feed.c`: the cable's callbacks into the Pod model, the order by need, the pages and the library sweep.
-- `main/app/max_view.c`: Not connected, No agents yet and the Overview, and where each cell was drawn.
-- `main/app/max_gesture.c`: one finger to a tap or a swipe.
+- `main/app/max_app.c`: the cable's callbacks, the render and touch tasks, brightness, Talk's and Reply's voice calls,
+  the Clarify and `needs.text` sends, the chime and the log lines.
+- `main/app/max_feed.c`: the cable's callbacks into the Pod model, the order by need, the pages, the library sweep,
+  the agent page (its frozen order, next, Back, who can talk and the recap's scroll), Apps over the Pro's
+  `pod_apps.c` (open, pages, pick, Back), and the Needs you card over the Pro's `pod_card.c`: the take, the toast, the
+  bell and its done entries, the chime's coalescing, Reply and Clarify.
+- `main/app/max_talk.c`: Talk's rules: start, a card's Reply, the mic opening, silence, send, cancel, the reply and
+  orphans.
+- `main/app/max_view.c`: Not connected, No agents yet, the Overview, the agent page (with the Done chip and recap
+  box), Apps, Talk, the card, the toast and the bell column, and where each tap zone was drawn.
+- `main/app/max_gesture.c`: one finger to a tap, a swipe or a drag.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
-- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px app icons (committed) and the Max's faces (baked at build).
-- `main/board/`: pins, the coprocessor hold and the board lines, and the I2C bus.
+- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px, 72 px and 44 px app icons (committed), with v5's `>_` tile
+  for the daemon's `terminal` at all three sizes, drawn by the Pro's `scripts/gen_app_icons.py --max` in Inter Bold, and
+  the Max's faces (baked at build).
+- `main/audio/max_audio.c`: the ES8311's ADC and DAC behind the Pro's `audio_capture.h`, the chip lock and the
+  amplifier; `max_beep.c`: the chime's pure PCM loop over the Pro's `beep_tone.c`.
+- `main/board/`: pins, the coprocessor and amplifier holds, the board lines, and the I2C bus.
 - `main/display/`: the turn maths, the OTA7290B panel, the GT9271 touch, the PPA turn and the Pro's `pro_display.h`
   for the Max.
-- `main/app_main.c`: hold, describe, settings, I2C, display, the app, the cable, and the update confirm.
+- `main/app_main.c`: hold, describe, settings, I2C, display, the recorder, the chime, the app, the cable, and the update
+  confirm.
+- `bootloader_components/wdt_pc`: the Pro's `wdt_pc` bootloader hook, compiled where it is: after a watchdog reset it
+  keeps each core's last PC for the next boot's crash record. The Pro's `c5_hold` stays out.
 - `test/`: host tests and the 1920 x 480 goldens.
 
-The Pro's cable, compositor, Pod model, pets and settings are compiled where they are (`main/CMakeLists.txt`).
+The Pro's cable, compositor, Pod model, pets, Needs you card (`pod_card.c`), app list (`pod_apps.c`), settings and
+update (`fw_update.c`), and its voice (`pro_voice.c`, `pro_recorder.c`, `voice_buffer.c`), are compiled where they
+are, unchanged (`main/CMakeLists.txt`). `max_feed.c` holds the update's gate, screen and notices; `max_view.c` draws them;
+`max_app.c` forwards `fw_update.c`'s hooks to the feed.
 
 ## Host tests
 
@@ -34,8 +114,17 @@ bash test/run.sh
 bash test/golden.sh --check
 ```
 
-`run.sh` prints seven `checks passed` lines and two Python `OK`s. `golden.sh --check` prints
-`golden: 4 screens match` (unlinked, empty, page1, page2); `--record` rewrites `test/golden.txt`.
+`run.sh` prints eleven `checks passed` lines, `test_fw_update: ok` and two Python `OK`s. Two of them are Talk's:
+`test_max_talk` checks its rules alone, and `test_max_talk_voice` replays them, and the update's gate, over the Pro's
+real `pro_voice.c`, with the recorder, the cable and the clock as host fakes. `test_max_feed` runs the Needs you card,
+the toast, the bell and its done entries, the chime's coalescing, Reply and Clarify, the update's hold, screen and
+notices, Apps and the recap's scroll, as `max_app.c` drives them. `test_fw_update` is the Pro's update test built with
+the Max's flags; its rows include the Max refusing a Pro image and the Pro a Max one. `golden.sh --check` prints
+`golden: 29 screens match`: unlinked, empty, page1 and page2 (the Overview), page-working, page-done and page-needs
+(the agent page), recap and recap-scrolled (the Done recap), talk-listening and talk-sending, card, card-reply-alone,
+card-answer-in, card-kn, card-sending, card-again, card-not-sent and card-reply-talk (the card), toast, bell,
+update-0, update-42, update-restarting and update-failed (the update), apps, apps-page2 and apps-none (Apps), and
+overview-bell-done (the bell counting a done entry). `--record` rewrites `test/golden.txt`.
 
 ## Build and flash
 
@@ -44,11 +133,66 @@ Only the PM builds and flashes. ESP-IDF 5.5.4:
 ```
 . ~/esp/esp-idf-5.5.4/export.sh
 idf.py -B build -DPROJECT_VER=0.0.99-dev build
-idf.py -B build -p <USB-Serial-JTAG port> flash monitor
+python3 -I ../../harness-pro/firmware/scripts/usb_neighbours.py --port <USB-Serial-JTAG port> &&
+    idf.py -B build -p <USB-Serial-JTAG port> flash monitor
 ```
+
+Flash with one board per USB hub: another Harness board on the same hub drops the write mid-flash (#5086). The check
+above names any Pro, Max or round dial sharing the port's hub and exits 1, so the flash does not start; unplug it first.
 
 The console (boot log, panic, heartbeat) is on the USB-Serial-JTAG, the port the cable speaks on, as on the Pro: plain
 text while no daemon listens, framed during a session. The image must fit `ota_0` (0x7E0000).
+
+## Release over the cable
+
+The PM releases, uploads and flashes, each time on Diego's go. Needs ESP-IDF 5.5.4 at `~/esp/esp-idf-5.5.4` and an
+authenticated `gcloud`. The hello offers updates (`CABLE_HELLO_OTA=1` in `main/CMakeLists.txt`), and the script holds
+to it: `--dry-run` and the upload refuse while that file does not define `CABLE_HELLO_OTA=1`, as a Max running an image
+whose hello carries no `ota` is never offered a later one and needs a USB reflash. From the repository root:
+
+1. Preview: `make upload-max ARGS=--dry-run`. It reads the `harness-max` key of the shared manifest
+   (`harness/esp32/ota/metadata.json`), picks its patch + 1 (`0.1.0` the first time, when the key is absent), builds
+   into this folder's `build-release/` with a throwaway sdkconfig, checks the image, and prints the gcloud commands.
+2. Publish: `make upload-max`. It uploads `harness/esp32-max/bin/X.Y.Z.bin` (never over a published .bin), then
+   merges only `data["harness-max"]` = `{version,url,sha256,size}` into the manifest; the Pro's and the round dial's
+   keys are untouched. It aborts if the manifest cannot be read, is not an object, or any other key would change, and
+   uploads with a generation precondition (a concurrent publish aborts). An existing .bin with the same size and
+   sha256 is accepted; different bytes abort. Every build embeds its build time, so after an abort that leaves the
+   image uploaded, re-run with `make upload-max ARGS=--no-build`: it publishes `build-release/`'s image as it is, once
+   it is the next version. Build nothing in between: a plain `--dry-run` rebuilds `build-release/`, and that version
+   stays stuck behind the uploaded image. Preview the re-run with `ARGS="--dry-run --no-build"`.
+3. Vet any image by hand: `make upload-max ARGS="--check-only BIN"`.
+
+An image is refused unless it is chip esp32p4, minimum revision v3.0, project `harness_max`, and a plain `X.Y.Z`
+version, so a Pro image never publishes as the Max's, nor the reverse. Test:
+`bash devices/harness-pro/firmware/test/test_upload_checks.sh`.
+
+The daemon offers the published version only to a Max running a plain `X.Y.Z` strictly older. The local build
+(`0.0.99-dev`) and the CI build (`0.0.99-ci`) are never offered; a Max flashed with a plain `X.Y.Z` below the published
+one is, and the update overwrites it. A new image is confirmed late: after 60 s up with a cable session that has stayed
+up 30 s, or after 180 s up with no cable. A reset before then rolls back to the previous image (the daemon does not
+offer a written version again). The Max's chime stays silent while a new image is unconfirmed, as the Pro's (#4851).
+
+## Factory image
+
+After a release build (`make upload-max` builds into `build-release/`), from `devices/harness-max/firmware`:
+
+```sh
+python3 -I ../../harness-pro/firmware/scripts/factory_image.py --board max build-release
+```
+
+It writes `build-release/harness-max-<version>-factory.bin`, one file for 0x0 (the bootloader at 0x2000, the
+partition table at 0x8000, `ota_data_initial` at 0xF000 and the app at 0x20000), and prints its size, sha256 and
+version. It refuses a Pro build or app. It builds, flashes and uploads nothing. The factory writes it on an erased
+chip:
+
+```sh
+esptool --chip esp32p4 erase-flash
+esptool --chip esp32p4 write-flash 0x0 harness-max-<version>-factory.bin
+```
+
+The version is the one published to the `harness-max` OTA key. Test:
+`python3 -I devices/harness-pro/firmware/test/test_factory_image.py`.
 
 ## Boot log
 
@@ -60,10 +204,18 @@ board: coprocessor held in reset (GPIO54 low)
 max: chip=esp32p4 rev=v<maj>.<min> cores=<n> flash=<MB>MB psram=<KB>KB psram_mode=hex psram_mhz=<n>
 display: 1920x480 glass up (panel 480x1920, turned by the PPA)
 touch: GT9271 @ 0x5D
+pro_rec: 10 ms PCM capture; independent sender; <n>-byte ring
+max_audio: mic (ES8311 ADC) ready
+max_audio: speaker (ES8311 DAC) ready
 max: backlight <level>
 ```
 
 - `max: backlight <level>`: the stored brightness, 220 when none. The same line comes each time the daemon sets it.
+- `max_audio: microphone unavailable: <why>`, then `pro_voice: microphone not ready at boot; it is retried on the
+  first recording`, in place of `mic (ES8311 ADC) ready`: the codec did not come up. Each talk tries it again.
+- `max_audio: speaker unavailable: <why>` (or `speaker: the ES8311 is unavailable`) in place of `speaker (ES8311 DAC)
+  ready`: no chime until the next boot; the mic is unaffected.
+- `max: recorder not started`: the recorder's ring or tasks could not be made. Every talk is refused.
 - `turned by the CPU`: the PPA is not running and the CPU turns every strip.
 - `touch: GT9271 @ 0x14`: the controller is at the other address.
 - `display: touch not found at 0x14 or 0x5D`: no touch; it is retried every 5 s and the screen still shows.
@@ -71,21 +223,78 @@ max: backlight <level>
 ## Log lines
 
 ```
-max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n>
+max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n> ppa=<0|1> ppa_cpu=<n>
+display: PPA turn <w>x<h> at <x>,<y> landed after <ms> ms: the CPU turns from now on
+display: PPA turn <w>x<h> at <x>,<y> not landed in <ms> ms: the CPU turns from now on
 max: open sent
 max: open not sent (link busy)
+max: swipe sent
+max: swipe not sent (link busy)
 max: stack touch=<B> render=<B>
 max: page <p>/<n>
-max: update offer refused (no update screen until M5)
+max: apps page <p>/<n>
+max: app pick sent
+max: app pick not sent (link busy)
+max_audio: mic stream open (16000 Hz mono)
+max_audio: beep stack_free=<B>
+max_audio: spk open failed
+max_audio: spk write failed
+pro_rec: voice_ms=<ms> produced=<B> delivered=<B> ring_peak=<B> read_max_us=<us> send_max_us=<us> rx_overruns=<n> aborted=<0|1> heard=<0|1> stack_rx=<B> stack_tx=<B>
+pro_rec: DMA dropped samples; discarding this utterance
+fw: offer declined: <why>
+fw: accepting <version> (<size> B) into <ota_0|ota_1>
+max: update ui begin <running> -> <version>
+max: update ui pct <pct>
+max: update ui restarting
+fw: update <version> written and verified: rebooting
+fw: update failed: <why>
+fw: update abandoned: <why>
+max: update ui failed
+fw: image confirmed (<version>): rollback cancelled
+max: update confirmed
+max: no first frame in 10 s: this image is not confirmed
+fw: no first frame: rolling back
 ```
 
 - `alive` comes every 10 s. `session` is 1 while a daemon is connected; `seq_gaps`, `corrupt`, `discarded`, `isr_rx`
   and `ring_drop` are the cable's counts. The frame maxima restart with each line.
-- `open sent` or `open not sent (link busy)` follows a tap on an agent. No agent id is logged.
-- `stack` comes once, after the first `open sent`: the bytes the touch and render tasks' stacks have never used, to
-  size `TOUCH_STACK` and `RENDER_STACK` in `max_app.c` from.
-- `page <p>/<n>` follows a swipe that moved the page.
-- `update offer refused ...` is a warning: no daemon should offer an update in M1.
+- The five talk numbers count from boot, a card's Replies with the talks: `talk` talks started, `sent`, `cancel` (✕,
+  or a tap before the mic opened), `silent` (closed by the 10 s rule) and `vfail` (a refused start, a voice error or a
+  notice from the voice).
+- `ppa` is 1 while the PPA turns the strips and 0 once the CPU does: no PPA at boot, or a turn refused, late or lost.
+- `ppa_cpu` counts from boot the strips the CPU turned while the PPA was up: strips of the sizes whose quarter turn
+  ESP-IDF 5.5.4's PPA driver may never finish, thin ones and some full 12-row ones. They are expected, and `ppa`
+  stays 1.
+- `PPA turn ... landed after` and `not landed in` are errors: a strip's turn did not land in 250 ms. Late (within a
+  further 750 ms), it is on the glass; not landed, the CPU turns that strip again. Either way the CPU turns every later
+  strip and the board does not reboot. The size and place are the strip's on the glass.
+- `open sent` or `open not sent (link busy)` follows a tap on an agent's cell or on a card's question (a needing cell's
+  tap opens its card and sends nothing). `swipe sent` or `swipe not sent (link busy)` follows a move to the next or
+  previous agent. No agent id is logged.
+- `beep` comes with each chime that played. `stack_free` is the bytes the chime task's stack has never used, to size
+  `STACK_BEEP` from. A reset during a chime leaves the step it was in (`beep.open`, `pa_on`, `write`, `pa_off`,
+  `close`) in the next boot's last words; `beep.done` once it closed.
+- `stack` comes once, after the first talk or Reply begins: the bytes the touch and render tasks' stacks have never
+  used, to size `STACK_TOUCH` and `RENDER_STACK` in `max_app.c` from.
+- `page <p>/<n>` follows a swipe that moved the Overview's page; `apps page <p>/<n>` one that moved Apps' page.
+- `app pick sent` or `app pick not sent (link busy)` follows a tap on an Apps card. No app id is logged.
+- `mic stream open` comes as each talk opens the mic.
+- The `pro_rec` line comes once per clip, as it ends. `rx_overruns` counts I2S overruns in that clip; `heard` is 1 when
+  a voice was heard.
+- `DMA dropped samples` is an error: the clip is lost, and it counts as a `vfail`.
+- `offer declined: busy` is a warning: Talk or a Reply was open, and the daemon offers again at the next hello. Any
+  other reason (`bad version`, `bad sha256`, `bad size`, `no update slot`, `image does not fit`) is a wrong offer.
+- `accepting` starts a write: `update ui begin` shows the update screen (the running version is logged, never drawn),
+  and `update ui pct` follows as the percent moves. `written and verified: rebooting`, then `update ui restarting`,
+  ends a good write.
+- `update failed` is an error: the image is dropped, the running one is untouched and the daemon is told why.
+  `update abandoned` is the link lost mid-write, with nothing sent. Either way `update ui failed` follows: the screen
+  under it comes back, and the failure notice shows while linked.
+- `image confirmed` and `update confirmed` come once, on the first boot of a new image, after 60 s up with a cable
+  session that has stayed up 30 s, or after 180 s up with no cable. `update confirmed` is the cue for `Updated to
+  <version>`.
+- `no first frame in 10 s` and `no first frame: rolling back` are errors: a new image that never drew goes back to
+  the previous one at once.
 
 ## Upside down
 
@@ -133,12 +342,55 @@ Not run yet. Each item: not measured yet.
 - Build: size and % of `ota_0`.
 - Boot before any daemon: M0's lines, then `max: backlight 220` or the stored level; no `Guru Meditation`, `abort()`
   or second `rst:` over the whole bench. Harness tile and Not connected, centred.
-- Hello, from the daemon log: `board max` with no `ota`, and `not offering firmware` once.
+- Hello, from the daemon log: `board max`, and no `not offering firmware` line (the hello says `ota: "v1"`).
 - `alive` during a session: `session=1 seq_gaps=0 ... ring_drop=0`.
 - 10 minutes with an agent working: `seq_gaps` and `ring_drop` stay 0; first and last `isr_rx` and `discarded`; any
   `resync` with its time; the `alive` heap and PSRAM lows.
 - The glass: the Overview three to a page, the app column, rails, chips and pets as v5, the working clock ticking,
   a swipe to `max: page 2/<n>`, and No agents yet with the agents closed.
-- A tap: `max: open sent`, and the agent comes to the front on the Mac; then `max: stack touch=<B> render=<B>`.
+- A tap: `max: open sent`, and the agent comes to the front on the Mac.
 - Unplug and replug: Not connected, then the Overview again within a few seconds.
 - Desktop: listed as Harness Max, Brightness alone, and a move logs `backlight <level>`.
+
+## Bench M2
+
+Not run yet. Each item: not measured yet. The PM runs it on Diego's board at the final firmware head, with a dev
+daemon and test agents, never Diego's daily daemon. The dev daemon sends no words: a talk there is only opened,
+cancelled or closed by silence.
+
+- Build: size and % of `ota_0`.
+- Boot: the lines above, `mic (ES8311 ADC) ready` before `max: backlight`; no `microphone not ready at boot`,
+  `microphone unavailable` or `recorder not started`; no `Guru Meditation`, `abort()`, brown-out or second `rst:` over
+  the whole bench.
+- The page: a tap on the working agent's cell logs `max: open sent`, the agent comes to the front on the Mac, and the
+  glass shows its page with the clock ticking. A done agent shows its recap; the asking agent shows its question and
+  `Answer its question first.`, and a tap there does nothing.
+- Next agent: a left swipe shows the next agent and logs `max: swipe sent`, a right swipe the previous one; the order
+  wraps, and a tap on the next column moves as a left swipe does.
+- Back: the Overview on the page holding that agent; an agent closed on the computer takes its page back by itself.
+- Talk: `Listening`, the clock and the wave moving with the voice; ✕ cancels and nothing reaches the agent.
+- Silence: 10 s of silence closes the mic with no words on the glass; the next `alive` shows `silent=1`.
+- Ten talks, then ✕: `talk=10`, `cancel=` as counted and `vfail=0`; the first and last `isr_rx` and `ring_drop`, with
+  no growth; `rx_overruns=0` on every clip and no `DMA dropped samples`; no brown-out reset.
+- Unplug in the middle of a talk: Not connected, and nothing reaches the agent. Replugged, the Overview.
+- The stack line after the first talk: `stack touch=` and `render=`.
+- The mic gain: `MAX_MIC_GAIN_DB` (36 dB until the ten talks say otherwise), with its date.
+- The `alive` heap and PSRAM lows.
+
+The spoken message is checked later, on Diego's daily daemon, once M1 and M2 are in one CLI release and with his OK
+then: a few words reach a test agent and the next `alive` shows `sent=1`, and a swipe onto another app's agent leaves
+that app where it is on the Mac. Until then the words' path is covered by `test_max_talk_voice`.
+
+## Bench M4
+
+Not run yet. Each item: not measured yet. The PM runs it with Diego on his board at the final firmware head, with a dev
+daemon and test agents, never Diego's daily daemon.
+
+- Build: size and % of `ota_0`.
+- Apps: a tap on the app column opens Apps with the Harness card first; a pick logs `max: app pick sent`, the app comes
+  forward on the Mac, and the Overview shows its agents; with more than 6 apps, a swipe turns the page and logs
+  `max: apps page 2/<n>`; Back returns to the Overview.
+- Recap: a done agent's page shows `Done · now`, then `Done · 1m ago`; Back is the 72 px icon; a long recap scrolls
+  with a vertical drag; a tap on the page still opens Talk.
+- Tier: a turn that asked to be told adds 1 to the bell, with no toast and no chime; a bell tap opens its page, and the
+  count drops.

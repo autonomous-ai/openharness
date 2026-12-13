@@ -1,5 +1,6 @@
 import type { ComposerState } from '../facets/screen.js'
-import { rowBackgrounds, screenLines, startsBold, typedToken } from '../kit/composer.js'
+import { rowBackgrounds, screenLines, startsBold } from '../kit/composer.js'
+import { typedToken } from '../kit/pane.js'
 
 /** Codex's composer row: `›` (or `»`) at the left edge, never a numbered row of a picker. */
 const CODEX_COMPOSER = /^[›»](?:\s|$)/

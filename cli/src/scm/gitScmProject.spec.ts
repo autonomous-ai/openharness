@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { env } from '../config/env.js'
 import { agentProject } from '../lib/agentProject.js'
 import { readGitProject } from '../lib/gitProject.js'
 import { prepareGitFolder } from '../lib/gitProjectFolder.js'
@@ -12,6 +13,10 @@ import { GitScmProject } from './gitScmProject.js'
 import type { ScmProject } from './types.js'
 
 const exec = promisify(execFile)
+// The fence is under test: the opt-out, set in the environment this runs in, would lift it.
+const unrestricted = env.HARNESS_FS_BROWSE_UNRESTRICTED
+beforeEach(() => { env.HARNESS_FS_BROWSE_UNRESTRICTED = undefined })
+afterEach(() => { env.HARNESS_FS_BROWSE_UNRESTRICTED = unrestricted })
 // Real Git in a temporary repository, as gitProject.spec.ts does: the wrapper is only worth a test
 // against the thing it wraps. Several worktrees a test: slower than the default 5s under a full run.
 describe('GitScmProject wraps the git path without changing it', { timeout: 30_000 }, () => {

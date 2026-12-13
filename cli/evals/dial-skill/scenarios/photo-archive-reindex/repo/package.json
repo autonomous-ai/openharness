@@ -1,0 +1,13 @@
+{
+  "name": "sepiacombe-photo-archive",
+  "version": "2.3.0",
+  "private": true,
+  "description": "Sepiacombe History Society's photo catalogue and gallery timeline",
+  "scripts": {
+    "test": "node --test",
+    "timeline": "node tools/timeline.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

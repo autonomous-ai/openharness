@@ -1,10 +1,11 @@
 // Host-test stand-in for driver/i2c_master.h: the types and calls power_pro.c uses, declarations only (the test
-// defines them).
+// defines them), and the port audio_capture.c names.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
+typedef enum { I2C_NUM_0 = 0, I2C_NUM_1 = 1 } i2c_port_t;
 typedef struct i2c_master_bus_t *i2c_master_bus_handle_t;
 typedef struct i2c_master_dev_t *i2c_master_dev_handle_t;
 typedef enum { I2C_ADDR_BIT_LEN_7 = 0 } i2c_addr_bit_len_t;

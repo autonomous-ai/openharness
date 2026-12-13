@@ -17,6 +17,7 @@ import { WINDOWS_GUEST_TASK } from './guestSetupClient.js'
 import type { RunAdmin } from './elevated.js'
 import { systemProgram } from './powershell.js'
 import type { GuestHelperInstallOptions, GuestHelperInstallResult, GuestHelperStatus, GuestHelperStatusDeps } from '../guestHelperInstall.js'
+import { accountHome } from '../accountHome.js'
 
 /** The Windows one-time install: the proven UAC runner, the guest tree/task, one prompt. */
 export async function installWindowsGuestHelper(options: GuestHelperInstallOptions): Promise<GuestHelperInstallResult> {
@@ -25,7 +26,7 @@ export async function installWindowsGuestHelper(options: GuestHelperInstallOptio
   }
   const runner = options.runner ?? runGuestCommand
   const owner = options.owner ?? userInfo().username
-  const ownerHome = options.ownerHome ?? process.env.USERPROFILE ?? ''
+  const ownerHome = options.ownerHome ?? accountHome()
   if (!/^[A-Za-z]:\\Users\\[A-Za-z0-9_.-]+$/.test(ownerHome)) {
     return { ok: false, code: 'FAILED', message: 'Could not find the owner\'s Windows profile (%USERPROFILE%).' }
   }

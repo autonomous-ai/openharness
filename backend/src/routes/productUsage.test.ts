@@ -43,6 +43,14 @@ it('keeps a report with a name this backend does not know yet, without that name
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account',
     { ...good, context, counters: { turns_started: 2, health_cli_report_unknown_metric: 1 } })
 })
+it('an older CLI\'s report naming not_leader or leads_tab keeps its known counters and is marked', async () => {
+  // Gone with the tab leader (#5165): a CLI from before still counts them, and its report is not refused for it.
+  const context = { surface: 'cli', release: '0.7.38', platform: 'macos', channel: 'production' }
+  const counters = { agent_keys_sent: 1, agent_keys_refused_not_leader: 1, agent_keys_refused_leads_tab: 1 }
+  expect((await submit({ ...good, context, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account',
+    { ...good, context, counters: { agent_keys_sent: 1, health_cli_report_unknown_metric: 1 } })
+})
 it('keeps a setup report with a name this backend does not know yet, without that name', async () => {
   const setup = { schemaVersion: 1, id: good.id, day: good.day, sharing: 'default',
     counters: { setup_desktop_sign_in_started: 1, setup_desktop_PRIVATE_CANARY: 1 } }

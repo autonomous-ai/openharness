@@ -643,13 +643,14 @@ describe.skipIf(process.platform === 'win32')('the hc source (docs/plans/2026-11
       expect(await s.source.send(api(), text)).toEqual({ ok: true })
       expect(s.prompt.mock.calls.slice(calls)).toEqual([['t7', 'claude', text]])
     }
-    const refused = async (reason: string, text = 'run the tests', of: HostAgent = api()) => {
-      const calls = s.prompt.mock.calls.length
-      expect(await s.source.send(of, text)).toEqual({ ok: false, reason })
-      return s.prompt.mock.calls.length - calls
-    }
     const BUSY = 'api is busy. Say it when it is done.'
     const SILENT = 'api did not answer.'
+    const refused = async (reason: string, text = 'run the tests', of: HostAgent = api()) => {
+      const calls = s.prompt.mock.calls.length
+      // Busy says so as data too, which holds the words outside a pane (#5177); no other refusal does.
+      expect(await s.source.send(of, text)).toEqual(reason === BUSY ? { ok: false, reason, busy: true } : { ok: false, reason })
+      return s.prompt.mock.calls.length - calls
+    }
 
     // Idle, done, and a turn that ended idle; ten minutes of fast speech and a passage reach it whole.
     await sent()
@@ -684,6 +685,23 @@ describe.skipIf(process.platform === 'win32')('the hc source (docs/plans/2026-11
     await s.until(() => s.source.list().length === 0)
     expect(await refused(SILENT, 'run the tests', gone)).toBe(0)
     expect(s.counts).toEqual(['busy', 'too-long', 'no-answer', 'no-answer'])
+  })
+
+  // The busy refusal alone is held outside a pane (#5177): a prompt open in the terminal would take Enter as its answer.
+  it('its busy refusal says busy as data; its waiting refusal does not', async () => {
+    server.terminals = [agent('t7')]
+    const s = setup()
+    await live(s)
+    server.change('t7', status('working'))
+    await s.until(() => row(s, 't7')?.state === 'working')
+    expect(await s.source.send(row(s, 't7')!, 'run the tests')).toEqual({ ok: false, reason: 'api is busy. Say it when it is done.', busy: true })
+    server.change('t7', status('blocked'))
+    await s.until(() => row(s, 't7')?.state === 'needs-you')
+    expect(await s.source.send(row(s, 't7')!, 'run the tests')).toEqual({ ok: false, reason: 'api is waiting for your answer in herdr.' })
+    server.change('t7', status('idle'))
+    await s.until(() => row(s, 't7')?.state !== 'needs-you')
+    s.prompt.mockResolvedValueOnce({ outcome: 'busy' })
+    expect(await s.source.send(row(s, 't7')!, 'run the tests')).toEqual({ ok: false, reason: 'api is busy. Say it when it is done.', busy: true })
   })
 
   it('a tap is deps.focus with the address and the agent; a rest is deps.canShow and deps.show; one no longer listed is false, no pane and failed', async () => {

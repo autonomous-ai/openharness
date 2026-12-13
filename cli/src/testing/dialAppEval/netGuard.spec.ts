@@ -432,16 +432,22 @@ describe('the preload', () => {
     expect(JSON.parse(stdout)).toBe(pristine)
   })
 
-  it('a Node started with --use-env-proxy does not start under it, and says why', async () => {
+  // Two branches: a Node that knows --use-env-proxy loads the guard, which refuses and says why; an older Node (24.3)
+  // refuses the unknown flag itself ("bad option") before any preload, so the guard never gets to speak.
+  it('a Node started with --use-env-proxy does not start under it, and says why (or Node refuses the unknown flag)', async () => {
     const started = spawn(process.execPath, ['--use-env-proxy', '-e', 'console.log("ran")'],
       { env: { HOME: folder(), ...netGuardEnv(join(folder(), 'net.jsonl')) }, stdio: ['ignore', 'pipe', 'pipe'] })
-    let said = ''
-    started.stdout.on('data', (chunk) => { said += chunk })
-    started.stderr.on('data', (chunk) => { said += chunk })
+    let stdout = '', stderr = ''
+    started.stdout.on('data', (chunk) => { stdout += chunk })
+    started.stderr.on('data', (chunk) => { stderr += chunk })
     const [code] = await once(started, 'exit')
     expect(code).not.toBe(0)
-    expect(said).toContain('the network guard cannot hold under --use-env-proxy')
-    expect(said).not.toContain('ran')
+    if (process.allowedNodeEnvironmentFlags.has('--use-env-proxy')) {
+      expect(stderr).toContain('the network guard cannot hold under --use-env-proxy')
+    } else {
+      expect(stderr).toContain('bad option: --use-env-proxy')
+    }
+    expect(stdout).not.toContain('ran')
   })
 
   it('a missing file reads as nothing', () => {

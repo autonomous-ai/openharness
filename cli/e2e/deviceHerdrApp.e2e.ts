@@ -197,13 +197,26 @@ describe.skipIf(!hcBinary)("Herdr's agents on the dial, from a private Herdr Cor
     await until('the words in its terminal', async () => (await hc.screen(t)).includes('GOT[run the spoken tests]'), 90_000, 100)
     await said(d, '[device] voice · herdr-app')
 
-    // 4. Working, it takes none.
+    // 4. Working, it takes none at once: the words are held and answered as sent, and typed once at its prompt (#5177).
     since = dial.messages.length
     await hc.report(t, 'working')
     await dial.next((m) => m.t === 'turn.started' && m.agentId === id, 45_000, 'its next turn started', since)
-    expect(await speak(dial, relay, id, 'not now', 'spoken-2')).toMatchObject({ t: 'voice.error' })
+    const spoke = dial.messages.length
+    const toasts = () => dial.messages.slice(spoke).filter((m) => m.t === 'toast').map((m) => m.text)
+    expect(await speak(dial, relay, id, 'not now', 'spoken-2')).toMatchObject({ t: 'voice.transcript', text: 'not now', agentId: id })
     await said(d, '[device] voice · busy')
+    await said(d, `cable: outside hold · held ${String(id)} · 7 chars · queued`)
+    await until('the queued toast', () => toasts().includes('Queued. Sent when api is done.'), 30_000, 50)
     expect(await hc.screen(t)).not.toContain('not now')
+    since = dial.messages.length
+    await hc.report(t, 'idle')
+    await dial.next((m) => m.t === 'turn.done' && m.agentId === id, 45_000, 'its next turn done', since)
+    await until('the held words in its terminal', async () => (await hc.screen(t)).includes('GOT[not now]'), 90_000, 100)
+    await said(d, `cable: outside hold · sent ${String(id)} · 7 chars · ok`)
+    await until('the sent toast', () => toasts().includes('Sent to api.'), 30_000, 50)
+    expect((await hc.screen(t)).split('GOT[not now]')).toHaveLength(2)
+    expect(toasts()).toEqual(['Queued. Sent when api is done.', 'Sent to api.'])
+    expect(d.log().split('\n').filter((line) => line.includes('cable: outside hold · sent '))).toHaveLength(1)
 
     // 5. No address, folder or words in the log.
     const log = d.log()

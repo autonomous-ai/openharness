@@ -112,7 +112,9 @@ export async function deleteHarness(row, { reviewId, choices, path, discardChang
       ...(choices.worktreeData ? { path, discardChanges } : {}),
     })
     if (result.deleted !== true) return receipt(row, 'delete', 'Deletion was not confirmed. Refresh before trying again.')
-    return { ...receipt(row, 'delete', 'Selected data deleted.'), ...result, ok: true, refused: false }
+    // The daemon may keep the engine's own conversation; its reasons are the only true account of what stayed.
+    const kept = (Array.isArray(result.kept) ? result.kept : []).map(k => k?.reason).filter(r => typeof r === 'string' && r).slice(0, 3)
+    return { ...receipt(row, 'delete', 'Selected data deleted.'), ...result, kept, ok: true, refused: false }
   } catch (error) { return receipt(row, 'delete', error.message + ' Refresh to check; deletion is never retried automatically.') }
 }
 

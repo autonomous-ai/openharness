@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 
 import type { RegisteredSession } from '../lib/registry.js'
-import { fetchRelease, loadImage, shouldOffer, type FirmwareRelease } from './fwPush.js'
+import { loadImage, readRelease, shouldOffer, type FirmwareRelease, type ReleaseRead } from './fwPush.js'
 import { routeVoiceTask, type RouterAgent, type RouterContinuity } from '../lib/voiceRouter.js'
 import { env } from '../config/env.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
@@ -29,7 +29,7 @@ import type { ForkResult } from '../core/api.js'
 import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
 
-import { PLAYER_STATES, type PlayerSession } from './playerLibrary.js'
+import type { PlayerSession, PlayerStatus } from './playerLibrary.js'
 import type { ActivitySnapshot, AppSwarms, CableAgent, CableHost, CableMachine, CableMachineSource, CableSwarm, CableTile, ClarifyOutcome, DialAgent, DialStatus, FollowCause, OpenReason, RouteDecision, SendOutcome } from './cableSession.js'
 import type { WindowRoute } from './windowRoute.js'
 import type { SelectionCommand, SelectionResult } from './windowSelection.js'
@@ -37,6 +37,8 @@ import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
 import type { VoiceEnd } from './dialUsage.js'
 import type { NeedRow } from './needs.js'
+import type { RecentItem } from './recents.js'
+import { hour24, localOffsetMin } from './dialClock.js'
 import type { PinAnswer, ReplyPin } from './notices.js'
 import type { PetStore } from './pets/store.js'
 import { LANE_SESSION_OVER, LANE_TOKEN_UNAVAILABLE, type MachineFleet } from './machineFleet.js'
@@ -49,13 +51,14 @@ import { AppFilter, type AppCounts } from './hosts/appFilter.js'
 import { agentPlaceName, appDisplayName, hostDisplayName } from './hosts/hostDetect.js'
 import { observedAgentId } from './hosts/observed.js'
 import type { HostEntry, HostRegistry } from './hosts/registry.js'
+import { OutsideHolds, type DeviceTell } from './outsideHolds.js'
 import { APP_LIMIT, AppRings, DialRing, pagesOf, type RingRank } from './hosts/select.js'
 import { FRONT_NONE } from './hosts/frontApp.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
-import { capsLetters, type AppList, type AppPick, type DialView, type HostAgent, type PaneSwitch, type SendKind, type SwitchCause, type ViewCause } from './hosts/types.js'
+import { capsLetters, type AppEntry, type AppList, type AppPick, type DialView, type HostAgent, type HostAgentState, type PaneSwitch, type SendKind, type SwitchCause, type ViewCause } from './hosts/types.js'
 
-/** Which of an app's agents its ring lists while that app is shown and settled in front (Orca's worktree on screen),
- *  but for the Harness Pro that picked it (`pickedApp`). */
+/** Which of an app's agents its ring lists while that app is shown and settled in front (Orca's worktree on screen), on
+ *  every dial that says `appFilter`: the Pro reads the scope as the round does (O19, #4862). */
 export interface RingScope {
   inScope(agentId: string): boolean
 }
@@ -105,6 +108,9 @@ export interface CableHostWiring {
   watching?: (on: boolean) => void | Promise<void>
   /** Deliver text into an agent. The SAME path the web and the WiFi device use — see cli.ts. */
   sendTurn: (agentId: string, text: string) => void
+  /** Words to a Harness agent by the core's delivery, which says whether they reached its pane (cable/paneDelivery.ts);
+   *  undefined when it takes none, and the router sends them. Absent, the router sends every one. */
+  paneSend?: (agentId: string, text: string, what: SendKind) => Promise<SendOutcome> | undefined
   stopTurn: (agentId: string) => void
   answer: (agentId: string, requestId: string, answers: Record<string, string>) => void
   answerReviewed?: (answer: ReviewedAnswer) => Promise<boolean>
@@ -153,9 +159,16 @@ export interface CableHostWiring {
   noticeRows?: () => UnreadNotification[]
   /** The Needs you rows of the dials that say `needs`, oldest first. */
   needRows?: () => NeedRow[]
+  /** ✕ on a Needs you row (CableHost.needsIgnore). */
+  needsIgnore?: (id: string, kind: NeedRow['kind']) => boolean
+  /** The Recents of the dials that say `recents`, newest first. */
+  recents?: () => RecentItem[]
   /** Whether a window's finished-turn row of that agent stays in the drawer: Needs you keeps a failed turn's alone.
    *  Absent, every row stays. */
   newsKept?: (agentId: string) => boolean
+  /** The agents whose last turn failed and that the person has not opened since, newest first, with the error or the
+   *  failed recap: the round dial's drawer carries them. Absent, it carries none. */
+  failedRows?: () => Array<{ agentId: string; text: string }>
   /** Brings Harness Desktop forward, starting it when it is not running: a tap on one of this computer's agents with no
    *  window. False when it could not. Absent where a tap cannot start it (off macOS): its agents then take no tap. */
   launchDesktop?: () => Promise<boolean>
@@ -172,9 +185,9 @@ export interface CableHostWiring {
   /** Pins the card a voice answers (cable/notices.ts `pin`). Absent, no card is. */
   replyPin?: (id: string, agentId: string) => PinAnswer
   /** Sends the words that answer a pinned card (cable/replySends.ts). */
-  sendReply?: (pin: ReplyPin, words: string) => Promise<SendOutcome>
+  sendReply?: (pin: ReplyPin, words: string, tell?: DeviceTell) => Promise<SendOutcome>
   /** Asks the agent that rang that card to say it again (cable/replySends.ts). */
-  clarify?: (id: string) => Promise<ClarifyOutcome>
+  clarify?: (id: string, tell?: DeviceTell) => Promise<ClarifyOutcome>
   /** How a person's tap ended, once a tap, for the same counts. A question screen that came up by itself is no tap, nor
    *  is a Pro's swipe, however its open ends. */
   openEnded?: (agentId: string, end: DialOpenEnd) => void
@@ -230,9 +243,9 @@ export interface CableHostWiring {
   appDialFront?: () => void
   /** The view was set, and why: told on each change and on each window opening, never an app. */
   appView?: (view: DialView, cause: ViewCause) => void
-  /** Runs `run` once after `ms` and returns its cancel: the settle of the app in front, and the end of a waiting open
-   *  (HARNESS_OPEN_WAIT_MS). The devices always give theirs, which their stop cancels; absent (a test's host), an
-   *  unref'd setTimeout. */
+  /** Runs `run` once after `ms` and returns its cancel: the settle of the app in front, the end of a waiting open
+   *  (HARNESS_OPEN_WAIT_MS), and the earliest end of words held for a busy agent outside a pane (outsideHolds.ts). The
+   *  devices always give theirs, which their stop cancels; absent (a test's host), an unref'd setTimeout. */
   appTimer?: (ms: number, run: () => void) => () => void
   /** In [0, 1): the draw between apps tied for the most agents. Absent, Math.random. */
   appRandom?: () => number
@@ -263,8 +276,36 @@ function isPlaceholder(id: string): boolean {
   return id.startsWith('cable:')
 }
 
+/** A Harness agent's state, in the library's words. */
+const LIBRARY_STATUS: Record<HostAgentState, PlayerStatus> = {
+  idle: 'idle', working: 'working', 'needs-you': 'question', done: 'finished', error: 'failed',
+}
+
 /** How long a keepalive may be answered from the last manifest read — see firmwareFor. */
 const RELEASE_KEEP_MS = 30 * 60_000
+/**
+ * How long a keepalive may be answered from a manifest read that had no entry for the key — see firmwareFor.
+ * Bounded so a first image published for that key reaches a linked device within it, as RELEASE_KEEP_MS does
+ * for a newer one.
+ */
+const MISSING_KEEP_MS = 30 * 60_000
+/**
+ * How long a release whose image could not be used (failed download, HTTP error, wrong size or sha256) is not
+ * downloaded again — see firmwareFor. Each greeting used to download it again: up to 2.7 MB every 15 s per linked
+ * device (#5171). Bounded so a fixed upload at the same URL reaches the device within it.
+ */
+const IMAGE_RETRY_HOLD_MS = 15 * 60_000
+
+/** A failed image's hold, per key as well as sha256: two keys naming one image would otherwise end each other's hold. */
+type ImageHold = { key: string; sha256: string; at: number; version: string; url: string; size: number }
+const holdId = (key: string, sha256: string) => `${key} ${sha256}`
+
+/** Whether a held failure is this very release of this key. */
+function isRelease(hold: ImageHold, key: string, release: FirmwareRelease): boolean {
+  return hold.key === key && hold.sha256 === release.sha256 && hold.version === release.version && hold.url === release.url
+    && hold.size === release.size
+}
+
 /**
  * The wait before trying the plug-in's lane again, doubling to the cap: the same backoff as the lane's own reconnect
  * (deviceLink.ts reconnectLater). Diego, 11-01: a first open lost to a refresh that failed in a network blip was
@@ -316,8 +357,15 @@ export class DaemonCableHost implements CableHost {
   private laneRetry: NodeJS.Timeout | null = null
   private laneTries = 0
 
-  /** The last good manifest read per OTA key, for keepalives — see firmwareFor. */
-  private readonly releases = new Map<string, { release: FirmwareRelease; at: number }>()
+  /** The last good manifest read per OTA key, for keepalives; its release is null when it had no entry — see firmwareFor. */
+  private readonly releases = new Map<string, { release: FirmwareRelease | null; at: number }>()
+  /** Manifest reads started, and per OTA key the newest one whose answer `releases` holds — see firmwareFor. */
+  private releaseReads = 0
+  private readonly releaseApplied = new Map<string, number>()
+  /** Per OTA key, the refused entry last logged (its JSON), so each bad entry is logged once — see firmwareFor. */
+  private readonly refusedLogged = new Map<string, string>()
+  /** Releases whose image could not be used, by key and sha256, not downloaded again for IMAGE_RETRY_HOLD_MS — see firmwareFor. */
+  private readonly failedImages = new Map<string, ImageHold>()
 
   /**
    * `fleet` is a bare lane to the other machines for this host's own router — its tests give it one. A
@@ -326,6 +374,8 @@ export class DaemonCableHost implements CableHost {
    */
   constructor(private readonly wiring: CableHostWiring, fleet?: MachineFleet) {
     this.harness = new HarnessSource(Date.now, wiring.launchDesktop !== undefined)
+    this.holds = new OutsideHolds({ now: Date.now, after: wiring.appTimer ?? unrefAfter, log: (line) => wiring.log(line),
+      sending: (entry, what) => this.wordsOut(entry, what) })
     this.rings = new AppRings(wiring.scanLearnsApps)
     this.local = new FleetRouter({
       ...wiring,
@@ -342,12 +392,8 @@ export class DaemonCableHost implements CableHost {
       // unplugged, or a pick just after an app's last agent ended, would count the past. Harness's own agents still
       // count as the last machine list left them: that read feeds their source (machineSnapshot).
       counts: () => this.counts(),
-      switched: (cause) => {
-        this.pickedApp = undefined
-        wiring.appSwitched?.(cause)
-      },
+      switched: (cause) => wiring.appSwitched?.(cause),
       settled: (app) => {
-        if (app !== this.pickedApp) this.pickedApp = undefined
         this.viewOnSettle(app)
         wiring.appSettled?.(app)
       },
@@ -637,6 +683,11 @@ export class DaemonCableHost implements CableHost {
   /** The window's swarms, or null once it has gone — see setSwarms. */
   private swarms: AppSwarms | null = null
 
+  /** The tab the last window showed as it closed, which the Harness ring lists while no window is open (#4860, decision
+   *  3), in a ring of its own as a scope's: the Harness ring's 16 places may not hold every member. Replaced at the next
+   *  window's close; in memory only, as `swarms`. */
+  private lastTab: { ids: ReadonlySet<string>; ring: DialRing } | null = null
+
   /**
    * The window described its swarms (or, with null, went away).
    *
@@ -645,8 +696,12 @@ export class DaemonCableHost implements CableHost {
    */
   setSwarms(swarms: AppSwarms | null): void {
     const opened = this.swarms === null && swarms !== null
+    const closing = this.swarms
     this.swarms = swarms
     if (swarms === null) {
+      // A null with no window before it (a reconnect, a second close) keeps the tab the last window closed on.
+      const tab = closing?.swarms.find((s) => s.id === closing.active)
+      if (tab) this.lastTab = { ids: new Set(tab.agentIds), ring: new DialRing() }
       // A closed window has no view, and the next one starts from the rule, not from a pick made on this one.
       this.view = undefined
       this.pickedOver = undefined
@@ -682,8 +737,6 @@ export class DaemonCableHost implements CableHost {
   private setView(view: DialView, cause: ViewCause): void {
     if (view === this.view) return
     this.view = view
-    // The tab is another page: a tapped notice of a Harness agent, or the ring emptying, turns to it with no pick.
-    if (view === 'tabs') this.pickedApp = undefined
     this.wiring.appView?.(view, cause)
   }
 
@@ -733,6 +786,9 @@ export class DaemonCableHost implements CableHost {
 
   /** This computer's Harness agents, fed from the list this host reads; the devices put it in their registry. */
   readonly harness: HarnessSource
+  /** The fleet's list and its agents' last activity, as the last read of both left them: Recents reads them between those
+   *  reads at no cost of its own (harnessAgents). */
+  private library: { agents: CableAgent[]; times: Map<string, number> } = { agents: [], times: new Map() }
 
   /** A tap on a Harness agent that started Desktop, until its window comes (setSwarms), and its timer's cancel. One at
    *  a time: the last tap on any agent wins (openAgent), and so does a Pro's swipe openAgent is given; a swipe starts
@@ -788,10 +844,8 @@ export class DaemonCableHost implements CableHost {
    *  ring back as it was. In memory only, as the ranks. */
   private readonly scopes = new Map<string, { scope: RingScope; ring: DialRing }>()
   private readonly filter: AppFilter
-  /** The app picked on a Harness Pro, until another is picked or settles in front, or the page turns: its ring is whole
-   *  for a read that asks (`whole`), its scope not asked. Orca's card said 4, and a second after its pick the ring was the
-   *  1 of the worktree on screen (Diego, 2026-11-30). A round dial's reads never ask. In memory only, as the filter. */
-  private pickedApp: string | undefined
+  /** Words for a busy agent outside a pane, held until its prompt shows (#5177). In memory only. */
+  private readonly holds: OutsideHolds
 
   /** Its changes reach the dial on the session's next tick, which reads the list every second. */
   setRegistry(registry: HostRegistry | null): void {
@@ -805,9 +859,9 @@ export class DaemonCableHost implements CableHost {
     else this.ranks.delete(app)
   }
 
-  /** That app's ring lists only the agents in scope while the app is shown and settled in front, but for the Harness Pro
-   *  that picked it; undefined lists them all again. A new scope object is a new set of agents, so it starts a ring of its
-   *  own; the same one keeps its ring. It reaches the dial on the session's next list, as a rank does. */
+  /** That app's ring lists only the agents in scope while the app is shown and settled in front, on the Pro as on the
+   *  round dial (O19, #4862); undefined lists them all again. A new scope object is a new set of agents, so it starts a
+   *  ring of its own; the same one keeps its ring. It reaches the dial on the session's next list, as a rank does. */
   setScope(app: string, scope: RingScope | undefined): void {
     if (!scope) this.scopes.delete(app)
     else if (this.scopes.get(app)?.scope !== scope) this.scopes.set(app, { scope, ring: new DialRing() })
@@ -850,15 +904,26 @@ export class DaemonCableHost implements CableHost {
     return on && capsLetters(on.source.capabilities(on.agent))
   }
 
-  /** The sentence the agent's source gives for words no route reaches, read as its caps are. */
+  /** The sentence the agent's source gives for words no route reaches, read as its caps are. On a window's tab, of its own
+   *  entry as its send is (takesVoice), only the sentence no later route lifts: a card's press there recorded and was
+   *  refused after the transcription, while one whose route may still come keeps the send's wait (#4829). */
   voiceRefusal(agentId: string, opts: { apps?: boolean } = {}): string | undefined {
     const on = this.onMachine(agentId, opts)
-    return on?.source.voiceRefusal?.(on.agent)
+    if (on) return on.source.voiceRefusal?.(on.agent)
+    const held = this.outsideEntry(agentId)
+    return held?.source.lastingRefusal?.(held.agent)
+  }
+
+  /** Whether a route that voiceRefusal's sentence denies may still come to that agent (HostSource.routeMayCome). */
+  routeMayCome(agentId: string, opts: { apps?: boolean } = {}): boolean {
+    const on = this.onMachine(agentId, opts)
+    return on?.source.routeMayCome?.(on.agent) === true
   }
 
   /** Whether a card's words would reach that agent, [on] the caller's merge of the list; none when no list holds it. Asked
    *  of its own entry, as `sendTurn` sends, on the dial's ring or not: with a window open on its tab an outside agent is on
-   *  none, and its card still has Voice. No Harness agent's do: nothing says whether its words reached its pane (P6). */
+   *  none, and its card still has Voice. An outside agent's alone: a Harness agent's card words go by the core's delivery,
+   *  which the devices ask of the agent itself (cable/paneDelivery.ts `paneAgent`). */
   takesVoice(on: HostEntry | undefined): boolean {
     return on !== undefined && this.staysOutside(on) && on.source.takesCard?.(on.agent) === true
   }
@@ -884,15 +949,13 @@ export class DaemonCableHost implements CableHost {
   }
 
   /** A pick from the dial's list of apps. With a window, on the tab another app with agents turns the dial to its ring;
-   *  on an app's ring Harness is the window's tab, and any other app the filter's pick. `whole`: a Harness Pro's. A round
-   *  dial's pick of the app a Pro picked leaves the Pro's as it is. */
-  pickApp(app: string, cause: 'pick' | 'notice' = 'pick', whole = false): AppPick {
+   *  on an app's ring Harness is the window's tab, and any other app the filter's pick. */
+  pickApp(app: string, cause: 'pick' | 'notice' = 'pick'): AppPick {
     if (cause === 'pick') {
       this.wiring.appPicked?.()
       this.brings++
     }
     const answer = this.answerPick(app, cause)
-    if (cause === 'pick' && answer !== 'ignored') this.pickedApp = whole || app === this.pickedApp ? app : undefined
     if (cause === 'pick' && (answer === 'same' || answer === 'ignored')) this.wiring.appPickKept?.(answer)
     // A notice brings its own app with its open. Harness with no window is only its ring: no Desktop to bring. tmux's and
     // herdr's pages are no app: their pick brings the landed agent's (pickLanded).
@@ -1034,6 +1097,26 @@ export class DaemonCableHost implements CableHost {
     return this.wiring.needRows?.() ?? []
   }
 
+  needsIgnore(id: string, kind: NeedRow['kind']): boolean {
+    return this.wiring.needsIgnore?.(id, kind) ?? false
+  }
+
+  recents(): RecentItem[] {
+    return this.wiring.recents?.() ?? []
+  }
+
+  /** The offset is read at each call, as a daylight-saving change or a move moves it; the hour cycle once, as the
+   *  process's locale is fixed when it starts. */
+  private readonly h24 = hour24()
+
+  localClock(): { offsetMin: number; h24: boolean } {
+    return { offsetMin: localOffsetMin(Date.now()), h24: this.h24 }
+  }
+
+  failedRows(): Array<{ agentId: string; text: string }> {
+    return this.wiring.failedRows?.() ?? []
+  }
+
   readNotification(agentId: string, readToken: string): void {
     if (!notificationReadToken(readToken)) return
     const item = this.unread.find(n => n.agentId === agentId && n.readToken === readToken)
@@ -1085,21 +1168,23 @@ export class DaemonCableHost implements CableHost {
    *   - a window with an empty tab         → `[]`; the dial shows "Nothing on this tab".
    *   - a window with panes                → those agents, in tile order; a tile whose machine dropped out
    *                                          is held from the router's `knownAgents` (see listAgentsFlat).
-   * A dial that says `appFilter` is also sent, on the tab, the other apps it can switch to (see tabApps).
+   * A dial that says `appFilter` is also sent, on the tab, the other apps it can switch to (see tabApps); with
+   * `withHarness` (a device that says `appCards`), a Harness row first that counts the window's agents.
    */
   async listAgents(): Promise<CableAgent[]> {
     return (await this.listAgentSnapshot()).agents
   }
 
-  async listAgentSnapshot(opts: { apps?: boolean; whole?: boolean } = {}): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }> {
+  async listAgentSnapshot(opts: { apps?: boolean; withHarness?: boolean } = {}): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }> {
     // One registry read serves a tab read: the view's rule and the tab's list of apps.
     const listed = opts.apps && this.view === 'tabs' ? this.agentsNow() : undefined
     if (listed) this.viewOnTab(listed)
     const flat = await this.listAgentsFlat()
+    this.harness.keepListed(flat)
     const byId = new Map(flat.map((a) => [a.id, a]))
     const registry = this.registry
     if (this.windowOf(opts) === null && registry) {
-      const machine = await this.machineSnapshot(registry, flat, byId, opts.apps === true, opts.whole === true)
+      const machine = await this.machineSnapshot(registry, flat, byId, opts.apps === true)
       // A ring left as Harness or none, with a window open, is the window's tab.
       if (!this.viewOnRing(machine.apps?.shown ?? '')) return machine
     }
@@ -1121,18 +1206,19 @@ export class DaemonCableHost implements CableHost {
     }
     const total = this.viaFleet((r) => r.agentTotal())
     // A read that turned the view from a ring to the tab reads the registry once more.
-    if (opts.apps && this.view === 'tabs') return { agents: out, tab, total, apps: this.tabApps(listed ?? this.agentsNow()) }
+    if (opts.apps && this.view === 'tabs') return { agents: out, tab, total, apps: this.tabApps(listed ?? this.agentsNow(), opts.withHarness ? this.windowAgents(byId) : undefined) }
     return { agents: out, tab, total }
   }
 
   /** The machine list: the registry's agents, bounded by the ring (the 78-agent reconnect above is not repeated); with
    *  `apps`, by the shown app's ring. */
-  private async machineSnapshot(registry: HostRegistry, flat: CableAgent[], byId: Map<string, CableAgent>, apps: boolean, whole: boolean): Promise<{ agents: CableAgent[]; tab: string; total: number; view: 'machine'; apps?: AppList }> {
+  private async machineSnapshot(registry: HostRegistry, flat: CableAgent[], byId: Map<string, CableAgent>, apps: boolean): Promise<{ agents: CableAgent[]; tab: string; total: number; view: 'machine'; apps?: AppList }> {
     const local = this.localMachine()
     // The engine session bound to each agent, so one that moved into a Harness pane is not listed again as observed.
     const bound = new Map(this.wiring.sessions().map((s) => [s.agentId, s.sessionId]))
-    this.harness.update(flat.map((a) => bound.get(a.id) ? { ...a, sessionId: bound.get(a.id) } : a), local.id,
-      await this.viaFleet((r) => r.activityTimes()))
+    const times = await this.viaFleet((r) => r.activityTimes())
+    this.library = { agents: flat, times }
+    this.harness.update(flat.map((a) => bound.get(a.id) ? { ...a, sessionId: bound.get(a.id) } : a), local.id, times)
     const waiting = this.waiting
     if (waiting && !this.harness.list().some((a) => a.id === waiting.agentId)) {
       this.endWaiting({ outcome: 'failed', code: 'unknown_agent' })
@@ -1144,7 +1230,7 @@ export class DaemonCableHost implements CableHost {
     const list = apps ? this.appList(listed) : undefined
     // The single ring leaves resting rows to the app pages: sixteen recent resting threads would push live idle
     // agents out of its 16 places.
-    const { rows, total } = list ? this.appRing(listed, list.shown, whole) : this.ring.select(listed.filter((a) => !a.resting))
+    const { rows, total } = list ? this.appRing(listed, list.shown) : this.ring.select(listed.filter((a) => !a.resting))
     const agents = rows.map((a): CableAgent => {
       // A Harness agent keeps the row the window would show (its chips too); another app's is drawn from what was heard.
       const row = byId.get(a.id) ?? { id: a.id, name: a.name, engine: a.engine, machineId: local.id, machine: local.name }
@@ -1168,12 +1254,42 @@ export class DaemonCableHost implements CableHost {
     return this.registry?.entries().map((e) => e.agent) ?? []
   }
 
-  /** The shown app's ring, or its scope's while that app is settled in front, but for a `whole` read of the app picked: a
-   *  scope is what that app has on screen, which means nothing while the person looks at another app. */
-  private appRing(agents: HostAgent[], app: string, whole: boolean): { rows: HostAgent[]; total: number } {
-    const scoped = this.filter.settledApp() === app && !(whole && this.pickedApp === app) ? this.scopes.get(app) : undefined
+  /** The shown app's ring, or `narrowed`'s: its scope's while that app is settled in front (a scope is what that app has
+   *  on screen, which means nothing while the person looks at another app), or Harness's last tab with no window. Every
+   *  dial reads the same one: the Pro's whole ring of the app it picked (2026-11-30) listed Orca's other worktrees beside
+   *  the round's (O19, #4862). */
+  private appRing(agents: HostAgent[], app: string): { rows: HostAgent[]; total: number } {
+    const scoped = this.narrowed(app, agents)
     if (!scoped) return this.rings.ring(app)
     return scoped.ring.select(agents.filter((a) => pagesOf(a).includes(app) && scoped.scope.inScope(a.id)), this.ranks.get(app))
+  }
+
+  /** The scope an app's ring and its card read now, or undefined for the app's whole page: Orca's worktree on screen
+   *  while Orca is settled in front, and, with no window, Harness's last tab while any of its agents is live (none live
+   *  lists every Harness agent, as before a window ever opened). One rule for both, so the card counts what a swipe
+   *  moves through (decision 7). */
+  private narrowed(app: string, agents: readonly HostAgent[]): { scope: RingScope; ring: DialRing } | undefined {
+    const last = this.lastTab
+    if (app === 'harness' && this.swarms === null && last
+      && agents.some((a) => last.ids.has(a.id) && pagesOf(a).includes(app))) {
+      return { scope: { inScope: (id) => last.ids.has(id) }, ring: last.ring }
+    }
+    return this.filter.settledApp() === app ? this.scopes.get(app) : undefined
+  }
+
+  /** An app's card: its row's counts, or, while `narrowed` applies, those of the agents on its page the scope holds. */
+  private appRow(row: { id: string; count: number; waiting: number; working: number }, agents: readonly HostAgent[]): AppEntry {
+    const name = appDisplayName(row.id)
+    const scoped = this.narrowed(row.id, agents)
+    if (!scoped) return { id: row.id, name, count: row.count, waiting: row.waiting, working: row.working }
+    const held = agents.filter((a) => pagesOf(a).includes(row.id) && scoped.scope.inScope(a.id))
+    return {
+      id: row.id,
+      name,
+      count: held.length,
+      waiting: held.filter((a) => a.state === 'needs-you').length,
+      working: held.filter((a) => a.state === 'working').length,
+    }
   }
 
   /** The apps of the machine list, in the order they appeared, and the one shown over these agents. */
@@ -1187,17 +1303,30 @@ export class DaemonCableHost implements CableHost {
     const rows = at < APP_LIMIT ? all.slice(0, APP_LIMIT) : [...all.slice(0, APP_LIMIT - 1), all[at]]
     return {
       shown,
-      apps: rows.map((a) => ({ id: a.id, name: appDisplayName(a.id), count: a.count, waiting: a.waiting, working: a.working })),
+      apps: rows.map((a) => this.appRow(a, agents)),
     }
   }
 
   /** The apps the window's tab can switch to: every app with agents but Harness, which the tab already is, in the order
    *  they appeared, as the machine view's list. It never asks `filter.shown()`, which can switch the filter and push
-   *  every dial from a read that shows no app. */
-  private tabApps(agents: HostAgent[]): AppList {
+   *  every dial from a read that shows no app. With `window`, the window's agents, a Harness row goes first, counting
+   *  them by the states their cards left, as the Pro's Harness card does: the Pro's Talk lists it and opens Tabs from it,
+   *  where the round dial draws every row it is sent (#5087). */
+  private tabApps(agents: HostAgent[], window?: readonly string[]): AppList {
     this.rings.update(agents, this.ranks)
-    const rows = this.rings.apps().filter((a) => a.id !== 'harness').slice(0, APP_LIMIT)
-    return { shown: 'harness', apps: rows.map((a) => ({ id: a.id, name: appDisplayName(a.id), count: a.count, waiting: a.waiting, working: a.working })) }
+    const states = (window ?? []).map((id) => this.harness.stateOf(id))
+    const harness: AppEntry[] = states.length ? [{
+      id: 'harness', name: appDisplayName('harness'), count: states.length,
+      waiting: states.filter((s) => s === 'needs-you').length, working: states.filter((s) => s === 'working').length,
+    }] : []
+    const others = this.rings.apps().filter((a) => a.id !== 'harness').slice(0, APP_LIMIT - harness.length)
+    return { shown: 'harness', apps: [...harness, ...others.map((a) => this.appRow(a, agents))] }
+  }
+
+  /** The agents of every tab of the window, once each, that a machine lists: what Tabs and the Pro's Harness card show,
+   *  across machines. */
+  private windowAgents(byId: ReadonlyMap<string, CableAgent>): string[] {
+    return [...new Set(this.swarms?.swarms.flatMap((s) => s.agentIds) ?? [])].filter((id) => byId.has(id))
   }
 
   /** How many agents the account has across every machine — the overview's number, sent beside the
@@ -1216,11 +1345,18 @@ export class DaemonCableHost implements CableHost {
    * Name, engine and machine of an agent this daemon has ever listed — for a `summary` or `question`
    * about one the dial no longer holds. See the router's describe. An agent outside Harness is only in the
    * registry, never in the router, and it runs on this computer.
+   *
+   * `app` is the page of the `apps` frame an agent of this computer is on first (pagesOf), and none for one known only by
+   * name: another machine's, or one that ended, known by its notice (D15).
    */
-  describe(agentId: string): { name: string; engine: string; machine: string } | undefined {
+  describe(agentId: string): { name: string; engine: string; machine: string; app?: string } | undefined {
     const outside = this.outside(agentId)
-    if (outside) return { name: outside.name, engine: outside.engine, machine: this.wiring.machineName() }
-    return this.viaFleet((r) => r.describe(agentId)) ?? this.wiring.noticeFrom?.(agentId)
+    if (outside) return { name: outside.name, engine: outside.engine, machine: this.wiring.machineName(), app: pagesOf(outside)[0] }
+    const listed = this.viaFleet((r) => r.describe(agentId))
+    // A Harness agent's one page is Harness's (HarnessSource). Asked of the router, whose list holds it with a window open
+    // too: the Harness source holds only what the last read with no window left it.
+    if (listed && this.viaFleet((r) => r.knows(agentId) && r.isLocalAgent(agentId))) return { ...listed, app: 'harness' }
+    return listed ?? this.wiring.noticeFrom?.(agentId)
   }
 
   async activityText(agentId: string): Promise<string | null> {
@@ -1237,14 +1373,33 @@ export class DaemonCableHost implements CableHost {
   }
 
   /**
-   * Every agent the router knows, as the library pages it. The desktop's closed sessions and per-session
-   * status are not ported (cable.md, open point 1): each is `idle`. A local agent's age is its last activity, which
-   * the Pro's Recent list is ordered by; another machine's is unknown.
+   * Every agent the router knows, as the library pages it. The desktop's closed sessions are not ported (cable.md, open
+   * point 1). Each status is the one the agent's last device card left, the same the round dial shows: the page is sent
+   * again at each change and every 10 s, and an `idle` there undid the Done the Pro had just been shown (2026-12-07).
+   * Another machine's cards are noted too, as they reach the dial through the fleet. An agent with no card since the
+   * devices started is `idle`. A local agent's age is its last activity, which the Pro's Recent list is ordered by;
+   * another machine's is unknown.
    */
   async playerLibrary(): Promise<PlayerSession[]> {
     const [agents, times] = await Promise.all([this.listAgentsFlat(), this.viaFleet((r) => r.activityTimes())])
+    this.library = { agents, times }
     return agents.map((a) => ({ id: a.id, name: a.name, engine: a.engine ?? '', machineId: a.machineId ?? '',
-      status: PLAYER_STATES[5], lastActivityAt: times?.get(a.id) ?? null }))
+      status: LIBRARY_STATUS[this.harness.stateOf(a.id) ?? 'idle'], lastActivityAt: times?.get(a.id) ?? null }))
+  }
+
+  /**
+   * This computer's Harness agents for Recents (D14): the fleet's list as last read with their last activity (the Pro's
+   * library each tick, the machine list), in the state their cards left. The registry's are the last machine list's, not
+   * kept up with a window open (hosts/harness.ts). An agent listed since is left to the read of its activity, a second
+   * at most on a Pro, rather than shown a day old.
+   */
+  harnessAgents(): HostAgent[] {
+    const local = this.localId()
+    const { agents, times } = this.library
+    return agents.filter((a) => a.machineId === local && a.engine !== 'terminal').map((a) => ({
+      id: a.id, name: a.name, engine: a.engine ?? '', host: 'harness', app: 'harness',
+      state: this.harness.stateOf(a.id) ?? 'idle', lastActivityAt: times.get(a.id) ?? 0, unseenDone: false,
+    }))
   }
 
   /** A card arrived from a machine for an agent — see the router's noteAgent. */
@@ -1396,21 +1551,32 @@ export class DaemonCableHost implements CableHost {
 
   /**
    * Deliver a turn, and SAY whether it could be — through the router, on the agent's own machine, with
-   * the refusal for a machine whose last request did not come back. See the router's sendTurn. [what] the words are goes
-   * with them to another app's source alone.
+   * the refusal for a machine whose last request did not come back. See the router's sendTurn. A Harness agent's words go
+   * first to `paneSend`, the core's delivery, when it takes them. [what] the words are goes with them to another app's
+   * source and to `paneSend`, never to the router. Words its source refused only as busy are held for its prompt and
+   * answered queued (outsideHolds.ts); [tell] is the device told later what came of them.
    */
-  sendTurn(agentId: string, text: string, what?: SendKind): SendOutcome | Promise<SendOutcome> {
-    // A Promise only when another app's source delivers the words, which it answers once they are typed or refused.
+  sendTurn(agentId: string, text: string, what?: SendKind, tell?: DeviceTell): SendOutcome | Promise<SendOutcome> {
+    // A Promise only when another app's source or the pane's delivery takes the words, which answer once they are typed,
+    // reached or refused.
     // Whatever the view when they are delivered: words spoken on an app's ring still reach their agent after Harness
     // settles in front, as a tap (focus) and a swipe (swipeEnded) do.
     const on = this.outsideEntry(agentId)
     if (on?.source.send) {
+      // Words held for it already are joined or replaced: these never go ahead of them. A prompt open in the terminal is
+      // its source's to refuse, as with none held: Enter there would answer it, and it is never held.
+      if (this.holds.has(agentId) && on.agent.state !== 'needs-you') return this.holds.hold(on, text, what, tell)
       const answered = this.wordsOut(on, what)
       return on.source.send(on.agent, text, what)
-        .then((sent) => sent.ok ? sent : { ok: false, machine: '', reason: sent.reason, message: sent.reason })
+        .then((sent) => sent.ok ? sent : sent.busy ? this.holds.hold(on, text, what, tell)
+          : { ok: false, machine: '', reason: sent.reason, message: sent.reason })
         .finally(answered)
     }
     if (this.outside(agentId)) return { ok: false, machine: this.wiring.machineName(), reason: 'it runs outside Harness' }
+    // The router's send answers nothing of the pane, so a card could not close on "reached" (#4829). Words that go by the
+    // delivery leave the router's lastRouted untold, as an outside agent's do.
+    const pane = this.wiring.paneSend?.(agentId, text, what ?? 'plain')
+    if (pane) return pane
     return this.viaFleet((r) => r.sendTurn(agentId, text))
   }
 
@@ -1429,12 +1595,12 @@ export class DaemonCableHost implements CableHost {
     return { ok: false, message: answer?.why === 'sending' ? 'Still sending.' : 'Answered elsewhere.' }
   }
 
-  sendReply(pin: ReplyPin, words: string): Promise<SendOutcome> {
-    return this.wiring.sendReply?.(pin, words) ?? Promise.resolve({ ok: false })
+  sendReply(pin: ReplyPin, words: string, tell?: DeviceTell): Promise<SendOutcome> {
+    return this.wiring.sendReply?.(pin, words, tell) ?? Promise.resolve({ ok: false })
   }
 
-  clarify(id: string): Promise<ClarifyOutcome> {
-    return this.wiring.clarify?.(id) ?? Promise.resolve({ ok: false })
+  clarify(id: string, tell?: DeviceTell): Promise<ClarifyOutcome> {
+    return this.wiring.clarify?.(id, tell) ?? Promise.resolve({ ok: false })
   }
 
   /** The open a tap runs and nothing else of a tap (O15): Clarify answers no card, and nobody turned a dial. On `brings`,
@@ -1646,17 +1812,63 @@ export class DaemonCableHost implements CableHost {
     // an hour per device, with the pets' sync waiting behind each one (2026-10-29). A keepalive is answered
     // from the last good read for half an hour, so a new image reaches a dial already plugged in within that;
     // a new dial, image or connection reads at once. A failed read is not kept, so the next greeting retries.
+    // A read with no entry for the key is kept too, for MISSING_KEEP_MS: with no harness-max image published, a
+    // linked Max's greetings each read the manifest again and found nothing, 240 times an hour (#5116).
     const kept = this.releases.get(key)
-    let release = keepalive && kept && Date.now() - kept.at < RELEASE_KEEP_MS ? kept.release : null
-    if (!release) {
-      release = await fetchRelease(env.CABLE_FW_MANIFEST_URL, key)
-      if (release) this.releases.set(key, { release, at: Date.now() })
-      else this.releases.delete(key)
+    const keep = kept?.release ? RELEASE_KEEP_MS : MISSING_KEEP_MS
+    // A negative age is a wall clock set back since the read: kept, it would hold until the clock caught up.
+    const age = kept ? Date.now() - kept.at : -1
+    let release: FirmwareRelease | null
+    if (keepalive && kept && age >= 0 && age < keep) {
+      release = kept.release
+    } else {
+      // Greetings from several dials read at once, and an older read can finish last (#5171): what is kept is the
+      // answer of the read that started last. This greeting still offers from its own read.
+      const seq = ++this.releaseReads
+      const read = await readRelease(env.CABLE_FW_MANIFEST_URL, key)
+      release = read?.release ?? null
+      if (seq > (this.releaseApplied.get(key) ?? 0)) {
+        this.releaseApplied.set(key, seq)
+        if (read) this.keepRead(key, read)
+        else this.releases.delete(key)
+      }
     }
     if (!release || !shouldOffer(runningVersion, release.version)) return null
-    const image = await loadImage(release, join(env.ADAPTER_DATA_DIR, 'firmware'), key)
-    if (!image) return null
-    return { version: release.version, image, sha256: release.sha256 }
+    // An image that could not be used is not downloaded again at the next greeting, 15 s later (#5171).
+    const id = holdId(key, release.sha256)
+    const hold = this.failedImages.get(id)
+    if (hold) {
+      const since = Date.now() - hold.at
+      // A negative age is a clock set back since the failure, as for the kept read above: tried again.
+      if (isRelease(hold, key, release) && since >= 0 && since < IMAGE_RETRY_HOLD_MS) return null
+      this.failedImages.delete(id)
+    }
+    const loaded = await loadImage(release, join(env.ADAPTER_DATA_DIR, 'firmware'), key)
+    if (!loaded.image) {
+      const { sha256, version, url, size } = release
+      this.failedImages.set(id, { key, sha256, at: Date.now(), version, url, size })
+      // No URL: its query can be a signature.
+      this.wiring.log(`cable: firmware ${key} ${version} image unusable (${loaded.reason}); next try in ${IMAGE_RETRY_HOLD_MS / 60_000} min`)
+      return null
+    }
+    return { version: release.version, image: loaded.image, sha256: release.sha256 }
+  }
+
+  /** Keep a manifest read that answered: the kept release, the holds it ends, and the log of a refused entry. */
+  private keepRead(key: string, read: ReleaseRead): void {
+    const { release } = read
+    this.releases.set(key, { release, at: Date.now() })
+    // A manifest that moved off a failed release ends its hold, so going back to it later tries it at once.
+    for (const [id, hold] of this.failedImages) {
+      if (hold.key === key && !(release && isRelease(hold, key, release))) this.failedImages.delete(id)
+    }
+    // Once per distinct entry: the same bad entry is read again every half hour and at every new connection.
+    if (!read.refused) {
+      this.refusedLogged.delete(key)
+    } else if (this.refusedLogged.get(key) !== read.entry) {
+      this.refusedLogged.set(key, read.entry ?? '')
+      this.wiring.log(`cable: firmware ${key} entry refused (${read.refused})`)
+    }
   }
 
   /**
@@ -1853,7 +2065,7 @@ export function wav(pcm: Buffer, sampleRate: number): Buffer {
  * Every newline is CRLF: the format requires it, and a bare \n produces a body some parsers accept and
  * Fastify's does not — surfacing as "Missing audio file" for a request that plainly contains one.
  */
-export function multipart(file: Buffer, filename: string, mimeType: string, boundary: string): Buffer {
+export function multipart(file: Buffer, filename: string, mimeType: string, boundary: string): Buffer<ArrayBuffer> {
   const head = Buffer.from(
     `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\n` +
       `Content-Type: ${mimeType}\r\n\r\n`,
@@ -1900,7 +2112,9 @@ export function cableEventFor(
   const fullText = frame.payload?.fullText
   // `tier`: how loudly the turn tells, decided once by the recaps (services/recaps.ts) for every screen.
   const tier = frame.payload?.tier
-  return { kind, agentId: frame.agentId, text: frame.payload?.text ?? '', recap: frame.payload?.recap ?? '', subagent: silent,
+  // An error card carries the engine's own raw words (kept whole in the app); the other kinds come masked from the recaps.
+  const text = frame.payload?.text ?? ''
+  return { kind, agentId: frame.agentId, text: kind === 'error' ? maskSecrets(text).text : text, recap: frame.payload?.recap ?? '', subagent: silent,
     ...(notNews ? { notNews } : {}),
     ...(kind === 'processing' && typeof update === 'string' ? { update } : {}),
     ...(kind === 'summary' && frame.payload?.failed === true ? { failed: true } : {}),

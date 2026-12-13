@@ -178,9 +178,9 @@ curl -fsSL https://raw.githubusercontent.com/autonomous-ai/openharness/main/plug
         takes.</td></tr>
       <tr><td><code>harness show NAME [--chars N]</code></td><td>Its state, the last thing it was asked, and its answer:
         the text after its last tool call, the first 4,000 characters by default.</td></tr>
-      <tr><td><code>harness send NAME "text"</code></td><td>A message to a teammate in your tab, while Agent Messages
-        are on (Settings ▸ Experimental, off by default). A harness you started is no exception. Works from inside a
-        harness.</td></tr>
+      <tr><td><code>harness send NAME "text"</code></td><td>A message to any harness of your account, in any tab, while
+        Agent Messages are on (Settings ▸ Experimental, off by default). A harness you started is no exception. Works
+        from inside a harness.</td></tr>
       <tr><td><code>harness close NAME [--now]</code></td><td>Save its screen and stop it. Its conversation is kept, and
         the person can resume it. Refused while it is working, unless <code>--now</code>.</td></tr>
     </tbody>
@@ -266,9 +266,9 @@ harness new codex --machine mini ~/code/app --name train -- "Run the training sc
 
   <h2 id="where">Inside a harness, or outside Harness</h2>
   <ul>
-    <li><strong>In a harness</strong> (Harness made your terminal pane): <code>harness send</code> works only to
-      teammates in your tab, while Agent Messages are on (Settings ▸ Experimental, off by default). A harness you started,
-      or the one that started you, is no exception.</li>
+    <li><strong>In a harness</strong> (Harness made your terminal pane): <code>harness send</code> reaches every
+      harness of your account that is in a tab, while Agent Messages are on (Settings ▸ Experimental, off by default).
+      A harness you started, or the one that started you, is no exception.</li>
     <li><strong>Outside Harness</strong> (Claude Code or Codex in a terminal app, an editor or the person's own tmux):
       Harness tells you by your session, from what your agent sets in its shell. <code>harness whoami</code> (and the
       top of <code>harness ps</code>) says "You: &lt;agent&gt;, outside Harness, on &lt;machine&gt;.", and
@@ -298,7 +298,7 @@ harness new codex --machine mini ~/code/app --name train -- "Run the training sc
       <tr><td><code>harness_read</code></td><td><code>name</code>, <code>chars?</code></td><td><code>harness show</code></td></tr>
       <tr><td><code>harness_close</code></td><td><code>name</code>, <code>now?</code></td><td><code>harness close</code></td></tr>
       <tr><td><code>harness_send</code></td><td><code>to</code>, <code>text</code>; offered only when the server runs
-        inside a harness, and only to teammates in its tab while Agent Messages are on</td><td><code>harness send</code></td></tr>
+        inside a harness, to any harness of its account while Agent Messages are on</td><td><code>harness send</code></td></tr>
     </tbody>
   </table>
   </div>

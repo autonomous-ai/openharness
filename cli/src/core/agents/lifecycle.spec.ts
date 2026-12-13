@@ -160,7 +160,7 @@ describe('stopping, purging and resuming an agent', () => {
       const { deps, purge } = setup({ purged })
       let saved!: () => void
       vi.mocked(deps.registry.deleteSavedNames).mockImplementation(() => new Promise<void>(resolve => { saved = resolve }))
-      const deletion = purge.deleted(row())
+      const deletion = purge.deleted(row(), ['s1'])
       expect(deps.mirror.deleteHistory).toHaveBeenCalledWith('s1')
       expect(purged).not.toHaveBeenCalled()
       expect(deps.registry.deleteSavedNames).toHaveBeenCalledWith(['a1', 's1'])
@@ -222,13 +222,15 @@ describe('stopping, purging and resuming an agent', () => {
       expect(deps.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'agent_deleted' }))
     })
 
-    it('with no session yet, forgets only what there is', async () => {
-      const { deps, purge } = setup()
-      await purge.deleted(row())
-      expect(deps.mirror.deleteHistory).toHaveBeenCalledWith('s1')
-      await purge.deleted(row({ sessionId: '' }))
-      expect(deps.mirror.deleteHistory).toHaveBeenCalledTimes(1)
-      expect(deps.registry.deleteSavedNames).toHaveBeenLastCalledWith(['a1'])
+    // The purge gives the keys no other harness has (purgeAgentService.ts `sharedKeys`): one another harness has keeps
+    // its recaps, names and search entries (#4901).
+    it('forgets only the keys it is given', async () => {
+      const purged = vi.fn()
+      const { deps, purge } = setup({ purged })
+      await purge.deleted(row({ earlierSessionIds: ['k1'] }), ['k1'])
+      expect(vi.mocked(deps.mirror.deleteHistory).mock.calls).toEqual([['k1']])
+      expect(deps.registry.deleteSavedNames).toHaveBeenCalledExactlyOnceWith(['a1', 'k1'])
+      expect(purged).toHaveBeenCalledExactlyOnceWith('a1', ['k1'])
     })
 
     // The agent browser's profile volume holds the agent's logins: only a purge deletes it, never a stop.
@@ -237,7 +239,7 @@ describe('stopping, purging and resuming an agent', () => {
       const { lifecycle, purge } = setup({ purged })
       await lifecycle.stopAgent('a1')
       expect(purged).not.toHaveBeenCalled()
-      await purge.deleted(row())
+      await purge.deleted(row(), ['s1'])
       expect(purged).toHaveBeenCalledWith('a1', ['s1'])
     })
   })

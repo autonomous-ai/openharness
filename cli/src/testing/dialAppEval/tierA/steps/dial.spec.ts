@@ -100,6 +100,14 @@ describe("tier A's dial steps", () => {
     expect(ended).toEqual([0, 1, 2, 3, 4, 5, 6])
   })
 
+  it('lose has the dial lose the next frames of the kind it names, one when it names no count', async () => {
+    const lost: Array<[string, number]> = []
+    const dial = { lose: (t: string, count: number) => { lost.push([t, count]) } } as unknown as TierADial
+    await dialSteps.lose(worldOf(dial), { kind: 'lose', t: 'summary' })
+    await dialSteps.lose(worldOf(dial), { kind: 'lose', t: 'agent', count: 2 })
+    expect(lost).toEqual([['summary', 1], ['agent', 2]])
+  })
+
   it('home on the round throws: it has no Home, so a scenario that goes there is the Pro\'s alone', async () => {
     await expect(dialSteps.home(worldOf(new LoopbackDial(() => Date.now())), { kind: 'home' })).rejects.toThrow(/no Home/)
   })

@@ -94,6 +94,9 @@ static cable_tick_cb   s_tick;
 static void           *s_ctx;
 static atomic_bool     s_running;
 static atomic_uint     s_rx_bytes, s_frames_ok;   // written on the reader, read by the heartbeat
+// Partial frames dropped by the idle timeout, and of those the ones dropped as a read brought bytes (#5191): the
+// reader had been away for the timeout while the tail may have waited in the ring, so that frame was whole.
+static atomic_uint     s_expired, s_expired_late;
 
 // Serialises the shared encode buffer AND the write, so two tasks sending at once cannot interleave
 // halves of two frames onto the wire. A frame split down the middle by a second sender is not something
@@ -186,7 +189,12 @@ static void reader_step(const uint8_t *chunk, int n)
     // This task owns the decoder. Expire before feeding a newly arrived read too: scheduling need not provide an
     // intervening empty read.
     if (s_decoder.len && esp_timer_get_time() - s_last_rx_us >= FRAME_IDLE_US) {
+        const uint32_t corrupt = s_decoder.corrupt_frames;
         cable_decoder_expire(&s_decoder, count_frame, s_ctx);
+        if (s_decoder.corrupt_frames != corrupt) {
+            atomic_fetch_add_explicit(&s_expired, 1, memory_order_relaxed);
+            if (n > 0) atomic_fetch_add_explicit(&s_expired_late, 1, memory_order_relaxed);
+        }
         s_last_rx_us = esp_timer_get_time();
     }
     // Never fails and never rejects: everything arriving here is untrusted, starts mid-stream after
@@ -340,6 +348,8 @@ cable_link_stats_t cable_link_stats(void)
         .corrupt_frames = s_decoder.corrupt_frames,
         .discarded_bytes = s_decoder.discarded_bytes,
         .dropped_logs = atomic_load_explicit(&s_dropped_logs, memory_order_relaxed),
+        .expired = atomic_load_explicit(&s_expired, memory_order_relaxed),
+        .expired_late = atomic_load_explicit(&s_expired_late, memory_order_relaxed),
     };
 }
 

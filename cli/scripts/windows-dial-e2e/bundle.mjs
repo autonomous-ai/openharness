@@ -19,6 +19,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { bundleRuntime } from '../lib/bundleLoads.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const cliRoot = resolve(here, '../..')
@@ -36,7 +37,7 @@ const repoRoot = resolve(cliRoot, '..')
 const deskDir = join(out, 'cli', 'scripts', 'windows-dial-e2e')
 
 // First: build-bundle.mjs empties the folder it writes.
-execFileSync(process.execPath, ['build-bundle.mjs'], { cwd: cliRoot, env: { ...process.env, BUNDLE_OUT_DIR: deskDir }, stdio: 'inherit' })
+execFileSync(process.execPath, ['build-bundle.mjs', '--test-home'], { cwd: cliRoot, env: { ...process.env, BUNDLE_OUT_DIR: deskDir }, stdio: 'inherit' })
 
 // The e2e harness's artifacts.ts imports vitest but uses it only once its vitest setup file calls keepArtifacts, which
 // the desk never does, and placeNode.ts injects a global setup's value only under vitest: the desk, which runs outside
@@ -59,13 +60,15 @@ await esbuild.build({
   platform: 'node',
   format: 'esm',
   target: 'node20',
-  // ws's optional native helpers, as build-bundle.mjs leaves them out: ws falls back when `require` cannot find them.
-  external: ['bufferutil', 'utf-8-validate'],
+  // As every build of the CLI: it loads only its own files and Node's built-ins.
+  ...bundleRuntime,
   banner: {
-    js: 'import{createRequire as ___cr}from"node:module";import{fileURLToPath as ___fp}from"node:url";const require=___cr(import.meta.url);'
+    js: bundleRuntime.banner.js + 'import{fileURLToPath as ___fp}from"node:url";'
       // The daemon the desk starts runs the CLI built beside it.
       + 'process.env.E2E_BUNDLE_PATH=___fp(new URL("./cli.js",import.meta.url));',
   },
+  // The desk's own modules find the home as the CLI beside it does: the sealed profile it is given.
+  define: { 'globalThis.__HARNESS_TEST_HOME__': 'true' },
   plugins: [noVitest],
   logLevel: 'warning',
 })

@@ -4,11 +4,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LessonStore, NO_GIT_NOTE } from './store.js'
 import type { Lesson, Signal } from './types.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 let dir: string
 let root: string
@@ -20,7 +21,7 @@ beforeEach(() => {
   clock = Date.UTC(2026, 9, 3, 15, 2)
   ids = 0
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => removeRootSync(dir))
 
 const store = (git: string | null | undefined = undefined) => new LessonStore({
   root, now: () => clock, newId: () => `${(++ids).toString(16).padStart(6, 'a')}`, ...(git === undefined ? {} : { git }),

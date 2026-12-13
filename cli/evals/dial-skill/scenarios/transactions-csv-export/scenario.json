@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "several",
   "kind": "decision",
   "prompt": "Add the CSV export to the transactions page (ISSUE-41.md).",
   "ask": "CSV export: signed amount or debit/credit? Also open: dates, pending rows.",

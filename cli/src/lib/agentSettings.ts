@@ -24,7 +24,7 @@ export interface AgentSettings {
   /** A harness another agent started adds a line to the pull requests it opens (lib/agentAttribution.ts). Read at
    *  each launch of one, so a harness running when it is turned off keeps its line until it restarts. */
   pullRequestLine: boolean
-  /** Agents in the same tab may message each other (`harness send`, messages/service.ts). It replaced each tab's own
+  /** Agents in your account may message each other (`harness send`, messages/service.ts). It replaced each tab's own
    *  switch, a chat icon beside its × that was easy to hit by mistake (owner, 2026-10-12). */
   agentMessages: boolean
   /** Agent Messages does not tell a shared tab's other accounts a one-line summary of what each harness does. Stored
@@ -66,7 +66,7 @@ export const AGENT_SETTING_QUESTIONS: Record<GrantableSetting, string> = {
   agentsStartAgents: 'May I start other agents (Claude Code, Codex) in harnesses of their own, for work that can run beside mine?',
   agentsTellAgents: 'May I give more work to the harnesses I started, in the conversations they already have?',
   pullRequestLine: 'May a harness another agent started say so in the pull requests it opens?',
-  agentMessages: 'May agents in the same tab message each other?',
+  agentMessages: 'May agents in your account message each other?',
   agentMessagesHideSummary: 'May Harness share a one-line summary of what your harnesses do with the people in your shared tabs?',
   programsReply: 'May programs that act for you, like your lamp, give more work to a harness of yours that is idle, as you could by typing to it?',
 }

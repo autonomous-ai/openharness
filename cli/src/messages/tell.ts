@@ -8,14 +8,15 @@
  * ones it started message each other with no tab, both ways, and agents did so before the person had turned anything
  * on. This is narrower and the person's to allow: one way only, from the starter to the harness it started, behind a
  * switch of its own (`agents-tell-agents`, off by default), checked by the machine the harness runs on against its own
- * record of who started it. It rides the mailbox (mailbox.ts), which types a message into an idle agent once its
- * composer is free and gives one to a working agent at its next tool call, so a person's draft is never typed over.
+ * record of who started it. It rides the mailbox (mailbox.ts), which types a message into the agent once its
+ * composer is free (a working Claude Code or Codex included), or gives it at its next tool call, so a person's draft
+ * is never typed over.
  *
  * Its messages are kept under the pseudo-tab `told`: no tab carries them, and nothing that reads a tab's log shows them.
  */
 import type { Ledger, LedgerMember } from '../agentClient/ledger.js'
 import { askThePersonFirst } from '../lib/agentSettings.js'
-import { engineName, shown, type Message } from './model.js'
+import { cleanEngine, engineName, shown, type Message } from './model.js'
 
 /** The tab id a told message is kept under. No desk tab has it: ids there are the backend's. */
 export const TOLD_TAB = 'told'
@@ -64,6 +65,7 @@ export function tellRefusal(check: TellCheck, from: LedgerMember, agentId: strin
  */
 export function toldText(message: Message): string {
   const from = message.from
-  // Names another machine recorded: no control or format character reaches the pane (model.ts `header`).
-  return `[from ${shown(from.name)} · ${engineName(shown(from.engine))} · ${shown(from.machine)}, the harness that started you: more work. It reads your answer itself.]\n\n${message.text}`
+  // Names another machine recorded: no control or format character reaches the pane (model.ts `header`), and its
+  // engine is an engine's id alone (`cleanEngine`).
+  return `[from ${shown(from.name)} · ${engineName(cleanEngine(from.engine))} · ${shown(from.machine)}, the harness that started you: more work. It reads your answer itself.]\n\n${message.text}`
 }

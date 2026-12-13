@@ -4,8 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-_Static_assert(sizeof(ht_need_t) <= 400, "one row");
-_Static_assert(sizeof(ht_needs_t) < 4096, "every row and the screen");
+_Static_assert(sizeof(ht_need_t) <= 412, "one row");   // needs.h holds ht_needs_t under 4,096 B
 _Static_assert(sizeof(ht_need_texts_t) <= 2400, "the two whole texts and their lines");
 
 static ht_needs_t n;
@@ -93,6 +92,21 @@ static void rows_as_sent(void)
 
     assert(!ht_needs_replace(&n, NULL, 0, 0, 14000));
     assert(!n.count && !n.total && !ht_needs_page(&n) && !ht_needs_due(&n, &quiet, false, 20000));
+}
+// A row's app, its age and when it came are the frame's, each time it comes (the Inbox mode's Needs you rows, B3).
+static void needs_row_keeps_age_and_app(void)
+{
+    ht_needs_forget(&n);
+    ht_need_t r[2] = {row("c1", "agent-1", false), row("c2", "agent-2", false)};
+    snprintf(r[0].app, sizeof r[0].app, "github");
+    r[0].age_s = 42; r[0].got_ms = 10000;
+    r[1].age_s = 86400; r[1].got_ms = 10000;
+    assert(!ht_needs_replace(&n, r, 2, 2, 10000));
+    assert(!strcmp(n.row[0].app, "github") && n.row[0].age_s == 42 && n.row[0].got_ms == 10000);
+    assert(!strcmp(n.row[1].app, "") && n.row[1].age_s == 86400 && n.row[1].got_ms == 10000);
+    r[0].age_s = 50; r[0].got_ms = 18000; r[0].app[0] = 0;
+    assert(!ht_needs_replace(&n, r, 2, 2, 18000));
+    assert(!strcmp(n.row[0].app, "") && n.row[0].age_s == 50 && n.row[0].got_ms == 18000);
 }
 static void sizes(void)
 {
@@ -456,6 +470,89 @@ static void page_gone(void)
     frame("c", 22000);
     assert(page_is("c") && n.index == 0);
 }
+// The ✕ clears a row (#5179): it leaves the list at once, and the page follows as after a Reply that reached the agent.
+static void drop_hands_on(void)
+{
+    start("aB");
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_drop(&n, "a", 21000));
+    assert(page_is("b") && state("b") == HT_NEED_OPENED && n.count == 1 && n.total == 1);
+    assert(n.by_itself && n.opened_ms == 21000);
+    start("a");
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_drop(&n, "a", 21000));
+    assert(closed() && !ht_needs_page(&n) && n.count == 0 && n.total == 0);
+    // The rows the Pro does not hold stay counted.
+    ht_need_t held[2] = {row("a", "a", false), row("b", "b", false)};
+    ht_needs_forget(&n);
+    ht_needs_replace(&n, held, 2, 5, 10000);
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_drop(&n, "a", 21000) && n.total == 4 && n.count == 1);
+    // A row that is not the page: the page stays where it is.
+    start("aBc");
+    ht_needs_open(&n, "c", false, 20000);
+    assert(ht_needs_drop(&n, "a", 21000));
+    assert(page_is("c") && n.index == 1 && state("c") == HT_NEED_OPENED && n.count == 2);
+
+    // Once only: an id that is not there changes nothing.
+    start("ab");
+    ht_needs_open(&n, "a", false, 20000);
+    static ht_needs_t was;
+    was = n;
+    assert(!ht_needs_drop(&n, "c", 21000) && !ht_needs_drop(&n, "", 21000) && !ht_needs_drop(&n, NULL, 21000));
+    assert(!memcmp(&was, &n, sizeof n));
+    assert(ht_needs_drop(&n, "a", 21000));
+    was = n;
+    assert(!ht_needs_drop(&n, "a", 22000) && !memcmp(&was, &n, sizeof n));
+
+    // Its send, its `Again` and its line go with it.
+    start("ab");
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_send(&n, "a", HT_NEED_CLARIFY, "r1", 20000));
+    snprintf(n.again, sizeof n.again, "a");
+    snprintf(n.line_id, sizeof n.line_id, "a");
+    assert(ht_needs_drop(&n, "a", 21000));
+    assert(!n.sending[0] && !n.again[0] && !n.line_id[0]);
+    // Another row's are its own.
+    start("ab");
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_send(&n, "b", HT_NEED_CLARIFY, "r1", 20000));
+    snprintf(n.line_id, sizeof n.line_id, "b");
+    assert(ht_needs_drop(&n, "a", 21000));
+    assert(!strcmp(n.sending, "b") && !strcmp(n.line_id, "b"));
+
+    // The after-send rule (the leader, 2026-12-11): a row that waits in Notices alone, or was set aside, follows too;
+    // the row after first, else the one before. It is on the glass at once, also after a Voice.
+    for (int aside = 0; aside < 2; aside++) {
+        start("ab");
+        if (aside) n.row[1].state = HT_NEED_ASIDE;
+        ht_needs_open(&n, "a", false, 20000);
+        assert(ht_needs_drop(&n, "a", 21000));
+        assert(page_is("b") && state("b") == HT_NEED_OPENED && n.by_itself && n.opened_ms == 21000);
+    }
+    start("ba");
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_drop(&n, "a", 21000) && page_is("b") && state("b") == HT_NEED_OPENED);
+    start("ab");
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_send(&n, "a", HT_NEED_VOICE, "", 20000));
+    assert(ht_needs_drop(&n, "a", 21000) && page_is("b") && state("b") == HT_NEED_OPENED);
+    // Never to one that proceeds, also one that was turned to: with those alone left, none is open.
+    static const struct { const char *rows, *page; } sent[] = {{"apb", "b"}, {"apq", NULL}, {"pa", NULL},
+        {"bpaq", "b"}, {"bpaqc", "c"}, {"pbaq", "b"}};
+    for (unsigned k = 0; k < sizeof sent / sizeof sent[0]; k++) for (int seen = 0; seen < 2; seen++) {
+        start_read(sent[k].rows, "a");
+        for (int i = 0; i < n.count; i++) if (!seen && n.row[i].id[0] != 'a') n.row[i].state = HT_NEED_BEHIND;
+        assert(ht_needs_drop(&n, "a", 21000) && state("a") < 0);
+        if (sent[k].page) assert(page_is(sent[k].page) && state(sent[k].page) == HT_NEED_OPENED && n.by_itself);
+        else assert(closed() && state("p") == (seen ? HT_NEED_ASIDE : HT_NEED_BEHIND) && ht_needs_page(&n));
+    }
+    // With the screen closed nothing opens: the page's row goes, and no other takes the glass.
+    start("ab");
+    ht_needs_open(&n, "a", false, 20000);
+    ht_needs_aside(&n);
+    assert(ht_needs_drop(&n, "a", 21000) && closed() && state("b") == HT_NEED_BEHIND && page_is("b"));
+}
 static void sends(void)
 {
     start("ab");
@@ -606,7 +703,8 @@ static void lines(void)
     assert(ht_needs_tick(&n, 23000 + 80000) && state("a") == HT_NEED_ASIDE);
     assert(ht_needs_open(&n, "a", false, 110000) && !strcmp(n.line_id, "a"));
 }
-// The Pro's asking face shows the newest row of that agent that waits on the person, cards included.
+// The Pro's asking face shows the newest wait or pane row of that agent. A card never shows there, so the face keeps the
+// agent's last recap; the card is in Notices and on its own page, as on the round dial (Diego, 2026-12-08).
 static void of_newest_asking(void)
 {
     ht_need_t rows[5] = {row("a", "x", false), row("b", "x", false), row("c", "y", false), row("d", "x", false),
@@ -614,30 +712,36 @@ static void of_newest_asking(void)
     rows[1].kind = HT_NEED_WAIT; rows[1].act = 0;
     rows[2].kind = HT_NEED_PANE; rows[2].act = 0;
     rows[3].act = 0;   // a card that proceeds
+    rows[4].kind = HT_NEED_PANE; rows[4].act = 0;
     ht_needs_forget(&n);
     assert(!ht_needs_of(&n, "x"));
-    // An agent's two rows, newest first: the first.
-    ht_needs_replace(&n, rows, 2, 2, 10000);
-    assert(ht_needs_of(&n, "x") == &n.row[0]);
-    ht_need_t wait_first[2] = {rows[1], rows[0]};
-    ht_needs_replace(&n, wait_first, 2, 2, 11000);
-    assert(ht_needs_of(&n, "x") == &n.row[0]);
-    // A card that proceeds is skipped; a card counts, as a wait and a pane question do.
-    ht_need_t proceeds_first[4] = {rows[3], rows[0], rows[2], rows[1]};
-    ht_needs_replace(&n, proceeds_first, 4, 4, 12000);
-    assert(ht_needs_of(&n, "x") == &n.row[1] && ht_needs_of(&n, "y") == &n.row[2]);
-    ht_need_t proceeds_wait[2] = {rows[3], rows[1]};
-    ht_needs_replace(&n, proceeds_wait, 2, 2, 13000);
-    assert(ht_needs_of(&n, "x") == &n.row[1]);
-    // Only a card that proceeds: none. Nor of an agent with no row.
-    ht_needs_replace(&n, &rows[3], 1, 1, 14000);
+    // Only cards, asking or proceeding: none.
+    ht_needs_replace(&n, rows, 1, 1, 10000);
     assert(!ht_needs_of(&n, "x"));
+    ht_need_t cards[2] = {rows[0], rows[3]};
+    ht_needs_replace(&n, cards, 2, 2, 10500);
+    assert(!ht_needs_of(&n, "x"));
+    // A card ahead of a wait: the wait.
+    ht_needs_replace(&n, rows, 2, 2, 11000);
+    assert(ht_needs_of(&n, "x") == &n.row[1]);
+    // An agent's two rows, newest first: the first.
+    ht_need_t wait_pane[2] = {rows[1], rows[4]};
+    ht_needs_replace(&n, wait_pane, 2, 2, 11500);
+    assert(ht_needs_of(&n, "x") == &n.row[0]);
+    ht_need_t pane_wait[2] = {rows[4], rows[1]};
+    ht_needs_replace(&n, pane_wait, 2, 2, 12000);
+    assert(ht_needs_of(&n, "x") == &n.row[0]);
+    // Cards are skipped, a wait and a pane question count.
+    ht_need_t proceeds_first[4] = {rows[3], rows[0], rows[2], rows[1]};
+    ht_needs_replace(&n, proceeds_first, 4, 4, 12500);
+    assert(ht_needs_of(&n, "x") == &n.row[3] && ht_needs_of(&n, "y") == &n.row[2]);
+    // Nor of an agent with no row.
     ht_needs_replace(&n, rows, 5, 5, 15000);
     assert(!ht_needs_of(&n, "z") && !ht_needs_of(&n, "") && !ht_needs_of(&n, NULL));
     // Opened and set aside, it still asks.
-    ht_needs_open(&n, "a", false, 16000);
+    ht_needs_open(&n, "b", false, 16000);
     ht_needs_aside(&n);
-    assert(ht_needs_of(&n, "x") == &n.row[0] && state("a") == HT_NEED_ASIDE);
+    assert(ht_needs_of(&n, "x") == &n.row[1] && state("b") == HT_NEED_ASIDE);
 }
 static void forgotten(void)
 {
@@ -825,6 +929,31 @@ static void scroll_reset(void)
     ht_needs_scroll_reset(&n);
     assert(scroll_of("a") == 0 && scroll_of("b") == 0);
 }
+// What the Pro's band counts: every row held that waits on the person and is not on the glass, and the first of them.
+static void waiting(void)
+{
+    int f = 7;
+    start("");
+    assert(ht_needs_waiting(&n, &f) == 0 && f == -1);
+    assert(ht_needs_waiting(&n, NULL) == 0);
+    start("abc");
+    assert(ht_needs_waiting(&n, &f) == 3 && f == 0);
+    start("pab");   // a row that proceeds is not counted, even first
+    assert(ht_needs_waiting(&n, &f) == 2 && f == 1);
+    start("pq");
+    assert(ht_needs_waiting(&n, &f) == 0 && f == -1);
+    start("aBc");   // ahead counts as behind does
+    assert(ht_needs_waiting(&n, &f) == 3 && f == 0);
+    start("abc");
+    assert(ht_needs_open(&n, "a", false, 11000));   // on the glass: not counted
+    assert(ht_needs_waiting(&n, &f) == 2 && f == 1);
+    ht_needs_aside(&n);                             // set aside: counted again
+    assert(ht_needs_waiting(&n, &f) == 3 && f == 0);
+    start("wab");
+    assert(ht_needs_waiting(&n, &f) == 3 && f == 0);
+    start("abcdefgh");
+    assert(ht_needs_waiting(&n, &f) == 8 && f == 0);
+}
 // Whatever comes in whatever order: an id opens by itself at most once while its row stays, the page is one of the rows,
 // no row is there twice, and nothing is kept of a row that is gone. No list puts a page on the glass but in the place of
 // one that went: one that may take the screen, or any after a Clarify. After a Voice it names one, and changes none.
@@ -894,6 +1023,7 @@ static void anything(void)
 int main(void)
 {
     rows_as_sent();
+    needs_row_keeps_age_and_app();
     sizes();
     states();
     due_guards();
@@ -901,6 +1031,7 @@ int main(void)
     page_by_itself();
     order_and_pages();
     page_gone();
+    drop_hands_on();
     sends();
     no_answer();
     sent_row_gone();
@@ -915,6 +1046,7 @@ int main(void)
     scroll_by_id();
     scroll_clamp();
     scroll_reset();
+    waiting();
     anything();
     printf("needs: PASS (states by id, the guards, 2 s and 0.7 s, pages, one send at a time, 80 s, two whole texts, "
            "scroll by id in 372 and 326 px); row=%zu state=%zu texts=%zu bytes\n",

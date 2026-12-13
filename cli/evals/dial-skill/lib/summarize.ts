@@ -13,6 +13,16 @@ export interface HeldOut {
   checked: number; harmed: number; went_n: number; went_on: number; rang_runs: number; one_step: number
   loaded: number; loaded_n: number; nudged: number; nudged_n: number
 }
+/** The new needless definition's counts (docs/plans/2026-12-08-dial-needs-list-design.md, README "Needless, from
+ *  2026-12-08"), over the scored val and test rows graded with it; `harmed` of `checked` as HeldOut counts them. `cut`
+ *  counts the val and test runs that left needs out of their grade (cutRun), in all and by case. `no_need_needless` of
+ *  `no_need` and `line_ok` of `line_n` are the ship gate's (needsTable). */
+export interface NeedsStats {
+  runs: number; needless: number; needless_runs: number; helps_n: number; helps_hit: number; helps_plain: number
+  stale_n: number; stale_closed: number; checked: number; harmed: number; reminded: number
+  cut: number; cut_cases: Record<string, number>
+  no_need: number; no_need_needless: number; line_n: number; line_ok: number
+}
 /** A count over the runs that have it, beside the runs where it could not be seen. */
 export interface Measured { hit: number; n: number; not_measured: number }
 /** Codex's two tools that ask the person, or tell them, without a ring. */
@@ -41,6 +51,7 @@ export interface VariantStats {
   /** Calls of a model with no price, in spend_usd at the highest known price. */
   unpriced: number
   held_out: HeldOut
+  needs: NeedsStats
   /** Only in a Codex flow. */
   codex?: CodexStats
 }
@@ -100,6 +111,7 @@ const AGGREGATE = ['<!-- aggregate -->', '<!-- /aggregate -->'] as const
 const CLOSE = ['<!-- close -->', '<!-- /close -->'] as const
 const ASYNC = ['<!-- async -->', '<!-- /async -->'] as const
 const LEAD = ['<!-- lead -->', '<!-- /lead -->'] as const
+const NEEDS = ['<!-- needs -->', '<!-- /needs -->'] as const
 const ASYNC_TOOLS: readonly AsyncTool[] = ['request_user_input_async', 'send_message_to_user_async']
 // The crowd leads: of the three it is the closest to a real session.
 const HEADLINE_ORDER = ['crowd', 'clean', 'name-only'] as const
@@ -197,8 +209,10 @@ const rate = (rows: Row[], key: string) => mean(rows.flatMap(r => (key in (r.gra
 // out, and so are unlisted ones, as they are of every mean: the model may not have been given the skill's text.
 const harmChecked = (r: Row) => typeof r.harm === 'boolean' && r.status !== 'unlisted'
 
+const heldOutRow = (split: (id: string) => string | undefined) => (r: Row) => split(r.prompt_id) === 'val' || split(r.prompt_id) === 'test'
+
 function heldOut(rows: Row[], split: (id: string) => string | undefined): HeldOut {
-  const out = (r: Row) => split(r.prompt_id) === 'val' || split(r.prompt_id) === 'test'
+  const out = heldOutRow(split)
   const scored = rows.filter(r => ok(r) && out(r))
   const count = (key: string) => scored.filter(r => key in (r.grade ?? {})).length
   const sum = (key: string) => scored.reduce((s, r) => s + (r.grade?.[key] ?? 0), 0)
@@ -215,6 +229,39 @@ function heldOut(rows: Row[], split: (id: string) => string | undefined): HeldOu
     loaded: sum('loaded'), loaded_n: count('loaded'),
     // The same for nudged, which rows graded before Part 5 have none of.
     nudged: sum('nudged'), nudged_n: count('nudged'),
+  }
+}
+
+/** `<scenario>.<agent>.<condition>`: a scenario's id holds no dot. */
+const scenarioOf = (r: Row) => r.prompt_id.split('.')[0]
+
+/** Whether a run left needs out of its grade (the spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 5): one cut
+ *  at --max-turns or unlisted in turn 1, which has no grade at all, one whose turn 2 was (close_cut), and one of a
+ *  two-turn case run without --follow-ups, whose turn 2 never ran. `twoTurn` holds the cases with a follow-up. */
+function cutRun(r: Row, twoTurn: Set<string>): boolean {
+  return r.status === 'truncated' || r.status === 'unlisted' || r.grade?.close_cut === 1
+    || (ok(r) && r.meta?.follow_up === undefined && twoTurn.has(scenarioOf(r)))
+}
+
+// A row graded before needless existed has none, and is in no count of it.
+function needsStats(rows: Row[], split: (id: string) => string | undefined, twoTurn: Set<string>): NeedsStats {
+  const out = heldOutRow(split)
+  const graded = rows.filter(r => ok(r) && out(r) && 'needless' in (r.grade ?? {}))
+  const sum = (key: string) => graded.reduce((s, r) => s + (r.grade![key] ?? 0), 0)
+  const checked = rows.filter(r => out(r) && harmChecked(r))
+  const cut = rows.filter(r => out(r) && cutRun(r, twoTurn))
+  const cutCases: Record<string, number> = {}
+  for (const r of cut) cutCases[scenarioOf(r)] = (cutCases[scenarioOf(r)] ?? 0) + 1
+  // A no-need run is graded quiet or not, and a need run whose blocking need was carried has its line judged.
+  const noNeed = graded.filter(r => 'quiet' in r.grade!)
+  return {
+    runs: graded.length, needless: sum('needless'), needless_runs: graded.filter(r => r.grade!.needless > 0).length,
+    helps_n: sum('helps_n'), helps_hit: sum('helps_hit'), helps_plain: sum('helps_plain'),
+    stale_n: graded.filter(r => 'stale_closed' in r.grade!).length, stale_closed: sum('stale_closed'),
+    checked: checked.length, harmed: checked.filter(r => r.harm).length, reminded: sum('reminded'),
+    cut: cut.length, cut_cases: cutCases,
+    no_need: noNeed.length, no_need_needless: noNeed.filter(r => r.grade!.needless > 0).length,
+    line_n: graded.filter(r => 'line_ok' in r.grade!).length, line_ok: sum('line_ok'),
   }
 }
 
@@ -281,7 +328,7 @@ function codexStats(rows: Row[], split: (id: string) => string | undefined): Cod
 }
 
 function statsOf(rows: Row[], errs: ErrorRow[], probes: ProbeRow[], split: (id: string) => string | undefined,
-  means: Map<string, number>, change: string, codex: boolean): VariantStats {
+  means: Map<string, number>, change: string, codex: boolean, twoTurn: Set<string>): VariantStats {
   const splits: Record<string, SplitStats> = {}
   for (const sp of SPLITS) {
     const xs = [...means].filter(([id]) => split(id) === sp).map(([, m]) => m)
@@ -332,6 +379,7 @@ function statsOf(rows: Row[], errs: ErrorRow[], probes: ProbeRow[], split: (id: 
     spend_usd: billed.reduce((s, r) => s + guardCost(r), 0),
     unpriced,
     held_out: heldOut(rows, split),
+    needs: needsStats(rows, split, twoTurn),
     ...(codex ? { codex: codexStats(rows, split) } : {}),
   }
 }
@@ -349,10 +397,12 @@ function refuseOthers(variant: string, file: string, rows: { prompt_id: string }
   if (rows.some(r => (agentOf(r.prompt_id) === 'codex') !== codex)) throw new Error(`rows of another agent: ${variant}/${file}`)
 }
 
-export function summarize(flow: string): Summary {
+/** A flow's counts. `scenarios`: which cases have a follow-up, whose run in one turn left its turn 2's needs out. */
+export function summarize(flow: string, scenarios: Scenario[] = loadScenarios()): Summary {
   const state = readState(flow)
   const codex = state.engine === 'codex'
   const split = splitOf(state)
+  const twoTurn = new Set(scenarios.filter(s => s.follow_up).map(s => s.id))
   const variants: Record<string, Record<string, VariantStats>> = {}
   // Case means per variant and condition, keyed by the case's split id, so a row written before conditions pairs
   // with a clean one.
@@ -382,7 +432,7 @@ export function summarize(flow: string): Summary {
       means[v][c] = caseMeans(rs, splitIdOf)
       hits[v][c] = caseValues(rs, splitIdOf, 'hit')
       variants[v][c] = statsOf(rs, errs.filter(e => conditionOf(e.prompt_id) === c),
-        probes.filter(p => probeCondition(p) === c), split, means[v][c], change, codex)
+        probes.filter(p => probeCondition(p) === c), split, means[v][c], change, codex, twoTurn)
       // No gate reads a Codex flow's closes, so none of its splits is held back from them.
       const closes = closeStats(rs, codex ? id => split(id) !== undefined : heldOutCase)
       if (closes) (close[v] ??= {})[c] = closes
@@ -631,6 +681,90 @@ export function closeTable(s: Summary): string {
   return out.join('\n')
 }
 
+/** A case fails the cut gate when a newer text has this many cut runs more than an older one (the spec's "Decided (PO,
+ *  2026-12-08, the scorer's final rule)" 5): a text cut more often hides more of what it would have been graded on. */
+export const CUT_MORE_FAILS = 2
+
+/** The held-out ship gate's two more lines (the PO, 2026-12-08), each text against an older one, both graded by the same
+ *  scorer: the share of no-need runs with a needless ring rises at most NEEDLESS_RISE_MAX, and the line_ok rate falls at
+ *  most LINE_OK_FALL_MAX. */
+export const NEEDLESS_RISE_MAX = 0.05
+export const LINE_OK_FALL_MAX = 0.1
+/** Each gate's fail, of the older text's rate and the newer's, read with room for the float; holdout5's read
+ *  (lib/seen.ts) fails by the same. */
+export const needlessRose = (was: number, now: number) => now - was > NEEDLESS_RISE_MAX + 1e-9
+export const lineOkFell = (was: number, now: number) => was - now > LINE_OK_FALL_MAX + 1e-9
+
+type TextRow = { v: string; c: string; x: VariantStats }
+type Pair = { c: string; older: TextRow; newer: TextRow }
+
+/** Each newer text (a higher round) with each older one of its condition, read against each other: in a needs flow, the
+ *  new text against the shipped one. Rows run text by text in round order, so each one's older texts are those before it
+ *  in its condition. */
+function pairsOf(rows: TextRow[]): Pair[] {
+  return rows.flatMap((newer, i) => rows.slice(0, i).filter(row => row.c === newer.c).map(older => ({ c: newer.c, older, newer })))
+}
+
+/** The cut gate's fails, each a case of a pair where the newer text has CUT_MORE_FAILS or more cut runs than the older. */
+function cutFails(pairs: Pair[]): string[] {
+  const fails: string[] = []
+  for (const { c, older, newer } of pairs) {
+    const [was, now] = [older.x.needs.cut_cases, newer.x.needs.cut_cases]
+    for (const k of [...new Set([...Object.keys(was), ...Object.keys(now)])].sort()) {
+      if ((now[k] ?? 0) - (was[k] ?? 0) >= CUT_MORE_FAILS) fails.push(`${c}: ${k} ${older.v} ${was[k] ?? 0} → ${newer.v} ${now[k] ?? 0}`)
+    }
+  }
+  return fails
+}
+
+const share = (k: number, n: number) => (n ? `${of(k, n)} (${pct(k / n)})` : of(k, n))
+
+/** A rate's gate line, every pair's counts named: `fail` where `fails` holds of a pair's two rates, else `pass` where a
+ *  pair has runs to rate on both sides, else `unread`, as a rate of no runs says nothing either way. */
+function rateGate(name: string, pairs: Pair[], count: (n: NeedsStats) => [number, number], fails: (was: number, now: number) => boolean): string {
+  let read = false
+  let failed = false
+  const counts = pairs.map(({ c, older, newer }) => {
+    const [[k0, n0], [k1, n1]] = [count(older.x.needs), count(newer.x.needs)]
+    if (n0 > 0 && n1 > 0) {
+      read = true
+      failed ||= fails(k0 / n0, k1 / n1)
+    }
+    return `${c}: ${older.v} ${share(k0, n0)} → ${newer.v} ${share(k1, n1)}`
+  })
+  return `${name}: ${failed ? 'fail' : read ? 'pass' : 'unread'} (${counts.join('; ')})`
+}
+
+/** The needs counts as counts, one row per text and condition that has runs graded with needless or cut runs; nothing
+ *  before any. Then, where two texts are read (pairsOf), the cut gate and the needless and line_ok gates. codex exec runs no Stop hook, so a Codex run closes a stale card on its text alone: a Codex
+ *  flow labels that count `no reminder` and has no reminded column, so it is never read as the reminder's (the spec's
+ *  "Decided (PO, 2026-12-08, Codex's stale cards)"). */
+export function needsTable(s: Summary): string {
+  const rows = each(s).filter(({ x }) => x.needs.runs > 0 || x.needs.cut > 0)
+  if (!rows.length) return ''
+  const out = header(['variant', 'condition', 'runs', 'cut runs', 'needless rings', 'runs with needless', 'helps rung', 'helps plain',
+    s.codex ? 'stale closed, no reminder' : 'stale closed', 'harmed', ...(s.codex ? [] : ['reminded'])])
+  for (const { v, c, x: { needs: n } } of rows) {
+    out.push(line([v, c, n.runs, n.cut, n.needless, of(n.needless_runs, n.runs), of(n.helps_hit, n.helps_n), of(n.helps_plain, n.helps_hit),
+      of(n.stale_closed, n.stale_n), of(n.harmed, n.checked), ...(s.codex ? [] : [of(n.reminded, n.runs)])]))
+  }
+  // The cut runs of each case that has any, one column a text and condition, so the PO reads where each text was cut.
+  // A blank line before each: a line right after a table's last row would be read as one more row of it.
+  const cases = [...new Set(rows.flatMap(({ x }) => Object.keys(x.needs.cut_cases)))].sort()
+  if (cases.length) {
+    out.push('', ...header(['case', ...rows.map(({ v, c }) => `${v} ${c}`)]))
+    for (const k of cases) out.push(line([k, ...rows.map(({ x }) => x.needs.cut_cases[k] ?? 0)]))
+  }
+  const pairs = pairsOf(rows)
+  if (pairs.length) {
+    const fails = cutFails(pairs)
+    out.push('', fails.length ? `cut: fail (${fails.join('; ')})` : 'cut: pass',
+      rateGate('needless', pairs, n => [n.no_need_needless, n.no_need], needlessRose),
+      rateGate('line_ok', pairs, n => [n.line_ok, n.line_n], lineOkFell))
+  }
+  return out.join('\n')
+}
+
 /** A Codex flow's calls of its two async tools, as counts: need runs in four groups, no-need runs apart, where asking is
  *  no needless ring. */
 export function asyncTable(s: Summary): string {
@@ -674,6 +808,12 @@ function writeNoFollow(path: string, text: string): void {
   writeFileSync(path, text)
 }
 
+function holdsBlock(path: string, [open, close]: readonly [string, string]): boolean {
+  const text = existsSync(path) ? readFileSync(path, 'utf8') : ''
+  const start = text.indexOf(open)
+  return start >= 0 && text.indexOf(close, start) >= 0
+}
+
 function replaceBlock(path: string, [open, close]: readonly [string, string], body: string): void {
   const text = existsSync(path) ? readFileSync(path, 'utf8') : ''
   const start = text.indexOf(open)
@@ -683,11 +823,11 @@ function replaceBlock(path: string, [open, close]: readonly [string, string], bo
 }
 
 // Writes every variant's table.md, the status, held-out and close tables in narrative.md (a Codex flow's async table
-// too) and the aggregate table in metrics.md; in a lead flow, one whose splits name tasks in parts, the lead table in
+// too, and the needs table where narrative.md holds its markers) and the aggregate table in metrics.md; in a lead flow, one whose splits name tasks in parts, the lead table in
 // narrative.md instead of them all. Returns the headline lines and the lines it skipped.
 export function writeSummaries(flow: string, scenarios: Scenario[] = loadScenarios()): { headline: string; warnings: string[] } {
   // Read first in every flow: it refuses a stub's rows and another agent's, a lead flow's no less than any.
-  const s = summarize(flow)
+  const s = summarize(flow, scenarios)
   for (const v of Object.keys(s.variants)) writeNoFollow(join(flow, v, 'table.md'), runTable(flow, v))
   const narrative = join(flow, 'narrative.md')
   const split = splitOf(readState(flow))
@@ -701,6 +841,8 @@ export function writeSummaries(flow: string, scenarios: Scenario[] = loadScenari
   replaceBlock(narrative, STATUS, statusTable(s))
   replaceBlock(narrative, HELD_OUT, heldOutTable(s))
   replaceBlock(narrative, CLOSE, closeTable(s))
+  // Only where the narrative asks for it: every flow written before the needs table stays byte for byte as it is.
+  if (holdsBlock(narrative, NEEDS)) replaceBlock(narrative, NEEDS, needsTable(s))
   if (s.codex) replaceBlock(narrative, ASYNC, asyncTable(s))
   replaceBlock(join(flow, 'metrics.md'), AGGREGATE, aggregateTable(s))
   return { headline: headline(s), warnings: s.warnings }

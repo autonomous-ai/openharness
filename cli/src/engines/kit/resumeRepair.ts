@@ -6,7 +6,7 @@
  * core owns final publication and Watcher ordering. The dated inline compatibility entry alone publishes here.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, fsync, lstatSync, openSync, read, realpathSync, renameSync, write, type Stats } from 'node:fs'
+import { closeSync, constants, fstatSync, fsync, lstatSync, openSync, read, realpathSync, renameSync, write, type BigIntStats } from 'node:fs'
 import { join, relative } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import type { ResumeRepairContract } from '../facets/launch.js'
@@ -120,9 +120,9 @@ const READ_BYTES = 1024 * 1024
 const changedDuring = (contract: ResumeRepairContract) =>
   new ResumePreparationError('changed_during', `${contract.names.record} changed during resume preparation; retry after its writer stops`)
 
-function sameFile(a: Stats, b: Stats): boolean {
+function sameFile(a: BigIntStats, b: BigIntStats): boolean {
   return b.isFile() && a.ino === b.ino && a.dev === b.dev && a.size === b.size
-    && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs
+    && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
 }
 
 const readAt = (fd: number, buffer: Buffer, length: number, position: number) => new Promise<number>((resolve, reject) => {
@@ -235,13 +235,13 @@ export function locateRepairHistory(contract: ResumeRepairContract, sessionId: s
   let file = transcriptPath && !windowsShape(transcriptPath, platform) ? transcriptPath : byId()
   // A missing history still follows the engine's existing resume/fresh fallback.
   if (!file) return null
-  let before: ReturnType<typeof lstatSync>
-  try { before = lstatSync(file) } catch (error) {
+  let before: BigIntStats
+  try { before = lstatSync(file, { bigint: true }) } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     // The registry may still point at a history that was moved; the engine resolves the session by id.
     file = byId()
     if (!file) return null
-    before = lstatSync(file)
+    before = lstatSync(file, { bigint: true })
   }
   const real = realpathSync(file)
   const inside = sessionRoots.some((sessions) => {
@@ -250,7 +250,7 @@ export function locateRepairHistory(contract: ResumeRepairContract, sessionId: s
     return staysInside(relative(root, real))
   })
   if (!before.isFile() || before.isSymbolicLink() || !inside
-    || (typeof process.getuid === 'function' && before.uid !== process.getuid())) {
+    || (typeof process.getuid === 'function' && before.uid !== BigInt(process.getuid()))) {
     throw new ResumePreparationError('not_owned_file', `${contract.names.record} is outside the session profile or is not an owned regular file`)
   }
   return { file, before }
@@ -271,11 +271,12 @@ export async function repairHistory(contract: ResumeRepairContract, sessionId: s
   const input = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const unchanged = () => {
-      if (!sameFile(before, fstatSync(input)) || !sameFile(before, lstatSync(file!))) throw changedDuring(contract)
-      if (stage && !sameRepairFile(stage.original, repairFile(fstatSync(input, { bigint: true })))) throw changedDuring(contract)
+      const held = fstatSync(input, { bigint: true })
+      if (!sameFile(before, held) || !sameFile(before, lstatSync(file!, { bigint: true }))) throw changedDuring(contract)
+      if (stage && !sameRepairFile(stage.original, repairFile(held))) throw changedDuring(contract)
     }
     unchanged()
-    const inspected = await scanHistory(contract, input, before.size, sessionId, limits, step)
+    const inspected = await scanHistory(contract, input, Number(before.size), sessionId, limits, step)
     unchanged()
     if (inspected.partialTail) console.log(`[resume] ${contract.names.record} ended in a partial line; kept as is`)
     if (!inspected.repairedItems) return { repairedItems: 0 }
@@ -294,7 +295,7 @@ export async function repairHistory(contract: ResumeRepairContract, sessionId: s
       createdOutput = true
       // Re-read into private files only after every record has validated. The digest proves the
       // backup and repaired output came from the exact bytes inspected, even across chunk reads.
-      const copied = await scanHistory(contract, input, before.size, sessionId, limits, step, copies(contract, backup, output))
+      const copied = await scanHistory(contract, input, Number(before.size), sessionId, limits, step, copies(contract, backup, output))
       if (copied.digest !== inspected.digest) throw changedDuring(contract)
       await flush(backup)
       await flush(output)

@@ -51,21 +51,27 @@ describe('shared tabs\' pure helpers', () => {
     for (const bad of [null, { sharedTabId: 'tab-1', ownerMachineId: 'm' }, { sharedTabId: TAB }]) expect(shareOf(bad)).toBeNull()
   })
 
-  it('composes the next roster: one entry each, members\' harnesses only while members, a leader only while listed', () => {
+  it('composes the next roster: one entry each, members\' harnesses only while members', () => {
     const next = compose(base, { members: [...base.members, base.members[0]], invites: [{ email: 'C@z.io', expiresAt: 'x' }, { email: 'c@z.io', expiresAt: 'y' }],
-      others: [h('u-bob', 'm-bob', 'api', bob), h('u-bob', 'm-bob', 'api', bob), h('u-carol', 'm-carol', 'web', carol), h('u-alice', 'm-alice', 'sneak', alice)],
-      leader: { machineId: 'm-bob', agentId: 'api' } })
+      others: [h('u-bob', 'm-bob', 'api', bob), h('u-bob', 'm-bob', 'api', bob), h('u-carol', 'm-carol', 'web', carol), h('u-alice', 'm-alice', 'sneak', alice)] })
     expect(next.members).toHaveLength(1)
     expect(next.invites).toEqual([{ email: 'C@z.io', expiresAt: 'x' }])
     expect(next.harnesses.map((x) => x.agentId)).toEqual(['lead', 'api'])
-    expect(next.leader).toEqual({ machineId: 'm-bob', agentId: 'api' })
-    expect(compose(next, { members: [] })).toMatchObject({ leader: null, members: [] })
+    expect(compose(next, { members: [] })).toMatchObject({ members: [], harnesses: [base.harnesses[0]] })
     expect(compose(base, { own: Array.from({ length: 40 }, (_, i) => h('u-alice', 'm-alice', `a${i}`, alice)) }).harnesses).toHaveLength(ROSTER_LIMITS.harnesses)
     // How many it cut, for the owner to be told (sharedTabs.ts `change`).
     expect(composeCut(base, { own: Array.from({ length: 40 }, (_, i) => h('u-alice', 'm-alice', `a${i}`, alice)) }).cut).toBe(40 + 1 - ROSTER_LIMITS.harnesses)
     expect(composeCut(base, {})).toEqual({ roster: compose(base, {}), cut: 0 })
     expect(sameRoster(base, { ...base, version: 9 })).toBe(true)
     expect(sameRoster(base, { ...base, name: 'other' })).toBe(false)
+  })
+
+  it('composes the next roster with no leader, whatever the last one named (#5165)', () => {
+    // An older owner's computer signed a leader the roster lists: this one's next roster names none, and so says something
+    // new, which it signs once.
+    const older: Roster = { ...base, leader: { machineId: 'm-bob', agentId: 'api' } }
+    expect(compose(older, {}).leader).toBeNull()
+    expect(sameRoster(older, compose(older, {}))).toBe(false)
   })
 
   it('keeps members by account and invitations by address, whatever order the backend lists them in', () => {

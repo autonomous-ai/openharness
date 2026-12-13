@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LessonStore, NO_GIT_NOTE, renderNote, renderSkill, type LessonRecord } from './store.js'
 import type { Lesson, Signal } from './types.js'
+import { removeRootSync } from '../../../../cli/src/testing/removeRoot.js'
 
 let dir: string
 let root: string
@@ -40,7 +41,7 @@ beforeEach(() => {
   clock = Date.UTC(2026, 9, 3, 15, 2)
   ids = []
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => removeRootSync(dir))
 
 let counter = 0
 const store = (opts: { git?: string | null; newId?: (() => string) | null } = {}) => new LessonStore({

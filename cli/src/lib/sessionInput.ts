@@ -66,11 +66,12 @@ const OPENCLAW_SUBMIT_VERIFY_MS = 10_000
 // OpenClaw puts a message it refused back into its input box (Gateway not connected, history not loaded, a run going)
 // and sends nothing until its pane can. Two Enters on a pane that could not send gave a first task up with a log line
 // only (reproduced on a cold Gateway, 2026-11-19): a message waits for such a pane, untyped, up to this long, and once
-// typed, its windows on one are not counted, up to this long from the paste.
-const OPENCLAW_NOT_READY_MAX_MS = 180_000
-/** How often a message waiting for its OpenClaw pane to be able to send reads it again: one capture a second, typed
- *  within a second of the `/session` that lets the pane send. */
-const OPENCLAW_PANE_RETRY_MS = 1_000
+// typed, its windows on one are not counted, up to this long from the paste. A delivery waits as long for a person's draft
+// to leave its box ([BOX_NOT_EMPTY]), the Device's too (core/deviceInput.ts).
+export const PANE_WAIT_MAX_MS = 180_000
+/** How often a message waiting for its pane reads it again: one capture a second, typed within a second of the `/session`
+ *  that lets an OpenClaw pane send, or of the person sending or clearing their draft. */
+const PANE_RETRY_MS = 1_000
 /**
  * Why a message was not typed into an OpenClaw pane, nothing written: the pane could not send it (core/input.ts). Typed,
  * it would be refused back into the input box, where nothing sends it: the binding pass types `/session` only into an
@@ -78,9 +79,20 @@ const OPENCLAW_PANE_RETRY_MS = 1_000
  */
 export const OPENCLAW_NOT_READY = 'openclaw_not_ready'
 /**
+ * Why a delivery was not typed, nothing written: the box holds text, a person's draft it would be typed into and sent with
+ * (#4843), or the pane could not be read (core/input.ts). It waits here for an empty box, up to PANE_WAIT_MAX_MS.
+ */
+export const BOX_NOT_EMPTY = 'box_not_empty'
+/**
+ * Why a delivery is settled `unknown` once typed: into a running turn of an engine that takes typing mid-turn, which holds
+ * it as that turn's follow-up, so no turn of its own comes to say `started` (#4836). It is taken (core/deliveries.ts).
+ */
+export const TYPED_MID_TURN = 'typed_mid_turn'
+/**
  * Why a message waiting for its OpenClaw pane was not typed, nothing written: the agent's first task goes first
  * ([InputState.firstTaskAhead]), and its hand-over is typed behind the write this message holds. It waits in the queue
- * behind the task instead.
+ * behind the task instead. A delivery waiting for a draft to leave the box gives way so to a turn begun meanwhile, on an
+ * engine typed into between turns only ([injectWhenLeased]).
  */
 const GAVE_WAY = 'gave_way'
 const CURSOR_TURN_SETTLE_MS = 750
@@ -142,6 +154,9 @@ interface HeldInput {
   receipt?: MessageReceipt
   bytes: number
   cancelled: boolean
+  /** A write waiting behind another one ([scheduleWrite]), not a move or a cancel: a delivery's is on its way
+   *  ([deliveryOnItsWay]). */
+  write?: true
 }
 
 /** Burst profiling found discarded splice results on every consumed ticket. Preserve order without that allocation. */
@@ -166,14 +181,20 @@ interface InputState {
   awaitingContent: string | null
   /** When the message awaiting confirmation was pasted. */
   pastedAt: number
+  /** The prompt of the turn that started last, which Cursor leaves on its "→" line ([cursorComposerEchoes]): null until a
+   *  turn starts or the transcript is read for it ([clearLastPromptEcho]), empty when that read found none. */
+  lastPrompt: string | null
   /** The agent's first task is the controller's, from when it is expected until a turn takes it ([firstTaskEnded]): it
    *  is never given up here ([firstTaskWaiting]). */
   firstTask: boolean
-  /** A message waits for its OpenClaw pane to be able to send ([OPENCLAW_NOT_READY]): nothing of it is typed but while the
-   *  pane is read again ([pasting]). */
+  /** A message waits for its OpenClaw pane to be able to send ([OPENCLAW_NOT_READY]), or a delivery for an empty box
+   *  ([BOX_NOT_EMPTY]): nothing of it is typed but while the pane is read again ([pasting]). */
   paneWait: boolean
   /** That message is being written while its pane is read again: it is typed if the pane can send it. */
   pasting: boolean
+  /** The person was told a delivery waited out their draft ([BOX_NOT_EMPTY]): told once, until a turn starts or a delivery is
+   *  typed, however many deliveries that draft holds (an agent browser's notice is tried three times). */
+  draftTold: boolean
   /** The message awaiting confirmation is a first task an earlier daemon typed ([adoptTypedFirstTask]): this one never
    *  pasted it, and the box may hold the person's draft, so it gets an Enter only on a box read to hold it. */
   adopted: boolean
@@ -223,8 +244,10 @@ export interface SessionInputDeps {
   onDelivery?: (event: SessionInputDelivery) => void
   getSession: (sessionId: string) => RegisteredSession | undefined
   validateRuntime: (session: RegisteredSession) => Promise<boolean>
-  /** Boolean is retained for direct controller tests and legacy embedders. Production returns dispatch evidence. */
-  inject: (terminalTarget: string, content: string) => Promise<boolean | TerminalActionResult>
+  /** Boolean is retained for direct controller tests and legacy embedders. Production returns dispatch evidence. A
+   *  [delivery] that is not Agent Messages' is typed only into an empty box, else refused, nothing written ([BOX_NOT_EMPTY]);
+   *  a person's message into the box as it stands. */
+  inject: (terminalTarget: string, content: string, delivery?: true) => Promise<boolean | TerminalActionResult>
   /** Host serializes the preflight and paste with other terminal writers. */
   injectTeam?: (terminalTarget: string, content: string, deliveryId: string) => Promise<boolean | TerminalActionResult>
   /** A command of the engine's own and its Enter, typed as `inject` types a message but into an empty box, whether or not
@@ -232,6 +255,8 @@ export interface SessionInputDeps {
   injectCommand?: (terminalTarget: string, line: string) => Promise<boolean | TerminalActionResult>
   sendKey: (terminalTarget: string, key: string) => Promise<boolean | TerminalActionResult>
   capture?: (terminalTarget: string) => Promise<string | null>
+  /** The user's prompt of [session]'s last turn, from its transcript (core/transcripts/lastTurn.ts): null when none is read. */
+  readLastPrompt?: (session: RegisteredSession) => Promise<string | null>
   onError: (sessionId: string, message: string) => void
   /**
    * A message was accepted by the pane. Not every engine needs this — most announce the turn
@@ -285,6 +310,12 @@ function paneNotReady(delivery: boolean | TerminalActionResult): boolean {
     && delivery.reason === OPENCLAW_NOT_READY
 }
 
+/** A delivery's write its box held back, nothing written: a person's draft was in it ([BOX_NOT_EMPTY]). */
+function boxNotEmpty(delivery: boolean | TerminalActionResult): boolean {
+  return typeof delivery !== 'boolean' && delivery.state === 'failed' && delivery.dispatch === 'not_started'
+    && delivery.reason === BOX_NOT_EMPTY
+}
+
 /** A write that waited for its pane and gave way to the agent's first task, nothing written ([GAVE_WAY]). */
 function gaveWay(delivery: boolean | TerminalActionResult): boolean {
   return typeof delivery !== 'boolean' && delivery.state === 'failed' && delivery.reason === GAVE_WAY
@@ -302,6 +333,16 @@ function waitingUntyped(state: InputState): boolean {
  */
 function heldBehindFirstTask(state: InputState): boolean {
   return state.firstTaskAhead && !state.queue[0]?.first
+}
+
+/**
+ * Whether a delivery is on its way into the pane: its write waiting behind another, under way, or typed and awaiting the
+ * turn that settles it. The pane follows one delivery at a time ([InputState.deliveryId]): a second typed meanwhile would
+ * take the first's place, and the first would never be settled.
+ */
+function deliveryOnItsWay(state: InputState): boolean {
+  return state.deliveryId !== undefined || state.dispatching === true
+    || state.held.some(item => item.write && item.deliveryId !== undefined && !item.cancelled)
 }
 
 function fingerprint(content: string): string {
@@ -329,7 +370,9 @@ export class SessionInputController {
    * An engine whose own TUI queues a message typed while a turn is running, and runs it when the turn ends,
    * says so in its submission policy (`typesWhileBusy`: Claude Code and Codex). For those the daemon types
    * immediately — the follow-up appears in the pane the moment it is spoken, and the TUI's queue is the one
-   * the user can see and edit. Every other engine gets this file's FIFO, pasted only once the pane is idle.
+   * the user can see and edit. A delivery (`harness send`) goes at once too, waiting only for another delivery
+   * on its way ([deliveryOnItsWay]): held for the turn, builders' messages sat queued for many minutes (#4836).
+   * Every other engine gets this file's FIFO, pasted only once the pane is idle.
    */
   private typesWhileBusy(engine: string): boolean {
     return this.deps.submission.policy(engine)?.typesWhileBusy === true
@@ -494,13 +537,16 @@ export class SessionInputController {
    * it twice. Found end to end: a message sent as a resume was confirmed was refused 140 ms later and
    * lost, and a real engine takes seconds to confirm.
    *
-   * An OpenClaw pane that cannot send the message yet ([OPENCLAW_NOT_READY]) is waited for the same way, up to
-   * OPENCLAW_NOT_READY_MAX_MS, and for a first task as long as it waits ([firstTaskEnded]): the binding pass bounds
-   * that. It is not read again while a command of the pane's own is typed (`typeCommand`), which the message would run
-   * into in the box, nor while a first task an earlier daemon typed awaits its turn ([adoptTypedFirstTask]), which it would
-   * go ahead of once that task's Enter empties the box. A message typed once already and cleared ([clearRefused]) counts
-   * that wait from [firstPaste]. While the agent's first task goes first ([InputState.firstTaskAhead]), a message waiting
-   * for its pane gives way ([GAVE_WAY]): the task's write is chained behind this one, so waiting here would hold it.
+   * An OpenClaw pane that cannot send the message yet ([OPENCLAW_NOT_READY]), and a box holding a person's draft a
+   * delivery would be typed into ([BOX_NOT_EMPTY]), are waited for the same way, up to PANE_WAIT_MAX_MS, and for a first
+   * task as long as it waits ([firstTaskEnded]): the binding pass bounds that. It is not read again while a command of
+   * the pane's own is typed (`typeCommand`), which the message would run into in the box, nor while a first task an
+   * earlier daemon typed awaits its turn ([adoptTypedFirstTask]), which it would go ahead of once that task's Enter empties
+   * the box. A message typed once already and cleared ([clearRefused]) counts that wait from [firstPaste]. While the
+   * agent's first task goes first ([InputState.firstTaskAhead]), a message waiting for its pane gives way ([GAVE_WAY]): the
+   * task's write is chained behind this one, so waiting here would hold it. So does a delivery waiting for a draft to leave
+   * the box of an engine typed into [betweenTurns] only, once a turn begins: the person sent their draft, and the delivery
+   * goes back to the queue, typed when that turn ends rather than into it.
    */
   private async injectWhenLeased(
     state: InputState,
@@ -508,6 +554,7 @@ export class SessionInputController {
     current: () => boolean,
     held: () => boolean,
     firstPaste?: number,
+    betweenTurns = false,
   ): Promise<boolean | TerminalActionResult> {
     const now = this.deps.now ?? Date.now
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -519,18 +566,20 @@ export class SessionInputController {
     let notReadySince = firstPaste
     try {
       for (;;) {
-        const notReady = paneNotReady(delivery)
+        const notReady = paneNotReady(delivery) || boxNotEmpty(delivery)
         if (notReady) {
           notReadySince ??= now()
-          if (!state.firstTask && now() - notReadySince >= OPENCLAW_NOT_READY_MAX_MS) break
+          if (!state.firstTask && now() - notReadySince >= PANE_WAIT_MAX_MS) break
           // Said from its first not-ready answer until it is typed or given up, each read of the pane included: the binding
           // pass reads it once a pass, and a read caught between two said it no more.
           state.paneWait = true
         } else if (!leaseRefused(delivery) || now() >= deadline) break
-        await sleep(notReady ? OPENCLAW_PANE_RETRY_MS : LEASE_RETRY_MS)
+        await sleep(notReady ? PANE_RETRY_MS : LEASE_RETRY_MS)
         if (held()) return refused()
         if (!current()) break
-        if (notReady && state.firstTaskAhead) return { state: 'failed', dispatch: 'not_started', reason: GAVE_WAY }
+        if (notReady && (state.firstTaskAhead || (betweenTurns && state.turnOpen && boxNotEmpty(delivery)))) {
+          return { state: 'failed', dispatch: 'not_started', reason: GAVE_WAY }
+        }
         if (notReady && (state.controlLocked || state.awaitingFingerprint !== null)) continue
         state.pasting = true
         try { delivery = await write() } finally { state.pasting = false }
@@ -549,9 +598,11 @@ export class SessionInputController {
         awaitingFingerprint: null,
         awaitingContent: null,
         pastedAt: 0,
+        lastPrompt: null,
         firstTask: false,
         paneWait: false,
         pasting: false,
+        draftTold: false,
         adopted: false,
         cleared: false,
         clearing: false,
@@ -614,7 +665,8 @@ export class SessionInputController {
     this.deps.onWaitChanged?.(sessionId)
   }
 
-  /** Revoke queued work only; a paste already in progress cannot be recalled. */
+  /** Revoke queued work only, and a write waiting for its pane, typed nowhere ([waitingUntyped]); a paste already in
+   *  progress cannot be recalled. */
   cancelDelivery(deliveryId: string): boolean {
     for (const [sessionId, state] of this.states) {
       const held = state.held.findIndex((item) => item.deliveryId === deliveryId && !item.cancelled)
@@ -630,7 +682,10 @@ export class SessionInputController {
         this.delivery(sessionId, deliveryId, 'rejected', 'cancelled')
         return true
       }
-      if (state.deliveryId === deliveryId && !state.writing && !state.awaitingFingerprint && !state.deliveryFingerprint) {
+      // Waiting for a person's draft to leave the box, or for an OpenClaw pane, it holds the write chain up to minutes:
+      // taken back, its wait ends at its next read, which types nothing ([injectWhenLeased] `current`).
+      if (state.deliveryId === deliveryId && !state.deliveryFingerprint
+        && (waitingUntyped(state) || (!state.writing && !state.awaitingFingerprint))) {
         state.cancelled = true
         this.finishDelivery(sessionId, state, 'rejected', 'cancelled')
         return true
@@ -690,8 +745,10 @@ export class SessionInputController {
       return Promise.resolve()
     }
     this.dropExpired(sessionId, state)
+    // A delivery waits for another on its way, whatever the engine: the pane follows one at a time. An engine that takes
+    // typing mid-turn takes a delivery then as it takes a person's message (#4836); every other waits for an idle pane.
     if (state.controlLocked || state.firstTaskAhead
-      || (deliveryId && (state.deliveryId || state.dispatching || state.awaitingFingerprint || state.turnOpen || state.settling))
+      || (deliveryId && deliveryOnItsWay(state))
       || (!this.typesWhileBusy(session.engine) && (state.turnOpen || state.awaitingFingerprint || state.settling))) {
       console.log(`[inject] ${sid(sessionId)} queued · engine=${session.engine} · depth=${state.queue.length + 1}`)
       this.enqueue(sessionId, state, content, deliveryId, said)
@@ -721,7 +778,7 @@ export class SessionInputController {
     const state = this.state(sessionId)
     let pending: HeldInput | undefined
     if (state.writes) {
-      pending = { deliveryId, receipt, bytes: Buffer.byteLength(content, 'utf8'), cancelled: false }
+      pending = { deliveryId, receipt, bytes: Buffer.byteLength(content, 'utf8'), cancelled: false, write: true }
       state.held.push(pending)
     }
     const write = (): Promise<void> => {
@@ -874,6 +931,8 @@ export class SessionInputController {
     state.settleTimer = null
     state.settling = false
     state.turnOpen = true
+    state.draftTold = false
+    state.lastPrompt = userMessage
     // The row keeps a typed first task until a turn takes it (lib/registry.ts `firstTaskTyped`): this is that turn when it is
     // the task's text. Another's, a message ahead of it say, takes nothing.
     if (state.firstTask && state.firstTaskFingerprint === turnKey(userMessage)) {
@@ -918,16 +977,16 @@ export class SessionInputController {
   /**
    * Remove Cursor's leftover copy of a just-submitted prompt from its composer.
    *
-   * Guarded by a pane read on purpose: it only sends the clear when the composer still holds the exact
-   * text we submitted. A blind C-u here would delete a follow-up the user had already started typing in
-   * the terminal during the turn — a small window, but their keystrokes, not ours.
+   * Guarded by a pane read on purpose: it only sends the clear when the composer holds the exact text we
+   * submitted and nothing else. A C-u over more would delete a follow-up the user had already started typing
+   * in the terminal during the turn, onto the echo or in its place: their keystrokes, not ours (#4850).
    */
   private async clearCursorEcho(sessionId: string, userMessage: string): Promise<void> {
     const session = this.controlSession(sessionId)
     if (session?.engine !== 'cursor' || !this.deps.capture) return
     try {
       const capture = await this.deps.capture(session.agentId)
-      if (!capture || !cursorComposerContains(capture, userMessage)) return
+      if (!capture || !cursorComposerEchoes(capture, userMessage)) return
       await this.deps.sendKey(session.agentId, 'C-u')
       console.log(`[inject] ${sid(sessionId)} cleared the echoed prompt from the Cursor composer`)
     } catch {
@@ -1072,6 +1131,25 @@ export class SessionInputController {
     this.states.delete(sessionId)
   }
 
+  /** Cursor leaves the previous prompt on its "→" line after the turn, and a message typed onto it went as one run-on
+   *  prompt with it (the adapter logged a turn starting with the previous message's text). Only that echo is cleared:
+   *  never a person's draft, which a blind C-u wiped with it (#4843, #4850). After a restart no turn has started here, and
+   *  the echo left on the line was typed onto, or held a delivery as a draft until it was refused (#4857): the prompt is
+   *  the transcript's last, read once. With none read, nothing on the line can be told from a draft, so nothing is cleared.
+   *  [current]: whether the write still stands, as its caller checks it after this. */
+  private async clearLastPromptEcho(session: RegisteredSession, state: InputState, current: () => boolean): Promise<void> {
+    if (state.lastPrompt === null && this.deps.readLastPrompt) {
+      const read = await this.deps.readLastPrompt(session).catch(() => null)
+      // A turn that started during the read has the newer prompt.
+      if (state.lastPrompt === null) state.lastPrompt = read ?? ''
+    }
+    const capture = state.lastPrompt && current() ? await this.deps.capture?.(session.agentId) : null
+    // The read can take seconds (core/engines/readers.ts), the capture a moment: no key goes to an agent closed or refused
+    // by a move meanwhile.
+    if (!capture || !current() || this.deps.moveGate?.refused(session.agentId)) return
+    if (cursorComposerEchoes(capture, state.lastPrompt ?? '')) await this.deps.sendKey(session.agentId, 'C-u')
+  }
+
   /** Preserve the established injection path for every caller that opts out of receipts. */
   private async injectLegacy(sessionId: string, session: RegisteredSession, content: string, receipt?: MessageReceipt, firstPaste?: number): Promise<void> {
     const state = this.state(sessionId)
@@ -1092,21 +1170,9 @@ export class SessionInputController {
     }
     if (this.refuseHeldMessage(sessionId, undefined, receipt)) return
     if (session.engine === 'cursor') {
-      // Cursor leaves the previous prompt sitting in its composer after the turn completes — the text is
-      // still on the "→" line long after the answer and its recap have arrived. sendToTmux() types into
-      // whatever is already there, so the next message is APPENDED to the last one and the pair is
-      // submitted as a single run-on prompt:
-      //   "…đầu tư dài hạn" + "Có nên mua thêm eth không…"
-      // The agent then answers a question nobody asked, and the device shows a recap for it.
-      //
-      // The adapter already NOTICED this — onTurnStarted logs "observed a different terminal prompt while
-      // awaiting submit" when the fingerprint of the started turn does not match what we sent — but it
-      // only warned and carried on. Clear the line first so the composer is ours alone.
-      //
-      // C-u (kill-to-start-of-line) is a no-op on an empty composer, so this costs nothing in the normal
-      // case. It does discard a draft a human was typing in the terminal — but pasting into that draft
-      // would corrupt it into a run-on prompt anyway, which is worse and harder to notice.
-      await this.deps.sendKey(session.agentId, 'C-u')
+      // A person's message from the app is never held for a draft, but clears only the last prompt's echo, as a delivery
+      // does: a blind C-u wiped a draft typed in the terminal (#4850). With a draft there, the message is typed after it.
+      await this.clearLastPromptEcho(session, state, current)
       if (!current()) { gone(); return }
     }
     const waitingForEngine = this.engineReady(sessionId, session, false)
@@ -1232,27 +1298,21 @@ export class SessionInputController {
       }
       if (session.engine === 'cursor' && !deliveryId.startsWith('team:')) {
         if (this.deps.moveGate?.refused(session.agentId)) { this.finishDelivery(sessionId, state, 'rejected', 'held'); receipt?.('held'); return }
-        // Cursor leaves the previous prompt sitting in its composer after the turn completes — the text is
-        // still on the "→" line long after the answer and its recap have arrived. sendToTmux() types into
-        // whatever is already there, so the next message is APPENDED to the last one and the pair is
-        // submitted as a single run-on prompt:
-        //   "…đầu tư dài hạn" + "Có nên mua thêm eth không…"
-        // The agent then answers a question nobody asked, and the device shows a recap for it.
-        //
-        // The adapter already NOTICED this — onTurnStarted logs "observed a different terminal prompt while
-        // awaiting submit" when the fingerprint of the started turn does not match what we sent — but it
-        // only warned and carried on. Clear the line first so the composer is ours alone.
-        //
-        // C-u (kill-to-start-of-line) is a no-op on an empty composer, so this costs nothing in the normal
-        // case. It does discard a draft a human was typing in the terminal — but pasting into that draft
-        // would corrupt it into a run-on prompt anyway, which is worse and harder to notice.
-        await this.deps.sendKey(session.agentId, 'C-u')
+        // A delivery waits for an empty box, so the last prompt's echo alone is cleared (#4843).
+        await this.clearLastPromptEcho(session, state, () => !state.cancelled && this.states.get(sessionId) === state)
       }
       if (state.cancelled || this.states.get(sessionId) !== state) return
+      // Typed into a turn already running, an engine that takes typing mid-turn holds it as that turn's follow-up (#4836).
+      // A turn that ends during the paste leaves it typed into an idle pane, and one that starts during it is read from
+      // [observedStart]: either way its own turn settles it. A start seen during an earlier write belongs to no delivery.
+      const intoRunningTurn = this.typesWhileBusy(session.engine) && state.turnOpen
+      state.observedStart = undefined
       state.writing = true
-      const delivery = await this.injectWhenLeased(state, () => (deliveryId.startsWith('team:') && this.deps.injectTeam
-        ? this.deps.injectTeam(session.agentId, content, deliveryId) : this.deps.inject(session.agentId, content)),
-      () => !state.cancelled && this.states.get(sessionId) === state, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste)
+      const delivery = await this.injectWhenLeased(state, !deliveryId.startsWith('team:')
+        ? () => this.deps.inject(session.agentId, content, true)
+        : () => this.deps.injectTeam ? this.deps.injectTeam(session.agentId, content, deliveryId) : this.deps.inject(session.agentId, content),
+      () => !state.cancelled && this.states.get(sessionId) === state, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste,
+      !this.typesWhileBusy(session.engine))
       state.writing = false
       if (state.cancelled || this.states.get(sessionId) !== state) return
       if (gaveWay(delivery)) {
@@ -1284,6 +1344,13 @@ export class SessionInputController {
         if (!deliveryId.startsWith('team:')) this.deps.onError(sessionId, messageHoldText(session.engine, held))
         return
       }
+      if (boxNotEmpty(delivery)) {
+        console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · a draft stayed in its box for ${PANE_WAIT_MAX_MS / 1000} s`)
+        this.finishDelivery(sessionId, state, 'rejected', 'draft_open')
+        if (!state.draftTold) this.deps.onError(sessionId, 'A message was not typed: your draft stayed in the prompt.')
+        state.draftTold = true
+        return
+      }
       if (paneNotReady(delivery)) {
         this.finishDelivery(sessionId, state, 'rejected', 'not_submitted')
         this.paneNeverReady(sessionId, session)
@@ -1299,6 +1366,22 @@ export class SessionInputController {
         return
       }
       console.log(`[inject] ${sid(sessionId)} paste ok · engine=${session.engine} · target=${session.agentId} · len=${content.length}`)
+      state.draftTold = false
+      if (intoRunningTurn && state.turnOpen && state.observedStart === undefined && (typeof delivery === 'boolean' || delivery.state === 'succeeded')) {
+        // The same turn ran from before the paste to after it: the engine holds the message as its follow-up, as a person's
+        // typed mid-turn is settled `taken`. No turn of its own may come to say so (Codex steers the running turn), so it
+        // is settled now, nothing awaits it, no Enter is pressed again, and the next delivery goes at once. Written, and
+        // `unknown`, never `started`, which says the turn running is its own: a quiet line (an agent browser's ready,
+        // Hachi's wake) said so made that turn, the person's, end with no recap and no notification (core/deliveries.ts).
+        state.dispatching = false
+        this.delivery(sessionId, state.deliveryId, 'delivered')
+        this.finishDelivery(sessionId, state, 'unknown', TYPED_MID_TURN)
+        this.deps.onSubmitted?.(sessionId, content)
+        return
+      }
+      // A person's message typed before it, into an engine that takes typing mid-turn, was taken as the message before this
+      // one, as [injectLegacy] settles it: the turn that starts next is read against this one's text.
+      this.settle(state, 'taken')
       state.awaitingFingerprint = fingerprint(content)
       state.deliveryFingerprint = state.awaitingFingerprint
       state.awaitingContent = content
@@ -1321,7 +1404,9 @@ export class SessionInputController {
     } finally {
       state.writing = false
       state.dispatching = false
-      if (!state.awaitingFingerprint && !state.turnOpen) this.drainOne(sessionId, state)
+      // What waits goes as [drainNow] allows: for an engine that takes typing mid-turn, a delivery behind this one goes
+      // while the turn runs, whether this one was typed, refused or given up.
+      this.drainOne(sessionId, state)
     }
   }
 
@@ -1486,8 +1571,8 @@ export class SessionInputController {
     if (screen?.state === 'no-history' && !state.cleared && openclawBoxExactly(screen.box, screen.boxHidden, state.awaitingContent ?? '')
       && await this.clearRefused(sessionId, session, state)) return
     if (screen && screen.state !== 'ready') {
-      if (state.firstTask || (this.deps.now ?? Date.now)() - state.pastedAt < OPENCLAW_NOT_READY_MAX_MS) this.armSubmitCheck(sessionId, session, state)
-      else this.notAccepted(sessionId, session, state, `its pane could not send for ${OPENCLAW_NOT_READY_MAX_MS / 1000} s`)
+      if (state.firstTask || (this.deps.now ?? Date.now)() - state.pastedAt < PANE_WAIT_MAX_MS) this.armSubmitCheck(sessionId, session, state)
+      else this.notAccepted(sessionId, session, state, `its pane could not send for ${PANE_WAIT_MAX_MS / 1000} s`)
       return
     }
     // A first task is never given up here: the binding pass bounds it from the agent's launch (core/agents/bind.ts).
@@ -1659,10 +1744,10 @@ export class SessionInputController {
     this.deps.onError(sessionId, 'The agent did not accept the message. Please try again.')
   }
 
-  /** A message its OpenClaw pane could not send for OPENCLAW_NOT_READY_MAX_MS, typed nowhere: the person is told the
+  /** A message its OpenClaw pane could not send for PANE_WAIT_MAX_MS, typed nowhere: the person is told the
    *  agent did not take it. */
   private paneNeverReady(sessionId: string, session: RegisteredSession): void {
-    console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · its pane could not send for ${OPENCLAW_NOT_READY_MAX_MS / 1000} s`)
+    console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · its pane could not send for ${PANE_WAIT_MAX_MS / 1000} s`)
     this.deps.onError(sessionId, 'The agent did not accept the message. Please try again.')
   }
 
@@ -1780,11 +1865,15 @@ export class SessionInputController {
     const agentId = this.controlSession(sessionId)?.agentId
     if (agentId && this.deps.moveGate?.refused(agentId)) { this.rejectHeldQueue(sessionId, state); return }
     this.dropExpired(sessionId, state)
-    if (state.controlLocked || state.cancelling || state.turnOpen || state.settling || state.awaitingFingerprint || heldBehindFirstTask(state)) return
-    if (state.queue[0]?.deliveryId && (state.dispatching || state.deliveryId)) return
+    if (state.controlLocked || state.cancelling || heldBehindFirstTask(state)) return
+    const session = this.controlSession(sessionId)
+    const head = state.queue[0]
+    // A delivery to an engine that takes typing mid-turn goes as one sent now would ([submitNow], #4836).
+    const busyTyping = !!head?.deliveryId && !!session && this.typesWhileBusy(session.engine)
+    if (!busyTyping && (state.turnOpen || state.settling || state.awaitingFingerprint)) return
+    if (head?.deliveryId && deliveryOnItsWay(state)) return
     const next = state.queue.shift()
     if (!next) return
-    const session = this.controlSession(sessionId)
     if (!session) {
       this.delivery(sessionId, next.deliveryId, 'rejected', 'agent_gone')
       next.receipt?.('agent_gone')
@@ -1869,6 +1958,24 @@ function cursorComposerContains(capture: string, content: string): boolean {
   if (marker < 0) return false
   const expected = normalizedTerminalText(content)
   return !!expected && normalizedTerminalText(visible.slice(marker + 1)).includes(expected)
+}
+
+/** Cursor's composer holds [content] and nothing else, as its "→" line echoes a prompt it took: a draft beside the echo,
+ *  on its line or wrapped onto the next, is not the echo. Whatever follows on later lines is its footer. Compared without
+ *  whitespace: a prompt wraps at the row's end, inside a word too, and the pane read drops the row's trailing spaces. */
+function cursorComposerEchoes(capture: string, content: string): boolean {
+  const bare = (text: string): string => visibleTerminal(text).replace(/\s+/g, '')
+  const lines = visibleTerminal(capture).split('\n')
+  const marker = lines.findLastIndex((line) => line.includes('→'))
+  const expected = bare(content)
+  if (marker < 0 || !expected) return false
+  let composer = bare(lines[marker].slice(lines[marker].lastIndexOf('→') + 1))
+  for (const line of lines.slice(marker + 1)) {
+    if (composer === expected) return true
+    if (!expected.startsWith(composer)) return false
+    composer += bare(line)
+  }
+  return composer === expected
 }
 
 function cursorSubmissionAccepted(capture: string, content: string): boolean {

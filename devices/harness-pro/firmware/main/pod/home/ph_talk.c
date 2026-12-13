@@ -64,23 +64,30 @@ static talk_who_t talk_who(const pod_nav_t *nav, const pod_model_t *m)
     return a ? (talk_who_t){ a->engine, a->name } : (talk_who_t){ NULL, NULL };
 }
 
-void ph_talk_scene(pod_out_frame_t *f, const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms)
+void ph_talk_scene_w(pod_out_frame_t *f, const char *engine, const char *name, int name_w, bool sending, uint32_t started_ms, uint32_t now_ms)
 {
     ht_scene_t *s = f->scene;
-    s->background = C(PH_ROOM_BG);
+    s->background = C(PH_AGENT_BG);
     if (!name || !*name) return;
-    ph_title(s, name);
+    ph_title(s, name, PH_NAME_CY, name_w);   // Talk shows no band: the name stays at the top
     if (!pod_pet_for(engine)) {   // no pet: the effect alone
         if (sending) fx_send(s, now_ms); else fx_listen(s, now_ms);
         if (!sending) pod_hit_add(f, 0, 0, POD_W, POD_W, POD_A_TALK, 0);
         return;
     }
     const int cx = 360, foot = PET_FOOT;
-    ph_room_floor(s, cx, foot, 420);
     const pod_scene_t scene = sending ? POD_SCENE_SEND : POD_SCENE_LISTEN;
     const int side = 260, h = pod_pet_ink_h(engine, scene, side, 16);   // ph_room_pet's own pet, at 2x
-    if (h) pod_pet_draw(s, cx - side / 2, foot - h / 2 - side / 2, side, engine, scene, now_ms, started_ms, 16);
+    if (h) {
+        pod_pet_snow(s, engine, cx - side / 2, foot - h / 2 - side / 2, side, now_ms);   // in season: under the pet
+        pod_pet_draw_black(s, cx - side / 2, foot - h / 2 - side / 2, side, engine, scene, now_ms, started_ms, 16);   // on black (#4912)
+    }
     if (!sending) pod_hit_add(f, 0, 0, POD_W, POD_W, POD_A_TALK, 0);   // LAST: hits are scanned last to first, so nothing steals the send
+}
+
+void ph_talk_scene(pod_out_frame_t *f, const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms)
+{
+    ph_talk_scene_w(f, engine, name, PH_TITLE_W, sending, started_ms, now_ms);
 }
 
 void ph_view_talk(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
@@ -89,14 +96,18 @@ void ph_view_talk(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
     ph_talk_scene(f, who.engine, who.name, nav->sending, nav->sending ? nav->send_started_ms : nav->talk_started_ms, now_ms);
 }
 
-// Ms to the voice screen's next change. The pet's own animation is all that moves, and Pets redraws on its 66 ms beat (POD_PH_ANIM_MS): a 2x
-// pet with its waves costs most of a frame, so no faster cadence is ever asked for. SEND plays once and holds its last step, then nothing moves.
+// Ms to the voice screen's next change. The pet's own animation is all that moves. A LISTEN scene draws its waves or bars from the clock,
+// so every 33 ms frame (POD_PET_STEP_MS, #5086: ~3 ms of drawing on the Pro), faster than the shared pet code's 66 ms beat the Max keeps; its
+// steps still change on that beat, which falls on a frame. Otherwise the pet's 66 ms beat (POD_PH_ANIM_MS). SEND plays once and holds its
+// last step, then nothing moves.
 uint32_t ph_talk_scene_next_ms(const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms)
 {
     const bool who = name && *name;
     uint32_t ms = 1000;
     if (who && !pod_pet_for(engine)) return sending ? SEND_MS - now_ms % SEND_MS : WAVE_MS - now_ms % WAVE_MS;   // the effect's own steps: 80 ms wave frames, 200 ms sparkles
+    if (who && !sending && pod_pet_has(engine, POD_SCENE_LISTEN)) return POD_PET_STEP_MS - now_ms % POD_PET_STEP_MS;
     if (who) ms = pod_pet_next_beat_ms(engine, sending ? POD_SCENE_SEND : POD_SCENE_LISTEN, now_ms, started_ms);
+    if (who) { uint32_t snow = pod_pet_snow_next_ms(engine, now_ms); if (ms > snow) ms = snow; }   // the snow, in season
     if (ms < POD_PH_ANIM_MS) ms = POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;   // never faster than the beat, and on it
     return ms;
 }

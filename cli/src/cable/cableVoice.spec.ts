@@ -529,7 +529,7 @@ describe('each voice turn reports one end', () => {
   it('a count that throws changes nothing the dial is told', async () => {
     const { port, host, speak, answered } = await talk({ voiceEnded: vi.fn(() => { throw new Error('count failed') }) })
     speak({ agentId: 'a1' }); await answered()
-    expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen')
+    expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen', undefined, expect.objectContaining({ device: expect.any(String) }))
     expect(port.voice()).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'a1' })])
   })
 })

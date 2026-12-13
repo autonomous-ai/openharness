@@ -1286,6 +1286,206 @@ void main() {
     },
   );
 
+  // A guest's relay tells a write open from a read one by the key alone
+  // (#5035): a writable session always says which it asks for, and a read-only
+  // one never says, so a read guest's open stays on the read path.
+  test(
+    'says takeover on every writable open and never on a read-only one',
+    () async {
+      await ready();
+      expect(sent.single.payload['takeover'], isTrue);
+      await session.close();
+      await session.reopen();
+      final reopened = sent.lastWhere((f) => f.type == 'terminal_open');
+      expect(reopened.payload['takeover'], isFalse);
+
+      final reader = TerminalSession(
+        machineId: 'machine-1',
+        agentId: 'agent-1',
+        agentName: 'backend-api',
+        engineId: 'codex',
+        readOnly: true,
+        send: (type, payload) async {
+          sent.add((type: type, payload: Map<String, dynamic>.from(payload)));
+          return true;
+        },
+        sendBinary: (_) async => false,
+      );
+      addTearDown(reader.dispose);
+      sent.clear();
+      await reader.open(initialCols: 100, initialRows: 30);
+      expect(sent.single.payload.containsKey('takeover'), isFalse);
+    },
+  );
+
+  Future<Map<String, dynamic>> readyAs(Map<String, dynamic> extra) async {
+    final requestId = sent
+        .lastWhere((f) => f.type == 'terminal_open')
+        .payload['requestId'];
+    await session.handleFrame('terminal_ready', {
+      'requestId': requestId,
+      'protocolVersion': 3,
+      'streamId': streamId,
+      'agentId': 'agent-1',
+      ...extra,
+    });
+    return sent.lastWhere((f) => f.type == 'terminal_open').payload;
+  }
+
+  test('reads who holds a watched terminal', () async {
+    await session.open(initialCols: 100, initialRows: 30);
+    await readyAs({
+      'readOnly': true,
+      'heldBy': {'kind': 'guest', 'name': 'Dana'},
+    });
+    expect(session.watching, isTrue);
+    expect(session.heldBy?.name, 'Dana');
+    expect(session.heldByGuest, isTrue);
+
+    await session.close();
+    expect(session.heldBy, isNull);
+    expect(session.heldByGuest, isFalse);
+
+    // A controller's stream names nobody.
+    await session.reopen();
+    await readyAs({
+      'heldBy': {'kind': 'guest', 'name': 'Dana'},
+    });
+    expect(session.heldBy, isNull);
+    expect(session.heldByGuest, isFalse);
+  });
+
+  test('hears that the holder left', () async {
+    await session.open(initialCols: 100, initialRows: 30);
+    await readyAs({
+      'readOnly': true,
+      'heldBy': {'kind': 'desktop', 'name': 'Mac mini'},
+    });
+
+    expect(
+      await session.handleFrame('terminal_free', {'streamId': 'another'}),
+      isTrue,
+    );
+    expect(session.heldBy?.name, 'Mac mini');
+    expect(session.holderLeft, isFalse);
+
+    expect(
+      await session.handleFrame('terminal_free', {'streamId': streamId}),
+      isTrue,
+    );
+    expect(session.heldBy, isNull);
+    expect(session.holderLeft, isTrue);
+
+    await session.close();
+    await session.reopen();
+    expect(session.holderLeft, isFalse);
+  });
+
+  test('a taker after the holder left is somebody again', () async {
+    await session.open(initialCols: 100, initialRows: 30);
+    await readyAs({
+      'readOnly': true,
+      'heldBy': {'kind': 'desktop', 'name': 'Mac mini'},
+    });
+    await session.handleFrame('terminal_free', {'streamId': streamId});
+    expect(session.holderLeft, isTrue);
+
+    await session.handleFrame('terminal_closed', {
+      'streamId': streamId,
+      'code': 'TERMINAL_TAKEN_OVER',
+      'takenBy': {'kind': 'desktop', 'name': 'MacBook Pro'},
+    });
+    expect(session.status, TerminalSessionStatus.takenOver);
+    expect(session.takenOverBy?.name, 'MacBook Pro');
+    expect(session.holderLeft, isFalse);
+  });
+
+  group('keeps watching after a takeover', () {
+    const guest = {'kind': 'guest', 'name': 'Dana'};
+
+    test('when asked, reopens at once as a watcher', () async {
+      TerminalClientDescriptor? asked;
+      session.keepWatchingAfterTakeover = (takenBy) {
+        asked = takenBy;
+        return true;
+      };
+      await ready();
+      await session.handleFrame('terminal_closed', {
+        'streamId': streamId,
+        'code': 'TERMINAL_TAKEN_OVER',
+        'takenBy': guest,
+      });
+      expect(asked?.name, 'Dana');
+      expect(asked?.kind, 'guest');
+      final opens = sent.where((f) => f.type == 'terminal_open').toList();
+      expect(opens, hasLength(2));
+      expect(opens.last.payload['takeover'], isFalse);
+      expect(session.rewatching, isTrue);
+      expect(session.status, TerminalSessionStatus.opening);
+
+      await readyAs({'readOnly': true, 'heldBy': guest});
+      expect(session.rewatching, isFalse);
+      expect(session.watching, isTrue);
+      expect(session.heldByGuest, isTrue);
+    });
+
+    test('reads as reopening to watch from its first notice', () async {
+      session.keepWatchingAfterTakeover = (_) => true;
+      await ready();
+      final rewatching = <bool>[];
+      session.addListener(() => rewatching.add(session.rewatching));
+      await session.handleFrame('terminal_closed', {
+        'streamId': streamId,
+        'code': 'TERMINAL_TAKEN_OVER',
+        'takenBy': guest,
+      });
+      expect(rewatching, isNotEmpty);
+      expect(rewatching, everyElement(isTrue));
+    });
+
+    test('a Take control answered as a watcher is spent', () async {
+      session.keepWatchingAfterTakeover = (_) => true;
+      await ready();
+      await session.handleFrame('terminal_closed', {
+        'streamId': streamId,
+        'code': 'TERMINAL_TAKEN_OVER',
+        'takenBy': guest,
+      });
+      expect(session.rewatching, isTrue);
+      // Pressed while the watcher's open is out: that open answers it.
+      await session.reopen(force: true);
+      await readyAs({'readOnly': true, 'heldBy': guest});
+      expect(session.watching, isTrue);
+
+      // The link drops and comes back; nobody pressed anything since.
+      session.transportLost('Waiting for the owner to reconnect.');
+      await session.reopen();
+      expect(
+        sent.lastWhere((f) => f.type == 'terminal_open').payload['takeover'],
+        isFalse,
+      );
+    });
+
+    for (final answer in <String, bool Function(TerminalClientDescriptor?)?>{
+      'no callback': null,
+      'a callback that says no': (_) => false,
+    }.entries) {
+      test('not with ${answer.key}', () async {
+        session.keepWatchingAfterTakeover = answer.value;
+        await ready();
+        await session.handleFrame('terminal_closed', {
+          'streamId': streamId,
+          'code': 'TERMINAL_TAKEN_OVER',
+          'takenBy': guest,
+        });
+        expect(session.status, TerminalSessionStatus.takenOver);
+        expect(session.rewatching, isFalse);
+        expect(session.heldByGuest, isTrue);
+        expect(sent.where((f) => f.type == 'terminal_open'), hasLength(1));
+      });
+    }
+  });
+
   test(
     'terminal_link_mode updates linkMode, ignoring a stale stream id',
     () async {

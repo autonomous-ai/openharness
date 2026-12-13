@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { APP_IDS, UNKNOWN_APP } from '../cable/hosts/hostDetect.js'
+import type { NeedRow } from '../cable/needs.js'
 import { ENGINES } from '../engines/types.js'
 import { composeNotice, isNoticeResult, noticeKind } from './dialNotice.js'
 import {
-  DIAL_DERIVED_METRICS, DIAL_DEVICE_METRICS, DIAL_FILE_METRICS, DIAL_FLAG_METRICS, DIAL_NOTICE_KINDS,
+  DIAL_DERIVED_METRICS, DIAL_DEVICE_METRICS, DIAL_FILE_METRICS, DIAL_FLAG_METRICS, DIAL_NEEDS_ROW_KINDS, DIAL_NOTICE_KINDS,
   DIAL_NOTICE_RESULTS, DIAL_RETIRED_METRICS, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MARGIN_METRICS, DIAL_USAGE_MAX_COUNT, DIAL_USAGE_METRICS, DIAL_VOICE_SURFACE,
   DIAL_VOICE_SURFACE_HEADER, DIAL_WAIT_RAW_METRICS,
 } from './dialUsageContract.js'
@@ -60,14 +61,17 @@ describe('the dial usage vocabulary', () => {
     expect(DIAL_DERIVED_METRICS).toEqual(expect.arrayContaining(['dial_value_week_installations', 'dial_value_28d_installations']))
   })
 
-  // The names sent to the PM for the dial skill's use (docs/plans/2026-11-26-dial-skill-usage-design.md).
-  it('names the dial skill\'s use: seventeen names, six of them computer flags', () => {
+  // The names sent to the PM for the dial skill's use (docs/plans/2026-11-26-dial-skill-usage-design.md), and those of
+  // the open cards an agent keeps (docs/plans/2026-12-08-dial-needs-list-design.md, "Measures").
+  it('names the dial skill\'s use: twenty-four names, six of them computer flags', () => {
     expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_(skill|notice)_(?!waiting_)/.test(m)).sort()).toEqual([
       'dial_skill_claude_installation_days', 'dial_skill_codex_installation_days', 'dial_notice_installation_days',
       'dial_notice_claude', 'dial_notice_codex', 'dial_notice_other', 'dial_notice_claude_installation_days',
       'dial_notice_codex_installation_days', 'dial_notice_other_installation_days', 'dial_notice_shown',
       'dial_notice_no_dial', 'dial_notice_limited', 'dial_notice_proceeding', 'dial_notice_waiting', 'dial_notice_plain',
       'dial_notice_present', 'dial_notice_present_roused',
+      'dial_notice_reminded', 'dial_notice_reminder_closed', 'dial_notice_reminder_rang', 'dial_notice_open_max_1',
+      'dial_notice_open_max_2_3', 'dial_notice_open_max_4_10', 'dial_notice_limited_full',
     ].sort())
     expect(DIAL_FLAG_METRICS.filter((m) => /^dial_(skill|notice)_(?!waiting_)/.test(m)).sort()).toEqual([
       'dial_skill_claude_installation_days', 'dial_skill_codex_installation_days', 'dial_notice_installation_days',
@@ -153,6 +157,25 @@ describe('the dial usage vocabulary', () => {
       expect(usage.has(name), name).toBe(true)
       expect(flags.has(name), name).toBe(true)
     }
+  })
+
+  // docs/plans/2026-12-11-pro-needs-ignore-design.md, "Measures": written out from it, not from the contract's lists.
+  it('names the Needs you rows a dial cleared: three counts by kind, no flag', () => {
+    const three = ['dial_needs_ignored_card', 'dial_needs_ignored_wait', 'dial_needs_ignored_pane']
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_needs_/.test(m)).sort()).toEqual([...three].sort())
+    const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
+    for (const name of three) {
+      expect(usage.has(name), name).toBe(true)
+      expect(flags.has(name), name).toBe(false)
+      expect(name.length, name).toBeLessThanOrEqual(64)
+      expect(name, name).toMatch(/^dial_[a-z0-9_]+$/)
+    }
+  })
+
+  // The contract imports nothing, so this pins its row kinds to the devices' own (NeedRow of cable/needs.ts).
+  it('names a Needs you row\'s kinds as cable/needs.ts does', () => {
+    const kinds: Record<NeedRow['kind'], true> = { card: true, wait: true, pane: true }
+    expect([...DIAL_NEEDS_ROW_KINDS].sort()).toEqual(Object.keys(kinds).sort())
   })
 
   // The contract imports nothing, so this pins its words to the devices' own.

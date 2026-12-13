@@ -1,5 +1,5 @@
-import { accessSync, constants, readFileSync } from 'node:fs'
-import { join, sep } from 'node:path'
+import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs'
+import { join, resolve, sep } from 'node:path'
 
 import { env } from '../config/env.js'
 
@@ -22,18 +22,36 @@ import { env } from '../config/env.js'
  * than one naming the interpreter we are demonstrably running on.
  */
 export function managedNodePath(): string {
+  return currentNode(false) ?? process.execPath
+}
+
+/**
+ * The managed Node `current-node` names, only where an install put it: its real path is inside the runtime folder's
+ * too, so a link or junction on the way that leads out of it is no install. Both sides real paths, as
+ * lib/windows/installLayout.ts currentCli compares them: the runtime folder may itself be reached through a link (a
+ * home, or macOS's /var). The path as named. Null otherwise, and where either cannot be resolved; never
+ * [process.execPath]: an allow rule names only a file the install wrote (engines/kit/hookSettings.ts installedFiles).
+ */
+export function installedNodePath(): string | null {
+  return currentNode(true)
+}
+
+/**
+ * The one reader of `current-node`: the executable file it names in the runtime folder, its path resolved before that
+ * is checked, and with [real] its real path in the folder's too. Without it a Node reached through a link there is the
+ * one that runs, as named: what the daemon, its service and its hooks have always run (e2e/cli.e2e.ts).
+ */
+function currentNode(real: boolean): string | null {
+  const runtime = resolve(env.ADAPTER_RUNTIME_DIR)
   try {
-    const recorded = readFileSync(join(env.ADAPTER_RUNTIME_DIR, 'current-node'), 'utf-8').trim()
-    // Only ever trust a path inside the runtime directory we own — the same containment check the
-    // desktop app applies to this file before executing what it names.
-    if (recorded && recorded.startsWith(env.ADAPTER_RUNTIME_DIR + sep)) {
-      accessSync(recorded, constants.X_OK)
-      return recorded
-    }
+    const node = resolve(runtime, readFileSync(join(runtime, 'current-node'), 'utf-8').trim())
+    if (!node.startsWith(runtime + sep) || !statSync(node).isFile()) return null
+    if (real && !realpathSync(node).startsWith(realpathSync(runtime) + sep)) return null
+    accessSync(node, constants.X_OK)
+    return node
   } catch {
-    // absent, unreadable, or not executable → fall through
+    return null
   }
-  return process.execPath
 }
 
 /** The lowest Node major the CLI and daemon run on. OpenClaw's install recipe needs 24, run with the Node Harness ships. */

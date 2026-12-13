@@ -12,7 +12,7 @@ import argparse
 from collections import Counter
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
 
 
@@ -37,10 +37,14 @@ def verify(directory, root, shards, tests_result, contracts_result, suite="unit"
     def relative(value):
         if not isinstance(value, str):
             raise ValueError("test paths must be strings")
-        path = Path(value)
+        # By name only: merge-pr reads a run's shards on the PM's machine, where looking up a path the run names
+        # (/net/<host>/... is an automount on a Mac) would reach out before the check refuses it.
+        path = PurePosixPath(value)
         if not path.is_absolute():
             raise ValueError(f"expected an absolute Vitest file path: {value}")
-        result = path.resolve().relative_to(root.resolve()).as_posix()
+        if ".." in path.parts or not path.is_relative_to(PurePosixPath(root)):
+            raise ValueError(f"unexpected test path: {value}")
+        result = path.relative_to(PurePosixPath(root)).as_posix()
         if not result.startswith(folder) or not result.endswith(suffixes):
             raise ValueError(f"unexpected test path: {result}")
         return result

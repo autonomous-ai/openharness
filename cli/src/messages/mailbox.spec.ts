@@ -203,6 +203,23 @@ describe('Agent Messages\' mailbox', () => {
     }
   })
 
+  // #5112: the store saves once for the changes made together, a microtask on; what the core or the hook is given must be
+  // saved before it, or a stop between them restarts with an attempt id the core may still hold.
+  it('saves an attempt before it hands it to the core, and a parked or lost one before it says the inbox is writable', () => {
+    const key = deliveryKey('m0000001', 'api')
+    const onDisk = () => new MessageStore(join(root, 'state')).state.local.find((d) => d.key === key)?.attempt
+    const seen: unknown[] = []
+    const t = setup({ deliver: (_agentId, _text, id) => { seen.push(['deliver', id, onDisk()?.id]) }, writable: () => { seen.push(['writable', onDisk()]) } })
+    const delivery = t.accept()
+    const first = delivery.attempt!.id
+    t.event(first, 'queued')
+    t.tick(PARK_MS)
+    t.mailbox.pump()
+    t.tick(PARKED_MAX_MS + 1)
+    t.mailbox.pump()
+    expect(seen).toEqual([['deliver', first, first], ['writable', expect.objectContaining({ id: first, parked: true })], ['writable', undefined]])
+  })
+
   it('takes back an attempt the core never acknowledged, and gives it to the hook', () => {
     const t = setup()
     const delivery = t.accept()

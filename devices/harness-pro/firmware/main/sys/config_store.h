@@ -31,3 +31,8 @@ void config_load_voicelang(char *out, size_t cap);
 // Pro uses the same en/vi choice for its built-in interface. False means the
 // preference was not durably saved; leave a retry available in the picker.
 bool config_save_voicelang(const char *lang);
+
+// The Pro's mode, the `screen` setting the Harness Device menu sets: 0 Pets, 1 Inbox. No key stored (every Pro before the
+// Inbox mode) is Pets. False means it was not saved.
+uint8_t config_load_screen(void);
+bool    config_save_screen(uint8_t screen);

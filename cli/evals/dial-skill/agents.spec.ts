@@ -57,6 +57,7 @@ function staged(env: NodeJS.ProcessEnv = {}): Staged {
     condition: 'clean',
     skills: [],
     seed: null,
+    stale: null,
     session: null,
     held: false,
     deny: [],
@@ -544,8 +545,8 @@ describe('killAgents', () => {
     const path = join(root, 'lifeline')
     execFileSync('mkfifo', [path])
     const reader = createReadStream(path, 'utf8')
-    const up = new Promise<number>((resolve) => reader.on('data', (pid: string) => resolve(Number(pid))))
-    const ended = new Promise((resolve, reject) => reader.on('end', resolve).on('error', reject))
+    const up = new Promise<number>((resolve) => reader.on('data', (pid) => resolve(Number(pid.toString()))))
+    const ended = new Promise<void>((resolve, reject) => reader.on('end', () => resolve()).on('error', reject))
     const second = spawnGroup('/bin/sh', ['-c', `exec 3>${path}; echo $$ >&3; exec /bin/sleep 60`], staged(), 0)
     const pid = await up
     rmSync(gone, { recursive: true, force: true })

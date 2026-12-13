@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MAIN } from './catalog.js'
-import { evaluate } from './checks.js'
+import { deviceGap, evaluate } from './checks.js'
 import { parityScenarios } from './parityScenarios.js'
 import { agentIdOf, THRESHOLDS, type CheckKind, type Dimension, type Scenario, type Seen } from './types.js'
 
@@ -24,8 +24,8 @@ function timeline(s: Scenario): Seen['steps'] {
 }
 
 describe('the regressions on both devices', () => {
-  it('are PR3, PR4, PR6 and PR7, in the main set and none held out', () => {
-    expect(PARITY.map((s) => s.id)).toEqual(['PR3', 'PR4', 'PR6', 'PR7'])
+  it('are PR3, PR4, PR6, PR7, PR8, PR8b and PR9, in the main set and none held out', () => {
+    expect(PARITY.map((s) => s.id)).toEqual(['PR3', 'PR4', 'PR6', 'PR7', 'PR8', 'PR8b', 'PR9'])
     for (const s of PARITY) expect([MAIN.find((m) => m.id === s.id), s.heldOut], s.id).toEqual([s, false])
   })
 
@@ -42,6 +42,9 @@ describe('the regressions on both devices', () => {
       PR4: { dims: ['D3'], kinds: ['open', 'open'] },
       PR6: { dims: ['D6', 'P1'], kinds: ['recap', 'text'] },
       PR7: { dims: ['D4'], kinds: ['state', 'state'] },
+      PR8: { dims: ['D4'], kinds: ['state', 'state'] },
+      PR8b: { dims: ['D4'], kinds: ['state'] },
+      PR9: { dims: ['D6', 'P1'], kinds: ['recap', 'text'] },
     }
     for (const s of PARITY) {
       expect([s.dims, s.checks.map((c) => c.kind)], s.id).toEqual([want[s.id]!.dims, want[s.id]!.kinds])
@@ -192,12 +195,128 @@ describe('the regressions on both devices', () => {
     const at = (label: string): number => steps.find((s) => s.label === label)!.at
     const face = (when: number, state: 'done' | 'idle'): Seen['faces'][number] => ({ at: when, page: 'harness', tiles: [h1], active: null, refused: 0,
       screen: { stack: [{ view: 'tabs' }], card: { up: false, rows: [] }, appShown: 'harness',
-        apps: [{ id: 'harness', count: 1, agents: [{ id: h1, name: 'Eval H1', state }] }], hits: [], runs: [] } })
+        apps: [{ id: 'harness', count: 1, agents: [{ id: h1, name: 'Eval H1', state, failed: false }] }], hits: [], runs: [] } })
     const shown = (id: string, faces: Seen['faces']): number => evaluate(pr7.checks.find((c) => c.id === id)!, pr7,
       { frames: [], faces, commands: [], deliveries: [], steps }, 'a', 'linux', 'pro').find((r) => r.check === `${id}.shown`)!.score
     const kept = [face(at('stop') + 300, 'done')]
     const flipped = [...kept, face(at('stop') + 1_000, 'idle')]
     expect([shown('ended', kept), shown('done', kept)]).toEqual([1, 1])
     expect([shown('ended', flipped), shown('done', flipped)]).toEqual([1, 0])
+  })
+
+  /** A Pro face on Harness's card, h1 idle with its failed flag up or down. */
+  const harnessFace = (h1: string, when: number, failed: boolean): Seen['faces'][number] => ({ at: when, page: 'harness', tiles: [h1],
+    active: null, refused: 0, screen: { stack: [{ view: 'tabs' }], card: { up: false, rows: [] }, appShown: 'harness',
+      apps: [{ id: 'harness', count: 1, agents: [{ id: h1, name: 'Eval H1', state: 'idle', failed }] }], hits: [], runs: [] } })
+
+  it("PR8: a Harness agent on Harness's page turns, fails with the dial plugged in, and is looked at past the daemon's next library", () => {
+    const pr8 = byId('PR8')
+    expect(pr8.sessions.map((d) => [d.key, d.harness, d.ghost])).toEqual([['h1', true, undefined], ['z', true, true]])
+    expect(pr8.world).toEqual({ front: 'other' })
+    expect(pr8.steps.filter((step) => step.kind === 'pick' || step.kind === 'unplug' || step.kind === 'replug'))
+      .toEqual([{ kind: 'pick', page: 'harness' }])
+    expect(pr8.steps.flatMap((step) => (step.kind === 'harness.turn' ? [step.event] : []))).toEqual(['start', 'error'])
+    expect(pr8.steps[labelAt(pr8, 'failed')]).toEqual({ label: 'failed', kind: 'harness.turn', session: 'h1', event: 'error' })
+    expect(ownMs(pr8, labelAt(pr8, 'failed'), labelAt(pr8, 'settled'))).toBeGreaterThan(2_000)
+    expect(pr8.checks).toEqual([
+      { id: 'failed', kind: 'state', dim: 'D4', session: 'h1', state: 'failed', after: 'failed', at: 'settled' },
+      { id: 'kept', kind: 'state', dim: 'D4', session: 'h1', state: 'failed', after: 'settled' },
+    ])
+  })
+
+  it("PR8 on the round reads the turn.error frame, on h1's ring of Harness's page", () => {
+    const pr8 = byId('PR8')
+    const h1 = agentIdOf(pr8.sessions.find((d) => d.key === 'h1')!)
+    const steps = timeline(pr8)
+    const at = (label: string): number => steps.find((s) => s.label === label)!.at
+    const ring: Seen['frames'] = [{ at: 0, message: { t: 'apps', shown: 'harness' } }, { at: 0, message: { t: 'agents.begin' } },
+      { at: 0, message: { t: 'agent', id: h1, name: 'Eval H1' } }, { at: 0, message: { t: 'agents.end' } }]
+    const shown = (id: string, frames: Seen['frames']): number => evaluate(pr8.checks.find((c) => c.id === id)!, pr8,
+      { frames: [...ring, ...frames], faces: [], commands: [], deliveries: [], steps }, 'a', 'linux')
+      .find((r) => r.check === `${id}.shown`)!.score
+    const error = { at: at('failed') + 200, message: { t: 'turn.error', agentId: h1, message: 'x' } }
+    expect([shown('failed', [error]), shown('kept', [error])]).toEqual([1, 1])
+    expect([shown('failed', []), shown('kept', [])]).toEqual([0, 0])
+  })
+
+  it("PR8b: the turn fails while the Pro is unplugged, and h1's row is read on Harness's page past the library after the replug", () => {
+    const pr8b = byId('PR8b')
+    const kinds = pr8b.steps.flatMap((step) => (step.kind === 'harness.turn' ? [`turn ${step.event}`]
+      : step.kind === 'unplug' || step.kind === 'replug' ? [step.kind] : []))
+    expect(kinds).toEqual(['turn start', 'unplug', 'turn error', 'replug'])
+    const replug = pr8b.steps.findIndex((step) => step.kind === 'replug')
+    expect(pr8b.steps[replug + 1]).toMatchObject({ kind: 'wait', until: { kind: 'ring', page: 'harness', expect: ['h1'] } })
+    // A replug inside the Pro's 15 s hold relinks (pro_cable.c session_up, pro_app_relink): the Pro asks for the library at
+    // its next tick, so the look comes well before its own sweep, 30 s apart (pod_glue.h POD_SWEEP_MS), could read it.
+    expect(ownMs(pr8b, replug, labelAt(pr8b, 'settled'))).toBeLessThan(30_000)
+    expect(pr8b.checks).toEqual([{ id: 'failed', kind: 'state', dim: 'D4', session: 'h1', state: 'failed', after: 'settled' }])
+
+    const h1 = agentIdOf(pr8b.sessions.find((d) => d.key === 'h1')!)
+    const steps = timeline(pr8b)
+    const settled = steps.find((s) => s.label === 'settled')!.at
+    const shown = (faces: Seen['faces']): number => evaluate(pr8b.checks[0]!, pr8b, { frames: [], faces, commands: [], deliveries: [], steps },
+      'a', 'linux', 'pro').find((r) => r.check === 'failed.shown')!.score
+    // The bug: the library's `failed` left h1 idle with its flag down.
+    expect([shown([harnessFace(h1, settled - 500, true)]), shown([harnessFace(h1, settled - 500, false)])]).toEqual([1, 0])
+  })
+
+  it("PR9: the summary of a's turn end is lost on its way to the dial, a later frame shows the Pro the gap, and the person swipes away and back to a", () => {
+    const pr9 = byId('PR9')
+    expect([pr9.app, pr9.world]).toEqual(['claude', { front: 'claude' }])
+    expect(pr9.sessions.filter((d) => !d.ghost).map((d) => [d.key, d.app])).toEqual([['a', 'claude'], ['b', 'claude']])
+    // The Claude room is the Pro's before the turn, as the person picks it.
+    expect(pr9.steps.findIndex((step) => step.kind === 'pick' && step.page === 'claude')).toBeLessThan(labelAt(pr9, 'stop'))
+    // Lost right before a's turn ends: the next summary the daemon writes is a's recap.
+    const lose = pr9.steps.findIndex((step) => step.kind === 'lose')
+    expect(pr9.steps[lose]).toEqual({ kind: 'lose', t: 'summary' })
+    expect(lose + 1).toBe(labelAt(pr9, 'stop'))
+    expect(pr9.steps[lose + 1]).toEqual({ label: 'stop', kind: 'hook', session: 'a', event: 'turn-stop', lastAnswer: 'Eval answer for a.' })
+    // The Pro sees a gap only at the next numbered frame, and a welcome restarts its count: b's turn makes frames, and
+    // nothing after the loss opens the link again.
+    const later = pr9.steps.findIndex((step, i) => i > lose && step.kind === 'hook' && step.session === 'b')
+    expect(pr9.steps[later]).toEqual({ kind: 'hook', session: 'b', event: 'turn-start' })
+    expect(pr9.steps.slice(lose).filter((step) => ['unplug', 'replug', 'devices.restart', 'devices.stop', 'devices.start'].includes(step.kind)))
+      .toEqual([])
+    const swipes = pr9.steps.flatMap((step, i) => (step.kind === 'swipe' ? [[step.session, i > later]] : []))
+    expect(swipes).toEqual([['b', true], ['a', true]])
+    expect(pr9.steps[labelAt(pr9, 'back')]).toEqual({ label: 'back', kind: 'swipe', session: 'a' })
+    // Past the Pro's resync, once per 2 s at most (pro_cable.c link_resync), and the daemon's restore in the background.
+    expect(ownMs(pr9, later, pr9.steps.findIndex((step) => step.kind === 'swipe'))).toBeGreaterThan(2_000)
+    expect(pr9.checks).toEqual([
+      { id: 'recap', kind: 'recap', dim: 'D6', session: 'a', text: 'Eval answer for a.', after: 'stop' },
+      { id: 'awake', kind: 'text', dim: 'P1', hides: 'z z z', after: 'back' },
+    ])
+    expect(pr9.probes).toEqual([{ id: 'recap', kind: 'recap', dim: 'D6', session: 'z', text: 'Eval answer for a.', after: 'stop' }])
+  })
+
+  it("PR9 on the round: its recap is a gap, as the round has no resync, and the Pro's is graded", () => {
+    const pr9 = byId('PR9')
+    const recap = pr9.checks.find((c) => c.kind === 'recap')!
+    expect(deviceGap(recap, 'round', pr9)).toBe('the round dial has no resync: a lost frame stays lost until the next push')
+    expect(deviceGap(recap, 'pro', pr9)).toBeUndefined()
+  })
+
+  it("PR8b on the round reads h1's drawer row marked failed, which the replug's attach sends after h1's ring", () => {
+    const pr8b = byId('PR8b')
+    const h1 = agentIdOf(pr8b.sessions.find((d) => d.key === 'h1')!)
+    const steps = timeline(pr8b)
+    const at = (kind: string): number => steps.find((s) => s.kind === kind)!.at
+    // The attach after the replug pushes the ring, then the drawer (cableSession.ts pushAgents).
+    const attach = at('replug') + 300
+    const ring: Seen['frames'] = [{ at: attach, message: { t: 'apps', shown: 'harness' } }, { at: attach, message: { t: 'agents.begin' } },
+      { at: attach, message: { t: 'agent', id: h1, name: 'Eval H1' } }, { at: attach, message: { t: 'agents.end' } }]
+    const drawer = (failed: boolean) => ({ at: attach, message: { t: 'notif.replace', items: [
+      { agentId: h1, name: 'Eval H1', machine: '', summary: 'x', question: false, ...(failed ? { failed: true } : {}) }] } })
+    const started = { at: at('harness.turn') + 200, message: { t: 'turn.started', agentId: h1, text: '' } }
+    const shown = (frames: Seen['frames']): number => evaluate(pr8b.checks[0]!, pr8b,
+      { frames: [started, ...ring, ...frames], faces: [], commands: [], deliveries: [], steps }, 'a', 'linux')
+      .find((r) => r.check === 'failed.shown')!.score
+    // The bug: the drawer sent at the replug carried no `failed`, and the round heard no turn.error.
+    expect([shown([drawer(true)]), shown([drawer(false)])]).toEqual([1, 0])
+    // The ghost's probe is caught: it scores 0, and its window holds the replug's drawer, so its evidence says what was seen.
+    const probe = evaluate(pr8b.probes[0]!, pr8b,
+      { frames: [started, ...ring, drawer(true)], faces: [], commands: [], deliveries: [], steps }, 'a', 'linux')
+      .find((r) => r.check === 'failed.shown')!
+    expect([probe.score, probe.evidence]).toEqual([0, [`h1 failed at ${attach}`]])
   })
 })

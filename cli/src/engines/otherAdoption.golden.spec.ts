@@ -14,7 +14,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const GOLDEN = fileURLToPath(new URL('./__fixtures__/other-adoption.golden.json', import.meta.url))
 const RECORD = process.env.RECORD_OTHER_ENGINES_GOLDEN === '1'
@@ -255,6 +255,12 @@ afterAll(() => {
   if (root) rmSync(root, { recursive: true, force: true })
   if (RECORD) writeFileSync(GOLDEN, JSON.stringify(recorded, null, 1) + '\n')
 })
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('what the core\'s adoption finds of the other engines\' conversations', () => {
   it('lists each engine\'s conversations, and reads a database engine\'s history whole', async () => {

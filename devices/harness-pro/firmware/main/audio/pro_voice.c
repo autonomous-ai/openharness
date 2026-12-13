@@ -52,8 +52,12 @@ bool pro_voice_init(void)
 
 bool pro_voice_open(void) { return atomic_load(&s_open); }
 bool pro_voice_waiting(void) { return atomic_load(&s_waiting); }
-// Begun but the recorder has not opened the microphone yet.
-bool pro_voice_start_pending(void) { return atomic_load(&s_open) && !atomic_load(&s_waiting) && !pro_rec_mic_tried(); }
+// Begun but the recorder has not opened the microphone yet. While STARTING the recorder's mic_tried is still the last
+// clip's (pro_rec_start clears it), so a begin being assembled is pending whatever it says.
+bool pro_voice_start_pending(void)
+{
+    return atomic_load(&s_open) && !atomic_load(&s_waiting) && (atomic_load(&s_starting) || !pro_rec_mic_tried());
+}
 
 #ifdef PRO_VOICE_TEST_HOOK
 // Host replay only: runs between the steps of pro_voice_begin so a test can interleave the render task's tick.

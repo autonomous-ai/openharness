@@ -23,7 +23,8 @@ export type ToolReply = {
   isError?: boolean
 }
 
-export type ToolFailure = 'BUSY' | 'STOPPED' | 'ENDED' | 'TOOL_TIMEOUT' | 'TOOL_FAILED'
+/** `STOPPED`: the person's Stop; `STOPPED_BY_AGENT`: the agent's own `harness browser stop` (#5080). */
+export type ToolFailure = 'BUSY' | 'STOPPED' | 'STOPPED_BY_AGENT' | 'ENDED' | 'TOOL_TIMEOUT' | 'TOOL_FAILED'
 
 type CallResult = { reply: ToolReply } | { error: ToolFailure }
 type WindowResult = { width: number; height: number } | { error: 'WINDOW_FAILED' }
@@ -119,7 +120,7 @@ export class ToolServers {
   }
 
   /** Ends the agent's tool server and answers every running and waiting call with `why`. How many it answered. */
-  end(agentId: string, why: 'STOPPED' | 'ENDED'): number {
+  end(agentId: string, why: 'STOPPED' | 'STOPPED_BY_AGENT' | 'ENDED'): number {
     const server = this.servers.get(agentId)
     if (!server) return 0
     this.servers.delete(agentId)

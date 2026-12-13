@@ -46,6 +46,7 @@ typedef struct {
     uint32_t clock_stamp;
     bool started;                // the start (pod_ui_start) is over for this link: it ran, was disarmed, the person touched or pressed, or a host focus landed
     bool fresh_swarms;           // swarms have arrived since this link came up (the start never acts on the previous link's retained roster)
+    bool room_lost;              // the last drop closed a room for Home: the next link does not start
     bool rows_moved;             // this contact scrolled at least one row (the Inbox's swipe up goes back only when it did not)
     bool dirty;                  // a change the model's revision does not show (the notice)
     // The one-line notice under the status bar (a refused start, say).
@@ -57,6 +58,7 @@ typedef struct {
     char ban_agent[ID_MAX];
     uint32_t ban_until;
     bool ban_on, ban_touch;
+    bool band_touch;             // a contact that began on the Needs you band (POD_A_NEED_BAND): a tap or a swipe down opens its card
     // player.library sweep: see pod_ui_sweep_*.
     struct {
         bool active, restart, ever;
@@ -71,6 +73,10 @@ typedef struct {
     uint32_t sw_last_ms;
     int scroll_px;               // finger travel not yet turned into a row (see scroll_rows)
     int card_from;               // the card page's scroll where a drag on its letter began: the letter follows 1:1 from it
+    // A drag on a long recap's bubble (POD_A_RECAP_TEXT): the place drawn where it began (the frame's scroll within 0 .. the hit's end), and
+    // the frame's scroll the glue last saw or set (any other value there means something else moved it, and the rest of the contact moves
+    // nothing; a new text is told by the hit's id).
+    int recap_from, recap_at;
     pod_hit_t hit;
     // Recap drag -> the agent's pane in the desktop app, as the round dial scrolls it (ht_scroll: DOWN, MOVEs, UP with the
     // fling). Begun when the vertical drag is recognised (a tap sends nothing), at the DOWN's point and time; the host
@@ -80,8 +86,14 @@ typedef struct {
     void *scroll_ctx;
     bool scroll_reversed, scroll_begun;
     uint32_t down_ms;
+    // The screen the contact began on (see same_screen in pod_glue.c): another one under the finger, and the rest of the contact is for nobody.
+    uint8_t down_depth;
+    bool down_card;
+    pod_view_t down_view;
+    char down_agent[ID_MAX], down_tab[SWARM_ID_MAX];
     // Tap to talk: armed at a DOWN that may talk, fired by its lift if the finger stayed within POD_TAP_SLOP (pod_ui_touch, on the touch task).
     bool talk_armed, bar, edge;   // bar: the contact began in the top edge (y < POD_BAR_H) of a non-Talk screen: a swipe down opens the Inbox; edge: the contact began in the bottom zone (y >= POD_BOTTOM_Y) of a room or a recap: a swipe up goes Home, and it scrolls nothing
+    bool talk_head;    // the armed tap began on the header (head_target): its lift opens the agent's app, never talks
     bool hands_free;   // a tap started a recording; the next new tap sends it (cleared by END, ABORT, talk_over)
     uint8_t talk_depth;
     pod_view_t talk_view;            // the screen (nav depth and view) and agent the tap was armed on: it fires only there
@@ -100,13 +112,12 @@ typedef struct {
     // Recent.
     char landing[CABLE_APP_ID_MAX], landed[CABLE_APP_ID_MAX];
     uint32_t landing_ms;
+    // The row the last Reply reached (in either mode), "" none: no page at the Inbox's root until the daemon drops it (its frame has not).
+    char answered[16];
     // The software update (see pod_ui_ota): while on, the stack stays as it was and ph_view_ota is what is drawn.
     bool ota, ota_restarting;
     int ota_pct;
     char ota_from[24], ota_to[24];
-    // The whole texts to ask of the daemon (pod_ui_take_text_asks): ids the text slots hold and wait for.
-    char text_ask[2][16];
-    uint8_t text_asks;
 } pod_ui_t;
 
 // The root is Home; the start (pod_ui_start) waits for the next link-up.
@@ -116,7 +127,14 @@ void pod_ui_init(pod_ui_t *);
 void pod_ui_render(pod_ui_t *, ht_scene_t *scene, uint32_t now_ms);
 
 // ---- feeds. Each runs pod_nav_sync and returns its effect (usually none) for the caller to perform. ------
+// Down: any room (an agent, Talk, Notices) closes for Home, which shows the first screen until the link is back, a
+// contact on the glass ends, and so do the toast and the notice pill. Needs you forgets its rows and whole texts and its
+// card closes, a Reply or a Clarify with it, as the round dial's session_down does.
 pod_out_t pod_ui_link(pod_ui_t *, bool up);
+// The mode switch (pro_app holds it while a voice is open): the mode's first screen at once, Pets Home or the Inbox's root
+// with its page while a row waits; the card closes, Pets' toast ends (its entry stays unread) and a contact under way reaches
+// nothing. The mode it is in: nothing.
+pod_out_t pod_ui_screen(pod_ui_t *, pod_mode_t mode, uint32_t now_ms);
 // The first screen's line (pro_app_link_hint): no nav sync, as nothing but that line changes.
 void pod_ui_link_hint(pod_ui_t *, pod_link_hint_t hint);
 pod_out_t pod_ui_roster(pod_ui_t *, const pod_roster_row_t *rows, int n);
@@ -148,7 +166,7 @@ pod_out_t pod_ui_apps_switch(pod_ui_t *, bool on);
 #define POD_FOLLOW_PENDING_MS 5000
 pod_out_t pod_ui_focus(pod_ui_t *, const char *agent_id, uint32_t now_ms);
 
-// The start, armed by a real link down -> up (pod_ui_link): once swarms of this link have arrived, if the stack is at the
+// The start, armed by a real link down -> up (pod_ui_link) unless that down closed a room: once swarms of this link have arrived, if the stack is at the
 // root (TABS) and tab 0 has agents, enter tab 0 on its first agent (POD_A_ENTER_TAB). It is device-local: no AGENT_OPEN
 // goes to the host (that message only moves the desktop's focused pane). Any other outcome ends the start for this link:
 // tab 0 empty, the person already elsewhere, a touch or the side button (pod_ui_navigated), or a host focus that landed.
@@ -191,8 +209,8 @@ bool pod_ui_updating(const pod_ui_t *);
 
 // ---- notifications ----
 // A live summary ended a turn: file an unread entry for the agent (its recap, name, elapsed; one per agent, the newest) and, for an
-// alert, show the toast for POD_TOAST_MS over a room (a newer one replaces it; none while TALK is on top; a tap opens Notices, a
-// swipe up dismisses). Nothing is filed when the agent is not on the roster.
+// alert, show the toast for POD_TOAST_MS over a room (a newer one replaces it; none while TALK is on top, nor in the Inbox mode, D22a;
+// a tap opens Notices, a swipe up dismisses). Nothing is filed when the agent is not on the roster.
 #define POD_BANNER_SWIPE_PX 40
 // `awake`: the glass is lit. A dark one is not looking, even when it rests on that agent's screen.
 // When the current toast started (it shows for POD_TOAST_MS); the toast draw reads it for its timer line.
@@ -213,12 +231,17 @@ bool pod_ui_notif_seen(pod_ui_t *, const char *agent_id, const char *token);
 int pod_ui_take_reads(pod_ui_t *, pod_read_out_t out[], int max);
 
 // ---- Needs you cards. The card screen (nav.card) is drawn over the stack: while it is up, a host focus, the window's
-// tab, an app's ring and the start change only what is under it, and no toast draws. ----
+// tab, an app's ring and the start change only what is under it, and no toast draws. The card's rules are in
+// pod/pod_card.h; these apply them to the Pro's glass, contact and nav. ----
 bool pod_ui_needs(pod_ui_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms);   // true: a row rings
-void pod_ui_needs_on(pod_ui_t *, bool needs, bool text, uint32_t now_ms);   // off: the screen closes, rows and texts go; text off: slots go
+// Off: the screen closes, rows and texts go; text off: slots go. ignore: the daemon takes needs.ignore, so the card's ✕
+// clears its row (with needs only); else the ✕ sets aside.
+void pod_ui_needs_on(pod_ui_t *, bool needs, bool text, bool ignore, uint32_t now_ms);
 void pod_ui_needs_text(pod_ui_t *, const char *id, const char *text);   // text cleaned by the caller
 // A row that may take the screen opens its page once nothing stands in its way (the link, the update, Talk, a finger,
-// a touch under 2 s old, the card itself). True: a page took the screen by itself (wake the glass).
+// a touch under 2 s old, the card itself). In the Inbox mode the pages are its root: a take leaves Talk's lists for it, and
+// with none, a waiting row's page shows at the root once nothing is over it (a finger, the sent check, a list or Talk's frame).
+// True: a page took the screen by itself (wake the glass).
 bool pod_ui_needs_take(pod_ui_t *, uint32_t now_ms);
 // The ids to ask now (needs.text): the slots taken since the last call, and the one retry of a text still not here.
 int pod_ui_take_text_asks(pod_ui_t *, uint32_t now_ms, char out[2][16]);
@@ -226,13 +249,14 @@ bool pod_ui_card_up(const pod_ui_t *);
 bool pod_ui_card_aside(pod_ui_t *, uint32_t now_ms);       // false: none up, or within the dead time
 bool pod_ui_replying(const pod_ui_t *);   // a card's Reply records or sends
 // The Reply's words reached `agent_id`: the screen closes and the nav follows the agent when the Pro holds it, else the
-// next page comes by itself, else the stack shows. False: no Reply was out.
+// next page comes by itself, else the stack shows. The Inbox mode has no agent's screen: the next page or none, under the
+// sent check (D18), and the answered row is no page at its root while the daemon has yet to drop it. False: no Reply was out.
 bool pod_ui_reply_reached(pod_ui_t *, const char *agent_id, uint32_t now_ms);
 // The Reply ended without reaching: `error` NULL (cancelled or refused), "Didn't catch that" (exactly: its Reply reads
 // Again until the page turns) or other words. Back on the page while its row is there, else the stack; its buttons on.
 void pod_ui_reply_over(pod_ui_t *, const char *error, uint32_t now_ms);
 // The Clarify's press, before it goes out (its answer may land before the send returns): the row's send starts, and the
-// card keeps its agent and request for the answer. False: the page is not that row any more, or a send is out.
+// card keeps its agent and request for the answer (none in the Inbox mode, which has no agent's screen). False: the page is not that row any more, or a send is out.
 bool pod_ui_clarify(pod_ui_t *, const char *row, const char *agent, const char *request, uint32_t now_ms);
 // That press did not go out: its send ends with no line, its buttons on again.
 void pod_ui_clarify_unsent(pod_ui_t *, const char *row, const char *request);
@@ -243,24 +267,39 @@ void pod_ui_clarify_result(pod_ui_t *, const char *id, const char *request, bool
 // True once per model or navigation change since the last call: the caller marks its scene dirty.
 bool pod_ui_take_changed(pod_ui_t *);
 
-// ---- touch. `down` is the contact state at (x, y); returns the effect of a completed tap, if any. ---------
+// ---- touch. `down` is the contact state at (x, y); returns the effect of what the contact did, if any: a tap's, a swipe's
+// (a neighbour, back, Home) or the start or end of a voice. In the Inbox mode the lift also brings up the page that waited at
+// its root under the finger. ---------
 // Where Recap drags are reported (NULL: nowhere) and which way the person's setting reads them. Cheap: call before each contact.
 void pod_ui_scroll_sink(pod_ui_t *, ht_scroll_emit_t emit, void *ctx, bool reversed);
 pod_out_t pod_ui_touch(pod_ui_t *, bool down, int x, int y, uint32_t now_ms, bool *changed);
 pod_out_t pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open recording does not depend on it and stays
 
 // ---- voice and clock ---------------------------------------------------------------------------------------
+// The voice's own screen is up: a TALK frame (Pets', or the Inbox mode's over its list), or the Reply's sent check after it.
 bool pod_ui_talking(const pod_ui_t *);
-// Leave a TALK frame whose recording is already over (refused start, link loss, the 600 s cap): back to the Agent
-// or Recap screen it came from, same stack, no effect to perform. A card's Reply ends as pod_ui_reply_over(NULL).
+// Leave the voice's screen whose recording is already over (refused start, link loss, Pets' 600 s cap) or whose send's voice ended
+// (an error; the Inbox mode's result for an agent the model does not hold), no effect to perform: a TALK frame goes back to the screen
+// it came from, same stack: the Agent or Recap screen, or for the Inbox mode's Talk row the list under it (pod_nav_talk_over). A
+// card's Reply ends as pod_ui_reply_over(NULL).
 void pod_ui_talk_over(pod_ui_t *, uint32_t now_ms);
+// The 600 s cap stopped the recording and sent it, its end already on the wire (pro_voice_tick). In the Inbox mode Talk's frame then
+// sends as after the stop tap, with no effect to perform (#5127): sending, then the room once the agent's turn begins. Pets, and
+// anything but a TALK frame, leave as pod_ui_talk_over.
+void pod_ui_talk_capped(pod_ui_t *, uint32_t now_ms);
 // SEND was tapped but the recorder had not started, so nothing is sent: forget the send (no send scene), say
-// "Not sent" for a moment. The frame is already back on the Agent screen.
+// "Not sent" for a moment. The frame goes back to the screen Talk came from, as pod_ui_talk_over's.
 void pod_ui_unsend(pod_ui_t *, uint32_t now_ms);
+// The screen on the glass by name, for the `frames` log line: what pod_ui_render draws, named as test/golden.txt names it
+// (Pets: tabs, apps, agent, recap, talk, inbox, need; the Inbox mode: needs:calm:standby|orbit, needs:page,
+// needs:talk, needs:tabs, needs:agents, needs:sent, and Talk's frame by Pets' names; ota), else "other". A fixed string: never an agent's
+// name or any content.
+const char *pod_ui_screen_name(const pod_ui_t *);
 // Whether the top screen shows a pet (AGENT, RECAP, TALK, Home's equaliser) and is linked.
 bool pod_ui_pet_on_screen(const pod_ui_t *);
 // The next clock edge: the pet's step while one is on screen, 66 ms while Home's equaliser moves, else the next second.
 uint32_t pod_ui_wake_ms(const pod_ui_t *, uint32_t now_ms);
-// True when the clock has crossed an edge since the last call: the caller redraws. A Clarify's 80 s end here.
+// True when the clock has crossed an edge since the last call: the caller redraws. A Clarify's 80 s end here, and the
+// Inbox mode's sent check after PH_NEEDS_SENT_MS (D18): its root, with the next waiting page.
 bool pod_ui_clock_tick(pod_ui_t *, uint32_t now_ms);
 

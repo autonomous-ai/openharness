@@ -15,11 +15,13 @@
  *
  * A harness on another machine that the machine could not be asked about (asleep, offline) stays Hachi's here, and is
  * asked again at the next look until that machine answers: its own idle cleanup would otherwise close it after half an
- * hour, as anything another agent started.
+ * hour, as anything another agent started. One that machine refuses as not that Hachi's (NOT_YOURS) is refused every
+ * time: it is said once and not asked again.
  */
 import type { Ledger, LedgerMember, Started } from '../agentClient/ledger.js'
 import { errorKind } from '../lib/log.js'
 import type { RegisteredSession } from '../lib/registry.js'
+import { RefusedError } from '../messages/rpc.js'
 
 /** How long a Hachi harness must be seen gone before what it started is handed over without a stop. */
 export const GONE_MS = 2 * 60_000
@@ -41,9 +43,13 @@ export function createHachiHandOver(deps: HachiHandOverDeps) {
   const goneSince = new Map<string, number>()
   /** The starters being handed over: a stop told twice, or a look during a stop, hands each harness over once. */
   const handing = new Set<string>()
+  /** The harnesses whose machine refused them as not that Hachi's (NOT_YOURS), by machine and agent id: it refuses them
+   *  every time, so they are said once and not asked again while this daemon runs. */
+  const refused = new Set<string>()
+  const childKey = (row: Started): string => `${row.child.machineId}/${row.child.agentId}`
 
   /** What [starter] started that is still its own, when it is the Hachi harness: its starts say so (`by.hachi`). */
-  const hachiChildren = (starter: LedgerMember): Started[] => deps.ledger.childrenOf(starter).filter((row) => row.by.hachi)
+  const hachiChildren = (starter: LedgerMember): Started[] => deps.ledger.childrenOf(starter).filter((row) => row.by.hachi && !refused.has(childKey(row)))
 
   /** Hands what the Hachi harness [agentId] here started to the person; nothing for any other harness. */
   const over = async (agentId: string): Promise<void> => {
@@ -55,13 +61,19 @@ export function createHachiHandOver(deps: HachiHandOverDeps) {
         const line = { at: deps.now(), from, handed: { machineId: row.child.machineId, agentId: row.child.agentId } }
         if (row.child.machineId !== from.machineId) {
           try { await deps.tell(row.child.machineId, { action: 'handed', row: line }) } catch (error) {
-            deps.log(`[hachi] could not hand ${row.child.agentId.slice(0, 8)} to the person on its machine yet: ${errorKind(error)}. Asked again at the next look.`)
+            if (error instanceof RefusedError && error.code === 'NOT_YOURS') {
+              refused.add(childKey(row))
+              deps.log('[hachi] its machine refused to hand a harness to the person (NOT_YOURS): not asked again.')
+              continue
+            }
+            // No harness is named, by its id or its name: the error's kind alone (security review, 2026-12-11).
+            deps.log(`[hachi] could not hand a harness to the person on its machine yet: ${errorKind(error)}. Asked again at the next look.`)
             continue
           }
         }
         deps.ledger.append(line)
         deps.count('hachi_handed_to_person')
-        deps.log(`[hachi] handed ${row.child.agentId.slice(0, 8)} to the person: Hachi closed.`)
+        deps.log('[hachi] handed a harness to the person: Hachi closed.')
       }
     } finally {
       handing.delete(agentId)

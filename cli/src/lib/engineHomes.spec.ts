@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
 import {
@@ -26,11 +26,13 @@ const clock = vi.hoisted(() => ({ remaining: Infinity }))
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => --clock.remaining < 0 ? 3_001 : 0 } })) // past NATIVE_EVIDENCE_MS
 vi.mock('node:fs', async original => {
   const actual = await original<typeof fs>()
-  return { ...actual, linkSync: vi.fn(actual.linkSync), lstatSync: vi.fn(actual.lstatSync) }
+  return { ...actual, linkSync: vi.fn(actual.linkSync), lstatSync: vi.fn(actual.lstatSync), opendirSync: vi.fn(actual.opendirSync) }
 })
 
 const saved = () => join(env.ADAPTER_DATA_DIR, 'engine-homes.json')
-const defaults = { claudeHome: '/home/someone/.claude', codexHome: '/home/someone/.codex' }
+/** A home absolute on this host: `/one` here, `<drive>:\one` on Windows, where Harness takes only a drive-rooted home. */
+const hostHome = (posix: string) => resolve(posix)
+const defaults = { claudeHome: hostHome('/home/someone/.claude'), codexHome: hostHome('/home/someone/.codex') }
 
 describe('the homes the person moved', () => {
   let root: string
@@ -40,6 +42,7 @@ describe('the homes the person moved', () => {
     const actual = await vi.importActual<typeof fs>('node:fs')
     vi.mocked(fs.linkSync).mockReset().mockImplementation(actual.linkSync)
     vi.mocked(fs.lstatSync).mockReset().mockImplementation(actual.lstatSync)
+    vi.mocked(fs.opendirSync).mockReset().mockImplementation(actual.opendirSync)
     root = mkdtempSync(join(tmpdir(), 'engine-homes-'))
     originalData = env.ADAPTER_DATA_DIR
     env.ADAPTER_DATA_DIR = join(root, 'data')
@@ -57,8 +60,8 @@ describe('the homes the person moved', () => {
     expect(adoptEngineHomes({ CLAUDE_CONFIG_DIR: claude, CODEX_HOME: `${codex}/` }, defaults)).toEqual({ claude, codex })
     // The same environment again moves nothing new.
     expect(adoptEngineHomes({ CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex }, defaults)).toEqual({ claude: null, codex: null })
-    expect(claudeProjectsRoots('/own/projects')).toEqual(['/own/projects', join(claude, 'projects')])
-    expect(codexHomeRoots('/own/codex')).toEqual(['/own/codex', codex])
+    expect(claudeProjectsRoots(hostHome('/own/projects'))).toEqual([hostHome('/own/projects'), join(claude, 'projects')])
+    expect(codexHomeRoots(hostHome('/own/codex'))).toEqual([hostHome('/own/codex'), codex])
     expect(movedEngineHomes()).toEqual({ claude: [claude], codex: [codex] })
   })
 
@@ -97,7 +100,8 @@ describe('the homes the person moved', () => {
     } finally { host.win32 = false }
   })
 
-  it('does not change on mac or Linux: a leading double slash is an ordinary path there', () => {
+  // POSIX only: on Windows a leading double slash is a network path, refused above.
+  it.skipIf(process.platform === 'win32')('does not change on mac or Linux: a leading double slash is an ordinary path there', () => {
     const odd = '//server/share/.codex'
     expect(adoptEngineHomes({ CODEX_HOME: odd }, defaults).codex).toBe(resolve(odd))
   })
@@ -106,7 +110,7 @@ describe('the homes the person moved', () => {
     for (const value of ['work/.claude', '~/.claude-work', '   ', undefined]) {
       expect(adoptEngineHomes({ CLAUDE_CONFIG_DIR: value, CODEX_HOME: value }, defaults)).toEqual({ claude: null, codex: null })
     }
-    expect(adoptEngineHomes({ CLAUDE_CONFIG_DIR: '/home/someone/.claude/', CODEX_HOME: defaults.codexHome }, defaults)).toEqual({ claude: null, codex: null })
+    expect(adoptEngineHomes({ CLAUDE_CONFIG_DIR: `${defaults.claudeHome}/`, CODEX_HOME: defaults.codexHome }, defaults)).toEqual({ claude: null, codex: null })
     expect(movedEngineHomes()).toEqual({ claude: [], codex: [] })
     expect(existsSync(saved())).toBe(false)
   })
@@ -119,14 +123,14 @@ describe('the homes the person moved', () => {
     adoptEngineHomes({ CODEX_HOME: codex }, defaults)
     expect(durableEngineHomes()).toEqual({ claude: [claude], codex: [codex] })
     resetEngineHomes()
-    expect(claudeProjectsRoots('/own')).toEqual(['/own', join(claude, 'projects')])
+    expect(claudeProjectsRoots(hostHome('/own'))).toEqual([hostHome('/own'), join(claude, 'projects')])
     resetEngineHomes()
-    expect(codexHomeRoots('/own')).toEqual(['/own', codex])
+    expect(codexHomeRoots(hostHome('/own'))).toEqual([hostHome('/own'), codex])
   })
 
   it('reads past a malformed or foreign file: only absolute paths it has not read already', () => {
-    writeFileSync(saved(), JSON.stringify({ claude: ['/a/claude', 'relative', 7, '/a/claude'], codex: 'not a list' }))
-    expect(movedEngineHomes()).toEqual({ claude: ['/a/claude'], codex: [] })
+    writeFileSync(saved(), JSON.stringify({ claude: [hostHome('/a/claude'), 'relative', 7, hostHome('/a/claude')], codex: 'not a list' }))
+    expect(movedEngineHomes()).toEqual({ claude: [hostHome('/a/claude')], codex: [] })
     resetEngineHomes()
     writeFileSync(saved(), '{ not json')
     expect(movedEngineHomes()).toEqual({ claude: [], codex: [] })
@@ -134,11 +138,11 @@ describe('the homes the person moved', () => {
 
   it('refreshes a previously read home list when another process adopts a new login', () => {
     writeFileSync(saved(), JSON.stringify({ codex: [join(root, 'previous')] }))
-    expect(codexHomeRoots('/default')).toEqual(['/default', join(root, 'previous')])
+    expect(codexHomeRoots(hostHome('/default'))).toEqual([hostHome('/default'), join(root, 'previous')])
     writeFileSync(saved(), JSON.stringify({ codex: [join(root, 'previous'), join(root, 'new-login')] }))
-    expect(codexHomeRoots('/default')).toEqual(['/default', join(root, 'previous'), join(root, 'new-login')])
+    expect(codexHomeRoots(hostHome('/default'))).toEqual([hostHome('/default'), join(root, 'previous'), join(root, 'new-login')])
     rmSync(saved())
-    expect(codexHomeRoots('/default')).toEqual(['/default', join(root, 'previous'), join(root, 'new-login')])
+    expect(codexHomeRoots(hostHome('/default'))).toEqual([hostHome('/default'), join(root, 'previous'), join(root, 'new-login')])
   })
 
   it('holds an unwritable adoption without exposing it as a usable root, then confirms the same request after recovery', () => {
@@ -149,13 +153,13 @@ describe('the homes the person moved', () => {
     try {
       const claude = join(root, 'claude-work')
       expect(() => adoptEngineHomes({ CLAUDE_CONFIG_DIR: claude }, defaults)).toThrow(/held/)
-      expect(claudeProjectsRoots('/own')).toEqual(['/own'])
+      expect(claudeProjectsRoots(hostHome('/own'))).toEqual([hostHome('/own')])
       expect(() => nativeSessionRoots('codex')).toThrow(/held/)
       rmSync(blocked)
       mkdirSync(env.ADAPTER_DATA_DIR, { recursive: true, mode: 0o700 })
       expect(() => nativeSessionRoots('codex')).toThrow('previously observed or unsaved home')
       expect(adoptEngineHomes({ CLAUDE_CONFIG_DIR: claude }, defaults)).toEqual({ claude, codex: null })
-      expect(claudeProjectsRoots('/own')).toEqual(['/own', join(claude, 'projects')])
+      expect(claudeProjectsRoots(hostHome('/own'))).toEqual([hostHome('/own'), join(claude, 'projects')])
       expect(confirmHomes({ CLAUDE_CONFIG_DIR: claude })).toEqual({ claude, codex: null })
     } finally {
       env.ADAPTER_DATA_DIR = before
@@ -166,18 +170,23 @@ describe('the homes the person moved', () => {
   it('shares held observations with native roots and empty-environment recovery', async () => {
     const actual = await vi.importActual<typeof fs>('node:fs')
     const file = saved(), requested = join(root, 'requested'), competitor = join(root, 'competitor')
-    let probes = 0
+    let listings = 0
     vi.mocked(fs.linkSync).mockImplementation((from, to) => {
-      if (String(to).endsWith('/000.json')) actual.writeFileSync(file, JSON.stringify({ codex: [competitor] }), { mode: 0o600 })
+      if (String(to).endsWith(`${sep}000.json`)) actual.writeFileSync(file, JSON.stringify({ codex: [competitor] }), { mode: 0o600 })
       return actual.linkSync(from, to)
     })
-    vi.mocked(fs.lstatSync).mockImplementation(((path, options) => {
-      if (String(path) === file + '.adoptions/127.json' && ++probes === 2) clock.remaining = 1
-      return actual.lstatSync(path, options)
-    }) as typeof fs.lstatSync)
+    vi.mocked(fs.opendirSync).mockImplementation((path, options) => {
+      const dir = actual.opendirSync(path, options)
+      // The fourth listing of the journal is the last of the final read's final pass.
+      if (String(path) === file + '.adoptions' && ++listings === 4) {
+        const close = dir.closeSync.bind(dir)
+        dir.closeSync = () => { close(); clock.remaining = 1 }
+      }
+      return dir
+    })
     expect(() => confirmHomes({ CODEX_HOME: requested })).toThrow('work deadline')
     clock.remaining = Infinity
-    vi.mocked(fs.lstatSync).mockImplementation(actual.lstatSync)
+    vi.mocked(fs.opendirSync).mockImplementation(actual.opendirSync)
     actual.writeFileSync(file, '{}', { mode: 0o600 })
     expect(movedHomes('codex')).not.toContain(competitor)
     expect(() => nativeSessionRoots('codex')).toThrow('previously observed or unsaved home')
@@ -217,7 +226,7 @@ describe('the homes the person moved', () => {
       for (const folder of ['sessions', 'archived_sessions']) {
         const transcriptPath = join(home, folder, 'thread.jsonl')
         expect(sessionCodexHome({ transcriptPath })).toBe(home)
-        expect(sessionCodexHome({ transcriptPath, codexHome: '/explicit-profile' })).toBe('/explicit-profile')
+        expect(sessionCodexHome({ transcriptPath, codexHome: hostHome('/explicit-profile') })).toBe(hostHome('/explicit-profile'))
       }
       expect(sessionCodexHome({ transcriptPath: join(home, 'sessions-other', 'thread.jsonl') })).toBe(current)
       expect(sessionCodexHome({ transcriptPath: join(home, '..', 'elsewhere', 'thread.jsonl') })).toBe(current)
@@ -238,16 +247,17 @@ describe('the homes the person moved', () => {
     expect([movedHomes('claude'), movedHomes('codex'), movedHomes('pi'), movedHomes('toString')]).toEqual([[claude], [codex], [], []])
     expect(sessionRoots('claude')).toEqual([env.CLAUDE_PROJECTS_DIR, join(claude, 'projects')])
     // Claude Code's sessions follow no profile of an agent's own; Codex's are on that profile alone.
-    expect(sessionRoots('claude', '/profile')).toEqual(sessionRoots('claude'))
+    const profile = hostHome('/profile')
+    expect(sessionRoots('claude', profile)).toEqual(sessionRoots('claude'))
     expect(sessionRoots('codex')).toEqual([join(env.CODEX_HOME, 'sessions'), join(codex, 'sessions')])
-    expect(sessionRoots('codex', '/profile')).toEqual([join('/profile', 'sessions')])
-    expect([sessionRoots('pi'), sessionRoots('opencode', '/profile')]).toEqual([[], []])
+    expect(sessionRoots('codex', profile)).toEqual([join(profile, 'sessions')])
+    expect([sessionRoots('pi'), sessionRoots('opencode', profile)]).toEqual([[], []])
     // The sessions folder a session's file is in, for the parent beside it.
     expect(sessionFolderOf('codex', { transcriptPath: join(codex, 'archived_sessions', 'thread.jsonl') })).toBe(join(codex, 'sessions'))
-    expect(sessionFolderOf('codex', { profile: '/profile', transcriptPath: join(codex, 'sessions', 'thread.jsonl') })).toBe(join('/profile', 'sessions'))
+    expect(sessionFolderOf('codex', { profile, transcriptPath: join(codex, 'sessions', 'thread.jsonl') })).toBe(join(profile, 'sessions'))
     // An agent launched on its own profile is given it by the variable that moves its engine's home.
-    expect([profileEnvironment('codex', '/profile'), profileEnvironment('claude', '/profile'), profileEnvironment('pi', '/profile')])
-      .toEqual([{ CODEX_HOME: '/profile' }, undefined, undefined])
+    expect([profileEnvironment('codex', profile), profileEnvironment('claude', profile), profileEnvironment('pi', profile)])
+      .toEqual([{ CODEX_HOME: profile }, undefined, undefined])
   })
 
   it('Claude settings follow the bound home or current shell, with the settings default separate from folder trust', () => {
@@ -273,8 +283,8 @@ describe('the home an engine launched now uses', () => {
   afterEach(() => { shell.env = {}; vi.unstubAllEnvs() })
 
   it('Codex: the agent\'s own profile, else the CODEX_HOME the environment moves, else the daemon\'s', () => {
-    expect(launchCodexHome('/profiles/work', { CODEX_HOME: '/moved' })).toBe('/profiles/work')
-    expect(launchCodexHome(null, { CODEX_HOME: '/moved/' })).toBe('/moved')
+    expect(launchCodexHome(hostHome('/profiles/work'), { CODEX_HOME: hostHome('/moved') })).toBe(hostHome('/profiles/work'))
+    expect(launchCodexHome(null, { CODEX_HOME: `${hostHome('/moved')}/` })).toBe(hostHome('/moved'))
     expect(launchCodexHome(undefined, {})).toBe(env.CODEX_HOME)
     // A relative or `~` path is not one the engine resolves the same way from every folder.
     expect(launchCodexHome(null, { CODEX_HOME: '~/codex' })).toBe(env.CODEX_HOME)
@@ -282,24 +292,24 @@ describe('the home an engine launched now uses', () => {
   })
 
   it('Claude Code: the CLAUDE_CONFIG_DIR the environment moves, else the home folder, as Claude Code resolves .claude.json', () => {
-    expect(launchClaudeConfigDir({ CLAUDE_CONFIG_DIR: '/claude-work' })).toBe('/claude-work')
+    expect(launchClaudeConfigDir({ CLAUDE_CONFIG_DIR: hostHome('/claude-work') })).toBe(hostHome('/claude-work'))
     expect(launchClaudeConfigDir({ CLAUDE_CONFIG_DIR: 'relative' })).toBe(homedir())
     expect(launchClaudeConfigDir({})).toBe(homedir())
   })
 
   it('launchHomeOf honours the profile for CLAUDE_CONFIG_DIR homes (the trust file resolves into it)', () => {
     const trustHome = { variable: 'CLAUDE_CONFIG_DIR', otherwise: 'home' } as const
-    expect(launchHomeOf(trustHome, '/profiles/work', { CLAUDE_CONFIG_DIR: '/moved' })).toBe('/profiles/work')
-    expect(launchHomeOf(trustHome, null, { CLAUDE_CONFIG_DIR: '/moved' })).toBe('/moved')
+    expect(launchHomeOf(trustHome, hostHome('/profiles/work'), { CLAUDE_CONFIG_DIR: hostHome('/moved') })).toBe(hostHome('/profiles/work'))
+    expect(launchHomeOf(trustHome, null, { CLAUDE_CONFIG_DIR: hostHome('/moved') })).toBe(hostHome('/moved'))
   })
 
   it('reads the login shell\'s environment over the daemon\'s own: the profile is what the pane runs', () => {
-    vi.stubEnv('CODEX_HOME', '/daemon-codex')
-    vi.stubEnv('CLAUDE_CONFIG_DIR', '/daemon-claude')
-    expect(launchCodexHome(null)).toBe('/daemon-codex')
-    expect(launchClaudeConfigDir()).toBe('/daemon-claude')
-    shell.env = { CODEX_HOME: '/profile-codex', CLAUDE_CONFIG_DIR: '/profile-claude' }
-    expect(launchCodexHome(null)).toBe('/profile-codex')
-    expect(launchClaudeConfigDir()).toBe('/profile-claude')
+    vi.stubEnv('CODEX_HOME', hostHome('/daemon-codex'))
+    vi.stubEnv('CLAUDE_CONFIG_DIR', hostHome('/daemon-claude'))
+    expect(launchCodexHome(null)).toBe(hostHome('/daemon-codex'))
+    expect(launchClaudeConfigDir()).toBe(hostHome('/daemon-claude'))
+    shell.env = { CODEX_HOME: hostHome('/profile-codex'), CLAUDE_CONFIG_DIR: hostHome('/profile-claude') }
+    expect(launchCodexHome(null)).toBe(hostHome('/profile-codex'))
+    expect(launchClaudeConfigDir()).toBe(hostHome('/profile-claude'))
   })
 })

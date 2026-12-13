@@ -98,6 +98,11 @@ describe('the core API services stand on', () => {
     expect(TURN_DELIVERERS).toContain('agentBrowser')
   })
 
+  // A Needs you card's words to a Harness pane go by delivery, so the dial is told whether they reached it (#4829).
+  it('lets the devices write turns into agents from their own process', () => {
+    expect(TURN_DELIVERERS).toContain('devices')
+  })
+
   it('resolves an agent in a service\'s own copy as the registry does: by agent id, then session id', () => {
     const agents = [{ ...row('a'), sessionId: '' }, row('b')]
     expect(resolveAgent(agents, 'b')?.agentId).toBe('b')

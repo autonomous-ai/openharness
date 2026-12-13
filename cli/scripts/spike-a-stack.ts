@@ -13,6 +13,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { setUpTestNode } from '../src/testing/testNode.js'
+import { localDaemonFetch } from '../src/testing/localDaemon.js'
 import { account, signIn, startRealBackend } from '../e2e/harness/realBackend.js'
 import { until, CLI_ROOT } from '../e2e/harness/daemon.js'
 
@@ -72,10 +73,11 @@ const ops = await backend.api(bob, '/api/desk/ops', 'POST', { ops: [
 ] })
 log(`bob desk ${JSON.stringify(ops.body.data)}`)
 
-const local = async (port: number, path: string) =>
-  (await (await fetch(`http://127.0.0.1:${port}${path}`, { headers: { 'x-adapter-local': '1' } })).json()) as any
+const bobFetch = localDaemonFetch(B.daemon.dataDir, B.daemon.configuredPort)
+const local = async (path: string) =>
+  (await (await bobFetch(`http://127.0.0.1:${B.daemon.port}${path}`)).json()) as any
 const shares = await until('bob sees the share', async () => {
-  const r = await local(B.daemon.port, '/api/harness-shares')
+  const r = await local('/api/harness-shares')
   return r?.data?.machines?.length ? r.data.machines : null
 }, 30_000, 300)
 const m = shares[0], g = m.shares[0]

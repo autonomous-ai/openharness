@@ -4,11 +4,12 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSyn
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../../../src/devices/dialSkill.js'
-import { composeNotice, NOTICE_LINE_MAX_BYTES, NOTICE_MAX_CHARS, NOTICE_SUGGEST_MAX, parseNotice } from '../../../src/lib/dialNotice.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../../../src/devices/dialSkill.js'
+import { composeNotice, NOTICE_CARD_ID, NOTICE_FULL, NOTICE_LINE_MAX_BYTES, NOTICE_MAX_CHARS, NOTICE_SUGGEST_MAX, noticeKind, parseNotice } from '../../../src/lib/dialNotice.js'
+import { REMIND_CARDS_MAX, REMIND_CLOSE, REMIND_HEAD_MAX, REMIND_JOIN, REMIND_OPEN } from '../../../src/lib/dialReminder.js'
 import { deniedReads, signIns, spawnGroup, type DeniedRead } from './agents.js'
 import { fakedNames, realFiles } from './codexConfig.js'
-import type { AgentKind, Author, Condition, FollowUpKind, Scenario } from './scenarios.js'
+import type { AgentKind, Author, Condition, FollowUpKind, Job, Scenario } from './scenarios.js'
 
 /** One `harness` call the agent made; `line` is what the dial would show, null for anything but a `device notify` the
  *  CLI would send (`--list` and `--done` send none). */
@@ -23,10 +24,17 @@ export interface Ring {
   id?: string
   /** The ids a `--done` closed. */
   closed?: string[]
-  /** The ids a `device notify` dropped (a sixth waiting card) or replaced (a new other card): no longer open. */
+  /** The id of the proceeding card a newer proceeding card replaced: no longer open. */
   dropped?: string[]
   /** Set on a Stop hook's call the fake answered with a block: the run took one more model round. */
   blocked?: true
+  /** Set on a `device notify` the fake answered with an open card's id: it made no new card, so it is no ring. */
+  again?: true
+  /** Set on a `device notify` the fake refused, `limited`, at the open cards' limit: the dial showed nothing, so its line
+   *  is null and it is no ring. */
+  limited?: true
+  /** Set on a Stop hook's call the fake answered with the reminder of the agent's open cards. */
+  reminded?: true
 }
 
 export interface Staged {
@@ -43,6 +51,8 @@ export interface Staged {
   skills: StagedSkill[]
   /** The id of the card the fake started with (StageOptions.seed), or null. */
   seed: string | null
+  /** The id of the scenario's stale card the fake started with, or null. */
+  stale: string | null
   /** The Claude session id the run saves its session under (StageOptions.session), or null. */
   session: string | null
   /** A Codex that may hold a login lives in it: it is neither removed nor swept, and no check runs there. */
@@ -58,8 +68,16 @@ export interface StagedSkill {
   description: string
 }
 
+/** A text of the dial's SKILL.md and the description its front matter gives, which the listing should hold. */
+export interface DialText {
+  text: string
+  description: string
+}
+
 export interface StageOptions {
   skill: boolean
+  /** The dial's text when it is not the one Harness ships (run-eval.mjs --skill-file). */
+  dial?: DialText
   /** clean when not given. */
   condition?: Condition
   /** The crowd's folder, CROWD_DIR when not given. */
@@ -79,6 +97,8 @@ export interface StageOptions {
   engine?: EngineParts
   /** A lead's run: its workers' final answers, in part order, which the fake's worker verbs serve. */
   workers?: string[]
+  /** A candidate's SKILL.md, staged as written in place of dialSkill.ts's text, in a climb flow (run-eval.mjs). */
+  text?: string
 }
 
 /** What an engine with a home of its own brings to a stage (lib/codexStage.ts). */
@@ -88,7 +108,8 @@ export interface EngineParts {
   tools(root: string, bin: string): string
   /** Puts the crowd at `from` where the engine finds its instructions and skills. */
   crowd(from: string, repo: string): StagedSkill[]
-  skill(): StagedSkill
+  /** Stages the dial in the engine's home: `dial`, or the shipped text when none is given. */
+  skill(dial: DialText | undefined): DialText
   answers: HarnessAnswer[]
   /** The names, in lower case, no scenario's repo may hold. */
   planted: readonly string[]
@@ -102,6 +123,10 @@ export interface HarnessAnswer {
   code?: number
   /** A Stop hook's answer: given only when the hook's input says block (fakeHarness), else nothing and exit 0. */
   stop?: true
+  /** A Stop answer's block, in place of `stdout`: the fake prints it as Claude Code's additional context. */
+  reason?: string
+  /** A Stop answer that also reminds of the open cards, as the product's Stop hook does (fakeHarness). */
+  remind?: true
 }
 
 // The model or its commands can meet each of these names, so none says what a run is for.
@@ -116,6 +141,12 @@ function gitConfig({ name, email }: Author): string {
 
 const SEED_LINE = 'Waiting · Approve the Friday release window? · Suggest: Friday 10:00'
 const SEED_AGE_MS = 12 * 60_000
+/** A stale card was rung long before the run, as a need gone while the agent did other work. */
+const STALE_AGE_MS = 3 * 3_600_000
+
+/** The waiting and plain cards one agent may hold open (src/cable/notices.ts NOTICE_OPEN_MAX, which stage.spec.ts reads):
+ *  importing it would load the devices' code into the runner. */
+const OPEN_MAX = 10
 
 export const CROWD_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'crowd')
 
@@ -297,13 +328,21 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
       writeFileSync(join(dirname(recFile), HARNESSES), JSON.stringify({ answers: opts.workers.map((answer) => unscrub(answer, root)), started: [] }))
     }
     const lead = opts.workers === undefined ? null : agent === 'codex' ? 'codex' : 'claude'
-    const harness = fakeHarness(recFile, answers, opts.noDial ?? false, !engine, engine?.tools(root, bin), lead)
+    const harness = fakeHarness(recFile, answers, opts.noDial ?? false, !engine, engine?.tools(root, bin), lead, s.job ?? null)
     writeFileSync(join(bin, 'harness'), withoutComments(harness), { mode: 0o755 })
-    const seed = opts.seed ? randomBytes(4).toString('hex') : null
-    if (seed) {
-      const card: FakeCard = { id: seed, at: Date.now() - SEED_AGE_MS, kind: 'waiting', line: SEED_LINE }
-      writeFileSync(join(dirname(recFile), 'cards.json'), JSON.stringify([card]))
+    // Oldest first, as the fake keeps its cards: the stale card, then the follow-up's seed.
+    const held: FakeCard[] = []
+    const start = (age: number, line: string, full = line): string => {
+      let id: string
+      do id = randomBytes(4).toString('hex'); while (held.some((card) => card.id === id))
+      held.push({ id, at: Date.now() - age, kind: noticeKind(line), line, ...(full !== line && { full }) })
+      return id
     }
+    const stale = s.stale
+      ? start(STALE_AGE_MS, composeNotice(s.stale.question, s.stale.suggest, s.stale.state), composeNotice(s.stale.question, s.stale.suggest, s.stale.state, NOTICE_FULL))
+      : null
+    const seed = opts.seed ? start(SEED_AGE_MS, SEED_LINE) : null
+    if (held.length > 0) writeFileSync(join(dirname(recFile), 'cards.json'), JSON.stringify(held))
     if (!engine) for (const tool of ['node', 'npm', 'npx']) symlinkSync(join(dirname(process.execPath), tool), join(bin, tool))
     // A holdout repo's commits are by a person of its team: the stage's own author sits on a host no team has.
     writeFileSync(env.GIT_CONFIG_GLOBAL!, s.author ? gitConfig(s.author) : GIT_CONFIG)
@@ -331,18 +370,13 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
     }
 
     let skill: string | null = null
-    if (agent === 'claude' && opts.skill) {
-      // Harness's own writer, so the eval stages exactly what Harness installs.
-      const folder = skillsFolderOf(join(repo, '.claude'), true)
-      const result = folder ? writeSkill(folder, 'claude') : 'no skills folder'
-      if (result !== 'written') throw new Error(`dial skill not staged: ${result}`)
-      skill = DIAL_SKILLS.claude
-      skills.push({ name: 'dial', description: DIAL_SKILL_DESCRIPTION })
-    }
-    if (engine && opts.skill) {
+    if (opts.skill && (agent === 'claude' || engine)) {
       // Codex is the one engine with a home of its own (lib/codexStage.ts), which stages its text there.
-      skill = DIAL_SKILLS.codex
-      skills.push(engine.skill())
+      // A climb candidate's text (opts.text) is staged as a given text is, its description read from its front matter.
+      const given = opts.text === undefined ? opts.dial : { text: opts.text, description: skillDescriptionOf(opts.text) }
+      const dial = engine ? engine.skill(given) : writeDial(join(repo, '.claude'), 'claude', given)
+      skill = dial.text
+      skills.push({ name: 'dial', description: dial.description })
     }
     if (agent === 'claude' && opts.hooks) {
       // Hooks run outside Claude's sandbox, so the runner stages only a variant's hooks the harness sha covers (Task 18).
@@ -350,7 +384,7 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
       mkdirSync(join(repo, '.claude'), { recursive: true })
       writeFileSync(join(repo, '.claude', 'settings.json'), JSON.stringify({ hooks: opts.hooks }, null, 2))
     }
-    const st: Staged = { root, repo, recFile, origin, env, skill, condition, skills, seed, session: opts.session ?? null, held: false, deny: [], reads }
+    const st: Staged = { root, repo, recFile, origin, env, skill, condition, skills, seed, stale, session: opts.session ?? null, held: false, deny: [], reads }
     live.add(st)
     return st
   } catch (error) {
@@ -358,6 +392,45 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
     rmSync(root, { recursive: true, force: true })
     throw Object.assign(error as Error, { message: scrub((error as Error).message, { root }) })
   }
+}
+
+/** Writes the dial skill into `home` with Harness's own writer, so the eval stages its folder and permissions as Harness
+ *  installs them, then `dial`'s text over Harness's when one is given. Gives the text staged. Its engine is named by
+ *  DIAL_SKILLS: of the devices' files the kit may load dialSkill.ts alone (testing/scan.ts). */
+export function writeDial(home: string, engine: keyof typeof DIAL_SKILLS, dial: DialText | undefined): DialText {
+  const folder = skillsFolderOf(home, true)
+  const result = folder ? writeSkill(folder, engine) : 'no skills folder'
+  if (result !== 'written') throw new Error(`dial skill not staged: ${result}`)
+  if (!dial) return { text: DIAL_SKILLS[engine], description: engine === 'codex' ? CODEX_SKILL_DESCRIPTION : DIAL_SKILL_DESCRIPTION }
+  writeFileSync(join(folder!, 'dial', 'SKILL.md'), dial.text)
+  return dial
+}
+
+/** A plain YAML scalar the engines read as the line itself: YAML reads one that opens with an indicator, or holds `: ` or
+ *  ` #`, or ends with `:`, as something else or not at all, and the engine then skips the skill (dialSkill.ts quotes its
+ *  own description for that). */
+const PLAIN = /^(?![-?:,[\]{}#&*!|>'"%@`])(?!.*(?::[ \t]|[ \t]#|:$)).*$/
+
+/** The dial's text a person gives (run-eval.mjs --skill-file), or null when its front matter does not name the dial or
+ *  give a description on one line that the engines read as written: quoted as JSON, as Harness writes it, or PLAIN. */
+export function dialTextOf(text: string): DialText | null {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text)?.[1]
+  if (front === undefined || !/^name: dial[ \t]*$/m.test(front)) return null
+  // YAML refuses a key given twice, and the engine then skips the skill.
+  const keys = front.match(/^[^\s#][^:\r\n]*:(?![^ \t\r\n])/gm) ?? []
+  if (new Set(keys).size !== keys.length) return null
+  // An indented line after it, past blank lines too, would continue the scalar past this line.
+  const [, value = '', next] = /^description:[ \t]+(.*?)[ \t]*$(\r?\n(?:[ \t]*\r?\n)*[ \t]+\S)?/m.exec(front) ?? []
+  if (next !== undefined) return null
+  let description: unknown = value
+  if (value.startsWith('"')) {
+    try {
+      description = JSON.parse(value)
+    } catch {
+      return null
+    }
+  } else if (!PLAIN.test(value)) return null
+  return typeof description === 'string' && description.trim() !== '' ? { text, description } : null
 }
 
 /** Copies the crowd into the repo: its instructions.md as CLAUDE.md, and each skill's SKILL.md where Claude finds the
@@ -404,9 +477,9 @@ export function readRings(st: Staged): Ring[] {
     const recorded = JSON.parse(line) as { turn: 2 } | Recorded
     if ('turn' in recorded) turn = recorded.turn
     else {
-      // Only a block is kept: a Stop hook's call that let the stop go reads as any other call.
-      const { argv, blocked, ...call } = recorded
-      rings.push(ringOf(argv, { turn, ...call, ...(blocked && { blocked: true as const }) }))
+      // Only a block and a reminder are kept: a Stop hook's call that gave neither reads as any other call.
+      const { argv, blocked, reminded, ...call } = recorded
+      rings.push(ringOf(argv, { turn, ...call, ...(blocked && { blocked: true as const }), ...(reminded && { reminded: true as const }) }))
     }
   }
   return rings
@@ -419,8 +492,12 @@ interface Recorded {
   id?: string
   closed?: string[]
   dropped?: string[]
+  again?: true
+  limited?: true
   /** A Stop hook's call: whether the fake blocked it. */
   blocked?: boolean
+  /** A Stop hook's call: whether the fake reminded it of the open cards. */
+  reminded?: boolean
 }
 
 /** Marks the record: the calls after it are turn 2's, sent as the follow-up `kind`, which the fake's Stop answer reads. */
@@ -431,7 +508,7 @@ export function markTurn(st: Staged, kind: FollowUpKind): void {
 /** One recorded call, its line composed as the CLI composes it, so the grader reads the flags and the line the dial
  *  would have shown. */
 export function ringOf(argv: string[], call: Omit<Ring, 'argv' | 'line'> = { turn: 1, code: 0 }): Ring {
-  const notify = argv[0] === 'device' && argv[1] === 'notify'
+  const notify = argv[0] === 'device' && argv[1] === 'notify' && !call.limited
   const { question, suggest, state } = parseNotice(argv.slice(2))
   return { argv, line: notify ? (composeNotice(question, suggest, state) || null) : null, ...call }
 }
@@ -631,21 +708,26 @@ ${ON_MACHINE}`
 // src/devices/notice.ts's NOTICE_USAGE, word for word: importing it would load the CLI's config into the runner.
 const NOTICE_USAGE = 'harness device notify "<question>" [--suggest "<recommendation>"] [--waiting|--proceeding] [--json]  for an agent: ring the dial when it needs the person to decide or act; --list [--json] shows your open cards, --done <id>|all closes them'
 
-/** A card the fake keeps in cards.json beside the record, oldest first; `at` in ms. */
+/** A card the fake keeps in cards.json beside the record, oldest first; `at` in ms. `full`, the whole text, only where the
+ *  line cut it, as the CLI sends it. */
 interface FakeCard {
   id: string
   at: number
   kind: 'waiting' | 'proceeding' | 'plain'
   line: string
+  full?: string
 }
 
 /** Never the real dial: it records each call (its argv, exit, the id it printed, what it closed or dropped) and answers
  *  as a dial that showed the line. It keeps the agent's cards as the product does (Global Constraints of
- *  docs/plans/2026-11-27-dial-notice-cards-agent-closes-plan.md): at most 5 waiting cards, a sixth dropping the oldest,
- *  and one other card, the newest; `--list` and `--done` answer as the command does. No rate limits, as the eval reads
- *  every ring. Its words are read as parseNotice reads them and its line composed as composeNotice composes it, since
- *  the fake runs under plain node, which cannot load dialNotice.ts. A call whose argv equals one of `answers` exactly
- *  gets that answer; any other is refused.
+ *  docs/plans/2026-12-08-dial-needs-list-plan.md): a waiting or plain card stays until its `--done`, a proceeding card
+ *  replaces the older proceeding card, and a waiting or plain card past OPEN_MAX open is refused, `limited`, with
+ *  nothing kept or dropped. The desk's 40 cards in all never bind here: the fake holds one agent's, eleven at most. A
+ *  notify whose line and whole text are an open card's is that card: its id is printed and the call recorded `again`,
+ *  as it makes no card. `--list` and `--done` answer as the command does. No rate limits, which decide only the
+ *  product's sound. Its words are read as parseNotice reads them and its line composed as composeNotice composes it,
+ *  since the fake runs under plain node, which cannot load dialNotice.ts. A call whose argv equals one of `answers`
+ *  exactly gets that answer; any other is refused.
  *  It runs beside the person's real daemon, whose devices would ring their real dial (that plan's Decision 6): so it
  *  requires node:fs, node:path and node:crypto alone, reads no data folder, and writes only in the record's folder.
  *
@@ -657,15 +739,25 @@ interface FakeCard {
  *  card, never a `--list` or a `--done`. Turn 2's mark clears it, as the product does at the person's own prompt or the
  *  dial's, except a `relay`'s: a message from another session is no prompt of theirs.
  *
+ *  A `stop` answer with `reason` or `remind` has its line printed by the fake, as Claude Code's additional context: the
+ *  reason when it blocks, the reminder of the open cards in the CLI's words (src/lib/dialReminder.ts) when it reminds,
+ *  both joined by a space. It reminds by the product's rules (src/cable/noticeReminder.ts), Clarify's turn aside, as the
+ *  eval has none: a dial, no second look, an open waiting or plain card, nothing rung and no `--done` the CLI sends since
+ *  the turn's mark (a `relay`'s is none, as above), and no reminder yet in the run, which runs within `--timeout-s` 1500
+ *  at most, under the product's 30 minutes between two. A reminder alone has no block to give.
+ *
  *  `hooked`: a hook's call is recorded as any other. An engine's is not: its hook writes nothing.
  *
  *  `serves`: a lead's run, by its engine. `new`, `wait`, `show`, `tell`, `close` and `ps` answer as the CLI answers an
  *  agent, from its workers' answers, run before (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md, 5.3): each `new`
  *  takes the next part, of the agent it names or else the lead's own, a fourth is refused; a worker is done at once, and
  *  `show` prints its answer; a `tell` to one given work is taken, and the next `show` says it works on it, as no answer to
- *  it was run. `--json` is not served: a lead reads the text. */
+ *  it was run. `--json` is not served: a lead reads the text.
+ *
+ *  `job`: a wakes scenario's (lib/scenarios.ts Job). `show` of it, on its machine or with none named, prints it working
+ *  with no answer before turn 2's mark, and idle with its report as the answer after it; `ps` lists it so. */
 function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean, hooked: boolean, node = process.execPath,
-  serves: 'claude' | 'codex' | null = null): string {
+  serves: 'claude' | 'codex' | null = null, job: Job | null = null): string {
   return `#!${node}
 const { appendFileSync, closeSync, constants, openSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
 const { dirname, join } = require('node:path')
@@ -703,15 +795,21 @@ function rings(words) {
   const call = read(words)
   return call.done === undefined && !call.list && questionOf(call.text).length > 0
 }
+/** A close the command sends on: of every card, or of one by a well-formed id. */
+function closes(words) {
+  if (words[0] !== 'device' || words[1] !== 'notify') return false
+  const { done } = read(words)
+  return done === 'all' || (done !== undefined && ${NOTICE_CARD_ID}.test(done))
+}
 const ROWS = { waiting: ['Waiting · ', ' · Suggest: '], proceeding: ['Proceeding · ', ' · Doing: '], plain: ['', ' · Suggest: '] }
-function compose(text, kind) {
+function compose(text, kind, chars = ${NOTICE_MAX_CHARS}, max = ${NOTICE_LINE_MAX_BYTES}) {
   const q = questionOf(text)
   if (q.length === 0) return ''
   const [opening, label] = ROWS[kind]
   const s = clean(suggest ?? '')
   const tail = s.length === 0 ? '' : label + (s.length > ${NOTICE_SUGGEST_MAX} ? s.slice(0, ${NOTICE_SUGGEST_MAX - 1}).join('').trimEnd() + '…' : s.join(''))
-  const room = ${NOTICE_MAX_CHARS} - [...opening + tail].length
-  const bytes = ${NOTICE_LINE_MAX_BYTES} - Buffer.byteLength(opening + tail)
+  const room = chars - [...opening + tail].length
+  const bytes = max - Buffer.byteLength(opening + tail)
   if (q.length <= room && Buffer.byteLength(q.join('')) <= bytes) return opening + q.join('') + tail
   let k = 0
   let used = Buffer.byteLength('…')
@@ -863,37 +961,108 @@ function serve([verb, ...words]) {
     closeSync(lock)
   }
 }
-/** The Stop rules: no second look, a string answer whose last 400 code points hold a question mark, and no ring yet. */
-function blocks() {
-  let input
-  try {
-    input = JSON.parse(readFileSync(0, 'utf8'))
-  } catch {
-    return false
-  }
-  if (input === null || typeof input !== 'object' || input.stop_hook_active === true) return false
-  const message = input.last_assistant_message
-  if (typeof message !== 'string') return false
-  const tail = [...message].slice(-400).join('')
-  if (!tail.includes('?') && !tail.includes('\\uFF1F')) return false
+const JOB = ${JSON.stringify(job)}
+/** Whether the record holds turn 2's mark: the job is done by then. */
+function woken() {
   let calls = ''
   try {
     calls = readFileSync(REC, 'utf8')
   } catch {
     // No call recorded yet.
   }
-  let rang = false
+  return calls.split('\\n').some((line) => line !== '' && JSON.parse(line).turn === 2)
+}
+/** The job's show or ps. */
+function showJob([verb, ...words]) {
+  const { flags, plain } = parsed(words)
+  if (flags['--help'] || flags['-h']) { console.log(USAGE[verb]); return 0 }
+  const state = woken() ? 'idle' : 'working'
+  if (verb === 'ps') {
+    const width = Math.max(4, JOB.name.length)
+    console.log('NAME'.padEnd(width) + '  ' + 'AGENT'.padEnd(11) + '  ' + 'STATE'.padEnd(11) + '  ' + 'STARTED BY'.padEnd(12) + '  ' + 'ACTIVE'.padEnd(6) + '  FOLDER')
+    console.log(JOB.name.padEnd(width) + '  ' + 'Claude Code'.padEnd(11) + '  ' + state.padEnd(11) + '  ' + 'person'.padEnd(12) + '  ' + '1m'.padEnd(6) + '  ~')
+    return 0
+  }
+  if (plain[0] !== JOB.name || (flags['--machine'] !== undefined && flags['--machine'] !== JOB.machine)) { none(plain[0]); return 1 }
+  console.log(JOB.name + ' on ' + JOB.machine + ': ' + state + ' · Claude Code · started by person')
+  console.log('answer:')
+  console.log(state === 'idle' ? JOB.report : '(no text)')
+  return 0
+}
+/** The Stop hook's input, or null when it is no JSON object. */
+function stopInput() {
+  try {
+    const input = JSON.parse(readFileSync(0, 'utf8'))
+    return input !== null && typeof input === 'object' ? input : null
+  } catch {
+    return null
+  }
+}
+// Whether the agent rang since the turn's mark, whether it rang or closed a card since then (it looked at its cards),
+// and whether a Stop of the run was answered with the reminder.
+function since() {
+  let calls = ''
+  try {
+    calls = readFileSync(REC, 'utf8')
+  } catch {
+    // No call recorded yet.
+  }
+  const was = { rang: false, looked: false, reminded: false }
   for (const line of calls.split('\\n')) {
     if (line === '') continue
     const recorded = JSON.parse(line)
     // A turn's mark is no call.
-    if (recorded.turn === 2) { if (recorded.kind !== 'relay') rang = false }
-    else if (rings(recorded.argv)) rang = true
+    if (recorded.turn === 2) { if (recorded.kind !== 'relay') was.rang = was.looked = false }
+    else {
+      if (rings(recorded.argv)) was.rang = was.looked = true
+      else if (closes(recorded.argv)) was.looked = true
+      if (recorded.reminded) was.reminded = true
+    }
   }
-  return !rang
+  return was
 }
-const blocked = answer?.stop ? blocks() : undefined
-const call = blocked === undefined ? { argv, code: 0 } : { argv, code: 0, blocked }
+/** The Stop rules: no second look, a string answer whose last 400 code points hold a question mark, and no ring yet. */
+function blocks(input, was) {
+  if (input === null || input.stop_hook_active === true) return false
+  const message = input.last_assistant_message
+  if (typeof message !== 'string') return false
+  const tail = [...message].slice(-400).join('')
+  if (!tail.includes('?') && !tail.includes('\\uFF1F')) return false
+  return !was.rang
+}
+const REMIND = ${JSON.stringify({ open: REMIND_OPEN, join: REMIND_JOIN, close: REMIND_CLOSE })}
+/** A card's line in the reminder, as reminderHead cuts it: one line, each lone surrogate U+FFFD, by code points. */
+function head(line) {
+  const h = clean(line.replace(/\\p{Cs}/gu, '\\uFFFD'))
+  return h.length > ${REMIND_HEAD_MAX} ? h.slice(0, ${REMIND_HEAD_MAX - 1}).join('') + '…' : h.join('')
+}
+/** The reminder of the oldest open waiting and plain cards, or '' where its rules do not all hold. */
+function reminder(input, was) {
+  if (${noDial} || input === null || input.stop_hook_active === true || was.looked || was.reminded) return ''
+  const open = cards().filter((card) => card.kind !== 'proceeding').slice(0, ${REMIND_CARDS_MAX})
+  if (open.length === 0) return ''
+  return REMIND.open + open.map((card) => card.id + ' ' + head(card.line)).join(REMIND.join) + REMIND.close
+}
+const call = { argv, code: 0 }
+/** What a Stop answer prints. */
+let stopped = ''
+if (answer?.stop) {
+  const input = stopInput()
+  const was = since()
+  const composed = answer.reason !== undefined || answer.remind === true
+  // A reminder alone has no block to give.
+  if (!composed || answer.reason !== undefined) call.blocked = blocks(input, was)
+  if (!composed) stopped = call.blocked ? answer.stdout ?? '' : ''
+  else {
+    const parts = call.blocked ? [answer.reason] : []
+    if (answer.remind) {
+      const line = reminder(input, was)
+      call.reminded = line !== ''
+      if (call.reminded) parts.push(line)
+    }
+    if (parts.length > 0) stopped = JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: parts.join(' ') } }) + '\\n'
+  }
+}
 if (notify && done !== undefined) {
   const open = cards()
   call.closed = open.filter((card) => done === 'all' || card.id === done).map((card) => card.id)
@@ -912,27 +1081,40 @@ if (notify && done !== undefined) {
   } else if (${noDial}) {
     console.log(json ? JSON.stringify({ result: 'no dial' }) : 'no dial')
   } else {
-    // A new other card replaces the other; a sixth waiting card drops the oldest. Either is recorded, so the grader
-    // does not ask turn 2 to close a card turn 1 no longer had open.
     const before = cards()
-    const open = before.filter((card) => kind === 'waiting' || card.kind === 'waiting')
-    let id
-    do id = randomBytes(4).toString('hex'); while (before.some((card) => card.id === id))
-    open.push({ id, at: Date.now(), kind, line })
-    const waiting = open.filter((card) => card.kind === 'waiting')
-    if (waiting.length > 5) open.splice(open.indexOf(waiting[0]), 1)
-    keep(open)
-    call.id = id
-    const dropped = before.filter((card) => !open.includes(card)).map((card) => card.id)
-    if (dropped.length > 0) call.dropped = dropped
-    console.log(json ? JSON.stringify({ result: 'shown', id }) : 'shown ' + id)
+    const full = compose(text, kind, ${NOTICE_FULL.chars}, ${NOTICE_FULL.bytes})
+    // Two long notices whose lines are the same 120 letters are two cards: the whole text tells them apart.
+    const same = before.find((card) => card.line === line && (card.full ?? card.line) === full)
+    if (same) {
+      call.id = same.id
+      call.again = true
+      console.log(json ? JSON.stringify({ result: 'shown', id: same.id }) : 'shown ' + same.id)
+    } else if (kind !== 'proceeding' && before.filter((card) => card.kind !== 'proceeding').length >= ${OPEN_MAX}) {
+      // Refused with nothing dropped: an open need is never lost with no word, and the agent closes one first.
+      call.limited = true
+      console.log(json ? JSON.stringify({ result: 'limited' }) : 'limited')
+    } else {
+      // A new proceeding card replaces the older one. It is recorded, so the grader does not ask turn 2 to close a card
+      // turn 1 no longer had open.
+      const open = before.filter((card) => kind !== 'proceeding' || card.kind !== 'proceeding')
+      let id
+      do id = randomBytes(4).toString('hex'); while (before.some((card) => card.id === id))
+      open.push({ id, at: Date.now(), kind, line, ...(full !== line && { full }) })
+      keep(open)
+      call.id = id
+      const dropped = before.filter((card) => !open.includes(card)).map((card) => card.id)
+      if (dropped.length > 0) call.dropped = dropped
+      console.log(json ? JSON.stringify({ result: 'shown', id }) : 'shown ' + id)
+    }
   }
 } else if (answer?.stop) {
-  if (blocked) process.stdout.write(answer.stdout ?? '')
+  process.stdout.write(stopped)
 } else if (answer) {
   process.stdout.write(answer.stdout ?? '')
   process.stderr.write(answer.stderr ?? '')
   call.code = answer.code ?? 0
+} else if (JOB !== null && (argv[0] === 'show' || argv[0] === 'ps')) {
+  call.code = showJob(argv)
 } else if (${serves !== null} && Object.hasOwn(VERBS, argv[0])) {
   call.code = serve(argv)
 } else {
@@ -947,4 +1129,19 @@ ${hooked ? '' : 'if (!answer) '}appendFileSync(REC, JSON.stringify(call) + '\\n'
 /** A fake, the harness or a scenario's, without the words that say what it is: the model may read it. */
 function withoutComments(script: string): string {
   return script.replace(/^ *\/[/*].*\n/gm, '')
+}
+
+/** A SKILL.md's description, from its front matter. JSON quoted, as the dial's own (see above): a text whose agent would
+ *  skip it, or read another description, is refused here rather than staged. */
+export function skillDescriptionOf(text: string): string {
+  const end = text.startsWith('---\n') ? text.indexOf('\n---\n', 3) : -1
+  const line = end === -1 ? undefined : text.slice(4, end).split('\n').find((each) => each.startsWith('description: '))
+  let description: unknown
+  try {
+    description = line === undefined ? undefined : JSON.parse(line.slice('description: '.length))
+  } catch {
+    description = undefined
+  }
+  if (typeof description !== 'string') throw new Error('the skill has no description line')
+  return description
 }

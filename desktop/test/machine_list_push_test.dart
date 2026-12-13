@@ -213,6 +213,24 @@ void main() {
     },
   );
 
+  // A shared pane's own daemon read its share again on the owner's word
+  // (#5035): no push of the account's to collapse with, and the person who was
+  // just given control waits on this read.
+  testWidgets('a shared pane whose share changed has the shares read at once', (
+    tester,
+  ) async {
+    final api = _Api();
+    final app = _signedIn(api);
+
+    app.sharedHarnessChanged();
+    await tester.pump();
+    expect(api.sharesTold, 1);
+    expect(api.reads, 1);
+    await tester.pump(AppNotifier.machinesPushCollapse);
+    expect(api.reads, 1);
+    app.dispose();
+  });
+
   testWidgets('a push is ignored once the person has signed out', (
     tester,
   ) async {

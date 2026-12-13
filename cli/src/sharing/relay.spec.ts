@@ -15,9 +15,10 @@ vi.mock('ws', async () => {
   return { WebSocket: FakeWebSocket }
 })
 vi.mock('../lib/wsLiveness.js', () => ({ BACKEND_IDLE_DEADLINE_MS: 75_000, watchSocketLiveness: (_ws: unknown, opts: unknown) => { state.liveness = opts; return { stop: state.stop } } }))
-import { HarnessShareRelay, SharingEndedError } from './relay.js'
+import { HarnessShareRelay, RELAY_MESSAGES_PER_SECOND, SharingEndedError } from './relay.js'
 import { VERSION } from '../version.js'
 import { SHARE_REQUEST_TYPES, SHARE_RESULT_TYPES } from './protocol.js'
+import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
 describe('recipient relay', () => {
   const identity = newIdentity()
   const share = { id: 'share', agentId: 'agent', name: 'Demo', engine: null,
@@ -47,14 +48,35 @@ describe('recipient relay', () => {
     return { pending, ws }
   }
   function frame(ws: any, type: string, payload: unknown = {}) { ws.emit('message', Buffer.from(JSON.stringify({ type, payload }))) }
-  async function ready() {
+  /** A window opened on the share; `said` is what the owner's welcome adds to its handshake, as owner.ts sends it. */
+  async function ready(said: Record<string, unknown> = { input: true }) {
     const { pending, ws } = await begin()
     frame(ws, 'observer_connected')
     const hello = JSON.parse(ws.send.mock.calls[0][0])
     const owner = ownerHandshake(identity, 'machine', 'share', hello.payload.ephemeral)
-    frame(ws, 'observer_welcome', owner.welcome)
-    return { session: await pending, ws, owner }
+    frame(ws, 'observer_welcome', { ...owner.welcome, ...said })
+    // What the relay sent the owner since the last look, opened as the owner opens it: in order, each once.
+    let read = ws.send.mock.calls.length
+    const sent = (): { outer: string; frame: any }[] => ws.send.mock.calls.slice(read).map(([raw]: [string]) => {
+      read++
+      const packet = JSON.parse(raw)
+      return { outer: packet.type, frame: owner.cipher.open(packet.payload) as any }
+    })
+    return { session: await pending, ws, owner, sent }
   }
+  const STREAM = '11111111-1111-4111-8111-111111111111', OTHER = '22222222-2222-4222-8222-222222222222'
+  /** The account's list now says the invitation lets it type. */
+  function invitedToWrite() { discover.mockResolvedValue([{ machineId: 'machine', shares: [{ ...share, permission: 'write' }] }]) }
+  const key = (seq: number, streamId = STREAM): TerminalBinaryClear =>
+    ({ kind: TerminalBinaryKind.input, streamId, seq, bytes: Buffer.from(`k${seq}`), compressed: false })
+  /** A frame that crosses whole, as the owner's local API takes it: one piece. */
+  const sealedBytes = (clear: TerminalBinaryClear) =>
+    ({ type: 'binary', payload: { bytes: Buffer.from(encodeTerminalLocal(clear)!).toString('base64'), piece: 0, pieces: 1 } })
+  const unsealedBytes = (frame: any) => decodeTerminalLocal(Buffer.from(frame.payload.bytes, 'base64'))!
+  /** The pieces' bytes, joined in the order they left. */
+  const joined = (frames: any[]) => Buffer.concat(frames.map(frame => Buffer.from(frame.payload.bytes, 'base64')))
+  const paste = (length: number, extra: Partial<TerminalBinaryClear> = {}): TerminalBinaryClear =>
+    ({ kind: TerminalBinaryKind.paste, streamId: STREAM, seq: 0, bytes: Buffer.alloc(length, 'x'), compressed: false, ...extra })
   it('uses the account token and exact grant, authenticates the owner, and decrypts terminal/viewer output', async () => {
     const { session, ws, owner } = await ready()
     // It says it is a daemon's relay, and which CLI (WebSocket roadmap Phase 0).
@@ -165,6 +187,514 @@ describe('recipient relay', () => {
     log.mockRestore()
   })
 
+  // #5035: a Can control invitation. The guest's own daemon seals the window's input as `observer_input`, the one outer
+  // frame the server passes only for a live write share; the owner's Share checks the grant again on every one.
+  describe('a write share', () => {
+    it('tells the window it may type only when the list says write', async () => {
+      invitedToWrite()
+      await ready()
+      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: false } })
+      discover.mockResolvedValue([{ machineId: 'machine', shares: [{ ...share, id: 'read', permission: 'read' }] }])
+      relay.acquire('machine', 'read', sink as never, closed).catch(() => {})
+      await vi.advanceTimersByTimeAsync(0)
+      const ws = state.sockets.at(-1)
+      ws.emit('open'); frame(ws, 'observer_connected')
+      frame(ws, 'observer_welcome', { ...ownerHandshake(identity, 'machine', 'read', JSON.parse(ws.send.mock.calls[0][0]).payload.ephemeral).welcome,
+        input: true })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true } })
+    })
+
+    // An owner from before #5035 closes the guest at its first observer_input: input goes only to an owner whose welcome
+    // says it reads it.
+    it('stays read only on a write share whose owner does not say it reads input', async () => {
+      invitedToWrite()
+      const { session, ws } = await ready({})
+      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true } })
+      const count = ws.send.mock.calls.length
+      await session.send({ type: 'terminal_open', payload: { requestId: 'take', agentId: 'agent', takeover: true } })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { requestId: 'take', code: 'VIEW_ONLY' } })
+      await session.send({ type: 'terminal_scroll', payload: { requestId: 'scroll', streamId: STREAM, direction: 'up', lines: 1 } })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_scroll_result', payload: { requestId: 'scroll', error: 'VIEW_ONLY' } })
+      await session.sendBinary(key(0))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
+    })
+
+    it('seals resizing and scrolling as observer_input, and the rest as observer_frame', async () => {
+      invitedToWrite()
+      const { session, sent } = await ready()
+      const frames = [
+        { type: 'terminal_resize', payload: { requestId: 'r', streamId: STREAM, cols: 80, rows: 24 } },
+        { type: 'terminal_scroll', payload: { requestId: 's', streamId: STREAM, lines: -3 } },
+        { type: 'terminal_alive', payload: { streamId: STREAM } },
+        { type: 'observer_comment_post', payload: { requestId: 'c', text: 'hi' } },
+      ]
+      for (const frame of frames) await session.send(frame)
+      // Keystrokes, pastes and an upload's chunks are binary; as JSON they are refused, as everything off the list is.
+      for (const type of ['binary', 'terminal_input', 'terminal_paste', 'terminal_paste_file', 'agent_delete']) {
+        await session.send({ type, payload: { requestId: type, bytes: 'aGk=' } })
+        expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: `${type}_result`, payload: { requestId: type, error: 'VIEW_ONLY' } })
+      }
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent()).toEqual([
+        { outer: 'observer_input', frame: frames[0] }, { outer: 'observer_input', frame: frames[1] },
+        { outer: 'observer_frame', frame: frames[2] }, { outer: 'observer_frame', frame: frames[3] },
+      ])
+    })
+
+    // #5035, answer 3: an open with no key is every open an older Desktop sends, and the owner reads it on the read
+    // path; the relay never adds the key, so an old Desktop behind a new guest CLI stays read only.
+    it('forwards the window\'s takeover key as sent', async () => {
+      invitedToWrite()
+      const { session, sent } = await ready()
+      const watching = { type: 'terminal_open', payload: { requestId: 'a', agentId: 'agent', takeover: false } }
+      const keyless = { type: 'terminal_open', payload: { requestId: 'b', agentId: 'agent' } }
+      const taking = { type: 'terminal_open', payload: { requestId: 'c', agentId: 'agent', takeover: true } }
+      for (const frame of [watching, keyless, taking]) await session.send(frame)
+      await vi.advanceTimersByTimeAsync(1000)
+      const [first, second, third] = sent()
+      expect(first).toEqual({ outer: 'observer_frame', frame: watching })
+      expect(second).toEqual({ outer: 'observer_frame', frame: keyless })
+      expect(Object.keys(second.frame.payload)).toEqual(['requestId', 'agentId'])
+      expect(third).toEqual({ outer: 'observer_input', frame: taking })
+    })
+
+    it('refuses Take control, resizing, scrolling, keystrokes, pastes and uploads on a read share', async () => {
+      const { session, ws } = await ready()
+      const count = ws.send.mock.calls.length
+      await session.send({ type: 'terminal_open', payload: { requestId: 'take', agentId: 'agent', takeover: true } })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { requestId: 'take', code: 'VIEW_ONLY' } })
+      for (const type of ['terminal_resize', 'terminal_scroll', 'terminal_chunked_upload_begin', 'terminal_chunked_upload_cancel']) {
+        await session.send({ type, payload: { requestId: type, streamId: STREAM, uploadKind: 'file', totalBytes: 3, filename: 'a.txt' } })
+        expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: `${type}_result`, payload: { requestId: type, error: 'VIEW_ONLY' } })
+      }
+      const told = sink.sendFrame.mock.calls.length
+      await session.sendBinary(key(0))
+      await session.sendBinary(paste(100 * 1024))
+      await session.sendBinary({ ...key(2), kind: TerminalBinaryKind.imagePaste })
+      await session.sendBinary({ ...key(3), kind: TerminalBinaryKind.pasteFile })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
+      expect(sink.sendFrame).toHaveBeenCalledTimes(told)
+    })
+
+    it('seals a write guest\'s keystrokes and pastes as observer_input', async () => {
+      invitedToWrite()
+      const { session, sent } = await ready()
+      const typed = { ...key(0), tabId: 'tab-1' }
+      const pasted: TerminalBinaryClear = { kind: TerminalBinaryKind.paste, streamId: STREAM, seq: 0, bytes: Buffer.from('pasted text'), compressed: false }
+      await session.sendBinary(typed)
+      await session.sendBinary(pasted)
+      await vi.advanceTimersByTimeAsync(1000)
+      const out = sent()
+      expect(out).toEqual([{ outer: 'observer_input', frame: sealedBytes(typed) }, { outer: 'observer_input', frame: sealedBytes(pasted) }])
+      expect(unsealedBytes(out[1].frame)).toEqual({ ...pasted, bytes: Uint8Array.from(Buffer.from('pasted text')) })
+    })
+
+    // A write guest pastes as the owner does (#5035): up to the backend's 512 KiB a binary frame, the longest paste the
+    // owner's own remote panes send, and refused past it as the backend refuses theirs, though its sixteen pieces of
+    // 32,832 bytes could carry 1 KiB more.
+    it('refuses a paste over 512 KiB with the owner\'s answer', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready()
+      // The frame's 12 + 24 bytes of header and the longest tab's 1 + 128 leave this much of 512 KiB to the paste.
+      const longest = 512 * 1024 - 12 - 24 - 1 - 128, tabId = 't'.repeat(128)
+      await session.sendBinary(paste(longest + 1, { tabId }))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_transport_error', payload: { code: 'TERMINAL_BINARY_REJECTED' } })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent()).toEqual([])
+      const told = sink.sendFrame.mock.calls.length
+      await session.sendBinary(paste(longest, { tabId }))
+      await vi.advanceTimersByTimeAsync(1000)
+      const out = sent()
+      expect(out).toHaveLength(16)
+      expect(joined(out.map(({ frame }) => frame)).equals(Buffer.from(encodeTerminalLocal(paste(longest, { tabId }))!))).toBe(true)
+      // Each piece stays under the server's 64 KiB a message once sealed.
+      expect(Math.max(...ws.send.mock.calls.map(([raw]: [string]) => raw.length))).toBeLessThanOrEqual(64 * 1024)
+      expect(sink.sendFrame).toHaveBeenCalledTimes(told)
+    })
+
+    it('sends no kind a window does not send up, and refuses a frame it cannot frame as the backend does', async () => {
+      invitedToWrite()
+      const { session, sent } = await ready()
+      const told = sink.sendFrame.mock.calls.length
+      for (const kind of [TerminalBinaryKind.output, TerminalBinaryKind.keyframe, TerminalBinaryKind.sync, TerminalBinaryKind.browser]) {
+        await session.sendBinary({ ...key(0), kind, cols: 80, rows: 24 })
+      }
+      expect(sink.sendFrame).toHaveBeenCalledTimes(told)
+      await session.sendBinary(key(0, 'not-a-stream'))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_transport_error', payload: { code: 'TERMINAL_BINARY_REJECTED' } })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent()).toEqual([])
+    })
+
+    // Across the guest path, whose messages are at most 64 KiB, a binary frame goes in pieces of at most 32 KiB and 64
+    // bytes, in order and at the relay's pace; the owner's Share joins them back into the frame the window sent.
+    it('cuts a long paste into pieces that join byte for byte', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready()
+      const times: number[] = []
+      ws.send.mockImplementation(() => { times.push(Date.now()) })
+      const long = paste(200 * 1024, { tabId: 'tab-1' })
+      await session.sendBinary(long)
+      await vi.advanceTimersByTimeAsync(1000)
+      const out = sent()
+      expect(out.map(({ outer, frame }) => [outer, frame.type, frame.payload.piece, frame.payload.pieces]))
+        .toEqual([0, 1, 2, 3, 4, 5, 6].map(piece => ['observer_input', 'binary', piece, 7]))
+      // 200 KiB and the frame's 12 + 24 + 1 + 5 bytes of header, 204,842 bytes: six pieces of 32,832 and 7850 bytes.
+      expect(out.map(({ frame }) => Buffer.from(frame.payload.bytes, 'base64').length)).toEqual([...Array(6).fill(32_832), 7850])
+      expect(joined(out.map(({ frame }) => frame)).equals(Buffer.from(encodeTerminalLocal(long)!))).toBe(true)
+      // One message every 17 ms, as everything else the relay sends: 60 a second.
+      expect(times.slice(1).map((at, n) => at - times[n])).toEqual(Array(6).fill(17))
+    })
+
+    // An image paste and a file or image drop take the owner's own chunked upload (#5035): its start, its 256 KiB
+    // chunks and its cancel go as the window sends them, each chunk in pieces.
+    it('sends an upload as the owner does', async () => {
+      invitedToWrite()
+      const { session, sent } = await ready()
+      const chunk = (kind: TerminalBinaryKind, seq: number, length: number): TerminalBinaryClear =>
+        ({ kind, streamId: STREAM, seq, bytes: Buffer.alloc(length, seq + 1), compressed: false })
+      const file = [chunk(TerminalBinaryKind.pasteFile, 0, 256 * 1024), chunk(TerminalBinaryKind.pasteFile, 1, 256 * 1024)]
+      const begin = { type: 'terminal_chunked_upload_begin',
+        payload: { streamId: STREAM, uploadKind: 'file', totalBytes: 512 * 1024, filename: 'notes.txt' } }
+      const cancel = { type: 'terminal_chunked_upload_cancel', payload: { streamId: STREAM } }
+      const image = { type: 'terminal_chunked_upload_begin', payload: { streamId: STREAM, uploadKind: 'image', totalBytes: 1000 } }
+      const png = chunk(TerminalBinaryKind.imagePaste, 0, 1000)
+      await session.send(begin)
+      for (const frame of file) await session.sendBinary(frame)
+      await session.send(cancel)
+      await session.send(image)
+      await session.sendBinary(png)
+      await vi.advanceTimersByTimeAsync(2000)
+      const out = sent()
+      expect(out.every(({ outer }) => outer === 'observer_input')).toBe(true)
+      const frames = out.map(({ frame }) => frame)
+      expect(frames[0]).toEqual(begin)
+      // A chunk and its frame's 12 + 24 bytes of header, 262,180 bytes: eight pieces of at most 32,832, not nine of 32 KiB.
+      const pieces = (from: number) => frames.slice(from, from + 8)
+      expect([...pieces(1), ...pieces(9)].map(({ payload }) => [payload.piece, payload.pieces]))
+        .toEqual([...[...Array(8).keys()], ...[...Array(8).keys()]].map(piece => [piece, 8]))
+      expect(joined(pieces(1)).equals(Buffer.from(encodeTerminalLocal(file[0])!))).toBe(true)
+      expect(joined(pieces(9)).equals(Buffer.from(encodeTerminalLocal(file[1])!))).toBe(true)
+      expect(frames.slice(17)).toEqual([cancel, image, sealedBytes(png)])
+    })
+
+    it('drops a frame\'s remaining pieces when the share stops being writable', async () => {
+      invitedToWrite()
+      const { session, ws, owner, sent } = await ready()
+      await session.sendBinary(paste(200 * 1024))
+      // Two of its seven pieces have left.
+      await vi.advanceTimersByTimeAsync(17)
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'terminal_closed', payload: { streamId: STREAM, code: 'WRITE_REMOVED' } }))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent().map(({ frame }) => frame.payload.piece)).toEqual([0, 1])
+    })
+
+    it('counts pieces against the queue, and queues a frame whole or refuses it', async () => {
+      invitedToWrite()
+      const { session, sent } = await ready()
+      const refused = { type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_INPUT_FAILED' } }
+      // One keystroke leaves at once and 241 wait: a paste in 16 pieces would make 257, one in 15 makes 256. Fifteen
+      // pieces of 32,832 bytes hold a paste of 492,444 and its frame's 36 bytes of header.
+      for (let seq = 0; seq <= 241; seq++) void session.sendBinary(key(seq))
+      await session.sendBinary(paste(492_445))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith(refused)
+      const told = sink.sendFrame.mock.calls.length
+      await session.sendBinary(paste(492_444))
+      expect(sink.sendFrame).toHaveBeenCalledTimes(told)
+      await session.sendBinary(key(242))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith(refused)
+      await vi.advanceTimersByTimeAsync(10_000)
+      const out = sent()
+      expect(out.slice(0, 242).map(({ frame }) => unsealedBytes(frame).seq)).toEqual([...Array(242).keys()])
+      expect(out.slice(242).map(({ frame }) => [frame.payload.piece, frame.payload.pieces])).toEqual([...Array(15).keys()].map(piece => [piece, 15]))
+      expect(decodeTerminalLocal(joined(out.slice(242).map(({ frame }) => frame)))!.bytes).toHaveLength(492_444)
+    })
+
+    it('reads from then on once the owner removes write, and puts the list in doubt', async () => {
+      invitedToWrite()
+      const { session, ws, owner, sent } = await ready()
+      // Another code closes a stream and leaves the share as it was.
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'terminal_closed', payload: { streamId: STREAM, code: 'TERMINAL_TAKEN_OVER' } }))
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'terminal_closed' }))
+      for (let seq = 0; seq < 3; seq++) await session.sendBinary(key(seq))
+      const removed = { type: 'terminal_closed', payload: { streamId: STREAM, code: 'WRITE_REMOVED' } }
+      frame(ws, 'observer_frame', owner.cipher.seal(removed))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith(removed)
+      await vi.advanceTimersByTimeAsync(1000)
+      // The keystrokes still queued would only be refused by the owner: they are not sent.
+      expect(sent().map(({ frame }) => unsealedBytes(frame).seq)).toEqual([0])
+      await session.send({ type: 'terminal_resize', payload: { requestId: 'r', streamId: STREAM } })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_resize_result', payload: { requestId: 'r', error: 'VIEW_ONLY' } })
+      await session.sendBinary(key(3))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent()).toEqual([])
+      session.detach();
+      (await ready()).session.detach()
+      expect(discover).toHaveBeenCalledTimes(2)
+    })
+
+    // The server drops input once the share no longer lets the guest type, and tells it once (backend observerWs.ts):
+    // the owner never sees that input, so nothing else would answer a Take control in it.
+    it('reads from then on once the server refuses its input, and answers the Take control it never passed', async () => {
+      invitedToWrite()
+      const { session, ws, owner, sent } = await ready()
+      const take = (requestId: string) => session.send({ type: 'terminal_open', payload: { requestId, agentId: 'agent', takeover: true } })
+      await take('answered')
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'terminal_ready', payload: { requestId: 'answered', streamId: STREAM } }))
+      await take('refused')
+      // An error that names no request answers none.
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'terminal_error' }))
+      await vi.advanceTimersByTimeAsync(1000)
+      sink.sendFrame.mockClear()
+      frame(ws, 'observer_input_refused')
+      expect(sink.sendFrame.mock.calls).toEqual([[{ type: 'terminal_error', payload: { requestId: 'refused', code: 'VIEW_ONLY' } }]])
+      await session.send({ type: 'terminal_resize', payload: { requestId: 'r', streamId: STREAM } })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_resize_result', payload: { requestId: 'r', error: 'VIEW_ONLY' } })
+      await session.sendBinary(key(0))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent().map(({ frame }) => frame.payload.requestId)).toEqual(['answered', 'refused'])
+      // Told again, it has nothing more to answer.
+      frame(ws, 'observer_input_refused')
+      expect(sink.sendFrame).toHaveBeenCalledTimes(2)
+      session.detach();
+      (await ready()).session.detach()
+      expect(discover).toHaveBeenCalledTimes(2)
+    })
+
+    it('answers a Take control still waiting to leave when its input is refused, and never sends it', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready()
+      await session.sendBinary(key(0))
+      await session.send({ type: 'terminal_open', payload: { requestId: 'take', agentId: 'agent', takeover: true } })
+      frame(ws, 'observer_input_refused')
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { requestId: 'take', code: 'VIEW_ONLY' } })
+      const told = sink.sendFrame.mock.calls.length
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent().map(({ frame }) => frame.type)).toEqual(['binary'])
+      expect(sink.sendFrame).toHaveBeenCalledTimes(told)
+    })
+
+    // The same wait, from the relay's own drop: a Take control still queued when the owner took Can control back.
+    it('answers a Take control still waiting to leave when the owner removes write', async () => {
+      invitedToWrite()
+      const { session, ws, owner, sent } = await ready()
+      await session.sendBinary(key(0))
+      await session.send({ type: 'terminal_open', payload: { requestId: 'take', agentId: 'agent', takeover: true } })
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'terminal_closed', payload: { streamId: STREAM, code: 'WRITE_REMOVED' } }))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { requestId: 'take', code: 'VIEW_ONLY' } })
+      expect(sent().map(({ frame }) => frame.type)).toEqual(['binary'])
+    })
+
+    // The owner's word that the invitation is Can control now (owner.ts `tellWritable`, #5035): the window hears it at
+    // once, as it hears WRITE_REMOVED, and not after the account's notice, which this daemon spreads over 10 s.
+    const changed = (ws: any, owner: { cipher: { seal(frame: unknown): unknown } }) =>
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'observer_share_changed', payload: {} }))
+    it('reads the share again at once when the owner says it changed, and tells the window once it says write', async () => {
+      const { ws, owner } = await ready()
+      invitedToWrite()
+      sink.sendFrame.mockClear()
+      changed(ws, owner)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(discover).toHaveBeenCalledTimes(2)
+      expect(sink.sendFrame.mock.calls).toEqual([[{ type: 'observer_share_changed', payload: {} }]])
+      // The window opens again on the list just read, and types.
+      sink.sendFrame.mockClear();
+      (await ready()).session.detach()
+      expect(discover).toHaveBeenCalledTimes(2)
+      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: false } })
+    })
+
+    it('tells the window nothing while the list says read, and reads it once a window', async () => {
+      const { ws, owner } = await ready()
+      sink.sendFrame.mockClear()
+      changed(ws, owner)
+      changed(ws, owner)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(discover).toHaveBeenCalledTimes(2)
+      expect(sink.sendFrame).not.toHaveBeenCalled()
+    })
+
+    // Share tells every window on the invitation at once: each read the whole list again.
+    it('reads the share once for windows told at once, and tells each', async () => {
+      const first = await ready(), second = await ready()
+      invitedToWrite()
+      sink.sendFrame.mockClear()
+      changed(first.ws, first.owner)
+      changed(second.ws, second.owner)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(discover).toHaveBeenCalledTimes(2)
+      expect(sink.sendFrame.mock.calls).toEqual([[{ type: 'observer_share_changed', payload: {} }], [{ type: 'observer_share_changed', payload: {} }]])
+    })
+
+    it('never joins a read a window began before the owner said it changed', async () => {
+      const { ws, owner } = await ready()
+      // A window opening on a share the list does not hold reads it again, and that read has not ended.
+      discover.mockImplementationOnce(() => new Promise(() => {}))
+      relay.acquire('machine', 'other', sink as never, closed).catch(() => {})
+      await vi.advanceTimersByTimeAsync(0)
+      invitedToWrite()
+      sink.sendFrame.mockClear()
+      changed(ws, owner)
+      await vi.advanceTimersByTimeAsync(0)
+      // It may say read: the owner's word reads the list again.
+      expect(discover).toHaveBeenCalledTimes(3)
+      expect(sink.sendFrame.mock.calls).toEqual([[{ type: 'observer_share_changed', payload: {} }]])
+    })
+
+    it('reads nothing for a window that types, or whose owner does not say it reads input', async () => {
+      invitedToWrite()
+      const typing = await ready(), older = await ready({})
+      sink.sendFrame.mockClear()
+      for (const { ws, owner } of [typing, older]) changed(ws, owner)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(discover).toHaveBeenCalledOnce()
+      expect(sink.sendFrame).not.toHaveBeenCalled()
+    })
+
+    it('tells nothing when the list cannot be read, or once the window closed', async () => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      try {
+        const first = await ready(), second = await ready()
+        invitedToWrite()
+        discover.mockRejectedValueOnce(new Error('Shared harnesses are temporarily unavailable.'))
+        sink.sendFrame.mockClear()
+        changed(first.ws, first.owner)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(log).toHaveBeenCalledWith('[sharing] a share its owner changed could not be read again (Error)')
+        changed(second.ws, second.owner)
+        second.session.detach()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(discover).toHaveBeenCalledTimes(3)
+        expect(sink.sendFrame).not.toHaveBeenCalled()
+      } finally { log.mockRestore() }
+    })
+
+    // Review Focus 1 of the plan: key repeat, acks (up to one per 16 ms), resizing and more together can pass the
+    // server's 120 messages a second, and the server then closes the guest.
+    it('paces a burst under the server\'s bound', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready()
+      const times: number[] = []
+      ws.send.mockImplementation(() => { times.push(Date.now()) })
+      const start = Date.now()
+      // 250 keystrokes at once: one leaves, and the rest wait within the 256 that may.
+      for (let seq = 0; seq < 250; seq++) {
+        void session.sendBinary(key(seq))
+        if (seq % 5 === 4) void session.send({ type: 'terminal_ack', payload: { streamId: seq % 10 === 4 ? STREAM : OTHER, seq } })
+      }
+      await vi.advanceTimersByTimeAsync(999)
+      expect(times.length).toBeLessThanOrEqual(RELAY_MESSAGES_PER_SECOND)
+      await vi.advanceTimersByTimeAsync(10_000)
+      const out = sent()
+      expect(out.filter(({ outer }) => outer === 'observer_input').map(({ frame }) => unsealedBytes(frame).seq)).toEqual([...Array(250).keys()])
+      // The 50 acks: the latest of each stream, as the stream manager wants it.
+      expect(out.filter(({ frame }) => frame.type === 'terminal_ack').map(({ frame }) => frame.payload))
+        .toEqual([{ streamId: STREAM, seq: 244 }, { streamId: OTHER, seq: 249 }])
+      // The server counts its own second from the first message it takes after its last second ended
+      // (backend observerWs.ts), and closes past 120. The network's delay falls from 100 ms to none over the
+      // burst, so later messages catch up with earlier ones, in order: no second of the server's passes 120.
+      let windowStart = -Infinity, count = 0, arrived = -Infinity, most = 0
+      for (const at of times) {
+        arrived = Math.max(arrived, at + Math.max(0, 100 - (at - start) / 20))
+        if (arrived - windowStart >= 1000) { windowStart = arrived; count = 0 }
+        most = Math.max(most, ++count)
+      }
+      expect(most).toBeLessThanOrEqual(120)
+    })
+
+    // Review of #5035: at 100 a second, what a network pause of 500 ms held back landed at once, and a second of the
+    // server's that began with it held 150; and scrolls and resizes, which never merged, filled the queue until the
+    // window's input was refused.
+    it('keeps a sustained burst of acks, scrolls and resizes under the server\'s bound, through a network pause', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready()
+      const times: number[] = []
+      ws.send.mockImplementation(() => { times.push(Date.now()) })
+      const start = Date.now()
+      // Four seconds of a trackpad and a window's edge dragged at once: every 8 ms an ack, a scroll and a resize. The
+      // scroll turns each second.
+      const turns = ['up', 'down', 'up', 'down']
+      for (let tick = 0; tick < 500; tick++) {
+        void session.send({ type: 'terminal_ack', payload: { streamId: STREAM, seq: tick } })
+        void session.send({ type: 'terminal_scroll', payload: { streamId: STREAM, direction: turns[Math.floor(tick / 125)], lines: 1 } })
+        void session.send({ type: 'terminal_resize', payload: { streamId: STREAM, resizeSeq: tick, cols: 80 + tick, rows: 24 } })
+        await vi.advanceTimersByTimeAsync(8)
+      }
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(sink.sendFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'terminal_error' }))
+      const out = sent().map(({ frame }) => frame)
+      // Every line still goes, each turn of the scroll in its place, and the last size and the last ack go.
+      const runs: { direction: string; lines: number }[] = []
+      for (const { payload } of out.filter(frame => frame.type === 'terminal_scroll')) {
+        if (runs.at(-1)?.direction === payload.direction) runs.at(-1)!.lines += payload.lines
+        else runs.push({ direction: payload.direction, lines: payload.lines })
+      }
+      expect(runs).toEqual(turns.map(direction => ({ direction, lines: 125 })))
+      expect(out.filter(frame => frame.type === 'terminal_resize').at(-1).payload).toMatchObject({ resizeSeq: 499, cols: 579 })
+      expect(out.filter(frame => frame.type === 'terminal_ack').at(-1).payload.seq).toBe(499)
+      // The network holds back what leaves during a 500 ms pause and hands it over at once at its end. The server counts
+      // a second from the first message it takes after its last second ended (backend observerWs.ts), so any message
+      // may begin one: wherever the pause falls, no second that begins with a message holds more than 120.
+      for (let pause = 0; pause < 4000; pause += 100) {
+        const arrived = times.map(at => at >= start + pause && at < start + pause + 500 ? start + pause + 500 : at)
+        const most = Math.max(...arrived.map(from => arrived.filter(at => at >= from && at < from + 1000).length))
+        expect(most, `a pause at ${pause} ms`).toBeLessThanOrEqual(120)
+      }
+    })
+
+    it('refuses input past 256 queued, and an ack still takes the place of its stream\'s', async () => {
+      invitedToWrite()
+      const { session, sent } = await ready()
+      // One leaves at once; 256 wait.
+      for (let seq = 0; seq <= 256; seq++) void session.sendBinary(key(seq))
+      await session.send({ type: 'terminal_ack', payload: { streamId: STREAM, seq: 1 } })
+      expect(sink.sendFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'terminal_error' }))
+      await session.sendBinary(key(257))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_INPUT_FAILED' } })
+      await session.send({ type: 'terminal_open', payload: { requestId: 'take', agentId: 'agent', takeover: true } })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { requestId: 'take', code: 'TERMINAL_INPUT_FAILED' } })
+      await session.send({ type: 'terminal_resize', payload: { streamId: STREAM, cols: 80, rows: 24 } })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_INPUT_FAILED' } })
+      await session.send({ type: 'terminal_ack', payload: { streamId: STREAM, seq: 2 } })
+      await session.send({ type: 'terminal_close', payload: { streamId: STREAM } })
+      await vi.advanceTimersByTimeAsync(10_000)
+      const out = sent()
+      expect(out.filter(({ outer }) => outer === 'observer_input')).toHaveLength(257)
+      expect(out.slice(257).map(({ frame }) => frame)).toEqual([
+        { type: 'terminal_ack', payload: { streamId: STREAM, seq: 2 } }, { type: 'terminal_close', payload: { streamId: STREAM } }])
+    })
+
+    it('closes a window that floods frames that are not input', async () => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      const { session, ws } = await ready()
+      // One leaves at once; 512 wait.
+      for (let n = 0; n <= 512; n++) void session.send({ type: 'terminal_alive', payload: { streamId: STREAM } })
+      expect(closed).not.toHaveBeenCalled()
+      await session.send({ type: 'terminal_alive', payload: { streamId: STREAM } })
+      expect(closed).toHaveBeenCalledWith(1008, 'Too many messages for the shared harness.')
+      expect(closed).toHaveBeenCalledOnce()
+      expect(log).toHaveBeenCalledWith('[sharing] a window sent too many messages: closed')
+      expect(ws.terminate).toHaveBeenCalled()
+      const count = ws.send.mock.calls.length
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
+      log.mockRestore()
+    })
+
+    it('sends nothing it queued once the socket is closing', async () => {
+      const { session, ws } = await ready()
+      await session.send({ type: 'terminal_alive', payload: { streamId: STREAM } })
+      await session.send({ type: 'terminal_alive', payload: { streamId: STREAM } })
+      const count = ws.send.mock.calls.length
+      ws.readyState = 2
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
+    })
+  })
+
   // Every window opened on a shared harness asked the backend for the account's whole list of shares first
   // (WebSocket roadmap Phase 1 item 5). The list is kept now; the backend still checks the share on every connect.
   describe('the list of shares', () => {
@@ -238,6 +768,15 @@ describe('recipient relay', () => {
     ])('is read again after an open window was %s', async (_how, end) => {
       const { ws } = await ready()
       end(ws);
+      (await ready()).session.detach()
+      expect(discover).toHaveBeenCalledTimes(2)
+    })
+
+    // #5035: the gateway calls it when the backend says a share changed, so a switch to Can control or back is read at
+    // the next window, not a minute later.
+    it('is read again once put in doubt from outside', async () => {
+      (await ready()).session.detach()
+      relay.invalidate();
       (await ready()).session.detach()
       expect(discover).toHaveBeenCalledTimes(2)
     })

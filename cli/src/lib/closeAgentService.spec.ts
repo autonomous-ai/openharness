@@ -11,6 +11,14 @@ import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { findResumedTranscript } from './sessionRepair.js'
 import { piSessionFolder } from '../engines/repairIdentities.js'
 import { OPENCLAW_FIRST_TASK, OPENCLAW_STATES } from '../engines/openclaw/contract.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+
+// A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
+// to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
+beforeEach(() => { deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
 
 let row: RegisteredSession
 let service: CloseAgentService
@@ -36,7 +44,13 @@ beforeEach(async () => {
     }) }
   service = new CloseAgentService(deps)
 })
-afterEach(async () => { service.dispose(); vi.useRealTimers(); vi.restoreAllMocks(); for (const s of registry.list()) (await removeRegistryAgent(registry, s.agentId)); await registry.flush() })
+afterEach(async () => {
+  service.dispose(); vi.useRealTimers(); vi.restoreAllMocks()
+  // The restore ends the hold, and the cleanup writes the registry too.
+  deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS)
+  for (const s of registry.list()) (await removeRegistryAgent(registry, s.agentId))
+  await registry.flush()
+})
 
 it('backs up an idle session before stopping, without treating a tab switch as Close', async () => {
   service.start()
@@ -392,6 +406,15 @@ it('uses a known empty composer, not inactivity, to establish idle', () => {
   expect(inspectCloseActivity(row, '› A draft\n  100% context left', false, false)).toBe('draft')
   expect(inspectCloseActivity(row, `${screen}\n  ◎ /goal active (41m)`, false, false)).toBe('working')
   expect(inspectCloseActivity({ ...row, engine: 'claude' }, '❯\n  2 background tasks', false, false)).toBe('working')
+})
+
+// #4836: the team hold reads a Claude Code or Codex at work as open to typing, which is how it read `esc to interrupt`
+// under a spinner it does not recognise. That line still says the pane works, here and in the purge's check.
+it('reads a Claude Code or Codex showing esc to interrupt as working, its spinner not recognised', () => {
+  expect(inspectCloseActivity(row, 'Working (esc to interrupt)\n›\n  100% context left', false, false)).toBe('working')
+  const rule = '─'.repeat(60)
+  expect(inspectCloseActivity({ ...row, engine: 'claude' }, [rule, '❯ ', rule,
+    '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt', ''].join('\n'), false, false)).toBe('working')
 })
 
 // Found end to end (e2e/openclawShow.e2e.ts row 5): an OpenClaw whose launch failed, its first task never taken over a

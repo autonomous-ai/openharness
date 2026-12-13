@@ -57,7 +57,9 @@ typedef struct {
     bool recap_cut;                      // the text ends mid-thought (the source was cut, or too long to keep): the view ends it with "..."
     uint8_t recap_lines;                 // recap[] holds that many NUL-terminated lines, back to back
     uint16_t line_at[POD_RECAP_LINES];   // byte offset of each line in recap[]
-    bool seen;                           // re-sent since the last pod_model_agents_begin
+    bool seen;                           // re-sent since the last pod_model_agents_begin: on the latest agents.* list
+    uint8_t ring_at;                     // its place on that list (read only while seen): an app's room keeps that order
+    bool named;                          // the agents.* list in progress names it (pod_model_agents_name): it keeps its place
     bool recap_live;                     // the recap came from a live summary (not a restore)
     uint8_t src;                         // POD_SRC_*: agents.* (the window's tab) and/or player.library
     bool lib_seen;                       // re-sent since the last pod_model_library_begin
@@ -115,6 +117,28 @@ typedef struct { char agent[ID_MAX], token[POD_TOKEN_MAX]; } pod_read_out_t;
 // host on the cable, or a host no daemon has answered for 5 s.
 typedef enum { POD_HINT_NONE, POD_HINT_NO_COMPUTER, POD_HINT_OPEN_APP } pod_link_hint_t;
 
+// The Pro's two modes (the `screen` setting): Pets, the default, and Needs, the Inbox mode (POD_V_INBOX already names
+// Notices, so the code says Needs).
+typedef enum { POD_MODE_PETS, POD_MODE_NEEDS } pod_mode_t;
+
+// The wall clock from the daemon's `clock` frame: epoch_s (UTC) was true at the device's at_ms; local time is
+// epoch_s + (now_ms - at_ms) / 1000 + offset_min * 60 (pod_clock.h reads it). Unset until the first frame. pod_model_clock
+// moves at_ms on past a day, so the difference never wraps however long no frame comes.
+typedef struct { bool set, h24; uint32_t epoch_s, at_ms; int16_t offset_min; } pod_wall_t;
+
+// Talk's Recents: the agents the person talked to, from the daemon's `recents` frame, newest first. Their own rows, not
+// the roster's: an agent outside the ring is listed too.
+#define POD_TALKED_MAX 10
+typedef enum { POD_TALKED_NEEDS, POD_TALKED_WORKING, POD_TALKED_DONE, POD_TALKED_IDLE } pod_talked_state_t;
+typedef struct {
+    char id[ID_MAX], name[CABLE_NAME_MAX], engine[12], app[CABLE_APP_ID_MAX];
+    pod_talked_state_t state;
+} pod_talked_t;
+
+// The Needs mode's screen while nothing waits, drawn by pod_model_calm_pick. Here and not in pod_nav.h, which includes
+// this header, so the model can return it; pod_nav_t.calm holds it.
+typedef enum { POD_CALM_STANDBY, POD_CALM_ORBIT } pod_calm_t;
+
 typedef struct {
     pod_agent_t agents[POD_AGENTS_MAX];
     uint8_t agent_count;
@@ -141,12 +165,17 @@ typedef struct {
     // listed, before the tabs with no agent are hidden.
     bool tab_open;
     uint8_t swarm_n;
-    // The Needs you rows (the welcome said `needs`) and the two whole texts (it said `needsText` too). They stay while
-    // the link is down; a welcome without them forgets them.
+    // The Needs you rows (the welcome said `needs`) and the two whole texts (it said `needsText` too). A real link drop
+    // forgets them (pod_ui_link), and so does a welcome without them.
     ht_needs_t needs;
     ht_need_texts_t texts;
     bool needs_on, texts_on;
     uint8_t needs_lines;                 // the page's lines as the card view last laid it out, for the glue's clamp
+    pod_mode_t mode;
+    pod_wall_t wall;
+    pod_talked_t talked[POD_TALKED_MAX];
+    uint8_t talked_count;
+    bool talked_known;                   // pod_model_talked was called this boot (a `recents` frame, or a session's empty list)
 } pod_model_t;
 
 // Copy src into dst[cap], cut on a UTF-8 codepoint boundary (always valid, always NUL-terminated); src may be dst.
@@ -158,8 +187,14 @@ void pod_model_reset(pod_model_t *);
 // The random source a new turn draws its working scene from (pod_agent_t.work_alt): esp_random on the device (pro_app);
 // NULL, the default, always the first scene (the host tests and goldens: the chef).
 void pod_model_random(uint32_t (*rnd)(void));
-// Interface addition: call at agents.begin; agents_end then drops every agent not re-sent since.
+// One draw from that source; 0 while it is NULL.
+uint32_t pod_model_rand(void);
+// Interface addition: call at agents.begin; agents_end then drops every agent not re-sent since. A new one on a full
+// roster may take the place of one the ring has not re-sent yet: name each of the list's ids first
+// (pod_model_agents_name), then send the rows in the list's order, so it never takes the place of one the list names
+// further on.
 void pod_model_agents_begin(pod_model_t *);
+void pod_model_agents_name(pod_model_t *, const char *id);
 void pod_model_agent(pod_model_t *, const char *id, const char *name, const char *engine, const char *machine);
 void pod_model_agents_end(pod_model_t *);
 void pod_model_swarms(pod_model_t *, const cable_swarm_t *items, const char *const *agent_ids[],
@@ -178,7 +213,7 @@ void pod_model_swarms_meta(pod_model_t *, const cable_swarm_t *items, const char
 // machine, and applies `status` like pod_model_library_status. age_s is the row's ageSeconds (-1 unknown).
 // The roster holds POD_AGENTS_MAX agents. When it is full, a library-only agent is kept over another by: member of
 // some tab, then working or asking, then most recent. A row that ranks below every library-only agent is not
-// added; agents.* agents always make room.
+// added; agents.* agents always make room, also over a window agent the ring in progress has not re-sent.
 void pod_model_library_begin(pod_model_t *);
 void pod_model_library_row(pod_model_t *, const char *id, const char *name, const char *engine, const char *machine,
                            const char *status, int32_t age_s, uint32_t now_ms);
@@ -212,6 +247,10 @@ const char *pod_host_name(const char *host);     // "ChatGPT" for codex; unknown
 const char *pod_host_see_it(const char *host);   // "See it in ChatGPT": a literal, valid forever
 
 const pod_agent_t *pod_model_find(const pod_model_t *, const char *id);
+// The swarms frame names `id` as a member of tab `tab` (0..tab_count-1): one of the tab's member_hash, whether the
+// roster placed it (agent[]) or not (a member the frame named before the roster held it, or the selected tab's member
+// with no tile). False for an empty id or a tab out of range.
+bool pod_model_tab_names(const pod_model_t *, int tab, const char *id);
 // The agents with the most recent task (the newer of act_ms and lib_ms), at most max, newest first. An agent with
 // neither clock has had no task the Pod knows of and is not listed.
 // When there are more candidates than max, every working or asking agent (by the effective state) is kept first, most
@@ -233,11 +272,12 @@ int pod_model_working(const pod_model_t *, const pod_agent_t *out[], int max);
 pod_state_t pod_model_state(const pod_model_t *, const pod_agent_t *, uint32_t now_ms);
 pod_state_t pod_model_eff(const pod_model_t *, const pod_agent_t *);
 // The one who-asks, read by the face, tap-to-talk, the voice gate, Notices and Home. With needs on: the line of the
-// agent's newest row that does not proceed, else its stored question's words (a pane question's `question` frame),
-// else NULL. Without: its stored question until the daemon closes it or the link drops, else "" while a status alone
-// says POD_ASKING, else NULL.
+// agent's newest wait or pane row (a card never asks), else its stored question's words (a pane question's `question`
+// frame), else NULL. Without: its stored question until the daemon closes it or the link drops, else "" while a status
+// alone says POD_ASKING, else NULL.
 const char *pod_model_asks(const pod_model_t *, const pod_agent_t *);
-// Advance the model's clock (never backwards). Feeds that carry now_ms do it themselves; the renderer calls it.
+// Advance the model's clock (never backwards), and the wall clock's base with it. Feeds that carry now_ms do it
+// themselves; the renderer calls it.
 void pod_model_clock(pod_model_t *, uint32_t now_ms);
 bool pod_model_opens_on_recap(const pod_model_t *, const pod_agent_t *);
 
@@ -254,6 +294,9 @@ bool pod_model_unread_seen(pod_model_t *, const char *agent, const char *token);
 // Read here: the same, and an entry that had a token is queued in reads[] for notif.read.
 bool pod_model_unread_read(pod_model_t *, const char *agent);
 const pod_unread_t *pod_model_unread_find(const pod_model_t *, const char *agent);
+// The recap as a Notices entry holds it: its lines joined with one space, empty lines skipped, cut to cap on a
+// character. "" for a NULL agent or no lines; nothing written when cap is 0.
+void pod_model_recap_joined(const pod_agent_t *a, char *out, size_t cap);
 // How many notices Pets lists (the Notices screen and Home's Notices card): the asking agents, then the unread entries of agents that are not asking.
 // With needs on: every row (a proceeding card too), then the unread entries of agents that hold no row.
 int pod_notice_count(const pod_model_t *);
@@ -273,3 +316,18 @@ void pod_model_need_who(const pod_model_t *, const ht_need_t *row, const char **
 void pod_model_unread_ask(pod_model_t *, const char *agent, const char *name, const char *text, uint32_t now_ms);
 // Take the queued notif.read frames (at most max); returns the count.
 int pod_model_take_reads(pod_model_t *, pod_read_out_t out[], int max);
+
+// ---- the Needs mode ----
+// True on a change, which bumps the revision.
+bool pod_model_mode(pod_model_t *, pod_mode_t);
+// A `clock` frame: epoch_s true at now_ms. offset_min must be -720..840, the wire's range: the cable drops a frame
+// outside it whole.
+void pod_model_wall(pod_model_t *, uint32_t epoch_s, int offset_min, bool h24, uint32_t now_ms);
+// A `recents` frame: the whole list, replaced; n clamped to 0..POD_TALKED_MAX (NULL rows: none). A field with no NUL
+// within its size: a name or an engine is cut on a whole character, an app reads "", and an id drops its row.
+void pod_model_talked(pod_model_t *, const pod_talked_t *rows, int n);
+// A calm screen drawn at random (pod_model_rand): StandBy or Orbit; always Orbit while the wall clock is unset (StandBy
+// is the clock), with no draw then.
+pod_calm_t pod_model_calm_pick(const pod_model_t *);
+// The name the last `apps` frame gives app_id; NULL for NULL, "" or an id it does not list.
+const char *pod_model_app_name(const pod_model_t *, const char *app_id);

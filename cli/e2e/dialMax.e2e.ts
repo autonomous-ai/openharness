@@ -1,12 +1,13 @@
 /**
  * A Harness Max on the real daemon (docs/plans/2026-12-07-harness-max-m1-design.md, section 1). The Max runs the Pro's
  * cable on the same ESP32-P4 USB-Serial-JTAG, whose losses host to device are silent, so the daemon must treat it as the
- * Pro there. A fake dial (harness/fakeDial.ts) greets with the Max's hello: the Pro's keys, `board: 'max'`, no `ota`.
+ * Pro there. A fake dial (harness/fakeDial.ts) greets with the Max's hello: the Pro's keys, `board: 'max'` and
+ * `ota: 'v1'`, and no `clock` or `recents`.
  * - The welcome names `resync`, and the daemon logs the greeting with `board max`.
  * - Every frame from the welcome on carries `seq`, 0 at each welcome and one more for each frame after it.
  * - The Max's `agent.open` reaches the window as `dial_open` for that agent.
- * - A Max without `ota` has no image channel, as the daemon logs it. The suite offers no dial an image at all
- *   (`CABLE_FW_DISABLE`), so a missing `fw.offer` would prove nothing.
+ * - A Max saying `ota: 'v1'` has an image channel (the `harness-max` key): the daemon never logs that it has none. The
+ *   suite offers no dial an image at all (`CABLE_FW_DISABLE`), so a missing `fw.offer` would prove nothing.
  */
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -15,10 +16,10 @@ import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { FakeDial } from './harness/fakeDial.js'
 
-/** What the Harness Max says in its greeting: the Pro's hello keys, with no `ota`. */
+/** What the Harness Max says in its greeting: the Pro's hello keys, with no `clock` or `recents`. */
 const MAX = {
   hw: 'harness-max', board: 'max', swarms: 'members-v1', recap: 'long-v1', activity: 'steps-v1', stats: 'turn-v1',
-  player: 'library-v1', appFilter: 'v1', questionTier: 'v1', appCards: 'v1', needs: 'v1',
+  player: 'library-v1', ota: 'v1', appFilter: 'v1', questionTier: 'v1', appCards: 'v1', needs: 'v1',
 }
 
 describe('a Harness Max on the cable', () => {
@@ -26,8 +27,12 @@ describe('a Harness Max on the cable', () => {
     const dial = await FakeDial.open({ capabilities: MAX })
     const daemon = await IsolatedDaemon.create({ env: { CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: dial.path } })
     onTestFailed(() => { console.log(`---- daemon log\n${daemon.log().split('\n').slice(-120).join('\n')}\n---- the Max heard\n${dial.messages.map((m) => m.t).join(' ')}`) })
+    // Resolves once the daemon's process has exited and its output pipes have ended: the whole log is in by then.
+    let drained: Promise<void> | undefined
     try {
       await daemon.start()
+      const child = daemon.child!
+      drained = new Promise((done) => child.once('close', () => done()))
       const window = await LocalClient.connect(daemon)
       const cwd = join(daemon.projectsDir, 'dial-max')
       mkdirSync(cwd, { recursive: true })
@@ -58,14 +63,17 @@ describe('a Harness Max on the cable', () => {
       dial.send({ t: 'agent.open', agentId })
       const opened = await window.waitFor((f) => f.type === 'dial_open', 15_000, 'dial_open', since)
       expect(opened.payload?.agentId).toBe(agentId)
-
-      // Logged after the greeting's push, from the hello's board and ota alone (fwPush.ts otaKeyFor).
-      await until('the Max to have no image channel', () =>
-        daemon.log().includes('cable: not offering firmware — board "max" has no image channel') || null, 15_000)
       window.close()
     } finally {
       await daemon.close()
       await dial.close()
     }
+
+    // Decided after the greeting's push, from the hello's board and ota alone (fwPush.ts otaKeyFor): a Max with `ota`
+    // is keyed `harness-max`, so the line a Max without one would get is never logged. Checked only once the daemon has
+    // stopped and its pipes have ended (close() waits for its exit, not for the pipes to drain): read while it ran, the
+    // line could still be on its way and the check pass for that alone. Reached only when the test body passed.
+    await drained
+    expect(daemon.log()).not.toContain('has no image channel')
   })
 })

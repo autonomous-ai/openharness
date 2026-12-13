@@ -3,6 +3,7 @@ import { dirname, join } from "path";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { describe, expect, it, vi } from "vitest";
+import { LAUNCHER_UNSET_LINE, NODE_START_VARIABLES } from "../lib/launchers.js";
 
 // vitest runs from cli/, so this is cli/scripts/install.sh — the file published to the CDN.
 const installer = join(process.cwd(), "scripts", "install.sh");
@@ -137,6 +138,26 @@ const markerIn = (home: string) => {
 };
 const MARKER = { text: "1\n", mode: 0o600 };
 
+/** Runs [launcher] on a cli.js that prints the names of its environment, with every variable Node reads at its start set
+ *  and NODE_OPTIONS naming a preload that leaves a file: the names of those the CLI was given, and whether the preload
+ *  ran. The three trust variables a start keeps are set too, and must reach it. */
+const startedWith = (launcher: string, cliJs: string, scratch: string) => {
+  writeFileSync(cliJs, "console.log(JSON.stringify(Object.keys(process.env)))\n");
+  const preload = join(scratch, "preload.cjs"), ran = join(scratch, "preloaded");
+  writeFileSync(preload, `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "")\n`);
+  writeFileSync(join(scratch, "ca.pem"), "");
+  const env: Record<string, string> = {
+    PATH: "/usr/bin:/bin",
+    ...Object.fromEntries(NODE_START_VARIABLES.map((name) => [name, ""])),
+    NODE_OPTIONS: `--require=${preload}`,
+    NODE_EXTRA_CA_CERTS: join(scratch, "ca.pem"), SSL_CERT_FILE: join(scratch, "ca.pem"), SSL_CERT_DIR: scratch,
+  };
+  const run = spawnSync(launcher, [], { env, encoding: "utf8", timeout: 20_000 });
+  const names: string[] = run.status === 0 ? JSON.parse(run.stdout) : [];
+  return { status: run.status, given: names.filter((name) => name !== "PATH" && name in env).sort(), preloaded: existsSync(ran) };
+};
+const KEPT = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_DIR", "SSL_CERT_FILE"];
+
 // The constants, from the manifest URLs through the first-run check: every step reads them.
 const constantsOf = (source: string) =>
   source.slice(source.indexOf('METADATA_URL="${HARNESS_METADATA_URL'), source.indexOf("# Shared by every download"));
@@ -269,7 +290,7 @@ const hnFixture = (scratch: string, { tamper = false, runs = true, drain = false
   writeFileSync(binary, ["#!/bin/sh", ...drained(drain, [runs ? "echo 'hn 0.1.0 (tmux 3.5a)'" : "exit 1"]), ""].join("\n"));
   chmodSync(binary, 0o755);
   const sha = spawnSync("shasum", ["-a", "256", binary], { encoding: "utf8" }).stdout.split(" ")[0];
-  // As release-tui.yml writes it: jq's pretty print, one build per platform.
+  // As hn's published manifest has it: jq's pretty print, one build per platform.
   writeFileSync(join(scratch, "manifest.json"), JSON.stringify({
     version: "0.1.0",
     builds: {
@@ -575,6 +596,63 @@ describe("scripts/install.sh command contract", () => {
 
   it("names the floor an explicit Node override fails", () => {
     expect(readFileSync(installer, "utf8")).toContain("is older than Node 22");
+  });
+
+  // install.sh runs from a download, before anything of the checkout is on the computer, so it carries the range
+  // itself: cli/package.json's engines.node, the one place it is declared (#5188), word for word.
+  it("carries cli/package.json's engines.node range word for word", () => {
+    const engines = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")).engines.node;
+    expect(engines).toBe(">=22.15.0 <27");
+    expect(readFileSync(installer, "utf8")).toContain(`\nNODE_ENGINES='${engines}'\n`);
+  });
+
+  // On a platform with no published runtime, step 2 takes the Node on PATH only inside the CLI's engines range.
+  // The fake answers -v with `printed` (its version) and anything else with its major, as node_major reads it.
+  const pathFallback = (version: string | null, printed = `v${version}`) => {
+    const source = readFileSync(installer, "utf8");
+    const scratch = mkdtempSync(join(tmpdir(), "harness-node-range-"));
+    try {
+      const node = join(scratch, "node");
+      if (version) writeCommand(scratch, "node", [`if [ "$1" = -v ]; then printf '%s\\n' '${printed}'; else printf '${version.split(".")[0]}'; fi`]);
+      writeCommand(scratch, "uname", [`if [ "$1" = "-m" ]; then printf 'riscv64\\n'; else printf 'Linux\\n'; fi`]);
+      const step = source.slice(source.indexOf("# Prints the major version"), source.indexOf('if [ -z "$NODE_BIN" ]; then\n\n  # Fetching'));
+      const run = spawnSync("/bin/sh", ["-c", `RUNTIME_DIR='${join(scratch, "runtime")}'; CURRENT_NODE_FILE="$RUNTIME_DIR/current-node"; ${step}\nprintf '[%s]' "$NODE_BIN"`], {
+        encoding: "utf8",
+        env: { PATH: scratch, HOME: scratch },
+      });
+      return { node, status: run.status, stdout: run.stdout, stderr: run.stderr };
+    } finally { rmSync(scratch, { recursive: true, force: true }); }
+  };
+
+  it.each(["22.15.0", "26.8.1"])("takes a Node %s on PATH where no runtime is published", (version) => {
+    const taken = pathFallback(version);
+    expect(taken.status, taken.stderr).toBe(0);
+    expect(taken.stdout).toBe(`▸ No managed Node runtime is published for Linux/riscv64 — using ${taken.node}\n[${taken.node}]`);
+  });
+
+  it.each(["21.7.3", "22.14.0", "27.0.0", "26.0.0-rc.1"])("refuses a Node %s on PATH, naming the range and the Node found", (version) => {
+    const refused = pathFallback(version);
+    expect(refused.status).toBe(1);
+    expect(refused.stdout).toBe("");
+    expect(refused.stderr).toBe(
+      "✗ No managed Node runtime is published for Linux/riscv64, and the Node on PATH is not one Harness runs on.\n" +
+      `  Harness runs on Node >=22.15.0 <27; found v${version} at ${refused.node}.\n` +
+      "  Install a Node in that range from https://nodejs.org, then re-run this installer.\n");
+  });
+
+  // What a Node printed for -v is named as printed: nothing, junk, or a version without its v (no Node release prints
+  // one, and the other two checks refuse it too).
+  it.each([["", "a node with no version"], ["Segmentation fault", "Segmentation fault"], ["26.8.1", "26.8.1"]])(
+    "refuses a Node on PATH that prints %j for -v, naming what it printed", (printed, named) => {
+      const refused = pathFallback("26.8.1", printed);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain(`  Harness runs on Node >=22.15.0 <27; found ${named} at ${refused.node}.\n`);
+    });
+
+  it("refuses a computer with no Node on PATH where no runtime is published", () => {
+    const refused = pathFallback(null);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("  Harness runs on Node >=22.15.0 <27; found no node on PATH.\n");
   });
 
   it("refuses an unverified Node archive", () => {
@@ -1398,7 +1476,7 @@ describe("scripts/install.sh: hn", () => {
     expect(source.slice(hn, path)).toMatch(/install_hn \|\|/);
     const fn = source.slice(source.indexOf("install_hn() {"), source.indexOf("install_managed_grid() {"));
     expect(fn).not.toContain("exit ");
-    // release-tui.yml's manifest. Where the binary goes is the layout's test, below.
+    // hn's published manifest. Where the binary goes is the layout's test, below.
     expect(source).toContain("harness/tui/metadata.json");
   });
 
@@ -1478,7 +1556,7 @@ describe("scripts/install.sh: hn", () => {
       expect(out).toContain("installed harness 9.9.9");
       const cli = join(home, ".harness", "cli", "cli.js");
       expect(readFileSync(join(home, ".local", "bin", "hn"), "utf8")).toBe(`#!/bin/sh\nexec '${join(home, ".local", "bin", "harness")}' tui "$@"\n`);
-      expect(readFileSync(join(home, ".local", "bin", "harness"), "utf8")).toBe(`#!/bin/sh\nexec '${node}' '${cli}' "$@"\n`);
+      expect(readFileSync(join(home, ".local", "bin", "harness"), "utf8")).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '${node}' '${cli}' "$@"\n`);
       expect(statSync(join(home, ".local", "bin", "hn")).mode & 0o111).not.toBe(0);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
@@ -1887,7 +1965,7 @@ describe("scripts/install.sh: no child reads the script", () => {
       '"$tui_staging" --version', '"$grid_target/bin/grid" --version', 'apt-get "$@"', "tmux -V",
       '"$tmux_target/bin/tmux" -V', "-e 'process.stdout.write", '"$NODE_BIN" -v', "dsh builtins",
       "bash -s -- --no-modify-path", 'opencode" --version', '"$NODE_BIN" --version', '"$LAUNCHER" version',
-      '"$TUI_BIN" --version',
+      '"$TUI_BIN" --version', '"$1" -v',
     ];
     const lines = source().split("\n").filter((line) => !line.trimStart().startsWith("#"));
     const found = calls.flatMap((call) => {
@@ -1895,7 +1973,7 @@ describe("scripts/install.sh: no child reads the script", () => {
       expect(at, call).not.toEqual([]);
       return at;
     });
-    expect(found).toHaveLength(18);
+    expect(found).toHaveLength(19);
     expect(found.filter((line) => !line.includes("</dev/null"))).toEqual([]);
   });
 });
@@ -2035,9 +2113,10 @@ describe("scripts/install.sh: where it lays Harness", () => {
       const node = managedNode(join(home, runtime));
       const { code, out } = await runCliStep(scratch, home, { os });
       expect(code, out).toBe(0);
-      expect(readFileSync(join(home, ".local", "bin", "harness"), "utf8")).toBe(`#!/bin/sh\nexec '${node}' '${join(home, cli, "cli.js")}' "$@"\n`);
+      expect(readFileSync(join(home, ".local", "bin", "harness"), "utf8")).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '${node}' '${join(home, cli, "cli.js")}' "$@"\n`);
       expect(readFileSync(join(home, cli, "cli.js"), "utf8")).toBe("console.log('cli')\n");
       expect(markerIn(home)).toEqual(marked ? MARKER : null);
+      expect(startedWith(join(home, ".local", "bin", "harness"), join(home, cli, "cli.js"), scratch)).toEqual({ status: 0, given: KEPT, preloaded: false });
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
@@ -2063,17 +2142,19 @@ describe("scripts/install.sh: where it lays Harness", () => {
 });
 
 describe("scripts/install-cli.sh: where it lays Harness", () => {
-  // The script where a checkout holds it, beside a built dist/, run with --no-build --no-restart under `home`, from
-  // `scratch`, `uname` answering `os` and this test's Node on PATH.
-  const runInstallCli = (scratch: string, home: string, os: string, env: Record<string, string> = {}) => {
+  // The script where a checkout holds it, beside this checkout's package.json (or `packageJson`) and a built dist/, run
+  // with --no-build --no-restart under `home`, from `scratch`, `uname` answering `os` and this test's Node on PATH.
+  const runInstallCli = (scratch: string, home: string, os: string, env: Record<string, string> = {}, flags: string[] = [],
+    packageJson = readFileSync(join(process.cwd(), "package.json"), "utf8")) => {
     const cli = join(scratch, "checkout", "cli");
     mkdirSync(join(cli, "scripts"), { recursive: true });
     mkdirSync(join(cli, "dist"), { recursive: true });
     writeFileSync(join(cli, "scripts", "install-cli.sh"), readFileSync(installCli));
+    writeFileSync(join(cli, "package.json"), packageJson);
     writeFileSync(join(cli, "dist", "cli.js"), "#!/usr/bin/env node\nconsole.log('0.0.0-dev.test')\n");
     writeFileSync(join(cli, "dist", "notify.mjs"), "export {}\n");
     writeUname(scratch, os);
-    return spawnSync("bash", [join(cli, "scripts", "install-cli.sh"), "--no-build", "--no-restart"], {
+    return spawnSync("bash", [join(cli, "scripts", "install-cli.sh"), "--no-build", "--no-restart", ...flags], {
       cwd: scratch,
       encoding: "utf8",
       env: { HOME: home, PATH: `${scratch}:${dirname(process.execPath)}:/usr/bin:/bin`, ...env },
@@ -2088,9 +2169,28 @@ describe("scripts/install-cli.sh: where it lays Harness", () => {
       const node = managedNode(join(home, runtime));
       const result = runInstallCli(scratch, home, os);
       expect(result.status, result.stderr).toBe(0);
-      expect(readFileSync(join(home, ".local", "bin", "harness"), "utf8")).toBe(`#!/bin/sh\nexec "${node}" "${join(home, cli, "cli.js")}" "$@"\n`);
+      expect(readFileSync(join(home, ".local", "bin", "harness"), "utf8")).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec "${node}" "${join(home, cli, "cli.js")}" "$@"\n`);
       expect(readdirSync(join(home, cli)).sort()).toEqual(["cli.js", "notify.mjs", "package.json"]);
       expect(markerIn(home)).toEqual(marked ? MARKER : null);
+      expect(startedWith(join(home, ".local", "bin", "harness"), join(home, cli, "cli.js"), scratch)).toEqual({ status: 0, given: KEPT, preloaded: false });
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("the pinned launcher of --no-updates starts Node on its own settings too", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "harness-install-cli-pinned-"));
+    try {
+      const home = join(scratch, "home");
+      mkdirSync(join(home, ".local", "share", "harness"), { recursive: true });
+      managedNode(join(home, ".harness", "runtime"));
+      const result = runInstallCli(scratch, home, "Darwin", {}, ["--no-updates"]);
+      expect(result.status, result.stderr).toBe(0);
+      const launcher = join(home, ".local", "bin", "harness");
+      const lines = readFileSync(launcher, "utf8").split("\n");
+      expect(lines.slice(-3)).toEqual([LAUNCHER_UNSET_LINE, expect.stringMatching(/^exec /), ""]);
+      expect(lines).toContain("ADAPTER_UPDATE_DISABLE=true");
+      expect(startedWith(launcher, join(home, ".harness", "cli", "cli.js"), scratch)).toEqual({ status: 0, given: KEPT, preloaded: false });
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
@@ -2116,7 +2216,7 @@ describe("scripts/install-cli.sh: where it lays Harness", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).toContain(`stopping the running adapter (pid ${daemon})`);
       expect(existsSync(join(own, "data", "adapter.pid"))).toBe(false);
-      expect(readFileSync(join(own, "bin", "harness"), "utf8")).toBe(`#!/bin/sh\nexec "${node}" "${join(own, "cli", "cli.js")}" "$@"\n`);
+      expect(readFileSync(join(own, "bin", "harness"), "utf8")).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec "${node}" "${join(own, "cli", "cli.js")}" "$@"\n`);
       expect(readdirSync(join(own, "cli")).sort()).toEqual(["cli.js", "notify.mjs", "package.json"]);
       expect(readdirSync(home)).toEqual([]);
     } finally {
@@ -2140,12 +2240,60 @@ describe("scripts/install-cli.sh: where it lays Harness", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).toContain(`stopping the running adapter (pid ${daemon})`);
       expect(existsSync(join(own, "data", "adapter.pid"))).toBe(false);
-      expect(readFileSync(join(own, "bin", "harness"), "utf8")).toBe(`#!/bin/sh\nexec "${node}" "${join(own, "cli", "cli.js")}" "$@"\n`);
+      expect(readFileSync(join(own, "bin", "harness"), "utf8")).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec "${node}" "${join(own, "cli", "cli.js")}" "$@"\n`);
       expect(readdirSync(join(own, "cli")).sort()).toEqual(["cli.js", "notify.mjs", "package.json"]);
       expect(existsSync(join(scratch, "own"))).toBe(false);
     } finally {
       try { process.kill(daemon, "SIGKILL"); } catch { /* already stopped */ }
       rmSync(scratch, { recursive: true, force: true });
     }
+  });
+
+  // With no managed runtime, the Node on PATH, checked against the checkout's cli/package.json engines.node (#5188). The
+  // fake answers -v with `version` and runs this test's Node for everything else.
+  const withPathNode = (version: string, packageJson?: string) => {
+    const scratch = mkdtempSync(join(tmpdir(), "harness-install-cli-range-"));
+    try {
+      const home = join(scratch, "home");
+      mkdirSync(home);
+      const node = join(scratch, "node");
+      writeCommand(scratch, "node", [`if [ "$1" = -v ]; then printf 'v%s\\n' '${version}'; exit 0; fi`, `exec '${process.execPath}' "$@"`]);
+      const result = runInstallCli(scratch, home, "Darwin", { HARNESS_RUNTIME_NODE: join(scratch, "no-runtime") }, [], packageJson);
+      const launcher = join(home, ".local", "bin", "harness");
+      return { node, status: result.status, stderr: result.stderr, launcher: existsSync(launcher) ? readFileSync(launcher, "utf8") : null };
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  };
+
+  it.each(["22.15.0", "26.8.1"])("takes a Node %s on PATH and pins the launcher to it", (version) => {
+    const taken = withPathNode(version);
+    expect(taken.status, taken.stderr).toBe(0);
+    expect(taken.launcher).toContain(`exec "${taken.node}" `);
+  });
+
+  it.each(["21.7.3", "22.14.0", "27.0.0", "26.0.0-rc.1"])("refuses a Node %s on PATH, naming the range and the Node found", (version) => {
+    const refused = withPathNode(version);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toBe(`error: Harness runs on Node >=22.15.0 <27 (cli/package.json engines.node); found v${version} at ${refused.node}\n`);
+    expect(refused.launcher).toBeNull();
+  });
+
+  // The check runs on the Node it judges, so it is written in syntax an old Node parses (Ubuntu 22.04's own nodejs is
+  // 12.22): that Node gets the refusal naming the range, not a SyntaxError. esbuild lowers only what Node 12 lacks.
+  it("judges the Node in syntax Node 12 parses", async () => {
+    const source = readFileSync(installCli, "utf8");
+    const open = `"$NODE_BIN" -e '`;
+    const check = source.slice(source.indexOf(open) + open.length, source.indexOf(`' "$ADAPTER_DIR/package.json"`));
+    expect(check).toContain("engines.node");
+    const { transformSync } = await import("esbuild");
+    expect(transformSync(check, { target: "node12" }).code).toBe(transformSync(check, { target: "esnext" }).code);
+  });
+
+  it.each([">=22.15.0", ">=22 <27", "^22.15.0", undefined])("refuses an engines.node of another form (%s), installing nothing", (engines) => {
+    const refused = withPathNode("24.22.2", JSON.stringify({ name: "harness", engines: engines === undefined ? {} : { node: engines } }));
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toBe(`error: cli/package.json engines.node ${JSON.stringify(engines ?? null)} is not of the form ">=A.B.C <N"\n`);
+    expect(refused.launcher).toBeNull();
   });
 });

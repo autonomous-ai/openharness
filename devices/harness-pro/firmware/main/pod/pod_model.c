@@ -1,5 +1,6 @@
 #include "pod/pod_model.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "pod/pod_mem.h"   // EXT_RAM_BSS_ATTR: the scratch below lives in PSRAM, not internal RAM
@@ -38,17 +39,28 @@ void pod_model_reset(pod_model_t *m) { memset(m, 0, sizeof *m); }
 
 static uint32_t (*s_random)(void);
 void pod_model_random(uint32_t (*rnd)(void)) { s_random = rnd; }
+uint32_t pod_model_rand(void) { return s_random ? s_random() : 0; }
 
 // The model's own idea of "now": the newest now_ms any feed or the renderer has shown it. It only moves forward
 // (by signed difference, so it survives the uint32 wrap), and lets every reader apply the same stale rule.
 static void unread_expire(pod_model_t *m);
 static int unread_idx(const pod_model_t *m, const char *agent);
 static void unread_drop(pod_model_t *m, int i);
+// The wall runs on from at_ms by an unsigned difference, which wraps 49.7 days after the last `clock` frame. Past a day,
+// the whole seconds gone move into epoch_s, so the difference stays under a day however long no frame comes.
+static void wall_roll(pod_wall_t *w, uint32_t now_ms) {
+    const uint32_t gone_s = (now_ms - w->at_ms) / 1000u;
+    if (!w->set || gone_s < 86400u) return;
+    w->epoch_s += gone_s;
+    w->at_ms += gone_s * 1000u;
+}
+
 void pod_model_clock(pod_model_t *m, uint32_t now_ms) {
     if (!m->clock_set || (int32_t)(now_ms - m->clock_ms) > 0) {
         m->clock_ms = now_ms;
         m->clock_set = true;
         unread_expire(m);   // every tick that moves the clock
+        wall_roll(&m->wall, now_ms);
     }
 }
 
@@ -105,6 +117,14 @@ static bool is_member(const pod_model_t *m, const char *id) {
     return false;
 }
 
+bool pod_model_tab_names(const pod_model_t *m, int tab, const char *id) {
+    if (tab < 0 || tab >= m->tab_count || !id || !*id) return false;
+    const uint32_t h = id_hash(id);
+    for (int k = 0; k < POD_PANES_MAX; k++)
+        if (m->tabs[tab].member_hash[k] == h) return true;
+    return false;
+}
+
 // The cap's ranking of a library-only agent: member of a tab, then working or asking, then most recent.
 typedef struct { bool member, busy; int32_t age; } rank_t;
 static int32_t age_key(int32_t a) { return a < 0 ? INT32_MAX : a; }
@@ -119,13 +139,18 @@ static rank_t rank_of(const pod_model_t *m, const pod_agent_t *a) {
 }
 
 // A free slot for a new agent, or -1. When full it evicts the lowest-ranked library-only agent if the newcomer
-// outranks it (always, for an agents.* agent: pass newcomer == NULL).
+// outranks it. An agents.* agent (newcomer == NULL) always gets in, and may also take the place of a window agent the
+// ring in progress has not re-sent: else a full ring of old window agents would keep the new ring's out. Never one the
+// ring names (pod_model_agents_name), which would come back blank further on. One whose only source is the window goes
+// first (agents.end drops it anyway). Outside a ring every window agent is seen.
 static int make_room(pod_model_t *m, const rank_t *newcomer) {
     if (m->agent_count < POD_AGENTS_MAX) return m->agent_count;
     int worst = -1;
     for (int i = 0; i < m->agent_count; i++) {
-        if (m->agents[i].src & POD_SRC_TAB) continue;
-        if (worst < 0 || rank_worse(rank_of(m, &m->agents[i]), rank_of(m, &m->agents[worst]))) worst = i;
+        const pod_agent_t *a = &m->agents[i];
+        if (a->named || ((a->src & POD_SRC_TAB) && (newcomer || a->seen))) continue;
+        if (a->src == POD_SRC_TAB) { worst = i; break; }
+        if (worst < 0 || rank_worse(rank_of(m, a), rank_of(m, &m->agents[worst]))) worst = i;
     }
     if (worst < 0) return -1;
     if (newcomer && !rank_worse(rank_of(m, &m->agents[worst]), *newcomer)) return -1;
@@ -138,8 +163,9 @@ static int make_room(pod_model_t *m, const rank_t *newcomer) {
 // ── change detection ─────────────────────────────────────────────────────────────────────────────────
 // These feeds run on the cable_link task (12 KB stack, the parser takes ~7 of it): a pod_agent_t is ~2.7 KB (recap[]), so a feed must not
 // hold a copy of one to see whether it changed anything. It takes a 64-bit FNV-1a signature of the agent's
-// visible fields before and after instead. Left out: seen, lib_seen, src and age_s (sweep bookkeeping that is
-// never a visible change); event_ms only when `with_event` is false (a fresh stamp alone is not one).
+// visible fields before and after instead. Left out: seen, ring_at, named, lib_seen, src and age_s (sweep bookkeeping: the
+// agents.* sweep bumps the one part of it a reader sees, an app's room, itself); event_ms only when `with_event` is
+// false (a fresh stamp alone is not one).
 // A fresh slot (already zeroed): the turn stats are unknown, not zero, and nothing is withheld until its `agent` row says so.
 static void init_agent(pod_agent_t *a) {
     a->tests_passed = a->tests_failed = a->commits = a->tokens_in = a->tokens_out = -1;
@@ -198,6 +224,12 @@ void pod_model_agents_begin(pod_model_t *m) {
     for (int i = 0; i < m->agent_count; i++) m->agents[i].seen = false;
 }
 
+// Not a re-send: the rows still come in the list's order, which gives each its place (ring_at).
+void pod_model_agents_name(pod_model_t *m, const char *id) {
+    int i = find_idx(m, id);
+    if (i >= 0) m->agents[i].named = true;
+}
+
 void pod_model_agent(pod_model_t *m, const char *id, const char *name, const char *engine, const char *machine) {
     int i = find_idx(m, id);
     if (i < 0) {
@@ -216,6 +248,12 @@ void pod_model_agent(pod_model_t *m, const char *id, const char *name, const cha
     copy_str(a->name, sizeof a->name, name);
     copy_str(a->engine, sizeof a->engine, engine);
     copy_str(a->machine, sizeof a->machine, machine);
+    if (!a->seen) {   // its place: the rows re-sent before it. A move, or a return to the list, changes its room.
+        uint8_t at = 0;
+        for (int k = 0; k < m->agent_count; k++) at += m->agents[k].seen;
+        if (at != a->ring_at || !(a->src & POD_SRC_TAB)) m->revision++;
+        a->ring_at = at;
+    }
     a->seen = true;
     a->src |= POD_SRC_TAB;
     if (a->state == POD_OFFLINE) a->state = POD_IDLE;   // the window lists it now: its machine is not offline
@@ -228,9 +266,11 @@ void pod_model_agents_end(pod_model_t *m) {
     bool drop[POD_AGENTS_MAX] = {false};
     for (int i = 0; i < m->agent_count; i++) {
         pod_agent_t *a = &m->agents[i];
+        a->named = false;
         if ((a->src & POD_SRC_TAB) && !a->seen) {
             a->src &= (uint8_t)~POD_SRC_TAB;
             if (!a->src) drop[i] = true;
+            else m->revision++;   // another source keeps it, but it has left its app's room
         }
     }
     remove_agents(m, drop);
@@ -245,6 +285,13 @@ static pod_state_t state_of_status(const char *status) {
     if (!strcmp(status, "question")) return POD_ASKING;
     if (!strcmp(status, "finished")) return POD_DONE;
     return POD_IDLE;   // idle, failed, paused, offline, anything new
+}
+// How the library says the last turn ended. `failed` raises the flag a failed turn is drawn from: a Pro that missed the
+// turn.error (unplugged, or not booted yet) has only this row to tell it. `finished` lowers it (a newer turn ended well);
+// the others leave it as it is.
+static void status_failed(pod_agent_t *a, const char *status) {
+    if (!strcmp(status, "failed")) a->failed = true;
+    else if (!strcmp(status, "finished")) a->failed = false;
 }
 // With needs on, a status `question` has no words and is mid-turn (Q1): it is stored as Working, so the turn's clock
 // runs and its activity shows. A pane question's stored words stay asking.
@@ -311,6 +358,7 @@ void pod_model_library_row(pod_model_t *m, const char *id, const char *name, con
     if (event_ok(a, now_ms) && status && sweep_applies(a, st)) {
         uint64_t was = agent_sig(a, false);   // a fresh stamp alone is not a visible change
         set_state(m, a, st, now_ms);
+        status_failed(a, status);
         if (was != agent_sig(a, false)) m->revision++;
     }
 }
@@ -502,6 +550,7 @@ void pod_model_library_status(pod_model_t *m, const char *id, const char *status
     if (!sweep_applies(a, s)) return;
     uint64_t before = agent_sig(a, true);
     set_state(m, a, s, now_ms);
+    status_failed(a, status);
     if (before != agent_sig(a, true)) m->revision++;
 }
 
@@ -1003,6 +1052,20 @@ const pod_unread_t *pod_model_unread_find(const pod_model_t *m, const char *agen
     return i < 0 ? NULL : &m->unread[i];
 }
 
+void pod_model_recap_joined(const pod_agent_t *a, char *out, size_t cap) {
+    if (!cap) return;
+    size_t pos = 0;
+    out[0] = 0;
+    for (int i = 0; a && i < a->recap_lines && pos + 1 < cap; i++) {   // the recap's sentences, joined
+        const char *l = a->recap + a->line_at[i];
+        if (!*l) continue;
+        int n = snprintf(out + pos, cap - pos, "%s%s", pos ? " " : "", l);
+        if (n < 0) break;
+        pos += (size_t)n < cap - pos ? (size_t)n : cap - pos - 1;
+    }
+    pod_utf8_trim(out);
+}
+
 // ── Needs you rows ───────────────────────────────────────────────────────────────────────────────────
 
 void pod_model_needs_on(pod_model_t *m, bool on, bool text) {
@@ -1036,4 +1099,65 @@ int pod_model_take_reads(pod_model_t *m, pod_read_out_t out[], int max) {
     memmove(&m->reads[0], &m->reads[n], (size_t)(m->read_count - n) * sizeof m->reads[0]);
     m->read_count = (uint8_t)(m->read_count - n);
     return n;
+}
+
+// ── the Needs mode ───────────────────────────────────────────────────────────────────────────────────
+
+bool pod_model_mode(pod_model_t *m, pod_mode_t mode) {
+    if (m->mode == mode) return false;
+    m->mode = mode;
+    m->revision++;
+    return true;
+}
+
+void pod_model_wall(pod_model_t *m, uint32_t epoch_s, int offset_min, bool h24, uint32_t now_ms) {
+    m->wall = (pod_wall_t){.set = true, .h24 = h24, .epoch_s = epoch_s, .at_ms = now_ms, .offset_min = (int16_t)offset_min};
+    m->revision++;
+}
+
+// A name or an engine that may hold no NUL, into a zeroed field of its size: cut there on a whole character.
+static void talked_text(char *dst, const char *src, size_t size) {
+    memcpy(dst, src, strnlen(src, size - 1));
+    pod_utf8_trim(dst);
+}
+
+void pod_model_talked(pod_model_t *m, const pod_talked_t *rows, int n) {
+    if (!rows || n < 0) n = 0;
+    if (n > POD_TALKED_MAX) n = POD_TALKED_MAX;
+    bool changed = !m->talked_known;
+    int from = 0, kept = 0;
+    // One row at a time: the whole list is over the cable task's 1 KB frame cap.
+    for (int i = 0; i < POD_TALKED_MAX; i++) {
+        pod_talked_t r;
+        memset(&r, 0, sizeof r);
+        // An id or an app is never cut (a cut one names another agent or app): an id with no NUL drops its row.
+        while (from < n && !memchr(rows[from].id, 0, sizeof rows[from].id)) from++;
+        if (from < n) {
+            const pod_talked_t *s = &rows[from++];
+            memcpy(r.id, s->id, strlen(s->id));
+            talked_text(r.name, s->name, sizeof r.name);
+            talked_text(r.engine, s->engine, sizeof r.engine);
+            if (memchr(s->app, 0, sizeof s->app)) memcpy(r.app, s->app, strlen(s->app));
+            r.state = s->state <= POD_TALKED_IDLE ? s->state : POD_TALKED_IDLE;
+            kept++;
+        }
+        if (memcmp(&r, &m->talked[i], sizeof r)) { m->talked[i] = r; changed = true; }
+    }
+    changed = changed || m->talked_count != kept;
+    m->talked_count = (uint8_t)kept;
+    m->talked_known = true;
+    if (changed) m->revision++;
+}
+
+pod_calm_t pod_model_calm_pick(const pod_model_t *m) {
+    // StandBy is the clock: without the wall clock (D8) it has nothing to show.
+    if (!m->wall.set) return POD_CALM_ORBIT;
+    return pod_model_rand() % 2 ? POD_CALM_ORBIT : POD_CALM_STANDBY;
+}
+
+const char *pod_model_app_name(const pod_model_t *m, const char *app_id) {
+    if (!app_id || !app_id[0]) return NULL;
+    for (int i = 0; i < m->app_count; i++)
+        if (!strcmp(m->apps[i].id, app_id)) return m->apps[i].name;
+    return NULL;
 }

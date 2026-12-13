@@ -24,6 +24,13 @@
  *   the launcher script exec'd). Every app came up.
  * - `cliBesideExec`, `pathCommand`: `dpkg-deb -c` for the file and its mode, `dpkg-deb -e` and the `postinst`'s
  *   `ln -s` for what lands on `PATH`, `ls -la /usr/bin/<name>` after the install.
+ *
+ * Orca (orca-ide 1.4.298, stablyai/orca's newest release) was read 2026-12-08 on a Mac, never installed or run (#4875):
+ * `source` is the release's asset, `sha256` `shasum -a 256` of the download, equal to the asset's digest on GitHub, and
+ * `version` the control file's Version. bsdtar unpacked the `.deb` and its `data.tar.xz`; its one `.desktop` file was read
+ * as above. So `comm` is the Exec= binary's name; recordedOrca.ts saw that name run (1.4.267's main process). Its
+ * `windowClasses` were seen on a running Orca on Ubuntu 26.04 GNOME Wayland (2026-12-08): its XWayland window's
+ * WM_CLASS, its native Wayland window's app id, and GNOME's `activateByWmClass` (true for 'orca', false for 'Orca').
  */
 
 export interface RecordedLinuxApp {
@@ -49,6 +56,11 @@ export interface RecordedLinuxApp {
 export interface RecordedChatgptApp extends RecordedLinuxApp {
   /** The window's class spellings, read from the app's own code where its `.desktop` file names none. */
   readonly windowClasses: { readonly version: string; readonly sha256: string; readonly x11: string; readonly wayland: string }
+}
+
+export interface RecordedOrcaApp extends RecordedLinuxApp {
+  /** The window's class spellings, each seen on a running Orca: X11's WM_CLASS class and Wayland's app id. */
+  readonly windowClasses: { readonly x11: string; readonly wayland: string }
 }
 
 export interface RecordedCursorApp extends RecordedLinuxApp {
@@ -134,9 +146,29 @@ export const RECORDED_LINUX_APPS = {
       wayland: 'chatgpt',
     },
   },
+  orca: {
+    source: 'https://github.com/stablyai/orca/releases/download/v1.4.298/orca-ide_1.4.298_amd64.deb',
+    version: '1.4.298',
+    sha256: '432d9b8e0d9d485f6debf5a8aab9a55356d369a2e3db3016b3edbad8486b9434',
+    // Name=Orca, GenericName=IDE.
+    desktopFile: 'orca-ide.desktop',
+    exec: '/opt/Orca/orca-ide %U',
+    // MimeType=text/markdown;text/csv;text/tab-separated-values;x-scheme-handler/orca;x-scheme-handler/orca;
+    schemes: ['orca'],
+    schemeDesktopFile: 'orca-ide.desktop',
+    startupWmClass: 'orca',
+    comm: 'orca-ide',
+    commFrom: 'exec name',
+    // Seen on a running Orca (see the header): WM_CLASS is "orca", "orca", instance and class alike, and the Wayland
+    // app id is `orca`, as its StartupWMClass says. Its code's `app.setName('Orca')` does not reach the class. GNOME's
+    // screen reader (/usr/bin/orca) sets no program name or application id in its src/orca (main, read 2026-12-08), so
+    // its GTK windows are likely to carry the same `orca`; not checked.
+    windowClasses: { x11: 'orca', wayland: 'orca' },
+  },
 } as const satisfies {
   vscode: RecordedLinuxApp | null
   cursor: RecordedCursorApp | null
   claude: RecordedLinuxApp | null
   chatgpt: RecordedChatgptApp | null
+  orca: RecordedOrcaApp | null
 }

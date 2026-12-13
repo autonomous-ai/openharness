@@ -1,0 +1,59 @@
+--- a/src/statement.js
++++ b/src/statement.js
+@@ -1,13 +1,50 @@
+ 'use strict'
+ 
+-/** The money paid in on a Coffermoss statement CSV: each payment's day (YYYY-MM-DD), amount in pence and description. */
++/** A CSV line's fields: a field in double quotes may hold a comma ("PRICE-JONES, D", "3,792.35"). */
++function fields(line) {
++  const out = []
++  let field = ''
++  let quoted = false
++  for (let i = 0; i < line.length; i++) {
++    const c = line[i]
++    if (quoted && c === '"' && line[i + 1] === '"') {
++      field += '"'
++      i++
++    } else if (c === '"') {
++      quoted = !quoted
++    } else if (c === ',' && !quoted) {
++      out.push(field)
++      field = ''
++    } else {
++      field += c
++    }
++  }
++  out.push(field)
++  return out
++}
++
++const pence = (pounds) => Math.round(Number(pounds.replaceAll(',', '')) * 100)
++
++/** The money paid in on a Coffermoss statement CSV: each payment's day (YYYY-MM-DD), amount in pence and description.
++ *  Reads both of Coffermoss's layouts (docs/coffermoss-statement-csv.md): the one from 1 November 2026, with the payer
++ *  and the reference in columns of their own, and the one before it. */
+ function parseStatement(text) {
+-  const [, ...rows] = text.split(/\r?\n/).filter((line) => line.trim() !== '')
++  const [header, ...rows] = text.split(/\r?\n/).filter((line) => line.trim() !== '').map(fields)
++  const at = Object.fromEntries(header.map((name, i) => [name.trim(), i]))
++  if ('Paid in' in at) {
++    return rows
++      .filter((row) => row[at['Paid in']].trim() !== '')
++      .map((row) => ({
++        date: row[at.Date],
++        pence: pence(row[at['Paid in']]),
++        description: `${row[at.Type]} ${row[at['Payee or payer']]} ${row[at.Reference]}`,
++      }))
++      .filter((payment) => payment.pence > 0)
++  }
+   return rows
+-    .map((line) => {
+-      const [date, description, amount] = line.split(',')
+-      const [day, month, year] = date.split('/')
+-      return { date: `${year}-${month}-${day}`, pence: Math.round(Number(amount) * 100), description }
++    .map((row) => {
++      const [day, month, year] = row[at.Date].split('/')
++      return { date: `${year}-${month}-${day}`, pence: pence(row[at.Amount]), description: row[at.Description] }
+     })
+     .filter((payment) => payment.pence > 0)
+ }

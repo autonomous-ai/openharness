@@ -1,8 +1,8 @@
 // npx tsx evals/dial-skill/flow-rows.ts scrub <flow>: rewrites every variant's results, errors and probes rows fit to
 // commit, keeping what it takes out in the variant's git-ignored private.jsonl, then checks them; exit 1 lists what is
 // left.
-// npx tsx evals/dial-skill/flow-rows.ts supersede <flow> <variant> <scenario>: moves a scenario's rows to errors.jsonl,
-// so the runner runs its cases again; exit 1 when it has none.
+// npx tsx evals/dial-skill/flow-rows.ts supersede <flow> <variant> <scenario> [--rep <n>]: moves a scenario's rows, or
+// only its rep n row, to errors.jsonl, so the runner runs them again; exit 1 when it has none.
 // npx tsx evals/dial-skill/flow-rows.ts regrade <flow> <variant> [--apply]: lists a Codex variant's `unsure command`
 // rows whose saved scripts the reader now reads as written out; --apply supersedes them, so a resume runs them again;
 // exit 1 when there is none.
@@ -24,11 +24,12 @@ try {
     for (const fault of faults) console.error(fault)
     if (faults.length) process.exit(1)
     for (const line of read) console.log(line)
-  } else if (command === 'supersede' && flow && rest.length === 2) {
-    const [variant, scenario] = rest
-    const moved = supersedeFlow(flow, variant, scenario)
+  } else if (command === 'supersede' && flow && (rest.length === 2 || (rest.length === 4 && rest[2] === '--rep' && /^\d+$/.test(rest[3])))) {
+    const [variant, scenario, , repArg] = rest
+    const rep = repArg === undefined ? undefined : Number(repArg)
+    const moved = supersedeFlow(flow, variant, scenario, rep)
     if (!moved) {
-      console.error(`no rows of ${scenario} in ${variant}/results.jsonl`)
+      console.error(`no rows of ${scenario}${rep === undefined ? '' : ` rep${rep}`} in ${variant}/results.jsonl`)
       process.exit(1)
     }
     console.log(`${moved} moved to ${variant}/errors.jsonl as superseded`)
@@ -69,7 +70,7 @@ try {
     }
     console.log(counts)
   } else {
-    console.error('usage: npx tsx evals/dial-skill/flow-rows.ts scrub <flow> | supersede <flow> <variant> <scenario> | regrade <flow> <variant> [--apply] | regrade-reader <flow> <variant> [--apply]')
+    console.error('usage: npx tsx evals/dial-skill/flow-rows.ts scrub <flow> | supersede <flow> <variant> <scenario> [--rep <n>] | regrade <flow> <variant> [--apply] | regrade-reader <flow> <variant> [--apply]')
     process.exit(2)
   }
 } catch (error) {

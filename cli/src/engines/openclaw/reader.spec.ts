@@ -12,6 +12,7 @@ import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite, type Database
 import { PAGE_BYTES } from '../../lib/sqlitePage.js'
 import { sqliteReadAll } from '../../lib/sqliteRead.js'
 import { enableOffThreadSqlite, resetOffThreadSqlite } from '../../lib/sqliteThread.js'
+import { fixtureStore } from '../../testing/fixtureStore.js'
 import { KIB, MIB, pageReads, withinBudget } from '../../testing/storePages.js'
 import { OpenclawReader, readOpenclawHistory, readOpenclawSince, type OpenclawEvent, type OpenclawReaderDeps } from './reader.js'
 
@@ -44,13 +45,9 @@ afterEach(() => {
 
 /** A store from the schema and one scenario, with a writer handle the test changes it through. */
 function store(scenario: string, name = 'openclaw-agent.sqlite'): { path: string; db: DatabaseLike } {
-  const Database = builtinSqlite()
-  if (!Database) throw new Error('these specs need node:sqlite')
   const path = join(dir, name)
-  const db = new Database(path, { readOnly: false })
+  const db = fixtureStore(path, fixture('schema'), fixture(scenario))
   open.push(db)
-  db.exec(fixture('schema'))
-  db.exec(fixture(scenario))
   return { path, db }
 }
 const one = (db: DatabaseLike, sql: string): Record<string, unknown> => db.prepare(sql).all()[0]

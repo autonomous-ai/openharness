@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcessRow } from './processTable.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import type { TerminalRootObservation, TerminalRuntimeRef } from './terminalTypes.js'
@@ -16,10 +16,14 @@ import type { TerminalRootObservation, TerminalRuntimeRef } from './terminalType
 
 const processRows = vi.hoisted(() => vi.fn())
 
+// The rows' pids are made up: the real image probe and held-file listing would read whatever process has them on the
+// machine running the spec (#4985). They stand in with what those gave for a pid no process has: no image, no home.
 vi.mock('./processTable.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('./processTable.js')>(),
   processRows,
+  enrichProcessRows: vi.fn(async (rows: unknown) => rows),
 }))
+vi.mock('./processHeldFiles.js', async (real) => ({ ...await real<object>(), heldHome: vi.fn(async () => undefined) }))
 
 const { probeTerminalAgents } = await import('./terminalAgentDiscovery.js')
 
@@ -46,8 +50,11 @@ function probeOne(rows: ProcessRow[] | null) {
 }
 
 beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
   processRows.mockReset()
 })
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('grid assignment on the live terminal discovery path', () => {
   it("reports the grid a Codex's command line names, in every pane, and none for an engine whose grid is in no command line", async () => {

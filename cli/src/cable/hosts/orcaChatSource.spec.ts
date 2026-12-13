@@ -15,6 +15,9 @@ const WORKTREES = RECORDED_ORCA_WORKTREES.result.worktrees
 const CHAT1 = AGENTS[0]
 const WT5 = CHAT1.worktreeId
 const WT5_KEY = WORKTREES[4].identity.key
+// Fake secrets are joined at run time, so no line of source holds a whole token for a secret scanner to flag.
+const fake = (...parts: string[]) => parts.join('')
+const KEY = fake('sk-', 'F4keKey0'.repeat(4))
 
 // Orca 1.4.271's `orca agent --help`, whole (2026-11-23).
 const HELP = [
@@ -243,6 +246,44 @@ describe("Orca's chats on the dial", () => {
     expect(four.lastAnswer).toBeUndefined()
     // A cut through an emoji's surrogate pair would leave half a character on the card.
     expect(five.lastAnswer).toBe(`${'\u{1F600}'.repeat(299)}…`)
+  })
+
+  it.each([
+    // `sk-` and 19 characters: too few for the shape, too many and too mixed for a word.
+    ['a preview Orca cut mid-key shows no fragment', `Use ${KEY.slice(0, 22)}`, 'Use…'],
+    ["a preview ending in Orca's own … counts as cut", `Use ${KEY.slice(0, 9)}…`, 'Use…'],
+    ['a preview ending in a sentence end keeps its last word and masks a whole key', `Use ${KEY} now.`, 'Use [secret] now.'],
+    ['a one-word answer stays whole', 'Done', 'Done'],
+    ['a last word stays whole', 'Tests: 0 failed', 'Tests: 0 failed'],
+    ['a CJK answer stays whole', '完成しました。', '完成しました。'],
+    ['a CJK answer with no sentence end stays whole', '完成', '完成'],
+    ['a URL stays whole', 'PR: https://github.com/example/repo/pull/4777', 'PR: https://github.com/example/repo/pull/4777'],
+    ['a path stays whole', 'Wrote /tmp/example/build2', 'Wrote /tmp/example/build2'],
+    // An AWS secret's first 30 of its 40 characters: its `/` splits it into runs a word's rule alone reads as words.
+    ['a preview Orca cut mid-AWS-secret shows no fragment', `Set ${['wJalrXUtnFEMI/K7MDENG/', 'bPxRfiCY'].join('')}`, 'Set…'],
+    ['a key cut in a URL\'s query shows no fragment', `See https://api.example.com/v1?token=${KEY.slice(3, 23)}`, 'See…'],
+    ['an emoji stays', 'All green ✅', 'All green ✅'],
+  ])('%s', async (_name, preview, answer) => {
+    const t = setup()
+    t.state.agents.stdout = agentsAnswer([chat(1, { lastAssistantMessage: preview })])
+    await t.read()
+    expect(t.src.list()[0].lastAnswer).toBe(answer)
+  })
+
+  it('a one-run preview cut mid-key leaves no last answer', async () => {
+    const t = setup()
+    t.state.agents.stdout = agentsAnswer([chat(1, { lastAssistantMessage: KEY.slice(0, 22) })])
+    await t.read()
+    expect(t.src.list()[0].lastAnswer).toBeUndefined()
+  })
+
+  it('a key across the 300 cut shows no fragment', async () => {
+    const t = setup()
+    const preview = `${'a '.repeat(146)}${KEY} done.`
+    t.state.agents.stdout = agentsAnswer([chat(1, { lastAssistantMessage: preview })])
+    await t.read()
+    // Cut before the mask the 300 cut goes through.
+    expect(t.src.list()[0].lastAnswer).toBe(`${'a '.repeat(146).trimEnd()}…`)
   })
 
   it('65 chats keep the newest 64; 300 rows parse the first 256', async () => {

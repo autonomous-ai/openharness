@@ -2,6 +2,7 @@ import type { AgentEngine } from '../engines/types.js'
 import { inspectRuntimePane as inspectPane } from './legacyPane.js'
 import { assembleScreen, uncapturedScreen } from '../engines/kit/screen.js'
 import { parseEngineQuestionPane } from './questionPane.js'
+import { maskPaneView, questionCounter } from './paneQuestionMask.js'
 import { readOpenclawPane } from '../engines/openclaw/runtimeProfile.js'
 /**
  * A pane of one of the engines besides Claude Code and Codex. The core loads this file, and the dialog and pane
@@ -12,6 +13,10 @@ export function legacyScreen(engine: AgentEngine, capture: string | null) {
   // OpenClaw's run draws no words the kit reads as busy, so its status line is read as the activity, off the same
   // reading of its screen as the pane.
   const openclaw = engine === 'openclaw' ? readOpenclawPane(capture) : null
-  return assembleScreen(engine, capture, openclaw?.pane ?? inspectPane(engine, capture), parseEngineQuestionPane(engine, capture), null,
-    undefined, openclaw?.activity ?? null)
+  // Masked as Claude Code's and Codex's are (lib/paneQuestionMask.ts). A question gains its place from a `Question n/m`
+  // counter, as Codex's does (agy heads each question so). Other tabbed dialogs are not read for one (Command Code's
+  // `● … | ◯ …` bar), so two of their questions alike once masked still read as one.
+  const view = parseEngineQuestionPane(engine, capture)
+  return assembleScreen(engine, capture, openclaw?.pane ?? inspectPane(engine, capture),
+    maskPaneView(view, capture, questionCounter(capture, view)), null, undefined, openclaw?.activity ?? null)
 }

@@ -5,7 +5,7 @@
  * It imports nothing that resolves a path: its caller hands it what to serve, and the route record's writer.
  */
 import { createHash } from 'node:crypto'
-import { chmodSync, closeSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync, type Stats } from 'node:fs'
+import { chmodSync, closeSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync, type BigIntStats } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { removeQuietly } from '../lib/removePath.js'
 
@@ -231,8 +231,8 @@ function socketLinksOf(oldHome: string, oldFolder: string, stateRoot: string, ru
   return [...short, ...beside.map((name) => join(folder, name))]
 }
 
-function lstatOrNull(path: string): Stats | null {
-  try { return lstatSync(path) } catch { return null }
+function lstatOrNull(path: string): BigIntStats | null {
+  try { return lstatSync(path, { bigint: true }) } catch { return null }
 }
 
 function list(folder: string): string[] {

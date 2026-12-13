@@ -114,6 +114,9 @@ beforeAll(async () => {
   fixtureClock.root = root
   vi.useFakeTimers({ toFake: ['Date'], now: fixtureClock.now })
   for (const name of VARS) saved[name] = process.env[name]
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983). Nothing
+  // here runs a program by name (the process evidence is a fixture). afterAll unstubs it.
+  vi.stubEnv('PATH', '')
   process.env.ADAPTER_DATA_DIR = join(root, 'data')
   process.env.CLAUDE_PROJECTS_DIR = join(root, 'claude', 'projects')
   process.env.CODEX_HOME = join(root, 'codex')
@@ -166,6 +169,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   vi.useRealTimers()
+  vi.unstubAllEnvs()
   for (const name of VARS) {
     if (saved[name] === undefined) delete process.env[name]
     else process.env[name] = saved[name]
