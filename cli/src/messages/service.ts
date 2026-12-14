@@ -1733,13 +1733,18 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /** Fails a message's recipients on machineId that still wait, and no other: a push may have said one was delivered
    *  while a lost `deliver` answer kept the message in the outbox, and a final state is never replaced by its sender's
-   *  guess (the plan's decision 5). */
-  function failQueued(entry: Entry, machineId: string, failure: Pick<DeliveryStatus, 'reason' | 'code'>): void {
+   *  guess (the plan's decision 5). True when one changed. */
+  function failQueued(entry: Entry, machineId: string, failure: Pick<DeliveryStatus, 'reason' | 'code'>): boolean {
+    let changed = false
     for (const r of entry.message.to.filter((r) => r.machineId === machineId)) {
       const prior = entry.statuses.find((s) => s.machineId === machineId && s.agentId === r.agentId)
       if (prior && prior.state !== 'queued') continue
-      if (store.status({ messageId: entry.message.id, machineId, agentId: r.agentId, state: 'failed', ...failure, at: now() })) tellWindows(entry.message.id)
+      if (store.status({ messageId: entry.message.id, machineId, agentId: r.agentId, state: 'failed', ...failure, at: now() })) {
+        tellWindows(entry.message.id)
+        changed = true
+      }
     }
+    return changed
   }
 
   /**
@@ -2018,13 +2023,21 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * a message this machine sent: the recipient check was enough while statuses came only as answers to this machine's
    * own asks, but a push comes unasked and names any message: without it, that machine could set the status of any
    * message here from another sender that names one of its agents, its own among them (#5299).
+   * A status that names no recipient is that machine's word that it does not hold the message (`statusOf`): taken only
+   * as `failed`, `EXPIRED`, for this machine's recipients there that still wait, in this machine's words.
    */
   function applyRemote(machineId: string, statuses: unknown): boolean {
     let changed = false
     for (const s of Array.isArray(statuses) ? statuses as Record<string, unknown>[] : []) {
-      if (typeof s.messageId !== 'string' || typeof s.agentId !== 'string' || !['queued', 'delivered', 'failed'].includes(String(s.state))) continue
+      if (typeof s.messageId !== 'string' || !['queued', 'delivered', 'failed'].includes(String(s.state))) continue
       const entry = store.entry(s.messageId)
-      if (!entry || !sentBy(entry, self()) || !entry.message.to.some((r) => r.machineId === machineId && r.agentId === s.agentId)) continue
+      if (!entry || !sentBy(entry, self())) continue
+      if (typeof s.agentId !== 'string') {
+        if (s.state === 'failed' && s.code === 'EXPIRED'
+          && failQueued(entry, machineId, { code: 'EXPIRED', reason: `Not delivered: ${machineCalled(machineId)} no longer holds it` })) changed = true
+        continue
+      }
+      if (!entry.message.to.some((r) => r.machineId === machineId && r.agentId === s.agentId)) continue
       let reason = cleanText(s.reason, 300), code = statusCode(s.code)
       // A machine of this account that has not said it knows the account's rules, failing a recipient that shares no tab
       // with its sender in the older release's own words, refused it by that release's tab rule: the person is told what
@@ -2052,8 +2065,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /** What a message waiting on an older machine past LIMITS.expiry says: that machine must update for it to end. */
   function olderReason(machineId: string): string {
-    const name = directory.ownMachine(machineId) ? machineName(machineId) : `${accountName(machineId)}'s computer`
-    return `Waiting on ${name}; its Harness is too old to end this message. Update it.`
+    return `Waiting on ${machineCalled(machineId)}; its Harness is too old to end this message. Update it.`
+  }
+
+  /** Another machine, as this machine's own words about a message waiting there name it: one of the account's by its
+   *  name, another account's as its owner's computer, never by a name that account gave it (the plan's decision 11). */
+  function machineCalled(machineId: string): string {
+    return directory.ownMachine(machineId) ? machineName(machineId) : `${accountName(machineId)}'s computer`
   }
 
   /**
@@ -2617,15 +2635,19 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /**
    * What became of messages here, for the machine that asks, `from` as the relay's pairing record or the tab's sealed
-   * sender names it, never the request: only the messages that machine sent. What became of another machine's message
-   * is not its to know, and an asker that names no machine is told of none. `pushes`: this machine pushes what changes
+   * sender names it, never the request: only the messages that machine sent. An id this machine does not hold as one of
+   * them is answered `failed`, `EXPIRED`, with no recipient and no reason: its history let the message go, or it never
+   * came, and the asker would otherwise wait on it for good. The answer is the same when the id is another sender's
+   * message here, so it never tells one machine whether another's message exists, nor anything of it (#5299, the
+   * spec's section 4). An asker that names no machine is told of none. `pushes`: this machine pushes what changes
    * (`pushTo`), as its `deliver` answers say too, so the asker may ask less often.
    */
   function statusOf(payload: Record<string, unknown>, from: string | undefined): Record<string, unknown> {
-    const ids = Array.isArray(payload.ids) ? payload.ids.filter((id): id is string => typeof id === 'string').slice(0, 200) : []
-    return { statuses: ids.flatMap((id) => {
+    const ids = from && Array.isArray(payload.ids) ? payload.ids.filter((id): id is string => typeof id === 'string').slice(0, 200) : []
+    return { statuses: ids.flatMap((id): Array<Omit<DeliveryStatus, 'agentId'>> => {
       const entry = store.entry(id)
-      return entry && sentBy(entry, from) ? entry.statuses.filter((s) => s.machineId === self()) : []
+      return entry && sentBy(entry, from) ? entry.statuses.filter((s) => s.machineId === self())
+        : [{ messageId: id, machineId: self(), state: 'failed', code: 'EXPIRED', at: now() }]
     }), pushes: true }
   }
 
