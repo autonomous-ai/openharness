@@ -539,9 +539,10 @@ it('sums the walk across the pool\'s stores and never scans the store that passe
   expect(control.queries.map(q => q.path)).toEqual([join(home, 'state.db')])
 })
 
-it.each(['REAL', 'FLOAT', 'DOUBLE PRECISION', 'floa'])('leaves a %s column out of the walk, which octet_length would load, and counts a quoted name', async type => {
+withValueLimit.each(['REAL', 'FLOAT', 'DOUBLE PRECISION', 'floa'])('leaves a %s column out of the walk, which octet_length would load, and counts a quoted name (needs node:sqlite limits, Node 24)', async type => {
   // Counted, the REAL column's 128 KiB value would be loaded past the walk read's value limit. The TEXT one is counted
   // from its header alone; its name, unquoted or with its quote not doubled, would not parse (Review Focus 6, #5291).
+  // Without a value limit nothing refuses the load, and the read passes with the REAL column counted (#5328).
   update(store(home), `ALTER TABLE sessions ADD COLUMN "odd ""real" ${type}; ALTER TABLE sessions ADD COLUMN "odd ""text" TEXT;
     UPDATE sessions SET "odd ""real" = printf('%.*c', 131072, 'x'), "odd ""text" = printf('%.*c', 131072, 'x')`)
   expect(await read()).toHaveLength(1)
