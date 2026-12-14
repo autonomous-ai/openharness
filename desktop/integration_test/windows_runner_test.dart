@@ -270,9 +270,7 @@ try {
     skip: skip,
   );
 
-  testWidgets('notifications and tray answer application-channel calls', (
-    tester,
-  ) async {
+  testWidgets('notifications answer application-channel calls', (tester) async {
     await tester.runAsync(() async {
       final answer = await const MethodChannel('harness/notifications')
           .invokeMethod<String>('authorize')
@@ -280,30 +278,6 @@ try {
       // CI normally lacks the installed Start Menu shortcut carrying the AUMID.
       // Windows may not know its setting until the first toast registers it.
       expect(['granted', 'denied', 'unavailable', 'unknown'], contains(answer));
-      addTearDown(
-        () => const MethodChannel('harness/status_menu')
-            .invokeMethod<void>('update', {
-              'entries': <Object?>[],
-              'workingEntries': <Object?>[],
-              'workspaceAvailable': false,
-            })
-            .timeout(_channelTimeout),
-      );
-      await const MethodChannel('harness/status_menu')
-          .invokeMethod<void>('update', {
-            'entries': [
-              {
-                'machineId': 'm',
-                'agentId': 'a',
-                'title': 'Fix & ship',
-                'unread': true,
-                'receivedAt': DateTime.now().millisecondsSinceEpoch,
-              },
-            ],
-            'workingEntries': <Object?>[],
-            'workspaceAvailable': true,
-          })
-          .timeout(_channelTimeout);
     });
   }, skip: skip);
 }

@@ -25,10 +25,6 @@ void FlutterWindow::RequestQuit() {
     return;
   }
   quitting_ = true;
-  const auto tray = tray_;
-  if (tray) {
-    tray->BeginQuit();
-  }
   HWND window = GetHandle();
   if (window == nullptr) {
     ::PostQuitMessage(0);
@@ -68,14 +64,6 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger();
   HarnessCommunityLinks::Instance().Attach(messenger);
   notifications_ = std::make_unique<HarnessNotifications>(messenger);
-  const auto tray = std::make_shared<HarnessTray>(
-      messenger, GetHandle(), [this]() { RequestQuit(); });
-  tray_ = tray;
-  tray->Start();
-  // Failed icon installation can reveal the window and reenter destruction.
-  if (!flutter_controller_) {
-    return false;
-  }
   clipboard_image_ =
       std::make_unique<HarnessClipboardImage>(messenger, GetHandle());
   fonts_ = std::make_shared<HarnessFonts>(messenger, GetHandle());
@@ -97,10 +85,6 @@ bool FlutterWindow::OnCreate() {
 void FlutterWindow::OnDestroy() {
   // A popup or channel callback may retain the native receiver until unwind;
   // detach its messenger now, before destroying the Flutter engine.
-  const auto tray = std::move(tray_);
-  if (tray) {
-    tray->Shutdown();
-  }
   const auto fonts = std::move(fonts_);
   if (fonts) {
     fonts->Shutdown();
@@ -124,30 +108,6 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // through its main window, before an uninstall or an install over it.
   if (IsHarnessQuitMessage(message)) {
     RequestQuit();
-    return 0;
-  }
-
-  // TrackPopupMenuEx can dispatch WM_DESTROY in a nested message loop.
-  // Lease the receiver through the entire call, even if OnDestroy clears tray_.
-  const auto tray = tray_;
-  if (tray) {
-    LRESULT tray_result = 0;
-    if (tray->HandleMessage(message, wparam, lparam, &tray_result)) {
-      return tray_result;
-    }
-  }
-
-  // Decide before Flutter and window_manager see WM_CLOSE. A real Quit has
-  // already set quitting_, so Flutter still saves the layout on its exit path.
-  // Without a usable tray, closing must never leave an inaccessible window.
-  if (message == WM_CLOSE && !quitting_ && tray && tray->installed()) {
-    ::ShowWindow(hwnd, SW_HIDE);
-    tray->OnHidden();
-    return 0;
-  }
-
-  // The availability check's recovery may have reentered OnDestroy.
-  if (GetHandle() == nullptr) {
     return 0;
   }
 

@@ -19,7 +19,6 @@ import 'core/desktop_window.dart';
 import 'core/linux_app_image.dart';
 import 'core/runtime_platform.dart';
 import 'core/test_run.dart';
-import 'core/windows_status_tray.dart';
 import 'devices/device_app_launcher.dart';
 import 'settings/settings_screen.dart';
 import 'settings/settings_section.dart';
@@ -351,8 +350,6 @@ class _RootShellState extends ConsumerState<RootShell>
     // through the sink instead of a callback threaded through three
     // constructors (desktop/design/windows-app-menu.md).
     appMenuActionSink = runAppMenuAction;
-    // Available from startup, including sign-in and setup.
-    if (RuntimePlatform.isWindows && !kUnderTest) windowsStatusTray.install();
   }
 
   @override

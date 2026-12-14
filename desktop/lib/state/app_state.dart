@@ -5269,7 +5269,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// The agents on [machineId] whose tiles a person can see in this window right now: the active
   /// tab's mounted, non-`Offstage` tiles ([_panesOnScreen]), and none while the window is
-  /// minimized or hidden to the tray. A window that is merely behind another app still shows its
+  /// minimized or hidden. A window that is merely behind another app still shows its
   /// tiles, so it still lists them; only hidden/paused/detached empty the list.
   List<String> visibleAgentIds(String machineId) {
     switch (lifecycle()) {
