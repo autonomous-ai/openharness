@@ -48,7 +48,7 @@ import { settleMs } from '../cable/hosts/twoStep.js'
 import type { SendKind } from '../cable/hosts/types.js'
 import { NOTICE_RULES } from '../cable/noticeRules.js'
 import { REMIND_EVERY_MS } from '../cable/noticeReminder.js'
-import { QUOTA_ROW_ID } from '../cable/needs.js'
+import { QUOTA_ROW_ID, QUOTA_TURN_MS } from '../cable/needs.js'
 import { NOTICE_OPEN_MAX, Notices, NOTICES_PENDING_MAX, type ReplyPin } from '../cable/notices.js'
 import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { env } from '../config/env.js'
@@ -12811,6 +12811,118 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         listener.quota({ engine: 'claude', sessionId: 'sess-1', ...WEEKLY })
         listener.quota({ engine: 'claude', sessionId: 's-9', ...WEEKLY })
         expect(quotaLines()).toEqual(['codex · usage · quiet', 'claude · weekly · quiet', 'claude · weekly · unlisted'].map((said) => `[device] quota · ${said}`))
+      })
+
+      // Claude Code runs the plugin's StopFailure hook beside Harness's own: an outside agent's turn fails as Harness's hook
+      // tells it, and a Harness pane's ends as an ordinary turn, while the plugin reports the quota, in either order. The row
+      // stands for that turn's card, never beside it: one entry and one ring on each dial (the leader, review finding 1).
+      describe('in place of its turn\'s card', () => {
+        const PRO = { ...POD, fw: '0.1.19', needs: 'v1' }
+        const MAX = { ...PRO, board: 'max' }
+        const NEWS = 'Claude stopped on its usage limit.'
+        interface Stopping { agentId: string; sessionId: string; card: string; start(port: DevicesPort): void; end(port: DevicesPort): void }
+        const OUTSIDE: Stopping = { agentId: ID, sessionId: 'sess-1', card: 'turn.error',
+          start: (port) => port.observed(hook('turn-start')), end: (port) => port.observed(hook('turn-error')) }
+        const PANE: Stopping = { agentId: 'h1', sessionId: 's-h1', card: 'summary', start: (port) => port.card(processing()), end: (port) => {
+          port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'done', text: 'done' } })
+          port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'summary', text: 'done', recap: 'Built.', tier: 'alert' } })
+        } }
+        /** What that dial was told of [agentId]'s stop: its turn's card unless silent, its row's rings, and its news rows
+         *  dropped. */
+        const toldOf = (dial: Dial, agentId: string) => ({
+          card: dial.heard.filter((m) => m.agentId === agentId && (m.t === 'turn.error' || (m.t === 'summary' && m.tier !== 'silent'))).map(({ t }) => t),
+          rang: framed(dial, 'needs').flatMap((frame) => items(frame)!).filter((item) => item.agentId === agentId && item.ring).length,
+          seen: framed(dial, 'notif.seen').filter((m) => m.agentId === agentId).length,
+        })
+        /** h1 a Claude Code in a pane, and sess-1 outside Harness, both working. */
+        const both = async () => {
+          const rig = devices({ core: bound() })
+          rig.port.swarms(null)
+          await host().listAgentSnapshot()
+          return rig
+        }
+
+        it.each([['an outside', OUTSIDE], ['a Harness pane\'s', PANE]] as const)(
+          '%s Claude Code\'s: its card first, the row takes its place, rung where the card rang not', async (_, agent) => {
+            const { port, listener } = await both()
+            await plugged([ROUND, NEEDS, PRO, MAX], async ([round, needs, pro, max]) => {
+              agent.start(port)
+              await vi.advanceTimersByTimeAsync(1_000)
+              agent.end(port)
+              await eventually(() => expect(toldOf(needs, agent.agentId).card).toEqual([agent.card]))
+              await vi.advanceTimersByTimeAsync(1_000)
+              listener.quota({ engine: 'claude', sessionId: agent.sessionId, kind: 'weekly' })
+              await vi.advanceTimersByTimeAsync(0)
+              expect(rows().map(({ agentId, kind }) => [agentId, kind])).toEqual([[agent.agentId, 'pane']])
+              // The dial that does not say `needs` has the card alone, as before.
+              expect(toldOf(round, agent.agentId)).toEqual({ card: [agent.card], rang: 0, seen: 0 })
+              // Those that say it rang for the card: its news row goes, and the row is shown quiet in its place.
+              await eventually(() => expect(toldOf(needs, agent.agentId)).toEqual({ card: [agent.card], rang: 0, seen: 1 }))
+              expect(toldOf(pro, agent.agentId)).toEqual({ card: [agent.card], rang: 0, seen: 1 })
+              expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: agent.agentId, kind: 'pane' })])
+              // The Max chimes no turn's end, so the row rings there: its bell keeps a summary's entry beside it, as it
+              // takes no notif.seen.
+              expect(toldOf(max, agent.agentId)).toEqual({ card: [agent.card], rang: 1, seen: 1 })
+              // The window's news of that turn: in the drawer of the dial that does not say `needs` alone.
+              port.unread([{ agentId: agent.agentId, machineId: 'm1', question: false, text: NEWS }])
+              await vi.advanceTimersByTimeAsync(0)
+              expect(items(framed(round, 'notif.replace').at(-1))?.map(({ agentId }) => agentId)).toEqual([agent.agentId])
+              expect([framed(needs, 'notif.replace').at(-1), framed(pro, 'notif.replace').at(-1)].map((frame) => items(frame))).toEqual([[], []])
+            }, ['turnError', 'turnDone', 'summary'])
+          })
+
+        it.each([['an outside', OUTSIDE], ['a Harness pane\'s', PANE]] as const)(
+          '%s Claude Code\'s: the row first, its card is the turn\'s end alone where the row is', async (_, agent) => {
+            const { port, listener } = await both()
+            await plugged([ROUND, NEEDS, PRO, MAX], async ([round, needs, pro, max]) => {
+              agent.start(port)
+              await vi.advanceTimersByTimeAsync(1_000)
+              listener.quota({ engine: 'claude', sessionId: agent.sessionId, kind: 'weekly' })
+              await vi.advanceTimersByTimeAsync(1_000)
+              agent.end(port)
+              await eventually(() => expect(toldOf(round, agent.agentId).card).toEqual([agent.card]))
+              await vi.advanceTimersByTimeAsync(0)
+              expect(toldOf(round, agent.agentId)).toEqual({ card: [agent.card], rang: 0, seen: 0 })
+              for (const dial of [needs, pro, max]) expect(toldOf(dial, agent.agentId)).toEqual({ card: [], rang: 1, seen: 0 })
+              // Its turn ended there all the same.
+              expect(needs.heard.filter((m) => m.agentId === agent.agentId).map(({ t }) => t)).toContain(agent.card === 'summary' ? 'summary' : 'turn.done')
+              port.unread([{ agentId: agent.agentId, machineId: 'm1', question: false, text: NEWS }])
+              await vi.advanceTimersByTimeAsync(0)
+              expect(items(framed(round, 'notif.replace').at(-1))?.map(({ agentId }) => agentId)).toEqual([agent.agentId])
+              expect([framed(needs, 'notif.replace').at(-1), framed(pro, 'notif.replace').at(-1)].map((frame) => items(frame))).toEqual([[], []])
+            }, ['turnError', 'turnDone', 'summary'])
+          })
+
+        // Both hooks run at the one stop, and a pane's summary follows its done within seconds: past QUOTA_TURN_MS the
+        // other is no longer that stop's, and each is told as it is.
+        it.each([['its card', true], ['its row', false]] as const)('%s further back than the window is that of another turn', async (_, cardFirst) => {
+          const { port, listener } = await both()
+          await plugged([NEEDS], async ([needs]) => {
+            OUTSIDE.start(port)
+            await vi.advanceTimersByTimeAsync(1_000)
+            const report = () => listener.quota({ engine: 'claude', sessionId: 'sess-1', kind: 'weekly' })
+            if (cardFirst) OUTSIDE.end(port)
+            else report()
+            await vi.advanceTimersByTimeAsync(QUOTA_TURN_MS + 1)
+            if (cardFirst) report()
+            else OUTSIDE.end(port)
+            await eventually(() => expect(toldOf(needs, ID)).toEqual({ card: ['turn.error'], rang: 1, seen: 0 }))
+          }, ['turnError', 'turnDone', 'summary'])
+        })
+
+        // Its next turn's start ends both: a card of that turn is its own, and a row after it its own stop's.
+        it('a turn start between them parts them', async () => {
+          const { port, listener } = await both()
+          await plugged([NEEDS], async ([needs]) => {
+            PANE.start(port)
+            PANE.end(port)
+            await vi.advanceTimersByTimeAsync(1_000)
+            PANE.start(port)
+            await vi.advanceTimersByTimeAsync(1_000)
+            listener.quota({ engine: 'claude', sessionId: 's-h1', kind: 'weekly' })
+            await eventually(() => expect(toldOf(needs, 'h1')).toEqual({ card: ['summary'], rang: 1, seen: 0 }))
+          }, ['turnError', 'turnDone', 'summary'])
+        })
       })
     })
 
