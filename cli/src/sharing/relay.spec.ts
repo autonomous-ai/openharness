@@ -206,6 +206,8 @@ describe('recipient relay', () => {
     expect(await said(ws => frame(ws, 'observer_closed', { reason: OUTSIDE }))).toBe('SHARING_ENDED')
     // The owner's machine went away for now: a retry, not the end of the sharing.
     expect(await said(ws => frame(ws, 'observer_closed', { reason: OUTSIDE, retry: true }))).toBe('OWNER_OFFLINE')
+    // Access removed rejects as the window is told: the same code for both.
+    expect(await said(ws => frame(ws, 'observer_closed', { reason: 'Access removed' }))).toBe('ACCESS_REMOVED')
     expect(JSON.stringify(closed.mock.calls)).not.toContain('OUTSIDE-WORDS-5366')
   })
 
