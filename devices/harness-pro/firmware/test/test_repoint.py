@@ -104,7 +104,7 @@ class Repoint(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 after = self.manifest()
                 # It records the version it stepped back from: no release takes it again (#5361).
-                self.assertEqual(after[key], {**new, 'withdrawn': '0.1.36'})
+                self.assertEqual(after[key], {**new, 'withdrawn': ['0.1.36']})
                 self.assertEqual({k: v for k, v in after.items() if k != key},
                                  {k: v for k, v in before.items() if k != key}, 'only its own key changes')
                 self.assertIn(f"{key}: 0.1.36 (sha256 {old['sha256']}, {old['size']} bytes) -> "
@@ -198,11 +198,39 @@ class Repoint(unittest.TestCase):
     def test_refuses_flags_a_repoint_does_not_take(self):
         for board, args in (('pro', ['--repoint', '0.1.35', '--no-build']), ('pro', ['--sha256', 'a' * 64]),
                             ('circle', ['--repoint', '0.1.35', '--no-build']), ('circle', ['--repoint', '0.1.35', '0.1.35']),
-                            ('circle', ['--dry-run']), ('circle', ['--repoint', '0.1.35', '--sha256', 'a' * 64, '--sha256', 'b' * 64])):
+                            ('circle', ['--dry-run'])):
             with self.subTest(board=board, args=args):
                 r = self.run_tool(board, *args)
                 self.assertNotEqual(r.returncode, 0, r.stdout)
                 self.assertEqual(self.writes(), [])
+
+    def test_the_dial_refuses_a_second_sha256(self):
+        sha = self.entry('circle', '0.1.35')['sha256']   # the right one, twice: only the wrapper can refuse it
+        self.refused('circle', '--sha256 takes one sha256', '--repoint', '0.1.35', '--sha256', sha, '--sha256', sha)
+
+    def test_a_release_keeps_the_withdrawn_versions_and_a_repoint_never_goes_back_to_one(self):
+        self.assertEqual(self.repoint('pro').returncode, 0)
+        # The next release's merge carries the list (the Pro tool's offline merge, as an upload runs it).
+        r = self.run_tool('pro', '--merge-test', str(self.root / META))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        released = json.loads(r.stdout)['harness-pro']
+        self.assertEqual((released['version'], released['withdrawn']), ('9.9.9', ['0.1.36']))
+        # 0.1.37 shipped and was bad too: "go back one" to 0.1.36 must not land on the first bad one.
+        self.put('harness/esp32-pro/bin/0.1.37.bin', app_image('0.1.37', 'harness_pro'))
+        manifest = self.manifest()
+        manifest['harness-pro'] = {**self.entry('pro', '0.1.37'), 'withdrawn': ['0.1.36']}
+        self.put(META, (json.dumps(manifest, indent=2) + '\n').encode())
+        self.refused('pro', '0.1.36 was withdrawn by a repoint', '--repoint', '0.1.36')
+
+    def test_refuses_a_manifest_with_nan(self):
+        self.put(META, (self.root / META).read_bytes().replace(b'"keep": "me"', b'"keep": NaN'))
+        self.refused('pro', 'NaN', '--repoint', '0.1.35')
+
+    def test_a_listed_version_past_six_digits_is_not_a_version(self):
+        self.assertEqual(self.repoint('pro').returncode, 0)
+        self.put('harness/esp32-pro/bin/1234567.0.0.bin', b'stray')
+        r = self.run_tool('pro', '--next-test', str(self.root / META))
+        self.assertIn('>> next version: 0.1.37', r.stdout, r.stderr)
 
     def test_refuses_the_dials_manifest_overrides(self):
         for name, value in (('METADATA_PATH', 'staging/metadata.json'), ('OTA_KEY', 'other'), ('GCS_PATH', 'x/1.bin')):
@@ -210,7 +238,9 @@ class Repoint(unittest.TestCase):
                 self.refused('circle', f'--repoint ignores {name}', '--repoint', '0.1.35', **{name: value})
 
     def test_refuses_a_public_base_other_than_the_published_entrys(self):
-        self.refused('max', 'GCS_PUBLIC_BASE_URL', '--repoint', '0.1.35', GCS_PUBLIC_BASE_URL='https://elsewhere.example/fake')
+        for base in ('https://elsewhere.example/fake', 'https://cdn.example'):   # another host; a prefix of it
+            with self.subTest(base=base):
+                self.refused('max', 'GCS_PUBLIC_BASE_URL', '--repoint', '0.1.35', GCS_PUBLIC_BASE_URL=base)
 
     def test_a_read_back_that_differs_says_the_manifest_was_written(self):
         r = self.repoint('pro', FAKE_CORRUPT_WRITE=META)
