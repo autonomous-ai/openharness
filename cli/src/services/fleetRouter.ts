@@ -15,7 +15,7 @@
 import type { ForkResult, SendResult } from '../core/api.js'
 import type { FleetRouting, ForkOutcome, SelectResult } from './fleet.js'
 import { extendShortRecap } from '../lib/deviceRecap.js'
-import { errorKind, sid } from '../lib/log.js'
+import { codeOrLength, errorKind, sid } from '../lib/log.js'
 import { maskStoredTurn } from '../lib/recapMask.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { transcriptActivityAt } from '../lib/transcriptActivity.js'
@@ -349,7 +349,7 @@ export class FleetRouter implements FleetRouting {
    * which machine was asked, and whether anyone was: a refusal before asking (an agent never listed, a
    * daemon or a fleet that cannot fork) is only an answer. A remote refusal carries its code alone: the
    * far end's message can hold a backend's or a provider's words, and those never become the dial's
-   * (#5352). The lane already logs the far end's own code or length as the answer arrives (deviceLink).
+   * (#5352). The log keeps the failure's code, or only its length.
    */
   async forkAgent(agentId: string): Promise<ForkOutcome> {
     const machineId = this.machineOf(agentId)
@@ -363,7 +363,10 @@ export class FleetRouter implements FleetRouting {
       if (!this.fleet?.forkAgent) return refused({ ok: false, error: 'UNSUPPORTED_ON_REMOTE' })
       try {
         result = { ok: true, agentId: await this.fleet.forkAgent(machineId, agentId) }
-      } catch {
+      } catch (err) {
+        // The lane logs only an error answer and a timeout: no socket, a gone E2EE session, a failed handshake or an
+        // answer without an agent would leave no trace. The message can quote the far end, so only a code or a length.
+        this.local.log(`cable: fork on ${sid(machineId)} failed (${codeOrLength((err as Error)?.message)})`)
         result = { ok: false, error: 'FORK_FAILED' }
       }
     }
