@@ -326,7 +326,7 @@ void main() {
 
   group('the pages', () {
     testWidgets(
-      'usage: paused — no request for 3 intervals; resumed — one read',
+      'usage: paused — no request for 3 minutes; resumed — one read',
       (tester) async {
         final app = _UsageApp();
         addTearDown(app.dispose);

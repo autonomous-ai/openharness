@@ -214,9 +214,9 @@ class _Body extends StatelessWidget {
           // Keyed by the ACCOUNT rather than by its position, because
           // `_AccountCard` carries the one piece of state on this page — whether
           // it is expanded — and the order can change under it: a machine that
-          // finishes connecting adds an account mid-session, and an unkeyed
-          // stateful row would hand its open/closed state to whichever account
-          // slid into its index.
+          // goes offline takes its account away, one read again later adds it
+          // back at the end, and an unkeyed stateful row would hand its
+          // open/closed state to whichever account slid into its index.
           key: ValueKey(
             '${account.provider.name}:${account.machines.join(',')}',
           ),
