@@ -531,7 +531,7 @@ export async function findLiveSession(
       // store is asked for it only when it has one.
       //
       // started_at has no guard: Hermes declares it REAL, whose affinity step loads the value before any guard
-      // sees it, so the pool's value limit bounds it instead (#5291).
+      // sees it, so the pool's value limit bounds it instead (#5291), or its 64 MiB ceiling where there is none (#5328).
       const found = await readStorePool(HERMES_HOMES, env.HERMES_HOME, {
         sql: columns => `SELECT ${hermesIdSql(utf8Bytes)} AS id, ${hermesSourceSql(utf8Bytes)} AS source, started_at, typeof(cwd) AS cwd_type,`
           + (columns.has('created_source') ? ` ${hermesCreatedSourceSql(utf8Bytes)} AS created_source,` : '')
