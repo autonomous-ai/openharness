@@ -250,11 +250,14 @@ function fakeFs(folders: Record<string, string[]>, files: Record<string, FakeFil
     }
   }
   const fs = {
-    readdir: (path: string) => call(path, () => {
+    // Counted as asked, so a scan held on its first readdir is seen to have started.
+    readdir: (path: string) => {
       seen.readdirs.push(path)
-      if (!(path in folders)) throw missing()
-      return folders[path]
-    }),
+      return call(path, () => {
+        if (!(path in folders)) throw missing()
+        return folders[path]
+      })
+    },
     stat: (path: string) => call(path, () => {
       if (!exists(path)) throw missing()
       const file = files[path]
@@ -359,5 +362,132 @@ describe('discoverCodexProfiles — off the daemon\'s thread (#5388)', () => {
     expect(found.paths).toEqual(new Set([join(H, '.codex'), '/x']))
     expect(found.complete).toBe(false)
     expect(warn.mock.calls).toEqual([['[codex-profiles] discovery stopped: EIO']])
+  })
+})
+
+/** A home with one Codex profile, `<home>/.codex`. */
+function codexHome(home: string): { folders: Record<string, string[]>; files: Record<string, FakeFile> } {
+  return { folders: { [home]: ['.codex'], [join(home, '.codex')]: [] }, files: { [join(home, '.codex', 'config.toml')]: { text: '' } } }
+}
+
+/** A hold the test lets go of. */
+function held(): { hold: Promise<void>; release: () => void } {
+  let release = () => {}
+  const hold = new Promise<void>((resolve) => { release = resolve })
+  return { hold, release }
+}
+
+const readsOf = (seen: { readdirs: string[] }, path: string) => seen.readdirs.filter((read) => read === path).length
+
+// A stuck read holds one of libuv's 4 threadpool threads until it returns, so asks share a scan rather than start their
+// own, and stuck scans never take the whole pool (#5388).
+describe('discoverCodexProfiles — one scan at a time (#5388)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('10 asks during a stall start one scan: asks before the bound share its answer, asks after it get what it found at once, and the next after it settles starts one more', async () => {
+    vi.useFakeTimers()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { folders, files } = codexHome(H)
+    const stall = held()
+    const { fs, seen } = fakeFs(folders, files, { [join(H, '.config')]: stall.hold })
+    // Equal by value, in distinct objects: PATH missing or empty, and a variable discovery never reads (TERM).
+    const options = (i: number) => ({ home: H, environment: { TERM: 'xterm-' + i, ...(i % 2 === 0 ? { PATH: '' } : {}) } })
+    const answers: unknown[] = Array(10).fill(null)
+    for (let i = 0; i < 10; i++) void discoverCodexProfiles(options(i), { fs }).then((found) => { answers[i] = found })
+
+    await vi.advanceTimersByTimeAsync(0)
+    expect(readsOf(seen, H)).toBe(1)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(answers[0]).toMatchObject({ paths: new Set([join(H, '.codex')]), complete: false })
+    for (const answer of answers) expect(answer).toBe(answers[0])
+    expect(warn).toHaveBeenCalledTimes(1)
+
+    let late: unknown = null
+    void discoverCodexProfiles(options(10), { fs }).then((found) => { late = found })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(late).toMatchObject({ paths: new Set([join(H, '.codex')]), complete: false })
+    expect(readsOf(seen, H)).toBe(1)
+
+    // An absolute path a shell file may reference is read: another key, another scan.
+    void discoverCodexProfiles({ home: H, environment: { FOO: '/elsewhere' } }, { fs })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(readsOf(seen, H)).toBe(2)
+
+    stall.release()
+    await vi.advanceTimersByTimeAsync(0)
+    const next = await discoverCodexProfiles(options(0), { fs })
+    expect(readsOf(seen, H)).toBe(3)
+    expect(next.complete).toBe(true)
+  })
+
+  it('runs at most 2 scans across homes: one stuck past its bound counts until it settles, and an ask over the cap starts none and gets that home\'s newest listing, or an empty one, marked incomplete', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const c = codexHome('/c')
+    const stuckA = held()
+    const { fs, seen } = fakeFs(c.folders, c.files, { '/a': stuckA.hold, '/b': new Promise(() => {}) })
+    const ask = (home: string) => discoverCodexProfiles({ home, environment: {} }, { fs })
+
+    expect((await ask('/c')).complete).toBe(true)
+
+    let a: { complete: boolean } | null = null
+    let b: { complete: boolean } | null = null
+    void ask('/a').then((found) => { a = found })
+    await vi.advanceTimersByTimeAsync(1_000)
+    void ask('/b').then((found) => { b = found })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(readsOf(seen, '/b')).toBe(1)
+
+    // Each answers at its own bound.
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(a).toMatchObject({ complete: false })
+    expect(b).toBeNull()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(b).toMatchObject({ complete: false })
+
+    let overC: unknown = null
+    let overD: unknown = null
+    void ask('/c').then((found) => { overC = found })
+    void ask('/d').then((found) => { overD = found })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(readsOf(seen, '/c')).toBe(1)
+    expect(readsOf(seen, '/d')).toBe(0)
+    expect(overC).toMatchObject({ paths: new Set(['/c/.codex']), complete: false })
+    expect(overD).toMatchObject({ paths: new Set(), complete: false })
+
+    stuckA.release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await ask('/c')).complete).toBe(true)
+    expect(readsOf(seen, '/c')).toBe(2)
+  })
+
+  it('keeps the newest listing of at most 8 homes', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const folders: Record<string, string[]> = {}
+    const files: Record<string, FakeFile> = {}
+    for (let i = 0; i <= 8; i++) {
+      const home = codexHome(`/k${i}`)
+      Object.assign(folders, home.folders)
+      Object.assign(files, home.files)
+    }
+    const { fs, seen } = fakeFs(folders, files, { '/s0': new Promise(() => {}), '/s1': new Promise(() => {}) })
+    const ask = (home: string) => discoverCodexProfiles({ home, environment: {} }, { fs })
+    for (let i = 0; i <= 8; i++) expect((await ask(`/k${i}`)).complete).toBe(true)
+
+    void ask('/s0')
+    void ask('/s1')
+    await vi.advanceTimersByTimeAsync(3_000)
+
+    const answers: Record<string, unknown> = {}
+    for (const home of ['/k0', '/k1', '/k8']) void ask(home).then((found) => { answers[home] = found })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(readsOf(seen, '/k0')).toBe(1)
+    expect(answers['/k0']).toMatchObject({ paths: new Set(), complete: false })
+    expect(answers['/k1']).toMatchObject({ paths: new Set(['/k1/.codex']), complete: false })
+    expect(answers['/k8']).toMatchObject({ paths: new Set(['/k8/.codex']), complete: false })
   })
 })
