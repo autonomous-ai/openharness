@@ -349,10 +349,13 @@ describe('Claude Code signed in from Chat UI', () => {
   })
 
   // Claude Code may print its prompt in colour: the page is read from the output with every colour code taken out, the
-  // whole output at once, so a code split across two chunks is taken out too (#5385).
+  // whole output at once, so a code split across two chunks is taken out too, and the text after a code is not joined
+  // to the page (#5385).
   it.each([
     ['in one chunk', [`If the browser didn't open, \x1b[1mvisit:\x1b[0m ${CODE_PAGE}\n`]],
     ['split across two chunks', [`If the browser didn't open, \x1b[1mvisit:\x1b[`, `0m ${CODE_PAGE}\n`]],
+    ['followed by a colour code and text', [`If the browser didn't open, visit: ${CODE_PAGE}\x1b[0mPaste code here if prompted > `]],
+    ['followed by a colour code split across two chunks, and text', [`visit: ${CODE_PAGE}\x1b[`, '0mPaste code here if prompted > ']],
   ])('a coloured "visit:" gives its page: %s', async (_, chunks) => {
     const f = fakeLogin(null)
     let now = 0
