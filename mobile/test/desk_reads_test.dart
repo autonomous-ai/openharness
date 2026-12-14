@@ -11,17 +11,23 @@ import 'viewer_app_fixture.dart';
 void main() {
   final epoch = DateTime.utc(2026, 12, 14, 12);
 
-  /// A signed-in phone with one machine, `m`, not yet connected, and a desk of one tab, on a fake
-  /// clock. The machine-list re-reads are put a day off, so nothing else on a timer runs.
-  ViewerRig phone(FakeAsync async) {
+  /// A signed-in phone with [machines] (one, `m`, by default), none connected yet, and a desk of
+  /// one tab, on a fake clock. The machine-list re-reads are put a day off, so nothing else on a
+  /// timer runs.
+  ViewerRig phone(FakeAsync async, {List<String> machines = const ['m']}) {
     final rig = viewerApp();
     rig.app.syncClock = () => async.getClock(epoch).now();
-    rig.api.onMachines = () async => [remoteMachine('m')];
+    rig.api.onMachines = () async => [
+      for (final machineId in machines) remoteMachine(machineId),
+    ];
     rig.api.deskTabs = const [DeskTab(id: 't1', name: 'Desktop', panes: [])];
-    rig.conn('m').answers['agents_list'] = (_) => {
-      'agents': [agentJson('a')],
-    };
-    rig.conn('m').answers['terminal_capabilities'] = (_) => capabilities();
+    for (final machineId in machines) {
+      rig.conn(machineId).answers['agents_list'] = (_) => {
+        'agents': [agentJson('a-$machineId')],
+      };
+      rig.conn(machineId).answers['terminal_capabilities'] = (_) =>
+          capabilities();
+    }
     rig.app
       ..deafMachineListInterval = const Duration(days: 1)
       ..asleepMachineListInterval = const Duration(days: 1)
@@ -33,8 +39,8 @@ void main() {
     return rig;
   }
 
-  void connect(FakeAsync async, ViewerRig rig) {
-    rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+  void connect(FakeAsync async, ViewerRig rig, [String machineId = 'm']) {
+    rig.app.connectionStatusForTest(machineId, ConnectionStatus.connected);
     async.flushMicrotasks();
   }
 
@@ -43,6 +49,19 @@ void main() {
       final rig = phone(async);
 
       connect(async, rig);
+      expect(rig.api.deskReads, 2);
+
+      rig.app.dispose();
+    });
+  });
+
+  test('a second machine that connects reads nothing: the first carries the '
+      'pushes', () {
+    fakeAsync((async) {
+      final rig = phone(async, machines: ['m', 'n']);
+
+      connect(async, rig, 'm');
+      connect(async, rig, 'n');
       expect(rig.api.deskReads, 2);
 
       rig.app.dispose();
