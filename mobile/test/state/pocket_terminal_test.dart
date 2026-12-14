@@ -208,6 +208,28 @@ void main() {
     expect(session.status, TerminalSessionStatus.closed);
   });
 
+  // Picking the agent again arms an arrival on a live stream, and sends no open to answer it.
+  test('the reopen after a lease close takes nothing from a desktop', () async {
+    final session = await opened();
+    await app.selectAgent('m', 'a');
+    await pumpEventQueue();
+    conn.frames.clear();
+
+    await leaseRunsOut(session);
+    await pumpEventQueue();
+    await answer(session, heldBy: {'kind': 'desktop', 'name': 'Studio'});
+    await pumpEventQueue();
+
+    expect(conn.opens, 1, reason: 'the desktop took it meanwhile');
+    expect(
+      conn.frames
+          .where((frame) => frame.$1 == 'terminal_open')
+          .map((frame) => frame.$2['takeover']),
+      everyElement(false),
+    );
+    expect(session.watching, isTrue);
+  });
+
   // An older CLI can only open a terminal by taking it, so nothing reopens one its lease closed
   // without a person: the beat is what keeps it.
   test('a machine that cannot open a terminal politely keeps its beat in a '
