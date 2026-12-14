@@ -75,3 +75,10 @@ void pod_card_clarify_unsent(pod_model_t *, pod_card_t *, const char *row, const
 void pod_card_clarify_result(pod_model_t *, pod_card_t *, const char *id, const char *request, bool ok,
                              const char *message, uint32_t now_ms, pod_card_res_t *);
 // reply_reached and clarify_result: res->face is the agent whose screen to show (the Pro: pod_nav_follow, no effect).
+
+// The Inbox page's second line (D15), the Pro's and the Max's: "app · place · age", the app's name when the apps frame
+// gives one, the place unless it repeats it, the age counted on from the frame's arrival; an empty part and its " · "
+// left out. Returns whether the app is named.
+bool pod_card_where(char *out, size_t cap, const pod_model_t *m, const ht_need_t *row, uint32_t now_ms);
+// How long the sent check holds after a Reply (D18).
+#define POD_SENT_MS 900u

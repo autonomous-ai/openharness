@@ -54,8 +54,6 @@ uint32_t pod_agent_secs(const pod_agent_t *, uint32_t now_ms);              // e
 // Milliseconds until the agent's shown elapsed text next changes (pod_elapsed_next_ms, from where it is in its second);
 // UINT32_MAX when it is not working: its clock does not run, nothing to redraw.
 uint32_t pod_agent_timer_ms(const pod_agent_t *, uint32_t now_ms);
-// "now", "3m", "1h", "2d" for an age in seconds.
-void pod_fmt_age(char *out, size_t n, uint32_t secs);
 
 // Pets: the notice toast (ph_toast) shows this long and slides in over POD_TOAST_SLIDE_MS; the glue's banner plumbing times it.
 enum { POD_TOAST_MS = 5000, POD_TOAST_SLIDE_MS = 450 };

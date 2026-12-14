@@ -7,6 +7,7 @@
 
 #include "pod/app_icons.h"
 #include "pod/home/ph.h"
+#include "pod/pod_card.h"   // POD_SENT_MS
 #include "pod/needs.h"
 #include "pod/pod_draw.h"
 #include "pod/pod_pet.h"
@@ -977,7 +978,7 @@ static void needs_sent(void)
         const ht_rect_t b = ht_run_bounds(&S.runs[i]);
         CHECK(S.runs[i].fg == ht_rgb(0x000000) && b.x >= 360 - 47 && b.x + b.w <= 360 + 47 && b.y >= 360 - 47 && b.y + b.h <= 360 + 47);
     }
-    CHECK(PH_NEEDS_SENT_MS == 900);
+    CHECK(POD_SENT_MS == 900);
 }
 
 // header_shows_whole: nothing paints over the header's second line (the letter's covers reach 18 px above it, to y 82):

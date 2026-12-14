@@ -300,6 +300,6 @@ bool pod_ui_pet_on_screen(const pod_ui_t *);
 // The next clock edge: the pet's step while one is on screen, 66 ms while Home's equaliser moves, else the next second.
 uint32_t pod_ui_wake_ms(const pod_ui_t *, uint32_t now_ms);
 // True when the clock has crossed an edge since the last call: the caller redraws. A Clarify's 80 s end here, and the
-// Inbox mode's sent check after PH_NEEDS_SENT_MS (D18): its root, with the next waiting page.
+// Inbox mode's sent check after POD_SENT_MS (D18): its root, with the next waiting page.
 bool pod_ui_clock_tick(pod_ui_t *, uint32_t now_ms);
 

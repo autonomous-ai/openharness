@@ -66,12 +66,6 @@ static bool shown(const list_t *l, int y, int h) { return at(l, y) < POD_W && at
 
 // Talk's list: Recents (once a recents frame has rows) from its top, then Apps (apps_at), each its label over its card.
 static int recents_of(const pod_model_t *m) { return m->talked_known ? m->talked_count : 0; }
-// A Recents row whose agent the roster holds as offline (pod_nav's talk_to ignores a pick of it); one outside the ring is not known to be.
-static bool talked_off(const pod_model_t *m, const pod_talked_t *r)
-{
-    const pod_agent_t *a = pod_model_find(m, r->id);
-    return a && pod_model_eff(m, a) == POD_OFFLINE;
-}
 static int apps_at(const pod_model_t *m) { return recents_of(m) ? HEAD + recents_of(m) * ROW + SECTION_GAP : 0; }
 static list_t talk_window(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
@@ -246,12 +240,6 @@ static void frame(const list_t *l)
     pod_fade(s, 0, POD_W - FADE_H, POD_W, FADE_H, false, C(BG));
 }
 
-static bool tab_waits(const pod_model_t *m, const pod_tab_t *t)
-{
-    for (int k = 0; k < t->count && k < POD_PANES_MAX; k++)
-        if (t->agent[k] >= 0 && t->agent[k] < m->agent_count && pod_model_eff(m, &m->agents[t->agent[k]]) == POD_ASKING) return true;
-    return false;
-}
 
 void ph_needs_talk_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
 {
@@ -267,7 +255,7 @@ void ph_needs_talk_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m
             const int y = HEAD + i * ROW;
             if (!shown(&l, y, ROW)) continue;
             const int top = at(&l, y), right = LIST_X + LIST_W - PAD_R - MIC_W - GAP, x = LIST_X + PAD_L + PET + GAP;
-            const bool off = talked_off(m, r);
+            const bool off = pod_model_talked_off(m, r);
             avatar(s, LIST_X + PAD_L, top + (ROW - PET) / 2, PET, r->engine, off);
             name(s, x, top + (off ? ROW / 2 : NAME_CY), right, off ? ph_mix(INK, SURF, DIM) : INK, r->name);
             if (off) continue;   // D29, as D22b: no status, no mic, no hit
@@ -315,7 +303,7 @@ void ph_needs_tabs_list(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m
         unsigned c[2];
         ph_engine_tint(ph_tab_engine(m, tab), &c[0], &c[1]);
         pod_grad_aa(s, LIST_X + PAD_L, cy - ICON / 2, ICON, ICON, TILE_R, C(c[0]), C(c[1]));
-        const int right = count_and_more(s, cy, tab->count, tab_waits(m, tab));
+        const int right = count_and_more(s, cy, tab->count, pod_model_tab_waits(m, tab));
         name(s, LIST_X + PAD_L + ICON + GAP, cy, right - GAP, INK, tab->name);
         row_hit(&l, y, ROW, POD_A_TAB_AGENTS, t, tab->id);
     }
@@ -408,7 +396,7 @@ uint32_t ph_needs_list_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint3
     if (v == POD_V_TALK_LIST) {
         const list_t l = talk_window(NULL, nav, m, now_ms);
         for (int i = 0; i < recents_of(m) && !moves; i++)
-            moves = m->talked[i].state == POD_TALKED_WORKING && !talked_off(m, &m->talked[i]) && shown(&l, HEAD + i * ROW, ROW);
+            moves = m->talked[i].state == POD_TALKED_WORKING && !pod_model_talked_off(m, &m->talked[i]) && shown(&l, HEAD + i * ROW, ROW);
     } else if (v == POD_V_AGENTS_LIST) {
         const pod_agent_t *list[POD_AGENTS_MAX];
         const int n = pod_nav_list(nav, m, list, POD_AGENTS_MAX);

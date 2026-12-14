@@ -51,3 +51,7 @@ void pod_veil(ht_scene_t *s, int x, int y, int w, int h, int edge, bool inside_l
 // solid_top, else the bottom row), not at all past the other, linear between. One run. The letter's fades.
 void pod_fade(ht_scene_t *s, int x, int y, int w, int h, bool solid_top, uint16_t color);
 void pod_draw_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out);
+
+// v7's check (checkSvg), the Inbox mode's sent mark: `size` px across, centred on (cx, cy), in rgb: four triangles and
+// three dots.
+void pod_check(ht_scene_t *s, int cx, int cy, int size, unsigned rgb);

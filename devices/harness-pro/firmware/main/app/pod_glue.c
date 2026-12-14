@@ -1093,7 +1093,7 @@ static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
         if ((uint32_t)left < edge) edge = (uint32_t)left;
     }
     if (u->nav.card.sent_check) {   // so does the sent check
-        int32_t left = (int32_t)(u->nav.card.sent_ms + PH_NEEDS_SENT_MS - now_ms);
+        int32_t left = (int32_t)(u->nav.card.sent_ms + POD_SENT_MS - now_ms);
         if (left < 1) left = 1;
         if ((uint32_t)left < edge) edge = (uint32_t)left;
     }
@@ -1121,7 +1121,7 @@ bool pod_ui_clock_tick(pod_ui_t *u, uint32_t now_ms)
     const bool unanswered = ht_needs_tick(&u->model.needs, now_ms);
     if (unanswered) u->dirty = true;
     // The sent check's 900 ms are over (D18): the Inbox's root, its next page or what waits there (no ABORT: its words went)
-    const bool checked = u->nav.card.sent_check && now_ms - u->nav.card.sent_ms >= PH_NEEDS_SENT_MS;
+    const bool checked = u->nav.card.sent_check && now_ms - u->nav.card.sent_ms >= POD_SENT_MS;
     if (checked) {
         (void)pod_nav_act(&u->nav, &u->model, POD_A_NEEDS_HOME, 0, now_ms);
         (void)needs_root_page(u, now_ms);

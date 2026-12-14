@@ -1168,3 +1168,29 @@ int pod_home_working(const pod_model_t *m)
     for (int i = 0; i < m->agent_count; i++) n += pod_model_eff(m, &m->agents[i]) == POD_WORKING;
     return n;
 }
+
+int pod_model_tab_agents(const pod_model_t *m, int tab, const pod_agent_t *out[], int max) {
+    int n = 0;
+    if (tab == POD_TAB_RECENT) return pod_model_recent(m, out, max < POD_RECENT_MAX ? max : POD_RECENT_MAX);
+    if (tab < 0 || tab >= m->tab_count) return 0;
+    const pod_tab_t *t = &m->tabs[tab];
+    for (int k = 0; k < t->count && k < POD_PANES_MAX && n < max; k++) {
+        int a = t->agent[k];
+        if (a >= 0 && a < m->agent_count) out[n++] = &m->agents[a];
+    }
+    return n;
+}
+
+// A Recents row whose agent the roster holds as offline (pod_nav's talk_to ignores a pick of it); one outside the ring is not known to be.
+bool pod_model_talked_off(const pod_model_t *m, const pod_talked_t *r)
+{
+    const pod_agent_t *a = pod_model_find(m, r->id);
+    return a && pod_model_eff(m, a) == POD_OFFLINE;
+}
+
+bool pod_model_tab_waits(const pod_model_t *m, const pod_tab_t *t)
+{
+    for (int k = 0; k < t->count && k < POD_PANES_MAX; k++)
+        if (t->agent[k] >= 0 && t->agent[k] < m->agent_count && pod_model_eff(m, &m->agents[t->agent[k]]) == POD_ASKING) return true;
+    return false;
+}

@@ -48,6 +48,7 @@ code = r'''
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "home/ph.h"
+#include "pod/pod_card.h"
 #include "pod/pod_clock.h"
 
 #include "esp_heap_caps.h"
@@ -3471,7 +3472,7 @@ static void needs_reply_on_a_page(void) {
     CHECK(!strcmp(V.agent, "a2") && !strcmp(V.reply, "c1"));
     pro_app_voice_result(PRO_VOICE_OK, "a2");
     CHECK(LOCK_DEPTH == 0 && U.nav.card.sent_check && U.nav.depth == 1 && top() == POD_V_CALM && !strcmp(page_of(), "c3"));
-    now += PH_NEEDS_SENT_MS - 1;
+    now += POD_SENT_MS - 1;
     pro_app_tick();
     CHECK(LOCK_DEPTH == 0 && U.nav.card.sent_check);
     now += 1;
@@ -3484,7 +3485,7 @@ static void needs_reply_on_a_page(void) {
     reply_sent();
     pro_app_voice_result(PRO_VOICE_OK, "a3");
     CHECK(LOCK_DEPTH == 0 && U.nav.card.sent_check && !pod_ui_card_up(&U));
-    now += PH_NEEDS_SENT_MS;
+    now += POD_SENT_MS;
     pro_app_tick();
     CHECK(LOCK_DEPTH == 0 && !U.nav.card.sent_check && !pod_ui_card_up(&U) && top() == POD_V_CALM && U.nav.depth == 1);
 }
@@ -3499,7 +3500,7 @@ static void needs_talk_send_goes_to_the_room(void) {
     tap(POD_A_TALK, 0);
     CHECK(LOCK_DEPTH == 0 && R.end_send == 1 && V.waiting && top() == POD_V_TALK && U.nav.sending && U.nav.depth == 5);
     pro_app_voice_result(PRO_VOICE_OK, "a2");
-    now += PH_NEEDS_SENT_MS;
+    now += POD_SENT_MS;
     pro_app_tick();
     render();
     CHECK(LOCK_DEPTH == 0 && top() == POD_V_TALK && U.nav.sending && strcmp(pod_ui_screen_name(&U), "needs:sent"));

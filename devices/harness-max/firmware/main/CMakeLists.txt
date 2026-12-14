@@ -2,7 +2,7 @@
 # the microphone and the chime behind the Pro's audio_capture.h (max_audio.c, max_beep.c); the app (max_app.c, over
 # the pure max_feed, max_view, max_gesture, max_talk and max_beat); and, compiled where they are at the Max's
 # 1920 x 480 glass, the Pro's compositor, its cable, its voice and recorder, its Pod model and pets, its Needs you
-# card, and its settings and boot diagnostics.
+# card, its Inbox mode's calm screen and clock, and its settings and boot diagnostics.
 if(NOT IDF_TARGET STREQUAL "esp32p4")
     message(FATAL_ERROR "The Harness Max firmware builds for esp32p4 only (got ${IDF_TARGET})")
 endif()
@@ -52,7 +52,10 @@ idf_component_register(
         "${PRO_MAIN}/pod/pets_codex.c"
         "${PRO_MAIN}/pod/pets_xmas.c"
         "${PRO_MAIN}/pod/pod_apps.c"
+        "${PRO_MAIN}/pod/home/ph_ink.c"
+        "${PRO_MAIN}/pod/pod_calm.c"
         "${PRO_MAIN}/pod/pod_card.c"
+        "${PRO_MAIN}/pod/pod_clock.c"
         "${PRO_MAIN}/pod/pod_draw.c"
         "${PRO_MAIN}/pod/pod_model.c"
         "${PRO_MAIN}/pod/pod_pet.c"

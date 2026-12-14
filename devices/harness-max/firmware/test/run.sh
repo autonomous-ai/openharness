@@ -110,7 +110,8 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/m
    "$pro/main/pod/pod_pet.c" "$pro/main/pod/pets.c" "$pro/main/pod/pets_ask.c" "$pro/main/pod/pets_codex.c" \
    "$pro/main/pod/pets_xmas.c" \
    "$pro/main/pod/engine_logos.c" "$pro/main/pod/pod_shared.c" "$pro/main/pod/pod_time.c" \
-   "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
+   "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c" "$pro/main/pod/pod_calm.c" "$pro/main/pod/pod_clock.c" \
+   "$pro/main/pod/home/ph_ink.c"
 "$out/test_max_view"
 
 # The Max's faces from the Pro's baker, and its committed 104, 44 and 72 px app icons (gen_app_icons.py --max --check).

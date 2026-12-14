@@ -187,7 +187,6 @@ void ph_fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w)
 enum { PH_NEEDS_GREY = 0x8E8E93, PH_NEEDS_SURF = 0x1C1C1E, PH_NEEDS_SURF2 = 0x2C2C2E };
 
 // ---- The Needs mode's Inbox page (ph_needs_page.c): something waits ----
-enum { PH_NEEDS_SENT_MS = 900 };   // how long the sent check holds after a Reply (D18)
 // The page's row on black (PH_AGENT_BG), spec "The Inbox pages", mockup v7's head: its pet's asking loop (from the clock, at 1x) on a
 // 72 px #2c2c2e circle at (28, 20) with a 3 px PH_LETTER_BADGE rim (no pet: its 44 px logo, else ">_"); its name (pod_model_need_who) in ph_sb_32 white
 // from x 118 centred on y 38, cut with an ellipsis before x 692; on y 60..92 the app's 26 px icon (pod_app_style) at x 118, then

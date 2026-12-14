@@ -44,7 +44,8 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -DHT_WIDTH=1920 -DHT_
    "$out/max_fonts.c" "$out/pro_fonts.c" "$pro/main/display/terminal.c" "$pro/main/display/pro_canvas.c" \
    "$pro/main/pod/pod_draw.c" "$pro/main/pod/pod_pet.c" "$pro/main/pod/pets.c" "$pro/main/pod/pets_ask.c" \
    "$pro/main/pod/pets_codex.c" "$pro/main/pod/pets_xmas.c" "$pro/main/pod/engine_logos.c" "$pro/main/pod/pod_shared.c" \
-   "$pro/main/pod/pod_time.c" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
+   "$pro/main/pod/pod_time.c" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c" "$pro/main/pod/pod_calm.c" \
+   "$pro/main/pod/pod_clock.c" "$pro/main/pod/home/ph_ink.c"
 
 for s in unlinked empty page1 page2 page-working page-done page-needs recap recap-scrolled talk-listening talk-sending \
          card card-reply-alone card-answer-in card-kn card-sending card-again card-not-sent card-reply-talk toast bell \
