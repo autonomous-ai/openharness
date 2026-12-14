@@ -25,9 +25,18 @@ class _Usage extends AppNotifier {
   /// How many times a machine was asked.
   int reads = 0;
 
+  /// The machines gone offline, which the list no longer names.
+  final _gone = <String>{};
+
+  void goOffline(String machineName) {
+    _gone.add(machineName);
+    notifyListeners();
+  }
+
   @override
   Iterable<String> get usageMachineIds => [
-    for (final machine in answer) machine.machineName,
+    for (final machine in answer)
+      if (!_gone.contains(machine.machineName)) machine.machineName,
   ];
 
   @override
@@ -156,6 +165,37 @@ void main() {
     expect(inkOf(tester, '5% remaining'), AppPalette.usageCritical);
     // Claude's headline is its 6% window; Codex's 5% is the least left.
     expect(lastUsageSummary.value, '5% remaining');
+  });
+
+  testWidgets('a machine that goes offline takes its card with it', (
+    tester,
+  ) async {
+    final app = await openPage(tester, [
+      MachineUsage(
+        machineName: 'Studio',
+        readings: [
+          reading(UsageProvider.claude, const [
+            UsageWindow(label: kWeeklyWindowLabel, usedPercent: 40),
+          ]),
+        ],
+      ),
+      MachineUsage(
+        machineName: 'Laptop',
+        readings: [
+          reading(UsageProvider.codex, const [
+            UsageWindow(label: kWeeklyWindowLabel, usedPercent: 10),
+          ]),
+        ],
+      ),
+    ]);
+    expect(find.text('Laptop'), findsOneWidget);
+
+    app.goOffline('Laptop');
+    await tester.pump();
+
+    expect(find.text('Laptop'), findsNothing);
+    expect(find.text('Studio'), findsOneWidget);
+    expect(app.reads, 2, reason: 'nothing asked');
   });
 
   testWidgets('opened from Settings with no machine to ask, the row behind '

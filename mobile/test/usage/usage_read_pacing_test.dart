@@ -136,6 +136,36 @@ void main() {
     });
   });
 
+  test('a machine that leaves the list takes its figures with it, and a read '
+      'on its way lands nowhere', () {
+    fakeAsync((async) {
+      final machines = _Machines();
+      final usage = page(async, machines);
+      unawaited(usage.refresh());
+      async.elapse(const Duration(minutes: 2));
+      // m2 goes silent: its figure is carried, and stale.
+      machines.answers['m2'] = () => null;
+      usage.turnEnded('m2');
+      // m1's read is on its way when it goes.
+      final out = Completer<MachineUsage?>();
+      machines.answers['m1'] = () => out.future;
+      usage.turnEnded('m1');
+      async.flushMicrotasks();
+      expect(usage.stale, isTrue);
+
+      machines.listed.clear();
+      unawaited(usage.refresh());
+      async.flushMicrotasks();
+      expect(usage.machines, isEmpty);
+      expect(usage.stale, isFalse);
+
+      out.complete(_figure('m1', used: 70));
+      async.flushMicrotasks();
+      expect(usage.machines, isEmpty);
+      usage.dispose();
+    });
+  });
+
   test('a failed read keeps the last figure and says it is stale; an answer '
       'clears it', () {
     fakeAsync((async) {
