@@ -399,8 +399,10 @@ the daemon, `api.me()`, `refreshMachines()`).
 
 Experimental switches are account state. `AppNotifier.experimentalFeatures` binds after `api.me()`
 identifies the account, clears on sign-out/account change, and rejects stale responses. It uses
-`/api/experimental-settings`, refreshes on account invalidations and a 30-second fallback poll, and
-shows changes only after server acknowledgement. Do not restore the old unscoped local keys at startup.
+`/api/experimental-settings`, refreshes on account invalidations (`desk_changed`) and on the app's
+15-minute backend tick (`machineListSafetyNetInterval`), with no clock of its own: a failed read
+retries at 30 s, 1, 2 and 5 minutes, then waits for the tick. It shows changes only after server
+acknowledgement. Do not restore the old unscoped local keys at startup.
 Agent Messages (docs/design/2026-10-10-agent-messages.md) replaced Swarm collaboration. Whether
 agents may message is the account's Experimental switch (`agent_messages`, off by default; each
 daemon keeps a copy for its agents), not a tab's: the tab's own 💬 beside its × was easy to hit by
