@@ -77,6 +77,8 @@ const scans = new Map<string, Scan>()
 const newest = new Map<string, DiscoveredProfiles>()
 /** Bumped by resetDiscoveryForTests: a scan from before it changes nothing when it settles. */
 let generation = 0
+/** Whether the cap has turned an ask away since a scan last settled: stuck scans may turn away every ask for minutes. */
+let capLogged = false
 
 /**
  * Discover candidate `CODEX_HOME`-shaped folders on this machine, answering within [TIMEOUT_MS] of the ask with what
@@ -94,14 +96,19 @@ export async function discoverCodexProfiles(
   const running = scans.get(key)
   // Stopped means past its bound: its answer is out, and only a stuck read keeps it unsettled.
   if (running) return running.discovery.stopped ? listing(running.discovery, false) : running.answer
-  if (scans.size >= MAX_SCANS) return { paths: new Set(newest.get(key)?.paths), complete: false, read: { folders: 0, files: 0 } }
+  if (scans.size >= MAX_SCANS) {
+    if (!capLogged) console.warn(`[codex-profiles] ${MAX_SCANS} scans still running; answered from the last listing`)
+    capLogged = true
+    return { paths: new Set(newest.get(key)?.paths), complete: false, read: { folders: 0, files: 0 } }
+  }
   return start(key, options, deps)
 }
 
-/** Test seam: forget the scans under way and the newest listings. */
+/** Test seam: forget the scans under way, the newest listings and whether the cap was logged. */
 export function resetDiscoveryForTests(): void {
   scans.clear()
   newest.clear()
+  capLogged = false
   generation++
 }
 
@@ -140,6 +147,7 @@ function start(key: string, options: CodexProfileDiscoveryOptions, deps: Discove
   void scanned.then(() => {
     if (generation !== at) return
     scans.delete(key)
+    capLogged = false
     newest.delete(key)
     newest.set(key, listing(discovery, false))
     for (const oldest of newest.keys()) {
