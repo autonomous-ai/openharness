@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock, type MockInstance } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { b64e, newEphemeral, newIdentity } from '../lib/e2ee/core.js'
@@ -16,6 +16,10 @@ import { HarnessShareOwner, type ShareOwnerDeps } from './owner.js'
 import { recipientHandshake, type ObserverCipher } from './crypto.js'
 import type { ToolLinkHandlers } from './toolLink.js'
 import type { Roster } from '../messages/roster.js'
+
+/** A backend's own words, long and odd, as a refusal may carry them: never saved, shown or logged (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+const REFUSED = 'This invitation could not be shared. Remove it or add the email again to retry.'
 
 describe('owner authority and read-only observation', () => {
   let root: string, store: HarnessGrantStore, owner: HarnessShareOwner
@@ -57,6 +61,10 @@ describe('owner authority and read-only observation', () => {
   afterEach(async () => { await owner.stop(); vi.useRealTimers(); rmSync(root, { recursive: true, force: true }) })
   async function invite(emails = ['ken@example.com']) {
     return owner.manage('harness_share_invite', { agentId: 'agent', emails })
+  }
+  /** The first invitation's error as the owner's list shows it. */
+  async function listedError() {
+    return ((await owner.manage('harness_share_list', { agentId: 'agent' })).shares as Array<{ error: string | null }>)[0].error
   }
   async function connect(email = 'ken@example.com', id = 'observer:ken', extra: Record<string, unknown> = {}) {
     const grant = store.list('machine', 'agent').find(g => g.recipientEmail === email)!
@@ -194,12 +202,12 @@ describe('owner authority and read-only observation', () => {
   it('retains pending changes through outages, reports permanent failures and retries durable revocation', async () => {
     publish.mockResolvedValue({ status: 503, body: {} })
     expect((await invite()).shares).toEqual([expect.objectContaining({ pending: true })])
-    publish.mockResolvedValue({ status: 400, body: { error: { message: 'You already own this harness.' } } })
+    publish.mockResolvedValue({ status: 400, body: { error: { code: 'SELF_INVITE', message: 'You already own this harness.' } } })
     await owner.sync()
     const failed = store.all()[0]
     expect(failed.publicationError).toBe('You already own this harness.')
     expect(store.active(failed.id, failed.recipientEmail, 'machine')).toBeNull()
-    publish.mockResolvedValue({ status: 403, body: {} })
+    publish.mockResolvedValue({ status: 400, body: {} })
     await invite()
     expect(store.all()[0].publicationError).toContain('could not be shared')
     publish.mockResolvedValue({ status: 200, body: {} })
@@ -208,6 +216,40 @@ describe('owner authority and read-only observation', () => {
     publish.mockResolvedValue({ status: 404, body: {} })
     await owner.manage('harness_share_remove', { agentId: 'agent', id: failed.id })
     expect(store.all()[0]).toMatchObject({ revoked: true, pending: false })
+  })
+  it.each([
+    { status: 400, body: { error: { code: 'SELF_INVITE', message: OUTSIDE } }, line: 'You already own this harness.', logged: 'SELF_INVITE' },
+    { status: 409, body: { error: { code: 'SHARE_EXISTS', message: OUTSIDE } }, line: 'This harness is already shared with that person.', logged: 'SHARE_EXISTS' },
+    { status: 409, body: { message: OUTSIDE }, line: 'This harness is already shared with that person.', logged: 'undefined' },
+    { status: 403, body: { error: { code: 'FORBIDDEN', message: OUTSIDE } }, line: 'This machine is not available to share.', logged: 'FORBIDDEN' },
+    { status: 422, body: { error: { code: OUTSIDE, message: OUTSIDE } }, line: REFUSED, logged: 'text(2000)' },
+    { status: 400, body: { message: OUTSIDE }, line: REFUSED, logged: 'undefined' },
+  ])('a refused invitation is saved and shown in a fixed line, never the backend\'s words: $status $logged (#5366)', async ({ status, body, line, logged }) => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      publish.mockResolvedValue({ status, body })
+      const { shares } = await invite()
+      expect(store.all()[0].publicationError).toBe(line)
+      expect(shares).toEqual([expect.objectContaining({ pending: false, error: line })])
+      expect(await listedError()).toBe(line)
+      expect(readFileSync(join(root, 'grants.json'), 'utf8')).not.toContain('OUTSIDE-WORDS-5366')
+      const lines = log.mock.calls.map(call => call.join(' '))
+      expect(lines).toContain(`[sharing] invitation refused · ${status} ${logged}`)
+      expect(lines.join('\n')).not.toContain('OUTSIDE-WORDS-5366')
+    } finally { log.mockRestore() }
+  })
+  it('an error saved before is shown only as a known line, and the file is not rewritten (#5366)', async () => {
+    publish.mockResolvedValue({ status: 503, body: {} })
+    await invite()
+    const id = store.all()[0].id
+    // As a daemon from before #5366 saved it: the backend's words, as they came.
+    store.failed(id, OUTSIDE)
+    const file = join(root, 'grants.json')
+    const before = readFileSync(file)
+    expect(await listedError()).toBe(REFUSED)
+    expect(readFileSync(file).equals(before)).toBe(true)
+    store.failed(id, 'This machine is not available to share.')
+    expect(await listedError()).toBe('This machine is not available to share.')
   })
   it('serializes invitation changes, and a removal during a pending publication cannot be lost', async () => {
     await invite()
