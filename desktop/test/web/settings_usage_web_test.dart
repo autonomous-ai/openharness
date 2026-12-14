@@ -9,12 +9,10 @@ import 'package:harness/settings/sections/usage_section.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/widgets/empty_state.dart';
 import 'package:harness/usage/models_menu_controller.dart';
-import 'package:harness/usage/usage_controller.dart';
 
 /// The account's subscriptions as the computers answered, without asking any.
 class _Subscriptions extends ModelsMenuController {
-  _Subscriptions(this.answer)
-    : super(usage: UsageController(sources: const []));
+  _Subscriptions(this.answer);
 
   final List<Map<String, Object?>> answer;
   var refreshes = 0;

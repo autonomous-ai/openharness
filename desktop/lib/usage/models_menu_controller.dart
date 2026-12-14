@@ -25,14 +25,11 @@ String subscriptionSearchId(Map<String, Object?> row) =>
 /// to trust and the row says "Usage unavailable".
 class ModelsMenuController extends ChangeNotifier {
   ModelsMenuController({
-    UsageController? usage,
     this._readMachine,
     Iterable<String> Function()? machines,
     DateTime Function()? now,
     ValueListenable<bool>? seen,
-  }) : _usage = usage ?? UsageController(),
-       _ownsUsage = usage == null,
-       _machinesNow = machines,
+  }) : _machinesNow = machines,
        _now = now ?? clock.now,
        _seen = seen {
     _usage.addListener(_changed);
@@ -84,8 +81,7 @@ class ModelsMenuController extends ChangeNotifier {
     }
   }
 
-  final UsageController _usage;
-  final bool _ownsUsage;
+  final _usage = UsageController();
   final Future<MachineUsageRead> Function(String machineId)? _readMachine;
   final Iterable<String> Function()? _machinesNow;
   final DateTime Function() _now;
@@ -96,20 +92,16 @@ class ModelsMenuController extends ChangeNotifier {
   /// The [safetyNet], running from [start] until [reset].
   Timer? _net;
 
-  Future<void>? _pending;
-  DateTime? _lastAttempt;
-  bool _failed = false;
   bool _disposed = false;
 
   /// Advanced by [reset], so a read the previous account started is told apart from the next's.
   int _account = 0;
 
-  bool get _refreshing =>
-      _pending != null || _machines.values.any((pace) => pace.reading != null);
+  bool get _refreshing => _machines.values.any((pace) => pace.reading != null);
 
   List<Map<String, Object?>> get rows => [
     for (final account in _usage.accounts)
-      _row(account, _now(), failed: _failed, refreshing: _refreshing),
+      _row(account, _now(), refreshing: _refreshing),
   ];
 
   /// The subscription the selected agent machine can actually use. An account
@@ -122,7 +114,7 @@ class ModelsMenuController extends ChangeNotifier {
     for (final account in _usage.accounts) {
       if (account.provider.engineId == engine &&
           (local ? account.isLocal : account.machines.contains(machineName))) {
-        return _row(account, _now(), failed: _failed, refreshing: _refreshing);
+        return _row(account, _now(), refreshing: _refreshing);
       }
     }
     return null;
@@ -137,18 +129,16 @@ class ModelsMenuController extends ChangeNotifier {
     _askEvery(_plain);
   }
 
-  /// A usage view opened: this computer's sources (at most once a minute) and every machine, each
-  /// through its cap.
+  /// A usage view opened: every machine, each through its cap.
   Future<void> refresh() {
     if (_disposed) return Future.value();
     // Re-evaluate expired windows even if another request is already running.
     _changed();
     final machines = _askEvery(_trigger);
-    final local = _refreshLocal();
     // Announce the read itself, so an expired row says "Checking usage…" while it runs rather than
     // "Usage unavailable" for a figure that is on its way.
     _changed();
-    return machines.isEmpty ? local : Future.wait([local, ...machines]);
+    return Future.wait(machines);
   }
 
   /// [machineId] connected: its figure may have moved while it was away.
@@ -295,33 +285,7 @@ class ModelsMenuController extends ChangeNotifier {
     }
   }
 
-  Future<void> _refreshLocal() {
-    if (_pending case final pending?) return pending;
-    final last = _lastAttempt;
-    if (last != null && _now().difference(last) < machineCap) {
-      return Future.value();
-    }
-    _lastAttempt = _now();
-    _failed = false;
-    return _pending = _readLocal();
-  }
-
-  Future<void> _readLocal() async {
-    final account = _account;
-    try {
-      await _usage.refresh();
-    } catch (_) {
-      // A credential/source failure must never escape into a menu callback.
-      // Never include a raw exception: it could contain authentication data.
-      if (account == _account) _failed = true;
-    } finally {
-      // A signed-out account's read neither ends nor fails the next one's.
-      if (account == _account) _pending = null;
-      _changed();
-    }
-  }
-
-  /// Forgets the signed-out account: its other computers' rows go, the net and every waiting read
+  /// Forgets the signed-out account: every machine's rows go, the net and every waiting read
   /// stop, and the next account reads at once instead of waiting out the old one's minute, or
   /// joining its read still on the way. [start] arms again.
   void reset() {
@@ -334,8 +298,6 @@ class ModelsMenuController extends ChangeNotifier {
     }
     _machines.clear();
     _owed.clear();
-    _pending = null;
-    _lastAttempt = null;
     _usage.forgetRemote();
   }
 
@@ -351,16 +313,16 @@ class ModelsMenuController extends ChangeNotifier {
       pace.timer?.cancel();
     }
     _seen?.removeListener(_seenChanged);
-    _usage.removeListener(_changed);
-    if (_ownsUsage) _usage.dispose();
+    _usage
+      ..removeListener(_changed)
+      ..dispose();
     super.dispose();
   }
 
   static Map<String, Object?> _row(
     UsageAccount account,
     DateTime now, {
-    required bool failed,
-    bool refreshing = false,
+    required bool refreshing,
   }) {
     final reading = account.reading;
     final provider = switch (reading.provider) {
@@ -373,7 +335,6 @@ class ModelsMenuController extends ChangeNotifier {
             now.difference(reading.fetchedAt!) > maxAge) ||
         windows.any((w) => w.resetsAt != null && !w.resetsAt!.isAfter(now));
     final valid =
-        !failed &&
         !expired &&
         reading.hasFigures &&
         windows.every((w) => w.usedPercent.isFinite);
@@ -405,9 +366,7 @@ class ModelsMenuController extends ChangeNotifier {
     } else {
       // An expired reading with a read already under way is not "unavailable": the new figure is
       // seconds out, and saying otherwise flashed "Usage unavailable" on every open after a pause.
-      status = failed
-          ? 'Usage unavailable'
-          : expired
+      status = expired
           ? (refreshing ? 'Checking usage…' : 'Usage unavailable')
           : switch (reading.status) {
               UsageStatus.loading => 'Checking usage…',
@@ -415,7 +374,7 @@ class ModelsMenuController extends ChangeNotifier {
               _ => 'Usage unavailable',
             };
       details.add(
-        expired && refreshing && !failed
+        expired && refreshing
             ? 'Reading the latest usage…'
             : expired
             ? 'The last reading has expired. Reopen Models to refresh.'

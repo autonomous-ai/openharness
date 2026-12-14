@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness/usage/usage_controller.dart';
 
 void main() {
   test(
@@ -35,17 +34,6 @@ void main() {
         isEmpty,
         reason: 'Usage must consume CLI reports, never logins.',
       );
-    },
-  );
-
-  test(
-    'default Desktop usage has no local credential-backed sources',
-    () async {
-      final usage = UsageController();
-      addTearDown(usage.dispose);
-      expect(usage.readings, isEmpty);
-      await usage.refresh();
-      expect(usage.readings, isEmpty);
     },
   );
 }

@@ -8,7 +8,6 @@ import 'package:harness/core/models.dart';
 import 'package:harness/state/account_devices.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/usage/models_menu_controller.dart';
-import 'package:harness/usage/usage_controller.dart';
 
 import '../../../test/support/web_ux_app.dart';
 import '../../web_ux_seed.dart';
@@ -16,9 +15,6 @@ import 'scenario.dart';
 
 /// The account's subscriptions as its computers answered, without asking any.
 class _Subscriptions extends ModelsMenuController {
-  _Subscriptions()
-    : super(usage: UsageController(autoStart: false, sources: const []));
-
   static Map<String, Object?> _row(String engine, num left, String resets) => {
     'title': engine == 'claude' ? 'Claude' : 'Codex',
     'account': webUxEmail,
