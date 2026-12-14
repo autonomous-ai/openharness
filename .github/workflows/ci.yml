@@ -150,6 +150,8 @@ jobs:
       contents: read
       pull-requests: read
     runs-on: ubuntu-latest
+    # The bound: 3 minutes. Its tests ran one module after another, 158 s a job (p95 174 s, 58 runs, 2026-12-14),
+    # and cut-offs at 3:17 turned ci/required red; run_tests.py discover now runs 4 modules at once (#5398).
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7
