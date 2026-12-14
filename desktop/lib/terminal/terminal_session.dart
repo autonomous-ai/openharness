@@ -248,12 +248,12 @@ class TerminalSession extends ChangeNotifier {
   /// answered yet.
   bool _arrival = false;
 
-  /// A person opens a pane whose holder is unknown (its stream ended, or it has
-  /// none yet): the next open is polite, and once it is answered as a watcher
-  /// of a holder who is not a guest, the session takes the terminal with one
-  /// forced open. A guest of a shared harness keeps it: only the owner's own
-  /// Take control, on a band that names her, takes from her (#5035, #5348; the
-  /// phone's #5329).
+  /// A person opens a pane whose holder is unknown (its stream ended, it has
+  /// none yet, or another client took it without saying who): the next open is
+  /// polite, and once it is answered as a watcher of a holder who is not a
+  /// guest, the session takes the terminal with one forced open. A guest of a
+  /// shared harness keeps it: only the owner's own Take control, on a band
+  /// that names her, takes from her (#5035, #5348, #5358; the phone's #5329).
   ///
   /// ⚠️ **It rides only the open a person's gesture sent.** Lowered when that
   /// open is answered (`terminal_ready`, or a polite `CONTROL_LEASE_HELD`), by

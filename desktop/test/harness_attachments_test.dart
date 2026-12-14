@@ -533,8 +533,8 @@ void main() {
       ]);
     });
 
-    // Taken as Take control takes it (#5327, the phone's #5322): a pane another window took has
-    // no stream left, and was never asked for.
+    // Taken at once, as Take control takes it (#5327, the phone's #5322): another window took the
+    // pane and said who, so it has no stream left, and was never asked for.
     testWidgets('takes a pane another window took from this one', (
       tester,
     ) async {

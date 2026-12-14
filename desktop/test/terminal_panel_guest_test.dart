@@ -21,8 +21,9 @@ void main() {
   late List<TerminalBinaryFrame> input;
   late TerminalSession session;
 
-  /// Another tile of the same app, taken by another desktop: what a gesture
-  /// on the tile under test does to the rest of the app.
+  /// Another tile of the same app, which [takeOverOther] has another client
+  /// take without saying who: what a gesture on the tile under test does to
+  /// the rest of the app.
   late TerminalSession other;
   late List<String> sentOther;
 

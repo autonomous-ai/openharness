@@ -12,7 +12,8 @@ import 'swarm_state_test.dart' show createApp;
 /// it — and nothing else: a pane that is fine, one that closed on its own, a
 /// shared read-only view, or one the daemon would refuse are all left alone.
 /// Nor a pane a guest of a shared harness holds: that one waits for a person
-/// to press Take control on it (#5035).
+/// to press Take control on it (#5035). One taken by nobody named may be a
+/// guest's, so where the machine can, it is asked for politely (#5358).
 void main() {
   late AppNotifier app;
   final sent = <String, List<String>>{};

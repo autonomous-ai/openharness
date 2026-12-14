@@ -3194,9 +3194,10 @@ class AppNotifier extends ChangeNotifier {
         // arriving at the tab is not aimed at it.
         if (session.heldByGuest) continue;
         if (!_canAttachPane(pane)) continue;
-        // Forced, as `retakeTakenOverPanes` is: a live watcher whose holder
-        // is not a guest, unlike a pane whose stream ended, which a person's
-        // open asks for first ([_armOpen]).
+        // Forced, as `retakeTakenOverPanes` takes a watcher: a live watcher
+        // whose holder is not a guest, unlike a pane whose stream ended or one
+        // taken by nobody named, which a person's open asks for first
+        // ([_armOpen], #5358).
         unawaited(session.reopen(force: true));
       }
     }
@@ -21525,10 +21526,10 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// A person acted on this app — clicked a tile, brought the window forward
-  /// — so every stream another client took from it comes back, not only the
-  /// tile they touched: being at this tab is a fact about the tab, not about
-  /// one pane.
+  /// A person acted on this app — clicked a tile, focused one by keys, switched
+  /// to this tab — so every stream another client took from it comes back,
+  /// not only the tile they touched: being at this tab is a fact about the
+  /// tab, not about one pane.
   ///
   /// THIS tab only. A tile parked behind another tab is not what the person
   /// is looking at, and taking its terminal too is how two Macs sitting on two

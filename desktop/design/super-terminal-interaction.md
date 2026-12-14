@@ -179,7 +179,7 @@ a click, a key, a menu item, the band's button. Where the machine supports
 tile, one whose stream ended, or one another app took without saying who) asks
 politely first and takes once the answer names who holds it, unless that is a
 guest of a shared harness, who keeps it until Take control. Take control, or a
-click in that pane, takes it at once. Everything else — a tab another
+click in a tile another app took, takes it at once. Everything else — a tab another
 Mac opened arriving over the desk, a reconnect, a machine answering its agent
 list, a push about an agent created elsewhere, the dial turning, `harness
 remote` handing a session over — opens with `takeover: false` and is answered

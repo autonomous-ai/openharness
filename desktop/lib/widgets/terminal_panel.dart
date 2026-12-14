@@ -1020,11 +1020,11 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// The band stays for what this cannot cover (an attach the daemon declines).
   ///
   /// ⚠️ Only ever from a USER gesture — a click, a key that focused the tile, a
-  /// tab switched to, the window brought to the front — never from a session
-  /// or focus-node callback. Those fire on BOTH ends of a takeover: this app's
-  /// pane pulls the keyboard into its terminal the moment it loses the stream
-  /// (`_onSessionChanged`), and a retake on that would have two apps trading
-  /// the one stream forever.
+  /// tab switched to — never from a session or focus-node callback. Those fire
+  /// on BOTH ends of a takeover: this app's pane pulls the keyboard into its
+  /// terminal the moment it loses the stream (`_onSessionChanged`), and a
+  /// retake on that would have two apps trading the one stream forever. Nor
+  /// from the window coming to the front (`didChangeAppLifecycleState`).
   ///
   /// A guest's shared pane, and a pane a guest holds or just took
   /// (`rewatching`), are taken only by a [click] in them: it is aimed at that
