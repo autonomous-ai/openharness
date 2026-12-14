@@ -342,12 +342,27 @@ void main() {
     );
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    // A newer result for a0, before the next frame draws it.
+    // A newer result for a0, and a first one for a2, before the next frame
+    // draws them.
     app.agentUnread.mark('m', 'a0', AlertKind.failed);
+    app.agentUnread.mark('m', 'a2', AlertKind.done);
     await tester.tap(find.widgetWithText(TextButton, 'Mark read'));
     await tester.pumpAndSettle();
     expect(app.agentUnread.kindFor('m', 'a0'), AlertKind.failed);
     expect(app.agentUnread.kindFor('m', 'a1'), isNull);
+    expect(app.agentUnread.kindFor('m', 'a2'), AlertKind.done);
+
+    // From the keyboard: Mark read takes the last rows and itself away, and
+    // the keys stay in the list.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      isNot('Notifications'),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(app.agentUnread.count, 0);
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'Notifications');
     await tester.pumpWidget(const SizedBox());
   });

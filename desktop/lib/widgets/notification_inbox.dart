@@ -102,19 +102,21 @@ class _NotificationInboxState extends State<NotificationInbox> {
   }
 
   /// Reads every row as it was shown, as the menu bar's Mark all read did
-  /// before the Desktop had none (#5341): a newer result that arrived since
-  /// stays unread, and a pending question stays pending
-  /// ([AppNotifier.readAgentNotification]). The keyboard stays in the list.
+  /// before the Desktop had none (#5341): a newer result, or a new row, that
+  /// arrived since stays unread, and a pending question stays pending
+  /// ([AppNotifier.readAgentNotification]).
   void _markRead() {
     final shown = _shown;
     for (final row in [..._rows]) {
+      // A row not drawn yet is not read: its token being null would read it
+      // unchecked (a question's drawn token is null too, so the key decides).
+      if (!shown.containsKey(row.id)) continue;
       widget.app.readAgentNotification(
         row.machineId,
         row.agentId,
         readToken: shown[row.id],
       );
     }
-    _focus.requestFocus();
   }
 
   void _move(int delta) {
