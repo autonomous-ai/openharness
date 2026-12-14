@@ -1131,12 +1131,15 @@ class _AgentHomeState extends State<AgentHome>
       headlineKey: const ValueKey('home-go-to'),
       scene: OnboardingScene.looking,
       enterFrom: notifier.signedInThisRun ? OnboardingScene.welcome : null,
-      underHeadline: GoToComputer(
-        account: notifier.currentUser?.email,
-        notYou: NotYouSignOut(notifier: notifier),
-        onSent: () => notifier.onboardingMeasurement.mark(
-          ProductFlow.computerWait,
-          OnboardingMark.linkShared,
+      underHeadline: FastMachineReads(
+        notifier: notifier,
+        child: GoToComputer(
+          account: notifier.currentUser?.email,
+          notYou: NotYouSignOut(notifier: notifier),
+          onSent: () => notifier.onboardingMeasurement.mark(
+            ProductFlow.computerWait,
+            OnboardingMark.linkShared,
+          ),
         ),
       ),
       status: const OnboardingStatus(OnboardingCopy.looking),

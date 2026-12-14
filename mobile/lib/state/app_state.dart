@@ -11485,9 +11485,29 @@ class AppNotifier extends ChangeNotifier {
   /// The beat a read whose fast beat is [fast] keeps now: [fast] in the window, then a minute — never
   /// faster than [fast].
   Duration _machineReadEvery(Duration fast) =>
-      _machineReadsFast != null || fast > machineReadsSlowInterval
+      _machineReadsFast != null ||
+          _fastReadHolds > 0 ||
+          fast > machineReadsSlowInterval
       ? fast
       : machineReadsSlowInterval;
+
+  /// Screens holding the fast beat ([holdFastMachineReads]).
+  int _fastReadHolds = 0;
+
+  /// The fast beat for as long as a screen is up, past [machineReadsFastFor]: onboarding's "go to
+  /// your computer", where installing Harness often takes longer and the person waits to see their
+  /// computer appear (`FastMachineReads`). Bounded by the screen; in a pocket the polls stop as
+  /// ever. The release moves nothing at once, as the window's end does not.
+  VoidCallback holdFastMachineReads() {
+    _fastReadHolds++;
+    _retuneMachineReads();
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      _fastReadHolds--;
+    };
+  }
 
   /// The fast beat, for [machineReadsFastFor] from now; a poll at the slow one is set to it at once.
   /// The window's end moves nothing: each poll takes the slow beat when it next sets itself again,

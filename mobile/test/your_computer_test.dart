@@ -249,8 +249,9 @@ void main() {
       final left = rig.api.machineFetches;
       await tester.pump(const Duration(minutes: 10));
       expect(rig.api.machineFetches - left, inInclusiveRange(10, 11));
+      // Into a pocket: the app's polls stop, so the test ends with none pending.
+      rig.app.handleAppPaused();
       await unmount(tester);
-      rig.app.dispose();
     },
   );
 

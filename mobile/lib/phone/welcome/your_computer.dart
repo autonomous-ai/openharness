@@ -41,7 +41,7 @@ import 'set_up_computer.dart' show StepsTimeline, goToSteps;
 /// ```
 ///
 /// At home this is what an account with no computer stands on (`agent_home.dart`, which builds it
-/// from [GoToComputer] on its own [OnboardingStage], with
+/// from [FastMachineReads] and [GoToComputer] on its own [OnboardingStage], with
 /// "Not you? Sign out" under the account). This page is the same
 /// step pushed from Computers ▸ Add computer, with back: a second computer is set up the way the
 /// first was (`docs/research/2026-10-11-phone-onboarding`, "More computers, more phones").
@@ -128,7 +128,10 @@ class _YourComputerPageState extends State<YourComputerPage>
       join: joined == null ? null : _moment.picture,
       leading: TtyBackButton(onPressed: _back),
       underHeadline: joined == null
-          ? GoToComputer(account: widget.notifier.currentUser?.email)
+          ? FastMachineReads(
+              notifier: widget.notifier,
+              child: GoToComputer(account: widget.notifier.currentUser?.email),
+            )
           : null,
       status: joined == null
           ? const OnboardingStatus(OnboardingCopy.looking)
@@ -141,8 +144,8 @@ class _YourComputerPageState extends State<YourComputerPage>
 /// What goes under "On your computer, go to": the link ([GoAddressButton]) and, under it, what to do
 /// there — as a timeline ([goToSteps]): download and install Harness, and sign in with this account.
 /// Signed in there with it, the computer joins the account, and the screen moves on by itself: the
-/// app reads the machine list while none is connected (`AppNotifier._deafPollIntervalNow`), and a
-/// machine already connected pushes the list. No Add Phone, nothing to scan.
+/// app reads the machine list while none is connected, 5 s apart while this is up ([FastMachineReads]),
+/// and a machine already connected pushes the list. No Add Phone, nothing to scan.
 class GoToComputer extends StatelessWidget {
   const GoToComputer({
     super.key,
@@ -407,4 +410,39 @@ class _GoAddressButtonState extends State<GoAddressButton> {
       ),
     );
   }
+}
+
+/// Holds the app's machine-list reads at their fast beat while [child] is up — the screen where a person
+/// waits for their computer to join ([AppNotifier.holdFastMachineReads]). It reads nothing itself.
+class FastMachineReads extends StatefulWidget {
+  const FastMachineReads({
+    super.key,
+    required this.notifier,
+    required this.child,
+  });
+
+  final AppNotifier notifier;
+  final Widget child;
+
+  @override
+  State<FastMachineReads> createState() => _FastMachineReadsState();
+}
+
+class _FastMachineReadsState extends State<FastMachineReads> {
+  late final VoidCallback _release;
+
+  @override
+  void initState() {
+    super.initState();
+    _release = widget.notifier.holdFastMachineReads();
+  }
+
+  @override
+  void dispose() {
+    _release();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
