@@ -10,14 +10,19 @@ import { join, posix, relative, sep } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
+import { DeviceLine } from '../cable/deviceLine.js'
 import { answerFailure, KIND_OF_CODE, SHARED_MACHINE_LINES } from '../services/sharedMachines.js'
 import { CORE_FILES, readPathList } from '../testing/coreGate.js'
+import { AccountLine } from './accountLine.js'
+import { BackendLine } from './backendLine.js'
+import { KnownLine } from './knownLine.js'
+import { LoginLine } from './loginCallback.js'
 import type { PortFailure } from './sharedMachinesPort.js'
 
 /** One source file: its path relative to cli/src, `/`-separated, and its text. */
 interface Source { path: string; text: string }
 
-type Rule = 'table' | 'port-failure'
+type Rule = 'table' | 'table-argument' | 'direct-known-line' | 'port-failure'
 
 /** A rule broken at `'<path>:<line>'`. */
 interface Finding { at: string; rule: Rule }
@@ -27,8 +32,13 @@ interface Walked { findings: Finding[]; knownLineClasses: string[]; construction
 /** What each real-tree failure prints. */
 const WHY: Record<Rule, string> = {
   table: 'A KnownLines table is words written here: string literals, or a spread of another table by name.',
+  'table-argument': 'Pass a KnownLines table by its name, or the function\'s own KnownLines parameter.',
+  'direct-known-line': 'A line is always an area\'s: make it through a KnownLine subclass.',
   'port-failure': 'PortFailure carries a status and a code, never words: its line is chosen by the code (services/sharedMachines.ts).',
 }
+
+/** Every known-line class: its prototype reaches KnownLine, and the walk finds no other. */
+const FOLDED = { KnownLine, DeviceLine, BackendLine, AccountLine, LoginLine }
 
 const SRC = join(__dirname, '..')
 
@@ -159,13 +169,56 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
   const isTableCast = (file: Parsed, node: ts.Node): boolean =>
     (ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isTypeAssertionExpression(node)) && isKnownLines(file, node.type)
 
+  /**
+   * The nearest binding of [id], up its scopes as architecture.spec.ts's `shadowed` walks them: a function-like's
+   * parameter, a name declared inside (`'local'`), or at the file's top its origin (null when the file binds none).
+   */
+  const bindingOf = (file: Parsed, id: ts.Identifier): { parameter: ts.ParameterDeclaration } | 'local' | Origin | null => {
+    const binds = (binding: ts.BindingName): boolean => (ts.isIdentifier(binding) ? binding.text === id.text
+      : binding.elements.some((element) => !ts.isOmittedExpression(element) && binds(element.name)))
+    const declares = (statements: ts.NodeArray<ts.Statement>): boolean => statements.some((statement) =>
+      (ts.isVariableStatement(statement) && statement.declarationList.declarations.some((declaration) => binds(declaration.name)))
+      || ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isEnumDeclaration(statement))
+        && statement.name?.text === id.text))
+    for (let scope = id.parent; scope; scope = scope.parent) {
+      if (ts.isSourceFile(scope)) return originOf(file, id)
+      if (ts.isFunctionLike(scope)) {
+        const parameter = scope.parameters.find((candidate) => binds(candidate.name))
+        if (parameter) return { parameter }
+      }
+      if ((ts.isBlock(scope) || ts.isModuleBlock(scope)) && declares(scope.statements)) return 'local'
+      if (ts.isCaseBlock(scope) && scope.clauses.some((clause) => declares(clause.statements))) return 'local'
+      if ((ts.isForStatement(scope) || ts.isForOfStatement(scope) || ts.isForInStatement(scope)) && scope.initializer
+        && ts.isVariableDeclarationList(scope.initializer) && scope.initializer.declarations.some((declaration) => binds(declaration.name))) return 'local'
+      if (ts.isCatchClause(scope) && scope.variableDeclaration && binds(scope.variableDeclaration.name)) return 'local'
+    }
+    return null
+  }
+  /** Where the callee or base class [node] is declared: a name by its nearest binding, `ns.Name` by its namespace. */
+  const resolve = (file: Parsed, node: ts.Expression): Origin | null => {
+    if (!ts.isIdentifier(node)) return originOf(file, node)
+    const binding = bindingOf(file, node)
+    return binding && binding !== 'local' && !('parameter' in binding) ? binding : null
+  }
+
+  /** Whether [callee] is lib/knownLine.ts's [name]: the file's top first, as walking the scopes of every call is slow. */
+  const isKnownCallee = (file: Parsed, callee: ts.Expression, name: string): boolean =>
+    isKnown(originOf(file, callee), name) && isKnown(resolve(file, callee), name)
+
   // Pass 1: every table site, and the top-level ones by origin. A parameter is never one: a function that takes a
-  // table is given one (the named residual, design).
+  // table is given one (the named residual, design). The classes with a base, and the calls that make a line, are kept
+  // for the passes after it.
   const sites: Array<{ file: Parsed; node: ts.Node; value: ts.Expression | undefined }> = []
   const tableSites = new Set<string>()
+  const classes: Array<{ file: Parsed; node: ts.ClassLikeDeclaration }> = []
+  const calls: Array<{ file: Parsed; node: ts.CallExpression | ts.NewExpression }> = []
   for (const file of files.values()) {
     const checked = new Set<ts.Node>()
     const visit = (node: ts.Node): void => {
+      if (ts.isClassLike(node) && node.heritageClauses) classes.push({ file, node })
+      else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.SuperKeyword
+        || isKnownCallee(file, node.expression, 'lineOf'))) calls.push({ file, node })
+      else if (ts.isNewExpression(node) && isKnownCallee(file, node.expression, 'KnownLine')) calls.push({ file, node })
       if (ts.isVariableDeclaration(node) || ts.isPropertyDeclaration(node)) {
         const { inner, casts } = node.initializer ? unwrap(node.initializer) : { inner: undefined, casts: [] }
         if (isKnownLines(file, node.type) || casts.some((cast) => isTableCast(file, cast))) {
@@ -197,7 +250,53 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
       : ts.isSpreadAssignment(member) && isTableName(file, member.expression))
   const findings: Finding[] = sites.filter(({ file, value }) => !isTable(file, value))
     .map(({ file, node }) => ({ at: lineAt(file, node), rule: 'table' }))
-  return { findings, knownLineClasses: [], constructions: {} }
+
+  // Pass 3: the known-line classes, each a class whose base is KnownLine or one found already, to a fixed point.
+  const knownKeys = new Set([`${KNOWN_LINE_MODULE}#KnownLine`])
+  const knownClasses = new Set<ts.ClassLikeDeclaration>()
+  const bases = classes.map(({ file, node }) => {
+    const base = node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression
+    const origin = base ? resolve(file, base) : null
+    return { file, node, base: origin && `${origin.module}#${origin.name}` }
+  })
+  for (let grew = true; grew;) {
+    grew = false
+    for (const { file, node, base } of bases) {
+      if (knownClasses.has(node) || !base || !knownKeys.has(base)) continue
+      knownClasses.add(node)
+      if (node.name && ts.isSourceFile(node.parent)) knownKeys.add(`${file.path}#${node.name.text}`)
+      grew = true
+    }
+  }
+
+  // Pass 4: a line's table argument is a table by name or the nearest function's own KnownLines parameter (a cast is
+  // not a table: it holds whatever it casts), and KnownLine is made only through a subclass's super.
+  const nearestFunction = (node: ts.Node): ts.Node | undefined => {
+    for (let up = node.parent; up; up = up.parent) if (ts.isFunctionLike(up)) return up
+    return undefined
+  }
+  const isTableArgument = (file: Parsed, call: ts.CallExpression | ts.NewExpression): boolean => {
+    let argument = call.arguments?.[0]
+    while (argument && ts.isParenthesizedExpression(argument)) argument = argument.expression
+    if (!argument || !ts.isIdentifier(argument)) return false
+    const binding = bindingOf(file, argument)
+    if (!binding || binding === 'local') return false
+    if ('parameter' in binding)
+      return binding.parameter.parent === nearestFunction(call) && isKnownLines(file, binding.parameter.type)
+    return tableSites.has(`${binding.module}#${binding.name}`)
+  }
+  const inKnownClass = (node: ts.Node): boolean => {
+    for (let up = node.parent; up; up = up.parent) if (ts.isClassLike(up)) return knownClasses.has(up)
+    return false
+  }
+  // [calls] holds each new KnownLine, each lineOf and each super: a super takes a table only in a known-line class.
+  for (const { file, node } of calls) {
+    if (ts.isNewExpression(node)) findings.push({ at: lineAt(file, node), rule: 'direct-known-line' })
+    const takesTable = node.expression.kind !== ts.SyntaxKind.SuperKeyword || inKnownClass(node)
+    if (takesTable && !isTableArgument(file, node)) findings.push({ at: lineAt(file, node), rule: 'table-argument' })
+  }
+  const knownLineClasses = [...knownClasses].map((node) => node.name?.text ?? '(anonymous)').sort()
+  return { findings, knownLineClasses, constructions: {} }
 }
 
 /** Every source file under cli/src but specs, tests, `testing/` and the core's files. */
@@ -299,4 +398,67 @@ describe('PortFailure in the known-line check (#5378)', () => {
         expect(Object.values(SHARED_MACHINE_LINES).map((line) => line.replace('{status}', String(status))), `${status} ${code}`).toContain(message)
       }
     })
+})
+
+describe('the known-line check: constructions and known-line classes (#5378)', () => {
+  const LINES: Source = { path: 'area/lines.ts', text: "import type { KnownLines } from '../lib/knownLine.js'\n"
+    + "export const T: KnownLines<'a'> = { a: 'A.' }\nexport const S = { a: 'S.' } satisfies KnownLines<'a'>" }
+  const KNOWN = "import { KnownLine, lineOf, type KnownLines } from '../lib/knownLine.js'\nimport { T, S, T as U } from './lines.js'\n"
+  /** The findings for one line of area/x.ts, which imports lib/knownLine.ts and area/lines.ts's two tables. */
+  const at = (line: string): Finding[] => walk([LINES, { path: 'area/x.ts', text: KNOWN + line }], []).findings
+
+  it.each([
+    ['an object literal', "lineOf({ a: 'A.' }, 'a')"],
+    ['an object literal in parentheses and cast', "lineOf(({ a: 'A.' }) as KnownLines<'a'>, 'a')"],
+    ['a spread object', "lineOf({ ...T }, 'a')"],
+    ['a plain Record by name', "const R: Record<'a', string> = { a: 'A.' }; lineOf(R, 'a')"],
+    ['a property access', "lineOf(AREA.lines, 'a')"],
+    ['a call', "lineOf(linesFor('a'), 'a')"],
+    ['a parameter that is not KnownLines', "function f(lines: Record<'a', string>) { return lineOf(lines, 'a') }"],
+    ['an outer function\'s KnownLines parameter', "function f(lines: KnownLines<'a'>) { return () => lineOf(lines, 'a') }"],
+    ['a local name over an imported table', "function f() { const T = { a: 'A.' }; return lineOf(T, 'a') }"],
+    ['a subclass\'s super with a call', "export class AreaLine extends KnownLine<'a'> { constructor() { super(linesFor(), 'a') } }"],
+  ])('a table argument that is not a table by name or the function\'s own KnownLines parameter fails: %s (#5378)', (_shape, line) => {
+    expect(at(line)).toEqual([{ at: 'area/x.ts:3', rule: 'table-argument' }])
+  })
+
+  it('a table and lineOf are found by where they are declared, not by their names (#5378)', () => {
+    // A Record that shares a table's name, in another file.
+    const y: Source = { path: 'other/y.ts', text: "import { lineOf } from '../lib/knownLine.js'\nconst T: Record<'a', string> = { a: 'A.' }\nlineOf(T, 'a')" }
+    expect(walk([LINES, y], []).findings).toEqual([{ at: 'other/y.ts:3', rule: 'table-argument' }])
+    // A Record cast to KnownLines: the cast is a table site holding a name (Task 1), and no table argument.
+    expect(at("const R: Record<'a', string> = { a: 'A.' }; lineOf(R as KnownLines<'a'>, 'a')").map(({ rule }) => rule).sort())
+      .toEqual(['table', 'table-argument'])
+    // cable/hosts/hcClient.ts's own lineOf, given an object.
+    expect(walk([{ path: 'cable/hc.ts', text: "const lineOf = (id: unknown, method: string, params: object) => ''\nlineOf(1, 'hello', { generation: 1 })" }], []).findings).toEqual([])
+  })
+
+  it.each([
+    ['an imported table', "lineOf(T, 'a')"],
+    ['an imported table under another name', "lineOf(U, 'a')"],
+    ['a satisfies-typed table', "lineOf(S, 'a')"],
+    ['a table of the same file', "const L: KnownLines<'a'> = { a: 'L.' }; lineOf(L, 'a')"],
+    ['the function\'s own KnownLines parameter', "function f(lines: KnownLines<'a'>) { return lineOf(lines, 'a') }"],
+    ['a defaulted KnownLines parameter (messages/sharedTabs.ts:165)', "const f = (lines: KnownLines<'a'> = T) => lineOf(lines, 'a')"],
+    ['a constructor\'s KnownLines parameter (lib/knownLine.ts:21)', "class Own extends Error { constructor(lines: KnownLines<'a'>) { super(lineOf(lines, 'a')) } }"],
+    ['a subclass\'s super with a table', "export class AreaLine extends KnownLine<'a'> { constructor() { super(T, 'a') } }"],
+  ])('a table argument passes: %s (#5378)', (_shape, line) => {
+    expect(at(line)).toEqual([])
+  })
+
+  it('a direct new KnownLine fails: a line is always an area\'s (#5378)', () => {
+    expect(at("throw new KnownLine(T, 'a')")).toEqual([{ at: 'area/x.ts:3', rule: 'direct-known-line' }])
+    expect(at("throw new KnownLine(AREA.lines, 'a')")).toContainEqual({ at: 'area/x.ts:3', rule: 'table-argument' })
+  })
+
+  it('every known-line class reaches KnownLine, and the walk finds none that FOLDED does not list (#5378)', () => {
+    for (const [name, known] of Object.entries(FOLDED)) expect(known === KnownLine || known.prototype instanceof KnownLine, name).toBe(true)
+    expect(realWalk().knownLineClasses).toEqual(Object.keys(FOLDED).filter((name) => name !== 'KnownLine').sort())
+    // A subclass of a subclass is found too.
+    const sources: Source[] = [
+      { path: 'cable/deviceLine.ts', text: "import { KnownLine } from '../lib/knownLine.js'\nexport class DeviceLine extends KnownLine<'a'> {}" },
+      { path: 'cable/tab.ts', text: "import { DeviceLine } from './deviceLine.js'\nexport class TabLine extends DeviceLine {}" },
+    ]
+    expect(walk(sources, []).knownLineClasses).toEqual(['DeviceLine', 'TabLine'])
+  })
 })
