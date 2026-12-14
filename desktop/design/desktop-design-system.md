@@ -355,10 +355,11 @@ is never in the saved layout or the desk.
   the bundled noVNC page in the native webview, which the person uses as the
   agent does. The window follows the panel: the panel asks the
   computer for its size when the screen opens and 300 ms after the panel last
-  changed size (at most the Device setting's screen). The window is never
-  narrower than 1024 pixels (`kBrowserWindowMinWidth`), or than the screen,
-  so a site never switches to its phone layout: in a narrower panel it keeps
-  the panel's shape at that width and is drawn scaled down to fit. From 1024
+  changed size (at most the Device setting's screen). The window is at least
+  1024 pixels wide (`kBrowserWindowMinWidth`), or the screen's width when
+  that is less; its height follows the panel's shape, at most the screen's.
+  So a site never switches to its phone layout: in a narrower panel the
+  window is drawn scaled down to fit. From 1024
   points up it is shown at 1:1; there, only a window that is not the panel's
   size (another Desktop's), or one the computer could not size, is scaled to
   fit. While it sets up, four lines in 13, `Podman
