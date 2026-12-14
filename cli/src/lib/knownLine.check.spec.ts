@@ -10,12 +10,14 @@ import { join, posix, relative, sep } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
+import { answerFailure, KIND_OF_CODE, SHARED_MACHINE_LINES } from '../services/sharedMachines.js'
 import { CORE_FILES, readPathList } from '../testing/coreGate.js'
+import type { PortFailure } from './sharedMachinesPort.js'
 
 /** One source file: its path relative to cli/src, `/`-separated, and its text. */
 interface Source { path: string; text: string }
 
-type Rule = 'table'
+type Rule = 'table' | 'port-failure'
 
 /** A rule broken at `'<path>:<line>'`. */
 interface Finding { at: string; rule: Rule }
@@ -25,6 +27,7 @@ interface Walked { findings: Finding[]; knownLineClasses: string[]; construction
 /** What each real-tree failure prints. */
 const WHY: Record<Rule, string> = {
   table: 'A KnownLines table is words written here: string literals, or a spread of another table by name.',
+  'port-failure': 'PortFailure carries a status and a code, never words: its line is chosen by the code (services/sharedMachines.ts).',
 }
 
 const SRC = join(__dirname, '..')
@@ -216,6 +219,30 @@ function realTree(): Source[] {
   return sources
 }
 
+/**
+ * PortFailure's shape in [text] (lib/sharedMachinesPort.ts, read only: a core file): exactly
+ * `{ failed: { status: number; code: string } }`, so no words ride along with a refusal (#5391 took its message away).
+ * One finding at the interface's line when it differs, at line 1 when there is none.
+ */
+function portFailureShape(path: string, text: string): Finding[] {
+  const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true)
+  const port = file.statements.find((statement): statement is ts.InterfaceDeclaration =>
+    ts.isInterfaceDeclaration(statement) && statement.name.text === 'PortFailure')
+  /** [members] are exactly [want]: each a plain property, by name, of the type [want] says. */
+  const exactly = (members: ts.NodeArray<ts.TypeElement>, want: Record<string, (type: ts.TypeNode) => boolean>): boolean =>
+    members.length === Object.keys(want).length && members.every((member) => ts.isPropertySignature(member)
+      && !member.questionToken && ts.isIdentifier(member.name) && Object.hasOwn(want, member.name.text)
+      && !!member.type && want[member.name.text]?.(member.type) === true)
+  const keyword = (kind: ts.SyntaxKind) => (type: ts.TypeNode): boolean => type.kind === kind
+  const ok = !!port && !port.heritageClauses && !port.typeParameters && exactly(port.members, {
+    failed: (type) => ts.isTypeLiteralNode(type)
+      && exactly(type.members, { status: keyword(ts.SyntaxKind.NumberKeyword), code: keyword(ts.SyntaxKind.StringKeyword) }),
+  })
+  if (ok) return []
+  const line = port ? file.getLineAndCharacterOfPosition(port.getStart(file)).line + 1 : 1
+  return [{ at: `${path}:${line}`, rule: 'port-failure' }]
+}
+
 let walked: Walked | undefined
 /** The real tree's walk, made once for every case that reads it. */
 function realWalk(): Walked {
@@ -250,4 +277,26 @@ describe('the known-line check (#5378)', () => {
     const { findings } = realWalk()
     expect(findings.map(({ at, rule }) => `${at}: ${WHY[rule]}`)).toEqual([])
   })
+})
+
+describe('PortFailure in the known-line check (#5378)', () => {
+  it('PortFailure carries a status and a code, nothing else (#5378)', () => {
+    const port = (body: string): Finding[] => portFailureShape('lib/sharedMachinesPort.ts', `\n${body}`)
+    expect(port('export interface PortFailure { failed: { status: number; code: string } }')).toEqual([])
+    // 4ff5b4a4c6's, before #5391 took its message away.
+    for (const body of ['export interface PortFailure { failed: { status: number; code: string; message: string } }',
+      'export interface PortFailure { failed: { status: number; code: string }; detail: string }',
+      'export interface PortFailure { failed: { status: number; code: unknown } }', 'export type Other = 1'])
+      expect(port(body), body).toEqual([{ at: `lib/sharedMachinesPort.ts:${body.startsWith('export interface') ? 2 : 1}`, rule: 'port-failure' }])
+    expect(portFailureShape('lib/sharedMachinesPort.ts', readFileSync(join(SRC, 'lib', 'sharedMachinesPort.ts'), 'utf8'))).toEqual([])
+  })
+
+  it.each([...Object.keys(KIND_OF_CODE), 'SOMETHING_NEW', 'OUTSIDE-WORDS-5378 <b>said</b>'])(
+    'a shared-machine refusal is told in a SHARED_MACHINE_LINES line, its status filled: %s (#5378)', (code) => {
+      for (const status of [400, 404, 409, 502, 504]) {
+        const failure: PortFailure = { failed: { status, code } }
+        const { message } = answerFailure(failure, () => {})
+        expect(Object.values(SHARED_MACHINE_LINES).map((line) => line.replace('{status}', String(status))), `${status} ${code}`).toContain(message)
+      }
+    })
 })
