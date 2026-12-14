@@ -976,6 +976,13 @@ class TerminalSession extends ChangeNotifier {
             takeover = true;
             unawaited(reopen(force: true));
           }
+        } else if (watching && takeover && !_openAskedTakeover) {
+          // A take raised after this open went out politely rode no open. Left standing, the next
+          // reopen nobody asked for — a dropped socket, a lease close, hours later — would spend
+          // it. Taken now instead, from a guest too: what raises it in place on a daemon that
+          // answers politely is a person's own take (`AppNotifier.selectAgent`). The forced open
+          // asks for the takeover, so a read-only answer to it does not come back here.
+          unawaited(reopen(force: true));
         }
         return true;
       case 'terminal_keyframe':
