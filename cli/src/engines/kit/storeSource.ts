@@ -6,10 +6,17 @@
  * The source rule is declared by the engine. Read through `lib/sqliteRead` like every other query against such a store: the engine
  * writes to it constantly, and the read's busy wait is bounded there so a contended lookup cannot park the daemon.
  */
+import { utf8Bytes } from '../../lib/sqlitePage.js'
 import { sqliteReadAll, type SqliteRow } from '../../lib/sqliteRead.js'
 import { stat } from 'node:fs/promises'
 
 export type StoreSessionSource = string | null | { unavailable: true; reason: 'missing' | 'transient' }
+
+/**
+ * A SQL expression for the byte length of the SQL given, as the reader at hand can size it (lib/sqlitePage.ts
+ * `utf8Bytes`). An engine's contract builds its SQL with one passed in: a contract is data and loads no reader.
+ */
+export type SqlBytes = (sql: string) => string
 
 /**
  * A source that names a routing label, not who created the session: the creator is in a second column, which
@@ -21,8 +28,8 @@ export interface StoreSurfaceRule {
   /** The creator's column. A store without it reads as before: the label is the row's source. */
   column: string
   /** The query for one id's row on a store that has `column`: both columns, the id as its one parameter. Built at each
-   *  read, as its SQL may depend on the reader (lib/sqlitePage.ts `utf8Bytes`). */
-  query: () => string
+   *  read, sizing values through [bytes]. */
+  query: (bytes: SqlBytes) => string
   /** A row when the store has `column`, none when it does not. No parameters. */
   probe: string
   /** Creator values that mean "not stamped yet": read as a row that is not there yet. */
@@ -33,7 +40,7 @@ export interface StoreSourceRule {
   /** The ids a pane's own session has. Any other (an editor's) reads as a pane's own: `''`. */
   id: RegExp
   /** The query for one id's row, with the id as its one parameter. Built at each read, as `surface.query`. */
-  query: () => string
+  query: (bytes: SqlBytes) => string
   /** The row's column that names its source. */
   column: string
   /** The sources of a pane's own session; any other is a delegated one's. */
@@ -46,7 +53,7 @@ export interface StoreSourceRule {
 
 /** The one-id query for a store with these (non-hidden) columns. */
 export function storeSourceQuery(rule: StoreSourceRule, columns: ReadonlySet<string>): string {
-  return rule.surface && columns.has(rule.surface.column) ? rule.surface.query() : rule.query()
+  return rule.surface && columns.has(rule.surface.column) ? rule.surface.query(utf8Bytes) : rule.query(utf8Bytes)
 }
 
 /**
@@ -77,7 +84,7 @@ export async function readStoreSessionSource(rule: StoreSourceRule, dbPath: stri
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : { unavailable: true, reason: 'transient' }
   }
   const read = (query: string, params: string[]) => sqliteReadAll(dbPath, query, params, { maxBuffer: rule.maxBuffer })
-  const result = await read(rule.query(), [sessionId])
+  const result = await read(rule.query(utf8Bytes), [sessionId])
   if (!result.ok) return { unavailable: true, reason: result.reason }
   if (result.rows.length === 0) return null
   const source = rowSessionSource(rule, result.rows[0] ?? {})
@@ -86,7 +93,7 @@ export async function readStoreSessionSource(rule: StoreSourceRule, dbPath: stri
   const probe = await read(rule.surface.probe, [])
   if (!probe.ok) return { unavailable: true, reason: probe.reason }
   if (probe.rows.length === 0) return source
-  const surfaced = await read(rule.surface.query(), [sessionId])
+  const surfaced = await read(rule.surface.query(utf8Bytes), [sessionId])
   if (!surfaced.ok) return { unavailable: true, reason: surfaced.reason }
   if (surfaced.rows.length === 0) return null
   const row = surfaced.rows[0] ?? {}

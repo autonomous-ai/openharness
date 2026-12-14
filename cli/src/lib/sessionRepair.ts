@@ -32,6 +32,7 @@ import { PI_HEADER, PI_SESSION_ID } from '../engines/pi/contract.js'
 import { transcriptOf, processSessionOf as nativeProcessSession } from '../engines/identities.js'
 import { COPILOT_CWD } from '../engines/copilot/contract.js'
 import { recordCwd } from '../engines/kit/sessionLocation.js'
+import { utf8Bytes } from './sqlitePage.js'
 import { sqliteReadAll, type SqliteParam } from './sqliteRead.js'
 import { sqlitePreflightMessage } from './sqliteAvailability.js'
 import { startMarkerMs } from './processProof.js'
@@ -532,9 +533,9 @@ export async function findLiveSession(
       // started_at has no guard: Hermes declares it REAL, whose affinity step loads the value before any guard
       // sees it, so the pool's value limit bounds it instead (#5291).
       const found = await readStorePool(HERMES_HOMES, env.HERMES_HOME, {
-        sql: columns => `SELECT ${hermesIdSql()} AS id, ${hermesSourceSql()} AS source, started_at, typeof(cwd) AS cwd_type,`
-          + (columns.has('created_source') ? ` ${hermesCreatedSourceSql()} AS created_source,` : '')
-          + ` ${hermesTextSql('cwd', 4096)} AS cwd`
+        sql: columns => `SELECT ${hermesIdSql(utf8Bytes)} AS id, ${hermesSourceSql(utf8Bytes)} AS source, started_at, typeof(cwd) AS cwd_type,`
+          + (columns.has('created_source') ? ` ${hermesCreatedSourceSql(utf8Bytes)} AS created_source,` : '')
+          + ` ${hermesTextSql('cwd', 4096, utf8Bytes)} AS cwd`
           + ' FROM sessions LIMIT 8193;',
         params: [], maxRows: 8192, maxBuffer: 40 * 1024 * 1024,
         columns: ['id', 'source', 'cwd', 'started_at'], knownHome: opts?.hermesHome,

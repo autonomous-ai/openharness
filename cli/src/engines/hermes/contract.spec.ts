@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { closeSqliteHandles, overrideBuiltinSqlite } from '../../lib/sqliteBuiltin.js'
+import { utf8Bytes } from '../../lib/sqlitePage.js'
 import { sqliteReadAll } from '../../lib/sqliteRead.js'
 import {
   HERMES_INTERFACE, HERMES_RECORD_SINCE, HERMES_SANDBOX_HOLD, HERMES_TERMINAL_RECORD, HERMES_TERMINAL_SAID, HERMES_VERSION,
@@ -61,8 +62,8 @@ describe('Hermes contract', () => {
     insert.run('e\0f', 'cli\0tool', 'tui\0x', '/w\0x')
     db.close()
     if (via === 'cli') overrideBuiltinSqlite(null)
-    const sql = `SELECT ${hermesIdSql()} AS id, ${hermesSourceSql()} AS source,`
-      + ` ${hermesCreatedSourceSql()} AS created_source, ${hermesTextSql('cwd', 4096)} AS cwd FROM t ORDER BY rowid`
+    const sql = `SELECT ${hermesIdSql(utf8Bytes)} AS id, ${hermesSourceSql(utf8Bytes)} AS source,`
+      + ` ${hermesCreatedSourceSql(utf8Bytes)} AS created_source, ${hermesTextSql('cwd', 4096, utf8Bytes)} AS cwd FROM t ORDER BY rowid`
     expect(sql.includes('octet_length')).toBe(via === 'builtin')
     const read = await sqliteReadAll(path, sql, [], { maxValueBytes: 8192 })
     const none = { id: null, source: null, created_source: null, cwd: null }

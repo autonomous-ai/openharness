@@ -553,11 +553,12 @@ const hasSqlite3 = (() => { try { execFileSync('sqlite3', ['-version'], { stdio:
   control.cli = true
   const { HERMES_SESSION_PANE, HERMES_SOURCE } = await import('../hermes/contract.js')
   const { storeSourceQuery } = await import('./storeSource.js')
+  const { utf8Bytes } = await import('../../lib/sqlitePage.js')
   expect(await find()).toEqual({ sessionId: id, hermesHome: home })
   const [hook] = await pool(declared, home, { sql: columns => storeSourceQuery(HERMES_SOURCE, columns), params: [id], maxRows: 1,
     maxBuffer: HERMES_SOURCE.maxBuffer, columns: ['id', 'source'], pointKey: 'id' })
   expect(hook.row).toEqual({ source: 'cli', created_source: '' })
-  const [pane] = await pool(declared, home, { sql: HERMES_SESSION_PANE.query, params: [HERMES_SESSION_PANE.key(id), id], maxRows: 1,
+  const [pane] = await pool(declared, home, { sql: () => HERMES_SESSION_PANE.query(utf8Bytes), params: [HERMES_SESSION_PANE.key(id), id], maxRows: 1,
     maxBuffer: HERMES_SESSION_PANE.maxBuffer, columns: ['id'], pointKey: 'id' })
   expect(pane.row).toEqual({ id, client_env: '{"TMUX_PANE":"%1"}' })
   expect(control.statements.filter(sql => sql.includes('octet_length'))).toEqual([])
@@ -568,7 +569,8 @@ it('requires an indexed point key for hook source lookups', async () => {
   const db = new Database(join(home, 'state.db'))
   db.exec('CREATE TABLE sessions (id TEXT, source TEXT)'); db.close()
   const { HERMES_SOURCE } = await import('../hermes/contract.js')
-  await held(pool(declared, home, { sql: HERMES_SOURCE.query, params: [id], maxRows: 1, maxBuffer: 4096,
+  const { storeSourceQuery } = await import('./storeSource.js')
+  await held(pool(declared, home, { sql: columns => storeSourceQuery(HERMES_SOURCE, columns), params: [id], maxRows: 1, maxBuffer: 4096,
     columns: ['id', 'source'], pointKey: 'id' }))
   expect(control.queries).toEqual([])
 })
