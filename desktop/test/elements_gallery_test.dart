@@ -120,6 +120,24 @@ void main() {
     );
   }
 
+  // A picture still decoding when a section's image is taken is missing from
+  // it, as a List row's engine mark once was on a busy runner (#5373).
+  testWidgets('a picture that decodes late is drawn in the first frame', (
+    tester,
+  ) async {
+    final bundle = _LateIcons();
+    await _decodePictures(tester, bundle);
+    await tester.pumpWidget(
+      DefaultAssetBundle(
+        bundle: bundle,
+        child: const Center(
+          child: Image(image: AssetImage('assets/engine-icons/codex.png')),
+        ),
+      ),
+    );
+    expect(tester.widget<RawImage>(find.byType(RawImage)).image, isNotNull);
+  });
+
   // A renamed or removed section would leave its old images behind, compared by nothing.
   testWidgets('the images are exactly the sections\' images', (tester) async {
     final end = await _show(tester, Brightness.light);
@@ -135,6 +153,54 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await end();
   });
+}
+
+/// Decodes the pictures the gallery draws from [bundle] in real time, before
+/// its first frame, so each is in the image cache when a widget asks for it. A
+/// decode begun in the test's fake time can still be on its way when a
+/// section's image is taken, and the image would miss its picture.
+Future<void> _decodePictures(WidgetTester tester, AssetBundle bundle) async {
+  await tester.runAsync(
+    () => Future.wait([
+      for (final picture in [
+        // The device cards' photographs.
+        'assets/devices/harness-front.webp',
+        'assets/devices/harness-square.png',
+      ])
+        _decoded(AssetImage(picture), bundle),
+    ]),
+  );
+}
+
+/// Completes once [image] is decoded from [bundle], as a widget at one device
+/// pixel per point would ask for it; the image cache keeps it.
+Future<void> _decoded(ImageProvider image, AssetBundle bundle) {
+  final done = Completer<void>();
+  final stream = image.resolve(
+    ImageConfiguration(bundle: bundle, devicePixelRatio: 1),
+  );
+  late final ImageStreamListener listener;
+  listener = ImageStreamListener(
+    (_, _) {
+      stream.removeListener(listener);
+      done.complete();
+    },
+    onError: (error, stack) {
+      stream.removeListener(listener);
+      done.completeError(error, stack);
+    },
+  );
+  stream.addListener(listener);
+  return done.future;
+}
+
+/// Hands an engine mark's bytes over a turn of the real event loop late, as a
+/// busy computer does.
+class _LateIcons extends CachingAssetBundle {
+  @override
+  Future<ByteData> load(String key) => key.startsWith('assets/engine-icons/')
+      ? rootBundle.load(key).then((b) => Zone.root.run(() => Future(() => b)))
+      : rootBundle.load(key);
 }
 
 /// The gallery's sections on screen, in order.
@@ -263,6 +329,7 @@ Future<Future<void> Function()> _show(
     _listBrowserApp((width: 1920, height: 1080)),
   ];
   tester.view.devicePixelRatio = 1;
+  await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
   tester.view.physicalSize = const Size(760, 8700);
   addTearDown(tester.view.reset);
@@ -287,17 +354,6 @@ Future<Future<void> Function()> _show(
       ),
     ),
   );
-  // The device cards' photographs, decoded before the image is taken.
-  await tester.runAsync(() async {
-    final context = tester.element(find.byType(_Gallery));
-    await Future.wait([
-      for (final image in [
-        'assets/devices/harness-front.webp',
-        'assets/devices/harness-square.png',
-      ])
-        precacheImage(AssetImage(image), context),
-    ]);
-  });
   await tester.pump();
   await tester.pump();
   // The pane area's scrollbar thumbs fade in once their area overflows;
