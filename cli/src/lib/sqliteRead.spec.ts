@@ -208,6 +208,14 @@ withCli('sqliteReadAll', () => {
         expect((limited as { error: Error }).error.message).toMatch(/string or blob too big/)
       })
 
+      // The pool takes its ceiling from sqliteValueLimit, and the value-limit specs run on its answer (#5328): a no
+      // where reads refuse would keep the shipped Node's pools at 64 MiB and skip those specs, unseen.
+      it('refuses a value past the read\'s value limit exactly where sqliteValueLimit says one is enforced', async () => {
+        run(db, "INSERT INTO message VALUES ('m6','ses_big',6,printf('%.*c',16384,'x'));")
+        const limited = await sqliteReadAll(db, 'SELECT data FROM message WHERE id = ?;', ['m6'], { maxValueBytes: 8192 })
+        expect(limited.ok).toBe(!sqliteValueLimit())
+      })
+
       // A fresh handle parses the store's schema as it prepares its first statement: a CREATE longer than the read's
       // value limit (an FTS table, a long trigger) must not fail that parse (#5291).
       it('reads a store whose schema is longer than the value limit, on a handle it opens', async () => {
