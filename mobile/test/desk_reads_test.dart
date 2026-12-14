@@ -1,6 +1,7 @@
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/desk_sync.dart';
 
 import 'viewer_app_fixture.dart';
@@ -62,6 +63,24 @@ void main() {
       connect(async, rig, 'm');
       connect(async, rig, 'n');
       expect(rig.api.deskReads, 2);
+    });
+  });
+
+  test('a machine that connects while the other is connected but silent reads '
+      'the desk: a half-open socket carries no pushes', () {
+    fakeAsync((async) {
+      final rig = phone(async, machines: ['m', 'n']);
+      connect(async, rig, 'm');
+      expect(rig.api.deskReads, 2);
+
+      // m's socket still says connected, but the relay has carried nothing from it for the
+      // silence watch's window.
+      rig.conn('m').heardOverRelay = async
+          .getClock(epoch)
+          .now()
+          .subtract(AppNotifier.silenceBeforeProbe);
+      connect(async, rig, 'n');
+      expect(rig.api.deskReads, 3);
     });
   });
 
