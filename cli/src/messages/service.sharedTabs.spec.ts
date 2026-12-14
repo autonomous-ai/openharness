@@ -1622,6 +1622,26 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     t.service.stop()
   }))
 
+  it('a message 7 days old on Bob\'s older computer says it waits there, and never asks this account to update it', () => ticking(async (tick, clock) => {
+    // A week goes by on the clock the service reads, without the week's ticks.
+    let later = 0
+    const t = memberOfTheirs({ now: () => clock() + later })
+    t.service.start()
+    await t.settle()
+    const bob = await bobConnects(t)
+    const sending = t.ask({ action: 'send', pane: '%1', to: 'api', text: 'tell me when' })
+    // Bob's Harness is from before the push: its answers lack `pushes`.
+    await bob.answer('deliver', (r) => ({ statuses: [{ messageId: (r.message as { id: string }).id, agentId: 'b0b00001', state: 'queued', reason: 'its harness is stopped' }] }))
+    await sending
+    later = LIMITS.expiry
+    await tick()
+    await bob.answer('status', (r) => ({ statuses: (r.ids as string[]).map((messageId) => ({ messageId, agentId: 'b0b00001', state: 'queued', reason: 'its harness is stopped' })) }))
+    // Bob's computer is his to update, not this account's (the leader, Q5).
+    await vi.waitFor(async () => expect(await statusesOf(t)).toEqual([expect.objectContaining({ machineId: 'mb', state: 'queued',
+      reason: 'Waiting on Bob\'s computer; its Harness is too old to end this message.' })]))
+    t.service.stop()
+  }))
+
   it('takes Bob\'s pushed status for its message to his harness, cleaned, and nothing else', async () => {
     const t = memberOfTheirs()
     t.service.start()
