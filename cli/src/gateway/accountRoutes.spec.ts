@@ -230,7 +230,7 @@ describe('a backend refusal, said by its status (#5366)', () => {
     ['AUTH_UNAVAILABLE', 502, 'Could not reach Harness. Check the connection and try again.'],
     ['ACCOUNT_CHANGED', 409, 'The account changed. Refresh and try again.'],
     ['NOT_SIGNED_IN', 401, 'Not signed in. Sign in again with harness login.'],
-    ['BACKEND_BAD_RESPONSE', 502, 'Harness sent an answer it could not read. Try again shortly.'],
+    ['BACKEND_BAD_RESPONSE', 502, 'Couldn\'t read Harness\'s answer. Try again shortly.'],
   ])('says the daemon\'s own failure by its own line, not as an answer (#5366): %s', async (code, status, line) => {
     const { routes, lines } = refusing(status, { success: false, error: { code, message: OUTSIDE } })
     const answer = await routes('GET', '/api/desk')

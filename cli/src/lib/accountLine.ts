@@ -40,7 +40,7 @@ export const ACCOUNT_LINES: KnownLines<AccountLineKind> = {
   // for its token; no sign-in to call with; the backend's answer did not parse.
   ACCOUNT_CHANGED: 'The account changed. Refresh and try again.',
   NOT_SIGNED_IN: 'Not signed in. Sign in again with harness login.',
-  BACKEND_BAD_RESPONSE: 'Harness sent an answer it could not read. Try again shortly.',
+  BACKEND_BAD_RESPONSE: 'Couldn\'t read Harness\'s answer. Try again shortly.',
 }
 
 /** The daemon's own codes for a call the backend never answered (gateway/accountHttp.ts): the sign-in not renewed, no
