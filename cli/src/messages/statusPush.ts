@@ -21,6 +21,7 @@ export type PushResult = 'sent' | 'refused' | 'failed' | 'later'
 export class StatusPush {
   /** Per sender machine, the latest status of each (messageId, agentId): bounded by this machine's deliveries. */
   private waiting = new Map<string, Map<string, DeliveryStatus>>()
+  /** When each machine refused a push: each flush forgets those whose PUSH_REFUSED_MS is over. */
   private refusedAt = new Map<string, number>()
   /** The machines a push is under way to: what changes for one meanwhile waits for it, so a later status never lands
    *  before an earlier one, an older queued reason last (final review). Bounded as `waiting` is. */
@@ -76,6 +77,7 @@ export class StatusPush {
 
   private flush(): void {
     this.timer = undefined
+    for (const machineId of this.refusedAt.keys()) this.refusing(machineId)
     for (const [machineId, statuses] of this.waiting) {
       if (this.sending.has(machineId)) continue
       this.waiting.delete(machineId)
