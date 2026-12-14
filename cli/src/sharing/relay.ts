@@ -174,11 +174,12 @@ export class HarnessShareRelay {
               for (const requestId of taking) viewOnly(requestId)
             } else if (frame.type === 'observer_closed') {
               failed()
+              // A retry is the owner's machine away for now, before admission as after it; one code for the
+              // rejection and the window (#5366).
               const retry = frame.payload?.retry === true
-              if (retry) onClosed(1012, 'OWNER_OFFLINE')
-              else onClosed(4403, frame.payload?.reason === OWNER_ACCESS_REMOVED ? 'ACCESS_REMOVED' : 'SHARING_ENDED')
-              // A retry is the owner's machine away for now, before admission as after it (#5366).
-              if (!settled) { clearTimeout(timeout); reject(new Error(retry ? 'OWNER_OFFLINE' : 'SHARING_ENDED')) }
+              const code = retry ? 'OWNER_OFFLINE' : frame.payload?.reason === OWNER_ACCESS_REMOVED ? 'ACCESS_REMOVED' : 'SHARING_ENDED'
+              onClosed(retry ? 1012 : 4403, code)
+              if (!settled) { clearTimeout(timeout); reject(new Error(code)) }
               detach()
             } else if (frame.type === 'observer_frame' && cipher) {
               const clear = cipher.open(frame.payload)
