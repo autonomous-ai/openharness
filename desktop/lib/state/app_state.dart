@@ -1146,9 +1146,24 @@ class AppNotifier extends ChangeNotifier {
         );
   }
 
-  void _warmPreviews(MachineState machine) => sessionPreviews.warm(
-    machine.agents.map((agent) => previewKey(machine.machine.machineId, agent)),
-  );
+  /// Asks for the agents whose recent turns may have changed: a preview not
+  /// read yet, a changed last activity, or a turn that ended. Any other field
+  /// (tokens, git, title, the activity lease) asks for none (#5296).
+  void _warmPreviews(
+    MachineState machine,
+    Iterable<Agent> agents,
+    Agent? Function(Agent agent) previous,
+  ) {
+    final machineId = machine.machine.machineId;
+    sessionPreviews.warm([
+      for (final agent in agents)
+        if (sessionPreviews.read(previewKey(machineId, agent)) == null ||
+            previous(agent)?.lastActivityAt != agent.lastActivityAt ||
+            (previous(agent)?.activity?.state == 'working' &&
+                agent.activity?.state != 'working'))
+          previewKey(machineId, agent),
+    ]);
+  }
 
   final Map<String, Timer> _offlineRetryTimers = {};
   final Map<TerminalPane, Timer> _paneRetryTimers = {};
@@ -13258,7 +13273,7 @@ class AppNotifier extends ChangeNotifier {
         _markAgentProcessing(machine, agentId);
       }
     }
-    _warmPreviews(machine);
+    _warmPreviews(machine, agents, (agent) => previous[agent.id]);
     for (final agent in agents) {
       _syncViewerPane(machine, agent);
     }
@@ -13326,7 +13341,7 @@ class AppNotifier extends ChangeNotifier {
       agent.id,
       agent.sessionId,
     );
-    sessionPreviews.warm([previewKey(machine.machine.machineId, agent)]);
+    _warmPreviews(machine, [agent], (_) => previous);
     machine.sessionAgentIds.removeWhere((_, id) => id == agent.id);
     final sessionId = agent.sessionId;
     if (sessionId != null) {
