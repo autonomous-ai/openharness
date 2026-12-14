@@ -131,8 +131,11 @@ const asked = () => fake.calls().map(call => call.args.join(' ')).filter(line =>
  * every call 400 ms slower (a loaded machine) the slowest case took 13.9 s. 60 s checks nothing tighter: no case times a wait. */
 const eventually = (check: () => void) => vi.waitFor(check, { timeout: 60_000 })
 
-async function ready(port: Port, agentId: string) {
-  await eventually(() => expect(port!.published(agentId)).toEqual({ state: 'ready' }))
+/** The default screen, portrait: the frame's `browser` carries it until another is saved. */
+const PORTRAIT = { width: 1080, height: 1920 }
+
+async function ready(port: Port, agentId: string, screen = PORTRAIT) {
+  await eventually(() => expect(port!.published(agentId)).toEqual({ state: 'ready', screen }))
 }
 
 /** The fake podman, with its event stream watched: that child reads stdin to its end, so the fake never logs it. */
@@ -376,7 +379,7 @@ describe('the agent browser service', () => {
     fake.reply('info --format json', { stdout: JSON.stringify({ version: { Version: '4.3.0' }, host: { memTotal: 8 * GiB } }) })
     const old = start(fakeCore({ dataDir: mkdtempSync(join(dataDir, 'old-')), clients: v.core.clients }))
     old.port.running(session('a2'))
-    await eventually(() => expect(old.port.published('a2')).toEqual({ state: 'failed', error: 'podman_old', platform: 'linux' }))
+    await eventually(() => expect(old.port.published('a2')).toEqual({ state: 'failed', error: 'podman_old', platform: 'linux', screen: PORTRAIT }))
     expect(v.open(old.port, 'a2')).toBe('NOT_READY')
   })
 
@@ -457,13 +460,13 @@ describe('the agent browser service', () => {
     await eventually(() => expect(v.pipes[0]!.stdin.writableEnded).toBe(true))
   })
 
-  it('publishes Browser state through the shared service API', async () => {
+  it('publishes Browser state, with its screen, through the shared service API', async () => {
     const row = session('a1')
     const { port, core } = start(fakeCore({ dataDir }))
     port.running(row)
     await ready(port, 'a1')
-    expect(core.agents.publishFrame).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', frameEpoch: expect.any(String) }), { browser: { state: 'starting' } })
-    expect(core.agents.publishFrame).toHaveBeenLastCalledWith(expect.objectContaining({ agentId: 'a1' }), { browser: { state: 'ready' } })
+    expect(core.agents.publishFrame).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', frameEpoch: expect.any(String) }), { browser: { state: 'starting', screen: PORTRAIT } })
+    expect(core.agents.publishFrame).toHaveBeenLastCalledWith(expect.objectContaining({ agentId: 'a1' }), { browser: { state: 'ready', screen: PORTRAIT } })
     expect(core.agents.sync).not.toHaveBeenCalled()
   })
 
@@ -489,9 +492,9 @@ describe('the agent browser service', () => {
         podman: missing, setup: { which, run, interactive: () => interactive },
       })
       port.running(session('a1'))
-      await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_podman', platform: 'linux' }))
+      await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_podman', platform: 'linux', screen: PORTRAIT }))
       expect(await requests.agent_browser_setup!({}, LOCAL)).toEqual({ ok: true })
-      await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error, platform: 'linux' }))
+      await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error, platform: 'linux', screen: PORTRAIT }))
       const installs = run.mock.calls.length
       // Start of a failed browser is its Retry, with the same rule.
       for (const type of ['agent_browser_retry', 'agent_browser_start']) {
@@ -500,7 +503,7 @@ describe('the agent browser service', () => {
         }
       }
       // The refusal is decided before anything runs: setup was not asked again.
-      expect(port.published('a1')).toEqual({ state: 'failed', error, platform: 'linux' })
+      expect(port.published('a1')).toEqual({ state: 'failed', error, platform: 'linux', screen: PORTRAIT })
       expect(run).toHaveBeenCalledTimes(installs)
       expect(await requests.agent_browser_retry!({ agentId: 'a1' }, LOCAL)).toEqual({ ok: true })
       if (interactive) await eventually(() => expect(run).toHaveBeenCalledTimes(installs + 1))
@@ -590,7 +593,7 @@ describe('the agent browser service', () => {
     expect(await requests.agent_browser_retry!({ agentId: 'a1' }, OTHER_DESKTOP)).toEqual({ ok: true })
   })
 
-  it('settings never returns the password, and the agent frame never carries settings', async () => {
+  it('settings never returns the password, and the agent frame carries no setting but its screen', async () => {
     const proxy = { scheme: 'socks5' as const, host: 'proxy.example', port: 1080, username: 'kim', password: 'pw-secret' }
     saveState({ a1: { ...defaultSettings(HOST), proxy } })
     // Its exit zone cannot be looked up here: the machine's zone is used.
@@ -601,9 +604,18 @@ describe('the agent browser service', () => {
     expect(read).toEqual({ ...defaultSettings(HOST), proxy: { scheme: 'socks5', host: 'proxy.example', port: 1080, username: 'kim', passwordSet: true } })
     expect(JSON.stringify(read)).not.toContain('pw-secret')
     expect(JSON.stringify(port.published('a1'))).not.toContain('proxy')
+    expect(port.published('a1')).toEqual({ state: 'ready', screen: PORTRAIT })
     // The password goes to Podman on stdin only, never in an argument.
     expect(fake.calls().find(call => call.args[0] === 'secret' && call.args[1] === 'create')!.stdin).toContain('pw-secret')
     expect(fake.calls().some(call => call.args.join(' ').includes('pw-secret'))).toBe(false)
+  })
+
+  it('a screen saved in the settings is in the frame once the browser is back', async () => {
+    const { port, requests } = start()
+    port.running(session('a1'))
+    await ready(port, 'a1')
+    await requests.agent_browser_settings_save!({ agentId: 'a1', settings: { ...defaultSettings(HOST), screen: '1366x768' } }, LOCAL)
+    await eventually(() => expect(port.published('a1')).toEqual({ state: 'ready', screen: { width: 1366, height: 768 } }))
   })
 
   it('settings_save stores what it was given, keeps a password it was not sent, and answers it as read', async () => {
@@ -720,7 +732,7 @@ describe('the agent browser service', () => {
     fake.reply('info --format json', { stdout: JSON.stringify({ version: { Version: '4.3.0' }, host: { memTotal: 8 * GiB } }) })
     const { port, requests } = start(fakeCore({ dataDir, agents: { ofPane: async () => ({ agentId: 'a1', guest: false }) } }))
     port.running(session('a1'))
-    await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'podman_old', platform: 'linux' }))
+    await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'podman_old', platform: 'linux', screen: PORTRAIT }))
     expect(await requests.agent_browser_state!({ pane: '%7' }, LOCAL)).toMatchObject({ agentId: 'a1', state: 'failed', error: 'podman_old' })
   })
 
@@ -812,7 +824,7 @@ describe('the agent browser service', () => {
     port.running(session('a1'))
     await ready(port, 'a1')
     hub.stopped('a1')
-    expect(port.published('a1')).toEqual({ state: 'ready' })
+    expect(port.published('a1')).toEqual({ state: 'ready', screen: PORTRAIT })
   })
 
   it('a Stop when nothing was ever turned on answers ok', async () => {
@@ -828,7 +840,7 @@ describe('the agent browser service', () => {
     const { port, requests } = start(fakeCore({ dataDir, agents: { ofPane: async () => ({ agentId: 'a1', guest: false }) } }), { podman: broken })
     await expect(requests.agent_browser_available!({}, LOCAL)).rejects.toThrow('a bug')
     port.running(session('a1'))
-    await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'podman_down', platform: 'linux' }))
+    await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'podman_down', platform: 'linux', screen: PORTRAIT }))
     await expect(requests.agent_browser_state!({ pane: '%7' }, LOCAL)).rejects.toThrow('a bug')
   })
 
@@ -873,7 +885,7 @@ describe('the agent browser service', () => {
     const missing = createPodman({ resolve: async () => null, exists: () => false, platform: 'linux' })
     const { port, requests } = start(fakeCore({ dataDir, agents: { ofPane: async () => ({ agentId: 'a1', guest: false }) } }), { podman: missing })
     port.running(session('a1'))
-    await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_podman', platform: 'linux' }))
+    await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_podman', platform: 'linux', screen: PORTRAIT }))
     expect(await requests.agent_browser_state!({ pane: '%7' }, LOCAL)).toEqual({ agentId: 'a1', state: 'failed', error: 'needs_setup', podman: '', human: 'normal' })
   })
 
@@ -1006,7 +1018,7 @@ describe('the person\'s Start and Stop', () => {
     fake.reply('ps', { stdout: JSON.stringify([{ Names: ['harness-browser-other'], Labels: { 'harness.agent': 'other', 'harness.daemon': daemonIdOf(dataDir) }, State: 'running' }]) })
     const sw = startSwitching()
     await sw.requests.agent_browser_start!({ agentId: 'a1' }, LOCAL)
-    await eventually(() => expect(sw.port.published('a1')).toEqual({ state: 'failed', error: 'browser_limit', platform: 'linux' }))
+    await eventually(() => expect(sw.port.published('a1')).toEqual({ state: 'failed', error: 'browser_limit', platform: 'linux', screen: PORTRAIT }))
     fake.reply('ps', { stdout: '[]' })
     expect(await sw.requests.agent_browser_start!({ agentId: 'a1' }, OTHER_DESKTOP)).toEqual({ ok: true })
     await ready(sw.port, 'a1')
@@ -1069,12 +1081,12 @@ describe('the person\'s Start and Stop', () => {
     vi.mocked(core.agents.publishFrame!).mockClear()
     oldReady(true)
     await eventually(() => expect(checked).toHaveBeenCalledTimes(2))
-    expect(core.agents.publishFrame).not.toHaveBeenCalledWith(next, { browser: { state: 'ready' } })
+    expect(core.agents.publishFrame).not.toHaveBeenCalledWith(next, { browser: { state: 'ready', screen: PORTRAIT } })
     nextReady(true)
     await ready(sw.port, 'a1')
-    expect(core.agents.publishFrame).toHaveBeenLastCalledWith(next, { browser: { state: 'ready' } })
+    expect(core.agents.publishFrame).toHaveBeenLastCalledWith(next, { browser: { state: 'ready', screen: PORTRAIT } })
     heard({ kind: 'running', session: next })
-    expect(core.agents.publishFrame).toHaveBeenLastCalledWith(next, { browser: { state: 'ready' } })
+    expect(core.agents.publishFrame).toHaveBeenLastCalledWith(next, { browser: { state: 'ready', screen: PORTRAIT } })
   })
 
   it('stop while it starts ends the start without a container; start right after stop waits for it', async () => {
@@ -1212,7 +1224,7 @@ describe('the person\'s Start and Stop', () => {
     const before = readFileSync(join(dataDir, 'agent-browser.json'), 'utf8')
     for (const agentId of ['nobody', 'x\ny']) expect(await sw.requests.agent_browser_stop!({ agentId }, LOCAL)).toEqual({ ok: true })
     expect(readFileSync(join(dataDir, 'agent-browser.json'), 'utf8')).toBe(before)
-    expect(sw.port.published('a1')).toEqual({ state: 'ready' })
+    expect(sw.port.published('a1')).toEqual({ state: 'ready', screen: PORTRAIT })
   })
 
   // It may hold the agent: its Stop is tried, and that it was not kept is said, never taken for an id it does not hold.
@@ -1596,7 +1608,7 @@ describe('the agent\'s commands', () => {
   it('starting, setting up and each failed state answer by name, with the step or what the fix needs, and run no tool', async () => {
     const c = await commands()
     await c.requests.agent_browser_start!({ agentId: 'a2' }, LOCAL)
-    await eventually(() => expect(c.port.published('a2')).toEqual({ state: 'starting' }))
+    await eventually(() => expect(c.port.published('a2')).toEqual({ state: 'starting', screen: PORTRAIT }))
     expect(await c.run('snapshot', {}, { pane: '%8' })).toEqual({ error: 'NOT_READY', state: 'starting' })
     expect(c.tools).toEqual([])
 
@@ -1610,10 +1622,10 @@ describe('the agent\'s commands', () => {
     })
     const runThere = (requests: ServiceRequests) => requests.agent_browser_run!({ pane: '%7', ancestors: ANCESTORS, command: 'snapshot', args: {} }, LOCAL)
     unset.port.running(session('a1'))
-    await eventually(() => expect(unset.port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_podman', platform: 'linux' }))
+    await eventually(() => expect(unset.port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_podman', platform: 'linux', screen: PORTRAIT }))
     expect(await runThere(unset.requests)).toEqual({ error: 'NOT_READY', state: 'needs_setup', cause: 'no_podman' })
     await unset.requests.agent_browser_setup!({}, LOCAL)
-    await eventually(() => expect(unset.port.published('a1')).toEqual({ state: 'setup', step: 'installing' }))
+    await eventually(() => expect(unset.port.published('a1')).toEqual({ state: 'setup', step: 'installing', screen: PORTRAIT }))
     expect(await runThere(unset.requests)).toEqual({ error: 'NOT_READY', state: 'setup', step: 'installing' })
     expect(spawn.mock.calls.filter(([args]) => args[0] === 'exec')).toEqual([])
 
@@ -1622,7 +1634,7 @@ describe('the agent\'s commands', () => {
     const old = podmanWithTools()
     const failed = start(fakeCore({ dataDir: mkdtempSync(join(dataDir, 'old-')), agents: { ofPane } }), { podman: old.podman })
     failed.port.running(session('a1'))
-    await eventually(() => expect(failed.port.published('a1')).toEqual({ state: 'failed', error: 'podman_old', platform: 'linux' }))
+    await eventually(() => expect(failed.port.published('a1')).toEqual({ state: 'failed', error: 'podman_old', platform: 'linux', screen: PORTRAIT }))
     expect(await runThere(failed.requests)).toEqual({ error: 'NOT_READY', state: 'podman_old' })
     expect(old.tools).toEqual([])
     expect(asked().filter(call => call.includes('browser-tools.mjs'))).toEqual([])
@@ -1653,7 +1665,7 @@ describe('the agent\'s commands', () => {
     expect(c.tools[1]!.stdin.writableEnded).toBe(false)
     await c.requests.agent_browser_settings_save!({ agentId: 'a1', settings: { ...defaultSettings(HOST), screen: '1366x768' } }, LOCAL)
     await eventually(() => expect(c.tools[1]!.stdin.writableEnded).toBe(true))
-    await ready(c.port, 'a1')
+    await ready(c.port, 'a1', { width: 1366, height: 768 })
     const fifth = c.run('snapshot')
     await c.line(1, 2)
     c.tools[2]!.answer(page('five'))
@@ -1846,7 +1858,7 @@ describe('the agent\'s own start and stop', () => {
     expect(asked()).not.toContain('rm --force --time 10 harness-browser-a1')
     expect(asked().filter(call => call.startsWith('volume rm'))).toEqual([])
     expect(Object.keys(savedState().browsers).sort()).toEqual(['a1', 'a2'])
-    expect(c.port.published('a1')).toEqual({ state: 'ready' })
+    expect(c.port.published('a1')).toEqual({ state: 'ready', screen: PORTRAIT })
     // Off already: done, and nothing more is asked or counted.
     const before = asked().length
     expect(await c.run('stop', {}, { pane: '%8' })).toEqual({ ok: true })
@@ -1906,13 +1918,13 @@ describe('the agent\'s own start and stop', () => {
     const c = await commands()
     const fromA2 = (command: string) => c.requests.agent_browser_run!({ pane: '%8', ancestors: ANCESTORS, command, args: { agentId: 'a1' }, agentId: 'a1' }, LOCAL)
     expect(await fromA2('stop')).toEqual({ ok: true })
-    expect(c.port.published('a1')).toEqual({ state: 'ready' })
+    expect(c.port.published('a1')).toEqual({ state: 'ready', screen: PORTRAIT })
     expect(turnedOn()).toEqual({ a1: true })
     expect(await fromA2('snapshot')).toEqual({ error: 'NOT_READY', state: 'starting' })
     expect(turnedOn()).toEqual({ a1: true, a2: true })
     await ready(c.port, 'a2')
     expect(asked()).not.toContain('rm --force --time 10 harness-browser-a1')
-    expect(c.port.published('a1')).toEqual({ state: 'ready' })
+    expect(c.port.published('a1')).toEqual({ state: 'ready', screen: PORTRAIT })
     expect(c.tools).toEqual([])
   })
 
@@ -2077,7 +2089,7 @@ describe('the agent\'s command and Podman\'s measure', () => {
     s.where.interactive = state === 'podman_install_failed'
     expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'needs_setup', cause: 'no_podman' })
     expect(await s.requests.agent_browser_setup!({}, LOCAL)).toEqual({ ok: true })
-    await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'failed', error: state, platform: 'darwin' }))
+    await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'failed', error: state, platform: 'darwin', screen: PORTRAIT }))
   }
 
   /** Another browser of this daemon runs, on a machine with room for one. */
@@ -2117,7 +2129,7 @@ describe('the agent\'s command and Podman\'s measure', () => {
     machines([DEFAULT_MACHINE])
     const s = alone()
     expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'podman_memory', machine: 'podman-machine-default' })
-    expect(s.port.published('a1')).toEqual({ state: 'failed', error: 'podman_memory', machine: 'podman-machine-default', platform: 'darwin' })
+    expect(s.port.published('a1')).toEqual({ state: 'failed', error: 'podman_memory', machine: 'podman-machine-default', platform: 'darwin', screen: PORTRAIT })
     for (const asker of [LOCAL, SHARE_GUEST]) expect(await s.requests.agent_browser_available!({}, asker)).toEqual({ state: 'podman_memory' })
   })
 
@@ -2150,7 +2162,7 @@ describe('the agent\'s command and Podman\'s measure', () => {
     // The measure goes on, and finds the machine short of memory: the next command answers it.
     fake.reply('info --format json', info({ memTotal: 2 * GiB }))
     measured({ state: 'podman_memory' })
-    await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'failed', error: 'podman_memory', platform: 'linux' }))
+    await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'failed', error: 'podman_memory', platform: 'linux', screen: PORTRAIT }))
     await settled()
     expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'podman_memory' })
   })
@@ -2163,7 +2175,7 @@ describe('the agent\'s command and Podman\'s measure', () => {
     let built: ((error: Error) => void) | undefined
     vi.spyOn(s.podman, 'run').mockImplementation((args, opts) => (args[0] === 'build' ? new Promise<never>((_, reject) => { built = reject }) : run(args, opts)))
     expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'starting' })
-    await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'setup', step: 'building' }))
+    await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'setup', step: 'building', screen: PORTRAIT }))
     expect(await s.run()).toEqual({ error: 'NOT_READY', state: 'setup', step: 'building' })
     built!(new Error('the case ended'))
     await eventually(() => expect(s.port.published('a1')).toMatchObject({ state: 'failed', error: 'image_failed' }))
@@ -2248,6 +2260,27 @@ describe('the agent\'s command and Podman\'s measure', () => {
     for (let n = 0; n < 2; n++) expect(await s.run()).toEqual({ error: 'NOT_READY', state })
     expect(asked()).toEqual(before)
     expect(log.mock.calls.flat().join('\n')).not.toContain('retry by agent')
+  })
+
+  // The frame's screen is read from the state file: one that cannot be read must not stop the frame, which goes out
+  // without it, and the Desktop draws the default.
+  it('a state file that cannot be read publishes the browser without its screen', async () => {
+    const rejections: unknown[] = []
+    const rejected = (reason: unknown) => { rejections.push(reason) }
+    process.on('unhandledRejection', rejected)
+    try {
+      const s = alone({ platform: 'linux' })
+      const exit = exits(s)
+      await s.run()
+      await ready(s.port, 'a1')
+      writeFileSync(join(dataDir, 'agent-browser.json'), '{ not json')
+      exit(1)
+      await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'failed', error: 'state_unreadable', platform: 'linux' }))
+      await settled()
+      expect(rejections).toEqual([])
+    } finally {
+      process.off('unhandledRejection', rejected)
+    }
   })
 
   // Decision 10: an image builds at most once per its person's Start or Retry. Stopped by the agent, the failure was off,
@@ -2346,7 +2379,7 @@ describe('the agent\'s command and Podman\'s measure', () => {
     // The person's Install fetched the installer once; the agent's retry fetched nothing.
     expect(s.download).toHaveBeenCalledTimes(state === 'podman_install_failed' ? 1 : 0)
     expect(asked().filter(call => call.startsWith('machine ') && !call.startsWith('machine list '))).toEqual([])
-    expect(s.port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_machine', platform: 'darwin' })
+    expect(s.port.published('a1')).toEqual({ state: 'failed', error: 'needs_setup', cause: 'no_machine', platform: 'darwin', screen: PORTRAIT })
   })
 
   it('two commands at once on a failure try it again once', async () => {
@@ -2514,7 +2547,7 @@ describe('the window', () => {
     expect(await c.requests.agent_browser_window!({ agentId: 'a2', width: 1200, height: 800 }, LOCAL)).toEqual({ error: 'NO_BROWSER' })
     expect(await c.requests.agent_browser_window!({ width: 1200, height: 800 }, LOCAL)).toEqual({ error: 'NO_BROWSER' })
     await c.requests.agent_browser_start!({ agentId: 'a2' }, LOCAL)
-    await eventually(() => expect(c.port.published('a2')).toEqual({ state: 'starting' }))
+    await eventually(() => expect(c.port.published('a2')).toEqual({ state: 'starting', screen: PORTRAIT }))
     expect(await c.requests.agent_browser_window!({ agentId: 'a2', width: 1200, height: 800 }, LOCAL)).toEqual({ error: 'NOT_READY' })
     expect(c.tools).toEqual([])
   })
@@ -2543,7 +2576,7 @@ describe('the window', () => {
       expect(await window(width, height), `${String(width)}x${String(height)}`).toEqual({ error: 'INVALID_REQUEST' })
     }
     await c.requests.agent_browser_settings_save!({ agentId: 'a1', settings: { ...defaultSettings(HOST), screen: '1366x768' } }, LOCAL)
-    await ready(c.port, 'a1')
+    await ready(c.port, 'a1', { width: 1366, height: 768 })
     const held = window(1500, 900)
     expect((await c.line(1, 1)).params).toEqual({ width: 1366, height: 768 })
     c.tools[1]!.answer({ width: 1366, height: 768 })

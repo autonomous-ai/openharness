@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clampWindow, defaultSettings, humanMode, parseSettings, publicSettings, settingsHash, type BrowserSettings } from './settings.js'
+import { clampWindow, defaultSettings, humanMode, parseSettings, publicSettings, screenSize, settingsHash, type BrowserSettings } from './settings.js'
 
 const host = { timeZone: 'Asia/Ho_Chi_Minh', languages: 'vi-VN' }
 
@@ -109,6 +109,12 @@ describe('agent browser settings', () => {
   it('humanMode is off when human input is off', () => {
     expect(humanMode({ ...withProxy, humanInput: false, humanSpeed: 'slow' })).toBe('off')
     expect(humanMode({ ...withProxy, humanSpeed: 'fast' })).toBe('fast')
+  })
+
+  // The frame carries the screen's size: the Desktop's List draws the Browser card in its shape.
+  it('screenSize reads the screen as its width and height', () => {
+    expect(screenSize('1080x1920')).toEqual({ width: 1080, height: 1920 })
+    expect(screenSize('1366x768')).toEqual({ width: 1366, height: 768 })
   })
 
   // Chrome's window takes the panel's size, held to the screen (spec: The window fits the panel). No floor: Chrome
