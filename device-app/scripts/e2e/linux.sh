@@ -7,12 +7,12 @@
 #
 # Prints `ok: <check>` for each check, `note:` for what it saw but does not judge, and stops at the first
 # `FAILED: <check>`, exiting 1. Everything it runs is its own and goes with it: a scratch HOME and XDG folders, its own
-# D-Bus session, Xvfb display, window manager and compositor, a fake xdg-open and a fake desktop app; never an account,
-# a backend or a person's apps. On a GitHub-hosted runner only, a last part runs the app's own install lines: the CDN's
-# install script, sudo for its packages, and the CLI it installs, signed out, with a backend that does not resolve. It
-# reports as the CDN's, not the change's, an install script it cannot read first, and a run behind the screen
-# (`--desktop`) whose last lines the app logged show curl failing on the network. The `--host` run in a terminal logs
-# none of its lines, so its failure is reported as it is.
+# D-Bus session, Xvfb display, window manager, compositor and a fake xdg-open; never an account, a backend or a person's
+# apps. On a GitHub-hosted runner only, a last part runs the app's own install lines: the CDN's install script, sudo for
+# its packages, and the CLI it installs, signed out, with a backend that does not resolve. It reports as the CDN's, not
+# the change's, an install script it cannot read first, and a run behind the screen (`--desktop`) whose last lines the
+# app logged show curl failing on the network. The `--host` run in a terminal logs none of its lines, so its failure is
+# reported as it is.
 # It needs xvfb openbox xdotool x11-utils xterm sway foot dbus-x11 python3-dbus python3-gi and FUSE for the AppImage
 # (libfuse2); where FUSE is missing, APPIMAGE_EXTRACT_AND_RUN=1 runs it unpacked.
 set -euo pipefail
@@ -71,7 +71,7 @@ entry="$config/autostart/harnessd.desktop"
 applications="$data_home/applications"
 app_entry="$applications/harness-device.desktop"
 mkdir -p "$home/My Apps" "$home/Desktop" "$config" "$data_home" "$runtime" "$fake" "$work/bin" "$work/procs" \
-  "$work/apps" "$work/cache" "$work/state" "$work/tmp"
+  "$work/cache" "$work/state" "$work/tmp"
 chmod 700 "$runtime"
 # A folder with a space, as a person's may be: the entry's Exec= must quote it.
 appimage="$home/My Apps/Harness-Device.AppImage"
@@ -205,7 +205,7 @@ click() {
     || fail "the menu's $1 row can be clicked"
 }
 
-# --- The fake CLI, xdg-open and desktop app
+# --- The fake CLI and xdg-open
 
 script() {
   local name="$1"
@@ -219,7 +219,7 @@ script 'logs_export_--json' "{\"path\":\"$home/Desktop/harness-logs-20261120-120
 # .invalid never resolves: whatever opens the page reaches no one.
 script 'login_--json' '{"type":"authorize_url","url":"https://example.invalid/e2e?state=S"}' '@stdin'
 
-# A GTK program, as a browser or the desktop app is: what it prints, then `ran` if it got that far.
+# A GTK program, as a browser is: what it prints, then `ran` if it got that far.
 cat >"$work/gtk-probe.py" <<'PY'
 import sys
 import gi
@@ -238,17 +238,13 @@ print("ran")
 PY
 
 # What it was given goes last: a run waits on that line, then reads the rest.
-for opener in xdg-open desktop-app; do
-  cat >"$work/$opener" <<SH
+cat >"$work/bin/xdg-open" <<SH
 #!/bin/sh
-env >"$work/$opener.env"
-$python "$work/gtk-probe.py" >"$work/$opener.probe" 2>&1
-printf '%s\n' "\$*" >>"$work/$opener.log"
+env >"$work/xdg-open.env"
+$python "$work/gtk-probe.py" >"$work/xdg-open.probe" 2>&1
+printf '%s\n' "\$*" >>"$work/xdg-open.log"
 SH
-  chmod +x "$work/$opener"
-done
-mv "$work/xdg-open" "$work/bin/xdg-open"
-mv "$work/desktop-app" "$work/apps/Harness.AppImage"
+chmod +x "$work/bin/xdg-open"
 
 env -i "${base[@]}" "$python" "$work/gtk-probe.py" >"$work/clean.probe" 2>&1
 grep -qx ran "$work/clean.probe" || fail "a GTK program runs on the test display: $(cat "$work/clean.probe")"
@@ -321,7 +317,7 @@ stop_app() {
   wait "$app_pid" 2>/dev/null || true
   app_pid=""
   waits fakes_gone || fail "the fake CLI's runs end with the app"
-  rm -f "$fake"/{calls,pids,ends,stdin}.log "$work"/{xdg-open,desktop-app}.{log,env,probe}
+  rm -f "$fake"/{calls,pids,ends,stdin}.log "$work"/xdg-open.{log,env,probe}
 }
 
 save_state() {
@@ -585,20 +581,16 @@ ok "an entry naming a file that is gone is written again"
 stop_app
 exec {hypr_in}>&-
 
-# --- 7, and a page and Open Harness from the AppImage: the sign-in window, the desktop app installed
+# --- 7, and a page from the AppImage: the sign-in window
 
 rm "$entry"
 save_state false true
-mkdir -p "$data_home/applications"
-printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Harness' "Exec=\"$work/apps/Harness.AppImage\" %U" \
-  >"$data_home/applications/harness.desktop"
 # An app-list entry to write, in a folder the app cannot write to.
 rm "$app_entry"
 chmod 555 "$applications"
 start_watcher
 launch XDG_SESSION_TYPE=x11
-waits logged "menu: Plug in your device | Sign in… | Open Harness | Export logs | About | Quit" \
-  || fail "with the desktop app installed, the menu has Open Harness"
+waits logged "$MENU" || fail "the menu offers Sign in"
 [[ ! -e "$entry" ]] || fail "a deleted entry stays deleted"
 ok "a deleted harnessd.desktop stays deleted"
 
@@ -628,18 +620,14 @@ waits grep -Fxqs "https://example.invalid/e2e?state=S" "$work/xdg-open.log" \
 ok "the sign-in page opens with xdg-open"
 probe xdg-open xdg-open
 
-click "Open Harness"
-waits test -s "$work/desktop-app.log" || fail "Open Harness runs the desktop app's AppImage"
-ok "Open Harness runs the desktop app's AppImage"
-probe desktop-app "the desktop app"
 stop_app
 chmod 755 "$applications"
 
 [[ ${#broken[@]} -eq 0 ]] \
-  || fail "a GTK program xdg-open or the desktop app starts runs in the environment the AppImage hands it: ${broken[*]}"
-ok "a GTK program xdg-open or the desktop app starts runs in the environment the AppImage hands it"
+  || fail "a GTK program xdg-open starts runs in the environment the AppImage hands it: ${broken[*]}"
+ok "a GTK program xdg-open starts runs in the environment the AppImage hands it"
 
-# --- A Pro's Screen, from the tray's submenu, with the desktop app still installed
+# --- A Pro's Screen, from the tray's submenu
 
 # A Pro whose settings can be changed: attached and not updating, from the fake CLI with a status line, so a running
 # Harness. Asked and registered, so no window opens and the deleted entry stays deleted.
@@ -648,7 +636,7 @@ script 'hardware_watch_--json' '{"attached":true,"muted":false,"notify":"full","
 save_state true true
 launch XDG_SESSION_TYPE=x11
 waits logged "menu: Device ready | Sign in… | Sound ✓ | Notifications: All | Screen: Pets | Voice language: English \
-| Open Harness | Export logs | About | Quit" || fail "a Pro's menu has Screen: Pets, after Notifications"
+| Export logs | About | Quit" || fail "a Pro's menu has Screen: Pets, after Notifications"
 ok "a Pro's menu has Screen: Pets, after Notifications"
 click "Inbox"
 waits grep -Fxqs '{"screen":"inbox"}' "$fake/stdin.log" || fail 'Screen ▸ Inbox writes {"screen":"inbox"} to the watch'
@@ -658,7 +646,7 @@ stop_app
 # The same dial with no `screen`: a round dial, a Max, an older CLI or Pro.
 script 'hardware_watch_--json' '{"attached":true,"muted":false,"notify":"full","voiceLang":"en"}' '@record'
 launch XDG_SESSION_TYPE=x11
-waits logged "menu: Device ready | Sign in… | Sound ✓ | Notifications: All | Voice language: English | Open Harness \
+waits logged "menu: Device ready | Sign in… | Sound ✓ | Notifications: All | Voice language: English \
 | Export logs | About | Quit" || fail "a dial that reports no screen has the rest of the menu"
 run_log | grep -q '^menu: .*| Screen' && fail "a dial that reports no screen has no Screen in the menu"
 ok "a dial that reports no screen has no Screen in the menu"

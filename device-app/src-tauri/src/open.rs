@@ -1,10 +1,13 @@
-//! Opening things: a page, a file in its folder, the desktop app. Windows and Linux have no single `open` program.
+//! Opening things: a page, a file in its folder. Windows and Linux have no single `open` program.
 
-use crate::desktop::{self, DESKTOP_BUNDLE_ID};
 use crate::types::Log;
+#[cfg(not(windows))]
 use std::env::consts::OS;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(windows, test))]
+use std::path::PathBuf;
+#[cfg(not(windows))]
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
@@ -14,8 +17,6 @@ pub trait Opener: Send + Sync {
     fn url(&self, url: &str) -> io::Result<()>;
     /// The logs' zip in its folder, selected where the file manager can.
     fn reveal(&self, zip: &Path) -> io::Result<()>;
-    /// The desktop app.
-    fn desktop(&self) -> io::Result<()>;
 }
 
 pub fn system(log: Arc<dyn Log>) -> Arc<dyn Opener> {
@@ -47,12 +48,6 @@ pub fn reveal_args(os: &str, zip: &Path) -> Option<(&'static str, Vec<String>)> 
         "windows" => None,
         _ => Some(("xdg-open", vec![zip.parent().unwrap_or(zip).display().to_string()])),
     }
-}
-
-/// What opens the desktop app on macOS, by its bundle id. Elsewhere it is `desktop::desktop_app()`, run with no
-/// argument.
-pub fn desktop_args(os: &str) -> Option<(&'static str, Vec<String>)> {
-    (os == "macos").then(|| ("/usr/bin/open", vec!["-b".into(), DESKTOP_BUNDLE_ID.into()]))
 }
 
 struct SystemOpener {
@@ -99,18 +94,11 @@ impl Opener for SystemOpener {
         });
         Ok(())
     }
-
-    fn desktop(&self) -> io::Result<()> {
-        let (program, args) = match desktop_args(OS) {
-            Some((program, args)) => (PathBuf::from(program), args),
-            None => (desktop::desktop_app().ok_or(io::ErrorKind::NotFound)?, Vec::new()),
-        };
-        start(Command::new(program).args(args), Some(&self.log))
-    }
 }
 
 /// Starts `command` and does not wait for it. With `log`, an exit that is not 0 is a log line without the arguments:
 /// a sign-in URL carries its state in its query.
+#[cfg(not(windows))]
 pub(crate) fn start(command: &mut Command, log: Option<&Arc<dyn Log>>) -> io::Result<()> {
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // Its own process group: a signal to the app's (a Ctrl-C where it was started from a shell) never reaches what it
@@ -312,21 +300,13 @@ mod tests {
         assert_eq!(long_path(&short).unwrap().file_name(), Some(OsStr::new(NAME)));
     }
 
-    #[test]
-    fn open_harness_is_one_fixed_command_on_a_mac_and_the_apps_own_file_elsewhere() {
-        assert_eq!(desktop_args("macos"), Some(("/usr/bin/open", strings(&["-b", "ai.autonomous.harness"]))));
-        // desktop::desktop_app(), run with no argument.
-        assert_eq!(desktop_args("linux"), None);
-        assert_eq!(desktop_args("windows"), None);
-    }
-
     #[cfg(unix)]
     #[test]
     fn what_opens_starts_without_what_the_appimage_set() {
         use crate::appimage_env::tests::{PERSON_PATH, assert_outside, from_an_appimage};
         use crate::testing::WAIT;
         use std::{fs, sync::mpsc, thread};
-        // A page, the logs' folder, Harness and Linux's terminal all start this way.
+        // A page, the logs' folder and Linux's terminal all start this way.
         let folder = tempfile::tempdir().unwrap();
         let fifo = folder.path().join("env");
         let mut mkfifo = {

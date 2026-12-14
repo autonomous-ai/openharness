@@ -68,9 +68,6 @@ plain TypeScript in `ui/`.
     no quote, space or control character (`open.rs`).
   - To show the logs' zip: `open -R` on macOS, the shell's `SHOpenFolderAndSelectItems` on Windows (on a thread of its
     own, COM set up first; no program run), `xdg-open` with the zip's folder on Linux.
-  - To open the desktop app: `open -b ai.autonomous.harness` on macOS; elsewhere its own file, run with no argument
-    (`Harness\Harness.exe` in the shell's user programs folder, `FOLDERID_UserProgramFiles`, else in
-    `%LOCALAPPDATA%\Programs`; or the AppImage its `harness.desktop` entry names).
   - Tauri's restart to relaunch itself (`open -n` on its own bundle on macOS), and the updater plugin's `touch` on the
     bundle after the swap (the `touch` found on the person's PATH) and its installer on Windows.
 

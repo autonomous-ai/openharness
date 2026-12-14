@@ -210,14 +210,18 @@ class TerminalSession extends ChangeNotifier {
 
   /// Whether the next `terminal_open` may TAKE the terminal from whoever holds
   /// it. A terminal has one controller, and an ordinary open wins it — which is
-  /// right when a person on THIS window asked for the pane, and wrong for every
-  /// other reason a pane attaches: a tab another Mac opened arriving over the
-  /// desk, a reconnect, a machine answering its agent list, the dial turning.
-  /// Those open with `takeover: false` and are answered as a WATCHER (the
-  /// daemon attaches tmux read-only and the person typing keeps the terminal),
-  /// or `CONTROL_LEASE_HELD` if the race is lost.
+  /// right when a person on THIS window asks for a pane whose holder the band
+  /// shows them (Take control, a click in a live watched pane), and wrong for
+  /// every other reason a pane attaches: a tab another Mac opened arriving over
+  /// the desk, a reconnect, a machine answering its agent list, the dial
+  /// turning. Those open with `takeover: false` and are answered as a WATCHER
+  /// (the daemon attaches tmux read-only and the person typing keeps the
+  /// terminal), or `CONTROL_LEASE_HELD` if the race is lost. A person's open of
+  /// a pane whose holder nobody can see is an arrival ([armArrival]): polite
+  /// first, and the session raises the claim itself once the answer names a
+  /// holder who is not a guest.
   ///
-  /// ⚠️ **An arrival arms ONE open.** Lowered again the moment an open it armed
+  /// ⚠️ **A claim arms ONE open.** Lowered again the moment an open it armed
   /// is answered, because from then on this session HOLDS the lease and its
   /// later opens rest on holding it. Left standing, it would outlive the
   /// gesture: a window reconnecting hours later would take the terminal off
@@ -226,7 +230,43 @@ class TerminalSession extends ChangeNotifier {
   /// ⚠️ Only meaningful against a daemon that advertises `noTakeover`; an older
   /// one ignores the key and takes over regardless, so the caller checks first
   /// — `MachineState.terminalNoTakeoverAvailable`.
-  bool takeover;
+  bool get takeover => _takeover;
+
+  /// ⚠️ **Setting the claim drops a pending arrival ([armArrival]).** The
+  /// latest write decides what the next open claims: an automatic open lowers
+  /// it (the pane-retry sweep, a machine's reattach, the rewatch after a
+  /// takeover) and a Take control raises it, and an arrival kept under either
+  /// would decide the answer to an open no person arrived for.
+  set takeover(bool value) {
+    _takeover = value;
+    _arrival = false;
+  }
+
+  bool _takeover;
+
+  /// A person arrived ([armArrival]) and the open that answers it has not been
+  /// answered yet.
+  bool _arrival = false;
+
+  /// A person opens a pane whose holder is unknown (its stream ended, or it has
+  /// none yet): the next open is polite, and once it is answered as a watcher
+  /// of a holder who is not a guest, the session takes the terminal with one
+  /// forced open. A guest of a shared harness keeps it: only the owner's own
+  /// Take control, on a band that names her, takes from her (#5035, #5348; the
+  /// phone's #5329).
+  ///
+  /// ⚠️ **It rides only the open a person's gesture sent.** Lowered when that
+  /// open is answered (`terminal_ready`, or a polite `CONTROL_LEASE_HELD`), by
+  /// every write of [takeover], and by the session's own recovery
+  /// ([_recoverByReopen]), so an arrival whose open never answered cannot wait
+  /// for the next open nobody asked for and take the terminal then.
+  ///
+  /// ⚠️ **Polite first, then a takeover: one more round trip, only when another
+  /// app holds it.** A free terminal is controlled by the polite open itself.
+  void armArrival() {
+    _takeover = false;
+    _arrival = true;
+  }
 
   /// What the open now in flight asked for — [takeover] as it was when that
   /// frame was built. The two differ when a person lands on the pane while a
@@ -236,18 +276,22 @@ class TerminalSession extends ChangeNotifier {
   /// Whether the stream this session holds is a WATCHER: real output, live, but
   /// another client drives it and the daemon refuses anything typed here. Told
   /// by `readOnly` on `terminal_ready`. A normal state, not a failure — the
-  /// pane shows the band and its "Take control" button. Reset by every open.
+  /// pane shows the band and its "Take control" button. Reset by every open
+  /// and every end of a stream ([_endStream]), so it never outlives the stream
+  /// it describes.
   bool watching = false;
 
   /// Who drives the terminal this session watches, as `terminal_ready.heldBy`
   /// names them, or while reopening to watch after a takeover ([rewatching])
   /// the taker `terminal_closed.takenBy` named; null while controlling, from
-  /// an older daemon, or once the holder left. Cleared by every open and close.
+  /// an older daemon, or once the holder left. Cleared by every open and every
+  /// end of a stream ([_endStream]).
   TerminalClientDescriptor? heldBy;
 
   /// The holder of a watched terminal let it go (`terminal_free`), so nobody
-  /// controls it until someone takes it. Reset by every open, and when the
-  /// daemon closes the stream (`terminal_closed`): a taker is somebody.
+  /// controls it until someone takes it. Reset by every open and every end of
+  /// a stream ([_endStream]): a taker is somebody, and only the next open says
+  /// who holds it now.
   bool holderLeft = false;
 
   /// Asked when another client takes this terminal (`TERMINAL_TAKEN_OVER`):
@@ -283,7 +327,7 @@ class TerminalSession extends ChangeNotifier {
     required this.sendBinary,
     this.client,
     this.onOpenStalled,
-    this.takeover = true,
+    this._takeover = true,
     bool readOnly = false,
     bool watchOnly = false,
     this.resyncTimeout = const Duration(seconds: 4),
@@ -521,11 +565,7 @@ class TerminalSession extends ChangeNotifier {
     _inputUnanswered('reopen');
     _renderTail = Future<void>.value();
     _inputSendTail = Future<void>.value();
-    streamId = null;
-    linkMode = null;
-    watching = false;
-    heldBy = null;
-    holderLeft = false;
+    _endStream();
     errorCode = null;
     errorMessage = null;
     takenOverBy = null;
@@ -717,7 +757,9 @@ class TerminalSession extends ChangeNotifier {
         // lease, and every later open of its own rests on holding it rather
         // than on a gesture nobody has made since; a watcher took nothing, and
         // a Take control pressed while this open was out is not carried into
-        // the next one. See [takeover].
+        // the next one. See [takeover]. An arrival is spent with it, and is
+        // decided below on the flag as it came in.
+        final arrival = _arrival;
         takeover = false;
         _resyncTimer?.cancel();
         _resyncTimer = null;
@@ -728,6 +770,28 @@ class TerminalSession extends ChangeNotifier {
           unawaited(_sendHeartbeat(afterSleep: slept));
         });
         _armInitialKeyframeWatchdog();
+        // A person arrived and another app holds the terminal: take it with
+        // one forced open, unless a guest holds it (see [armArrival]). A
+        // read-only answer that names nobody takes too, as on the phone.
+        // Opened directly, not through `reopen(force: true)`: this session is
+        // `opening` until its first keyframe, and `reopen` skips that.
+        if (arrival && watching && heldBy?.kind != 'guest') {
+          appLog.info(
+            'terminal',
+            'arrival takes machine=$machineId agent=$agentId '
+                'holder=${heldBy?.kind ?? 'unknown'}',
+          );
+          takeover = true;
+          unawaited(
+            _open(
+              initialCols: _measuredViewport?.cols ?? cols,
+              initialRows: _measuredViewport?.rows ?? rows,
+              waitForViewportSize: false,
+              resetRecovery: true,
+              preserveTerminal: true,
+            ),
+          );
+        }
         return true;
       case 'terminal_keyframe':
       case 'terminal_output':
@@ -797,16 +861,13 @@ class TerminalSession extends ChangeNotifier {
         if (!_matchesStream(payload)) return true;
         _generation++;
         _cancelTimers();
-        heldBy = null;
-        holderLeft = false;
+        _endStream();
         final code = payload['code']?.toString();
         final takenOver = code == 'TERMINAL_TAKEN_OVER';
         final takenBy = takenOver
             ? TerminalClientDescriptor.fromJson(payload['takenBy'])
             : null;
         if (takenOver && keepWatchingAfterTakeover?.call(takenBy) == true) {
-          streamId = null;
-          linkMode = null;
           _abortActiveUpload();
           // A watcher's open: the taker keeps the terminal, this pane shows it.
           takeover = false;
@@ -838,8 +899,6 @@ class TerminalSession extends ChangeNotifier {
                   ? 'Another client connected to this terminal.'
                   : '${takenOverBy!.name} connected to this terminal.')
             : payload['reason']?.toString();
-        streamId = null;
-        linkMode = null;
         _abortActiveUpload();
         notifyListeners();
         return true;
@@ -913,9 +972,11 @@ class TerminalSession extends ChangeNotifier {
         // code to an ordinary open that lost a race, and that one keeps the
         // retry it has always had, below.
         if (errorCode == 'CONTROL_LEASE_HELD' && !_openAskedTakeover) {
+          // The open an arrival rode is answered: a later open is nobody's
+          // arrival. See [armArrival].
+          _arrival = false;
           _cancelTimers();
-          streamId = null;
-          watching = false;
+          _endStream();
           status = TerminalSessionStatus.takenOver;
           this.errorCode = 'TERMINAL_TAKEN_OVER';
           errorMessage = 'Another client is using this terminal.';
@@ -1973,6 +2034,9 @@ class TerminalSession extends ChangeNotifier {
     if (previousStream != null) {
       unawaited(send('terminal_close', {'streamId': previousStream}));
     }
+    // No person asked for this open, so it is nobody's arrival. See
+    // [armArrival].
+    _arrival = false;
     await _open(
       initialCols: cols,
       initialRows: rows,
@@ -1990,9 +2054,7 @@ class TerminalSession extends ChangeNotifier {
     _inputBytes.clear();
     _inputUnansweredSince = null;
     _typing.reset();
-    streamId = null;
-    heldBy = null;
-    linkMode = null;
+    _endStream();
     status = TerminalSessionStatus.closed;
     _abortActiveUpload();
     notifyListeners();
@@ -2022,8 +2084,7 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
     status = TerminalSessionStatus.error;
     errorCode = disconnectedCode;
     errorMessage = message;
@@ -2045,13 +2106,25 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
     status = TerminalSessionStatus.error;
     errorCode = code;
     errorMessage = message;
     _abortActiveUpload();
     notifyListeners();
+  }
+
+  /// Forgets what described the stream that just ended, on every way one ends:
+  /// nobody watches a stream that is gone. Left standing, [watching] outlived
+  /// it, and a closed pane a guest held read as a watcher held by nobody's
+  /// guest: a pick, a click in another pane or a tab switched to took the
+  /// terminal from her (#5348). Only the next open can say who holds it now.
+  void _endStream() {
+    streamId = null;
+    linkMode = null;
+    watching = false;
+    heldBy = null;
+    holderLeft = false;
   }
 
   /// A safety net for any path that resets the stream (transport loss, a real failure) while an

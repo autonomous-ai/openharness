@@ -31,8 +31,8 @@ static max_gesture_t lift(max_gesture_state_t *t, int *tx, int *ty)
 }
 
 // The cells' band on M1's screen, the one the touch task sets for it.
-#define CELLS_X0 272
-#define CELLS_X1 1744
+#define CELLS_X0 340     // the app column's line (#5353): the cells reach the glass's edge
+#define CELLS_X1 1920
 
 // Down at (x0, y0) with the swipe band bx0..bx1-1 set, as the touch task does at DOWN, one move to (x1, y1), then the
 // lift.
@@ -104,11 +104,12 @@ static void test_swipe(void)
 static void test_swipe_starts_on_the_cells(void)
 {
     int tx, ty;
-    CHECK(contact(CELLS_X0, CELLS_X1, 200, 240, 50, 240, &tx, &ty) == MAX_GESTURE_NONE);     // the app column
-    CHECK(contact(CELLS_X0, CELLS_X1, 1800, 240, 1650, 240, &tx, &ty) == MAX_GESTURE_NONE);  // the right column
-    CHECK(contact(CELLS_X0, CELLS_X1, 272, 240, 372, 240, &tx, &ty) == MAX_GESTURE_PREV);
-    CHECK(contact(CELLS_X0, CELLS_X1, 1743, 240, 1643, 240, &tx, &ty) == MAX_GESTURE_NEXT);
-    CHECK(contact(CELLS_X0, CELLS_X1, 1744, 240, 1644, 240, &tx, &ty) == MAX_GESTURE_NONE);
+    CHECK(contact(CELLS_X0, CELLS_X1, 300, 240, 150, 240, &tx, &ty) == MAX_GESTURE_NONE);    // the app column
+    CHECK(contact(CELLS_X0, CELLS_X1, 339, 240, 439, 240, &tx, &ty) == MAX_GESTURE_NONE);
+    CHECK(contact(CELLS_X0, CELLS_X1, 340, 240, 440, 240, &tx, &ty) == MAX_GESTURE_PREV);
+    // Where the right column was, the third cell: it pages to the glass's last pixel.
+    CHECK(contact(CELLS_X0, CELLS_X1, 1800, 240, 1650, 240, &tx, &ty) == MAX_GESTURE_NEXT);
+    CHECK(contact(CELLS_X0, CELLS_X1, 1919, 240, 1819, 240, &tx, &ty) == MAX_GESTURE_NEXT);
 }
 
 // A screen whose band starts at x 160 (spec section 6) pages from there.

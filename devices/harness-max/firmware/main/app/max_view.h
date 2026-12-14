@@ -1,6 +1,6 @@
 // The Max's screens (spec sections 4, 5 and 6; M3's Part (b); M4's frame 09): Not connected, No agents yet, the
 // Overview, an agent's page, Talk (a card's Reply with its quoted line), the Needs you card and the Apps page, with the
-// toast over them and the bell column, drawn into an ht_scene_t, with their hits. Pure C11: reads max_feed.h's types
+// toast over them and the bell, drawn into an ht_scene_t, with their hits. Pure C11: reads max_feed.h's types
 // and calls no max_feed.c function (max_feed_card_line is inline); of max_talk it calls the readers alone
 // (max_talk_notice_now, max_talk_clock_s, max_talk_bar).
 #pragma once
@@ -31,8 +31,8 @@ typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
                  int16_t letter_lines;     // CARD: the letter's lines as drawn, for the drag's clamp; else 0
                  int16_t recap_rows;       // AGENT, a Done page: all the recap's rows as drawn (the drag's clamp); else 0
 } max_hits_t;
-#define MAX_BAND_CELLS_X0 272   // the Overview (and Not connected, No agents yet): the cells
-#define MAX_BAND_CELLS_X1 1744
+#define MAX_BAND_CELLS_X0 340   // the Overview (and Not connected, No agents yet): right of the app column's line, the
+#define MAX_BAND_CELLS_X1 1920  // cells to the glass's edge
 #define MAX_BAND_PAGE_X0 160    // an agent's page: right of Back, left of the next column
 #define MAX_BAND_PAGE_X1 1744
 #define MAX_BAND_APPS_X0 240    // the Apps page: right of Back's line, the cards to the glass's edge

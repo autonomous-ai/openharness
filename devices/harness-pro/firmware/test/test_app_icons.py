@@ -167,10 +167,10 @@ class GeneratorTests(unittest.TestCase):
                 self.assertIn(f"a_harness_{n}_px[{n * n}]", c)
             lookup(out / "app_icons.c", out, present=["vscode"], absent=["claude", "terminal", None],
                    inbox_only=("harness",))
-            # The Max's set bakes Harness at its Inbox mode's sizes only (#5320); Pets' lookups stay without it.
+            # The Max's set bakes Harness at every Max size (#5353): Pets draws its real icon too.
             max_c = gen.render(src, max_=True)[0]
             for n in gen.MAX_SIZES:
-                self.assertEqual(f"m_harness_{n}_px[" in max_c, n in gen.MAX_INBOX_ONLY["harness"], n)
+                self.assertIn(f"m_harness_{n}_px[{n * n}]", max_c)
 
     def test_check_mode(self):
         with tempfile.TemporaryDirectory() as d:
@@ -297,11 +297,11 @@ class CommittedTests(unittest.TestCase):
         lookup(gen.DEST / "app_icons.c", gen.DEST, present=list(self.rows),
                absent=["nope", "", None, "terminal"] + self.left_out, inbox_only=tuple(INBOX_ONLY))
 
-    def test_max_harness_icon_is_inbox_only(self):
-        # Pets on the Max draws no Harness icon (its 104, 72 and 44 px); the Inbox mode's 28 and 56 px do (#5320).
+    def test_max_harness_icon_at_every_size(self):
+        # The Max draws Harness's real icon in Pets (104, 72, 44 px, #5353) and in the Inbox mode (28, 56 px, #5320).
         c = (gen.MAX_DEST / "max_app_icons.c").read_text()
         for n in gen.MAX_SIZES:
-            self.assertEqual(f"m_harness_{n}_px[" in c, n in gen.MAX_INBOX_ONLY["harness"], n)
+            self.assertIn(f"m_harness_{n}_px[{n * n}]", c)
 
 
 if __name__ == "__main__":

@@ -174,7 +174,11 @@ side sees this machine's name.
 
 **Only a person at this window may take a terminal.** Every `terminal_open`
 this app sends says whether a hand on THIS Mac asked for it (`AttachIntent`):
-a click, a key, a menu item, the band's button. Everything else — a tab another
+a click, a key, a menu item, the band's button. Where the machine supports
+`noTakeover`, a person's open of a tile whose holder nobody here can see (a new
+tile, or one whose stream ended) asks politely first and takes once the answer
+names who holds it, unless that is a guest of a shared harness, who keeps it
+until Take control. Everything else — a tab another
 Mac opened arriving over the desk, a reconnect, a machine answering its agent
 list, a push about an agent created elsewhere, the dial turning, `harness
 remote` handing a session over — opens with `takeover: false` and is answered
@@ -187,7 +191,9 @@ while somebody is typing in it.
 Opening the app is itself a gesture, so the tiles a launch restores may claim
 their terminals on their FIRST attach — the window comes back the way it was
 left, typing where it was typing, even if another screen picked one of them up
-meanwhile. That claim is spent on the attach it pays for and dropped from every
+meanwhile. Where the machine supports `noTakeover`, that claim asks first as
+any person's open does, and leaves a guest of a shared harness typing. That
+claim is spent on the attach it pays for and dropped from every
 tile a few minutes after launch, so a machine that only comes back in the
 afternoon is met by the ordinary rule rather than by a gesture made at
 breakfast. Tiles that arrive later — over the desk, from a push — never carry
