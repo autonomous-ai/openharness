@@ -1512,9 +1512,10 @@ class AppNotifier extends ChangeNotifier {
   /// The app's lifecycle as product usage takes it, signed in or out: signed out, no screen passes
   /// it on, and `PhoneShell`, which calls [handleAppPaused] and its pair, is up only signed in.
   ///
-  /// - **`inactive`**, the app switcher or a system sheet: the queued counts go
+  /// - **`inactive` from the front**, the app switcher or a system sheet: the queued counts go
   ///   ([_sendMeasurementBeforeBackground]). The switcher is where an app is closed, and closing it
-  ///   there need not pass through `paused` first.
+  ///   there need not pass through `paused` first. Not on the way back from a pocket, which Flutter
+  ///   reports as `hidden`, `inactive`, `resumed`: the return keeps the batch's time.
   /// - **`paused`**, a pocket: what the phone was still waiting on ends, before the counts are sent
   ///   ([_endOpenMeasurementsForBackground]): an app the OS suspends in its first seconds away
   ///   never hears the socket's answer, and the dial or launch would stay without an outcome. From
@@ -1526,7 +1527,9 @@ class AppNotifier extends ChangeNotifier {
     if (state == was || _disposed) return;
     switch (state) {
       case AppLifecycleState.inactive:
-        _sendMeasurementBeforeBackground();
+        if (was == AppLifecycleState.resumed) {
+          _sendMeasurementBeforeBackground();
+        }
       case AppLifecycleState.paused:
         _endOpenMeasurementsForBackground();
         _sendMeasurementBeforeBackground();
