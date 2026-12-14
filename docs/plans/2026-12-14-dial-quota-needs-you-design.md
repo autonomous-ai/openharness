@@ -138,7 +138,8 @@ end the row stands for (`quotaEnds`), at most 64 each; each dial's own record of
   one in 30 s (round `audio_notify_done`, Pro `POD_BEEP_COALESCE_MS`), and the window is 30 s, so where the card beeped
   the `turn.error` does not beep again; it still wakes the screen and shows its toast (round, 8 s; Pro, over another
   agent's room). Where the card did not beep (a `silent` or `list` summary, or a beep coalesced into another agent's),
-  the `turn.error` is the stop's one ring.
+  the `turn.error` is the stop's one ring. A card its agent holds gets its row back over that `turn.error`
+  (`cardBack`), as after any failed turn.
 - **No card of that turn** (no turn under way and no end told within 30 s: a report past its window, a stop of a turn the
   devices never heard): the same call, with nothing on a dial that says `needs` but the row, and `turn.error` in the row's
   line on an older one. A repeated report of the same line is the row already open (`same`): nothing more on any dial.

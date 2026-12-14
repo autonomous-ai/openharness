@@ -3927,8 +3927,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!card && (ends || !(began.has(agentId) || ended.has(agentId)))) {
       endedAt.delete(agentId)
       noteTurn(agentId, true, line, true)
-      // Made just now, so within its own window.
-      void cable.quotaReplaced(agentId, needs.quotaNew(agentId)!, ends)
+      // Made just now, so within its own window. The failed turn an older dial is told there takes the drawer row of a card
+      // its agent holds, which goes back over it, as after any failed turn.
+      void cable.quotaReplaced(agentId, needs.quotaNew(agentId)!, ends).then(() => cardBack(agentId, 'alert'))
     }
     needsChanged()
     return line
