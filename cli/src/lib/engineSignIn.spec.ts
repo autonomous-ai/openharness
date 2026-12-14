@@ -427,6 +427,8 @@ describe('Claude Code signed in from Chat UI', () => {
     ['split across two chunks', [`If the browser didn't open, \x1b[1mvisit:\x1b[`, `0m ${CODE_PAGE}\n`]],
     ['followed by a colour code and text', [`If the browser didn't open, visit: ${CODE_PAGE}\x1b[0mPaste code here if prompted > `]],
     ['followed by a colour code split across two chunks, and text', [`visit: ${CODE_PAGE}\x1b[`, '0mPaste code here if prompted > ']],
+    // C1's one-byte CSI, which is taken out as ESC [ is.
+    ['followed by a one-byte colour code and text', [`If the browser didn't open, visit: ${CODE_PAGE}\x9b0mPaste code here if prompted > `]],
   ])('a coloured "visit:" gives its page: %s', async (_, chunks) => {
     const f = fakeLogin(null)
     let now = 0
