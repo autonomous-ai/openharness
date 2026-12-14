@@ -185,6 +185,7 @@ void main() {
         started.add(const Duration(minutes: 5, seconds: 10)),
       );
       expect(working.activity, HarnessActivity.working);
+      expect(working.state, 'Working');
       expect(working.line, 'Working · 5m · Studio');
       expect(working.needsPerson, isFalse);
 
@@ -195,15 +196,18 @@ void main() {
       );
       final asked = paneListStatus(app, p[1], now);
       expect(asked.activity, HarnessActivity.needsInput);
+      expect(asked.state, 'Needs your input');
       expect(asked.line, 'Needs your input · 2m · Studio');
       expect(asked.needsPerson, isTrue);
 
       // Idle: since the agent's last activity.
       expect(paneListStatus(app, p[2], now).line, 'Idle · 3h · Studio');
 
-      // Finished and unread: one state word, as every other state has.
+      // Finished and unread: one state word, as every other state has, and
+      // the word the row colours is that one, never its label's two parts.
       app.agentUnread.mark('m', 'a2', AlertKind.done);
       expect(paneListStatus(app, p[2], now).activity, HarnessActivity.done);
+      expect(paneListStatus(app, p[2], now).state, 'Finished');
       expect(paneListStatus(app, p[2], now).line, 'Finished · 3h · Studio');
       app.markAgentSeen('m', 'a2');
 
@@ -211,7 +215,7 @@ void main() {
       machine.processingAgentIds.add('a2');
       expect(paneListStatus(app, p[2], now).line, 'Working · Studio');
 
-      // A pane with no agent activity (a shell): age and computer, no mark.
+      // A pane with no agent activity (a shell): age and computer, no state.
       machine.agents = [
         for (final agent in machine.agents)
           agent.id == 'a1'
@@ -225,6 +229,7 @@ void main() {
       ];
       final shell = paneListStatus(app, p[1], now);
       expect(shell.activity, isNull);
+      expect(shell.state, isNull);
       expect(shell.line, '3d · Studio');
       expect(shell.needsPerson, isFalse);
     },
@@ -454,6 +459,8 @@ void main() {
       final unlisted = app.adoptSessionForTest(terminal('gone', []));
       // Nothing known: no agent listed and no session.
       final unknown = TerminalPane(id: 900, machineId: 'm', agentId: 'zz');
+      // The machine's own pane: no agent, so no engine.
+      final machinePane = TerminalPane(id: 901, machineId: 'm');
       final viewer = TerminalPane(
         id: 9001,
         machineId: 'm',
@@ -461,7 +468,7 @@ void main() {
         finderRoot: '/work/repo',
         ownerAgentId: 'a9',
       );
-      app.activeSwarm.panes.addAll([unknown, viewer]);
+      app.activeSwarm.panes.addAll([unknown, machinePane, viewer]);
       app.setPreset(app.panes.length, PanePreset.list);
       await _mount(tester, app, clock: MinuteClock(now: () => now));
 
@@ -490,6 +497,7 @@ void main() {
       ]);
       expect(_engineMark(tester, _row(unlisted))?.engine, 'codex');
       expect(_engineMark(tester, _row(unknown)), isNull);
+      expect(_engineMark(tester, _row(machinePane)), isNull);
       expect(_engineMark(tester, _row(viewer)), isNull);
       expect(
         find.descendant(
@@ -508,13 +516,17 @@ void main() {
         p[3]: 'Session a3',
         unlisted: 'Session gone',
         unknown: 'zz',
+        machinePane: 'Studio',
         viewer: 'repo',
       };
       final nameX = {
         for (final MapEntry(key: pane, value: name) in names.entries)
           tester
               .getTopLeft(
-                find.descendant(of: _row(pane), matching: find.text(name)),
+                // The name, above a line that may read the same (`Studio`).
+                find
+                    .descendant(of: _row(pane), matching: find.text(name))
+                    .first,
               )
               .dx,
       };
