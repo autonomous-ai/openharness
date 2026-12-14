@@ -1,7 +1,8 @@
 /**
  * When this machine asks another what became of its messages waiting there (#5299, spec section 3). A receiver of
  * this release pushes each change (`status_changed`) and says so in its answers (`pushes`), so it is asked only at
- * wake and then every REMOTE_SAFETY_MS, for a push that was lost. An older receiver is asked every REMOTE_STATUS_MS,
+ * wake and then every REMOTE_SAFETY_MS, for a push that was lost, and at the next look after a push this machine did
+ * not read (`askSoon`). An older receiver is asked every REMOTE_STATUS_MS,
  * as before, but about a message LIMITS.expiry old only every REMOTE_SAFETY_MS: it never ends one, and its 15 s ask
  * would go on for good. In memory only: after a restart, the wake ask learns again which machines push, and a machine
  * is older only once it answered without `pushes`: one merely away as this machine started is not.
@@ -15,8 +16,9 @@ export const REMOTE_SAFETY_MS = 15 * 60_000
 export type AskKind = 'wake' | 'safety' | 'older'
 
 /** One machine's word and clocks: `answered` once it answered or pushed, `pushes` as it last said; `askedAt` for its
- *  asks, `oldAskedAt` for those about messages LIMITS.expiry old. */
-type Clocks = { answered: boolean; pushes: boolean; askedAt: number; oldAskedAt: number }
+ *  asks, `oldAskedAt` for those about messages LIMITS.expiry old; `soon`, asked at the next look whatever the clocks
+ *  say (`askSoon`). */
+type Clocks = { answered: boolean; pushes: boolean; askedAt: number; oldAskedAt: number; soon: boolean }
 
 export class StatusAsks {
   /** Bounded by the directory's machines (`keepOnly`). */
@@ -41,6 +43,14 @@ export class StatusAsks {
     clocks.answered = clocks.pushes = true
   }
 
+  /** machineId is asked about everything waiting there at the next look, within REMOTE_STATUS_MS: a push of its was not
+   *  read (the service's PUSH_LIMIT), and what it said is then known 15 s later at most, not at the safety ask 15 minutes
+   *  on. One that pushes past the limit for good is asked every 15 s, as before the push: no more. Only an ask made
+   *  after this clears it: an answer to one already out may not know what that push said. */
+  askSoon(machineId: string): void {
+    this.clocks(machineId).soon = true
+  }
+
   /** Whether machineId runs a release from before the push: it answered, and its last answer lacked `pushes`. A machine
    *  not heard from since this one started is not known to be (2026-12-14 final review). */
   older(machineId: string): boolean {
@@ -49,15 +59,16 @@ export class StatusAsks {
   }
 
   /** Which of the ids waiting on machineId to ask about now. Wake: all, 'wake'. A pushing machine: all, every
-   *  REMOTE_SAFETY_MS, 'safety'. Any other: those under LIMITS.expiry old every REMOTE_STATUS_MS, and the older ones
+   *  REMOTE_SAFETY_MS, 'safety', and at once after `askSoon`. Any other: those under LIMITS.expiry old every REMOTE_STATUS_MS, and the older ones
    *  every REMOTE_SAFETY_MS, 'older'. Null: none due. A machine never asked is due at once. The clocks of what it
    *  returns start now: one that does not answer is asked again only when due again. */
   due(machineId: string, waiting: ReadonlyArray<{ id: string; at: number }>, wake: boolean): { kind: AskKind; ids: string[] } | null {
     if (!waiting.length) return null
     const clocks = this.clocks(machineId)
     const now = this.now()
-    if (wake || (clocks.pushes && now - clocks.askedAt >= REMOTE_SAFETY_MS)) {
+    if (wake || clocks.soon || (clocks.pushes && now - clocks.askedAt >= REMOTE_SAFETY_MS)) {
       clocks.askedAt = clocks.oldAskedAt = now
+      clocks.soon = false
       return { kind: wake ? 'wake' : 'safety', ids: waiting.map((w) => w.id) }
     }
     if (clocks.pushes) return null
@@ -86,7 +97,7 @@ export class StatusAsks {
 
   private clocks(machineId: string): Clocks {
     let clocks = this.machines.get(machineId)
-    if (!clocks) this.machines.set(machineId, clocks = { answered: false, pushes: false, askedAt: -Infinity, oldAskedAt: -Infinity })
+    if (!clocks) this.machines.set(machineId, clocks = { answered: false, pushes: false, askedAt: -Infinity, oldAskedAt: -Infinity, soon: false })
     return clocks
   }
 }

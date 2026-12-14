@@ -343,7 +343,8 @@ a message it handed over, which the receiver may still type. A receiver asked ab
 message from the asker (its history let it go, or it never came) answers `failed`, `EXPIRED`, with no recipient and
 no reason, the same whether it holds another sender's message by that id or none; the sender then ends its
 recipients there still queued, reading "Not delivered: <machine> no longer holds it". A daemon reads at most 10
-pushes in 10 s from one machine; past that a push is not read, and the 15-minute ask brings what it said.
+pushes in 10 s from one machine; past that a push is not read, and that machine is asked within 15 s for what it
+said.
 
 A delivery no tab carries any more (Agent Messages turned off on the recipient's computer, or the two no longer
 share a tab) is held for 5 minutes before it fails: out of the hook's reach and never typed, so off still means

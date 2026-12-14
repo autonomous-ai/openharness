@@ -2698,13 +2698,15 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * machine sized. Past PUSH_LIMIT pushes in PUSH_LIMIT_MS from that machine, a push is answered as taken and not read,
    * counted refused: before the push, statuses came only as answers to this machine's own asks, and another account's
    * machine could otherwise make this one write its state and tell every window as often as it liked (final review).
-   * The safety ask brings what such a push said.
+   * That machine is asked at the next look, within REMOTE_STATUS_MS, which brings what such a push said: a receiver
+   * never sends a push again, and the safety ask 15 minutes on left a dropped "delivered" showing queued until then.
    */
   function statusChanged(payload: Record<string, unknown>, machineId: string | undefined): Record<string, unknown> {
     if (!machineId) notYours()
     // That machine pushes: what it says waits is its own word, never "too old" (`waitsOnOlder`).
     asks.pushed(machineId)
     if (!pushesTaken.take(machineId, PUSH_LIMIT, PUSH_LIMIT_MS, now())) {
+      asks.askSoon(machineId)
       counts.count('pushes_refused')
       return { ok: true }
     }

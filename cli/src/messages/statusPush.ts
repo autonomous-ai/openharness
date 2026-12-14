@@ -9,7 +9,8 @@ import type { DeliveryStatus } from './model.js'
 export const PUSH_BATCH_MS = 1_000
 export const PUSH_MAX = 200
 /** The most pushes a machine takes from one other machine within PUSH_LIMIT_MS: a receiver sends one a second, more
- *  only for over PUSH_MAX changes. Past it a push is not read, and the safety ask brings what it said. */
+ *  only for over PUSH_MAX changes. Past it a push is not read, and that machine's ask at the next look brings what it
+ *  said, within 15 s (`StatusAsks.askSoon`). */
 export const PUSH_LIMIT = 10
 export const PUSH_LIMIT_MS = 10_000
 /** A sender that answered `status_changed` with an unknown action (an older release) is not pushed to for this long;
