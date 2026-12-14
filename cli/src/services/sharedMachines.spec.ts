@@ -40,6 +40,9 @@ const owner: Asker = { local: true, owner: true }
 const key = (n: number) => Buffer.alloc(32, n).toString('base64')
 const M = 'ab'.repeat(16)
 const down: PortFailure = { failed: { status: 502, code: 'BACKEND_UNREACHABLE', message: 'Could not reach the Harness backend.' } }
+/** Another program's words, long and odd, with markup and a stack line: they must reach no answer, file or log (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+const UNREACHABLE = 'The Harness backend could not be reached. Try again in a moment.'
 
 function policy(patch: Partial<SharePolicy> = {}): SharePolicy {
   return { emails: [], sameDomain: false, domain: 'acme.io', members: [], ...patch }
@@ -138,14 +141,14 @@ describe('shared machines', () => {
         { emails: Array.from({ length: SHARE_EMAILS_MAX + 1 }, (_, i) => `p${i}@acme.io`), sameDomain: false }]) {
         expect(await handle({ action: 'set', ...payload }, owner)).toMatchObject({ error: 'BAD_REQUEST' })
       }
-      expect(await handle({ action: 'set', emails: [], sameDomain: true }, owner)).toEqual({ error: 'PUBLIC_DOMAIN', message: 'It is a public email domain.' })
+      expect(await handle({ action: 'set', emails: [], sameDomain: true }, owner)).toEqual({ error: 'PUBLIC_DOMAIN', message: 'Sharing with a public email domain isn\'t offered.' })
       expect(readPolicy(file)).toEqual({ emails: [], sameDomain: false, folders: [] })
     })
 
     it('reads as kept here when the backend cannot say, and signed out', async () => {
       writeFileSync(file, JSON.stringify({ emails: ['ann@gmail.com'], sameDomain: true }))
       expect(await start(fakePort({ policy: vi.fn(async () => down) }))({ action: 'get' }, owner)).toEqual({
-        emails: ['ann@gmail.com'], sameDomain: true, folders: [], domain: null, members: [], error: 'BACKEND_UNREACHABLE', message: down.failed.message })
+        emails: ['ann@gmail.com'], sameDomain: true, folders: [], domain: null, members: [], error: 'BACKEND_UNREACHABLE', message: UNREACHABLE })
       const before = timers.length
       const signedOut = start(null)
       expect(await signedOut({ action: 'get' }, owner)).toMatchObject({ emails: ['ann@gmail.com'], error: 'NOT_SIGNED_IN' })
@@ -159,6 +162,30 @@ describe('shared machines', () => {
       writeFileSync(file, JSON.stringify({ emails: [], sameDomain: true }))
       const port = fakePort({ policy: vi.fn(async () => policy({ domain: null })) })
       expect(await start(port)({ action: 'get' }, owner)).toMatchObject({ sameDomain: false, domain: null })
+    })
+
+    // A refusal's words are the backend's (`failed.message`), and the core's answer puts a thrown error's message in
+    // the code slot (lib/sharedMachinesPort.ts): neither is shown, saved or logged; the code picks a fixed line.
+    describe.each(['get', 'set', 'add', 'remove'] as const)('a refusal to %s shows a fixed line by its code, never the backend\'s words (#5366)', (action) => {
+      const request = { get: { action }, set: { action, emails: ['ann@gmail.com'], sameDomain: false },
+        add: { action, machineId: M }, remove: { action, machineId: M } }[action]
+      const method = { get: 'policy', set: 'publish', add: 'add', remove: 'remove' }[action]
+      it.each([
+        [{ status: 400, code: 'PUBLIC_DOMAIN', message: OUTSIDE }, { error: 'PUBLIC_DOMAIN', message: 'Sharing with a public email domain isn\'t offered.' }, 'refused: 400 PUBLIC_DOMAIN'],
+        [{ status: 404, code: 'NOT_SHARED', message: OUTSIDE }, { error: 'NOT_SHARED', message: 'This machine is not shared with you.' }, 'refused: 404 NOT_SHARED'],
+        [{ status: 404, code: 'NOT_FOUND', message: OUTSIDE }, { error: 'NOT_FOUND', message: 'Machine not found.' }, 'refused: 404 NOT_FOUND'],
+        [{ status: 502, code: 'BACKEND_UNREACHABLE', message: OUTSIDE }, { error: 'BACKEND_UNREACHABLE', message: UNREACHABLE }, 'refused: 502 BACKEND_UNREACHABLE'],
+        [{ status: 409, code: 'SOMETHING_NEW', message: OUTSIDE }, { error: 'SOMETHING_NEW', message: 'Harness refused it (409). Try again in a moment.' }, 'refused: 409 SOMETHING_NEW'],
+        [{ status: 502, code: OUTSIDE, message: OUTSIDE }, { error: 'REFUSED', message: 'Harness refused it (502). Try again in a moment.' }, 'refused: 502 text(2000)'],
+      ])('%#', async (failure, answer, line) => {
+        writeFileSync(file, JSON.stringify({ emails: ['kim@acme.io'], sameDomain: false }))
+        const port = fakePort({ [method]: vi.fn(async () => ({ failed: failure })) })
+        const said = await start(port)(request, owner)
+        // `get` still carries this machine's own policy, as kept here.
+        expect(said).toEqual(action === 'get' ? { emails: ['kim@acme.io'], sameDomain: false, folders: [], domain: null, members: [], ...answer } : answer)
+        expect(log.mock.calls).toEqual([[line]])
+        expect(JSON.stringify([said, log.mock.calls, readFileSync(file, 'utf-8')])).not.toContain('OUTSIDE-WORDS-5366')
+      })
     })
   })
 
