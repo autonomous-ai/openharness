@@ -1,13 +1,17 @@
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { closeSqliteHandles } from '../../lib/sqliteBuiltin.js'
+import { closeSqliteHandles, overrideBuiltinSqlite } from '../../lib/sqliteBuiltin.js'
 import { sqliteReadAll } from '../../lib/sqliteRead.js'
 import {
   HERMES_CREATED_SOURCE_SQL, HERMES_ID_SQL, HERMES_INTERFACE, HERMES_RECORD_SINCE, HERMES_SANDBOX_HOLD, HERMES_SOURCE_SQL,
   HERMES_TERMINAL_RECORD, HERMES_TERMINAL_SAID, HERMES_VERSION, hermesTextSql,
 } from './contract.js'
+
+const hasSqlite3 = (() => { try { execFileSync('sqlite3', ['-version'], { stdio: 'ignore' }); return true } catch { return false } })()
+const READERS = hasSqlite3 ? ['builtin', 'cli'] as const : ['builtin'] as const
 
 describe('Hermes contract', () => {
   it('reads the three numbers of a Hermes version, and none of an unknown one', () => {
@@ -37,9 +41,11 @@ describe('Hermes contract', () => {
   })
 
   // The pool reads under a value limit (#5291): a guard that loaded the value to measure it would fail the read.
-  it('reads a value past its guard as NULL, under a value limit it never loads', async () => {
+  // The sqlite3 CLI may be older than octet_length (3.43): there each guard sizes a value by loading it, as before
+  // #5291. Skipped where there is no sqlite3 CLI (Windows), as sqlitePage's CLI case is.
+  it.each(READERS)('reads a value past its guard as NULL, under a value limit it never loads, through %s', async (via) => {
     const dir = mkdtempSync(join(tmpdir(), 'hermes-guards-'))
-    onTestFinished(() => { closeSqliteHandles(); rmSync(dir, { recursive: true, force: true }) })
+    onTestFinished(() => { overrideBuiltinSqlite(undefined); closeSqliteHandles(); rmSync(dir, { recursive: true, force: true }) })
     const path = join(dir, 'state.db')
     const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as {
       DatabaseSync: new (path: string) => { exec(sql: string): void; prepare(sql: string): { run(...args: unknown[]): void }; close(): void }
@@ -54,10 +60,13 @@ describe('Hermes contract', () => {
     insert.run(large, large, large, large)
     insert.run('e\0f', 'cli\0tool', 'tui\0x', '/w\0x')
     db.close()
-    const read = await sqliteReadAll(path, `SELECT ${HERMES_ID_SQL} AS id, ${HERMES_SOURCE_SQL} AS source,`
-      + ` ${HERMES_CREATED_SOURCE_SQL} AS created_source, ${hermesTextSql('cwd', 4096)} AS cwd FROM t ORDER BY rowid`, [], { maxValueBytes: 8192 })
+    if (via === 'cli') overrideBuiltinSqlite(null)
+    const sql = `SELECT ${HERMES_ID_SQL} AS id, ${HERMES_SOURCE_SQL} AS source,`
+      + ` ${HERMES_CREATED_SOURCE_SQL} AS created_source, ${hermesTextSql('cwd', 4096)} AS cwd FROM t ORDER BY rowid`
+    expect(sql.includes('octet_length')).toBe(via === 'builtin')
+    const read = await sqliteReadAll(path, sql, [], { maxValueBytes: 8192 })
     const none = { id: null, source: null, created_source: null, cwd: null }
-    expect(read).toEqual({ ok: true, via: 'builtin', rows: [
+    expect(read).toEqual({ ok: true, via, rows: [
       { id: 'a'.repeat(128), source: 'cli', created_source: '', cwd: 'c'.repeat(4096) }, none, none, none,
     ] })
   })

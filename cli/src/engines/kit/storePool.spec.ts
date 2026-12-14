@@ -1,8 +1,9 @@
 /** Real private SQLite pools and controlled native races. No owner daemon, engine or home. */
+import { execFileSync } from 'node:child_process'
 import { linkSync, mkdirSync, mkdtempSync, opendirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { removeLink } from '../../lib/removePath.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../../testing/largeFileId.js'
 
@@ -19,6 +20,10 @@ const control = vi.hoisted(() => ({
   result: undefined as undefined | import('../../lib/sqliteRead.js').SqliteReadResult,
   now: undefined as number | undefined,
   queries: [] as Array<{ path: string; options: import('../../lib/sqliteRead.js').SqliteReadOptions }>,
+  /** Every statement read, the pool's own probes included. */
+  statements: [] as string[],
+  /** Lets the sqlite3 CLI run, for the test that reads without node:sqlite. */
+  cli: false,
   processes: [] as import('../../lib/processTable.js').ProcessRow[],
 }))
 vi.mock('../../lib/processTable.js', async original => ({ ...await original<object>(), processRows: async () => control.processes }))
@@ -29,14 +34,22 @@ vi.mock('../../lib/processEvidence.js', async () => {
 })
 vi.mock('../../lib/deleteAgentFallback.js', () => ({ checkPidRuntime: vi.fn(), terminateDeletedAgent: vi.fn(async () => 'gone') }))
 vi.mock('../../core/engines/cursorTasks.js', () => ({ removePendingCursorTasks: vi.fn(async () => {}) }))
-vi.mock('node:child_process', async original => ({ ...await original<object>(),
-  execFile: (command: string, args: string[], _options: unknown, done: (error: null, value: string) => void) => {
-    if (command !== 'ps' || JSON.stringify(args) !== JSON.stringify(['-p', String(process.pid), '-o', 'lstart='])) {
-      throw new Error('Native identity tests must not launch a host binary')
-    }
-    queueMicrotask(() => done(null, 'fixture-start'))
-  },
-}))
+vi.mock('node:child_process', async original => {
+  const actual = await original<typeof import('node:child_process')>()
+  return { ...actual,
+    execFile: (command: string, args: string[], options: import('node:child_process').ExecFileOptions, done: (error: Error | null, value: unknown) => void) => {
+      // The sqlite3 CLI is the reader itself on a Node without node:sqlite: only the test that reads through it.
+      if (command === 'sqlite3' && control.cli) {
+        actual.execFile(command, args, options, (error, stdout, stderr) => done(error, { stdout, stderr }))
+        return
+      }
+      if (command !== 'ps' || JSON.stringify(args) !== JSON.stringify(['-p', String(process.pid), '-o', 'lstart='])) {
+        throw new Error('Native identity tests must not launch a host binary')
+      }
+      queueMicrotask(() => done(null, 'fixture-start'))
+    },
+  }
+})
 vi.mock('../inProcess.js', () => ({ loadEngine: () => { throw new Error('Session control must remain eager') } }))
 vi.mock('node:perf_hooks', async original => {
   const actual = await original<typeof import('node:perf_hooks')>()
@@ -80,6 +93,7 @@ vi.mock('node:fs', async original => {
 vi.mock('../../lib/sqliteRead.js', async original => {
   const sqlite = await original<typeof import('../../lib/sqliteRead.js')>()
   return { ...sqlite, sqliteReadAll: async (...args: Parameters<typeof sqlite.sqliteReadAll>) => {
+    control.statements.push(args[1])
     if (args[1].includes('sqlite_schema') || args[1].includes('pragma_table_xinfo') || args[1].includes('AS walked')) {
       return sqlite.sqliteReadAll(...args)
     }
@@ -153,7 +167,7 @@ afterEach(async () => {
   ;(await import('../../lib/sqliteBuiltin.js')).closeSqliteHandles()
   control.failures.clear(); control.afterQuery = undefined; control.afterStat = undefined; control.frozen.clear()
   control.ids.clear(); control.sizes.clear()
-  control.result = undefined; control.now = undefined; control.queries = []
+  control.result = undefined; control.now = undefined; control.queries = []; control.statements = []; control.cli = false
   control.processes = []
   vi.clearAllMocks()
   vi.restoreAllMocks(); vi.unstubAllEnvs()
@@ -523,6 +537,30 @@ it.each(['view', 'virtual', 'generated'])('holds a %s sessions schema before run
   db.close()
   await held(find())
   expect(control.queries).toEqual([])
+})
+
+// Skipped where there is no sqlite3 CLI (Windows), as sqlitePage's CLI case is. A CLI older than 3.43 has no
+// octet_length, so a statement naming it fails every Hermes read there and the sessions hold (#5291).
+const hasSqlite3 = (() => { try { execFileSync('sqlite3', ['-version'], { stdio: 'ignore' }); return true } catch { return false } })()
+;(hasSqlite3 ? it : it.skip)('reads the repair scan, the hook\'s source and its pane through the sqlite3 CLI with no octet_length', async () => {
+  const path = store(home)
+  update(path, `ALTER TABLE sessions ADD COLUMN created_source TEXT; ALTER TABLE sessions ADD COLUMN system_prompt TEXT;
+    UPDATE sessions SET system_prompt = 'p'; CREATE TABLE state_meta (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO state_meta VALUES ('gateway.local_policy.v1:${id}', json_object('policy', json_object('client_env_json', '{"TMUX_PANE":"%1"}')))`)
+  const { overrideBuiltinSqlite } = await import('../../lib/sqliteBuiltin.js')
+  overrideBuiltinSqlite(null)
+  onTestFinished(() => overrideBuiltinSqlite(undefined))
+  control.cli = true
+  const { HERMES_SESSION_PANE, HERMES_SOURCE } = await import('../hermes/contract.js')
+  const { storeSourceQuery } = await import('./storeSource.js')
+  expect(await find()).toEqual({ sessionId: id, hermesHome: home })
+  const [hook] = await pool(declared, home, { sql: columns => storeSourceQuery(HERMES_SOURCE, columns), params: [id], maxRows: 1,
+    maxBuffer: HERMES_SOURCE.maxBuffer, columns: ['id', 'source'], pointKey: 'id' })
+  expect(hook.row).toEqual({ source: 'cli', created_source: '' })
+  const [pane] = await pool(declared, home, { sql: HERMES_SESSION_PANE.query, params: [HERMES_SESSION_PANE.key(id), id], maxRows: 1,
+    maxBuffer: HERMES_SESSION_PANE.maxBuffer, columns: ['id'], pointKey: 'id' })
+  expect(pane.row).toEqual({ id, client_env: '{"TMUX_PANE":"%1"}' })
+  expect(control.statements.filter(sql => sql.includes('octet_length'))).toEqual([])
 })
 
 it('requires an indexed point key for hook source lookups', async () => {
