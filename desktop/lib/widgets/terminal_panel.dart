@@ -1032,6 +1032,11 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// computers (#5082). Focus that is not a click (⌘1–9, a tab switched to)
   /// takes nothing there. A guest's shared pane is not one of the app's
   /// tiles, so a click while the guest holds it takes nothing else either.
+  ///
+  /// A pane another client took without saying who may be a guest's too, so
+  /// it is likewise forced only by a [click] in it: focus that is not a click
+  /// asks for it politely, with the app's other taken panes, and the answer
+  /// decides (`retakeTakenOverPanes`, #5358).
   void _autoTakeControl({bool click = false}) {
     if (!mounted || !widget.visible) return;
     final session = widget.session;
@@ -1039,7 +1044,7 @@ class _TerminalPanelState extends State<TerminalPanel>
         (widget.sharedGuest || session.heldByGuest || session.rewatching)) {
       return;
     }
-    if (_inputBlocked) {
+    if (_inputBlocked && (click || !session.takenByUnknown)) {
       unawaited(_takeControl());
     } else if (!widget.sharedGuest) {
       unawaited(widget.notifier.retakeTakenOverPanes());
