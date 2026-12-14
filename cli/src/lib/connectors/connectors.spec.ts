@@ -17,7 +17,7 @@ import { createBridge } from './bridge.js'
 import { CATALOG, services } from './catalog.js'
 import { addApiKey, addCustom, cards, customCode, disconnect, finish, Flows, signInFor } from './connect.js'
 import * as gateway from './gateway.js'
-import { LocalSignIn, probe } from './oauth.js'
+import { LocalSignIn, probe, refresh as oauthRefresh, SignInError } from './oauth.js'
 import { forgetPage, PAGE_BUILD, PageServer, rememberPage, runningPage } from './page.js'
 import { keepAlive, KEEP_ALIVE_S, refresh } from './renew.js'
 import { call, OFFICIAL_HOSTS } from './call.js'
@@ -31,6 +31,8 @@ let vault: Store
 const closers: (() => void)[] = []
 /** Another program's words: long, with markup and a stack line. They reach no answer, flow or log (#5366). */
 const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+/** What a grant that is gone says, wherever it is thrown (#5378). */
+const GRANT_GONE = 'This account needs to be connected again in Connections.'
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'connectors-'))
@@ -238,6 +240,28 @@ describe('the bridge', () => {
       expect(said).toMatch(new RegExp(`^\\[connections\\] custom: ${hashOf(issuer)} refused to renew it \\(SignInError HTTP_400, issued \\d{4}-`))
       expect(said).not.toMatch(/sentinel/i)
     } finally { warn.mockRestore() }
+  })
+
+  it('a revoked grant is grant_gone through oauth\'s refresh: asked once, not again without the resource (#5378)', async () => {
+    vault.save('linear', { ...vault.token('linear')!, expires_at: Math.floor(Date.now() / 1000) + 60 })
+    fake.revoked = true
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    try {
+      const refused = await oauthRefresh(vault, vault.token('linear')!).catch((error: unknown) => error)
+      expect(refused).toBeInstanceOf(SignInError)
+      expect(refused).toMatchObject({ kind: 'grant_gone', code: 'HTTP_400', message: GRANT_GONE })
+      expect(fetched.mock.calls.filter(([url]) => String(url).endsWith('/token'))).toHaveLength(1)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        await expect(refresh(vault, 'linear')).rejects.toMatchObject({ kind: 'grant_gone', message: GRANT_GONE })
+      } finally { warn.mockRestore() }
+      expect(vault.status('linear', 'Linear', vault.token('linear')).state).toBe('reconnect')
+    } finally { fetched.mockRestore() }
+  })
+
+  it('a refresh this computer cannot ask for is grant_gone, by its own code (#5378)', async () => {
+    await expect(oauthRefresh(vault, { ...vault.token('linear')!, issuer: 'https://unregistered.example' }))
+      .rejects.toMatchObject({ kind: 'grant_gone', code: 'NO_CLIENT_OR_REFRESH_TOKEN' })
   })
 
   it('keeps a self-signed-in connection alive when it has gone unrenewed for a day, used or not', async () => {
@@ -558,6 +582,38 @@ describe('the connector gateway', () => {
       expect(said[1]).toMatch(/^\[connections\] github: gateway refused to renew it \(GatewayError INVALID_GRANT\)$/)
       expect(said.join('\n')).not.toContain('someone')
     } finally { warn.mockRestore() }
+  })
+
+  it('a grant the gateway no longer holds is grant_gone, its code kept for the log (#5378)', async () => {
+    const fake = await signedIn()
+    fake.fail = { status: 404, code: 'NOT_CONNECTED', message: OUTSIDE }
+    const refused = await gateway.call('connectors/refresh', {}).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(gateway.GatewayError)
+    expect(refused).toMatchObject({ kind: 'grant_gone', code: 'NOT_CONNECTED', message: GRANT_GONE })
+  })
+
+  it('only a grant_gone line marks a connection for Reconnect: an error that says invalid_grant does not (#5378)', async () => {
+    await signedIn()
+    vault.save('github', { access_token: 'gho-old', refresh: true, source: 'gateway', expires_at: Math.floor(Date.now() / 1000) + 60 })
+    // Read before call's try, so it reaches renew.ts as it is.
+    gateway.backend.signedIn = () => { throw new Error('invalid_grant') }
+    await expect(refresh(vault, 'github')).rejects.toThrow(/^invalid_grant$/)
+    expect(vault.token('github')!.needs_reconnect).toBeUndefined()
+  })
+
+  it('a refresh that throws grant_gone, told by its kind, marks the connection, and the listing offers Reconnect (#5378)', async () => {
+    await signedIn()
+    vault.save('github', { access_token: 'gho-old', refresh: true, source: 'gateway', expires_at: Math.floor(Date.now() / 1000) + 60 })
+    expect(cards(vault, {}).connections.find((card) => card.connector === 'github')!.state).toBe('connected')
+    // Read before call's try, so the line reaches renew.ts as it was thrown: only its kind can tell it.
+    gateway.backend.signedIn = () => { throw new gateway.GatewayError('grant_gone', { code: 'NOT_CONNECTED' }) }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await expect(refresh(vault, 'github')).rejects.toMatchObject({ kind: 'grant_gone', message: GRANT_GONE })
+    } finally { warn.mockRestore() }
+    expect(vault.token('github')!.needs_reconnect).toBe(true)
+    gateway.backend.signedIn = () => true
+    expect(cards(vault, {}).connections.find((card) => card.connector === 'github')!.state).toBe('reconnect')
   })
 
   it('takes no caught redirect for a gateway sign-in, which the gateway finishes', async () => {
