@@ -229,7 +229,10 @@ class ProductMeasurement extends ChangeNotifier {
   /// asked every minute (#5293's census: 1,437 settings reads and reports a day).
   static const batchDelay = Duration(minutes: 15);
 
-  /// Reports one batch sends, both channels together; the rest waits.
+  /// Reports one batch sends, both channels together; the rest waits for
+  /// the next batch, or goes early when full. Every batch is bounded
+  /// (docs/feature-design-rules.md): 8 reports carry 256 counters, and a
+  /// batch at hide or quit stays a few requests, inside the quit's 1 second.
   static const maxReportsPerBatch = 8;
 
   /// The server's limit of counters per report. A channel with more waiting
@@ -243,7 +246,9 @@ class ProductMeasurement extends ChangeNotifier {
   /// end.
   static const earlyBatchSpacing = Duration(minutes: 1);
 
-  /// The waits after settings that failed to load, the last repeated.
+  /// The waits after settings that failed to load, the last repeated. Quick
+  /// at first, so a blip at sign-in costs a minute of counts; then up to the
+  /// batch's own 15 minutes, so an outage asks no more often than batches do.
   static const settingsRetryDelays = [
     Duration(minutes: 1),
     Duration(minutes: 2),
@@ -1161,9 +1166,10 @@ class ProductMeasurement extends ChangeNotifier {
           // A name newer than the proxy is known to forward waits here for an
           // answer that says it does, rather than being skipped as a health
           // measure is: the Add Phone card shows once per computer, often
-          // before the first answer. Each batch carries the runtime sample, so
-          // an answer comes within a batch; an older CLI's never does, and the
-          // day expires.
+          // before the first answer. A batch while the window is in sight
+          // carries the runtime sample, so an answer comes within one; a
+          // hidden window's comes on its return. An older CLI's never does,
+          // and the day expires.
           final keys =
               _days.keys
                   .where(
