@@ -1,5 +1,10 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 
 import '../agent_pager_fixture.dart' show goLive;
@@ -73,6 +78,56 @@ void main() {
     return session;
   }
 
+  int beats() => sent.where((frame) => frame.$1 == 'terminal_alive').length;
+
+  /// A live terminal on a fake clock, its five-second beat armed by the daemon's answer.
+  TerminalSession beatingTerminal(FakeAsync async) {
+    final session = TerminalSession(
+      machineId: 'm',
+      agentId: 'a',
+      agentName: 'a',
+      engineId: 'claude',
+      send: (type, payload) async {
+        sent.add((type, payload));
+        return true;
+      },
+      sendBinary: (_) async => true,
+    );
+    app.adoptSessionForTest(session);
+    session.open();
+    async.flushMicrotasks();
+    session.handleFrame('terminal_ready', {
+      'requestId': sent.last.$2['requestId'],
+      'agentId': 'a',
+      'protocolVersion': TerminalSession.protocolVersion,
+      'streamId': 'stream-a',
+    });
+    async.flushMicrotasks();
+    unawaited(goLive(session));
+    async.flushMicrotasks();
+    expect(session.acceptsInput, isTrue, reason: 'the stream is live');
+    return session;
+  }
+
+  /// A minute on [async], the daemon's sync frame every five seconds as a live stream has.
+  void aMinute(FakeAsync async, TerminalSession session) {
+    for (var seq = 1; seq <= 12; seq++) {
+      async.elapse(const Duration(seconds: 5));
+      unawaited(
+        session.handleBinary(
+          TerminalBinaryFrame(
+            kind: TerminalBinaryKind.sync,
+            streamId: 'stream-a',
+            seq: seq,
+            bytes: Uint8List(0),
+            compressed: false,
+          ),
+        ),
+      );
+      async.flushMicrotasks();
+    }
+  }
+
   test('a stream its lease closed in a pocket stays closed there, and '
       'reopens at once on the way back', () async {
     final session = await liveTerminal(app, 'a', sent: sent);
@@ -119,5 +174,21 @@ void main() {
 
     expect(conn.opens, 1);
     expect(session.status, TerminalSessionStatus.opening);
+  });
+
+  // An older CLI can only open a terminal by taking it, so nothing reopens one its lease closed
+  // without a person: the beat is what keeps it.
+  test('a machine that cannot open a terminal politely keeps its beat in a '
+      'pocket', () {
+    app.stateOf('m')!.terminalNoTakeoverAvailable = false;
+    fakeAsync((async) {
+      final session = beatingTerminal(async);
+      app.handleAppPaused();
+      sent.clear();
+
+      aMinute(async, session);
+
+      expect(beats(), 12);
+    });
   });
 }
