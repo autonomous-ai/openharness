@@ -115,8 +115,8 @@ export class VoiceSegments {
   /**
    * Once, after finish() gave no words: the recording sent again as the dial sent it, with no gain, so a raise that hurt
    * cannot miss twice (#5173). Its words, '' when it has none, fails, is aborted or takes over `ms`, and how it ended, so
-   * the log tells a cut from a miss. Undefined, and nothing sent, for a recording of several segments, a second call, or
-   * no time left.
+   * the log tells a cut from a miss. Undefined, and nothing sent, for a recording of several segments, one that went up
+   * as it came, a second call, or no time left.
    */
   again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined {
     const pcm = this.asSent
@@ -175,11 +175,12 @@ export class VoiceSegments {
     if (this.finishing && this.count.segments === 0 && pcm.length < this.secondBytes && !this.runningLevel.read().heard) {
       return this.next()
     }
-    // The whole recording, no segment cut before it: at most 60 s, which pending held already. A longer one is not kept,
-    // as sending it all again would not fit in the dial's wait.
-    if (this.finishing && this.count.segments === 0 && this.queue.length === 0) this.asSent = pcm
     const gain = gainFor(levels)
     this.gain = Math.max(this.gain, gain)
+    // The whole recording, no segment cut before it: at most 60 s, which pending held already. A longer one is not kept,
+    // as sending it all again would not fit in the dial's wait. Nor is one that goes up as it came: sent again, it is
+    // the same request, and has the same answer (#5340).
+    if (this.finishing && this.count.segments === 0 && this.queue.length === 0 && gain !== 1) this.asSent = pcm
     // Raised once, so a retry sends the same bytes.
     this.queue.push({ pcm: raised(pcm, gain), retry: false })
     this.next()
