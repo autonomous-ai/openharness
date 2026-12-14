@@ -280,16 +280,23 @@ export function agents(env: NodeJS.ProcessEnv = process.env): Agent[] {
   ]
 }
 
-let listedCodex: { key: string; at: number; folders: Set<string> } | null = null
+/** The Codex profiles this machine lists (the real paths). Not `complete` when discovery's bound cut it off: it may lack some. */
+interface CodexListing { folders: Set<string>; complete: boolean }
 
-/** The Codex profiles this machine lists (the real paths), read at most every 30 s: discovery reads shell startup files. */
-async function codexProfileFolders(env: NodeJS.ProcessEnv): Promise<Set<string>> {
+let listedCodex: { key: string; at: number; listing: CodexListing } | null = null
+
+/**
+ * The Codex profiles this machine lists, read at most every 30 s: discovery reads shell startup files. Only a complete listing
+ * is kept, so a cut-off one never stands in for the machine's profiles for half a minute (#5388).
+ */
+async function codexProfileFolders(env: NodeJS.ProcessEnv): Promise<CodexListing> {
   const key = `${home(env)}\0${env.CODEX_HOME ?? ''}`
-  if (!listedCodex || listedCodex.key !== key || Date.now() - listedCodex.at > 30_000) {
-    const environment = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
-    listedCodex = { key, at: Date.now(), folders: new Set((await listCodexProfiles([], { home: home(env), environment })).profiles.map(profile => profile.path)) }
-  }
-  return listedCodex.folders
+  if (listedCodex && listedCodex.key === key && Date.now() - listedCodex.at <= 30_000) return listedCodex.listing
+  const environment = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+  const { profiles, complete } = await listCodexProfiles([], { home: home(env), environment })
+  const listing = { folders: new Set(profiles.map(profile => profile.path)), complete }
+  if (complete) listedCodex = { key, at: Date.now(), listing }
+  return listing
 }
 
 /** Test seam: forget the Codex profiles read so far. */
@@ -316,18 +323,19 @@ function profileAgent(engine: 'claude' | 'codex', folder: string, env: NodeJS.Pr
 
 /**
  * The profile homes Harness has written entries into, from projections.json. A folder that is gone took its entries with it; a Codex
- * one that is no longer a profile of this machine ([codex], the listing) has them taken out (`release`). Both are forgotten. A Codex
- * home recorded with no listing taken ([codex] null: another writer recorded it after sync's look at the record) is left as it is.
+ * one that a complete listing ([codex]) no longer holds has them taken out (`release`). Both are forgotten. A Codex home missing from
+ * a cut-off listing, or recorded with no listing taken ([codex] null: another writer recorded it after sync's look at the record), is
+ * left as it is: a listing that stopped at its bound does not know the folder is gone, so it takes nothing away (#5388).
  */
-function recordedProfiles(record: Record<string, unknown>, env: NodeJS.ProcessEnv, codex: Set<string> | null): { gone: string[]; agents: Agent[]; release: Agent[] } {
+function recordedProfiles(record: Record<string, unknown>, env: NodeJS.ProcessEnv, codex: CodexListing | null): { gone: string[]; agents: Agent[]; release: Agent[] } {
   const found: { gone: string[]; agents: Agent[]; release: Agent[] } = { gone: [], agents: [], release: [] }
   for (const key of Object.keys(record)) {
     const match = /^(claude|codex):(.+)$/.exec(key)
     if (!match) continue
     const engine = match[1] as 'claude' | 'codex'
     const agent = existsSync(match[2]) ? profileAgent(engine, match[2], env) : null
-    if (agent && engine === 'codex' && !codex) continue
-    if (agent && (engine === 'claude' || codex?.has(real(match[2])))) { found.agents.push(agent); continue }
+    if (agent && (engine === 'claude' || codex?.folders.has(real(match[2])))) { found.agents.push(agent); continue }
+    if (agent && engine === 'codex' && !codex?.complete) continue
     if (agent) found.release.push(agent)
     found.gone.push(key)
   }
@@ -399,8 +407,19 @@ export async function sync(vault: Store, env: NodeJS.ProcessEnv = process.env, l
 export async function syncProfileHome(vault: Store, engine: 'claude' | 'codex', folder: string, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
   const agent = profileAgent(engine, folder, env)
   if (!agent) return []
-  if (engine === 'codex' && !(await codexProfileFolders(env)).has(real(folder))) return []
+  let waitMs = 3_000
+  if (engine === 'codex') {
+    const started = Date.now()
+    const listing = await codexProfileFolders(env)
+    if (!listing.folders.has(real(folder))) {
+      // Harness writes only into a folder the machine lists; the next sync with a complete listing reaches this one.
+      if (!listing.complete) console.warn('[connections] profile home not listed in time; launched with what its config holds')
+      return []
+    }
+    // The core waits 5 s for this answer (core/connectorsLink.ts SYNC_WAIT_MS): the listing and the lock end inside it.
+    waitMs = Math.min(3_000, 4_500 - (Date.now() - started))
+  }
   // Desktop's "Add Claude account" names the folder before Claude Code makes it.
   if (engine === 'claude') mkdirSync(folder, { recursive: true, mode: 0o700 })
-  return project(vault, env, () => ({ agents: [agent], remember: [agent.name] }), 3_000)[agent.name] ?? []
+  return project(vault, env, () => ({ agents: [agent], remember: [agent.name] }), waitMs)[agent.name] ?? []
 }
