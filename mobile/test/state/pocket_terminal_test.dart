@@ -528,6 +528,70 @@ void main() {
     });
   });
 
+  // A take on a watcher sends a fresh forced open whatever the watcher's status: still opening
+  // before its first screen, or resyncing. The Desktop sent nothing there and left the claim
+  // raised for the next open nobody asked for (#5358); these pin the phone's rule.
+  group('a take on a watcher sends its open (#5358)', () {
+    Future<TerminalSession> beforeItsFirstScreen() async {
+      final session = await politeOpenOut();
+      await answer(session, heldBy: {'kind': 'desktop', 'name': 'Studio'});
+      await pumpEventQueue();
+      expect(session.status, TerminalSessionStatus.opening);
+      expect(session.watching, isTrue);
+      return session;
+    }
+
+    Future<TerminalSession> resyncing() async {
+      final session = await beforeItsFirstScreen();
+      await goLive(session);
+      // Seq 1 never came: the gap asks the daemon for a fresh screen.
+      await session.handleBinary(
+        TerminalBinaryFrame(
+          kind: TerminalBinaryKind.output,
+          streamId: 'stream-a',
+          seq: 2,
+          bytes: Uint8List(0),
+          compressed: false,
+        ),
+      );
+      expect(session.status, TerminalSessionStatus.resyncing);
+      expect(session.watching, isTrue);
+      return session;
+    }
+
+    for (final (state, watcher) in [
+      ('before its first screen', beforeItsFirstScreen),
+      ('resyncing', resyncing),
+    ]) {
+      for (final (gesture, take) in <(String, Future<void> Function())>[
+        ('Start with files', () => app.takeControlOf('m', 'a')),
+        (
+          'Take control',
+          () => app.selectAgent('m', 'a', intent: AttachIntent.takeControl),
+        ),
+      ]) {
+        test('$gesture takes it ($state)', () async {
+          final session = await watcher();
+          final before = conn.opens;
+
+          await take();
+          await pumpEventQueue();
+
+          expect(conn.opens, before + 1);
+          expect(
+            lastOpen().containsKey('takeover'),
+            isFalse,
+            reason: 'a forced open',
+          );
+          await answer(session);
+          await goLive(session);
+          expect(session.acceptsInput, isTrue);
+          expect(session.takeover, isFalse, reason: 'no claim is left raised');
+        });
+      }
+    }
+  });
+
   // An older CLI can only open a terminal by taking it, so nothing reopens one its lease closed
   // without a person: the beat is what keeps it.
   test('a machine that cannot open a terminal politely keeps its beat in a '

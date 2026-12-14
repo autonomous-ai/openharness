@@ -549,6 +549,75 @@ void main() {
       expect(opens(rig), hasLength(before));
       expect(session.heldByGuest, isTrue);
     });
+
+    // Taken by nobody named, it may be a guest's: Start with files asks politely, and an answer
+    // naming the guest leaves them the terminal (#5358).
+    Future<void> askedPolitelyThenGuest(
+      ViewerRig rig,
+      TerminalSession session,
+    ) async {
+      expect(session.status, TerminalSessionStatus.takenOver);
+      expect(session.takenOverBy, isNull);
+      final before = opens(rig).length;
+
+      startWithFiles(rig);
+      await settle();
+
+      expect(opens(rig), hasLength(before + 1));
+      expect(opens(rig).last['takeover'], isFalse);
+      await push(rig, 'm', 'terminal_ready', {
+        'requestId': opens(rig).last['requestId'],
+        'agentId': 'a',
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': newStreamId(),
+        'readOnly': true,
+        'heldBy': guest,
+      });
+      await settle();
+      expect(opens(rig), hasLength(before + 1));
+      expect(session.heldByGuest, isTrue);
+    }
+
+    test(
+      'a terminal whose polite open was refused is asked for politely',
+      () async {
+        final rig = await signedInWith({
+          'm': ['a'],
+        });
+        addTearDown(rig.app.dispose);
+        final opening = rig.app.selectAgent(
+          'm',
+          'a',
+          intent: AttachIntent.automatic,
+        );
+        await settle();
+        final session = rig.app.paneOfAgent('m', 'a')!.session!;
+        session.reportViewport(80, 24);
+        await opening;
+        await push(rig, 'm', 'terminal_error', {
+          'requestId': opens(rig).last['requestId'],
+          'code': 'CONTROL_LEASE_HELD',
+        });
+        await settle();
+
+        await askedPolitelyThenGuest(rig, session);
+      },
+    );
+
+    test('a terminal taken by nobody named is asked for politely', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      final session = await openAgent(rig, 'm', 'a');
+      await push(rig, 'm', 'terminal_closed', {
+        'streamId': session.streamId,
+        'code': 'TERMINAL_TAKEN_OVER',
+      });
+      await settle();
+
+      await askedPolitelyThenGuest(rig, session);
+    });
   });
 
   test('a machine whose CLI cannot paste files cannot take attachments', () {

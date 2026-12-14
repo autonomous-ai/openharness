@@ -9,7 +9,7 @@
  */
 import { CLOUD_AGENTS, type CloudState } from '../lib/cloudAgents.js'
 import { refusal, type Bridge } from './bridge.js'
-import type { CloudAdapter, CloudLink, CloudUpdate, Remote } from './types.js'
+import { CloudError, type CloudAdapter, type CloudLink, type CloudUpdate, type Remote } from './types.js'
 
 const NAME = CLOUD_AGENTS['devin-cloud'].name
 /** A first session's limit when the person sets none: enough for a small fix, never a runaway bill. */
@@ -55,12 +55,12 @@ export function devinAdapter(bridge: Bridge, code: () => Promise<string>): Cloud
 
   const call = async (method: string, path: string, body?: unknown): Promise<Json> => {
     const answer = await bridge.api(await code(), method, path, body)
-    if (answer.status >= 300) throw refusal(NAME, answer.status, answer.json)
+    if (answer.status >= 300) throw refusal(NAME, answer.status)
     return answer.json
   }
   const base = async (): Promise<string> => {
     org ??= str((await call('GET', '/v3/self')).org_id)
-    if (!org) throw refusal(NAME, 403, { detail: 'The key belongs to no organization.' })
+    if (!org) throw refusal(NAME, 403)
     return `/v3/organizations/${encodeURIComponent(org)}/sessions`
   }
 
@@ -74,7 +74,7 @@ export function devinAdapter(bridge: Bridge, code: () => Promise<string>): Cloud
         title: request.task.slice(0, 80),
       })
       const id = str(session.session_id)
-      if (!id) throw refusal(NAME, 502, { detail: 'No session was made.' })
+      if (!id) throw new CloudError('CLOUD_FAILED', `${NAME} answered 502: No session was made.`)
       return { remote: { id }, links: devinLinks(session), update: { messages: [], state: devinState(session.status, session.status_detail), providerStatus: providerStatus(session) } }
     },
     async send(remote, text) {

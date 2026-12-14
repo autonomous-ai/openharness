@@ -901,7 +901,7 @@ export class DeviceLink {
         this.opts.log(`device: a held ${frame.type ?? '?'} from ${machineId} is not from the session it renewed — dropped`)
         continue
       }
-      this.route(opened.frame as DeviceFrame, this.answered(machineId, session, frame))
+      this.route(opened.frame as DeviceFrame, this.answered(machineId, session, frame), false, true)
     }
   }
 
@@ -1060,7 +1060,7 @@ export class DeviceLink {
         this.opts.log(`device: could not decrypt ${frame.type ?? '?'} — dropped`)
         return
       }
-      this.route(opened.frame as DeviceFrame, this.answered(from, session, frame))
+      this.route(opened.frame as DeviceFrame, this.answered(from, session, frame), false, true)
       return
     }
     this.route(frame, '', !from && !wrapped)
@@ -1150,8 +1150,8 @@ export class DeviceLink {
   }
 
   /** A frame read (opened, or never sealed): to its waiter, or to the listeners. [answered] is the machine it proves
-   *  up (`answered`), or ''. */
-  private route(frame: DeviceFrame, answered = '', backend = false): void {
+   *  up (`answered`), or ''. [sealed] says the gateway opened it: a machine's own words, not the hub's. */
+  private route(frame: DeviceFrame, answered = '', backend = false, sealed = false): void {
     const from = typeof frame.machineId === 'string' ? frame.machineId : ''
     const type = frame.type ?? ''
     const payload = (frame.payload ?? {}) as Record<string, unknown>
@@ -1176,7 +1176,8 @@ export class DeviceLink {
     if (type === 'machine_select_error') {
       const named = typeof payload.machineId === 'string' ? payload.machineId : ''
       const code = typeof payload.error === 'string' ? payload.error : 'SELECT_FAILED'
-      this.opts.log(`device: machine_select_error ${code}`)
+      // The backend's error may be an exception's text: the log keeps its code or length only (#5352).
+      this.opts.log(`device: machine_select_error ${codeOrLength(code)}`)
       if (this.answersSelect(type, named)) this.settleSelect(new Error(code))
       return
     }
@@ -1220,7 +1221,10 @@ export class DeviceLink {
       clearTimeout(waiter.timer)
       if (typeof payload.error === 'string') {
         this.opts.log(`device: ${type} error=${codeOrLength(payload.error)}`)
-        waiter.reject(new Error(payload.error))
+        // In the clear, the hub may have written an exception's text here (backend deviceWs.ts errMsg): only a code
+        // reaches the caller, a code by the log's one rule (codeOrLength). Only a frame the gateway opened is a
+        // machine's own reply, kept as it came (#5352).
+        waiter.reject(new Error(sealed || codeOrLength(payload.error) === payload.error ? payload.error : 'REFUSED'))
         return
       }
       waiter.resolve(payload)

@@ -98,12 +98,13 @@ export async function connectionFor(bridge: Bridge, agent: CloudAgentId, env: No
   return found
 }
 
-/** A maker's refusal, said as the person reads it, with a status the service can act on. */
-export function refusal(name: string, status: number, json: Record<string, unknown>): CloudError {
-  const said = [json.detail, json.message, json.error, (json.error as Record<string, unknown> | undefined)?.message]
-    .find((value): value is string => typeof value === 'string' && value.length > 0)
+/**
+ * A maker's refusal, said as the person reads it, with a status the service can act on. It reads no body: the body
+ * is the maker's words, and outside text never becomes a device's words (#5352).
+ */
+export function refusal(name: string, status: number): CloudError {
   if (status === 401 || status === 403) return new CloudError('NOT_CONNECTED', `${name} refused the key. Connect it again in Connections.`)
   if (status === 409) return new CloudError('BUSY', `${name} is still working. Send it again once it stops.`)
   if (status === 429) return new CloudError('RATE_LIMITED', `${name} is busy. Try again in a minute.`)
-  return new CloudError('CLOUD_FAILED', `${name} answered ${status}${said ? `: ${said.slice(0, 200)}` : '.'}`)
+  return new CloudError('CLOUD_FAILED', `${name} answered ${status}.`)
 }

@@ -27,6 +27,8 @@ vi.mock('../lib/computerName.js', () => import('../__fixtures__/computerNameFake
 const LINKED = 'linked-machine'
 const LINKED_2 = 'second-linked-machine'
 const CLOUD = 'cloud-machine'
+/** Outside text (a server's, a provider's) as long and odd as it comes: none of it may reach a caller or a log (#5352). */
+const OUTSIDE = 'PROVIDER-WORDS-5352 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/stt/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
 type Frame = Record<string, unknown>
 
 /** The fake backend's device socket: what the lane sent, and a way to send it frames. */
@@ -287,6 +289,27 @@ describe('the fleet\'s lane, sealed by the gateway', () => {
     expect(logged).not.toContain('sentinel')
     expect(logged).toContain(`device: agents_list_result error=text(${words.length})`)
     expect(logged).toContain('device: agents_list_result error=NOT_FOUND')
+  })
+
+  // The hub answers a *_result with an exception's text (backend deviceWs.ts errMsg): in the clear, only a code reaches
+  // the caller (#5352). A sealed peer's words above keep their path.
+  it('a refusal in the clear reaches the caller as a code, never its words (#5352)', async () => {
+    const { server, link, lines } = await lane()
+    await link.online()
+    // A code is what the log keeps as one (lib/log.ts codeOrLength): one rule for both.
+    const cases: Array<[string, string]> = [
+      [OUTSIDE, 'REFUSED'], ['AGENT_BUSY', 'AGENT_BUSY'], ['E2EE_REQUIRED', 'E2EE_REQUIRED'],
+      ['A'.repeat(41), 'REFUSED'], ['A'.repeat(65), 'REFUSED'], ['not_found', 'REFUSED'],
+    ]
+    for (const [nth, [error, expected]] of cases.entries()) {
+      const answer = link.rpc('agent_fork', { agentId: 'c1' }, CLOUD)
+      await until('the request', () => server.received.filter((frame) => frame.type === 'agent_fork').length > nth)
+      const { requestId } = server.received.filter((frame) => frame.type === 'agent_fork')[nth]!.payload as { requestId: string }
+      server.send({ type: 'agent_fork_result', machineId: CLOUD, payload: { requestId, error } })
+      await expect(answer).rejects.toMatchObject({ message: expected })
+    }
+    expect(lines).toContain('device: agent_fork_result error=text(2000)')
+    expect(lines.join('\n')).not.toContain('PROVIDER-WORDS-5352')
   })
 
   it('a machine that refuses this one\'s key fails its session, and it ends at the gateway', async () => {
@@ -1116,6 +1139,20 @@ describe('overlapping machine selects', () => {
       await soon('its answer', () => lines.filter((line) => line === `device: machine_selected ${CLOUD_2}`).length === 1)
       await vi.advanceTimersByTimeAsync(15_000)
       expect(await again).toBe('ok')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('logs a select refused in words by its length, never the words (#5352)', async () => {
+    const { link, server, selects, lines } = await selecting(60_000)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const answer = settled(link.attach(CLOUD))
+      await soon('the select', () => selects().length >= 1)
+      server.send({ type: 'machine_select_error', payload: { machineId: CLOUD, error: OUTSIDE } })
+      await soon('its answer', () => lines.includes('device: machine_select_error text(2000)'))
+      await vi.advanceTimersByTimeAsync(15_000)
+      await answer
+      expect(lines.join('\n')).not.toContain('PROVIDER-WORDS-5352')
     } finally { vi.useRealTimers() }
   })
 

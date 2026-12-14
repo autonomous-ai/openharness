@@ -115,11 +115,16 @@ void main() {
     );
   }
 
-  /// `a0` on screen, controlled here, and taken by [takenBy].
-  Future<TerminalSession> takenBy(
-    AppNotifier app,
-    Map<String, String> takenBy,
-  ) async {
+  /// The daemon refuses [session]'s latest open, a polite one: another client
+  /// holds the terminal, and the refusal does not say who.
+  Future<void> refuse(TerminalSession session) =>
+      session.handleFrame('terminal_error', {
+        'requestId': opensOf(session.agentId).last['requestId'],
+        'code': 'CONTROL_LEASE_HELD',
+      });
+
+  /// `a0`'s tile, with nothing opened yet.
+  TerminalSession adopted(AppNotifier app) {
     final session = TerminalSession(
       machineId: 'm',
       agentId: 'a0',
@@ -130,6 +135,15 @@ void main() {
       resyncTimeout: const Duration(hours: 1),
     )..keepWatchingAfterTakeover = (by) => by?.kind == 'guest';
     app.adoptSessionForTest(session);
+    return session;
+  }
+
+  /// `a0` on screen, controlled here, and taken by [takenBy].
+  Future<TerminalSession> takenBy(
+    AppNotifier app,
+    Map<String, String> takenBy,
+  ) async {
+    final session = adopted(app);
     await session.open();
     await answer(session, 's1');
     await session.handleFrame('terminal_closed', {
@@ -367,24 +381,184 @@ void main() {
     await finish(tester, app);
   });
 
-  for (final takeControl in [false, true]) {
-    testWidgets(
-      '${takeControl ? 'Take control' : 'a pick'} on a pane another desktop '
-      'took stays forced',
-      (tester) async {
-        final app = rig();
-        final session = await takenBy(app, _macBookPro);
-        expect(session.status, TerminalSessionStatus.takenOver);
-        conn.opens.clear();
+  for (final (gesture, act) in <(String, Future<void> Function(AppNotifier))>[
+    ('a pick', (app) => app.selectAgent('m', 'a0')),
+    ('Take control', (app) => app.selectAgent('m', 'a0', takeControl: true)),
+    ('Start with files', (app) => app.takeControlOf(app.panes.single)),
+    ('a click elsewhere', (app) => app.retakeTakenOverPanes()),
+  ]) {
+    testWidgets('$gesture on a pane another desktop took stays forced', (
+      tester,
+    ) async {
+      final app = rig();
+      final session = await takenBy(app, _macBookPro);
+      expect(session.status, TerminalSessionStatus.takenOver);
+      conn.opens.clear();
 
-        await app.selectAgent('m', 'a0', takeControl: takeControl);
+      await act(app);
+      await tester.pump();
+
+      expect(claims('a0'), [true]);
+      await finish(tester, app);
+    });
+  }
+
+  // Taken, with no taker named (#5358): a polite open refused with
+  // `CONTROL_LEASE_HELD`, which names no holder, or a takeover that did not
+  // say who. The holder may be a guest, so a gesture not aimed at the pane
+  // asks first, and only Take control on it takes it at once.
+  group('a pane nobody named took (#5358)', () {
+    /// `a0`'s polite open, refused.
+    Future<TerminalSession> refused(AppNotifier app) async {
+      final session = adopted(app)..takeover = false;
+      await session.open();
+      await refuse(session);
+      return session;
+    }
+
+    for (final (source, take)
+        in <(String, Future<TerminalSession> Function(AppNotifier))>[
+          ('a polite open refused', refused),
+          ('a takeover naming nobody', (app) => takenBy(app, const {})),
+        ]) {
+      /// `a0` taken by nobody named, and nothing asked since.
+      Future<AppNotifier> unnamed() async {
+        final app = rig();
+        final session = await take(app);
+        expect(session.status, TerminalSessionStatus.takenOver);
+        expect(session.takenOverBy, isNull);
+        conn.opens.clear();
+        return app;
+      }
+
+      testWidgets('a pick asks politely ($source)', (tester) async {
+        final app = await unnamed();
+
+        await app.selectAgent('m', 'a0');
+        await tester.pump();
+
+        expect(claims('a0'), [false]);
+        await finish(tester, app);
+      });
+
+      testWidgets(
+        'Start with files asks politely, and says it sent ($source)',
+        (tester) async {
+          final app = await unnamed();
+
+          expect(
+            await app.takeControlOf(app.panes.single),
+            isTrue,
+            reason: 'an open was sent',
+          );
+          await tester.pump();
+
+          expect(claims('a0'), [false]);
+          await finish(tester, app);
+        },
+      );
+
+      testWidgets('Take control takes it ($source)', (tester) async {
+        final app = await unnamed();
+
+        await app.selectAgent('m', 'a0', takeControl: true);
         await tester.pump();
 
         expect(claims('a0'), [true]);
         await finish(tester, app);
+      });
+    }
+
+    /// A person picked `a0` after its polite open was refused.
+    Future<(AppNotifier, TerminalSession)> pickedAfterRefusal(
+      WidgetTester tester,
+    ) async {
+      final app = rig();
+      final session = await refused(app);
+      conn.opens.clear();
+      await app.selectAgent('m', 'a0');
+      await tester.pump();
+      return (app, session);
+    }
+
+    testWidgets('the polite answer naming the guest leaves her the terminal', (
+      tester,
+    ) async {
+      final (app, session) = await pickedAfterRefusal(tester);
+
+      await answer(session, 's2', {'readOnly': true, 'heldBy': _dana});
+      await tester.pump();
+
+      expect(claims('a0'), [false], reason: 'nothing took it from Dana');
+      expect(session.heldByGuest, isTrue);
+      await finish(tester, app);
+    });
+
+    testWidgets('the polite answer naming a desktop takes it, once', (
+      tester,
+    ) async {
+      final (app, session) = await pickedAfterRefusal(tester);
+
+      await answer(session, 's2', {'readOnly': true, 'heldBy': _macBookPro});
+      await tester.pump();
+      expect(claims('a0'), [false, true]);
+
+      // The take lost a race: the pane watches, and asks no more.
+      await answer(session, 's3', {'readOnly': true, 'heldBy': _macBookPro});
+      await tester.pump();
+      expect(claims('a0'), [false, true]);
+      await finish(tester, app);
+    });
+
+    // An older `noTakeover` CLI refuses every polite open while someone holds
+    // the terminal: one open per gesture, and no retry asks on its own.
+    testWidgets('a daemon refusing again leaves the pane as it is', (
+      tester,
+    ) async {
+      final (app, session) = await pickedAfterRefusal(tester);
+
+      await refuse(session);
+      await tester.pump(const Duration(seconds: 3));
+
+      expect(claims('a0'), [false]);
+      expect(session.status, TerminalSessionStatus.takenOver);
+      await finish(tester, app);
+    });
+
+    testWidgets(
+      'a second gesture while its arrival is out sends nothing more',
+      (tester) async {
+        final (app, session) = await pickedAfterRefusal(tester);
+
+        await app.selectAgent('m', 'a0');
+        await app.selectAgent('m', 'a0', takeControl: true);
+        expect(await app.takeControlOf(app.panes.single), isFalse);
+        await app.retakeTakenOverPanes();
+        await tester.pump();
+        expect(claims('a0'), [false], reason: 'the pick\'s open only');
+
+        // None of them rewrote what that open claims: its answer still decides.
+        await answer(session, 's2', {'readOnly': true, 'heldBy': _macBookPro});
+        await tester.pump();
+        expect(claims('a0'), [false, true]);
+        await finish(tester, app);
       },
     );
-  }
+
+    testWidgets('a machine without noTakeover takes on the pick, as today', (
+      tester,
+    ) async {
+      final app = rig(noTakeover: false);
+      await takenBy(app, const {});
+      conn.opens.clear();
+
+      await app.selectAgent('m', 'a0');
+      await tester.pump();
+
+      expect(claims('a0'), [true]);
+      await finish(tester, app);
+    });
+  });
 
   /// A person put `a1` on screen in a new tile. It has never had a stream, so
   /// nobody here has seen who holds its terminal either.

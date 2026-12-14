@@ -56,10 +56,6 @@ export function questionIn(text: string): { text: string; choices: string[] } | 
   return { text: (asking ?? paragraphs[0]).trim(), choices }
 }
 
-/** A refusal Fo asks to be retried: its conversation is still finishing the run that just replied (2026-10-11:
- *  an answer sent a second after Fo's question was refused "session busy with another run, retry"). */
-const BUSY = /session busy|busy with another run|retry/i
-
 export function foAdapter(client: () => Promise<McpClient>, now: () => Date = () => new Date(),
   pause: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms))): CloudAdapter {
   let schema: Promise<Map<string, McpTool>> | null = null
@@ -89,9 +85,9 @@ export function foAdapter(client: () => Promise<McpClient>, now: () => Date = ()
       try {
         reply = readReply(await (await client()).call('ask_fo', args, 60_000))
       } catch (error) {
-        if (!(error instanceof CloudError) || !BUSY.test(error.message) || attempt >= 9) {
-          throw error instanceof CloudError && BUSY.test(error.message) ? new CloudError('BUSY', `${NAME} is still working. Send it again in a moment.`) : error
-        }
+        // The MCP client tells busy by its code: the server's words never leave it (#5352).
+        const busy = error instanceof CloudError && error.code === 'BUSY'
+        if (!busy || attempt >= 9) throw busy ? new CloudError('BUSY', `${NAME} is still working. Send it again in a moment.`) : error
         await pause(3_000)
       }
     }

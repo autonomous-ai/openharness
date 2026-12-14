@@ -147,9 +147,9 @@ Future<TerminalSession?> _readySession(
     }
     // A pane can open as a watcher, and another window on the account (a desktop) may hold the
     // terminal or take it from the phone. Pressing Start with files is this person asking to type
-    // here: take it, once, by the same road as Take control, which raises the claim the open
-    // needs on a daemon that answers a polite open as a watcher. Without moving focus: the
-    // person may be on another agent by now.
+    // here: take it, once, as the person arriving on the page would, not as Take control does. A
+    // holder it can name is taken at once; one nobody named may be a guest, so it is asked first
+    // (#5358). Without moving focus: the person may be on another agent by now.
     //
     // Never from a guest of a write-shared harness: only Take control on the page takes from one
     // (#5035). The files wait for the guest to let go; at the timeout the person is told a guest

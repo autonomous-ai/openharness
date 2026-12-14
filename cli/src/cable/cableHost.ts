@@ -23,6 +23,8 @@ import { loadImage, readRelease, shouldOffer, type FirmwareRelease, type Release
 import { routeVoiceTask, type RouterAgent, type RouterContinuity } from '../lib/voiceRouter.js'
 import { env } from '../config/env.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
+import { AuthSessionError } from '../lib/authSession.js'
+import { DeviceLine } from './deviceLine.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { FleetRouter } from '../services/fleetRouter.js'
 import type { ForkResult } from '../core/api.js'
@@ -1951,7 +1953,7 @@ export class DaemonCableHost implements CableHost {
     // The text reaches the dial's glass as a toast, so it is addressed to the person holding it, not to
     // a terminal: signing in happens on the computer, and that is the one thing they need to know.
     const accessToken = this.wiring.accessToken
-    if (!accessToken || this.wiring.signedIn?.() === false) throw new Error('Sign in on your computer to use voice')
+    if (!accessToken || this.wiring.signedIn?.() === false) throw new DeviceLine('signed_out')
     const autonomousEnv = this.wiring.environment?.() ?? ''
 
     const url = `${this.backendHttpBase()}${env.CABLE_STT_PATH}?lang=${encodeURIComponent(lang)}`
@@ -1986,16 +1988,26 @@ export class DaemonCableHost implements CableHost {
       })
     }
 
+    // An AuthSessionError's message carries the backend's or SSO's words inside a terminal sentence ("Run harness
+    // login"): the device gets a fixed line by its code, and the log only the code (#5352).
+    const signIn = (ask: () => Promise<string>) => ask().catch((err: unknown) => {
+      const code = err instanceof AuthSessionError ? err.code : errorKind(err)
+      this.wiring.log(`cable: stt token failed code=${code}`)
+      throw SIGN_IN_TOKEN_CODES.has(code)
+        ? new DeviceLine('sign_in')
+        : new DeviceLine('voice_unavailable')
+    })
+
     let res: Response
     try {
-      let token = await timed('token', () => accessToken())
+      let token = await timed('token', () => signIn(() => accessToken()))
       res = await timed('wait', () => post(token))
       if (res.status === 401) {
         // `failedToken` is what makes this one refresh rather than a loop: the manager only refreshes when
         // the token that failed is still the current one, so two callers racing a stale token do not each
         // burn a refresh.
         await res.body?.cancel()
-        token = await timed('token', () => accessToken({ force: true, failedToken: token }))
+        token = await timed('token', () => signIn(() => accessToken({ force: true, failedToken: token })))
         res = await timed('wait', () => post(token))
       }
     } catch (err) {
@@ -2008,11 +2020,19 @@ export class DaemonCableHost implements CableHost {
       // Keep the backend error category and edge request id, never the audio, transcript, token or raw
       // response. A bare 403 previously disappeared into a device toast with no way to diagnose it.
       this.wiring.log(`cable: stt HTTP ${res.status} code=${failure.code} kind=${failure.kind} request=${failure.request}`)
-      throw new Error(failure.message)
+      throw failure.line
     }
 
-    const json = (await res.json()) as { success?: boolean; data?: { transcript?: string }; error?: { message?: string } }
-    if (!json.success) throw new Error(json.error?.message ?? 'Transcription failed')
+    const json = (await res.json()) as { success?: boolean; data?: { transcript?: string }; error?: { code?: unknown } }
+    if (!json.success) {
+      // A 200 that says success:false comes from something in between (a proxy, an older backend): its message is that
+      // program's words, so only its code is read, through the known list, and the line is fixed by it (#5352).
+      const code = knownSttCode(json.error?.code)
+      this.wiring.log(`cable: stt failed code=${code}`)
+      throw SIGN_IN_STT_CODES.has(code)
+        ? new DeviceLine('sign_in')
+        : new DeviceLine('stt_failed')
+    }
     return json.data?.transcript ?? ''
   }
 
@@ -2036,31 +2056,40 @@ function serverParts(header: string | null): string {
   return parts.length > 0 ? parts.join(' ') : 'none'
 }
 
+/** The voice service's error codes this daemon reads; any other is `unknown`, so no other text reaches the log. */
+const STT_CODES: ReadonlySet<string> = new Set([
+  'AUTONOMOUS_ENV_MISMATCH', 'AUTONOMOUS_ENV_NOT_ALLOWED', 'UNAUTHORIZED',
+  'AUTH_SERVICE_UNAVAILABLE', 'STT_FAILED', 'BAD_REQUEST',
+])
+/** The voice service's codes that mean this computer's sign-in no longer works for voice. */
+const SIGN_IN_STT_CODES: ReadonlySet<string> = new Set(['UNAUTHORIZED', 'AUTONOMOUS_ENV_MISMATCH', 'AUTONOMOUS_ENV_NOT_ALLOWED'])
+/** The session's codes for a sign-in that is over; UNAVAILABLE is one that could not be renewed just now. */
+const SIGN_IN_TOKEN_CODES: ReadonlySet<string> = new Set(['MISSING', 'INVALID_REFRESH', 'SIGN_IN_AGAIN'])
+
+const knownSttCode = (candidate: unknown): string =>
+  typeof candidate === 'string' && STT_CODES.has(candidate) ? candidate : 'unknown'
+
 /** Turn known service failures into short device instructions without reflecting response contents. */
-async function transcriptionFailure(res: Response): Promise<{ message: string; code: string; kind: string; request: string }> {
+async function transcriptionFailure(res: Response): Promise<{ line: DeviceLine; code: string; kind: string; request: string }> {
   const contentType = res.headers.get('content-type') ?? ''
   const kind = res.headers.get('cf-mitigated') === 'challenge' ? 'challenge'
     : contentType.includes('application/json') ? 'json' : contentType.includes('text/html') ? 'html' : 'other'
   let code = 'unknown'
   if (contentType.includes('application/json')) {
     const body = await res.json().catch(() => null) as { error?: { code?: unknown } } | null
-    const candidate = body?.error?.code
-    if (typeof candidate === 'string' && [
-      'AUTONOMOUS_ENV_MISMATCH', 'AUTONOMOUS_ENV_NOT_ALLOWED', 'UNAUTHORIZED',
-      'AUTH_SERVICE_UNAVAILABLE', 'STT_FAILED', 'BAD_REQUEST',
-    ].includes(candidate)) code = candidate
+    code = knownSttCode(body?.error?.code)
   } else {
     await res.body?.cancel()
   }
   const ray = res.headers.get('cf-ray') ?? ''
   const request = /^[a-f0-9]{16}-[A-Z]{3,8}$/.test(ray) ? ray : 'unknown'
-  const message = res.status === 401 || code === 'AUTONOMOUS_ENV_MISMATCH' || code === 'AUTONOMOUS_ENV_NOT_ALLOWED'
-    ? 'Sign in again on your computer to use voice'
-    : res.status === 403 ? 'Voice service rejected upload (403). Try again'
-    : res.status === 429 ? 'Voice service busy. Try again shortly'
-    : res.status >= 500 ? 'Voice service unavailable. Try again'
-    : `Transcription failed (HTTP ${res.status})`
-  return { message, code, kind, request }
+  const line = res.status === 401 || code === 'AUTONOMOUS_ENV_MISMATCH' || code === 'AUTONOMOUS_ENV_NOT_ALLOWED'
+    ? new DeviceLine('sign_in')
+    : res.status === 403 ? new DeviceLine('upload_refused')
+    : res.status === 429 ? new DeviceLine('quota')
+    : res.status >= 500 ? new DeviceLine('voice_unavailable')
+    : new DeviceLine('stt_http', res.status)
+  return { line, code, kind, request }
 }
 
 /**

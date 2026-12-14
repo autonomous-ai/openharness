@@ -3194,9 +3194,10 @@ class AppNotifier extends ChangeNotifier {
         // arriving at the tab is not aimed at it.
         if (session.heldByGuest) continue;
         if (!_canAttachPane(pane)) continue;
-        // Forced, as `retakeTakenOverPanes` is: a live watcher whose holder
-        // is not a guest, unlike a pane whose stream ended, which a person's
-        // open asks for first ([_armOpen]).
+        // Forced, as `retakeTakenOverPanes` takes a watcher: a live watcher
+        // whose holder is not a guest, unlike a pane whose stream ended or one
+        // taken by nobody named, which a person's open asks for first
+        // ([_armOpen], #5358).
         unawaited(session.reopen(force: true));
       }
     }
@@ -18752,7 +18753,9 @@ class AppNotifier extends ChangeNotifier {
   /// or a click in the pane (#5082). Only that takes a terminal a guest of a
   /// shared harness holds; selecting the agent any other way (the rail, a
   /// session brought forward) focuses its tile and leaves the guest typing
-  /// (#5035). A closed or failed pane, or one not attached yet, is asked for
+  /// (#5035). A pane another client took without saying who may be a guest's
+  /// too, so selecting it without [takeControl] asks for it politely first
+  /// (#5358). A closed or failed pane, or one not attached yet, is asked for
   /// politely first, with or without [takeControl]: nobody here can see who
   /// holds it, so the answer decides, and a guest keeps it (#5348, [_armOpen]).
   Future<void> selectAgent(
@@ -18771,21 +18774,23 @@ class AppNotifier extends ChangeNotifier {
     await addAgentToSwarm(machineId, agentId);
   }
 
-  /// Takes [pane]'s terminal as Take control does, without moving focus or
-  /// tab: a person asked for it by another gesture (Start with files, ⌘B) and
-  /// may be elsewhere by now. It takes from a guest too, so a caller that must
-  /// not (#5035) checks [TerminalSession.heldByGuest] first. A closed or failed
-  /// pane, or one not attached yet, is asked for politely first, as
-  /// [selectAgent] says. False when it sent nothing, as while its machine
-  /// cannot open the pane.
+  /// Takes [pane]'s terminal as a pick does, without moving focus or tab: a
+  /// person asked for it by a gesture not aimed at the pane (Start with files,
+  /// ⌘B) and may be elsewhere by now. A holder it can name who is not a guest
+  /// is taken at once, one nobody named is asked first, and a guest is never
+  /// taken: only Take control on the pane takes from one (#5035, #5358). A
+  /// closed or failed pane, or one not attached yet, is asked for politely
+  /// first, as [selectAgent] says. False when it sent nothing, as while its
+  /// machine cannot open the pane or an open is already out.
   Future<bool> takeControlOf(TerminalPane pane) =>
-      _openPaneFor(pane, takeControl: true);
+      _openPaneFor(pane, takeControl: false);
 
   /// Opens [existing]'s terminal where a person's selection needs it: a watched
-  /// or taken-over stream becomes control; a closed or failed one is asked for
-  /// politely in place, and a pane not attached yet is attached the same way
-  /// ([_attachSession] as a person). See [selectAgent]. False when it sent
-  /// nothing.
+  /// stream, or one taken by a taker it can name, becomes control; one taken by
+  /// nobody named becomes control on [takeControl] and is asked for politely
+  /// otherwise; a closed or failed one is asked for politely in place, and a
+  /// pane not attached yet is attached the same way ([_attachSession] as a
+  /// person). See [selectAgent]. False when it sent nothing.
   Future<bool> _openPaneFor(
     TerminalPane existing, {
     required bool takeControl,
@@ -18797,6 +18802,9 @@ class AppNotifier extends ChangeNotifier {
       // terminal wasn't verified yet, the machine was briefly offline, ...). Nothing else retries a
       // null session on its own — see `_attachPendingPanes` — so a click here has to.
       await _attachSession(existing);
+      // It declines silently while the pane still cannot attach: no session,
+      // no open, and Start with files must not spend its take on it.
+      return existing.session != null;
     } else if (terminal.watching) {
       if (!_canAttachPane(existing)) return false;
       // A person landing on a pane this window is only WATCHING is the one
@@ -18806,8 +18814,15 @@ class AppNotifier extends ChangeNotifier {
     } else if (terminal.status == TerminalSessionStatus.takenOver) {
       if (!_canAttachPane(existing)) return false;
       // Another client took it from this one, and the band says so: a person
-      // asking takes it back.
-      await terminal.reopen(force: true);
+      // asking takes it back. One that did not say who may be a guest, so only
+      // a gesture aimed at this pane takes it at once; any other asks first,
+      // and the answer decides (#5358).
+      if (takeControl || !terminal.takenByUnknown) {
+        await terminal.reopen(force: true);
+      } else {
+        _armOpen(terminal, existing.machineId, AttachIntent.person);
+        await terminal.reopen();
+      }
     } else if (terminal.status == TerminalSessionStatus.closed ||
         terminal.status == TerminalSessionStatus.error) {
       if (!_canAttachPane(existing)) return false;
@@ -21511,10 +21526,10 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// A person acted on this app — clicked a tile, brought the window forward
-  /// — so every stream another client took from it comes back, not only the
-  /// tile they touched: being at this tab is a fact about the tab, not about
-  /// one pane.
+  /// A person acted on this app — clicked a tile, focused one by keys, switched
+  /// to this tab — so every stream another client took from it comes back,
+  /// not only the tile they touched: being at this tab is a fact about the
+  /// tab, not about one pane.
   ///
   /// THIS tab only. A tile parked behind another tab is not what the person
   /// is looking at, and taking its terminal too is how two Macs sitting on two
@@ -21526,15 +21541,24 @@ class AppNotifier extends ChangeNotifier {
   /// `_TerminalPanelState._autoTakeControl` for why a session or focus
   /// callback must never call this.
   ///
-  /// Reopens in place, as `selectAgent` does for a dead pane; `reopen` itself
-  /// skips a pane already `opening`. A pane the daemon would refuse
-  /// (`_canAttachPane`: machine offline, agent gone) keeps its band. Focus is
-  /// not moved — the tile the person is on stays the one they are on.
-  Future<void> retakeTakenOverPanes() async {
+  /// Reopens in place, as `selectAgent` does for a dead pane; an open already
+  /// out is neither taken over nor a watcher, so it is left to its answer. A
+  /// pane the daemon would refuse (`_canAttachPane`: machine offline, agent
+  /// gone) keeps its band. Focus is not moved — the tile the person is on
+  /// stays the one they are on.
+  ///
+  /// A pane taken by nobody named may be a guest's, so it is asked for
+  /// politely and the answer decides ([_armOpen]); every other pane comes back
+  /// by a forced open (#5358). [except] is the pane the gesture is aimed at,
+  /// which that gesture opens itself (`TerminalPanel._takeControl`): this
+  /// sweep's polite open would go out first and leave it nothing to take.
+  Future<void> retakeTakenOverPanes({TerminalSession? except}) async {
     final reopening = <Future<void>>[];
     for (final pane in panes) {
       final session = pane.session;
-      if (session == null || session.readOnly) continue;
+      if (session == null || session.readOnly || identical(session, except)) {
+        continue;
+      }
       // A watcher is the same thing from the other side: this window has the
       // output, another client has the terminal. Both come back on a gesture.
       if (session.status != TerminalSessionStatus.takenOver &&
@@ -21546,10 +21570,16 @@ class AppNotifier extends ChangeNotifier {
       // gesture on another pane is not aimed at it.
       if (session.heldByGuest) continue;
       if (!_canAttachPane(pane)) continue;
-      // `force`: a person is asking, so this open may take the terminal. A
-      // plain reopen would inherit the polite claim the session was opened
-      // with (see [AttachIntent]) and be refused all over again.
-      reopening.add(session.reopen(force: true));
+      if (session.takenByUnknown) {
+        // A guest, maybe: not aimed at, so asked politely, as a pick asks.
+        _armOpen(session, pane.machineId, AttachIntent.person);
+        reopening.add(session.reopen());
+      } else {
+        // `force`: a person is asking, so this open may take the terminal. A
+        // plain reopen would inherit the polite claim the session was opened
+        // with (see [AttachIntent]) and be refused all over again.
+        reopening.add(session.reopen(force: true));
+      }
     }
     await Future.wait(reopening);
   }

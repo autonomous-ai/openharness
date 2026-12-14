@@ -228,7 +228,9 @@ Future<({TerminalSession? session, String? problem})?> _readySession(
     // A pane that arrives over the desk opens as a watcher, and another window
     // on the account (the Mac's own app) may hold the terminal or take it from
     // this one. Pressing New Harness with files is this person asking to type
-    // here: take it, once, by Take control's own road, without moving focus.
+    // here: take it, once, as a pick would, without moving focus. A holder it
+    // can name is taken at once; one nobody named may be a guest, so it is
+    // asked first, and the answer decides (#5358).
     //
     // Never from a guest of a write-shared harness: only Take control on the
     // page takes from one (#5035). The wait's end says a guest holds it.
