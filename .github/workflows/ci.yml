@@ -150,6 +150,9 @@ jobs:
       contents: read
       pull-requests: read
     runs-on: ubuntu-latest
+    # 3 minutes: a hung check fails fast, and the job needs well under it. Before #5398 its tests ran one module after
+    # another: 158 s a job, p95 174 s (58 runs, 2026-12-14), and two were cut off. run_tests.py discover now runs up to
+    # 4 modules at once (the runner's CPU count).
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7

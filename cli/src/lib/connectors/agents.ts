@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { defaultCodexHome, listCodexProfiles } from '../codexProfiles.js'
-import { errorKind } from '../log.js'
+import { errorKind, hashOf } from '../log.js'
 import { managedNodePath } from '../nodeRuntime.js'
 import { ownProcessRuns } from '../ownProcess.js'
 import { atomicWriteFile } from '../secureState.js'
@@ -322,6 +322,15 @@ function profileAgent(engine: 'claude' | 'codex', folder: string, env: NodeJS.Pr
 }
 
 /**
+ * How a log line names an agent: a profile's name carries its folder, which holds the person's user name, and Export logs sends
+ * the log off the machine. A profile is its engine and a tag, the same within a run (#5401); a default agent keeps its name.
+ */
+function logLabel(name: string): string {
+  const profile = /^(claude|codex):(.+)$/.exec(name)
+  return profile ? `${profile[1]} profile ${hashOf(profile[2])}` : name
+}
+
+/**
  * The profile homes Harness has written entries into, from projections.json. A folder that is gone took its entries with it; a Codex
  * one that a complete listing ([codex]) no longer holds has them taken out (`release`). Both are forgotten. A Codex home missing from
  * a cut-off listing, or recorded with no listing taken ([codex] null: another writer recorded it after sync's look at the record), is
@@ -365,7 +374,7 @@ function project(vault: Store, env: NodeJS.ProcessEnv, list: (record: Record<str
     }
     // One agent whose config cannot be written (a read-only home) leaves the others, and what was recorded, as they are.
     const attempt = (agent: Agent, work: () => void): void => {
-      try { work() } catch (error) { console.warn(`[connections] could not update ${agent.name}: ${errorKind(error)}`) }
+      try { work() } catch (error) { console.warn(`[connections] could not update ${logLabel(agent.name)}: ${errorKind(error)}`) }
     }
     const changed: Record<string, string[]> = {}
     for (const agent of targets) {
