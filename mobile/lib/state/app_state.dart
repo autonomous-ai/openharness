@@ -9981,7 +9981,9 @@ class AppNotifier extends ChangeNotifier {
   /// about the next swipe, and a guess must cost the desktop nothing. The open
   /// is polite: the machine hands over the terminal only if it is free, and
   /// otherwise answers it read only, so the tile watches until a person
-  /// actually arrives on it, and arriving is what claims it.
+  /// actually arrives on it, and arriving is what claims it. The read-only
+  /// answer is today's CLI: a `noTakeover` one that predates watchers refused
+  /// with `CONTROL_LEASE_HELD`, and the tile sat `takenOver`.
   ///
   /// ⚠️ **Nothing is opened at all on an OLDER machine.** A CLI that predates
   /// the key ignores it and takes the terminal over like any other open — so on
