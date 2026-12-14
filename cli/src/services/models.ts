@@ -303,8 +303,9 @@ function modelsRequests(core: CoreApi, grid: GridSetUp, privateGridName: () => P
       //
       // `rowState: true` — a window that draws row state gets offline labels as `unavailable`;
       // `wake: [name]` — a person pressed "Show models" / "Wake now", and the answer (with those sections
-      // "waking") comes back at once while the wake runs behind it (grid-reads-without-waking issue 03). A wake never joins a listing already
-      // out: that one was built before the wake began, and would not say "waking".
+      // "waking") comes back at once while the wake runs behind it (grid-reads-without-waking issue 03).
+      // A wake never joins a listing already out: that one was built before the wake began, and would not
+      // say "waking".
       const rowState = payload.rowState === true
       const wake = Array.isArray(payload.wake)
         ? payload.wake.filter((name): name is string => typeof name === 'string' && !!name.trim()).map((name) => name.trim()).slice(0, MAX_WAKES_PER_ASK)
