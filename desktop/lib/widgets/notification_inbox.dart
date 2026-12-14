@@ -91,10 +91,6 @@ class _NotificationInboxState extends State<NotificationInbox> {
     // Keep the list under the pointer still. New notifications append while
     // the popup is open; selection follows identity rather than an index.
     _rows = [for (final row in _rows) ?next.remove(row.id), ...next.values];
-    _shown = {
-      for (final row in _rows)
-        row.id: widget.app.agentUnread.readTokenFor(row.machineId, row.agentId),
-    };
     if (!_rows.any((row) => row.id == _selected)) _selected = null;
     // A failure belongs to the rows it was shown under: once they are all
     // gone, a new one does not arrive under it.
@@ -229,6 +225,12 @@ class _NotificationInboxState extends State<NotificationInbox> {
   @override
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
+    // What the person sees: Mark read reads these, not a result that arrived
+    // before the next frame.
+    _shown = {
+      for (final row in _rows)
+        row.id: widget.app.agentUnread.readTokenFor(row.machineId, row.agentId),
+    };
     // The pane menu's surface draws the one rim; Escape is its too.
     return DesktopChrome(
       child: SizedBox(

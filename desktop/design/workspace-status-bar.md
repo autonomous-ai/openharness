@@ -331,7 +331,8 @@ follow a dependent viewer's owner.
 Harness has no menu-bar or tray icon of its own: the Harness Device app's is the
 one (#5341). On macOS, Window → Notifications… opens the list below, with no
 shortcut; the title bar has no bell. On Windows and Linux the in-window menu's
-Window → Notifications… opens it too (Windows' caption has no bell).
+View → Notifications… opens it too: Windows' ☰ has no Window section, and its
+caption no bell.
 
 On Linux and the web, a small bell sits in the top row between the search icon
 and the Harness Store button. Reserve four bar cells in Flutter; counts

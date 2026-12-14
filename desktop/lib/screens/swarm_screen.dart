@@ -8836,7 +8836,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
                   const Spacer(),
                   if (!_titleBarActions) ...[
                     // Windows' title row ends with search and the account against
-                    // the window's own buttons, and no bell: the ☰ menu's Window →
+                    // the window's own buttons, and no bell: the ☰ menu's View →
                     // Notifications… is the way to notifications there (#5341),
                     // and a way in the caption was one icon too many (owner,
                     // 2026-11-03). Every other host keeps the strip's own order,

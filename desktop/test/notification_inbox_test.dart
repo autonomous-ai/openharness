@@ -314,6 +314,44 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  // As the menu bar's Mark all read did: what was drawn, not what arrived since.
+  testWidgets('Mark read leaves a result that arrived after the list was '
+      'drawn, and keeps the keyboard', (tester) async {
+    final app = createApp(connected: true);
+    addTearDown(app.dispose);
+    app.agentUnread.mark('m', 'a0', AlertKind.done);
+    app.agentUnread.mark('m', 'a1', AlertKind.done);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: grid.buildAppTheme(brightness: Brightness.dark),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => unawaited(
+                showNotificationInbox(
+                  context,
+                  app: app,
+                  onOpen: (_) async => false,
+                ),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    // A newer result for a0, before the next frame draws it.
+    app.agentUnread.mark('m', 'a0', AlertKind.failed);
+    await tester.tap(find.widgetWithText(TextButton, 'Mark read'));
+    await tester.pumpAndSettle();
+    expect(app.agentUnread.kindFor('m', 'a0'), AlertKind.failed);
+    expect(app.agentUnread.kindFor('m', 'a1'), isNull);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Notifications');
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'unavailable rows remain, navigation failure retains unread, and new rows append',
     (tester) async {

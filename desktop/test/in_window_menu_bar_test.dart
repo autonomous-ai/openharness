@@ -617,10 +617,11 @@ void main() {
   });
 
   // The way into the inbox on Windows and Linux, as Window → Notifications… is
-  // on a Mac: the Desktop has no tray icon of its own (#5341).
-  testWidgets('Window opens the notifications inbox', (tester) async {
+  // on a Mac: the Desktop has no tray icon of its own (#5341). View, which
+  // Windows' ☰ shows too; it has no Window section.
+  testWidgets('View opens the notifications inbox', (tester) async {
     await pumpBar(tester);
-    await tap(tester, 'menu-bar-window');
+    await tap(tester, 'menu-bar-view');
     await tap(tester, 'menu-bar-notification-inbox');
     expect(swarmCalls.last.method, 'notificationInbox');
   });
@@ -891,6 +892,7 @@ void main() {
       'menu-bar-bigger-font Bigger',
       'menu-bar-smaller-font Smaller',
       'menu-bar-full-screen Enter Full Screen',
+      'menu-bar-notification-inbox Notifications…',
       'menu-bar-notifications Harnesses Needing Input…',
       'menu-bar-machines Machines',
       'menu-bar-models Models',
@@ -905,7 +907,6 @@ void main() {
     expect(await rows('menu-bar-window'), [
       'menu-bar-minimize Minimize',
       'menu-bar-zoom Zoom',
-      'menu-bar-notification-inbox Notifications…',
     ]);
     expect(await rows('menu-bar-help'), [
       'menu-bar-welcome-tour Welcome Tour',

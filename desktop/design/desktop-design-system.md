@@ -563,7 +563,8 @@ row stays live over it and a click there leaves Settings, then acts. Only a
 real modal dialog holds the titlebar. The bell's empty inbox is its heading
 and × (Type and language, rule 7); while it lists something, `Mark read`, a
 quiet compact `DesktopPill`, stands before the × and reads every row (gallery
-`notification-inbox`). On macOS the inbox opens from Window → Notifications…:
+`notification-inbox`). The inbox opens from Window → Notifications… on macOS
+and from the in-window menu's View → Notifications… on Windows and Linux:
 Harness has no menu-bar or tray icon of its own; the Harness Device app's is the
 one (#5341).
 

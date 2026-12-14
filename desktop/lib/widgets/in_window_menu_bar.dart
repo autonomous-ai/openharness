@@ -823,6 +823,16 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
           );
         },
       ),
+      const AppMenuDivider(),
+      // The way into the notifications inbox, as the Mac's Window →
+      // Notifications… is: the Desktop has no tray icon of its own, and
+      // Windows' caption no bell (#5341). In View, which Windows' ☰ shows too.
+      _swarmRow(
+        key: 'menu-bar-notification-inbox',
+        icon: AppIcons.bell,
+        label: 'Notifications…',
+        action: 'notificationInbox',
+      ),
       // Places the compact menu leaves out: the status bar and Manage are
       // each already one click away.
       if (!widget.compact) ...[
@@ -954,9 +964,8 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
     ];
   }
 
-  /// The two window rows this app can act on itself, and the way into the
-  /// notifications inbox. The Mac's Window menu is AppKit's own, with the same
-  /// Notifications… (#5341); the first two belong to window_manager here.
+  /// The two window rows this app can act on itself. The Mac's Window menu is
+  /// AppKit's own; the same two belong to window_manager here.
   List<Widget> _buildWindowMenu() {
     return [
       _plainRow(
@@ -974,14 +983,6 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
             await windowManager.maximize();
           }
         },
-      ),
-      const AppMenuDivider(),
-      // The Desktop has no tray icon of its own, and Windows' caption no bell.
-      _swarmRow(
-        key: 'menu-bar-notification-inbox',
-        icon: AppIcons.bell,
-        label: 'Notifications…',
-        action: 'notificationInbox',
       ),
     ];
   }

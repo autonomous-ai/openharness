@@ -906,10 +906,10 @@ void main() {
         ),
         findsNothing,
       );
-      // The menu bar's "View all … notifications" opens it; only a titlebar
-      // button toggles. Open already, it stays.
-      await send('notificationInbox', {'open': true});
-      expect(find.byType(NotificationInbox), findsOneWidget);
+      // Its menu row, Notifications…, closes it again, as the bell does.
+      await send('notificationInbox');
+      expect(find.byType(NotificationInbox), findsNothing);
+      await open('notificationInbox', find.byType(NotificationInbox));
       await send('select', {'id': second});
       expect(find.byType(NotificationInbox), findsNothing);
       expect(app.activeSwarmId, second);
