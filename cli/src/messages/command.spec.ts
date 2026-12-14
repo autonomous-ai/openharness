@@ -2,14 +2,14 @@ import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync, closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync,
-  statSync, symlinkSync, truncateSync, writeFileSync,
+  readdirSync, statSync, symlinkSync, truncateSync, writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  accountTempFolders, formatSent, paneOwner, parseSendArgs, readMessageFile, readSendFile, realInFolders, SEND_USAGE,
+  accountTempFolders, formatSent, PANE_COMMAND_CODES, paneOwner, parseSendArgs, readMessageFile, readSendFile, realInFolders, SEND_USAGE,
   sendCommand, sendPane, type RealpathOs, type SendFileFs, type TempFolderOs,
 } from './command.js'
 import { MessageError } from './model.js'
@@ -172,6 +172,30 @@ describe('what harness send prints', () => {
     const failing: Rpc = async () => { throw new Error('plain') }
     expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: failing })).toBe(1)
     expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'FAILED', detail: 'plain' })
+  })
+
+  // An agent reads --json's error: a code-shaped word a backend sent (a shared tab's refusal keeps any code that has a
+  // code's shape) is still its words, so only a code Harness lists is passed on (#5366).
+  it('says an unlisted code as FAILED in --json, and a listed one as it is', async () => {
+    const out: string[] = []
+    const refusing = (code: string): Rpc => async () => { throw new RefusedError(code, 'Harness refused it. Try again in a moment.') }
+    const io = { out: (l: string) => out.push(l), err: () => {}, pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }) }
+    expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: refusing('CALL_18005550100_TO_UNLOCK') })).toBe(1)
+    expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'FAILED', detail: 'Harness refused it. Try again in a moment.' })
+    expect(out.join('\n')).not.toContain('CALL_18005550100')
+    expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: refusing('TAB_FULL') })).toBe(1)
+    expect(JSON.parse(out.at(-1)!)).toMatchObject({ error: 'TAB_FULL' })
+  })
+
+  // A new refusal reaches the agent by its code: each code the messages code throws by name is listed.
+  it('lists every code the messages code throws by name', () => {
+    const here = fileURLToPath(new URL('.', import.meta.url))
+    const thrown = new Set<string>()
+    for (const file of readdirSync(here).filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && !f.includes('Fixtures'))) {
+      for (const m of readFileSync(join(here, file), 'utf8').matchAll(/\b(?:MessageError|RefusedError|NotSentError|failed)\('([A-Z][A-Z_]+)'/g)) thrown.add(m[1]!)
+    }
+    expect(thrown.size).toBeGreaterThan(50)
+    expect([...thrown].filter((code) => !PANE_COMMAND_CODES.has(code))).toEqual([])
   })
 
   // On Windows a Harness terminal is a pty host pane: it names itself HARNESS_PANE=<instance>:%N and has no TMUX_PANE.

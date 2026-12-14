@@ -150,7 +150,15 @@ describe('formatDeviceList', () => {
     l.members = l.members.filter((m) => !m.self)
     const lines = formatDeviceList(l, NOW, { label: 'mbp', fp: FP_SELF })
     expect(lines).toContain('  ⚠ This account has too many devices — remove unused ones: harness devices remove <fingerprint>')
-    expect(formatDeviceList({ ...l, registerError: 'X' }, NOW, { label: 'mbp', fp: FP_SELF })).toContain("  ⚠ The account refused this computer's key (X) — see the daemon's log")
+    expect(formatDeviceList({ ...l, registerError: 'KEY_REMOVED' }, NOW, { label: 'mbp', fp: FP_SELF })).toContain("  ⚠ The account refused this computer's key (KEY_REMOVED) — see the daemon's log")
+  })
+  // A code-shaped word the backend sent is still its words: only a code the device log names is shown (#5366).
+  it('shows only a listed refusal code, else REFUSED', () => {
+    const l = { ...listing(), registerError: 'CALL_18005550100_TO_UNLOCK' }
+    l.members = l.members.filter((m) => !m.self)
+    const lines = formatDeviceList(l, NOW, { label: 'mbp', fp: FP_SELF })
+    expect(lines).toContain("  ⚠ The account refused this computer's key (REFUSED) — see the daemon's log")
+    expect(lines.join('\n')).not.toContain('CALL_18005550100')
   })
   it('prints no header at all without a self row or fallback', () => {
     const l = listing()
