@@ -100,57 +100,19 @@ void main() {
     expect(identical(session.terminal, before), isTrue);
   });
 
-  // The daemon no longer reads an input context (cli #3917): no open or message carries one, and only watching or
-  // controlling reopens a stream.
-  test('turning watch-only off withholds typing until the new stream is ready, preserves its terminal and sends no input context', () async {
+  // The daemon no longer reads an input context (cli #3917): no open or message carries one.
+  test('no open or message sends an input context', () async {
     await ready();
     await session.handleBinary(
-      output(
-        0,
-        'retained screen'.codeUnits,
-        keyframe: true,
-        cols: 100,
-        rows: 30,
-      ),
+      output(0, 'screen'.codeUnits, keyframe: true, cols: 100, rows: 30),
     );
-    final terminal = session.terminal;
-    expect(session.acceptsInput, isTrue);
-    await session.setWatchOnly(true);
-    expect(session.acceptsInput, isFalse);
-    var opening = sent
-        .lastWhere((frame) => frame.type == 'terminal_open')
-        .payload;
-    expect(opening['watchOnly'], isTrue);
-    expect(opening.containsKey('inputContext'), isFalse);
-    final opens = sent.where((frame) => frame.type == 'terminal_open').length;
-    await session.setWatchOnly(true);
     expect(
-      sent.where((frame) => frame.type == 'terminal_open'),
-      hasLength(opens),
+      sent
+          .lastWhere((frame) => frame.type == 'terminal_open')
+          .payload
+          .containsKey('inputContext'),
+      isFalse,
     );
-    session.stageWatchOnly(false);
-    expect(session.acceptsInput, isFalse);
-    await session.setWatchOnly(false);
-    opening = sent.lastWhere((frame) => frame.type == 'terminal_open').payload;
-    expect(opening.containsKey('watchOnly'), isFalse);
-    expect(opening.containsKey('inputContext'), isFalse);
-    expect(identical(session.terminal, terminal), isTrue);
-    await session.handleFrame('terminal_ready', {
-      'requestId': opening['requestId'],
-      'protocolVersion': 3,
-      'streamId': streamId,
-      'agentId': 'agent-1',
-    });
-    await session.handleBinary(
-      output(
-        0,
-        'retained screen'.codeUnits,
-        keyframe: true,
-        cols: 100,
-        rows: 30,
-      ),
-    );
-    expect(session.acceptsInput, isTrue);
     expect(await session.sendComposerText('Composed input'), isTrue);
     expect(
       sent
@@ -178,25 +140,6 @@ void main() {
       expect(resyncs, lessThanOrEqualTo(3));
     },
   );
-
-  test('a watch-only scope cannot take control or submit text', () async {
-    await ready();
-    await session.handleBinary(
-      output(0, 'screen'.codeUnits, keyframe: true, cols: 100, rows: 30),
-    );
-    session.stageWatchOnly(true);
-    expect(session.readOnly, isTrue);
-    expect(session.acceptsInput, isFalse);
-    expect(await session.sendComposerText('Do not send'), isFalse);
-    await session.setWatchOnly(true);
-    expect(
-      sent
-          .lastWhere((frame) => frame.type == 'terminal_open')
-          .payload['watchOnly'],
-      isTrue,
-    );
-    expect(sent.where((frame) => frame.type == 'message'), isEmpty);
-  });
 
   test('a tmux passthrough sequence is swallowed, not painted', () async {
     await ready();
