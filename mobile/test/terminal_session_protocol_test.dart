@@ -445,6 +445,28 @@ void main() {
       expect(s.status, TerminalSessionStatus.opening);
     });
 
+    // A watched stream's beat asks the same (#5317): the daemon no longer has it, and it is opened
+    // again as it was — politely, a watcher still, never taking the terminal off its holder.
+    test(
+      'a watched stream the daemon no longer has is reopened politely',
+      () async {
+        final s = session(takeover: false);
+        final opening = s.open();
+        final streamId = await ready(s, readOnly: true);
+        await opening;
+        await s.handleBinary(_keyframe(streamId));
+        expect(s.watching, isTrue);
+
+        await s.handleFrame('terminal_error', {
+          'streamId': streamId,
+          'code': 'TERMINAL_STREAM_NOT_FOUND',
+        });
+        await until(() => wire.of('terminal_open').length == 2);
+
+        expect(wire.last('terminal_open')['takeover'], isFalse);
+      },
+    );
+
     test('a missing-stream report about another stream is ignored', () async {
       final s = session();
       final opening = s.open();
@@ -559,6 +581,29 @@ void main() {
         s.dispose();
       });
     });
+
+    // The daemon closes a stream that sends no beat for 30 s, a watcher's too (`expireLeases`,
+    // cli `terminalStreamManager.ts`): a watched terminal beats like any other, or it goes after
+    // half a minute with the app in front (#5317).
+    test(
+      'a terminal only watched beats, so the daemon keeps it past a minute',
+      () {
+        fakeAsync((async) {
+          final s = session(disposeAtEnd: false);
+          final streamId = liveOn(async, s, readOnly: true);
+
+          async.elapse(const Duration(seconds: 60));
+
+          expect(s.watching, isTrue);
+          expect(wire.of('terminal_alive'), hasLength(12));
+          expect(wire.last('terminal_alive'), {
+            'streamId': streamId,
+            'reportMissing': true,
+          });
+          s.dispose();
+        });
+      },
+    );
 
     test('a terminal only watched is not resynced for being quiet', () {
       fakeAsync((async) {
