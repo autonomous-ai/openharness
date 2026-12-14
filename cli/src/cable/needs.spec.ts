@@ -781,10 +781,15 @@ describe("a quota stop's row (#5343)", () => {
   })
 
   it('✕ takes it off every dial', () => {
-    const { needs, row } = plugged()
+    const { needs } = plugged()
     needs.quota('a1', ask())
-    const { id } = row()
+    needs.pane('a2', 'r1', 'Deploy?')
+    const of = (agentId: string) => needs.rows().find((each) => each.agentId === agentId)!.id
+    const id = of('a1')
     expect(needs.ignore(id, 'wait')).toBe(false)
+    // A pane question's ✕ leaves the quota row.
+    expect(needs.ignore(of('a2'), 'pane')).toBe(true)
+    expect(needs.rows().map(({ id }) => id)).toEqual([id])
     expect(needs.ignore(id, 'pane')).toBe(true)
     expect(needs.rows()).toEqual([])
     expect(needs.ignore(id, 'pane')).toBe(false)

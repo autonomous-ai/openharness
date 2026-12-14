@@ -192,7 +192,7 @@ export interface NeedCard {
   engine?: 'claude' | 'codex'; session?: string; who?: NoticeCaller['who']; at: number; newAt?: number
 }
 
-const REPLY_SESSION = /^(claude|codex):./
+export const REPLY_SESSION = /^(claude|codex):./
 
 const needCard = ({ id, agentId, line, full, kind, host, keys, who, at, newAt }: Pending): NeedCard => {
   const engine = REPLY_SESSION.exec(keys[0] ?? '')?.[1] as NeedCard['engine']
@@ -201,9 +201,11 @@ const needCard = ({ id, agentId, line, full, kind, host, keys, who, at, newAt }:
 }
 
 /** What a press on a card answers, fixed as it begins (Diego, 2026-11-30): its words are for the session that rang, with
- *  that card's text quoted, whatever becomes of the card meanwhile. `session` is the whole key (NeedCard). */
+ *  that card's text quoted, whatever becomes of the card meanwhile. `session` is the whole key (NeedCard). [quota]: a
+ *  quota stop's row (Needs.quotaPin, #5343), whose words go as they are, as nothing was asked to quote. */
 export interface ReplyPin {
   id: string; agentId: string; engine: 'claude' | 'codex'; session: string; line: string; full?: string; at: number
+  quota?: true
 }
 
 /** `gone`: no card to answer. `sending`: an answer to it is on its way. */
@@ -262,6 +264,12 @@ export class Notices {
     if (deps.restored.length > 0) deps.log(`[device] notices · restored ${deps.restored.length - aged} · aged out ${aged}`)
     if (aged > 0) deps.changed()
     this.schedule()
+  }
+
+  /** Whether [agentId]'s [text] may sound now, by the cards' own limits, and is then counted: a quota stop's row
+   *  (Needs.quota, #5343) shares them, so a burst of the same stop and a card beside it ring once. */
+  sounds(agentId: string, text: string): boolean {
+    return this.limits.take(agentId, text)
   }
 
   notify(ask: NoticeAsk): NoticeOutcome {
