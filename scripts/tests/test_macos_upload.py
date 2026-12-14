@@ -106,6 +106,17 @@ elif tool == "gcloud":
         return uploads / uri.split('#')[0].rsplit('/', 1)[-1]
     if args == ['storage', '--help']:
         sys.exit(0)
+    if args[:2] == ['storage', 'ls']:
+        # A read of the manifest that fails for another reason than "not there" (#5406).
+        if mode == 'manifest-read' and args[2].endswith('metadata.json'):
+            print('ERROR: (gcloud.storage.ls) HTTPError 403: caller does not have storage.objects.list access.',
+                  file=sys.stderr)
+            sys.exit(1)
+        if not stored(args[2]).exists():
+            print(f'ERROR: (gcloud.storage.ls) One or more URLs matched no objects: {args[2]}', file=sys.stderr)
+            sys.exit(1)
+        print(args[2])
+        sys.exit(0)
     if args[:3] == ['storage', 'objects', 'describe']:
         if not stored(args[3]).exists():
             print(f'ERROR: (gcloud.storage.objects.describe) {args[3]} not found: 404.', file=sys.stderr)
@@ -256,6 +267,27 @@ class MacOSUploadTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("error: gs://fixture-bucket/fixture/Harness.zip already holds different bytes", result.stderr)
         self.assertEqual((self.root / "uploads/Harness.zip").read_text(), "stapled final zip")
+
+    # A manifest read that fails for another reason than "not there" stops the run: it never merges from an empty
+    # manifest, which would drop every other key (#5406).
+    def test_a_manifest_read_that_fails_otherwise_stops_and_writes_no_manifest(self):
+        result = self.upload("manifest-read")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("could not check gs://fixture-bucket/fixture/metadata.json", result.stderr)
+        self.assertIn("HTTPError 403", result.stderr)
+        self.assertNotIn("no existing metadata.json", result.stdout)
+        self.assertFalse((self.root / "uploads/metadata.json").exists())
+
+    def test_a_manifest_that_is_not_there_starts_one_and_one_that_does_not_parse_stops(self):
+        result = self.upload()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no existing metadata.json", result.stdout)
+        (self.app / "ticket").unlink()
+        (self.root / "uploads/metadata.json").write_text('{"cli": {"version": "0.7.47"}')
+        result = self.upload()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("metadata.json is not a JSON object", result.stderr)
+        self.assertEqual((self.root / "uploads/metadata.json").read_text(), '{"cli": {"version": "0.7.47"}')
 
     def test_package_first_then_upload_what_was_packaged_without_packaging_again(self):
         result = self.upload(options=["--no-upload"])
