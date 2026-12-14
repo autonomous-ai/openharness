@@ -6,10 +6,10 @@
  * once in 30 minutes, so it closes each whose need is gone (docs/plans/2026-12-08-dial-needs-list-design.md): the
  * devices decide that and pick the cards; this prints what they answer.
  *
- * It reads four fields of the hook's input: `session_id`, `cwd`, `stop_hook_active` and `last_assistant_message`, and
- * for Codex `transcript_path`, whose first line alone it reads. The answer's last characters and that line never leave
- * this process: they are not sent, logged, printed or kept. The devices get the engine, the session id and two bits,
- * whether the answer's tail asks and whether this is the second look (`stop_hook_active`).
+ * It reads five fields of the hook's input: `session_id`, `cwd`, `hook_event_name`, `stop_hook_active` and
+ * `last_assistant_message`, and for Codex `transcript_path`, whose first line alone it reads. The answer and that line
+ * never leave this process: they are not sent, logged, printed or kept. The devices get the engine, the session id and
+ * two bits, whether the answer's tail asks and whether this is the second look (`stop_hook_active`).
  *
  * A session in the data folder (Harness's own one-shots), a headless run (`claude -p`, `codex exec`, Codex run as
  * another agent's MCP tool: nobody is there to ring) and an engine whose skill is not on tell the devices nothing. Every
@@ -19,10 +19,16 @@
  * are asked last. Codex's headless sign is its rollout's first line: nothing in the hook's input or the environment
  * says `exec` (`permission_mode` is `bypass` under `exec`, and likely under a `--yolo` TUI too).
  *
+ * Claude Code's hook also runs on `StopFailure`, a turn ended by an API error, whose output Claude Code ignores. On it
+ * and on `Stop`, a last message that is a quota stop (`quotaStop`: it starts with the quota sentence and is short) is
+ * reported first: only its kind, model and reset, with the engine and the session id (#5343). A `StopFailure` then ends:
+ * it sends no nudge. Codex's quota stop reaches the dial by its failed-turn card, so its hook reports none.
+ *
  * Both engines read what this prints as the stop's decision, so it prints its engine's line (`stopOutput`) or nothing:
  * any failure prints nothing, and it always exits 0.
  */
 import { closeSync, readSync } from 'node:fs'
+import { quotaStop, type QuotaReport } from '../cable/quotaStop.js'
 import { NOTICE_SESSION } from '../lib/dialNotice.js'
 import { reminderCards, reminderLine } from '../lib/dialReminder.js'
 import { within } from '../lib/sessionSearch/externals/support.js'
@@ -124,6 +130,10 @@ export interface StopDeps {
   acts(): boolean
   /** The devices' answer to the report, or a status or null for none: bounded by NUDGE_ANSWER_MS. */
   ask(message: { type: 'nudge'; engine: 'claude' | 'codex'; sessionId: string; ask: boolean; again: boolean }): Promise<Record<string, unknown> | number | null>
+  /** Claude Code's alone: a quota stop told to the devices, bounded by NUDGE_ANSWER_MS; its answer is not read. */
+  report?(message: QuotaReport): Promise<unknown>
+  /** The clock a reset is read against, Claude Code's alone with `report`. */
+  now?(): number
   out(line: string): void
 }
 
@@ -152,6 +162,8 @@ export async function runStop(deps: StopDeps): Promise<0> {
     if (!input || typeof sessionId !== 'string' || !NOTICE_SESSION.test(sessionId)) return 0
     if (typeof cwd !== 'string' || within(deps.dataDir, cwd)) return 0
     if (deps.headless(input) || !deps.acts()) return 0
+    await reportQuota(input, sessionId, deps)
+    if (input.hook_event_name === 'StopFailure') return 0
     const ask = asksOf(input)
     const answer = await deps.ask({ type: 'nudge', engine: deps.engine, sessionId, ask, again: input.stop_hook_active === true })
     const line = stopLine(answer, ask)
@@ -160,4 +172,18 @@ export async function runStop(deps: StopDeps): Promise<0> {
     // Nothing printed: the turn ends as it would without Harness.
   }
   return 0
+}
+
+/** Tells the devices of a Claude Code quota stop: the recognizer's fields alone, never the message. A report that fails
+ *  is dropped, so the stop's nudge still goes. */
+async function reportQuota(input: Record<string, unknown>, sessionId: string, deps: StopDeps): Promise<void> {
+  const message = input.last_assistant_message
+  if (deps.engine !== 'claude' || !deps.report || !deps.now || typeof message !== 'string') return
+  const stop = quotaStop(message, deps.now())
+  if (!stop) return
+  try {
+    await deps.report({ type: 'quota', engine: 'claude', sessionId, ...stop })
+  } catch {
+    // The devices hear no row; the stop goes on as it would without one.
+  }
 }
