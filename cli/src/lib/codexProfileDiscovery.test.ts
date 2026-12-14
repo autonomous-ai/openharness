@@ -236,16 +236,21 @@ describe('discoverCodexProfiles — shell configuration', () => {
 
 interface FakeFile { text: string; mode?: number; size?: number; bytesRead?: number; readFails?: boolean; closeFails?: boolean }
 
-/** An in-memory DiscoveryFs: folders list names, files hold text; a path can be held until a promise settles. */
+/**
+ * An in-memory DiscoveryFs: folders list names, files hold text. A path can be held until a promise settles: every call
+ * on it (`holds[path]`), or one kind of call (`holds['open ' + path]`). `seen.calls` lists each call as it is made.
+ */
 function fakeFs(folders: Record<string, string[]>, files: Record<string, FakeFile>, holds: Record<string, Promise<void>> = {}) {
-  const seen = { readdirs: [] as string[], opens: [] as string[], closes: [] as string[], inFlight: 0, maxInFlight: 0 }
+  const seen = { readdirs: [] as string[], opens: [] as string[], closes: [] as string[], calls: [] as string[], inFlight: 0, maxInFlight: 0 }
   const missing = () => Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
   const exists = (path: string) => path in folders || path in files
-  const call = async <T>(path: string, work: () => T): Promise<T> => {
+  const call = async <T>(path: string, work: () => T, kind = ''): Promise<T> => {
+    seen.calls.push(`${kind} ${path}`)
     seen.inFlight++
     seen.maxInFlight = Math.max(seen.maxInFlight, seen.inFlight)
     try {
-      if (path in holds) await holds[path]
+      const hold = holds[`${kind} ${path}`] ?? holds[path]
+      if (hold) await hold
       return work()
     } finally {
       seen.inFlight--
@@ -258,15 +263,15 @@ function fakeFs(folders: Record<string, string[]>, files: Record<string, FakeFil
       return call(path, () => {
         if (!(path in folders)) throw missing()
         return folders[path]
-      })
+      }, 'readdir')
     },
     stat: (path: string) => call(path, () => {
       if (!exists(path)) throw missing()
       const file = files[path]
       return { isFile: () => file !== undefined, size: file ? file.size ?? Buffer.byteLength(file.text) : 0, mode: file?.mode ?? 0o644 }
-    }),
-    realpath: (path: string) => call(path, () => { if (!exists(path)) throw missing(); return path }),
-    access: (path: string) => call(path, () => { if (!exists(path)) throw missing() }),
+    }, 'stat'),
+    realpath: (path: string) => call(path, () => { if (!exists(path)) throw missing(); return path }, 'realpath'),
+    access: (path: string) => call(path, () => { if (!exists(path)) throw missing() }, 'access'),
     open: (path: string, _flags: 'r') => call(path, () => {
       const file = files[path]
       if (!file) throw missing()
@@ -276,13 +281,13 @@ function fakeFs(folders: Record<string, string[]>, files: Record<string, FakeFil
           if (file.readFails) throw Object.assign(new Error('EIO'), { code: 'EIO' })
           const copied = Buffer.from(file.text).copy(buffer, offset, position, position + length)
           return { bytesRead: file.bytesRead ?? copied }
-        }),
+        }, 'read'),
         close: () => call(path, () => {
           seen.closes.push(path)
           if (file.closeFails) throw Object.assign(new Error('EIO'), { code: 'EIO' })
-        }),
+        }, 'close'),
       }
-    }),
+    }, 'open'),
   }
   return { fs, seen }
 }
@@ -352,6 +357,26 @@ describe('discoverCodexProfiles — off the daemon\'s thread (#5388)', () => {
     const found = await discoverCodexProfiles({ home: H, environment: {} }, { fs })
     expect(seen.closes.filter((path) => path === join(H, '.zshrc'))).toHaveLength(1)
     expect(found.paths).toEqual(new Set(['/y']))
+  })
+
+  // A disk that stalled one call may stall the next: a scan past its bound makes no call after the stuck one returns but
+  // the close of a file it opened, so it gives its threadpool thread back as soon as it can.
+  it('past its bound, makes no call after the stuck one but the close of a file it opened', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const zshenv = join(H, '.zshenv')
+    for (const kind of ['stat', 'open']) {
+      resetDiscoveryForTests()
+      const stall = held()
+      const { fs, seen } = fakeFs({ [H]: [] }, { [zshenv]: { text: 'export CODEX_HOME=/x\n' } }, { [`${kind} ${zshenv}`]: stall.hold })
+      void discoverCodexProfiles({ home: H, environment: {} }, { fs })
+      await vi.advanceTimersByTimeAsync(3_000)
+      const before = seen.calls.length
+      expect(seen.calls.at(-1)).toBe(`${kind} ${zshenv}`)
+      stall.release()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seen.calls.slice(before)).toEqual(kind === 'open' ? [`close ${zshenv}`] : [])
+    }
   })
 
   it('a scan that throws answers what it found, marked incomplete, in one line naming the error\'s kind', async () => {
