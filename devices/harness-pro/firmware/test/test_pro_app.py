@@ -27,7 +27,6 @@ code = r'''
 
 #include <assert.h>
 #include <pthread.h>
-#include <stdarg.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <sys/wait.h>
@@ -3268,9 +3267,10 @@ static void wall_runs_on_while_asleep(void) {
     CHECK(l.hour == 10 && l.minute == 43 && l.wday == 0 && l.mday == 7 && l.mon == 1);   // Sun 7 Feb
 }
 
-// A Pro left in the Inbox mode before the update boots into Pets' Overview. Its NVS may still hold the old `screen` byte
-// (it is ignored, not erased); test_no_inbox_mode.py pins that no firmware source reads it.
-static void boot_ignores_a_stored_inbox(void) {
+// Boot lands on Pets' Home. A Pro updated from the Inbox mode may still hold the old `screen` byte in NVS, but nothing reads
+// it: this test cannot store one, as the config_load_screen stub is gone. The real guard is test_no_inbox_mode.py with that
+// missing stub (a reader would not link here).
+static void boot_lands_on_pets_home(void) {
     pro_app_test_reset();
     pro_app_start();
     CHECK(LOCK_DEPTH == 0 && top() == POD_V_TABS && U.nav.depth == 1);
@@ -3338,7 +3338,7 @@ int main(int argc, char **argv) {
         {"reply_unheard_over_a_gap_tick", reply_unheard_over_a_gap_tick},
         {"reply_error_over_a_gap_tick", reply_error_over_a_gap_tick},
         {"wall_runs_on_while_asleep", wall_runs_on_while_asleep},
-        {"boot_ignores_a_stored_inbox", boot_ignores_a_stored_inbox},
+        {"boot_lands_on_pets_home", boot_lands_on_pets_home},
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
         int failed = 0;

@@ -322,7 +322,7 @@ int main(int argc, char **argv)
         g_step = (int)it;
         alarm(2);
         int base = (int)(it / 7);
-        switch (rnd() % 20) {
+        switch (rnd() % 17) {
         case 0: case 1: case 2: {   // the 03:28 burst: new tab, agents, focus, swarms 0 tiles then 2 tiles
             if (ntabs < SWARMS_MAX && rnd() % 3 == 0) ntabs++;
             if (rnd() % 40 == 0) ntabs = 1 + (int)(rnd() % SWARMS_MAX);
@@ -353,11 +353,10 @@ int main(int argc, char **argv)
         case 10: send_needs_text(); break;
         case 11: answer_clarify(); break;
         case 12: tap_drawn(); break;
-        case 15: pro_app_wall(1796812920u + rnd() % 86400, (int)(rnd() % 1561) - 720); break;
-        case 17: answer_voice(); break;
-        case 18: swipe(); break;
-        case 19: pro_app_button_press(); break;
-        default: break;
+        case 13: pro_app_wall(1796812920u + rnd() % 86400, (int)(rnd() % 1561) - 720); break;
+        case 14: answer_voice(); break;
+        case 15: swipe(); break;
+        case 16: pro_app_button_press(); break;
         }
         CHECK(LOCK_DEPTH == 0);
         render_pass();

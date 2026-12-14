@@ -2560,6 +2560,19 @@ static void settings_set_ignores_screen(void)
     panel_level = 0;
 }
 
+// An old daemon's well-formed `recents` frame: the Pro has no Recents, so it is only counted as unknown. No event, no reply.
+static void an_old_daemons_recents_is_unknown(void)
+{
+    welcome();
+    reset();
+    uint32_t bad0, unknown0, bad1, unknown1;
+    pro_cable_counters(&bad0, &unknown0);
+    feed("{\"t\":\"recents\",\"items\":[{\"id\":\"a1\",\"name\":\"Alpha\",\"engine\":\"claude\",\"host\":\"harness\",\"state\":\"working\",\"ageS\":5}]}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(unknown1 == unknown0 + 1 && bad1 == bad0);
+    CHECK(nev == 0 && nsent == 0);
+}
+
 // `clock` {epochS, offsetMin, h24} reaches pro_app whole, less h24 (read by nothing); a frame with any field out of its range or
 // type is dropped whole.
 static void clock_frame_reaches_the_model(void)
@@ -2916,6 +2929,7 @@ int main(void)
     hello_says_clock_not_recents();
     settings_never_report_screen();
     settings_set_ignores_screen();
+    an_old_daemons_recents_is_unknown();
     clock_frame_reaches_the_model();
     clock_drop_names_the_field();
     hello_names_its_board();

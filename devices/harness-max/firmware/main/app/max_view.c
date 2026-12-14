@@ -1141,7 +1141,7 @@ static uint32_t toast(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms
 
 // ---- the Needs you card -------------------------------------------------------------------------------------------
 
-// a's channels pct % of the way from b to a (ph_chrome.c's ph_mix).
+// a's channels pct % of the way from b to a (ph_ink.c's ph_mix).
 static unsigned mix(unsigned a, unsigned b, unsigned pct)
 {
     unsigned r = 0;

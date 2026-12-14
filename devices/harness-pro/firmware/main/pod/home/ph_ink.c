@@ -1,5 +1,5 @@
-// The Pets tokens' shared ink (#5320): text centred on a line, a colour mixed over another, the working equaliser, an
-// engine's colours and a tab's main engine, which more than one of Pets' screens draw with.
+// Pets' shared ink: text centred on a line, a colour mixed over another, the working equaliser, an engine's colours and a
+// tab's main engine. More than one of Pets' screens draw with them, so they live here and not in any one screen's file.
 #include <string.h>
 
 #include "pod/home/ph.h"
