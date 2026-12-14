@@ -329,8 +329,8 @@ Future<Future<void> Function()> _show(
 }
 
 /// A List tab of four harnesses on Studio and a Finder whose owner is in
-/// another tab: a0 working for 5 minutes and selected (the app and its turn
-/// are the caller's to end), a1 asking for 2, a2
+/// another tab: a0, a Claude, working for 5 minutes and selected (the app
+/// and its turn are the caller's to end), a1 asking for 2, a2
 /// idle for 3 hours, a3 working since a time this window never saw; and the
 /// clock its ages read, held at one moment.
 Future<(AppNotifier, MinuteClock)> _listApp() async {
@@ -345,7 +345,7 @@ Future<(AppNotifier, MinuteClock)> _listApp() async {
       Agent(
         id: 'a$i',
         name: 'Agent $i',
-        engine: 'codex',
+        engine: i == 0 ? 'claude' : 'codex',
         terminalAvailable: true,
         lastActivityAt: i == 2 ? idleSince : null,
       ),
@@ -855,8 +855,8 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'pane-list',
-            'List: its column, a row working and selected, asking, idle, '
-                'working since a time unknown, and a viewer; the Layout '
+            'List: its column, a row working and selected (Claude), asking, '
+                'idle, working since a time unknown, and a viewer; the Layout '
                 'palette with List last and the cursor on it; List current',
             [
               SizedBox(
