@@ -21,7 +21,8 @@ DART = shutil.which("dart")
 FORMATTED = "void main() {\n  print(1);\n}\n"
 UNFORMATTED = "void main(){print(1);}\n"
 
-# Prints a version, records its working folder and arguments as one JSON line, and formats nothing.
+# Prints a version, records its working folder and arguments as one JSON line, and formats nothing. As dart format does,
+# it names each file it would change (here a file named bad*) and exits 1; a file named crash* fails the call.
 FAKE_DART = textwrap.dedent("""\
     #!/usr/bin/env python3
     import json, os, sys
@@ -30,26 +31,43 @@ FAKE_DART = textwrap.dedent("""\
         sys.exit(0)
     with open(os.environ["FAKE_DART_CALLS"], "a") as calls:
         calls.write(json.dumps(dict(cwd=os.getcwd(), args=sys.argv[1:])) + "\\n")
+    if any(os.path.basename(arg).startswith("crash") for arg in sys.argv[1:]):
+        sys.exit(65)
+    changed = [arg for arg in sys.argv[1:] if os.path.basename(arg).startswith("bad")]
+    print("".join(f"Changed {path}\\n" for path in changed), end="")
+    sys.exit(1 if changed else 0)
 """)
+# What decides how desktop/'s Dart files format: a change to any of them checks every Dart file of the app.
+FORMATTER_INPUTS = (".github/workflows/release-desktop.yml", "scripts/check-dart-format.py", "desktop/pubspec.yaml",
+                    "desktop/analysis_options.yaml", "desktop/third_party/xterm/pubspec.yaml",
+                    "desktop/lib/sub/analysis_options.yaml")
 
 
 class Repository:
-    """A checkout with desktop/ and mobile/ files and the plan job's record of the changed paths."""
+    """A Git checkout with desktop/ and mobile/ files and the plan job's record of the changed paths."""
 
     def __init__(self, test):
         self.root = Path(tempfile.mkdtemp())
         test.addCleanup(shutil.rmtree, self.root)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True, timeout=60)
 
     def write(self, path, text):
         (self.root / path).parent.mkdir(parents=True, exist_ok=True)
         (self.root / path).write_text(text)
 
-    def check(self, app, paths, **env):
-        plan = self.root / ".ci-plan.json"
-        plan.write_text(json.dumps(dict(schema=1, kind="ci-plan", event="pull_request", paths=paths)))
-        return subprocess.run([sys.executable, "-I", str(SCRIPT), app], cwd=self.root,
-                              env=dict(os.environ, CI_PLAN_PATH=str(plan), **env), capture_output=True, text=True,
-                              timeout=120)
+    def check(self, app, paths, event="pull_request", **env):
+        return self.check_plan(app, dict(schema=1, kind="ci-plan", event=event, paths=paths), **env)
+
+    def check_plan(self, app, plan, **env):
+        """Runs the check with this plan written to CI_PLAN_PATH; with None, CI_PLAN_PATH is only what env gives."""
+        env = {name: value for name, value in os.environ.items() if name != "CI_PLAN_PATH"} | env
+        if plan is not None:
+            (self.root / ".ci-plan.json").write_text(json.dumps(plan))
+            env["CI_PLAN_PATH"] = str(self.root / ".ci-plan.json")
+        # CI's checkout tracks every file of the app.
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True, timeout=60)
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), app], cwd=self.root, env=env, capture_output=True,
+                              text=True, timeout=120)
 
 
 class SelectionTests(unittest.TestCase):
@@ -104,6 +122,102 @@ class SelectionTests(unittest.TestCase):
         self.assertIn("invalid choice: 'cli'", run.stderr)
         self.assertEqual(self.formatted(), [])
 
+    def test_a_formatter_input_change_checks_every_dart_file_of_the_app(self):
+        for path in ("desktop/lib/a.dart", "desktop/test/a_test.dart", "desktop/third_party/xterm/lib/x.dart",
+                     "desktop/lib/a.g.dart", "desktop/lib/web/w.dart", "desktop/test/web/w_test.dart",
+                     "mobile/lib/m.dart"):
+            self.repo.write(path, UNFORMATTED)
+        for path in FORMATTER_INPUTS:
+            with self.subTest(path=path):
+                run = self.repo.check("desktop", [path], **self.env)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertIn(f"{path} changed: checking every Dart file in desktop/", run.stdout)
+                self.assertEqual(self.formatted(), [("desktop", ["format", "--output=none", "--set-exit-if-changed",
+                                                                 "--", "lib/a.dart", "test/a_test.dart",
+                                                                 "third_party/xterm/lib/x.dart"])])
+                self.calls.unlink()
+        # The other app's inputs leave this app's unchanged files alone.
+        run = self.repo.check("mobile", ["desktop/pubspec.yaml", "desktop/analysis_options.yaml"], **self.env)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("No changed Dart files in mobile/", run.stdout)
+        self.assertEqual(self.formatted(), [])
+
+    def test_files_are_formatted_in_bounded_batches(self):
+        paths = [f"desktop/lib/f{i:04}.dart" for i in range(1001)]
+        for path in paths:
+            self.repo.write(path, FORMATTED)
+        run = self.repo.check("desktop", paths, **self.env)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        batches = [args[4:] for _, args in self.formatted()]
+        self.assertEqual([len(batch) for batch in batches], [500, 500, 1])
+        self.assertEqual(sum(batches, []), [path[len("desktop/"):] for path in paths])
+
+    def test_every_batch_runs_and_all_unformatted_files_are_listed(self):
+        paths = (["desktop/lib/bad_first.dart"] + [f"desktop/lib/f{i:04}.dart" for i in range(499)]
+                 + ["desktop/lib/bad_last.dart"])
+        for path in paths:
+            self.repo.write(path, UNFORMATTED)
+        run = self.repo.check("desktop", paths, **self.env)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertEqual(len(self.formatted()), 2)
+        self.assertIn("Not formatted (2 of 501):\n  desktop/lib/bad_first.dart\n  desktop/lib/bad_last.dart\n",
+                      run.stdout)
+        # A batch that fails fails the run, and the other batches' unformatted files are still listed.
+        self.calls.unlink()
+        paths[0] = "desktop/lib/crash.dart"
+        self.repo.write(paths[0], UNFORMATTED)
+        run = self.repo.check("desktop", paths, **self.env)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertEqual(len(self.formatted()), 2)
+        self.assertIn("dart format failed with exit code 65", run.stdout)
+        self.assertIn("Not formatted (1 of 501):\n  desktop/lib/bad_last.dart\n", run.stdout)
+
+    def test_a_changed_symlink_is_skipped(self):
+        # A link may point outside the app.
+        self.repo.write("outside.dart", UNFORMATTED)
+        self.repo.write("desktop/lib/a.dart", FORMATTED)
+        (self.repo.root / "desktop/lib/link.dart").symlink_to("../../outside.dart")
+        run = self.repo.check("desktop", ["desktop/lib/a.dart", "desktop/lib/link.dart"], **self.env)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("desktop/lib/link.dart: skipped (symlink)", run.stdout)
+        self.assertEqual(self.formatted(), [("desktop", ["format", "--output=none", "--set-exit-if-changed", "--",
+                                                         "lib/a.dart"])])
+
+    def test_a_run_that_records_no_changed_paths_says_so(self):
+        self.repo.write("desktop/lib/bad.dart", UNFORMATTED)
+        run = self.repo.check("desktop", [], event="workflow_dispatch", **self.env)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("This run records no changed paths: format not checked.", run.stdout)
+        self.assertNotIn("No changed Dart files", run.stdout)
+        self.assertEqual(self.formatted(), [])
+
+    def assert_refused_in_one_line(self, run):
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("CI_PLAN_PATH", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertEqual(len(run.stderr.strip().splitlines()), 1, run.stderr)
+        self.assertEqual(self.formatted(), [])
+
+    def test_a_missing_or_wrong_plan_fails_in_one_line(self):
+        self.repo.write("desktop/lib/a.dart", FORMATTED)
+        self.assert_refused_in_one_line(self.repo.check_plan("desktop", None, **self.env))
+        missing = str(self.repo.root / "absent.json")
+        run = self.repo.check_plan("desktop", None, CI_PLAN_PATH=missing, **self.env)
+        self.assert_refused_in_one_line(run)
+        self.assertIn(f"CI_PLAN_PATH {missing}", run.stderr)
+        for name, plan in dict(not_json="{", wrong_kind=dict(kind="ci-required", event="pull_request", paths=[]),
+                               no_paths=dict(kind="ci-plan", event="pull_request"),
+                               paths_not_a_list=dict(kind="ci-plan", event="pull_request", paths="desktop/lib/a.dart"),
+                               a_path_not_a_string=dict(kind="ci-plan", event="pull_request", paths=[1])).items():
+            with self.subTest(name):
+                if isinstance(plan, str):
+                    (self.repo.root / "bad-plan.json").write_text(plan)
+                    run = self.repo.check_plan("desktop", None, CI_PLAN_PATH=str(self.repo.root / "bad-plan.json"),
+                                               **self.env)
+                else:
+                    run = self.repo.check_plan("desktop", plan, **self.env)
+                self.assert_refused_in_one_line(run)
+
 
 @unittest.skipUnless(DART, "needs dart on PATH; CI runs the real check in desktop-tests and mobile-checks")
 class FormattingTests(unittest.TestCase):
@@ -119,6 +233,14 @@ class FormattingTests(unittest.TestCase):
         self.assertIn("desktop/lib/bad.dart", run.stdout)
         self.assertIn("(cd desktop && dart format lib/bad.dart)", run.stdout)
         self.assertEqual((self.repo.root / "desktop/lib/bad.dart").read_text(), UNFORMATTED)  # --output=none
+
+    def test_a_formatter_input_change_fails_on_an_unformatted_file_it_did_not_change(self):
+        self.repo.write("desktop/lib/good.dart", FORMATTED)
+        self.repo.write("desktop/lib/bad.dart", UNFORMATTED)
+        run = self.repo.check("desktop", ["desktop/pubspec.yaml"])
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("desktop/pubspec.yaml changed: checking every Dart file in desktop/", run.stdout)
+        self.assertIn("Not formatted (1 of 2):\n  desktop/lib/bad.dart\n", run.stdout)
 
     def test_formatted_changed_files_pass(self):
         self.repo.write("mobile/lib/good.dart", FORMATTED)
