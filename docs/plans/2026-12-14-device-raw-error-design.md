@@ -99,10 +99,13 @@ by throw become `DeviceLine`s; the ones `reply`d directly stay as they are.
 
 ### 4. Fork (`device/deviceLink.ts`, `services/fleetRouter.ts`, `cable/cableSession.ts`)
 
-- `deviceLink.ts`: an unsealed `*_result` frame's `payload.error` is used only when it is a code
-  (`^[A-Z_]{1,64}$`), else `REFUSED`; the waiter rejects with that code, never the raw string.
-- The Fork toast maps the code to a fixed line as `deviceFleet.ts`'s `codeFor` / `messageFor` do (e.g. "Could not
-  fork it. Try again.", "Can't reach <machine>"), and the `.catch` goes through the catch-all rule below.
+- `deviceLink.ts`: an unsealed `*_result` frame's `payload.error` is used only when it is a code by the log's one
+  rule (`codeOrLength(x) === x`, `lib/log.ts`), else `REFUSED`; the waiter rejects with that code, never the raw
+  string.
+- `fleetRouter.ts`: a remote fork refusal answers `FORK_FAILED` with no `detail`, and logs the far end's code or
+  length (`codeOrLength`), never its words.
+- The Fork toast shows the local core's own `detail`, else "Could not fork it. Try again." (the leader's calls), and
+  the `.catch` goes through the catch-all rule below.
 
 ### 5. The catch-alls (`cable/cableSession.ts`)
 

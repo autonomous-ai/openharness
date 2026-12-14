@@ -91,11 +91,11 @@ Line numbers are this worktree's (`7522cf74ac`, with #5349). Every path is under
 6. **The hub answers a `*_result` with raw exception text** (`backend/src/lib/deviceWs.ts:1183`, `errMsg(err)`). In
    `device/deviceLink.ts`, `route()` gets a frame in the clear only from `:1066`; the frames the gateway opened come
    from `:904` and `:1063`. The spec `deviceLink.spec.ts:274-291` pins that a sealed peer's words still reach the caller
-   (peer text is a non-goal), so it stays as it is. The spec's code rule `^[A-Z_]{1,64}$` allows no digit, so a peer
-   gateway's bare `E2EE_REQUIRED` in the clear (`gateway/gateway.ts:525`) becomes `REFUSED`. No reader depends on it.
+   (peer text is a non-goal), so it stays as it is. A code is what the log's one rule keeps as one (`codeOrLength(x) === x`,
+   `lib/log.ts`), so a peer gateway's bare `E2EE_REQUIRED` in the clear (`gateway/gateway.ts:525`) stays a code.
 7. **`fleetRouter` copies a remote fork's error message into `detail`** (`services/fleetRouter.ts:364-366`). The
-   lane already logs the far end's code or length as the answer arrives (`deviceLink.ts:1222`), so the router needs
-   no code of its own and answers `FORK_FAILED`. `fleetRouter.ts` is in `src/services/`, which `test:core` holds to
+   lane logs an error answer and a timeout, but not every failure, so the router answers `FORK_FAILED` and logs the
+   far end's code or length (`codeOrLength`) itself. `fleetRouter.ts` is in `src/services/`, which `test:core` holds to
    100% coverage per file.
 8. **The Fork toast shows a bare code today** when a refusal has no `detail`, such as `FORK_FAILED` or
    `UNSUPPORTED_ON_REMOTE` (`cable/cableSession.ts:2190`).
