@@ -12,7 +12,7 @@ import { readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENT_SETTING_EXPERIMENTS, AGENT_SETTING_NAMES, agentSettingsFromAnswer, ownsAgentSettings, readAgentSettings, saveAgentSettings, type AgentSettings } from '../lib/agentSettings.js'
 import type { AuthSession } from '../lib/authSession.js'
-import { errorKind } from '../lib/log.js'
+import { codeOrLength, errorKind } from '../lib/log.js'
 import type { BackendNotice } from './api.js'
 
 type Experiments = Readonly<Record<string, { state: readonly string[] }>>
@@ -130,9 +130,11 @@ export function createAgentSettingsSync(deps: {
     return running
   }
 
+  /** The account's message is outside text, so the windows get this daemon's own line and the log only its code (#5366). */
   const failed = (answer: Answer): Answer => {
-    const error = answer.body.error as { message?: unknown } | undefined
-    return { status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: typeof error?.message === 'string' && error.message ? error.message : ACCOUNT_UNAVAILABLE } } }
+    const error = answer.body.error
+    log(`[experiments] the account did not take the change · ${codeOrLength(error && typeof error === 'object' ? (error as { code?: unknown }).code : error)}`)
+    return { status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: ACCOUNT_UNAVAILABLE } } }
   }
 
   return {
