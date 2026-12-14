@@ -263,6 +263,8 @@ class ModelsMenuController extends ChangeNotifier {
       case MachineUsageOutcome.empty:
         pace.failures = 0;
       case MachineUsageOutcome.late:
+        // The daemon answered: a slow Codex is not a failure, and must not use up the retries.
+        pace.failures = 0;
         // A follow-up that is late again waits for a trigger or the net: a machine whose Codex
         // never answers must not be asked every two minutes.
         if (!followUp) {
