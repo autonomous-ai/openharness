@@ -39,6 +39,8 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
   const tells: Array<DeviceTell | undefined> = []
   /** The cards the desk asked on the dials, so rang, by their ids. */
   const rang: string[] = []
+  /** Each quota row a Voice's words reached, as [agentId, id] (#5343). */
+  const quotas: Array<[agentId: string, id: string]> = []
   /** The sends it has yet to answer, oldest first, unless [route] answers by itself. */
   const owed: Array<(outcome: SendOutcome) => void> = []
   let route: (() => SendOutcome | Promise<SendOutcome>) | undefined
@@ -110,6 +112,10 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
       return route ? route() : new Promise((answer) => { owed.push(answer) })
     },
     clock: () => state.clock,
+    quotaReplied: (agentId, id) => {
+      steps.push('quotaReplied')
+      quotas.push([agentId, id])
+    },
   })
   /** A notice of [agentId] now, with the whole text [full] when the line cut it, and what the desk says of it. */
   const again = (agentId = 'a', line = ASK, full?: string) =>
@@ -128,7 +134,7 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
     return rang.includes(card.id) ? 'rang' : 'quiet'
   }
   return {
-    notices, sends, state, steps, asked, ends, sent, tells, listed, ring, again, sounds,
+    notices, sends, state, steps, asked, ends, sent, tells, listed, ring, again, sounds, quotas,
     /** What a press on that card answers, as its recording begins. */
     pin: (id: string, agentId = 'a'): ReplyPin => {
       const pinned = notices.pin(id, agentId)
@@ -1064,5 +1070,52 @@ describe('the notice a press quotes', () => {
     expect(await sends.clarify('0a1b2c3d')).toEqual({ ok: true, agentId: 'a' })
     expect(await sends.voice(pin(ring('a', LINE)), 'Yes')).toEqual({ ok: true })
     expect(quotes(sent)).toEqual([replyQuote(LINE), replyQuote(LINE)])
+  })
+})
+
+// #5343, D5: a quota stop's row asked the person nothing, so the words go as they are, by a card's route, once; its row goes
+// when they reached the agent and on nothing less.
+describe('a Voice on a quota row', () => {
+  const WORDS = 'Carry on with the migration'
+  const QPIN: ReplyPin = {
+    id: 'u0a1b2c3d', agentId: 'a', engine: 'claude', session: 'claude:S1', line: 'Usage limit reached · Resets 15:40', at: NOW, quota: true,
+  }
+
+  it('sends the words as they are, and its row goes once they reached', async () => {
+    const { sends, sent, tells, quotas, steps, asked, routed } = rig()
+    routed(() => ({ ok: true }))
+    expect(await sends.voice(QPIN, WORDS)).toEqual({ ok: true })
+    expect(sent).toEqual([[QPIN.agentId, WORDS, 'card']])
+    expect(tells).toEqual([undefined])
+    expect(quotas).toEqual([[QPIN.agentId, 'u0a1b2c3d']])
+    expect(steps).toEqual(['claim', 'listed', 'send', 'quotaReplied', 'release'])
+    expect(asked).not.toContain('replied')
+  })
+
+  it('one send at a time', async () => {
+    const { sends, sent, quotas, answer } = rig()
+    const first = sends.voice(QPIN, WORDS)
+    expect(await sends.voice(QPIN, 'Again')).toEqual(SENDING)
+    answer({ ok: true })
+    expect(await first).toEqual({ ok: true })
+    expect(sent).toHaveLength(1)
+    expect(quotas).toHaveLength(1)
+  })
+
+  // #5331: a pane holding a question or a menu types nothing, and the dial says where to act; the row stays.
+  it('held in its pane, it keeps its row', async () => {
+    const held = { ok: false, message: 'Not sent. Answer on the computer.' }
+    const { sends, quotas, routed } = rig()
+    routed(() => held)
+    expect(await sends.voice(QPIN, WORDS)).toEqual(held)
+    expect(quotas).toEqual([])
+  })
+
+  it('another session behind its agent takes nothing', async () => {
+    const { sends, listed, sent, quotas } = rig()
+    listed.set('a', { session: 'claude:S2', live: true, name: 'api' })
+    expect(await sends.voice(QPIN, WORDS)).toEqual(CHANGED)
+    expect(sent).toEqual([])
+    expect(quotas).toEqual([])
   })
 })

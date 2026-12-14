@@ -4530,6 +4530,17 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         }
       })
 
+    // #5343, D5: a quota stop's row is a pane row of its own id, and its Reply is pinned as a card's.
+    it('a press on a quota row pins it by its id', async () => {
+      const QUOTA: ReplyPin = { ...PIN, id: 'u0a1b2c3d', line: 'Usage limit reached · Resets 15:40', quota: true }
+      const replyPin = vi.fn<NonNullable<CableHost['replyPin']>>(() => ({ ok: true, pin: QUOTA, name: NAME }))
+      const { host, sendReply } = desk({ replyPin })
+      const { said } = await dial(host)
+      expect(await said({ agentId: 'o9', replyId: 'u0a1b2c3d' })).toEqual(transcript('reply-1'))
+      expect(replyPin.mock.calls).toEqual([['u0a1b2c3d', 'o9']])
+      expect(sendReply.mock.calls).toEqual([[QUOTA, WORDS, TELL]])
+    })
+
     it('are told as the pin\'s agent and name, cut as the dial keeps it, for one of the ring too', async () => {
       const { host, voiceEnded } = desk({ replyPin: () => ({ ok: true, pin: { ...PIN, agentId: 'a1' }, name: `${'Ghostty '.repeat(8)}agent` }) })
       const { said } = await dial(host)
@@ -4655,6 +4666,8 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       ['beside a question', { ...PRESS, ...QUESTION }], ['beside a question\'s token', { ...PRESS, questionToken: 'token' }],
       ['beside a question\'s index', { ...PRESS, questionIndex: 0 }],
       ['malformed beside a form', { ...PRESS, replyId: 7, ...FORM }],
+      ['a quota id of 7 digits', { ...PRESS, replyId: 'u0a1b2c3' }],
+      ['a quota id in upper case', { ...PRESS, replyId: 'U0A1B2C3D' }],
     ])('a replyId %s', async (_, begin) => {
       const purposes = { form: vi.fn(), selectPassage: vi.fn(async () => READ), canSpeakQuestion: vi.fn(() => true), route: vi.fn(), routeInWindow: vi.fn() }
       const { host, replyPin, sendReply, transcribe, voiceEnded, spoke, appFocus, lines } = desk(purposes)
