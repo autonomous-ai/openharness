@@ -1232,8 +1232,10 @@ class AppNotifier extends ChangeNotifier {
   // Backend REST can fail while the daemon and its WebSocket remain ready. Recover that list
   // independently, with capped backoff and the same in-flight request as a manual retry.
   Timer? _machineRecoveryTimer;
+
   /// The backend tick ([machineListSafetyNetInterval]): null while signed out.
   _Reread? _backendTick;
+
   // A `machines_changed` push waiting for its copies from the other machines ([machinesPushCollapse]).
   Timer? _machinesPushTimer;
   // A viewer with no machine socket open hears no push at all — a machine that joins the account is
@@ -9950,7 +9952,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// The background re-reads a signed-in window keeps: each connected
-  /// machine's agent sync and the machine list's safety net. A guest keeps
+  /// machine's agent sync and the backend tick. A guest keeps
   /// none (an unattended computer on the sign-in page goes idle); the local
   /// service itself stays supervised. Sign-out cancels them in
   /// [_clearAccountWorkspace], and sign-in starts them here again.
@@ -10107,7 +10109,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// Whether the deaf watch's next tick reads: a viewer that hears nothing, in sight — a tab left
   /// open behind others, its machines all off, would otherwise ask for as long as the browser runs;
-  /// the 15-minute safety net ([machineListSafetyNetInterval]) is the one read it still makes —
+  /// the 15-minute backend tick ([machineListSafetyNetInterval]) is the one read it still makes —
   /// and not while recovery is the one asking (a failed or stale list, see
   /// [_scheduleMachineRecovery]) or a reload is open, so two never read side by side.
   bool get _deafReadWanted =>
@@ -12696,8 +12698,8 @@ class AppNotifier extends ChangeNotifier {
       if (error is WsRequestTimeout && _localLinkLive(machine)) {
         // This computer's daemon is still on the socket: it is slow, not gone (just after a wake
         // it can take seconds to answer). Calling it offline here is what left local tiles dark
-        // over a live socket until the app was restarted (2026-09-29). The minute's agent sync
-        // asks again; a daemon that really died closes the socket, and that path marks it.
+        // over a live socket until the app was restarted (2026-09-29). The reload below asks again
+        // in 5 s; a daemon that really died closes the socket, and that path marks it.
         machine.agentsLoadError = 'Harness is not responding — retrying';
         _logLocalMachine(machine, 'slow to answer ${error.type}; kept online');
         final machineId = machine.machine.machineId;
@@ -18230,8 +18232,8 @@ class AppNotifier extends ChangeNotifier {
     machine.transportMode = MachineTransportMode.localPlaintext;
     machine.nodeOnline = true;
     _stopOfflineRetry(machine.machine.machineId);
-    // A `reconnecting` status that was never followed by `connected` stopped the minute's agent
-    // sync; the socket being live again is the connect it was waiting for.
+    // A `reconnecting` status that was never followed by `connected` stopped the agent sync; the
+    // socket being live again is the connect it was waiting for.
     _startAgentSyncTimer(machine.machine.machineId);
     _rereadDevicesAfterDaemonReconnect(machine.machine.machineId);
     _logLocalMachine(

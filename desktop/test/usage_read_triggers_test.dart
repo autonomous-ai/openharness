@@ -281,7 +281,7 @@ void main() {
     });
   });
 
-  test('a machine whose node_status says offline loses its row and is not asked', () {
+  test('a machine node_status says is offline loses its row, unasked', () {
     fakeAsync((async) {
       final f = _Fixture(async);
       async.elapse(const Duration(minutes: 2));
