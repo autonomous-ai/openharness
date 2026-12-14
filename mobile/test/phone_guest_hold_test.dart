@@ -101,6 +101,28 @@ void main() {
     expect(opensFor(rig, 'a').last.containsKey('takeover'), isFalse);
   });
 
+  test('picking a closed pane a guest held does not take it', () async {
+    final rig = await signedInWith({
+      'm': ['a'],
+    });
+    addTearDown(rig.app.dispose);
+    final session = await arrive(rig, 'a');
+    await answerWatching(rig, 'a', guest);
+    await settle();
+    expect(session.heldByGuest, isTrue);
+    // The stream closes with no takeover, and nothing reopens it: the holder it named is
+    // forgotten with it.
+    await push(rig, 'm', 'terminal_closed', {'streamId': session.streamId});
+    await settle();
+    final before = opensFor(rig, 'a').length;
+
+    await rig.app.selectAgent('m', 'a');
+    await settle();
+
+    expect(opensFor(rig, 'a'), hasLength(before + 1));
+    expect(opensFor(rig, 'a').last['takeover'], isFalse);
+  });
+
   group('opening the app on a pane', () {
     test('a guest holds does not take it', () async {
       final rig = await signedInWith({
