@@ -188,7 +188,7 @@ export const SHARED_MACHINE_LINES: KnownLines<SharedMachineLineKind> = {
 }
 
 /** The line each code the backend or the port says is read as; any other code is `refused`. */
-const KIND_OF_CODE: Readonly<Record<string, SharedMachineLineKind>> = {
+export const KIND_OF_CODE: Readonly<Record<string, SharedMachineLineKind>> = {
   NOT_SHARED: 'not_shared', PUBLIC_DOMAIN: 'public_domain', NOT_FOUND: 'not_found',
   UNAVAILABLE: 'unreachable', NOT_SIGNED_IN: 'unreachable', AUTH_UNAVAILABLE: 'unreachable',
   BACKEND_UNREACHABLE: 'unreachable', BACKEND_TIMEOUT: 'unreachable', BACKEND_BAD_RESPONSE: 'unreachable',
@@ -197,7 +197,7 @@ const KIND_OF_CODE: Readonly<Record<string, SharedMachineLineKind>> = {
 /** A refusal as the Desktop is told it: the code only when it has a code's shape, and a fixed line by that code.
  *  A thrown error (the core's op, or this service's link to the core) reaches here as a 502 with its code, or
  *  UNAVAILABLE (lib/sharedMachinesPort.ts). Logged by status and code, never the message (#5366). */
-function answerFailure(f: PortFailure, log: (line: string) => void): Record<string, unknown> {
+export function answerFailure(f: PortFailure, log: (line: string) => void): Record<string, unknown> {
   const { status, code } = f.failed
   log(`refused: ${status} ${codeOrLength(code)}`)
   const error = codeOf(code, status === 502 ? 'UNAVAILABLE' : 'REFUSED')

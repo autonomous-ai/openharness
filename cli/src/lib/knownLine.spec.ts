@@ -24,6 +24,26 @@ describe('a known line (#5366)', () => {
     expect(shownLine(known, FALLBACK)).toEqual({ line: 'A 502.', kind: 'a' })
   })
 
+  it('a known line keeps its words: no assignment, Object.assign or field rewrites its message after super (#5378)', () => {
+    const known = new KnownLine(LINES, 'a', 502)
+    expect(() => { known.message = OUTSIDE }).toThrow(TypeError)
+    expect(() => Object.assign(known, { message: OUTSIDE })).toThrow(TypeError)
+    class Field extends KnownLine<'a'> {
+      override message = OUTSIDE
+      constructor() { super(LINES, 'a') }
+    }
+    expect(() => new Field()).toThrow(TypeError)
+    class Assigned extends KnownLine<'a'> {
+      constructor() {
+        super(LINES, 'a')
+        this.message = OUTSIDE
+      }
+    }
+    expect(() => new Assigned()).toThrow(TypeError)
+    expect(known.message).toBe('A 502.')
+    expect(shownLine(known, FALLBACK)).toEqual({ line: 'A 502.', kind: 'a' })
+  })
+
   it.each([
     ['an Error', new Error(OUTSIDE), 'Error'],
     ['a TypeError', new TypeError(OUTSIDE), 'TypeError'],
