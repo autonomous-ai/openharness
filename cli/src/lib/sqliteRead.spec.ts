@@ -83,6 +83,10 @@ describe('sqliteValueLimit', () => {
     ['the sqlite3 CLI', /^\[sqlite\] the sqlite3 CLI has no value limit: native store pools keep the 64 MiB ceiling$/, () => null],
     ...(hasBuiltin ? [['node:sqlite without limits',
       /^\[sqlite\] node:sqlite on Node v[\d.]+ has no value limit: native store pools keep the 64 MiB ceiling$/, withoutLimits]] as typeof cases : []),
+    // A binding that cannot open the probe's connection fences nothing.
+    ['a binding that cannot open a connection',
+      /^\[sqlite\] node:sqlite on Node v[\d.]+ has no value limit: native store pools keep the 64 MiB ceiling$/,
+      () => class { constructor() { throw new Error('no connection') } } as unknown as DatabaseConstructor],
   ]
   it.each(cases)('says once that %s has no value limit, over two lookups and at most one probe', async (_via, said, binding) => {
     // A fresh module, so this process has probed nothing and said nothing yet.
@@ -92,7 +96,7 @@ describe('sqliteValueLimit', () => {
     const Database = binding(fresh.builtinSqlite()!)
     let opened = 0
     fresh.overrideBuiltinSqlite(Database && class extends Database {
-      constructor(...args: ConstructorParameters<DatabaseConstructor>) { super(...args); opened++ }
+      constructor(...args: ConstructorParameters<DatabaseConstructor>) { opened++; super(...args) }
     })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {

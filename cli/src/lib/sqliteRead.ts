@@ -149,9 +149,7 @@ export function sqliteValueLimit(): boolean {
       try {
         const probe = new Database(':memory:', { readOnly: false })
         try { enforced = Boolean(probe.limits) } finally { probe.close() }
-      } catch {
-        enforced = false
-      }
+      } catch { /* a binding that cannot open a connection fences nothing */ }
       valueLimits.set(Database, enforced)
     } else enforced = known
   }
