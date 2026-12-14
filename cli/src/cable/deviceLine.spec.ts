@@ -1,15 +1,37 @@
 import { describe, expect, it } from 'vitest'
 
-import { DeviceLine, shownLine } from './deviceLine.js'
+import { DEVICE_LINES, DeviceLine, shownLine } from './deviceLine.js'
 
 // One long, odd outside message: a provider's words with markup and a stack trace (#5352).
 const OUTSIDE = 'PROVIDER-WORDS-5352 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/stt/handler.js:42:13)\n'
   .repeat(30).slice(0, 2000)
 const FALLBACK = 'Voice failed. Try again.'
 
+describe('the known lines (#5352)', () => {
+  // Every kind's words, as the device has always shown them: a kind is its line, so no caller writes one.
+  it.each([
+    ['signed_out', 'Sign in on your computer to use voice', new DeviceLine('signed_out')],
+    ['sign_in', 'Sign in again on your computer to use voice', new DeviceLine('sign_in')],
+    ['upload_refused', 'Voice service rejected upload (403). Try again', new DeviceLine('upload_refused')],
+    ['quota', 'Voice service busy. Try again shortly', new DeviceLine('quota')],
+    ['voice_unavailable', 'Voice service unavailable. Try again', new DeviceLine('voice_unavailable')],
+    ['stt_http', 'Transcription failed (HTTP 418)', new DeviceLine('stt_http', 418)],
+    ['stt_failed', 'Transcription failed. Try again', new DeviceLine('stt_failed')],
+    ['upload_timed_out', 'Voice upload timed out. Try again', new DeviceLine('upload_timed_out')],
+  ])('%s', (kind, line, known) => {
+    expect(known.kind).toBe(kind)
+    expect(known.message).toBe(line)
+  })
+
+  it('the table names every kind, and nothing else', () => {
+    expect(Object.keys(DEVICE_LINES).sort()).toEqual(['quota', 'sign_in', 'signed_out', 'stt_failed', 'stt_http',
+      'upload_refused', 'upload_timed_out', 'voice_unavailable'])
+  })
+})
+
 describe('the line a device catch-all shows (#5352)', () => {
   it('a known line shows its own words and kind', () => {
-    const known = new DeviceLine('quota', 'Voice service busy. Try again shortly')
+    const known = new DeviceLine('quota')
     expect(known).toBeInstanceOf(Error)
     expect(known.name).toBe('DeviceLine')
     expect(shownLine(known, FALLBACK)).toEqual({ line: 'Voice service busy. Try again shortly', kind: 'quota' })
