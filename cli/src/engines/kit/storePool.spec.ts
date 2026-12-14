@@ -385,7 +385,23 @@ it('shares one deadline across stores and passes the remaining budget to SQLite'
   control.afterQuery = () => { control.now = 2_001 }
   await expect(find()).rejects.toThrow('deadline')
   expect(control.queries).toHaveLength(1)
-  expect(control.queries[0].options).toEqual({ busyTimeoutMs: 250, timeoutMs: 2000, maxBuffer: 40 * 1024 * 1024 })
+  expect(control.queries[0].options).toEqual({ busyTimeoutMs: 250, timeoutMs: 2000, maxBuffer: 40 * 1024 * 1024, maxValueBytes: 40 * 1024 * 1024 })
+})
+
+it('holds a value its query loads past the read\'s reply cap, without loading it', async () => {
+  update(store(home), "ALTER TABLE sessions ADD COLUMN notes TEXT; UPDATE sessions SET notes = printf('%.*c', 16384, 'x')")
+  // query.maxBuffer is 4,096: the value limit refuses the 16 KiB value rather than loading it (#5291).
+  await expect(pool(declared, home, { ...query, sql: 'SELECT id, notes FROM sessions WHERE cwd = ? LIMIT 2' }))
+    .rejects.toThrow('a native store query is unavailable')
+})
+
+it('holds a large value in a column the store declares REAL, which octet_length cannot skip', async () => {
+  // A REAL column's affinity step loads the value before octet_length sees it, so no guard skips it; only the value
+  // limit bounds it (Review Focus 5, #5291).
+  update(store(home), "UPDATE sessions SET started_at = printf('%.*c', 16384, 'x')")
+  await expect(pool(declared, home, { ...query,
+    sql: 'SELECT id, CASE WHEN octet_length(started_at) <= 64 THEN started_at END AS started_at FROM sessions WHERE cwd = ? LIMIT 2' }))
+    .rejects.toThrow('a native store query is unavailable')
 })
 
 it('holds a failed final inspection even after a successful SQL query', async () => {
