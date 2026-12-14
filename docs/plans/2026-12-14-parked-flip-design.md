@@ -44,8 +44,11 @@ it. The park's recheck (480 s by then) never fires: 1,734 `ws parked` lines a da
   person's Reload still reaches a parked socket as it does today.)*
 - **One WARN line each way per outage per tile** (leader): the `offline` line when it goes and the
   `reconnected, restoring` line when it is really back, with no flips between. The restore line stays.
-- **A machine that is really back shows online within 30 s** (leader): while the newest machine list says a parked
-  machine is online, its socket's recheck stays at 30 s (the relay's own retry-after, backend
+- **A machine that is really back shows online as soon as the daemon's relay backoff allows** (leader, after the final
+  review; about 90 s in the census's 34 s case). The Desktop's rechecks send a plain `machine_select`, which the daemon
+  answers from its own refusal backoff (30 s, 60, 120 s… at most 5 min, `cli/src/lib/remoteRelay.ts`); the Desktop
+  does not overrule it with `forceReconnect`, which protects the backend when a list says online for hours. While the
+  newest machine list says a parked machine is online, its socket's recheck stays at 30 s (the relay's own retry-after, backend
   `OFFLINE_RETRY_AFTER_MS`) instead of doubling, and goes back to doubling once the list says offline. At most 2 dials
   a minute while the list says online; none extra once it says offline.
 
