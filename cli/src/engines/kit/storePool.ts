@@ -29,7 +29,8 @@ const MAX_JOURNAL_BYTES = 64 * 1024 * 1024
  * every prompt. On the Windows Dell the worst lookup at 48 MiB took 394 to 561 ms quiet and 588 to 620 ms under
  * background load (Windows Search indexing, a running daemon): load adds about 150 ms or more. 32 MiB (about 190 ms
  * of walk plus about 150 ms fixed, near 340 ms quiet) keeps the worst under the 500 ms rule with room for that load;
- * repair of a lost binding then holds from about 1,000 sessions with 30 KB prompts (#5291). Point reads walk only what their key finds, and have none.
+ * repair of a lost binding then holds from about 1,000 sessions with 30 KB prompts (#5291). Point reads walk only
+ * what their key finds, and have none.
  */
 const MAX_SCAN_BYTES = 32 * 1024 * 1024
 const MAX_POOL_ROWS = 8192
