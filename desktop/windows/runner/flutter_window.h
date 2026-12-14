@@ -9,7 +9,6 @@
 
 #include "win32_window.h"
 #include "notifications.h"
-#include "tray.h"
 #include "clipboard_image.h"
 #include "fonts.h"
 
@@ -21,9 +20,8 @@ class FlutterWindow : public Win32Window {
   explicit FlutterWindow(const flutter::DartProject& project);
   virtual ~FlutterWindow();
 
-  // Quits for real: past the close button's hide-to-tray, through Flutter's
-  // own exit request (so `didRequestAppExit` saves the layout), and after 5 s
-  // without it if Dart never answers.
+  // Quits through Flutter's own exit request (so `didRequestAppExit` saves the
+  // layout), and after 5 s without it if Dart never answers.
   void RequestQuit();
 
   // Whether a quit has begun.
@@ -47,7 +45,6 @@ class FlutterWindow : public Win32Window {
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<HarnessNotifications> notifications_;
-  std::shared_ptr<HarnessTray> tray_;
   std::unique_ptr<HarnessClipboardImage> clipboard_image_;
   std::shared_ptr<HarnessFonts> fonts_;
 

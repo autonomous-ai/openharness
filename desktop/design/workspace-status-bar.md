@@ -19,8 +19,8 @@ Harnesses 118   Machines 3   Models 4   [Claude icon] 68%   [Codex icon] 18%
 ```
 
 The top row's right end reads like a browser's toolbar (owner, 2026-10-11):
-Search, the bell (where this app draws the row; on a Mac it is in the menu
-bar), Devices and Harness Store are icons side by side, each named by its
+Search, the bell (where this app draws the row; a Mac has none, and its Window
+menu's Notifications… opens the same list), Devices and Harness Store are icons side by side, each named by its
 tooltip, and the row's last control is the account's. While this computer
 holds no account that is **Sign in**, the only control in the row with a word
 and a fill; it opens the sign-in over the workspace. Signed in, the same place
@@ -328,57 +328,11 @@ follow a dependent viewer's owner.
 
 ## Notifications
 
-On macOS, the Harness menu bar uses the team's portrait symbol,
-stored as vector paths and rendered as a monochrome template. A small circular
-count badge sits at the bottom-right corner when notifications are unread.
-At zero, only the portrait icon is shown, with no number or badge circle. The badge
-sits slightly outside the mark so both remain legible. The combined template
-adapts to the menu bar's light, dark, and selected appearances. It keeps a fixed size, showing `99+`
-above 99 with the exact count in its tooltip and accessibility
-value. The native menu has one Notifications section, with questions first,
-then failures and completed results, newest first within each kind. Each row
-shows a semibold harness name, up to two lines of the actual question or notified
-recap, and a quiet timestamp. Status uses the same `?`, `✗`, `✓` activity marks
-and theme colors as tabs and panes, without a second status caption or unread
-dot. Its age is when this app received the notification.
-The recap stays bound to that unread receipt; later transcript text cannot
-replace it. Show at most five notifications and a View all route to the full
-inbox. A session in multiple tabs appears once, preferring the active tab,
-then the first containing it. Machine profiles do not hide notifications.
-Tab, machine, project and full status descriptions remain in tooltips and
-accessibility text. Unavailable
-rows remain visible and disabled. An empty inbox says “No unread notifications.”
-
-Working starts expanded and disappears when empty. It shows active, known sessions that
-are not already in Notifications, with elapsed time only when the app observed
-their turn start. Exclude idle shells, paused/offline sessions, and waiting
-questions. Show five compact name/elapsed rows, with additional sessions in a
-submenu. Reuse the tab's native activity renderer and 100ms Braille clock;
-the menu clock stops when closed or collapsed, and with Reduce Motion.
-Working never adds to the badge. Both sections keep their snapshot while open;
-opening the disclosure must not insert new notifications under the pointer.
-Keyboard Left/Right and Return/Space toggle the disclosure. Rows use native
-selection, type-select, accessibility, and existing navigation receipts.
-
-Mark all read is the close icon beside the Notifications heading, with a
-32-point target, explicit tooltip and accessibility label. New Harness and Open
-Harness use the existing creation/session pickers and effective shortcut hints.
-Show Harness and Quit finish the menu; Settings stays in the application menu.
-Show Harness stays available while workspace actions are disabled. The window's
-titlebar has Search and Store without a duplicate bell. GitHub merge tracking
-is deferred; this first version does not invent merge events from focused PR state.
-
-![Native notification overview rendered offscreen with synthetic sessions](images/notification-overview-light.png)
-
-![Native notification overview in dark appearance](images/notification-overview-dark.png)
-
-Mark all read acknowledges only the notifications in the opening snapshot. Newer
-results and replacement questions stay unread. Opening a conversation restores
-its existing pane in the displayed tab before bringing the window forward. If
-that view moved or closed, navigation resolves the session's current location.
-Reading a question clears its notification, while the question itself remains
-pending until answered.
-The menu uses AppKit's standard keyboard navigation and accessibility.
+Harness has no menu-bar or tray icon of its own: the Harness Device app's is the
+one (#5341). View → Notifications… opens the list below on every system, with
+no shortcut: in the Mac's menu bar, whose title bar has no bell, and in the
+in-window menu on Windows and Linux (Windows' ☰ has no Window menu, and its
+caption no bell).
 
 On Linux and the web, a small bell sits in the top row between the search icon
 and the Harness Store button. Reserve four bar cells in Flutter; counts
@@ -397,7 +351,9 @@ The list starts newest first, keeps rows still while open, and appends arrivals.
 Enter opens, and Escape or an outside click closes. There is no automatic tour
 or advance to another session.
 
-Opening the list does not acknowledge anything. Opening a result reuses its
+The heading carries `Mark read`, a quiet compact pill before its ×, only while
+the list holds something: it reads every row shown, and a question stays pending
+until answered. Opening the list does not acknowledge anything. Opening a result reuses its
 existing pane when possible and acknowledges it after successful navigation.
 Questions remain until answered. Unavailable sessions keep their place with an
 `⊘` glyph and the reason in its tooltip and accessibility text; starting or
@@ -594,7 +550,7 @@ References: [Zsh prompt parameters](https://zsh.sourceforge.io/Doc/Release/Param
 Pane headers keep task identity, model selection and an always-visible close action. The top bar
 contains tabs, New Tab, a plain search icon, and the Harness Store button. Linux
 and browser bars also retain the notification bell. Leave an 8-point control gap
-before Store; macOS notifications live in the system menu bar.
+before Store; on macOS, View → Notifications… opens the notifications list.
 Search opens the existing unified picker; Store opens the existing Store tab.
 The Store restores its earlier rounded pill, colorful polymath mark, and quiet
 tinted fill. Its label is `Harness Store`, without brackets. Keep the full name

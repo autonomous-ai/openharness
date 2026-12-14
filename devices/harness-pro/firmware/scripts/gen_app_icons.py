@@ -15,8 +15,8 @@ alpha8 array, a table and pod_app_style(). --check writes nothing and fails when
 --max writes the Harness Max's set instead: a 104 px, a 44 px, a 72 px, a 28 px and a 56 px icon per app, the same
 crop, resize and alpha rule, no card colours, into devices/harness-max/firmware/main/app/max_app_icons.{c,h} with
 max_app_icon(), max_app_icon_44(), max_app_icon_72(), max_app_icon_28() and max_app_icon_56().
-Harness's own icon (INBOX_ONLY) is baked at the Inbox mode's sizes only: on the Pro no 72 px icon (NULL) and no card
-colours (0); on the Max its 28 and 56 px (MAX_INBOX_ONLY), every other Max lookup NULL.
+Harness's own icon (INBOX_ONLY) is baked at the Pro's Inbox mode's sizes only: no 72 px icon (NULL) and no card
+colours (0). On the Max it is baked at every size, as any app's.
 The daemon's `terminal` (an app it cannot name) has no icon to vendor, so --max draws v5's `>_` tile for it
 (terminal_tile, from the committed Inter Bold) at every Max size, and the Pro's set never has it.
 """
@@ -30,13 +30,12 @@ from PIL import Image, ImageDraw, ImageFont
 APPS = ("harness orca herdr rex zellij tmux kitty wezterm iterm terminal-app ghostty cmux vscode cursor warp claude codex "
         "opencode").split()
 SIZES = (72, 44, 60, 26, 24)   # the Pets cards draw 72 and 44, the Inbox mode's rows 60, 26 and 24
-# Harness's own icon shows only in the Inbox mode (D25): the Talk list's 60, the Tabs title's 44, the rows' 26 and 24.
-# Never at 72, so no Pets card changes; never on the Max (D13).
+# Harness's own icon shows on the Pro only in the Inbox mode (D25): the Talk list's 60, the Tabs title's 44, the rows'
+# 26 and 24. Never at 72, so no Pets card changes.
 INBOX_ONLY = {"harness": (44, 60, 26, 24)}
-MAX_SIZES = (104, 44, 72, 28, 56)   # the Max's app column, the Needs you card, the agent page's 72 px Back; the Inbox
-                                    # mode's page header (28) and its Apps rows and titles (56)
-# Harness's own icon on the Max: the Inbox mode's sizes only (v3), never Pets' (D13); its other lookups are NULL.
-MAX_INBOX_ONLY = {"harness": (28, 56)}
+MAX_SIZES = (104, 44, 72, 28, 56)   # the Max's app column and Apps cards, the Needs you card, the agent page's 72 px
+                                    # Back; the Inbox mode's page header (28) and its Apps rows and titles (56). Every
+                                    # app at each, Harness too: the Max draws its real icon wherever it draws the app.
 # The daemon's `terminal`, drawn here, not vendored, at every Max size (the leader, 2026-12-10: its Apps card, a terminal
 # agent's Back and its Needs you card), as v5 draws it (max-ui-v5.html APPS.terminal through its icon()).
 TERMINAL_TILE = {"bg": (0x22, 0x22, 0x22), "border": (0x2A, 0x2A, 0x32), "fg": (0xEA, 0xEA, 0xF0), "glyph": ">_"}
@@ -123,7 +122,7 @@ def render(src: Path, max_: bool = False) -> tuple:
     unknown = sorted(p.name for p in src.glob("*.png") if p.stem not in APPS)
     if unknown:
         raise ValueError(f"{src}: not an app id in APPS: {', '.join(unknown)}")
-    # A row holds one field per lookup: the Max's three icon sizes, the Pro's one style.
+    # A row holds one field per lookup: the Max's five icon sizes, the Pro's one style.
     name, kind, lookups = (
         ("max_app_icons", "max_app_icon_t", (("max_app_icon", "icon"), ("max_app_icon_44", "icon44"),
                                              ("max_app_icon_72", "icon72"), ("max_app_icon_28", "icon28"),
@@ -133,15 +132,14 @@ def render(src: Path, max_: bool = False) -> tuple:
          "#include <string.h>", f'#include "{name}.h"', ""]
     rows = []
 
-    def max_row(app: str, source, sizes=MAX_SIZES) -> None:
-        """The Max's arrays and row for app, one icon per size in sizes from source(size); {NULL} at the others."""
+    def max_row(app: str, source) -> None:
+        """The Max's arrays and row for app, one icon per size in MAX_SIZES from source(size)."""
         cid = app.replace("-", "_")
-        for s in sizes:
+        for s in MAX_SIZES:
             px, alpha = icon(source(s), s)
             c.append(f"static const uint16_t m_{cid}_{s}_px[{s * s}] = {{{','.join(map(str, px))}}};")
             c.append(f"static const uint8_t m_{cid}_{s}_a[{s * s}] = {{{','.join(map(str, alpha))}}};")
-        icons = ", ".join(f"{{m_{cid}_{s}_px, m_{cid}_{s}_a, {s}}}" if s in sizes else "{NULL, NULL, 0}"
-                          for s in MAX_SIZES)
+        icons = ", ".join(f"{{m_{cid}_{s}_px, m_{cid}_{s}_a, {s}}}" for s in MAX_SIZES)
         rows.append(f'    {{"{app}", {icons}}},')
 
     for app in APPS:
@@ -151,7 +149,7 @@ def render(src: Path, max_: bool = False) -> tuple:
         im = Image.open(path).convert("RGBA")
         cid = app.replace("-", "_")
         if max_:
-            max_row(app, lambda s: im, MAX_INBOX_ONLY.get(app, () if app in INBOX_ONLY else MAX_SIZES))
+            max_row(app, lambda s: im)
             continue
         sizes = INBOX_ONLY.get(app, SIZES)
         if app in INBOX_ONLY:
@@ -179,14 +177,13 @@ def render(src: Path, max_: bool = False) -> tuple:
     for fn, field in lookups:
         c += ["", f"const {kind} *{fn}(const char *app_id) {{", "    if (!app_id) return NULL;",
               "    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++)",
-              f"        if (!strcmp(rows[i].id, app_id)) return rows[i].{field}.size ? &rows[i].{field} : NULL;" if max_ else
               f"        if (!strcmp(rows[i].id, app_id)) return &rows[i].{field};", "    return NULL;", "}"]
     c.append("")
     icon_t = "typedef struct { const uint16_t *rgb565; const uint8_t *alpha; uint16_t size; } %s;"
     h = [HEADER, "#pragma once", "#include <stdint.h>"] + ([
         icon_t % "max_app_icon_t"] + [
         f"const max_app_icon_t *{fn}(const char *app_id);   // the {s} px icon; "
-        "NULL for NULL, an unknown id or an app with no icon" for (fn, _), s in zip(lookups, MAX_SIZES)] if max_ else [
+        "NULL for NULL or an app with no icon" for (fn, _), s in zip(lookups, MAX_SIZES)] if max_ else [
         icon_t % "pod_app_icon_t",
         "typedef struct { const pod_app_icon_t %s; uint16_t card_top, card_bottom; } pod_app_style_t;"
         % ", ".join(f"*icon{s}" for s in SIZES),
@@ -213,7 +210,7 @@ def main(argv: list, src: Path = SRC, dest: Path = None) -> int:
     for p, text in out.items():
         p.write_text(text)
     baked = [app for app in APPS if (src / f"{app}.png").exists()]
-    sizes = lambda app: MAX_INBOX_ONLY.get(app, MAX_SIZES) if args.max else INBOX_ONLY.get(app, SIZES)
+    sizes = lambda app: MAX_SIZES if args.max else INBOX_ONLY.get(app, SIZES)
     drawn = ["terminal"] if args.max else []
     print("app icon bytes (px + alpha):", sum(s * s * 3 for app in baked + drawn for s in sizes(app)))
     return 0

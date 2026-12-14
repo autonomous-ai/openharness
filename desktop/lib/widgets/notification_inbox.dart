@@ -70,6 +70,9 @@ class _NotificationInboxState extends State<NotificationInbox> {
   final _scroll = ScrollController();
   final _focus = FocusNode(debugLabel: 'Notifications');
   List<InboxNotification> _rows = [];
+
+  /// Each row's read token as it was last drawn ([_markRead]).
+  Map<String, String?> _shown = {};
   String? _selected, _opening, _error;
 
   @override
@@ -96,6 +99,24 @@ class _NotificationInboxState extends State<NotificationInbox> {
 
   void _changed() {
     if (mounted) setState(_refresh);
+  }
+
+  /// Reads every row as it was shown, as the menu bar's Mark all read did
+  /// before the Desktop had none (#5341): a newer result, or a new row, that
+  /// arrived since stays unread, and a pending question stays pending
+  /// ([AppNotifier.readAgentNotification]).
+  void _markRead() {
+    final shown = _shown;
+    for (final row in [..._rows]) {
+      // A row not drawn yet is not read: its token being null would read it
+      // unchecked (a question's drawn token is null too, so the key decides).
+      if (!shown.containsKey(row.id)) continue;
+      widget.app.readAgentNotification(
+        row.machineId,
+        row.agentId,
+        readToken: shown[row.id],
+      );
+    }
   }
 
   void _move(int delta) {
@@ -206,6 +227,12 @@ class _NotificationInboxState extends State<NotificationInbox> {
   @override
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
+    // What the person sees: Mark read reads these, not a result that arrived
+    // before the next frame.
+    _shown = {
+      for (final row in _rows)
+        row.id: widget.app.agentUnread.readTokenFor(row.machineId, row.agentId),
+    };
     // The pane menu's surface draws the one rim; Escape is its too.
     return DesktopChrome(
       child: SizedBox(
@@ -294,6 +321,16 @@ class _NotificationInboxState extends State<NotificationInbox> {
             ),
           ),
         ),
+        if (_rows.isNotEmpty) ...[
+          const SizedBox(width: 8),
+          DesktopPill(
+            key: const ValueKey('notification-inbox-mark-read'),
+            label: 'Mark read',
+            quiet: true,
+            compact: true,
+            onPressed: _markRead,
+          ),
+        ],
         const SizedBox(width: 12),
         IconButton(
           key: const ValueKey('notification-inbox-close'),

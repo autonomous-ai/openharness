@@ -377,6 +377,30 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  // View → Notifications… is the Mac's way into the inbox, now that the
+  // Desktop has no menu-bar icon (#5341).
+  testWidgets('View → Notifications… opens the inbox, and the toolbar '
+      'carries no menu-bar rows', (tester) async {
+    final app = _App();
+    addTearDown(app.dispose);
+    await mount(tester, app, nativeTabs: true);
+    await tester.pumpAndSettle();
+    expect(updates().last.containsKey('statusMenuEntries'), isFalse);
+    expect(updates().last.containsKey('statusMenuWorkingEntries'), isFalse);
+    unawaited(
+      tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'harness/swarm_tabs',
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('notificationInbox'),
+        ),
+        (_) {},
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('notification-inbox')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Tab Activity: the strip button and View row follow the '
       'toggle\'s own condition and the open state', (tester) async {
     // Prose: with Agent Messages the toolbar button and View's row are

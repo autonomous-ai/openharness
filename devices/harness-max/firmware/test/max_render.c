@@ -6,8 +6,10 @@
 //     page-working, page-done, page-needs: auth-refactor's, flaky-e2e's and fix-login's pages;
 //     recap, recap-scrolled: flaky-e2e's page with frame 07's recap, and with four more lines after a 2-row drag;
 //     talk-listening, talk-sending: Talk from auth-refactor's page, 7 s in, before and after the send tap;
+//     overview-1, overview-3, overview-7: the Overview of 1, 3 and 7 agents under Harness, nothing waiting;
+//     overview-ghostty: page 1 under Ghostty;
 //     the Needs you screens (needs()): card, card-reply-alone, card-answer-in, card-kn, card-sending, card-again,
-//     card-not-sent, card-reply-talk, toast, bell;
+//     card-not-sent, card-reply-talk, toast, bell-2, bell-12 (the bell with 2 and 12 waiting);
 //     the update over page 1 (updating()): update-0, update-42, update-restarting, update-failed;
 //     the Apps page from page 1 (apps_page()): apps, frame 09's six cards; apps-page2, the second page of nine apps;
 //     apps-none, no app with agents;
@@ -32,18 +34,18 @@ static max_hits_t hits;
 static ht_scene_t s;
 static uint16_t px[HT_WIDTH * HT_HEIGHT];
 
-// The Orca row the daemon sends while its window is shown.
-static void apps(void)
+// The row the daemon sends while the app's window is shown: Orca's, or overview-ghostty's Ghostty.
+static void apps(const char *id, const char *name)
 {
     cable_app_t row = {.count = 6};
-    strcpy(row.id, "orca");
-    strcpy(row.name, "Orca");
-    max_feed_apps(&f, &row, 1, "orca");
+    strcpy(row.id, id);
+    strcpy(row.name, name);
+    max_feed_apps(&f, &row, 1, id);
 }
 
-// Six agents of Orca, fed in the daemon's order: two asking, one working, one done, one failed, one resting. flaky-e2e's
-// turn ends with `done_tier`.
-static void agents(pod_tier_t done_tier)
+// The first n of seven agents, fed in the daemon's order: two asking, one working, one done, one failed, two resting.
+// flaky-e2e's turn ends with `done_tier`. `shown`: the app's window is shown (its column), else Harness's tab.
+static void agents(pod_tier_t done_tier, int n, bool shown)
 {
     static const pro_agent_row_t rows[] = {
         {.id = "fix-login", .name = "fix-login", .engine = "claude", .host = "orca"},
@@ -52,8 +54,10 @@ static void agents(pod_tier_t done_tier)
         {.id = "flaky-e2e", .name = "flaky-e2e", .engine = "claude", .host = "orca"},
         {.id = "migrate-db", .name = "migrate-db", .engine = "codex", .host = "orca"},
         {.id = "docs-pass", .name = "docs-pass", .engine = "claude", .host = "orca"},
+        {.id = "release-notes", .name = "release-notes", .engine = "codex", .host = "orca"},
     };
-    max_feed_agents(&f, rows, 6, true, true, NOW - 300000);
+    // The feed ignores what comes for an agent the list does not hold, so the turns below need no guard.
+    max_feed_agents(&f, rows, n, shown, true, NOW - 300000);
     max_feed_question(&f, "fix-login", "q1", "Keep the Safari 15 cookie fallback, or delete it?");
     max_feed_question(&f, "rate-limiter", "q2", "Limit by user or by IP?");
     max_feed_turn(&f, "auth-refactor", "started", "", 0, NOW - 222000);
@@ -118,12 +122,29 @@ static const char *needs(const char *name)
     const ht_need_t perm = need("n3", "auth-refactor", "claude", HT_NEED_WAIT, 0, "Orca",
                                 "Claude needs your permission to use Bash: npm publish --tag next");
     max_feed_needs_on(&f, true, true);
-    if (!strcmp(name, "bell")) {   // two rows that wait in Notices: neither takes the glass
+    if (!strcmp(name, "bell-2")) {   // two rows that wait in Notices: neither takes the glass
         fix.take = rate.take = false;
         max_feed_needs(&f, (ht_need_t[]){fix, rate}, 2, 2, T_TAKE);
         max_feed_card_tick(&f, NOW);
         max_feed_screen(&f, &screen);
         return screen.kind == MAX_SCREEN_OVERVIEW && screen.waiting == 2 ? NULL : "no bell for two waiting";
+    }
+    if (!strcmp(name, "bell-12")) {   // eight rows that wait in Notices, and four turns filed as asked to be told
+        ht_need_t rows[HT_NEEDS_MAX];
+        for (int i = 0; i < HT_NEEDS_MAX; i++) {
+            char id[8], agent[16];
+            snprintf(id, sizeof id, "w%d", i);
+            snprintf(agent, sizeof agent, "away-%d", i);
+            rows[i] = need(id, agent, "claude", HT_NEED_CARD, HT_NEED_VOICE, "", "Ship it?");
+            rows[i].take = false;
+        }
+        max_feed_needs(&f, rows, HT_NEEDS_MAX, HT_NEEDS_MAX, T_TAKE);
+        static const char *const told[] = {"auth-refactor", "flaky-e2e", "migrate-db", "docs-pass"};
+        for (int i = 0; i < 4; i++)
+            max_feed_summary(&f, told[i], "", "Done.", "", false, POD_TIER_LIST, NOW - 60000 + (uint32_t)i * 1000);
+        max_feed_card_tick(&f, NOW);
+        max_feed_screen(&f, &screen);
+        return screen.kind == MAX_SCREEN_OVERVIEW && screen.waiting == 12 ? NULL : "no bell for twelve waiting";
     }
     if (!strcmp(name, "toast")) {   // fix-login rings under a finger: the toast, and the card after the lift
         fix.ring = true;
@@ -351,7 +372,8 @@ int main(int argc, char **argv)
         {"talk-listening", "auth-refactor"}, {"talk-sending", "auth-refactor"},
         {"card", NULL}, {"card-reply-alone", NULL}, {"card-answer-in", NULL}, {"card-kn", NULL},
         {"card-sending", NULL}, {"card-again", NULL}, {"card-not-sent", NULL}, {"card-reply-talk", NULL},
-        {"toast", NULL}, {"bell", NULL},
+        {"toast", NULL}, {"bell-2", NULL}, {"bell-12", NULL},
+        {"overview-1", NULL}, {"overview-3", NULL}, {"overview-7", NULL}, {"overview-ghostty", NULL},
         {"update-0", NULL}, {"update-42", NULL}, {"update-restarting", NULL}, {"update-failed", NULL},
         {"apps", NULL}, {"apps-page2", NULL}, {"apps-none", NULL}, {"overview-bell-done", NULL},
         {"inbox-1", NULL}, {"inbox-kn", NULL}, {"inbox-long", NULL}, {"inbox-clarify", NULL}, {"inbox-sent", NULL},
@@ -372,12 +394,17 @@ int main(int argc, char **argv)
     }
     const char *name = screens[which].name, *page = screens[which].page;
     const bool unlinked = !strcmp(name, "unlinked"), empty = !strcmp(name, "empty");
+    // overview-<n>: the first n agents under Harness's tab; every other screen, the six under Orca's shown window.
+    const bool harness = !strcmp(name, "overview-1") || !strcmp(name, "overview-3") || !strcmp(name, "overview-7"),
+               ghostty = !strcmp(name, "overview-ghostty");
     max_feed_init(&f, &m);
     if (!unlinked) {
         max_feed_link(&f, true);
-        apps();
+        if (ghostty) apps("ghostty", "Ghostty");
+        else apps("orca", "Orca");
         if (empty) max_feed_agents(&f, NULL, 0, true, true, NOW);
-        else agents(!strcmp(name, "overview-bell-done") ? POD_TIER_LIST : POD_TIER_SILENT);
+        else agents(!strcmp(name, "overview-bell-done") ? POD_TIER_LIST : POD_TIER_SILENT,
+                    harness ? name[9] - '0' : 6, !harness);
     }
     if (!strcmp(name, "page-working")) {
         max_feed_turn(&f, "auth-refactor", "step", "Read session.ts", -1, NOW - 222000);
@@ -419,7 +446,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "max_render: the tap did not send\n");
         return 1;
     }
-    const bool needing = !strncmp(name, "card", 4) || !strcmp(name, "toast") || !strcmp(name, "bell");
+    const bool needing = !strncmp(name, "card", 4) || !strcmp(name, "toast") || !strncmp(name, "bell-", 5);
     const char *why = needing                        ? needs(name)
                       : !strncmp(name, "update-", 7) ? updating(name)
                       : !strncmp(name, "apps", 4)    ? apps_page(name)
@@ -438,6 +465,12 @@ int main(int argc, char **argv)
     }
     if (!strcmp(name, "overview-bell-done") && (screen.kind != MAX_SCREEN_OVERVIEW || screen.waiting != 1)) {
         fprintf(stderr, "max_render: the bell does not count flaky-e2e's entry\n");
+        return 1;
+    }
+    if ((harness || ghostty) &&
+        (screen.kind != MAX_SCREEN_OVERVIEW || screen.waiting || screen.agents != (harness ? name[9] - '0' : 6) ||
+         strcmp(screen.app_name, harness ? "Harness" : "Ghostty"))) {
+        fprintf(stderr, "max_render: %s is not that Overview\n", name);
         return 1;
     }
     max_view(&s, &screen, NOW, &hits);
