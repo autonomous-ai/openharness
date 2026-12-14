@@ -97,6 +97,18 @@ const DEVICE_READ = "import { chromium } from 'playwright-core';"
   + ' vendor: gl ? String(gl.getParameter(0x9245)) : \'\', renderer: gl ? String(gl.getParameter(0x9246)) : \'\' } })));'
   + '}'
   + 'process.exit(0)'
+/**
+ * Chrome's window, read in the container through CDP as the tool server reaches it (browser-tools.mjs `window`): its
+ * bounds as JSON. Run with `maximize` to maximize it first, as a person does with openbox's button on the stream.
+ */
+const WINDOW_CDP = "import { chromium } from 'playwright-core';"
+  + "const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');"
+  + 'const page = browser.contexts().flatMap((context) => context.pages())[0];'
+  + 'const session = await page.context().newCDPSession(page);'
+  + "const { windowId } = await session.send('Browser.getWindowForTarget');"
+  + "if (process.argv[1] === 'maximize') await session.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'maximized' } });"
+  + "console.log(JSON.stringify((await session.send('Browser.getWindowBounds', { windowId })).bounds));"
+  + 'process.exit(0)'
 
 const realPodman = process.platform === 'linux' || process.platform === 'darwin'
   ? (process.env.PATH ?? '').split(delimiter).filter(Boolean).map((dir) => join(dir, 'podman')).find((file) => existsSync(file)) ?? null
@@ -877,6 +889,33 @@ describe('the agent browser on real Podman', () => {
       return now.innerWidth <= asked.width ? now : null
     }, 4 * CALL_MS, 500)
     expect(after.screen).toBe(screen)
+  })
+
+  step('a window request sizes a maximized window as asked', 2 * CALL_MS, async () => {
+    // Chrome given `normal` and a size together on a maximized window only restores its old size (#5308).
+    const asked = { width: 900, height: 1000 }
+    const bounds = async (act = 'read') => {
+      const shown = await inside(['sh', '-c', `cd /opt/harness-browser && timeout 20 node --input-type=module -e ${quote(WINDOW_CDP)} ${act}`])
+      expect(shown.code, shown.stderr).toBe(0)
+      return JSON.parse(shown.stdout.trim()) as { width: number; height: number; windowState: string }
+    }
+    await bounds('maximize')
+    const maximized = await until('the window to be maximized', async () => {
+      const now = await bounds()
+      return now.windowState === 'maximized' ? now : null
+    }, 10_000, 250)
+    expect(maximized.width, 'the maximized window').toBeGreaterThan(asked.width)
+    expect(maximized.height, 'the maximized window').toBeGreaterThan(asked.height)
+    expect(await client!.request('agent_browser_window', { agentId: agent!.id, ...asked }, 30_000)).toMatchObject(asked)
+    // Read back until two reads agree: the window manager may still be placing it.
+    let last = ''
+    const settledBounds = await until('the window to settle', async () => {
+      const now = await bounds()
+      const same = JSON.stringify(now) === last
+      last = JSON.stringify(now)
+      return same ? now : null
+    }, 10_000, 250)
+    expect(settledBounds).toMatchObject({ ...asked, windowState: 'normal' })
   })
 
   step('the daemon\'s loopback API refuses a request from inside the container', 60_000, async () => {
