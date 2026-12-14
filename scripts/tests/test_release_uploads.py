@@ -187,6 +187,8 @@ class CliUploadTests(FakeStore, unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("1.2.3 is older than the published 1.2.10", result.stderr)
         self.assertEqual(self.stored(self.MANIFEST).read_text(), '{"cli": {"version": "1.2.10"}}')
+        # Refused before any upload: an older version's immutable paths are never taken.
+        self.assertFalse(any(self.stored(path).exists() for path in self.FILES))
 
     def test_a_manifest_that_does_not_parse_stops_and_stays(self):
         self.stored(self.MANIFEST).parent.mkdir(parents=True)
@@ -353,6 +355,16 @@ class PtyPayloadTests(FakeStore, unittest.TestCase):
             self.assertIn(f">> already uploaded: gs://fixture-bucket/{path} (sha256=", result.stdout)
             self.assertEqual(self.generation(path), 1)
         self.assertEqual(self.generation(self.MANIFEST), 2)
+
+    def test_an_older_version_than_the_published_one_is_refused_before_any_upload(self):
+        self.stored(self.MANIFEST).parent.mkdir(parents=True)
+        published = '{"pty": {"win32-x64": {"version": "1.2.4"}}}'
+        self.stored(self.MANIFEST).write_text(published)
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("1.2.3 is older than the published 1.2.4", result.stderr)
+        self.assertFalse(any(self.stored(path).exists() for path in self.ZIPS))
+        self.assertEqual(self.stored(self.MANIFEST).read_text(), published)
 
     def test_a_rerun_with_other_files_fails_naming_the_path_and_writes_nothing(self):
         self.assertEqual(self.publish().returncode, 0)
