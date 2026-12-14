@@ -18797,6 +18797,9 @@ class AppNotifier extends ChangeNotifier {
       // terminal wasn't verified yet, the machine was briefly offline, ...). Nothing else retries a
       // null session on its own — see `_attachPendingPanes` — so a click here has to.
       await _attachSession(existing);
+      // It declines silently while the pane still cannot attach: no session,
+      // no open, and Start with files must not spend its take on it.
+      return existing.session != null;
     } else if (terminal.watching) {
       if (!_canAttachPane(existing)) return false;
       // A person landing on a pane this window is only WATCHING is the one
@@ -21526,10 +21529,11 @@ class AppNotifier extends ChangeNotifier {
   /// `_TerminalPanelState._autoTakeControl` for why a session or focus
   /// callback must never call this.
   ///
-  /// Reopens in place, as `selectAgent` does for a dead pane; `reopen` itself
-  /// skips a pane already `opening`. A pane the daemon would refuse
-  /// (`_canAttachPane`: machine offline, agent gone) keeps its band. Focus is
-  /// not moved — the tile the person is on stays the one they are on.
+  /// Reopens in place, as `selectAgent` does for a dead pane; an open already
+  /// out is neither taken over nor a watcher, so it is left to its answer. A
+  /// pane the daemon would refuse (`_canAttachPane`: machine offline, agent
+  /// gone) keeps its band. Focus is not moved — the tile the person is on
+  /// stays the one they are on.
   Future<void> retakeTakenOverPanes() async {
     final reopening = <Future<void>>[];
     for (final pane in panes) {
