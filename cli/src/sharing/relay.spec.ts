@@ -204,6 +204,8 @@ describe('recipient relay', () => {
     expect(await said(ws => ws.emit('close', 4403, Buffer.from(OUTSIDE)))).toBe('SHARING_ENDED')
     expect(await said(ws => ws.emit('close', 1006, Buffer.alloc(0)))).toBe('OWNER_OFFLINE')
     expect(await said(ws => frame(ws, 'observer_closed', { reason: OUTSIDE }))).toBe('SHARING_ENDED')
+    // The owner's machine went away for now: a retry, not the end of the sharing.
+    expect(await said(ws => frame(ws, 'observer_closed', { reason: OUTSIDE, retry: true }))).toBe('OWNER_OFFLINE')
     expect(JSON.stringify(closed.mock.calls)).not.toContain('OUTSIDE-WORDS-5366')
   })
 
