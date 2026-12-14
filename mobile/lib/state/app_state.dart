@@ -9868,10 +9868,13 @@ class AppNotifier extends ChangeNotifier {
         // that timed out reads false): the open out decides. A polite one's answer names the
         // holder, and an arrival spares a guest (#5035); an old daemon takes on it anyway and
         // answers read-write, which spends the arrival.
+        //
+        // An automatic call leaves the claim alone: it sends no open of its own, and the open out
+        // may be a person's, whose arrival or take a recovery selecting the agent would lower.
         if (terminal.streamId == null) {
           if (intent == AttachIntent.person) {
             terminal.armArrival();
-          } else {
+          } else if (intent == AttachIntent.takeControl) {
             arm();
           }
         }
