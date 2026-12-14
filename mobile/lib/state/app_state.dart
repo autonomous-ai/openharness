@@ -11476,6 +11476,9 @@ class AppNotifier extends ChangeNotifier {
       for (final pane in allPanes) {
         pane.session?.backFromPocket();
       }
+      // Signed in or not: the setup channel counts signed out. A batch that came due in the
+      // pocket goes now.
+      productMeasurement.resume();
     }
     if (pausedAt != null && status == AppStatus.authenticated) {
       _resumeBackgroundPolls();
@@ -11557,6 +11560,8 @@ class AppNotifier extends ChangeNotifier {
     _keepMachineCache();
     _endOpenMeasurementsForBackground();
     _sendMeasurementBeforeBackground();
+    // After the send, which still goes: from here product usage arms no batch until the return.
+    productMeasurement.pause();
   }
 
   /// When the app last went into the background ([handleAppPaused]); null while it is in front.
