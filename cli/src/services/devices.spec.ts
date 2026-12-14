@@ -12757,6 +12757,23 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
       })
 
+      // A crash ends no session: its agent leaves the lists as a deleted one goes, and its row has nobody left to answer.
+      it('an outside agent\'s row goes once its agent left the lists, on every dial', async () => {
+        const { port, listener } = devices()
+        port.swarms(null)
+        port.observed(hook('turn-start'))
+        await plugged([NEEDS], async ([needs]) => {
+          listener.quota({ engine: 'claude', sessionId: 'sess-1', ...WEEKLY })
+          await vi.advanceTimersByTimeAsync(0)
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: ID })])
+          readers.ended.add(4242)
+          await vi.advanceTimersByTimeAsync(30_000)
+          expect((await host().listAgentSnapshot()).agents.map(({ id }) => id)).not.toContain(ID)
+          expect(rows()).toEqual([])
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([])
+        })
+      })
+
       it('no log line holds its words, a session id or an agent id', () => {
         vi.setSystemTime(AT_C)
         const { port, listener } = withNeeds({ core: codexPane() })
