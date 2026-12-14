@@ -616,6 +616,15 @@ void main() {
     }
   });
 
+  // The way into the inbox on Windows and Linux, as Window → Notifications… is
+  // on a Mac: the Desktop has no tray icon of its own (#5341).
+  testWidgets('Window opens the notifications inbox', (tester) async {
+    await pumpBar(tester);
+    await tap(tester, 'menu-bar-window');
+    await tap(tester, 'menu-bar-notification-inbox');
+    expect(swarmCalls.last.method, 'notificationInbox');
+  });
+
   testWidgets('View shows Tab Activity only where its toggle acts, titled by '
       'whether it is open', (tester) async {
     // Agent Messages alone (a phone-width window) is not enough.
@@ -896,6 +905,7 @@ void main() {
     expect(await rows('menu-bar-window'), [
       'menu-bar-minimize Minimize',
       'menu-bar-zoom Zoom',
+      'menu-bar-notification-inbox Notifications…',
     ]);
     expect(await rows('menu-bar-help'), [
       'menu-bar-welcome-tour Welcome Tour',

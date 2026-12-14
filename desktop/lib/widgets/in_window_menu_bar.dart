@@ -823,8 +823,8 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
           );
         },
       ),
-      // Places the compact menu leaves out: the status bar, the sidebar's
-      // Activity and Manage are each already one click away.
+      // Places the compact menu leaves out: the status bar and Manage are
+      // each already one click away.
       if (!widget.compact) ...[
         const AppMenuDivider(),
         _swarmRow(
@@ -954,8 +954,9 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
     ];
   }
 
-  /// The two window rows this app can act on itself. The Mac's Window menu is
-  /// AppKit's own; the same two belong to window_manager here.
+  /// The two window rows this app can act on itself, and the way into the
+  /// notifications inbox. The Mac's Window menu is AppKit's own, with the same
+  /// Notifications… (#5341); the first two belong to window_manager here.
   List<Widget> _buildWindowMenu() {
     return [
       _plainRow(
@@ -973,6 +974,14 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
             await windowManager.maximize();
           }
         },
+      ),
+      const AppMenuDivider(),
+      // The Desktop has no tray icon of its own, and Windows' caption no bell.
+      _swarmRow(
+        key: 'menu-bar-notification-inbox',
+        icon: AppIcons.bell,
+        label: 'Notifications…',
+        action: 'notificationInbox',
       ),
     ];
   }

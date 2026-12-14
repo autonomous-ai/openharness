@@ -70,6 +70,9 @@ class _NotificationInboxState extends State<NotificationInbox> {
   final _scroll = ScrollController();
   final _focus = FocusNode(debugLabel: 'Notifications');
   List<InboxNotification> _rows = [];
+
+  /// Each row's read token as it was last drawn ([_markRead]).
+  Map<String, String?> _shown = {};
   String? _selected, _opening, _error;
 
   @override
@@ -88,6 +91,10 @@ class _NotificationInboxState extends State<NotificationInbox> {
     // Keep the list under the pointer still. New notifications append while
     // the popup is open; selection follows identity rather than an index.
     _rows = [for (final row in _rows) ?next.remove(row.id), ...next.values];
+    _shown = {
+      for (final row in _rows)
+        row.id: widget.app.agentUnread.readTokenFor(row.machineId, row.agentId),
+    };
     if (!_rows.any((row) => row.id == _selected)) _selected = null;
     // A failure belongs to the rows it was shown under: once they are all
     // gone, a new one does not arrive under it.
@@ -98,13 +105,20 @@ class _NotificationInboxState extends State<NotificationInbox> {
     if (mounted) setState(_refresh);
   }
 
-  /// Reads every row shown, as the menu bar's Mark all read did before the
-  /// Desktop had none (#5341). A pending question stays pending
-  /// ([AppNotifier.readAgentNotification]).
+  /// Reads every row as it was shown, as the menu bar's Mark all read did
+  /// before the Desktop had none (#5341): a newer result that arrived since
+  /// stays unread, and a pending question stays pending
+  /// ([AppNotifier.readAgentNotification]). The keyboard stays in the list.
   void _markRead() {
+    final shown = _shown;
     for (final row in [..._rows]) {
-      widget.app.readAgentNotification(row.machineId, row.agentId);
+      widget.app.readAgentNotification(
+        row.machineId,
+        row.agentId,
+        readToken: shown[row.id],
+      );
     }
+    _focus.requestFocus();
   }
 
   void _move(int delta) {

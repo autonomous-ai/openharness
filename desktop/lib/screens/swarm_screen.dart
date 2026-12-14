@@ -2412,11 +2412,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
       action = MethodCall(method, args['arguments']);
     }
     if (mounted && !_nativeReports.contains(action.method)) {
-      // A dropdown's titlebar button closes it again. Asked to `open` (the
-      // menu bar's "View all … notifications"), an open one just stays.
+      // A dropdown's titlebar button, or its menu row, closes it again.
       if (_titlebarDropdown?.$1 == action.method) {
-        final wanted = action.arguments is Map ? action.arguments as Map : {};
-        if (wanted['open'] != true) _closeTitlebarDropdown(action.method);
+        _closeTitlebarDropdown(action.method);
         return;
       }
       if (!_nativeKeys.contains(action.method)) dismissTransientMenus();
@@ -8838,10 +8836,11 @@ class _SwarmScreenState extends State<SwarmScreen> {
                   const Spacer(),
                   if (!_titleBarActions) ...[
                     // Windows' title row ends with search and the account against
-                    // the window's own buttons, and no bell: the sidebar's Activity
-                    // row is the way to notifications there, and a second way in
-                    // the caption was one icon too many (owner, 2026-11-03). Every
-                    // other host keeps the strip's own order, search first.
+                    // the window's own buttons, and no bell: the ☰ menu's Window →
+                    // Notifications… is the way to notifications there (#5341),
+                    // and a way in the caption was one icon too many (owner,
+                    // 2026-11-03). Every other host keeps the strip's own order,
+                    // search first.
                     if (!_windowsCaption) ...[
                       _searchButton(theme),
                       _notificationsButton(theme),

@@ -85,7 +85,7 @@ private func previewWindow(width: CGFloat, palette: [String: Any], tabs: [Previe
   window.isReleasedWhenClosed = false
   window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 200))
   let messenger = PreviewMessenger()
-  let titlebar = SwarmTitlebar(window: window, messenger: messenger, installStatusItem: false)
+  let titlebar = SwarmTitlebar(window: window, messenger: messenger)
   messenger.receive("configure", ["palette": palette])
   let rows: [[String: Any]] = tabs.map { tab in
     var row: [String: Any] = ["id": tab.id, "name": tab.id, "label": tab.id]
