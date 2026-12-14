@@ -210,25 +210,26 @@ describe('grid_models_list', () => {
     expectNoCredential()
   })
 
-  it('pushes grid_models_changed when a read it did not wait for changes the list', async () => {
-    await ask('grid_models_list')
-    // The first read changed the list too (empty to Small-Q4) and is pushed 250 ms later; wait it out,
-    // so the push read below is the second read's and the order does not race the held overview.
-    await vi.waitFor(() => expect(frames.some((f) => f.type === 'grid_models_changed')).toBe(true), { timeout: 5_000 })
-    frames = []
+  it('a read it did not wait for changes the list: a row-state window is told nothing, and its next ask has the change', async () => {
+    const changes = vi.fn()
+    service.onChange(changes)
+    await ask('grid_models_list', { rowState: true })
+    // The first read changed the list too (empty to Small-Q4); wait it out, so the change below is the
+    // second read's and the order does not race the held overview.
+    await vi.waitFor(() => expect(changes).toHaveBeenCalledTimes(1), { timeout: 5_000 })
     clock += 20_000
     overview = { status: 200, body: { nodes: [{ name: 'mac', engine: 'llama.cpp', models: ['small-q4', 'big-q8'] }], models: [] } }
     overviewDelayMs = 400
 
-    const reply = await ask('grid_models_list')
-    // Answered at once from the picture; the read it started lands behind it and is pushed.
+    const reply = await ask('grid_models_list', { rowState: true })
+    // Answered at once from the picture; the read it started lands behind it, for the next ask.
     expect((reply.models as unknown[]).length).toBe(1)
-    await vi.waitFor(() => expect(frames.some((f) => f.type === 'grid_models_changed')).toBe(true), { timeout: 5_000 })
+    await vi.waitFor(() => expect(changes).toHaveBeenCalledTimes(2), { timeout: 5_000 })
 
-    const pushed = frames.find((f) => f.type === 'grid_models_changed')!.payload
-    expect(pushed).not.toHaveProperty('requestId')
-    expect(pushed).toMatchObject({ gridName: OWN, models: [{ id: 'Small-Q4', node: 'mac' }, { id: 'big-q8', node: 'mac' }], supportsModelLaunch: true })
+    expect((await ask('grid_models_list', { rowState: true })).models).toEqual([{ id: 'Small-Q4', node: 'mac' }, { id: 'big-q8', node: 'mac' }])
+    expect(frames.filter((f) => f.type === 'grid_models_changed')).toEqual([])
     // Two overview reads, and one of provider discovery: `big-q8` had no spelling from any other source.
+    // The third ask read nothing.
     expect(seen.map((r) => r.path)).toEqual([`/g/${OWN_ID}${OVERVIEW}`, `/g/${OWN_ID}${OVERVIEW}`, `/g/${OWN_ID}/nodes/discover`])
     expectNoCredential()
   })
@@ -273,10 +274,11 @@ describe('grid_models_list — a person\'s explicit wake (issue 03)', () => {
     await vi.waitFor(() => expect(modelReads()).toHaveLength(1), { timeout: 5_000 })
     expect(modelReads()[0]!.headers.authorization).toBe(`Bearer ${TOKEN}`)
     expect(modelReads()[0]!.headers['user-agent']).toMatch(/^autonomous-harness\/\S+ \(wake\)$/)
-    // It ends, and says so to the window without being asked.
+    // It ends, and the window's next ask says how.
     await service.settled()
-    await vi.waitFor(() => expect(frames.some((f) => f.type === 'grid_models_changed'
-      && (f.payload.grids as Array<Record<string, unknown>>)[0]?.wakeOutcome === 'not_started')).toBe(true), { timeout: 5_000 })
+    const next = await ask('grid_models_list', { rowState: true })
+    expect((next.grids as Array<Record<string, unknown>>)[0]).toMatchObject({ name: OWN, wakeOutcome: 'not_started' })
+    expect(frames.filter((f) => f.type === 'grid_models_changed')).toEqual([])
   })
 })
 
@@ -301,30 +303,6 @@ describe('grid_models_list — computers of mine that seem offline (issue 03)', 
       { id: 'big-model', node: 'studio', unavailable: { reason: 'offline', machine: 'Studio', since: new Date(clock - 60_000).toISOString() } },
     ])
     expect(rows(await ask('grid_models_list'))).toEqual([{ id: 'big-model', node: 'Studio · seems offline' }])
-  })
-
-  it('pushes each window the form it asked for', async () => {
-    await studioServingThenAsleep()
-    const old: typeof frames = []
-    socket.registerLocalClient('local:old-build', { sendFrame: (frame) => { old.push(frame as typeof frames[number]); return true }, sendBinary: () => true })
-    await ask('grid_models_list', { rowState: true })
-    frames.length = 0
-
-    observeMachineList(studioOffline, 'computer-here')
-    clock += 60_000
-    observeMachineList(studioOffline, 'computer-here')
-
-    // Setup can already have pushed the serving/asleep picture to either window.
-    // The coalesced offline update must reach both; their first push need not be it.
-    await vi.waitFor(() => {
-      const current = frames.filter((f) => f.type === 'grid_models_changed').at(-1)
-      const legacy = old.filter((f) => f.type === 'grid_models_changed').at(-1)
-      expect(current).toBeDefined()
-      expect(legacy).toBeDefined()
-      expect(rows(current!.payload)).toEqual([expect.objectContaining({ node: 'studio', unavailable: expect.anything() })])
-      expect(rows(legacy!.payload)).toEqual([{ id: 'big-model', node: 'Studio · seems offline' }])
-    }, { timeout: 5_000 })
-    await socket.unregisterLocalClient('local:old-build')
   })
 })
 
