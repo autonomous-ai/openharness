@@ -45,12 +45,6 @@ uint32_t pod_view_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t n
     }
 }
 
-int pod_home_working(const pod_model_t *m)
-{
-    int n = 0;
-    for (int i = 0; i < m->agent_count; i++) n += pod_model_eff(m, &m->agents[i]) == POD_WORKING;
-    return n;
-}
 bool pod_home_apps(const pod_nav_t *nav, const pod_model_t *m)
 {
     if (!m->has_window) return pod_home_app_cards(m, NULL, 0) > 0;

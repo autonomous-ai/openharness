@@ -329,5 +329,7 @@ void pod_model_talked(pod_model_t *, const pod_talked_t *rows, int n);
 // A calm screen drawn at random (pod_model_rand): StandBy or Orbit; always Orbit while the wall clock is unset (StandBy
 // is the clock), with no draw then.
 pod_calm_t pod_model_calm_pick(const pod_model_t *);
+// The agents working now (pod_model_eff): Home's pill, StandBy's line and Orbit's dots.
+int pod_home_working(const pod_model_t *);
 // The name the last `apps` frame gives app_id; NULL for NULL, "" or an id it does not list.
 const char *pod_model_app_name(const pod_model_t *, const char *app_id);

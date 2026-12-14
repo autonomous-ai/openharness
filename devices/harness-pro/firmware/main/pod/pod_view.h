@@ -45,7 +45,6 @@ enum { POD_HOME_NOTICES = -2, POD_HOME_WORKING = -1, POD_HOME_APP0 = 32, POD_HOM
        POD_HOME_PAGES_MAX = POD_TABS_MAX + 2 };
 _Static_assert(POD_HOME_HARNESS >= POD_TABS_MAX, "the Harness card and the app pages are never a tab index");
 _Static_assert(POD_HOME_PAGES_MAX >= POD_APPS_MAX + 3, "Notices, Working, the Harness card and every app card fit the page list");
-int pod_home_working(const pod_model_t *);                           // agents working now (pod_model_eff)
 // Home lists the app cards: with no window, whenever there is one; with the pill condition, on level 1 (!nav->home_tabs).
 bool pod_home_apps(const pod_nav_t *, const pod_model_t *);
 int pod_home_pages(const pod_nav_t *, const pod_model_t *, int16_t *out, int cap);   // the pages in order (out may be NULL); returns how many; none while unlinked

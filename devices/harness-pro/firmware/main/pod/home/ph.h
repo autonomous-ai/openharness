@@ -32,7 +32,7 @@ enum { PH_HOME_BG = 0x151413,
 // Home's equaliser: four 8 px bars 5 px apart (47 wide) in a 36 px box at (x, y), PH_ROOM_GREEN, a triangle wave between 40 % and 100 %, 900 ms.
 void ph_working_mark_big(ht_scene_t *, int x, int y, uint32_t now_ms);
 // The small equaliser (Home's "N working" pill, StandBy's working line, the Talk lists' "Working"): four 5 px bars with 4 px between them
-// (PH_EQ_W wide), 30..100 % of PH_EQ_H, their feet on y `bottom`, in rgb, a triangle wave over 1 s (ph_overview.c). The Inbox mode sets its
+// (PH_EQ_W wide), 30..100 % of PH_EQ_H, their feet on y `bottom`, in rgb, a triangle wave over 1 s (ph_ink.c). The Inbox mode sets its
 // words PH_EQ_GAP after it.
 enum { PH_EQ_W = 32, PH_EQ_H = 22, PH_EQ_GAP = 10 };
 void ph_working_mark(ht_scene_t *, int x, int bottom, unsigned rgb, uint32_t now_ms);

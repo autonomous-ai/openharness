@@ -1161,3 +1161,10 @@ const char *pod_model_app_name(const pod_model_t *m, const char *app_id) {
         if (!strcmp(m->apps[i].id, app_id)) return m->apps[i].name;
     return NULL;
 }
+
+int pod_home_working(const pod_model_t *m)
+{
+    int n = 0;
+    for (int i = 0; i < m->agent_count; i++) n += pod_model_eff(m, &m->agents[i]) == POD_WORKING;
+    return n;
+}
