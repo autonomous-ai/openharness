@@ -388,7 +388,7 @@ describe('the usage service', () => {
     const tick = vi.fn()
     setTimeout(tick, 100)
     let said: unknown = 'pending'
-    void requests.usage_read!({ profile: { engine: 'codex', id: 'f'.repeat(16) } }, ASKER).then((reply) => { said = reply })
+    void Promise.resolve(requests.usage_read!({ profile: { engine: 'codex', id: 'f'.repeat(16) } }, ASKER)).then((reply) => { said = reply })
 
     await vi.advanceTimersByTimeAsync(100)
     expect(tick).toHaveBeenCalledTimes(1)

@@ -287,7 +287,7 @@ async function codexProfileFolders(env: NodeJS.ProcessEnv): Promise<Set<string>>
   const key = `${home(env)}\0${env.CODEX_HOME ?? ''}`
   if (!listedCodex || listedCodex.key !== key || Date.now() - listedCodex.at > 30_000) {
     const environment = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
-    listedCodex = { key, at: Date.now(), folders: new Set(listCodexProfiles([], { home: home(env), environment }).map(profile => profile.path)) }
+    listedCodex = { key, at: Date.now(), folders: new Set((await listCodexProfiles([], { home: home(env), environment })).profiles.map(profile => profile.path)) }
   }
   return listedCodex.folders
 }

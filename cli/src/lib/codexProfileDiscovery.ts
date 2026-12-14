@@ -6,11 +6,17 @@
  * Ported from the Flutter desktop app's `lib/core/codex_profile_discovery.dart` (this is the "get
  * data" half of the feature moving down onto the machine the agent will actually launch on, so it
  * works for a remote machine too — see `codex_profiles_list` in `backendSocket.ts`).
+ *
+ * Every read is async and the 3 s bound is a timer, because the scan runs in daemon processes, the
+ * core's among them: read synchronously, one `readSync` stalled 12 s held an answer 12,133 ms, and
+ * a 100 ms timer beside it fired at 12,012 ms, every agent's terminal blocked with it (#5388). Reads
+ * go one at a time, so a scan stuck on one holds one of libuv's 4 threadpool threads, never more.
  */
 
-import { existsSync, openSync, closeSync, readSync, readdirSync, realpathSync, statSync } from 'fs'
+import { access, open, readdir, realpath, stat } from 'node:fs/promises'
 import { join } from 'path'
 import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
+import { errorKind } from './log.js'
 
 const MAX_FILE_BYTES = 64 * 1024
 const MAX_FILES = 256
@@ -27,15 +33,65 @@ export interface CodexProfileDiscoveryOptions {
   environment: Record<string, string>
 }
 
-/** Discover candidate `CODEX_HOME`-shaped folders on this machine. Never throws. */
-export function discoverCodexProfiles(options: CodexProfileDiscoveryOptions): Set<string> {
-  const discovery = new CodexProfileDiscovery(options.home, options.environment)
-  try {
-    discovery.scan()
-  } catch {
-    // Best-effort: whatever was found before the failure is still useful.
+/** The file calls discovery makes: `node:fs/promises`'s, or a spec's. */
+export interface DiscoveryFs {
+  readdir(path: string): Promise<string[]>
+  stat(path: string): Promise<{ isFile(): boolean; size: number; mode: number }>
+  realpath(path: string): Promise<string>
+  access(path: string): Promise<void>
+  open(path: string, flags: 'r'): Promise<DiscoveryFile>
+}
+
+export interface DiscoveryFile {
+  read(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesRead: number }>
+  close(): Promise<void>
+}
+
+export interface DiscoveryDeps {
+  fs: DiscoveryFs
+}
+
+/** What a scan found. `complete` is false when its bound or a failure cut it off; `read` counts its calls. */
+export interface DiscoveredProfiles {
+  paths: Set<string>
+  complete: boolean
+  read: { folders: number; files: number }
+}
+
+const NODE_FS: DiscoveryFs = { readdir: (path) => readdir(path), stat, realpath: (path) => realpath(path), access, open }
+
+/**
+ * Discover candidate `CODEX_HOME`-shaped folders on this machine, answering within [TIMEOUT_MS] of the start with
+ * what was found by then, even when a read never returns. Never rejects.
+ */
+export async function discoverCodexProfiles(
+  options: CodexProfileDiscoveryOptions, deps: DiscoveryDeps = { fs: NODE_FS },
+): Promise<DiscoveredProfiles> {
+  const discovery = new CodexProfileDiscovery(options.home, options.environment, deps.fs)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const bound = new Promise<'bound'>((resolve) => {
+    timer = setTimeout(() => {
+      discovery.stop()
+      resolve('bound')
+    }, TIMEOUT_MS)
+    timer.unref()
+  })
+  let failure: unknown
+  const scanned = discovery.scan().then(() => 'scanned' as const, (error: unknown) => {
+    failure = error
+    return 'failed' as const
+  })
+  const outcome = await Promise.race([scanned, bound])
+  clearTimeout(timer)
+  const found: DiscoveredProfiles = {
+    paths: new Set(discovery.paths), complete: outcome === 'scanned' && !discovery.stopped, read: { ...discovery.read },
   }
-  return discovery.paths
+  // Best-effort: whatever was found before the failure is still useful, and incomplete so nothing is taken away on it.
+  if (outcome === 'failed') console.warn(`[codex-profiles] discovery stopped: ${errorKind(failure)}`)
+  else if (!found.complete) {
+    console.warn(`[codex-profiles] discovery stopped at its 3 s bound after ${found.read.folders} folders and ${found.read.files} files`)
+  }
+  return found
 }
 
 function isDataFile(path: string): boolean {
@@ -44,16 +100,23 @@ function isDataFile(path: string): boolean {
 
 class CodexProfileDiscovery {
   readonly paths = new Set<string>()
+  readonly read = { folders: 0, files: 0 }
+  stopped = false
   private readonly visited = new Set<string>()
   private readonly binDirectories = new Set<string>()
   private readonly deadline: number
-  private stopped = false
 
   constructor(
     private readonly home: string,
     private readonly environment: Record<string, string>,
+    private readonly fs: DiscoveryFs,
   ) {
     this.deadline = Date.now() + TIMEOUT_MS
+  }
+
+  /** The bound's timer: the scan stops at its next call, once the one it is stuck on returns. */
+  stop(): void {
+    this.stopped = true
   }
 
   private timedOut(): boolean {
@@ -62,7 +125,7 @@ class CodexProfileDiscovery {
     return this.stopped
   }
 
-  scan(): void {
+  async scan(): Promise<void> {
     const variables: Record<string, string> = { HOME: this.home, PATH: this.environment.PATH ?? '' }
     for (const [key, value] of Object.entries(this.environment)) {
       if (value.startsWith('/') || key === 'PATH') variables[key] = value
@@ -70,14 +133,14 @@ class CodexProfileDiscovery {
     const inherited = this.environment.CODEX_HOME
     if (inherited && homeIsAbsolute(inherited)) this.paths.add(inherited)
     const config = this.environment.XDG_CONFIG_HOME || join(this.home, '.config')
-    this.conventionalHomes(this.home)
-    this.conventionalHomes(config)
+    await this.conventionalHomes(this.home)
+    await this.conventionalHomes(config)
 
     // Finder does not inherit the user's shell PATH. Include its usual private bin locations and
     // read startup files directly instead of sourcing them.
     this.binDirectories.add(join(this.home, '.local', 'bin'))
     this.binDirectories.add(join(this.home, 'bin'))
-    this.readShell(join(this.home, '.zshenv'), variables, 0)
+    await this.readShell(join(this.home, '.zshenv'), variables, 0)
     const zdot = variables.ZDOTDIR || this.home
     const rcFiles = new Set([
       join(zdot, '.zshenv'),
@@ -91,40 +154,45 @@ class CodexProfileDiscovery {
       join(this.home, '.bash_aliases'),
       join(config, 'fish', 'config.fish'),
     ])
-    for (const path of rcFiles) this.readShell(path, variables, 0)
+    for (const path of rcFiles) await this.readShell(path, variables, 0)
     for (const folder of [join(config, 'fish', 'conf.d'), join(config, 'fish', 'functions')]) {
-      for (const entry of this.entries(folder)) {
-        if (entry.endsWith('.fish')) this.readShell(entry, variables, 0)
+      for (const entry of await this.entries(folder)) {
+        if (entry.endsWith('.fish')) await this.readShell(entry, variables, 0)
       }
     }
     this.addBinDirectories(this.environment.PATH)
     // Files explicitly referenced by aliases/source have priority over a PATH full of unrelated
     // tools. A huge tool installation must not stall a dialog.
     for (const folder of [...this.binDirectories].slice(0, 24)) {
-      for (const entry of this.entries(folder)) {
+      for (const entry of await this.entries(folder)) {
         if (this.visited.size >= MAX_FILES) break
-        this.readShell(entry, { ...variables }, 0, true)
+        await this.readShell(entry, { ...variables }, 0, true)
       }
     }
   }
 
-  private entries(path: string): string[] {
+  private async entries(path: string): Promise<string[]> {
     if (this.timedOut()) return []
+    this.read.folders++
     try {
-      return readdirSync(path).slice(0, MAX_ENTRIES).map((name) => join(path, name))
+      return (await this.fs.readdir(path)).slice(0, MAX_ENTRIES).map((name) => join(path, name))
     } catch {
       return []
     }
   }
 
-  private conventionalHomes(root: string): void {
-    for (const entry of this.entries(root)) {
+  private async conventionalHomes(root: string): Promise<void> {
+    for (const entry of await this.entries(root)) {
       const base = entry.split('/').pop() ?? entry
       const name = base.replace(/^\./, '')
       if (!name.toLowerCase().startsWith('codex')) continue
+      if (this.timedOut()) return
       // Its config, never its sign-in: whether a sign-in file is there is not Harness's to look at (loginReads.spec.ts).
-      if (existsSync(join(entry, 'config.toml'))) {
+      try {
+        await this.fs.access(join(entry, 'config.toml'))
         this.paths.add(entry)
+      } catch {
+        // No config: not a Codex home.
       }
     }
   }
@@ -136,25 +204,27 @@ class CodexProfileDiscovery {
     }
   }
 
-  private readShell(
+  private async readShell(
     path: string,
     variables: Record<string, string>,
     depth: number,
     executable = false,
-  ): void {
+  ): Promise<void> {
     if (this.timedOut() || depth > MAX_DEPTH || this.visited.size >= MAX_FILES) return
     // These are Codex data, never configuration scripts to inspect.
     if (isDataFile(path)) return
-    let fd: number
+    let file: DiscoveryFile
     try {
-      const st = statSync(path)
+      const st = await this.fs.stat(path)
       if (!st.isFile() || st.size > MAX_FILE_BYTES) return
       if (executable && (st.mode & ANY_EXEC_MODE) === 0) return
-      const resolved = realpathSync(path)
+      const resolved = await this.fs.realpath(path)
       if (isDataFile(resolved)) return
       if (this.visited.has(resolved)) return
       this.visited.add(resolved)
-      fd = openSync(path, 'r')
+      if (this.timedOut()) return
+      file = await this.fs.open(path, 'r')
+      this.read.files++
     } catch {
       // A missing, unreadable or broken link does not hide the other profiles.
       return
@@ -162,7 +232,7 @@ class CodexProfileDiscovery {
     try {
       // Cap the read too: a file can grow after stat. No named pipes/devices.
       const buffer = Buffer.alloc(MAX_FILE_BYTES + 1)
-      const bytesRead = readSync(fd, buffer, 0, buffer.length, 0)
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
       if (bytesRead > MAX_FILE_BYTES) return
       const slice = buffer.subarray(0, bytesRead)
       if (slice.includes(0)) return
@@ -173,15 +243,15 @@ class CodexProfileDiscovery {
         return // An executable binary is not shell configuration.
       }
       if (executable && !SHEBANG_RE.test(content)) return
-      this.readCommands(content, variables, depth)
+      await this.readCommands(content, variables, depth)
     } catch {
       // Unreadable once opened (e.g. a device file slipping past the stat check).
     } finally {
-      closeSync(fd)
+      await file.close()
     }
   }
 
-  private readCommands(content: string, variables: Record<string, string>, depth: number): void {
+  private async readCommands(content: string, variables: Record<string, string>, depth: number): Promise<void> {
     for (const rawCommand of shellCommands(content)) {
       if (this.timedOut()) return
       let start = 0
@@ -194,13 +264,13 @@ class CodexProfileDiscovery {
           const match = /^[\w-]+=([\s\S]*)$/.exec(token)
           if (!match || depth >= MAX_DEPTH) continue
           const body = literal(match[1], variables)
-          if (body != null) this.readCommands(body, { ...variables }, depth + 1)
+          if (body != null) await this.readCommands(body, { ...variables }, depth + 1)
         }
         continue
       }
       if ((first === 'source' || first === '.') && command.length >= 2) {
         const source = literal(command[1], variables)
-        if (source != null && source.startsWith('/')) this.readShell(source, variables, depth + 1)
+        if (source != null && source.startsWith('/')) await this.readShell(source, variables, depth + 1)
         continue
       }
       // fish: set -gx CODEX_HOME /path; set --export CODEX_HOME /path.
@@ -225,7 +295,7 @@ class CodexProfileDiscovery {
         // The script supplies evidence; its name need not mention Codex. Never execute the shortcut
         // to ask it for an answer.
         if (word != null && word.startsWith('/')) {
-          this.readShell(word, { ...variables }, depth + 1, true)
+          await this.readShell(word, { ...variables }, depth + 1, true)
         }
         prefix = false
       }

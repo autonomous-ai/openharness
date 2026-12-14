@@ -413,15 +413,16 @@ export function launchTargetRequests(core: CoreApi): ServiceRequests {
     // Which CODEX_HOME folders THIS machine can offer — answered here, on the machine in question, for
     // the same reason `engines_probe` is: a Codex profile is a folder on disk, and a folder on a Mac means
     // nothing on the Docker rig it was asked about instead.
-    codex_profiles_list: internalOnThrow('codex_profiles_list', (payload, asker) => {
+    codex_profiles_list: internalOnThrow('codex_profiles_list', async (payload, asker) => {
       if (!asker.owner) return { error: 'OWNER_REQUIRED' }
       const observed = Array.isArray(payload.observedPaths)
         ? payload.observedPaths.filter((p): p is string => typeof p === 'string')
         : []
       try {
+        const { profiles } = await listCodexProfiles(observed)
         const machineId = core.daemon.machineId(), defaultHome = defaultCodexHome()
         // Each account's one id (the default's is shared with the machine report); the default is marked, as Claude's is.
-        return { profiles: listCodexProfiles(observed).map((p) => p.path === defaultHome
+        return { profiles: profiles.map((p) => p.path === defaultHome
           ? { ...p, id: profileId(machineId, 'codex', 'default'), default: true } : { ...p, id: profileId(machineId, 'codex', p.path) }) }
       } catch {
         return { error: 'CODEX_PROFILES_FAILED' }
