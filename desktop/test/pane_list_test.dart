@@ -148,6 +148,17 @@ void main() {
     ]);
   });
 
+  test('a viewer at a fixed width is last, at the right edge', () {
+    final rail = _finder(20, 'a1', fixedWidth: 44);
+    final browser = _browser(21, 'a1');
+    final group = paneListGroup([rail, web, a1, browser], a1);
+    expect(group, [a1, browser, web, rail]);
+    expect(
+      _layout(group).tiles.last.right,
+      moreOrLessEquals(_side.width, epsilon: .01),
+    );
+  });
+
   test('a move removes and inserts, never swaps, and keeps groups whole', () {
     final a3 = _agent(3, 'a3');
     final a4 = _agent(4, 'a4');
