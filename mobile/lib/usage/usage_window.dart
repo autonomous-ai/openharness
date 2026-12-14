@@ -67,9 +67,8 @@ class UsageWindow {
   /// The countdown as the rail prints it — `4h 34m`, `5d 11h`, `43m` — or null
   /// when there is no reset time or it has already passed.
   ///
-  /// Minute granularity on purpose: a machine is read at most once a minute, so
-  /// a seconds figure would be wrong for most of its life and would need a
-  /// timer to stop being wrong.
+  /// Minute granularity on purpose: the Usage page redraws once a minute while
+  /// it is open, so a seconds figure would be wrong for most of its life.
   String? resetsInLabel({DateTime? now}) {
     final at = resetsAt;
     if (at == null) return null;

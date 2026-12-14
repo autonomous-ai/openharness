@@ -36,8 +36,9 @@ class UsagePage extends StatefulWidget {
 
   final AppNotifier notifier;
 
-  /// The clock a machine's minute between reads is measured on (tests: the
-  /// widget test's own, which `DateTime.now` does not follow).
+  /// The clock a machine's minute between reads, and every age and countdown
+  /// on the page, are measured on (tests: the widget test's own, which
+  /// `DateTime.now` does not follow).
   final DateTime Function()? now;
 
   @override
@@ -57,6 +58,13 @@ class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
     now: widget.now,
   );
 
+  /// How often an open page in front redraws, so "Updated 3m ago" and
+  /// "Resets in 43m" keep time between reads: the labels' own granularity.
+  static const _redrawEvery = Duration(minutes: 1);
+
+  /// The redraw, while the page is open and in front. It asks nobody.
+  Timer? _redraw;
+
   @override
   void initState() {
     super.initState();
@@ -67,18 +75,34 @@ class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
     _usage.addListener(_rememberSummary);
     widget.notifier.onTurnEnded = _usage.turnEnded;
     WidgetsBinding.instance.addObserver(this);
+    _startRedraw();
   }
 
-  /// In a pocket (`hidden`, `paused`) the page asks nothing; back in front, every machine through
-  /// its minute ([UsageController.pause]). `inactive` — the app switcher, a system sheet — is
-  /// still in front of somebody, and changes nothing.
+  void _startRedraw() {
+    _redraw ??= Timer.periodic(_redrawEvery, (_) => setState(() {}));
+  }
+
+  void _stopRedraw() {
+    _redraw?.cancel();
+    _redraw = null;
+  }
+
+  /// In a pocket (`hidden`, `paused`) the page asks nothing and does not redraw; back in front,
+  /// every machine through its minute ([UsageController.pause]), and the ages and countdowns at
+  /// once. `inactive` — the app switcher, a system sheet — is still in front of somebody, and
+  /// changes nothing.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
       case AppLifecycleState.hidden || AppLifecycleState.paused:
         _usage.pause();
+        _stopRedraw();
       case AppLifecycleState.resumed:
         _usage.resume();
+        if (_redraw == null) {
+          setState(() {});
+          _startRedraw();
+        }
       case AppLifecycleState.inactive || AppLifecycleState.detached:
         break;
     }
@@ -86,6 +110,7 @@ class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _stopRedraw();
     WidgetsBinding.instance.removeObserver(this);
     // Only if still ours: a page opened over this one has taken the hook.
     if (widget.notifier.onTurnEnded == _usage.turnEnded) {
@@ -127,7 +152,8 @@ class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
             Expanded(
               child: ListenableBuilder(
                 listenable: _usage,
-                builder: (context, _) => _Body(usage: _usage),
+                builder: (context, _) =>
+                    _Body(usage: _usage, now: (widget.now ?? DateTime.now)()),
               ),
             ),
           ],
@@ -138,9 +164,12 @@ class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.usage});
+  const _Body({required this.usage, required this.now});
 
   final UsageController usage;
+
+  /// The moment this build draws: every age and countdown is measured from it.
+  final DateTime now;
 
   @override
   Widget build(BuildContext context) {
@@ -189,6 +218,7 @@ class _Body extends StatelessWidget {
             '${account.provider.name}:${account.machines.join(',')}',
           ),
           account: account,
+          now: now,
         );
       },
     );
@@ -284,9 +314,10 @@ class _EmptyUsage extends StatelessWidget {
 /// most three windows, which is less than a page's worth of anything, and the
 /// comparison a reader came for is between the accounts rather than inside one.
 class _AccountCard extends StatefulWidget {
-  const _AccountCard({super.key, required this.account});
+  const _AccountCard({super.key, required this.account, required this.now});
 
   final UsageAccount account;
+  final DateTime now;
 
   @override
   State<_AccountCard> createState() => _AccountCardState();
@@ -299,17 +330,24 @@ class _AccountCardState extends State<_AccountCard> {
   Widget build(BuildContext context) {
     AppTheme.watch(context);
     final reading = widget.account.reading;
+    final now = widget.now;
+    // A window that has started over since this reading makes its figures
+    // untrue — a spent window shown spent after it reset — so none are drawn
+    // until the next read, as the desktop's model menu does.
+    final expired = reading.windows.any(
+      (w) => w.resetsAt != null && !w.resetsAt!.isAfter(now),
+    );
     // ⚠️ ONE window in the headline — the tightest, never all of them: Claude
     // reports three and Codex one, so a headline showing every window would
     // make one account three figures tall and the other one, two cards that
     // read as different KINDS of thing. The tightest, as on the desktop and on
     // this phone's own model sheet — see [ProviderUsage.tightest].
-    final headline = reading.tightest;
+    final headline = expired ? null : reading.tightest;
     final colour = engineIdentity(reading.provider.engineId).color;
     // Every window BUT the headline is what expanding adds; a card whose
     // provider reports only the one has nothing to expand and says so by not
     // offering the chevron at all.
-    final expandable = reading.windows.length > 1;
+    final expandable = !expired && reading.windows.length > 1;
     return Container(
       decoration: BoxDecoration(
         color: AppGlass.rowFill,
@@ -336,18 +374,28 @@ class _AccountCardState extends State<_AccountCard> {
                 ),
                 if (headline != null) ...[
                   const SizedBox(height: 12),
-                  _WindowRow(window: headline, color: colour),
+                  _WindowRow(window: headline, color: colour, now: now),
                 ],
-                if (_expanded)
+                if (expired) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Expired. Pull down to refresh.',
+                    style: TextStyle(
+                      color: AppPalette.textSecondary,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ],
+                if (_expanded && expandable)
                   for (final window in reading.windows)
                     if (!identical(window, headline)) ...[
                       const SizedBox(height: 14),
-                      _WindowRow(window: window, color: colour),
+                      _WindowRow(window: window, color: colour, now: now),
                     ],
                 if (reading.fetchedAt != null) ...[
                   const SizedBox(height: 10),
                   Text(
-                    _freshness(reading.fetchedAt!),
+                    _freshness(reading.fetchedAt!, now),
                     style: TextStyle(
                       color: AppPalette.textFaint,
                       fontSize: 11.5,
@@ -362,11 +410,10 @@ class _AccountCardState extends State<_AccountCard> {
     );
   }
 
-  /// How long ago the figures were read, in minutes: a machine is read at most
-  /// once a minute, so anything finer would be a precision the reads behind it
-  /// cannot back up.
-  static String _freshness(DateTime at) {
-    final since = DateTime.now().difference(at);
+  /// How long ago the figures were read, in minutes: the page redraws once a
+  /// minute, so anything finer would be wrong for most of its life.
+  static String _freshness(DateTime at, DateTime now) {
+    final since = now.difference(at);
     if (since.inMinutes < 1) return 'Updated just now';
     if (since.inMinutes < 60) return 'Updated ${since.inMinutes}m ago';
     return 'Updated ${since.inHours}h ago';
@@ -451,9 +498,16 @@ class _CardHeader extends StatelessWidget {
 
 /// One window: what it is, how full it is, and when it empties.
 class _WindowRow extends StatelessWidget {
-  const _WindowRow({required this.window, required this.color});
+  const _WindowRow({
+    required this.window,
+    required this.color,
+    required this.now,
+  });
 
   final UsageWindow window;
+
+  /// The moment the countdown is measured from.
+  final DateTime now;
 
   /// The account's own colour, so the bar and the mark at the top of the card
   /// are visibly the same account's.
@@ -462,7 +516,7 @@ class _WindowRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     AppTheme.watch(context);
-    final resetsIn = window.resetsInLabel();
+    final resetsIn = window.resetsInLabel(now: now);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
