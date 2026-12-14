@@ -382,6 +382,13 @@ describe('the usage service', () => {
     expect(deps.codex).not.toHaveBeenCalled()
   })
 
+  // The daemon's own deps look in this machine's home and environment: in a spec, HOME is a temp folder
+  // (vitest.setup.ts), and a Claude id never runs Codex discovery, which would read the runner's PATH.
+  it('usage_read with the production profile defaults answers PROFILE_UNKNOWN for an unknown Claude id (#5388)', async () => {
+    const requests = startUsage(fakeCore({ dataDir }))
+    expect(await requests.usage_read!({ profile: { engine: 'claude', id: 'f'.repeat(16) } }, ASKER)).toEqual({ error: 'PROFILE_UNKNOWN' })
+  })
+
   // Discovery reads every PATH folder and shell file, and once ran on the daemon's thread: one read stalled 12 s held the
   // answer 12,133 ms, and a 100 ms timer beside it fired at 12,012 ms (#5388).
   it('usage_read for an unknown Codex id answers PROFILE_UNKNOWN at discovery\'s 3 s bound while a read never returns, and a timer due meanwhile fires on time (#5388)', async () => {
