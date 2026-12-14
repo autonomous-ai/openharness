@@ -281,14 +281,14 @@ export class GridModelsService {
    * has never seen is waited for, and only for [FIRST_READ_WAIT_MS]: an answer made of nothing is worse
    * than a short wait, and a timed-out ask is worse than both.
    */
-  async sections(ownGridName: string | null, opts: { refresh?: boolean; wake?: readonly string[] } = {}): Promise<GridSection[]> {
+  async sections(ownGridName: string | null, opts: { wake?: readonly string[] } = {}): Promise<GridSection[]> {
     const rows = await this.gridRows(ownGridName)
     const sections = await Promise.all(rows.map(async (row) => {
       const tracked = await this.track(row, row.name === ownGridName)
       // A person asked for this one to start: its wake is running before the answer is built, so the
       // answer says "waking" — and a wake's own re-reads stand in for the refresh below.
       if (opts.wake?.includes(row.name)) this.startWake(tracked)
-      if (opts.refresh !== false && !tracked.waking && this.due(tracked)) {
+      if (!tracked.waking && this.due(tracked)) {
         const refreshing = this.refresh(tracked)
         if (!tracked.known) await this.within(refreshing, this.deps.firstReadWaitMs)
         else void refreshing.catch(() => {})
@@ -748,7 +748,7 @@ export function warmGridModels(): Promise<void> {
 
 /** Every grid this computer is signed into, each with its models, own grid first. `wake` names the
  *  sections a person asked to start (issue 03's explicit wake). */
-export function listAllGridModels(ownGridName: string | null, opts: { refresh?: boolean; wake?: readonly string[] } = {}): Promise<GridSection[]> {
+export function listAllGridModels(ownGridName: string | null, opts: { wake?: readonly string[] } = {}): Promise<GridSection[]> {
   return service.sections(ownGridName, opts)
 }
 

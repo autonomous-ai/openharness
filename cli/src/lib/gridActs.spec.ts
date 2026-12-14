@@ -56,7 +56,15 @@ const section = (sections: GridSection[], name: string): GridSection => sections
 async function look(opts: { wake?: string[] } = {}): Promise<GridSection[]> {
   await service.sections(OWN, opts)
   await service.settled()
-  return service.sections(OWN, { refresh: false })
+  return shown()
+}
+
+/** What a picker is shown now. An ask at a later clock also starts the reads that came due; they land before
+ *  the test goes on, behind an answer built from the pictures as they stood (every grid here is known). */
+async function shown(): Promise<GridSection[]> {
+  const sections = await service.sections(OWN)
+  await service.settled()
+  return sections
 }
 
 const later = (seconds = 125): void => { clock += seconds * 1000 }
@@ -124,7 +132,7 @@ describe('an explicit wake', () => {
     expect(requests(TEAM_ID, MODELS).length).toBeLessThanOrEqual(1)
 
     await service.settled()
-    const after = await service.sections(OWN, { refresh: false })
+    const after = await shown()
     expect(section(after, TEAM)).toMatchObject({ state: 'awake', models: [{ id: 'big-model', node: 'rig' }] })
     expect(section(after, TEAM)).not.toHaveProperty('wakeOutcome')
     // Exactly one credentialed read, marked as a wake; the re-reads carry nothing and stop at nodes seen.
@@ -170,9 +178,9 @@ describe('an explicit wake', () => {
     await look()
     await look({ wake: [TEAM] })
     later(300)
-    expect(section(await service.sections(OWN, { refresh: false }), TEAM).wakeOutcome).toBe('not_started')
+    expect(section(await shown(), TEAM).wakeOutcome).toBe('not_started')
     later(301)
-    expect(section(await service.sections(OWN, { refresh: false }), TEAM)).not.toHaveProperty('wakeOutcome')
+    expect(section(await shown(), TEAM)).not.toHaveProperty('wakeOutcome')
 
     await look({ wake: [TEAM] })
     answer(TEAM_ID, OVERVIEW, awake([node('rig', ['big-model'])]))
@@ -305,7 +313,7 @@ describe('computers of mine that seem offline', () => {
     await look()
   }
   const own = async (rowState: boolean) =>
-    section(presentGridSections(await service.sections(OWN, { refresh: false }), { rowState }), OWN).models
+    section(presentGridSections(await shown(), { rowState }), OWN).models
 
   it('labels a row whose computer read offline in two lists 60 s apart — never removes it', async () => {
     await ownAsleep()
@@ -366,7 +374,7 @@ describe('computers of mine that seem offline', () => {
     answer(TEAM_ID, OVERVIEW, asleep())
     await look()
     studioOfflineTwice()
-    const team = section(presentGridSections(await service.sections(OWN, { refresh: false }), { rowState: true }), TEAM)
+    const team = section(presentGridSections(await shown(), { rowState: true }), TEAM)
     expect(team.models).toEqual([{ id: 'big-model', node: 'studio' }])
   })
 
@@ -388,7 +396,7 @@ describe('the note on an agent already on a model', () => {
     answer(OWN_ID, OVERVIEW, asleep())
     await look()
     studioOfflineTwice()
-    await service.sections(OWN, { refresh: false })
+    await shown()
 
     expect(service.annotation(onOwn('big-model'))).toEqual({
       state: 'asleep', note: { reason: 'offline', model: 'Big-Model', machine: 'Studio' },
@@ -430,7 +438,7 @@ describe('the note on an agent already on a model', () => {
     answer(OWN_ID, OVERVIEW, asleep())
     await look()
     studioOfflineTwice()
-    await service.sections(OWN, { refresh: false })
+    await shown()
     const glances = service.glances()
     expect(glances.map((g) => g.id).sort()).toEqual([OWN_ID, TEAM_ID])
     const onTeam = (model: string | null) => ({ baseUrl: `${relay.base}/g/${TEAM_ID}/relay`, model })
@@ -548,7 +556,7 @@ describe('what goes stale with no read to say so', () => {
     later(601)
     outcome!.run()
     await vi.waitFor(() => expect(changes.length).toBe(1))
-    expect(section(await service.sections(OWN, { refresh: false }), TEAM)).not.toHaveProperty('wakeOutcome')
+    expect(section(await shown(), TEAM)).not.toHaveProperty('wakeOutcome')
     stale!.run()
     await vi.waitFor(() => expect(changes.length).toBe(2))
   })
