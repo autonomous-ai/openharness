@@ -30,6 +30,8 @@ const MAX_FILE_BYTES = 64 * 1024
 const MAX_FILES = 256
 const MAX_ENTRIES = 512
 const MAX_DEPTH = 4
+// More is no one's profiles but a file's own making, and each found path costs its caller a stat and a realpath.
+const MAX_PATHS = 64
 const TIMEOUT_MS = 3_000
 // A stuck read holds one of libuv's 4 threadpool threads until it returns; a scan past its bound still counts until then.
 const MAX_SCANS = 2
@@ -176,6 +178,7 @@ function start(key: string, options: CodexProfileDiscoveryOptions, deps: Discove
     const found = listing(discovery, outcome === 'scanned' && !discovery.stopped)
     // Best-effort: whatever was found before the failure is still useful, and incomplete so nothing is taken away on it.
     if (outcome === 'failed') console.warn(`[codex-profiles] discovery stopped: ${errorKind(failure)}`)
+    else if (discovery.full) console.warn(`[codex-profiles] discovery stopped at ${MAX_PATHS} profiles`)
     else if (!found.complete) {
       console.warn(`[codex-profiles] discovery stopped at its 3 s bound after ${found.read.folders} folders and ${found.read.files} files`)
     }
@@ -196,7 +199,11 @@ class CodexProfileDiscovery {
   readonly paths = new Set<string>()
   readonly read = { folders: 0, files: 0 }
   stopped = false
+  /** Stopped at MAX_PATHS. */
+  full = false
   private readonly visited = new Set<string>()
+  /** Every file asked for, as named: a file naming one script thousands of times costs one look. */
+  private readonly requested = new Set<string>()
   private readonly binDirectories = new Set<string>()
   private readonly deadline: number
   private readonly windows: boolean
@@ -228,29 +235,49 @@ class CodexProfileDiscovery {
     return variable(this.environment, name, this.platform)
   }
 
+  /** A local absolute path; on Windows no `:` past the drive's, which names a file's alternate data stream. */
   private absolute(path: string): boolean {
-    return homeIsAbsolute(path, this.platform)
+    return homeIsAbsolute(path, this.platform) && !(this.windows && path.slice(2).includes(':'))
+  }
+
+  private addPath(path: string): void {
+    if (this.paths.size >= MAX_PATHS) {
+      this.full = true
+      this.stopped = true
+      return
+    }
+    this.paths.add(path)
   }
 
   async scan(): Promise<void> {
-    // What a file may reference: the home, PATH and every absolute value. Windows names variables case-insensitively.
-    const variables: Record<string, string> = { HOME: this.home, PATH: this.env('PATH') ?? '' }
+    // What a file may reference: PATH, every absolute value and the home, which a shell names HOME and Windows
+    // USERPROFILE (cmd has no HOME, and PowerShell's $HOME is USERPROFILE). Windows names variables case-insensitively.
+    const variables: Record<string, string> = this.windows ? {} : { HOME: this.home }
     for (const [key, value] of Object.entries(this.environment)) {
       const name = this.windows ? key.toUpperCase() : key
       if (this.absolute(value) || name === 'PATH') variables[name] = value
     }
+    variables.PATH = this.env('PATH') ?? ''
     if (this.windows) variables.USERPROFILE ??= this.home
     const inherited = this.env('CODEX_HOME')
-    if (inherited && this.absolute(inherited)) this.paths.add(inherited)
-    const config = this.env('XDG_CONFIG_HOME') || this.path.join(this.home, '.config')
+    if (inherited && this.absolute(inherited)) this.addPath(inherited)
+    // A relative or remote XDG_CONFIG_HOME is not one: XDG ignores a relative one, and a share would be read over SMB.
+    const xdg = this.env('XDG_CONFIG_HOME')
+    const config = xdg && this.absolute(xdg) ? xdg : this.path.join(this.home, '.config')
     await this.conventionalHomes(this.home)
     await this.conventionalHomes(config)
     if (this.windows) await this.powershellProfiles(variables)
     else await this.shellStartup(variables, config)
     this.addBinDirectories(this.env('PATH'))
     // Files explicitly referenced by aliases/source have priority over a PATH full of unrelated
-    // tools. A huge tool installation must not stall a dialog.
-    for (const folder of [...this.binDirectories].slice(0, 24)) {
+    // tools. A huge tool installation must not stall a dialog. Windows' Path lists the system's folders before the
+    // user's, so the user's own (npm's among them) go first there, as ~/.local/bin and ~/bin do on a Mac.
+    let folders = [...this.binDirectories]
+    if (this.windows) {
+      const own = (folder: string) => folder.toLowerCase().startsWith(`${this.home.toLowerCase()}\\`)
+      folders = [...folders.filter(own), ...folders.filter((folder) => !own(folder))]
+    }
+    for (const folder of folders.slice(0, 24)) {
       for (const entry of await this.entries(folder)) {
         if (this.visited.size >= MAX_FILES) break
         // A Mac or Linux runs a shell script by its execute bit and shebang; Windows runs a wrapper by its name.
@@ -324,7 +351,7 @@ class CodexProfileDiscovery {
       // Its config, never its sign-in: whether a sign-in file is there is not Harness's to look at (loginReads.spec.ts).
       try {
         await this.fs.access(this.path.join(entry, 'config.toml'))
-        this.paths.add(entry)
+        this.addPath(entry)
       } catch {
         // No config: not a Codex home.
       }
@@ -349,7 +376,8 @@ class CodexProfileDiscovery {
   ): Promise<void> {
     if (this.timedOut() || depth > MAX_DEPTH || this.visited.size >= MAX_FILES) return
     // These are Codex data, never configuration scripts to inspect.
-    if (isDataFile(path)) return
+    if (isDataFile(path) || this.requested.has(path)) return
+    this.requested.add(path)
     let file: DiscoveryFile
     // Checked after each call, not only before: a call that returns past the bound may be one a stalled disk held, and the
     // next would stall too, keeping a threadpool thread and this scan's place under MAX_SCANS (#5388).
@@ -460,7 +488,7 @@ class CodexProfileDiscovery {
       delete variables[key] // a computed reassignment invalidates the old value
       return
     }
-    if (key === 'CODEX_HOME' && this.absolute(value)) this.paths.add(value)
+    if (key === 'CODEX_HOME' && this.absolute(value)) this.addPath(value)
     if (key === 'PATH') this.addBinDirectories(value)
     if (this.absolute(value) || key === 'PATH') {
       variables[key] = value
@@ -514,7 +542,16 @@ class CodexProfileDiscovery {
       const lower = first.toLowerCase()
       const env = /^\$(?:env:([A-Za-z_][A-Za-z0-9_]*)|\{env:([A-Za-z_][A-Za-z0-9_]*)\})$/i.exec(first)
       if (env) {
-        if (words[1] === '=') this.take(env[1] ?? env[2], words.length === 3 ? psLiteral(words[2], variables) : null, variables)
+        const name = env[1] ?? env[2]
+        // After `=` a bare word is a command PowerShell runs: only a string, $env:NAME or $HOME is a value.
+        const value = words.length === 3 && /^(?:'[\s\S]*'|"[\s\S]*"|\$(?:env:\w+|\{env:\w+\}|HOME))$/i.test(words[2])
+          ? psLiteral(words[2], variables) : null
+        if (words[1] === '=') this.take(name, value, variables)
+        // `$env:Path += ";C:\tools"`, a profile's way to add a folder.
+        else if (words[1] === '+=') {
+          const path = name.toUpperCase() === 'PATH' && value != null ? `${variables.PATH ?? ''}${value}` : null
+          this.take(name, path, variables)
+        }
         continue
       }
       if (lower === 'set-item' || lower === 'si') {
@@ -661,8 +698,9 @@ function scriptKind(path: string): Kind | null {
 }
 
 /**
- * A file's text, or null for a binary. Windows' files may open with a byte-order mark, and Windows PowerShell's `>>`
- * writes UTF-16LE: both are read there. Shell files are UTF-8 with no NUL.
+ * A file's text, or null for a binary. Windows' files may open with a byte-order mark, Windows PowerShell's `>>`
+ * writes UTF-16LE, and a file with no mark that is not UTF-8 is the system's ANSI code page, read as Windows-1252,
+ * as cmd and Windows PowerShell 5.1 read it. Shell files are UTF-8 with no NUL.
  */
 function text(bytes: Buffer, windows: boolean): string | null {
   if (windows && bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString('utf16le')
@@ -671,7 +709,7 @@ function text(bytes: Buffer, windows: boolean): string | null {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(body)
   } catch {
-    return null
+    return windows ? new TextDecoder('windows-1252').decode(body) : null
   }
 }
 
@@ -737,15 +775,18 @@ function* powershellStatements(source: string): Generator<PowerShellStatement> {
   let words: string[] = []
   let word = ''
   let start = 0
+  // Where a comment cut the statement's text, so a trailing `# note` is not part of it.
+  let textEnd: number | undefined
   const endWord = () => {
     if (word.length > 0) words.push(word)
     word = ''
   }
   function* endStatement(at: number): Generator<PowerShellStatement> {
     endWord()
-    if (words.length > 0) yield { words, text: source.slice(start, at).trim() }
+    if (words.length > 0) yield { words, text: source.slice(start, textEnd ?? at).trim() }
     words = []
     start = at + 1
+    textEnd = undefined
   }
   for (let i = 0; i < source.length; i++) {
     const c = source[i]
@@ -756,6 +797,7 @@ function* powershellStatements(source: string): Generator<PowerShellStatement> {
       continue
     }
     if (c === '#' && word.length === 0) {
+      textEnd ??= i
       while (i + 1 < source.length && source[i + 1] !== '\n') i++
       continue
     }
@@ -811,7 +853,8 @@ function psLiteral(raw: string, variables: Record<string, string>): string | nul
     let failed = false
     const out = body.replace(/\$(?:env:([A-Za-z_][A-Za-z0-9_]*)|\{env:([A-Za-z_][A-Za-z0-9_]*)\}|(HOME)\b)/gi,
       (_whole, env?: string, braced?: string, home?: string) => {
-        const value = known(env ?? braced ?? (home ? 'HOME' : undefined))
+        // PowerShell's $HOME is USERPROFILE.
+        const value = known(env ?? braced ?? (home ? 'USERPROFILE' : undefined))
         if (value == null) failed = true
         return value ?? ''
       })
@@ -832,11 +875,12 @@ function setItem(args: string[]): { name: string; value: string } | null {
     const arg = args[i].toLowerCase()
     if (arg === '-path' || arg === '-literalpath') path = args[++i]
     else if (arg === '-value') value = args[++i]
+    else if (arg === '-force') continue
     else if (arg.startsWith('-')) return null
     else positional.push(args[i])
   }
   path ??= positional.shift()
   value ??= positional.shift()
-  const env = path == null ? null : /^["']?env:([A-Za-z_][A-Za-z0-9_]*)["']?$/i.exec(path)
+  const env = path == null ? null : /^["']?env:\\?([A-Za-z_][A-Za-z0-9_]*)["']?$/i.exec(path)
   return env && value != null && positional.length === 0 ? { name: env[1], value } : null
 }
