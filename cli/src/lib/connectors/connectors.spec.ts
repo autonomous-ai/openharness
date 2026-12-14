@@ -614,7 +614,7 @@ describe('the connector gateway', () => {
     Object.assign(gateway.backend, { signedIn: () => true, base: async () => `http://127.0.0.1:${(failing.address() as AddressInfo).port}`, headers: async () => ({}) })
     const direct = new gateway.GatewaySignIn('github')
     await direct.prepare()
-    await expect(direct.wait()).rejects.toThrow(new gateway.GatewayError('The sign-in did not finish. Try again.'))
+    await expect(direct.wait()).rejects.toThrow(new gateway.GatewayError('sign_in_failed'))
     const flows = new Flows(vault, env)
     const { flow } = await flows.start('github', new gateway.GatewaySignIn('github'))
     await vi.waitFor(() => expect(flows.get(flow).state).toBe('failed'))

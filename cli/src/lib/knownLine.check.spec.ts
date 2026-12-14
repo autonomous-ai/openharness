@@ -15,6 +15,9 @@ import { answerFailure, KIND_OF_CODE, SHARED_MACHINE_LINES } from '../services/s
 import { CORE_FILES, readPathList } from '../testing/coreGate.js'
 import { AccountLine } from './accountLine.js'
 import { BackendLine } from './backendLine.js'
+import { GatewayError } from './connectors/gateway.js'
+import { SignInError } from './connectors/oauth.js'
+import { ConnectorError } from './connectors/store.js'
 import { KnownLine } from './knownLine.js'
 import { LoginLine } from './loginCallback.js'
 import type { PortFailure } from './sharedMachinesPort.js'
@@ -44,7 +47,7 @@ const WHY: Record<Rule, string> = {
 }
 
 /** Every known-line class: its prototype reaches KnownLine, and the walk finds no other. */
-const FOLDED = { KnownLine, DeviceLine, BackendLine, AccountLine, LoginLine }
+const FOLDED = { KnownLine, DeviceLine, BackendLine, AccountLine, LoginLine, ConnectorError, GatewayError, SignInError }
 
 /**
  * Classes #5378 has not folded yet: their free-text constructions, counted, may only go down. Each is named by where
@@ -52,9 +55,6 @@ const FOLDED = { KnownLine, DeviceLine, BackendLine, AccountLine, LoginLine }
  * class to 0 and moves it to FOLDED.
  */
 const NOT_FOLDED = {
-  ConnectorError: { module: 'lib/connectors/store.ts', count: 43 },
-  GatewayError: { module: 'lib/connectors/gateway.ts', count: 11 },
-  SignInError: { module: 'lib/connectors/oauth.ts', count: 15 },
   MessageError: { module: 'messages/model.ts', count: 191 },
   RefusedError: { module: 'messages/rpc.ts', count: 2 },
   NotSentError: { module: 'messages/rpc.ts', count: 2 },

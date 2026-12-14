@@ -9,6 +9,7 @@ import { setProcessTableSource } from '../processTable.js'
 import {
   claudeConnectors, codexPluginPages, codexPlugins, connectVia, disconnectVia, elsewhere, engineBinary, type ElsewhereDeps, type Run, type Via,
 } from './elsewhere.js'
+import type { ConnectorLineKind } from './connectorLines.js'
 import { ICONS } from './generated/icons.js'
 import { ConnectorError } from './store.js'
 
@@ -223,7 +224,7 @@ describe('Gmail, Calendar and Drive through Claude Code or Codex', () => {
     })
 
     it('asks for no list when `claude` does not say what it is, and asks it again at the next look', async () => {
-      const deps = claude(() => Promise.reject(new ConnectorError('Claude Code has been working (--version) for 1 minute. Try again in a minute.')))
+      const deps = claude(() => Promise.reject(new ConnectorError('claude_busy', { code: 'BUSY' })))
       for (let look = 0; look < 2; look++) expect((await elsewhere(deps)).connections.gmail).toEqual({ claude: 'not_connected' })
       expect(asked).toEqual(['--version', '--version'])
     })
@@ -351,8 +352,8 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
   let warn = vi.spyOn(console, 'warn')
   const words = () => engine.started.map((command) => command.words)
   const lines = () => warn.mock.calls.map(([line]) => String(line))
-  /** A refusal in the person's words, with what the log says of it. */
-  const refusal = (line: string, code: string) => Object.assign(new ConnectorError(line), { code })
+  /** A refusal by its kind, with the code the log says of it. */
+  const refusal = (kind: ConnectorLineKind, code: string) => new ConnectorError(kind, { code })
   /** A command of the devices' that has its engine's turn, until what this answers takes it back. */
   function runs(of: Parameters<typeof recordRunning>[1]): () => void {
     const takeBack = recordRunning(env.ADAPTER_DATA_DIR, of)
@@ -417,12 +418,10 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
   })
 
   it.each(asks)('%s says its line at once when Codex\'s command is past its time, and starts nothing', async (_, ask) => {
-    for (const [minutes, line] of [
-      [3, 'Codex has been working (plugin marketplace add) for 3 minutes. Try again in a minute.'],
-      [12, 'Codex has been working (plugin marketplace add) for 12 minutes. If it does not end, restart this computer.'],
-    ] as const) {
+    // The line names no minutes: the status pages show how long a command has been working (#5378).
+    for (const minutes of [3, 12]) {
       const takeBack = runs({ engine: 'codex', words: 'plugin marketplace add', minutes })
-      await expect(ask('gmail', 'codex', deps)).rejects.toEqual(refusal(line, 'BUSY'))
+      await expect(ask('gmail', 'codex', deps)).rejects.toEqual(refusal('codex_busy', 'BUSY'))
       takeBack()
     }
     expect(turn.waited).toBe(0)
@@ -432,7 +431,7 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
   it.each(asks)('%s says its line after 15 s when Codex\'s command is in time, and starts nothing', async (_, ask) => {
     runs({ engine: 'codex', words: 'plugin list', minutes: 3, inTime: true })
     const began = Date.now()
-    await expect(ask('gmail', 'codex', deps)).rejects.toEqual(refusal('Codex has been working (plugin list) for 3 minutes. Try again in a minute.', 'BUSY'))
+    await expect(ask('gmail', 'codex', deps)).rejects.toEqual(refusal('codex_busy', 'BUSY'))
     // The turn's clock runs on real time too, which a loaded computer has more of.
     expect(turn.waited + Date.now() - began).toBeGreaterThanOrEqual(14_000)
     expect(turn.waited).toBeLessThanOrEqual(15_000)
@@ -444,8 +443,7 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
     engine.onStart = (started) => { if (engine.started.length === 1) started.end(0) }
     const said = await afterTime(seconds * 1000, () => engine.started.length === 2 && vi.getTimerCount() === 1,
       () => ask('microsoft_365', 'codex', deps))
-    expect(said).toEqual(refusal(
-      `Codex has been working (${command}) for ${seconds / 60 > 1 ? '2 minutes' : '1 minute'}. Try again in a minute.`, 'STILL_RUNNING'))
+    expect(said).toEqual(refusal('codex_busy', 'STILL_RUNNING'))
     expect(words()).toEqual([`${command} outlook-email@openai-curated-remote`, `${command} outlook-calendar@openai-curated-remote`])
     expect(lines()).toEqual([`[engine] codex ${command} left running after ${seconds} s · pid ${process.pid}`])
   })
@@ -453,7 +451,7 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
   it.each(asks)('%s says so when it could not be recorded, and starts nothing', async (_, ask) => {
     mkdirSync(RECORD)
     await expect(ask('gmail', 'codex', deps)).rejects
-      .toEqual(refusal('Harness could not write its data folder (EISDIR), so it did not run Codex.', 'RECORD_EISDIR'))
+      .toEqual(refusal('codex_unrecorded', 'RECORD_EISDIR'))
     expect(words()).toEqual([])
   })
 
@@ -487,7 +485,7 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
     const page = await elsewhere(deps)
     const takeBack = runs({ engine: 'codex', words: 'plugin marketplace add', minutes: 3 })
     runs({ engine: 'claude', words: 'plugin update', minutes: 3 })
-    await expect(disconnectVia('gmail', 'codex', deps)).rejects.toThrow('Codex has been working')
+    await expect(disconnectVia('gmail', 'codex', deps)).rejects.toThrow('Codex is busy with a command.')
     expect(await elsewhere(deps)).toEqual(page)
     expect(engine.started).toHaveLength(2)
     // Codex's turn is had: what it holds now.

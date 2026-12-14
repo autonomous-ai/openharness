@@ -6,8 +6,7 @@
  * control-plane call does (lib/controlPlane.ts).
  */
 import { hasAuthSession } from '../authSession.js'
-import { BACKEND_LINES } from '../backendLine.js'
-import { codeOf, lineOf } from '../knownLine.js'
+import { codeOf } from '../knownLine.js'
 import { bearer, ConnectorError, type Token } from './store.js'
 import type { GatewayRow } from './catalog.js'
 import { cleanRestEntry } from './rest.js'
@@ -31,7 +30,7 @@ export const backend = {
 }
 
 export async function call(path: string, body?: unknown): Promise<Record<string, unknown>> {
-  if (!backend.signedIn()) throw new GatewayError('Sign in to Harness first (harness login) to connect this service.')
+  if (!backend.signedIn()) throw new GatewayError('harness_signed_out')
   let response: Response
   try {
     const [base, headers] = await Promise.all([backend.base(), backend.headers()])
@@ -40,21 +39,21 @@ export async function call(path: string, body?: unknown): Promise<Record<string,
       headers: { ...headers, Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), 'User-Agent': 'Harness-Connections' },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
-  } catch { throw new GatewayError(BACKEND_LINES.unreachable) }
+  } catch { throw new GatewayError('unreachable') }
   let envelope: { success?: boolean, data?: unknown, error?: { code?: string, message?: string } } | null
   try { envelope = await response.json() as typeof envelope } catch { envelope = null }
   const code = envelope?.error?.code ?? ''
-  // Told apart from the account's sign-in by the gateway's code: renew.ts marks the connection for reconnecting, and
-  // logs the code, one of GRANT_GONE's fixed words.
-  if (GRANT_GONE.includes(code)) throw Object.assign(new GatewayError('invalid_grant'), { code })
-  if (response.status === 401 || response.status === 403) throw new GatewayError('Your Harness sign-in has expired. Run harness login, then try again.')
+  // Told apart from the account's sign-in by the gateway's code: renew.ts tells it by its kind, marks the connection
+  // for reconnecting and logs the code, one of GRANT_GONE's fixed words (#5378).
+  if (GRANT_GONE.includes(code)) throw new GatewayError('grant_gone', { code })
+  if (response.status === 401 || response.status === 403) throw new GatewayError('harness_sign_in_expired')
   // The gateway's own message is never read: it reached the Desktop's Connections as it came. A refusal is told by its
   // status, and its code rides along for the log only when it cannot be words (#5366).
   if (!response.ok || envelope?.success === false) {
-    throw Object.assign(new GatewayError(lineOf(BACKEND_LINES, 'answered', response.status)), { code: codeOf(code, 'BACKEND_ERROR') })
+    throw new GatewayError('answered', { status: response.status, code: codeOf(code, 'BACKEND_ERROR') })
   }
   const data = envelope?.data
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new GatewayError('Harness sent an unexpected answer.')
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new GatewayError('harness_unexpected')
   return data as Record<string, unknown>
 }
 
@@ -69,7 +68,7 @@ export async function available(): Promise<Record<string, GatewayRow>> {
 
 export function tokenFrom(payload: Record<string, unknown>, previous?: Token): Token {
   const access = payload.access_token
-  if (typeof access !== 'string' || !access) throw new GatewayError('The connector service did not return a token.')
+  if (typeof access !== 'string' || !access) throw new GatewayError('gateway_no_token')
   const expires = payload.expires_at
   const token: Token = {
     access_token: access, token_type: typeof payload.token_type === 'string' ? payload.token_type : 'Bearer',
@@ -102,7 +101,7 @@ export class GatewaySignIn implements SignIn {
     const started = await call('connectors/start', { connector: this.code })
     const url = started.authorize_url
     if (typeof started.pickup_code !== 'string' || typeof url !== 'string' || !url.startsWith('https://')) {
-      throw new GatewayError('The connector service could not start this sign-in.')
+      throw new GatewayError('gateway_not_started')
     }
     this.pickup = started.pickup_code
     this.interval = Math.min(Math.max(Number(started.poll_interval) || 2, 1), 60)
@@ -117,12 +116,12 @@ export class GatewaySignIn implements SignIn {
       if (result.status === 'ready') return tokenFrom(result)
       if (result.status === 'failed' || result.status === 'expired' || result.status === 'consumed') {
         // The gateway's `error` is its own words, never shown (#5366).
-        throw new GatewayError('The sign-in did not finish. Try again.')
+        throw new GatewayError('sign_in_failed')
       }
-      if (result.status !== 'pending') throw new GatewayError('The connector service sent an unexpected answer.')
+      if (result.status !== 'pending') throw new GatewayError('gateway_unexpected')
       await new Promise(resolve => setTimeout(resolve, this.interval * 1000))
     }
-    throw new GatewayError('The sign-in was not finished in time.')
+    throw new GatewayError('sign_in_late')
   }
 }
 

@@ -25,7 +25,7 @@ export async function http(url: string, init: { body?: string, headers?: Record<
     })
     const body = await response.text()
     return { status: response.status, headers: response.headers, body: body.slice(0, MAX_BYTES) }
-  } catch { throw new SignInError('Could not reach the service. Check the connection and try again.') }
+  } catch { throw new SignInError('service_unreachable') }
 }
 
 function jsonOf(body: string): Record<string, unknown> | null {
@@ -85,7 +85,7 @@ export async function probe(server: string): Promise<Probe> {
     found = await protectedResource(url)
     if (!found) return { kind: 'open' }
   } else {
-    if (first.status !== 401 && first.status !== 403) throw new SignInError(`The server answered ${first.status}. Check the address.`)
+    if (first.status !== 401 && first.status !== 403) throw new SignInError('server_answered', { status: first.status })
     const challenge = first.headers.get('www-authenticate') ?? ''
     found = await protectedResource(url, /resource_metadata="([^"]+)"/.exec(challenge)?.[1])
   }
@@ -110,7 +110,7 @@ export async function probe(server: string): Promise<Probe> {
       }
     }
   }
-  throw new SignInError('This server does not say how to sign in.')
+  throw new SignInError('no_sign_in_metadata')
 }
 
 /** One sign-in's redirect target on 127.0.0.1. */
@@ -136,8 +136,8 @@ class Callback {
   /** The same redirect, read by another device whose browser was sent to it (a phone, over the relay). */
   deliver(address: string): void {
     let url: URL
-    try { url = new URL(address) } catch { throw new SignInError('This is not the sign-in address.') }
-    if (url.origin + url.pathname !== this.redirectUri) throw new SignInError('This is not the sign-in address.')
+    try { url = new URL(address) } catch { throw new SignInError('not_redirect') }
+    if (url.origin + url.pathname !== this.redirectUri) throw new SignInError('not_redirect')
     if (this.result) return
     this.result = Object.fromEntries(url.searchParams)
     this.done()
@@ -154,7 +154,7 @@ async function listen(): Promise<Callback> {
     })
     if (bound !== null) return new Callback(server, bound)
   }
-  throw new SignInError('Could not open a local sign-in address.')
+  throw new SignInError('no_local_address')
 }
 
 export function pkce(): { verifier: string, challenge: string } {
@@ -166,14 +166,14 @@ export function pkce(): { verifier: string, challenge: string } {
 async function register(vault: Store, meta: OAuthMeta, redirectUri: string): Promise<Client> {
   const known = vault.client(meta.issuer)
   if (known?.client_id && known.redirect_uri === redirectUri) return known
-  if (!meta.registration_endpoint) throw new SignInError('This service does not let a computer register itself.')
+  if (!meta.registration_endpoint) throw new SignInError('no_registration')
   const answer = await http(meta.registration_endpoint, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
     client_name: 'Harness', redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'],
     response_types: ['code'], token_endpoint_auth_method: 'none', application_type: 'native',
   }) })
   const data = jsonOf(answer.body)
   if ((answer.status !== 200 && answer.status !== 201) || typeof data?.client_id !== 'string') {
-    throw new SignInError('The service refused to register Harness on this computer.')
+    throw new SignInError('registration_refused')
   }
   const secret = typeof data.client_secret === 'string' ? data.client_secret : ''
   const client: Client = {
@@ -196,8 +196,9 @@ async function tokenRequest(client: Client, form: Record<string, string>): Promi
   const answer = await http(client.token_endpoint, { headers, body: new URLSearchParams(fields).toString() })
   const data = jsonOf(answer.body) ?? {}
   if (answer.status !== 200 || typeof data.access_token !== 'string') {
-    // The status as the code a log reads (renew.ts): never the service's own words, which a log would carry off.
-    throw Object.assign(new SignInError(data.error === 'invalid_grant' ? 'invalid_grant' : 'The service did not issue a token.'), { code: `HTTP_${answer.status}` })
+    // The status as the code a log reads (renew.ts): never the service's own words, which a log would carry off. A
+    // refused grant is told by its kind (#5378).
+    throw new SignInError(data.error === 'invalid_grant' ? 'grant_gone' : 'no_token', { code: `HTTP_${answer.status}` })
   }
   return data
 }
@@ -237,7 +238,7 @@ export class LocalSignIn implements SignIn {
   async prepare(): Promise<string | null> {
     this.meta = await probe(this.mcpUrl)
     if (this.meta.kind === 'open') return null
-    if (!this.meta.s256) throw new SignInError('This service does not support a secure sign-in from a computer.')
+    if (!this.meta.s256) throw new SignInError('no_pkce')
     this.callback = await listen()
     try { this.client = await register(this.vault, this.meta, this.callback.redirectUri) } catch (error) { this.callback.close(); throw error }
     const { verifier, challenge } = pkce()
@@ -257,7 +258,7 @@ export class LocalSignIn implements SignIn {
    * and exchanges the code with the PKCE verifier, which never leaves this computer.
    */
   deliver(url: string): void {
-    if (!this.callback) throw new SignInError('This sign-in needs no address.')
+    if (!this.callback) throw new SignInError('no_redirect_needed')
     this.callback.deliver(url)
   }
 
@@ -269,16 +270,16 @@ export class LocalSignIn implements SignIn {
     try {
       const deadline = Date.now() + SIGN_IN_MS
       while (!callback.result) {
-        if (Date.now() > deadline || cancelled()) throw new SignInError('The sign-in was not finished in time.')
+        if (Date.now() > deadline || cancelled()) throw new SignInError('sign_in_late')
         await Promise.race([callback.finished, new Promise(resolve => setTimeout(resolve, 250))])
       }
     } finally { callback.close() }
     const result = callback.result
     const state = Buffer.from(result.state ?? '')
     if (state.length !== Buffer.byteLength(this.state) || !timingSafeEqual(state, Buffer.from(this.state))) {
-      throw new SignInError('The sign-in could not be confirmed. Try again.')
+      throw new SignInError('sign_in_unconfirmed')
     }
-    if (!result.code) throw new SignInError(result.error === 'access_denied' ? 'The sign-in was cancelled.' : 'The service did not complete the sign-in.')
+    if (!result.code) throw new SignInError(result.error === 'access_denied' ? 'sign_in_cancelled' : 'sign_in_incomplete')
     const form: Record<string, string> = { grant_type: 'authorization_code', code: result.code, redirect_uri: callback.redirectUri, code_verifier: this.verifier }
     if (this.meta.resource) form.resource = this.meta.resource
     return tokenFrom(await tokenRequest(this.client!, form), this.mcpUrl, this.meta.issuer)
@@ -289,12 +290,12 @@ export class LocalSignIn implements SignIn {
 export async function refresh(vault: Store, token: Token): Promise<Token> {
   const client = vault.client(token.issuer ?? '')
   // A code of its own, so the log tells this computer's want of a client or a refresh token from the service's refusal.
-  if (!client || !token.refresh_token || !token.mcp_entry) throw Object.assign(new SignInError('invalid_grant'), { code: 'NO_CLIENT_OR_REFRESH_TOKEN' })
+  if (!client || !token.refresh_token || !token.mcp_entry) throw new SignInError('grant_gone', { code: 'NO_CLIENT_OR_REFRESH_TOKEN' })
   const mcpUrl = token.mcp_entry.url
   const form: Record<string, string> = { grant_type: 'refresh_token', refresh_token: token.refresh_token, resource: mcpUrl }
   let data: Record<string, unknown>
   try { data = await tokenRequest(client, form) } catch (error) {
-    if ((error as Error).message === 'invalid_grant') throw error
+    if (error instanceof ConnectorError && error.kind === 'grant_gone') throw error
     // A service may reject the resource parameter on refresh; ask once more without it.
     delete form.resource
     data = await tokenRequest(client, form)
