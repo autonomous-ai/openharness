@@ -329,10 +329,10 @@ follow a dependent viewer's owner.
 ## Notifications
 
 Harness has no menu-bar or tray icon of its own: the Harness Device app's is the
-one (#5341). On macOS, Window → Notifications… opens the list below, with no
-shortcut; the title bar has no bell. On Windows and Linux the in-window menu's
-View → Notifications… opens it too: Windows' ☰ has no Window section, and its
-caption no bell.
+one (#5341). View → Notifications… opens the list below on every system, with
+no shortcut: in the Mac's menu bar, whose title bar has no bell, and in the
+in-window menu on Windows and Linux (Windows' ☰ has no Window menu, and its
+caption no bell).
 
 On Linux and the web, a small bell sits in the top row between the search icon
 and the Harness Store button. Reserve four bar cells in Flutter; counts
@@ -550,7 +550,7 @@ References: [Zsh prompt parameters](https://zsh.sourceforge.io/Doc/Release/Param
 Pane headers keep task identity, model selection and an always-visible close action. The top bar
 contains tabs, New Tab, a plain search icon, and the Harness Store button. Linux
 and browser bars also retain the notification bell. Leave an 8-point control gap
-before Store; on macOS, Window → Notifications… opens the notifications list.
+before Store; on macOS, View → Notifications… opens the notifications list.
 Search opens the existing unified picker; Store opens the existing Store tab.
 The Store restores its earlier rounded pill, colorful polymath mark, and quiet
 tinted fill. Its label is `Harness Store`, without brackets. Keep the full name

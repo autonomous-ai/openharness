@@ -377,9 +377,9 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  // Window → Notifications… is the Mac's way into the inbox, now that the
+  // View → Notifications… is the Mac's way into the inbox, now that the
   // Desktop has no menu-bar icon (#5341).
-  testWidgets('Window → Notifications… opens the inbox, and the toolbar '
+  testWidgets('View → Notifications… opens the inbox, and the toolbar '
       'carries no menu-bar rows', (tester) async {
     final app = _App();
     addTearDown(app.dispose);

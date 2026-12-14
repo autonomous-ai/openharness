@@ -448,6 +448,10 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
     if let view = main.item(withTitle: "View")?.submenu {
       view.addItem(.separator())
+      // The way into the inbox: Harness has no menu-bar icon of its own, the Harness Device app's is the one
+      // (#5341), and the Mac's title bar has no bell. No shortcut. Where the in-window menu on Windows and Linux
+      // has it too, View (Windows' ☰ has no Window menu).
+      add(view, "Notifications…", "", "notificationInbox")
       add(view, "Harnesses Needing Input…", "i", "notifications", [.command, .shift])
       add(view, "Machines", "m", "machineList")
       add(view, "Models", "i", "models")
@@ -459,12 +463,6 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
       // Messages, titled by whether it is open.
       tabActivityItem = add(view, "Show Tab Activity", "", "toggleTabActivity")
       updateTabActivityItem()
-    }
-    // The way into the inbox: Harness has no menu-bar icon of its own, the Harness Device app's is the one
-    // (#5341), and the Mac's title bar has no bell. No shortcut.
-    if let windowMenu = main.item(withTitle: "Window")?.submenu {
-      windowMenu.addItem(.separator())
-      add(windowMenu, "Notifications…", "", "notificationInbox")
     }
     installTerminalFindMenu(main)
   }

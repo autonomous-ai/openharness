@@ -824,9 +824,9 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
         },
       ),
       const AppMenuDivider(),
-      // The way into the notifications inbox, as the Mac's Window →
-      // Notifications… is: the Desktop has no tray icon of its own, and
-      // Windows' caption no bell (#5341). In View, which Windows' ☰ shows too.
+      // The way into the notifications inbox, View → Notifications… as on a
+      // Mac: the Desktop has no tray icon of its own, and Windows' caption no
+      // bell (#5341). View, since Windows' ☰ has no Window menu.
       _swarmRow(
         key: 'menu-bar-notification-inbox',
         icon: AppIcons.bell,

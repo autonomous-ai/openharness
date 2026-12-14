@@ -616,9 +616,9 @@ void main() {
     }
   });
 
-  // The way into the inbox on Windows and Linux, as Window → Notifications… is
-  // on a Mac: the Desktop has no tray icon of its own (#5341). View, which
-  // Windows' ☰ shows too; it has no Window section.
+  // The way into the inbox on Windows and Linux, View → Notifications… as on a
+  // Mac: the Desktop has no tray icon of its own (#5341). Windows' ☰ has no
+  // Window section.
   testWidgets('View opens the notifications inbox', (tester) async {
     await pumpBar(tester);
     await tap(tester, 'menu-bar-view');

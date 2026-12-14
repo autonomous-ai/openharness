@@ -24,16 +24,19 @@ void main() {
     expect(found, isEmpty);
   });
 
-  // The Mac's way into the inbox (the menu bar's View all, before #5341): in
-  // the Window menu, with no shortcut and no bell. The native titlebar checks
-  // cannot build today, so this reads the row from the source that adds it.
-  test('the Mac\'s Window menu offers Notifications…, with no shortcut', () {
+  // The way into the inbox (the menu bar's View all, before #5341): View →
+  // Notifications…, with no shortcut and no bell, as the in-window menu on
+  // Windows and Linux has it (Windows' ☰ has no Window menu). The native
+  // titlebar checks cannot build today, so this reads the Mac's row from the
+  // source that adds it.
+  test('the Mac\'s View menu offers Notifications…, with no shortcut', () {
     final titlebar = File('macos/Runner/SwarmTitlebar.swift')
         .readAsStringSync();
+    expect('"Notifications…"'.allMatches(titlebar), hasLength(1));
     expect(
       RegExp(
-        r'main\.item\(withTitle: "Window"\)\?\.submenu[^\n]*\n'
-        r'(?:[^\n]*\n){0,3}?[^\n]*add\(\w+, "Notifications…", "", "notificationInbox"\)',
+        r'main\.item\(withTitle: "View"\)\?\.submenu[^\n]*\n'
+        r'(?:[^\n]*\n){0,6}?[^\n]*add\(view, "Notifications…", "", "notificationInbox"\)',
       ).hasMatch(titlebar),
       isTrue,
     );
