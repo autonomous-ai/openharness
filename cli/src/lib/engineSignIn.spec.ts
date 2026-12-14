@@ -366,6 +366,27 @@ describe('Claude Code signed in from Chat UI', () => {
     expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: CODE_PAGE, codeUrl: CODE_PAGE })
   })
 
+  // The output is read after each chunk, and a chunk can end inside the page: it is read once a character after it has
+  // come, never cut short, so neither refused nor sent short (#5385).
+  const VISIT = 'If the browser didn\'t open, visit: '
+  it.each([
+    ['inside the host', 'https://clau'],
+    ['inside the path', 'https://claude.com/cai/oauth/auth'],
+    ['inside the query', 'https://claude.com/cai/oauth/authorize?code=true&redi'],
+  ])('a page split across two chunks %s is read whole', async (_, start) => {
+    const f = fakeLogin(null)
+    let now = 0
+    const signIns = signInsOf(() => f.login, vi.fn(), () => now)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(VISIT + start)
+    await tick()
+    f.child.stdout.write(`${CODE_PAGE.slice(start.length)}\nPaste code here if prompted > `)
+    await tick()
+    now = 5_000
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: CODE_PAGE, codeUrl: CODE_PAGE })
+    expect(f.child.kill).not.toHaveBeenCalled()
+  })
+
   it('an http page, or one that does not parse, is not Claude\'s (#5366)', () => {
     expect(signInPage('claude', 'http://claude.com/cai/oauth/authorize')).toBeNull()
     expect(signInPage('claude', 'http://platform.claude.com/oauth/authorize')).toBeNull()
