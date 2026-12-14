@@ -1515,15 +1515,19 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     } finally { vi.useRealTimers() }
   }
   const statusesOf = async (t: ReturnType<typeof setup>) => (await historyOf(t)).flatMap((m) => m.statuses)
+  /** When a message left in the outbox was sent: a minute before the clock the service reads, well within
+   *  LIMITS.expiry, so it is not ended EXPIRED before what the test is about. */
+  const sentLately = (now = Date.now()) => now - 60_000
 
   it('hands a message queued for another account\'s harness before routes were kept through its tab, never this account\'s relay', () => ticking(async (tick) => {
     // What B1 left: a message for Bob's harness in the outbox, no route kept, which went to this account's relay.
-    const message = { id: 'm0000old', tabId: THEIRS, text: 'left from before', at: 1, to: [{ machineId: 'mb', agentId: 'b0b00001', name: 'api' }],
+    const sent = sentLately()
+    const message = { id: 'm0000old', tabId: THEIRS, text: 'left from before', at: sent, to: [{ machineId: 'mb', agentId: 'b0b00001', name: 'api' }],
       from: { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'claude', machine: 'studio' } }
     // And one for a machine of another account no tab held here lists any more: not this account's, whatever it was.
     const gone = { ...message, id: 'm000gone', to: [{ machineId: 'm-gone', agentId: 'x', name: 'x' }] }
     const t = memberOfTheirs({ state: { history: [{ message, statuses: [{ messageId: 'm0000old', machineId: 'mb', agentId: 'b0b00001', state: 'queued',
-      reason: 'that machine is not paired with this one', at: 1 }] }, { message: gone, statuses: [] }], local: [],
+      reason: 'that machine is not paired with this one', at: sent }] }, { message: gone, statuses: [] }], local: [],
     outbox: [{ messageId: 'm0000old', machineId: 'mb', nextTryAt: 0, tries: 3 }, { messageId: 'm000gone', machineId: 'm-gone', nextTryAt: 0, tries: 3 }], noted: {}, notes: {} } })
     t.service.start()
     await t.settle()
@@ -1545,7 +1549,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
 
   it('fails a message queued before the size was measured, too large for a frame, rather than try it again for good', () => ticking(async (tick) => {
     const to = bobs(2, true).map((h) => ({ machineId: h.machineId, agentId: h.agentId, name: h.name }))
-    const message = { id: 'm000huge', tabId: THEIRS, text: '\u0001'.repeat(16_000), at: 1, to, from: { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'claude', machine: 'studio' } }
+    const message = { id: 'm000huge', tabId: THEIRS, text: '\u0001'.repeat(16_000), at: sentLately(), to, from: { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'claude', machine: 'studio' } }
     const t = memberOfTheirs({ bobs: 2, long: true, state: { history: [{ message, statuses: [] }], local: [], outbox: [{ messageId: 'm000huge', machineId: 'mb', nextTryAt: 0, tries: 0 }], noted: {}, notes: {} } })
     t.service.start()
     await t.settle()
@@ -2245,9 +2249,9 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     writeFileSync(join(stateDir, 'state.json'), JSON.stringify(state))
     return stateDir
   }
-  const queuedFor = (id: string, machineId: string, agentId: string, outbox: Record<string, unknown> = {}) => ({
-    history: [{ message: { id, tabId: THEIRS, text: 'from before', at: 1, to: [{ machineId, agentId, name: agentId }],
-      from: { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'claude', machine: 'studio' } }, statuses: [{ messageId: id, machineId, agentId, state: 'queued', at: 1 }] }],
+  const queuedFor = (id: string, machineId: string, agentId: string, outbox: Record<string, unknown> = {}, at = sentLately()) => ({
+    history: [{ message: { id, tabId: THEIRS, text: 'from before', at, to: [{ machineId, agentId, name: agentId }],
+      from: { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'claude', machine: 'studio' } }, statuses: [{ messageId: id, machineId, agentId, state: 'queued', at }] }],
     local: [], outbox: [{ messageId: id, machineId, nextTryAt: 0, tries: 0, ...outbox }], noted: {}, notes: {} })
 
   it('fails a message handed over to a harness since out of every shared tab NOT_IN_TAB after the hold, saying what is not known', () => ticking(async (tick, clock) => {
@@ -2302,7 +2306,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
   }))
 
   it('holding no shared tab, fails a message queued for another account\'s machine after the hold, never trying this account\'s relay for good', () => ticking(async (tick, clock) => {
-    const t = setup({ now: clock, stateDir: leftBehind('no-tabs', queuedFor('m000lost', 'm-bob', 'api')) })
+    const t = setup({ now: clock, stateDir: leftBehind('no-tabs', queuedFor('m000lost', 'm-bob', 'api', {}, sentLately(clock()))) })
     t.service.start()
     await t.settle()
     await tick()
