@@ -81,8 +81,13 @@ class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
     _startRedraw();
   }
 
+  /// Not while another page covers this one: a covered route is built offstage with its tickers
+  /// off, and a redraw there draws for nobody. Reading [TickerMode] makes the page depend on it,
+  /// so it redraws as it is uncovered.
   void _startRedraw() {
-    _redraw ??= Timer.periodic(_redrawEvery, (_) => setState(() {}));
+    _redraw ??= Timer.periodic(_redrawEvery, (_) {
+      if (TickerMode.valuesOf(context).enabled) setState(() {});
+    });
   }
 
   void _stopRedraw() {
