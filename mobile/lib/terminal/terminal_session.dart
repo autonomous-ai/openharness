@@ -1064,6 +1064,10 @@ class TerminalSession extends ChangeNotifier {
             : payload['reason']?.toString();
         streamId = null;
         linkMode = null;
+        // An arrival armed on a live stream ([armArrival]) waits for an open's answer, and none was
+        // sent: with the stream gone it is stale. Kept, the next open nobody asked for (the reopen
+        // after a lease close) took the terminal off whoever held it by then.
+        if (!takenOver) _arrival = false;
         _abortActiveUpload();
         notifyListeners();
         if (takenOver && takenOverBy?.kind == 'guest') {
