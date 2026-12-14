@@ -19703,8 +19703,8 @@ class AppNotifier extends ChangeNotifier {
     reorderPane(id, panes[to].id, reveal: true);
   }
 
-  /// ⌘← / ⌘→ in List: through the shown row's group as drawn (its viewers,
-  /// then the pane), then the rail, and back into the same group.
+  /// ⌘← / ⌘→ in List: through the shown row's group as drawn (the pane,
+  /// then its viewers), then the rail, and back into the same group.
   void _focusInListGroup(int delta) {
     final group = paneListGroup(panes, paneListSelected!);
     final edge = delta < 0 ? group.last : group.first;
