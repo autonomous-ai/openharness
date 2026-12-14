@@ -17,12 +17,12 @@ import { createBridge } from './bridge.js'
 import { CATALOG, services } from './catalog.js'
 import { addApiKey, addCustom, cards, customCode, disconnect, finish, Flows, signInFor } from './connect.js'
 import * as gateway from './gateway.js'
-import { LocalSignIn, probe } from './oauth.js'
+import { LocalSignIn, probe, type SignIn } from './oauth.js'
 import { forgetPage, PAGE_BUILD, PageServer, rememberPage, runningPage } from './page.js'
 import { keepAlive, KEEP_ALIVE_S, refresh } from './renew.js'
 import { call, OFFICIAL_HOSTS } from './call.js'
 import { connectionsCommand } from './command.js'
-import { readPrivate, Store, writePrivate, type Token } from './store.js'
+import { ConnectorError, readPrivate, Store, writePrivate, type Token } from './store.js'
 import { ICONS } from './generated/icons.js'
 
 let home: string
@@ -98,6 +98,63 @@ describe('signing in from this computer (MCP OAuth)', () => {
     await vi.waitFor(() => expect(flows.get(flow).state).toBe('connected'))
     expect(vault.token('linear')).toMatchObject({ source: 'dcr', mcp_entry: { headers: { Authorization: 'Bearer access-1' } } })
     expect(() => flows.deliver(flow, caught)).toThrow('ended')
+  })
+})
+
+describe('a sign-in whose save throws (#5402)', () => {
+  /** A sign-in the service has already finished: its token is ready at once. */
+  const finished = (): SignIn => ({ prepare: async () => 'https://service.example/authorize', wait: async () => ({ access_token: 'tok-5402' }) })
+  const savesThrow = (error: Error) => { vault.save = () => { throw error } }
+  const PATH_ERROR = Object.assign(new Error(`EACCES: permission denied, open '${'/private/secret-5402/tokens.json'}'`), { code: 'EACCES' })
+
+  async function ends(saveError: Error): Promise<{ state: string, error: string, said: string[], unhandled: unknown[] }> {
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      savesThrow(saveError)
+      const flows = new Flows(vault, env)
+      const { flow } = await flows.start('linear', finished())
+      await vi.waitFor(() => expect(flows.get(flow).state).not.toBe('pending'))
+      // Node reports an unhandled rejection after the microtasks drain: let two turns pass.
+      for (let n = 0; n < 2; n++) await new Promise(resolve => setImmediate(resolve))
+      expect(flows.pending).toBe(false)
+      return { ...flows.get(flow), said: warn.mock.calls.map(([line]) => String(line)), unhandled }
+    } finally { warn.mockRestore(); process.off('unhandledRejection', onUnhandled) }
+  }
+
+  it('ends failed with the fixed line, logged by its code alone, with no unhandled rejection', async () => {
+    const ended = await ends(PATH_ERROR)
+    expect(ended).toMatchObject({ state: 'failed', error: 'The sign-in did not finish. Try again.' })
+    expect(ended.said).toEqual(['[connections] a sign-in could not be saved: EACCES'])
+    expect(ended.said.join('\n')).not.toContain('secret-5402')
+    expect(ended.said.join('\n')).not.toContain('permission denied')
+    expect(ended.unhandled).toEqual([])
+  })
+
+  it('ends failed with a ConnectorError\'s own line', async () => {
+    const ended = await ends(new ConnectorError('The connections folder is locked. Try again.'))
+    expect(ended).toMatchObject({ state: 'failed', error: 'The connections folder is locked. Try again.' })
+    expect(ended.said).toEqual(['[connections] a sign-in could not be saved: ConnectorError'])
+    expect(ended.unhandled).toEqual([])
+  })
+
+  it('lets the page close after 15 quiet minutes', async () => {
+    const page = new PageServer(vault, env)
+    await page.listen()
+    closers.push(() => page.close())
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] })
+    try {
+      savesThrow(PATH_ERROR)
+      await page.flows.start('linear', finished())
+      let closed = false
+      void page.serveUntilIdle().then(() => { closed = true })
+      await vi.advanceTimersByTimeAsync(15 * 60_000 + 2_000)
+      expect(page.server.listening).toBe(false)
+      expect(closed).toBe(true)
+    } finally { vi.useRealTimers(); warn.mockRestore() }
   })
 })
 
