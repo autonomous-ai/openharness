@@ -284,6 +284,39 @@ void main() {
     });
   });
 
+  test('a report stuck on a failure starts no early batch for new names', () {
+    fakeAsync((async) {
+      // Offline: a failure that asks for no wait keeps the report.
+      final backend = _Backend()
+        ..answers.addAll(List.filled(10, StateError('offline')));
+      final usage = _signIn(backend);
+      async.flushMicrotasks();
+      usage.health(ProductHealthMeasure.rssUnder256m);
+      async.elapse(_batchDelay);
+      expect(backend.asked, (2, 1));
+      final stuck = backend.reports.single['id'];
+      // 40 new names, past a full report.
+      for (final m
+          in _plain
+              .where(
+                (m) => !const [
+                  ProductHealthMeasure.rssUnder256m,
+                  ProductHealthMeasure.reportFailed,
+                  ProductHealthMeasure.reportFailureOther,
+                ].contains(m),
+              )
+              .take(40)) {
+        usage.health(m);
+      }
+      async.elapse(const Duration(minutes: 14, seconds: 59));
+      expect(backend.asked, (2, 1));
+      async.elapse(const Duration(seconds: 1));
+      expect(backend.asked, (3, 2));
+      expect(backend.reports.last['id'], stuck);
+      usage.dispose();
+    });
+  });
+
   test('counters the proxy cannot carry yet start no early batch', () {
     fakeAsync((async) {
       final backend = _Backend();
