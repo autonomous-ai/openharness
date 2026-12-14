@@ -32,6 +32,10 @@ const CODE_REDIRECT = 'redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2F
 const CODE_PAGE = `https://claude.com/cai/oauth/authorize?code=true&client_id=${CLAUDE_CLIENT}&response_type=code&${CODE_REDIRECT}`
   + '&scope=org%3Acreate_api_key+user%3Aprofile+user%3Ainference+user%3Asessions%3Aclaude_code+user%3Amcp_servers+user%3Afile_upload'
   + '&code_challenge=abc&code_challenge_method=S256&state=s'
+// Claude Code 2.1.6 and older print claude.ai's or console.anthropic.com's page, for the same client, returning to
+// console.anthropic.com's code page (#5411).
+const OLD_REDIRECT = 'redirect_uri=https%3A%2F%2Fconsole.anthropic.com%2Foauth%2Fcode%2Fcallback'
+const OLD_PAGE = CODE_PAGE.replace('https://claude.com/cai/', 'https://claude.ai/').replace(CODE_REDIRECT, OLD_REDIRECT)
 const localPageAt = (host: string) => CODE_PAGE.replace(CODE_REDIRECT, `redirect_uri=${encodeURIComponent(`http://${host}/callback`)}`)
 const LOCAL_PAGE = localPageAt('localhost:57823')
 const OUTPUT = `Opening browser to sign in…\nIf the browser didn't open, visit: ${CODE_PAGE}\nPaste code here if prompted > `
@@ -334,7 +338,7 @@ describe('Claude Code signed in from Chat UI', () => {
     ['host', 'https://claude.com:8443/cai/oauth/authorize'],
     ['host', 'https://www.claude.ai/oauth/authorize'],
     ['path', 'https://claude.com/cai/login'],
-    ['host', 'https://claude.ai/'],
+    ['path', 'https://claude.ai/'],
     ['path', 'https://platform.claude.com/oauth/authorized-elsewhere'],
     // Node reads host claude.com here, but the phone's Dart reads userinfo `claude.com\` and host evil.example.
     ['form', 'https://claude.com\\@evil.example/oauth/authorize'],
@@ -346,9 +350,12 @@ describe('Claude Code signed in from Chat UI', () => {
     ['host', 'https://claude%2Ecom/oauth/authorize'],
     // http: refused at once, never left starting until the sign-in's time is up.
     ['scheme', 'http://claude.com/cai/oauth/authorize'],
-    // #5411: no Claude Code from 2.1.340 to 2.1.347 prints claude.ai's or console.anthropic.com's page.
-    ['host', CODE_PAGE.replace('https://claude.com/cai/', 'https://claude.ai/')],
-    ['host', CODE_PAGE.replace('https://claude.com/cai/', 'https://console.anthropic.com/')],
+    // #5411: Claude Code 2.1.6's page, for another client or returning elsewhere than console.anthropic.com's code page.
+    ['client', OLD_PAGE.replace(CLAUDE_CLIENT, '00000000-0000-4000-8000-000000000000')],
+    ['client', OLD_PAGE.replace('https://claude.ai/', 'https://console.anthropic.com/').replace(CLAUDE_CLIENT, '00000000-0000-4000-8000-000000000000')],
+    ['redirect', OLD_PAGE.replace(OLD_REDIRECT, `redirect_uri=${encodeURIComponent('https://console.anthropic.com/oauth/other')}`)],
+    ['redirect', OLD_PAGE.replace(OLD_REDIRECT, `redirect_uri=${encodeURIComponent('https://console.anthropic.com.evil.example/oauth/code/callback')}`)],
+    ['redirect', OLD_PAGE.replace('https://claude.ai/', 'https://console.anthropic.com/').replace(OLD_REDIRECT, `redirect_uri=${encodeURIComponent('https://evil.example/oauth/code/callback')}`)],
     // #5411: a fragment is read by no login, and the phone's reader may take it otherwise.
     ['fragment', `${CODE_PAGE}#client_id=00000000-0000-4000-8000-000000000000`],
     ['fragment', `${CODE_PAGE}#`],
@@ -528,10 +535,12 @@ describe('Claude Code signed in from Chat UI', () => {
   })
 
   // Claude Code 2.1.340, 2.1.341, 2.1.345, 2.1.346 and 2.1.347 print claude.com's page for a subscription and
-  // platform.claude.com's for a Console account, and no other.
+  // platform.claude.com's for a Console account; 2.1.6 and older claude.ai's or console.anthropic.com's (#5411).
   it.each([
     CODE_PAGE,
     CODE_PAGE.replace('https://claude.com/cai/', 'https://platform.claude.com/'),
+    OLD_PAGE,
+    OLD_PAGE.replace('https://claude.ai/', 'https://console.anthropic.com/'),
   ])('Claude\'s own page passes: %s', async (page) => {
     expect(signInPage('claude', page, 'printed')).toEqual({ page })
     const f = fakeLogin(null)
@@ -664,7 +673,10 @@ describe("each engine's own login", () => {
     expect(SIGN_IN_PINS).toEqual({
       claude: {
         client: '9d1c250a-e61b-44d9-88ed-5944d1962f5e',
-        returns: { printed: { url: 'https://platform.claude.com/oauth/code/callback' }, browser: { path: '/callback' } },
+        returns: {
+          printed: { urls: ['https://platform.claude.com/oauth/code/callback', 'https://console.anthropic.com/oauth/code/callback'] },
+          browser: { path: '/callback' },
+        },
       },
       codex: { client: 'app_EMoamEEZ73f0CkXaXp7hrann', returns: { printed: { path: '/auth/callback', ports: [1455, 1457] } } },
     })
