@@ -7,7 +7,7 @@ import type { QuotaStop } from '../quotaStop.js'
  *
  * Sources, never a real account's quota:
  * - #5343's case table (`row` names its row) and the Claude Code docs it cites: code.claude.com/docs/en/errors
- *   ("Usage limits": the session, weekly and model limits, the monthly spend limits, the team's shared budget, the
+ *   ("Usage limits": the session, weekly and model limits, the monthly and other spend limits, the team's shared budget, the
  *   unanswered usage-credits prompt) and docs/en/interactive-mode ("Keep working briefly past a usage limit").
  * - #5324's real capture: engines/claude/__fixtures__/usage-limit-menu-2.1.346-80x24.txt.
  * - Claude Code 2.1.346's own strings (`You've hit your limit`, `You've hit your fast limit`,
@@ -59,6 +59,7 @@ export const ADDED_ROWS = [
   'Claude requires usage credits',
   'Claude model limit reached',
   'Claude monthly limit',
+  'Claude spend limit',
   'Claude team budget',
   'Codex workspace out of credits',
   'Codex spend cap',
@@ -120,16 +121,17 @@ export const QUOTA_CASES: readonly QuotaCase[] = [
   claude(NOT_A_STOP, 'Context limit reached · /compact or /clear to continue', null),
   // The line under the prompt while Claude Code waits for the reset (docs/en/interactive-mode): the stop before it rang.
   claude(NOT_A_STOP, 'Usage limit reached · limit resets 3:45pm', null),
-  // The docs' "You've hit your monthly spend limit", each form it shows.
+  // The docs' "You've hit your monthly spend limit", each form it shows. The line says "monthly" only when the text
+  // does: a limit that names no month is a spend limit.
   claude('Claude monthly limit', "You've hit your monthly spend limit · raise it at https://claude.ai/settings/usage?from=cc_cli_limit_message",
     { kind: 'monthly' }, 'Monthly limit reached'),
-  claude('Claude monthly limit', "You've hit your individual spend limit · ask your admin for a higher limit",
-    { kind: 'monthly' }, 'Monthly limit reached'),
+  claude('Claude spend limit', "You've hit your individual spend limit · ask your admin for a higher limit",
+    { kind: 'spend-limit' }, 'Spend limit reached'),
   claude('Claude monthly limit', "You've hit your org's monthly spend limit · visit https://claude.ai/admin-settings/usage to raise it",
     { kind: 'monthly' }, 'Monthly limit reached'),
   claude('Claude monthly limit', "You've hit your channel's monthly spend limit · an org owner or channel manager can raise it in the channel's Claude settings",
     { kind: 'monthly' }, 'Monthly limit reached'),
-  claude('Claude monthly limit', "You've hit your individual usage limit", { kind: 'monthly' }, 'Monthly limit reached'),
+  claude('Claude spend limit', "You've hit your individual usage limit", { kind: 'spend-limit' }, 'Spend limit reached'),
   claude('Claude team budget', "You've hit your team's shared budget · ask your admin to raise it at https://claude.ai/admin-settings/usage",
     { kind: 'team' }, 'Team budget reached'),
 

@@ -32,6 +32,7 @@ describe('quotaStop', () => {
     const resets = 1797237900000
     expect(quotaLine({ kind: 'spend', resets }, AT_A, h24)).toBe('Spend cap reached · Resets 15:45')
     expect(quotaLine({ kind: 'monthly', resets }, AT_A, h24)).toBe('Monthly limit reached · Resets 15:45')
+    expect(quotaLine({ kind: 'spend-limit', resets }, AT_A, h24)).toBe('Spend limit reached · Resets 15:45')
     expect(quotaLine({ kind: 'team', resets }, AT_A, h24)).toBe('Team budget reached · Resets 15:45')
     expect(quotaLine({ kind: 'credits', resets }, AT_A, h24)).toBe('Out of credits')
     // A model stop that lost its name still says what stopped it.
@@ -74,6 +75,18 @@ describe('quotaStop', () => {
       .toEqual({ kind: 'monthly', resets: 1797237900000 })
     expect(quotaStop('Fable 5 limit reached · resets 3:45pm', AT_A, at7))
       .toEqual({ kind: 'model', limit: 'Fable 5', resets: 1797237900000 })
+  })
+
+  it("an org's or a channel's limit is monthly only when the text says so", () => {
+    // Built from the docs' forms with the month taken out, not copied from an account's text.
+    for (const owner of ["org's", "channel's", 'org’s']) {
+      for (const what of ['spend', 'usage']) {
+        expect(quotaStop(`You've hit your ${owner} ${what} limit`, AT_A, at7), owner + what).toEqual({ kind: 'spend-limit' })
+        expect(quotaStop(`You've hit your ${owner} monthly ${what} limit`, AT_A, at7), owner + what).toEqual({ kind: 'monthly' })
+      }
+    }
+    expect(quotaStop("You've hit your individual monthly spend limit", AT_A, at7)).toEqual({ kind: 'monthly' })
+    expect(quotaStop("You've hit your monthly usage limit", AT_A, at7)).toEqual({ kind: 'monthly' })
   })
 
   it('no reset it cannot trust', () => {
