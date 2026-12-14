@@ -397,7 +397,6 @@ private extension SwarmTabButton {
 
   func checkHoverStyleAndTooltips() throws {
     frame = NSRect(x: 0, y: 0, width: 160, height: 40)
-    contentCenterY = 20
     name = "office"
     displayLabel = "office"
     layoutSubtreeIfNeeded()
@@ -467,7 +466,6 @@ private extension SwarmTabButton {
   func checkHoverClose() throws {
     // Room for the name beside 20pt targets 8pt apart (they were 16pt and 3pt apart, in 240pt).
     frame = NSRect(x: 0, y: 0, width: 260, height: 40)
-    contentCenterY = 20
     name = "1: Release planning"
     displayLabel = name
     activity = HarnessNativeActivity(["mark": "⠋", "label": "Working", "color": Int64(0xff64d2ff)])
@@ -480,8 +478,8 @@ private extension SwarmTabButton {
       timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
     mouseEntered(with: hover)
     try checkTitlebar(!closeButton.isHidden && closeButton.frame.minX > title.maxX &&
-      closeButton.frame.size == NSSize(width: 20, height: 32) && closeButton.frame.maxX == bounds.maxX - 8,
-      "A hovered tab exposes a separate 20x32pt close target at its right inset")
+      closeButton.frame.size == NSSize(width: 28, height: 28) && closeButton.frame.maxX == bounds.maxX - 11,
+      "A hovered tab exposes a separate 28pt close target, the shoulder and one gap in from its right edge")
     try checkTitlebar(accessibilityChildren()?.count == 2 && closeButton.accessibilityLabel() == "Close 1: Release planning",
       "The hover close button has the exact custom title as its accessible purpose")
     let closeBitmap = closeButton.renderedBitmap()
@@ -493,8 +491,9 @@ private extension SwarmTabButton {
     }
     let inkWidth = (closeInk.map(\.x).max() ?? 0) - (closeInk.map(\.x).min() ?? 0) + 1
     let inkHeight = (closeInk.map(\.y).max() ?? 0) - (closeInk.map(\.y).min() ?? 0) + 1
-    try checkTitlebar(!closeInk.isEmpty && inkWidth <= 7 && inkHeight <= 7,
-      "The tab close paints the pane's 7pt cross inside its target")
+    // The title's 13pt regular × measures 8.8pt across (#1453), 9 pixels here.
+    try checkTitlebar(!closeInk.isEmpty && inkWidth <= 9 && inkHeight <= 9,
+      "The tab close paints the title-sized 9pt cross inside its target")
     closeButton.performClick(nil)
     try checkTitlebar(events == ["close"], "Clicking the close control closes once without selecting the tab")
     let hoveredBitmap = renderedBitmap()
@@ -640,7 +639,9 @@ private extension SwarmTabButton {
       revealed.maxX + trailingSpace <= closeButton.frame.minX + 0.01,
       "Revealed, the title moves only left, and only as far as × needs")
     try checkTitlebar(selectButton.frame == bounds, "Selection and drag retain the whole tab target beneath its accessory")
-    try checkTitlebar(subviews.count == 2 && closeButton.frame.maxX == bounds.maxX - 8,
+    // × keeps one gap below, above and to the body's straight side, the shoulder in (#1453): 11pt in a 40pt tab.
+    try checkTitlebar(subviews.count == 2 &&
+      closeButton.frame.maxX == bounds.maxX - SwarmTabGeometry.shoulder - closeButton.frame.minY,
       "The close action alone stays inset inside the tab's curved body")
   }
 
@@ -650,7 +651,6 @@ private extension SwarmTabButton {
   /// waiting message (owner, 2026-10-12). Its menu keeps Show Agent Messages.
   func checkAgentMessages() throws {
     frame = NSRect(x: 0, y: 0, width: 240, height: 40)
-    contentCenterY = 20
     name = "app"
     displayLabel = "app"
     activity = nil
@@ -706,7 +706,6 @@ private extension SwarmTabButton {
   /// find tabs by it) and says it is shared in its help.
   func checkSharedTab() throws {
     frame = NSRect(x: 0, y: 0, width: 240, height: 40)
-    contentCenterY = 20
     name = "app"
     displayLabel = "app"
     activity = nil
@@ -805,7 +804,6 @@ private extension SwarmTabButton {
   /// rest, and still 16pt of it when hovered.
   func checkMinimumWidth() throws {
     frame = NSRect(x: 0, y: 0, width: SwarmTabButton.minimumLayoutWidth, height: 40)
-    contentCenterY = 20
     name = "website"
     displayLabel = "website"
     activity = HarnessNativeActivity(["mark": "⠋", "label": "Working", "working": true, "color": Int64(0xff64d2ff)])
@@ -2410,9 +2408,10 @@ private extension SwarmTitlebar {
     try checkTitlebar(main.defersToInput(event("m", 46, .command)) &&
       !main.performKeyEquivalent(with: event("m", 46, .command)),
       "Command-M reaches Machines exactly once instead of invoking a native window action")
-    try checkTitlebar(main.defersToInput(event("s", 1, .command)) &&
-      !main.performKeyEquivalent(with: event("s", 1, .command)),
-      "Command-S reaches Store exactly once")
+    // Store is Control-Command-S since #1464.
+    try checkTitlebar(main.defersToInput(event("s", 1, [.command, .control])) &&
+      !main.performKeyEquivalent(with: event("s", 1, [.command, .control])),
+      "Control-Command-S reaches Store exactly once")
     try checkTitlebar(!main.defersToInput(event("u", 32, .command)), "Command-U has no default workspace action")
     try checkTitlebar(!main.defersToInput(event("y", 16, .command)), "Command-Y has no default workspace action")
     flutterKeyContext = "picker"
@@ -2532,7 +2531,9 @@ private extension SwarmTitlebar {
     try checkTitlebar(strip.statusBar.superview === window.contentView && !strip.statusBar.isHidden &&
       strip.statusBar.frame.width == window.contentView!.bounds.width &&
       strip.statusBar.frame.minY == window.contentView!.bounds.minY &&
-      strip.statusBar.frame.height == strip.preferredStatusBarHeight,
+      // AppKit lays the footer out on the screen's pixels: 37.5pt is 38 on a 1x display.
+      strip.statusBar.frame.height == window.contentView!.backingAlignedRect(
+        NSRect(x: 0, y: 0, width: 1, height: strip.preferredStatusBarHeight), options: .alignAllEdgesNearest).height,
       "The native footer spans the content bottom without adding another titlebar row")
     try checkTitlebar(strip.statusBar.isAccessibilityElement() &&
       strip.statusBar.accessibilityParent() as? NSView === strip &&
@@ -2767,7 +2768,9 @@ private extension SwarmTitlebar {
     try checkTitlebar(!validateMenuItem(back) && validateMenuItem(forward), "Back and Forward have independent navigation availability")
     try checkTitlebar(validateMenuItem(recent), "Recent navigation is available in the shell")
     actionsEnabled = false
-    try checkTitlebar(!validateMenuItem(recent) && !validateMenuItem(commands) && !validateMenuItem(settings), "History, commands and Settings cannot act behind a modal")
+    // Settings stays reachable for the privacy opt-out before any workspace exists (#1362).
+    try checkTitlebar(!validateMenuItem(recent) && !validateMenuItem(commands) && validateMenuItem(settings),
+      "History and commands cannot act behind a modal; Settings stays reachable")
     for item in agent.items where !item.isSeparatorItem {
       try checkTitlebar(!validateMenuItem(item), "Workspace commands cannot act behind a modal")
     }

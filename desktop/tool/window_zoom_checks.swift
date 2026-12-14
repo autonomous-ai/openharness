@@ -85,7 +85,7 @@ private extension SwarmTabStrip {
   func checkWindowGestures(_ window: WindowZoomCheckWindow) throws {
     let restoredFrame = window.frame
     for sequence in 0..<2 {
-      let point = convert(NSPoint(x: createButton.frame.minX - 12, y: bounds.midY), to: nil)
+      let point = convert(NSPoint(x: searchButton.frame.minX - 12, y: bounds.midY), to: nil)
       for count in 1...2 {
         let time = Double(sequence + 1) + Double(count) * NSEvent.doubleClickInterval / 4
         mouseDown(with: windowZoomMouseEvent(.leftMouseDown, count: count, point: point,
