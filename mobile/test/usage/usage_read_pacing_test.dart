@@ -90,6 +90,32 @@ void main() {
     });
   });
 
+  test('a clock set back an hour holds no read past the minute', () {
+    fakeAsync((async) {
+      final machines = _Machines();
+      var back = Duration.zero;
+      final usage = UsageController(
+        readMachine: machines.read,
+        machineIds: () => machines.listed,
+        now: () => async.getClock(epoch).now().subtract(back),
+      );
+      unawaited(usage.refresh());
+      async.elapse(const Duration(seconds: 10));
+      usage.turnEnded('m1');
+
+      back = const Duration(hours: 1);
+      async.elapse(const Duration(seconds: 50));
+      expect(machines.reads['m1'], 2, reason: 'the trailing read, at 1:00');
+
+      // Paced by the minute from there, not by the hour the clock lost.
+      async.elapse(const Duration(seconds: 10));
+      usage.turnEnded('m1');
+      async.elapse(const Duration(minutes: 1));
+      expect(machines.reads['m1'], 3);
+      usage.dispose();
+    });
+  });
+
   test('a machine not listed is not read', () {
     fakeAsync((async) {
       final machines = _Machines();
