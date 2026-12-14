@@ -210,9 +210,10 @@ void main() {
     expect(session.status, TerminalSessionStatus.closed);
   });
 
-  // A watcher sends no heartbeat, so the daemon closes its stream on the lease in front too (#5317):
-  // reopened on that close, a watched pane would open again every 30 s.
-  test('a watched stream its lease closed stays closed', () async {
+  // A watcher beats too (#5319), so its lease lapses only in a pocket; the reopen claims nothing,
+  // and its read-only answer opens nothing more.
+  test('a watched stream its lease closed opens again, politely, '
+      'once', () async {
     final session = await opened(
       intent: AttachIntent.automatic,
       heldBy: {'kind': 'desktop', 'name': 'Studio'},
@@ -221,9 +222,14 @@ void main() {
 
     await leaseRunsOut(session);
     await pumpEventQueue();
+    expect(conn.opens, 1);
+    expect(conn.frames.single.$2['takeover'], false);
 
-    expect(conn.opens, 0);
-    expect(session.status, TerminalSessionStatus.closed);
+    await answer(session, heldBy: {'kind': 'desktop', 'name': 'Studio'});
+    await pumpEventQueue();
+
+    expect(conn.opens, 1, reason: 'a read-only answer opens nothing more');
+    expect(session.watching, isTrue);
   });
 
   // Picking the agent again on a live stream sends no open, so it arms nothing a later one spends.
