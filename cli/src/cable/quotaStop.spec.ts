@@ -53,6 +53,14 @@ describe('quotaStop', () => {
       .toEqual({ kind: 'weekly', resets: AT_A + 8 * 3_600_000 })
   })
 
+  // Claude Code names a weekly reset by its month and day, with no year: one stopped in the year's last week resets in
+  // the next year.
+  it("a month and day this year's has passed is next year's", () => {
+    // 2026-12-28T08:00Z, Mon 15:00 at UTC+7: Jan 2 at 3pm there is 2027-01-02T08:00Z.
+    expect(quotaStop("You've hit your weekly limit · resets Jan 2 at 3pm", Date.UTC(2026, 11, 28, 8, 0), at7))
+      .toEqual({ kind: 'weekly', resets: Date.UTC(2027, 0, 2, 8, 0) })
+  })
+
   it('a zone with daylight saving lands on its own offset', () => {
     // 2026-03-29T00:30Z, a Sunday: Paris moves from +1 to +2 at 01:00Z, so 3pm there is 13:00Z.
     const now = Date.UTC(2026, 2, 29, 0, 30)
