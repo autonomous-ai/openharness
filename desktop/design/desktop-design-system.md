@@ -307,9 +307,10 @@ section's images, in the same pull request.
 
 ## Agent Browser
 
-An agent's own sandboxed Chrome (`lib/browser/`), in a tile of its own left of
-that agent's terminal (`PaneKind.browser`), where a viewer sits: 70% beside a
-lone terminal. It moves and closes with that terminal, and like every viewer it
+An agent's own sandboxed Chrome (`lib/browser/`), in a tile of its own
+(`PaneKind.browser`). In a grid it sits left of that agent's terminal, where a
+viewer sits: 70% beside a lone terminal. In List it sits right of the terminal
+at its screen's width ([List layout](#surface-families)). It moves and closes with that terminal, and like every viewer it
 is never in the saved layout or the desk.
 
 - **Browser button** (`BrowserButton`, `browser/browser_panel.dart`). The globe
@@ -352,12 +353,15 @@ is never in the saved layout or the desk.
   did not take, or took and still shows off 20 s later, goes back to off.
   Ready, the screen fills the panel:
   the bundled noVNC page in the native webview, which the person uses as the
-  agent does. It shows Chrome's window at 1:1, and the window follows the
-  panel: the panel asks the computer for its size when the screen opens and
-  300 ms after the panel last changed size (at most the Device setting's
-  screen). Only a window that is not the panel's size (one Chrome would not
-  make that narrow, too, or another Desktop's), or one the computer could not
-  size, is scaled to fit. While it sets up, four lines in 13, `Podman
+  agent does. The window follows the panel: the panel asks the
+  computer for its size when the screen opens and 300 ms after the panel last
+  changed size (at most the Device setting's screen). The window is never
+  narrower than 1024 pixels (`kBrowserWindowMinWidth`), or than the screen,
+  so a site never switches to its phone layout: in a narrower panel it keeps
+  the panel's shape at that width and is drawn scaled down to fit. From 1024
+  points up it is shown at 1:1; there, only a window that is not the panel's
+  size (another Desktop's), or one the computer could not size, is scaled to
+  fit. While it sets up, four lines in 13, `Podman
   installed`, `Starting Podman…`, `Building browser`, `Starting browser`, each
   after a mark as Import's steps have: ticked when done, a small spinner on the
   current one, an empty circle (and the line muted) for those to come.
@@ -591,7 +595,8 @@ arrows and hjkl move the cursor and wrap; the same key again steps it.
 **List layout** (`PaneListColumn`, `widgets/pane_list.dart`; gallery
 `pane-list`) — a tab in List draws its rows in a column on the left of the pane
 area and only the selected row's pane on its right, as a grid tile draws it,
-with the viewers it owns beside it in the 70/30 group. The column is one width,
+then the viewers it owns on the pane's right: list | agent | Browser | Finder.
+The column is one width,
 `kPaneListWidth` (280 points, Tab Activity's default), never resized, in its
 own pane frame: `AppPalette.windowBg`, the pane radius and rim.
 - One row per pane of the tab, in the tab's one order; a viewer another pane
@@ -623,10 +628,22 @@ own pane frame: `AppPalette.windowBg`, the pane radius and rim.
   swap); a drag from the name does nothing. The new order is the tab's, synced,
   and a grid card shows the panes in it. A row added or closed elsewhere
   mid-drag ends the drag, and nothing moves.
+- The viewers' widths. A Browser alone is as wide as its screen's shape at
+  the tile's height (1080x1920 when the computer does not say), at most 70% of
+  the right side. With a Finder beside it, the Browser keeps that shape where
+  there is room and the Finder takes the rest of the 70% block. A Finder alone
+  takes the 70% block. The pane and the viewers each keep at least the minimum
+  tile; a right side too narrow for both draws the 70% block shared evenly,
+  with no divider. A folded Finder keeps its own width, with no divider.
+- The divider between the pane and its viewers is the grid's
+  `PaneResizeHandle`, its tooltip `Drag to resize panes · Double-click to
+  reset`. A drag reflows the pane as it moves; the arrow keys move it while it
+  is focused; a double-click returns to the default width. The width is kept
+  per agent on this computer, never synced.
 - List shows from 2 rows: a one-row tab draws its pane full, as a grid does,
   and List comes back with a second pane. Zoom wins: the zoomed pane fills the
-  area and the column hides. Split and divider resizing are off in List, as
-  while zoomed.
+  area and the column hides. Split and the resize command are off in List, as
+  while zoomed; the one divider is the one between the pane and its viewers.
 - A hidden pane stays mounted, its session attached and its output read, laid
   out at the size it has when its row is selected, so a switch never resizes a
   terminal or reflows its program. The daemon is told only the shown pane is
