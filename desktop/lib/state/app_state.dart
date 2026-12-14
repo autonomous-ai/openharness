@@ -18798,8 +18798,13 @@ class AppNotifier extends ChangeNotifier {
       // Retry the dead stream in place so its output and view context remain
       // available until the next keyframe. Healthy panes stay focus-only. A
       // closed stream names no holder, and a guest may hold the terminal now
-      // (#5035): a pick asks politely, and only a person's take forces it.
-      await terminal.reopen(force: takeControl);
+      // (#5035): a pick asks politely, with no claim an unanswered open left
+      // up, and only a person's take forces it. A pane taken from this window
+      // names its taker, and the guard above spares a guest.
+      final polite =
+          !takeControl && terminal.status == TerminalSessionStatus.closed;
+      if (polite) terminal.takeover = false;
+      await terminal.reopen(force: !polite);
     } else {
       return false;
     }

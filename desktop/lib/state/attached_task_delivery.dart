@@ -235,10 +235,12 @@ Future<({TerminalSession? session, String? problem})?> _readySession(
     final pane = app.allPanes
         .where((pane) => identical(pane.session, session))
         .firstOrNull;
+    // A watcher whose stream died names a holder from before: the take waits
+    // for the reconnect to say who holds it now.
     if (!claimed &&
         pane != null &&
         !session.heldByGuest &&
-        (session.watching ||
+        (session.watching && session.streamId != null ||
             session.status == TerminalSessionStatus.takenOver)) {
       claimed = true;
       appLog.info('attach', 'taking control of $agentId to hand it its files');
