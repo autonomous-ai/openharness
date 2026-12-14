@@ -41,12 +41,14 @@
 import { randomBytes } from 'node:crypto'
 import type { TabFrame, TabKey, TabLink, TabRelay } from '../core/api.js'
 import { b64d, fingerprint, verify } from '../lib/e2ee/core.js'
+import { codeOf, lineOf, type KnownLines } from '../lib/knownLine.js'
 import { MessageError } from './model.js'
 import { NoticeStore } from './noticeStore.js'
 import type { QueuedRequest, RequestStore } from './requestStore.js'
 import { cleanName, encodeRoster, fitsRoster, keyChangeBytes, parseRoster, ROSTER_LIMITS, verifyRoster, type KeyChange, type Roster, type RosterHarness, type SignedRoster } from './roster.js'
 import type { ConsentStore } from './consentStore.js'
 import type { RosterStore } from './rosterStore.js'
+import { MOVE_LINES, SHARED_TAB_LINES, type SharedTabCode } from './sharedTabLines.js'
 import { composeCut, harnessRef, judge, peerKey, PUB, record, same, sameRoster, sharedTabIdOf, shareOf, signedOf, UNNAMED, wireHarness, type ShareView } from './sharedTabsRoster.js'
 import { fitsRequest, REQUEST_ID_LENGTH, type TabContext } from './tabDelivery.js'
 
@@ -152,17 +154,20 @@ const linkOf = (l: Link): TabLink => ({ sharedTabId: l.sharedTabId, machineId: l
 type Reply = { status: number; body: Record<string, unknown> }
 const unsupported = () => new MessageError('SHARED_TABS_UNSUPPORTED', 'Shared tabs need a newer Harness service; nothing was shared.')
 /** A route the backend does not have: a backend from before shared tabs answers every one of theirs 404 with Fastify's own
- *  body, no code of ours. A 404 with a code (`NOT_FOUND`, an invitation gone) is the route's answer, told as it said it.
+ *  body, no code of ours. A 404 with a code (`NOT_FOUND`, an invitation gone) is the route's answer, told by its code.
  *  Said as BACKEND_UNAVAILABLE, "try again in a moment" never came true until that backend was updated. */
 const missing = (reply: Reply): boolean => reply.status === 404 && typeof record(reply.body.error)?.code !== 'string'
-/** What a route answered, or the error it gave, as it said it. */
-const dataOf = (reply: Reply): Wire => {
+/** What a route answered, or the refusal it gave, told by its code in [lines]: the backend's message is another
+ *  program's words, never shown (#5366). A code the table does not hold keeps its code when it is one, and is told in
+ *  the general line. */
+const dataOf = (reply: Reply, lines: KnownLines<SharedTabCode> = SHARED_TAB_LINES): Wire => {
   const data = record(reply.body.data)
   if (reply.status === 200 && reply.body.success === true && data) return data
   if (missing(reply)) throw unsupported()
-  const error = record(reply.body.error)
-  throw typeof error?.code === 'string' ? new MessageError(error.code, String(error.message))
-    : new MessageError('BACKEND_UNAVAILABLE', 'Harness could not reach the backend. Try again in a moment.')
+  const code = record(reply.body.error)?.code
+  if (typeof code !== 'string') throw new MessageError('BACKEND_UNAVAILABLE', 'Harness could not reach the backend. Try again in a moment.')
+  throw Object.hasOwn(lines, code) ? new MessageError(code, lineOf(lines, code as SharedTabCode))
+    : new MessageError(codeOf(code, 'BACKEND_REFUSED'), lineOf(lines, 'BACKEND_REFUSED'))
 }
 /** The version the backend holds, when it refused a roster for not being newer; null for any other answer. */
 const staleAt = (reply: Reply): number | null => {
@@ -274,8 +279,8 @@ export class SharedTabs {
   private async myPub(): Promise<string> { return this.pub ??= await this.deps.key.publicKey() }
   private async owns(roster: Roster): Promise<boolean> { return roster.owner.machineId === (await this.self()).machineId }
 
-  private async call(method: string, path: string, body?: unknown): Promise<Wire> {
-    return dataOf(await this.deps.backend(method, path, body))
+  private async call(method: string, path: string, body?: unknown, lines?: KnownLines<SharedTabCode>): Promise<Wire> {
+    return dataOf(await this.deps.backend(method, path, body), lines)
   }
   /** The shares as the backend lists them; null when they cannot be read now. A backend without the route says so
    *  (SHARED_TABS_UNSUPPORTED) rather than "cannot be read now", which no wait would change. The list never answers 404
@@ -449,7 +454,7 @@ export class SharedTabs {
     }
     const from = held?.owner ?? null
     const keyChange = from && from.machineId !== me.machineId ? await this.askKeyChange(sharedTabId, from, pub) : undefined
-    await this.call('POST', `/api/agent-messages/shares/${sharedTabId}/move`, { machineId: me.machineId })
+    await this.call('POST', `/api/agent-messages/shares/${sharedTabId}/move`, { machineId: me.machineId }, MOVE_LINES)
     return this.serial(async () => {
       // The listing just read may hold a newer roster than this computer's (harnesses members added since it last heard
       // from the old computer): taken first, when it verifies under the pin, or the move would sign them out of the tab
@@ -671,7 +676,7 @@ export class SharedTabs {
   /**
    * Sign a roster and store it on the backend. A version only grows (the spec's "Authority"), across a stop and a share
    * again too: a put that is not newer than what the backend holds is refused with the version it holds
-   * (`STALE_ROSTER`), and signed once more, past it. A second refusal is told as the backend said it.
+   * (`STALE_ROSTER`), and signed once more, past it. A second refusal is told by its code.
    */
   private async put(tabId: string, roster: Roster): Promise<{ data: Wire; roster: Roster; signed: SignedRoster }> {
     const me = await this.self()
@@ -1455,7 +1460,9 @@ export class SharedTabs {
       if (!r || from.machineId !== held.roster.owner.machineId) return
       this.queue.delete(`${id}:${r.id}`)
       this.persist()
-      this.notice({ sharedTabId: id, kind: 'refused', error: String(frame.error).slice(0, 64), machineId: r.harness.machineId, agentId: r.harness.agentId })
+      // The owner's daemon names its refusal by a code; anything else is another program's words, noticed as a code
+      // alone (#5366).
+      this.notice({ sharedTabId: id, kind: 'refused', error: codeOf(frame.error, 'REFUSED'), machineId: r.harness.machineId, agentId: r.harness.agentId })
       this.timed()
     } else if (frame.kind === 'agent_messages') {
       this.answerFrame(id, from, frame)
