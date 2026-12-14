@@ -2064,9 +2064,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return now() - entry.message.at >= LIMITS.expiry && asks.older(machineId)
   }
 
-  /** What a message waiting on an older machine past LIMITS.expiry says: that machine must update for it to end. */
+  /** What a message waiting on an older machine past LIMITS.expiry says: that machine must update for it to end. Only
+   *  one of the account's own is the person's to update; another account's is its owner's (the leader, #5299 Q5). */
   function olderReason(machineId: string): string {
-    return `Waiting on ${machineCalled(machineId)}; its Harness is too old to end this message. Update it.`
+    const waiting = `Waiting on ${machineCalled(machineId)}; its Harness is too old to end this message.`
+    return directory.ownMachine(machineId) ? `${waiting} Update it.` : waiting
   }
 
   /** Another machine, as this machine's own words about a message waiting there name it: one of the account's by its
