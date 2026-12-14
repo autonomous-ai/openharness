@@ -224,6 +224,28 @@ class ProductMeasurement extends ChangeNotifier {
     setupChoiceReady = _loadSetupChoice();
   }
 
+  /// Counters wait this long after the first enters an empty queue, then go
+  /// in one batch: a settings read, then report after report. An idle app
+  /// asked every minute (#5293's census: 1,437 settings reads and reports a day).
+  static const batchDelay = Duration(minutes: 15);
+
+  /// Reports one batch sends, both channels together; the rest waits.
+  static const maxReportsPerBatch = 8;
+
+  /// The server's limit of counters per report. A channel with more waiting
+  /// sends its batch at once, as does a counter at [earlyFlushCount], half
+  /// of its 1000 cap, so a batch never loses counts to the cap.
+  static const reportCounterLimit = 32;
+  static const earlyFlushCount = 500;
+
+  /// The waits after settings that failed to load, the last repeated.
+  static const settingsRetryDelays = [
+    Duration(minutes: 1),
+    Duration(minutes: 2),
+    Duration(minutes: 5),
+    Duration(minutes: 15),
+  ];
+
   final String surface;
   ProductUsageContext? context;
   bool get healthEnabled => surface == 'desktop' && context != null;
@@ -272,8 +294,10 @@ class ProductMeasurement extends ChangeNotifier {
   int _revision = -1, _accountEpoch = 0, _guestEpoch = 0;
   ProductChoiceRequest? _readChoice;
   ProductReportRequest? _sendAccount;
-  Timer? _timer;
-  DateTime? _lastAttempt;
+  Timer? _timer, _expiry;
+  // Settings reads that failed in a row, and whether one answered since sign-in ([_schedule]).
+  int _settingsFailures = 0;
+  bool _settingsAnswered = false;
   // A channel refused as busy or failing waits until here; [_backoffs] counts
   // those refusals in a row ([_backOff]).
   final _heldUntil = <String, DateTime>{};
@@ -378,15 +402,27 @@ class ProductMeasurement extends ChangeNotifier {
     _account = scope;
     _enabled = null;
     _revision = -1;
+    _settingsFailures = 0;
+    _settingsAnswered = false;
     _readChoice = choice;
     _sendAccount = send;
     _clear('ui');
-    if (scope != null && automatic) unawaited(flush());
+    _timer?.cancel();
+    _timer = null;
+    if (scope != null && automatic) {
+      // A batch still open belongs to the account before and reads nothing
+      // for this one, and nothing reads settings on a clock: read after it.
+      final open = _flushing;
+      unawaited(open == null ? flush() : open.whenComplete(flush));
+    }
     _schedule();
   }
 
   /// A saved switch applies immediately in this app, even while a report is in flight.
   void savedChoice(Map<String, dynamic> value, {bool explicit = false}) {
+    // The server answered: a batch held by failed reads may go.
+    _settingsFailures = 0;
+    _settingsAnswered = true;
     final enabled = value['enabled'], revision = value['revision'];
     if (enabled is! bool || revision is! int || revision < 0) {
       _enabled = null;
@@ -612,8 +648,32 @@ class ProductMeasurement extends ChangeNotifier {
     if (healthEnabled && !flow.unbounded) {
       _expires[ticket] = started.add(const Duration(minutes: 15));
       _expire[ticket] = finish;
+      _scheduleExpiry();
     }
     return finish;
+  }
+
+  /// Observations still open when due end as unknown, on time: a batch can be
+  /// 15 minutes away, and a flow that ends meanwhile must not count as itself.
+  void _scheduleExpiry() {
+    if (!automatic || _disposed || _expiry != null || _expires.isEmpty) return;
+    final due = _expires.values.reduce((a, b) => a.isBefore(b) ? a : b);
+    final wait = due.difference(_now().toUtc());
+    _expiry = Timer(wait.isNegative ? Duration.zero : wait, () {
+      _expiry = null;
+      _expireDue();
+      _scheduleExpiry();
+    });
+  }
+
+  void _expireDue() {
+    final now = _now().toUtc();
+    for (final ticket in _expires.keys.toList()) {
+      final due = _expires[ticket];
+      if (due != null && !now.isBefore(due)) {
+        _expire[ticket]?.call(ProductOutcome.unknown);
+      }
+    }
   }
 
   /// Add Phone opened, and from where ([AddPhoneOpening]): one fixed name per
@@ -935,48 +995,79 @@ class ProductMeasurement extends ChangeNotifier {
       (key, _) => today.difference(_utcDayStart(key.split(':')[1])).inDays > 1,
     );
     final counters = _days.putIfAbsent('$channel:$day', () => {});
-    if ((counters[metric] ?? 0) >= 1000 && healthEnabled && channel == 'ui') {
+    final before = counters[metric];
+    if ((before ?? 0) >= 1000 && healthEnabled && channel == 'ui') {
       counters['health_desktop_queue_capped'] = 1;
     }
-    counters[metric] = min(1000, (counters[metric] ?? 0) + 1);
+    counters[metric] = min(1000, (before ?? 0) + 1);
+    // A full report, or a counter half way to its cap, goes at once. Not from
+    // a held channel, nor for names the proxy cannot carry: their batch would
+    // send nothing, and they would start one on every count.
+    if (automatic &&
+        _ready(metric) &&
+        !_held(channel) &&
+        (counters[metric] == earlyFlushCount ||
+            (before == null && _readyCount(channel) > reportCounterLimit))) {
+      unawaited(flush());
+    }
     _schedule();
   }
 
+  /// A name the local CLI's report proxy is known to forward ([_vocabularyOf]).
+  bool _ready(String metric) => _vocabularyOf(metric) <= proxyVocabulary;
+
+  bool _held(String channel) {
+    final held = _heldUntil[channel];
+    return held != null && _now().isBefore(held);
+  }
+
+  int _readyCount(String channel) => _days.entries
+      .where((day) => day.key.startsWith('$channel:'))
+      .fold(0, (sum, day) => sum + day.value.keys.where(_ready).length);
+
+  /// What a batch would send: a report not yet answered, or a counter the
+  /// proxy forwards. A name newer than it waits for a report that goes anyway.
+  bool get _waiting =>
+      _pending.isNotEmpty ||
+      _days.values.any((counters) => counters.keys.any(_ready));
+
+  /// No timed settings read: a batch is armed only while counters wait. A
+  /// failed settings read backs off, and is retried also with nothing waiting
+  /// while no read has answered since sign-in: a blip then would otherwise
+  /// stop counting for the whole session.
   void _schedule() {
-    if (!automatic ||
-        _disposed ||
-        _timer != null ||
-        (_account == null && _days.isEmpty && _pending.isEmpty)) {
+    if (!automatic || _disposed || _timer != null || _flushing != null) {
       return;
     }
-    final delay = _lastAttempt == null
-        ? const Duration(seconds: 2)
-        : Duration(
-            milliseconds: max(
-              1000,
-              60000 - _now().difference(_lastAttempt!).inMilliseconds,
-            ),
-          );
+    final waiting = _waiting;
+    final retry = _settingsFailures > 0 && (waiting || !_settingsAnswered);
+    if (!retry && !waiting) return;
+    final retries = settingsRetryDelays.length;
+    final delay = retry
+        ? settingsRetryDelays[min(_settingsFailures, retries) - 1]
+        : batchDelay;
     _timer = Timer(delay, () {
       _timer = null;
       unawaited(flush());
     });
   }
 
-  Future<void> flush() => _flushing ??= _flush().whenComplete(() {
-    _flushing = null;
-    _schedule();
-  });
+  /// One batch; one already open is joined. The next is timed from its end.
+  // A microtask, so a count made while it starts joins it rather than
+  // starting a second one.
+  Future<void> flush() =>
+      _flushing ??= Future.microtask(_flush).whenComplete(() {
+        _flushing = null;
+        _timer?.cancel();
+        _timer = null;
+        _schedule();
+      });
 
   Future<void> _flush() async {
     if (!choiceLoaded) await setupChoiceReady;
     if (_disposed) return;
-    _lastAttempt = _now();
-    for (final ticket in _expires.keys.toList()) {
-      if (!_now().toUtc().isBefore(_expires[ticket]!)) {
-        _expire[ticket]?.call(ProductOutcome.unknown);
-      }
-    }
+    _expireDue();
+    if (!_waiting && _enabled != null) return;
     final account = _account, read = _readChoice;
     final choiceEpoch = _accountEpoch;
     if (account != null && read != null) {
@@ -987,115 +1078,135 @@ class ProductMeasurement extends ChangeNotifier {
         }
         savedChoice(choice);
       } catch (_) {
+        if (_disposed || account != _account || choiceEpoch != _accountEpoch) {
+          return;
+        }
         _enabled = null;
+        _settingsFailures++;
         return;
       }
     }
+    var sent = 0;
     for (final channel in ['setup', 'ui']) {
-      if (_disposed || (channel == 'setup' ? !_setupAllowed : !sharing)) {
-        continue;
-      }
-      final held = _heldUntil[channel];
-      if (held != null && _now().isBefore(held)) continue;
       final epoch = channel == 'setup' ? _guestEpoch : _accountEpoch;
-      var report = _pending[channel];
-      if (report == null) {
-        // A name newer than the proxy is known to forward waits here for an
-        // answer that says it does, rather than being skipped as a health
-        // measure is: the Add Phone card shows once per computer, often before
-        // the first answer. Each minute's runtime sample sends a report, so
-        // an answer comes; an older CLI's never does, and the day expires.
-        bool ready(String metric) => _vocabularyOf(metric) <= proxyVocabulary;
-        final keys =
-            _days.keys
-                .where(
-                  (k) => k.startsWith('$channel:') && _days[k]!.keys.any(ready),
-                )
-                .toList()
-              ..sort();
-        if (keys.isEmpty) continue;
-        final key = keys.first, counts = _days[key]!;
-        final batch = Map<String, int>.fromEntries(
-          counts.entries.where((entry) => ready(entry.key)).take(32),
-        );
-        for (final metric in batch.keys) {
-          counts.remove(metric);
-        }
-        if (counts.isEmpty) _days.remove(key);
-        report = {
-          'schemaVersion': 1,
-          'id': _receipt(),
-          'day': key.split(':')[1],
-          'counters': batch,
-          if (channel == 'setup')
-            if (surface == 'desktop') 'sharing': 'default' else 'consent': true
-          else
-            'revision': _revision,
-          if (channel == 'ui' && healthEnabled) 'context': context!.toJson(),
-        };
-        _pending[channel] = report;
-      }
-      if (_now()
-              .toUtc()
-              .difference(_utcDayStart(report['day'] as String))
-              .inDays >
-          1) {
-        _pending.remove(channel);
-        if (channel == 'ui') health(ProductHealthMeasure.reportExpired);
-        continue;
-      }
-      try {
-        final result = await (channel == 'setup' ? sendSetup : _sendAccount!)(
-          report,
-        );
-        if (_disposed ||
-            (channel == 'setup'
-                ? epoch != _guestEpoch
-                : epoch != _accountEpoch)) {
-          continue;
-        }
-        _answered(channel);
-        if (result['accepted'] == true || result['reason'] == 'EXPIRED') {
-          _pending.remove(channel);
-          if (result['reason'] == 'EXPIRED' && channel == 'ui') {
-            health(ProductHealthMeasure.reportExpired);
-          }
-        }
-        if (result['accepted'] != true &&
-            result['reason'] != 'EXPIRED' &&
-            result['reason'] != 'CHOICE_CHANGED') {
-          health(ProductHealthMeasure.reportRejected);
-        }
-        if (result['reason'] == 'CHOICE_CHANGED') {
-          _enabled = null;
-          _clear('ui');
-          _clear('setup');
-        }
-      } catch (error) {
-        // A late failure belongs to the old choice/account, just like a late success.
-        if (_disposed ||
-            (channel == 'setup'
-                ? epoch != _guestEpoch
-                : epoch != _accountEpoch))
-          continue;
-        if (channel == 'ui') {
-          health(ProductHealthMeasure.reportFailed);
-          health(
-            error is ProductReportFailure
-                ? error.measure
-                : ProductHealthMeasure.reportFailureOther,
+      // Report after report until the queue is empty, a send fails or is
+      // refused, the channel is held, or the batch has sent its share.
+      while (sent < maxReportsPerBatch &&
+          !_disposed &&
+          (channel == 'setup'
+              ? _setupAllowed && epoch == _guestEpoch
+              : sharing && epoch == _accountEpoch) &&
+          !_held(channel)) {
+        var report = _pending[channel];
+        if (report == null) {
+          // A name newer than the proxy is known to forward waits here for an
+          // answer that says it does, rather than being skipped as a health
+          // measure is: the Add Phone card shows once per computer, often
+          // before the first answer. Each batch carries the runtime sample, so
+          // an answer comes within a batch; an older CLI's never does, and the
+          // day expires.
+          final keys =
+              _days.keys
+                  .where(
+                    (k) =>
+                        k.startsWith('$channel:') && _days[k]!.keys.any(_ready),
+                  )
+                  .toList()
+                ..sort();
+          if (keys.isEmpty) break;
+          final key = keys.first, counts = _days[key]!;
+          final batch = Map<String, int>.fromEntries(
+            counts.entries
+                .where((entry) => _ready(entry.key))
+                .take(reportCounterLimit),
           );
+          for (final metric in batch.keys) {
+            counts.remove(metric);
+          }
+          if (counts.isEmpty) _days.remove(key);
+          report = {
+            'schemaVersion': 1,
+            'id': _receipt(),
+            'day': key.split(':')[1],
+            'counters': batch,
+            if (channel == 'setup')
+              if (surface == 'desktop')
+                'sharing': 'default'
+              else
+                'consent': true
+            else
+              'revision': _revision,
+            if (channel == 'ui' && healthEnabled) 'context': context!.toJson(),
+          };
+          _pending[channel] = report;
         }
-        // A malformed/oversized immutable packet will never succeed. Drop only that
-        // packet so new counts can proceed; transient failures keep the same receipt.
-        if (error is ProductReportFailure && error.permanent)
+        if (_now()
+                .toUtc()
+                .difference(_utcDayStart(report['day'] as String))
+                .inDays >
+            1) {
           _pending.remove(channel);
-        if (error is ProductReportFailure && error.backOff) {
-          _backOff(channel, error.retryAfter);
-        } else {
-          _answered(channel);
+          if (channel == 'ui') health(ProductHealthMeasure.reportExpired);
+          continue;
         }
-        /* Same receipt later. No logs, aggressive retry, or product failure. */
+        sent++;
+        try {
+          final result = await (channel == 'setup' ? sendSetup : _sendAccount!)(
+            report,
+          );
+          if (_disposed ||
+              (channel == 'setup'
+                  ? epoch != _guestEpoch
+                  : epoch != _accountEpoch)) {
+            break;
+          }
+          _answered(channel);
+          if (result['accepted'] == true || result['reason'] == 'EXPIRED') {
+            _pending.remove(channel);
+            if (result['reason'] == 'EXPIRED' && channel == 'ui') {
+              health(ProductHealthMeasure.reportExpired);
+            }
+          }
+          if (result['accepted'] != true &&
+              result['reason'] != 'EXPIRED' &&
+              result['reason'] != 'CHOICE_CHANGED') {
+            health(ProductHealthMeasure.reportRejected);
+          }
+          if (result['reason'] == 'CHOICE_CHANGED') {
+            _enabled = null;
+            _clear('ui');
+            _clear('setup');
+          }
+          if (result['accepted'] != true) break;
+        } catch (error) {
+          // A late failure belongs to the old choice/account, just like a late success.
+          if (_disposed ||
+              (channel == 'setup'
+                  ? epoch != _guestEpoch
+                  : epoch != _accountEpoch)) {
+            break;
+          }
+          if (channel == 'ui') {
+            health(ProductHealthMeasure.reportFailed);
+            health(
+              error is ProductReportFailure
+                  ? error.measure
+                  : ProductHealthMeasure.reportFailureOther,
+            );
+          }
+          // A malformed/oversized immutable packet will never succeed. Drop only that
+          // packet so new counts can proceed; transient failures keep the same receipt.
+          if (error is ProductReportFailure && error.permanent) {
+            _pending.remove(channel);
+          }
+          if (error is ProductReportFailure && error.backOff) {
+            _backOff(channel, error.retryAfter);
+          } else {
+            _answered(channel);
+          }
+          /* Same receipt in a later batch. No logs, aggressive retry, or product failure. */
+          break;
+        }
       }
     }
   }
@@ -1124,7 +1235,7 @@ class ProductMeasurement extends ChangeNotifier {
     _heldUntil[channel] = _now().add(Duration(milliseconds: wait));
   }
 
-  /// An answer that was not busy: the next report goes at the next tick.
+  /// An answer that was not busy: the next report goes with the next batch.
   void _answered(String channel) {
     _backoffs.remove(channel);
     _heldUntil.remove(channel);
@@ -1134,6 +1245,7 @@ class ProductMeasurement extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    _expiry?.cancel();
     _days.clear();
     _pending.clear();
     _setup.clear();
