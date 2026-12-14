@@ -192,6 +192,8 @@ void main() {
       async.flushMicrotasks();
       expect(backend.asked, (2, 2));
 
+      // The next early batch, a minute later.
+      async.elapse(ProductMeasurement.earlyBatchSpacing);
       for (var i = 0; i < 499; i++) {
         usage.health(ProductHealthMeasure.rssUnder256m);
       }

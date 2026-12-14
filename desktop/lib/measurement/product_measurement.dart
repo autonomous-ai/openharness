@@ -238,6 +238,11 @@ class ProductMeasurement extends ChangeNotifier {
   static const reportCounterLimit = 32;
   static const earlyFlushCount = 500;
 
+  /// At most one early batch in this time: an error counted every frame
+  /// reaches [earlyFlushCount] every few seconds. One inside it waits for its
+  /// end.
+  static const earlyBatchSpacing = Duration(minutes: 1);
+
   /// The waits after settings that failed to load, the last repeated.
   static const settingsRetryDelays = [
     Duration(minutes: 1),
@@ -295,6 +300,8 @@ class ProductMeasurement extends ChangeNotifier {
   ProductChoiceRequest? _readChoice;
   ProductReportRequest? _sendAccount;
   Timer? _timer, _expiry;
+  // When [_timer] fires, and when the last early batch went ([_early]).
+  DateTime? _due, _earlyAt;
   // Settings reads that failed in a row, and whether one answered since sign-in ([_schedule]).
   int _settingsFailures = 0;
   bool _settingsAnswered = false;
@@ -1000,17 +1007,41 @@ class ProductMeasurement extends ChangeNotifier {
       counters['health_desktop_queue_capped'] = 1;
     }
     counters[metric] = min(1000, (before ?? 0) + 1);
-    // A full report, or a counter half way to its cap, goes at once. Not from
+    // A full report, or a counter half way to its cap, goes early. Not from
     // a held channel, nor for names the proxy cannot carry: their batch would
     // send nothing, and they would start one on every count.
     if (automatic &&
-        _ready(metric) &&
-        !_held(channel) &&
         (counters[metric] == earlyFlushCount ||
-            (before == null && _readyCount(channel) > reportCounterLimit))) {
-      unawaited(flush());
+            (before == null && _readyCount(channel) > reportCounterLimit)) &&
+        _ready(metric) &&
+        !_held(channel)) {
+      _early();
     }
     _schedule();
+  }
+
+  /// A batch at once, or at the end of [earlyBatchSpacing] after the last.
+  void _early() {
+    final now = _now(), next = _earlyAt?.add(earlyBatchSpacing);
+    if (next != null && now.isBefore(next)) {
+      _arm(next.difference(now), early: true);
+      return;
+    }
+    _earlyAt = now;
+    unawaited(flush());
+  }
+
+  /// The batch timer at [delay], unless one is armed sooner.
+  void _arm(Duration delay, {bool early = false}) {
+    final due = _now().add(delay);
+    if (_timer != null && !due.isBefore(_due!)) return;
+    _timer?.cancel();
+    _due = due;
+    _timer = Timer(delay, () {
+      _timer = null;
+      if (early) _earlyAt = _now();
+      unawaited(flush());
+    });
   }
 
   /// A name the local CLI's report proxy is known to forward ([_vocabularyOf]).
@@ -1043,13 +1074,11 @@ class ProductMeasurement extends ChangeNotifier {
     final retry = _settingsFailures > 0 && (waiting || !_settingsAnswered);
     if (!retry && !waiting) return;
     final retries = settingsRetryDelays.length;
-    final delay = retry
-        ? settingsRetryDelays[min(_settingsFailures, retries) - 1]
-        : batchDelay;
-    _timer = Timer(delay, () {
-      _timer = null;
-      unawaited(flush());
-    });
+    _arm(
+      retry
+          ? settingsRetryDelays[min(_settingsFailures, retries) - 1]
+          : batchDelay,
+    );
   }
 
   /// One batch; one already open is joined. The next is timed from its end.
