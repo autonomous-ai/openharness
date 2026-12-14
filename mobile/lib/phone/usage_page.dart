@@ -55,6 +55,7 @@ class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
   late final UsageController _usage = UsageController(
     readMachine: widget.notifier.readMachineUsage,
     machineIds: () => widget.notifier.usageMachineIds,
+    machineIdsKept: () => widget.notifier.usageMachineIdsKept,
     now: widget.now,
   );
 
@@ -74,7 +75,7 @@ class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
     unawaited(_usage.refresh());
     _usage.addListener(_rememberSummary);
     widget.notifier.onTurnEnded = _usage.turnEnded;
-    // A machine that goes offline or is removed takes its card with it.
+    // A machine that goes offline or is removed takes its card with it; one redialling keeps it.
     widget.notifier.addListener(_usage.machinesChanged);
     WidgetsBinding.instance.addObserver(this);
     _startRedraw();

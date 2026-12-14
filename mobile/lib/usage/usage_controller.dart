@@ -45,8 +45,10 @@ class UsageController extends ChangeNotifier {
     List<UsageSource> sources = const [],
     this._readMachine,
     this._machineIds,
+    Iterable<String> Function()? machineIdsKept,
     DateTime Function()? now,
   }) : _sources = List.unmodifiable(sources),
+       _machineIdsKept = machineIdsKept ?? _machineIds,
        _now = now ?? DateTime.now {
     for (final source in _sources) {
       _readings[source.provider] = ProviderUsage.loading(source.provider);
@@ -67,6 +69,10 @@ class UsageController extends ChangeNotifier {
 
   /// The machines a read may ask now (`AppNotifier.usageMachineIds`).
   final Iterable<String> Function()? _machineIds;
+
+  /// The machines whose figures stay (`AppNotifier.usageMachineIdsKept`): those a read may ask,
+  /// and those redialling, whose card, waiting read and answer on its way all wait for them.
+  final Iterable<String> Function()? _machineIdsKept;
 
   final DateTime Function() _now;
 
@@ -174,31 +180,47 @@ class UsageController extends ChangeNotifier {
   /// that machine, through its cap. Nothing for a machine not listed.
   void turnEnded(String machineId) => unawaited(_ask(machineId));
 
-  /// The machines a read may ask have changed: each one no longer listed (gone offline, removed)
-  /// loses its figures and its waiting read, as the Desktop's `forgetMachine`, so its card cannot
-  /// pass for a live one. Its pacing stays: a machine that comes back still waits out its cap.
+  /// The machines have changed. Each one no longer kept (removed, offline, disconnected, parked)
+  /// loses its figures and its waiting read, as the Desktop forgets a machine's usage row, so its
+  /// card cannot pass for a live one; a redialling one keeps both. Its pacing stays: a machine
+  /// that comes back still waits out its cap. One back from a redial is asked the read that
+  /// waited for it.
   void machinesChanged() {
     if (_disposed) return;
-    if (_forgetUnlisted({...?_machineIds?.call()})) notifyListeners();
+    if (_forgetUnkept()) notifyListeners();
+    final listed = {...?_machineIds?.call()};
+    for (final id in [..._paces.keys]) {
+      final pace = _paces[id]!;
+      if (pace.queued && !pace.reading && listed.contains(id)) {
+        pace.queued = false;
+        unawaited(_ask(id));
+      }
+    }
   }
 
-  /// Drops every machine not in [listed]; true when one went.
-  bool _forgetUnlisted(Set<String> listed) {
+  /// Drops every machine not kept, with what waits on it; true when a card went.
+  bool _forgetUnkept() {
+    final kept = {...?_machineIdsKept?.call()};
+    for (final MapEntry(key: id, value: pace) in _paces.entries) {
+      if (kept.contains(id)) continue;
+      pace
+        ..cancelTrailing()
+        ..queued = false;
+    }
     final gone = [
       for (final id in _remote.keys)
-        if (!listed.contains(id)) id,
+        if (!kept.contains(id)) id,
     ];
     for (final id in gone) {
       _remote.remove(id);
       _carried.remove(id);
-      _paces[id]?.cancelTrailing();
     }
     return gone.isNotEmpty;
   }
 
   Future<void> _refreshRemote() async {
     final ids = [...?_machineIds?.call()];
-    if (!_disposed && _forgetUnlisted({...ids})) notifyListeners();
+    if (!_disposed && _forgetUnkept()) notifyListeners();
     if (_readMachine == null || ids.isEmpty) {
       // Nothing to ask, and nothing to wait for: the first refresh has still
       // RESOLVED, so the page shows its empty state rather than a skeleton
@@ -213,12 +235,15 @@ class UsageController extends ChangeNotifier {
   }
 
   /// Reads [id] now, or at the end of its cap, or once the read under way
-  /// lands. Completes when a read this started lands.
+  /// lands, or once it is back from a redial ([machinesChanged]). Completes when a read this
+  /// started lands.
   Future<void> _ask(String id) {
-    if (_disposed ||
-        _paused ||
-        _readMachine == null ||
-        !(_machineIds?.call().contains(id) ?? false)) {
+    if (_disposed || _paused || _readMachine == null) return Future.value();
+    if (!(_machineIds?.call().contains(id) ?? false)) {
+      // Redialling: a machine already paced waits to be asked. One never read is not asked.
+      if (_machineIdsKept?.call().contains(id) ?? false) {
+        _paces[id]?.queued = true;
+      }
       return Future.value();
     }
     final pace = _paces.putIfAbsent(id, _MachinePace.new);
@@ -262,8 +287,9 @@ class UsageController extends ChangeNotifier {
     if (_disposed) return;
     pace.reading = false;
     _landed = true;
-    // A machine that left the list while this was on its way is forgotten: its answer lands nowhere.
-    if (_machineIds?.call().contains(id) ?? false) _merge(id, answer);
+    // A machine forgotten while this was on its way: its answer lands nowhere. One redialling
+    // keeps it.
+    if (_machineIdsKept?.call().contains(id) ?? false) _merge(id, answer);
     if (pace.queued) {
       pace.queued = false;
       unawaited(_ask(id));
@@ -350,7 +376,8 @@ class _MachinePace {
   /// A read of it is under way.
   bool reading = false;
 
-  /// Asked while [reading]: asked again when that lands.
+  /// Asked while [reading], or while its machine redials: asked again when that lands, or when it
+  /// is back.
   bool queued = false;
 
   /// The one read waiting for the end of its cap.

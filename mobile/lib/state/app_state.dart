@@ -6366,6 +6366,20 @@ class AppNotifier extends ChangeNotifier {
         machine.machine.machineId,
   ];
 
+  /// The machines whose usage figures may stay on screen: [usageMachineIds], and those redialling.
+  /// A return from a pocket redials every quiet socket, and a card that went with each redial
+  /// left the page empty. As the Desktop, a machine is forgotten only when it is removed, offline,
+  /// disconnected or parked (the relay says it is offline).
+  Iterable<String> get usageMachineIdsKept => [
+    for (final machine in machineStates.values)
+      if (machine.connectionStatus == ConnectionStatus.connected ||
+          ((machine.connectionStatus == ConnectionStatus.connecting ||
+                  machine.connectionStatus == ConnectionStatus.reconnecting) &&
+              machine.nodeOnline != false &&
+              _heldConnection(machine.machine.machineId)?.isParked != true))
+        machine.machine.machineId,
+  ];
+
   /// What [machineId]'s agent accounts have spent, read there with that
   /// machine's own credentials (`usage_read`): null when it does not answer or
   /// has nothing to say. Never throws.

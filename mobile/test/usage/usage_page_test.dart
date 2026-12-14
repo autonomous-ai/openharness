@@ -39,6 +39,10 @@ class _Usage extends AppNotifier {
       if (!_gone.contains(machine.machineName)) machine.machineName,
   ];
 
+  /// Nobody redials here: what may be read is what stays.
+  @override
+  Iterable<String> get usageMachineIdsKept => usageMachineIds;
+
   @override
   Future<MachineUsage?> readMachineUsage(String machineId) async {
     reads++;
