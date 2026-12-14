@@ -53,9 +53,10 @@ const OPERATION_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 /** The engines the phone signs in here. */
 export type SignInEngine = 'claude' | 'codex'
 
-/** The page `claude auth login` prints for a browser elsewhere: the one whose end is Claude's code page. */
+/** The page `claude auth login` prints for a browser elsewhere: the one whose end is Claude's code page. It ends at the
+ *  first character that is not printable ASCII, so a terminal colour code printed after it is not part of it (#5366). */
 export function claudeSignInPageOf(output: string): string | null {
-  return /visit:\s*(https:\/\/\S+)/i.exec(output)?.[1] ?? null
+  return /visit:\s*(https:\/\/[\x21-\x7e]+)/i.exec(output)?.[1] ?? null
 }
 
 /** Anthropic's own sign-in hosts: Claude Code 2.1.346 prints claude.com's page for a subscription and
