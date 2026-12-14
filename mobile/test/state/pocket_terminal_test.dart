@@ -156,6 +156,8 @@ void main() {
     expect(opens(), 0, reason: 'a stream opened in a pocket only expires');
 
     app.handleAppResumed();
+    // At once: the agent list the way back asks for reattaches too, but only once it is answered.
+    expect(opens(), 1);
     await pumpEventQueue();
     expect(opens(), 1);
     expect(session.status, TerminalSessionStatus.opening);
@@ -165,13 +167,13 @@ void main() {
       'back', () async {
     await liveTerminal(app, 'a', sent: sent);
     await app.closePane(app.paneOfAgent('m', 'a')!.id);
-    sent.clear();
 
     app.handleAppPaused();
     app.handleAppResumed();
     await pumpEventQueue();
 
-    expect(opens(), 0);
+    // A new pane's open would go out on the connection, not the closed session's.
+    expect(conn.opens, 0);
     expect(app.paneOfAgent('m', 'a'), isNull);
   });
 
@@ -189,7 +191,22 @@ void main() {
     await pumpEventQueue();
 
     expect(conn.opens, 1);
+    expect(conn.frames.single.$2['takeover'], false);
     expect(session.status, TerminalSessionStatus.opening);
+  });
+
+  test('a stream closed for another reason stays closed', () async {
+    final session = await opened();
+    conn.frames.clear();
+
+    await session.handleFrame('terminal_closed', {
+      'streamId': session.streamId,
+      'reason': 'backend disconnected',
+    });
+    await pumpEventQueue();
+
+    expect(conn.opens, 0);
+    expect(session.status, TerminalSessionStatus.closed);
   });
 
   // A watcher sends no heartbeat, so the daemon closes its stream on the lease in front too (#5317):
