@@ -136,16 +136,21 @@ Future<TerminalSession?> _readySession(
       return session;
     }
     // A pane can open as a watcher, and another window on the account (a desktop) may hold the
-    // terminal. Pressing Start with files is this person asking to type here: take it, once.
+    // terminal or take it from the phone. Pressing Start with files is this person asking to type
+    // here: take it, once, by the same road as Take control, which raises the claim the open
+    // needs on a daemon that answers a polite open as a watcher.
     if (!claimed &&
-        session.streamId != null &&
         (session.watching ||
             session.status == TerminalSessionStatus.takenOver)) {
       claimed = true;
       appLog.info('attach', 'taking control of $agentId to hand it its files');
-      // A takeover can notify synchronously. Check again after reopen returns so that
+      // A takeover can notify synchronously. Check again after the take returns so that
       // notification cannot be cancelled by this call's null.
-      unawaited(session.reopen(force: true).then((_) => check()));
+      unawaited(
+        app
+            .selectAgent(machineId, agentId, intent: AttachIntent.takeControl)
+            .then((_) => check()),
+      );
     }
     return null;
   }
