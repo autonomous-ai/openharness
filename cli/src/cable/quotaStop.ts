@@ -129,7 +129,11 @@ function claudeResets(tail: string, now: number, offsetMin: Offset): number | un
       at = wallTime(today.year, today.month, today.day + ahead, hour, minute, offset)
       if (at < now - MINUTE) at = wallTime(today.year, today.month, today.day + ahead + 7, hour, minute, offset)
     } else if (m[2] !== undefined) {
-      at = dateTime(today.year, MONTHS.indexOf(cap(m[2])), Number(m[3]), hour, minute, offset)
+      // No year is written: a date this year's has passed is next year's, as a weekly reset from the year's last week.
+      const month = MONTHS.indexOf(cap(m[2]))
+      const date = (year: number): number | null => dateTime(year, month, Number(m[3]), hour, minute, offset)
+      at = date(today.year)
+      if (at !== null && at < now - MINUTE) at = date(today.year + 1)
     } else {
       at = wallTime(today.year, today.month, today.day, hour, minute, offset)
       if (at < now - MINUTE) at = wallTime(today.year, today.month, today.day + 1, hour, minute, offset)
