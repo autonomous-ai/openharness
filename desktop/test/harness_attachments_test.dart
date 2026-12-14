@@ -533,8 +533,8 @@ void main() {
       ]);
     });
 
-    // Taken as Take control takes it (#5327, the phone's #5322): a pane another window took has
-    // no stream left, and was never asked for.
+    // Taken at once, as Take control takes it (#5327, the phone's #5322): another window took the
+    // pane and said who, so it has no stream left, and was never asked for.
     testWidgets('takes a pane another window took from this one', (
       tester,
     ) async {
@@ -542,7 +542,11 @@ void main() {
       addTearDown(app.dispose);
       final session = _RecordingSession()
         ..status = TerminalSessionStatus.takenOver
-        ..streamId = null;
+        ..streamId = null
+        ..takenOverBy = const TerminalClientDescriptor(
+          kind: 'desktop',
+          name: 'MacBook Pro',
+        );
       app.adoptSessionForTest(session);
       String? problem = 'pending';
       unawaited(
@@ -563,6 +567,128 @@ void main() {
         'paste: ',
         'send:Look',
       ]);
+    });
+
+    // A polite open refused with `CONTROL_LEASE_HELD` names no holder, who may
+    // be a guest: the take asks first, and a guest keeps it (#5358).
+    testWidgets('asks for a pane nobody named took, and leaves a guest it', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      app.machineStates['box']!.terminalNoTakeoverAvailable = true;
+      final opens = <Map<String, dynamic>>[];
+      final session = TerminalSession(
+        machineId: 'box',
+        agentId: 'a1',
+        agentName: 'Weather',
+        engineId: 'claude',
+        send: (type, payload) async {
+          if (type == 'terminal_open') opens.add(payload);
+          return true;
+        },
+        sendBinary: (_) async => true,
+      );
+      app.adoptSessionForTest(session);
+      session.takeover = false;
+      await session.open();
+      await session.handleFrame('terminal_error', {
+        'requestId': opens.last['requestId'],
+        'code': 'CONTROL_LEASE_HELD',
+      });
+      expect(session.status, TerminalSessionStatus.takenOver);
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+
+      expect(opens, hasLength(2));
+      expect(opens.last['takeover'], isFalse);
+
+      // The answer names a guest: the pane watches her, and takes nothing.
+      await session.handleFrame('terminal_ready', {
+        'requestId': opens.last['requestId'],
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': 's2',
+        'agentId': 'a1',
+        'readOnly': true,
+        'heldBy': const {'kind': 'guest', 'name': 'Lan'},
+      });
+      await session.handleBinary(
+        TerminalBinaryFrame(
+          kind: TerminalBinaryKind.keyframe,
+          streamId: 's2',
+          seq: 0,
+          bytes: Uint8List(0),
+          compressed: false,
+          cols: 80,
+          rows: 24,
+        ),
+      );
+      await tester.pump(kAttachedTaskOpenTimeout + const Duration(seconds: 1));
+
+      expect(opens.where((open) => open['takeover'] == true), isEmpty);
+      expect(
+        problem,
+        'A guest controls the harness. Attach the files in its pane.',
+      );
+      await session.close();
+    });
+
+    // A watcher is `opening` from its `terminal_ready` until its first screen: the take sends its
+    // open then too, rather than spending itself on an open never sent (#5358).
+    testWidgets('takes a watcher before its first screen', (tester) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final opens = <Map<String, dynamic>>[];
+      final session = TerminalSession(
+        machineId: 'box',
+        agentId: 'a1',
+        agentName: 'Weather',
+        engineId: 'claude',
+        send: (type, payload) async {
+          if (type == 'terminal_open') opens.add(payload);
+          return true;
+        },
+        sendBinary: (_) async => true,
+      );
+      final pane = app.adoptSessionForTest(session);
+      session.takeover = false;
+      await session.open();
+      await session.handleFrame('terminal_ready', {
+        'requestId': opens.last['requestId'],
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': 's1',
+        'agentId': 'a1',
+        'readOnly': true,
+        'heldBy': const {'kind': 'desktop', 'name': 'MacBook Pro'},
+      });
+      expect(session.status, TerminalSessionStatus.opening);
+      expect(session.watching, isTrue);
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ),
+      );
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+
+      expect(opens, hasLength(2));
+      expect(opens.last['takeover'], isTrue);
+
+      // Nobody answers the take: closing the pane ends the wait.
+      await app.closePane(pane.id);
+      await tester.pump(kAttachedTaskOpenTimeout + const Duration(seconds: 1));
     });
 
     testWidgets('takes the terminal without moving focus', (tester) async {

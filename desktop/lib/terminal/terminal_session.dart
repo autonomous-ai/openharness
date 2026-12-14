@@ -248,12 +248,12 @@ class TerminalSession extends ChangeNotifier {
   /// answered yet.
   bool _arrival = false;
 
-  /// A person opens a pane whose holder is unknown (its stream ended, or it has
-  /// none yet): the next open is polite, and once it is answered as a watcher
-  /// of a holder who is not a guest, the session takes the terminal with one
-  /// forced open. A guest of a shared harness keeps it: only the owner's own
-  /// Take control, on a band that names her, takes from her (#5035, #5348; the
-  /// phone's #5329).
+  /// A person opens a pane whose holder is unknown (its stream ended, it has
+  /// none yet, or another client took it without saying who): the next open is
+  /// polite, and once it is answered as a watcher of a holder who is not a
+  /// guest, the session takes the terminal with one forced open. A guest of a
+  /// shared harness keeps it: only the owner's own Take control, on a band
+  /// that names her, takes from her (#5035, #5348, #5358; the phone's #5329).
   ///
   /// ⚠️ **It rides only the open a person's gesture sent.** Lowered when that
   /// open is answered (`terminal_ready`, or a polite `CONTROL_LEASE_HELD`), by
@@ -269,8 +269,8 @@ class TerminalSession extends ChangeNotifier {
   }
 
   /// What the open now in flight asked for — [takeover] as it was when that
-  /// frame was built. The two differ when a person lands on the pane while a
-  /// polite open is still out.
+  /// frame was built. The two differ when the claim is written while that open
+  /// is out: only the open's own claim tells a polite refusal from a lost race.
   bool _openAskedTakeover = true;
 
   /// Whether the stream this session holds is a WATCHER: real output, live, but
@@ -317,6 +317,13 @@ class TerminalSession extends ChangeNotifier {
       (status == TerminalSessionStatus.takenOver &&
           takenOverBy?.kind == 'guest') ||
       (watching && heldBy?.kind == 'guest');
+
+  /// Taken, with no taker named: a polite open refused (`CONTROL_LEASE_HELD`
+  /// names no holder), an older daemon's takeover, or a taker that did not
+  /// introduce itself. Whoever holds the terminal is unknown here, possibly a
+  /// guest, so only a gesture aimed at this pane forces it (#5358).
+  bool get takenByUnknown =>
+      status == TerminalSessionStatus.takenOver && takenOverBy == null;
 
   TerminalSession({
     required this.machineId,
@@ -521,16 +528,25 @@ class TerminalSession extends ChangeNotifier {
   /// Input resumes only after the replacement stream's first keyframe.
   /// [force] is a person asking: it arms one takeover and reopens a stream this
   /// session is merely watching, which is what the band's "Take control" does.
+  /// A watcher is taken whatever it is doing: `opening` from its
+  /// `terminal_ready` until its first screen, or resyncing, as on the phone.
   /// [redial] false keeps an unanswered open from forcing a fresh dial of the machine's link
   /// ([onOpenStalled]): an automatic retry must not knock the machine's other panes over.
+  ///
+  /// ⚠️ **The claim rides only the open sent here.** A reopen that sends
+  /// nothing (an open already out, a live stream) leaves [takeover] and a
+  /// pending arrival ([armArrival]) as they were: the open out is decided by
+  /// its own answer, and a claim raised with no open would ride the next one,
+  /// which nobody asked for (#5358).
   Future<void> reopen({bool force = false, bool redial = true}) async {
-    if (force) takeover = true;
-    if (_disposed ||
-        status == TerminalSessionStatus.opening ||
-        (status == TerminalSessionStatus.controlling && !(force && watching)) ||
-        status == TerminalSessionStatus.resyncing) {
+    if (_disposed) return;
+    if (!(force && watching) &&
+        (status == TerminalSessionStatus.opening ||
+            status == TerminalSessionStatus.controlling ||
+            status == TerminalSessionStatus.resyncing)) {
       return;
     }
+    if (force) takeover = true;
     await _open(
       initialCols: _measuredViewport?.cols ?? cols,
       initialRows: _measuredViewport?.rows ?? rows,
@@ -763,6 +779,10 @@ class TerminalSession extends ChangeNotifier {
         takeover = false;
         _resyncTimer?.cancel();
         _resyncTimer = null;
+        // The open-timeout path resends the same requestId, so two answers
+        // can match before the first screen: the second replaces the first
+        // beat, which would otherwise run on unreferenced, past dispose.
+        _heartbeat?.cancel();
         _heartbeatTick = 0;
         _heartbeat = Timer.periodic(const Duration(seconds: 5), (timer) {
           final slept = sleptSinceTick(timer, _heartbeatTick);
@@ -773,24 +793,13 @@ class TerminalSession extends ChangeNotifier {
         // A person arrived and another app holds the terminal: take it with
         // one forced open, unless a guest holds it (see [armArrival]). A
         // read-only answer that names nobody takes too, as on the phone.
-        // Opened directly, not through `reopen(force: true)`: this session is
-        // `opening` until its first keyframe, and `reopen` skips that.
         if (arrival && watching && heldBy?.kind != 'guest') {
           appLog.info(
             'terminal',
             'arrival takes machine=$machineId agent=$agentId '
                 'holder=${heldBy?.kind ?? 'unknown'}',
           );
-          takeover = true;
-          unawaited(
-            _open(
-              initialCols: _measuredViewport?.cols ?? cols,
-              initialRows: _measuredViewport?.rows ?? rows,
-              waitForViewportSize: false,
-              resetRecovery: true,
-              preserveTerminal: true,
-            ),
-          );
+          unawaited(reopen(force: true));
         }
         return true;
       case 'terminal_keyframe':
@@ -981,9 +990,6 @@ class TerminalSession extends ChangeNotifier {
           this.errorCode = 'TERMINAL_TAKEN_OVER';
           errorMessage = 'Another client is using this terminal.';
           notifyListeners();
-          // Somebody landed on this pane while the polite open was still out:
-          // ask again, the way a pane a person is looking at always has.
-          if (takeover) unawaited(reopen(force: true));
           return true;
         }
         // A genuine mid-transfer failure (the daemon couldn't write the clipboard/disk, or the

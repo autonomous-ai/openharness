@@ -1275,6 +1275,9 @@ void main() {
 
       expect(s.status, TerminalSessionStatus.takenOver);
       expect(s.errorMessage, 'Another client controls this terminal.');
+      // The refusal names no holder, so nothing here may read as a guest's (#5358).
+      expect(s.takenOverBy, isNull);
+      expect(s.heldByGuest, isFalse);
       expect(wire.of('terminal_open'), hasLength(1));
     });
 
