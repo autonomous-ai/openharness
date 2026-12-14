@@ -710,8 +710,9 @@ class ApiClient {
   /// How long a read of `/api/harness-shares` stands for, unless a push says they changed
   /// ([sharesChanged]). Read through this computer's daemon, it took 14 to 16 s, or failed with a 504
   /// after 20 s, on Diego's app (2026-10-28), where every `machines_changed` (one every 1 to 3 minutes,
-  /// each four times) started another.
-  static const sharesReadInterval = Duration(minutes: 5);
+  /// each four times) started another. 15 minutes rides the app's 15-minute backend tick
+  /// (`AppNotifier.machineListSafetyNetInterval`); a push still reads them at once.
+  static const sharesReadInterval = Duration(minutes: 15);
 
   /// How long a failed shares read waits before the next, the last shares read standing in meanwhile:
   /// a failure that only marked the list stale was read again at once, by recovery and the next push.
