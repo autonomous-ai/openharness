@@ -579,11 +579,21 @@ mod tests {
     }
 
     #[test]
+    fn the_screen_submenu_shows_for_a_max() {
+        // A Max that reports `screen` (#5320), read as the watch reads it: the same submenu as a Pro's.
+        let line = r#"{"attached":true,"fw":"0.1.2","board":"max","muted":false,"screen":"inbox"}"#;
+        let max: DialStatus = serde_json::from_str(line).unwrap();
+        assert_eq!(max.board.as_deref(), Some("max"));
+        let items = menu(&AppState { dial: Some(max), ..state() });
+        assert!(items.contains(&screens(Some(ScreenMode::Inbox))), "{items:?}");
+    }
+
+    #[test]
     fn the_screen_submenu_is_absent_when_there_is_nothing_to_change() {
         let pets = || Some(pro(Some(ScreenMode::Pets)));
         let mut absent = vec![
             AppState { dial: None, ..state() },
-            // No `screen` key: a round dial, a Max, an older CLI or Pro.
+            // No `screen` key: a round dial, an older CLI, Pro or Max.
             AppState { dial: Some(voicing(Some(Some(VoiceLang::En)))), ..state() },
             AppState { dial: Some(DialStatus { attached: false, ..pro(Some(ScreenMode::Pets)) }), ..state() },
             AppState {

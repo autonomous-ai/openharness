@@ -32,7 +32,7 @@ enum { PH_HOME_BG = 0x151413,
 // Home's equaliser: four 8 px bars 5 px apart (47 wide) in a 36 px box at (x, y), PH_ROOM_GREEN, a triangle wave between 40 % and 100 %, 900 ms.
 void ph_working_mark_big(ht_scene_t *, int x, int y, uint32_t now_ms);
 // The small equaliser (Home's "N working" pill, StandBy's working line, the Talk lists' "Working"): four 5 px bars with 4 px between them
-// (PH_EQ_W wide), 30..100 % of PH_EQ_H, their feet on y `bottom`, in rgb, a triangle wave over 1 s (ph_overview.c). The Inbox mode sets its
+// (PH_EQ_W wide), 30..100 % of PH_EQ_H, their feet on y `bottom`, in rgb, a triangle wave over 1 s (ph_ink.c). The Inbox mode sets its
 // words PH_EQ_GAP after it.
 enum { PH_EQ_W = 32, PH_EQ_H = 22, PH_EQ_GAP = 10 };
 void ph_working_mark(ht_scene_t *, int x, int bottom, unsigned rgb, uint32_t now_ms);
@@ -103,6 +103,8 @@ void ph_engine_tint(const char *engine, unsigned *c1, unsigned *c2);
 // A tab's main engine, whose colours its card and tile wear: the one with the most of its agents, a tie to the first in pane order; NULL
 // for a tab with none.
 const char *ph_tab_engine(const pod_model_t *, const pod_tab_t *);
+// A stroke at 45 degrees from (x0, y0) to (x1, y1) in 16ths of a px, o 16ths to each side along each axis (‹'s arms).
+void ph_stroke45(ht_scene_t *, int x0, int y0, int x1, int y1, int o, uint16_t ink);
 void ph_working_tint(const pod_model_t *, unsigned *c1, unsigned *c2);
 void ph_card_art(ht_scene_t *, int cx, int cy, int side, const pod_model_t *, const pod_agent_t *, unsigned fill, uint32_t now_ms);
 
@@ -187,7 +189,6 @@ void ph_fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w)
 enum { PH_NEEDS_GREY = 0x8E8E93, PH_NEEDS_SURF = 0x1C1C1E, PH_NEEDS_SURF2 = 0x2C2C2E };
 
 // ---- The Needs mode's Inbox page (ph_needs_page.c): something waits ----
-enum { PH_NEEDS_SENT_MS = 900 };   // how long the sent check holds after a Reply (D18)
 // The page's row on black (PH_AGENT_BG), spec "The Inbox pages", mockup v7's head: its pet's asking loop (from the clock, at 1x) on a
 // 72 px #2c2c2e circle at (28, 20) with a 3 px PH_LETTER_BADGE rim (no pet: its 44 px logo, else ">_"); its name (pod_model_need_who) in ph_sb_32 white
 // from x 118 centred on y 38, cut with an ellipsis before x 692; on y 60..92 the app's 26 px icon (pod_app_style) at x 118, then

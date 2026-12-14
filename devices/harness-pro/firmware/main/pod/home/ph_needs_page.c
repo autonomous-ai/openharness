@@ -5,6 +5,7 @@
 
 #include "pod/app_icons.h"
 #include "pod/home/ph.h"
+#include "pod/pod_card.h"
 #include "pod/pod_draw.h"
 #include "pod/pod_pet.h"
 #include "pro_canvas.h"
@@ -32,21 +33,6 @@ static void avatar(ht_scene_t *s, const char *engine, uint32_t now_ms)
     pod_arc(s, cx * 16, cy * 16, (AV + RIM) * 8, RIM * 16, 90, 180, C(PH_LETTER_BADGE));
 }
 
-// "app · place · age" (D15): the app's name when the apps frame gives one, the place unless it repeats it, the age
-// counted on from the frame's arrival; an empty part and its " · " left out. Returns whether the app is named.
-static bool where_line(char *out, size_t cap, const pod_model_t *m, const ht_need_t *row, uint32_t now_ms)
-{
-    const char *app = pod_model_app_name(m, row->app);
-    const bool named = app && app[0];
-    char age[16];
-    pod_fmt_age(age, sizeof age, row->age_s + (now_ms - row->got_ms) / 1000u);
-    const char *part[3] = { named ? app : "", named && !strcmp(row->where, app) ? "" : row->where, age };
-    size_t len = 0;
-    out[0] = 0;
-    for (int i = 0; i < 3 && len < cap; i++)
-        if (part[i][0]) len += (size_t)snprintf(out + len, cap - len, "%s%s", len ? " \xc2\xb7 " : "", part[i]);
-    return named;
-}
 
 void ph_needs_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
 {
@@ -68,7 +54,7 @@ void ph_needs_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
         ph_text(s, NAME_X, NAME_CY, ht_pro_width(&ph_sb_32, name) + 2, &ph_sb_32, NAME_RGB, name);
 
         char line[sizeof row->where + 64], fitted[sizeof line + 4];
-        const pod_app_style_t *style = where_line(line, sizeof line, m, row, now_ms) ? pod_app_style(row->app) : NULL;
+        const pod_app_style_t *style = pod_card_where(line, sizeof line, m, row, now_ms) ? pod_app_style(row->app) : NULL;
         int x = NAME_X;
         if (style && style->icon26) {
             const pod_app_icon_t *icon = style->icon26;
@@ -92,33 +78,11 @@ uint32_t ph_needs_page_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint3
     return pod_pet_for(engine) ? pod_pet_next_beat_ms(engine, POD_SCENE_ASK, now_ms, 0) : 60000;
 }
 
-// v7's check (checkSvg), `size` px across, centred on (cx, cy), in rgb: four triangles and three dots.
-static void ph_check(ht_scene_t *s, int cx, int cy, int size, unsigned rgb)
-{
-    const uint16_t ink = C(rgb);
-    // The path's points in 16ths of a px, from tenths of the box's 24 units.
-    const int x0 = cx * 16 - size * 8, y0 = cy * 16 - size * 8;
-#define U(t) ((t) * size * 16 / 240)
-    const int ax = x0 + U(50), ay = y0 + U(125), bx = x0 + U(95), by = y0 + U(170), qx = x0 + U(190), qy = y0 + U(75);
-#undef U
-    // Both strokes run at 45 degrees, so half the 2.8-unit stroke is 1.4 / sqrt 2 = 0.99 units along each axis.
-    const int o = size * 16 * 99 / 2400;
-    // A -> B runs down and right: its sides lie (+o, -o) and (-o, +o) off it. Two triangles share the diagonal, marked inner.
-    pod_tri_inner(s, ax + o, ay - o, bx + o, by - o, bx - o, by + o, ink, 1u << 2);
-    pod_tri_inner(s, ax + o, ay - o, bx - o, by + o, ax - o, ay + o, ink, 1u << 0);
-    // B -> C runs up and right: its sides lie (+o, +o) and (-o, -o) off it.
-    pod_tri_inner(s, bx - o, by - o, qx - o, qy - o, qx + o, qy + o, ink, 1u << 2);
-    pod_tri_inner(s, bx - o, by - o, qx + o, qy + o, bx + o, by + o, ink, 1u << 0);
-    // The round caps and join: a dot the stroke's width across on each point.
-    const int d = size * 28 / 240;
-    const int pts[3][2] = {{ax, ay}, {bx, by}, {qx, qy}};
-    for (int i = 0; i < 3; i++) ht_pro_rect_aa(s, (pts[i][0] - d * 8 + 8) >> 4, (pts[i][1] - d * 8 + 8) >> 4, d, d, d / 2, ink);
-}
 
 void ph_needs_sent(pod_out_frame_t *f)
 {
     ht_scene_t *s = f->scene;
     s->background = C(PH_AGENT_BG);
     ht_pro_rect_aa(s, SENT_X, SENT_X, SENT, SENT, SENT / 2, C(0xFFFFFF));
-    ph_check(s, SENT_X + SENT / 2, SENT_X + SENT / 2, CHECK, 0x000000);
+    pod_check(s, SENT_X + SENT / 2, SENT_X + SENT / 2, CHECK, 0x000000);
 }

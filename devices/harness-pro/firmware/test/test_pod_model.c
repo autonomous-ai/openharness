@@ -1980,6 +1980,31 @@ static void pod_model_test_calm_pick_with_wall_reaches_both(void) {
     pod_model_random(NULL);
 }
 
+// The Talk lists' model reads (#5320: the Pro's and the Max's alike): a tab's agents in pane order, whether a tab holds
+// a question, and whether a Recents row's agent is offline.
+static void pod_model_test_talk_list_reads(void) {
+    fresh();
+    cable_swarm_t it[2] = {{"s1", "Build", 2, 2}, {"s2", "Docs", 3, 3}};
+    const char *const *ids[2] = {ids_a, ids_b};
+    uint8_t cnt[2] = {2, 3};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    CHECK(pod_model_tab_agents(&M, 0, l, POD_AGENTS_MAX) == 2 && !strcmp(l[0]->id, "a1") && !strcmp(l[1]->id, "a2"));
+    CHECK(pod_model_tab_agents(&M, 1, l, POD_AGENTS_MAX) == 2 && !strcmp(l[0]->id, "a3") && !strcmp(l[1]->id, "a1"));   // "ghost" skipped
+    CHECK(pod_model_tab_agents(&M, 1, l, 1) == 1);   // bounded by max
+    CHECK(pod_model_tab_agents(&M, 2, l, POD_AGENTS_MAX) == 0 && pod_model_tab_agents(&M, -7, l, POD_AGENTS_MAX) == 0);
+    CHECK(!pod_model_tab_waits(&M, &M.tabs[0]) && !pod_model_tab_waits(&M, &M.tabs[1]));
+    pod_model_question(&M, "a3", "Ship it?");
+    CHECK(!pod_model_tab_waits(&M, &M.tabs[0]) && pod_model_tab_waits(&M, &M.tabs[1]));
+    pod_talked_t r = {0};
+    strcpy(r.id, "a2");
+    CHECK(!pod_model_talked_off(&M, &r));
+    ((pod_agent_t *)pod_model_find(&M, "a2"))->state = POD_OFFLINE;
+    CHECK(pod_model_talked_off(&M, &r));
+    strcpy(r.id, "zz");   // outside the ring: not known to be offline
+    CHECK(!pod_model_talked_off(&M, &r));
+}
+
 int main(void) {
     pod_model_test_work_alt();
     pod_model_test_states();
@@ -2048,6 +2073,7 @@ int main(void) {
     pod_model_test_app_name_from_the_apps_list();
     pod_model_test_calm_pick_without_wall_is_orbit();
     pod_model_test_calm_pick_with_wall_reaches_both();
+    pod_model_test_talk_list_reads();
     printf("Pod model: PASS (%d checks)\n", checks);
     return 0;
 }

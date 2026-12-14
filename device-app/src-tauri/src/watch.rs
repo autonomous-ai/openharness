@@ -64,7 +64,7 @@ impl Watch {
         self.write(&format!(r#"{{"voiceLang":"{}"}}"#, lang.code()));
     }
 
-    /// A change of a Pro's screen mode on the child's stdin: one of two fixed lines, its value static text.
+    /// A change of a Pro's or a Max's screen mode on the child's stdin: one of two fixed lines, its value static text.
     pub fn screen(&self, mode: ScreenMode) {
         self.write(&format!(r#"{{"screen":"{}"}}"#, mode.code()));
     }

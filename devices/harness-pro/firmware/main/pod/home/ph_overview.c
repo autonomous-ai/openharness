@@ -164,15 +164,6 @@ uint32_t ph_home_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t no
     return ph_home_moves(nav, m) ? POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS : 1000;
 }
 
-// An engine's card colours.
-void ph_engine_tint(const char *best, unsigned *c1, unsigned *c2)
-{
-    if (best && !strcmp(best, "codex")) { *c1 = PH_TINT_CODEX1; *c2 = PH_TINT_CODEX2; }
-    else if (best && !strcmp(best, "claude")) { *c1 = PH_TINT_CLAUDE1; *c2 = PH_TINT_CLAUDE2; }
-    else if (best && !strcmp(best, "muse")) { *c1 = PH_TINT_MUSE1; *c2 = PH_TINT_MUSE2; }
-    else if (best && !strcmp(best, "kilo")) { *c1 = PH_TINT_KILO1; *c2 = PH_TINT_KILO2; }
-    else { *c1 = PH_TINT_OTHER1; *c2 = PH_TINT_OTHER2; }
-}
 
 int ph_working_list(const pod_model_t *m, const pod_agent_t **out, int cap, uint32_t now_ms)
 {
@@ -191,21 +182,6 @@ void ph_working_tint(const pod_model_t *m, unsigned *c1, unsigned *c2)
 {
     (void)m;   // the owner's pick: Codex's blue, whoever works
     ph_engine_tint("codex", c1, c2);
-}
-
-const char *ph_tab_engine(const pod_model_t *m, const pod_tab_t *tab)
-{
-    const char *best = NULL;
-    int best_n = 0;
-    for (int k = 0; k < tab->count && k < POD_PANES_MAX; k++) {
-        if (tab->agent[k] < 0 || tab->agent[k] >= m->agent_count) continue;
-        const char *e = m->agents[tab->agent[k]].engine;
-        int n = 0;
-        for (int j = 0; j < tab->count && j < POD_PANES_MAX; j++)
-            if (tab->agent[j] >= 0 && tab->agent[j] < m->agent_count && !strcmp(m->agents[tab->agent[j]].engine, e)) n++;
-        if (n > best_n) { best_n = n; best = e; }
-    }
-    return best;
 }
 
 // The characters ph_sb_48 bakes (gen_fonts.CONSOLE_CUT): a name with any other falls to the full 34 px face.
@@ -311,15 +287,6 @@ static bool slot_logo(ht_scene_t *s, int x, int y, const char *engine, unsigned 
     return pod_logo_draw_faded(s, x, y, LOGO, engine, opacity) || pod_logo_draw_faded(s, x + (LOGO - 44) / 2, y + (LOGO - 44) / 2, 44, engine, opacity);
 }
 
-// Four bars, 5 px wide with 4 px between them, 30..100 % of PH_EQ_H, anchored at the bottom.
-void ph_working_mark(ht_scene_t *s, int x, int bottom, unsigned rgb, uint32_t now_ms)
-{
-    static const int phase[4] = {0, -300, -600, -150};
-    for (int i = 0; i < 4; i++) {
-        int h = PH_EQ_H * (30 + 70 * tri((uint32_t)((int)(now_ms % 1000u) + phase[i] + 1000), 1000) / 100) / 100;
-        ht_pro_rect(s, x + i * 9, bottom - h, 5, h, 2, C(rgb));
-    }
-}
 
 // One status pill at (x, y): fill (black 28 % over the card), a mark (equaliser, dot or none), the text. Returns its width.
 static int pill(ht_scene_t *s, int x, int y, unsigned fill, int kind, unsigned ink, const char *text, uint32_t now_ms)

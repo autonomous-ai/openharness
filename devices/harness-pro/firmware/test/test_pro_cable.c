@@ -35,9 +35,9 @@
 #include "sys/config_store.h"
 #include "sys/fw_update.h"
 
-// run.sh builds this test twice: as the Pro builds pro_cable.c (CABLE_SCREEN_MODES 1, the default), and as the Max does (0).
-#ifndef CABLE_SCREEN_MODES
-#define CABLE_SCREEN_MODES 1
+// run.sh builds this test twice: as the Pro builds pro_cable.c, and as the Max does (CABLE_BOARD "max").
+#ifndef CABLE_BOARD
+#define CABLE_BOARD "pro"
 #endif
 
 static int checks;
@@ -168,8 +168,7 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 // pro_app_talked's calls, outside evs[] as apps_switch's: every new session empties Recents, and the checks that a welcome
 // makes one EV_LINK stay as they are. reset() zeroes the count.
 static int talked_calls;
-// The Inbox mode's feeds: only a build with CABLE_SCREEN_MODES 1 has them, so one with 0 (the Max's) cannot call them.
-#if CABLE_SCREEN_MODES
+// The Inbox mode's feeds.
 void pro_app_screen(bool inbox) { ev_t *e = add(EV_SCREEN, NULL); e->n1 = inbox; }
 void pro_app_wall(uint32_t epoch_s, int offset_min, bool h24)
 {
@@ -184,7 +183,6 @@ void pro_app_talked(const pod_talked_t *rows, int n)
     if (n) memcpy(rec_talked, rows, (size_t)n * sizeof *rows);
     rec_talked_n = n;
 }
-#endif
 
 // ---- the hello task on a script (hello_run), on the kernel's own delay (1 ms ticks): a wake comes on the tick `t`
 // after the one the task called in, a few µs late by an amount that varies wake to wake, as on the chip. Each wake
@@ -430,7 +428,6 @@ static char *needs_worst_frame(void)
     return s;
 }
 
-#if CABLE_SCREEN_MODES
 // The worst `recents` frame: 10 items with every field at its limit (id 47 B, name 39 B as 39 escaped quotes or 13
 // three-byte letters, engine 11 B, host 15 B, the longest state, ageS 86400) and the daemon's `seq`. The caller frees it.
 static char *recents_worst_frame(int seq)
@@ -460,7 +457,6 @@ static void recents_whole(void)
         CHECK(strlen(r->engine) == 11 && strlen(r->app) == 15 && r->state == POD_TALKED_WORKING);
     }
 }
-#endif
 
 static void pro_cable_test_turn_activity(void)
 {
@@ -890,12 +886,10 @@ static void *parse_heavy(void *arg)
         char *apps = apps_frame(CABLE_APPS_MAX, 23);
         feed(apps);
         free(apps);
-#if CABLE_SCREEN_MODES
         char *recents = recents_worst_frame(round);
         feed(recents);
         free(recents);
         recents_whole();
-#endif
     }
     free(big); free(needs); free(card); free(id15); free(req23); free(m119);
     CHECK(nev > 10);
@@ -2568,14 +2562,12 @@ static void guard_refusal_names_recents_and_tokens(void)
 static void guard_refusal_keeps_the_last_recents(void)
 {
     feed(NEEDS_WELCOME);
-#if CABLE_SCREEN_MODES
     reset();
     feed("{\"t\":\"recents\",\"items\":[{\"id\":\"a1\",\"name\":\"Alpha\",\"engine\":\"claude\",\"host\":\"harness\","
          "\"state\":\"working\",\"ageS\":5}]}");
     CHECK(talked_calls == 1 && rec_talked_n == 1);
     pod_talked_t kept[POD_TALKED_MAX];
     memcpy(kept, rec_talked, sizeof kept);
-#endif
     char *zeros = repeat("0,", 599);
     uint32_t b0, b1, u0, u1;
     pro_cable_counters(&b0, &u0);
@@ -2583,9 +2575,7 @@ static void guard_refusal_keeps_the_last_recents(void)
     feedf("{\"t\":\"recents\",\"items\":[%s0]}", zeros);
     pro_cable_counters(&b1, &u1);
     CHECK(nev == 0 && nsent == 0 && b1 == b0 + 1 && u1 == u0);
-#if CABLE_SCREEN_MODES
     CHECK(rec_talked_n == 1 && !memcmp(kept, rec_talked, sizeof kept) && !strcmp(rec_talked[0].id, "a1"));
-#endif
     free(zeros);
 }
 
@@ -2608,7 +2598,7 @@ static void parse_failure_names_the_type(void)
     }
 }
 
-// ---- the Inbox mode: `screen`, `clock` and `recents` (CABLE_SCREEN_MODES; cable.md sections 1 and 2) ----
+// ---- the Inbox mode: `screen`, `clock` and `recents` (cable.md sections 1 and 2; the Pro's and the Max's alike) ----
 
 // The first hello a fresh hello task sends to a host that is there, parsed. The caller deletes it.
 static cJSON *a_hello(void)
@@ -2625,7 +2615,6 @@ static const char *settings_screen(const cJSON *frame)
     return cJSON_IsString(v) ? v->valuestring : NULL;
 }
 
-#if CABLE_SCREEN_MODES
 static void hello_says_clock_and_recents(void)
 {
     cJSON *hello = a_hello();
@@ -2919,33 +2908,18 @@ static void a_new_session_clears_recents(void)
     for (int i = 0; i < nev; i++) CHECK(evs[i].kind != EV_WALL);
     end_session();
 }
-#else
-// The Max builds pro_cable.c with CABLE_SCREEN_MODES 0: its hello and settings are as before, and a `clock`, `recents` or
-// `screen` from a daemon reaches nothing. Its hello offers the update path (CABLE_HELLO_OTA 1, as run.sh builds it).
-static void max_hello_has_no_clock_recents_or_screen(void)
+
+// Both boards build this file (#5320): the hello names the board it was built for and offers the update path.
+static void hello_names_its_board(void)
 {
-    cfg_screen = 1;
     cJSON *hello = a_hello();
-    CHECK(!cJSON_GetObjectItemCaseSensitive(hello, "clock") && !cJSON_GetObjectItemCaseSensitive(hello, "recents"));
-    CHECK(cJSON_GetObjectItemCaseSensitive(hello, "settings") && !settings_screen(hello));
-    const cJSON *board = cJSON_GetObjectItemCaseSensitive(hello, "board");   // run.sh builds it with the Max's board
+    const cJSON *board = cJSON_GetObjectItemCaseSensitive(hello, "board");
     const cJSON *ota = cJSON_GetObjectItemCaseSensitive(hello, "ota");
-    CHECK(cJSON_IsString(board) && !strcmp(board->valuestring, "max"));
+    CHECK(cJSON_IsString(board) && !strcmp(board->valuestring, CABLE_BOARD));
     CHECK(cJSON_IsString(ota) && !strcmp(ota->valuestring, "v1"));
     cJSON_Delete(hello);
-    welcome();
-    uint32_t b0, b1, u0, u1;
-    pro_cable_counters(&b0, &u0);
-    reset();
-    feed("{\"t\":\"clock\",\"epochS\":1796812920,\"offsetMin\":0,\"h24\":true}");
-    feed("{\"t\":\"recents\",\"items\":[{\"id\":\"a1\",\"state\":\"idle\"}]}");
-    pro_cable_counters(&b1, &u1);
-    CHECK(nev == 0 && nsent == 0 && b1 == b0 && u1 == u0 + 2);
-    feed("{\"t\":\"settings.set\",\"screen\":\"pets\"}");
-    CHECK(nev == 0 && cfg_screen == 1 && nsent == 1 && strstr(sent[0], "\"ok\":true") && !strstr(sent[0], "screen"));
-    cfg_screen = 0;
+    end_session();
 }
-#endif
 
 static void needs_text_in(void)
 {
@@ -3225,7 +3199,6 @@ int main(void)
     guard_refusal_names_recents_and_tokens();
     guard_refusal_keeps_the_last_recents();
     parse_failure_names_the_type();
-#if CABLE_SCREEN_MODES
     hello_says_clock_and_recents();
     settings_report_screen();
     settings_set_screen_inbox_saves_and_calls_pro_app_screen();
@@ -3237,9 +3210,7 @@ int main(void)
     clock_drop_names_the_field();
     recents_drops_are_counted();
     a_new_session_clears_recents();
-#else
-    max_hello_has_no_clock_recents_or_screen();
-#endif
+    hello_names_its_board();
     needs_text_in();
     clarify_result_in();
     sends_needs();
@@ -3249,6 +3220,6 @@ int main(void)
     a_backwards_seq_names_nothing();
     an_old_daemon_gets_the_old_refresh();
     a_transfer_drops_the_range();
-    printf("test_pro_cable (CABLE_SCREEN_MODES %d): %d checks passed\n", CABLE_SCREEN_MODES, checks);
+    printf("test_pro_cable (board %s): %d checks passed\n", CABLE_BOARD, checks);
     return 0;
 }

@@ -35,17 +35,14 @@
 #include "esp_task_wdt.h"
 #include "task_stacks.h"
 
-// The hello's board, whether it offers the update path, and whether it has the Inbox mode (the `screen` setting, and the
-// `clock` and `recents` frames it reads); another device that builds this file sets all three (Harness Max:
-// CABLE_BOARD="max", CABLE_HELLO_OTA=1, CABLE_SCREEN_MODES=0). The Pro's build sets none.
+// The hello's board and whether it offers the update path; another device that builds this file sets both (Harness
+// Max: CABLE_BOARD="max", CABLE_HELLO_OTA=1). The Pro's build sets neither. Both boards have the Inbox mode (the
+// `screen` setting, and the `clock` and `recents` frames it reads).
 #ifndef CABLE_BOARD
 #define CABLE_BOARD "pro"
 #endif
 #ifndef CABLE_HELLO_OTA
 #define CABLE_HELLO_OTA 1
-#endif
-#ifndef CABLE_SCREEN_MODES
-#define CABLE_SCREEN_MODES 1
 #endif
 
 static const char *TAG = "pro_cable";
@@ -215,8 +212,7 @@ static bool msg_settings(cJSON **root)
                            cJSON_AddBoolToObject(o, "quiet", false) && cJSON_AddBoolToObject(o, "straightTitle", false) &&
                            cJSON_AddBoolToObject(o, "focusFace", false) && cJSON_AddBoolToObject(o, "scrollReversed", false) &&
                            cJSON_AddBoolToObject(o, "round", false) &&
-                           (!CABLE_SCREEN_MODES ||
-                            cJSON_AddStringToObject(o, "screen", config_load_screen() ? "inbox" : "pets")));
+                           cJSON_AddStringToObject(o, "screen", config_load_screen() ? "inbox" : "pets"));
 }
 
 // Absent means unchanged. The whole set is checked before any of it is applied.
@@ -239,11 +235,9 @@ static void handle_settings_set(const cJSON *p)
     const cJSON *lang = cJSON_GetObjectItemCaseSensitive(p, "voiceLang");
     if (cJSON_IsString(lang) && (!lang->valuestring || !lang->valuestring[0] || strlen(lang->valuestring) >= CFG_VLANG_MAX))
         error = "Language code is not valid.";
-#if CABLE_SCREEN_MODES
     // "pets" or "inbox"; any other value is ignored, so a later app's new mode refuses nothing else in the set.
     const char *screen = str_of(p, "screen");
     const int inbox = !screen ? -1 : !strcmp(screen, "inbox") ? 1 : !strcmp(screen, "pets") ? 0 : -1;
-#endif
     if (!error) {
         if (cJSON_IsNumber(bright)) {
             const double pct = bright->valuedouble < 0 ? 0 : bright->valuedouble > 100 ? 100 : bright->valuedouble;
@@ -253,13 +247,11 @@ static void handle_settings_set(const cJSON *p)
         }
         if (cJSON_IsBool(muted) && !config_save_muted(cJSON_IsTrue(muted))) error = "Could not save.";
         if (cJSON_IsString(lang) && !config_save_voicelang(lang->valuestring)) error = "Could not save.";
-#if CABLE_SCREEN_MODES
         // Saved first: a mode the Pro shows is the one it reports, and the one it boots in.
         if (inbox >= 0) {
             if (config_save_screen((uint8_t)inbox)) pro_app_screen(inbox);
             else error = "Could not save.";
         }
-#endif
     }
     ESP_LOGI(TAG, "settings.set ok=%d muted=%d", error == NULL, (int)config_load_muted());
     cJSON *root = msg("settings.state");
@@ -293,10 +285,8 @@ static void send_hello(void)
     msg_string(&root, "mac", mac);
     msg_settings(&root);
     msg_string(&root, "needs", "v1");
-    if (CABLE_SCREEN_MODES) {
-        msg_string(&root, "clock", "v1");
-        msg_string(&root, "recents", "v1");
-    }
+    msg_string(&root, "clock", "v1");
+    msg_string(&root, "recents", "v1");
     send_json(root);
 }
 
@@ -1046,7 +1036,6 @@ static void handle_context(const cJSON *p)
                     cut_of(p, "engine", engine, sizeof engine) ? engine : "");
 }
 
-#if CABLE_SCREEN_MODES
 // ── the Inbox mode's frames (cable.md section 2: `clock` and `recents`) ──────────────────────────────
 
 // `clock` {epochS, offsetMin, h24}: the computer's wall clock, taken whole or not at all. A wrong hour on StandBy would be
@@ -1095,7 +1084,6 @@ static void handle_recents(const cJSON *p)
     const int dropped = cJSON_GetArraySize(items) - n;   // past 10 as well; how many, never which
     if (dropped > 0) ESP_LOGI(TAG, "recents: %d kept · %d dropped", n, dropped);
 }
-#endif
 
 // ── voice replies ───────────────────────────────────────────────────────────────────────────────────
 
@@ -1160,11 +1148,9 @@ static void session_up(const cJSON *p)
     s_agents_torn = false;
     s_agent_count = 0;
     atomic_store(&s_lib_requested, false);
-#if CABLE_SCREEN_MODES
     // Recents are the session's: this daemon sends its own at session up, and an older one none, so a tap never sends
     // voice to an agent of the last session. The wall clock stays: the time is the same on any computer.
     pro_app_talked(NULL, 0);
-#endif
     // The same computer back inside the hold: pro_app would read another link-up as a new host and empty the app ring.
     // It relinks instead, asking again for the library whose request the unplug dropped.
     if (!s_shown || moved) pro_app_link(true, s_machine_name);
@@ -1246,10 +1232,8 @@ static void handle_message(const cJSON *root)
     if (!strcmp(t, "needs")) { handle_needs(p); return; }
     if (!strcmp(t, "needs.text")) { handle_needs_text(p); return; }
     if (!strcmp(t, "clarify.result")) { handle_clarify_result(p); return; }
-#if CABLE_SCREEN_MODES
     if (!strcmp(t, "clock")) { handle_clock(p); return; }
     if (!strcmp(t, "recents")) { handle_recents(p); return; }
-#endif
 
     if (!strcmp(t, "fw.offer")) {
         // A missing or mistyped field becomes NULL/0, which fw_update refuses (and answers with fw.error).

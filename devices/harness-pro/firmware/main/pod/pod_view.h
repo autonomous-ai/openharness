@@ -45,7 +45,6 @@ enum { POD_HOME_NOTICES = -2, POD_HOME_WORKING = -1, POD_HOME_APP0 = 32, POD_HOM
        POD_HOME_PAGES_MAX = POD_TABS_MAX + 2 };
 _Static_assert(POD_HOME_HARNESS >= POD_TABS_MAX, "the Harness card and the app pages are never a tab index");
 _Static_assert(POD_HOME_PAGES_MAX >= POD_APPS_MAX + 3, "Notices, Working, the Harness card and every app card fit the page list");
-int pod_home_working(const pod_model_t *);                           // agents working now (pod_model_eff)
 // Home lists the app cards: with no window, whenever there is one; with the pill condition, on level 1 (!nav->home_tabs).
 bool pod_home_apps(const pod_nav_t *, const pod_model_t *);
 int pod_home_pages(const pod_nav_t *, const pod_model_t *, int16_t *out, int cap);   // the pages in order (out may be NULL); returns how many; none while unlinked
@@ -55,8 +54,6 @@ uint32_t pod_agent_secs(const pod_agent_t *, uint32_t now_ms);              // e
 // Milliseconds until the agent's shown elapsed text next changes (pod_elapsed_next_ms, from where it is in its second);
 // UINT32_MAX when it is not working: its clock does not run, nothing to redraw.
 uint32_t pod_agent_timer_ms(const pod_agent_t *, uint32_t now_ms);
-// "now", "3m", "1h", "2d" for an age in seconds.
-void pod_fmt_age(char *out, size_t n, uint32_t secs);
 
 // Pets: the notice toast (ph_toast) shows this long and slides in over POD_TOAST_SLIDE_MS; the glue's banner plumbing times it.
 enum { POD_TOAST_MS = 5000, POD_TOAST_SLIDE_MS = 450 };
