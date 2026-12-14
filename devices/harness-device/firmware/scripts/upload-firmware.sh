@@ -195,7 +195,7 @@ fi
 CUR="$(printf '%s' "$MANIFEST" | python3 -I -c "$CUR_PY" "$OTA_KEY" "$META_URL")" || exit 1
 # The version a repoint stepped back from (#5361), "" when there is none: no release takes it again.
 WITHDRAWN="$(printf '%s' "$MANIFEST" | python3 -I -c 'import json,re,sys
-e=(json.load(sys.stdin).get(sys.argv[1]) or {}); w=e.get("withdrawn") or []
+e=(json.load(sys.stdin).get(sys.argv[1]) or {}); w=e.get("withdrawn", [])
 if not isinstance(w,list) or not all(isinstance(v,str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",v) for v in w): sys.exit("abort: %s withdrawn %r is not a list of X.Y.Z" % (sys.argv[1], w))
 print(max(w, key=lambda v: tuple(map(int, v.split(".")))) if w else "")' "$OTA_KEY")" || exit 1
 PREV="$CUR"   # the published entry's version, empty when absent: step 3 checks the bucket still says it

@@ -223,6 +223,17 @@ class Repoint(unittest.TestCase):
         self.log.write_text('')   # the first repoint's write is not this refusal's
         self.refused('pro', '0.1.36 was withdrawn by a repoint', '--repoint', '0.1.36')
 
+    def test_refuses_a_withdrawn_that_is_not_a_list(self):
+        for bad in ('', {}, 0, None, '0.1.36'):
+            with self.subTest(bad=bad):
+                self.setUp()
+                manifest = self.manifest()
+                manifest['harness-pro']['withdrawn'] = bad
+                self.put(META, (json.dumps(manifest, indent=2) + '\n').encode())
+                self.refused('pro', 'withdrawn', '--repoint', '0.1.35')
+                r = self.run_tool('pro', '--version-test', str(self.root / META))
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+
     def test_refuses_a_manifest_with_nan(self):
         self.put(META, (self.root / META).read_bytes().replace(b'"keep": "me"', b'"keep": NaN'))
         self.refused('pro', 'NaN', '--repoint', '0.1.35')

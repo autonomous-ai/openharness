@@ -146,7 +146,7 @@ NEXT_PY="$READ_PY"'print("0.1.0" if cur is None else "%s.%s.%d" % (m[1], m[2], i
 # KEY_PY KEY < manifest: the key's version, "" when the key is absent.
 KEY_PY="$READ_PY"'print(cur or "")'
 # WITHDRAWN_PY KEY < manifest: the highest version repoints withdrew (#5361), "" when there is none.
-WITHDRAWN_PY="$READ_PY"'w = (e or {}).get("withdrawn") or []
+WITHDRAWN_PY="$READ_PY"'w = (e or {}).get("withdrawn", [])
 if not isinstance(w, list) or not all(isinstance(v, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v) for v in w):
     sys.exit("abort: manifest %s withdrawn %r is not a list of X.Y.Z" % (key, w))
 print(max(w, key=lambda v: tuple(map(int, v.split(".")))) if w else "")'

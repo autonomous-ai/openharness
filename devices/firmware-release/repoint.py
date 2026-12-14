@@ -147,7 +147,7 @@ def repoint(board, version, dry_run, sha256):
         refuse(f'{meta_url} does not exist')
     manifest = parse(read(meta_url, meta_gen), refuse)
     entry = manifest_entry(manifest, key)
-    withdrawn = entry.get('withdrawn') or []
+    withdrawn = entry.get('withdrawn', [])
     if not isinstance(withdrawn, list) or len(withdrawn) > 64 or not all(
             isinstance(v, str) and PLAIN.fullmatch(v) for v in withdrawn):
         refuse(f'the manifest {key} withdrawn {withdrawn!r} is not a list of X.Y.Z')
