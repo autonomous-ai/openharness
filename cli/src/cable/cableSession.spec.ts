@@ -9864,59 +9864,30 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
     })
   })
 
-  // A P4 board's header names each row's app; the round dial is told what it was (docs/plans/2026-12-09-pro-inbox-mode-design.md, D15).
-  describe("each row's app", () => {
+  // No board is told a row's app: only the Pro's and the Max's Inbox mode showed it, and the mode is gone (#5339).
+  describe("the rows' fields", () => {
     const P4: Array<[string, Record<string, unknown>]> = [
       ['a Pro', { ...POD, needs: 'v1' }], ['a Max', { ...POD, board: 'max', hw: 'harness-max', needs: 'v1' }],
     ]
-    /** A dial greeted with [says] and the first needs frame it was sent, each agent of THREE on the page [apps] names. */
-    async function told(says: Record<string, unknown>, rows: NeedRow[], apps: Record<string, string>) {
-      const { host, state } = desk({ describe: (id) => {
-        const agent = THREE.find((a) => a.id === id)
-        return agent && { name: agent.name, engine: agent.engine ?? '', machine: 'Mac', app: apps[id] ?? '' }
-      } })
-      state.rows = rows
-      const { session, port } = await greeted(host, says)
-      return { session, port, needs: ofType(port, 'needs')[0] }
-    }
 
-    it.each(P4)("a P4 board's needs items carry app: %s", async (_, says) => {
-      const { needs } = await told(says, [needRow({ newAt: undefined })], { a1: 'orca' })
-      expect(needs.items).toEqual([{
-        id: '0a1b2c3d', agentId: 'a1', name: 'Fix login screen', machine: 'Mac', engine: 'claude', text: 'Waiting · Merge it?', ageS: 0,
-        kind: 'card', act: '', where: 'Orca', app: 'orca',
-      }])
-    })
-
-    it("an unknown agent's row carries app ''", async () => {
-      const { needs } = await told(P4[0][1], [needRow({ agentId: 'gone', newAt: undefined })], { gone: 'orca' })
-      expect(needs.items).toMatchObject([{ agentId: 'gone', name: '', machine: '', app: '' }])
-    })
-
-    // The dial keeps 15 bytes of it, and eight rows hold only the ids the `apps` frame names (needs.spec).
-    it("an app id of 16 bytes is sent as ''", async () => {
-      const rows = [needRow({ newAt: undefined }), needRow({ id: '1b2c3d4e', agentId: 'a2', newAt: undefined }),
-        needRow({ id: 'q0000001', agentId: 'h3', newAt: undefined })]
-      const { needs } = await told(P4[0][1], rows, { a1: 'x'.repeat(16), a2: 'y'.repeat(15), h3: 'terminal-app' })
-      expect(needs.items).toMatchObject([{ agentId: 'h3', app: 'terminal-app' }, { agentId: 'a2', app: '' }, { agentId: 'a1', app: '' }])
+    it.each(P4)("a P4 board's needs rows carry no app: %s", async (_, says) => {
+      const { host, state } = desk()
+      state.rows = [{ ...waitRow(), newAt: undefined }]
+      const { port } = await greeted(host, says)
+      const [row] = ofType(port, 'needs')[0].items as object[]
+      expect(row).toEqual({
+        id: 'w0000001', agentId: 'a2', name: 'Device firmware voice', machine: 'Mac', engine: 'codex', text: 'Run the tests?', ageS: 0,
+        kind: 'wait', act: '', where: 'Ghostty',
+      })
+      expect(row).not.toHaveProperty('app')
     })
 
     it("a round dial's frame is byte for byte as before", async () => {
-      const { needs } = await told(NEEDS, [needRow({ newAt: undefined })], { a1: 'orca' })
-      expect(JSON.stringify(needs)).toBe('{"t":"needs","total":1,"items":[{"id":"0a1b2c3d","agentId":"a1","name":"Fix login screen",'
+      const { host, state } = desk()
+      state.rows = [needRow({ newAt: undefined })]
+      const { port } = await greeted(host)
+      expect(JSON.stringify(ofType(port, 'needs')[0])).toBe('{"t":"needs","total":1,"items":[{"id":"0a1b2c3d","agentId":"a1","name":"Fix login screen",'
         + '"machine":"Mac","engine":"claude","text":"Waiting · Merge it?","ageS":0,"kind":"card","act":"","where":"Orca"}]}')
-    })
-
-    // The app is the Needs you rows' alone: a card's frames to the same board are what they were.
-    it("a Pro's question and summary carry no app", async () => {
-      const { session, port } = await told(P4[0][1], [], { a1: 'orca' })
-      await session.question('a1', CARD, notice)
-      port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
-      await settled()
-      await session.summary('a1', 'Done.', 'Done. All checks passed.')
-      const cards = port.sent.filter(({ t }) => t === 'question.state' || t === 'summary')
-      expect(cards.map(({ t }) => t)).toEqual(['question.state', 'summary'])
-      for (const card of cards) expect(card).not.toHaveProperty('app')
     })
   })
 
@@ -10517,21 +10488,20 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
         CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING, needs(),
       ],
     ]
-    /** A Pro that says needs: the new round dial's, each row with its app (none the host knows here), with its drawer
-     *  after the turn starts, and at its resync the rows again, unchanged. */
-    const APP = ',"app":""'
+    /** A Pro that says needs: the new round dial's rows, with its drawer after the turn starts, and at its resync the rows
+     *  again, unchanged. */
     const NEW_PRO = [
       [
         welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(), needs(),
-        drawer(), PING, needs(ITEM.card(1, APP + NEW)),
-        drawer(), ASK.pane, needs(ITEM.pane(1, APP + NEW), ITEM.wait(1, APP + NEW), ITEM.card(2, APP + TAKE)),
+        drawer(), PING, needs(ITEM.card(1, NEW)),
+        drawer(), ASK.pane, needs(ITEM.pane(1, NEW), ITEM.wait(1, NEW), ITEM.card(2, TAKE)),
         STARTED, drawer(ROW.pane), SUMMARY, drawer(ROW.pane, ROW.a1News),
-        CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, APP + TAKE)),
+        CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, TAKE)),
       ],
       [
-        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0, APP)),
-        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0, APP)),
-        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0, APP)),
+        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
+        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
+        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
         CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING, needs(),
       ],
     ].map((port) => port.map((frame, seq) => `${frame.slice(0, -1)},"seq":${seq}}`))

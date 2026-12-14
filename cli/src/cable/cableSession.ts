@@ -532,9 +532,8 @@ export interface CableHost {
   /** The active tab's id, or '' with no window and for a dial on an app's ring: what lets the dial tell an empty tab from
    *  a shut app. */
   activeSwarm(opts?: { apps?: boolean }): string
-  /** Who an agent is, for a card about one the dial does not hold. Undefined for an id never listed. `app`: the page of
-   *  the `apps` frame it is on first, none for one known only by name. */
-  describe(agentId: string): { name: string; engine: string; machine: string; app?: string } | undefined
+  /** Who an agent is, for a card about one the dial does not hold. Undefined for an id never listed. */
+  describe(agentId: string): { name: string; engine: string; machine: string } | undefined
   activityText?(agentId: string): Promise<string | null>
   /** `activityText` plus the timer and the assistant's latest paragraph. Preferred when present. */
   activitySnapshot?(agentId: string): Promise<ActivitySnapshot | null>
@@ -3889,8 +3888,7 @@ export class CableSession {
     // The greeting's own push is a kind of its own: joined to a send that waits out the greeting, its rows would go unsaid.
     await this.listQueued(greets ? 'greeting needs' : 'needs', always, async (forced) => {
       if (!this.wantsNeeds || (this.greeting && !greets)) return
-      const frame = this.needsDial.frame(this.host.needRows!(), (id) => this.whoIs(id), performance.now(), Date.now(),
-        this.seqOn, forced)
+      const frame = this.needsDial.frame(this.host.needRows!(), (id) => this.whoIs(id), performance.now(), Date.now(), forced)
       if (frame) await this.send(frame)
     })
   }
@@ -4445,15 +4443,11 @@ export class CableSession {
    *
    * Name and machine are cut to what the dial keeps: they are the host's words, of any length, and a frame of a few KB
    * of them passed the cable cap and was dropped, the card with it.
-   *
-   * And the app a P4 board's Needs you row shows (D15), which no card carries: only an id the `apps` frame names. Those
-   * keep eight rows within the bytes a needs frame has; any id of 15 bytes would not (needs.spec).
    */
-  private whoIs(agentId: string): { name: string; engine: string; machine: string; app: string } {
+  private whoIs(agentId: string): { name: string; engine: string; machine: string } {
     const who = this.host.describe(agentId)
-    if (!who) return { name: '', engine: '', machine: '', app: '' }
-    return { name: dialText(who.name, NAME_MAX), engine: who.engine, machine: dialText(who.machine, NAME_MAX),
-      app: who.app !== undefined && APP_IDS.includes(who.app) ? who.app : '' }
+    if (!who) return { name: '', engine: '', machine: '' }
+    return { name: dialText(who.name, NAME_MAX), engine: who.engine, machine: dialText(who.machine, NAME_MAX) }
   }
   /**
    * Replace the dial's whole drawer with what the window still has unread.
