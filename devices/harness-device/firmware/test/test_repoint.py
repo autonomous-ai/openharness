@@ -21,6 +21,8 @@ HERE = Path(__file__).resolve().parent
 DEVICES = HERE.parents[2]
 PRO_TOOL = DEVICES / 'harness-pro/firmware/scripts/upload-firmware.sh'
 CIRCLE_TOOL = DEVICES / 'harness-device/firmware/scripts/upload-firmware.sh'
+# The Pro's fake bucket; the test lives here because the Pro tree must not name this one (test_tree_isolation.py).
+FAKE = DEVICES / 'harness-pro/firmware/test/fake_gcloud.py'
 META = 'harness/esp32/ota/metadata.json'
 BOARDS = {
     'circle': ('commander', 'harness/esp32/bin', 'interns_commander'),
@@ -48,7 +50,7 @@ class Repoint(unittest.TestCase):
         bindir = self.tmp / 'bin'
         bindir.mkdir()
         gcloud = bindir / 'gcloud'
-        gcloud.write_text('#!/bin/sh\nexec "%s" -I "%s" "$@"\n' % (sys.executable, HERE / 'fake_gcloud.py'))
+        gcloud.write_text('#!/bin/sh\nexec "%s" -I "%s" "$@"\n' % (sys.executable, FAKE))
         gcloud.chmod(0o755)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(('FAKE_', 'GCS_', 'OTA_', 'METADATA_'))}
         self.env.update(PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}', GCS_BUCKET='fake',

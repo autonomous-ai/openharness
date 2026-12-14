@@ -26,7 +26,7 @@ Maintainer only; needs ESP-IDF 5.5.4 at `~/esp/esp-idf-5.5.4` and an authenticat
    url, sha256 and size), which every release keeps: no run publishes it again (a `--no-build` run with the bad image
    still in `build-release/` stops at the version check), and no later repoint goes back to it. Then fix the code and release as usual. The next version is one above the highest
    image in `harness/esp32-pro/bin/`, so the bad version is never rebuilt (bad 0.1.36: the fix ships as 0.1.37).
-   The helper, `devices/firmware-release/repoint.py`, is the dial's and the Max's too. Test: `test/test_repoint.py`.
+   The helper, `devices/firmware-release/repoint.py`, is the dial's and the Max's too. Test: the dial's `firmware/test/test_repoint.py`, which runs both tools.
 
 An image is refused unless it is chip esp32p4, minimum revision v3.0, project `harness_pro`, and a plain
 `X.Y.Z` version (dev builds such as `0.0.99-pod` never publish). Test: `bash test/test_upload_checks.sh`.
