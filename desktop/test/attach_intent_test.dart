@@ -349,15 +349,19 @@ void main() {
     for (final pane in app.panes) {
       final session = pane.session;
       if (session == null) continue;
-      await session.handleFrame('terminal_ready', {
-        'requestId': conn.opens.lastWhere(
-          (o) => o['agentId'] == pane.agentId,
-        )['requestId'],
-        'protocolVersion': 3,
-        'streamId': 'stream-${pane.agentId}',
-        'agentId': pane.agentId,
-        'readOnly': true,
-      });
+      // Arriving at the tab opened each tile politely, so its read-only answer
+      // takes with one forced open; that one loses the race too.
+      for (final stream in ['stream', 'retake']) {
+        await session.handleFrame('terminal_ready', {
+          'requestId': conn.opens.lastWhere(
+            (o) => o['agentId'] == pane.agentId,
+          )['requestId'],
+          'protocolVersion': 3,
+          'streamId': '$stream-${pane.agentId}',
+          'agentId': pane.agentId,
+          'readOnly': true,
+        });
+      }
       session.status = TerminalSessionStatus.controlling;
     }
     expect(app.panes.every((p) => p.session?.watching == true), isTrue);
@@ -401,15 +405,19 @@ void main() {
       final session = app.panes
           .firstWhere((pane) => pane.agentId == 'a0')
           .session!;
-      await session.handleFrame('terminal_ready', {
-        'requestId': conn.opens.lastWhere(
-          (open) => open['agentId'] == 'a0',
-        )['requestId'],
-        'protocolVersion': 3,
-        'streamId': 'stream-a0',
-        'agentId': 'a0',
-        'readOnly': watched,
-      });
+      // Arriving at the tab opened `a0` politely, so a read-only answer takes
+      // with one forced open; that one loses the race too.
+      for (final stream in watched ? ['stream', 'retake'] : ['stream']) {
+        await session.handleFrame('terminal_ready', {
+          'requestId': conn.opens.lastWhere(
+            (open) => open['agentId'] == 'a0',
+          )['requestId'],
+          'protocolVersion': 3,
+          'streamId': '$stream-a0',
+          'agentId': 'a0',
+          'readOnly': watched,
+        });
+      }
       session
         ..status = TerminalSessionStatus.controlling
         ..notifyListeners();
@@ -574,6 +582,26 @@ void main() {
       return started;
     }
 
+    /// What each of [agentId]'s opens claimed, in order.
+    List<Object?> claimsOf(String agentId) => conn.opens
+        .where((o) => o['agentId'] == agentId)
+        .map((o) => o['takeover'])
+        .toList();
+
+    /// The daemon answers [session]'s latest open as a watcher: another Mac
+    /// holds its terminal.
+    Future<void> anotherMacHolds(TerminalSession session) =>
+        session.handleFrame('terminal_ready', {
+          'requestId': conn.opens.lastWhere(
+            (o) => o['agentId'] == session.agentId,
+          )['requestId'],
+          'protocolVersion': 3,
+          'streamId': 'stream-${session.agentId}',
+          'agentId': session.agentId,
+          'readOnly': true,
+          'heldBy': {'kind': 'desktop', 'name': 'MacBook Pro'},
+        });
+
     /// The machine answering — the sweep that actually attaches a restored
     /// tile, and the same one a reconnect runs later.
     Future<void> machineAnswers(
@@ -606,10 +634,19 @@ void main() {
 
       expect(conn.opens, hasLength(2), reason: 'both tiles opened');
       expect(
-        conn.opens.every((o) => o['takeover'] == true),
+        conn.opens.every((o) => o['takeover'] == false),
         isTrue,
-        reason: 'and both asked for the terminal itself',
+        reason: 'each asked first: nobody here has seen who holds it',
       );
+
+      for (final pane in app.panes) {
+        await anotherMacHolds(pane.session!);
+      }
+      expect(claimsOf('a0'), [false, true]);
+      expect(claimsOf('a1'), [
+        false,
+        true,
+      ], reason: 'and each took it once another Mac was named');
       await finish(tester);
     });
 
@@ -660,14 +697,13 @@ void main() {
         const Agent(id: 'a1', name: 'A1', terminalAvailable: true),
       ];
       await machineAnswers(tester);
+      expect(claimsOf('a0'), [false], reason: 'it asks first');
 
-      final opened0 = conn.opens.where((o) => o['agentId'] == 'a0');
-      expect(opened0, hasLength(1));
-      expect(
-        opened0.single['takeover'],
-        isTrue,
-        reason: 'a refusal must not spend the claim',
-      );
+      await anotherMacHolds(app.paneOfAgent('m', 'a0')!.session!);
+      expect(claimsOf('a0'), [
+        false,
+        true,
+      ], reason: 'a refusal must not spend the claim');
       await finish(tester);
     });
 
@@ -678,11 +714,9 @@ void main() {
       await mount(tester);
       await machineAnswers(tester, about: 'a1');
 
-      expect(
-        conn.opens.where((o) => o['agentId'] == 'a0').single['takeover'],
-        isTrue,
-        reason: 'the tab in front took its terminal',
-      );
+      expect(claimsOf('a0'), [
+        false,
+      ], reason: 'the tab in front asked for its terminal');
       expect(
         conn.opens.any((o) => o['agentId'] == 'a1'),
         isFalse,
@@ -711,13 +745,12 @@ void main() {
       app.selectSwarm('swarm-2');
       await tester.pump(const Duration(milliseconds: 200));
 
-      final asked = conn.opens.where((o) => o['agentId'] == 'a1');
-      expect(asked, hasLength(1), reason: 'the tile asked again');
-      expect(
-        asked.single['takeover'],
-        isTrue,
-        reason: 'and this time it asked for the terminal itself',
-      );
+      expect(claimsOf('a1'), [false], reason: 'the tile asked again');
+      await anotherMacHolds(app.paneOfAgent('m', 'a1')!.session!);
+      expect(claimsOf('a1'), [
+        false,
+        true,
+      ], reason: 'and this time it took the terminal itself');
       expect(
         app.swarms
             .firstWhere((s) => s.id == 'swarm-2')
@@ -788,15 +821,19 @@ void main() {
           .firstWhere((s) => s.id == 'swarm-2')
           .panes
           .single;
-      await behind.session!.handleFrame('terminal_ready', {
-        'requestId': conn.opens.lastWhere(
-          (o) => o['agentId'] == 'a1',
-        )['requestId'],
-        'protocolVersion': 3,
-        'streamId': 'stream-a1',
-        'agentId': 'a1',
-        'readOnly': true,
-      });
+      // Arriving opened it politely, so the read-only answer takes with one
+      // forced open; that one loses the race too.
+      for (final stream in ['stream', 'retake']) {
+        await behind.session!.handleFrame('terminal_ready', {
+          'requestId': conn.opens.lastWhere(
+            (o) => o['agentId'] == 'a1',
+          )['requestId'],
+          'protocolVersion': 3,
+          'streamId': '$stream-a1',
+          'agentId': 'a1',
+          'readOnly': true,
+        });
+      }
       behind.session!.status = TerminalSessionStatus.controlling;
       expect(behind.session!.watching, isTrue);
       app.selectSwarm('swarm-1');

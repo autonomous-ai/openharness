@@ -740,11 +740,12 @@ class _AgentStop {
 /// every attach has to say whether a person on THIS window asked for it.
 /// [person] may take the terminal from whoever holds it; [automatic] never may
 /// — it opens as a watcher where the daemon supports that, and does not open at
-/// all where it does not. A person's reopen of a pane whose stream ended asks
-/// first, and spares a guest of a shared harness: see
-/// [AppNotifier._armOpen]. Everything that is not a gesture on this Mac is
-/// automatic: a tab another Mac opened arriving over the desk, a reconnect, a
-/// machine answering its agent list, a push, the dial turning, a handoff.
+/// all where it does not. A person's open of a pane whose holder nobody here
+/// can see (its stream ended, or it never had one: a new tile) asks first, and
+/// spares a guest of a shared harness: see [AppNotifier._armOpen]. Everything
+/// that is not a gesture on this Mac is automatic: a tab another Mac opened
+/// arriving over the desk, a reconnect, a machine answering its agent list, a
+/// push, the dial turning, a handoff.
 enum AttachIntent { person, automatic }
 
 /// Machines asked for from outside the workspace ([AppNotifier.requestMachines]): the device to
@@ -19460,9 +19461,6 @@ class AppNotifier extends ChangeNotifier {
       engineId: agent.engine,
       client: localClientDescriptor(),
       watchOnly: pane.watchOnly,
-      // Only a person at this window may take the terminal from whoever holds
-      // it; everything else opens as a watcher. See [AttachIntent].
-      takeover: intent == AttachIntent.person,
       send: (type, payload) =>
           _conn(pane.machineId).sendTerminalFrame(type, payload),
       sendBinary: (frame) => _sendTerminalBinary(pane.machineId, frame),
@@ -19482,6 +19480,11 @@ class AppNotifier extends ChangeNotifier {
     pane.session = terminal;
     terminal.addListener(_onSessionChanged);
     notifyListeners();
+    // Only a person at this window may take the terminal from whoever holds
+    // it, and a pane that never had a stream has shown nobody who that is: a
+    // person's open asks first and spares a guest of a shared harness.
+    // Everything else opens as a watcher. See [AttachIntent].
+    _armOpen(terminal, pane.machineId, intent);
     // Wait for the pane's actual measured viewport before asking the daemon to open anything.
     // Sending the 80x24 fallback here used to make the daemon spawn the remote TTY (and render its
     // first keyframe) at that wrong size, which then had to be corrected by a resize round trip —
