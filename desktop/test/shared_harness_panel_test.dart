@@ -944,10 +944,20 @@ void main() {
       grant = grantOf('write');
       await draw(tester);
       await liveOn(tester, 0);
+      await settle(tester, () => takeControl.evaluate().isNotEmpty);
 
-      await dropLink(tester);
-      // The band still offers it; the open cannot go, and redials.
+      // Take control's open is still out when the link drops.
+      daemon.holdOpens = true;
       await tester.tap(takeControl);
+      await settle(tester, () => daemon.held.isNotEmpty);
+      expect(daemon.opens(0).last, containsPair('takeover', true));
+      await dropLink(tester);
+      // The stream ended with the link, and nobody watches a stream that is
+      // gone: the pane reconnects, with no band naming a holder (#5348).
+      expect(takeControl, findsNothing);
+
+      // The reconnect's backoff.
+      await tester.pump(const Duration(seconds: 1));
       await liveOn(tester, 1);
       expect(daemon.opens(1).single, containsPair('takeover', false));
       await finish(tester);
