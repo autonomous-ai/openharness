@@ -610,10 +610,20 @@ void main() {
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
-    final badge = tester.renderObject<RenderParagraph>(
-      find.descendant(of: linear, matching: find.text('Reconnect')).first,
+    // The badge is the Reconnect that gives way in the name's row, not the button's.
+    final badge = find.descendant(
+      of: find.descendant(of: linear, matching: find.byType(Flexible)),
+      matching: find.text('Reconnect'),
     );
-    expect(badge.didExceedMaxLines, isTrue);
+    expect(badge, findsOneWidget);
+    expect(
+      find.ancestor(of: badge, matching: find.byType(TextButton)),
+      findsNothing,
+    );
+    expect(
+      tester.renderObject<RenderParagraph>(badge).didExceedMaxLines,
+      isTrue,
+    );
   });
 
   testWidgets('disconnect asks first', (tester) async {

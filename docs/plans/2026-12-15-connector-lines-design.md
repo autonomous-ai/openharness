@@ -44,17 +44,24 @@ its ratchet to `FOLDED`, so a free-text construction can never come back. Code s
    `gateway.ts:49` throw it; matched by `error instanceof ConnectorError && error.kind === 'grant_gone'` where
    `renew.ts:31` and `oauth.ts:297` compare the message. Its line is the one `renew.ts` then shows: "This account needs
    to be connected again in Connections." (builder's call: the kind already has a person's words, so a sentinel that
-   escapes is still a real line).
+   escapes is still a real line). Review round: only a renewal's `invalid_grant` is `grant_gone`. `oauth.ts`'s
+   `tokenRequest` takes the kind to tell it as, and the first sign-in's code exchange passes `sign_in_failed` ("The
+   sign-in did not finish. Try again."), as a code that expired or was used is no lost grant.
 5. **`rest.ts:128`** stops naming the encoding a server asked for (outside text): "This connection asked for an
    encoding this version of Harness does not know. Update Harness."
 6. **`elsewhere.ts:146`, the engine's held line** (A): fixed lines per engine and case, not `engineLines.ts`'s composed
    line. The command words and the minutes drop from this path (the status pages keep them). The leader allowed keeping
    the minutes only if `KnownLine` already takes such a typed parameter; it takes one number, `{status}`, so A stands as
    written. Lines (builder may tune the wording to match `engineLines.ts`'s names):
-   - `claude_busy`: "Claude Code is busy with another command. Try again in a minute."
-   - `codex_busy`: "Codex is busy with another command. Try again in a minute."
+   - `claude_busy`: "Claude Code is busy with a command. Try again in a minute."
+   - `codex_busy`: "Codex is busy with a command. Try again in a minute."
+   - `claude_stuck`: "Claude Code is busy with a command. If it does not end, restart this computer."
+   - `codex_stuck`: "Codex is busy with a command. If it does not end, restart this computer."
    - `claude_unrecorded`: "Harness could not write its data folder, so it did not run Claude Code."
    - `codex_unrecorded`: "Harness could not write its data folder, so it did not run Codex."
+   "Another" became "a": Harness's own command left running past its time holds the engine too (plan, "Where the
+   design does not fit" 2). Review round: the advice still turns at `LONG_MS` as `engineLines.ts`'s line does, so a
+   command held past ten minutes says `<engine>_stuck`; both use `engineLines.ts`'s `isLong`.
    The `code` field keeps `notOver`'s reason as today (`BUSY`, `STILL_RUNNING`, `RECORD_<CODE>` as code-shaped).
 7. **Every other line keeps its words.** `oauth.ts:88` "The server answered {status}. Check the address." keeps its
    words with the status as the number.

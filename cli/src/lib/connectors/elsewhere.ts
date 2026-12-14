@@ -11,7 +11,7 @@
 import { statSync } from 'node:fs'
 import { resolveBinaryOnPath } from '../binaryOnPath.js'
 import { engineRunner, notOver } from '../engineCommand.js'
-import { LONG_MS } from '../engineLines.js'
+import { isLong } from '../engineLines.js'
 import { loginShellEnvironment } from '../loginShellEnv.js'
 import { errorKind } from '../log.js'
 import { ConnectorError } from './store.js'
@@ -146,7 +146,7 @@ const run: Run = async (bin, args, timeoutMs, engine) => {
   // A fixed line per engine and case, as the command's words and minutes are the status pages' (#5378). Past
   // LONG_MS the advice is a restart, as engineLines.ts says it. The code is the reason as errorKind logs it.
   if (held) {
-    const long = answer.running !== undefined && Date.now() - answer.running.began > LONG_MS
+    const long = answer.running !== undefined && isLong(answer.running.began)
     const kind = answer.unrecorded !== undefined ? `${engine}_unrecorded` as const : long ? `${engine}_stuck` as const : `${engine}_busy` as const
     throw new ConnectorError(kind, { code: held.reason.toUpperCase().replaceAll(' ', '_') })
   }

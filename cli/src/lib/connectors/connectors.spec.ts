@@ -295,6 +295,15 @@ describe('the bridge', () => {
     expect(vault.token('linear')!.needs_reconnect).toBeUndefined()
   })
 
+  it('a renewal refused twice for anything but invalid_grant leaves the connection unmarked, through renew (#5378)', async () => {
+    vault.save('linear', { ...vault.token('linear')!, expires_at: Math.floor(Date.now() / 1000) + 60 })
+    const asked = fake.tokenForms.length
+    fake.refusals = ['invalid_target', 'invalid_target']
+    await expect(refresh(vault, 'linear')).rejects.toMatchObject({ kind: 'no_token', code: 'HTTP_400', message: 'The service did not issue a token.' })
+    expect(fake.tokenForms.slice(asked).map((form) => form.resource)).toEqual([fake.base + '/mcp', undefined])
+    expect(vault.token('linear')!.needs_reconnect).toBeUndefined()
+  })
+
   it('a refresh this computer cannot ask for is grant_gone, by its own code (#5378)', async () => {
     await expect(oauthRefresh(vault, { ...vault.token('linear')!, issuer: 'https://unregistered.example' }))
       .rejects.toMatchObject({ kind: 'grant_gone', code: 'NO_CLIENT_OR_REFRESH_TOKEN' })

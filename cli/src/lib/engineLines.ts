@@ -4,7 +4,12 @@ const NAMES: Record<EngineName, string> = { claude: 'Claude Code', codex: 'Codex
 
 const MINUTE_MS = 60_000
 /** Past this, a line's advice is the way out, no longer trying again: the advice is all it changes. */
-export const LONG_MS = 10 * MINUTE_MS
+const LONG_MS = 10 * MINUTE_MS
+
+/** Whether a command that began then has run past LONG_MS: one test for every line that turns its advice there. */
+export function isLong(began: number, now = Date.now()): boolean {
+  return now - began > LONG_MS
+}
 
 /** What a command may be called. These words are shown, logged and recorded, so none is ever made from an argument:
  * that could be a path or an account. */
@@ -38,7 +43,7 @@ export function working(engine: EngineName, of: { words: string; began: number }
 }
 
 export function stillWorking(engine: EngineName, of: { words: string; began: number }, now = Date.now()): string {
-  const advice = now - of.began > LONG_MS ? 'If it does not end, restart this computer.' : 'Try again in a minute.'
+  const advice = isLong(of.began, now) ? 'If it does not end, restart this computer.' : 'Try again in a minute.'
   return `${working(engine, of, now)} ${advice}`
 }
 

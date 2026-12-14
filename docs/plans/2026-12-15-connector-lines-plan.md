@@ -87,7 +87,7 @@ In the tables below, "options" is the second argument. A site with no options pa
 | 157 | `no_local_address` | |
 | 169 | `no_registration` | |
 | 176 | `registration_refused` | |
-| 200 | `data.error === 'invalid_grant' ? 'grant_gone' : 'no_token'` | `{ code: \`HTTP_${answer.status}\` }` (was `Object.assign`) |
+| 200 | `data.error === 'invalid_grant' ? refused : 'no_token'`, where `refused` is `tokenRequest`'s third argument: `sign_in_failed` for the code exchange (head `:289`), `grant_gone` for a renewal (head `:301`, `:305`) | `{ code: \`HTTP_${answer.status}\` }` (was `Object.assign`) |
 | 240 | `no_pkce` | |
 | 260 | `no_redirect_needed` | |
 | 272 | `sign_in_late` | |
@@ -122,7 +122,7 @@ In the tables below, "options" is the second argument. A site with no options pa
 
 | line | kind | options |
 |---|---|---|
-| 146 | `answer.unrecorded === undefined ? \`${engine}_busy\` : \`${engine}_unrecorded\`` | `{ code: held.reason.toUpperCase().replaceAll(' ', '_') }` (was `Object.assign`) |
+| 146 | `answer.unrecorded !== undefined ? \`${engine}_unrecorded\` : long ? \`${engine}_stuck\` : \`${engine}_busy\``, where `long` is `isLong(answer.running.began)` (`engineLines.ts`) | `{ code: held.reason.toUpperCase().replaceAll(' ', '_') }` (was `Object.assign`) |
 | 297 | `elsewhere_unsupported` | |
 | 298 | `engine_unknown` | |
 | 310 | `codex_missing` | |
@@ -137,7 +137,7 @@ In the tables below, "options" is the second argument. A site with no options pa
 |---|---|
 | 128 | `unknown_encoding` |
 
-That gives 61 own kinds plus the 2 spread from `BACKEND_LINES`, 63 kinds in all.
+That gives 63 own kinds plus the 2 spread from `BACKEND_LINES`, 65 kinds in all.
 
 ## The table: full text of `cli/src/lib/connectors/connectorLines.ts`
 
@@ -164,7 +164,7 @@ export type ConnectorLineKind = BackendLineKind
   | 'service_unavailable' | 'sign_in_ended' | 'signs_in_itself' | 'wrong_redirect' | 'server_name_missing'
   | 'service_name_missing' | 'api_key_missing'
   // elsewhere.ts
-  | 'claude_busy' | 'codex_busy' | 'claude_unrecorded' | 'codex_unrecorded' | 'elsewhere_unsupported' | 'engine_unknown'
+  | 'claude_busy' | 'codex_busy' | 'claude_stuck' | 'codex_stuck' | 'claude_unrecorded' | 'codex_unrecorded' | 'elsewhere_unsupported' | 'engine_unknown'
   | 'codex_missing' | 'codex_install_failed' | 'claude_missing' | 'codex_remove_failed' | 'plugin_unknown'
   // rest.ts
   | 'unknown_encoding'
@@ -233,6 +233,8 @@ export const CONNECTOR_LINES: KnownLines<ConnectorLineKind> = {
   // elsewhere.ts: fixed per engine and case; the command's words and minutes are the status pages' (#5378)
   claude_busy: 'Claude Code is busy with a command. Try again in a minute.',
   codex_busy: 'Codex is busy with a command. Try again in a minute.',
+  claude_stuck: 'Claude Code is busy with a command. If it does not end, restart this computer.',
+  codex_stuck: 'Codex is busy with a command. If it does not end, restart this computer.',
   claude_unrecorded: 'Harness could not write its data folder, so it did not run Claude Code.',
   codex_unrecorded: 'Harness could not write its data folder, so it did not run Codex.',
   elsewhere_unsupported: 'Only Gmail, Google Calendar, Google Drive and Microsoft 365 connect through Claude or Codex.',
@@ -252,14 +254,16 @@ The spread brings in `answered: 'Harness answered {status}. Try again shortly.'`
 These are the engine lines. The design's "busy with another command" became "busy with a command", for the reason given under "Where the design does not fit":
 - `claude_busy`: "Claude Code is busy with a command. Try again in a minute."
 - `codex_busy`: "Codex is busy with a command. Try again in a minute."
+- `claude_stuck`: "Claude Code is busy with a command. If it does not end, restart this computer." (past `LONG_MS`)
+- `codex_stuck`: "Codex is busy with a command. If it does not end, restart this computer." (past `LONG_MS`)
 - `claude_unrecorded`: "Harness could not write its data folder, so it did not run Claude Code."
 - `codex_unrecorded`: "Harness could not write its data folder, so it did not run Codex."
 
 ## Where the design does not fit (decided here, for the leader)
 
-1. **The sentinel is a words change too.** `gateway.ts:49`, `oauth.ts:200` (its first branch) and `oauth.ts:292` today throw the words `invalid_grant`. With `grant_gone` they throw "This account needs to be connected again in Connections." Decision 4 means this, but the snapshot names these 3 sites as changed, beside `rest.ts:128` and `elsewhere.ts:146`.
+1. **The sentinel is a words change too.** `gateway.ts:49`, `oauth.ts:200` (its first branch) and `oauth.ts:292` today throw the words `invalid_grant`. With `grant_gone` they throw "This account needs to be connected again in Connections." Decision 4 means this, but the snapshot names these 3 sites as changed, beside `rest.ts:128` and `elsewhere.ts:146`. At `oauth.ts:200` only a renewal's `invalid_grant` is `grant_gone`: the first sign-in's code exchange says `sign_in_failed`, "The sign-in did not finish. Try again." (see "Review round").
 2. **The engine line's "another".** `notOver` returns a line for `busy` (another command holds the turn) and for `still running` (Harness's own command passed its time and was left running, as in `connectVia`'s `plugin add` after 120 s or a read after 5 min). "Busy with another command" is false in the second case. "Busy with a command" is true in both. The design lets the builder tune this wording.
-3. **The minutes go from this path, and so does "If it does not end, restart this computer."** That advice only came after 10 minutes. Decision 6(A) accepts this, and the status pages keep both. `elsewhere.spec.ts`'s 12-minute case now expects the same line as the 3-minute one.
+3. **The minutes go from this path; the restart advice stays.** "If it does not end, restart this computer." came only after 10 minutes (`LONG_MS`), and it still does: past `LONG_MS` the held line is `claude_stuck` or `codex_stuck`, which keeps that advice in place of "Try again in a minute." Decision 6(A) drops the command's words and the minutes, which the status pages keep. `elsewhere.spec.ts`'s 3-minute case expects `codex_busy` and its 12-minute case `codex_stuck`.
 4. **The subclass's log name.** `KnownLine` sets `name = 'KnownLine'` and the subclasses may have no constructor, so `ConnectorError` sets `this.name = new.target.name`. Without it, every connections log line would change from `GatewayError …` and `SignInError …` to `ConnectorError …`.
 5. **`renew.ts:44` uses `grant_gone` too.** It has the same words, so one kind serves both. The kind it throws only ever leaves `renew.ts`, and it is never caught again by `renew.ts:31` or `oauth.ts:297`.
 6. **`connect.ts:57` keeps a literal copy of `sign_in_failed`'s words** as the fallback for a non-`ConnectorError`. It is a reader, so per the non-goals it is left as is. It could become `lineOf(CONNECTOR_LINES, 'sign_in_failed')` in a later change.
@@ -290,7 +294,7 @@ The fold cannot be split. Changing the constructor's signature breaks all 69 sit
 - [ ] **Step 1: Write the failing test** `connectorLines.spec.ts`, `describe('the connections lines (#5378)')`:
   - `it("keeps the backend's lines as the backend says them, by a spread (#5378)")`: for each `[kind, line]` of `Object.entries(BACKEND_LINES)`, `expect(CONNECTOR_LINES[kind]).toBe(line)`.
   - `it('names {status} only where a status is given: the backend\'s answer and a server\'s (#5378)')`: `expect(Object.keys(CONNECTOR_LINES).filter((kind) => CONNECTOR_LINES[kind].includes('{status}')).sort()).toEqual(['answered', 'server_answered'])`. Then `expect(lineOf(CONNECTOR_LINES, 'server_answered', 418)).toBe('The server answered 418. Check the address.')`.
-  - `it('says a grant that is gone, an unknown encoding and a held engine in fixed words (#5378)')`: use `toEqual` on a pick of `CONNECTOR_LINES` with the exact strings of `grant_gone`, `unknown_encoding`, `claude_busy`, `codex_busy`, `claude_unrecorded` and `codex_unrecorded` from the table above.
+  - `it('says a grant that is gone, an unknown encoding and a held engine in fixed words (#5378)')`: use `toEqual` on a pick of `CONNECTOR_LINES` with the exact strings of `grant_gone`, `unknown_encoding`, `claude_busy`, `codex_busy`, `claude_stuck`, `codex_stuck`, `claude_unrecorded` and `codex_unrecorded` from the table above.
 - [ ] **Step 2: Run it and see it fail.** Command: `npx vitest run src/lib/connectors/connectorLines.spec.ts`. It should FAIL because `./connectorLines.js` cannot be resolved.
 - [ ] **Step 3: Create `connectorLines.ts`** with the full text above.
 - [ ] **Step 4: Verify.** Run `npm run typecheck` and `npx vitest run src/lib/connectors src/services/connectors* src/lib/knownLine*`. Everything should PASS. The check's real tree now finds one more table, and its `tables >= 11` still holds.
@@ -351,7 +355,7 @@ The fold cannot be split. Changing the constructor's signature breaks all 69 sit
 - [ ] **Step 4: The engine lines, red.** In `elsewhere.spec.ts`, import `type ConnectorLineKind` from `./connectorLines.js`, then:
   - `:226`: `Promise.reject(new ConnectorError('claude_busy', { code: 'BUSY' }))`.
   - `:355`: `const refusal = (kind: ConnectorLineKind, code: string) => new ConnectorError(kind, { code })`. Change its doc comment to "A refusal by its kind, with the code the log says of it."
-  - `:420-424`: keep both the 3- and 12-minute runs. Each expects `refusal('codex_busy', 'BUSY')`. Add a comment that the line names no minutes, which the status pages show (#5378).
+  - `:420-424`: keep both the 3- and 12-minute runs. The 3-minute run expects `refusal('codex_busy', 'BUSY')` and the 12-minute run `refusal('codex_stuck', 'BUSY')`. Add a comment that the line names no minutes, which the status pages show, and that past ten its advice is a restart (#5378).
   - `:435`: `refusal('codex_busy', 'BUSY')`.
   - `:447-448`: `refusal('codex_busy', 'STILL_RUNNING')`.
   - `:456`: `refusal('codex_unrecorded', 'RECORD_EISDIR')`.
@@ -430,6 +434,10 @@ from the token's `needs_reconnect` (`cli/src/lib/connectors/store.ts:342`, `brid
     flow, as a person would.
   - No such test exists today, so it pins the current behavior. Run it with
     `cd desktop && $HOME/.local/flutter/bin/flutter test --concurrency=4 test/connectors_section_test.dart`.
+  - The card's Reconnect badge sits in a `Flexible` in the name's row, ellipsized, so the badge gives way and the card
+    fits a 1200-pixel window; the test runs at that width, with no wider window of its own. A second test,
+    "at larger text, a card that needs Reconnect still fits", runs at 1.3x text: no overflow, the Reconnect button
+    whole, and the badge (found inside the row's `Flexible`, never the button) cut short with an ellipsis.
   - Format only this file.
 
 ### B. The snapshot of the 5 changed lines goes in the PR
@@ -437,3 +445,22 @@ from the token's `needs_reconnect` (`cli/src/lib/connectors/store.ts:342`, `brid
 Task 3's table covers every site. The PR body also shows the five changed lines on their own, before and after:
 `rest.ts:128`, `gateway.ts:49`, `oauth.ts:200` (its `invalid_grant` branch), `oauth.ts:292`, and the engine lines
 at `elsewhere.ts:146`.
+
+## Review round (2026-12-15)
+
+The fix review changed four things. The lines above now say them in place.
+
+1. **The restart advice stays past `LONG_MS`.** A held engine whose command began more than ten minutes ago says
+   `claude_stuck` or `codex_stuck`: "… is busy with a command. If it does not end, restart this computer." Before ten
+   minutes it says `claude_busy` or `codex_busy`. `engineLines.ts` exports `isLong(began, now)`, the one test both
+   its composed line and `elsewhere.ts` use. `engineLines.ts` is not on the core list.
+2. **`tokenRequest` takes the kind an `invalid_grant` is told as.** The first sign-in's code exchange passes
+   `sign_in_failed`: an expired or used code means the sign-in did not finish, never Reconnect. A renewal passes
+   `grant_gone`, which marks the connection for Reconnect. Any other refusal is `no_token`, asked once more without
+   the resource. Tests: the exchange's `invalid_grant` (`sign_in_failed`, one token request), a renewal's
+   `invalid_grant` through `renew.ts` (`grant_gone`, marked), and two `invalid_target` refusals through `oauth.ts` and
+   through `renew.ts` (`no_token`, asked with the resource and then without, never marked). The fake service's
+   `refusals` and `tokenForms` drive them.
+3. **The Reconnect badge gives way in its row** (`Flexible`, ellipsized), so the card fits a 1200-pixel window and 1.3x
+   text, with the 1.3x test in Task 4.
+4. **The kinds now number 63 own plus the 2 spread**, 65 in all.
