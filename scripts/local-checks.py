@@ -207,11 +207,17 @@ def planned_checks(plan):
     return required
 
 
-def missing(required):
-    # Only known names/commands are printed, never arbitrary PR content.
-    return ValueError("Missing or invalid local check receipts: " + ", ".join(required)
+def missing(reasons):
+    """The refusal for {check: reason}. Only known check names and fixed reasons are printed, never arbitrary PR
+    content."""
+    return ValueError("Missing or invalid local check receipts: "
+                      + ", ".join(f"{name} ({reason})" for name, reason in reasons.items())
                       + ". Run python3 scripts/local-checks.py --run on the tested commit and paste its output"
                       + " into the PR body.")
+
+
+# An unknown check's name is PR text: a refusal never names it, and its one line does only when it is plain.
+PLAIN_CHECK = re.compile(r"[a-z0-9-]{1,64}")
 
 
 # What --run prints for each check, and all a receipt may hold.
@@ -225,16 +231,30 @@ def validate_receipts(head, names, receipts):
     if not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head)):
         raise ValueError("invalid local check head")
     required = sorted(set(names))
+    if receipts is None:
+        raise missing(dict.fromkeys(required, "missing"))
     if not isinstance(receipts, list) or len(receipts) > 32:
-        raise missing(required)
-    found = {}
+        raise missing(dict.fromkeys(required, "malformed"))
+    found, refused = {}, {}
     for item in receipts:
-        if (not isinstance(item, dict) or set(item) != set(RECEIPT_KEYS) or not isinstance(item["check"], str)
-                or not isinstance(item["head"], str)):
-            raise missing(required)
+        if not isinstance(item, dict) or not isinstance(item.get("check"), str):
+            raise missing(dict.fromkeys(required, "malformed"))
         name = item["check"]
-        if name not in CHECKS or item["head"] != head or name in found:
-            raise missing(required)
+        # A PR that adds a check carries its receipt before main knows the check (#5394). Ignored, it fills nothing.
+        if name not in CHECKS:
+            named = f"unknown check {name}" if PLAIN_CHECK.fullmatch(name) else "an unknown check"
+            print(f"receipt for {named} ignored", file=sys.stderr)
+            continue
+        if name in found or name in refused:
+            found.pop(name, None)
+            refused[name] = "duplicate"
+            continue
+        if set(item) != set(RECEIPT_KEYS) or not isinstance(item["head"], str):
+            refused[name] = "malformed"
+            continue
+        if item["head"] != head:
+            refused[name] = "for another head"
+            continue
         contract = CHECKS[name]
         command = item.get("command")
         command_ok = isinstance(command, str) and re.fullmatch(
@@ -244,11 +264,12 @@ def validate_receipts(head, names, receipts):
                 or not command_ok or item.get("cwd") != contract["cwd"]
                 or item.get("platform") not in ("macos", "linux", "windows")
                 or (contract["platform"] and item["platform"] != contract["platform"])):
-            raise missing(required)
+            refused[name] = "malformed"
+            continue
         found[name] = {key: item[key] for key in RECEIPT_KEYS}
-    absent = [name for name in names if name not in found]
-    if absent:
-        raise missing(absent)
+    reasons = {name: refused.get(name, "missing") for name in sorted(set(required) | set(refused)) if name not in found}
+    if reasons:
+        raise missing(reasons)
     return [found[name] for name in names]
 
 
@@ -457,10 +478,13 @@ def body_receipts(head, required, body, page):
     shown = shown_receipts(page) if bounded else []
     if len(blocks) == 1 and [record[:2] for record in shown] == [(True, blocks[0])]:
         if shown[0][2]:
-            raise ValueError(f"{missing(required)} {NOT_SHOWN}: {TOP_LEVEL[shown[0][2]]}.")
+            raise ValueError(f"{missing(dict.fromkeys(required, 'not shown'))} {NOT_SHOWN}: {TOP_LEVEL[shown[0][2]]}.")
     elif len(blocks) == 1 or (shown and not blocks):
-        raise ValueError(f"{missing(required)} {NOT_SHOWN}.")
+        raise ValueError(f"{missing(dict.fromkeys(required, 'not shown'))} {NOT_SHOWN}.")
+    # No fence is a missing receipt (None); a fence that is not JSON as --run prints it, a malformed one ({}).
     receipts = as_printed(blocks[0]) if len(blocks) == 1 else None
+    if len(blocks) == 1 and receipts is None:
+        receipts = {}
     return validate_receipts(head, required, receipts)
 
 
