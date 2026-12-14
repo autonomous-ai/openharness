@@ -1589,6 +1589,21 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     t.service.stop()
   }))
 
+  it('takes Bob\'s pushed status for its message to his harness, cleaned, and nothing else', async () => {
+    const t = memberOfTheirs()
+    t.service.start()
+    await t.settle()
+    const bob = await bobConnects(t)
+    const sending = t.ask({ action: 'send', pane: '%1', to: 'api', text: 'tell me when' })
+    await bob.answer('deliver', (r) => ({ statuses: [{ messageId: (r.message as { id: string }).id, agentId: 'b0b00001', state: 'queued' }] }))
+    const { id } = await sending as { id: string }
+    expect(await bob.ask({ action: 'status_changed', statuses: [{ messageId: id, agentId: 'b0b00001', state: 'failed', reason: 'it left\u001b[2J the tab‮', code: 'not a code' },
+      // This machine's own harness, and a message this machine does not hold: neither is Bob's to say.
+      { messageId: id, agentId: 'lead', state: 'delivered' }, { messageId: 'm0000zzz', agentId: 'b0b00001', state: 'delivered' }] })).toEqual({ ok: true })
+    expect(await statusesOf(t)).toEqual([{ messageId: id, machineId: 'mb', agentId: 'b0b00001', state: 'failed', reason: 'it left[2J the tab', at: expect.any(Number) }])
+    t.service.stop()
+  })
+
   it('learns where another account\'s harness works from its computer, cleaned, but never its name', async () => {
     const t = memberOfTheirs()
     t.service.start()

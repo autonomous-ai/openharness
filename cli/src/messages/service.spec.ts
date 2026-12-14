@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { Asker, BackendNotice, TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HACHI_ID } from '../dsh/builtinIds.js'
+import { HOUR_MS } from '../lib/hourlyCounts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PaneInbox } from './inbox.js'
 import { deliveryKey, FYI_REASON, MAX_BACKOFF_MS, PUMP_MS } from './mailbox.js'
@@ -12,6 +13,7 @@ import { header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULE
 import type { Rpc } from './rpc.js'
 import { HELD_OFF_REASON, HELD_OUTSIDE_MS, MESSAGES_OFF_TEXT, REMOTE_STATUS_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
 import { MessageStore } from './store.js'
+import { PUSH_MAX } from './statusPush.js'
 import { Ledger, ledgerPath } from '../agentClient/ledger.js'
 import { agentSettingsPath } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
@@ -45,6 +47,8 @@ interface Setup {
   signedIn?: () => boolean
   /** What each harness is doing, as `core.agents.activity` says: idle when not named. Not given, it knows none. */
   activity?: Record<string, 'working' | 'idle' | 'unknown'>
+  /** The core's counter: none unless a test gives one, as only a core that offers it has one. */
+  count?: (metric: string) => void
 }
 
 function setup(over: Setup = {}) {
@@ -90,6 +94,7 @@ function setup(over: Setup = {}) {
       ...(over.signedIn ? { signedIn: over.signedIn } : {}),
     },
     clients: { windows: (frame) => { windows.push(frame) } },
+    ...(over.count ? { count: over.count } : {}),
   })
   const service = startAgentMessages(core, { stateDir: join(root, 'state'), inboxRoot: join(root, 'inbox-root'), rpc: over.rpc ? over.rpc : rpc, now: () => clock, changed,
     watchSetting: (_path, heard) => { watchers.add(heard); return () => { watchers.delete(heard) } } })
@@ -958,6 +963,60 @@ describe('from the owner\'s other machines', () => {
     expect(await statusesOf(own.id as string)).toEqual([expect.objectContaining({ machineId: 'm2', agentId: 'phone', state: 'delivered' })])
     expect(await tablet()).toEqual(before)
     t.service.stop()
+  })
+
+  it('takes a pushed status for its own message, from the machine holding the recipient', async () => {
+    const logged: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
+    onTestFinished(() => log.mockRestore())
+    const t = setup()
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    const told = t.windows.length
+    const push = { action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', state: 'delivered', via: 'prompt' }] }
+    expect(await t.ask(push, OWNER_LAPTOP)).toEqual({ ok: true })
+    const history = (await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>
+    expect(history.find((m) => m.id === id)!.statuses).toEqual([expect.objectContaining({ machineId: 'm2', agentId: 'phone', state: 'delivered', via: 'prompt' })])
+    expect(t.windows.slice(told)).toEqual([expect.objectContaining({ type: 'messages_changed', payload: expect.objectContaining({ messageId: id, to: [{ machineId: 'm2', agentId: 'phone', state: 'delivered' }] }) })])
+    // Counted, by kind alone: the first count an hour on writes the hour's line.
+    t.tick(HOUR_MS)
+    expect(await t.ask(push, OWNER_LAPTOP)).toEqual({ ok: true })
+    expect(logged.filter((line) => line.startsWith('[agent-messages] status hour')))
+      .toEqual(['[agent-messages] status hour · mins=60 · pushes_sent=0 pushes_received=1 pushes_refused=0 asks_wake=0 asks_safety=0 asks_older=0'])
+  })
+
+  it('a forged push changes nothing', async () => {
+    const count = vi.fn()
+    const t = setup({ count })
+    await t.ask({ action: 'deliver', message: { ...incoming(), to: [...incoming().to, { machineId: 'm2', agentId: 'tablet', name: 'tablet' }] } }, OWNER_LAPTOP)
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    const before = await t.ask({ action: 'history' })
+    const told = t.windows.length
+    // Each status names m2, as m2's own would: the pushing machine is the asker, never the payload's word.
+    const push = (messageId: string, agentId: string) => ({ action: 'status_changed', statuses: [{ messageId, machineId: 'm2', agentId, state: 'failed', reason: 'forged' }] })
+    // m2's own message here, for its recipient there: what became of it is this machine's to tell m2, not m2's to set.
+    expect(await t.ask(push('m00000aa', 'tablet'), OWNER_LAPTOP)).toEqual({ ok: true })
+    // This machine's message to m2's phone, pushed by m3, which holds no recipient of it.
+    expect(await t.ask(push(id, 'phone'), { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } })).toEqual({ ok: true })
+    expect(await t.ask(push(id, 'phone'), OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
+    expect(await t.ask(push(id, 'phone'), OWNER_REMOTE)).toEqual(NOT_FROM_ASKER)
+    expect(await t.ask({ action: 'history' })).toEqual(before)
+    expect(t.windows.length).toBe(told)
+    expect(count.mock.calls.filter(([metric]) => metric === 'agent_messages_refused_not_yours')).toHaveLength(1)
+  })
+
+  it('reads at most 200 statuses of one push', async () => {
+    const seeded = new MessageStore(join(root, 'state'))
+    const ids = Array.from({ length: PUSH_MAX + 1 }, (_, i) => `m${String(i).padStart(7, '0')}`)
+    for (const id of ids) {
+      seeded.state.history.push({ message: { id, tabId: 'app', text: 'ping', at: 5, from: { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'codex', machine: 'studio' },
+        to: [{ machineId: 'm2', agentId: 'phone', name: 'phone' }] }, statuses: [{ messageId: id, machineId: 'm2', agentId: 'phone', state: 'queued', at: 5 }] })
+    }
+    seeded.save()
+    const t = setup()
+    const statuses = ids.map((messageId) => ({ messageId, agentId: 'phone', state: 'delivered' }))
+    expect(await t.ask({ action: 'status_changed', statuses }, OWNER_LAPTOP)).toEqual({ ok: true })
+    const history = (await t.ask({ action: 'history', limit: 500 })).messages as Array<{ id: string; statuses: Array<{ state: string }> }>
+    expect(history.map((m) => [m.id, m.statuses[0].state])).toEqual(ids.map((id, i) => [id, i < PUSH_MAX ? 'delivered' : 'queued']))
   })
 
   it('takes a hand-over only from another machine, never naming this one as the sender, and not while the directory is unknown', async () => {
