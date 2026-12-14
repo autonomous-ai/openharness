@@ -528,6 +528,15 @@ class UploadCircle(unittest.TestCase):
         self.assertEqual(self.gen(BIN_OBJ), gen)
         self.assert_commander(self.manifest())
 
+    # The auto-bumped --no-build re-run after a lost manifest race (#5051): it publishes the image already in bin/ under
+    # the manifest's patch + 1, not the version above it a build would take (#5361).
+    def test_no_build_rerun_after_a_lost_race_publishes_the_uploaded_image(self):
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.seed(BIN_OBJ, IMAGE)
+        self.assertEqual(self.run_upload('--no-build'), 0, self.out)
+        self.assertIn('accepted', self.out)
+        self.assertEqual(self.manifest()['commander']['version'], VER)
+
     def test_image_uploaded_by_someone_else_after_the_check_stops(self):
         # --no-clobber would skip silently here, and the manifest would then name their bytes with our sha256.
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})

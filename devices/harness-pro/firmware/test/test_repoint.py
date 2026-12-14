@@ -103,7 +103,8 @@ class Repoint(unittest.TestCase):
                 r = self.repoint(board)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 after = self.manifest()
-                self.assertEqual(after[key], new)
+                # It records the version it stepped back from: no release takes it again (#5361).
+                self.assertEqual(after[key], {**new, 'withdrawn': '0.1.36'})
                 self.assertEqual({k: v for k, v in after.items() if k != key},
                                  {k: v for k, v in before.items() if k != key}, 'only its own key changes')
                 self.assertIn(f"{key}: 0.1.36 (sha256 {old['sha256']}, {old['size']} bytes) -> "
@@ -180,6 +181,41 @@ class Repoint(unittest.TestCase):
         write = max(i for i, c in enumerate(calls) if c[:2] == ['storage', 'cp'] and c[-1] == f'gs://fake/{META}')
         self.assertTrue([c for c in calls[write + 1:] if c[:2] == ['storage', 'cp'] and c[-2].startswith(f'gs://fake/{META}#')],
                         'the manifest is read again after the write')
+
+    def test_after_a_repoint_no_build_run_skips_the_bad_version_too(self):
+        # A build-release/ still holding the bad image must not publish it again: a --no-build run bumps from the
+        # withdrawn version, and the dial refuses it as an explicit version.
+        self.assertEqual(self.repoint('pro').returncode, 0)
+        r = self.run_tool('pro', '--version-test', str(self.root / META))
+        self.assertIn('>> next version: 0.1.37', r.stdout + r.stderr)
+        self.assertEqual(self.repoint('circle').returncode, 0)
+        r = self.run_tool('circle', '--no-build', '--next-test', str(self.root / META))
+        self.assertIn('>> next version: 0.1.37', r.stdout, r.stderr)
+        r = self.run_tool('circle', '--next-test', str(self.root / META), '0.1.36')
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn('0.1.36 was withdrawn by a repoint', r.stderr)
+
+    def test_refuses_flags_a_repoint_does_not_take(self):
+        for board, args in (('pro', ['--repoint', '0.1.35', '--no-build']), ('pro', ['--sha256', 'a' * 64]),
+                            ('circle', ['--repoint', '0.1.35', '--no-build']), ('circle', ['--repoint', '0.1.35', '0.1.35']),
+                            ('circle', ['--dry-run']), ('circle', ['--repoint', '0.1.35', '--sha256', 'a' * 64, '--sha256', 'b' * 64])):
+            with self.subTest(board=board, args=args):
+                r = self.run_tool(board, *args)
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertEqual(self.writes(), [])
+
+    def test_refuses_the_dials_manifest_overrides(self):
+        for name, value in (('METADATA_PATH', 'staging/metadata.json'), ('OTA_KEY', 'other'), ('GCS_PATH', 'x/1.bin')):
+            with self.subTest(name=name):
+                self.refused('circle', f'--repoint ignores {name}', '--repoint', '0.1.35', **{name: value})
+
+    def test_refuses_a_public_base_other_than_the_published_entrys(self):
+        self.refused('max', 'GCS_PUBLIC_BASE_URL', '--repoint', '0.1.35', GCS_PUBLIC_BASE_URL='https://elsewhere.example/fake')
+
+    def test_a_read_back_that_differs_says_the_manifest_was_written(self):
+        r = self.repoint('pro', FAKE_CORRUPT_WRITE=META)
+        self.assertIn('the manifest WAS written', r.stderr)
+        self.assertNotIn('Traceback', r.stderr)
 
     def test_after_a_repoint_the_next_pro_upload_skips_the_bad_version(self):
         self.assertEqual(self.repoint('pro').returncode, 0)
