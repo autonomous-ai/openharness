@@ -559,7 +559,8 @@ void main() {
 
   // #5334: a report's day is a UTC date. Read in the phone's own zone, west of UTC it starts hours
   // after UTC midnight: today's counts looked future-dated and were dropped, and a stale report
-  // lived a day too long. Run under TZ=America/Los_Angeles and TZ=Asia/Ho_Chi_Minh in CI.
+  // lived a day too long; east of UTC it starts before, and a report a send kept expired a day
+  // early. Run under TZ=America/Los_Angeles and TZ=Asia/Ho_Chi_Minh in CI.
   group('the report day is UTC\'s, whatever the phone\'s zone', () {
     test(
       'a count at 17:00 in Los Angeles goes on the UTC day it was made',
@@ -590,6 +591,20 @@ void main() {
       now = DateTime.utc(2026, 12, 15, 0, 30);
       await usage.flush();
       expect(reports, isEmpty);
+    });
+
+    test('a report one UTC day old is still sent east of UTC', () async {
+      await account();
+      reports.clear();
+      fail = true;
+      now = DateTime.utc(2026, 12, 13, 12);
+      usage.begin(ProductFlow.appStart)(ProductOutcome.ok);
+      await usage.flush();
+      reports.clear();
+      fail = false;
+      now = DateTime.utc(2026, 12, 14, 18); // 01:00 on the 15th in Ho Chi Minh
+      await usage.flush();
+      expect(reports.single['day'], '2026-12-13');
     });
   });
 

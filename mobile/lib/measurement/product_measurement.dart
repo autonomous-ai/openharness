@@ -549,7 +549,8 @@ class ProductMeasurement extends ChangeNotifier {
   }
 
   // Report days are UTC dates, as the Desktop's (#5334). Parsed without Z, a day starts at the
-  // phone's local midnight: west of UTC, today's counts looked future-dated and were dropped.
+  // phone's local midnight: west of UTC, today's counts looked future-dated and were dropped, and
+  // east of UTC a report a send kept expired a day early.
   DateTime _utcDayStart(String day) => DateTime.parse('${day}T00:00:00Z');
 
   void _count(String channel, String day, String metric) {
