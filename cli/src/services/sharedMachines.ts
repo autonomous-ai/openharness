@@ -194,13 +194,14 @@ const KIND_OF_CODE: Readonly<Record<string, SharedMachineLineKind>> = {
   BACKEND_UNREACHABLE: 'unreachable', BACKEND_TIMEOUT: 'unreachable', BACKEND_BAD_RESPONSE: 'unreachable',
 }
 
-/** A refusal as the Desktop is told it: the code only when it has a code's shape, as the core's answer puts a thrown
- *  error's message in the code slot (lib/sharedMachinesPort.ts), and a fixed line by that code. Logged by status and
- *  code, never the message (#5366). */
+/** A refusal as the Desktop is told it: the code only when it has a code's shape, and a fixed line by that code.
+ *  A thrown error (the core's op, or this service's link to the core) reaches here as a 502 with its message in the
+ *  code slot (lib/sharedMachinesPort.ts): it is UNAVAILABLE, the backend could not be reached, as it read before.
+ *  Logged by status and code, never the message (#5366). */
 function answerFailure(f: PortFailure, log: (line: string) => void): Record<string, unknown> {
   const { status, code } = f.failed
   log(`refused: ${status} ${codeOrLength(code)}`)
-  const error = codeOf(code, 'REFUSED')
+  const error = codeOf(code, status === 502 ? 'UNAVAILABLE' : 'REFUSED')
   return { error, message: lineOf(SHARED_MACHINE_LINES, Object.hasOwn(KIND_OF_CODE, error) ? KIND_OF_CODE[error] : 'refused', status) }
 }
 
