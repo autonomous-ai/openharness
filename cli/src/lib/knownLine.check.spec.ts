@@ -22,7 +22,7 @@ import type { PortFailure } from './sharedMachinesPort.js'
 /** One source file: its path relative to cli/src, `/`-separated, and its text. */
 interface Source { path: string; text: string }
 
-type Rule = 'table' | 'table-argument' | 'direct-known-line' | 'port-failure'
+type Rule = 'table' | 'table-argument' | 'direct-known-line' | 'unlisted-subclass' | 'port-failure'
 
 /** A rule broken at `'<path>:<line>'`. */
 interface Finding { at: string; rule: Rule }
@@ -34,11 +34,26 @@ const WHY: Record<Rule, string> = {
   table: 'A KnownLines table is words written here: string literals, or a spread of another table by name.',
   'table-argument': 'Pass a KnownLines table by its name, or the function\'s own KnownLines parameter.',
   'direct-known-line': 'A line is always an area\'s: make it through a KnownLine subclass.',
+  'unlisted-subclass': 'A subclass of a class #5378 has not folded: list it in NOT_FOLDED with its count.',
   'port-failure': 'PortFailure carries a status and a code, never words: its line is chosen by the code (services/sharedMachines.ts).',
 }
 
 /** Every known-line class: its prototype reaches KnownLine, and the walk finds no other. */
 const FOLDED = { KnownLine, DeviceLine, BackendLine, AccountLine, LoginLine }
+
+/**
+ * Classes #5378 has not folded yet: their free-text constructions, counted, may only go down. Each is named by where
+ * it is declared, so a class of the same name elsewhere is another class. Counted on main e2131baf46; a fold lowers its
+ * class to 0 and moves it to FOLDED.
+ */
+const NOT_FOLDED = {
+  ConnectorError: { module: 'lib/connectors/store.ts', count: 43 },
+  GatewayError: { module: 'lib/connectors/gateway.ts', count: 11 },
+  SignInError: { module: 'lib/connectors/oauth.ts', count: 15 },
+  MessageError: { module: 'messages/model.ts', count: 191 },
+  RefusedError: { module: 'messages/rpc.ts', count: 2 },
+  NotSentError: { module: 'messages/rpc.ts', count: 2 },
+}
 
 const SRC = join(__dirname, '..')
 
@@ -129,7 +144,8 @@ function unwrap(expression: ts.Expression): { inner: ts.Expression; casts: ts.Ex
 /**
  * The known-line check over [sources]: each a path relative to cli/src and its text, so a fixture is a string. Syntax
  * only: a name is matched by where it is declared, through imports, aliases, namespaces and re-exports among
- * [sources]; a module outside them is taken at its word.
+ * [sources]; a module outside them is taken at its word. [notFolded] names each class not folded yet as
+ * `'<module>#<name>'`, where it is declared.
  */
 function walk(sources: readonly Source[], notFolded: readonly string[]): Walked {
   const files = new Map(sources.map((source) => [source.path, parse(source)]))
@@ -205,9 +221,13 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
   const isKnownCallee = (file: Parsed, callee: ts.Expression, name: string): boolean =>
     isKnown(originOf(file, callee), name) && isKnown(resolve(file, callee), name)
 
+  const notFoldedKeys = new Set(notFolded)
+  const constructions: Record<string, string[]> = {}
+
   // Pass 1: every table site, and the top-level ones by origin. A parameter is never one: a function that takes a
   // table is given one (the named residual, design). The classes with a base, and the calls that make a line, are kept
-  // for the passes after it.
+  // for the passes after it. Each new of a class not folded yet is counted
+  // under its own name.
   const sites: Array<{ file: Parsed; node: ts.Node; value: ts.Expression | undefined }> = []
   const tableSites = new Set<string>()
   const classes: Array<{ file: Parsed; node: ts.ClassLikeDeclaration }> = []
@@ -218,7 +238,17 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
       if (ts.isClassLike(node) && node.heritageClauses) classes.push({ file, node })
       else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.SuperKeyword
         || isKnownCallee(file, node.expression, 'lineOf'))) calls.push({ file, node })
-      else if (ts.isNewExpression(node) && isKnownCallee(file, node.expression, 'KnownLine')) calls.push({ file, node })
+      else if (ts.isNewExpression(node)) {
+        if (isKnownCallee(file, node.expression, 'KnownLine')) calls.push({ file, node })
+        else {
+          // The file's top first, as walking the scopes of every new is slow; then the nearest binding, so a local class
+          // of the same name is not counted.
+          const top = originOf(file, node.expression)
+          const key = top && `${top.module}#${top.name}`
+          const origin = key && notFoldedKeys.has(key) ? resolve(file, node.expression) : null
+          if (origin && `${origin.module}#${origin.name}` === key) (constructions[origin.name] ??= []).push(lineAt(file, node))
+        }
+      }
       if (ts.isVariableDeclaration(node) || ts.isPropertyDeclaration(node)) {
         const { inner, casts } = node.initializer ? unwrap(node.initializer) : { inner: undefined, casts: [] }
         if (isKnownLines(file, node.type) || casts.some((cast) => isTableCast(file, cast))) {
@@ -259,6 +289,13 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
     const origin = base ? resolve(file, base) : null
     return { file, node, base: origin && `${origin.module}#${origin.name}` }
   })
+  // A subclass of a class not folded yet is listed in [notFolded] by where it is declared, so its constructions are
+  // counted too; one inside a function never is.
+  for (const { file, node, base } of bases) {
+    const own = node.name && ts.isSourceFile(node.parent) ? `${file.path}#${node.name.text}` : null
+    if (base && notFoldedKeys.has(base) && !(own && notFoldedKeys.has(own)))
+      findings.push({ at: lineAt(file, node), rule: 'unlisted-subclass' })
+  }
   for (let grew = true; grew;) {
     grew = false
     for (const { file, node, base } of bases) {
@@ -296,7 +333,19 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
     if (takesTable && !isTableArgument(file, node)) findings.push({ at: lineAt(file, node), rule: 'table-argument' })
   }
   const knownLineClasses = [...knownClasses].map((node) => node.name?.text ?? '(anonymous)').sort()
-  return { findings, knownLineClasses, constructions: {} }
+  return { findings, knownLineClasses, constructions }
+}
+
+/**
+ * What the ratchet says of each class in [recorded], in its order: more constructions than recorded fail with their
+ * sites, fewer ask for the lower count, so the count never loosens silently.
+ */
+function ratchet(constructions: Record<string, string[]>, recorded: Readonly<Record<string, number>>): string[] {
+  return Object.entries(recorded).flatMap(([name, count]) => {
+    const sites = constructions[name] ?? []
+    if (sites.length > count) return [`${name}: found ${sites.length}, recorded ${count}. Make the new line a known line (lib/knownLine.ts): ${sites.join(', ')}`]
+    return sites.length < count ? [`${name}: found ${sites.length}, recorded ${count}; lower it to ${sites.length}`] : []
+  })
 }
 
 /** Every source file under cli/src but specs, tests, `testing/` and the core's files. */
@@ -345,7 +394,7 @@ function portFailureShape(path: string, text: string): Finding[] {
 let walked: Walked | undefined
 /** The real tree's walk, made once for every case that reads it. */
 function realWalk(): Walked {
-  walked ??= walk(realTree(), [])
+  walked ??= walk(realTree(), Object.entries(NOT_FOLDED).map(([name, { module }]) => `${module}#${name}`))
   return walked
 }
 
@@ -460,5 +509,63 @@ describe('the known-line check: constructions and known-line classes (#5378)', (
       { path: 'cable/tab.ts', text: "import { DeviceLine } from './deviceLine.js'\nexport class TabLine extends DeviceLine {}" },
     ]
     expect(walk(sources, []).knownLineClasses).toEqual(['DeviceLine', 'TabLine'])
+  })
+})
+
+describe('the known-line check: classes not folded yet (#5378)', () => {
+  const MODEL: Source = { path: 'messages/model.ts', text: 'export class MessageError extends Error {}' }
+  const ME = 'messages/model.ts#MessageError'
+
+  it('a subclass of a class not folded yet must be listed, by where it is declared, with its count (#5378)', () => {
+    const sources = [MODEL, { path: 'messages/foo.ts', text: "import { MessageError } from './model.js'\nexport class FooError extends MessageError {}" }]
+    expect(walk(sources, [ME]).findings).toEqual([{ at: 'messages/foo.ts:2', rule: 'unlisted-subclass' }])
+    expect(walk(sources, [ME, 'messages/foo.ts#FooError']).findings).toEqual([])
+    // A FooError listed in another module is not this one.
+    expect(walk(sources, [ME, 'messages/bar.ts#FooError']).findings).toEqual([{ at: 'messages/foo.ts:2', rule: 'unlisted-subclass' }])
+    // A subclass inside a function is never listed: its constructions would dodge the count.
+    const inner: Source = { path: 'messages/inner.ts', text: "import { MessageError } from './model.js'\nexport function f() {\n  class Inner extends MessageError {}\n  return new Inner('A', 'b')\n}" }
+    expect(walk([MODEL, inner], [ME]).findings).toEqual([{ at: 'messages/inner.ts:3', rule: 'unlisted-subclass' }])
+  })
+
+  it('each not-yet-folded class is counted under its own name, through an alias, a namespace and a re-export; never a comment, a string, a type or instanceof (#5378)', () => {
+    const sources: Source[] = [
+      MODEL,
+      { path: 'messages/rpc.ts', text: "import { MessageError } from './model.js'\nexport class RefusedError extends MessageError {}\nexport { MessageError as Oops } from './model.js'" },
+      // lib/connectors/call.ts's shape: an import exported again.
+      { path: 'messages/again.ts', text: "import { MessageError } from './model.js'\nexport { MessageError }" },
+      { path: 'messages/a.ts', text: [
+        "import { MessageError as ME } from './model.js'", "import * as model from './model.js'", "import { Oops, RefusedError } from './rpc.js'",
+        "throw new ME('A', 'one')", "throw new model.MessageError('A', 'two')", "throw new Oops('A', 'three')", "throw new RefusedError('A', 'four')",
+        "// throw new MessageError('A', 'a comment')", "const said = \"new MessageError('a string')\"",
+        'let e: ME | null = null', 'if (e instanceof ME) e = null',
+        "import { MessageError as Again } from './again.js'", "throw new Again('A', 'five')",
+      ].join('\n') },
+    ]
+    expect(walk(sources, [ME, 'messages/rpc.ts#RefusedError']).constructions)
+      .toEqual({ MessageError: ['messages/a.ts:4', 'messages/a.ts:5', 'messages/a.ts:6', 'messages/a.ts:13'], RefusedError: ['messages/a.ts:7'] })
+  })
+
+  it('a class of the same name declared elsewhere is another class: not counted, not a subclass (#5378)', () => {
+    const sources: Source[] = [
+      MODEL,
+      { path: 'other/own.ts', text: "class MessageError extends Error {}\nthrow new MessageError('own')" },
+      { path: 'messages/b.ts', text: "import { MessageError } from './model.js'\nfunction f() {\n  class MessageError extends Error {}\n  return new MessageError('local')\n}\nthrow new MessageError('A', 'one')" },
+    ]
+    const { findings, constructions } = walk(sources, [ME])
+    expect(constructions).toEqual({ MessageError: ['messages/b.ts:6'] })
+    expect(findings).toEqual([])
+  })
+
+  it('the ratchet only goes down: one more fails with its sites, one fewer asks for the lower count (#5378)', () => {
+    expect(ratchet({ MessageError: ['messages/a.ts:4'] }, { MessageError: 0 })).toEqual([
+      'MessageError: found 1, recorded 0. Make the new line a known line (lib/knownLine.ts): messages/a.ts:4'])
+    expect(ratchet({ MessageError: ['messages/a.ts:4'] }, { MessageError: 2 })).toEqual(['MessageError: found 1, recorded 2; lower it to 1'])
+    expect(ratchet({}, { MessageError: 1 })).toEqual(['MessageError: found 0, recorded 1; lower it to 0'])
+    expect(ratchet({ MessageError: ['messages/a.ts:4'] }, { MessageError: 1 })).toEqual([])
+  })
+
+  it('the recorded counts are the real tree\'s (#5378)', () => {
+    const recorded = Object.fromEntries(Object.entries(NOT_FOLDED).map(([name, { count }]) => [name, count]))
+    expect(ratchet(realWalk().constructions, recorded)).toEqual([])
   })
 })
