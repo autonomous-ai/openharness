@@ -258,6 +258,21 @@ void main() {
     });
   });
 
+  test('a read that starts before a settle read is due does not cancel it', () {
+    _run((async, daemons, menu, _) {
+      daemons.script['m1'] = [_answeredBoth];
+      menu.start();
+      _at(async, _m(43));
+      menu.turnEnded('m1');
+      // Codex's cached answer of 43:00: a settle read at 46:00.
+      _at(async, _m(44));
+      menu.turnEnded('m1');
+      // The safety net reads at 45:00, inside that cache too.
+      _at(async, _m(89, 59));
+      expect(daemons.readAt['m1'], [_m(0), _m(43), _m(44), _m(45), _m(46)]);
+    });
+  });
+
   test('a Claude-only machine needs no settle read', () {
     _run((async, daemons, menu, _) {
       menu.start();
