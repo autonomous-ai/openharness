@@ -174,21 +174,27 @@ describe('setWindow', () => {
 describe('windowWithin', () => {
   const size = { width: 900, height: 1000 }
 
-  /** A normal window's CDP session: what it was sent, whether it was detached, and an answer to the window held by `gate`. */
+  /**
+   * A normal window's CDP session: what it was sent, whether it was detached, and an answer to the window held by
+   * `gate`, whose ask `asking` says is out.
+   */
   function session(gate: Promise<void> = Promise.resolve()) {
     const sent: string[] = []
     let detach!: () => void
     const detached = new Promise<void>((done) => { detach = done })
+    let out!: () => void
+    const asking = new Promise<void>((done) => { out = done })
     const send = async (method: string) => {
       sent.push(method)
       if (method === 'Browser.getWindowForTarget') {
+        out()
         await gate
         return { windowId: 7, bounds: { windowState: 'normal' } }
       }
       if (method === 'Browser.getWindowBounds') return { bounds: { ...size, windowState: 'normal' } }
       return {}
     }
-    return { sent, detached, send, detach: async () => detach() }
+    return { sent, detached, asking, send, detach: async () => detach() }
   }
 
   it('sizes the window through the session it opens, and detaches it', async () => {
@@ -215,5 +221,19 @@ describe('windowWithin', () => {
     answer()
     await cdp.detached
     expect(cdp.sent).toEqual(['Browser.getWindowForTarget'])
+  })
+
+  // A stream that ends and opens again, or a panel built anew, asks while its old ask is still out (#5308).
+  it('a window asked again meanwhile sends Chrome nothing more for the older size, and only the newer is set', async () => {
+    let answer!: () => void
+    const older = session(new Promise((done) => { answer = done }))
+    const asked = windowWithin(async () => older, { width: 640, height: 600 }, 1_000)
+    await older.asking
+    const newer = session()
+    await expect(windowWithin(async () => newer, size, 1_000)).resolves.toEqual(size)
+    answer()
+    await expect(asked).rejects.toThrow('window asked again')
+    await older.detached
+    expect(older.sent).toEqual(['Browser.getWindowForTarget'])
   })
 })
