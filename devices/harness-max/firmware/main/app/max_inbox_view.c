@@ -215,7 +215,8 @@ static uint32_t talk_list(ht_scene_t *s, const max_screen_t *screen, uint32_t no
         const pod_talked_t *r = &m->talked[i];
         const int y = card_y + i * rh, x = RECENTS_X + ROW_TEXT_IN, right = RECENTS_X + CARD_W - MIC_RIGHT - SUB_GAP;
         if (i) ht_pro_rect(s, x, y, CARD_W - ROW_TEXT_IN, 2, 0, C(SEP));
-        const bool off = pod_model_talked_off(m, r);
+        // Off the roster, as offline: nothing here can talk to it (max_feed_list_pick, D22b).
+        const bool off = !pod_model_find(m, r->id) || pod_model_talked_off(m, r);
         avatar(s, RECENTS_X + ROW_PAD, y + (rh - ROW_PET) / 2, ROW_PET, r->engine, off, false);
         ph_text(s, x, y + (off ? rh / 2 : NAME_DY), right - x, &mx_sb_30, off ? ph_mix(INK, SURF, DIM) : INK, r->name);
         if (off) continue;   // D29, as D22b: no status, no mic, no hit

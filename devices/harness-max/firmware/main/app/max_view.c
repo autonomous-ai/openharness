@@ -1707,8 +1707,16 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
         break;
     }
     if (toasting) next = min_u32(next, toast(s, screen, now_ms));
-    // Drawn last, over a toast; the feed's tick ends it and bumps the revision.
-    if (screen->notice && linked_screen) notice(s, screen->notice, screen->notice_bad);
+    // Drawn last, over a toast; the feed's tick ends it and bumps the revision. Talk's lists draw why a row cannot talk
+    // in the same pill for its 3 s (max_feed_list_pick); the update's notice comes first.
+    const char *talk_notice = screen->kind == MAX_SCREEN_TALK_LIST && screen->talk
+                                  ? max_talk_notice_now(screen->talk, now_ms) : NULL;
+    if (screen->notice && linked_screen) {
+        notice(s, screen->notice, screen->notice_bad);
+    } else if (talk_notice) {
+        notice(s, talk_notice, false);
+        next = min_u32(next, screen->talk->notice_until - now_ms);
+    }
     return next ? next : 1;
 }
 

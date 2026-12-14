@@ -232,6 +232,10 @@ void max_feed_link(max_feed_t *f, bool up)
         // quietly (max_app.c has already called pro_voice_link_lost). Apps goes with the apps it listed.
         close_page(f);
         f->apps_open = false;
+        // The Inbox's lists, sent check and calm go too (the Pro's NEEDS_HOME on a drop): the next link starts at its
+        // root, and calm draws afresh (D3).
+        f->talk_nav.depth = 0;
+        f->sent = f->calm_on = false;
         max_talk_link_lost(&f->talk);
         return;
     }
@@ -508,13 +512,23 @@ bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms)
     return unanswered || toast_over || notice_over || updated || took || sent_over || rooted;
 }
 
+// The page's card, unless a Reply's Talk holds it: what is under it shows, and the Inbox's root opens the first waiting
+// row again when nothing is over it.
+static void card_down(max_feed_t *f, uint32_t now_ms)
+{
+    if (!f->card.up || f->card.replying) return;
+    pod_card_res_t r;
+    pod_card_close(f->model, &f->card, now_ms, &r);
+    card_apply(f, &r);
+}
+
 void max_feed_inbox(max_feed_t *f, bool on, uint32_t now_ms)
 {
-    (void)now_ms;
     if (f->inbox == on) return;
     f->inbox = on;
-    // Each mode starts at its root (the Pro's pod_ui_screen): Pets at the Overview, the Inbox at its page or calm. A
-    // Talk under way goes on to its end on its own screen.
+    // Each mode starts at its root (the Pro's pod_ui_screen, which closes the card first): Pets at the Overview, the
+    // Inbox at its page or calm. A Talk under way goes on to its end on its own screen.
+    card_down(f, now_ms);
     f->talk_nav.depth = 0;
     f->sent = f->calm_on = false;
     f->apps_open = false;
@@ -589,8 +603,10 @@ bool max_feed_list_turn(max_feed_t *f, int delta)
 
 bool max_feed_inbox_talk(max_feed_t *f, uint32_t now_ms)
 {
-    (void)now_ms;
     if (!f->inbox || !f->model->linked || f->talk_nav.depth || f->sent || voice_in_the_way(f)) return false;
+    // The page's card closes under the lists, as the Pro's swipe up: a row that changes there drops no finger on a
+    // list, and home opens the first waiting row (inbox_root).
+    card_down(f, now_ms);
     return list_push(f, MAX_LIST_TALK, 0, "");
 }
 
@@ -623,7 +639,9 @@ bool max_feed_list_pick(max_feed_t *f, max_pick_t kind, const char *id, int arg,
     case MAX_PICK_AGENT: {
         const pod_agent_t *a = pod_model_find(m, id);
         if (!a || pod_model_eff(m, a) == POD_OFFLINE) return false;
-        *todo = max_talk_start(&f->talk, a, voice_open, now_ms);
+        const char *why = max_feed_why_not_talk(f, a);   // the page's gate (the Pro's block_reason): said, not begun
+        if (why) max_talk_notice(&f->talk, why, now_ms);
+        else *todo = max_talk_start(&f->talk, a, voice_open, now_ms);
         f->model->revision++;
         return true;
     }

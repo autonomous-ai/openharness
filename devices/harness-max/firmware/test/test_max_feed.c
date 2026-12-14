@@ -3049,6 +3049,79 @@ static void test_inbox_recent_pick(void)
     CHECK(screen().kind == MAX_SCREEN_TALK && s_feed.talk_nav.depth == 1);   // the list stays under Talk
 }
 
+// Talk's lists keep the page's talk gate (max_feed_why_not_talk, the Pro's block_reason): a row that cannot talk starts
+// nothing and says why, Talk's notice for its 3 s (the list draws it in the notice pill).
+static void test_inbox_list_pick_gate(void)
+{
+    inbox_fresh();
+    const pro_agent_row_t rows[] = {{.id = "a1", .name = ""}, {.id = "a2", .name = ""},
+                                    {.id = "cx", .name = "", .engine = "codex", .host = "codex", .caps_off = POD_CAP_V}};
+    max_feed_agents(&s_feed, rows, 3, false, true, 1000);
+    feed(1, (ht_need_t[]){need_("w1", "a2", HT_NEED_WAIT, 0, true)}, T_TAKE);   // a2 waits on its question
+    tick(T_TAKE);
+    pod_talked_t r[2] = {0};
+    strcpy(r[0].id, "cx");
+    strcpy(r[1].id, "a2");
+    pod_model_talked(&s_model, r, 2);
+    CHECK(max_feed_inbox_talk(&s_feed, T_TAKE + 1000));
+    max_talk_do_t todo = MAX_TALK_DO_BEGIN;
+    CHECK(max_feed_list_pick(&s_feed, MAX_PICK_RECENT, "cx", 0, false, T_TAKE + 1100, &todo));
+    CHECK(todo == MAX_TALK_DO_NOTHING && s_feed.talk.phase == MAX_TALK_IDLE);
+    CHECK(screen().kind == MAX_SCREEN_TALK_LIST);
+    const char *said = max_talk_notice_now(&s_feed.talk, T_TAKE + 1100);
+    CHECK(said && !strcmp(said, pod_host_see_it("codex")));
+    CHECK(max_feed_list_pick(&s_feed, MAX_PICK_AGENT, "a2", 0, false, T_TAKE + 1200, &todo));
+    said = max_talk_notice_now(&s_feed.talk, T_TAKE + 1200);
+    CHECK(todo == MAX_TALK_DO_NOTHING && said && !strcmp(said, "Answer its question first."));
+    CHECK(!max_talk_notice_now(&s_feed.talk, T_TAKE + 1200 + MAX_TALK_NOTICE_MS));   // its 3 s over
+}
+
+// A link drop closes Talk's lists and the sent check: the next computer's Inbox starts at its root, calm drawn afresh.
+static void test_inbox_link_drop_closes_lists(void)
+{
+    inbox_fresh();
+    CHECK(screen().kind == MAX_SCREEN_CALM && s_feed.calm_on);
+    CHECK(max_feed_inbox_talk(&s_feed, 2000));
+    max_talk_do_t todo;
+    CHECK(max_feed_list_pick(&s_feed, MAX_PICK_APP, "harness", 0, false, 2100, &todo));
+    max_feed_link(&s_feed, false);
+    CHECK(s_feed.talk_nav.depth == 0 && !s_feed.sent && !s_feed.calm_on);
+    max_feed_link(&s_feed, true);
+    listed(s_a1_a4, 4, 3000);
+    CHECK(screen().kind == MAX_SCREEN_CALM);
+}
+
+// Pets picked over the Inbox's page: Pets starts at its root, the Overview, not on the page's card (pod_ui_screen).
+static void test_inbox_off_to_the_overview(void)
+{
+    inbox_fresh();
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    tick(T_TAKE);
+    CHECK(screen().kind == MAX_SCREEN_INBOX);
+    max_feed_inbox(&s_feed, false, T_TAKE + 100);
+    CHECK(!s_feed.card.up && screen().kind == MAX_SCREEN_OVERVIEW);
+}
+
+// Talk's lists close the page's card, as the Pro's swipe up: a row that changes under a list drops no finger on it, and
+// home opens the first waiting row.
+static void test_inbox_talk_closes_the_card(void)
+{
+    inbox_fresh();
+    feed(2, (ht_need_t[]){C1, C3}, T_TAKE);
+    tick(T_TAKE);
+    CHECK(max_feed_card_turn(&s_feed, +1, T_TAKE + 900) && !strcmp(page_id(), "c3"));
+    CHECK(max_feed_inbox_talk(&s_feed, T_TAKE + 1000));
+    CHECK(!s_feed.card.up);
+    max_feed_touch(&s_feed, true, T_TAKE + 1100);   // a finger on a list row
+    feed(1, (ht_need_t[]){C3}, T_TAKE + 1200);
+    tick(T_TAKE + 1200);
+    CHECK(!s_feed.dropped && screen().kind == MAX_SCREEN_TALK_LIST);
+    max_feed_touch(&s_feed, false, T_TAKE + 1300);
+    CHECK(max_feed_inbox_home(&s_feed, T_TAKE + 1400));
+    tick(T_TAKE + 1400);
+    CHECK(screen().kind == MAX_SCREEN_INBOX && !strcmp(page_id(), "c3"));
+}
+
 // Pets picked while Talk listens from a list: the lists close, the talk goes on to its end on Pets' Talk screen.
 static void test_inbox_off_mid_talk(void)
 {
@@ -3282,6 +3355,10 @@ int main(void)
     test_inbox_drag_window();
     test_inbox_list_pages();
     test_inbox_list_swipe_back();
+    test_inbox_list_pick_gate();
+    test_inbox_link_drop_closes_lists();
+    test_inbox_off_to_the_overview();
+    test_inbox_talk_closes_the_card();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }

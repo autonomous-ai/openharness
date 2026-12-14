@@ -3998,6 +3998,7 @@ static void talk_list_model(int waiting)
         r[i].state = POD_TALKED_IDLE;
     }
     pod_model_talked(&m, r, 6);
+    for (int i = 0; i < 6; i++) agent(i, names[i], r[i].engine, POD_IDLE);   // the roster holds each
     static const cable_app_t apps[3] = {{"harness", "Harness", 6, 1, 1}, {"terminal", "Terminal", 3, 0, 1},
                                         {"vscode", "VS Code", 2, 0, 0}};
     pod_model_apps(&m, apps, 3, "");
@@ -4025,6 +4026,16 @@ static void test_talk_list_hits(void)
 {
     talk_list_model(0);
     draw_card(NOW);
+    // A row that cannot talk says why (max_feed_list_pick): Talk's notice in the notice pill for its 3 s, then gone.
+    memset(&talk, 0, sizeof talk);
+    max_talk_notice(&talk, "Answer its question first.", NOW);
+    sc.talk = &talk;
+    CHECK(draw_card(NOW + 1000) <= MAX_TALK_NOTICE_MS - 1000);
+    CHECK(text_run(&mx_sb_32, "Answer its question first.") != NULL);
+    draw_card(NOW + MAX_TALK_NOTICE_MS);
+    CHECK(text_run(&mx_sb_32, "Answer its question first.") == NULL);
+    sc.talk = NULL;
+    draw_card(NOW);
     CHECK(hits.kind == MAX_SCREEN_TALK_LIST);
     CHECK(hits_of(MAX_HIT_RECENT) == 5 && hits_of(MAX_HIT_LIST_APP) == 3);   // v3: five Recents, nothing scrolls
     CHECK(hits_of(MAX_HIT_BACK) == 0 && hits_of(MAX_HIT_NEEDS_TAB) == 0);
@@ -4032,6 +4043,13 @@ static void test_talk_list_hits(void)
     CHECK(h && h->kind == MAX_HIT_RECENT && !strcmp(h->agent, "Quill"));
     h = max_view_hit(&hits, 1400, 140);
     CHECK(h && h->kind == MAX_HIT_LIST_APP && !strcmp(h->agent, "harness"));
+    // A Recents row whose agent left the roster is drawn as an offline one: dim, no mic, no hit (D22b).
+    m.agent_count = 4;   // Rook and Sage gone; Sage is past the first page anyway
+    draw_card(NOW);
+    CHECK(hits_of(MAX_HIT_RECENT) == 4);
+    for (int i = 0; i < hits.n; i++) CHECK(hits.hit[i].kind != MAX_HIT_RECENT || strcmp(hits.hit[i].agent, "Rook"));
+    talk_list_model(0);
+    draw_card(NOW);
     // One page, yet the whole glass swipes: a right swipe is Back; edges go home.
     CHECK(sc.list_pages <= 1);
     const max_touch_t on = max_view_touch(&hits, 600, 120);
