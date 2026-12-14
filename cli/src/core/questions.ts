@@ -23,8 +23,8 @@ export interface QuestionDeps {
   /** Holds a pane, queue and terminal both, for the whole multi-step answer (Input.acquireTerminalControl). */
   acquireTerminalControl: (id: string, opts?: { forAnswer?: boolean }) => (() => void) | null
   /** The dial (`sendCommander`), the windows on this computer (`sendLocal`) and the owner's apps away from
-   *  this desk, over the relay (`sendRemote`). */
-  clients: { sendCommander(frame: Frame): void; sendLocal(frame: Frame): void; sendRemote(frame: Frame): void }
+   *  this desk, over the relay (`sendRemote`: every one, or the one named). */
+  clients: { sendCommander(frame: Frame): void; sendLocal(frame: Frame): void; sendRemote(frame: Frame, connId?: string): void }
   agentIdFor: (sessionId: string) => string
   sessionTurnOpen: (sessionId: string) => boolean
   /** Whether anyone could answer right now: a device watching, a window on this computer, or an app away. */
@@ -164,16 +164,17 @@ export function createQuestions({
     onClear: waitOver,
   })
   /**
-   * An app away from this desk gained a session: it is told every question still open, then which are open
-   * at all, so one that was here before lets go of a question answered while it was away — as a window on
-   * this computer is when it attaches (localWsServer.ts). Over the relay this reaches every app connected,
-   * and each takes a question it already holds as the same wait continuing, never as news.
+   * An app away from this desk gained a session: it alone is told every question still open, then which are
+   * open at all, so one that was here before lets go of a question answered while it was away — as a window on
+   * this computer is when it attaches (localWsServer.ts). The apps already here were told each question as it
+   * opened and closed; telling them again at every join cost every app a list each time any session opened
+   * here, a machine's trust-group sync every 10 min among them (#5300).
    */
-  const reannounceRemote = (): void => {
+  const reannounceRemote = (connId: string): void => {
     forgetGone()
-    for (const asked of askedRemotely.values()) clients.sendRemote(asked)
+    for (const asked of askedRemotely.values()) clients.sendRemote(asked, connId)
     const requestIds = [...askedRemotely.values()].map((asked) => (asked.payload as { requestId: string }).requestId)
-    clients.sendRemote({ type: 'commander_questions_open', payload: { requestIds } })
+    clients.sendRemote({ type: 'commander_questions_open', payload: { requestIds } }, connId)
   }
   /**
    * A question this module asked whose agent the registry no longer finds is never answered, and nothing
