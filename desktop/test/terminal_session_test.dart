@@ -1378,6 +1378,57 @@ void main() {
     await session.close();
   });
 
+  // The open-timeout path resends the same requestId, so the late answer to the first send and the
+  // answer to the resend both match while the pane is still opening. Each arms a heartbeat; the
+  // first, unreferenced, beat forever, past dispose (#5358).
+  test('a second answer to the same open leaves one heartbeat, and none after dispose', () {
+    fakeAsync((async) {
+      final frames = <({String type, Map<String, dynamic> payload})>[];
+      final own = TerminalSession(
+        machineId: 'machine-1',
+        agentId: 'agent-1',
+        agentName: 'backend-api',
+        engineId: 'codex',
+        send: (type, payload) async {
+          frames.add((type: type, payload: Map<String, dynamic>.from(payload)));
+          return true;
+        },
+        sendBinary: (frame) async => true,
+      );
+      int beats() => frames.where((f) => f.type == 'terminal_alive').length;
+      own.open(initialCols: 100, initialRows: 30);
+      async.flushMicrotasks();
+      final requestId = frames
+          .lastWhere((f) => f.type == 'terminal_open')
+          .payload['requestId'];
+      Map<String, dynamic> answer(String stream) => {
+        'requestId': requestId,
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': stream,
+        'agentId': 'agent-1',
+      };
+      own.handleFrame(
+        'terminal_ready',
+        answer('aaaaaaaa-0000-4000-8000-000000000001'),
+      );
+      own.handleFrame('terminal_ready', answer(streamId));
+      // The first screen cancels the keyframe watchdog, so only beats are periodic.
+      own.handleBinary(
+        output(0, utf8.encode('screen'), keyframe: true, cols: 100, rows: 30),
+      );
+      async.flushMicrotasks();
+
+      expect(async.periodicTimerCount, 1, reason: 'one heartbeat');
+      async.elapse(const Duration(seconds: 5));
+      expect(beats(), 1);
+
+      own.dispose();
+      expect(async.periodicTimerCount, 0, reason: 'no heartbeat after dispose');
+      async.elapse(const Duration(seconds: 20));
+      expect(beats(), 1, reason: 'a disposed session sends nothing');
+    });
+  });
+
   test('hears that the holder left', () async {
     await session.open(initialCols: 100, initialRows: 30);
     await readyAs({
@@ -1691,6 +1742,27 @@ void main() {
 
       expect(opens(), hasLength(2));
       expect(opens().last['takeover'], isTrue);
+    });
+
+    // The open-timeout path resends the same requestId, so its first open can be answered twice.
+    test("a second answer to an arrival's open takes once", () async {
+      await arrive();
+      final first = opens().single['requestId'];
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+      expect(opens(), hasLength(2));
+      expect(opens().last['takeover'], isTrue);
+
+      await session.handleFrame('terminal_ready', {
+        'requestId': first,
+        'protocolVersion': 3,
+        'streamId': streamId,
+        'agentId': 'agent-1',
+        'readOnly': true,
+        'heldBy': desktop,
+      });
+
+      expect(opens(), hasLength(2));
+      expect(session.status, TerminalSessionStatus.opening);
     });
   });
 
