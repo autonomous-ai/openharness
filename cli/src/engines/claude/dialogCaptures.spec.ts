@@ -56,3 +56,26 @@ describe('a Claude Code question dialog, cut or whole', () => {
         partial: question === '', question })
   })
 })
+
+/**
+ * Claude Code's own menu after a turn that ended on a usage limit (#5324): at a weekly limit 2.1.346 draws it under the
+ * error as the turn ends, where Enter picks. Real captures against a stub of the Messages API that refuses every request
+ * as a subscription's weekly limit (__fixtures__/README.md). An open question, as an AskUserQuestion is: it holds every
+ * message, and the person answers it in the terminal. Its rows are pinned: the dial's sentence names a question.
+ */
+describe('the menu after a turn that ended on a usage limit', () => {
+  const LIMIT_MENU = ['usage-limit-menu-2.1.346-100x30.txt', 'usage-limit-menu-2.1.346-80x24.txt', 'usage-limit-menu-2.1.346-60x20.txt']
+
+  it('reads every usage-limit capture here', () => {
+    expect([...LIMIT_MENU].sort())
+      .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('usage-limit-')).sort())
+  })
+
+  it.each(LIMIT_MENU)('reads %s as an open question that holds every message', (name) => {
+    const read = screen.inspect(own(name))
+    const view = read.question?.kind === 'question' ? read.question : null
+    expect({ messageHold: read.messageHold, teamHold: read.teamHold, question: view?.question, rows: view?.rows.map(row => row.label) })
+      .toEqual({ messageHold: 'question_open', teamHold: 'team_waiting_user', question: 'What do you want to do?',
+        rows: ['Stop and wait for limit to reset', expect.stringMatching(/^Wait here, then continue automatically at /), 'Upgrade your plan'] })
+  })
+})
