@@ -165,7 +165,7 @@ export class TabRelaySockets implements TabRelay {
     // Every error ends in a close, which is where it is handled.
     ws.on('error', () => {})
     // One socket a tab at a time: the next is dialled only after this one's close.
-    ws.on('close', (code, reason) => {
+    ws.on('close', (code) => {
       entry.ws = null
       entry.ready = false
       entry.heartbeat?.stop()
@@ -176,7 +176,8 @@ export class TabRelaySockets implements TabRelay {
         entry.closed = true
         this.settle(entry, false)
         console.log(`[shared-tabs] ${short} closed ${code} — not dialling again`)
-        this.deps.emit({ sharedTabId, closed: { code, reason: reason.toString() } })
+        // The code alone: the relay's words are not handed on, and sharedTabs.ts reads only the code (#5366).
+        this.deps.emit({ sharedTabId, closed: { code, reason: '' } })
         return
       }
       if (refused === 401) {

@@ -20,6 +20,7 @@ import type { AuthSessionManager } from './authRefresh.js'
 import { b64d, type Identity } from './e2ee/core.js'
 import { errorKind, sid } from './log.js'
 import { DAEMON_LOCAL_ONLY_TYPES, RelayConnectError } from './relayFrames.js'
+import { knownCode } from './knownLine.js'
 
 export { DAEMON_LOCAL_ONLY_TYPES, RelayConnectError }
 import type { MachinePeerStore } from './e2ee/machinePeers.js'
@@ -41,6 +42,13 @@ import { admitRelayedPairFrame, AGENT_BROWSER_DOWN_TYPES, AGENT_BROWSER_UP_TYPES
 import { declaredClientQuery } from './declaredClient.js'
 import { HourlyCounts } from './hourlyCounts.js'
 import { REPLY_COUNTS, ReplyRoutes, type ReplyCount } from './replyRoutes.js'
+
+/** The backend's select refusals (backend/src/lib/webWs.ts `refuse`), the only ones that pass on as a code. A refusal or a
+ *  close reaches the window's close reason (localWsServer.ts), which the Desktop reads by code: anything else is a token,
+ *  never the backend's words (#5366). */
+export const SELECT_REFUSALS: ReadonlySet<string> = new Set([
+  'NOT_YOUR_MACHINE', 'MACHINE_ENV_MISMATCH', 'MACHINE_PAYMENT_PENDING', 'MACHINE_SUBSCRIPTION_REQUIRED', 'MACHINE_OFFLINE',
+])
 
 const CONNECT_TIMEOUT_MS = 15_000
 const LINGER_MS = 30_000
@@ -644,7 +652,12 @@ export class RemoteRelayPool {
     const peer = this.peers.get(machineId)
     // A machine marked gone is not dialled even when its pin could not be removed (machinePeers.ts markGone).
     if (!peer || this.peers.gone().has(machineId)) throw new RelayConnectError('NO_PEER_LINK')
-    const token = await this.auth.accessToken({ force: forceRefresh })
+    // A token error can carry the SSO service's own words (authRefresh.ts), which would become the window's close reason:
+    // its kind goes to the log, a code to the window (#5366).
+    const token = await this.auth.accessToken({ force: forceRefresh }).catch((error: unknown) => {
+      console.log(`[relay] token failed: ${errorKind(error)}`)
+      throw new RelayConnectError('SIGN_IN_UNAVAILABLE')
+    })
     // `auth=http`: this relay reads a bad token refused with HTTP 401 before the upgrade (below), as a 4401.
     const url = `${this.backendWsBase}/api/web-ws?autonomousEnv=${encodeURIComponent(autonomousEnv)}&${declaredClientQuery('relay')}&auth=http`
     const ws = new WebSocket(url, [token])
@@ -743,11 +756,12 @@ export class RemoteRelayPool {
             if (frame.type === 'machine_select_error' && payload?.machineId === machineId) {
               if (!settled) {
                 settled = true; clearTimeout(timeout)
-                const code = typeof payload.error === 'string' ? payload.error : 'machine_select_error'
+                // A listed code, else the token: the refusal becomes the window's close reason (#5366).
+                const code = knownCode(SELECT_REFUSALS, payload.error, 'machine_select_error')
                 const { retryAfterMs, reason } = payload as { retryAfterMs?: unknown; reason?: unknown }
                 // Offline closes the window's socket as the node_status answer below does (1013, try again later).
                 reject(new RelayConnectError(code, code === 'MACHINE_OFFLINE' ? 1013 : undefined,
-                  typeof retryAfterMs === 'number' ? retryAfterMs : undefined, typeof reason === 'string' ? reason : undefined))
+                  typeof retryAfterMs === 'number' ? retryAfterMs : undefined, reason === 'deleted' ? reason : undefined))
               }
               return
             }
@@ -881,10 +895,11 @@ export class RemoteRelayPool {
         this.noteTerminalResponse(entry, plain, 'relay')
         this.noteBrowserResponse(entry, plain)
       })
-      ws.once('close', (code, reasonBuf) => {
+      ws.once('close', (code) => {
         if (!settled) {
           settled = true; clearTimeout(timeout)
-          reject(new RelayConnectError(`relay closed before session ready: ${reasonBuf?.toString() ?? ''}`, code))
+          // The code alone: the backend's close words would become the window's close reason (#5366).
+          reject(new RelayConnectError('relay closed before session ready', code))
         }
       })
       ws.once('error', (err) => {
@@ -932,7 +947,8 @@ export class RemoteRelayPool {
       entry.p2p = null
       // An invalidated/retired socket can finish closing after its replacement has already dialed.
       if (this.entries.get(machineId) === entry) this.entries.delete(machineId)
-      entry.onClosed?.(code, reasonBuf?.toString() ?? '')
+      // The window closes with this reason (localWsServer.ts), read by code: a listed code passes, any words do not (#5366).
+      entry.onClosed?.(code, knownCode(SELECT_REFUSALS, reasonBuf?.toString() ?? '', 'RELAY_CLOSED'))
     })
     entry.heartbeat = watchSocketLiveness(ws, {
       onIdle: (idleMs) => console.log(`[relay] ${machineId.slice(0, 8)} no traffic for ${Math.round(idleMs / 1000)}s — terminating`),
