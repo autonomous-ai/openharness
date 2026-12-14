@@ -86,24 +86,30 @@ describe('builtinSqlite', () => {
 })
 
 // Node 22's node:sqlite has no limits (`engines` allows 22.15), and the sqlite3 CLI takes none: there the native store
-// pool keeps its 64 MiB ceiling (#5328). Each lookup asks; the answer is said once a process, by name, with no path.
+// pool keeps its 64 MiB ceiling (#5328). Each lookup asks, on the hook path: the binding is probed once a process, and
+// a no said once, by name, with no path.
 describe('sqliteValueLimit', () => {
   const cases: Array<[string, RegExp, (Database: DatabaseConstructor) => DatabaseConstructor | null]> = [
     ['the sqlite3 CLI', /^\[sqlite\] the sqlite3 CLI has no value limit: native store pools keep the 64 MiB ceiling$/, () => null],
     ...(hasBuiltin ? [['node:sqlite without limits',
       /^\[sqlite\] node:sqlite on Node v[\d.]+ has no value limit: native store pools keep the 64 MiB ceiling$/, withoutLimits]] as typeof cases : []),
   ]
-  it.each(cases)('says once that %s has no value limit, over two lookups', async (_via, said, binding) => {
-    // A fresh module, so this process has said nothing yet.
+  it.each(cases)('says once that %s has no value limit, over two lookups and at most one probe', async (_via, said, binding) => {
+    // A fresh module, so this process has probed nothing and said nothing yet.
     vi.resetModules()
     const fresh = await import('./sqliteBuiltin.js')
     const { sqliteValueLimit } = await import('./sqliteRead.js')
-    fresh.overrideBuiltinSqlite(binding(fresh.builtinSqlite()!))
+    const Database = binding(fresh.builtinSqlite()!)
+    let opened = 0
+    fresh.overrideBuiltinSqlite(Database && class extends Database {
+      constructor(...args: ConstructorParameters<DatabaseConstructor>) { super(...args); opened++ }
+    })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       expect([sqliteValueLimit(), sqliteValueLimit()]).toEqual([false, false])
       expect(warn.mock.calls).toEqual([[expect.stringMatching(said)]])
       expect(String(warn.mock.calls[0][0])).not.toMatch(/[\\/]/)
+      expect(opened).toBe(Database ? 1 : 0)
     } finally {
       warn.mockRestore()
       fresh.overrideBuiltinSqlite(undefined)
