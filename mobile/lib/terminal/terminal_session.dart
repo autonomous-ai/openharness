@@ -326,7 +326,8 @@ class TerminalSession extends ChangeNotifier {
   ///
   /// ⚠️ **This is a normal, useful state, not a failure.** The page shows real output and the
   /// header offers "Take control"; pressing it is what asks for the terminal itself. Reset by every
-  /// open, so it can never outlive the stream it describes.
+  /// open and every end of a stream ([_endStream]), so it can never outlive the stream it
+  /// describes.
   bool watching = false;
 
   late Terminal terminal;
@@ -1070,18 +1071,12 @@ class TerminalSession extends ChangeNotifier {
         takenOverBy = takenOver
             ? TerminalClientDescriptor.fromJson(payload['takenBy'])
             : null;
-        // Nobody watches a stream that is gone, and the holder it named goes with it. Left
-        // watching with no holder, a closed pane a guest held read as held by nobody's guest, and
-        // a plain pick on it took the terminal from the guest (`AppNotifier.selectAgent`).
-        watching = false;
-        heldBy = null;
         errorMessage = takenOver
             ? (takenOverBy == null
                   ? 'Another client connected to this terminal.'
                   : '${takenOverBy!.name} connected to this terminal.')
             : payload['reason']?.toString();
-        streamId = null;
-        linkMode = null;
+        _endStream();
         _abortActiveUpload();
         notifyListeners();
         if (takenOver && takenOverBy?.kind == 'guest') {
@@ -2516,8 +2511,7 @@ class TerminalSession extends ChangeNotifier {
     final closingStream = streamId;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
     status = TerminalSessionStatus.closed;
     _abortActiveUpload();
     notifyListeners();
@@ -2541,8 +2535,7 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
     status = TerminalSessionStatus.error;
     errorCode = transportLostCode;
     errorMessage = message;
@@ -2592,8 +2585,7 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
     status = TerminalSessionStatus.takenOver;
     errorCode = code;
     errorMessage = 'Another client controls this terminal.';
@@ -2606,13 +2598,24 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
     status = TerminalSessionStatus.error;
     errorCode = code;
     errorMessage = message;
     _abortActiveUpload();
     notifyListeners();
+  }
+
+  /// Forgets what described the stream that just ended, on every way one ends: nobody watches a
+  /// stream that is gone. Left standing, [watching] and [heldBy] outlived it: a closed pane a guest
+  /// held read as held by nobody's guest, a failed one still named the desktop after a guest took
+  /// the terminal, and either way a plain pick took it from the guest (`AppNotifier.selectAgent`).
+  /// Only the next open can say who holds it now.
+  void _endStream() {
+    streamId = null;
+    linkMode = null;
+    watching = false;
+    heldBy = null;
   }
 
   /// A safety net for any path that resets the stream (transport loss, a real failure) while an
