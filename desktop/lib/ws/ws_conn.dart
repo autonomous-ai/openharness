@@ -305,7 +305,9 @@ class WsConn {
   /// A recheck is waiting and no dial is in flight: what [wake] acts on.
   bool _parked = false;
 
-  /// The newest machine list's word on this machine ([listed]), until a connect makes it old.
+  /// The newest machine list's word on this machine ([listed]), until the park ends: a connect, a
+  /// close for another reason, or [close]. Words read while not parked are ignored, so one kept past
+  /// its park would hold the next park's rechecks at 30 s.
   bool _listedOnline = false;
 
   /// The rechecks dialled in a row on their own, each parked again: what doubles the next wait.
@@ -1267,6 +1269,8 @@ class WsConn {
         _park();
         return;
       }
+      // The park has ended: its word goes with it. Only a local connection parks.
+      _listedOnline = false;
       if (finalSelectRefusals.contains(channel.closeReason)) {
         // The relay could not select the machine, for good: told as a 4404 is, never redialled.
         _closing = true;
@@ -1331,6 +1335,7 @@ class WsConn {
     }
     _closing = true;
     _offAtRelay = false;
+    _listedOnline = false;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _disposePlugin();
@@ -1413,6 +1418,7 @@ class WsConn {
   Future<void> close() async {
     _closing = true;
     _offAtRelay = false;
+    _listedOnline = false;
     _observerHandshakeTimer?.cancel();
     _ready = false;
     _codec = null;

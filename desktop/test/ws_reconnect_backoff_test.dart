@@ -515,9 +515,10 @@ void main() {
       async.elapse(
         const Duration(seconds: 31),
       ); // recheck 1 parked again: next in 60 s
-      while (rig.dialedAt.length < 3) {
+      for (var i = 0; i < 20000 && rig.dialedAt.length < 3; i++) {
         async.elapse(const Duration(milliseconds: 10));
       }
+      expect(rig.dialedAt, hasLength(3));
       expect(rig.conn.isParked, isTrue);
       rig.conn.listed(online: true); // recheck 2's dial is in flight
       async.elapse(const Duration(seconds: 1));
