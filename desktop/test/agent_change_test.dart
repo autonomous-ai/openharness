@@ -423,6 +423,16 @@ void main() {
     expect(app.panes.single.agentId, isNot('a0'));
   });
 
+  test('a Change agent keeps the agent\'s List width', () async {
+    final app = fixture(SwitchConnection());
+    addTearDown(app.dispose);
+    await app.addAgentToSwarm('m', 'a0');
+    app.paneListWidths.set('m', 'a0', 0.55);
+    expect(await app.changeAgent('m', 'a0', 'claude'), isNull);
+    expect(app.paneListWidths.of('m', 'local-session'), 0.55);
+    expect(app.paneListWidths.of('m', 'a0'), isNull);
+  });
+
   test('Devices offers every agent while absent from the public catalog', () {
     final connection = SwitchConnection();
     final app = fixture(connection, harnessId: devicesHarnessId);
