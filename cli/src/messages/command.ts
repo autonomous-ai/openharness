@@ -23,6 +23,9 @@ import { installedPtyHost } from '../lib/windows/installedHost.js'
 import { cleanFileName } from './fileName.js'
 import { CHUNK_BYTES, chunkCount, fileSizeText, LIMITS, MessageError } from './model.js'
 import { knownCode } from '../lib/knownLine.js'
+import type { KeysCode } from './keys.js'
+import type { ReplyRefusal } from './replyLocal.js'
+import type { TellRefusal } from './tell.js'
 import { messagesRpc, openMessagesLine, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { PTY_HOST_PANE } from '../lib/ptyHost/instance.js'
 import { refusedFlag } from '../config/localPath.js'
@@ -349,13 +352,23 @@ export function formatSent(reply: Record<string, unknown>): string {
   return [...lines, ...(typeof reply.advice === 'string' ? [reply.advice] : []), ...next].join('\n')
 }
 
+/** A typed union's codes, each named once: the type fails the build when the union gains one not named here. */
+const KEYS_CODES: Record<KeysCode, true> = { USAGE: true, BAD_KEY: true, ONE_DIGIT: true, TOO_MANY_KEYS: true,
+  RATE_LIMITED: true, NOT_IN_ACCOUNT: true, UNKNOWN_RECIPIENT: true, OTHER_ACCOUNT: true, THEIR_TAB: true,
+  NOT_YOURS: true, TOO_OLD: true, CHANGED: true, OFFLINE: true, UNCONFIRMED: true, NOT_RUNNING: true,
+  KEY_NOT_TAKEN: true, PANE_BUSY: true, TEAMMATE_OFF: true, DIRECTORY_UNAVAILABLE: true }
+const TELL_CODES: Record<TellRefusal['code'], true> = { TELL_OFF: true, NOT_YOURS: true, NOT_RUNNING: true }
+const REPLY_CODES: Record<ReplyRefusal['code'], true> = { REPLY_OFF: true, NOT_RUNNING: true, NOT_IDLE: true }
+
 /**
- * The codes `--json` passes on to the agent as its `error`: the ones the messages code throws (a spec holds each code
- * it throws by name to this list), the keys' and shared tabs' own, the core's when the service is away, and the relay's
- * select refusals. A refusal can carry a code-shaped word a backend sent (a shared tab's keeps any code that has a
- * code's shape), which is still its words: any code not listed is FAILED (#5366).
+ * The codes `--json` passes on to the agent as its `error`: the ones the messages code and its process name (a spec
+ * holds each code named by a helper or a `code:` field to this list), the typed unions' (held by their type), the
+ * core's when the service is away, and the relay's select refusals. A refusal can carry a code-shaped word a backend
+ * sent (a shared tab's keeps any code that has a code's shape), which is still its words: any code not listed is
+ * FAILED (#5366).
  */
 export const PANE_COMMAND_CODES: ReadonlySet<string> = new Set([
+  ...Object.keys(KEYS_CODES), ...Object.keys(TELL_CODES), ...Object.keys(REPLY_CODES),
   'ACCOUNT_UNAVAILABLE', 'AGENT_CHANGED', 'AGENT_NOT_FOUND', 'ALREADY_MEMBER', 'AMBIGUOUS_RECIPIENT', 'BACKEND_REFUSED',
   'BACKEND_UNAVAILABLE', 'BAD_KEY', 'CANCELLED', 'CHANGED', 'DAEMON_UNREACHABLE', 'DIRECTORY_UNAVAILABLE', 'DISCONNECTED',
   'DISK_FULL', 'EXPIRED', 'FILE_BUDGET', 'FILE_CHUNK', 'FILE_CORRUPT', 'FILE_EXPIRED', 'FILE_INCOMPLETE', 'FILE_LOST',
@@ -374,6 +387,8 @@ export const PANE_COMMAND_CODES: ReadonlySet<string> = new Set([
   'UNKNOWN_HARNESS', 'UNKNOWN_RECIPIENT', 'UNSUPPORTED', 'USAGE',
   // The core's, when the service did not answer (core/serviceLinks.ts).
   'SERVICE_UNAVAILABLE',
+  // The messages process's, when the core is too old to name the account (services/messagesProcess.ts).
+  'DAEMON_TOO_OLD',
   // The relay's select refusals (lib/remoteRelay.ts SELECT_REFUSALS), when the pane's machine is reached over it.
   'NOT_YOUR_MACHINE', 'MACHINE_ENV_MISMATCH', 'MACHINE_PAYMENT_PENDING', 'MACHINE_SUBSCRIPTION_REQUIRED', 'MACHINE_OFFLINE',
 ])
