@@ -36,7 +36,7 @@ import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrar
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
-import { NeedsDial, type NeedRow } from './needs.js'
+import { NeedsDial, QUOTA_ROW_ID, type NeedRow } from './needs.js'
 import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
@@ -2356,7 +2356,8 @@ export class CableSession {
         if ('replyId' in msg) {
           const id = str('replyId'), to = str('agentId')
           const alone = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('cmd' in msg) && !('selectionId' in msg)
-          const pinned = id && NOTICE_CARD_ID.test(id) && to && alone ? this.host.replyPin?.(id, to) : undefined
+          // A card's id, or a quota stop's row's (#5343), whose words go as they are.
+          const pinned = id && (NOTICE_CARD_ID.test(id) || QUOTA_ROW_ID.test(id)) && to && alone ? this.host.replyPin?.(id, to) : undefined
           if (!pinned?.ok) {
             this.voice = null
             this.voiceRefusal = { generation: this.voiceGeneration, agentId: to, code: 'unlisted', message: pinned?.message ?? NOT_SENT,

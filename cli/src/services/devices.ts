@@ -2507,6 +2507,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     },
     send: (agentId, text, what, tell) => cableHost.sendTurn(agentId, text, what, tell),
     clock: Date.now,
+    // The words reached: its quota row goes from every dial (#5343), so a press again after a reconnect finds none.
+    quotaReplied: (agentId, id) => { if (needs.quotaClosed(agentId, id)) needsChanged() },
   })
   /** That agent left: its proceeding card goes, which opened no wait. Its waiting and plain cards leave the dial and keep
    *  their waits, for its leaving answers none of its asks (Ken, 2026-12-07; a plain card since
