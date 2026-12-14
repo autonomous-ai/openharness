@@ -62,8 +62,11 @@ void main() {
 
   /// A terminal the app opened itself, so it carries the app's own hooks, answered by the daemon.
   Future<TerminalSession> opened() async {
-    await app.selectAgent('m', 'a');
+    final selecting = app.selectAgent('m', 'a');
     final session = app.paneOfAgent('m', 'a')!.session!;
+    // The pane measures itself, which is what the open waits for.
+    session.reportViewport(80, 24);
+    await selecting;
     await pumpEventQueue();
     await session.handleFrame('terminal_ready', {
       'requestId': conn.frames
@@ -189,6 +192,38 @@ void main() {
       aMinute(async, session);
 
       expect(beats(), 12);
+    });
+  });
+
+  test('a terminal opened in a pocket beats only from the way back', () {
+    fakeAsync((async) {
+      app.handleAppPaused();
+      unawaited(app.selectAgent('m', 'a'));
+      async.flushMicrotasks();
+      final session = app.paneOfAgent('m', 'a')!.session!;
+      // The pane measures itself, which is what the open waits for.
+      session.reportViewport(80, 24);
+      async.flushMicrotasks();
+      session.handleFrame('terminal_ready', {
+        'requestId': conn.frames
+            .lastWhere((f) => f.$1 == 'terminal_open')
+            .$2['requestId'],
+        'agentId': 'a',
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': 'stream-a',
+      });
+      unawaited(goLive(session));
+      async.flushMicrotasks();
+      expect(session.acceptsInput, isTrue, reason: 'the stream is live');
+
+      aMinute(async, session);
+      int alive() =>
+          conn.frames.where((frame) => frame.$1 == 'terminal_alive').length;
+      expect(alive(), 0);
+
+      app.handleAppResumed();
+      async.flushMicrotasks();
+      expect(alive(), 1);
     });
   });
 }
