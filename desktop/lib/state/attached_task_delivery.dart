@@ -111,7 +111,9 @@ Future<String?> deliverAttachedTask(
   if (session == null) {
     appLog.warn('attach', '$agentId never took input');
     return readiness?.problem ??
-        'The harness did not open in time. Attach the files in its pane.';
+        (_guestHolds(app, machineId, agentId, terminal)
+            ? 'A guest controls the harness. Attach the files in its pane.'
+            : 'The harness did not open in time. Attach the files in its pane.');
   }
   for (final (index, file) in files.indexed) {
     if (stillWanted != null && !stillWanted()) {
@@ -136,6 +138,23 @@ Future<String?> deliverAttachedTask(
       ? null
       : 'The files are attached, but the task was not sent.';
 }
+
+/// A guest of a write-shared harness drives [agentId]'s terminal, which the
+/// wait never takes from them: its end says so, not a failure to open that
+/// would send the person looking for a fault.
+bool _guestHolds(
+  AppNotifier app,
+  String machineId,
+  String agentId, [
+  TerminalSession? terminal,
+]) =>
+    terminal?.heldByGuest == true ||
+    app
+        .panesFor(machineId)
+        .any(
+          (pane) =>
+              pane.agentId == agentId && pane.session?.heldByGuest == true,
+        );
 
 /// The input-ready terminal or a reason that waiting cannot proceed.
 Future<({TerminalSession? session, String? problem})?> _readySession(
@@ -207,18 +226,21 @@ Future<({TerminalSession? session, String? problem})?> _readySession(
       return session;
     }
     // A pane that arrives over the desk opens as a watcher, and another window
-    // on the account (the Mac's own app) may hold the terminal. Pressing New
-    // Harness with files is this person asking to type here: take it, once,
-    // as the band's "Take control" does.
+    // on the account (the Mac's own app) may hold the terminal or take it from
+    // this one. Pressing New Harness with files is this person asking to type
+    // here: take it, once, by Take control's own road, without moving focus.
+    //
+    // Never from a guest of a write-shared harness: only Take control on the
+    // page takes from one (#5035). The wait's end says a guest holds it.
     if (!claimed &&
-        session.streamId != null &&
+        !session.heldByGuest &&
         (session.watching ||
             session.status == TerminalSessionStatus.takenOver)) {
       claimed = true;
       appLog.info('attach', 'taking control of $agentId to hand it its files');
-      // A local takeover can notify synchronously. Check again after reopen
+      // A local takeover can notify synchronously. Check again after the take
       // returns so that notification cannot be cancelled by this call's null.
-      unawaited(session.reopen(force: true).then((_) => check()));
+      unawaited(app.takeControlOf(machineId, agentId).then((_) => check()));
     }
     return null;
   }
@@ -285,7 +307,9 @@ Future<String?> deliverTask(
   if (session == null) {
     appLog.warn('route', '$agentId never took input');
     return readiness?.problem ??
-        'The harness did not open in time. Nothing was sent.';
+        (_guestHolds(app, machineId, agentId)
+            ? 'A guest controls the harness. Nothing was sent.'
+            : 'The harness did not open in time. Nothing was sent.');
   }
   if (stillWanted != null && !stillWanted()) return 'Nothing was sent.';
   return await session.sendComposerText(task)
