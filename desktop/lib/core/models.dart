@@ -1738,9 +1738,9 @@ class GridModels {
     this.reachable = true,
   });
 
-  /// The daemon's `grid_models_list` reply — and the `grid_models_changed` push, which carries the
-  /// same document — read defensively: the fields of an older or newer daemon are simply absent or
-  /// ignored, never a failure. `reachable` is false only when the daemon answered with an `error`.
+  /// The daemon's `grid_models_list` reply, read defensively: the fields of an older or newer
+  /// daemon are simply absent or ignored, never a failure. `reachable` is false only when the daemon
+  /// answered with an `error`.
   factory GridModels.fromReply(Map<String, dynamic> reply) {
     List<GridModel> parseModels(Object? raw, {String? grid}) =>
         (raw is List ? raw : const <dynamic>[])

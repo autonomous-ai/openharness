@@ -145,8 +145,8 @@ class _GridModelPickerState extends State<GridModelPicker> {
   @override
   void initState() {
     super.initState();
-    // The app's one picture of the grids, when some other surface has already read it — or the
-    // daemon has pushed it — is a warm answer for this control's first click.
+    // The app's one picture of the grids, when some other surface has already read it, is a warm
+    // answer for this control's first click.
     _last = widget.notifier.gridPictures[widget.machineId];
     widget.notifier.gridPictures.addListener(_pictureChanged);
     widget.notifier.foreground.addListener(_foregroundChanged);
@@ -181,8 +181,8 @@ class _GridModelPickerState extends State<GridModelPicker> {
     unawaited(_prefetch().then((_) => _refreshOpenMenu()));
   }
 
-  /// The app's picture of this machine's grids changed — another surface read it, or the daemon
-  /// pushed it. Taken as this control's memo, and drawn into the menu if one is open.
+  /// The app's picture of this machine's grids changed — another surface read it. Taken as this
+  /// control's memo, and drawn into the menu if one is open.
   void _pictureChanged() {
     if (!mounted) return;
     final fresh = widget.notifier.gridPictures[widget.machineId];
@@ -293,8 +293,8 @@ class _GridModelPickerState extends State<GridModelPicker> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _entry == entry) entry.markNeedsBuild();
     });
-    // A post-frame callback waits for a frame, and nothing else may be drawing: a list pushed by the
-    // daemon lands in an idle window, where the redraw would sit until some unrelated repaint.
+    // A post-frame callback waits for a frame, and nothing else may be drawing: a list another
+    // surface read lands in an idle window, where the redraw would sit until some unrelated repaint.
     WidgetsBinding.instance.scheduleFrame();
   }
 
