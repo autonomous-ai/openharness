@@ -77,13 +77,15 @@ export function printedSignInPageOf(engine: SignInEngine, output: string): strin
   return PRINTED_PAGE[engine].exec(output)?.[1] ?? null
 }
 
-/** Each engine's own sign-in hosts. Claude: Anthropic's; Claude Code 2.1.346 prints claude.com's page for a subscription
- *  and platform.claude.com's for a Console account; older builds printed claude.ai's and console.anthropic.com's. Codex:
- *  OpenAI's, from Codex's own source at rust-v0.177.4, the release Harness installs: `codex-rs/login/src/server.rs:78`
- *  `DEFAULT_ISSUER: &str = "https://auth.openai.com"`, whose page is `format!("{issuer}/oauth/authorize")` (:609). That
- *  issuer is only a default: a Codex set to another one is refused, as no host of another issuer is known here (#5385). */
+/** Each engine's own sign-in hosts. Claude: Anthropic's; Claude Code 2.1.340, 2.1.341, 2.1.345, 2.1.346 and 2.1.347 print
+ *  claude.com's page (`/cai/oauth/authorize`) for a subscription and platform.claude.com's (`/oauth/authorize`) for a
+ *  Console account, and no other (each executable's strings, #5411): claude.ai's and console.anthropic.com's are refused.
+ *  Codex: OpenAI's, from Codex's own source at rust-v0.177.4, the release Harness installs:
+ *  `codex-rs/login/src/server.rs:78` `DEFAULT_ISSUER: &str = "https://auth.openai.com"`, whose page is
+ *  `format!("{issuer}/oauth/authorize")` (:609). That issuer is only a default: a Codex set to another one is refused, as
+ *  no host of another issuer is known here (#5385). */
 const SIGN_IN_HOSTS: Record<SignInEngine, ReadonlySet<string>> = {
-  claude: new Set(['claude.com', 'claude.ai', 'platform.claude.com', 'console.anthropic.com']),
+  claude: new Set(['claude.com', 'platform.claude.com']),
   codex: new Set(['auth.openai.com']),
 }
 
@@ -117,29 +119,45 @@ export const SIGN_IN_PINS = {
   codex: { client: 'app_EMoamEEZ73f0CkXaXp7hrann', returns: { printed: { path: '/auth/callback', ports: [1455, 1457] } } },
 } as const satisfies Record<SignInEngine, SignInPin>
 
-/** [page] as the phone is sent it, when it is [engine]'s own sign-in page, else null. Each is read from the engine's
- *  mixed output, so another program's line can be caught there, or, Claude's on Linux, is whatever BROWSER was handed;
- *  the phone opens it: only the engine's own hosts' sign-in page passes, for the engine's own login as its page from
- *  [from] is ([SIGN_IN_PINS]; [ports]: Codex's login server's in place of its pin's, set by a test alone) (#5366, #5385,
- *  #5390, #5411). The phone parses it again with Dart's reader, so it is sent the page as checked here (WHATWG's `href`),
- *  never the engine's text, and only a page whose host a strict RFC 3986 reading gives too: printable ASCII, no backslash
- *  (`https://claude.com\@evil.example/` is claude.com here and evil.example to Dart), no userinfo, no port, and its
- *  authority as written is its host (`claude%2Ecom` is decoded here). */
-export function signInPage(engine: SignInEngine, page: string, from: SignInPageFrom, ports?: readonly number[]): string | null {
-  if (!/^[\x21-\x7e]+$/.test(page) || page.includes('\\')) return null
+/** Which check refused a page: its characters or its reading as a URL (`form`), its scheme, its host, its path, a
+ *  fragment, its client or its redirect. The log names it, never the page, so a page Claude Code or Codex changed is told
+ *  from another program's (#5411). */
+type SignInRefusal = 'form' | 'scheme' | 'host' | 'path' | 'fragment' | 'client' | 'redirect'
+
+/** [page] as the phone is sent it, when it is [engine]'s own sign-in page, else the check that refused it. Each is read
+ *  from the engine's mixed output, so another program's line can be caught there, or, Claude's on Linux, is whatever
+ *  BROWSER was handed; the phone opens it: only the engine's own hosts' sign-in page passes, for the engine's own login as
+ *  its page from [from] is ([SIGN_IN_PINS]; [ports]: Codex's login server's in place of its pin's, set by a test alone)
+ *  (#5366, #5385, #5390, #5411). The phone parses it again with Dart's reader, so it is sent the page as checked here
+ *  (WHATWG's `href`), never the engine's text, and only a page whose host a strict RFC 3986 reading gives too: printable
+ *  ASCII, no backslash (`https://claude.com\@evil.example/` is claude.com here and evil.example to Dart), no userinfo, no
+ *  port, and its authority as written is its host (`claude%2Ecom` is decoded here). */
+export function signInPage(engine: SignInEngine, page: string, from: SignInPageFrom, ports?: readonly number[]):
+  { page: string } | { refused: SignInRefusal } {
+  if (!/^[\x21-\x7e]+$/.test(page) || page.includes('\\')) return { refused: 'form' }
   let url: URL
-  try { url = new URL(page) } catch { return null }
+  try { url = new URL(page) } catch { return { refused: 'form' } }
+  if (url.protocol !== 'https:') return { refused: 'scheme' }
   const authority = /^https:\/\/([^/?#]*)/i.exec(page)?.[1]?.toLowerCase()
-  if (url.protocol !== 'https:' || authority !== url.host || !SIGN_IN_HOSTS[engine].has(url.hostname) || url.username
-    || url.password || url.port || !url.pathname.endsWith('/oauth/authorize')) return null
-  // Its client and its redirect are each given once, so no reader of the page takes a second one.
-  const pin: SignInPin = SIGN_IN_PINS[engine], returns = pin.returns[from]
-  const clients = url.searchParams.getAll('client_id'), redirects = url.searchParams.getAll('redirect_uri')
-  if (!returns || clients.length !== 1 || clients[0] !== pin.client || redirects.length !== 1) return null
-  if ('url' in returns) return redirects[0] === returns.url ? url.href : null
+  if (authority !== url.host || !SIGN_IN_HOSTS[engine].has(url.hostname) || url.username || url.password || url.port) {
+    return { refused: 'host' }
+  }
+  if (!url.pathname.endsWith('/oauth/authorize')) return { refused: 'path' }
+  // No engine's page has one, and a reader of the page may take what follows `#` otherwise.
+  if (page.includes('#')) return { refused: 'fragment' }
+  // Its client and its redirect are each given once, by their exact names, so no reader of the page takes a second one,
+  // nor one whose name differs in case alone (`Client_ID`); a name written `client%5Fid` is read as `client_id` here.
+  const once = (name: string): string | null => {
+    const [first, ...more] = [...url.searchParams].filter(([key]) => key.toLowerCase() === name)
+    return first?.[0] === name && !more.length ? first[1] : null
+  }
+  const pin: SignInPin = SIGN_IN_PINS[engine], returns = pin.returns[from], redirect = once('redirect_uri')
+  if (once('client_id') !== pin.client) return { refused: 'client' }
+  if (!returns || redirect === null) return { refused: 'redirect' }
+  if ('url' in returns) return redirect === returns.url ? { page: url.href } : { refused: 'redirect' }
   const loopback = loopbackRedirectOf(url.href)
   return loopback && loopback.pathname === returns.path && (!returns.ports || (ports ?? returns.ports).includes(Number(loopback.port)))
-    ? url.href : null
+    ? { page: url.href } : { refused: 'redirect' }
 }
 
 /** Where [page] returns to on this machine: its `http://localhost:PORT/…` redirect, or null for any other page. */
@@ -361,17 +379,17 @@ export class EngineSignIns {
     // With no BROWSER, no localhost page is on its way, and the code page is not held back for one (#5390).
     if (!local && job.login.page && this.now() - job.codeAt < LOCAL_PAGE_WAIT_MS) return
     // The phone opens the localhost page first, so it is checked and sent as the printed one is (#5366).
-    const url = local && loopbackRedirectOf(local) ? signInPage('claude', local, 'browser') : job.codeUrl
-    if (!url) return this.refuse(job)
-    job.result = { ok: true, state: 'page', url, codeUrl: job.codeUrl }
+    const checked = local && loopbackRedirectOf(local) ? signInPage('claude', local, 'browser') : { page: job.codeUrl }
+    if ('refused' in checked) return this.refuse(job, checked.refused)
+    job.result = { ok: true, state: 'page', url: checked.page, codeUrl: job.codeUrl }
   }
 
   /** Ends [job], whose page is not its engine's, with a fixed line: never the page itself, which is another program's
-   *  words (#5366). The log names the engine alone. */
-  private refuse(job: Job): void {
+   *  words (#5366). The log names the engine and the check that refused it alone (#5411). */
+  private refuse(job: Job, reason: SignInRefusal): void {
     this.end(job)
     job.result = { error: 'SIGN_IN_FAILED', detail: lineOf(ENGINE_SIGN_IN_LINES, `${job.engine}PageRefused`) }
-    this.log(`[engine-sign-in] ${job.engine} · page refused`)
+    this.log(`[engine-sign-in] ${job.engine} · page refused · ${reason}`)
   }
 
   private begin(id: string, engine: SignInEngine): Job {
@@ -406,14 +424,14 @@ export class EngineSignIns {
       // joined to the page (#5385, #5390).
       const printed = printedSignInPageOf(engine, stripVTControlCharacters(job.output.replace(/[\x1b\x9b]/g, '\n$&')))
       if (!printed) return
-      const page = signInPage(engine, printed, 'printed', this.codexPorts)
-      if (!page) return this.refuse(job)
+      const checked = signInPage(engine, printed, 'printed', this.codexPorts)
+      if ('refused' in checked) return this.refuse(job, checked.refused)
       // Codex's is its localhost page, its only one (#5390).
       if (engine === 'codex') {
-        job.result = { ok: true, state: 'page', url: page, codeUrl: null }
+        job.result = { ok: true, state: 'page', url: checked.page, codeUrl: null }
         return
       }
-      job.codeUrl = page
+      job.codeUrl = checked.page
       job.codeAt = this.now()
     }
     child.stdout?.on('data', read)
