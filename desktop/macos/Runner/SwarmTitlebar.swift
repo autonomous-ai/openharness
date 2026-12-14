@@ -48,7 +48,6 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
   private let strip = SwarmTabStrip(frame: NSRect(x: 0, y: 0, width: 900, height: 40))
   /// The strip's bottom rule, carried on under the traffic lights.
   private let ruleLead = SwarmRuleLead()
-  private var statusMenu: HarnessStatusMenu?
   private var statusBarHeight: NSLayoutConstraint?
   private var observers: [NSObjectProtocol] = []
   private var configured = false
@@ -82,18 +81,11 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
   private var flutterKeyContext = "workspace"
   private var tabActionGeneration = 0
 
-  init(window: NSWindow, messenger: FlutterBinaryMessenger, installStatusItem: Bool = true) {
+  init(window: NSWindow, messenger: FlutterBinaryMessenger) {
     self.window = window
     channel = FlutterMethodChannel(name: "harness/swarm_tabs", binaryMessenger: messenger)
     appMenuChannel = FlutterMethodChannel(name: "harness/app_menu", binaryMessenger: messenger)
     super.init()
-    statusMenu = HarnessStatusMenu(installStatusItem: installStatusItem, showWindow: { [weak window] in
-      NSApp.activate(ignoringOtherApps: true)
-      if window?.isMiniaturized == true { window?.deminiaturize(nil) }
-      window?.makeKeyAndOrderFront(nil)
-    }, emit: { [weak self] method, args in
-      self?.sendTabAction(method, arguments: args)
-    })
     strip.emit = { [weak self] method, args in
       guard let self else { return }
       self.sendTabAction(method, arguments: args, fromRow: true)
@@ -132,7 +124,6 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
         self.canGoForward = state["canGoForward"] as? Bool == true
         self.updateHistory(state["history"] as? [[String: Any]] ?? [], closed: state["closedHistory"] as? [[String: Any]] ?? [])
         self.strip.update(state)
-        self.statusMenu?.update(state)
         self.statusBarHeight?.constant = self.strip.preferredStatusBarHeight
         // A new background repaints the whole window, title bar included: only on a change.
         if let window = self.window, window.backgroundColor != self.strip.palette.tabBar {
@@ -198,7 +189,7 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
       name = "rowAction"
       payload = wrapped
     }
-    guard ["daemon", "subscriptions", "focusedContext", "harnessControls", "resourceMonitor", "machineControls", "modelControls", "select", "close", "new", "rename", "commands", "notifications", "notificationInbox", "openStatusHarness", "store", "devices", "sessions", "models", "addAgent", "newAgent", "newTerminal", "cloneAgent", "restartAgent", "shareAgent", "removeFromTab", "toggleTabActivity", "toggleViewer", "toggleComposer", "movePaneToTab", "runLocalModel", "splitRight", "splitDown", "zoomPane", "pinPane", "machineDestination", "machineAgent", "manageMachines", "machineList"].contains(method) else {
+    guard ["daemon", "subscriptions", "focusedContext", "harnessControls", "resourceMonitor", "machineControls", "modelControls", "select", "close", "new", "rename", "commands", "notifications", "notificationInbox", "store", "devices", "sessions", "models", "addAgent", "newAgent", "newTerminal", "cloneAgent", "restartAgent", "shareAgent", "removeFromTab", "toggleTabActivity", "toggleViewer", "toggleComposer", "movePaneToTab", "runLocalModel", "splitRight", "splitDown", "zoomPane", "pinPane", "machineDestination", "machineAgent", "manageMachines", "machineList"].contains(method) else {
       channel.invokeMethod(name, arguments: payload)
       return
     }
@@ -260,7 +251,6 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
   private func syncMenuKeys() {
     guard let keymap, let main = NSApp.mainMenu else { return }
     keymap.applyMenuKeys(to: main, context: flutterKeyContext)
-    statusMenu?.updateKeymap(keymap, context: flutterKeyContext)
   }
 
   private func configure(palette: [String: Any]? = nil) {
@@ -469,6 +459,12 @@ final class SwarmTitlebar: NSObject, NSMenuItemValidation, NSMenuDelegate {
       // Messages, titled by whether it is open.
       tabActivityItem = add(view, "Show Tab Activity", "", "toggleTabActivity")
       updateTabActivityItem()
+    }
+    // The way into the inbox: Harness has no menu-bar icon of its own, the Harness Device app's is the one
+    // (#5341), and the Mac's title bar has no bell. No shortcut.
+    if let windowMenu = main.item(withTitle: "Window")?.submenu {
+      windowMenu.addItem(.separator())
+      add(windowMenu, "Notifications…", "", "notificationInbox")
     }
     installTerminalFindMenu(main)
   }

@@ -40,7 +40,6 @@ MUST_PASS = frozenset({
     "test/windows_runner_contract_test.dart",
     "test/notification_link_test.dart",
     "test/windows_system_notifier_test.dart",
-    "test/windows_status_tray_test.dart",
     "test/windows_clipboard_fonts_test.dart",
     "test/windows_shortcuts_test.dart",
     # C4

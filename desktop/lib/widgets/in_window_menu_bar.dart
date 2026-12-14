@@ -10,7 +10,6 @@ import '../core/runtime_platform.dart';
 import '../shortcuts/app_keymap.dart' show KeymapComposer;
 import '../shared/theme/app_pane_icon.dart';
 import '../core/test_run.dart';
-import '../core/windows_status_tray.dart' show quitHarness;
 import '../screens/swarm_menu_bus.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/app_menu.dart';
@@ -514,14 +513,12 @@ class _InWindowMenuBarState extends State<InWindowMenuBar> {
       const AppMenuDivider(),
       // The Quit row the Mac's application menu carries. The app's exit
       // lifecycle (the pane-arrangement flush in didRequestAppExit) runs on
-      // the way out: through window_manager on Linux, and through the runner
-      // on Windows, where closing the window only hides it to the tray.
+      // the way out, through window_manager: closing the window quits, as
+      // there is no tray to hide into (#5341).
       _plainRow(
         key: 'menu-bar-quit',
         label: 'Quit Harness',
-        onTap:
-            widget.onQuit ??
-            (RuntimePlatform.isWindows ? quitHarness : windowManager.close),
+        onTap: widget.onQuit ?? windowManager.close,
       ),
     ];
   }

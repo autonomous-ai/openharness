@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +16,9 @@ void main() {
     ]) {
       for (final file in Directory(folder).listSync(recursive: true)) {
         if (file is! File || file.path.contains('/ephemeral/')) continue;
-        if (marks.hasMatch(file.readAsStringSync())) found.add(file.path);
+        // Images and other binaries read as text too: a mark is plain ASCII.
+        final text = utf8.decode(file.readAsBytesSync(), allowMalformed: true);
+        if (marks.hasMatch(text)) found.add(file.path);
       }
     }
     expect(found, isEmpty);

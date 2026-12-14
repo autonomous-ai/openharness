@@ -235,12 +235,11 @@ void main() {
           }
         }
 
-        expect(
-          native
-              ? updates.last['unread']
-              : tester.widget<WorkspaceNotificationsButton>(bell).count,
-          2,
-        );
+        // A Mac draws no bell and no menu-bar count (#5341): Window →
+        // Notifications… opens the list.
+        if (!native) {
+          expect(tester.widget<WorkspaceNotificationsButton>(bell).count, 2);
+        }
         await open();
         expect(inbox, findsOneWidget);
         expect(
@@ -376,6 +375,8 @@ void main() {
       await tester.tap(row('a0'));
       await tester.pump();
       expect(attempts, 1, reason: 'offline notification cannot navigate');
+      // Mark read, then the close control.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);

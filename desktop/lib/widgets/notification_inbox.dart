@@ -98,6 +98,15 @@ class _NotificationInboxState extends State<NotificationInbox> {
     if (mounted) setState(_refresh);
   }
 
+  /// Reads every row shown, as the menu bar's Mark all read did before the
+  /// Desktop had none (#5341). A pending question stays pending
+  /// ([AppNotifier.readAgentNotification]).
+  void _markRead() {
+    for (final row in [..._rows]) {
+      widget.app.readAgentNotification(row.machineId, row.agentId);
+    }
+  }
+
   void _move(int delta) {
     if (_rows.isEmpty || _opening != null) return;
     final current = _rows.indexWhere((row) => row.id == _selected);
@@ -294,6 +303,16 @@ class _NotificationInboxState extends State<NotificationInbox> {
             ),
           ),
         ),
+        if (_rows.isNotEmpty) ...[
+          const SizedBox(width: 8),
+          DesktopPill(
+            key: const ValueKey('notification-inbox-mark-read'),
+            label: 'Mark read',
+            quiet: true,
+            compact: true,
+            onPressed: _markRead,
+          ),
+        ],
         const SizedBox(width: 12),
         IconButton(
           key: const ValueKey('notification-inbox-close'),
