@@ -256,8 +256,9 @@ void main() {
         clock.elapse(const Duration(minutes: 4));
 
         // The list really was read, every 4 s: on Desktop once a push, the last push's read still
-        // in its 2-s collapse (AppNotifier.machinesPushCollapse) as the four minutes end. The
-        // backend tick, every 15 minutes since #5298, falls outside them.
+        // in its 2-s collapse (AppNotifier.machinesPushCollapse) as the four minutes end. This was
+        // 60 before #5298 only because the old 5-minute backend tick fell inside these four
+        // minutes and added a read; at 15 minutes it falls outside them.
         expect(rig.api.machineReads - reads, greaterThanOrEqualTo(59));
         expect(loads(), 0);
         expect(lines, isEmpty);
