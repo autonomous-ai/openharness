@@ -25,6 +25,9 @@ class _Backend {
   /// While set, a settings read waits for it before its answer.
   Future<void>? readGate;
 
+  /// How long each report takes to be answered: a slow proxy.
+  Duration takes = Duration.zero;
+
   Future<Map<String, dynamic>> read() async {
     settings++;
     readAt.add(clock.now());
@@ -36,6 +39,7 @@ class _Backend {
   Future<Map<String, dynamic>> send(Map<String, dynamic> report) async {
     reports.add(report);
     if (gate case final gate?) await gate;
+    if (takes > Duration.zero) await Future<void>.delayed(takes);
     if (answers.isEmpty) {
       accepted.add(report);
       return {'accepted': true};
@@ -88,6 +92,27 @@ const _perReport = 32;
 final _plain = ProductHealthMeasure.values
     .where((m) => m.vocabulary == 1 && m != ProductHealthMeasure.collectorDays)
     .toList();
+
+/// Counts once every name a proxy of any vocabulary forwards, but
+/// framework_error: more than one batch's reports. Returns how many names.
+int _countEveryNameButFrameworkError(ProductMeasurement usage) {
+  final names = <String>{'health_desktop_collector_days'};
+  for (final m in ProductHealthMeasure.values) {
+    if (m == ProductHealthMeasure.frameworkError) continue;
+    usage.health(m);
+    names.add('health_desktop_${m.wire}');
+  }
+  for (final flow in ProductFlow.values) {
+    for (final outcome in ProductOutcome.values) {
+      usage.begin(flow)(outcome);
+      names.addAll([
+        for (final step in [outcome.name, 'started', 'under_1s'])
+          'ui_desktop_${flow.wire}_$step',
+      ]);
+    }
+  }
+  return names.length;
+}
 
 void main() {
   test(
@@ -213,6 +238,105 @@ void main() {
       usage.dispose();
     });
   });
+
+  test('a counter that passes 500 while a full batch is out goes a minute after it began, not at 15 minutes', () {
+    fakeAsync((async) {
+      final answer = Completer<void>();
+      final backend = _Backend()..gate = answer.future;
+      final usage = _signIn(backend)..proxyVocabulary = 1 << 20;
+      async.flushMicrotasks();
+      expect(
+        _countEveryNameButFrameworkError(usage),
+        greaterThan(_maxReports * _perReport),
+      );
+      async.flushMicrotasks();
+      // The early batch's first report is out, and held.
+      expect(backend.asked, (2, 1));
+      for (var i = 0; i < 600; i++) {
+        usage.health(ProductHealthMeasure.frameworkError);
+      }
+      backend.gate = null;
+      answer.complete();
+      async.flushMicrotasks();
+      expect(backend.asked, (2, _maxReports));
+      expect(
+        backend.totals(),
+        isNot(contains('health_desktop_framework_error')),
+      );
+      async.elapse(ProductMeasurement.earlyBatchSpacing);
+      expect(backend.settings, 3);
+      expect(backend.totals()['health_desktop_framework_error'], 600);
+      usage.dispose();
+    });
+  });
+
+  test('a counter at 500 waiting for the minute still goes at its end after a batch that left it', () {
+    fakeAsync((async) {
+      final backend = _Backend();
+      final usage = _signIn(backend)..proxyVocabulary = 1 << 20;
+      async.flushMicrotasks();
+      // An early batch at 0:00.
+      for (var i = 0; i < 500; i++) {
+        usage.health(ProductHealthMeasure.rssUnder256m);
+      }
+      async.flushMicrotasks();
+      expect(backend.asked, (2, 1));
+      // At 0:10, more names than a batch carries, then a counter at 500:
+      // both wait for the minute's end.
+      async.elapse(const Duration(seconds: 10));
+      expect(
+        _countEveryNameButFrameworkError(usage),
+        greaterThan(_maxReports * _perReport),
+      );
+      for (var i = 0; i < 500; i++) {
+        usage.health(ProductHealthMeasure.frameworkError);
+      }
+      async.flushMicrotasks();
+      expect(backend.asked, (2, 1));
+      // At 0:20 the window hides: its batch sends 8 reports, not the counter.
+      async.elapse(const Duration(seconds: 10));
+      unawaited(usage.flush());
+      async.flushMicrotasks();
+      expect(backend.asked, (3, 1 + _maxReports));
+      expect(
+        backend.totals(),
+        isNot(contains('health_desktop_framework_error')),
+      );
+      async.elapse(const Duration(seconds: 39));
+      expect(backend.settings, 3);
+      async.elapse(const Duration(seconds: 1));
+      expect(backend.settings, 4);
+      expect(backend.totals()['health_desktop_framework_error'], 500);
+      usage.dispose();
+    });
+  });
+
+  test(
+    'a storm under 1,000 a minute reaches no cap, even through a slow proxy',
+    () {
+      fakeAsync((async) {
+        // Each report is answered 45 seconds after it is sent.
+        final backend = _Backend()..takes = const Duration(seconds: 45);
+        final usage = _signIn(backend);
+        async.flushMicrotasks();
+        // 900 framework errors a minute.
+        var counted = 0;
+        final storm = Timer.periodic(const Duration(seconds: 1), (_) {
+          for (var i = 0; i < 15; i++) {
+            usage.health(ProductHealthMeasure.frameworkError);
+            counted++;
+          }
+        });
+        async.elapse(const Duration(minutes: 30));
+        storm.cancel();
+        async.elapse(const Duration(hours: 1));
+        final totals = backend.totals();
+        expect(totals, isNot(contains('health_desktop_queue_capped')));
+        expect(totals['health_desktop_framework_error'], counted);
+        usage.dispose();
+      });
+    },
+  );
 
   test('an error storm starts at most one early batch a minute', () {
     fakeAsync((async) {
