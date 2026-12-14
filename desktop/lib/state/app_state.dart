@@ -5189,6 +5189,8 @@ class AppNotifier extends ChangeNotifier {
       unawaited(probeDsh(machineId, force: true));
     }
     _startAgentSyncTimer(machineId);
+    // Its figure may have moved while it was away.
+    _modelsMenu?.machineConnected(machineId);
   }
 
   @visibleForTesting
@@ -9326,6 +9328,11 @@ class AppNotifier extends ChangeNotifier {
     } else if (nextStatus == ConnectionStatus.reconnecting ||
         nextStatus == ConnectionStatus.disconnected) {
       _stopAgentSyncTimer(machineId);
+      // Offline, its row goes. Only reconnecting, it keeps its row: `usageMachineIds` leaves it
+      // out meanwhile, so nothing asks it, and its figure ages out at `maxAge` as any figure does.
+      if (nextStatus == ConnectionStatus.disconnected) {
+        _modelsMenu?.forgetMachine(machineId);
+      }
       // The daemon ends their execs with this connection; a new one opens a new stream.
       for (final stream in [...?_browserStreams[machineId]]) {
         stream.connectionLost();
@@ -9851,6 +9858,7 @@ class AppNotifier extends ChangeNotifier {
         _stopOfflineRetry(entry.key);
         _stopLinkRetry(entry.key);
         _stopAgentSyncTimer(entry.key);
+        _modelsMenu?.forgetMachine(entry.key);
         // The socket goes too, as on mobile: left in the pool it kept selecting a machine the
         // backend refuses (roadmap Phase 1.1, 2026-10-28), and nothing here looked at it again.
         unawaited(_pool?.closeMachine(entry.key));
@@ -16221,6 +16229,7 @@ class AppNotifier extends ChangeNotifier {
         _stopOfflineRetry(machineId);
         _stopLinkRetry(machineId);
         _stopAgentSyncTimer(machineId);
+        _modelsMenu?.forgetMachine(machineId);
         machineStates.remove(machineId);
         machines.removeWhere((machine) => machine.machineId == machineId);
         _confirmedMachineEdits[machineId] = (++_machineEditRevision, null);
@@ -22540,6 +22549,8 @@ class AppNotifier extends ChangeNotifier {
         );
         break;
       case 'turn_ended':
+        // The turn spent some of the machine's allowance.
+        _modelsMenu?.turnEnded(machineId);
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
           final live = machine.liveTurnAgents.remove(agentId);
