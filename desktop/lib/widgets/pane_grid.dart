@@ -362,6 +362,11 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   /// is under the person's pointer.
   bool _sizedByHand = false;
 
+  /// List's divider mid-drag (#5308): the block drawn for that agent's row
+  /// until the drag ends, and the block drawn before it began. Never stored:
+  /// the width is written once, at the end.
+  ({String machineId, String agentId, double block, double before})? _listDrag;
+
   /// The view drawn alone: the real zoom, or [soloPaneId] when solo.
   int? get _shownZoom => widget.soloFocused
       ? soloPaneId(widget.notifier)
@@ -672,9 +677,12 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
           .firstOrNull
           ?.browser
           ?.screen,
-      blockOf: (row) => switch (row.agentId) {
-        final agentId? => app.paneListWidths.of(row.machineId, agentId),
-        null => null,
+      blockOf: (row) => switch ((row.agentId, _listDrag)) {
+        (final agentId?, final drag?)
+            when drag.machineId == row.machineId && drag.agentId == agentId =>
+          drag.block,
+        (final agentId?, _) => app.paneListWidths.of(row.machineId, agentId),
+        (null, _) => null,
       },
       // A Browser tile's header is a workspace pane header with a 1-point
       // rule under it (BrowserPanel's header and Divider): Chrome's screen
@@ -705,8 +713,15 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         Widget? dividers;
         // List's other rows, laid out at the size they are shown at.
         var hiddenAtShownSize = const <int>{};
+        final row = inList ? app.paneListSelected : null;
+        // A drag whose row is no longer shown ends here, and writes nothing.
+        if (_listDrag case final drag?
+            when drag.machineId != row?.machineId ||
+                drag.agentId != row?.agentId) {
+          _listDrag = null;
+        }
         if (inList) {
-          // List records no grid arrangement and has no divider to drag.
+          // List records no grid arrangement: its one divider is its own.
           final list = _listGeometry(constraints.biggest);
           rectangles = {
             for (final pane in visible) pane.id: list.rectangles[pane.id]!,
@@ -716,6 +731,9 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
               if (!rectangles.containsKey(id)) id,
           };
           canvas = list.size;
+          if (row != null && list.resizable[row.id] == true) {
+            dividers = _listDivider(list, row);
+          }
           // Every pane of the tab keeps the size it is shown at, hidden here
           // or in a tab behind this one, so showing it resizes nothing. One
           // taller than the area is shown as tall as the area (_StickyTile).
@@ -935,6 +953,86 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         notification.depth == depth && notification.metrics.axis == axis,
     child: child,
   );
+
+  /// List's one divider (#5308), between [row]'s pane and its viewers: the
+  /// grid's handle over a two-tile cut, on the pane's side of the viewers'
+  /// edge so it is never under a Browser's native webview. A drag reflows the
+  /// pane live and writes the width once it ends, only if it moved; a
+  /// double-click goes back to the default.
+  Widget _listDivider(_ListGeometry list, TerminalPane row) {
+    final app = widget.notifier;
+    final machineId = row.machineId, agentId = row.agentId;
+    if (agentId == null) return const SizedBox.shrink();
+    final pane = list.rectangles[row.id]!;
+    final extent = Size(
+      list.side.width + kPaneGap,
+      list.side.height + kPaneGap,
+    );
+    final cut = (pane.width + kPaneGap) / extent.width;
+    final arrangement = PaneArrangement([
+      Rect.fromLTRB(0, 0, cut, 1),
+      Rect.fromLTRB(cut, 0, 1, 1),
+    ]);
+    final reach = math.max(kPaneGap, _kDividerReach);
+    final floor = _MinTile.of(context);
+    final drawn = list.block(row);
+    bool shown() {
+      final selected = _inList ? app.paneListSelected : null;
+      return selected?.machineId == machineId && selected?.agentId == agentId;
+    }
+
+    return Stack(
+      children: [
+        Positioned(
+          key: ValueKey('pane-list-divider:${row.id}'),
+          left: pane.right + kPaneGap - reach,
+          top: pane.top,
+          width: reach,
+          height: pane.height,
+          child: PaneResizeHandle(
+            arrangement: arrangement,
+            divider: arrangement.dividers.single,
+            extent: extent,
+            minimum: Size(
+              (floor.width + kPaneGap) / extent.width,
+              (floor.height + kPaneGap) / extent.height,
+            ),
+            onChanged: (next, persist) {
+              final before = _listDrag?.before ?? drawn;
+              _listDrag = null;
+              // Another row came up mid-drag: this one keeps what it had.
+              if (!shown()) return;
+              final block = list.clamp(row, 1 - next.tiles[1].left);
+              if (!persist) {
+                _listDrag = (
+                  machineId: machineId,
+                  agentId: agentId,
+                  block: block,
+                  before: before,
+                );
+                // Escape, or a drag back to where it began, writes nothing;
+                // the fraction is compared well under a point.
+              } else if ((block - before).abs() > 1e-9) {
+                app.paneListWidths.set(machineId, agentId, block);
+              }
+              _sizedByHand = true;
+              setState(() {});
+            },
+            onLeave: () {
+              final id = app.focusedPaneId;
+              if (id != null) app.focusPane(id, reveal: true);
+            },
+            onReset: () {
+              _listDrag = null;
+              app.paneListWidths.forget(machineId, agentId);
+              _sizedByHand = true;
+              setState(() {});
+            },
+          ),
+        ),
+      ],
+    );
+  }
 
   Widget _resizeLayer(_SwarmGeometry layout) {
     final app = widget.notifier;
@@ -1198,40 +1296,66 @@ class _SwarmGeometry {
 /// Browser screen ([screenOf]) and stored width ([blockOf]).
 class _ListGeometry {
   _ListGeometry(
-    List<TerminalPane> panes,
+    this._panes,
     Size viewport,
-    Size minimum, {
-    required ({int width, int height})? Function(TerminalPane row) screenOf,
+    this._minimum, {
+    required this._screenOf,
     required double? Function(TerminalPane row) blockOf,
-    required Size browserChrome,
+    required this._browserChrome,
   }) {
     final left = kPaneListWidth + kPaneGap;
     side = Size(
-      math.max(viewport.width - left, minimum.width),
-      math.max(viewport.height, minimum.height),
+      math.max(viewport.width - left, _minimum.width),
+      math.max(viewport.height, _minimum.height),
     );
     size = Size(left + side.width, side.height);
-    for (final row in paneListRows(panes)) {
-      final group = paneListGroup(panes, row);
-      // Only a Browser has a shape: no other group looks its agent up.
-      final screen =
-          (group.any((pane) => pane.isBrowser) ? screenOf(row) : null) ??
-          AgentBrowser.defaultScreen;
-      final layout = paneListGroupLayout(
-        group,
-        side,
-        gap: kPaneGap,
-        minimum: minimum,
-        screen: Size(screen.width.toDouble(), screen.height.toDouble()),
-        browserChrome: browserChrome,
-        block: blockOf(row),
-      );
+    for (final row in paneListRows(_panes)) {
+      final group = paneListGroup(_panes, row);
+      final layout = _layout(group, row, blockOf(row));
       resizable[row.id] = layout.resizable;
       for (var i = 0; i < group.length; i++) {
         rectangles[group[i].id] = layout.tiles[i].shift(Offset(left, 0));
       }
     }
   }
+
+  final List<TerminalPane> _panes;
+  final Size _minimum;
+  final ({int width, int height})? Function(TerminalPane row) _screenOf;
+  final Size _browserChrome;
+
+  ({List<Rect> tiles, bool resizable}) _layout(
+    List<TerminalPane> group,
+    TerminalPane row,
+    double? block,
+  ) {
+    // Only a Browser has a shape: no other group looks its agent up.
+    final screen =
+        (group.any((pane) => pane.isBrowser) ? _screenOf(row) : null) ??
+        AgentBrowser.defaultScreen;
+    return paneListGroupLayout(
+      group,
+      side,
+      gap: kPaneGap,
+      minimum: _minimum,
+      screen: Size(screen.width.toDouble(), screen.height.toDouble()),
+      browserChrome: _browserChrome,
+      block: block,
+    );
+  }
+
+  /// [row]'s viewers' block as drawn, a fraction of the right side.
+  double block(TerminalPane row) => _fraction(rectangles[row.id]!.width);
+
+  /// [block] for [row] as it would be drawn: held so both sides keep their
+  /// minimum.
+  double clamp(TerminalPane row, double block) => _fraction(
+    _layout(paneListGroup(_panes, row), row, block).tiles.first.width,
+  );
+
+  /// The block beside a pane [paneWidth] wide, in the grid's convention.
+  double _fraction(double paneWidth) =>
+      (side.width - paneWidth) / (side.width + kPaneGap);
 
   /// The canvas.
   late final Size size;
