@@ -2881,7 +2881,7 @@ describe('the dial that shows one app at a time', () => {
         host.front('herdr')
         host.swipeEnded('h1', 'rest', { apps: true })
         await vi.waitFor(() => expect(swiped).toHaveBeenCalledWith('ok'))
-        expect(showPane).toHaveBeenCalledWith(terminal)
+        expect(showPane).toHaveBeenCalledWith(terminal, undefined)
         expect(focus).not.toHaveBeenCalled()
         hasPane.mockReturnValue(false)
         host.front('ghostty')
@@ -4793,7 +4793,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
         const { host, observed, showPane, swiped } = withPane(async () => outcome)
         host.swipeEnded('o1', 'rest')
         await vi.waitFor(() => expect(swiped).toHaveBeenCalledWith(outcome))
-        expect(showPane).toHaveBeenCalledWith(scratch)
+        expect(showPane).toHaveBeenCalledWith(scratch, undefined)
         expect(observed.focus).not.toHaveBeenCalled()
       }
     })
@@ -4810,7 +4810,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       const { host, showPane, swiped } = withPane(async () => 'superseded')
       host.swipeEnded('o1', 'rest')
       await vi.waitFor(() => expect(swiped).toHaveBeenCalledWith('superseded'))
-      expect(showPane).toHaveBeenCalledWith(scratch)
+      expect(showPane).toHaveBeenCalledWith(scratch, undefined)
     })
 
     it('a rest on an agent that has gone, and a showPane that rejects, tell failed', async () => {

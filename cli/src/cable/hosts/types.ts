@@ -116,6 +116,13 @@ export type TypeResult = boolean | 'busy' | 'waiting' | { refused: string } | { 
  *  still running for that agent, and then nothing ran. */
 export type PaneSwitch = 'ok' | 'failed' | 'busy'
 
+/** The lines a pane's app may have the device show, by kind: a setting only the person can change (#5345). The words are
+ *  cable/deviceLine.ts's DEVICE_LINES, never a host's (#5352). */
+export type PaneLineKind = 'rex_remote_control'
+/** The device a rest came from (cableHost.swipeEnded makes one of the session's DeviceTell): a host names a kind, and the
+ *  device shows that kind's fixed line. The hosts import nothing from cable/. */
+export interface PaneTell { line(kind: PaneLineKind): void }
+
 export interface HostSource {
   /** 'harness' | 'observed' | a listing source's name (`herdr`, `herdr-app`, `opencode`, `cmux`,
    *  `claude-app`, `codex-app`). */
@@ -153,7 +160,8 @@ export interface HostSource {
   hasPane?(agent: HostAgent): boolean
   /** Shows the agent's pane inside its app, which stays where it is; `superseded` when a later tap or rest replaced it
    *  before it acted. */
-  showPane?(agent: HostAgent): Promise<PaneSwitch | 'superseded'>
+  /** [tell] is the device that rested: the pane's app may have a word for the person (Rex's Remote Control, #5345). */
+  showPane?(agent: HostAgent, tell?: PaneTell): Promise<PaneSwitch | 'superseded'>
 }
 
 /** The capabilities as letters, always in the order s v f a. */

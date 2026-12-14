@@ -34,6 +34,8 @@ def app_image(version):
 IMAGE = app_image(VER)
 NO_DESC_IMAGE = b'\xe9fake commander image\x00' * 64   # no app description at 0x20
 NOCACHE = '--cache-control=no-cache, no-store, must-revalidate'
+# A build bumps from the highest image in the dial's bin/ too (#5361): the one bucket call a build makes before it.
+LISTED = ['storage', 'ls', 'gs://fake/harness/esp32/bin/']
 
 # The fake gcloud: objects live under FAKE_GCS_ROOT (so curl can read them over file://), generations
 # and upload headers in FAKE_GCS_STATE, every call is appended to FAKE_GCS_LOG.
@@ -82,6 +84,14 @@ if args[:3] == ['storage', 'objects', 'describe']:
         die('ERROR: (gcloud.storage.objects.describe) gs://fake/%s not found: 404.' % urllib.parse.quote(path, safe=''))
     print(os.environ.get('FAKE_DESCRIBE_STDOUT', gen))
     sys.stderr.write(os.environ.get('FAKE_DESCRIBE_STDERR', ''))
+    sys.exit(0)
+if args[:2] == ['storage', 'ls'] and len(pos) == 1 and not flags:
+    # The images published in a folder, for the next version (#5361).
+    path, _ = obj(pos[0])
+    found = sorted(p for p in state['gens'] if p.startswith(path))
+    if not found:
+        die('ERROR: (gcloud.storage.ls) One or more URLs matched no objects.')
+    print('\n'.join('gs://fake/' + p for p in found))
     sys.exit(0)
 if args[:2] == ['storage', 'cp'] and len(pos) == 2:
     src, dst = pos
@@ -164,9 +174,12 @@ class UploadCircle(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix='harness-upload-'))
         self.addCleanup(shutil.rmtree, self.tmp)
-        self.fw = self.tmp / 'firmware'
+        # Laid out as the checkout is, so the tool finds the helper both boards' tools share (#5361).
+        self.fw = self.tmp / 'devices/harness-device/firmware'
         (self.fw / 'scripts').mkdir(parents=True)
         shutil.copy(SCRIPT, self.fw / 'scripts/upload-firmware.sh')
+        (self.tmp / 'devices/firmware-release').mkdir()
+        shutil.copy(FIRMWARE.parents[1] / 'firmware-release/repoint.py', self.tmp / 'devices/firmware-release/repoint.py')
         shutil.copy(FIRMWARE / 'version.txt', self.fw / 'version.txt')
         self.build = self.tmp / 'build'
         self.build.mkdir()
@@ -515,6 +528,22 @@ class UploadCircle(unittest.TestCase):
         self.assertEqual(self.gen(BIN_OBJ), gen)
         self.assert_commander(self.manifest())
 
+    # The auto-bumped --no-build re-run after a lost manifest race (#5051): it publishes the image already in bin/ under
+    # the manifest's patch + 1, not the version above it a build would take (#5361).
+    def test_no_build_rerun_after_a_lost_race_publishes_the_uploaded_image(self):
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        self.seed(BIN_OBJ, IMAGE)
+        self.assertEqual(self.run_upload('--no-build'), 0, self.out)
+        self.assertIn('accepted', self.out)
+        self.assertEqual(self.manifest()['commander']['version'], VER)
+
+    # The versions repoints withdrew outlive the release (#5361): no later repoint goes back to one.
+    def test_a_release_keeps_the_withdrawn_versions(self):
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2', 'withdrawn': ['1.2.1']}})
+        self.assertEqual(self.run_upload(), 0, self.out)
+        self.assertEqual(self.manifest()['commander']['withdrawn'], ['1.2.1'])
+        self.assertEqual(self.manifest()['commander']['version'], VER)
+
     def test_image_uploaded_by_someone_else_after_the_check_stops(self):
         # --no-clobber would skip silently here, and the manifest would then name their bytes with our sha256.
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
@@ -592,7 +621,7 @@ class UploadCircle(unittest.TestCase):
                 self.assertNotIn('--no-build', self.out)
                 self.assertIn('>> restored version.txt as it was before the run', self.out)
                 # Stopped before the bucket: no describe, no read, no write.
-                self.assertEqual(self.calls(), [['storage', '--help']])
+                self.assertEqual(self.calls(), [['storage', '--help']] + ([] if args else [LISTED]))  # a bumped build lists bin/
                 self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (before, gen))
                 self.assertFalse((self.root / BIN_OBJ).exists())
 
@@ -621,7 +650,7 @@ class UploadCircle(unittest.TestCase):
             self.assertFalse((self.fw / 'version.txt').exists(), self.out)
         else:
             self.assertEqual((self.fw / 'version.txt').read_bytes(), before, self.out)
-        self.assertEqual(self.calls(), [['storage', '--help']])
+        self.assertEqual(self.calls(), [['storage', '--help'], LISTED])
         self.assertEqual(((self.root / META).read_bytes(), self.gen(META)), (meta, gen))
 
     def test_failed_build_restores_version_txt_bytes(self):

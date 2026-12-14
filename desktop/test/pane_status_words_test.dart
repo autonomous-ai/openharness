@@ -222,30 +222,6 @@ void main() {
     await _unmount(tester, app);
   });
 
-  testWidgets('the lock goes once the terminal can be typed into again', (
-    tester,
-  ) async {
-    final app = await _app(tester, []);
-    final session = app.panes.single.session!..stageWatchOnly(true);
-    await _mount(tester, app, chrome: webWorkspaceChrome(app));
-    expect(find.byKey(_cursorLock), findsOneWidget);
-
-    // Control comes back as a stream does: reopened, then live.
-    session
-      ..stageWatchOnly(false)
-      ..status = TerminalSessionStatus.opening
-      ..notifyListeners();
-    await tester.pump();
-    session
-      ..status = TerminalSessionStatus.controlling
-      ..notifyListeners();
-    await tester.pump();
-
-    expect(find.byKey(_cursorLock), findsNothing);
-    expect(_terminal(app).cursorVisibleMode, isTrue);
-    await _unmount(tester, app);
-  });
-
   testWidgets('a new keyframe does not bring the cursor back under the lock', (
     tester,
   ) async {

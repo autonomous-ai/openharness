@@ -186,9 +186,7 @@ class TerminalSession extends ChangeNotifier {
   /// The progress of the last upload given up because it stalled; null once another starts.
   UploadProgress? lastStalledUpload;
   final bool _readOnly;
-  bool get readOnly => _readOnly || _watchOnly;
-  bool _watchOnly;
-  bool _openedWatchOnly = false;
+  bool get readOnly => _readOnly;
 
   // A controllable clock keeps coalescing tests independent of host scheduling.
   final DateTime Function() _now;
@@ -336,7 +334,6 @@ class TerminalSession extends ChangeNotifier {
     this.onOpenStalled,
     this._takeover = true,
     bool readOnly = false,
-    bool watchOnly = false,
     this.resyncTimeout = const Duration(seconds: 4),
     this.uploadStallTimeout = const Duration(seconds: 30),
     DateTime Function()? now,
@@ -345,10 +342,7 @@ class TerminalSession extends ChangeNotifier {
        measure = measure ?? terminalMeasure,
        _typing = (measure ?? terminalMeasure).typing(),
        // ignore: prefer_initializing_formals
-       _readOnly = readOnly,
-       // The public parameter deliberately omits the private field's underscore.
-       // ignore: prefer_initializing_formals
-       _watchOnly = watchOnly {
+       _readOnly = readOnly {
     terminal = _newTerminal();
   }
 
@@ -460,9 +454,7 @@ class TerminalSession extends ChangeNotifier {
 
   bool get acceptsInput =>
       !readOnly &&
-      !_watchOnly &&
       !watching &&
-      _watchOnly == _openedWatchOnly &&
       status == TerminalSessionStatus.controlling &&
       streamId != null;
 
@@ -488,28 +480,6 @@ class TerminalSession extends ChangeNotifier {
     if (engine == engineId) return;
     engineId = engine;
     notifyListeners();
-  }
-
-  /// Whether this view only watches. Staging a change immediately withholds
-  /// input until its replacement stream is ready.
-  void stageWatchOnly(bool watchOnly) {
-    if (_watchOnly == watchOnly) return;
-    _watchOnly = watchOnly;
-    _inputBytes.clear();
-  }
-
-  /// [stageWatchOnly], then a stream opened as that, unless one already is.
-  Future<void> setWatchOnly(bool watchOnly) async {
-    stageWatchOnly(watchOnly);
-    if (_disposed || _openedWatchOnly == watchOnly) return;
-    await _open(
-      initialCols: _measuredViewport?.cols ?? cols,
-      initialRows: _measuredViewport?.rows ?? rows,
-      waitForViewportSize: false,
-      resetRecovery: true,
-      preserveTerminal: true,
-      allowRedial: false,
-    );
   }
 
   Future<void> open({
@@ -640,7 +610,6 @@ class TerminalSession extends ChangeNotifier {
       'rows': rows,
       'compression': const ['zlib', 'none'],
       if (client != null) 'client': client!.toJson(),
-      if (_watchOnly) 'watchOnly': true,
       // `false` asks the daemon to leave whoever holds the terminal alone and
       // hand this one a watcher; `true` takes it. Said on every writable open,
       // because a guest's relay sends only an explicit key to the write path
@@ -648,7 +617,6 @@ class TerminalSession extends ChangeNotifier {
       if (!_readOnly) 'takeover': takeover,
     };
     _openAskedTakeover = takeover;
-    _openedWatchOnly = _watchOnly;
     var sent = await send('terminal_open', openPayload);
     if (!_isCurrent(generation) ||
         status != TerminalSessionStatus.opening ||

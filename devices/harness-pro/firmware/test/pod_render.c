@@ -213,14 +213,14 @@ static void cover_tabs(bool seven)
 //   tabs:notices:switch    Tabs chosen, Home on the Notices card, the pill on Tabs under its back sheet
 //   apps                   ChatGPT's ring shown (be and docs live in it): level 1 on its card, the Harness card peeking left, VS Code right, no pill
 //   apps:harness           level 1 on the Harness card, as the sync leaves it: the Working card peeking left, ChatGPT right
-//   apps:noicon            Rex, an app with no style, in ChatGPT's place: level 1 on its card, the Pro's own dark
+//   apps:noicon            the daemon's `terminal`, an app with no style, in ChatGPT's place: level 1 on its card, the Pro's own dark
 //   apps:nowindow          no window (the view is the machine): Home lists the app cards itself, Harness first, no pill
 //   agent:chatgpt:seeit    a ChatGPT thread without v, followed into ChatGPT's ring; main() adds the "See it in ChatGPT" notice
 static void apps_fixture(const char *screen)
 {
     pod_app_t rows[3] = {{"harness", "Harness", 10, 1, 4}, {"codex", "ChatGPT", 2, 0, 1}, {"vscode", "VS Code", 3, 1, 0}};
     const bool noicon = !strcmp(screen, "apps:noicon"), ring = !noicon && strncmp(screen, "tabs:", 5);
-    if (noicon) rows[1] = (pod_app_t){"rex", "Rex", 1, 0, 0};
+    if (noicon) rows[1] = (pod_app_t){"terminal", "Terminal", 1, 0, 0};
     pod_model_apps_switch(&M, true);
     if (ring) {
         pod_model_agent_app(&M, "be", "codex", POD_CAPS_ALL);

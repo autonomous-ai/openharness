@@ -13356,7 +13356,7 @@ describe('the app filter', () => {
       await vi.advanceTimersByTimeAsync(751)
       port.say({ t: 'focus', agentId: 'g2' })
       await vi.advanceTimersByTimeAsync(SWIPE_REST_MS)
-      expect(swipeEnded.mock.calls).toEqual([['g2', 'rest', { apps: true }]])
+      expect(swipeEnded.mock.calls).toEqual([['g2', 'rest', { apps: true }, expect.objectContaining({ say: expect.any(Function) })]])
       const pushedAt = port.sent.length
       state.rings.ghostty = [row('g3', 'ghostty'), row('g1', 'ghostty'), row('g2', 'ghostty')]
       await session.syncAgents(true)
@@ -14536,6 +14536,8 @@ describe('what the dial cannot do for an agent', () => {
 
   /** a1 and a3 have a pane a rest shows; a2 has none. The clock is faked after the greeting, so it holds only what a turn
    *  starts, and vi.waitFor (which moves a fake clock) is not used while a rest is pending. */
+  /** The dial's own teller, which a rest carries so its app can say what only the person can fix (#5345). */
+  const TELL = expect.objectContaining({ device: expect.stringMatching(/^dial-/), say: expect.any(Function) })
   async function resting(over: Partial<CableHost> = {}, hello: Record<string, unknown> = {}) {
     const swipeSwitches = vi.fn((id: string) => id === 'a1' || id === 'a3')
     const swipeEnded = vi.fn()
@@ -14552,7 +14554,7 @@ describe('what the dial cannot do for an agent', () => {
       await vi.advanceTimersByTimeAsync(399)
       expect(swipeEnded).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(1)
-      expect(swipeEnded.mock.calls).toEqual([['a1', 'rest', { apps: false }]])
+      expect(swipeEnded.mock.calls).toEqual([['a1', 'rest', { apps: false }, TELL]])
       await vi.advanceTimersByTimeAsync(SWIPE_REST_MS)
       expect(swipeEnded).toHaveBeenCalledTimes(1)
     } finally { vi.useRealTimers(); await session.stop() }
@@ -14569,7 +14571,7 @@ describe('what the dial cannot do for an agent', () => {
         await vi.advanceTimersByTimeAsync(SWIPE_REST_MS)
         const opts = { apps: appFilter }
         expect(swipeSwitches.mock.calls, `appFilter ${appFilter}`).toEqual([['a1', opts], ['a3', opts]])
-        expect(swipeEnded.mock.calls, `appFilter ${appFilter}`).toEqual([['a1', 'superseded', opts], ['a3', 'rest', opts]])
+        expect(swipeEnded.mock.calls, `appFilter ${appFilter}`).toEqual([['a1', 'superseded', opts], ['a3', 'rest', opts, TELL]])
       } finally { vi.useRealTimers(); await session.stop() }
     }
   })
@@ -14583,7 +14585,7 @@ describe('what the dial cannot do for an agent', () => {
       await vi.advanceTimersByTimeAsync(150)
       port.say({ t: 'focus', agentId: 'a1' })
       await vi.advanceTimersByTimeAsync(SWIPE_REST_MS)
-      expect(swipeEnded.mock.calls).toEqual([['a1', 'superseded', { apps: false }], ['a3', 'superseded', { apps: false }], ['a1', 'rest', { apps: false }]])
+      expect(swipeEnded.mock.calls).toEqual([['a1', 'superseded', { apps: false }], ['a3', 'superseded', { apps: false }], ['a1', 'rest', { apps: false }, TELL]])
     } finally { vi.useRealTimers(); await session.stop() }
   })
 
@@ -14609,7 +14611,7 @@ describe('what the dial cannot do for an agent', () => {
       await vi.advanceTimersByTimeAsync(399)
       expect(swipeEnded).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(1)
-      expect(swipeEnded.mock.calls).toEqual([['a1', 'rest', { apps: false }]])
+      expect(swipeEnded.mock.calls).toEqual([['a1', 'rest', { apps: false }, TELL]])
     } finally { vi.useRealTimers(); await session.stop() }
   })
 
