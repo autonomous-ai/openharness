@@ -8,7 +8,7 @@ import type { CorePorts } from '../core/api.js'
  * Harness never opens a Claude or ChatGPT sign-in to ask (#4137).
  *
  * The reply keeps the shape the vendors' answers had, which Desktop from the last 30 days parses with the same code as
- * its own reading (desktop/lib/usage/*_usage_source.dart, remote_usage.dart): `answered` with HTTP 200 and the vendor's
+ * its own reading (desktop/lib/usage/*_usage_report.dart, remote_usage.dart): `answered` with HTTP 200 and the vendor's
  * field names, so a window is named in one place. `source: 'cli'` is the only addition.
  */
 import type { CoreApi, ServiceRequests } from '../core/api.js'

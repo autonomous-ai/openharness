@@ -642,7 +642,9 @@ add a kind there, not at the call site.
   and every machine when a usage view opens. A machine is asked at most once a minute
   (`machineCap`); a trigger inside the minute arms one trailing read at its end. A late answer is
   asked again 2 minutes later (`lateFollowUp`), a failed read at 1, 2 and 5 minutes
-  (`failureRetries`), and a burst of reads ends with one settle read 3 minutes after the last.
+  (`failureRetries`). A trigger's read within 3 minutes of the read before may get the daemon's
+  cached Codex answer (`codexCached`), so it arms one settle read for once that cache has gone, 3
+  minutes after the read before; a read that starts sooner re-arms it rather than cancelling it.
   The footer uses these same deduplicated accounts
   and freshness rules, displaying one provider icon and remaining percentage per account.
   Values are neutral above 20%, muted amber at 6–20%, and red at 5% or less; tooltips identify
@@ -652,10 +654,10 @@ add a kind there, not at the call site.
   only of `AppNotifier.usageMachineIds`: connected, online, linked and the account's own;
   `usage/remote_usage.dart`, `usage/usage_accounts.dart`; CLI side `cli/src/lib/accountUsage.ts`).
   A remote machine may be signed in to a DIFFERENT subscription, and the only honest way to read
-  that one is to ask the machine holding it — so its CLI calls the vendors with ITS OWN token and
-  hands back their HTTP status and body untouched, and this app reads them with the SAME
-  `claudeUsageFromAnswer`/`codexUsageFromAnswer` it reads its own with. The credential never
-  crosses the relay, and the window-naming rules live in one language. Readings are grouped ONE
+  that one is to ask the machine holding it — so every machine, this one included, is asked the
+  same way, and its daemon answers in the vendors' own shapes (HTTP status and body), which this
+  app reads with `claudeUsageFromAnswer`/`codexUsageFromAnswer`. No credential crosses the relay,
+  and the window-naming rules live in one language. Readings are grouped ONE
   PER ACCOUNT (`groupUsageAccounts`): an account key — the first 16 hex of
   sha256(`<provider>:<id>`), `usageAccountKey` here and `accountKey` there, both suites pinning one
   vector — decides whether a remote subscription is this one again (folded in, unlabelled) or
@@ -673,27 +675,20 @@ add a kind there, not at the call site.
   last figure until `maxAge` (an hour) and is retried at 1, 2 and 5 minutes; one machine failing
   never holds up the others' figures. A machine that goes offline (closed, parked by the relay,
   `node_status` offline) or leaves the account loses its row at once; one only reconnecting keeps it.
-  **This is the one exception to "the app talks only to the local CLI"**, and a narrow one: nothing
-  here is dialled on the app's own behalf. `UsageCredentials` reads the tokens
-  the agent CLIs already wrote — the macOS Keychain item `Claude Code-credentials` (falling back to
-  `~/.claude/.credentials.json`, which is all Linux has) and `~/.codex/auth.json` — and spends them
-  against the vendors' own usage endpoints. It never writes or refreshes them: one sign-in per
-  machine, owned by the CLI that made it.
+  **The app opens no vendor credential or usage endpoint**: each daemon reads what the agent CLIs
+  report on its machine (`cli/src/services/usage.ts`) — Claude's from the report its status line
+  writes, Codex's from its app-server — and never opens a Claude or ChatGPT sign-in to ask.
   A rate limit is scoped to an **account**, not a machine, so reading it here is right even though
   the agents run elsewhere — provided the remote machines sign in as the same account.
-  ⚠️ **Both endpoints are undocumented** — `api.anthropic.com/api/oauth/usage` (needs
-  `anthropic-beta: oauth-2025-04-20` and the CLI's own user agent, because the OAuth token was minted
-  for the CLI) and `chatgpt.com/backend-api/wham/usage`. Either can change without notice; both
-  failures land as a `ProviderUsage` state rather than an exception. **`signedOut` is kept apart from
-  `failed`**: retrying a sign-out fails identically forever. Claude's Fable window has been spelled three ways
-  across releases and all three are tried; Codex names its windows from `limit_window_seconds` rather
-  than assuming, because a confident "5h" beside a real percentage reads as measured.
-  `UsageController.loading` is false **before** its first read as well as after the first answer —
-  a controller nobody asked is not waiting for anything, and a skeleton for it would promise an
-  answer never coming. Under `flutter test`, `kUnderTest` (`core/test_run.dart`) keeps the
-  workspace from calling the models menu's `start()`: its 45-minute net is a `Timer.periodic`, a
-  `pumpAndSettle` that never settles, and these sources would otherwise shell out to `security`
-  and open real sockets. A test that wants the reads calls `start()` itself.
+  Any failure lands as a `ProviderUsage` state rather than an exception. **`signedOut` is kept apart
+  from `failed`**: retrying a sign-out fails identically forever. Claude's Fable window has been spelled
+  three ways across releases and all three are tried; Codex names its windows from
+  `limit_window_seconds` rather than assuming, because a confident "5h" beside a real percentage
+  reads as measured. A machine with no answer has no row; an expired figure with a read under way
+  says "Checking usage…" rather than "Usage unavailable". Under `flutter test`, `kUnderTest`
+  (`core/test_run.dart`) keeps the workspace from calling the models menu's `start()`: its 45-minute
+  net is a `Timer.periodic`, a `pumpAndSettle` that never settles, and its reads would otherwise open
+  real sockets. A test that wants the reads calls `start()` itself.
 - **The token ledger is the OTHER usage feature, and the two must not be merged** (`lib/usage/ledger/`,
   Settings ▸ Usage in `settings/sections/usage_section.dart` + `usage_panels.dart`). The Models menu's
   readout above asks the vendors *how much of your rate limit is left* — a percentage, scoped to an **account**,
@@ -739,8 +734,8 @@ add a kind there, not at the call site.
   Model-name normalization has a small bounded cache, while per-turn token/tier pricing stays dynamic.
   ⚠️ **Local only, by decision.** Agents launched onto remote machines write their transcripts there and
   nothing here reaches them; the pane's subtitle says so, because a total that silently excluded most of
-  a team's work would be worse than no total. `UsageSource` in `usage/usage_source.dart` is where a
-  per-machine source would arrive if that changes.
+  a team's work would be worse than no total. A per-machine ledger would come through the daemon, as
+  `usage_read` does, if that changes.
   `sqlite3` is a **Dart-only FFI** dependency (never `sqlite3_flutter_libs`): it dlopens the system
   library, so it registers no native plugin and leaves the macOS SPM package list alone. `kUnderTest`
   keeps `UsageSection` from auto-loading, for the same reason the models menu's `start()` is not called there.
