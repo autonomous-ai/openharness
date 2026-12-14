@@ -74,6 +74,8 @@ class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
     unawaited(_usage.refresh());
     _usage.addListener(_rememberSummary);
     widget.notifier.onTurnEnded = _usage.turnEnded;
+    // A machine that goes offline or is removed takes its card with it.
+    widget.notifier.addListener(_usage.machinesChanged);
     WidgetsBinding.instance.addObserver(this);
     _startRedraw();
   }
@@ -116,6 +118,7 @@ class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
     if (widget.notifier.onTurnEnded == _usage.turnEnded) {
       widget.notifier.onTurnEnded = null;
     }
+    widget.notifier.removeListener(_usage.machinesChanged);
     _usage.removeListener(_rememberSummary);
     _usage.dispose();
     super.dispose();

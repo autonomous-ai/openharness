@@ -174,8 +174,31 @@ class UsageController extends ChangeNotifier {
   /// that machine, through its cap. Nothing for a machine not listed.
   void turnEnded(String machineId) => unawaited(_ask(machineId));
 
+  /// The machines a read may ask have changed: each one no longer listed (gone offline, removed)
+  /// loses its figures and its waiting read, as the Desktop's `forgetMachine`, so its card cannot
+  /// pass for a live one. Its pacing stays: a machine that comes back still waits out its cap.
+  void machinesChanged() {
+    if (_disposed) return;
+    if (_forgetUnlisted({...?_machineIds?.call()})) notifyListeners();
+  }
+
+  /// Drops every machine not in [listed]; true when one went.
+  bool _forgetUnlisted(Set<String> listed) {
+    final gone = [
+      for (final id in _remote.keys)
+        if (!listed.contains(id)) id,
+    ];
+    for (final id in gone) {
+      _remote.remove(id);
+      _carried.remove(id);
+      _paces[id]?.cancelTrailing();
+    }
+    return gone.isNotEmpty;
+  }
+
   Future<void> _refreshRemote() async {
     final ids = [...?_machineIds?.call()];
+    if (!_disposed && _forgetUnlisted({...ids})) notifyListeners();
     if (_readMachine == null || ids.isEmpty) {
       // Nothing to ask, and nothing to wait for: the first refresh has still
       // RESOLVED, so the page shows its empty state rather than a skeleton
@@ -239,7 +262,8 @@ class UsageController extends ChangeNotifier {
     if (_disposed) return;
     pace.reading = false;
     _landed = true;
-    _merge(id, answer);
+    // A machine that left the list while this was on its way is forgotten: its answer lands nowhere.
+    if (_machineIds?.call().contains(id) ?? false) _merge(id, answer);
     if (pace.queued) {
       pace.queued = false;
       unawaited(_ask(id));
