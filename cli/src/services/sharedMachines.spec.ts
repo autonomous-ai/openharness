@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fakeCore } from '../testing/fakeCore.js'
 import { emptyPorts, type Asker, type BackendNotice } from '../core/api.js'
 import type { GuestHelperState } from '../lib/guestHelperInstall.js'
-import type { PortFailure, SharedMachine, SharedMachinesPort, SharePolicy } from '../lib/sharedMachinesPort.js'
+import { sharedMachinesPortOf, type PortFailure, type SharedMachine, type SharedMachinesPort, type SharePolicy } from '../lib/sharedMachinesPort.js'
 import type { GuestLaunches } from './guestLaunches.js'
 import { guestLaunchInput, machineGuests, normalizeEmails, normalizeFolders, ownerFolderProblem, readPolicy, sameSharedPath, withinSharedPath, SHARE_EMAILS_MAX, SHARED_FOLDERS_MAX,
   SHARED_MACHINES_REQUESTS, startSharedMachines, stillShared, trustedKeys } from './sharedMachines.js'
@@ -176,7 +176,10 @@ describe('shared machines', () => {
         [{ status: 404, code: 'NOT_FOUND', message: OUTSIDE }, { error: 'NOT_FOUND', message: 'Machine not found.' }, 'refused: 404 NOT_FOUND'],
         [{ status: 502, code: 'BACKEND_UNREACHABLE', message: OUTSIDE }, { error: 'BACKEND_UNREACHABLE', message: UNREACHABLE }, 'refused: 502 BACKEND_UNREACHABLE'],
         [{ status: 409, code: 'SOMETHING_NEW', message: OUTSIDE }, { error: 'SOMETHING_NEW', message: 'Harness refused it (409). Try again in a moment.' }, 'refused: 409 SOMETHING_NEW'],
-        [{ status: 502, code: OUTSIDE, message: OUTSIDE }, { error: 'REFUSED', message: 'Harness refused it (502). Try again in a moment.' }, 'refused: 502 text(2000)'],
+        [{ status: 504, code: 'BACKEND_TIMEOUT', message: OUTSIDE }, { error: 'BACKEND_TIMEOUT', message: UNREACHABLE }, 'refused: 504 BACKEND_TIMEOUT'],
+        // A thrown error: the port answers 502 with its words in the code slot, which read as could not be reached.
+        [{ status: 502, code: OUTSIDE, message: OUTSIDE }, { error: 'UNAVAILABLE', message: UNREACHABLE }, 'refused: 502 text(2000)'],
+        [{ status: 409, code: OUTSIDE, message: OUTSIDE }, { error: 'REFUSED', message: 'Harness refused it (409). Try again in a moment.' }, 'refused: 409 text(2000)'],
       ])('%#', async (failure, answer, line) => {
         writeFileSync(file, JSON.stringify({ emails: ['kim@acme.io'], sameDomain: false }))
         const port = fakePort({ [method]: vi.fn(async () => ({ failed: failure })) })
@@ -187,6 +190,16 @@ describe('shared machines', () => {
         expect(JSON.stringify([said, log.mock.calls, readFileSync(file, 'utf-8')])).not.toContain('OUTSIDE-WORDS-5366')
       })
     })
+  })
+
+  // The service's link to the core failing, or the core's op throwing, is answered `{ error: String(error) }`: the port
+  // makes it a 502 with those words as its code. It says the backend could not be reached, as it did before (#5366).
+  it('says a thrown port error could not be reached, never its words (#5366)', async () => {
+    writeFileSync(file, JSON.stringify({ emails: [], sameDomain: false }))
+    const port = sharedMachinesPortOf(async () => ({ error: String(new Error(OUTSIDE)) }))
+    const said = await start(port as unknown as ReturnType<typeof fakePort>)({ action: 'add', machineId: M }, owner)
+    expect(said).toEqual({ error: 'UNAVAILABLE', message: UNREACHABLE })
+    expect(JSON.stringify([said, log.mock.calls])).not.toContain('OUTSIDE-WORDS-5366')
   })
 
   describe('machines shared with this account', () => {
