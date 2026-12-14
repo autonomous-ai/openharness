@@ -334,6 +334,64 @@ void main() {
     });
   });
 
+  // A take raised while a polite open is out rides no open: it is honoured when that open is
+  // answered read-only, or the next automatic reopen spends it with nobody at the phone.
+  group('a take while a polite open is out', () {
+    Map<String, dynamic> lastOpen() =>
+        conn.frames.lastWhere((frame) => frame.$1 == 'terminal_open').$2;
+
+    /// A polite open sent, then the person takes control before its answer.
+    Future<TerminalSession> takenWhileOut() async {
+      final selecting = app.selectAgent(
+        'm',
+        'a',
+        intent: AttachIntent.automatic,
+      );
+      final session = app.paneOfAgent('m', 'a')!.session!;
+      session.reportViewport(80, 24);
+      await selecting;
+      await pumpEventQueue();
+      expect(lastOpen()['takeover'], false);
+      await app.selectAgent('m', 'a', intent: AttachIntent.takeControl);
+      await pumpEventQueue();
+      expect(conn.opens, 1, reason: 'the claim rides the open still out');
+      return session;
+    }
+
+    for (final (label, heldBy) in [
+      ('a desktop', <String, dynamic>{'kind': 'desktop', 'name': 'Studio'}),
+      // A person's own take is the one gesture that takes from a guest (#5035).
+      ('a guest', <String, dynamic>{'kind': 'guest', 'name': 'Dana'}),
+    ]) {
+      test('takes at once from $label', () async {
+        final session = await takenWhileOut();
+
+        await answer(session, heldBy: heldBy);
+        await pumpEventQueue();
+
+        expect(conn.opens, 2);
+        expect(lastOpen().containsKey('takeover'), isFalse);
+
+        await answer(session);
+        await goLive(session);
+        expect(session.acceptsInput, isTrue);
+        expect(session.takeover, isFalse, reason: 'the take is spent');
+      });
+    }
+
+    test('takes once', () async {
+      final session = await takenWhileOut();
+      await answer(session, heldBy: {'kind': 'desktop', 'name': 'Studio'});
+      await pumpEventQueue();
+
+      await answer(session, heldBy: {'kind': 'desktop', 'name': 'Studio'});
+      await pumpEventQueue();
+
+      expect(conn.opens, 2);
+      expect(session.watching, isTrue);
+    });
+  });
+
   // An older CLI can only open a terminal by taking it, so nothing reopens one its lease closed
   // without a person: the beat is what keeps it.
   test('a machine that cannot open a terminal politely keeps its beat in a '
