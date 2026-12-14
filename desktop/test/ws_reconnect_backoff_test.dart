@@ -438,6 +438,61 @@ void main() {
       async.flushMicrotasks();
     });
   });
+
+  // #5297: the Desktop reads the list while a machine is up too; that word must not carry into
+  // the machine's next outage and hold its rechecks at 30 s.
+  test('a list read while connected does not hold the next outage at 30 s', () {
+    fakeAsync((async) {
+      final rig = _LocalRig(async)..accept = true;
+      unawaited(rig.conn.connect());
+      async.elapse(const Duration(seconds: 1));
+      expect(rig.conn.isReady, isTrue);
+      rig.conn.listed(online: true);
+      async.flushMicrotasks();
+
+      rig.accept = false;
+      final dropAt = async.elapsed;
+      rig.sockets.last._drop(1011, 'MACHINE_OFFLINE');
+      final dropped = rig.dialedAt.length;
+      async.elapse(const Duration(minutes: 4));
+      final next = rig.dialedAt.sublist(dropped).take(3).toList();
+      expect(next, hasLength(3));
+      expect(
+        [
+          (next[0] - dropAt).inSeconds,
+          (next[1] - next[0]).inSeconds,
+          (next[2] - next[1]).inSeconds,
+        ],
+        [30, 60, 120],
+      );
+      unawaited(rig.conn.close());
+      async.flushMicrotasks();
+    });
+  });
+
+  // #5297: a recheck counts itself before it dials; a list that says online while that dial is
+  // in flight must still start the waits over.
+  test('a list that says online while a recheck is in flight keeps the next recheck at 30 s', () {
+    fakeAsync((async) {
+      final rig = _LocalRig(async);
+      unawaited(rig.conn.connect());
+      async.elapse(
+        const Duration(seconds: 31),
+      ); // recheck 1 parked again: next in 60 s
+      while (rig.dialedAt.length < 3) {
+        async.elapse(const Duration(milliseconds: 10));
+      }
+      expect(rig.conn.isParked, isTrue);
+      rig.conn.listed(online: true); // recheck 2's dial is in flight
+      async.elapse(const Duration(seconds: 1));
+      final dials = rig.dialedAt.length;
+      expect(dials, 3, reason: 'parked again, no dial yet');
+      async.elapse(const Duration(seconds: 31));
+      expect(rig.dialedAt, hasLength(dials + 1));
+      unawaited(rig.conn.close());
+      async.flushMicrotasks();
+    });
+  });
 }
 
 class _Fixed implements Random {
