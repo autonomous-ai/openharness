@@ -63,11 +63,10 @@ size_t cr_format(const crash_record_t *r, char *out, size_t cap)
         name[CR_NAME - 1] = '\0';
         ADD("crumbs: %s task: %s at %u ms\n", SLOT_NAME[i], name, (unsigned)r->slot[i].ms);
     }
-    bool began = false, usj = false;
+    bool began = false;
     for (unsigned i = 0; i < 2; i++) {
         if (!r->began[i]) continue;
         began = true;
-        usj = usj || cr_usj_fault(r->cause[i], r->addr[i]);
         ADD("crumbs: core %u panic began (addr2line against this build's ELF): ", i);
         const char *name = cause_name(r->cause[i]);
         if (name)                          ADD("%s", name);
@@ -77,19 +76,7 @@ size_t cr_format(const crash_record_t *r, char *out, size_t cap)
         if (r->seen[i]) ADD(" at pc 0x%08x; core %u at pc 0x%08x\n", (unsigned)r->at[i], 1 - i, (unsigned)r->seen[i]);
         else            ADD(" at pc 0x%08x; core %u: no PC record\n", (unsigned)r->at[i], 1 - i);
     }
-    if (began && !r->panicked && usj) ADD("crumbs: a fault in the USB-Serial-JTAG block: reset at once, without the panic's print\n");
-    else if (began && !r->panicked)   ADD("crumbs: the panic stopped before its backtrace\n");
-    if (began) {
-        static const char *const BUS[6] = { "core 0 AHB", "core 1 AHB", "core 0 IBUS", "core 1 IBUS", "core 0 DBUS", "core 1 DBUS" };
-        bool any = false;
-        for (unsigned b = 0; b < 6; b++) {
-            if (!(r->bus & (1u << b))) continue;
-            ADD("%s%s", any ? ", " : "crumbs: bus timeout at the panic: ", BUS[b]);
-            any = true;
-        }
-        if (any) ADD("\n");
-        else     ADD("crumbs: no bus timeout at the panic\n");
-    }
+    if (began && !r->panicked) ADD("crumbs: the panic stopped before its backtrace\n");
     if (r->panicked) {
         ADD("crumbs: panic backtrace (addr2line against this build's ELF):");
         for (uint32_t i = 0; i < r->npc && i < CR_PCS; i++) ADD(" 0x%08x", (unsigned)r->pc[i]);
