@@ -435,6 +435,55 @@ void main() {
     },
   );
 
+  test('after CHOICE_CHANGED the settings are read at once, and counting goes on', () {
+    fakeAsync((async) {
+      final backend = _Backend()
+        ..answers.add({'accepted': false, 'reason': 'CHOICE_CHANGED'});
+      final usage = _signIn(backend);
+      async.flushMicrotasks();
+      usage.health(ProductHealthMeasure.rssUnder256m);
+      async.elapse(_batchDelay);
+      expect(backend.asked, (3, 1));
+      expect(usage.sharing, isTrue);
+      // A window never hidden: the next count goes in the next batch.
+      usage.health(ProductHealthMeasure.rssUnder256m);
+      async.elapse(_batchDelay);
+      expect(backend.asked, (4, 2));
+      expect(backend.totals()['health_desktop_rss_under_256m'], 1);
+      usage.dispose();
+    });
+  });
+
+  test('a failed settings read after CHOICE_CHANGED retries with the backoff', () {
+    fakeAsync((async) {
+      final answer = Completer<void>();
+      final backend = _Backend()
+        ..answers.add({'accepted': false, 'reason': 'CHOICE_CHANGED'})
+        ..gate = answer.future;
+      final usage = _signIn(backend);
+      async.flushMicrotasks();
+      usage.health(ProductHealthMeasure.rssUnder256m);
+      async.elapse(_batchDelay);
+      expect(backend.asked, (2, 1));
+      // The read after the refusal fails.
+      backend
+        ..settingsFail = true
+        ..gate = null;
+      answer.complete();
+      async.flushMicrotasks();
+      expect(backend.asked, (3, 1));
+      async.elapse(const Duration(minutes: 1));
+      expect(backend.asked, (4, 1));
+      backend.settingsFail = false;
+      async.elapse(const Duration(minutes: 2));
+      expect(backend.asked, (5, 1));
+      expect(usage.sharing, isTrue);
+      async.elapse(const Duration(hours: 3));
+      expect(backend.asked, (5, 1));
+      usage.dispose();
+    });
+  });
+
   test('a sign-in while a batch of the account before is open reads the new settings at once', () {
     fakeAsync((async) {
       final hold = Completer<void>();
