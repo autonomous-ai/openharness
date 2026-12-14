@@ -297,6 +297,54 @@ void main() {
     });
   });
 
+  test('a machine node_status says is back online is read at once, its socket never closed', () {
+    fakeAsync((async) {
+      final f = _Fixture(async);
+      async.elapse(const Duration(minutes: 2));
+
+      f.nodeStatus('m2', online: false);
+      expect(f.hasRow('m2'), isFalse);
+      f.nodeStatus('m2', online: true);
+
+      expect(f.reads('m2'), 2);
+      expect(f.hasRow('m2'), isTrue);
+      async.elapse(const Duration(minutes: 2));
+      expect(f.reads('m2'), 2, reason: 'one read, not a second queued one');
+      f.dispose();
+    });
+  });
+
+  test('a machine the list says is back online is read at once', () {
+    fakeAsync((async) {
+      final f = _Fixture(async);
+      async.elapse(const Duration(minutes: 2));
+
+      f.nodeStatus('m2', online: false);
+      expect(f.hasRow('m2'), isFalse);
+      f.app.refreshMachines();
+      async.flushMicrotasks();
+
+      expect(f.app.machineStates['m2']!.nodeOnline, isTrue);
+      expect(f.reads('m2'), 2);
+      expect(f.hasRow('m2'), isTrue);
+      f.dispose();
+    });
+  });
+
+  test('a machine that connects is read once', () {
+    fakeAsync((async) {
+      final f = _Fixture(async);
+      async.elapse(const Duration(minutes: 2));
+
+      f.status('m2', ConnectionStatus.disconnected);
+      f.status('m2', ConnectionStatus.connected);
+      async.elapse(const Duration(minutes: 2));
+
+      expect(f.reads('m2'), 2);
+      f.dispose();
+    });
+  });
+
   test('a machine that leaves the list loses its row', () {
     fakeAsync((async) {
       final f = _Fixture(async);
