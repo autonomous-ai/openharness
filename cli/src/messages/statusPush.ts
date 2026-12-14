@@ -15,7 +15,8 @@ export const PUSH_LIMIT_MS = 10_000
 /** A sender that answered `status_changed` with an unknown action (an older release) is not pushed to for this long;
  *  it keeps asking, as it always did. */
 export const PUSH_REFUSED_MS = 60 * 60_000
-export type PushResult = 'sent' | 'refused' | 'failed'
+/** 'later': no way to that machine is known yet (the directory not read), so nothing was sent. */
+export type PushResult = 'sent' | 'refused' | 'failed' | 'later'
 
 export class StatusPush {
   /** Per sender machine, the latest status of each (messageId, agentId): bounded by this machine's deliveries. */
@@ -34,13 +35,21 @@ export class StatusPush {
    *  (messageId, agentId) kept. Nothing is kept for a machine refusing pushes. One timer, PUSH_BATCH_MS, armed by
    *  the first change after a flush; at the flush each machine gets its statuses in pushes of at most PUSH_MAX, one
    *  after another, once no push to it is under way. 'refused' stops pushes to that machine for PUSH_REFUSED_MS;
-   *  'failed' is not retried. */
+   *  'failed' is not retried; 'later' keeps what was not sent for the next flush, armed by the next change or
+   *  `flushSoon`, never by a timer of its own: the directory may stay unread for good (signed out). */
   changed(machineId: string, status: DeliveryStatus): void {
     if (this.refusing(machineId)) return
     let mine = this.waiting.get(machineId)
     if (!mine) this.waiting.set(machineId, mine = new Map())
     mine.set(`${status.messageId} ${status.agentId}`, status)
     this.arm()
+  }
+
+  /** A flush soon, when anything waits: the service calls it as its directory changed, which may be the first way
+   *  known to a machine whose push came back 'later' (the mailbox ends what waited 7 days as the service starts, before
+   *  the directory is read). */
+  flushSoon(): void {
+    if (this.waiting.size) this.arm()
   }
 
   /** Drops what waits and the timer: nothing is sent after. */
@@ -71,20 +80,37 @@ export class StatusPush {
       if (this.sending.has(machineId)) continue
       this.waiting.delete(machineId)
       this.sending.add(machineId)
-      void this.push(machineId, [...statuses.values()], this.generation).then(() => {
+      void this.push(machineId, [...statuses.values()], this.generation).then((kept) => {
         this.sending.delete(machineId)
-        // What changed while it was under way goes in the next flush.
-        if (this.waiting.has(machineId)) this.arm()
+        // What changed while it was under way goes in the next flush; what was kept for want of a way waits for one.
+        if (!kept && this.waiting.has(machineId)) this.arm()
       })
     }
   }
 
-  private async push(machineId: string, statuses: DeliveryStatus[], generation: number): Promise<void> {
+  /** True when it kept what it could not send for want of a way ('later'). */
+  private async push(machineId: string, statuses: DeliveryStatus[], generation: number): Promise<boolean> {
     for (let i = 0; i < statuses.length; i += PUSH_MAX) {
-      if (generation !== this.generation || this.refusing(machineId)) return
+      if (generation !== this.generation || this.refusing(machineId)) return false
       // send answers 'failed' for its own errors; a throw is one failed push too, never an unhandled rejection.
       const result = await this.deps.send(machineId, statuses.slice(i, i + PUSH_MAX)).catch((): PushResult => 'failed')
       if (result === 'refused') this.refusedAt.set(machineId, this.deps.now())
+      if (result === 'later') {
+        if (generation !== this.generation) return false
+        this.keep(machineId, statuses.slice(i))
+        return true
+      }
+    }
+    return false
+  }
+
+  /** Puts back what was not sent, under what changed since: that is newer. */
+  private keep(machineId: string, statuses: DeliveryStatus[]): void {
+    let mine = this.waiting.get(machineId)
+    if (!mine) this.waiting.set(machineId, mine = new Map())
+    for (const status of statuses) {
+      const key = `${status.messageId} ${status.agentId}`
+      if (!mine.has(key)) mine.set(key, status)
     }
   }
 }

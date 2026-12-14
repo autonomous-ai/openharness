@@ -445,7 +445,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (response.status !== 200 || response.body.success !== true) throw new Error('directory unavailable')
       return response.body.data
     },
-    changed: () => { forgetLeft(); mailbox.refuseAll(); notesPump(); options.changed?.() },
+    // A first read, or a tab that now lists a machine, may be the way to a push kept for want of one.
+    changed: () => { forgetLeft(); mailbox.refuseAll(); notesPump(); statusPush.flushSoon(); options.changed?.() },
     // The shared tabs this computer holds, once it knows its account: which rosters are its own depends on it, and which
     // machines are its own, this one always (as sharedTabs.ts `checkOwn` takes them). This machine's harnesses are in
     // another account's tab only as it asked (`consent`). Every tab of another account's it is in, as the shares read
@@ -2666,12 +2667,15 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /**
    * One push of what became of messages `machineId` sent, to that machine by the way their hand-over came (`route`): one
    * of this account's over the paired relay, another account's through a shared tab that lists it, whichever of its
-   * messages. None while no way is known (the tabs not read, no tab listing it): that machine's asks bring the statuses.
-   * One that answers UNKNOWN_ACTION is a release from before the push, which StatusPush then leaves alone for an hour.
+   * messages. None while no way is known yet (the tabs not read): 'later', kept for the directory's read, as the
+   * mailbox ends what waited 7 days before it (`start`). None to a machine no tab lists: that machine's asks bring the
+   * statuses. One that answers UNKNOWN_ACTION is a release from before the push, which StatusPush then leaves alone for
+   * an hour.
    */
   async function pushTo(machineId: string, statuses: DeliveryStatus[]): Promise<PushResult> {
     const message = statuses.map((s) => store.entry(s.messageId)?.message).find((m) => m !== undefined)
     const way = message && route(machineId, message)
+    if (way === null) return 'later'
     if (!way || (way !== 'relay' && !way.tab)) return 'failed'
     const payload = { action: 'status_changed', statuses }
     try {
