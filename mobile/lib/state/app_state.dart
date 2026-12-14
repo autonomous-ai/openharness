@@ -10229,7 +10229,7 @@ class AppNotifier extends ChangeNotifier {
     _armOpen(terminal, pane.machineId, intent);
     pane.session = terminal;
     // Built in a pocket: no beat until the way back, as every other session ([handleAppPaused]).
-    if (_pausedAt != null) terminal.pocket();
+    if (_pausedAt != null) _pocketTerminal(pane);
     // Back to an agent read a moment ago: its last screen, at once, until the stream's arrives.
     final keptKey = '${pane.machineId}/${agent.id}';
     final kept = _keptScreens.remove(keptKey);
@@ -11367,7 +11367,7 @@ class AppNotifier extends ChangeNotifier {
     // The terminals' heartbeats too: each keeps a lease for a screen nobody is looking at. The way
     // back beats at once and reopens what the daemon closed meanwhile ([_resumeBackgroundPolls]).
     for (final pane in allPanes) {
-      pane.session?.pocket();
+      _pocketTerminal(pane);
     }
     // A socket waiting on a machine that is off stops dialling it while nobody is looking;
     // [handleAppResumed]'s reconnectAll asks again the moment the phone is back
@@ -11383,6 +11383,16 @@ class AppNotifier extends ChangeNotifier {
 
   /// When the app last went into the background ([handleAppPaused]); null while it is in front.
   DateTime? _pausedAt;
+
+  /// Stops this pane's terminal beat for the pocket ([TerminalSession.pocket]) — unless its
+  /// machine's CLI can only open a terminal by taking it. Nothing reopens one of those that its
+  /// lease closed without a person ([_attachPendingPanes]), so its beat keeps going, as before.
+  void _pocketTerminal(TerminalPane pane) {
+    if (machineStates[pane.machineId]?.terminalNoTakeoverAvailable != true) {
+      return;
+    }
+    pane.session?.pocket();
+  }
 
   /// [handleAppPaused]'s half of [_resumeBackgroundPolls]: the timers go, what they counted stays
   /// (timeouts, a poll in flight) — a pocket is not the machine going.
