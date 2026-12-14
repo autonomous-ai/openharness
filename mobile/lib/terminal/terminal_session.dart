@@ -276,9 +276,9 @@ class TerminalSession extends ChangeNotifier {
   bool get takeover => _takeover;
 
   /// ⚠️ **Setting the claim drops a pending arrival ([armArrival]).** The latest write decides what
-  /// the next open claims: a machine coming back lowers it (`AttachIntent.automatic`), as does the
-  /// reopen after this phone's own takeover, and an arrival kept under them took a desktop's
-  /// terminal off the polite open they meant.
+  /// the next open claims: every automatic open lowers it (`AttachIntent.automatic`, the session's
+  /// own recovery), as does the reopen after this phone's own takeover, and an arrival kept under
+  /// them took a desktop's terminal off the polite open they meant.
   set takeover(bool value) {
     _takeover = value;
     _arrival = false;
@@ -299,10 +299,10 @@ class TerminalSession extends ChangeNotifier {
   /// harness holds it (#5035). A guest is only ever taken from by the owner's own Take control,
   /// never by the owner's phone coming to the page.
   ///
-  /// ⚠️ **Armed only where an open answers it**: one still out with no answer yet, or one about to
-  /// go. Armed anywhere else (a stream already answered, a pane its machine cannot open now) it
-  /// waited for the next open nobody asked for, a recovery, and took the terminal then:
-  /// `AppNotifier.selectAgent` arms it nowhere else.
+  /// ⚠️ **It rides only an open a person's gesture sent**: one still out with no answer yet, or one
+  /// about to go. Every automatic open lowers it ([takeover], `AppNotifier._reattachPane`,
+  /// `_recoverByReopen`), so one whose open never answered, or one armed where no open followed,
+  /// cannot wait for the next open nobody asked for, a recovery, and take the terminal then.
   ///
   /// ⚠️ **Polite first, then a takeover: one more round trip, only when another app holds it.**
   /// The phone cannot know the holder before it asks, and it never asks Share's process
@@ -2495,6 +2495,9 @@ class TerminalSession extends ChangeNotifier {
     if (previousStream != null) {
       unawaited(send('terminal_close', {'streamId': previousStream}));
     }
+    // No person asked for this open: a claim still up (a take the daemon answered read only) does
+    // not ride it. See [takeover].
+    takeover = false;
     await _open(
       initialCols: cols,
       initialRows: rows,

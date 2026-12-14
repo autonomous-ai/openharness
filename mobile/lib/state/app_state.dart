@@ -9830,11 +9830,11 @@ class AppNotifier extends ChangeNotifier {
       // open this arrival sends below raises it again. A holder already known, and no guest, is
       // taken at once: there is nothing for a polite open to learn.
       //
-      // ⚠️ **Armed only where an open answers it:** right before an open below, or on one still out
+      // ⚠️ **A claim rides only an open a person's gesture sent:** one sent below, or one still out
       // with no answer yet. Anywhere else no open follows — a stream already answered, or a pane
-      // its machine cannot open now — so the claim would wait for the next open nobody asked for, a
-      // reopen after a dropped socket, a lost stream or the machine coming back, and take the
-      // terminal off whoever held it by then, with nobody at the phone.
+      // its machine cannot open now — and nothing is armed. An automatic open lowers the claim
+      // ([_reattachPane], [TerminalSession.takeover]), so one whose open never answered cannot wait
+      // for it and take the terminal off whoever held it by then, with nobody at the phone.
       final heldElsewhere =
           terminal.watching ||
           terminal.status == TerminalSessionStatus.takenOver;
@@ -9863,7 +9863,18 @@ class AppNotifier extends ChangeNotifier {
       } else if (terminal.status == TerminalSessionStatus.opening) {
         // The claim rides an open still out with no answer yet. One answered before its first
         // screen has nothing left to spend it on, so a claim armed there waits for a later open.
-        if (terminal.streamId == null) arm();
+        //
+        // A person arriving here is an arrival whatever the machine's capability reads (a read
+        // that timed out reads false): the open out decides. A polite one's answer names the
+        // holder, and an arrival spares a guest (#5035); an old daemon takes on it anyway and
+        // answers read-write, which spends the arrival.
+        if (terminal.streamId == null) {
+          if (intent == AttachIntent.person) {
+            terminal.armArrival();
+          } else {
+            arm();
+          }
+        }
       } else if (terminal.status != TerminalSessionStatus.controlling &&
           terminal.status != TerminalSessionStatus.resyncing) {
         if (!_canAttachPane(existing)) return;
@@ -10701,6 +10712,10 @@ class AppNotifier extends ChangeNotifier {
 
   /// Reopen a dead stream in its existing session, keeping its rendered output.
   /// An already-lost stream needs no close addressed to its previous owner.
+  ///
+  /// ⚠️ **An automatic reattach lowers the claim too.** One armed for an open that never answered
+  /// (its socket dropped, the open failed or timed out) is still up on the dead session, and this
+  /// reopen, which nobody at the phone asked for, took a desktop's terminal with it.
   Future<void> _reattachPane(
     TerminalPane pane, {
     AttachIntent intent = AttachIntent.person,
@@ -10710,9 +10725,7 @@ class AppNotifier extends ChangeNotifier {
     if (session == null) {
       await _attachSession(pane, intent: intent);
     } else {
-      if (intent != AttachIntent.automatic) {
-        _armOpen(session, pane.machineId, intent);
-      }
+      _armOpen(session, pane.machineId, intent);
       await session.reopen();
     }
   }
