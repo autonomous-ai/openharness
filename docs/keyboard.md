@@ -53,8 +53,8 @@ no separate prompt character.
 In List, ⌘← and ⌘→ (Alt+← and Alt+→ on Linux and Windows) walk the shown pane, its viewers, then the rail;
 they never switch rows. On a Mac, a focused text field (a composer, Find) that holds text keeps its own ⌘arrows; on Linux
 and Windows, Alt+arrows from a composer switch rows as anywhere else. Split and the resize command are
-off in List, and zoom hides the column. The divider beside the pane's viewers is dragged with the pointer, or moved with
-the arrow keys once focused.
+off in List, and zoom hides the column. The divider beside the pane's viewers is dragged with the pointer; Tab does not
+reach it, and a screen reader's increase and decrease step it.
 
 Use **⌘R / ⌘D** or **File → Split Right / Split Down** to open the pane picker. The split is applied after choosing or creating a harness; Escape leaves the layout unchanged. A pane header reveals its `x` close action on hover; **⇧⌘W** closes the focused pane and **⌘W** closes the tab.
 

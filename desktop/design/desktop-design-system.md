@@ -637,8 +637,9 @@ own pane frame: `AppPalette.windowBg`, the pane radius and rim.
   with no divider. A folded Finder keeps its own width, with no divider.
 - The divider between the pane and its viewers is the grid's
   `PaneResizeHandle`, its tooltip `Drag to resize panes · Double-click to
-  reset`. A drag reflows the pane as it moves; the arrow keys move it while it
-  is focused; a double-click returns to the default width. The width is kept
+  reset`. A drag reflows the pane as it moves; a double-click returns to the
+  default width. Tab does not reach it (the terminal takes Tab); a screen
+  reader's increase and decrease step it 2%. The width is kept
   per agent on this computer, never synced.
 - List shows from 2 rows: a one-row tab draws its pane full, as a grid does,
   and List comes back with a second pane. Zoom wins: the zoomed pane fills the

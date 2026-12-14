@@ -619,22 +619,13 @@ void main() {
       await click(p[0]);
       expect(tester.getRect(tile).width, dragged);
 
-      // 10. Focused, as Tab reaches it, → moves the cut 2% to the right and
-      // keeps it.
-      tester
-          .widget<Focus>(
-            find.descendant(
-              of: divider,
-              matching: find.byWidgetPredicate(
-                (w) => w is Focus && w.focusNode?.debugLabel == 'Resize panes',
-              ),
-            ),
-          )
-          .focusNode!
-          .requestFocus();
+      // 10. A screen reader's increase moves the cut 2% to the right and
+      // keeps it. Tab never reaches the divider (the terminal takes Tab), so
+      // this is the one step a person makes without dragging.
+      final semantics = tester.ensureSemantics();
+      tester.semantics.increase(find.semantics.byLabel('Resize pane columns'));
       await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.pump();
+      semantics.dispose();
       expect(
         tester.getRect(tile).width,
         moreOrLessEquals(dragged - .02 * (side + kPaneGap)),
