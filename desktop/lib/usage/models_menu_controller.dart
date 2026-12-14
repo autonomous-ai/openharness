@@ -154,10 +154,20 @@ class ModelsMenuController extends ChangeNotifier {
   }
 
   /// [machineId] went offline or was removed: its row goes, its waiting reads with it, and a read
-  /// still on its way lands nowhere.
+  /// still on its way lands nowhere. Its pacing stays until [reset]: a machine that comes back still
+  /// waits out its cap and the read on its way, or a quick reconnect would read twice at once.
   void forgetMachine(String machineId) {
     if (_disposed) return;
-    _machines.remove(machineId)?.timer?.cancel();
+    final pace = _machines[machineId];
+    if (pace != null) {
+      pace.timer?.cancel();
+      pace
+        ..timer = null
+        ..due = null
+        ..queued = false
+        ..failures = 0
+        ..gone += 1;
+    }
     _owed.remove(machineId);
     _usage.forgetMachine(machineId);
   }
@@ -215,7 +225,6 @@ class ModelsMenuController extends ChangeNotifier {
       pace
         ..timer = null
         ..due = null;
-      if (_machines[id] != pace) return;
       unawaited(_ask(id, followUp: followUp));
     });
   }
@@ -226,7 +235,7 @@ class ModelsMenuController extends ChangeNotifier {
       ..timer = null
       ..due = null
       ..lastStart = _now();
-    final account = _account;
+    final account = _account, gone = pace.gone;
     final reading = pace.reading = () async {
       MachineUsageRead read;
       try {
@@ -235,11 +244,14 @@ class ModelsMenuController extends ChangeNotifier {
         // Never include a raw exception: it could contain authentication data.
         read = const MachineUsageRead.failed();
       }
-      // A machine forgotten, or an account signed out, while this read was on its way.
-      if (_disposed || account != _account || _machines[id] != pace) return;
+      // An account signed out while this read was on its way.
+      if (_disposed || account != _account) return;
       pace.reading = null;
-      _usage.applyMachine(id, read);
-      _landed(id, pace, read.outcome, followUp: followUp);
+      // A machine forgotten while it was on its way: its answer is dropped, a read asked since goes.
+      if (gone == pace.gone) {
+        _usage.applyMachine(id, read);
+        _landed(id, pace, read.outcome, followUp: followUp);
+      }
       if (pace.queued) {
         pace.queued = false;
         unawaited(_ask(id, followUp: pace.queuedFollowUp));
@@ -446,4 +458,8 @@ class _MachinePace {
 
   /// Failed reads in a row.
   int failures = 0;
+
+  /// How often the machine went ([ModelsMenuController.forgetMachine]): a read started before it
+  /// last went lands nowhere.
+  int gone = 0;
 }
