@@ -356,7 +356,10 @@ export class EngineSignIns {
 export function startEngineLogin(engine: SignInEngine): EngineLogin {
   const folder = mkdtempSync(join(tmpdir(), `harness-${engine}-sign-in-`))
   const page = join(folder, 'page'), browser = join(folder, 'browser')
-  writeFileSync(browser, '#!/bin/sh\nprintf \'%s\\n\' "$1" > "$HARNESS_SIGN_IN_PAGE"\n', { mode: 0o700 })
+  // Written whole beside it and renamed in, so `page()` never reads a page cut short (#5385); `mv` by its path, as the
+  // engine may run it with a search path of its own.
+  writeFileSync(browser, '#!/bin/sh\nprintf \'%s\\n\' "$1" > "$HARNESS_SIGN_IN_PAGE.tmp" && /bin/mv -f "$HARNESS_SIGN_IN_PAGE.tmp" "$HARNESS_SIGN_IN_PAGE"\n',
+    { mode: 0o700 })
   const { WAYLAND_DISPLAY: _wayland, DISPLAY: _x11, ...env } = process.env
   const args = engine === 'codex' ? ['login'] : ['auth', 'login', '--claudeai']
   const child = spawnTied(engineExecutable(engine), args,
