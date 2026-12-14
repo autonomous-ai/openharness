@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { env } from '../config/env.js'
 import { WebSocketServer } from 'ws'
 import type { AddressInfo } from 'node:net'
-import { RemoteRelayPool } from './remoteRelay.js'
+import { RelayConnectError, RemoteRelayPool } from './remoteRelay.js'
+import { AuthSessionError } from './authSession.js'
 import { MachinePeerStore } from './e2ee/machinePeers.js'
 import { b64e, newIdentity } from './e2ee/core.js'
 import type { LocalClientSink } from '../backendSocket.js'
@@ -20,6 +21,12 @@ const sink: LocalClientSink = { sendFrame: () => true, sendBinary: () => true }
 const select = { type: 'machine_select', payload: { machineId } }
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup() })
+
+/** Words another program sent: markup, a stack line, 2,000 characters (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+const MARKER = 'OUTSIDE-WORDS-5366'
+/** A rejection as everything that reads it sees it: its message and every field it carries. */
+const seen = (error: unknown): string => JSON.stringify({ message: (error as Error).message, ...(error as object) })
 
 /** A backend that answers every select the way webWs.ts answers a relay's: `refusal` for this machine. */
 async function refusingBackend(refusal: Record<string, unknown>) {
@@ -140,6 +147,56 @@ describe('a machine the backend refuses', () => {
     await expect(b.window()).rejects.toMatchObject({ message: 'NOT_YOUR_MACHINE' })
     expect(b.peers.get(machineId)).not.toBeNull()
     expect(b.peers.gone().has(machineId)).toBe(false)
+  })
+})
+
+// What a relay's refusal says reaches the window's close reason (localWsServer.ts) and the Desktop, which reads it by code:
+// only a code this daemon lists passes, never the backend's words (#5366).
+describe('a refusal in outside words', () => {
+  it('a select refused in words is refused by a known code or its token (#5366)', async () => {
+    for (const refusal of [{ error: OUTSIDE, reason: OUTSIDE }, { error: 'machine_offline' }]) {
+      const b = await refusingBackend(refusal)
+      const error = await b.window().catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(RelayConnectError)
+      expect(error).toMatchObject({ message: 'machine_select_error', reason: undefined, closeCode: undefined })
+      expect(seen(error)).not.toContain(MARKER)
+    }
+    const offline = await (await refusingBackend({ error: 'MACHINE_OFFLINE', retryAfterMs: 30_000 })).window().catch((e: unknown) => e)
+    expect(offline).toMatchObject({ message: 'MACHINE_OFFLINE', closeCode: 1013, retryAfterMs: 30_000 })
+    // Last: a deleted machine's pin goes, for every pool here, until the cleanup restores it.
+    const deleted = await (await refusingBackend({ error: 'NOT_YOUR_MACHINE', reason: 'deleted' })).window().catch((e: unknown) => e)
+    expect(deleted).toMatchObject({ message: 'NOT_YOUR_MACHINE', reason: 'deleted' })
+  })
+
+  it('a close before the session is ready, or a token that fails, says no outside words (#5366)', async () => {
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
+    await new Promise<void>(resolve => wss.once('listening', resolve))
+    wss.on('connection', ws => ws.on('message', raw => {
+      if ((JSON.parse(raw.toString()) as { type: string }).type === 'machine_select') ws.close(4403, OUTSIDE.slice(0, 120))
+    }))
+    const peers = new MachinePeerStore(); peers.pin(machineId, b64e(newIdentity().pub), 'test remote')
+    const base = `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`
+    const closing = new RemoteRelayPool({ accessToken: async () => 'fixture-token' } as never, base, newIdentity(), peers, { p2p: false })
+    const signedOut = new RemoteRelayPool({ accessToken: async () => { throw new AuthSessionError(OUTSIDE, 'UNAVAILABLE') } } as never,
+      base, newIdentity(), peers, { p2p: false })
+    cleanups.push(async () => {
+      peers.unlink(machineId); closing.close(); signedOut.close()
+      await new Promise<void>(resolve => wss.close(() => resolve()))
+    })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    cleanups.push(async () => { log.mockRestore(); warn.mockRestore() })
+
+    const closed = await closing.acquire(machineId, 'prod', select, sink, () => {}).catch((e: unknown) => e)
+    expect(closed).toMatchObject({ message: 'relay closed before session ready', closeCode: 4403 })
+    expect(seen(closed)).not.toContain(MARKER)
+
+    const token = await signedOut.acquire(machineId, 'prod', select, sink, () => {}).catch((e: unknown) => e)
+    expect(token).toBeInstanceOf(RelayConnectError)
+    expect(token).toMatchObject({ message: 'SIGN_IN_UNAVAILABLE' })
+    expect(seen(token)).not.toContain(MARKER)
+    expect(log).toHaveBeenCalledWith('[relay] token failed: AuthSessionError UNAVAILABLE')
+    expect(JSON.stringify([log.mock.calls, warn.mock.calls])).not.toContain(MARKER)
   })
 })
 
