@@ -275,6 +275,46 @@ void main() {
     );
   }
 
+  // The menu bar's Mark all read, moved into the view (#5341): opening the
+  // inbox or reading one row clears only that row.
+  testWidgets('Mark read reads every row, and an empty list offers none', (
+    tester,
+  ) async {
+    final app = createApp(connected: true);
+    addTearDown(app.dispose);
+    app.agentUnread.mark('m', 'a0', AlertKind.failed);
+    app.agentUnread.mark('m', 'a1', AlertKind.done);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: grid.buildAppTheme(brightness: Brightness.dark),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => unawaited(
+                showNotificationInbox(
+                  context,
+                  app: app,
+                  onOpen: (_) async => false,
+                ),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(app.agentUnread.count, 2, reason: 'opening reads nothing');
+    await tester.tap(find.widgetWithText(TextButton, 'Mark read'));
+    await tester.pumpAndSettle();
+    expect(app.agentUnread.count, 0);
+    expect(row('a0'), findsNothing);
+    expect(inbox, findsOneWidget, reason: 'the inbox stays open');
+    expect(find.text('Mark read'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'unavailable rows remain, navigation failure retains unread, and new rows append',
     (tester) async {

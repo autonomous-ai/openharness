@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/shared_tabs.dart';
-import 'package:harness/agent_messages/shared_tabs_model.dart' show memberDeskTabId;
+import 'package:harness/agent_messages/shared_tabs_model.dart'
+    show memberDeskTabId;
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
@@ -130,7 +131,11 @@ Map<String, dynamic> _roster({
 
 /// Shared tab [sharedTabId]'s desk tab on a member's desk (R1), made in [app]
 /// and named [name] there.
-String _memberTab(AppNotifier app, String sharedTabId, {String name = 'theirs'}) {
+String _memberTab(
+  AppNotifier app,
+  String sharedTabId, {
+  String name = 'theirs',
+}) {
   final id = memberDeskTabId(sharedTabId);
   app.openSharedDeskTab(id, 'theirs');
   app.renameSwarm(id, name);
@@ -377,6 +382,30 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  // Window → Notifications… is the Mac's way into the inbox, now that the
+  // Desktop has no menu-bar icon (#5341).
+  testWidgets('Window → Notifications… opens the inbox, and the toolbar '
+      'carries no menu-bar rows', (tester) async {
+    final app = _App();
+    addTearDown(app.dispose);
+    await mount(tester, app, nativeTabs: true);
+    await tester.pumpAndSettle();
+    expect(updates().last.containsKey('statusMenuEntries'), isFalse);
+    expect(updates().last.containsKey('statusMenuWorkingEntries'), isFalse);
+    unawaited(
+      tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'harness/swarm_tabs',
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('notificationInbox'),
+        ),
+        (_) {},
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('notification-inbox')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Tab Activity: the strip button and View row follow the '
       'toggle\'s own condition and the open state', (tester) async {
     // Prose: with Agent Messages the toolbar button and View's row are
@@ -423,9 +452,7 @@ void main() {
   });
 
   testWidgets('with the account\'s Agent Messages switch off, Tab Activity '
-      'is not offered, though the daemon supports it', (
-    tester,
-  ) async {
+      'is not offered, though the daemon supports it', (tester) async {
     // Prose (final review I1): support alone (the daemon and backend answer
     // for Agent Messages) is not the person's choice. Off, the strip button
     // and View's row are not offered; turned on, they are.
@@ -534,7 +561,10 @@ void main() {
           'stopSharingTab': true,
           'moveTabHere': true,
         });
-        expect(rowOf(updates(), shared).containsKey('canInvitePeople'), isFalse);
+        expect(
+          rowOf(updates(), shared).containsKey('canInvitePeople'),
+          isFalse,
+        );
 
         // A tab another account shares with this one: a member's, never Move
         // Here, and no Invite or Stop.
@@ -756,10 +786,7 @@ void main() {
 
       // Shared from the laptop: no Invite People here (final review of 1c,
       // M5), in the palette as in the menus.
-      expect(await offered(), [
-        'Stop Sharing Tab',
-        'Move Tab Here',
-      ]);
+      expect(await offered(), ['Stop Sharing Tab', 'Move Tab Here']);
       app.selectSwarm(member);
       await tester.pumpAndSettle();
       expect(await offered(), ['Leave Tab']);
