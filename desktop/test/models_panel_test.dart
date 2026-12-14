@@ -17,8 +17,8 @@ import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/swarm_catalog.dart';
 import 'package:harness/usage/models_menu_controller.dart';
-import 'package:harness/usage/usage_controller.dart';
-import 'package:harness/usage/usage_source.dart';
+import 'package:harness/usage/remote_usage.dart';
+import 'package:harness/usage/usage_accounts.dart';
 import 'package:harness/usage/usage_window.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 
@@ -26,18 +26,26 @@ import 'support/model_manager.dart';
 import 'support/real_fonts.dart';
 import 'swarm_screen_test.dart' show terminal;
 
-class _Subscription implements UsageSource {
-  @override
-  UsageProvider get provider => UsageProvider.codex;
-  @override
-  Future<ProviderUsage> read() async => ProviderUsage(
-    provider: provider,
-    status: UsageStatus.ok,
-    account: 'aabbccddeeff0011',
-    fetchedAt: DateTime.now(),
-    windows: const [UsageWindow(label: 'Session', usedPercent: 24)],
-  );
-}
+/// One Codex subscription, as this computer's daemon reports it.
+ModelsMenuController _subscription() => ModelsMenuController(
+  machines: () => const ['local'],
+  readMachine: (_) async => MachineUsageRead(
+    MachineUsageOutcome.answered,
+    MachineUsage(
+      machineName: 'This Mac',
+      isLocal: true,
+      readings: [
+        ProviderUsage(
+          provider: UsageProvider.codex,
+          status: UsageStatus.ok,
+          account: 'aabbccddeeff0011',
+          fetchedAt: DateTime.now(),
+          windows: const [UsageWindow(label: 'Session', usedPercent: 24)],
+        ),
+      ],
+    ),
+  ),
+);
 
 class _SubscriptionRows extends ModelsMenuController {
   _SubscriptionRows([
@@ -543,15 +551,10 @@ void main() {
         addTearDown(() => grid.AppTheme.brightness.value = previous);
         final app = ModelManagerTestApp(ModelManagerConnection());
         final controller = ModelManagerController(app, poll: false);
-        final usage = UsageController(
-          sources: [_Subscription()],
-          autoStart: false,
-        );
-        final subscriptions = ModelsMenuController(usage: usage);
+        final subscriptions = _subscription();
         addTearDown(() {
           controller.dispose();
           subscriptions.dispose();
-          usage.dispose();
           app.dispose();
         });
         await subscriptions.refresh();
@@ -724,14 +727,14 @@ void main() {
     app.adoptSessionForTest(session);
     app.renameSwarm(app.activeSwarmId, 'My project');
     final projects = SwarmProjectStore();
-    final usage = UsageController(sources: [_Subscription()], autoStart: false);
-    final subscriptions = ModelsMenuController(usage: usage);
+    final subscriptions = _subscription();
     var appDisposed = false;
     addTearDown(() {
-      subscriptions.dispose();
-      usage.dispose();
       projects.dispose();
-      if (!appDisposed) app.dispose();
+      if (!appDisposed) {
+        subscriptions.dispose();
+        app.dispose();
+      }
     });
     final boundary = GlobalKey();
     await tester.pumpWidget(
@@ -840,6 +843,8 @@ void main() {
     expect(app.activeSwarmId, tab);
     expect(app.panes.map((pane) => pane.id), panes);
     await tester.pumpWidget(const SizedBox());
+    // Opening Models again within the minute left a trailing usage read waiting.
+    subscriptions.dispose();
     app.dispose();
     appDisposed = true;
   });

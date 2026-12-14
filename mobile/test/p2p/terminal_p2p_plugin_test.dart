@@ -181,6 +181,37 @@ void main() {
         b.plugin.dispose();
       });
     });
+
+    test('a retry that comes due in a pocket waits for the way back', () {
+      fakeAsync((async) {
+        final b = bootPlugin(async: async);
+        b.links.last.failNegotiation('peer_failed');
+        flush(async);
+        b.plugin.pause();
+        async.elapse(const Duration(hours: 2));
+        expect(b.links.created, hasLength(1));
+
+        b.plugin.kickRetry();
+        expect(b.links.created, hasLength(2));
+        b.plugin.dispose();
+      });
+    });
+
+    test('a negotiation that fails in a pocket is retried on the way back, '
+        'not before', () {
+      fakeAsync((async) {
+        final b = bootPlugin(async: async);
+        b.plugin.pause();
+        b.links.last.failNegotiation('peer_failed');
+        flush(async);
+        async.elapse(const Duration(minutes: 30));
+        expect(b.links.created, hasLength(1));
+
+        b.plugin.kickRetry();
+        expect(b.links.created, hasLength(2));
+        b.plugin.dispose();
+      });
+    });
   });
 
   group('opening a stream', () {
@@ -647,6 +678,43 @@ void main() {
         // Not twice while that trial is still running.
         b.plugin.kickRetry();
         expect(b.links.created, hasLength(2));
+        b.plugin.dispose();
+      });
+    });
+
+    // Android keeps an app in a pocket running: unpaused, the trials went on there, a full
+    // negotiation each, for terminals nobody was looking at.
+    test('in a pocket no trial is made; back, one at once', () {
+      fakeAsync((async) {
+        final b = onTurn(async);
+        b.plugin.pause();
+        async.elapse(const Duration(seconds: 60));
+        async.elapse(const Duration(minutes: 15));
+        expect(b.links.created, hasLength(1));
+
+        b.plugin.kickRetry();
+        expect(b.links.created, hasLength(2));
+        expect(b.links.last.upgrade, isTrue);
+        b.plugin.dispose();
+      });
+    });
+
+    test('a trial the minute limit holds back on the way back is not lost', () {
+      fakeAsync((async) {
+        final b = onTurn(async);
+        async.elapse(const Duration(seconds: 60));
+        expect(b.links.created, hasLength(2));
+        b.links.last.open(transport: TerminalP2pTransport.relay);
+        flush(async);
+        b.plugin.pause();
+        async.elapse(const Duration(seconds: 10));
+
+        // Under a minute since the last trial: none now, and the next one still comes.
+        b.plugin.kickRetry();
+        expect(b.links.created, hasLength(2));
+        async.elapse(const Duration(seconds: 60));
+        expect(b.links.created, hasLength(3));
+        expect(b.links.last.upgrade, isTrue);
         b.plugin.dispose();
       });
     });

@@ -220,8 +220,11 @@ void main() {
   const ready = AgentBrowser(state: 'ready');
 
   /// A ready browser with its stream open and its screen showing.
-  Future<void> showOpen(WidgetTester tester) async {
-    await show(tester, ready);
+  Future<void> showOpen(
+    WidgetTester tester, {
+    Size size = const Size(480, 600),
+  }) async {
+    await show(tester, ready, size: size);
     app.answer();
     await tester.pump();
     await tester.pump();
@@ -1519,5 +1522,125 @@ void main() {
       }
       expect(app.windows, hasLength(5));
     });
+  });
+
+  group('browserWindowFor', () {
+    const screen = AgentBrowser.defaultScreen;
+
+    test('a panel narrower than 1024 asks for 1024 wide at its shape', () {
+      expect(browserWindowFor((480, 553), screen), (width: 1024, height: 1180));
+    });
+
+    test('a panel 1024 wide or more asks for its own size', () {
+      expect(browserWindowFor((1200, 753), screen), (width: 1200, height: 753));
+    });
+
+    test('the height is capped at the screen', () {
+      expect(browserWindowFor((480, 553), (width: 1366, height: 768)), (
+        width: 1024,
+        height: 768,
+      ));
+    });
+
+    test('a screen narrower than 1024 is the floor', () {
+      expect(browserWindowFor((480, 553), (width: 800, height: 600)), (
+        width: 800,
+        height: 600,
+      ));
+    });
+
+    test('a panel laid out at zero width or height asks for nothing', () {
+      expect(browserWindowFor((0, 553), screen), isNull);
+      expect(browserWindowFor((480, 0), screen), isNull);
+      expect(browserWindowFor((1200, 0), screen), isNull);
+    });
+  });
+
+  /// The browser screen's laid-out size, as the panel rounds it.
+  (int, int) screenArea(WidgetTester tester) {
+    final size = tester.getSize(key('browser-screen'));
+    return (size.width.round(), size.height.round());
+  }
+
+  testWidgets('a panel narrower than 1024 points asks for a 1024-wide window '
+      'at its shape, and the page is told that window', (tester) async {
+    app.windowSets.add(true);
+    await showOpen(tester);
+    await tester.pump();
+    final (width, height) = screenArea(tester);
+    expect(width, lessThan(1024));
+    final window = (1024, (height * 1024 / width).round());
+    expect(app.windows, [window]);
+    expect(views.last.posted.last, {
+      't': 'window',
+      'width': window.$1,
+      'height': window.$2,
+    });
+  });
+
+  testWidgets('a narrow panel asks for no more than its browser\'s screen', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      const AgentBrowser(state: 'ready', screen: (width: 1366, height: 768)),
+    );
+    app.answer();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(screenArea(tester).$1, lessThan(1024));
+    expect(app.windows, [(1024, 768)]);
+  });
+
+  testWidgets('a panel 1024 points wide or more asks for its own size, as '
+      'today', (tester) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await showOpen(tester, size: const Size(1200, 800));
+    await tester.pump();
+    final area = screenArea(tester);
+    expect(area.$1, greaterThanOrEqualTo(1024));
+    expect(app.windows, [area]);
+  });
+
+  testWidgets('a panel resized twice within the settle asks once', (
+    tester,
+  ) async {
+    app.windowSets.addAll([true, true]);
+    await showOpen(tester);
+    await tester.pump();
+    expect(app.windows, hasLength(1));
+    await show(tester, ready, size: const Size(500, 600));
+    await tester.pump(const Duration(milliseconds: 100));
+    await show(tester, ready, size: const Size(520, 600));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(app.windows, hasLength(1));
+    await tester.pump(BrowserPanel.windowSettle);
+    final area = screenArea(tester);
+    final window = browserWindowFor(area, AgentBrowser.defaultScreen)!;
+    expect(app.windows, [app.windows.first, (window.width, window.height)]);
+  });
+
+  testWidgets('a screen area laid out at no height asks nothing, and the next '
+      'size is asked', (tester) async {
+    app.windowSets.addAll([true, true]);
+    await showOpen(tester);
+    expect(app.windows, hasLength(1));
+    final (_, height) = screenArea(tester);
+    await show(tester, ready, size: Size(480, 600.0 - height));
+    expect(screenArea(tester).$2, 0);
+    await tester.pump(BrowserPanel.windowSettle);
+    await tester.pump();
+    expect(app.windows, hasLength(1));
+    await show(tester, ready, size: const Size(520, 600));
+    await tester.pump(BrowserPanel.windowSettle);
+    await tester.pump();
+    final window = browserWindowFor(
+      screenArea(tester),
+      AgentBrowser.defaultScreen,
+    )!;
+    expect(app.windows, [app.windows.first, (window.width, window.height)]);
   });
 }

@@ -1,8 +1,9 @@
 /** Real private SQLite pools and controlled native races. No owner daemon, engine or home. */
+import { execFileSync } from 'node:child_process'
 import { linkSync, mkdirSync, mkdtempSync, opendirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { removeLink } from '../../lib/removePath.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../../testing/largeFileId.js'
 
@@ -14,9 +15,15 @@ const control = vi.hoisted(() => ({
   frozen: new Map<string, import('node:fs').Stats | import('node:fs').BigIntStats | undefined>(),
   /** A listed path's every stat answers this file id, as NTFS gives one above 2^53 (#5007). */
   ids: new Map<string, bigint>(),
+  /** A listed path's every stat answers this size, so a store past the ceiling needs no such file (NTFS allocates one). */
+  sizes: new Map<string, bigint>(),
   result: undefined as undefined | import('../../lib/sqliteRead.js').SqliteReadResult,
   now: undefined as number | undefined,
   queries: [] as Array<{ path: string; options: import('../../lib/sqliteRead.js').SqliteReadOptions }>,
+  /** Every statement read, the pool's own probes included. */
+  statements: [] as string[],
+  /** Lets the sqlite3 CLI run, for the test that reads without node:sqlite. */
+  cli: false,
   processes: [] as import('../../lib/processTable.js').ProcessRow[],
 }))
 vi.mock('../../lib/processTable.js', async original => ({ ...await original<object>(), processRows: async () => control.processes }))
@@ -27,14 +34,22 @@ vi.mock('../../lib/processEvidence.js', async () => {
 })
 vi.mock('../../lib/deleteAgentFallback.js', () => ({ checkPidRuntime: vi.fn(), terminateDeletedAgent: vi.fn(async () => 'gone') }))
 vi.mock('../../core/engines/cursorTasks.js', () => ({ removePendingCursorTasks: vi.fn(async () => {}) }))
-vi.mock('node:child_process', async original => ({ ...await original<object>(),
-  execFile: (command: string, args: string[], _options: unknown, done: (error: null, value: string) => void) => {
-    if (command !== 'ps' || JSON.stringify(args) !== JSON.stringify(['-p', String(process.pid), '-o', 'lstart='])) {
-      throw new Error('Native identity tests must not launch a host binary')
-    }
-    queueMicrotask(() => done(null, 'fixture-start'))
-  },
-}))
+vi.mock('node:child_process', async original => {
+  const actual = await original<typeof import('node:child_process')>()
+  return { ...actual,
+    execFile: (command: string, args: string[], options: import('node:child_process').ExecFileOptions, done: (error: Error | null, value: unknown) => void) => {
+      // The sqlite3 CLI is the reader itself on a Node without node:sqlite: only the test that reads through it.
+      if (command === 'sqlite3' && control.cli) {
+        actual.execFile(command, args, options, (error, stdout, stderr) => done(error, { stdout, stderr }))
+        return
+      }
+      if (command !== 'ps' || JSON.stringify(args) !== JSON.stringify(['-p', String(process.pid), '-o', 'lstart='])) {
+        throw new Error('Native identity tests must not launch a host binary')
+      }
+      queueMicrotask(() => done(null, 'fixture-start'))
+    },
+  }
+})
 vi.mock('../inProcess.js', () => ({ loadEngine: () => { throw new Error('Session control must remain eager') } }))
 vi.mock('node:perf_hooks', async original => {
   const actual = await original<typeof import('node:perf_hooks')>()
@@ -47,13 +62,13 @@ vi.mock('node:fs/promises', async original => {
       const path = String(args[0])
       const code = control.failures.get(`lstat:${path}`)
       if (code) throw Object.assign(new Error('controlled file inspection failure'), { code })
-      return withId(path, await fs.lstat(...args))
+      return withStat(path, await fs.lstat(...args))
     },
     stat: async (...args: Parameters<typeof fs.stat>) => {
       const path = String(args[0])
       const code = control.failures.get(`stat:${path}`)
       if (code) throw Object.assign(new Error('controlled inspection failure'), { code })
-      const answer = control.frozen.get(path) ?? withId(path, await fs.stat(...args))
+      const answer = control.frozen.get(path) ?? withStat(path, await fs.stat(...args))
       if (control.frozen.has(path)) control.frozen.set(path, answer)
       control.afterStat?.(path)
       return answer
@@ -71,14 +86,17 @@ vi.mock('node:fs', async original => {
     const path = String(args[0])
     const code = control.failures.get(`${name}:${path}`)
     if (code) throw Object.assign(new Error('controlled verification failure'), { code })
-    return control.frozen.get(path) ?? withId(path, fs[name](...args))
+    return control.frozen.get(path) ?? withStat(path, fs[name](...args))
   }
   return { ...fs, statSync: guarded('statSync'), lstatSync: guarded('lstatSync'), opendirSync: vi.fn(fs.opendirSync) }
 })
 vi.mock('../../lib/sqliteRead.js', async original => {
   const sqlite = await original<typeof import('../../lib/sqliteRead.js')>()
   return { ...sqlite, sqliteReadAll: async (...args: Parameters<typeof sqlite.sqliteReadAll>) => {
-    if (args[1].includes('sqlite_schema') || args[1].includes('pragma_table_xinfo')) return sqlite.sqliteReadAll(...args)
+    control.statements.push(args[1])
+    if (args[1].includes('sqlite_schema') || args[1].includes('pragma_table_xinfo') || args[1].includes('AS walked')) {
+      return sqlite.sqliteReadAll(...args)
+    }
     control.queries.push({ path: args[0], options: args[3] ?? {} })
     const answer = control.result ?? await sqlite.sqliteReadAll(...args)
     await control.afterQuery?.(args[0])
@@ -86,10 +104,13 @@ vi.mock('../../lib/sqliteRead.js', async original => {
   } }
 })
 
-/** [info], with the file id the test lists for [path]. */
-function withId<T extends import('node:fs').Stats | import('node:fs').BigIntStats | undefined>(path: string, info: T): T {
-  const ino = control.ids.get(path)
-  return ino === undefined || !info ? info : withIno(info, ino)
+/** [info], with the file id and size the test lists for [path]. */
+function withStat<T extends import('node:fs').Stats | import('node:fs').BigIntStats | undefined>(path: string, info: T): T {
+  if (!info) return info
+  const ino = control.ids.get(path), size = control.sizes.get(path)
+  const listed = ino === undefined ? info : withIno(info, ino)
+  return size === undefined ? listed
+    : Object.setPrototypeOf({ ...listed, size: typeof info.size === 'bigint' ? size : Number(size) }, Object.getPrototypeOf(info))
 }
 
 let root: string, home: string
@@ -101,7 +122,10 @@ let Database: {
   new(path: string): { exec(sql: string): void; prepare(sql: string): { run(...args: unknown[]): void }; close(): void }
 }
 const id = '20261009_120000_aaaa', other = '20261009_120001_bbbb'
-const query = { sql: 'SELECT id FROM sessions WHERE cwd = ? LIMIT 2', params: ['/fixture/work'], maxRows: 2, maxBuffer: 4096, columns: ['id', 'cwd'] }
+const MIB = 1024 * 1024
+/** The bytes store() writes besides started_at, which is REAL and left out of the walk. */
+const fixed = id.length + 'cli'.length + '/fixture/work'.length
+const query ={ sql: 'SELECT id FROM sessions WHERE cwd = ? LIMIT 2', params: ['/fixture/work'], maxRows: 2, maxBuffer: 4096, columns: ['id', 'cwd'] }
 function store(dir: string, ids: string[] = [id]): string {
   mkdirSync(dir, { recursive: true })
   const path = join(dir, 'state.db')
@@ -142,8 +166,8 @@ afterEach(async () => {
   await fixtureRegistry?.flush({ exiting: true })
   ;(await import('../../lib/sqliteBuiltin.js')).closeSqliteHandles()
   control.failures.clear(); control.afterQuery = undefined; control.afterStat = undefined; control.frozen.clear()
-  control.ids.clear()
-  control.result = undefined; control.now = undefined; control.queries = []
+  control.ids.clear(); control.sizes.clear()
+  control.result = undefined; control.now = undefined; control.queries = []; control.statements = []; control.cli = false
   control.processes = []
   vi.clearAllMocks()
   vi.restoreAllMocks(); vi.unstubAllEnvs()
@@ -380,7 +404,44 @@ it('shares one deadline across stores and passes the remaining budget to SQLite'
   control.afterQuery = () => { control.now = 2_001 }
   await expect(find()).rejects.toThrow('deadline')
   expect(control.queries).toHaveLength(1)
-  expect(control.queries[0].options).toEqual({ busyTimeoutMs: 250, timeoutMs: 2000, maxBuffer: 40 * 1024 * 1024 })
+  expect(control.queries[0].options).toEqual({ busyTimeoutMs: 250, timeoutMs: 2000, maxBuffer: 40 * 1024 * 1024, maxValueBytes: 40 * 1024 * 1024 })
+})
+
+it('holds a value its query loads past the read\'s reply cap, without loading it', async () => {
+  update(store(home), "ALTER TABLE sessions ADD COLUMN notes TEXT; UPDATE sessions SET notes = printf('%.*c', 16384, 'x')")
+  // query.maxBuffer is 4,096: the value limit refuses the 16 KiB value rather than loading it (#5291).
+  await expect(pool(declared, home, { ...query, sql: 'SELECT id, notes FROM sessions WHERE cwd = ? LIMIT 2' }))
+    .rejects.toThrow('a native store query is unavailable')
+})
+
+it('holds a large value in a column the store declares REAL, which octet_length cannot skip', async () => {
+  // A REAL column's affinity step loads the value before octet_length sees it, so no guard skips it; only the value
+  // limit bounds it (Review Focus 5, #5291).
+  update(store(home), "UPDATE sessions SET started_at = printf('%.*c', 16384, 'x')")
+  await expect(pool(declared, home, { ...query,
+    sql: 'SELECT id, CASE WHEN octet_length(started_at) <= 64 THEN started_at END AS started_at FROM sessions WHERE cwd = ? LIMIT 2' }))
+    .rejects.toThrow('a native store query is unavailable')
+})
+
+it('holds a working directory past its guard as invalid discovery evidence, and one past the scan\'s value limit before the scan', async () => {
+  // One byte past the 4,096-byte guard: the guard reads it as NULL (#5291).
+  const path = store(home)
+  update(path, "UPDATE sessions SET cwd = printf('%.*c', 4097, 'x')")
+  await expect(find()).rejects.toThrow('invalid discovery evidence')
+  // 40 MiB + 1 byte, past the scan's 40 MiB reply cap: the 32 MiB walk budget refuses it before the scan loads it.
+  update(path, "UPDATE sessions SET cwd = printf('%.*c', 41943041, 'x')")
+  control.queries = []
+  await expect(find()).rejects.toThrow('the native session scan exceeds the 32 MiB read limit')
+  expect(control.queries).toEqual([])
+})
+
+it('holds a sessions schema past 16,384 bytes as unavailable, without loading it', async () => {
+  mkdirSync(home, { recursive: true })
+  // A CREATE of about 34 KB, past the probe's 20,000-byte value limit: the guard reads it as NULL instead (#5291).
+  update(join(home, 'state.db'), `CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, cwd TEXT, started_at REAL, ${
+    Array.from({ length: 1000 }, (_, n) => `column_with_a_long_name_${n} TEXT`).join(', ')})`)
+  await expect(find()).rejects.toThrow('the native session table schema is unavailable')
+  expect(control.queries).toEqual([])
 })
 
 it('holds a failed final inspection even after a successful SQL query', async () => {
@@ -389,18 +450,81 @@ it('holds a failed final inspection even after a successful SQL query', async ()
   await held(find())
 })
 
-it.each(['main', 'wal', 'journal', 'aggregate'])('bounds %s database bytes before SQLite executes a query', async kind => {
+it('reads a pool past 64 MiB whose history is in another table', async () => {
+  const path = store(home)
+  update(path, `CREATE TABLE messages (body BLOB);
+    WITH RECURSIVE rows(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM rows WHERE n<65) INSERT INTO messages SELECT zeroblob(1048576) FROM rows`)
+  expect(await find()).toEqual({ sessionId: id, hermesHome: home })
+  expect(await read()).toHaveLength(1)
+})
+
+// Written out, not imported: a change to the ceiling fails here first (#5291).
+const POOL_LIMIT = 512n * 1024n * 1024n
+
+it.each(['main', 'aggregate'])('bounds the pool\'s %s bytes before SQLite executes a query', async kind => {
+  const path = store(home)
+  if (kind === 'main') control.sizes.set(path, POOL_LIMIT + 1n)
+  else {
+    control.sizes.set(path, POOL_LIMIT / 2n)
+    control.sizes.set(store(join(home, 'profiles', 'second'), []), POOL_LIMIT / 2n + 1n)
+  }
+  await expect(find()).rejects.toThrow('the native store pool exceeds the 512 MiB read limit')
+  expect(control.queries).toEqual([])
+})
+
+it.each(['wal', 'journal', 'aggregate'])('bounds %s journal bytes before SQLite executes a query', async kind => {
   const path = store(home)
   if (kind === 'aggregate') {
-    truncateSync(path, 33 * 1024 * 1024)
-    truncateSync(store(join(home, 'profiles', 'second'), []), 33 * 1024 * 1024)
+    for (const target of [path, store(join(home, 'profiles', 'second'), [])]) {
+      writeFileSync(`${target}-wal`, '')
+      truncateSync(`${target}-wal`, 33 * 1024 * 1024)
+    }
   } else {
-    const target = kind === 'main' ? path : `${path}-${kind}`
-    if (target !== path) writeFileSync(target, '')
-    truncateSync(target, 65 * 1024 * 1024)
+    writeFileSync(`${path}-${kind}`, '')
+    truncateSync(`${path}-${kind}`, 65 * 1024 * 1024)
   }
-  await expect(find()).rejects.toThrow('64 MiB read limit')
+  await expect(find()).rejects.toThrow('the native store journals exceed the 64 MiB read limit')
   expect(control.queries).toEqual([])
+})
+
+it.each(['TEXT', 'FLOATING POINT'])('refuses a scan whose session rows pass the 32 MiB walk budget, before the scan runs (%s)', async type => {
+  // Hermes's schema 17 stores system_prompt before cwd, so the repair scan walks every prompt (#5291). FLOATING POINT
+  // names FLOA but has INTEGER affinity (its INT wins, sqlite.org/datatype3.html §3.1): counted, never left out as REAL.
+  const path = store(home)
+  update(path, `ALTER TABLE sessions ADD COLUMN system_prompt ${type}; UPDATE sessions SET system_prompt = zeroblob(${32 * MIB - fixed})`)
+  expect(await find()).toEqual({ sessionId: id, hermesHome: home })
+  // One stored byte more, in a row of its own: rewriting the prompt's row would double the store to 64 MiB.
+  update(path, "INSERT INTO sessions (id) VALUES ('x')")
+  control.queries = []
+  await expect(find()).rejects.toThrow('the native session scan exceeds the 32 MiB read limit')
+  expect(control.queries).toEqual([])
+})
+
+it('sums the walk across the pool\'s stores and never scans the store that passes it', async () => {
+  // One lookup reads its stores one after another, so the budget is the lookup's, not each store's (#5291).
+  const prompt = `ALTER TABLE sessions ADD COLUMN system_prompt TEXT; UPDATE sessions SET system_prompt = zeroblob(${16 * MIB})`
+  update(store(home), prompt)
+  update(store(join(home, 'profiles', 'second'), [other]), prompt)
+  await expect(find()).rejects.toThrow('the native session scan exceeds the 32 MiB read limit')
+  expect(control.queries.map(q => q.path)).toEqual([join(home, 'state.db')])
+})
+
+it.each(['REAL', 'FLOAT', 'DOUBLE PRECISION', 'floa'])('leaves a %s column out of the walk, which octet_length would load, and counts a quoted name', async type => {
+  // Counted, the REAL column's 128 KiB value would be loaded past the walk read's value limit. The TEXT one is counted
+  // from its header alone; its name, unquoted or with its quote not doubled, would not parse (Review Focus 6, #5291).
+  update(store(home), `ALTER TABLE sessions ADD COLUMN "odd ""real" ${type}; ALTER TABLE sessions ADD COLUMN "odd ""text" TEXT;
+    UPDATE sessions SET "odd ""real" = printf('%.*c', 131072, 'x'), "odd ""text" = printf('%.*c', 131072, 'x')`)
+  expect(await read()).toHaveLength(1)
+})
+
+it('reads the walk of a store with 64 KiB pages', async () => {
+  // SQLite checks a value kept on its row's own page against the value limit even when octet_length skips it, so the
+  // walk read's limit covers a whole 64 KiB page (#5291).
+  mkdirSync(home)
+  update(join(home, 'state.db'), `PRAGMA page_size = 65536;
+    CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, system_prompt TEXT, cwd TEXT, started_at REAL);
+    INSERT INTO sessions VALUES ('${id}', 'cli', printf('%.*c', 40000, 'p'), '/fixture/work', 1791547200)`)
+  expect(await find()).toEqual({ sessionId: id, hermesHome: home })
 })
 
 it('refuses an oversized unindexed sessions table after a bounded prefix without sorting it', async () => {
@@ -421,12 +545,38 @@ it.each(['view', 'virtual', 'generated'])('holds a %s sessions schema before run
   expect(control.queries).toEqual([])
 })
 
+// Skipped where there is no sqlite3 CLI (Windows), as sqlitePage's CLI case is. A CLI older than 3.43 has no
+// octet_length, so a statement naming it fails every Hermes read there and the sessions hold (#5291).
+const hasSqlite3 = (() => { try { execFileSync('sqlite3', ['-version'], { stdio: 'ignore' }); return true } catch { return false } })()
+;(hasSqlite3 ? it : it.skip)('reads the repair scan, the hook\'s source and its pane through the sqlite3 CLI with no octet_length', async () => {
+  const path = store(home)
+  update(path, `ALTER TABLE sessions ADD COLUMN created_source TEXT; ALTER TABLE sessions ADD COLUMN system_prompt TEXT;
+    UPDATE sessions SET system_prompt = 'p'; CREATE TABLE state_meta (key TEXT PRIMARY KEY, value TEXT);
+    INSERT INTO state_meta VALUES ('gateway.local_policy.v1:${id}', json_object('policy', json_object('client_env_json', '{"TMUX_PANE":"%1"}')))`)
+  const { overrideBuiltinSqlite } = await import('../../lib/sqliteBuiltin.js')
+  overrideBuiltinSqlite(null)
+  onTestFinished(() => overrideBuiltinSqlite(undefined))
+  control.cli = true
+  const { HERMES_SESSION_PANE, HERMES_SOURCE } = await import('../hermes/contract.js')
+  const { storeSourceQuery } = await import('./storeSource.js')
+  const { utf8Bytes } = await import('../../lib/sqlitePage.js')
+  expect(await find()).toEqual({ sessionId: id, hermesHome: home })
+  const [hook] = await pool(declared, home, { sql: columns => storeSourceQuery(HERMES_SOURCE, columns), params: [id], maxRows: 1,
+    maxBuffer: HERMES_SOURCE.maxBuffer, columns: ['id', 'source'], pointKey: 'id' })
+  expect(hook.row).toEqual({ source: 'cli', created_source: '' })
+  const [pane] = await pool(declared, home, { sql: () => HERMES_SESSION_PANE.query(utf8Bytes), params: [HERMES_SESSION_PANE.key(id), id], maxRows: 1,
+    maxBuffer: HERMES_SESSION_PANE.maxBuffer, columns: ['id'], pointKey: 'id' })
+  expect(pane.row).toEqual({ id, client_env: '{"TMUX_PANE":"%1"}' })
+  expect(control.statements.filter(sql => sql.includes('octet_length'))).toEqual([])
+})
+
 it('requires an indexed point key for hook source lookups', async () => {
   mkdirSync(home)
   const db = new Database(join(home, 'state.db'))
   db.exec('CREATE TABLE sessions (id TEXT, source TEXT)'); db.close()
   const { HERMES_SOURCE } = await import('../hermes/contract.js')
-  await held(pool(declared, home, { sql: HERMES_SOURCE.query, params: [id], maxRows: 1, maxBuffer: 4096,
+  const { storeSourceQuery } = await import('./storeSource.js')
+  await held(pool(declared, home, { sql: columns => storeSourceQuery(HERMES_SOURCE, columns), params: [id], maxRows: 1, maxBuffer: 4096,
     columns: ['id', 'source'], pointKey: 'id' }))
   expect(control.queries).toEqual([])
 })

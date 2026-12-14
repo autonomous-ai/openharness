@@ -1172,6 +1172,38 @@ describe('TerminalStreamManager', () => {
     })
   })
 
+  // A watcher holds a lease like any stream: silent, it is closed with the rest; its client's beat keeps
+  // it. So the clients beat for the streams they watch, and the lease needs no rule of its own (#5317).
+  it('keeps a watcher its client beats for, and closes it once the beats stop', async () => {
+    await manager.handleFrame('web-1', 'terminal_open', {
+      requestId: 'open-1', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30,
+    })
+    await manager.handleFrame('phone-1', 'terminal_open', {
+      requestId: 'open-2', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30, takeover: false,
+    })
+    const ready = (connId: string) => sent.find((frame) => frame.connId === connId && frame.type === 'terminal_ready')
+    expect(ready('phone-1')?.payload.readOnly).toBe(true)
+    const beat = async (connId: string) => {
+      await manager.handleFrame(connId, 'terminal_alive', { streamId: ready(connId)?.payload.streamId })
+    }
+    const closedByLease = (connId: string) => sent.some((frame) => frame.connId === connId
+      && frame.type === 'terminal_closed' && frame.payload.reason === 'heartbeat timeout')
+
+    for (let second = 5; second <= 60; second += 5) {
+      await vi.advanceTimersByTimeAsync(5_000)
+      await beat('web-1')
+      await beat('phone-1')
+    }
+    expect(closedByLease('phone-1')).toBe(false)
+
+    for (let second = 5; second <= 30; second += 5) {
+      await vi.advanceTimersByTimeAsync(5_000)
+      await beat('web-1')
+    }
+    expect(closedByLease('phone-1')).toBe(true)
+    expect(closedByLease('web-1')).toBe(false)
+  })
+
   // The phone opens politely (`takeover: false`) and watches a terminal the desktop is driving. Its
   // banner says WHO has it — the desktop names a taker the same way — so the ready carries the
   // holder's own introduction, and nothing when the holder never gave one.

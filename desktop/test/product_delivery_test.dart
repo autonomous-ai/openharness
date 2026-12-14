@@ -147,7 +147,10 @@ void main() {
     status = 200;
     clock = clock.add(const Duration(minutes: 30));
     await usage.flush();
-    expect(jsonEncode(attempts.last), first);
+    // One batch: the same receipt again, then the new work.
+    expect(jsonEncode(attempts[1]), first);
+    expect(attempts, hasLength(3));
+    expect(attempts[2]['id'], isNot(attempts[0]['id']));
     await usage.flush();
     expect(totals()['ui_desktop_viewer_load_ok'], 1);
     expect(totals()['ui_desktop_connect_user_ok'], 1);
@@ -167,8 +170,9 @@ void main() {
     expect(attempts, hasLength(1));
     clock = clock.add(const Duration(seconds: 1));
     await usage.flush();
-    expect(attempts, hasLength(2));
-    expect(attempts.last['id'], first);
+    // The held report, then the refusal's own counters, in one batch.
+    expect(attempts, hasLength(3));
+    expect(attempts[1]['id'], first);
     expect(totals()['ui_desktop_viewer_load_ok'], 1);
   });
 

@@ -348,15 +348,26 @@ void main() {
 
         expect(s.watching, isTrue);
         expect(s.heldBy?.name, 'Studio');
-        expect(
-          s.takeover,
-          isTrue,
-          reason: 'nothing was won, so nothing is spent',
-        );
         expect(s.acceptsInput, isFalse);
         expect(wire.binaries, isEmpty);
       },
     );
+
+    // The open the claim rode has been answered, read only or not. Left up, the next forced open
+    // with nobody behind it (Start with files) took the terminal on a press long spent.
+    test('a takeover answered read only is spent too', () async {
+      final s = session();
+      await s.open();
+      await ready(
+        s,
+        readOnly: true,
+        heldBy: {'kind': 'desktop', 'name': 'Studio'},
+      );
+
+      expect(s.takeover, isFalse);
+      await s.reopen(force: true);
+      expect(wire.last('terminal_open')['takeover'], isFalse);
+    });
 
     test(
       'a second answer to the same open leaves one heartbeat, and none after',
@@ -444,6 +455,28 @@ void main() {
 
       expect(s.status, TerminalSessionStatus.opening);
     });
+
+    // A watched stream's beat asks the same (#5317): the daemon no longer has it, and it is opened
+    // again as it was — politely, a watcher still, never taking the terminal off its holder.
+    test(
+      'a watched stream the daemon no longer has is reopened politely',
+      () async {
+        final s = session(takeover: false);
+        final opening = s.open();
+        final streamId = await ready(s, readOnly: true);
+        await opening;
+        await s.handleBinary(_keyframe(streamId));
+        expect(s.watching, isTrue);
+
+        await s.handleFrame('terminal_error', {
+          'streamId': streamId,
+          'code': 'TERMINAL_STREAM_NOT_FOUND',
+        });
+        await until(() => wire.of('terminal_open').length == 2);
+
+        expect(wire.last('terminal_open')['takeover'], isFalse);
+      },
+    );
 
     test('a missing-stream report about another stream is ignored', () async {
       final s = session();
@@ -556,6 +589,82 @@ void main() {
         expect(wire.of('terminal_alive'), hasLength(12));
         expect(wire.of('terminal_resync'), isEmpty);
         expect(s.acceptsInput, isTrue);
+        s.dispose();
+      });
+    });
+
+    // The daemon closes a stream that sends no beat for 30 s, a watcher's too (`expireLeases`,
+    // cli `terminalStreamManager.ts`): a watched terminal beats like any other, or it goes after
+    // half a minute with the app in front (#5317).
+    test(
+      'a terminal only watched beats, so the daemon keeps it past a minute',
+      () {
+        fakeAsync((async) {
+          final s = session(disposeAtEnd: false);
+          final streamId = liveOn(async, s, readOnly: true);
+
+          async.elapse(const Duration(seconds: 60));
+
+          expect(s.watching, isTrue);
+          expect(wire.of('terminal_alive'), hasLength(12));
+          expect(wire.last('terminal_alive'), {
+            'streamId': streamId,
+            'reportMissing': true,
+          });
+          s.dispose();
+        });
+      },
+    );
+
+    // Android keeps an app in a pocket running, and the beat went on there: a terminal nobody
+    // looked at kept its lease, a send every five seconds for as long as the phone stayed away. A
+    // watched one beats as a driven one does (#5319), so it rests in a pocket the same way.
+    for (final (kind, readOnly) in [('driven', false), ('watched', true)]) {
+      test('a pocket sends no beat; back, one at once, then each 5s '
+          '($kind)', () {
+        fakeAsync((async) {
+          final s = session(disposeAtEnd: false);
+          liveOn(async, s, readOnly: readOnly);
+          expect(s.watching, readOnly);
+
+          s.pocket();
+          async.elapse(const Duration(seconds: 60));
+          expect(wire.of('terminal_alive'), isEmpty);
+
+          s.backFromPocket();
+          async.flushMicrotasks();
+          expect(wire.of('terminal_alive'), hasLength(1));
+          async.elapse(const Duration(seconds: 10));
+          expect(wire.of('terminal_alive'), hasLength(3));
+          s.dispose();
+        });
+      });
+    }
+
+    test('an answer in a pocket arms no beat until the way back', () {
+      fakeAsync((async) {
+        final s = session(disposeAtEnd: false);
+        s.open();
+        async.flushMicrotasks();
+        s.pocket();
+        final streamId = _streamId();
+        s.handleFrame('terminal_ready', {
+          'requestId': wire.last('terminal_open')['requestId'],
+          'agentId': 'a',
+          'protocolVersion': TerminalSession.protocolVersion,
+          'streamId': streamId,
+        });
+        s.handleBinary(_keyframe(streamId));
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(seconds: 30));
+        expect(wire.of('terminal_alive'), isEmpty);
+
+        s.backFromPocket();
+        async.flushMicrotasks();
+        expect(wire.of('terminal_alive'), hasLength(1));
+        async.elapse(const Duration(seconds: 5));
+        expect(wire.of('terminal_alive'), hasLength(2));
         s.dispose();
       });
     });

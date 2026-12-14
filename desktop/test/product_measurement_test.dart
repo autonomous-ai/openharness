@@ -344,8 +344,9 @@ void main() {
       await usage.flush();
       expect(jsonEncode(reports.last), first);
       fail = false;
+      final resent = reports.length;
       await usage.flush();
-      expect(jsonEncode(reports.last), first);
+      expect(jsonEncode(reports[resent]), first);
       await usage.flush();
       await usage.flush();
       for (final r in reports) {

@@ -143,6 +143,7 @@ import '../ws/ws_pool.dart';
 import 'pane_preset.dart';
 import 'pane_arrangement.dart';
 import 'pane_list.dart';
+import 'pane_list_widths.dart';
 import 'pending_question.dart';
 import 'search_when.dart';
 import 'session_content_search.dart';
@@ -153,7 +154,6 @@ import 'workspace_status.dart' show workspaceTabNames;
 import '../shared/theme/appearance_prefs_store.dart';
 import '../usage/models_menu_controller.dart';
 import '../usage/remote_usage.dart';
-import '../usage/usage_accounts.dart';
 import '../orchestrator/orchestrator_controller.dart';
 import '../notify/agent_alerts.dart';
 import '../notify/alert_sounds.dart';
@@ -329,6 +329,10 @@ class _AgentChange {
   /// the switch.
   bool handoffPrepared = false;
   String? handoff;
+
+  /// The source's List width, read before its stop drops it with the agent;
+  /// the new agent takes it once the switch is done.
+  double? listWidth;
 
   /// The handoff ran and left the new agent without a first prompt: say so once the switch is done.
   bool handoffEmpty = false;
@@ -1074,7 +1078,11 @@ class AppNotifier extends ChangeNotifier {
         state == null ||
         state == AppLifecycleState.resumed ||
         state == AppLifecycleState.inactive;
-    if (wasInSight && !inSight.value) _pauseBackgroundRereads();
+    if (wasInSight && !inSight.value) {
+      _pauseBackgroundRereads();
+      // The waiting product batch goes now: a hidden app may be quit or killed before its 15 minutes.
+      unawaited(productMeasurement.flush());
+    }
     if (!wasInSight && inSight.value) _resumeBackgroundRereads();
     // Every transition, not only the three the listener has callbacks for: hidden -> inactive fires
     // onShow, and a window shown again without focus must not keep telling the daemon it shows nothing.
@@ -1211,7 +1219,7 @@ class AppNotifier extends ChangeNotifier {
   // Safety-net reconciliation for a connected machine's agent list, on top of the push events
   // (agent_synced/agent_created/agent_renamed/agent_deleted) that normally keep it live — catches the
   // rare case a push event was dropped. Runs silently: see _syncAgentsIfChanged.
-  final Map<String, Timer> _agentSyncTimers = {};
+  final Map<String, _Reread> _agentSyncs = {};
 
   /// Machines with a harness the daemon holds back ([_watchHeldLaunches]).
   final Map<String, Timer> _heldSyncTimers = {};
@@ -1229,7 +1237,10 @@ class AppNotifier extends ChangeNotifier {
   // Backend REST can fail while the daemon and its WebSocket remain ready. Recover that list
   // independently, with capped backoff and the same in-flight request as a manual retry.
   Timer? _machineRecoveryTimer;
-  Timer? _sharingDiscoveryTimer;
+
+  /// The backend tick ([machineListSafetyNetInterval]): null while signed out.
+  _Reread? _backendTick;
+
   // A `machines_changed` push waiting for its copies from the other machines ([machinesPushCollapse]).
   Timer? _machinesPushTimer;
   // A viewer with no machine socket open hears no push at all — a machine that joins the account is
@@ -1614,9 +1625,9 @@ class AppNotifier extends ChangeNotifier {
 
   late final experimentalFeatures =
       ExperimentalFeaturesStore(
-          pollInterval: kUnderTest
-              ? Duration.zero
-              : ExperimentalFeaturesStore.safetyNet,
+          retryDelays: kUnderTest
+              ? const []
+              : ExperimentalFeaturesStore.failureRetries,
           seen: inSight,
         )
         ..onTurned = _experimentTurned
@@ -4130,7 +4141,7 @@ class AppNotifier extends ChangeNotifier {
   int _paneResizeRequest = 0;
   int get paneResizeRequest => _paneResizeRequest;
   void beginPaneResize() {
-    // List draws one pane on the right: no divider to drag (#5144).
+    // List's one divider is dragged; this command stays off there (#5308).
     if (panes.length < 2 || zoomedPaneId != null || paneListShown) return;
     _paneResizeRequest++;
     notifyListeners();
@@ -4614,15 +4625,21 @@ class AppNotifier extends ChangeNotifier {
   /// At most one forced redial of a machine's link in this long (see [_forceRedial]).
   static const forcedRedialWindow = Duration(seconds: 30);
   static const localDaemonReconnectDelay = Duration(seconds: 1);
-  static const agentSyncInterval = Duration(seconds: 60);
 
-  /// How often the machine list is re-read with nothing having asked for it.
-  /// The list is PUSHED (`machines_changed`, backend → daemon → this window);
-  /// this only catches a push that was missed. Minutes, never seconds: a re-read
-  /// is two authenticated backend requests (`/api/machines` +
-  /// `/api/harness-shares`) from every open app, and at 15s that — not people —
-  /// was most of the backend's traffic.
-  static const machineListSafetyNetInterval = Duration(minutes: 5);
+  /// How often each connected machine's agent list is read with nothing having asked for it.
+  /// The daemon PUSHES every agent change (`agent_created`, `agent_renamed`, `agent_deleted`,
+  /// `agent_synced`) and a reconnect reads the list once, so this only catches a missed push.
+  /// 5 minutes, not 1, since #5298: an idle window asked once a minute per machine for nothing.
+  static const agentSyncInterval = Duration(minutes: 5);
+
+  /// How often the backend is read with nothing having asked for it: the desk, the machine list
+  /// (with the shares when they are due) and the experimental settings. Each is PUSHED
+  /// (`machines_changed` and `desk_changed`, backend → daemon → this window); this tick only
+  /// catches a push that was missed. Minutes, never seconds: each is an authenticated backend
+  /// request from every open app, and at 15s the machine list alone — not people — was most of
+  /// the backend's traffic. 15 minutes, not 5, since #5298: an idle window asked on the old tick
+  /// for nothing new.
+  static const machineListSafetyNetInterval = Duration(minutes: 15);
 
   /// How long a `machines_changed` push waits for the same push from the other machines. The backend
   /// tells every daemon socket of the account, and each relays it, so it reaches a window once per
@@ -4633,7 +4650,7 @@ class AppNotifier extends ChangeNotifier {
   /// (`machines_changed`, `device_keys_changed`) reaches a browser over the web socket of a machine
   /// it is connected to; with none connected — the person signed in on the web first and is now
   /// running `harness login` on their computer — nothing tells it that computer has joined, and the
-  /// safety net above would leave the person staring at an empty list for five minutes. Only while
+  /// safety net above would leave the person staring at an empty list for 15 minutes. Only while
   /// it is deaf, so the traffic note above holds for every window that has a machine.
   ///
   /// Every 20 s, except under the browser's connect page and asleep band: there it backs off, soon
@@ -5175,7 +5192,15 @@ class AppNotifier extends ChangeNotifier {
     // not only the local one — a successful select IS the machine being reachable again, and
     // this is what lets a pending agent (captured below on disconnect) reattach automatically
     // instead of leaving the user stuck on the empty "select a machine" placeholder.
-    unawaited(_applyNodeStatus(machine, true, why: 'socket connected'));
+    unawaited(
+      _applyNodeStatus(
+        machine,
+        true,
+        why: 'socket connected',
+        // Read once, below, with every connect.
+        readUsage: false,
+      ),
+    );
     unawaited(_loadMachineData(machine, force: true));
     // An install this socket was carrying when it dropped went on without it
     // (the daemon never heard the socket go); its outcome is in the list, so
@@ -5184,6 +5209,8 @@ class AppNotifier extends ChangeNotifier {
       unawaited(probeDsh(machineId, force: true));
     }
     _startAgentSyncTimer(machineId);
+    // Its figure may have moved while it was away.
+    _modelsMenu?.machineConnected(machineId);
   }
 
   @visibleForTesting
@@ -7532,8 +7559,8 @@ class AppNotifier extends ChangeNotifier {
     _stopAllAgentSyncTimers();
     _daemonSupervisionTimer?.cancel();
     _daemonSupervisionTimer = null;
-    _sharingDiscoveryTimer?.cancel();
-    _sharingDiscoveryTimer = null;
+    _backendTick?.pause();
+    _backendTick = null;
     _machinesPushTimer?.cancel();
     _machinesPushTimer = null;
     _deafMachineListWatch.stop();
@@ -9321,6 +9348,13 @@ class AppNotifier extends ChangeNotifier {
     } else if (nextStatus == ConnectionStatus.reconnecting ||
         nextStatus == ConnectionStatus.disconnected) {
       _stopAgentSyncTimer(machineId);
+      // Offline (closed, or parked: the relay said `MACHINE_OFFLINE`), its usage row goes. Only
+      // reconnecting, it keeps its row: `usageMachineIds` leaves it out meanwhile, so nothing asks
+      // it, and its figure ages out at `maxAge` as any figure does.
+      if (nextStatus == ConnectionStatus.disconnected ||
+          _connectionOf(machineId)?.isParked == true) {
+        _modelsMenu?.forgetMachine(machineId);
+      }
       // The daemon ends their execs with this connection; a new one opens a new stream.
       for (final stream in [...?_browserStreams[machineId]]) {
         stream.connectionLost();
@@ -9846,6 +9880,7 @@ class AppNotifier extends ChangeNotifier {
         _stopOfflineRetry(entry.key);
         _stopLinkRetry(entry.key);
         _stopAgentSyncTimer(entry.key);
+        _modelsMenu?.forgetMachine(entry.key);
         // The socket goes too, as on mobile: left in the pool it kept selecting a machine the
         // backend refuses (roadmap Phase 1.1, 2026-10-28), and nothing here looked at it again.
         unawaited(_pool?.closeMachine(entry.key));
@@ -9930,7 +9965,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// The background re-reads a signed-in window keeps: each connected
-  /// machine's agent sync and the machine list's safety net. A guest keeps
+  /// machine's agent sync and the backend tick. A guest keeps
   /// none (an unattended computer on the sign-in page goes idle); the local
   /// service itself stays supervised. Sign-out cancels them in
   /// [_clearAccountWorkspace], and sign-in starts them here again.
@@ -9944,26 +9979,25 @@ class AppNotifier extends ChangeNotifier {
     _armMachineListSafetyNet();
   }
 
-  /// The machine list's safety net, every [machineListSafetyNetInterval] while the window is in
-  /// sight ([inSight]). The list is pushed (`machines_changed`); this only catches a missed push.
-  void _armMachineListSafetyNet() {
-    if (_disposed || isGuest || !inSight.value) return;
-    _sharingDiscoveryTimer ??= Timer.periodic(machineListSafetyNetInterval, (
-      timer,
-    ) {
-      // Belt and braces: sign-out cancels it, and a guest never arms it.
-      if (isGuest) {
-        timer.cancel();
-        if (identical(_sharingDiscoveryTimer, timer)) {
-          _sharingDiscoveryTimer = null;
-        }
-        return;
-      }
-      _machineListSafetyNetTick();
-    });
+  /// The backend tick, every [machineListSafetyNetInterval] from the last one while the window is
+  /// in sight ([inSight]): the desk, the machine list and the experimental settings, each pushed
+  /// (`desk_changed`, `machines_changed`); this only catches a missed push. Back in sight, it ticks
+  /// at once if one came due while away. Returns whether it ticked.
+  bool _armMachineListSafetyNet() {
+    if (_disposed || isGuest || !inSight.value) return false;
+    return (_backendTick ??= _Reread(
+      machineListSafetyNetInterval,
+      _machineListSafetyNetTick,
+    )).resume();
   }
 
   void _machineListSafetyNetTick() {
+    // Belt and braces: sign-out stops it, and a guest never arms it.
+    if (isGuest) {
+      _backendTick?.pause();
+      _backendTick = null;
+      return;
+    }
     // The desk is pushed too, and a missed desk push is caught here as well:
     // one small GET, and an unchanged revision applies nothing.
     if (!_disposed &&
@@ -9980,49 +10014,41 @@ class AppNotifier extends ChangeNotifier {
         !agentMessages.loaded) {
       unawaited(agentMessages.refresh());
     }
+    // The experimental settings have no clock of their own: a missed `desk_changed` is caught here.
+    if (!_disposed && status == AppStatus.authenticated) {
+      unawaited(experimentalFeatures.refresh());
+    }
     unawaited(_rereadMachinesInBackground(pushed: false));
   }
-
-  /// When the window last went out of sight ([inSight] false); null while it is in sight.
-  DateTime? _unseenSince;
 
   /// The window went out of sight: minimised, behind other windows, closed to the menu bar, or a
   /// browser tab in the background. Its background re-reads stop (Phase 3 of the WebSocket
   /// roadmap, task #2953): nobody sees what they would bring, and every open window kept asking
-  /// every machine for its agents each minute and the backend for the machine list every five.
+  /// every machine for its agents on each agent sync and the backend on each tick.
   /// Pushes still land; [_resumeBackgroundRereads] catches up on what came due meanwhile.
   void _pauseBackgroundRereads() {
-    _unseenSince = clock.now();
-    for (final timer in [
-      ..._agentSyncTimers.values,
-      ..._heldSyncTimers.values,
-    ]) {
+    for (final sync in _agentSyncs.values) {
+      sync.pause();
+    }
+    for (final timer in _heldSyncTimers.values) {
       timer.cancel();
     }
-    _agentSyncTimers.clear();
     _heldSyncTimers.clear();
-    _sharingDiscoveryTimer?.cancel();
-    _sharingDiscoveryTimer = null;
+    _backendTick?.pause();
   }
 
-  /// Back in sight: each re-read that came due while away reads once, now, and every timer runs
-  /// again from here. A glance away shorter than an interval reads nothing.
+  /// Back in sight: each re-read counts from its last read ([_Reread]), so one that came due while
+  /// away reads once, now, and the others when they come due. Hiding and showing the window often
+  /// neither adds reads nor puts them off.
   void _resumeBackgroundRereads() {
-    final since = _unseenSince;
-    _unseenSince = null;
     if (_disposed || isGuest || status != AppStatus.authenticated) return;
-    final away = since == null ? Duration.zero : clock.now().difference(since);
     for (final machine in machineStates.values.toList()) {
       if (machine.connectionStatus != ConnectionStatus.connected) continue;
-      _startAgentSyncTimer(machine.machine.machineId);
-      if (away >= agentSyncInterval) {
-        unawaited(_syncAgentsIfChanged(machine));
-      } else {
+      if (!_startAgentSyncTimer(machine.machine.machineId)) {
         _watchHeldLaunches(machine);
       }
     }
     _armMachineListSafetyNet();
-    if (away >= machineListSafetyNetInterval) _machineListSafetyNetTick();
     final parked = _recoveryParked;
     _recoveryParked = null;
     if (parked != null) _scheduleMachineRecovery(parked);
@@ -10096,7 +10122,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// Whether the deaf watch's next tick reads: a viewer that hears nothing, in sight — a tab left
   /// open behind others, its machines all off, would otherwise ask for as long as the browser runs;
-  /// the 5-minute safety net ([machineListSafetyNetInterval]) is the one read it still makes —
+  /// the 15-minute backend tick ([machineListSafetyNetInterval]) is the one read it still makes —
   /// and not while recovery is the one asking (a failed or stale list, see
   /// [_scheduleMachineRecovery]) or a reload is open, so two never read side by side.
   bool get _deafReadWanted =>
@@ -10408,37 +10434,43 @@ class AppNotifier extends ChangeNotifier {
     _cancelPaneRetries();
   }
 
-  void _startAgentSyncTimer(String machineId) {
+  /// Runs [machineId]'s agent sync, every [agentSyncInterval] from its last read. A connected
+  /// machine's sync starts counting at its connect, whose load is a read; back in sight it reads at
+  /// once if one came due while away ([_Reread]). Returns whether it read.
+  bool _startAgentSyncTimer(String machineId) {
     // A guest asks nothing on a timer: an unattended computer on the sign-in
     // page must go idle. Sign-in starts it ([_startBackgroundRereads]).
-    if (isGuest) return;
+    if (isGuest) return false;
+    final sync = _agentSyncs.putIfAbsent(
+      machineId,
+      () => _Reread(agentSyncInterval, () {
+        final machine = machineStates[machineId];
+        if (machine == null) {
+          _stopAgentSyncTimer(machineId);
+          return;
+        }
+        unawaited(_syncAgentsIfChanged(machine));
+      }),
+    );
     // Out of sight it arms nothing; coming back does ([_resumeBackgroundRereads]).
-    if (!inSight.value) return;
-    if (_agentSyncTimers.containsKey(machineId)) return;
-    _agentSyncTimers[machineId] = Timer.periodic(agentSyncInterval, (_) {
-      final machine = machineStates[machineId];
-      if (machine == null) {
-        _stopAgentSyncTimer(machineId);
-        return;
-      }
-      unawaited(_syncAgentsIfChanged(machine));
-    });
+    if (!inSight.value) return false;
+    return sync.resume();
   }
 
   void _stopAgentSyncTimer(String machineId) {
-    _agentSyncTimers.remove(machineId)?.cancel();
+    _agentSyncs.remove(machineId)?.pause();
     _heldSyncTimers.remove(machineId)?.cancel();
     _heldSyncRounds.remove(machineId);
   }
 
   void _stopAllAgentSyncTimers() {
-    for (final timer in [
-      ..._agentSyncTimers.values,
-      ..._heldSyncTimers.values,
-    ]) {
+    for (final sync in _agentSyncs.values) {
+      sync.pause();
+    }
+    for (final timer in _heldSyncTimers.values) {
       timer.cancel();
     }
-    _agentSyncTimers.clear();
+    _agentSyncs.clear();
     _heldSyncTimers.clear();
     _heldSyncRounds.clear();
   }
@@ -12182,9 +12214,11 @@ class AppNotifier extends ChangeNotifier {
 
   /// Subscription readings for the whole window: the Models panel, New Harness and every pane's model
   /// picker read this ONE controller. Each used to own its own, read at a different moment, and the
-  /// picker said "Not signed in" beside a menu showing the same account with 8% left.
+  /// picker said "Not signed in" beside a menu showing the same account with 8% left. It reads one
+  /// machine at a time ([readMachineUsage]), among the machines it may ask now ([usageMachineIds]).
   ModelsMenuController get modelsMenu => _modelsMenu ??= ModelsMenuController(
-    remote: readRemoteUsage,
+    readMachine: readMachineUsage,
+    machines: () => usageMachineIds,
     seen: inSight,
   );
 
@@ -12677,8 +12711,8 @@ class AppNotifier extends ChangeNotifier {
       if (error is WsRequestTimeout && _localLinkLive(machine)) {
         // This computer's daemon is still on the socket: it is slow, not gone (just after a wake
         // it can take seconds to answer). Calling it offline here is what left local tiles dark
-        // over a live socket until the app was restarted (2026-09-29). The minute's agent sync
-        // asks again; a daemon that really died closes the socket, and that path marks it.
+        // over a live socket until the app was restarted (2026-09-29). The reload below asks again
+        // in 5 s; a daemon that really died closes the socket, and that path marks it.
         machine.agentsLoadError = 'Harness is not responding — retrying';
         _logLocalMachine(machine, 'slow to answer ${error.type}; kept online');
         final machineId = machine.machine.machineId;
@@ -13583,6 +13617,7 @@ class AppNotifier extends ChangeNotifier {
     _closeTabsEmptiedByStop(affected);
     _dismissedViewers.remove(_viewerKey(machineId, agentId));
     finderRoots.forget(machineId, agentId);
+    paneListWidths.forget(machineId, agentId);
     _browserTiles.forget(machineId, agentId);
     _persistLayout();
     _announceAppFocus();
@@ -14483,27 +14518,42 @@ class AppNotifier extends ChangeNotifier {
     );
   }
 
-  /// What every connected REMOTE machine's agent accounts have spent, asked in
-  /// through their own CLI rate-limit reports. This computer uses the same
-  /// transport: Desktop never opens a vendor credential or usage endpoint.
-  Future<List<MachineUsage>> readRemoteUsage() async {
-    final remotes = [
-      for (final machine in machineStates.values)
-        if (machine.connectionStatus == ConnectionStatus.connected &&
-            !machine.needsLink &&
-            !machine.belongsToOtherAccount &&
-            !machine.machine.isTeamAccount)
-          machine,
-    ];
-    final answers = await Future.wait([
-      for (final machine in remotes) _readMachineUsage(machine),
-    ]);
-    return [for (final answer in answers) ?answer];
+  /// The machines whose usage may be read now: connected, online, linked, the
+  /// account's own, not a team's.
+  Iterable<String> get usageMachineIds => [
+    for (final machine in machineStates.values)
+      if (machine.connectionStatus == ConnectionStatus.connected &&
+          machine.nodeOnline != false &&
+          !machine.needsLink &&
+          !machine.belongsToOtherAccount &&
+          !machine.machine.isTeamAccount)
+        machine.machine.machineId,
+  ];
+
+  /// What [machineId]'s agent accounts have spent, asked of its own CLI
+  /// rate-limit report. This computer uses the same transport: Desktop never
+  /// opens a vendor credential or usage endpoint. A CLI that predates
+  /// `usage_read` goes silent rather than refusing, hence the timeout; any
+  /// failure is [MachineUsageRead.failed], never this computer's problem.
+  Future<MachineUsageRead> readMachineUsage(String machineId) async {
+    final machine = machineStates[machineId];
+    if (machine == null) return const MachineUsageRead.failed();
+    try {
+      final reply = await _conn(machineId)
+          .request('usage_read', timeout: const Duration(seconds: 10));
+      return machineUsageReadFrom(
+        reply,
+        machineName: machine.machine.displayName,
+        isLocal: machine.isLocalMachine,
+      );
+    } catch (_) {
+      return const MachineUsageRead.failed();
+    }
   }
 
   /// What to call THIS computer wherever a usage figure has to say whose it is.
   ///
-  /// The same `displayName` the sidebar prints and `_readMachineUsage` labels
+  /// The same `displayName` the sidebar prints and `readMachineUsage` labels
   /// every remote machine with, so a panel listing one local and one remote
   /// account names them in one vocabulary rather than setting a hostname
   /// beside the words "this computer".
@@ -14716,22 +14766,6 @@ class AppNotifier extends ChangeNotifier {
           machine.nodeOnline != false &&
           machine.connectionStatus == ConnectionStatus.connected,
     );
-  }
-
-  Future<MachineUsage?> _readMachineUsage(MachineState machine) async {
-    try {
-      final reply = await _conn(machine.machine.machineId)
-          .request('usage_read', timeout: const Duration(seconds: 10));
-      final readings = parseUsageReadResult(reply);
-      if (readings.isEmpty) return null;
-      return MachineUsage(
-        machineName: machine.machine.displayName,
-        isLocal: machine.isLocalMachine,
-        readings: readings,
-      );
-    } catch (_) {
-      return null;
-    }
   }
 
   /// Media uses the existing machine-scoped, encrypted file RPC. It is never
@@ -16212,6 +16246,7 @@ class AppNotifier extends ChangeNotifier {
         _stopOfflineRetry(machineId);
         _stopLinkRetry(machineId);
         _stopAgentSyncTimer(machineId);
+        _modelsMenu?.forgetMachine(machineId);
         machineStates.remove(machineId);
         machines.removeWhere((machine) => machine.machineId == machineId);
         _confirmedMachineEdits[machineId] = (++_machineEditRevision, null);
@@ -17600,6 +17635,7 @@ class AppNotifier extends ChangeNotifier {
       latest,
       changeId: change.handoffPrepared ? change.creation._id : null,
     );
+    change.listWidth ??= paneListWidths.of(machineId, source.id);
     change.preservingViews = true;
     if (!latest.isStopped) {
       final saved = await close('now');
@@ -17735,6 +17771,10 @@ class AppNotifier extends ChangeNotifier {
       if (allPanes.contains(pane)) pane.ownerAgentId = nextId;
     }
     finderRoots.move(machineId, source.id, nextId);
+    paneListWidths.forget(machineId, source.id);
+    if (change.listWidth case final width?) {
+      paneListWidths.set(machineId, nextId, width);
+    }
     _browserTiles.move(machineId, source.id, nextId);
     for (final swarm in swarms) {
       if (swarm.titleMachineId == machineId &&
@@ -18211,10 +18251,12 @@ class AppNotifier extends ChangeNotifier {
     machine.transportMode = MachineTransportMode.localPlaintext;
     machine.nodeOnline = true;
     _stopOfflineRetry(machine.machine.machineId);
-    // A `reconnecting` status that was never followed by `connected` stopped the minute's agent
-    // sync; the socket being live again is the connect it was waiting for.
+    // A `reconnecting` status that was never followed by `connected` stopped the agent sync; the
+    // socket being live again is the connect it was waiting for.
     _startAgentSyncTimer(machine.machine.machineId);
     _rereadDevicesAfterDaemonReconnect(machine.machine.machineId);
+    // Its going offline forgot its usage row ([_applyNodeStatus]).
+    if (wasOffline) _modelsMenu?.machineConnected(machine.machine.machineId);
     _logLocalMachine(
       machine,
       'restored ($why${restoredEndpoint != null ? ', endpoint' : ''})',
@@ -18256,10 +18298,12 @@ class AppNotifier extends ChangeNotifier {
     await _applyNodeStatus(machine, online, why: 'machine inventory');
   }
 
+  /// [readUsage]: a machine back online is read, as its going offline forgot its usage row.
   Future<void> _applyNodeStatus(
     MachineState machine,
     bool online, {
     String why = 'unspecified',
+    bool readUsage = true,
   }) async {
     if (_disposed) return;
     final machineId = machine.machine.machineId;
@@ -18271,6 +18315,11 @@ class AppNotifier extends ChangeNotifier {
 
     if (!online) {
       if (wasOnline != false) _resetMachineDiscovery(machine);
+      // The machine is off (`node_status`, the list, a read that timed out): its usage row goes.
+      // A socket only reconnecting says nothing of the machine and keeps it ([_onConnectionStatus]).
+      if (machine.connectionStatus != ConnectionStatus.reconnecting) {
+        _modelsMenu?.forgetMachine(machineId);
+      }
       _markSessionsUnreachable(
         machine,
         machine.isLocalMachine
@@ -18286,6 +18335,7 @@ class AppNotifier extends ChangeNotifier {
           machine,
           'Harness reconnected; restoring terminal…',
         );
+        if (readUsage) _modelsMenu?.machineConnected(machineId);
       }
       final pending = machine.pendingOfflineAgentId;
       if (pending != null) {
@@ -18926,6 +18976,10 @@ class AppNotifier extends ChangeNotifier {
   /// Which folder each chat's Finder shows, kept so a Finder comes back
   /// beside its chat after a restart.
   late final finderRoots = FinderRoots(() => localStore);
+
+  /// How wide each agent's viewers are in List, kept on this computer once
+  /// the divider is dragged.
+  late final paneListWidths = PaneListWidths(() => localStore);
 
   /// Opens a Finder tile on [root] LEFT of [agentId]'s terminal, where a
   /// harness's viewer sits: New Harness's Finder is a folder with a chat
@@ -19688,8 +19742,8 @@ class AppNotifier extends ChangeNotifier {
     reorderPane(id, panes[to].id, reveal: true);
   }
 
-  /// ⌘← / ⌘→ in List: through the shown row's group as drawn (its viewers,
-  /// then the pane), then the rail, and back into the same group.
+  /// ⌘← / ⌘→ in List: through the shown row's group as drawn (the pane,
+  /// then its viewers), then the rail, and back into the same group.
   void _focusInListGroup(int delta) {
     final group = paneListGroup(panes, paneListSelected!);
     final edge = delta < 0 ? group.last : group.first;
@@ -20941,8 +20995,10 @@ class AppNotifier extends ChangeNotifier {
     PaneLayoutStore store, {
     required bool claimOnAttach,
   }) async {
-    // Before any chat is restored: its Finder comes back with its agent.
+    // Before any chat is restored: its Finder comes back with its agent,
+    // and its List row at the width it was left at.
     await finderRoots.load();
+    await paneListWidths.load();
     final initialSwarm = activeSwarm;
     final revision = _layoutRevision;
     final authRevision = _authRevision;
@@ -22531,6 +22587,8 @@ class AppNotifier extends ChangeNotifier {
         );
         break;
       case 'turn_ended':
+        // The turn spent some of the machine's allowance.
+        _modelsMenu?.turnEnded(machineId);
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
           final live = machine.liveTurnAgents.remove(agentId);
@@ -22753,7 +22811,7 @@ class AppNotifier extends ChangeNotifier {
     agentUnread.dispose();
     harnessOs.dispose();
     _disposed = true;
-    _sharingDiscoveryTimer?.cancel();
+    _backendTick?.pause();
     _machinesPushTimer?.cancel();
     _deafMachineListWatch.stop();
     _stopMachineRecovery();
@@ -22843,4 +22901,44 @@ String newClaudeAccountFolder(
     n++;
   }
   return '$profiles/$n';
+}
+
+/// A background re-read that counts from its last read, run only while the window is in sight
+/// (#5298). Paused, its last read is kept; resumed, it reads at once if [interval] has passed since
+/// then, and otherwise when it will have, then every [interval]. A clock restarted on each return
+/// read nothing for a window hidden and shown more often than [interval].
+class _Reread {
+  /// Made when a read has just happened (a connect's load, a sign-in's reads): it counts from now.
+  _Reread(this.interval, this._read) : _last = clock.now();
+
+  final Duration interval;
+  final void Function() _read;
+  DateTime _last;
+  Timer? _timer;
+
+  /// Runs the clock, reading now if a read came due. Returns whether it read. A running clock is
+  /// left as it is.
+  bool resume() {
+    if (_timer != null) return false;
+    final since = clock.now().difference(_last);
+    if (since >= interval) {
+      _tick();
+      return true;
+    }
+    _timer = Timer(interval - since, _tick);
+    return false;
+  }
+
+  /// Stops the clock and keeps its last read.
+  void pause() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  void _tick() {
+    _last = clock.now();
+    // Armed before the read, which may stop it.
+    _timer = Timer(interval, _tick);
+    _read();
+  }
 }

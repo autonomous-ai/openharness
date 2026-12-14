@@ -179,7 +179,8 @@ export interface AgentDshContext {
  * An agent's sandboxed browser, as the agent browser service says it (services/agentBrowser.ts): `step` only while it is
  * set up, `error` only once it failed, and with a failure what its fix needs (agentBrowser/browsers.ts BrowserState):
  * `cause`, why Podman needs setup; `machine`, the Podman machine its commands name; `platform`, which picks them. It
- * never carries the browser's settings.
+ * carries the screen's size, for the Desktop's List to draw the browser in its shape, and no other setting of the
+ * browser's; absent when the service could not read it.
  */
 export interface AgentBrowserFrame {
   state: 'setup' | 'starting' | 'ready' | 'failed'
@@ -188,6 +189,7 @@ export interface AgentBrowserFrame {
   cause?: string
   machine?: string
   platform?: 'darwin' | 'linux'
+  screen?: { width: number; height: number }
 }
 
 /** What the caller knows and this module deliberately does not look up for itself. */

@@ -252,7 +252,7 @@ void main() {
     });
     final web = app.panes.singleWhere((pane) => pane.isWeb);
     expect(paneListRows(app.panes), rows);
-    expect(paneListGroup(app.panes, p[1]), [web, p[1]]);
+    expect(paneListGroup(app.panes, p[1]), [p[1], web]);
     expect(tab.presets, _listPresets);
     expect(app.presetFor(app.panes.length), PanePreset.list);
     app.focusPane(web.id);
@@ -346,7 +346,7 @@ void main() {
         'a1',
         'a0',
       ]);
-      expect(paneListGroup(app.panes, p[0]), [web, p[0]]);
+      expect(paneListGroup(app.panes, p[0]), [p[0], web]);
       expect(api.tab(tab.id)!.panes.map((ref) => ref.agentId), [
         'a2',
         'a1',

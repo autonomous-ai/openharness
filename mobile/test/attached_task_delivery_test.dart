@@ -11,6 +11,8 @@ import 'package:harness_mobile/state/attached_task_delivery.dart';
 import 'package:harness_mobile/state/harness_attachments.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 
+import 'viewer_app_fixture.dart';
+
 // The desktop's `test/harness_attachments_test.dart`, carried with the code it tests
 // (`state/attached_task_delivery.dart`): the same waits and the same order on the phone.
 
@@ -85,8 +87,15 @@ AppNotifier _app({
         )
         ..terminalPasteFileAvailable = canPasteFiles
         ..terminalPasteRawAvailable = true
+        ..terminalCapabilityAvailable = true
         ..agents = [
-          Agent(id: 'a1', name: 'Weather', launchState: launch, engine: engine),
+          Agent(
+            id: 'a1',
+            name: 'Weather',
+            launchState: launch,
+            engine: engine,
+            terminalAvailable: true,
+          ),
         ];
   return app;
 }
@@ -304,6 +313,37 @@ void main() {
       ]);
     });
 
+    // The harness opened; a guest of a write-shared harness drives it, and only Take control
+    // takes from one (#5035). Saying it "did not open in time" would send the person looking
+    // for a fault that is not there.
+    testWidgets('says a guest holds the terminal when the wait ends', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final session = _RecordingSession()
+        ..watching = true
+        ..heldBy = const TerminalClientDescriptor(kind: 'guest', name: 'Dana');
+      app.adoptSessionForTest(session);
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(kAttachedTaskOpenTimeout + const Duration(seconds: 1));
+      await tester.pump();
+      expect(session.calls, isEmpty);
+      expect(
+        problem,
+        'A guest controls the harness. Attach the files in its pane.',
+      );
+    });
+
     testWidgets('gives up with a message when the harness never opens', (
       tester,
     ) async {
@@ -322,6 +362,192 @@ void main() {
       await tester.pump(kAttachedTaskOpenTimeout + const Duration(seconds: 1));
       await tester.pump();
       expect(problem, contains('did not open in time'));
+    });
+  });
+
+  // A real session on a machine that answers a polite open as a watcher (`noTakeover`): the take
+  // is the open the daemon gets, not a fake's word for it.
+  group('Start with files on a terminal another app holds', () {
+    const desktop = {'kind': 'desktop', 'name': 'Studio'};
+    const guest = {'kind': 'guest', 'name': 'Dana'};
+
+    List<Map<String, dynamic>> opens(ViewerRig rig) => rig.conn('m').opens;
+
+    List<Map<String, dynamic>> framesOf(ViewerRig rig, String type) => [
+      for (final (sent, payload) in rig.conn('m').frames)
+        if (sent == type) payload,
+    ];
+
+    /// Real time passing until [done], in small steps: the delivery waits out its settle
+    /// ([kAttachedTaskSettle]) on a real timer before it hands anything over.
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 500 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(done(), isTrue, reason: 'never got there');
+    }
+
+    /// The phone's live terminal, taken by the desktop.
+    Future<TerminalSession> takenByDesktop(ViewerRig rig) async {
+      final session = await openAgent(rig, 'm', 'a');
+      await push(rig, 'm', 'terminal_closed', {
+        'streamId': session.streamId,
+        'code': 'TERMINAL_TAKEN_OVER',
+        'takenBy': desktop,
+      });
+      await settle();
+      expect(session.status, TerminalSessionStatus.takenOver);
+      return session;
+    }
+
+    /// Start with files, handing `a` one file. The pane is closed at the end, which ends a
+    /// delivery still waiting.
+    void startWithFiles(ViewerRig rig) {
+      unawaited(
+        deliverAttachedTask(
+          rig.app,
+          machineId: 'm',
+          agentId: 'a',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ),
+      );
+      addTearDown(() async {
+        final pane = rig.app.paneOfAgent('m', 'a');
+        if (pane != null) await rig.app.closePane(pane.id);
+      });
+    }
+
+    test('a watched terminal is asked for with a takeover', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      final session = await takenByDesktop(rig);
+      // The machine coming back shows the agent without claiming it: the phone watches.
+      await rig.app.selectAgent('m', 'a', intent: AttachIntent.automatic);
+      await settle();
+      await push(rig, 'm', 'terminal_ready', {
+        'requestId': opens(rig).last['requestId'],
+        'agentId': 'a',
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': newStreamId(),
+        'readOnly': true,
+        'heldBy': desktop,
+      });
+      expect(session.watching, isTrue);
+      final before = opens(rig).length;
+
+      startWithFiles(rig);
+      await settle();
+
+      expect(opens(rig), hasLength(before + 1));
+      expect(opens(rig).last.containsKey('takeover'), isFalse);
+      final streamId = await answerOpen(rig, session);
+      expect(session.acceptsInput, isTrue);
+
+      // The machine takes the file, then the task.
+      await until(
+        () => framesOf(rig, 'terminal_chunked_upload_begin').isNotEmpty,
+      );
+      expect(framesOf(rig, 'terminal_chunked_upload_begin').single, {
+        'streamId': streamId,
+        'uploadKind': 'file',
+        'totalBytes': 4,
+        'filename': 'shot.png',
+      });
+      await push(rig, 'm', 'terminal_chunked_upload_begin_result', {
+        'streamId': streamId,
+        'accepted': true,
+      });
+      await until(() => rig.conn('m').binaries.isNotEmpty);
+      await push(rig, 'm', 'terminal_chunked_upload_progress', {
+        'streamId': streamId,
+        'bytesWritten': 4,
+        'totalBytes': 4,
+      });
+      await push(rig, 'm', 'terminal_paste_file_result', {
+        'streamId': streamId,
+      });
+      await until(() => framesOf(rig, 'message').isNotEmpty);
+      expect(framesOf(rig, 'message').single, {
+        'content': 'Look',
+        'agentId': 'a',
+        'mode': 'auto',
+      });
+    });
+
+    test('a terminal taken from the phone is asked for again', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      final session = await takenByDesktop(rig);
+      final before = opens(rig).length;
+
+      startWithFiles(rig);
+      await settle();
+
+      expect(opens(rig), hasLength(before + 1));
+      expect(opens(rig).last.containsKey('takeover'), isFalse);
+      await answerOpen(rig, session);
+      expect(session.acceptsInput, isTrue);
+    });
+
+    test('the take leaves the person on the agent they moved to', () async {
+      final rig = await signedInWith({
+        'm': ['a', 'b'],
+      });
+      addTearDown(rig.app.dispose);
+      final session = await takenByDesktop(rig);
+      await openAgent(rig, 'm', 'b');
+      expect(rig.app.focusedPane?.agentId, 'b');
+
+      startWithFiles(rig);
+      await settle();
+
+      final takes = [
+        for (final open in opens(rig))
+          if (open['agentId'] == 'a') open,
+      ];
+      expect(takes.last.containsKey('takeover'), isFalse);
+      expect(session.status, TerminalSessionStatus.opening);
+      expect(rig.app.focusedPane?.agentId, 'b');
+      expect(rig.app.machineStates['m']?.activeAgentId, 'b');
+    });
+
+    // A guest of a write-shared harness is taken from only by Take control (#5035): the files
+    // wait, and the timeout tells the person.
+    test('a guest keeps the terminal', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      final opening = rig.app.selectAgent(
+        'm',
+        'a',
+        intent: AttachIntent.automatic,
+      );
+      await settle();
+      final session = rig.app.paneOfAgent('m', 'a')!.session!;
+      session.reportViewport(80, 24);
+      await opening;
+      await push(rig, 'm', 'terminal_ready', {
+        'requestId': opens(rig).last['requestId'],
+        'agentId': 'a',
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': newStreamId(),
+        'readOnly': true,
+        'heldBy': guest,
+      });
+      expect(session.heldByGuest, isTrue);
+      final before = opens(rig).length;
+
+      startWithFiles(rig);
+      await settle();
+
+      expect(opens(rig), hasLength(before));
+      expect(session.heldByGuest, isTrue);
     });
   });
 

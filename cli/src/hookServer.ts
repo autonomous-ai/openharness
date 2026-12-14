@@ -22,6 +22,7 @@ import { isRecentlyDeleted } from './lib/deletedSessions.js'
 import { startMarkerMs } from './lib/processProof.js'
 import { registry, type RegisterInput, type RegisteredSession } from './lib/registry.js'
 import { codeOrLength, errorKind, hashOf, sid } from './lib/log.js'
+import { utf8Bytes } from './lib/sqlitePage.js'
 import type { HookQuestion } from './lib/questionController.js'
 import { VERSION } from './version.js'
 import { env } from './config/env.js'
@@ -450,7 +451,7 @@ export function clientEnvPane(clientEnv: unknown): HookTerminalHint | null {
 async function hermesCreationPane(sessionId: string, capture?: (verify: () => void) => void): Promise<HookTerminalHint | null> {
   try {
     const found = await readStorePool(HERMES_HOMES, env.HERMES_HOME, {
-      sql: HERMES_SESSION_PANE.query, params: [HERMES_SESSION_PANE.key(sessionId), sessionId], maxRows: 1,
+      sql: () => HERMES_SESSION_PANE.query(utf8Bytes), params: [HERMES_SESSION_PANE.key(sessionId), sessionId], maxRows: 1,
       maxBuffer: HERMES_SESSION_PANE.maxBuffer, columns: ['id'], pointKey: 'id', capture,
     })
     return found.length === 1 ? clientEnvPane(found[0].row.client_env) : null
