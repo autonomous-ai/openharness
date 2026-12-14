@@ -83,7 +83,10 @@ class MaxIconTests(unittest.TestCase):
                 '    if (!max_app_icon_28("harness") || !max_app_icon_56("harness")) { puts("harness"); return 1; }\n'
                 '    const max_app_icon_t *h = max_app_icon_56("orca");\n'
                 '    if (!h || h->size != 56 || !h->rgb565 || !h->alpha) { puts("orca 56"); return 1; }\n'
-                '    const char *absent[] = {NULL, "", "nope", "harness", "rex"};\n'
+                # Rex's own app icon (#5345) at the Max's sizes.
+                '    const max_app_icon_t *r = max_app_icon("rex");\n'
+                '    if (!r || r->size != 104 || !max_app_icon_44("rex") || !max_app_icon_72("rex")) { puts("rex"); return 1; }\n'
+                '    const char *absent[] = {NULL, "", "nope", "harness"};\n'
                 "    for (size_t k = 0; k < sizeof absent / sizeof absent[0]; k++)\n"
                 '        if (max_app_icon(absent[k]) || max_app_icon_44(absent[k])\n'
                 '            || max_app_icon_72(absent[k])) {\n'

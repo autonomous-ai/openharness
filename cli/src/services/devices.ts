@@ -16,6 +16,7 @@
  * The Wi-Fi device is a service of its own beside these (services/wifi.ts), in the same process, on a link
  * of its own: it rides the gateway's sessions, and borrows the dial's walk and stroke through the core.
  */
+import type { DeviceTell } from '../cable/outsideHolds.js'
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statSync, writeFileSync, type BigIntStats } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -808,7 +809,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const { show, focus } = adapter
     const noted: HostAdapter = { ...adapter, focus: (pane) => { noteMove(); return focus(pane) } }
     // One with no `show` gets none: the source reads whether it has one (observed.ts rest).
-    return show ? { ...noted, show: (pane, agentId) => { noteMove(); return show(pane, agentId) } } : noted
+    return show ? { ...noted, show: (pane, agentId, tell) => { noteMove(); return show(pane, agentId, tell) } } : noted
   }
   /** The herdr panes the dial focused lately (a rest, a tap), by herdr's key of each: herdr's event naming one is its
    *  echo. A keeper of their own, not paneTaps: herdr's event is pushed, and no poll's stop or start may drop these. */
@@ -898,7 +899,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // the dial's own: the focus poll's read that sees it is its echo, as tmux's.
     noting({ ...rex,
       focus: (pane: Pane) => { const ended = paneTaps.note(pane.id); return rex.focus(pane).finally(ended) },
-      show: (pane: Pane, agentId: string) => { const ended = paneTaps.note(pane.id); return rex.show(pane, agentId).finally(ended) } }),
+      show: (pane: Pane, agentId: string, tell?: DeviceTell) => { const ended = paneTaps.note(pane.id); return rex.show(pane, agentId, tell).finally(ended) } }),
     herdrAppNoted, cmuxAppNoted, ...[
     // A tap's focus is the dial's own move: the poll's read that sees it, a moment after it ends, is its echo.
     { ...kitty, focus: (pane: Pane) => { const ended = paneTaps.note(pane.id); return kitty.focus(pane).finally(ended) } },

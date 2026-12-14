@@ -1683,7 +1683,7 @@ export class DaemonCableHost implements CableHost {
 
   /** A swipe that rested shows the agent's pane, and its app stays where it is; on tmux's or herdr's page with its app
    *  behind, it brings that app (spec §4). One superseded runs nothing. */
-  swipeEnded(agentId: string, how: 'rest' | 'superseded', opts: { apps?: boolean } = {}): void {
+  swipeEnded(agentId: string, how: 'rest' | 'superseded', opts: { apps?: boolean } = {}, tell?: DeviceTell): void {
     if (how === 'superseded') { this.wiring.swiped?.('superseded'); return }
     const mine = ++this.brings
     // The agent may have gone, or left its pane, and the dial its page, since the dial turned to it: asked again here, so
@@ -1694,7 +1694,7 @@ export class DaemonCableHost implements CableHost {
     // behind too, so there its app must be the one in front (spec §4).
     const shows = outside?.source.hasPane?.(outside.agent) && (!page || this.filter.latestFront() === pagesOf(outside.agent)[0])
     let ended: Promise<PaneSwitch | 'superseded' | 'opened'> | undefined
-    if (shows) ended = outside?.source.showPane?.(outside.agent)
+    if (shows) ended = outside?.source.showPane?.(outside.agent, tell)
     else if (outside && page) {
       // `opened` counts an app brought: one with no client app (detached, herdr's own row) has only its pane focused.
       const brings = this.clientApp(outside, page)

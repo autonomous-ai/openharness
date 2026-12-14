@@ -574,7 +574,7 @@ export interface CableHost {
    *  then times a hand's turn to it. `opts` is the dial's own, as only a dial on an app's ring shows such a page. */
   swipeSwitches?(agentId: string, opts?: { apps?: boolean }): boolean
   /** How a hand's turn to such an agent ended: the dial rested on it for SWIPE_REST_MS, or left it first. */
-  swipeEnded?(agentId: string, how: 'rest' | 'superseded', opts?: { apps?: boolean }): void
+  swipeEnded?(agentId: string, how: 'rest' | 'superseded', opts?: { apps?: boolean }, tell?: DeviceTell): void
   /** A Pro swiped onto another app's agent: a tap still opening acts no more. */
   supersedeTap?(): void
   /** A hand turned the dial to an agent, whatever its pane or none, as it turned: never the dial's echo of a move the app
@@ -4857,7 +4857,10 @@ export class CableSession {
     const timer = setTimeout(() => {
       this.swipeRest = null
       // The app may have moved the dial since (a prompt, a tapped notice): the dial rests only on the agent it still shows.
-      try { this.host.swipeEnded?.(agentId, this.desiredFocus === agentId ? 'rest' : 'superseded', this.asItself) }
+      try {
+        if (this.desiredFocus === agentId) this.host.swipeEnded?.(agentId, 'rest', this.asItself, this.tell)
+        else this.host.swipeEnded?.(agentId, 'superseded', this.asItself)
+      }
       // Thrown out of a timer, it would end the whole devices process.
       catch (error) { this.fault(error) }
     }, SWIPE_REST_MS)

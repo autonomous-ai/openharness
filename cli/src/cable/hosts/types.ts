@@ -1,3 +1,5 @@
+import type { DeviceTell } from '../outsideHolds.js'
+
 export type HostAgentState = 'idle' | 'working' | 'needs-you' | 'done' | 'error'
 
 /** A multiplexer whose pane can be an agent's own terminal and that has its own page on the dial: tmux and herdr only
@@ -153,7 +155,8 @@ export interface HostSource {
   hasPane?(agent: HostAgent): boolean
   /** Shows the agent's pane inside its app, which stays where it is; `superseded` when a later tap or rest replaced it
    *  before it acted. */
-  showPane?(agent: HostAgent): Promise<PaneSwitch | 'superseded'>
+  /** [tell] is the device that rested: the pane's app may have a word for the person (Rex's Remote Control, #5345). */
+  showPane?(agent: HostAgent, tell?: DeviceTell): Promise<PaneSwitch | 'superseded'>
 }
 
 /** The capabilities as letters, always in the order s v f a. */
