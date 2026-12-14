@@ -1,5 +1,3 @@
-import type { DeviceTell } from '../outsideHolds.js'
-
 export type HostAgentState = 'idle' | 'working' | 'needs-you' | 'done' | 'error'
 
 /** A multiplexer whose pane can be an agent's own terminal and that has its own page on the dial: tmux and herdr only
@@ -118,6 +116,10 @@ export type TypeResult = boolean | 'busy' | 'waiting' | { refused: string } | { 
  *  still running for that agent, and then nothing ran. */
 export type PaneSwitch = 'ok' | 'failed' | 'busy'
 
+/** The device a rest came from, for a word to the person only the pane's app can explain (Rex's Remote Control, #5345).
+ *  A session's DeviceTell (outsideHolds.ts) is one; the hosts name no more of it, and import nothing from cable/. */
+export interface PaneTell { say(text: string): void }
+
 export interface HostSource {
   /** 'harness' | 'observed' | a listing source's name (`herdr`, `herdr-app`, `opencode`, `cmux`,
    *  `claude-app`, `codex-app`). */
@@ -156,7 +158,7 @@ export interface HostSource {
   /** Shows the agent's pane inside its app, which stays where it is; `superseded` when a later tap or rest replaced it
    *  before it acted. */
   /** [tell] is the device that rested: the pane's app may have a word for the person (Rex's Remote Control, #5345). */
-  showPane?(agent: HostAgent, tell?: DeviceTell): Promise<PaneSwitch | 'superseded'>
+  showPane?(agent: HostAgent, tell?: PaneTell): Promise<PaneSwitch | 'superseded'>
 }
 
 /** The capabilities as letters, always in the order s v f a. */

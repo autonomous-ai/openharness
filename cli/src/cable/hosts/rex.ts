@@ -22,8 +22,7 @@ import type { TmuxPathOutcome } from '../../lib/tmuxOnPath.js'
 import { type HostAdapter, type Pane, type Place, stillThere } from './adapter.js'
 import { APP_BUNDLES } from './hostDetect.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
-import type { PaneSwitch } from './types.js'
-import type { DeviceTell } from '../outsideHolds.js'
+import type { PaneSwitch, PaneTell } from './types.js'
 import { pathEntries } from '../../config/localPath.js'
 import { accountHome } from '../../lib/accountHome.js'
 
@@ -353,7 +352,7 @@ export function createRexAdapter(deps: RexDeps): HostAdapter & Required<Pick<Hos
   /** The app clients already told that their Remote Control is off: a client is one launch of the app, so a person is told
    *  once per launch, never on every rest (#5345). Bounded by the launches of a daemon's run. */
   const toldOff = new Set<string>()
-  const showInApp = async (session: string, window: string | undefined, said: boolean, tell?: DeviceTell): Promise<void> => {
+  const showInApp = async (session: string, window: string | undefined, said: boolean, tell?: PaneTell): Promise<void> => {
     const apps = await appClients()
     let shown = 0
     const args = { session_id: session, ...(window === undefined ? {} : { window_id: window }) }
@@ -373,7 +372,7 @@ export function createRexAdapter(deps: RexDeps): HostAdapter & Required<Pick<Hos
   }
 
   /** A tap's and a rest's move: the block focused on the server, then the app asked to show its session on its tab. */
-  const bring = async (session: string, block: string, said: boolean, tell?: DeviceTell): Promise<boolean> => {
+  const bring = async (session: string, block: string, said: boolean, tell?: PaneTell): Promise<boolean> => {
     if (!(await focusBlock(session, block))) return false
     await showInApp(session, await windowOf(session, block), said, tell)
     return true
