@@ -7,7 +7,6 @@ import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/usage_page.dart';
-import 'package:harness_mobile/phone/welcome/your_computer.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/usage/usage_accounts.dart';
@@ -236,49 +235,38 @@ void main() {
           return rig.api.machineFetches - before;
         }
 
-        nodeStatus(false);
-        expect(
-          readsIn(const Duration(seconds: 115)),
-          23,
-          reason: '5 s apart at first',
-        );
-        expect(
-          readsIn(const Duration(minutes: 10)),
-          inInclusiveRange(10, 11),
-          reason: 'then a minute apart',
-        );
+        // The window's 2 minutes 5 s apart, then a minute apart.
+        void fastThenSlow(String after) {
+          expect(
+            readsIn(const Duration(seconds: 115)),
+            23,
+            reason: '$after: 5 s apart',
+          );
+          expect(
+            readsIn(const Duration(minutes: 10)),
+            inInclusiveRange(10, 11),
+            reason: '$after: then a minute apart',
+          );
+        }
 
-        // An agent opened on the sleeping machine.
+        nodeStatus(false);
+        fastThenSlow('asleep');
+
         unawaited(rig.app.assignAgentToPane(null, 'm', 'a'));
         async.flushMicrotasks();
-        expect(
-          readsIn(const Duration(seconds: 30)),
-          6,
-          reason: 'opened: 5 s again',
-        );
-        expect(readsIn(const Duration(minutes: 10)), inInclusiveRange(10, 11));
+        fastThenSlow('an agent opened on it');
 
-        // The machine wakes and goes back to sleep.
         nodeStatus(true);
         rig.api.onMachines = () async => [
           remoteMachine('m', status: 'offline'),
         ];
         nodeStatus(false);
-        expect(
-          readsIn(const Duration(seconds: 30)),
-          6,
-          reason: 'asleep again: 5 s',
-        );
-        expect(readsIn(const Duration(minutes: 10)), inInclusiveRange(10, 11));
+        fastThenSlow('asleep again');
 
         rig.app.handleAppPaused();
         rig.app.handleAppResumed();
         async.flushMicrotasks();
-        expect(
-          readsIn(const Duration(seconds: 30)),
-          6,
-          reason: 'back in front: 5 s',
-        );
+        fastThenSlow('back in front');
 
         rig.app.dispose();
       });
@@ -372,42 +360,6 @@ void main() {
         await tester.pumpWidget(const SizedBox());
       },
     );
-
-    testWidgets(
-      'computer watch: paused — no request for 3 intervals; resumed — one read',
-      (tester) async {
-        final rig = _phone(machines: false);
-        await tester.runAsync(() async {
-          await rig.app.bootstrap();
-          await settle();
-        });
-        _forwardLifecycle(tester, rig.app);
-        await tester.pumpWidget(
-          MaterialApp(
-            home: ComputerWatch(notifier: rig.app, child: const SizedBox()),
-          ),
-        );
-        await tester.pump(ComputerWatch.every);
-        final before = rig.api.machineFetches;
-        expect(before, greaterThan(0), reason: 'in front: watched');
-
-        _toBackground(tester);
-        await tester.pump(ComputerWatch.every * 3);
-        expect(rig.api.machineFetches, before, reason: 'nothing from a pocket');
-
-        // The app model reads the list on its own return (no machine connected): the watch's
-        // read is that one, not a second beside it.
-        _toFront(tester);
-        await tester.pump();
-        expect(rig.api.machineFetches, before + 1);
-
-        await tester.pump(ComputerWatch.every);
-        expect(rig.api.machineFetches, before + 2, reason: 'watched again');
-
-        await tester.pumpWidget(const SizedBox());
-        rig.app.dispose();
-      },
-    );
   });
 }
 
@@ -444,7 +396,8 @@ class _Api extends FakeApi {
   rig.app
     ..deafMachineListInterval = const Duration(days: 1)
     ..asleepMachineListInterval = const Duration(days: 1)
-    ..asleepMachinesListInterval = const Duration(days: 1);
+    ..asleepMachinesListInterval = const Duration(days: 1)
+    ..noMachineListInterval = const Duration(days: 1);
   return (app: rig.app, api: api, conn: rig.conn);
 }
 
@@ -465,26 +418,6 @@ void _ageList(AppNotifier app, String machineId) =>
     app.stateOf(machineId)!.agentsListedAt = DateTime.now().subtract(
       AppNotifier.agentSyncInterval * 4,
     );
-
-/// What `PhoneShell` does with the lifecycle, ahead of every page (its observer is the first): the
-/// app model told the app went into a pocket, and came back.
-void _forwardLifecycle(WidgetTester tester, AppNotifier app) {
-  final shell = _ShellLifecycle(app);
-  tester.binding.addObserver(shell);
-  addTearDown(() => tester.binding.removeObserver(shell));
-}
-
-class _ShellLifecycle with WidgetsBindingObserver {
-  _ShellLifecycle(this.app);
-
-  final AppNotifier app;
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) app.handleAppPaused();
-    if (state == AppLifecycleState.resumed) app.handleAppResumed();
-  }
-}
 
 /// Into a pocket, the way the OS says it: `inactive`, `hidden`, `paused`.
 void _toBackground(WidgetTester tester) {

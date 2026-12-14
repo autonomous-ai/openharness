@@ -41,7 +41,7 @@ import 'set_up_computer.dart' show StepsTimeline, goToSteps;
 /// ```
 ///
 /// At home this is what an account with no computer stands on (`agent_home.dart`, which builds it
-/// from [ComputerWatch] and [GoToComputer] on its own [OnboardingStage], with
+/// from [GoToComputer] on its own [OnboardingStage], with
 /// "Not you? Sign out" under the account). This page is the same
 /// step pushed from Computers ▸ Add computer, with back: a second computer is set up the way the
 /// first was (`docs/research/2026-10-11-phone-onboarding`, "More computers, more phones").
@@ -128,10 +128,7 @@ class _YourComputerPageState extends State<YourComputerPage>
       join: joined == null ? null : _moment.picture,
       leading: TtyBackButton(onPressed: _back),
       underHeadline: joined == null
-          ? ComputerWatch(
-              notifier: widget.notifier,
-              child: GoToComputer(account: widget.notifier.currentUser?.email),
-            )
+          ? GoToComputer(account: widget.notifier.currentUser?.email)
           : null,
       status: joined == null
           ? const OnboardingStatus(OnboardingCopy.looking)
@@ -143,8 +140,9 @@ class _YourComputerPageState extends State<YourComputerPage>
 
 /// What goes under "On your computer, go to": the link ([GoAddressButton]) and, under it, what to do
 /// there — as a timeline ([goToSteps]): download and install Harness, and sign in with this account.
-/// Signed in there with it, the computer joins the account, and the screen moves on by itself
-/// ([ComputerWatch]): no Add Phone, nothing to scan.
+/// Signed in there with it, the computer joins the account, and the screen moves on by itself: the
+/// app reads the machine list while none is connected (`AppNotifier._deafPollIntervalNow`), and a
+/// machine already connected pushes the list. No Add Phone, nothing to scan.
 class GoToComputer extends StatelessWidget {
   const GoToComputer({
     super.key,
@@ -238,75 +236,6 @@ class NotYouSignOut extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Asks the account for its computers every few seconds while it is up: nothing pushes a new
-/// computer to a phone that has none connected, and this is the screen waiting for one.
-///
-/// A request that fails (offline for a moment) is simply asked again on the next tick — caught
-/// here, where it would otherwise reach the zone as an unhandled error every five seconds.
-///
-/// Only in front of somebody: in a pocket (`hidden`, `paused`) nothing is asked, and back in front
-/// the list is read once at once ([AppNotifier.rereadMachines], which joins the read the app makes
-/// on its own return), then every few seconds again. `inactive` — the share sheet sending the
-/// address — changes nothing.
-class ComputerWatch extends StatefulWidget {
-  const ComputerWatch({super.key, required this.notifier, required this.child});
-
-  final AppNotifier notifier;
-  final Widget child;
-
-  static const every = Duration(seconds: 5);
-
-  @override
-  State<ComputerWatch> createState() => _ComputerWatchState();
-}
-
-class _ComputerWatchState extends State<ComputerWatch>
-    with WidgetsBindingObserver {
-  Timer? _watch;
-  bool _away = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _arm();
-  }
-
-  void _arm() {
-    _watch ??= Timer.periodic(ComputerWatch.every, (_) {
-      if (!mounted) return;
-      unawaited(widget.notifier.refreshMachines().catchError((Object _) {}));
-    });
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    switch (state) {
-      case AppLifecycleState.hidden || AppLifecycleState.paused:
-        _away = true;
-        _watch?.cancel();
-        _watch = null;
-      case AppLifecycleState.resumed:
-        if (!_away) return;
-        _away = false;
-        widget.notifier.rereadMachines();
-        _arm();
-      case AppLifecycleState.inactive || AppLifecycleState.detached:
-        break;
-    }
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _watch?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
 }
 
 /// The address, as the button that sends it: the green of the screen's one action, the address at

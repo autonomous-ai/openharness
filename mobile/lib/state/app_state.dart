@@ -1559,6 +1559,8 @@ class AppNotifier extends ChangeNotifier {
 
   String get autonomousEnv => _autonomousEnv;
 
+  /// How often an offline machine an agent waits on is asked after, in [machineReadsFastFor]'s
+  /// window; a minute after it.
   static const offlineRetryInterval = Duration(seconds: 5);
 
   /// How often a connected machine's agent list is read again, under the pushes — see
@@ -1950,8 +1952,9 @@ class AppNotifier extends ChangeNotifier {
     // file, and the log has to know the sign-in is fresh before anything waits.
     _registerDeviceLog(revision);
     // With no machine connected nothing is pushed to this phone: the machine list is read again now
-    // and then until one is ([_rereadMachinesWhileDeaf]).
+    // and then until one is ([_rereadMachinesWhileDeaf]), at its fast beat to begin with.
     _startDeafPoll();
+    _quickenMachineReads();
     // Signed in. Display-name/avatar metadata is independent of machine
     // discovery and must not delay work.
     unawaited(_loadProfile());
@@ -3063,14 +3066,33 @@ class AppNotifier extends ChangeNotifier {
     if (_offlineRetryTimers.containsKey(machineId)) return;
     // In a pocket, nothing polls: [handleAppResumed] starts it again ([_resumeBackgroundPolls]).
     if (_pausedAt != null) return;
-    _offlineRetryTimers[machineId] = Timer.periodic(
-      offlineRetryInterval,
-      (_) => unawaited(_pollOfflineMachine(machineId)),
-    );
+    _armOfflineRetry(machineId, _machineReadEvery(offlineRetryInterval));
   }
+
+  /// One poll of [machineId] [every] from now, then again at the beat [_machineReadEvery] gives at
+  /// the time: a timer set again after every read, as the deaf poll's is, because the beat slows
+  /// once the fast window ends.
+  void _armOfflineRetry(String machineId, Duration every) {
+    _offlineRetryTimers.remove(machineId)?.cancel();
+    late final Timer timer;
+    timer = Timer(every, () {
+      if (_disposed || !identical(_offlineRetryTimers[machineId], timer)) {
+        return;
+      }
+      _armOfflineRetry(machineId, _machineReadEvery(offlineRetryInterval));
+      unawaited(_pollOfflineMachine(machineId));
+    });
+    _offlineRetryTimers[machineId] = timer;
+    _offlineRetryEvery[machineId] = every;
+  }
+
+  /// The beat each offline poll was last set to, so [_retuneMachineReads] moves only one whose beat
+  /// no longer fits.
+  final Map<String, Duration> _offlineRetryEvery = {};
 
   void _stopOfflineRetry(String machineId) {
     _offlineRetryTimers.remove(machineId)?.cancel();
+    _offlineRetryEvery.remove(machineId);
   }
 
   void _stopAllOfflineRetries() {
@@ -3078,6 +3100,7 @@ class AppNotifier extends ChangeNotifier {
       timer.cancel();
     }
     _offlineRetryTimers.clear();
+    _offlineRetryEvery.clear();
     _offlinePollsInFlight.clear();
   }
 
@@ -9451,8 +9474,13 @@ class AppNotifier extends ChangeNotifier {
     final machineId = machine.machine.machineId;
     final wasOnline = machine.nodeOnline;
     machine.nodeOnline = online;
-    // Asleep or awake decides how often a phone with nothing connected reads the list again.
-    if (wasOnline != online) _retuneDeafPoll();
+    // Asleep or awake decides how often a phone with nothing connected reads the list again; a
+    // machine going to sleep starts the fast reads again, before its own poll below starts.
+    if (!online && wasOnline != false) {
+      _quickenMachineReads();
+    } else if (wasOnline != online) {
+      _retuneDeafPoll();
+    }
 
     if (!online) {
       _markSessionsUnreachable(
@@ -10067,6 +10095,7 @@ class AppNotifier extends ChangeNotifier {
 
     if (machine.nodeOnline == false) {
       machine.pendingOfflineAgentId = agentId;
+      _quickenMachineReads();
       _startOfflineRetry(machine);
       notifyListeners();
       return;
@@ -11256,6 +11285,7 @@ class AppNotifier extends ChangeNotifier {
     // Only back from a pocket: a moment on the app switcher (`inactive`) stopped nothing.
     if (pausedAt != null && status == AppStatus.authenticated) {
       _resumeBackgroundPolls();
+      _quickenMachineReads();
     }
   }
 
@@ -11340,8 +11370,11 @@ class AppNotifier extends ChangeNotifier {
       timer.cancel();
     }
     _offlineRetryTimers.clear();
+    _offlineRetryEvery.clear();
     _keyWatch?.cancel();
     _keyWatch = null;
+    _machineReadsFast?.cancel();
+    _machineReadsFast = null;
   }
 
   /// How long the app has to have been away before [handleAppResumed] stops trusting an open
@@ -11432,6 +11465,53 @@ class AppNotifier extends ChangeNotifier {
   @visibleForTesting
   Duration asleepMachinesListInterval = const Duration(seconds: 8);
 
+  /// The same read, when the account has no machine at all: the onboarding screen, the person at
+  /// their computer installing Harness. Its own poll went (#5313); this is the beat it had.
+  @visibleForTesting
+  Duration noMachineListInterval = const Duration(seconds: 5);
+
+  /// How long the reads a phone makes with no push to hear keep their beats above — the deaf poll,
+  /// and an offline machine's ([_startOfflineRetry]) — after the app comes to the front, a machine
+  /// goes to sleep or an agent is opened on one asleep ([_quickenMachineReads]). Then each reads
+  /// once a [machineReadsSlowInterval]: 88 reads in an idle hour with the one machine asleep, not
+  /// 900, and the person who just acted waits no more than the fast beat.
+  static const machineReadsFastFor = Duration(minutes: 2);
+  static const machineReadsSlowInterval = Duration(seconds: 60);
+
+  /// Running while the reads keep their fast beat; a timer, so an app the OS suspended does not
+  /// count its time away.
+  Timer? _machineReadsFast;
+
+  /// The beat a read whose fast beat is [fast] keeps now: [fast] in the window, then a minute — never
+  /// faster than [fast].
+  Duration _machineReadEvery(Duration fast) =>
+      _machineReadsFast != null || fast > machineReadsSlowInterval
+      ? fast
+      : machineReadsSlowInterval;
+
+  /// The fast beat, for [machineReadsFastFor] from now; a poll at the slow one is set to it at once.
+  /// The window's end moves nothing: each poll takes the slow beat when it next sets itself again,
+  /// a minute after its last read.
+  void _quickenMachineReads() {
+    if (_disposed) return;
+    _machineReadsFast?.cancel();
+    _machineReadsFast = Timer(
+      machineReadsFastFor,
+      () => _machineReadsFast = null,
+    );
+    _retuneMachineReads();
+  }
+
+  void _retuneMachineReads() {
+    _retuneDeafPoll();
+    for (final machineId in [..._offlineRetryTimers.keys]) {
+      final every = _machineReadEvery(offlineRetryInterval);
+      if (_offlineRetryEvery[machineId] != every) {
+        _armOfflineRetry(machineId, every);
+      }
+    }
+  }
+
   Timer? _deafMachineListTimer;
   Future<void>? _machineReread;
 
@@ -11440,15 +11520,18 @@ class AppNotifier extends ChangeNotifier {
   Duration? _deafPollInterval;
   final Stopwatch _deafPollSince = Stopwatch();
 
-  /// How long the deaf poll waits between two reads: [asleepMachineListInterval] when the account's
+  /// How long the deaf poll waits between two reads, in [machineReadsFastFor]'s window:
+  /// [noMachineListInterval] with no machine at all, [asleepMachineListInterval] when the account's
   /// one machine is asleep, [asleepMachinesListInterval] when every one of several is, and
-  /// [deafMachineListInterval] otherwise — no machine at all, or one that is on but not connected
-  /// (still connecting, or waiting for its password).
+  /// [deafMachineListInterval] otherwise — one that is on but not connected (still connecting, or
+  /// waiting for its password). A minute after the window ([_machineReadEvery]).
   ///
   /// "Asleep" is what its row on the Computers screen says (`phoneMachineStatusOf`): the machine
   /// reported off. A machine with no state yet counts as not asleep — the slower, safer interval.
-  Duration _deafPollIntervalNow() {
-    if (machines.isEmpty) return deafMachineListInterval;
+  Duration _deafPollIntervalNow() => _machineReadEvery(_deafPollFastBeat());
+
+  Duration _deafPollFastBeat() {
+    if (machines.isEmpty) return noMachineListInterval;
     for (final machine in machines) {
       if (machineStates[machine.machineId]?.nodeOnline != false) {
         return deafMachineListInterval;
@@ -11523,17 +11606,11 @@ class AppNotifier extends ChangeNotifier {
 
   /// Read the machine list again because something other than the person asked; reads under way are
   /// shared, and a failure is left to the next one.
-  ///
-  /// [rereadMachines] is the same read, for a screen that watches the list.
   void _rereadMachines() {
     _machineReread ??= refreshMachines()
         .catchError((Object _) {})
         .whenComplete(() => _machineReread = null);
   }
-
-  /// The machine list read again, joining a read already under way — for a screen waiting on a
-  /// computer to join, back in front, beside [handleAppResumed]'s own read (`ComputerWatch`).
-  void rereadMachines() => _rereadMachines();
 
   /// What the local CLI closing this machine's socket with [code] does to the
   /// model — the `WsPool.onLocalFailure` path, without a socket.
@@ -11561,6 +11638,7 @@ class AppNotifier extends ChangeNotifier {
     _closedHistory.clear();
     _stopAccountTimers();
     _stopAllOfflineRetries();
+    _machineReadsFast?.cancel();
     _stopAllAgentSyncTimers();
     _forgetLaunchHold();
     _machineCacheSaveTimer?.cancel();
