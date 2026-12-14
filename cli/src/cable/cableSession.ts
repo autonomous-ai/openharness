@@ -3218,8 +3218,9 @@ export class CableSession {
     }
     logTurn(String(transcript.length))
     if (!current()) return
-    // Speech the gate heard and the transcriber returned nothing for: sent once more as the dial recorded it, unraised
-    // (#5173: Diego's 6 s Vietnamese Reply, heard=1 gain=4 transcript=0). Lengths only in the log.
+    // Speech the gate heard and the transcriber returned nothing for, when it went up raised: sent once more as the dial
+    // recorded it, unraised (#5173: Diego's 6 s Vietnamese Reply, heard=1 gain=4 transcript=0). One that went up as it
+    // came is not, as it would be the same request (#5340). Lengths only in the log.
     const retry = !transcript && level.heard ? segments.again(VOICE_RETRY_BY_MS - (performance.now() - arrived)) : undefined
     if (retry) {
       const again = await retry

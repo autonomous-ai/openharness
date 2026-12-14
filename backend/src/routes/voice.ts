@@ -95,6 +95,11 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
   })
 
   async function transcribe(req: FastifyRequest, reply: FastifyReply, userId: string): Promise<void> {
+    // Where the request's time went, in whole ms: reading what is left of the upload once sign-in has passed, the day's
+    // quota, Deepgram, and all of it from the request's arrival (sign-in, the commit and the rest between are only in
+    // total). The caller logs it beside its own wait, so a slow answer names its part (#5340).
+    const began = performance.now()
+    const since = (from: number) => Math.round(performance.now() - from)
     let file
     try {
       file = await req.file()
@@ -119,6 +124,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
       return
     }
 
+    const readMs = since(began)
     const durationMs = wavDurationMs(audio)
     if (durationMs === null) {
       sendError(reply, 'Voice recordings must be uncompressed WAV audio', 'UNSUPPORTED_AUDIO', 415)
@@ -128,6 +134,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
     const uploadId = `stt-${randomUUID()}`
     // One moment for the charge and its count: a clip answered after midnight counts on the day it was charged to.
     const now = new Date()
+    const quotaStarted = performance.now()
     let reservation
     try {
       reservation = await voiceQuotaService.reserveForUser(userId, req.user?.autonomousEnv ?? 'prod', uploadId, durationMs, now)
@@ -144,12 +151,16 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
       return
     }
 
+    const quotaMs = since(quotaStarted)
     const lang = pickLang((req.query as { lang?: unknown } | undefined)?.lang)
+    const started = performance.now()
+    const timed = (sttMs: number) => reply.header('server-timing',
+      `read;dur=${readMs}, quota;dur=${quotaMs}, stt;dur=${sttMs}, total;dur=${Math.round(reply.elapsedTime)}`)
     try {
       // Always WAV: the bytes were checked as PCM WAV above, so the caller's own type never chooses a decoder.
-      const started = performance.now()
       const transcript = await transcribeWavWithDeepgram(audio, 'audio/wav', lang)
       const transcribeMs = performance.now() - started
+      const sttMs = Math.round(transcribeMs)
       await voiceQuotaService.commit(uploadId).catch((err) => {
         // Left pending, the cleanup worker would hand these seconds back: logged, never silent.
         logger.error('voice-stt: quota commit failed', { user: userId, error: err instanceof Error ? err.message : String(err) })
@@ -168,14 +179,21 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
         bytes: audio.length,
         lang,
         chars: transcript.length,
+        readMs,
+        quotaMs,
+        sttMs,
       })
+      timed(sttMs)
       sendSuccess(reply, { transcript, lang })
     } catch (err) {
+      const sttMs = since(started)
       await voiceQuotaService.release(uploadId).catch(() => { /* the cleanup worker releases a stale pending one */ })
       logger.error('voice-stt failed', {
         user: userId,
         error: err instanceof Error ? err.message : String(err),
+        sttMs,
       })
+      timed(sttMs)
       sendError(reply, 'Transcription failed', 'STT_FAILED', 502)
     }
   }

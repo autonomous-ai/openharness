@@ -2866,6 +2866,18 @@ describe('cable session', () => {
       expect(lines.filter((l) => l.startsWith('cable: voice retry'))).toEqual([])
     })
 
+    // #5340: the same bytes with the same settings gave the same nothing, 1.1 s later.
+    it('is not transcribed again when it went up as the dial recorded it', async () => {
+      // 1.5 s of a voice loud enough (±3000) that #4606 leaves it as it came.
+      const loudVoice = Buffer.alloc(48_000)
+      for (let i = 0; i < 24_000; i++) loudVoice.writeInt16LE(3000 * (i % 2 ? -1 : 1), i * 2)
+      const { told, transcribe, lines } = await speak(['', 'xin chào'], loudVoice)
+      expect(told).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
+      expect(transcribe).toHaveBeenCalledTimes(1)
+      expect(lines.find((l) => l.startsWith('cable: voice turn'))).toContain(' heard=1 ')
+      expect(lines.filter((l) => l.startsWith('cable: voice retry'))).toEqual([])
+    })
+
     it('sends the second as the dial recorded it, not raised', async () => {
       const { handed, pcm } = await speak(['', 'xin chào'])
       expect(handed).toHaveLength(2)
@@ -5742,8 +5754,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       'cable: voice → error "Could not send. Check the terminal before trying again."',
       '{"t":"voice.error","message":"Could not send. Check the terminal before trying again.","uploadId":"u20"}',
       '-- u21',
-      'transcribe',
-      // Heard, with no words: transcribed once more, unraised (#5173).
+      // Heard, with no words, and sent as it came: not sent again, as it would be the same request (#5340).
       'transcribe',
       'voiceEnded {"outcome":"failed","code":"no_words","agentId":"a2"}',
       'cable: voice → error "Didn\'t catch that"',

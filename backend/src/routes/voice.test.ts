@@ -195,6 +195,28 @@ describe('POST /api/voice/stt', () => {
     expect(usedSeconds('user-1')).toBe(3)
   })
 
+  // #5340: a 12 s wait for a 12 s clip, and only the sum in the daemon's log. The caller learns this side's share.
+  describe('says where its time went', () => {
+    afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+    it('in Server-Timing and its log line, numbers only, answered or failed', async () => {
+      vi.useFakeTimers({ toFake: ['performance'] })
+      const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
+      const error = vi.spyOn(logger, 'error').mockImplementation(() => {})
+      transcribeWavWithDeepgram.mockImplementationOnce(async () => { vi.advanceTimersByTime(1_200); return 'hello there' })
+      const res = await send(app, wav(3))
+      expect(res.statusCode).toBe(200)
+      expect(res.headers['server-timing']).toMatch(/^read;dur=\d+, quota;dur=\d+, stt;dur=1200, total;dur=\d+$/)
+      expect(info).toHaveBeenCalledWith('voice-stt', expect.objectContaining({ sttMs: 1200, readMs: expect.any(Number), quotaMs: expect.any(Number) }))
+
+      transcribeWavWithDeepgram.mockImplementationOnce(async () => { vi.advanceTimersByTime(60_000); throw new Error('Deepgram timed out') })
+      const failed = await send(app, wav(3))
+      expect(failed.statusCode).toBe(502)
+      expect(failed.headers['server-timing']).toMatch(/^read;dur=\d+, quota;dur=\d+, stt;dur=60000, total;dur=\d+$/)
+      expect(error).toHaveBeenCalledWith('voice-stt failed', expect.objectContaining({ sttMs: 60000 }))
+    })
+  })
+
   it('transcribes a clip in German when the caller says lang=de', async () => {
     const { payload, headers } = multipart(wav(2))
     const res = await app.inject({
