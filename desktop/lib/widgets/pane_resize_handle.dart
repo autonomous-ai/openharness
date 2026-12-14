@@ -17,6 +17,7 @@ class PaneResizeHandle extends StatefulWidget {
     required this.onChanged,
     required this.onLeave,
     this.focusNode,
+    this.onReset,
   });
   final PaneArrangement arrangement;
   final PaneDivider divider;
@@ -24,6 +25,10 @@ class PaneResizeHandle extends StatefulWidget {
   final void Function(PaneArrangement arrangement, bool persist) onChanged;
   final VoidCallback onLeave;
   final FocusNode? focusNode;
+
+  /// Set, a double-click calls it instead of balancing the divider; null keeps
+  /// the grid's balance.
+  final VoidCallback? onReset;
 
   @override
   State<PaneResizeHandle> createState() => _PaneResizeHandleState();
@@ -129,14 +134,18 @@ class _PaneResizeHandleState extends State<PaneResizeHandle> {
 
   @override
   Widget build(BuildContext context) => Tooltip(
-    message: 'Drag to resize panes · Double-click to balance',
+    message: widget.onReset == null
+        ? 'Drag to resize panes · Double-click to balance'
+        : 'Drag to resize panes · Double-click to reset',
     excludeFromSemantics: true,
     child: Semantics(
       label: _horizontal ? 'Resize pane columns' : 'Resize pane rows',
       value: _value(widget.arrangement),
       increasedValue: _value(_resized(.02)),
       decreasedValue: _value(_resized(-.02)),
-      hint: 'Arrow keys resize. Double-click balances. Escape returns to the pane.',
+      hint: widget.onReset == null
+          ? 'Arrow keys resize. Double-click balances. Escape returns to the pane.'
+          : 'Arrow keys resize. Double-click resets. Escape returns to the pane.',
       slider: true,
       onIncrease: () => _step(.02),
       onDecrease: () => _step(-.02),
@@ -182,7 +191,7 @@ class _PaneResizeHandleState extends State<PaneResizeHandle> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             dragStartBehavior: DragStartBehavior.down,
-            onDoubleTap: _balance,
+            onDoubleTap: widget.onReset ?? _balance,
             onHorizontalDragStart: _horizontal ? _begin : null,
             onHorizontalDragUpdate: _horizontal ? _drag : null,
             onHorizontalDragEnd: _horizontal ? _end : null,
