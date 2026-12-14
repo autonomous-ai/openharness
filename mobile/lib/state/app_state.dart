@@ -2863,9 +2863,15 @@ class AppNotifier extends ChangeNotifier {
       unawaited(_applyNodeStatus(machine, true));
       unawaited(_loadMachineData(machine, force: true));
       // `desk_changed` reaches the phone only over a machine's relay socket, so
-      // one sent while this one was down may have reached nobody. In a pocket
-      // the return reads it ([handleAppResumed]).
-      if (_pausedAt == null) unawaited(_desk.refresh());
+      // one sent while no socket was up may have reached nobody. Another machine
+      // connected already carried it. In a pocket the return reads it
+      // ([handleAppResumed]).
+      final pushesUp = machineStates.values.any(
+        (other) =>
+            other != machine &&
+            other.connectionStatus == ConnectionStatus.connected,
+      );
+      if (_pausedAt == null && !pushesUp) unawaited(_desk.refresh());
       _startAgentSyncTimer(machineId);
       // A session came up: the moment to compare trust groups with this machine.
       unawaited(_syncGroup(machineId));
