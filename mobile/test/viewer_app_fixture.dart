@@ -166,6 +166,9 @@ class FakeApi extends ApiClient {
   /// What each read or save of the choice asked: null for a read, the setting for a save.
   final List<bool?> usageChoiceAsks = [];
 
+  /// Thrown by every report while set, after [usageReports] records it: a send that fails.
+  Object? usageReportFailure;
+
   @override
   Future<Map<String, dynamic>> productUsageSettings({bool? enabled}) async {
     usageChoiceAsks.add(enabled);
@@ -183,6 +186,7 @@ class FakeApi extends ApiClient {
     Map<String, dynamic> report,
   ) async {
     usageReports.add(jsonDecode(jsonEncode(report)) as Map<String, dynamic>);
+    if (usageReportFailure case final failure?) throw failure;
     return {'accepted': true};
   }
 
