@@ -7,6 +7,7 @@
 
 #include "app/pod_glue.h"
 #include "pod/home/ph.h"
+#include "pod/pod_card.h"   // POD_SENT_MS
 #include "pro_canvas.h"
 
 
@@ -4591,7 +4592,7 @@ static void needs_sent_check(void) {
     CHECK(tap_(360, 360, 2200).fx == POD_FX_VOICE_END);
     CHECK(pod_ui_reply_reached(&U, "a2", 3000));
     CHECK(U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.nav.depth == 1);
-    CHECK(pod_ui_talking(&U) && pod_ui_wake_ms(&U, 3000) <= PH_NEEDS_SENT_MS && pod_ui_wake_ms(&U, 3500) <= 400);
+    CHECK(pod_ui_talking(&U) && pod_ui_wake_ms(&U, 3000) <= POD_SENT_MS && pod_ui_wake_ms(&U, 3500) <= 400);
     (void)pod_ui_clock_tick(&U, 3899);
     CHECK(U.nav.card.sent_check);
     CHECK(pod_ui_clock_tick(&U, 3900) && !U.nav.card.sent_check && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));

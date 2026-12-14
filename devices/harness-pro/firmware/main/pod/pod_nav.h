@@ -11,9 +11,6 @@
 // recents, Tabs' list, and one tab's or app's agents.
 typedef enum { POD_V_TABS, POD_V_TAB, POD_V_AGENT, POD_V_RECAP, POD_V_TALK, POD_V_INBOX,
                POD_V_CALM, POD_V_TALK_LIST, POD_V_TABS_LIST, POD_V_AGENTS_LIST } pod_view_t;
-// POD_TAB_RECENT: the Recent list, the agents with the most recent tasks, from every tab. POD_TAB_APP: an app's ring, the agents
-// of the app shown (pod_app_agents), tab_id the app id.
-enum { POD_TAB_RECENT = -1, POD_TAB_APP = -3 };
 
 typedef struct {
     pod_view_t view;
@@ -39,7 +36,7 @@ typedef struct {
     uint32_t clarify_ms;
     bool clarify_shut;                         // the list took the Clarify's row while its page was up
     bool sent_check;                           // the Inbox mode's Reply reached its agent: the sent check over the glass (D18)
-    uint32_t sent_ms;                          // since then, for PH_NEEDS_SENT_MS
+    uint32_t sent_ms;                          // since then, for POD_SENT_MS
     char text_ask[2][16];                      // the whole texts to ask of the daemon (pod_card_take_text_asks)
     uint8_t text_asks;
     bool ignore_on;                            // the daemon takes needs.ignore: the owner sets it at each welcome; a

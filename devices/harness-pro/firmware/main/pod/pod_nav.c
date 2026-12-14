@@ -12,17 +12,6 @@ static pod_out_t out_fx(pod_effect_t fx, const char *agent) {
     return o;
 }
 
-static int tab_list(const pod_model_t *m, int tab, const pod_agent_t *out[], int max) {
-    int n = 0;
-    if (tab == POD_TAB_RECENT) return pod_model_recent(m, out, max < POD_RECENT_MAX ? max : POD_RECENT_MAX);
-    if (tab < 0 || tab >= m->tab_count) return 0;
-    const pod_tab_t *t = &m->tabs[tab];
-    for (int k = 0; k < t->count && k < POD_PANES_MAX && n < max; k++) {
-        int a = t->agent[k];
-        if (a >= 0 && a < m->agent_count) out[n++] = &m->agents[a];
-    }
-    return n;
-}
 
 // The app card at Home's page, or -1 (a page that is not a card, or Home lists tabs): its index into m->apps.
 static int home_card(const pod_nav_t *n, const pod_model_t *m, int page)
@@ -93,7 +82,7 @@ static bool is_agent_view(pod_view_t v) { return v == POD_V_AGENT || v == POD_V_
 // An app's ring keeps nobody: a room whose agent leaves it moves to the agent at its place (pod_nav_sync).
 static int frame_list(const pod_model_t *m, const pod_frame_t *f, const pod_agent_t *out[], int max) {
     if (f->tab == POD_TAB_APP) return pod_app_agents(m, f->tab_id, out, max);
-    int n = tab_list(m, f->tab, out, max);
+    int n = pod_model_tab_agents(m, f->tab, out, max);
     if (!is_agent_view(f->view)) return n;
     const pod_agent_t *a = pod_model_find(m, f->agent);
     if (!a) return n;
@@ -409,7 +398,7 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     case POD_A_ENTER_TAB: {   // Home: a tab opens straight on its first agent, with the TAB frame below it (never drawn)
         if (f->view != POD_V_TABS || arg < 0 || arg >= m->tab_count || n->depth + 2 > 4) break;
         const pod_agent_t *l[POD_AGENTS_MAX];
-        if (tab_list(m, arg, l, POD_AGENTS_MAX) < 1) break;
+        if (pod_model_tab_agents(m, arg, l, POD_AGENTS_MAX) < 1) break;
         pod_frame_t t, af;
         memset(&t, 0, sizeof t);
         t.view = POD_V_TAB;
@@ -427,7 +416,7 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     case POD_A_OPEN_AGENT: {
         if (f->view != POD_V_TAB) break;
         const pod_agent_t *l[POD_AGENTS_MAX];
-        int cnt = tab_list(m, f->tab, l, POD_AGENTS_MAX);
+        int cnt = pod_model_tab_agents(m, f->tab, l, POD_AGENTS_MAX);
         if (arg < 0 || arg >= cnt) break;
         pod_frame_t t; memset(&t, 0, sizeof t);
         t.view = view_for(m, l[arg]);
@@ -729,7 +718,7 @@ pod_out_t pod_nav_sync(pod_nav_t *n, pod_model_t *m) {
 
 static int index_in(const pod_model_t *m, int tab, const char *id) {
     const pod_agent_t *l[POD_AGENTS_MAX];
-    int cnt = tab_list(m, tab, l, POD_AGENTS_MAX);
+    int cnt = pod_model_tab_agents(m, tab, l, POD_AGENTS_MAX);
     for (int i = 0; i < cnt; i++) if (!strcmp(l[i]->id, id)) return i;
     return -1;
 }
@@ -798,7 +787,7 @@ bool pod_nav_follow_tab(pod_nav_t *n, pod_model_t *m) {
         return true;
     }
     const pod_agent_t *l[POD_AGENTS_MAX];
-    if (tab_list(m, sel, l, POD_AGENTS_MAX) < 1) return false;
+    if (pod_model_tab_agents(m, sel, l, POD_AGENTS_MAX) < 1) return false;
     pod_frame_t tabs, tf, af;
     memset(&tabs, 0, sizeof tabs); memset(&tf, 0, sizeof tf);
     tabs.view = POD_V_TABS;

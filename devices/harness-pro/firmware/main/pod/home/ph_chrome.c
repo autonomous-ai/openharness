@@ -7,14 +7,8 @@
 #include "pro_canvas.h"
 
 #define C(rgb) ht_rgb(rgb)
-// The y that centres a face's lowercase band on cy (the cell's baseline sits at 1/1.375 of its height).
-static int ty(const ht_pro_font_t *f, int cy) { return cy - f->height * 15 / 32; }
-static void text(ht_scene_t *s, int x, int cy, int w, const ht_pro_font_t *f, unsigned rgb, const char *t)
-{
-    ht_pro_text(s, x, ty(f, cy), w, f, C(rgb), t);
-}
+static void text(ht_scene_t *s, int x, int cy, int w, const ht_pro_font_t *f, unsigned rgb, const char *t) { ph_text(s, x, cy, w, f, rgb, t); }
 
-void ph_text(ht_scene_t *s, int x, int cy, int w, const ht_pro_font_t *f, unsigned rgb, const char *t) { text(s, x, cy, w, f, rgb, t); }
 
 // Home's equaliser: four 8 px bars 5 px apart in a 36 px box, each a triangle wave between 40 % and 100 % of its height, 900 ms.
 void ph_working_mark_big(ht_scene_t *s, int x, int y, uint32_t now_ms)
@@ -29,12 +23,6 @@ void ph_working_mark_big(ht_scene_t *s, int x, int y, uint32_t now_ms)
 
 int ph_runs(const pod_out_frame_t *f) { return f->scene->count; }
 
-unsigned ph_mix(unsigned a, unsigned b, unsigned pct)
-{
-    unsigned r = 0;
-    for (int sh = 0; sh <= 16; sh += 8) r |= ((((a >> sh) & 0xff) * pct + ((b >> sh) & 0xff) * (100 - pct)) / 100) << sh;
-    return r;
-}
 
 // ---- The room's chrome ------------------------------------------------------------------------------------------------------
 

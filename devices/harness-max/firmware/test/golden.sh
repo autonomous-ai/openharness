@@ -10,7 +10,12 @@
 # update to 0.1.4 over page 1: at its begin (update-0), at 42 % (update-42), restarting (update-restarting), and the
 # Overview back with the failure notice (update-failed). The Apps page of frame 09 from page 1: six cards with Orca shown
 # (apps), the second page of nine apps (apps-page2), and its header and Back alone with no app (apps-none). Page 1 with
-# flaky-e2e's turn filed as one that asked to be told: the bell counting its entry (overview-bell-done).
+# flaky-e2e's turn filed as one that asked to be told: the bell counting its entry (overview-bell-done). The Inbox mode
+# (#5320): its page with one row (inbox-1), page 2 of 4 (inbox-kn), a long letter scrolled (inbox-long), Not sent. over
+# the card (inbox-clarify), the sent check (inbox-sent), and calm: Orbit and the Clock with three working (calm-orbit,
+# calm-clock) and with nobody (calm-orbit-asleep, calm-clock-idle); Talk's lists: Recents and Apps (talk-lists), Apps
+# alone (talk-lists-norecents), Harness's tabs (talk-tabs), a tab's agents (talk-agents), and Talk's list under the
+# Needs you tab (talk-lists-needs).
 #   test/golden.sh --record   writes the baseline, test/golden.txt
 #   test/golden.sh --check    compares a fresh render with it: exit 0 match, 1 differs, 2 no baseline
 # Builds test/max_render.c with the Max's feed, Talk and view, and the Pro's compositor, Pod model and pets, into
@@ -39,16 +44,20 @@ python3 "$pro/scripts/gen_fonts.py" --max --out "$out/max_fonts.c"
 cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -DHT_WIDTH=1920 -DHT_HEIGHT=480 -DPRO_STRIP_LINES=12 \
    -DHT_NEEDS_PITCH=48 -DHT_NEEDS_WINDOW=240 -DHT_NEEDS_WINDOW_LINE=192 \
    -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -o "$out/max_render" "$here/max_render.c" \
-   "$fw/main/app/max_feed.c" "$fw/main/app/max_talk.c" "$fw/main/app/max_view.c" "$fw/main/app/max_app_icons.c" \
+   "$fw/main/app/max_feed.c" "$fw/main/app/max_talk.c" "$fw/main/app/max_view.c" "$fw/main/app/max_inbox_view.c" \
+   "$fw/main/app/max_app_icons.c" \
    "$pro/main/pod/pod_card.c" "$pro/main/pod/pod_apps.c" \
    "$out/max_fonts.c" "$out/pro_fonts.c" "$pro/main/display/terminal.c" "$pro/main/display/pro_canvas.c" \
    "$pro/main/pod/pod_draw.c" "$pro/main/pod/pod_pet.c" "$pro/main/pod/pets.c" "$pro/main/pod/pets_ask.c" \
    "$pro/main/pod/pets_codex.c" "$pro/main/pod/pets_xmas.c" "$pro/main/pod/engine_logos.c" "$pro/main/pod/pod_shared.c" \
-   "$pro/main/pod/pod_time.c" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
+   "$pro/main/pod/pod_time.c" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c" "$pro/main/pod/pod_calm.c" \
+   "$pro/main/pod/pod_clock.c" "$pro/main/pod/home/ph_ink.c"
 
 for s in unlinked empty page1 page2 page-working page-done page-needs recap recap-scrolled talk-listening talk-sending \
          card card-reply-alone card-answer-in card-kn card-sending card-again card-not-sent card-reply-talk toast bell \
-         update-0 update-42 update-restarting update-failed apps apps-page2 apps-none overview-bell-done; do
+         update-0 update-42 update-restarting update-failed apps apps-page2 apps-none overview-bell-done \
+         inbox-1 inbox-kn inbox-long inbox-clarify inbox-sent calm-orbit calm-orbit-asleep calm-clock calm-clock-idle \
+         talk-lists talk-lists-norecents talk-tabs talk-agents talk-lists-needs; do
     "$out/max_render" "$s" "$out/$s.ppm" >/dev/null
     echo "$(shasum -a 256 < "$out/$s.ppm" | cut -d' ' -f1)  $s"
 done | LC_ALL=C sort > "$out/now.txt"

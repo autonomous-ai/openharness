@@ -35,19 +35,19 @@ Full key list, in the order the Pro sends it:
 | `questionTier` | `"v1"` | capability |
 | `appCards` | `"v1"` | capability |
 | `mac` | `aa:bb:...` | existing |
-| `settings` | object | existing: brightness, character, face, voiceLang, muted, quiet, straightTitle, focusFace, scrollReversed, round; and `screen` on a Pro (below) |
+| `settings` | object | existing: brightness, character, face, voiceLang, muted, quiet, straightTitle, focusFace, scrollReversed, round; and `screen` on a Pro or a Max (below) |
 | `needs` | `"v1"` | capability |
-| `clock` | `"v1"` | capability: the Pro (the Inbox mode, #4962), and the round dial since #5142, which takes only the date, for its seasonal look |
-| `recents` | `"v1"` | capability: the Pro alone (the Inbox mode, #4962) |
+| `clock` | `"v1"` | capability: the Pro and the Max (the Inbox mode, #4962, #5320), and the round dial since #5142, which takes only the date, for its seasonal look |
+| `recents` | `"v1"` | capability: the Pro and the Max (the Inbox mode, #4962, #5320) |
 
 Dropped from the branch's hello: `speech` (`pcm16-v1`). The Pro does not take speech output.
 
-A Harness Max builds the same hello with `CABLE_SCREEN_MODES=0`: no `clock`, no `recents` and no `settings.screen`.
+A Harness Max builds the same hello, with `board: "max"`: it has `clock`, `recents` and `settings.screen` as the Pro does (#5320).
 
-**`settings.screen`** (the Pro alone): `"pets"` or `"inbox"`, the mode stored in the Pro's NVS (key `screen`). A Pro with
+**`settings.screen`** (the Pro and the Max): `"pets"` or `"inbox"`, the mode stored in the device's NVS (key `screen`). A device with
 no stored key reports `"pets"`. It rides in the hello's `settings` and in every `settings.state`. A `settings.set` may
 carry `screen: "pets" | "inbox"`; the Pro saves it, then switches; any other value is ignored, and the rest of the set is
-still taken. A device that does not report `screen` (an older Pro, a Max, the round dial) is never sent one.
+still taken. A device that does not report `screen` (an older Pro or Max, the round dial) is never sent one.
 
 The daemon answers `appFilter`, `questionTier` and `appCards` (section 2). The Pro firmware that sends them is
 item B of the parity split (`docs/plans/2026-11-20-pro-parity-split.md`); until it lands, the Pro sends none of the three.

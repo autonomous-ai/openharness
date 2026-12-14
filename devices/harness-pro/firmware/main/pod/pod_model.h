@@ -329,5 +329,19 @@ void pod_model_talked(pod_model_t *, const pod_talked_t *rows, int n);
 // A calm screen drawn at random (pod_model_rand): StandBy or Orbit; always Orbit while the wall clock is unset (StandBy
 // is the clock), with no draw then.
 pod_calm_t pod_model_calm_pick(const pod_model_t *);
+// The agents working now (pod_model_eff): Home's pill, StandBy's line and Orbit's dots.
+// "now", "3m", "1h", "2d" for an age in seconds (pod_shared.c).
+void pod_fmt_age(char *out, size_t n, uint32_t secs);
+int pod_home_working(const pod_model_t *);
+// POD_TAB_RECENT: the Recent list, the agents with the most recent tasks, from every tab. POD_TAB_APP: an app's ring, the agents
+// of the app shown (pod_app_agents), tab_id the app id.
+enum { POD_TAB_RECENT = -1, POD_TAB_APP = -3 };
+// The Talk lists' reads, the Pro's and the Max's (#5320). A tab's agents in pane order, skipping unknown slots, or the
+// Recent list for POD_TAB_RECENT; at most max; 0 for a tab out of range.
+int pod_model_tab_agents(const pod_model_t *, int tab, const pod_agent_t *out[], int max);
+// A Recents row whose agent the roster holds as offline (a pick of it does nothing); one outside the ring is not known to be.
+bool pod_model_talked_off(const pod_model_t *, const pod_talked_t *);
+// The tab holds an agent that asks.
+bool pod_model_tab_waits(const pod_model_t *, const pod_tab_t *);
 // The name the last `apps` frame gives app_id; NULL for NULL, "" or an id it does not list.
 const char *pod_model_app_name(const pod_model_t *, const char *app_id);

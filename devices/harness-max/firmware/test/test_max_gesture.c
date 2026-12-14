@@ -323,6 +323,82 @@ static void test_drag_cancelled_by_a_second_finger(void)
     CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_NONE);
 }
 
+// Inbox mode's edge swipes (#5320): a stroke up from the foot opens Talk, one down from the top goes home. Only with
+// `edges` set at DOWN, as the band; vertical travel of MAX_EDGE_SWIPE_PX, |dy| * 2 > |dx| * 3.
+static max_gesture_t edge_contact(bool edges, bool drag_ok, int x0, int y0, int x1, int y1)
+{
+    max_gesture_state_t t = {0};
+    int tx, ty;
+    down(&t, x0, y0);
+    t.edges = edges;
+    t.drag_ok = drag_ok;
+    t.band_x0 = 0;
+    t.band_x1 = 1920;
+    max_gesture_feed(&t, PRO_TOUCH_ONE, x1, y1, &tx, &ty);
+    return lift(&t, &tx, &ty);
+}
+
+static void test_edge_up_from_bottom(void)
+{
+    CHECK(edge_contact(true, false, 960, 400, 960, 300) == MAX_GESTURE_EDGE_UP);
+    CHECK(edge_contact(true, false, 960, MAX_EDGE_BOTTOM_Y, 970, MAX_EDGE_BOTTOM_Y - MAX_EDGE_SWIPE_PX) == MAX_GESTURE_EDGE_UP);
+    // Too short, or more sideways than up: nothing (sideways from the foot still pages).
+    CHECK(edge_contact(true, false, 960, 400, 960, 400 - MAX_EDGE_SWIPE_PX + 1) == MAX_GESTURE_NONE);
+    CHECK(edge_contact(true, false, 960, 400, 860, 330) == MAX_GESTURE_NEXT);
+}
+
+static void test_edge_down_from_top(void)
+{
+    CHECK(edge_contact(true, false, 960, 40, 960, 140) == MAX_GESTURE_EDGE_DOWN);
+    // Starting at MAX_EDGE_TOP_Y is below the band: nothing.
+    CHECK(edge_contact(true, false, 960, MAX_EDGE_TOP_Y, 960, MAX_EDGE_TOP_Y + 100) == MAX_GESTURE_NONE);
+    // A stroke up from the top, or down from the foot, is no edge swipe.
+    CHECK(edge_contact(true, false, 960, 40, 960, 0) == MAX_GESTURE_NONE);
+    CHECK(edge_contact(true, false, 960, 380, 960, 479) == MAX_GESTURE_NONE);
+}
+
+static void test_edge_needs_flag(void)
+{
+    CHECK(edge_contact(false, false, 960, 400, 960, 300) == MAX_GESTURE_NONE);
+    CHECK(edge_contact(false, false, 960, 40, 960, 140) == MAX_GESTURE_NONE);
+}
+
+static void test_edge_band_beats_drag(void)
+{
+    max_gesture_state_t t = {0};
+    int tx, ty;
+    down(&t, 960, 400);
+    t.edges = t.drag_ok = true;
+    CHECK(max_gesture_feed(&t, PRO_TOUCH_ONE, 960, 300, &tx, &ty) == MAX_GESTURE_NONE);
+    CHECK(!t.dragging);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_EDGE_UP);
+    // Mid-screen, the letter drags as before.
+    down(&t, 960, 300);
+    t.edges = t.drag_ok = true;
+    CHECK(max_gesture_feed(&t, PRO_TOUCH_ONE, 960, 200, &tx, &ty) == MAX_GESTURE_DRAG);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_NONE);
+}
+
+static void test_sideways_still_pages(void)
+{
+    CHECK(edge_contact(true, false, 960, 240, 800, 250) == MAX_GESTURE_NEXT);
+    CHECK(edge_contact(true, false, 960, 240, 1100, 230) == MAX_GESTURE_PREV);
+}
+
+// DOWN clears edges, as it clears the band.
+static void test_down_clears_edges(void)
+{
+    max_gesture_state_t t = {0};
+    int tx, ty;
+    down(&t, 960, 400);
+    t.edges = true;
+    lift(&t, &tx, &ty);
+    down(&t, 960, 400);
+    CHECK(!t.edges);
+    CHECK(one(&t, 960, 300) == MAX_GESTURE_NONE);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_NONE);
+}
+
 int main(void)
 {
     test_tap();
@@ -342,6 +418,12 @@ int main(void)
     test_sideways_first_never_drags();
     test_down_clears_drag_ok();
     test_drag_cancelled_by_a_second_finger();
+    test_edge_up_from_bottom();
+    test_edge_down_from_top();
+    test_edge_needs_flag();
+    test_edge_band_beats_drag();
+    test_sideways_still_pages();
+    test_down_clears_edges();
     printf("test_max_gesture: %d checks passed\n", checks);
     return 0;
 }

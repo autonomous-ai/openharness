@@ -24,8 +24,8 @@ pub struct DialStatus {
     /// code outside the seven, shown with none checked. Some(Some(lang)): that one checked.
     #[serde(default, rename = "voiceLang", deserialize_with = "voice_lang")]
     pub voice_lang: Option<Option<VoiceLang>>,
-    /// A Pro's screen mode. None: no `screen` (a round dial, a Max, an older CLI or Pro), so no submenu. Some(None): a
-    /// mode this app does not know, shown with none checked. Some(Some(mode)): that one checked.
+    /// A Pro's or a Max's screen mode. None: no `screen` (a round dial, an older CLI, Pro or Max), so no submenu.
+    /// Some(None): a mode this app does not know, shown with none checked. Some(Some(mode)): that one checked.
     #[serde(default, deserialize_with = "screen_mode")]
     pub screen: Option<Option<ScreenMode>>,
 }

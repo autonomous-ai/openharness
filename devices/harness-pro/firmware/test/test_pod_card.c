@@ -558,6 +558,26 @@ static void card_clarify_result(void) {
     CHECK(pod_card_turn(&M, &C, 1, 6000, &R) && !strcmp(page_id(), "c3") && !M.needs.line_id[0]);   // a turn: gone
 }
 
+// The Inbox page's second line (#5320: the Pro's and the Max's alike): "app · place · age", the app's name when the apps
+// frame gives one, the place unless it repeats it, the age counted on from the frame's arrival; an empty part left out.
+static void card_where_line(void) {
+    fresh();
+    const pod_app_t apps[1] = {{"orca", "Orca", 1, 0, 0}};
+    pod_model_apps(&M, apps, 1, "");
+    ht_need_t r = need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true);
+    strcpy(r.app, "orca");
+    strcpy(r.where, "api-server");
+    r.age_s = 120;
+    r.got_ms = 1000;
+    char out[96];
+    CHECK(pod_card_where(out, sizeof out, &M, &r, 61000) && !strcmp(out, "Orca \xc2\xb7 api-server \xc2\xb7 3m"));
+    strcpy(r.where, "Orca");   // the place repeats the app: left out
+    CHECK(pod_card_where(out, sizeof out, &M, &r, 1000) && !strcmp(out, "Orca \xc2\xb7 2m"));
+    strcpy(r.app, "");   // no app named: the place and the age
+    strcpy(r.where, "docs");
+    CHECK(!pod_card_where(out, sizeof out, &M, &r, 1000) && !strcmp(out, "docs \xc2\xb7 2m"));
+}
+
 int main(void) {
     card_guard();
     card_take();
@@ -585,6 +605,7 @@ int main(void) {
     card_clarify();
     card_clarify_unsent();
     card_clarify_result();
+    card_where_line();
     printf("Pod card: PASS (%d checks)\n", checks);
     return 0;
 }
