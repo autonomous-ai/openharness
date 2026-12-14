@@ -123,6 +123,23 @@ describe('the connectors service', () => {
     } finally { warn.mockRestore(); vi.useRealTimers() }
   })
 
+  // A renewal saves a custom server as `dcr` with its label kept, and a connection removed during the round has no token
+  // left to tell: neither is named (#5401).
+  it('logs a renewed custom connection, and one removed meanwhile, with no name', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const vault = new Store(join(home, 'connections'), env)
+      vault.save('someones-notes', { access_token: 'a', refresh_token: 'r', source: 'dcr', label: 'Someone notes',
+        mcp_entry: { url: 'https://notes.example/mcp', headers: {} } })
+      vi.mocked(keepAlive).mockResolvedValueOnce({ 'someones-notes': 'invalid_grant', 'someones-diary': 'invalid_grant' })
+      startConnectors(fakeCore(), emptyPorts(), { env, vault, keepAliveAfter: 5 })
+      await vi.advanceTimersByTimeAsync(120_000)
+      const lines = () => warn.mock.calls.map(([line]) => String(line)).filter(line => line.startsWith('[connections] could not keep'))
+      await vi.waitFor(() => expect(lines()).toEqual(Array(2).fill('[connections] could not keep custom signed in: text(13)')))
+    } finally { warn.mockRestore(); vi.useRealTimers() }
+  })
+
   it('connects Gmail, Calendar and Drive through this computer\'s Claude Code or Codex, and says what each holds', async () => {
     const asked: string[] = []
     const requests = startConnectors(fakeCore(), emptyPorts(), {
