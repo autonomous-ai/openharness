@@ -5794,7 +5794,7 @@ describe('ObservedSource panes', () => {
     expect(counted(a.actions.count).at(-1)).toBe('made-up')
     expect(a.actions.orcaSend).not.toHaveBeenCalled()
     expect(await a.src.showPane(a.agent)).toBe('busy')
-    expect(adapter.show.mock.calls).toEqual([[PANE, a.agent.id]])
+    expect(adapter.show.mock.calls).toEqual([[PANE, a.agent.id, undefined]])
     expect(a.actions.orcaSwitch).not.toHaveBeenCalled()
     // It cannot show its pane now: Orca's terminal is shown.
     adapter.canShow.mockReturnValue(false)
