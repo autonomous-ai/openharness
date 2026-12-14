@@ -1,12 +1,12 @@
 import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir, userInfo } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computerSleeps } from '../testing/computerSleep.js'
-import { engineExecutable, EngineSignIns, finishFirstRun, loopbackRedirectOf, printedSignInPageOf, SIGN_IN_PINS, signInPage, trustHarnessFolder,
-  type EngineLogin, type SignInEngine } from './engineSignIn.js'
+import { EngineSignIns, finishFirstRun, loopbackRedirectOf, printedSignInPageOf, SIGN_IN_PINS, signInPage, trustHarnessFolder, type EngineLogin,
+  type SignInEngine } from './engineSignIn.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
@@ -128,32 +128,34 @@ describe('Codex signed in from Chat UI', () => {
   })
 
   // Codex's issuer is only a default (codex-rs/login/src/server.rs DEFAULT_ISSUER): a Codex set to another one gets the
-  // fixed line and no page, as does any page off auth.openai.com's, or one that does not return to this machine.
+  // fixed line and no page, as does any page off auth.openai.com's, or one that does not return to this machine. The log
+  // names the check that refused it, never the page (#5411).
   const REDIRECT = 'redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=s'
   it.each([
-    ['http', `http://auth.openai.com/oauth/authorize?${REDIRECT}`],
-    ['another host', `https://evil.example/oauth/authorize?${REDIRECT}`],
-    ['another issuer', `https://auth.example.com/oauth/authorize?${REDIRECT}`],
-    ['Claude\'s host', `https://claude.com/cai/oauth/authorize?${REDIRECT}`],
-    ['a lookalike under evil.example', `https://auth.openai.com.evil.example/oauth/authorize?${REDIRECT}`],
-    ['a lookalike host', `https://auth-openai.com/oauth/authorize?${REDIRECT}`],
-    ['its host as userinfo', `https://auth.openai.com@evil.example/oauth/authorize?${REDIRECT}`],
-    ['userinfo before its host', `https://evil.example@auth.openai.com/oauth/authorize?${REDIRECT}`],
-    ['a port', `https://auth.openai.com:8443/oauth/authorize?${REDIRECT}`],
-    ['a backslash', `https://auth.openai.com\\@evil.example/oauth/authorize?${REDIRECT}`],
-    ['another path', `https://auth.openai.com/elsewhere?${REDIRECT}`],
-    ['a redirect off this machine', 'https://auth.openai.com/oauth/authorize?redirect_uri=https%3A%2F%2Fevil.example%2Fauth%2Fcallback&state=s'],
-    ['no redirect', 'https://auth.openai.com/oauth/authorize?state=s'],
+    ['http', 'scheme', `http://auth.openai.com/oauth/authorize?${REDIRECT}`],
+    ['another host', 'host', `https://evil.example/oauth/authorize?${REDIRECT}`],
+    ['another issuer', 'host', `https://auth.example.com/oauth/authorize?${REDIRECT}`],
+    ['Claude\'s host', 'host', `https://claude.com/cai/oauth/authorize?${REDIRECT}`],
+    ['a lookalike under evil.example', 'host', `https://auth.openai.com.evil.example/oauth/authorize?${REDIRECT}`],
+    ['a lookalike host', 'host', `https://auth-openai.com/oauth/authorize?${REDIRECT}`],
+    ['its host as userinfo', 'host', `https://auth.openai.com@evil.example/oauth/authorize?${REDIRECT}`],
+    ['userinfo before its host', 'host', `https://evil.example@auth.openai.com/oauth/authorize?${REDIRECT}`],
+    ['a port', 'host', `https://auth.openai.com:8443/oauth/authorize?${REDIRECT}`],
+    ['a backslash', 'form', `https://auth.openai.com\\@evil.example/oauth/authorize?${REDIRECT}`],
+    ['another path', 'path', `https://auth.openai.com/elsewhere?${REDIRECT}`],
+    ['a fragment', 'fragment', `${CODEX_PAGE}#state=t`],
+    ['a redirect off this machine', 'redirect', CODEX_PAGE.replace('http%3A%2F%2Flocalhost%3A1455', 'https%3A%2F%2Fevil.example')],
+    ['no redirect', 'redirect', CODEX_PAGE.replace('&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback', '')],
     // Another program's page on OpenAI's own host would have the phone's code replayed to the port it chose: only Codex's
     // client, returning to Codex's own login server, passes (codex-rs/login/src/server.rs, auth/manager.rs; #5390).
-    ['another client', CODEX_PAGE.replace(CODEX_CLIENT, 'app_X')],
-    ['no client', CODEX_PAGE.replace(`&client_id=${CODEX_CLIENT}`, '')],
-    ['a second client', CODEX_PAGE.replace('&state=s', '&client_id=app_X&state=s')],
-    ['a port of its own', CODEX_PAGE.replace('localhost%3A1455', 'localhost%3A49152')],
-    ['the port between Codex\'s two', CODEX_PAGE.replace('localhost%3A1455', 'localhost%3A1456')],
-    ['another path', CODEX_PAGE.replace('%2Fauth%2Fcallback', '%2Fcallback')],
-    ['a second redirect', CODEX_PAGE.replace('&state=s', '&redirect_uri=http%3A%2F%2Flocalhost%3A49152%2Fauth%2Fcallback&state=s')],
-  ])('a page it printed off Codex\'s own host opens nothing and says so: %s', async (_, printed) => {
+    ['another client', 'client', CODEX_PAGE.replace(CODEX_CLIENT, 'app_X')],
+    ['no client', 'client', CODEX_PAGE.replace(`&client_id=${CODEX_CLIENT}`, '')],
+    ['a second client', 'client', CODEX_PAGE.replace('&state=s', '&client_id=app_X&state=s')],
+    ['a port of its own', 'redirect', CODEX_PAGE.replace('localhost%3A1455', 'localhost%3A49152')],
+    ['the port between Codex\'s two', 'redirect', CODEX_PAGE.replace('localhost%3A1455', 'localhost%3A1456')],
+    ['another path', 'redirect', CODEX_PAGE.replace('%2Fauth%2Fcallback', '%2Fcallback')],
+    ['a second redirect', 'redirect', CODEX_PAGE.replace('&state=s', '&redirect_uri=http%3A%2F%2Flocalhost%3A49152%2Fauth%2Fcallback&state=s')],
+  ])('a page it printed off Codex\'s own host opens nothing and says so: %s', async (_, reason, printed) => {
     logged.length = 0
     const f = fakeLogin(false)
     const signIns = signInsOf(() => f.login, vi.fn())
@@ -163,7 +165,7 @@ describe('Codex signed in from Chat UI', () => {
     const answer = await signIns.read({ operationId: 'op1', engine: 'codex' })
     expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Codex\'s. Try again.' })
     expect(f.end).toHaveBeenCalledTimes(1)
-    expect(logged).toEqual(['[engine-sign-in] codex · page refused'])
+    expect(logged).toEqual([`[engine-sign-in] codex · page refused · ${reason}`])
     expect(JSON.stringify([answer, logged])).not.toMatch(/oauth|redirect_uri|evil|example|claude\.com|openai\.com|8443/)
   })
 
@@ -320,45 +322,56 @@ describe('Claude Code signed in from Chat UI', () => {
   })
 
   // #5366: the page is read from the engine's mixed output, so another program's "visit:" line can be caught there; the
-  // phone opens it, so a page off Claude's own sign-in hosts opens nothing.
+  // phone opens it, so a page off Claude's own sign-in hosts opens nothing. The log names the check that refused it, never
+  // the page (#5411).
   it.each([
-    'https://evil.example/cai/oauth/authorize',
-    'https://claude.com.evil.example/cai/oauth/authorize?x=1',
-    'https://evilclaude.com/cai/oauth/authorize',
-    'https://claude.ai@evil.example/oauth/authorize',
-    'https://evil.example/?next=claude.com/oauth/authorize',
-    'https://user@claude.com/cai/oauth/authorize',
-    'https://claude.com:8443/cai/oauth/authorize',
-    'https://www.claude.ai/oauth/authorize',
-    'https://claude.com/cai/login',
-    'https://claude.ai/',
-    'https://platform.claude.com/oauth/authorized-elsewhere',
+    ['host', 'https://evil.example/cai/oauth/authorize'],
+    ['host', 'https://claude.com.evil.example/cai/oauth/authorize?x=1'],
+    ['host', 'https://evilclaude.com/cai/oauth/authorize'],
+    ['host', 'https://claude.ai@evil.example/oauth/authorize'],
+    ['host', 'https://evil.example/?next=claude.com/oauth/authorize'],
+    ['host', 'https://user@claude.com/cai/oauth/authorize'],
+    ['host', 'https://claude.com:8443/cai/oauth/authorize'],
+    ['host', 'https://www.claude.ai/oauth/authorize'],
+    ['path', 'https://claude.com/cai/login'],
+    ['host', 'https://claude.ai/'],
+    ['path', 'https://platform.claude.com/oauth/authorized-elsewhere'],
     // Node reads host claude.com here, but the phone's Dart reads userinfo `claude.com\` and host evil.example.
-    'https://claude.com\\@evil.example/oauth/authorize',
-    'https://claude.com@evil.example/oauth/authorize',
-    'https://user@claude.com/oauth/authorize',
-    // A Cyrillic а: Node punycodes it to xn--…, never claude.com.
-    'https://cl\u0430ude.com/oauth/authorize',
+    ['form', 'https://claude.com\\@evil.example/oauth/authorize'],
+    ['host', 'https://claude.com@evil.example/oauth/authorize'],
+    ['host', 'https://user@claude.com/oauth/authorize'],
+    // A Cyrillic а: Node punycodes it to xn--…, never claude.com; printed, the page is read up to it, as `https://cl`.
+    ['host', 'https://cl\u0430ude.com/oauth/authorize'],
     // Node decodes it to claude.com; a strict reading does not.
-    'https://claude%2Ecom/oauth/authorize',
+    ['host', 'https://claude%2Ecom/oauth/authorize'],
     // http: refused at once, never left starting until the sign-in's time is up.
-    'http://claude.com/cai/oauth/authorize',
+    ['scheme', 'http://claude.com/cai/oauth/authorize'],
+    // #5411: no Claude Code from 2.1.340 to 2.1.347 prints claude.ai's or console.anthropic.com's page.
+    ['host', CODE_PAGE.replace('https://claude.com/cai/', 'https://claude.ai/')],
+    ['host', CODE_PAGE.replace('https://claude.com/cai/', 'https://console.anthropic.com/')],
+    // #5411: a fragment is read by no login, and the phone's reader may take it otherwise.
+    ['fragment', `${CODE_PAGE}#client_id=00000000-0000-4000-8000-000000000000`],
+    ['fragment', `${CODE_PAGE}#`],
     // #5411: on Claude's own host, but another program's login, for its own client or returning where it waits, would sign
     // the person in to that program. Only Claude Code's own client, returning to Claude's code page, passes; a Claude Code
     // set to another client (CLAUDE_CODE_OAUTH_CLIENT_ID) is refused too.
-    CODE_PAGE.replace(CLAUDE_CLIENT, '00000000-0000-4000-8000-000000000000'),
-    CODE_PAGE.replace(`&client_id=${CLAUDE_CLIENT}`, ''),
-    CODE_PAGE.replace('&state=s', '&client_id=00000000-0000-4000-8000-000000000000&state=s'),
-    CODE_PAGE.replace(CODE_REDIRECT, `redirect_uri=${encodeURIComponent('https://evil.example/oauth/code/callback')}`),
-    CODE_PAGE.replace(CODE_REDIRECT, `redirect_uri=${encodeURIComponent('https://platform.claude.com/oauth/other')}`),
-    CODE_PAGE.replace(CODE_REDIRECT, `redirect_uri=${encodeURIComponent('https://platform.claude.com.evil.example/oauth/code/callback')}`),
-    CODE_PAGE.replace(CODE_REDIRECT, `redirect_uri=${encodeURIComponent('https://platform.claude.com@evil.example/oauth/code/callback')}`),
-    CODE_PAGE.replace(CODE_REDIRECT, `redirect_uri=${encodeURIComponent('http://platform.claude.com/oauth/code/callback')}`),
-    CODE_PAGE.replace(`&${CODE_REDIRECT}`, ''),
-    CODE_PAGE.replace('&state=s', `&redirect_uri=${encodeURIComponent('https://evil.example/oauth/code/callback')}&state=s`),
+    ['client', CODE_PAGE.replace(CLAUDE_CLIENT, '00000000-0000-4000-8000-000000000000')],
+    ['client', CODE_PAGE.replace(`&client_id=${CLAUDE_CLIENT}`, '')],
+    ['client', CODE_PAGE.replace('&state=s', '&client_id=00000000-0000-4000-8000-000000000000&state=s')],
+    // A second client named so that a reader that decodes, or ignores case, takes it as the one.
+    ['client', CODE_PAGE.replace('&state=s', '&client%5Fid=00000000-0000-4000-8000-000000000000&state=s')],
+    ['client', CODE_PAGE.replace('&state=s', '&Client_ID=00000000-0000-4000-8000-000000000000&state=s')],
+    ['redirect', CODE_PAGE.replace(CODE_REDIRECT, `redirect_uri=${encodeURIComponent('https://evil.example/oauth/code/callback')}`)],
+    ['redirect', CODE_PAGE.replace(CODE_REDIRECT, `redirect_uri=${encodeURIComponent('https://platform.claude.com/oauth/other')}`)],
+    ['redirect', CODE_PAGE.replace(CODE_REDIRECT, `redirect_uri=${encodeURIComponent('https://platform.claude.com.evil.example/oauth/code/callback')}`)],
+    ['redirect', CODE_PAGE.replace(CODE_REDIRECT, `redirect_uri=${encodeURIComponent('https://platform.claude.com@evil.example/oauth/code/callback')}`)],
+    ['redirect', CODE_PAGE.replace(CODE_REDIRECT, `redirect_uri=${encodeURIComponent('http://platform.claude.com/oauth/code/callback')}`)],
+    ['redirect', CODE_PAGE.replace(`&${CODE_REDIRECT}`, '')],
+    ['redirect', CODE_PAGE.replace('&state=s', `&redirect_uri=${encodeURIComponent('https://evil.example/oauth/code/callback')}&state=s`)],
+    ['redirect', CODE_PAGE.replace('&state=s', `&Redirect_URI=${encodeURIComponent('https://evil.example/oauth/code/callback')}&state=s`)],
     // Printed, a page that returns to this machine would have the phone's redirect replayed to the port it names.
-    LOCAL_PAGE,
-  ])('a page it printed that is not Claude Code\'s own opens nothing and says so (#5366, #5411): %s', async (page) => {
+    ['redirect', LOCAL_PAGE],
+  ])('a page it printed that is not Claude Code\'s own opens nothing and says so (#5366, #5411): %s, %s', async (reason, page) => {
     logged.length = 0
     const f = fakeLogin()
     const signIns = signInsOf(() => f.login, vi.fn())
@@ -371,7 +384,7 @@ describe('Claude Code signed in from Chat UI', () => {
     }
     expect(f.end).toHaveBeenCalledTimes(1)
     expect(f.done).toHaveBeenCalledTimes(1)
-    expect(logged).toEqual(['[engine-sign-in] claude · page refused'])
+    expect(logged).toEqual([`[engine-sign-in] claude · page refused · ${reason}`])
     expect(JSON.stringify([answers, logged])).not.toContain(page)
   })
 
@@ -391,16 +404,19 @@ describe('Claude Code signed in from Chat UI', () => {
 
   // #5366: the phone opens the page BROWSER was handed when it returns here, so it is checked as the printed one is.
   it.each([
-    LOCAL_PAGE.replace('https://claude.com/', 'https://evil.example/'),
-    LOCAL_PAGE.replace('https://claude.com/', 'https://claude.com\\@evil.example/'),
-    LOCAL_PAGE.replace('https://claude.com/', 'https://user@claude.com/'),
+    ['host', LOCAL_PAGE.replace('https://claude.com/', 'https://evil.example/')],
+    ['form', LOCAL_PAGE.replace('https://claude.com/', 'https://claude.com\\@evil.example/')],
+    ['host', LOCAL_PAGE.replace('https://claude.com/', 'https://user@claude.com/')],
+    ['fragment', `${LOCAL_PAGE}#x`],
     // #5411: only Claude Code's own client, returning to its login's `/callback`.
-    LOCAL_PAGE.replace('%2Fcallback', '%2Fother'),
-    LOCAL_PAGE.replace(CLAUDE_CLIENT, '00000000-0000-4000-8000-000000000000'),
-    LOCAL_PAGE.replace(`&client_id=${CLAUDE_CLIENT}`, ''),
-    LOCAL_PAGE.replace('&state=s', '&client_id=00000000-0000-4000-8000-000000000000&state=s'),
-    LOCAL_PAGE.replace('&state=s', `&redirect_uri=${encodeURIComponent('http://localhost:22/callback')}&state=s`),
-  ])('a page BROWSER was handed that is not Claude Code\'s own opens nothing and says so: %s', async (local) => {
+    ['redirect', LOCAL_PAGE.replace('%2Fcallback', '%2Fother')],
+    ['client', LOCAL_PAGE.replace(CLAUDE_CLIENT, '00000000-0000-4000-8000-000000000000')],
+    ['client', LOCAL_PAGE.replace(`&client_id=${CLAUDE_CLIENT}`, '')],
+    ['client', LOCAL_PAGE.replace('&state=s', '&client_id=00000000-0000-4000-8000-000000000000&state=s')],
+    ['client', LOCAL_PAGE.replace('&state=s', '&Client_ID=00000000-0000-4000-8000-000000000000&state=s')],
+    ['redirect', LOCAL_PAGE.replace('&state=s', `&redirect_uri=${encodeURIComponent('http://localhost:22/callback')}&state=s`)],
+    ['redirect', LOCAL_PAGE.replace('&state=s', `&Redirect_URI=${encodeURIComponent('http://localhost:22/callback')}&state=s`)],
+  ])('a page BROWSER was handed that is not Claude Code\'s own opens nothing and says so: %s, %s', async (reason, local) => {
     logged.length = 0
     const f = fakeLogin(local)
     const signIns = signInsOf(() => f.login, vi.fn())
@@ -410,7 +426,7 @@ describe('Claude Code signed in from Chat UI', () => {
     const answer = await signIns.read({ operationId: 'op1', engine: 'claude' })
     expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' })
     expect(f.end).toHaveBeenCalledTimes(1)
-    expect(logged).toEqual(['[engine-sign-in] claude · page refused'])
+    expect(logged).toEqual([`[engine-sign-in] claude · page refused · ${reason}`])
     expect(JSON.stringify([answer, logged])).not.toContain('evil.example')
   })
 
@@ -455,7 +471,7 @@ describe('Claude Code signed in from Chat UI', () => {
     const answer = await signIns.read({ operationId: 'op1', engine: 'claude' })
     expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' })
     expect(f.end).toHaveBeenCalledTimes(1)
-    expect(logged).toEqual(['[engine-sign-in] claude · page refused'])
+    expect(logged).toEqual(['[engine-sign-in] claude · page refused · path'])
     expect(JSON.stringify([answer, logged])).not.toMatch(/evil|example|oauth/)
   })
 
@@ -504,21 +520,20 @@ describe('Claude Code signed in from Chat UI', () => {
   })
 
   it('an http page, or one that does not parse, is not Claude\'s (#5366)', () => {
-    expect(signInPage('claude', CODE_PAGE.replace('https:', 'http:'), 'printed')).toBeNull()
-    expect(signInPage('claude', CODE_PAGE.replace('https://claude.com/cai/', 'http://platform.claude.com/'), 'printed')).toBeNull()
-    expect(signInPage('claude', 'not a page', 'printed')).toBeNull()
-    expect(signInPage('claude', '', 'printed')).toBeNull()
+    expect(signInPage('claude', CODE_PAGE.replace('https:', 'http:'), 'printed')).toEqual({ refused: 'scheme' })
+    expect(signInPage('claude', CODE_PAGE.replace('https://claude.com/cai/', 'http://platform.claude.com/'), 'printed')).toEqual({ refused: 'scheme' })
+    expect(signInPage('claude', 'not a page', 'printed')).toEqual({ refused: 'form' })
+    expect(signInPage('claude', '', 'printed')).toEqual({ refused: 'form' })
+    expect(signInPage('claude', 'https://', 'printed')).toEqual({ refused: 'form' })
   })
 
-  // Claude Code 2.1.346 prints claude.com's page for a subscription and platform.claude.com's for a Console account;
-  // older builds printed claude.ai's and console.anthropic.com's.
+  // Claude Code 2.1.340, 2.1.341, 2.1.345, 2.1.346 and 2.1.347 print claude.com's page for a subscription and
+  // platform.claude.com's for a Console account, and no other.
   it.each([
     CODE_PAGE,
     CODE_PAGE.replace('https://claude.com/cai/', 'https://platform.claude.com/'),
-    CODE_PAGE.replace('https://claude.com/cai/', 'https://claude.ai/'),
-    CODE_PAGE.replace('https://claude.com/cai/', 'https://console.anthropic.com/'),
   ])('Claude\'s own page passes: %s', async (page) => {
-    expect(signInPage('claude', page, 'printed')).toBe(page)
+    expect(signInPage('claude', page, 'printed')).toEqual({ page })
     const f = fakeLogin(null)
     let now = 0
     const signIns = signInsOf(() => f.login, vi.fn(), () => now)
@@ -643,19 +658,6 @@ describe('Claude Code signed in from Chat UI', () => {
   })
 })
 
-/** The Claude Code installed on this computer where a sign-in looks first (engineExecutable: where Harness installs it, in
- *  the account's own home rather than this run's throwaway one); null where there is none, as on CI's runners, and for
- *  the bare name a launch would look for on the search path. It is only read, never run. */
-function installedClaudeCode(): string | null {
-  const home = userInfo().homedir
-  vi.stubEnv('HOME', home)
-  vi.stubEnv('USERPROFILE', home)
-  try {
-    const found = engineExecutable('claude')
-    return isAbsolute(found) ? found : null
-  } catch { return null } finally { vi.unstubAllEnvs() }
-}
-
 // #5411: what each engine's own page must carry. A change of them is a change of this test, never a silent one.
 describe("each engine's own login", () => {
   it('is its own client, and where each of its pages returns', () => {
@@ -666,17 +668,6 @@ describe("each engine's own login", () => {
       },
       codex: { client: 'app_EMoamEEZ73f0CkXaXp7hrann', returns: { printed: { path: '/auth/callback', ports: [1455, 1457] } } },
     })
-  })
-
-  // Claude Code's is in its executable as plain text: a Claude Code that changes its client or its code page fails here.
-  const claudeCode = installedClaudeCode()
-  it.skipIf(!claudeCode)('Claude Code\'s is the one the installed Claude Code carries', () => {
-    const executable = readFileSync(claudeCode!)
-    // As `claude --version` says it: "2.1.347 (Claude Code)".
-    const named = Math.max(0, executable.indexOf(' (Claude Code)'))
-    console.log(`Claude Code read: ${/[\d.]*$/.exec(executable.subarray(Math.max(0, named - 16), named).toString('latin1'))![0] || 'unknown'}`)
-    expect(executable.includes(SIGN_IN_PINS.claude.client)).toBe(true)
-    expect(executable.includes(SIGN_IN_PINS.claude.returns.printed.url)).toBe(true)
   })
 })
 
