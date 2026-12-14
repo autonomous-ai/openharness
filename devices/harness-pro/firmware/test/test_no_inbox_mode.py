@@ -27,6 +27,10 @@ GONE = [
     r"\bs_held_screen\b",
     r'"screen"',
     r'"recents"',
+    r"\bpod_ui_screen\b",
+    r"\bpod_ui_talk_capped\b",
+    r"\bneeds_root_page\b",
+    r'"needs:',
 ]
 
 failures = [f"{p}: still exists" for p in GONE_FILES if os.path.exists(os.path.join(REPO, p))]
