@@ -198,7 +198,8 @@ export function startConnectors(core: CoreApi, ports: CorePorts, overrides: Conn
     holderIsMine: overrides.holderIsMine ?? portHolderIsThisAccount,
     moved: (port, from) => {
       console.warn(`[connections] another account holds port ${from}; the bridge moved to port ${port}, and agents started from now on use it`)
-      try { saveBridgePort(vault, port); sync(vault, env) } catch (error) { console.warn(`[connections] could not save the bridge's new port: ${errorKind(error)}`) }
+      void (async () => { saveBridgePort(vault, port); await sync(vault, env) })()
+        .catch((error: unknown) => console.warn(`[connections] could not save the bridge's new port: ${errorKind(error)}`))
       // Agents already running keep the old address: they recover here as soon as the other account lets go of it.
       const old = createBridge(vault, bridgeKeys)
       old.unref()
@@ -210,14 +211,14 @@ export function startConnectors(core: CoreApi, ports: CorePorts, overrides: Conn
   // Stamped now, not at a client's first call: the day counts from this start.
   if (local) { try { retireBridgeKey(vault) } catch { /* The next request tries again. */ } }
   /** Every agent installed here given its entries; a config that cannot be written now is written at the next change. */
-  const syncAgents = (): void => { try { sync(vault, env) } catch { /* Left as it is. */ } }
+  const syncAgents = (): void => { void sync(vault, env).catch(() => { /* Left as it is. */ }) }
   syncAgents()
   // The core asks as an agent launches on a profile home (core/api.ts ConnectorsPort). A home that cannot be written now
   // (the vault's lock held past its wait, a read-only folder) launches with what its config holds, and is said here: never
   // a failure of this service, which a few launches in a busy minute would switch off.
   ports.connectors = {
     syncProfileHome: async (engine, folder) => {
-      try { return syncProfileHome(vault, engine, folder, env) } catch (error) {
+      try { return await syncProfileHome(vault, engine, folder, env) } catch (error) {
         console.warn(`[connections] could not update a ${engine} profile home · ${errorKind(error)}`)
         return []
       }
