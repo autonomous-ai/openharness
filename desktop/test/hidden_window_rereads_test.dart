@@ -5,8 +5,9 @@
 /// the machine list (with the desk) on every backend tick.
 /// While the window is hidden — minimised, behind other windows, closed to the
 /// menu bar, a browser tab in the background — they used to keep going. These
-/// pin that they stop while it is hidden, and that coming back reads once at
-/// once (only what came due while away), then goes on as before.
+/// pin that they stop while it is hidden, and that each counts from its last
+/// read: coming back reads at once what came due since then, and the rest when
+/// it comes due, however often the window was hidden meanwhile (#5298).
 ///
 /// Fixtures as in signed_out_polling_test.dart: the real app model, a fake
 /// CLI that never signs this Mac out, a memory store.
@@ -408,6 +409,109 @@ void main() {
       async.elapse(agentSync);
       async.flushMicrotasks();
       expect(asked.agentReads, agents + 1, reason: 'one timer, not four');
+      done(async, app);
+    });
+  });
+
+  // Each re-read counts from its last read, not from the window's return (#5298): short hides
+  // used to restart both clocks each time, and a window hidden and shown often read nothing.
+  test('hidden 10 min and shown 3, for 2 hours: the backend tick still comes '
+      'about every 15 min', () {
+    fakeAsync((async) {
+      final asked = _Asked();
+      final app = signedIn(async, asked);
+      final ticks = <Duration>[];
+      var at = Duration.zero;
+      var reads = asked.machineReads;
+      void watch(Duration span) {
+        for (var i = 0; i < span.inMinutes; i++) {
+          async.elapse(const Duration(minutes: 1));
+          at += const Duration(minutes: 1);
+          if (asked.machineReads > reads) ticks.add(at);
+          reads = asked.machineReads;
+        }
+      }
+
+      while (at < const Duration(hours: 2)) {
+        hide(app);
+        watch(const Duration(minutes: 10));
+        show(app);
+        watch(const Duration(minutes: 3));
+      }
+      expect(ticks.length, inInclusiveRange(6, 8), reason: '$ticks');
+      for (var i = 1; i < ticks.length; i++) {
+        expect(
+          ticks[i] - ticks[i - 1],
+          lessThanOrEqualTo(safetyNet + const Duration(minutes: 10)),
+          reason: 'at most one hide past its due time: $ticks',
+        );
+      }
+      done(async, app);
+    });
+  });
+
+  test('hidden and shown every 2 min: the agent list is still read within an '
+      'agent sync and one hide', () {
+    fakeAsync((async) {
+      final asked = _Asked();
+      final app = signedIn(async, asked);
+      final syncs = <Duration>[];
+      var at = Duration.zero;
+      var reads = asked.agentReads;
+      void watch() {
+        for (var i = 0; i < 2; i++) {
+          async.elapse(const Duration(minutes: 1));
+          at += const Duration(minutes: 1);
+          if (asked.agentReads > reads) syncs.add(at);
+          reads = asked.agentReads;
+        }
+      }
+
+      while (at < const Duration(minutes: 60)) {
+        hide(app);
+        watch();
+        show(app);
+        watch();
+      }
+      expect(syncs.length, greaterThanOrEqualTo(9), reason: '$syncs');
+      expect(
+        syncs.first,
+        lessThanOrEqualTo(agentSync + const Duration(minutes: 2)),
+      );
+      for (var i = 1; i < syncs.length; i++) {
+        expect(
+          syncs[i] - syncs[i - 1],
+          lessThanOrEqualTo(agentSync + const Duration(minutes: 2)),
+          reason: 'at most one hide past its due time: $syncs',
+        );
+      }
+      done(async, app);
+    });
+  });
+
+  test('hidden 10 min: the agent list is read on return, the backend tick is '
+      'not, and comes 15 min after the last one', () {
+    fakeAsync((async) {
+      final asked = _Asked();
+      final app = signedIn(async, asked);
+      final agents = asked.agentReads, machines = asked.machineReads;
+      hide(app);
+      async.elapse(const Duration(minutes: 10));
+      show(app);
+      async.flushMicrotasks();
+      expect(asked.agentReads, agents + 1, reason: 'an agent sync came due');
+      expect(asked.machineReads, machines, reason: 'the tick is not due yet');
+
+      // The last tick was at sign-in, 2 s before this test began counting.
+      async.elapse(const Duration(minutes: 5));
+      async.flushMicrotasks();
+      expect(asked.machineReads, machines + 1, reason: '15 min after the last');
+      async.elapse(safetyNet - const Duration(seconds: 5));
+      async.flushMicrotasks();
+      expect(asked.machineReads, machines + 1, reason: 'not before the next');
+      async.elapse(const Duration(seconds: 10));
+      async.flushMicrotasks();
+      expect(asked.machineReads, machines + 2, reason: 'every 15 min again');
       done(async, app);
     });
   });
