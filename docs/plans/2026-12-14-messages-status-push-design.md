@@ -106,7 +106,9 @@ answer and the push (3).
   delivered with its `via`, failed with its code and reason, `EXPIRED`) for a message sent by another machine is pushed
   to that machine: `{ action: 'status_changed', statuses: [...] }`, own account by `rpc(at(machineId))`, another
   account by `askTab(tab, machineId, ...)` (the same route `deliver` used). Changes are batched per sender machine for
-  1 s, at most 200 statuses a push. A push that fails is not retried: the sender's asks (below) cover it.
+  1 s, at most 200 statuses a push, one push at a time to a machine (changes made meanwhile wait, merged, for the
+  next). A push that fails is not retried: the sender's asks (below) cover it. With no route yet (the directory not yet
+  read at start), the statuses are kept and go about 1 s after the first read.
 - **An older sender** answers `UNKNOWN_ACTION`: the receiver stops pushing to it for an hour (as `activity` backs off,
   `ACTIVITY_REFUSED_MS`), and that sender keeps asking, as today.
 - **Sender.** `status_changed` is a new remote-only action on the own-account path and a new case in `answerTab`. The
@@ -115,10 +117,15 @@ answer and the push (3).
   machine. Today `applyRemote` checks only the recipient, which was enough while statuses came only as answers to this
   machine's own asks; an unasked push needs the sender check too, or a machine could set statuses on any message in
   this machine's history that names one of its agents. The check goes into `applyRemote`, so the answers get it
-  as well. Answer `{ ok: true }`.
-- **Who pushes.** A receiver of this release adds `pushes: true` to its `deliver` and `status` answers. The sender
-  keeps, in memory, the set of machines that said so (dropped when a machine leaves the directory). After a restart the
-  set is empty, and the wake ask (below) fills it.
+  as well. Answer `{ ok: true }`. At most 20 pushes in 10 s are read from one machine (`PUSH_LIMIT`; a receiver flushes
+  at most once a second, and a flush over 200 changes goes as several pushes); past that a push is answered ok, not
+  read, counted, and that machine is asked at the next look (15 s). The windows hear of each changed message once per
+  push. An answer to an ask or a hand-over is read up to 1,600 statuses (`ANSWER_MAX`, 200 × 8 recipients); one that a
+  push overtook while it was out takes no queued status (only final ones), and that machine is asked again.
+- **Who pushes.** A receiver of this release adds `pushes: true` to its `deliver` and `status` answers, and a push says
+  it pushes. The sender keeps, in memory, the set of machines that said so (dropped when a machine leaves the
+  directory). After a restart the set is empty, and the wake ask (below) fills it. A machine not heard from since is
+  not taken for an older one: only a machine that answered without `pushes` is.
 - **The asks.** `remoteStatus()` keeps its shape and caps (200 ids a machine); per machine it runs:
   - at wake (start, sign-in, service waking): every machine with messages waiting;
   - a machine in the pushing set: every 15 minutes (`REMOTE_SAFETY_MS`) while messages wait there;
@@ -224,11 +231,13 @@ Reviewed revision: this spec. Reviewer: the leader.
    statuses and reasons, no message text.
 8. **Identity.** Pushes and asks run as this machine's daemon, over the account's relay (own machines) or the shared
    tab's sealed session (another account's), as `deliver` does. No person's login or engine is used. With no route
-   (directory unread, a tab gone) nothing is pushed, and the existing `NOT_IN_TAB` hold applies.
+   (a tab gone) nothing is pushed, and the existing `NOT_IN_TAB` hold applies; while the directory is still unread at
+   start, the push waits for its first read.
 9. **Failure.**
    - push lost (sender offline): the sender's wake or 15-minute ask brings it; the person sees the old state for up to
      15 minutes.
    - push refused by an older sender: that sender keeps asking.
+   - push past the 20-in-10 s limit: not read; the sender asks that machine within 15 s.
    - a message that cannot be delivered: after 7 days the sender sees "Not delivered in 7 days: its harness is
      stopped" and can send it again.
    - the receiver gone for good before taking it: the sender's own end at 7 days (the outbox).
@@ -239,8 +248,9 @@ Reviewed revision: this spec. Reviewer: the leader.
 
 ## Measures (code standard 8)
 
-An hourly daemon log line, counts only: status pushes sent, received and refused; status asks by kind (wake, safety,
-older peer); replies routed, broadcast for lack of a record, records dropped. Together with the Desktop log's
+An hourly daemon log line, counts only: status pushes sent, received, refused by an older sender, and limited (another
+machine's, past 20 in 10 s); status asks by kind (wake, safety, older peer); replies routed, broadcast for lack of a
+record, records dropped. Together with the Desktop log's
 `agent_messages_result` lines they give the numbers below.
 
 ## Numbers
