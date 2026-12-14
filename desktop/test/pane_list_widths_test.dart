@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +23,19 @@ class _MemoryStore implements LocalKeyValueStore {
 class _UnreadableStore extends _MemoryStore {
   @override
   Future<String?> read(String key) async => throw StateError('locked');
+}
+
+/// A store whose read takes what it holds when asked, and answers once [held]
+/// completes: a disk still being read while the person works.
+class _SlowStore extends _MemoryStore {
+  final held = Completer<void>();
+
+  @override
+  Future<String?> read(String key) async {
+    final value = values[key];
+    await held.future;
+    return value;
+  }
 }
 
 void main() {
@@ -137,6 +151,77 @@ void main() {
       await next.load();
       expect(next.of('m', 'a'), 0.5);
       expect(next.of('m', 'b'), 0.6);
+    },
+  );
+
+  test(
+    'a width set while the saved ones are still read keeps them all',
+    () async {
+      final slow = _SlowStore()
+        ..values[PaneListWidths.storageKey] = jsonEncode([
+          {'machineId': 'm', 'agentId': 'a', 'block': 0.4},
+        ]);
+      store = slow;
+      final kept = widths();
+      final loading = kept.load();
+      kept.set('m', 'b', 0.6);
+      slow.held.complete();
+      await loading;
+      await pumpEventQueue();
+      expect(kept.of('m', 'a'), 0.4);
+      expect(kept.of('m', 'b'), 0.6);
+      final next = widths();
+      await next.load();
+      expect(next.of('m', 'a'), 0.4);
+      expect(next.of('m', 'b'), 0.6);
+    },
+  );
+
+  test(
+    'a width forgotten while the saved ones are still read stays gone',
+    () async {
+      final slow = _SlowStore()
+        ..values[PaneListWidths.storageKey] = jsonEncode([
+          {'machineId': 'm', 'agentId': 'a', 'block': 0.4},
+          {'machineId': 'm', 'agentId': 'b', 'block': 0.6},
+        ]);
+      store = slow;
+      final kept = widths();
+      final loading = kept.load();
+      kept.forget('m', 'a');
+      slow.held.complete();
+      await loading;
+      await pumpEventQueue();
+      expect(kept.of('m', 'a'), isNull);
+      expect(kept.of('m', 'b'), 0.6);
+      final next = widths();
+      await next.load();
+      expect(next.of('m', 'a'), isNull);
+      expect(next.of('m', 'b'), 0.6);
+    },
+  );
+
+  test(
+    'a width set while a full note is still read is the newest kept',
+    () async {
+      final slow = _SlowStore()
+        ..values[PaneListWidths.storageKey] = jsonEncode([
+          for (var i = 0; i < 200; i++)
+            {'machineId': 'm', 'agentId': '$i', 'block': 0.4},
+        ]);
+      store = slow;
+      final kept = widths();
+      final loading = kept.load();
+      kept.set('m', 'new', 0.6);
+      slow.held.complete();
+      await loading;
+      await pumpEventQueue();
+      expect(kept.of('m', 'new'), 0.6);
+      expect(kept.of('m', '0'), isNull);
+      expect(kept.of('m', '1'), 0.4);
+      final note = jsonDecode(store.values[PaneListWidths.storageKey]!) as List;
+      expect(note, hasLength(200));
+      expect((note.last as Map)['agentId'], 'new');
     },
   );
 
