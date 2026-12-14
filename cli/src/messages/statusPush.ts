@@ -1,7 +1,8 @@
 /**
  * A receiver's push of its delivery status changes to the machines that sent the messages (#5299, spec section 3), so
  * a sender need not ask every 15 s. Changes wait PUSH_BATCH_MS and go to each sender machine together, at most
- * PUSH_MAX a push. A push that fails is not tried again: the sender's own asks still bring the statuses.
+ * PUSH_MAX a push, one push at a time to a machine. A push that fails is not tried again: the sender's own asks still
+ * bring the statuses.
  */
 import type { DeliveryStatus } from './model.js'
 
@@ -20,6 +21,9 @@ export class StatusPush {
   /** Per sender machine, the latest status of each (messageId, agentId): bounded by this machine's deliveries. */
   private waiting = new Map<string, Map<string, DeliveryStatus>>()
   private refusedAt = new Map<string, number>()
+  /** The machines a push is under way to: what changes for one meanwhile waits for it, so a later status never lands
+   *  before an earlier one, an older queued reason last (final review). Bounded as `waiting` is. */
+  private sending = new Set<string>()
   private timer: NodeJS.Timeout | undefined
   /** Bumped by stop(), so a flush still sending sends none of its remaining pushes. */
   private generation = 0
@@ -29,15 +33,14 @@ export class StatusPush {
   /** A status of a message `machineId` sent changed here: it goes in that machine's next push, the last per
    *  (messageId, agentId) kept. Nothing is kept for a machine refusing pushes. One timer, PUSH_BATCH_MS, armed by
    *  the first change after a flush; at the flush each machine gets its statuses in pushes of at most PUSH_MAX, one
-   *  after another. 'refused' stops pushes to that machine for PUSH_REFUSED_MS; 'failed' is not retried. */
+   *  after another, once no push to it is under way. 'refused' stops pushes to that machine for PUSH_REFUSED_MS;
+   *  'failed' is not retried. */
   changed(machineId: string, status: DeliveryStatus): void {
     if (this.refusing(machineId)) return
     let mine = this.waiting.get(machineId)
     if (!mine) this.waiting.set(machineId, mine = new Map())
     mine.set(`${status.messageId} ${status.agentId}`, status)
-    if (this.timer) return
-    this.timer = setTimeout(() => this.flush(), PUSH_BATCH_MS)
-    this.timer.unref?.()
+    this.arm()
   }
 
   /** Drops what waits and the timer: nothing is sent after. */
@@ -56,11 +59,24 @@ export class StatusPush {
     return false
   }
 
+  private arm(): void {
+    if (this.timer) return
+    this.timer = setTimeout(() => this.flush(), PUSH_BATCH_MS)
+    this.timer.unref?.()
+  }
+
   private flush(): void {
     this.timer = undefined
-    const due = this.waiting
-    this.waiting = new Map()
-    for (const [machineId, statuses] of due) void this.push(machineId, [...statuses.values()], this.generation)
+    for (const [machineId, statuses] of this.waiting) {
+      if (this.sending.has(machineId)) continue
+      this.waiting.delete(machineId)
+      this.sending.add(machineId)
+      void this.push(machineId, [...statuses.values()], this.generation).then(() => {
+        this.sending.delete(machineId)
+        // What changed while it was under way goes in the next flush.
+        if (this.waiting.has(machineId)) this.arm()
+      })
+    }
   }
 
   private async push(machineId: string, statuses: DeliveryStatus[], generation: number): Promise<void> {
