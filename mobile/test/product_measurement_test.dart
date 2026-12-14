@@ -557,6 +557,42 @@ void main() {
     });
   });
 
+  // #5334: a report's day is a UTC date. Read in the phone's own zone, west of UTC it starts hours
+  // after UTC midnight: today's counts looked future-dated and were dropped, and a stale report
+  // lived a day too long. Run under TZ=America/Los_Angeles and TZ=Asia/Ho_Chi_Minh in CI.
+  group('the report day is UTC\'s, whatever the phone\'s zone', () {
+    test(
+      'a count at 17:00 in Los Angeles goes on the UTC day it was made',
+      () async {
+        now = DateTime.utc(2026, 12, 15, 1); // 2026-12-14 17:00 in Los Angeles
+        await account();
+        reports.clear();
+        usage.begin(ProductFlow.appStart)(ProductOutcome.ok);
+        await usage.flush();
+        expect(reports.single['day'], '2026-12-15');
+        expect(
+          reports.single['counters'],
+          containsPair('ui_desktop_app_start_ok', 1),
+        );
+      },
+    );
+
+    test('a report two UTC days old is dropped, not sent', () async {
+      await account();
+      reports.clear();
+      fail = true;
+      now = DateTime.utc(2026, 12, 13, 12);
+      usage.begin(ProductFlow.appStart)(ProductOutcome.ok);
+      await usage.flush();
+      expect(reports.single['day'], '2026-12-13');
+      reports.clear();
+      fail = false;
+      now = DateTime.utc(2026, 12, 15, 0, 30);
+      await usage.flush();
+      expect(reports, isEmpty);
+    });
+  });
+
   group('leaving the screen', () {
     // iOS suspends an app within seconds of leaving the screen and may end it unannounced: a count
     // still in RAM then is gone. On 2026-10-19 the signed-out screen counted 17 sign-ins and the
