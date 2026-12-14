@@ -2282,8 +2282,13 @@ export class CableSession {
         const state = this.questionInbox.read(agentId)
         if (state.ok && !this.host.canSpeakQuestion?.(agentId))
           state.questions = state.questions.map(q => ({ ...q, canText: false }))
+        // The round dial opens a pane row by this read, and a quota stop's row is one with no question (#5343): its line
+        // is the answer, shown where a read failed. A question open beside it is read, as the answer acts on it alone.
+        const quota = state.ok || !this.needs ? undefined
+          : this.host.needRows!().find((row) => row.agentId === agentId && QUOTA_ROW_ID.test(row.id))
         const { name, engine, machine } = this.whoIs(agentId)
-        await this.send({ t: 'question.state', agentId, requestId, name, engine, machine, ...state })
+        await this.send({ t: 'question.state', agentId, requestId, name, engine, machine,
+          ...(quota ? { ok: false, error: quota.text } : state) })
         return
       }
       case 'answer.reviewed': {
