@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, stat
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite, readBuiltin, type DatabaseConstructor, type DatabaseLike } from './sqliteBuiltin.js'
-import { idleWalStore, inlineSqlParams, sqliteReadAll } from './sqliteRead.js'
+import { idleWalStore, inlineSqlParams, sqliteReadAll, sqliteValueLimit } from './sqliteRead.js'
 import { enableOffThreadSqlite, resetOffThreadSqlite } from './sqliteThread.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 
@@ -19,6 +19,9 @@ const hasCli = (() => {
   try { execFileSync('sqlite3', ['-version'], { stdio: 'ignore' }); return true } catch { return false }
 })()
 const hasBuiltin = builtinSqlite() !== null
+// Node 22's node:sqlite has no limits: a test of the value limit runs where one is enforced (#5328).
+const valueLimit = sqliteValueLimit()
+const NEEDS_VALUE_LIMIT = ' (needs node:sqlite limits, Node 24)'
 
 function run(db: string, sql: string): void {
   execFileSync('sqlite3', [db, sql], { stdio: ['ignore', 'ignore', 'inherit'] })
@@ -189,7 +192,8 @@ withCli('sqliteReadAll', () => {
 
       // The native store pool asks each read for a value limit (#5291); its handle is cached and shared with every other
       // read of the store, which asks none and must read at SQLite's default.
-      it('refuses a value past the read\'s value limit, and the next read that asks none reads it whole', async () => {
+      it.skipIf(via === 'builtin' && !valueLimit)(`refuses a value past the read's value limit, and the next read that asks none reads it whole${
+        via === 'builtin' ? NEEDS_VALUE_LIMIT : ''}`, async () => {
         run(db, "INSERT INTO message VALUES ('m6','ses_big',6,printf('%.*c',16384,'x'));")
         const query = 'SELECT data FROM message WHERE id = ?;'
         // A limited read that succeeds leaves its cached handle at the lowered limit.

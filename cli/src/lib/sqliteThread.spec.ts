@@ -4,13 +4,15 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { builtinSqlite, closeSqliteHandles } from './sqliteBuiltin.js'
-import { sqliteReadAll } from './sqliteRead.js'
+import { sqliteReadAll, sqliteValueLimit } from './sqliteRead.js'
 import { enableOffThreadSqlite, failSqliteThreadsForTest, offThreadSqliteActive, resetOffThreadSqlite, sqliteThreadsForTest } from './sqliteThread.js'
 
 // A read the store answers slowly, as a whole Devin session on a 36 GB store did (#1906): counting to ? in SQL.
 const SLOW = 'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?) SELECT count(*) AS n FROM c'
 
 const withBuiltin = builtinSqlite() ? describe : describe.skip
+// Node 22's node:sqlite has no limits: a test of the value limit runs where one is enforced (#5328).
+const withValueLimit = it.skipIf(!sqliteValueLimit())
 
 withBuiltin('SQLite reads off the core\'s thread', () => {
   let dir = ''
@@ -85,7 +87,7 @@ withBuiltin('SQLite reads off the core\'s thread', () => {
 
   // The pool's source query and identities.ts's are the same statement, parameters and reply cap: only the value limit
   // the pool asks tells them apart (#5291).
-  it('never hands a read that asks a value limit the answer of one that asks none', async () => {
+  withValueLimit('never hands a read that asks a value limit the answer of one that asks none (needs node:sqlite limits, Node 24)', async () => {
     const Database = builtinSqlite()!
     const store = new Database(db, { readOnly: false })
     store.exec("INSERT INTO message VALUES ('big', printf('%.*c', 16384, 'x'))")

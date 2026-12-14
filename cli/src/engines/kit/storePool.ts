@@ -4,7 +4,7 @@ import { lstat, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { utf8Bytes } from '../../lib/sqlitePage.js'
-import { sqliteReadAll, type SqliteParam, type SqliteRow } from '../../lib/sqliteRead.js'
+import { sqliteReadAll, sqliteValueLimit, type SqliteParam, type SqliteRow } from '../../lib/sqliteRead.js'
 import { identityEntries, IdentityReadUnavailable, listingHeldSync, mtimeMsUp } from './identityScan.js'
 import { nativeFileKey } from './nativePaths.js'
 import type { StoreHomes } from './storeHomes.js'
@@ -18,9 +18,12 @@ export interface StorePoolRow { home: string; aliases: readonly string[]; row: S
 /**
  * DB + WAL + journal bytes of the distinct stores. Set by memory: a seek loads the key it compares whole, so the
  * bench's case (d) peaked at 613 MiB at 512 MiB and 1,057 MiB at 1 GiB, against 1 GiB per read, and two read threads
- * can hold two. Time is bounded by MAX_SCAN_BYTES, not the file size (#5291).
+ * can hold two. Time is bounded by MAX_SCAN_BYTES, not the file size (#5291). It holds only where each read's value
+ * limit is enforced (`sqliteValueLimit`, #5328).
  */
 const MAX_POOL_BYTES = 512 * 1024 * 1024
+/** The ceiling where no read can refuse a value (Node 22's binding, the sqlite3 CLI): the one before #5291 (#5328). */
+const MAX_UNFENCED_POOL_BYTES = 64 * 1024 * 1024
 /** WAL + rollback journal bytes of the distinct stores: opening a store reads its WAL (#5291). */
 const MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 /**
@@ -133,6 +136,7 @@ export async function readStorePool(
   }
   const stores: Store[] = []
   const seen = new Map<string, Store>()
+  const maxPoolBytes = sqliteValueLimit() ? MAX_POOL_BYTES : MAX_UNFENCED_POOL_BYTES
   let bytes = 0, journalBytes = 0
   for (const home of homes) {
     const path = declared.store(home)
@@ -150,7 +154,7 @@ export async function readStorePool(
     journalBytes += Number((wal?.size ?? 0n) + (journal?.size ?? 0n))
     bytes += Number(main.size + (wal?.size ?? 0n) + (journal?.size ?? 0n))
     if (journalBytes > MAX_JOURNAL_BYTES) unavailable('the native store journals exceed the 64 MiB read limit')
-    if (bytes > MAX_POOL_BYTES) unavailable(`the native store pool exceeds the ${MAX_POOL_BYTES / 1024 / 1024} MiB read limit`)
+    if (bytes > maxPoolBytes) unavailable(`the native store pool exceeds the ${maxPoolBytes / 1024 / 1024} MiB read limit`)
     const store = { home, aliases: [home], path, files: evidence.slice(start) }
     seen.set(identity, store)
     stores.push(store)

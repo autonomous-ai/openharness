@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { removeLink } from '../../lib/removePath.js'
+import { sqliteValueLimit } from '../../lib/sqliteRead.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../../testing/largeFileId.js'
 
 const control = vi.hoisted(() => ({
@@ -147,6 +148,9 @@ function update(path: string, sql: string): void {
 const read = () => pool(declared, home, query)
 const find = () => repair('hermes', '/fixture/work', Date.parse('2026-10-09T11:59:00Z'))
 const held = (work: Promise<unknown>) => expect(work).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
+// Node 22's node:sqlite has no limits: a test of the value limit, or of the 512 MiB ceiling it fences, runs where one is
+// enforced (#5328).
+const withValueLimit = it.skipIf(!sqliteValueLimit())
 beforeEach(async () => {
   fixtureRegistry = undefined
   root = realpathSync(mkdtempSync(join(tmpdir(), 'hermes-store-pool-')))
@@ -410,14 +414,14 @@ it('shares one deadline across stores and passes the remaining budget to SQLite'
   expect(control.queries[0].options).toEqual({ busyTimeoutMs: 250, timeoutMs: 2000, maxBuffer: 40 * 1024 * 1024, maxValueBytes: 40 * 1024 * 1024 })
 })
 
-it('holds a value its query loads past the read\'s reply cap, without loading it', async () => {
+withValueLimit('holds a value its query loads past the read\'s reply cap, without loading it (needs node:sqlite limits, Node 24)', async () => {
   update(store(home), "ALTER TABLE sessions ADD COLUMN notes TEXT; UPDATE sessions SET notes = printf('%.*c', 16384, 'x')")
   // query.maxBuffer is 4,096: the value limit refuses the 16 KiB value rather than loading it (#5291).
   await expect(pool(declared, home, { ...query, sql: 'SELECT id, notes FROM sessions WHERE cwd = ? LIMIT 2' }))
     .rejects.toThrow('a native store query is unavailable')
 })
 
-it('holds a large value in a column the store declares REAL, which octet_length cannot skip', async () => {
+withValueLimit('holds a large value in a column the store declares REAL, which octet_length cannot skip (needs node:sqlite limits, Node 24)', async () => {
   // A REAL column's affinity step loads the value before octet_length sees it, so no guard skips it; only the value
   // limit bounds it (Review Focus 5, #5291).
   update(store(home), "UPDATE sessions SET started_at = printf('%.*c', 16384, 'x')")
@@ -459,7 +463,7 @@ function pastSixtyFour(): void {
     WITH RECURSIVE rows(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM rows WHERE n<65) INSERT INTO messages SELECT zeroblob(1048576) FROM rows`)
 }
 
-it('reads a pool past 64 MiB whose history is in another table', async () => {
+withValueLimit('reads a pool past 64 MiB whose history is in another table (needs node:sqlite limits, Node 24)', async () => {
   pastSixtyFour()
   expect(await find()).toEqual({ sessionId: id, hermesHome: home })
   expect(await read()).toHaveLength(1)
@@ -488,7 +492,7 @@ it.each(['node:sqlite without limits', 'the sqlite3 CLI'])('refuses a pool past 
 // Written out, not imported: a change to the ceiling fails here first (#5291).
 const POOL_LIMIT = 512n * 1024n * 1024n
 
-it.each(['main', 'aggregate'])('bounds the pool\'s %s bytes before SQLite executes a query', async kind => {
+withValueLimit.each(['main', 'aggregate'])('bounds the pool\'s %s bytes before SQLite executes a query (needs node:sqlite limits, Node 24)', async kind => {
   const path = store(home)
   if (kind === 'main') control.sizes.set(path, POOL_LIMIT + 1n)
   else {
