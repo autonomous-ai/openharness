@@ -763,6 +763,10 @@ class TerminalSession extends ChangeNotifier {
         takeover = false;
         _resyncTimer?.cancel();
         _resyncTimer = null;
+        // The open-timeout path resends the same requestId, so two answers
+        // can match before the first screen: the second replaces the first
+        // beat, which would otherwise run on unreferenced, past dispose.
+        _heartbeat?.cancel();
         _heartbeatTick = 0;
         _heartbeat = Timer.periodic(const Duration(seconds: 5), (timer) {
           final slept = sleptSinceTick(timer, _heartbeatTick);
