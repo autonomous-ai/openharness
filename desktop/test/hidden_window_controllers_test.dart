@@ -19,45 +19,49 @@ import 'experimental_features_test.dart' show AccountSettings;
 
 void main() {
   group('experimental settings', () {
-    test('out of sight: no read for two safety nets; back: one, then every '
-        'five minutes', () {
+    // The store has no clock of its own (the app's 15-minute tick reads it); only a failed read's
+    // retry is timed, and out of sight that retry waits for the return.
+    test('a retry that comes due out of sight reads once on return', () {
       fakeAsync((async) {
         final seen = ValueNotifier(true);
-        final server = AccountSettings('owner');
+        final server = AccountSettings('owner')
+          ..readOverride = () => Future.error(StateError('offline'));
         final store = ExperimentalFeaturesStore(seen: seen)
           ..bind('owner', transport: server);
-        async.elapse(const Duration(seconds: 1));
+        async.flushMicrotasks();
         expect(server.reads, 1);
         seen.value = false;
-        async.elapse(ExperimentalFeaturesStore.safetyNet * 2);
+        async.elapse(const Duration(minutes: 20));
         expect(server.reads, 1, reason: 'nothing read while hidden');
+        server.readOverride = null;
         seen.value = true;
         async.flushMicrotasks();
         expect(server.reads, 2, reason: 'one read on return');
-        async.elapse(ExperimentalFeaturesStore.safetyNet);
-        expect(server.reads, 3, reason: 'then the safety net again');
+        expect(store.error, isNull);
+        async.elapse(const Duration(hours: 2));
+        expect(server.reads, 2, reason: 'a good read arms nothing');
         store.dispose();
       });
     });
 
-    test(
-      'a glance away shorter than the safety net reads nothing on return',
-      () {
-        fakeAsync((async) {
-          final seen = ValueNotifier(true);
-          final server = AccountSettings('owner');
-          final store = ExperimentalFeaturesStore(seen: seen)
-            ..bind('owner', transport: server);
-          async.elapse(const Duration(seconds: 1));
-          seen.value = false;
-          async.elapse(const Duration(seconds: 40));
-          seen.value = true;
-          async.flushMicrotasks();
-          expect(server.reads, 1);
-          store.dispose();
-        });
-      },
-    );
+    test('a glance away reads nothing on return', () {
+      fakeAsync((async) {
+        final seen = ValueNotifier(true);
+        final server = AccountSettings('owner')
+          ..readOverride = () => Future.error(StateError('offline'));
+        final store = ExperimentalFeaturesStore(seen: seen)
+          ..bind('owner', transport: server);
+        async.flushMicrotasks();
+        seen.value = false;
+        async.elapse(const Duration(seconds: 10));
+        seen.value = true;
+        async.flushMicrotasks();
+        expect(server.reads, 1, reason: 'no retry came due while away');
+        async.elapse(const Duration(seconds: 20));
+        expect(server.reads, 2, reason: 'the retry keeps its time');
+        store.dispose();
+      });
+    });
   });
 
   group('subscription usage (the models menu)', () {
