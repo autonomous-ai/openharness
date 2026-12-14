@@ -16,9 +16,10 @@ const firstRuns: SignInEngine[] = []
 const trusted: string[] = []
 /** What the sign-ins logged: never the person's own log. */
 const logged: string[] = []
-const signInsOf = (start: (engine: SignInEngine) => EngineLogin, replay?: (url: string) => Promise<number>, now?: () => number) =>
+const signInsOf = (start: (engine: SignInEngine) => EngineLogin, replay?: (url: string) => Promise<number>, now?: () => number,
+  codexPorts?: readonly number[]) =>
   new EngineSignIns(start, replay, now, (engine) => { firstRuns.push(engine) }, (engine, folder) => { trusted.push(`${engine} ${folder}`) },
-    (line) => { logged.push(line) })
+    (line) => { logged.push(line) }, codexPorts)
 
 /** Another program's words, as any outside text in #5366's tests. */
 const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
@@ -44,9 +45,11 @@ function fakeLogin(local: string | null | false = LOCAL_PAGE) {
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
 // Codex rust-v0.177.4's `codex login`: it prints its page on stderr on every platform (codex-rs/cli/src/login.rs:124-126),
-// which returns to localhost:1455, and asks for no code; BROWSER is set on Linux alone, and its page is the printed one
-// there too (#5390). Its callback answers 302 to its own /success, and it ends once a browser opens that (the Dell, 2026-11-06).
-const CODEX_PAGE = 'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_X'
+// which is for Codex's own client and returns to localhost:1455, and asks for no code; BROWSER is set on Linux alone, and its
+// page is the printed one there too (#5390). Its callback answers 302 to its own /success, and it ends once a browser opens
+// that (the Dell, 2026-11-06).
+const CODEX_CLIENT = 'app_EMoamEEZ73f0CkXaXp7hrann'
+const CODEX_PAGE = `https://auth.openai.com/oauth/authorize?response_type=code&client_id=${CODEX_CLIENT}`
   + '&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid%20profile%20email%20offline_access'
   + '&code_challenge=abc&code_challenge_method=S256&id_token_add_organizations=true&codex_cli_simplified_flow=true'
   + '&state=s&originator=codex_cli_rs'
@@ -132,6 +135,15 @@ describe('Codex signed in from Chat UI', () => {
     ['another path', `https://auth.openai.com/elsewhere?${REDIRECT}`],
     ['a redirect off this machine', 'https://auth.openai.com/oauth/authorize?redirect_uri=https%3A%2F%2Fevil.example%2Fauth%2Fcallback&state=s'],
     ['no redirect', 'https://auth.openai.com/oauth/authorize?state=s'],
+    // Another program's page on OpenAI's own host would have the phone's code replayed to the port it chose: only Codex's
+    // client, returning to Codex's own login server, passes (codex-rs/login/src/server.rs, auth/manager.rs; #5390).
+    ['another client', CODEX_PAGE.replace(CODEX_CLIENT, 'app_X')],
+    ['no client', CODEX_PAGE.replace(`&client_id=${CODEX_CLIENT}`, '')],
+    ['a second client', CODEX_PAGE.replace('&state=s', '&client_id=app_X&state=s')],
+    ['a port of its own', CODEX_PAGE.replace('localhost%3A1455', 'localhost%3A49152')],
+    ['the port between Codex\'s two', CODEX_PAGE.replace('localhost%3A1455', 'localhost%3A1456')],
+    ['another path', CODEX_PAGE.replace('%2Fauth%2Fcallback', '%2Fcallback')],
+    ['a second redirect', CODEX_PAGE.replace('&state=s', '&redirect_uri=http%3A%2F%2Flocalhost%3A49152%2Fauth%2Fcallback&state=s')],
   ])('a page it printed off Codex\'s own host opens nothing and says so: %s', async (_, printed) => {
     logged.length = 0
     const f = fakeLogin(false)
@@ -146,6 +158,19 @@ describe('Codex signed in from Chat UI', () => {
     expect(JSON.stringify([answer, logged])).not.toMatch(/oauth|redirect_uri|evil|example|claude\.com|openai\.com|8443/)
   })
 
+  // Codex's login server listens on 127.0.0.1, at 1455, or at 1457 when 1455 is taken (codex-rs/login/src/server.rs).
+  it.each([
+    ['its fallback port', CODEX_PAGE.replace('localhost%3A1455', 'localhost%3A1457')],
+    ['127.0.0.1', CODEX_PAGE.replace('localhost%3A1455', '127.0.0.1%3A1455')],
+  ])('Codex\'s own page passes, returning to %s', async (_, printed) => {
+    const f = fakeLogin(false)
+    const signIns = signInsOf(() => f.login, vi.fn())
+    await signIns.read({ operationId: 'op1', engine: 'codex' })
+    f.child.stderr.write(codexOutputOf(printed))
+    await tick()
+    expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ ok: true, state: 'page', url: printed, codeUrl: null })
+  })
+
   it('follows the login to its own page on the same port, and nowhere else', async () => {
     const { createServer } = await import('node:http')
     const seen: string[] = []
@@ -157,11 +182,12 @@ describe('Codex signed in from Chat UI', () => {
     })
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     const port = (server.address() as { port: number }).port
-    const page = `https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A${port}%2Fauth%2Fcallback&state=s`
+    const page = CODEX_PAGE.replace('1455', String(port))
     try {
       for (const callback of [`http://localhost:${port}/auth/callback?code=c`, `http://localhost:${port}/auth/callback?code=away`]) {
         const f = fakeLogin(false)
-        const signIns = signInsOf(() => f.login)
+        // A port of the system's choosing: Codex's own two may be another login's on this computer.
+        const signIns = signInsOf(() => f.login, undefined, undefined, [port])
         await signIns.read({ operationId: 'op1', engine: 'codex' })
         f.child.stderr.write(codexOutputOf(page))
         await tick()
@@ -625,8 +651,11 @@ describe('a sign-in replaced by another', () => {
     logins = []
     start = vi.fn((engine: SignInEngine) => {
       const port = 57_001 + logins.length, codex = engine === 'codex'
-      const redirect = codex ? `http://127.0.0.1:${port}/auth/callback` : `http://localhost:${port}/callback`
-      const url = `${codex ? 'https://auth.openai.com' : 'https://claude.com/cai'}/oauth/authorize?code=true&redirect_uri=${encodeURIComponent(redirect)}&state=s`
+      // Codex's own client and its login server's port.
+      const redirect = codex ? 'http://127.0.0.1:1455/auth/callback' : `http://localhost:${port}/callback`
+      const url = codex
+        ? `https://auth.openai.com/oauth/authorize?client_id=${CODEX_CLIENT}&redirect_uri=${encodeURIComponent(redirect)}&state=s`
+        : `https://claude.com/cai/oauth/authorize?code=true&redirect_uri=${encodeURIComponent(redirect)}&state=s`
       const page = { ok: true, state: 'page', url, codeUrl: codex ? null : CODE_PAGE.replace('state=s', `state=${port}`) }
       const login = { ...fakeLogin(codex ? false : url), id: begun, engine, redirect, page }
       logins.push(login)

@@ -7,6 +7,8 @@
  *   cd cli && npx vitest run src/lib/engineSignIn.windows.real.spec.ts
  */
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,9 +23,10 @@ const SCRIPT = 'node_modules\\@openai\\codex\\bin\\codex.js'
 /** The node the shim's script runs under: the one on the search path. */
 const NODE = join(dirname(process.execPath), 'node.exe')
 
-/** Codex rust-v0.177.4's `codex login`: it prints its page on stderr (codex-rs/cli/src/login.rs:124-126). It notes its page
- *  and the callback it was given, in files named by its pid, and ends with 0 once its own `go` is there, by itself after
- *  60 s. */
+/** Codex rust-v0.177.4's `codex login`: it prints its page on stderr (codex-rs/cli/src/login.rs:124-126), for Codex's own
+ *  client. It listens on PORT, where Codex's listens on 1455 or 1457, which another login on this computer may hold: the
+ *  sign-in is told that port is Codex's. It notes its page and the callback it was given, in files named by its pid, and
+ *  ends with 0 once its own `go` is there, by itself after 60 s. */
 const FAKE = String.raw`
 const { appendFileSync, existsSync } = require('node:fs')
 const { createServer } = require('node:http')
@@ -34,9 +37,9 @@ const server = createServer((request, response) => {
   appendFileSync(at('callback'), request.url + '\n')
   response.end()
 })
-server.listen(0, '127.0.0.1', () => {
+server.listen(PORT, '127.0.0.1', () => {
   const port = server.address().port
-  const page = 'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_X&redirect_uri='
+  const page = 'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_EMoamEEZ73f0CkXaXp7hrann&redirect_uri='
     + encodeURIComponent('http://localhost:' + port + '/auth/callback') + '&state=' + process.pid + '&originator=codex_cli_rs'
   appendFileSync(at('printed'), page)
   process.stderr.write('Starting local login server on http://localhost:' + port + '.\nIf your browser did not open, navigate to this URL to '
@@ -45,8 +48,19 @@ server.listen(0, '127.0.0.1', () => {
 })
 `
 
+/** A port nothing on this computer listens on now. */
+async function freePort(): Promise<number> {
+  const server: Server = createServer()
+  await new Promise<void>((resolve, reject) => { server.once('error', reject).listen(0, '127.0.0.1', resolve) })
+  const { port } = server.address() as AddressInfo
+  await new Promise((resolve) => { server.close(resolve) })
+  return port
+}
+
 describe.runIf(process.platform === 'win32')('Codex signed in on real Windows', { timeout: 60_000 }, () => {
   let dir = ''
+  /** Where the fake Codex listens: Codex's login server port, for these sign-ins. */
+  let codexPort = 0
   let logins: EngineLogin[] = []
   const at = (...names: string[]): string => join(dir, ...names)
   const noted = (pid: number, name: string): string | null => {
@@ -55,15 +69,16 @@ describe.runIf(process.platform === 'win32')('Codex signed in on real Windows', 
   const soon = <T>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { timeout: 20_000, interval: 20 })
   const running = ({ child }: EngineLogin): boolean => child.exitCode === null && child.signalCode === null
 
-  beforeEach(() => {
+  beforeEach(async () => {
     dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'engine-sign-in-windows-')))
+    codexPort = await freePort()
     // The home, where Harness installs Codex with npm (lib/engineInstall.ts): its sh script, which nothing on Windows runs,
     // its `.cmd` shim, and the script the shim runs.
     for (const name of ['HOME', 'USERPROFILE']) vi.stubEnv(name, dir)
     mkdirSync(dirname(at('.local', SCRIPT)), { recursive: true })
     writeFileSync(at('.local', 'codex'), '#!/bin/sh\nexit 9\n')
     writeFileSync(at('.local', 'codex.cmd'), readFileSync(join(import.meta.dirname, 'windows', 'fixtures', 'npm-codex.cmd'), 'utf8'))
-    writeFileSync(at('.local', SCRIPT), FAKE.replace('DIR', () => JSON.stringify(dir)))
+    writeFileSync(at('.local', SCRIPT), FAKE.replace('DIR', () => JSON.stringify(dir)).replace('PORT', String(codexPort)))
     // Node's folder and System32 the search path, however its name is spelled.
     const path = [dirname(process.execPath), join(process.env.SystemRoot ?? '', 'System32')].join(';')
     for (const name of Object.keys(process.env)) if (name.toLowerCase() === 'path') vi.stubEnv(name, path)
@@ -82,7 +97,7 @@ describe.runIf(process.platform === 'win32')('Codex signed in on real Windows', 
       const login = startEngineLogin(engine)
       logins.push(login)
       return login
-    }, undefined, undefined, () => {}, () => {})
+    }, undefined, undefined, () => {}, () => {}, undefined, [codexPort])
     const ask = (sent: Record<string, unknown> = {}) => signIns.read({ operationId: 'op1', engine: 'codex', ...sent })
     const answer = await soon(async () => {
       const answer = await ask()
