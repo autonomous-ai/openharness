@@ -5,7 +5,7 @@
 // to hit by mistake and turned a tab off, failing a waiting message (owner,
 // 2026-10-12). The window is never shown; no Flutter, daemon, account or saved
 // app data is involved.
-// HARNESS_AGENT_MESSAGES_PREVIEW_DIR=<dir> bash tool/check_swarm_titlebar.sh <flutter> --agent-messages-preview
+// HARNESS_AGENT_MESSAGES_PREVIEW_DIR=<dir> bash tool/check_native_window.sh <flutter> --agent-messages-preview
 private final class PreviewMessenger: NSObject, FlutterBinaryMessenger {
   private var handlers: [String: FlutterBinaryMessageHandler] = [:]
   func send(onChannel channel: String, message: Data?) {}

@@ -126,7 +126,7 @@ Checks: `test/experimental_features_test.dart`, `test/settings_screen_test.dart`
 set `HARNESS_SETTINGS_CAPTURE_DIR` or `HARNESS_DAEMON_CAPTURE_DIR` to save PNGs.
 Export `HARNESS_KEYMAP_FIXTURE_PATH` when running the keymap test, then point
 `HARNESS_TITLEBAR_KEYMAP_FIXTURE` at that JSON and run
-`bash tool/check_swarm_titlebar.sh /path/to/flutter --window-layout` for the
+`bash tool/check_native_window.sh /path/to/flutter --window-layout` for the
 production AppKit slot and keyboard checks. Use isolated state and stubbed tmux.
 
 Off (and while it is not known yet) means: no status slot and no space kept

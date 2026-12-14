@@ -327,13 +327,13 @@ class LocalGateTests(unittest.TestCase):
             planner.verify(plan(local_checks=[]), needs([]), "a" * 40)
 
     def test_the_required_macos_check_cannot_use_a_linux_receipt(self):
-        p = plan(["desktop/macos/Runner/MainFlutterWindow.swift"], local_checks=["desktop-macos"])
+        p = plan(["desktop/test/macos_microphone_permission_test.dart"], local_checks=["desktop-macos"])
         r = receipt("desktop-macos", command="make desktop-test", cwd=".", platform="linux")
         with self.assertRaisesRegex(ValueError, "desktop-macos"):
             planner.verify(p, needs([r]), "a" * 40)
 
     def test_the_desktop_suite_may_set_its_budget_and_workers_but_never_narrow_its_tests(self):
-        p = plan(["desktop/macos/Runner/MainFlutterWindow.swift"], local_checks=["desktop-macos"])
+        p = plan(["desktop/test/macos_microphone_permission_test.dart"], local_checks=["desktop-macos"])
 
         def desktop(command):
             return receipt("desktop-macos", command=command, cwd=".", platform="macos")
@@ -675,7 +675,7 @@ class LocalProcessTests(unittest.TestCase):
 
     # GitHub's pulls API puts each block in its snippet div (page); /markdown does not.
     def test_a_run_receipt_with_quoted_commands_passes_with_or_without_the_snippet_div(self):
-        p = plan(["pty/src/main.rs", "desktop/macos/Runner/MainFlutterWindow.swift"],
+        p = plan(["pty/src/main.rs", "desktop/test/macos_microphone_permission_test.dart"],
                  local_checks=["cli-pty", "desktop-macos"])
         for snippet, shown in ((False, QUOTED_PAGE), (True, page(QUOTED_RUN))):
             with self.subTest(snippet=snippet):
@@ -809,7 +809,16 @@ class LocalMappingTests(GitFixture, unittest.TestCase):
             "cli/src/lib/tmuxBackend.ts": ["cli-pty"], "cli/src/lib/ptyHost/stream.ts": ["cli-pty"],
             "pty/src/lib.rs": ["cli-pty"], "term/src/grid.rs": ["cli-pty"],
             "cli/src/lib/engineLaunch.ts": ["cli-shell"],
-            "desktop/macos/Runner/MainFlutterWindow.swift": ["desktop-macos"],
+            "desktop/macos/Runner/MainFlutterWindow.swift": ["desktop-macos", "desktop-macos-native"],
+            "desktop/tool/window_zoom_checks.swift": ["desktop-macos-native"],
+            "desktop/tool/check_native_window.sh": ["desktop-macos-native"],
+            "desktop/tool/check_keymap_native.sh": ["desktop-macos-native"],
+            "desktop/tool/devices_preview.dart": [],
+            "desktop/lib/shortcuts/keymap_commands.dart": ["desktop-macos-native"],
+            "desktop/test/keymap_native_test.dart": ["desktop-macos-native"],
+            "desktop/test/workspace_status_test.dart": ["desktop-macos-native"],
+            "desktop/assets/daemon-art/styles.json": ["desktop-macos-native"],
+            "desktop/lib/widgets/daemon_panel.dart": [],
             "desktop/test/macos_microphone_permission_test.dart": ["desktop-macos"],
             "desktop/lib/core/mac_responsibility_probe_native.dart": ["desktop-macos"],
             "cli/vitest.core.config.ts": ["cli-core"], "cli/vitest.viewer.config.ts": ["cli-remote-viewers"],
@@ -1001,6 +1010,12 @@ class LocalRunRuleTests(unittest.TestCase):
                 ("      Tests  999 passed (999)\nlater\n      Tests  4 passed (4)\n", 4),
                 ("      Tests  2 skipped (2)\n", 0), (" Test Files  2 passed (2)\n", 0), ("12 passed\n", 0), ("", 0)]:
             self.assertEqual(checks.passed_count("cli-core", output), count)
+
+    # The native window checks print one total for their check files, in Vitest's summary form (#5386).
+    def test_the_native_window_count_is_its_total_line(self):
+        output = "AppKit window zoom: 15 checks passed; no windows displayed.\nTests 4818 passed\n"
+        self.assertEqual(checks.passed_count("desktop-macos-native", output), 4818)
+        self.assertEqual(checks.passed_count("desktop-macos-native", "AppKit window zoom: 15 checks passed\n"), 0)
 
     def test_the_desktop_count_comes_from_the_receipt_its_output_names(self):
         path = self.root / "receipt.json"
