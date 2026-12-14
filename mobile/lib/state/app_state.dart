@@ -20,7 +20,12 @@ import 'package:dio/dio.dart';
 import 'package:xterm/xterm.dart' show RemoteScrollMemory, Terminal;
 import 'package:flutter/foundation.dart';
 // The 80-character limit on a fork's name counts what a person sees, as the desktop's does.
-import 'package:flutter/widgets.dart' show StringCharacters;
+import 'package:flutter/widgets.dart'
+    show
+        AppLifecycleState,
+        StringCharacters,
+        WidgetsBinding,
+        WidgetsBindingObserver;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_client.dart';
@@ -1403,6 +1408,9 @@ class AppNotifier extends ChangeNotifier {
       // The install's first launch, once: the step between a store's download and a sign-in.
       unawaited(this.productMeasurement.noteFirstOpen());
     }
+    // From the state the app is in now: a launch into the background starts in a pocket.
+    final lifecycle = _productLifecycle.attach();
+    if (lifecycle != null) _productLifecycleChanged(lifecycle);
     addListener(_syncProductMeasurement);
     unawaited(_measurementContext());
     _initDeviceLog();
@@ -1492,6 +1500,42 @@ class AppNotifier extends ChangeNotifier {
                 ? ProductOutcome.ok
                 : ProductOutcome.failed,
           );
+    }
+  }
+
+  /// Product usage's own watch on the app's lifecycle, the whole run ([_productLifecycleChanged]).
+  late final _productLifecycle = _LifecycleWatch(_productLifecycleChanged);
+
+  /// Where the app was when product usage last heard: in front, as a launch starts.
+  AppLifecycleState _productLifecycleState = AppLifecycleState.resumed;
+
+  /// The app's lifecycle as product usage takes it, signed in or out: signed out, no screen passes
+  /// it on, and `PhoneShell`, which calls [handleAppPaused] and its pair, is up only signed in.
+  ///
+  /// - **`inactive`**, the app switcher or a system sheet: the queued counts go
+  ///   ([_sendMeasurementBeforeBackground]). The switcher is where an app is closed, and closing it
+  ///   there need not pass through `paused` first.
+  /// - **`paused`**, a pocket: what the phone was still waiting on ends, before the counts are sent
+  ///   ([_endOpenMeasurementsForBackground]): an app the OS suspends in its first seconds away
+  ///   never hears the socket's answer, and the dial or launch would stay without an outcome. From
+  ///   there product usage arms no batch until the return ([ProductMeasurement.pause]).
+  /// - **`resumed`**: a batch that came due in the pocket goes now ([ProductMeasurement.resume]).
+  void _productLifecycleChanged(AppLifecycleState state) {
+    final was = _productLifecycleState;
+    _productLifecycleState = state;
+    if (state == was || _disposed) return;
+    switch (state) {
+      case AppLifecycleState.inactive:
+        _sendMeasurementBeforeBackground();
+      case AppLifecycleState.paused:
+        _endOpenMeasurementsForBackground();
+        _sendMeasurementBeforeBackground();
+        productMeasurement.pause();
+      case AppLifecycleState.resumed:
+        productMeasurement.resume();
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        break;
     }
   }
 
@@ -11480,9 +11524,6 @@ class AppNotifier extends ChangeNotifier {
       for (final pane in allPanes) {
         pane.session?.backFromPocket();
       }
-      // Signed in or not: the setup channel counts signed out. A batch that came due in the
-      // pocket goes now.
-      productMeasurement.resume();
     }
     if (pausedAt != null && status == AppStatus.authenticated) {
       _resumeBackgroundPolls();
@@ -11536,9 +11577,7 @@ class AppNotifier extends ChangeNotifier {
   /// And write the machine cache now ([_keepMachineCache]): this is the last moment the app is sure
   /// to run, since closing it from the app switcher starts by sending it here.
   ///
-  /// What the phone was still waiting on has no one to wait for it now, and ends before the counts are
-  /// sent ([_endOpenMeasurementsForBackground]): an app the OS suspends in its first seconds away never
-  /// hears the socket's answer, and the dial or launch would stay without an outcome.
+  /// Product usage takes the pocket from its own watch ([_productLifecycleChanged]).
   void handleAppPaused() {
     // The first pause of this time away: a second without a resume between (the OS repeating
     // itself) does not move the moment the phone actually left.
@@ -11562,10 +11601,6 @@ class AppNotifier extends ChangeNotifier {
     }
     // The agents this run learned between lists, for the next launch — see [_keepMachineCache].
     _keepMachineCache();
-    _endOpenMeasurementsForBackground();
-    _sendMeasurementBeforeBackground();
-    // After the send, which still goes: from here product usage arms no batch until the return.
-    productMeasurement.pause();
   }
 
   /// When the app last went into the background ([handleAppPaused]); null while it is in front.
@@ -11659,11 +11694,10 @@ class AppNotifier extends ChangeNotifier {
 
   /// The app lost the foreground for a moment — the app switcher, a system sheet. Nothing stops;
   /// only the machine cache is written ([_keepMachineCache]), because the switcher is where an app
-  /// is closed, and closing it there need not pass through [handleAppPaused] first. The queued
-  /// counts go now too, for the same reason ([_sendMeasurementBeforeBackground]).
+  /// is closed, and closing it there need not pass through [handleAppPaused] first. Product usage
+  /// sends its queued counts from its own watch ([_productLifecycleChanged]).
   void handleAppInactive() {
     _keepMachineCache();
-    _sendMeasurementBeforeBackground();
   }
 
   /// Whether leaving the screen sends the queued product counts ([ProductMeasurement
@@ -11876,6 +11910,7 @@ class AppNotifier extends ChangeNotifier {
   @override
   void dispose() {
     _profileAgain?.cancel();
+    _productLifecycle.detach();
     launchMeasurement?.dispose();
     productConnections.dispose();
     productResumes.dispose();
@@ -11921,3 +11956,33 @@ final appStateProvider = Provider<AppNotifier>((ref) {
   app.bootstrap();
   return app;
 });
+
+/// Hands the app's lifecycle to [onChange] while attached. A plain observer, not an
+/// `AppLifecycleListener`, which asserts on the jumps between states that widget tests make; and
+/// none at all with no binding, as plain `test()`s build the app.
+class _LifecycleWatch with WidgetsBindingObserver {
+  _LifecycleWatch(this.onChange);
+
+  final void Function(AppLifecycleState) onChange;
+  bool _attached = false;
+
+  /// Returns the state the app is in, when the binding knows it.
+  AppLifecycleState? attach() {
+    try {
+      final binding = WidgetsBinding.instance..addObserver(this);
+      _attached = true;
+      return binding.lifecycleState;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void detach() {
+    if (!_attached) return;
+    _attached = false;
+    WidgetsBinding.instance.removeObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => onChange(state);
+}
