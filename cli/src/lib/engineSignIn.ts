@@ -251,7 +251,19 @@ export class EngineSignIns {
     if (!job.codeUrl) return
     const local = job.login.page()
     if (!local && this.now() - job.codeAt < LOCAL_PAGE_WAIT_MS) return
-    job.result = { ok: true, state: 'page', url: local && loopbackRedirectOf(local) ? local : job.codeUrl, codeUrl: job.codeUrl }
+    // The phone opens the localhost page first, so it is checked and sent as the printed one is (#5366). Codex's is not:
+    // it is the page the login itself hands BROWSER, with no other program's output mixed in.
+    const url = local && loopbackRedirectOf(local) ? claudeSignInPage(local) : job.codeUrl
+    if (!url) return this.refuse(job)
+    job.result = { ok: true, state: 'page', url, codeUrl: job.codeUrl }
+  }
+
+  /** Ends [job], whose page is not Claude's, with a fixed line: never the page itself, which is another program's words
+   *  (#5366). */
+  private refuse(job: Job): void {
+    this.end(job)
+    job.result = { error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' }
+    this.log('[engine-sign-in] claude · page refused')
   }
 
   private begin(id: string, engine: SignInEngine): Job {
@@ -284,13 +296,7 @@ export class EngineSignIns {
       const printed = claudeSignInPageOf(job.output)
       if (!printed) return
       const page = claudeSignInPage(printed)
-      if (!page) {
-        // Never the page itself: it is another program's words (#5366).
-        this.end(job)
-        job.result = { error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' }
-        this.log('[engine-sign-in] claude · page refused')
-        return
-      }
+      if (!page) return this.refuse(job)
       job.codeUrl = page
       job.codeAt = this.now()
     }
