@@ -140,7 +140,9 @@ describe('codex profile discovery on Windows paths, on any OS', () => {
       // A bare word after `=` is a command PowerShell runs, and `$env:X\y` does not parse: neither sets CODEX_HOME.
       [`${NPM}\\bare.ps1`]: '$env:CODEX_HOME = C:\\Users\\u\\.codex-bare\r\n$env:CODEX_HOME = $env:USERPROFILE\\.codex-joined\r\n',
       [`${NPM}\\lone.ps1`]: '$env:CODEX_HOME = $env:WORK_CODEX\r\n',
-    }, { ...ENVIRONMENT, WORK_CODEX: 'C:\\Users\\u\\.codex-work' })).toEqual([`${HOME}\\.codex-work`])
+      [`${NPM}\\joined.ps1`]: "$env:CODEX_HOME='C:\\a'+'\\b'\r\n",
+      [`${NPM}\\braced.ps1`]: "${env:CODEX_HOME} = 'C:\\Users\\u\\.codex-braced'\r\n",
+    }, { ...ENVIRONMENT, WORK_CODEX: 'C:\\Users\\u\\.codex-work' })).toEqual([`${HOME}\\.codex-braced`, `${HOME}\\.codex-work`])
   })
 
   it('reads the user\'s own Path folders first, however many system folders come before them', async () => {
