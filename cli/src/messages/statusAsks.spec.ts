@@ -22,7 +22,7 @@ describe('StatusAsks', () => {
   it('asks a pushing machine every 15 minutes, about every id', () => {
     const { asks, tick, now } = clocked()
     asks.answered('mA', true)
-    expect(asks.pushing('mA')).toBe(true)
+    expect(asks.older('mA')).toBe(false)
     const waiting = [{ id: 'm1', at: now() }, { id: 'm2', at: now() - LIMITS.expiry }]
     tick(REMOTE_SAFETY_MS - 1_000)
     expect(asks.due('mA', waiting, false)).toBeNull()
@@ -36,7 +36,7 @@ describe('StatusAsks', () => {
   it('asks an older machine every 15 s', () => {
     const { asks, tick, now } = clocked()
     asks.answered('mA', false)
-    expect(asks.pushing('mA')).toBe(false)
+    expect(asks.older('mA')).toBe(true)
     const waiting = [{ id: 'm1', at: now() }]
     tick(REMOTE_STATUS_MS - 1)
     expect(asks.due('mA', waiting, false)).toBeNull()
@@ -86,9 +86,27 @@ describe('StatusAsks', () => {
     const { asks, tick, now } = clocked()
     asks.answered('mA', true)
     asks.answered('mA', false)
-    expect(asks.pushing('mA')).toBe(false)
+    expect(asks.older('mA')).toBe(true)
     tick(REMOTE_STATUS_MS)
     expect(asks.due('mA', [{ id: 'm1', at: now() }], false)).toEqual({ kind: 'older', ids: ['m1'] })
+  })
+
+  it('takes only a machine that answered without pushes for an older one, never one not heard from, nor one that pushed', () => {
+    const { asks, tick, now } = clocked()
+    // Asked at wake and not answered, as a machine away when this one restarted: not known to be older.
+    expect(asks.due('mA', [{ id: 'm1', at: now() - LIMITS.expiry }], true)).toEqual({ kind: 'wake', ids: ['m1'] })
+    expect(asks.older('mA')).toBe(false)
+    asks.answered('mA', false)
+    expect(asks.older('mA')).toBe(true)
+    // Its push says it pushes, whatever it answered before.
+    asks.pushed('mA')
+    expect(asks.older('mA')).toBe(false)
+    // A machine heard from first by its push is asked as one that pushes: now, then every 15 minutes.
+    asks.pushed('mB')
+    expect(asks.older('mB')).toBe(false)
+    expect(asks.due('mB', [{ id: 'm2', at: now() }], false)).toEqual({ kind: 'safety', ids: ['m2'] })
+    tick(REMOTE_STATUS_MS)
+    expect(asks.due('mB', [{ id: 'm2', at: now() }], false)).toBeNull()
   })
 
   it('asks nothing of a machine with nothing waiting', () => {
@@ -99,11 +117,12 @@ describe('StatusAsks', () => {
 
   it('forgets every machine the directory no longer lists', () => {
     const { asks, now } = clocked()
-    asks.answered('mA', true)
-    asks.answered('mB', true)
+    asks.answered('mA', false)
+    asks.answered('mB', false)
     asks.keepOnly(new Set(['mB']))
-    expect(asks.pushing('mA')).toBe(false)
-    expect(asks.pushing('mB')).toBe(true)
+    // Forgotten, it is not heard from: never taken for an older machine.
+    expect(asks.older('mA')).toBe(false)
+    expect(asks.older('mB')).toBe(true)
     // Forgotten, it is a machine never asked: due at once.
     expect(asks.due('mA', [{ id: 'm1', at: now() }], false)).toEqual({ kind: 'older', ids: ['m1'] })
   })

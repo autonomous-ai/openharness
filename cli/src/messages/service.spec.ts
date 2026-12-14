@@ -1262,6 +1262,45 @@ describe('asking other machines what became of this machine\'s messages', () => 
     expect(await status()).toMatchObject({ state: 'delivered', via: 'prompt' })
   })
 
+  it('takes a machine not heard from since it started for no older one: a message 7 days old keeps its receiver\'s words', async () => {
+    vi.useFakeTimers()
+    // What an earlier run of this service left: a message handed over to m2, waiting there in m2's words.
+    const { id } = await setup({ rpc: peer(true).rpc }).ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    // m2 is away as this run starts, 7 days on: its wake ask, and every ask after, goes unanswered.
+    const t = setup({ rpc: async (_target, payload) => {
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
+      throw new MessageError('DAEMON_UNREACHABLE', 'Harness is not running.')
+    } })
+    const status = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses[0]
+    t.tick(LIMITS.expiry)
+    t.service.start()
+    await idle(t, 60_000)
+    expect(await status()).toMatchObject({ state: 'queued', reason: 'its harness is stopped' })
+    // m2 back, its push before any answer: its own words stand.
+    const push = { action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', state: 'queued', reason: 'a dialog is open in its pane' }] }
+    expect(await t.ask(push, OWNER_LAPTOP)).toEqual({ ok: true })
+    await idle(t, 60_000)
+    expect(await status()).toMatchObject({ state: 'queued', reason: 'a dialog is open in its pane' })
+  })
+
+  it('takes a machine that pushes for no older one, whatever it answered before', async () => {
+    vi.useFakeTimers()
+    const m2 = peer(false)
+    const t = setup({ rpc: m2.rpc })
+    t.service.start()
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    const status = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses[0]
+    t.tick(LIMITS.expiry)
+    await idle(t, TICK_MS)
+    expect(await status()).toMatchObject({ state: 'queued', reason: 'Waiting on laptop; its Harness is too old to end this message. Update it.' })
+    // m2 updated, and pushes: its words stand, at the push and at the looks after it.
+    const push = { action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', state: 'queued', reason: 'a dialog is open in its pane' }] }
+    expect(await t.ask(push, OWNER_LAPTOP)).toEqual({ ok: true })
+    expect(await status()).toMatchObject({ state: 'queued', reason: 'a dialog is open in its pane' })
+    await idle(t, 60_000)
+    expect(await status()).toMatchObject({ state: 'queued', reason: 'a dialog is open in its pane' })
+  })
+
   it('ends its recipients a receiver no longer holds, and only those still waiting', async () => {
     vi.useFakeTimers()
     const asks: Array<Record<string, unknown>> = []
