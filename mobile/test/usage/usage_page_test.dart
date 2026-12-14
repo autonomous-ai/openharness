@@ -329,6 +329,40 @@ void main() {
       expect(find.text('Updated 4m ago'), findsOneWidget);
     });
 
+    testWidgets('covered by another page it does not redraw; uncovered it does '
+        'at once', (tester) async {
+      final app = _Usage(studio(tester.binding.clock.now()));
+      addTearDown(app.dispose);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          theme: buildAppTheme(brightness: Brightness.dark),
+          home: UsagePage(notifier: app, now: tester.binding.clock.now),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Updated just now'), findsOneWidget);
+
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(builder: (_) => const Scaffold()),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(minutes: 3));
+      // Built offstage, the covered page still says what it said when it was covered.
+      expect(
+        find.text('Updated just now', skipOffstage: false),
+        findsOneWidget,
+        reason: 'no redraw while covered',
+      );
+
+      navigator.currentState!.pop();
+      await tester.pump();
+      expect(find.text('Updated 3m ago'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(app.reads, 1);
+    });
+
     testWidgets('closed, it leaves no clock running', (tester) async {
       final app = _Usage(studio(tester.binding.clock.now()));
       addTearDown(app.dispose);
