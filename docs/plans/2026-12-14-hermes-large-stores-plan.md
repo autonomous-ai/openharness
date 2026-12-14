@@ -3,16 +3,18 @@
 > **For agentic workers:** REQUIRED: run this plan as [docs/joining/phases.md](../joining/phases.md) phase 3 says,
 > task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A Hermes store pool over 64 MiB, up to a measured ceiling, is read again, so its sessions admit and repair on
-macOS, Windows and Linux, with memory per read flat whatever a selected value's size.
+**Goal:** A Hermes store pool over 64 MiB, up to 512 MiB, is read again, so its sessions admit on macOS, Windows and
+Linux and repair while their session rows stay within 64 MiB, with memory per read flat whatever a selected value's size.
 
-**Architecture:** Three bounds replace the 64 MiB file-size proxy, all in the core's one SQLite read path. (1) The
+**Architecture:** Four bounds replace the 64 MiB file-size proxy, all in the core's one SQLite read path. (1) The
 native reader takes an optional value limit (SQLite's `limits.length`), which only `readStorePool` asks for, equal to
 each read's reply cap; every other read runs at SQLite's default. (2) Every column a pool query selects is read through
-`octet_length`, so SQLite never loads an oversized value; the value limit enforces it. (3) The pool's ceiling rises to
-the largest of 256 MiB, 512 MiB and 1 GiB that a bench measures as fast and small enough on three platforms; WAL and
-journal bytes keep a 64 MiB cap of their own. The ceiling is built at a provisional 1 GiB so the bench can measure every
-candidate through the real code, and set once the numbers are in (T6, then T7).
+`octet_length`, so SQLite never loads an oversized value; the value limit enforces it. (3) The pool's ceiling is 512 MiB,
+set by memory (bench case (d)); WAL and journal bytes keep a 64 MiB cap of their own. (4) A walk budget bounds the
+repair scan's time: before it runs, the pool sums the stored bytes of the rows it would read (header-only
+`octet_length`), across the pool's stores, and refuses past 64 MiB; point reads have none. (3) and (4) are Leader02's
+option A after T6's measurement (spec, "Change after the measurement"). T1-T6 are landed; their text below is history
+and may name the provisional 1 GiB and the old ceiling rule.
 
 **Tech Stack:** TypeScript, Node 24.22.2 `node:sqlite` (SQLite 3.53.4), vitest, tsx for the bench.
 
@@ -29,12 +31,17 @@ candidate through the real code, and set once the numbers are in (T6, then T7).
 - Value limit: pool reads only, equal to each read's reply cap (schema probe 20,000; `pragma_table_xinfo` 32,768; the
   query its `maxBuffer`). Every read that asks none runs at SQLite's default, 1,000,000,000, because handles are cached
   and shared. No limit on a binding without `limits` or on the `sqlite3` CLI path.
-- WAL + journal bytes across the pool: 64 MiB. Pool ceiling (DB + WAL + journal of the distinct stores): one of 256 MiB,
-  512 MiB, 1 GiB. Reasons, exactly: `the native store pool exceeds the <N> MiB read limit`,
-  `the native store journals exceed the 64 MiB read limit`; they reach today's hold and log lines unchanged.
-- Ceiling rule: the largest candidate whose worst warm sample of bench cases (b) and (c) is at most 500 ms on macOS,
-  Windows and Linux, whose worst forced-cold Linux sample of (b) and (c) is under 2,000 ms, and whose case (d) peak RSS
-  is at most 1 GiB on every platform.
+- WAL + journal bytes across the pool: 64 MiB. Pool ceiling (DB + WAL + journal of the distinct stores): 512 MiB.
+  Walk budget of a scan (a pool query without `pointKey`): 64 MiB, the summed `octet_length` of every non-hidden,
+  non-REAL-affinity column over the scan's 8,193-row prefix, summed across the pool's stores. Reasons, exactly:
+  `the native store pool exceeds the 512 MiB read limit`, `the native store journals exceed the 64 MiB read limit`,
+  `the native session scan exceeds the 64 MiB read limit`; they reach today's hold and log lines unchanged, with no
+  paths or content.
+- Time and memory rule (replaces the ceiling rule, spec "Change after the measurement"): the walk at the budget (bench
+  case `e` at 512 MiB, the spec's "(b) with the walk at the budget") has a worst warm sample of at most 500 ms on every
+  platform measured; case (d) at 512 MiB peaks at most 1 GiB RSS. T6's macOS and Linux numbers stand.
+- The PR carries the trade-off in one line: on a store with more than about 64 MiB of session rows, hook admission still
+  works, but repairing a lost binding holds.
 - Every existing fence stays: schema and primary-key checks, file evidence and its final verification, row ceilings
   (`maxRows`, 8,192 per pool), reply ceilings, the 2 s deadline.
 - Unit fixtures stay under 70 MiB (the spec's 65 MiB history store, one 40 MiB + 1 byte value); hundreds of MiB only in
@@ -64,10 +71,22 @@ candidate through the real code, and set once the numbers are in (T6, then T7).
    REAL). SQLite adds a REAL-affinity step after reading such a column, so `typeof` and `octet_length` load it whole
    (measured; EXPLAIN shows no skip flag). No guard can help; the value limit fails the read as `transient`. Pinned in T2.
    So `started_at` gets no guard: it would load anyway.
+6. **A store whose column names need quoting, or whose REAL column is declared another way** (`FLOAT`,
+   `DOUBLE PRECISION`). The walk sum is built from the store's own names and types: a name with a `"` must not break
+   it, and a REAL-affinity column must stay out of it, or the sum loads its value. Pinned in T7.
+7. **A store with 64 KiB pages** (`PRAGMA page_size`). SQLite checks a value kept on its row's own page against the
+   value limit even when `octet_length` skips it (measured: a 10,000-byte value on a 64 KiB page fails a 4,096 limit),
+   so the walk read's limit must cover a whole page. Pinned in T7.
+8. **A session row past the budget spread over profiles** (each store under 64 MiB, the pool over). The budget is the
+   lookup's, summed across stores; a store past it is never scanned. Pinned in T7.
+9. **A heavy Hermes user's hook** on a store whose repair scan is refused: the session must still be admitted, since
+   point reads have no budget. Pinned in T7.
 
 ---
 
 ### Task T1: Value limit in the native reader
+
+**Status: landed** (e14b2a0f10 red, 6582657f76 green).
 
 Short name: `value limit in reader` · Effort: `xhigh` (the read path every store engine shares; handle cache; read-thread
 coalescing) · Depends on: none
@@ -158,6 +177,8 @@ Expected: PASS.
 
 ### Task T2: Pool reads ask their value limit; the schema probe is guarded
 
+**Status: landed** (ccbb8ff198, 018f6acca5; 320ea3d4b8, 05c8af16e0).
+
 Short name: `pool reads ask limit` · Effort: `high` · Depends on: T1 (`maxValueBytes`)
 
 **Files:**
@@ -211,6 +232,8 @@ Run as in Step 2. Expected: FAIL with `a native store query is unavailable` (`su
 ---
 
 ### Task T3: Hermes column guards
+
+**Status: landed** (8836ab14e9 red, 79054c62ee green).
 
 Short name: `Hermes column guards` · Effort: `high` · Depends on: T2 (the pool's value limit turns these tests red; T1
 through it)
@@ -273,6 +296,8 @@ missing export (contract).
 
 ### Task T4: Journal cap and a provisional ceiling
 
+**Status: landed** (50956551b3 red, 846eaaef4f green). T8 moves its ceiling to 512 MiB.
+
 Short name: `journal cap, ceiling` · Effort: `high` · Depends on: none
 
 **Files:**
@@ -316,6 +341,8 @@ Expected: FAIL with `64 MiB read limit`.
 ---
 
 ### Task T5: The pool bench
+
+**Status: landed** (c46d264d3f). T9 fixes its case (a) and adds case `e`.
 
 Short name: `pool bench script` · Effort: `high` · Depends on: none (it uses today's interfaces; T6 needs T1-T4 to
 measure)
@@ -375,6 +402,9 @@ Header comment: what it measures (#5291), the run lines, never a real home or th
 
 ### Task T6: Measure the candidates (tester)
 
+**Status: done** at 79054c62ee; its numbers and Leader02's decision are in the spec, "Change after the measurement".
+No candidate passed its ceiling rule (then in Global Constraints) on Windows; option A replaced the rule.
+
 Short name: `measure candidates` · Effort: `high` · Depends on: T1, T2, T3, T4, T5 · Runs as tester work, not an
 implementer: no files change, nothing is committed. Its output is the numbers and the ceiling the rule picks.
 
@@ -399,22 +429,167 @@ a, b, c, d.
 
 ---
 
-### Task T7: Set the pool's ceiling
+### Task T7: Walk budget for the repair scan
 
-Short name: `set pool ceiling` · Effort: `medium` · Depends on: T6 (its chosen `<N>` and numbers)
+Short name: `walk budget` · Effort: `xhigh` (SQL built from a store's own column names and types; the core's read path;
+hostile stores) · Depends on: none open (T1-T4 landed)
 
 **Files:**
-- Modify: `cli/src/engines/kit/storePool.ts:17` (`MAX_POOL_BYTES` and its comment)
-- Test: `cli/src/engines/kit/storePool.spec.ts` (`POOL_LIMIT` and the `<N> MiB` reason in T4's tests)
+- Modify: `cli/src/engines/kit/storePool.ts` (a new `MAX_SCAN_BYTES` and `realAffinity`; the `pragma_table_xinfo` read
+  at `:158`; the walk read in the per-store loop at `:137-168`; the comment at `:149-152`)
+- Test: `cli/src/engines/kit/storePool.spec.ts` (the `sqliteReadAll` mock at `:80-90`; four tests),
+  `cli/src/hookServer.hermes.spec.ts` (one test)
 
-- [ ] **Step 1: Move the test to `<N>`**: `POOL_LIMIT` becomes `<N>n * 1024n * 1024n` and the expected reason
-  `the native store pool exceeds the <N> MiB read limit`. Run `npx vitest run src/engines/kit/storePool.spec.ts`;
-  expected FAIL (the code still says 1024). Commit the red test.
-- [ ] **Step 2: Set `MAX_POOL_BYTES` to `<N> * 1024 * 1024`**; its comment drops "provisional" and names the rule, the
-  slowest platform's worst warm (b) and (c), the worst cold Linux sample, the worst (d) peak RSS, and the bench that
-  reproduces them (#5291). Run; expected PASS. Commit.
+**Interfaces:**
+- Produces: no new parameter. A `readStorePool` query without `pointKey` is a scan (the repair scan, today the only
+  one); a query with `pointKey` (hook source, pane) reads no walk. `const MAX_SCAN_BYTES = 64 * 1024 * 1024`. Per store,
+  in this order: schema probe; `pragma_table_xinfo` and its checks; for a scan only, the walk read, added to the
+  lookup's running total, then `if (walked > MAX_SCAN_BYTES) unavailable('the native session scan exceeds the 64 MiB read limit')`;
+  then the store's own query. So a store that takes the total past the budget is never scanned, and the walk done
+  never exceeds it.
+- The `pragma_table_xinfo` read selects `name, type, hidden, pk`; its reply cap stays 32,768 (the schema probe already
+  holds the CREATE to 16,384 bytes, so names and types fit).
+- `function realAffinity(type: string): boolean`: SQLite's affinity rule (sqlite.org/datatype3.html §3.1), first match
+  wins, case-insensitive: contains `INT` → INTEGER; `CHAR`, `CLOB` or `TEXT` → TEXT; `BLOB` or no type → BLOB; `REAL`,
+  `FLOA` or `DOUB` → REAL; else NUMERIC. True only for REAL. Measured on Node 24.22.2 under a 8,192 value limit with a
+  16 KiB value: `octet_length` loads it for `REAL`, `FLOAT`, `DOUBLE PRECISION`, `floa`, and skips it for
+  `FLOATING POINT`, `NUMERIC`, `DECIMAL(10,5)`, none, `BLOB`, `TEXT`, `REALTEXT`.
+- The walk read, through the pool's own `read` (deadline, `verify(store.files)` before and after, value limit equal to
+  its reply cap):
+  `SELECT ifnull(sum(walked), 0) AS walked FROM (SELECT <terms> AS walked FROM sessions LIMIT ?)`, params
+  `[query.maxRows + 1]` (the scan's 8,193-row prefix: the pool refuses a scan at `maxRows + 1` rows), reply cap
+  `65_536`. `<terms>`: `ifnull(octet_length(<name>), 0)` joined by ` + `, one per column with `hidden === 0` and
+  `!realAffinity(type)`, `0` when there is none; `<name>` is `"` + the name with each `"` doubled + `"`. The sum is per
+  row inside the subquery, never `SELECT *` (a LIMIT subquery under an aggregate is materialized, which loads every
+  column). Measured: 65 MiB of prompts over 2,001 rows summed in under 1 ms (4 KiB pages) and 12 ms (64 KiB pages).
+- Comments say why: 64 MiB is today's proven bound, about 260 ms on the Dell, where overflow pages read at about 4 ms per
+  MiB; Hermes's schema 17 stores `system_prompt` before `started_at` and `cwd`, so the scan walks every prompt; the sum
+  reads row headers only; REAL columns are left out because reading them loads them; stores are summed because one
+  lookup reads them one after another; point reads walk only what their key finds; the 65,536 cap covers a value kept
+  on its row's own page, which SQLite checks against the limit even when `octet_length` skips it (#5291). The comment at
+  `:149-152` says the walk budget bounds the bytes the scan walks and the ceiling the rest (a key a seek compares, a
+  REAL value).
 
-If T6 picks 1024 MiB, the value does not change: Step 1 has no red test and the comment change is one commit.
+- [ ] **Step 1: Write the tests**
+
+`storePool.spec.ts`: the `sqliteReadAll` mock also passes through a statement containing `AS walked`, beside
+`sqlite_schema` and `pragma_table_xinfo`, so `control.queries`, `control.result` and `control.afterQuery` still mean the
+store's own query alone. A file-level `const MIB = 1024 * 1024` and
+`const fixed = id.length + 'cli'.length + '/fixture/work'.length` (the bytes `store()` writes besides `started_at`,
+which is REAL and not counted). Then:
+
+- `'refuses a scan whose session rows pass the 64 MiB walk budget, before the scan runs'` (red): `store(home)`,
+  `ALTER TABLE sessions ADD COLUMN system_prompt TEXT`, `UPDATE sessions SET system_prompt = zeroblob(${64 * MIB - fixed})`;
+  `find()` resolves `{ sessionId: id, hermesHome: home }`. Then `zeroblob(${64 * MIB - fixed + 1})`, `control.queries = []`;
+  `find()` rejects with `the native session scan exceeds the 64 MiB read limit` and `control.queries` is `[]`.
+- `'sums the walk across the pool\'s stores and never scans the store that passes it'` (red): `store(home)` and
+  `store(join(home, 'profiles', 'second'), [other])`, each with `system_prompt` of `zeroblob(${32 * MIB})`; `find()`
+  rejects with the walk reason; `control.queries.map(q => q.path)` is `[join(home, 'state.db')]`.
+- `it.each(['REAL', 'FLOAT', 'DOUBLE PRECISION', 'floa'])('leaves a %s column out of the walk, which octet_length would load, under a quoted name')`:
+  `store(home)`, `ALTER TABLE sessions ADD COLUMN "odd ""name" ${type}`,
+  `UPDATE sessions SET "odd ""name" = printf('%.*c', 131072, 'x')`; `read()` resolves with one row. (Counted, or
+  unquoted, the walk read fails as `a native store query is unavailable`.)
+- `'reads the walk of a store with 64 KiB pages'`: `mkdirSync(home)`, then on `join(home, 'state.db')`:
+  `PRAGMA page_size = 65536; CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, system_prompt TEXT, cwd TEXT, started_at REAL)`
+  and one row `(id, 'cli', printf('%.*c', 40000, 'p'), '/fixture/work', 1791547200)`; `find()` resolves
+  `{ sessionId: id, hermesHome: home }`.
+
+`hookServer.hermes.spec.ts`, `'admits a session by its id while its store\'s repair scan is past the walk budget'`
+(red): `f.store(f.home, [[own, 'cli']])` with `own = '20261214_120000_aaaaaa'`; then, through `node:sqlite`'s
+`DatabaseSync` on `join(f.home, 'state.db')`: `ALTER TABLE sessions ADD COLUMN system_prompt TEXT`, `… started_at REAL`,
+`… cwd TEXT`, and `UPDATE sessions SET system_prompt = zeroblob(64 * 1024 * 1024 + 1), started_at = <now in s>, cwd = <root>`.
+`const { findLiveSession } = await import('./lib/sessionRepair.js')` (after the fixture's `resetModules`);
+`findLiveSession('hermes', root, 0)` rejects with `the native session scan exceeds the 64 MiB read limit`; then
+`await f.hook(own)` and `await vi.waitFor(() => expect(f.current().sessionId).toBe(own))`.
+
+- [ ] **Step 2: Run them and see the red ones fail**
+
+Run: `cd cli && npx vitest run src/engines/kit/storePool.spec.ts src/hookServer.hermes.spec.ts`
+Expected: FAIL in the three marked red: the over-budget `find()` resolves (a binding, or `null` for two stores), and
+`findLiveSession` resolves. The REAL and 64 KiB-page tests pass already: they pin the walk read once it exists.
+
+- [ ] **Step 3: Implement as the Interfaces block says.**
+
+- [ ] **Step 4: Run them and see them pass**, plus the specs that run the Hermes scan or point reads:
+  `npx vitest run src/engines/kit/storePool.spec.ts src/hookServer.hermes.spec.ts src/hookServer.spec.ts src/lib/sessionRepair.spec.ts src/lib/sessionRepair.eager.spec.ts src/engines/hermesIdentity.golden.spec.ts src/engines/otherIdentity.golden.spec.ts`.
+  Expected: PASS.
+
+- [ ] **Step 5: Commit** (red, then green; both name #5291).
+
+---
+
+### Task T8: Set the pool's ceiling to 512 MiB
+
+Short name: `ceiling 512` · Effort: `medium` · Depends on: T7 (the same two files; its comment names `MAX_SCAN_BYTES`)
+
+**Files:**
+- Modify: `cli/src/engines/kit/storePool.ts:17-18` (`MAX_POOL_BYTES` and its comment)
+- Test: `cli/src/engines/kit/storePool.spec.ts` (`POOL_LIMIT` and the reason in T4's `'bounds the pool\'s %s bytes before SQLite executes a query'`)
+
+- [ ] **Step 1: Move the test**: `POOL_LIMIT = 512n * 1024n * 1024n`, expected reason
+  `the native store pool exceeds the 512 MiB read limit`. Run `cd cli && npx vitest run src/engines/kit/storePool.spec.ts`;
+  expected FAIL (`1024 MiB`). Commit the red test.
+- [ ] **Step 2: Set `MAX_POOL_BYTES = 512 * 1024 * 1024`.** Its comment drops "provisional" and says why: set by memory,
+  as a key a seek compares is loaded whole (bench case (d): 613 MiB peak at 512 MiB, 1,057 MiB at 1 GiB, against 1 GiB
+  per read, and two read threads can hold two); time is bounded by `MAX_SCAN_BYTES`, not the file size (#5291). Run;
+  expected PASS. Commit.
+
+---
+
+### Task T9: Bench: case (a)'s margin, and case `e`, the walk at the budget
+
+Short name: `bench budget case` · Effort: `high` (fixture arithmetic the PR's numbers rest on) · Depends on: none (it
+imports nothing new; T10 needs T7 and T8 to measure)
+
+**Files:**
+- Modify: `cli/scripts/benchmark-hermes-store-pool.ts`
+
+No red test: a measuring tool, not product behavior. One commit. The bench stays only because the PR cites it.
+
+**Interfaces:**
+- Produces: `function fillHistory(db: Database, target: number): void`: creates `history (body BLOB)` and inserts
+  `zeroblob` rows of at most `HISTORY_ROW` totalling `Math.floor((target - pageCount * pageSize) / pageSize) * (pageSize - 4)`
+  bytes, `pageCount` and `pageSize` read from the store at the call; throws `the session rows leave no room for history`
+  when that is not positive. Why, in its comment: an overflow page keeps 4 bytes for the next page's number, so a value
+  takes `N / (pageSize - 4)` pages and a fixed 1 MiB margin falls short as the store grows (T6: case (a) at 1024 MiB
+  overshot by 28,672 bytes). Case (a) fills its history with it.
+- Produces: case `e`, the spec's "(b) with the walk at the budget": the `PADDED` table, 8,193 rows with
+  `pad = Math.floor(WALK_BYTES / 8193) - (LOOKED_UP.length + 'cli'.length + ELSEWHERE.length)` (8,152), where
+  `WALK_BYTES = 64 * MIB` is written out with a comment naming `storePool.ts` `MAX_SCAN_BYTES` (`started_at` is REAL and
+  not counted, as the pool does); then `fillHistory(db, target)`. After the build, the sum of
+  `octet_length(pad) + octet_length(id) + octet_length(source) + octet_length(cwd)` over `sessions` must be at most
+  `WALK_BYTES`, else it throws. Its lookup is the repair scan, as (b)'s. `CASES`, `USAGE` and the header gain `e`.
+- The header's first lines say the ceiling is set by memory (case d) and the time by the walk at the budget (case e);
+  (b)'s line says that where its rows pass 64 MiB the pool refuses it before the walk.
+
+- [ ] **Step 1: Make the changes.**
+- [ ] **Step 2: Verify**, from `cli/`: `node --import tsx scripts/benchmark-hermes-store-pool.ts run e 512 --samples 2`
+  gives outcomes `held: a native store query exceeded its row limit` and `storeBytes` at most 536,870,912;
+  `… build a 1024 --dir <scratch>` prints a folder, not `past its 1024 MiB` (then remove that folder by its printed
+  name); `… run a 512 --samples 1` gives `none`; `… run e 16` exits with `the session rows leave no room for history`; no `hermes-store-pool-` folder is
+  left in the temp folder or `<scratch>`. `npm run typecheck` passes.
+- [ ] **Step 3: Commit** (names #5291).
+
+---
+
+### Task T10: Re-measure (tester)
+
+Short name: `re-measure` · Effort: `high` · Depends on: T7, T8, T9 · Tester work: no files change, nothing is committed.
+Output: numbers only.
+
+At the feature branch's head after T7-T9 land, each machine in its own worktree or copy, every store and copy removed
+after. Commands from `cli/`, warm, five samples (the default).
+
+- [ ] **Windows (Dell, over SSH, after the leader's go; one tester at a time):** the login is read from
+  `/Users/macken/harnesses/dell-ssh.txt` at run time and never printed, copied or quoted. The branch head in a scratch
+  folder on the Dell's local disk, Node 24.22.2, `npm ci`, then in PowerShell with `--dir` on that disk:
+  `run a 512`, `run e 512`, `run d 512`.
+- [ ] **macOS (Mac Studio):** `run e 512`.
+- [ ] **Stop and report to the leader** if, on any machine: case `e`'s worst warm sample is over 500 ms; case (d)'s worst
+  peak RSS is over 1,024 MiB; or an outcome is other than (a) `none`, (e) `held: a native store query exceeded its row limit`,
+  (d) `rows: 1`.
+- [ ] **Report:** per machine and run, the summary line (worst ms, worst peak RSS MiB, outcomes, store bytes, Node and
+  SQLite versions) as a table, and the raw sample lines to the item, not committed.
 
 ---
 
@@ -430,32 +605,39 @@ If T6 picks 1024 MiB, the value does not change: Step 1 has no red test and the 
    cache of the VM disk image (applehv), so a "cold" sample may be served from the Mac's memory. Proposed: accept; T6
    records the VM's `Cached:` before and after each drop and cold against warm times, and the PR says so.
 
+After T6, Leader02 chose option A (spec, "Change after the measurement"); T7-T10 carry it. No question is open.
+
 ## Verification
 
 Testers on the final head (phases.md phase 4), in these groups:
 
-1. **Local gates (macOS, its own group):** `python3 scripts/local-checks.py --list` gives `cli-core` and `cli-resume`
-   for these paths. `cd cli && npm run test:core` and `npm run test:resume`; receipts in the PR body.
+1. **Local gates (macOS, its own group):** `python3 scripts/local-checks.py --list` for the branch's paths
+   (`cli/scripts/benchmark-hermes-store-pool.ts`, `cli/src/engines/kit/storePool.ts` and the other `cli/src` files and
+   specs T1-T9 touch) gives `cli-core` and `cli-resume`: `cd cli && npm run test:core` and `npm run test:resume`;
+   receipts in the PR body.
 2. **macOS (Mac Studio):**
-   - `npm run typecheck`, and the touched specs: `npx vitest run src/lib/sqliteRead.spec.ts src/lib/sqliteThread.spec.ts src/engines/kit/storePool.spec.ts src/engines/hermes/contract.spec.ts src/hookServer.hermes.spec.ts src/hookServer.spec.ts src/engines/identities.hermes.spec.ts src/engines/hermes/reader.spec.ts src/lib/sessionRepair.spec.ts src/lib/sessionRepair.bounds.spec.ts`.
+   - `npm run typecheck`, and the touched specs: `npx vitest run src/lib/sqliteRead.spec.ts src/lib/sqliteThread.spec.ts src/engines/kit/storePool.spec.ts src/engines/hermes/contract.spec.ts src/hookServer.hermes.spec.ts src/hookServer.spec.ts src/engines/identities.hermes.spec.ts src/engines/hermes/reader.spec.ts src/lib/sessionRepair.spec.ts src/lib/sessionRepair.bounds.spec.ts src/lib/sessionRepair.eager.spec.ts src/engines/hermesIdentity.golden.spec.ts`.
    - The Hermes admission end to end on the real daemon, whose bundle carries the reader the read threads run:
      `npx vitest run --config vitest.e2e.config.ts e2e/hermesAdmission.e2e.ts` (private daemon, home, tmux and Hermes
      home; no account). Expected: pass.
-   - The bench at the chosen ceiling `<N>`: `run b <N>`, `run c <N>`, `run d <N>`. Numbers in the PR.
-3. **Linux (Podman machine on the Mac Studio):** in a container set up as in T6, the touched specs (as above), then
-   the bench at `<N>`: warm b, c, d and cold b, c. Failures that also fail at the base (`origin/main`) are named as
-   pre-existing, not fixed here.
-4. **Windows (Dell, leader's go, one tester at a time):** the touched specs, compared against the base the same way,
-   then the bench at `<N>`: warm b, c, d.
+   - The bench: T10's numbers stand if the head has not changed `storePool.ts`, `sessionRepair.ts` or the reader since;
+     else rerun T10's macOS case.
+3. **Linux (Podman machine on the Mac Studio):** in a container set up as in T6, the touched specs (as above). T6's
+   Linux bench numbers stand (spec). Failures that also fail at the base (`origin/main`) are named as pre-existing, not
+   fixed here.
+4. **Windows (Dell, leader's go, one tester at a time):** the touched specs, compared against the base the same way.
+   The bench numbers are T10's, rerun as in group 2 if the head changed those files.
 5. **GitHub:** the core's reader changes for every store engine (opencode, kilo, Devin, OpenClaw, Hermes), a
    user-facing flow beyond the e2e files this PR changes: one run of **Actions → CLI end to end → Run workflow** on the
    branch. Link in the PR.
 
 No check needs the user, a real Hermes or an account. No production backend is touched.
 
-The PR body: the platforms (macOS, Windows, Linux); the red-then-green commits; the bench tables with the command that
-reproduces them (`cli/scripts/benchmark-hermes-store-pool.ts`); that cold reads were not forced on macOS and Windows,
-and that on Linux the VM's page cache was dropped while the Mac may still hold the VM disk's blocks; the residual bound
-(a key the seek compares loads whole: case (d)'s peak per read, two reads at once on two read threads); that a column
-the store declares REAL is held by the value limit, not a guard, and is loaded on a binding without `limits` or the CLI;
-credit to #5216 (Tonbaumeister), which this PR closes in favour of its own.
+The PR body: the platforms (macOS, Windows, Linux); the red-then-green commits; the bench tables (T6's macOS and Linux,
+T10's Windows and macOS case `e`) with the command that reproduces them (`cli/scripts/benchmark-hermes-store-pool.ts`);
+the ceiling of 512 MiB set by memory (case d) and the 64 MiB walk budget that bounds the repair scan's time; the
+trade-off line (Global Constraints); that cold reads were not forced on macOS and Windows, and that on Linux the VM's
+page cache was dropped while the Mac may still hold the VM disk's blocks; the residual bound (a key the seek compares
+loads whole: case (d)'s peak per read, two reads at once on two read threads); that a column the store declares REAL is
+held by the value limit, not a guard, is left out of the walk sum, and is loaded on a binding without `limits` or the
+CLI; credit to #5216 (Tonbaumeister), which this PR closes in favour of its own.

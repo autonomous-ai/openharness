@@ -102,6 +102,40 @@ selected columns), which can reach the store's size.
    (`hookServer.ts` ×2, `lib/sessionRepair.ts`). The other store engines (opencode, kilo, Devin, OpenClaw) read through
    `sqliteReadAll` with no file cap; they gain only item 2. Nothing else shares this cause.
 
+## Change after the measurement (Leader02, option A, #5291)
+
+T6 measured the candidates (head 79054c62ee). macOS and Linux would pick 512 MiB. On Windows (Dell, i5-1345U,
+Defender on), the worst walk of (b) and (c) took 1,192 ms at 256 MiB, 1,902 ms at 512 MiB and hit the 2 s deadline at
+1 GiB, so no candidate passed. Windows reads overflow pages at about 4 ms per MiB walked, 10 to 15 times slower than
+macOS. Case (a), history in another table, took about 160 ms at every size, almost all of it startup.
+
+The worst walk is Hermes's real layout, not a crafted one. Schema 17 stores `system_prompt` before `started_at` and
+`cwd` (`cli/src/lib/sessionSearch/externals/hermes.spec.ts`). So the repair scan (`lib/sessionRepair.ts`), which
+selects them, walks every session's prompt. Hook admission reads `source` and the pane by id; both come before the
+prompt, so they stay cheap at any size. What costs time is therefore the bytes of the session rows the scan reads, not
+the file size. Decided:
+
+- **Walk budget.** Before the repair scan runs, the pool sums the stored bytes of the rows that scan would read. The
+  sum is header-only: `octet_length` of each non-hidden column that is not REAL-affinity, over the same 8,193-row
+  prefix. It took 3 ms on the 1 GiB worst-walk store on macOS, against 195 ms for the walk itself. REAL columns are
+  left out, because reading them loads their value. A scan whose rows exceed **64 MiB** (today's proven bound, about
+  260 ms on the Dell) is refused under its own named reason. The log line has no paths or content, and the lookup holds
+  as on any refusal. The budget is summed across the pool's stores, since they are read one after another in one
+  lookup. Point reads (hook admission, the pane) have no budget.
+- **Ceiling.** 512 MiB, set by memory: case (d) peaked at 613 MiB at 512 and at 1,057 MiB at 1 GiB, against Q3's
+  1 GiB. The journal cap stays at 64 MiB. The time rule now applies to the walk under the budget, not to the file
+  size.
+- **Trade-off, in one line in the PR:** on a store with more than about 64 MiB of session rows, hook admission still
+  works, but repairing a lost binding holds.
+- **Tests:** a red test for the walk-budget refusal, and one where hook admission succeeds on a store whose repair scan
+  is refused.
+- **Re-measure on the Dell:** (a) at 512 MiB, (b) with the walk at the budget (64 MiB of session rows in a 512 MiB
+  store), and (d) at 512 MiB. Report the Windows numbers. The macOS and Linux numbers from T6 stand, plus (b) under
+  the budget on macOS.
+
+This replaces item 4's rule and the provisional 1 GiB. Where earlier lines of this spec say the ceiling bounds the
+time, the walk budget now does.
+
 ## Residual bound (stated in the PR)
 
 An index seek loads a large key it compares into memory, and no length limit stops it: a 256 MiB primary key beside the
