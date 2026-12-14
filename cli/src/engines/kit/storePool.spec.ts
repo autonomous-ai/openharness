@@ -404,6 +404,15 @@ it('holds a large value in a column the store declares REAL, which octet_length 
     .rejects.toThrow('a native store query is unavailable')
 })
 
+it('holds a sessions schema past 16,384 bytes as unavailable, without loading it', async () => {
+  mkdirSync(home, { recursive: true })
+  // A CREATE of about 34 KB, past the probe's 20,000-byte value limit: the guard reads it as NULL instead (#5291).
+  update(join(home, 'state.db'), `CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, cwd TEXT, started_at REAL, ${
+    Array.from({ length: 1000 }, (_, n) => `column_with_a_long_name_${n} TEXT`).join(', ')})`)
+  await expect(find()).rejects.toThrow('the native session table schema is unavailable')
+  expect(control.queries).toEqual([])
+})
+
 it('holds a failed final inspection even after a successful SQL query', async () => {
   const path = store(home)
   control.afterQuery = () => { control.failures.set(`lstatSync:${path}`, 'EACCES') }
