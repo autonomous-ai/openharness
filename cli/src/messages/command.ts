@@ -22,6 +22,7 @@ import { hostReadFile, type HostRead, type ReaderOldCause } from '../lib/windows
 import { installedPtyHost } from '../lib/windows/installedHost.js'
 import { cleanFileName } from './fileName.js'
 import { CHUNK_BYTES, chunkCount, fileSizeText, LIMITS, MessageError } from './model.js'
+import { knownCode } from '../lib/knownLine.js'
 import { messagesRpc, openMessagesLine, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { PTY_HOST_PANE } from '../lib/ptyHost/instance.js'
 import { refusedFlag } from '../config/localPath.js'
@@ -348,6 +349,35 @@ export function formatSent(reply: Record<string, unknown>): string {
   return [...lines, ...(typeof reply.advice === 'string' ? [reply.advice] : []), ...next].join('\n')
 }
 
+/**
+ * The codes `--json` passes on to the agent as its `error`: the ones the messages code throws (a spec holds each code
+ * it throws by name to this list), the keys' and shared tabs' own, the core's when the service is away, and the relay's
+ * select refusals. A refusal can carry a code-shaped word a backend sent (a shared tab's keeps any code that has a
+ * code's shape), which is still its words: any code not listed is FAILED (#5366).
+ */
+export const PANE_COMMAND_CODES: ReadonlySet<string> = new Set([
+  'ACCOUNT_UNAVAILABLE', 'AGENT_CHANGED', 'AGENT_NOT_FOUND', 'ALREADY_MEMBER', 'AMBIGUOUS_RECIPIENT', 'BACKEND_REFUSED',
+  'BACKEND_UNAVAILABLE', 'BAD_KEY', 'CANCELLED', 'CHANGED', 'DAEMON_UNREACHABLE', 'DIRECTORY_UNAVAILABLE', 'DISCONNECTED',
+  'DISK_FULL', 'EXPIRED', 'FILE_BUDGET', 'FILE_CHUNK', 'FILE_CORRUPT', 'FILE_EXPIRED', 'FILE_INCOMPLETE', 'FILE_LOST',
+  'FILE_NOT_BEGUN', 'FILE_NOT_IN_TMP', 'FILE_READER_OLD', 'FILE_TOO_LARGE', 'FILE_UNREADABLE', 'FILE_UNSUPPORTED',
+  'FORBIDDEN', 'GH_FAILED', 'GH_MISSING', 'GH_SIGNED_OUT', 'HACHI_OFF', 'INTERNAL', 'INVALID_FILE', 'INVALID_HARNESS',
+  'INVALID_KEY', 'INVALID_MESSAGE', 'INVALID_RECORD', 'INVALID_REQUEST', 'INVALID_RESPONSE', 'INVALID_TAB', 'IS_OWNER',
+  'KEY_MISMATCH', 'KEY_NOT_TAKEN', 'LOADING', 'LOCAL_ONLY', 'MACHINE_AWAY', 'MACHINE_UNAVAILABLE', 'MAILBOX_FULL',
+  'MESSAGES_OFF', 'MESSAGES_UNAVAILABLE', 'NOT_A_FILE', 'NOT_A_HARNESS', 'NOT_A_TAB', 'NOT_FOUND', 'NOT_FROM_THERE',
+  'NOT_HACHI', 'NOT_IDLE', 'NOT_IN_ACCOUNT', 'NOT_IN_TAB', 'NOT_OUR_MACHINE', 'NOT_OWNER', 'NOT_PAIRED', 'NOT_RUNNING',
+  'NOT_SHARED', 'NOT_THIS_MACHINE', 'NOT_YOURS', 'NO_PEER_LINK', 'NO_TEAMMATES', 'OFFLINE', 'ONE_DIGIT', 'OTHER_ACCOUNT',
+  'OWNER_KEY_MISMATCH', 'OWNER_PANE', 'OWNER_REQUIRED', 'PANE_BUSY', 'PEER_AWAY', 'RATE_LIMITED', 'RECEIVED_FULL',
+  'RECEIVED_UNWRITABLE', 'REFUSED', 'RELAY_TAKEN', 'REMOTE_ONLY', 'REPLY_OFF', 'REQUEST_TOO_LARGE', 'ROSTER_INVALID',
+  'ROSTER_TOO_LARGE', 'SELF_INVITE', 'SHARED_ELSEWHERE', 'SHARED_TABS_UNSUPPORTED', 'SHARES_UNAVAILABLE',
+  'SHARE_ID_MISMATCH', 'STALE_ROSTER', 'TAB_FULL', 'TASKS_UNAVAILABLE', 'TEAMMATE_OFF', 'TELL_OFF', 'TEXT_FILE',
+  'THEIR_TAB', 'TOO_LARGE', 'TOO_LONG', 'TOO_MANY_KEYS', 'TOO_MANY_RECIPIENTS', 'TOO_OLD', 'UNCONFIRMED', 'UNKNOWN_ACTION',
+  'UNKNOWN_HARNESS', 'UNKNOWN_RECIPIENT', 'UNSUPPORTED', 'USAGE',
+  // The core's, when the service did not answer (core/serviceLinks.ts).
+  'SERVICE_UNAVAILABLE',
+  // The relay's select refusals (lib/remoteRelay.ts SELECT_REFUSALS), when the pane's machine is reached over it.
+  'NOT_YOUR_MACHINE', 'MACHINE_ENV_MISMATCH', 'MACHINE_PAYMENT_PENDING', 'MACHINE_SUBSCRIPTION_REQUIRED', 'MACHINE_OFFLINE',
+])
+
 /** What a command run in an agent's pane is handed: a test's own daemon, pane and output. */
 export interface PaneCommandDeps {
   rpc?: Rpc
@@ -397,7 +427,7 @@ export async function paneCommand<A extends { json: boolean }>(argv: readonly st
     out(args.json ? JSON.stringify(reply, null, 2) : command.print(reply))
     return 0
   } catch (error) {
-    if (args.json) out(JSON.stringify({ error: error instanceof MessageError ? error.code : 'FAILED', detail: (error as Error).message }))
+    if (args.json) out(JSON.stringify({ error: error instanceof MessageError ? knownCode(PANE_COMMAND_CODES, error.code, 'FAILED') : 'FAILED', detail: (error as Error).message }))
     else err((error as Error).message)
     return 1
   }

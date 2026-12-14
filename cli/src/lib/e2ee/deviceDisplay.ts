@@ -6,6 +6,7 @@
 import type { DevLogConflict, DevLogDeparted, DevLogFile } from './deviceLogStore.js'
 import type { DeviceLogListing } from './deviceLogSyncer.js'
 import type { DevLogHistoryRow } from './deviceHistory.js'
+import { knownCode } from '../knownLine.js'
 
 /** The fields of a listing row this module reads. `seq` (log position) and `firstSeen` (when this
  *  machine first applied the add) are the two a device cannot choose for itself; both optional so a
@@ -137,6 +138,15 @@ export function shortFingerprint(fp: string, groups = 1): string {
 }
 
 const nameOf = (row: Pick<DeviceRow, 'label'>): string => row.label || '(no name)'
+/** The backend's refusals of a key it was asked to add (backend/src/lib/deviceKeyLog.ts `appendDeviceKey`, its
+ *  DevLogError codes, and lib/adapterWs.ts), and the syncer's own REFUSED: the only codes shown. A code-shaped word
+ *  the backend sent is still its words (#5366). */
+const REGISTER_REFUSALS: ReadonlySet<string> = new Set([
+  'BAD_ENTRY', 'WRONG_ACCOUNT', 'WRONG_CHANNEL', 'OUT_OF_ORDER', 'BROKEN_CHAIN', 'BAD_SIGNATURE', 'NOT_SELF_SIGNED',
+  'KEY_REMOVED', 'KIND_CHANGED', 'NO_CHANGE', 'MACHINE_TAKEN', 'TOO_MANY', 'SIGNER_NOT_ACTIVE', 'NOT_ACTIVE',
+  'RATE_LIMITED', 'UNAVAILABLE', 'REFUSED',
+])
+
 const kindOf = (row: Pick<DeviceRow, 'kind' | 'machineId'>): string => (row.kind === 'machine' ? `computer ${row.machineId.slice(0, 8)}` : 'app')
 
 /** The lines of `harness devices list`: shown in `orderDevices` order, each row keeping its `logOrder`
@@ -166,7 +176,7 @@ export function formatDeviceList(
     if (why) {
       lines.push(why === 'TOO_MANY'
         ? '  ⚠ This account has too many devices — remove unused ones: harness devices remove <fingerprint>'
-        : `  ⚠ The account refused this computer's key (${why}) — see the daemon's log`)
+        : `  ⚠ The account refused this computer's key (${knownCode(REGISTER_REFUSALS, why, 'REFUSED')}) — see the daemon's log`)
     }
     lines.push('')
   }
