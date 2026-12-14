@@ -9,6 +9,9 @@ const echo = (): AccountBackend & ReturnType<typeof vi.fn> => vi.fn(async (metho
 const BAD_REQUEST = { status: 400, body: { error: 'BAD_REQUEST' } }
 const INVALID_JSON = { status: 400, body: { error: { code: 'BAD_REQUEST', message: 'Invalid JSON body' } } }
 const NOT_FOUND = { status: 404, body: { error: 'not found' } }
+/** Another program's words: long, with markup and a stack line. None of it may reach an answer or the log (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+const refused = (status: number, code: string) => ({ status, body: { success: false, error: { code, message: `Harness answered ${status}. Try again shortly.` } } })
 const REPORT = { schemaVersion: 1, revision: 0, id: '12345678-1234-4234-8234-123456789012', day: '2026-10-14', counters: { ui_desktop_sign_in_ok: 1 } }
 
 describe('the account\'s routes, answered by the gateway', () => {
@@ -99,7 +102,7 @@ describe('the account\'s routes, answered by the gateway', () => {
     expect(backend).toHaveBeenLastCalledWith('POST', '/api/product-usage/report', { ...desktop, counters: { ...desktop.counters, health_desktop_report_unknown_metric: 1 } })
     const busy = { success: false, error: { code: 'USAGE_WRITE_CONFLICT', message: 'Usage measurement busy' } }
     backend.mockResolvedValueOnce({ status: 429, body: busy, retryAfterMs: 90_500 })
-    expect(await routes('POST', '/api/product-usage/report', JSON.stringify(REPORT))).toEqual({ status: 429, body: busy, headers: { 'retry-after': '91' } })
+    expect(await routes('POST', '/api/product-usage/report', JSON.stringify(REPORT))).toEqual({ ...refused(429, 'USAGE_WRITE_CONFLICT'), headers: { 'retry-after': '91' } })
     backend.mockRejectedValueOnce(new Error('PRIVATE'))
     expect(await routes('POST', '/api/product-usage/report', JSON.stringify(REPORT)))
       .toEqual({ status: 502, body: { success: false, error: { code: 'USAGE_UNAVAILABLE', message: 'Product usage unavailable' } } })
@@ -145,15 +148,62 @@ describe('the account\'s routes, answered by the gateway', () => {
   it('answers a backend call that throws as the door\'s proxy did, said in the log', async () => {
     const log = vi.fn()
     const routes = accountRoutes(async () => { throw new TypeError('fetch failed') }, log)
-    expect(await routes('GET', '/api/desk')).toEqual({ status: 502, body: { success: false, error: { code: 'PROXY_FAILED', message: 'fetch failed' } } })
+    const unreachable = { status: 502, body: { success: false, error: { code: 'PROXY_FAILED', message: 'Could not reach Harness. Check the connection and try again.' } } }
+    expect(await routes('GET', '/api/desk')).toEqual(unreachable)
     expect(log).toHaveBeenCalledWith('[gateway] GET failed: TypeError')
     const odd = accountRoutes(async () => { throw 'odd' as unknown as Error }, log)
-    expect(await odd('GET', '/api/desk')).toEqual({ status: 502, body: { success: false, error: { code: 'PROXY_FAILED', message: 'INTERNAL' } } })
+    expect(await odd('GET', '/api/desk')).toEqual(unreachable)
     expect(log).toHaveBeenLastCalledWith('[gateway] GET failed: string')
     const silent = vi.spyOn(console, 'error').mockImplementation(() => {})
     expect(await accountRoutes(echo())('PATCH', '/api/machines/%E0', '{}')).toEqual({ status: 500, body: { error: 'INTERNAL' } })
     expect(silent).toHaveBeenCalledWith('[gateway] PATCH failed: URIError')
     silent.mockRestore()
+  })
+})
+
+describe('a backend refusal, said by its status (#5366)', () => {
+  /** The routes over a backend that refuses with [body], and every line they log. */
+  const refusing = (status: number, body: unknown) => {
+    const lines: string[] = []
+    return { routes: accountRoutes(async () => ({ status, body: body as never }), (line) => lines.push(line)), lines }
+  }
+  const clean = (answer: unknown, lines: string[]) => {
+    expect(JSON.stringify(answer)).not.toContain('OUTSIDE-WORDS-5366')
+    for (const line of lines) expect(line).not.toContain('OUTSIDE-WORDS-5366')
+  }
+
+  it.each([
+    ['a code and words', { success: false, error: { code: 'DESK_BUSY', message: OUTSIDE } }, 'DESK_BUSY', 'DESK_BUSY'],
+    ['words for a code', { success: false, error: { code: OUTSIDE, message: OUTSIDE } }, 'BACKEND_ERROR', 'text(2000)'],
+    ['words for the error', { error: OUTSIDE }, 'BACKEND_ERROR', 'text(2000)'],
+    ['a framework\'s own refusal', { message: OUTSIDE, error: 'Forbidden', statusCode: 403 }, 'BACKEND_ERROR', 'text(9)'],
+  ])('a backend refusal reaches the window as a fixed line by its status, never its words (#5366): %s', async (_name, body, code, logged) => {
+    const { routes, lines } = refusing(403, body)
+    const answer = await routes('GET', '/api/desk')
+    expect(answer).toEqual(refused(403, code))
+    expect(lines).toEqual([`[gateway] GET refused: 403 ${logged}`])
+    clean(answer, lines)
+  })
+
+  it('says a Store write\'s and the account name\'s refusal the same way (#5366)', async () => {
+    const put = refusing(409, { success: false, error: { code: 'REVIEW_EXISTS', message: OUTSIDE } })
+    const review = await put.routes('PUT', '/api/store/harnesses/autonomous/marp/review', '{"rating":5}')
+    expect(review).toEqual(refused(409, 'REVIEW_EXISTS'))
+    expect(put.lines).toEqual(['[gateway] PUT refused: 409 REVIEW_EXISTS'])
+    clean(review, put.lines)
+    const patch = refusing(400, { success: false, error: { code: 'name too long', message: OUTSIDE } })
+    const name = await patch.routes('PATCH', '/api/auth/me', '{"name":"Elvis"}')
+    expect(name).toEqual(refused(400, 'BACKEND_ERROR'))
+    expect(patch.lines).toEqual(['[gateway] PATCH refused: 400 text(13)'])
+    clean(name, patch.lines)
+  })
+
+  it('says a refused usage report by its status, its Retry-After kept (#5366)', async () => {
+    const { routes, lines } = refusing(503, { success: false, error: { code: 'USAGE_PAUSED', message: OUTSIDE } })
+    const answer = await routes('POST', '/api/product-usage/report', JSON.stringify(REPORT))
+    expect(answer).toEqual(refused(503, 'USAGE_PAUSED'))
+    expect(lines).toEqual(['[gateway] POST refused: 503 USAGE_PAUSED'])
+    clean(answer, lines)
   })
 })
 
