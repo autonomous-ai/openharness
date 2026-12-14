@@ -12637,6 +12637,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             // The row is the turn's one entry on the dial: its turn ends there with no card, silent or not.
             await eventually(() => expect(framed(needs, 'turn.done').map(({ agentId }) => agentId)).toEqual(['h1']))
             expect([framed(needs, 'turn.error'), framed(needs, 'summary'), calls('turnError'), calls('summary')]).toEqual([[], [], [], []])
+            // Nor a failed turn the round dial's drawer would carry beside the row.
+            expect(host().failedRows()).toEqual([])
             // The core's frame, which every other client gets as it is, is as it came.
             expect(frame).toEqual(failed(c.text))
           }, ['turnError', 'turnDone', 'summary'])
