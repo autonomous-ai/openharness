@@ -324,11 +324,11 @@ def eye_build_reads(root):
 def includes(source, folders):
     """The files a C source's includes reach: #include "x" beside the source (search_folders) and then in the include
     folders its build names, #include <x> in those folders only, as a compiler's -I. A <x> in none of them is the
-    toolchain's (a system header); one in them is read, a board header that shadows a system one too (#5393). One
-    is_file per named folder for each include: nothing walks the repository."""
+    toolchain's (a system header); one in them is read, a board header that shadows a system one too (#5393). Each
+    include checks only the named folders and, when quoted, the source's own one or two: nothing walks the repository."""
     text = source.read_text()
-    quoted = re.findall(r'(?m)^\s*#\s*include\s+"([^"]+)"', text)
-    angled = re.findall(r"(?m)^\s*#\s*include\s+<([^>]+)>", text)
+    quoted = re.findall(r'(?m)^\s*#\s*include\s*"([^"]+)"', text)
+    angled = re.findall(r"(?m)^\s*#\s*include\s*<([^>]+)>", text)
     return ([as_named(folder / name) for name in quoted for folder in (*search_folders(source), *folders)
              if (folder / name).is_file()]
             + [as_named(folder / name) for name in angled for folder in folders if (folder / name).is_file()])
@@ -355,8 +355,8 @@ def search_folders(path):
 def build_reads(root, fw, bases, scripts):
     """The files outside a device's firmware folder fw that its builds read: each path its CMakeLists.txt files
     (`bases`: each with the bases its paths start from and the files it compiles without naming them) and its test
-    scripts (`scripts`: the same, for each script) name, and each file a quoted #include reaches from those through the
-    folders named in the same command (CMakeLists.txt is one; a script, one per line, with the words of each array it
+    scripts (`scripts`: the same, for each script) name, and each file an #include reaches from those (includes():
+    "x" beside the source too, <x> only) through the folders named in the same command (CMakeLists.txt is one; a script, one per line, with the words of each array it
     expands). A quoted path in CMakeLists.txt is in the device's main/."""
     # A CMakeLists.txt or script that is a symlink is read where it points.
     read = {path.resolve().relative_to(root.resolve()).as_posix()
@@ -392,7 +392,7 @@ def build_reads(root, fw, bases, scripts):
 def pro_sim_reads(root):
     """The files the Pro sim's build reads: test/pro_sim.sh, each file it names under $m (firmware/main), $here
     (firmware/test) or $fw (firmware), globs expanded, one real file of each folder it names, each file a quoted
-    #include reaches through the source's own folder and those folders, and each file a Python input names by a quoted
+    #include reaches (includes(): "x" through the source's own folder and those folders, <x> through those folders), and each file a Python input names by a quoted
     name in a named file's folder (gen_fonts.py bakes more fonts than --font). cJSON comes from ESP-IDF, outside the
     repo."""
     fw = (root / "devices/harness-pro/firmware").resolve()
@@ -572,7 +572,8 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn("max", planner.select([path])[0])
         self.assertEqual(stale_reads(planner.PR_READS["max"], read | unscanned), [],
-                         "PR_READS['max'] lists Pro paths the Max's builds no longer read")
+                         "PR_READS['max'] lists Pro paths the Max's builds no longer read: drop them, or, for a read the "
+                         "scan cannot see, add it to `unscanned` here with its reason")
 
     def test_harness_max_adds_jobs_of_its_own_and_leaves_the_dial_and_pro_jobs_as_they_were(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
@@ -641,7 +642,8 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn("eye", planner.select([path])[0])
         self.assertEqual(stale_reads(planner.PR_READS["eye"], read), [],
-                         "PR_READS['eye'] lists Pro or dial paths the Eye's builds no longer read")
+                         "PR_READS['eye'] lists Pro or dial paths the Eye's builds no longer read: drop them, or, for a "
+                         "read the scan cannot see, teach eye_build_reads to see it")
 
     def eye_tree(self, root, files):
         """A small Eye, Pro and dial in a git checkout at root: the base files, then `files` (a str is a file's text, a
@@ -673,13 +675,22 @@ class SelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.eye_tree(root, {"devices/harness-eye/firmware/main/core/eye.c": "#include <string.h>\n#include <stdio.h>\n",
-                                 "devices/harness-pro/firmware/main/display/string.h": "#include <frame_api.h>\n",
+                                 # No space after include is C too, in both forms.
+                                 "devices/harness-pro/firmware/main/display/string.h": '#include<frame_api.h>\n'
+                                                                                       '#include"frame_x.h"\n',
                                  "devices/harness-pro/firmware/main/display/frame_api.h": "",
-                                 # Not in an include folder the build names: <> never looks beside the source.
+                                 "devices/harness-pro/firmware/main/display/frame_x.h": "",
+                                 # The Eye compiles pro_app.c through this symlink; its <stdio.h> sits beside it, in no
+                                 # include folder the build names: <> never looks beside the source.
+                                 "devices/harness-eye/firmware/main/core/zz.c":
+                                     Path("../../../../harness-pro/firmware/main/app/pro_app.c"),
+                                 "devices/harness-pro/firmware/main/app/pro_app.c": "#include <stdio.h>\n",
                                  "devices/harness-pro/firmware/main/app/stdio.h": ""})
             read = eye_build_reads(root)
             self.assertIn("devices/harness-pro/firmware/main/display/string.h", read)
             self.assertIn("devices/harness-pro/firmware/main/display/frame_api.h", read)
+            self.assertIn("devices/harness-pro/firmware/main/display/frame_x.h", read)
+            self.assertIn("devices/harness-pro/firmware/main/app/pro_app.c", read)
             self.assertNotIn("devices/harness-pro/firmware/main/app/stdio.h", read)
 
     def test_a_board_read_no_scan_finds_is_stale(self):
