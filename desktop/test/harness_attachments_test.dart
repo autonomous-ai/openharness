@@ -581,6 +581,61 @@ void main() {
       expect(app.stateOf('box')!.activeAgentId, isNull);
     });
 
+    testWidgets('takes a pane in another tab, and stays on this one', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final session = _RecordingSession()..watching = true;
+      app.adoptSessionForTest(session);
+      // The person opened another tab while the harness started.
+      app.newSwarm(name: 'Other');
+      final here = app.activeSwarmId;
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(problem, isNull);
+      expect(session.calls.first, 'reopen:true');
+      expect(app.activeSwarmId, here);
+    });
+
+    testWidgets('takes the pane once its machine can open it again', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      app.machineStates['box']!.nodeOnline = false;
+      final session = _RecordingSession()..watching = true;
+      app.adoptSessionForTest(session);
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(session.calls, isEmpty);
+      app.machineStates['box']!.nodeOnline = true;
+      app.notifyListeners();
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(problem, isNull);
+      expect(session.calls.first, 'reopen:true');
+    });
+
     // Only Take control on the page takes from a guest of a write-shared harness (#5035).
     for (final (how, guestHolds) in <(String, void Function(TerminalSession))>[
       (
