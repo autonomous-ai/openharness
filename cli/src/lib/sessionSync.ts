@@ -61,16 +61,19 @@ export interface ReconcilePassDeps {
  * projected counts as changed, so its sync says why. After a (re)connect, every agent is announced.
  */
 export async function reconcilePass(deps: ReconcilePassDeps): Promise<void> {
+  // A projection that throws before it returns a promise counts as one that failed: it costs its agent, not the pass.
   const frameOf = (session: RegisteredSession): Promise<string | null> =>
-    deps.project(session).then((frame) => JSON.stringify(frame), () => null)
+    Promise.resolve().then(() => deps.project(session)).then((frame) => JSON.stringify(frame), () => null)
   const before = new Map(await Promise.all(deps.sessions().map(async (session) => [session.agentId, await frameOf(session)] as const)))
   await deps.read()
   const sessions = deps.sessions()
+  const after = await Promise.all(sessions.map(frameOf))
+  // Asked once nothing is awaited any more: a (re)connect while this pass projected finds it running, and is
+  // answered by it.
   if (deps.announceAll()) {
     for (const session of sessions) deps.announce(session)
     return
   }
-  const after = await Promise.all(sessions.map(frameOf))
   sessions.forEach((session, i) => {
     const was = before.get(session.agentId)
     if (was == null || after[i] == null || was !== after[i]) deps.sync(session)

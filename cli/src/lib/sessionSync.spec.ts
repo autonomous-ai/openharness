@@ -154,6 +154,39 @@ describe('the safety pass', () => {
     expect(sync.mock.calls.map(([s]) => (s as RegisteredSession).agentId)).toEqual(['agent-a'])
   })
 
+  it('announces every agent when a client (re)connects while the pass projects', async () => {
+    const { live, sync, announce } = pass()
+    let round = 0, connected = false
+    await reconcilePass({
+      sessions: () => live.sessions,
+      project: async (s) => {
+        // The second round's first projection: the backend reconnects, and fullReconcile(true) finds this pass running.
+        if (round === 2 && s.agentId === 'agent-a') connected = true
+        return agentFrame(s, { selectedModel: null, terminalAvailable: true })
+      },
+      read: async () => { round = 2 },
+      announceAll: () => connected,
+      announce,
+      sync,
+    })
+    expect(announce.mock.calls.map(([s]) => (s as RegisteredSession).agentId)).toEqual(['agent-a', 'agent-b'])
+  })
+
+  it('still reads and syncs when a projection throws before it returns a promise', async () => {
+    const { a, live, sync } = pass()
+    const read = vi.fn(async () => {})
+    await reconcilePass({
+      sessions: () => live.sessions,
+      project: (s) => { if (s.agentId === a.agentId) throw new URIError('x'); return agentFrame(s, { selectedModel: null, terminalAvailable: true }) },
+      read,
+      announceAll: () => false,
+      announce: vi.fn(),
+      sync,
+    })
+    expect(read).toHaveBeenCalledOnce()
+    expect(sync.mock.calls.map(([s]) => (s as RegisteredSession).agentId)).toEqual(['agent-a'])
+  })
+
   it('announces every agent to a client that (re)connected', async () => {
     const { run, sync, announce, told } = pass()
     await run(() => {}, true)
