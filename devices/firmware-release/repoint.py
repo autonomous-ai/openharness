@@ -5,10 +5,14 @@ which serves the Pro and the Max. It also gives both tools the highest version i
 after a repoint skips the bad version, which stays published and is never overwritten.
 
     repoint.py repoint BOARD X.Y.Z [--dry-run] [--sha256 HEX]
-    repoint.py next-base BOARD [X.Y.Z]   prints the higher of X.Y.Z and the highest image in BOARD's bin/
+    repoint.py next-base BOARD [--no-list] [X.Y.Z ...]
+        prints the highest of the versions given and, without --no-list, of the images in BOARD's bin/
 
-A repoint stops more devices from taking the bad version; one already on it does not go back. Only `gcloud storage`
-touches the bucket (GCS_BUCKET, GCS_PUBLIC_BASE_URL as the tools read them); every refusal writes nothing.
+A repoint stops more devices from taking the bad version; one already on it does not go back. It records the version it
+stepped back from as the entry's `withdrawn` (the daemon and the flashers read only version, url, sha256 and size), and
+both tools bump past it, built or --no-build, until a release replaces the entry. Only `gcloud storage` touches the
+bucket (GCS_BUCKET, GCS_PUBLIC_BASE_URL as the tools read them). A refusal writes nothing; once the write has landed,
+a failure says so.
 """
 import hashlib
 import json
@@ -27,7 +31,8 @@ BOARDS = {
 }
 METADATA = 'harness/esp32/ota/metadata.json'
 NOCACHE = '--cache-control=no-cache, no-store, must-revalidate'
-PLAIN = re.compile(r'([0-9]+)\.([0-9]+)\.([0-9]+)')
+# Up to six digits a part: a listed or given version past that (a stray 999999999.0.0.bin) is not a version here.
+PLAIN = re.compile(r'([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})')
 
 
 def refuse(why):
@@ -44,29 +49,32 @@ def bucket():
 
 
 def gcloud(*args):
-    return subprocess.run(['gcloud', 'storage', *args], capture_output=True, text=True)
+    try:
+        return subprocess.run(['gcloud', 'storage', *args], capture_output=True, text=True)
+    except FileNotFoundError:
+        refuse('gcloud not found: install and authenticate the gcloud SDK')
 
 
-def describe(url):
+def describe(url, stop=refuse):
     """(generation, size), or (0, 0) when gcloud says the object is not found (its 404 alone); else it stops."""
     r = gcloud('objects', 'describe', url, '--format=value(generation,size)')
     if r.returncode != 0:
         if re.search(r'not found: 404\.|HTTPError 404:', r.stderr):
             return 0, 0
-        refuse(f'cannot describe {url}: {r.stderr.strip()}')
+        stop(f'cannot describe {url}: {r.stderr.strip()}')
     fields = r.stdout.split()
     if len(fields) != 2 or not all(f.isdigit() for f in fields):
-        refuse(f'cannot describe {url}: {r.stdout.strip()!r} is not a generation and a size')
+        stop(f'cannot describe {url}: {r.stdout.strip()!r} is not a generation and a size')
     return int(fields[0]), int(fields[1])
 
 
-def read(url, generation):
+def read(url, generation, stop=refuse):
     """The object's bytes at that generation, never a later one."""
     with tempfile.TemporaryDirectory() as scratch:
         path = os.path.join(scratch, 'object')
         r = gcloud('cp', f'{url}#{generation}', path)
         if r.returncode != 0:
-            refuse(f'cannot read {url}#{generation}: {r.stderr.strip()}')
+            stop(f'cannot read {url}#{generation}: {r.stderr.strip()}')
         with open(path, 'rb') as f:
             return f.read()
 
@@ -80,16 +88,29 @@ def published(board):
         if 'matched no objects' in r.stderr:
             return []
         refuse(f'cannot list {folder}: {r.stderr.strip()}')
-    found = (re.fullmatch(re.escape(folder) + r'([0-9]+\.[0-9]+\.[0-9]+)\.bin', line.strip()) for line in r.stdout.splitlines())
-    return [m[1] for m in found if m]
+    found = (re.fullmatch(re.escape(folder) + r'(.+)\.bin', line.strip()) for line in r.stdout.splitlines())
+    return [m[1] for m in found if m and PLAIN.fullmatch(m[1])]
 
 
-def next_base(board, current):
-    """The version the next release bumps: the higher of the manifest's and the highest image in the board's bin/."""
-    if current and not PLAIN.fullmatch(current):
-        refuse(f'{current!r} is not X.Y.Z')
-    versions = published(board) + ([current] if current else [])
+def next_base(board, versions, listed):
+    """The version the next release bumps: the highest of those given (the manifest's, the one a repoint withdrew) and,
+    for a build, of the images in the board's bin/."""
+    versions = [v for v in versions if v]
+    for v in versions:
+        if not PLAIN.fullmatch(v):
+            refuse(f'{v!r} is not X.Y.Z')
+    versions += published(board) if listed else []
     print(max(versions, key=order) if versions else '')
+
+
+def parse(raw, stop):
+    """The manifest's JSON; NaN and Infinity, which no device or check reads back as written, stop too."""
+    def no_constant(name):
+        raise ValueError(f'{name} is not JSON a device reads')
+    try:
+        return json.loads(raw, parse_constant=no_constant)
+    except ValueError as e:
+        stop(f'the manifest is not valid JSON: {e}')
 
 
 def manifest_entry(manifest, key):
@@ -123,11 +144,15 @@ def repoint(board, version, dry_run, sha256):
     meta_gen, _ = describe(meta_url)
     if not meta_gen:
         refuse(f'{meta_url} does not exist')
-    try:
-        manifest = json.loads(read(meta_url, meta_gen))
-    except ValueError as e:
-        refuse(f'the manifest is not valid JSON: {e}')
+    manifest = parse(read(meta_url, meta_gen), refuse)
     entry = manifest_entry(manifest, key)
+    withdrawn = entry.get('withdrawn')
+    if withdrawn is not None and not (isinstance(withdrawn, str) and PLAIN.fullmatch(withdrawn)):
+        refuse(f'the manifest {key} withdrawn {withdrawn!r} is not X.Y.Z')
+    # The url is the published entry's base and this path: a GCS_PUBLIC_BASE_URL left over from another bucket or host
+    # would point devices elsewhere.
+    if not isinstance(entry.get('url'), str) or not entry['url'].startswith(f'{base}/'):
+        refuse(f"GCS_PUBLIC_BASE_URL {base} is not the base of the published {key} url {entry.get('url')!r}")
 
     path = f'{folder}/{version}.bin'
     image_url = f'gs://{name}/{path}'
@@ -149,7 +174,7 @@ def repoint(board, version, dry_run, sha256):
         refuse(f"{path}: version is '{own_version}', want {version}")
 
     target = {'version': version, 'url': f'{base}/{path}', 'sha256': digest, 'size': len(image)}
-    if entry == target:
+    if {k: entry.get(k) for k in target} == target:
         print(f'{key} already at {version}; nothing changed')
         return
     if order(version) >= order(entry['version']):
@@ -162,7 +187,7 @@ def repoint(board, version, dry_run, sha256):
         return
 
     updated = dict(manifest)
-    updated[key] = target
+    updated[key] = {**target, 'withdrawn': max([entry['version']] + ([withdrawn] if withdrawn else []), key=order)}
     # The image must still be the one checked: a generation that moved means someone wrote it since.
     if describe(image_url)[0] != image_gen:
         refuse(f'{image_url} changed since it was read; nothing written')
@@ -175,22 +200,29 @@ def repoint(board, version, dry_run, sha256):
         if r.returncode != 0:
             refuse(f'the manifest changed since it was read (generation {meta_gen}), or the write failed: '
                    f'{r.stderr.strip()}. Nothing was written; run it again.')
-    # Read back: the manifest as written, and the image it names still the one checked.
-    back_gen, _ = describe(meta_url)
-    back = json.loads(read(meta_url, back_gen)) if back_gen else None
-    if back != updated or describe(image_url)[0] != image_gen:
-        sys.exit(f'abort: the manifest read back is not what was written (generation {back_gen}): '
-                 f'{key} is now {json.dumps((back or {}).get(key))}. Check {meta_url} before anything else.')
+    # Read back: this key as written, and the image it names still the one checked. Another board's key may have moved
+    # since: that is its release, not ours. Every stop from here on says the write landed.
+    def written(why):
+        sys.exit(f'abort: the manifest WAS written ({change}), but {why}. Check {meta_url} before anything else.')
+
+    back_gen, _ = describe(meta_url, written)
+    back = parse(read(meta_url, back_gen, written), written) if back_gen else None
+    if not isinstance(back, dict) or back.get(key) != updated[key]:
+        written(f'the manifest read back is not what was written: {key} is now '
+                f'{json.dumps(back.get(key) if isinstance(back, dict) else back)}')
+    if describe(image_url, written)[0] != image_gen:
+        written(f'{image_url} changed since it was checked: the entry names bytes the bucket may no longer hold')
     print('>> repointed ' + change)
 
 
 def main(argv):
-    usage = 'usage: repoint.py repoint BOARD X.Y.Z [--dry-run] [--sha256 HEX] | next-base BOARD [X.Y.Z]'
+    usage = 'usage: repoint.py repoint BOARD X.Y.Z [--dry-run] [--sha256 HEX] | next-base BOARD [--no-list] [X.Y.Z ...]'
     if len(argv) < 2 or argv[1] not in BOARDS:
         sys.exit(usage)
     command, board, rest = argv[0], argv[1], argv[2:]
-    if command == 'next-base' and len(rest) <= 1:
-        next_base(board, rest[0] if rest else '')
+    if command == 'next-base':
+        listed = '--no-list' not in rest
+        next_base(board, [v for v in rest if v != '--no-list'], listed)
     elif command == 'repoint' and rest:
         version, flags, dry_run, sha256 = rest[0], rest[1:], False, ''
         while flags:

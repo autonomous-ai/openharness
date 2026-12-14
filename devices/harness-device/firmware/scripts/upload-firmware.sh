@@ -88,7 +88,8 @@ while [ $# -gt 0 ]; do
     --repoint)   [ -n "${2:-}" ] && [ -z "$REPOINT" ] || { echo "error: --repoint takes one X.Y.Z" >&2; exit 1; }
                  REPOINT="$2"; shift ;;
     --dry-run)   REPOINT_ARGS+=(--dry-run) ;;
-    --sha256)    [ -n "${2:-}" ] || { echo "error: --sha256 takes a sha256" >&2; exit 1; }
+    --sha256)    [ -n "${2:-}" ] && ! printf '%s\n' ${REPOINT_ARGS[@]+"${REPOINT_ARGS[@]}"} | grep -qx -- --sha256 \
+                   || { echo "error: --sha256 takes one sha256" >&2; exit 1; }
                  REPOINT_ARGS+=(--sha256 "$2"); shift ;;
     --next-test) [ -n "${2:-}" ] || exit 1; NEXT_TEST="$2"; shift ;;   # hidden, offline tests: the next version
     -*)          echo "error: unknown flag '$1'" >&2; exit 1 ;;
@@ -103,6 +104,14 @@ if [ -z "$REPOINT" ] && [ ${#REPOINT_ARGS[@]} -gt 0 ]; then
 fi
 if [ -n "$REPOINT" ] && { [ -n "$NEW_VER$NEXT_TEST" ] || [ "$DO_BUILD" -eq 0 ]; }; then
   echo "error: --repoint takes only --dry-run and --sha256" >&2; exit 1
+fi
+# The helper writes the one manifest and key, and lists the one folder, of its own table: never a staging copy named
+# by an override, so a repoint with one set stops rather than rewrite production.
+if [ -n "$REPOINT" ]; then
+  [ "${METADATA_PATH:-harness/esp32/ota/metadata.json}" = harness/esp32/ota/metadata.json ] \
+    || { echo "error: --repoint ignores METADATA_PATH: unset it" >&2; exit 1; }
+  [ "${OTA_KEY:-commander}" = commander ] || { echo "error: --repoint ignores OTA_KEY: unset it" >&2; exit 1; }
+  [ -z "${GCS_PATH:-}" ] || { echo "error: --repoint ignores GCS_PATH: unset it" >&2; exit 1; }
 fi
 
 # --- GCS client: `gcloud storage`, and only `gcloud storage` ---
@@ -184,6 +193,11 @@ else
     || { echo "abort: cannot read $META_URL: curl failed (its error is above)" >&2; exit 1; }
 fi
 CUR="$(printf '%s' "$MANIFEST" | python3 -I -c "$CUR_PY" "$OTA_KEY" "$META_URL")" || exit 1
+# The version a repoint stepped back from (#5361), "" when there is none: no release takes it again.
+WITHDRAWN="$(printf '%s' "$MANIFEST" | python3 -I -c 'import json,re,sys
+e=(json.load(sys.stdin).get(sys.argv[1]) or {}); w=e.get("withdrawn")
+if w is not None and not (isinstance(w,str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",w)): sys.exit("abort: %s withdrawn %r is not X.Y.Z" % (sys.argv[1], w))
+print(w or "")' "$OTA_KEY")" || exit 1
 PREV="$CUR"   # the published entry's version, empty when absent: step 3 checks the bucket still says it
 if [ -n "$CUR" ]; then
   echo ">> current published version (from metadata.json): $CUR"
@@ -194,16 +208,14 @@ fi
 if [ -n "$NEW_VER" ]; then
   VER="$NEW_VER"                                   # explicit version wins
 else
-  # A build bumps from the higher of CUR and the highest image in the bucket's bin/ (#5361): after a repoint the bad
-  # version stays published there, and is never built or overwritten again. A --no-build run bumps from CUR alone: it
-  # publishes the image a lost manifest race left there, under its own version (#5051).
-  BASE="$CUR"
-  if [ "$DO_BUILD" -eq 1 ] || [ -n "$NEXT_TEST" ]; then
-    BASE="$(python3 -I "$REPOINT_PY" next-base circle "$CUR")" || exit 1
-  fi
+  # Bumped from the highest of CUR and the version a repoint withdrew (#5361), so a build folder still holding the bad
+  # image never publishes it again; a build also counts the highest image in the bucket's bin/, where the bad version
+  # stays published and is never built or overwritten again. A --no-build run does not list bin/: it publishes the image
+  # a lost manifest race left there, under its own version (#5051).
+  LIST=(--no-list); [ "$DO_BUILD" -eq 0 ] || LIST=()
+  BASE="$(python3 -I "$REPOINT_PY" next-base circle ${LIST[@]+"${LIST[@]}"} "$CUR" "$WITHDRAWN")" || exit 1
   VER="$(next_firmware_version "$BASE")"
 fi
-if [ -n "$NEXT_TEST" ]; then echo ">> next version: $VER"; exit 0; fi
 
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: version '$VER' must look like X.Y.Z" >&2; exit 1; }
 # A RELEASE ONLY GOES UP (#5075). The published version given again never reaches the dials already on it, and a
@@ -214,6 +226,11 @@ if [ -n "$PREV" ] && ! python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.s
   echo "abort: version $VER is not higher than the published $PREV; to roll back, publish the older code under a higher version" >&2
   exit 1
 fi
+if [ -n "$WITHDRAWN" ] && ! python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); sys.exit(v(sys.argv[1]) <= v(sys.argv[2]))' "$VER" "$WITHDRAWN"; then
+  echo "abort: $VER is not above $WITHDRAWN, and $WITHDRAWN was withdrawn by a repoint: release a higher version" >&2
+  exit 1
+fi
+if [ -n "$NEXT_TEST" ]; then echo ">> next version: $VER"; exit 0; fi
 if [ "$VER" != "$CUR" ]; then
   echo ">> version: $CUR -> $VER"
   # Snapshot before the write, so there is no moment with version.txt changed and nothing to restore it from.

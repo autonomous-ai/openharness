@@ -13,8 +13,8 @@ Maintainer only; needs ESP-IDF 5.5.4 at `~/esp/esp-idf-5.5.4` and an authenticat
    An existing .bin with the same size and sha256 is accepted; different bytes abort. Every build embeds its build
    time, so after an abort that leaves the image uploaded, re-run with `make upload-pro ARGS=--no-build`: it publishes
    `build-release/`'s image as it is, once it is the next version. Build nothing in between: a plain `--dry-run`
-   rebuilds `build-release/`, and that version stays stuck behind the uploaded image. Preview the re-run with
-   `ARGS="--dry-run --no-build"`.
+   rebuilds `build-release/` as the version above the uploaded image, which then stays in `bin/` unpublished. Preview
+   the re-run with `ARGS="--dry-run --no-build"`.
 3. Vet any image by hand: `scripts/upload-firmware.sh --check-only BIN`.
 4. A bad release, first of all (#5361): point the manifest's `harness-pro` entry back at the last good image this board
    published, `make upload-pro ARGS="--repoint 0.1.35"`, after a preview with `ARGS="--repoint 0.1.35 --dry-run"`.
@@ -22,7 +22,9 @@ Maintainer only; needs ESP-IDF 5.5.4 at `~/esp/esp-idf-5.5.4` and an authenticat
    `harness_pro` 0.1.35. `--sha256 HEX` also pins the sha256 that release printed. It writes only that key, through the
    same generation-checked write, reads the manifest back, and prints the change: version, sha256 and size, old and
    new. A run that finds the entry already there changes nothing. Boards already on the bad version stay on it: it only
-   stops more from taking it. Then fix the code and release as usual. The next version is one above the highest
+   stops more from taking it. The entry records the bad version as `withdrawn` (the daemon reads only version, url,
+   sha256 and size), so no run takes it again: a `--no-build` run with the bad image still in `build-release/`
+   stops at the version check. Then fix the code and release as usual. The next version is one above the highest
    image in `harness/esp32-pro/bin/`, so the bad version is never rebuilt (bad 0.1.36: the fix ships as 0.1.37).
    The helper, `devices/firmware-release/repoint.py`, is the dial's and the Max's too. Test: `test/test_repoint.py`.
 

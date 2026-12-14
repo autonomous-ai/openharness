@@ -107,7 +107,9 @@ The only requirements for a field device to update are:
   bucket's, and its app says `interns_commander` 0.1.2. `--sha256 HEX` also pins the sha256 that release printed. It
   writes only that key, through the same generation-checked write as a release, reads the manifest back, and prints the
   change: version, sha256 and size, old and new. A run that finds the entry already there changes nothing.
-  Dials already on the bad version stay on it: the repoint only stops more from taking it. Then:
+  Dials already on the bad version stay on it: the repoint only stops more from taking it. The entry records the bad
+  version as `withdrawn` (the daemon and the flashers read only version, url, sha256 and size), so no release takes
+  it again: neither a `--no-build` run with the bad image still in `build-prod/` nor an explicit version. Then:
 - **Automatic:** if a shipped build boots but can't confirm itself healthy, the bootloader rolls back
   to the previous slot on the next reboot (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). No action needed
   for a build that fails to run.

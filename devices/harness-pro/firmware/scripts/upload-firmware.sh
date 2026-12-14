@@ -143,6 +143,11 @@ if e is not None and not m: sys.exit("abort: manifest %s version %r is not X.Y.Z
 NEXT_PY="$READ_PY"'print("0.1.0" if cur is None else "%s.%s.%d" % (m[1], m[2], int(m[3]) + 1))'
 # KEY_PY KEY < manifest: the key's version, "" when the key is absent.
 KEY_PY="$READ_PY"'print(cur or "")'
+# WITHDRAWN_PY KEY < manifest: the version a repoint stepped back from (#5361), "" when there is none.
+WITHDRAWN_PY="$READ_PY"'w = (e or {}).get("withdrawn")
+if w is not None and not (isinstance(w, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", w)):
+    sys.exit("abort: manifest %s withdrawn %r is not X.Y.Z" % (key, w))
+print(w or "")'
 NOCACHE='--cache-control=no-cache, no-store, must-revalidate'
 
 # gcs_generation gs://obj -> prints the generation, or 0 when the object does not exist; any other failure aborts.
@@ -168,20 +173,21 @@ if [ -n "$VERIFY_TEST" ]; then python3 -I -c "$CHECK_PY" "$VERIFY_TEST" "$VERIFY
 # key_version < manifest: the board key's version, the one reader of both PREV (public) and GOT (the bucket's copy).
 key_version() { python3 -I -c "$KEY_PY" "$OTA_KEY"; }
 
-# versions: VER and PREV from the manifest text in MANIFEST, and the line the release prints for them. With LOOKUP=1
-# VER is one patch above the higher of PREV and the highest image in the board's bin/ (#5361): after a repoint the bad
-# version stays published there, and is never built or overwritten again. Only a build looks: a --no-build run
-# publishes the image a lost manifest race left in bin/ under its own version, PREV's patch + 1 (#5051), and its
-# --dry-run calls no gcloud. --version-test stays offline.
+# versions: VER and PREV from the manifest text in MANIFEST, and the line the release prints for them. VER is one patch
+# above the highest of PREV and the version a repoint withdrew (#5361), so a build-release/ still holding the bad image
+# never publishes it again. With LOOKUP=1, a build, the highest image in the board's bin/ counts too: the bad version
+# stays published there, and is never built or overwritten again. A --no-build run does not list bin/: it publishes the
+# image a lost manifest race left there, under its own version (#5051), and its --dry-run calls no gcloud.
+# --version-test stays offline.
 LOOKUP=0
 versions() {
     VER="$(printf '%s' "$MANIFEST" | python3 -I -c "$NEXT_PY" "$OTA_KEY")" || return 1
     PREV="$(printf '%s' "$MANIFEST" | key_version)" || return 1
-    if [ "$LOOKUP" -eq 1 ]; then
-        local base major minor patch
-        base="$(python3 -I "$REPOINT_PY" next-base "$BOARD" "$PREV")" || return 1
-        if [ -n "$base" ]; then IFS=. read -r major minor patch <<<"$base"; VER="$major.$minor.$((10#$patch + 1))"; fi
-    fi
+    local withdrawn base major minor patch list=--no-list
+    withdrawn="$(printf '%s' "$MANIFEST" | python3 -I -c "$WITHDRAWN_PY" "$OTA_KEY")" || return 1
+    [ "$LOOKUP" -eq 0 ] || list=""
+    base="$(python3 -I "$REPOINT_PY" next-base "$BOARD" $list "$PREV" "$withdrawn")" || return 1
+    if [ -n "$base" ]; then IFS=. read -r major minor patch <<<"$base"; VER="$major.$minor.$((10#$patch + 1))"; fi
     echo ">> next version: $VER (public manifest has: ${PREV:-none})"
 }
 
