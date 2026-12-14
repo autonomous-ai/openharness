@@ -9892,10 +9892,11 @@ class AppNotifier extends ChangeNotifier {
           (state.nodeOnline == null || state.nodeOnline != reportedOnline)) {
         unawaited(_applyInventoryNodeStatus(state, reportedOnline));
       }
-      // A relayed machine that was off waits for word it is back (WsConn.isParked), and this
-      // list is that word, whether or not this row ever read as offline.
-      if (!state.isLocalMachine && reportedOnline == true) {
-        _connectionOf(machine.machineId)?.wake('listed online');
+      // A relayed machine the relay says is off (WsConn.isParked) hears the list's word: online
+      // wakes its socket, whether or not this row ever read as offline. Only the socket connecting
+      // or node_status sets it online (#5297).
+      if (!state.isLocalMachine && reportedOnline != null) {
+        _connectionOf(machine.machineId)?.listed(online: reportedOnline);
       }
     }
     // A list that arrived but does not name this computer (a stale copy from before this computer
@@ -11634,6 +11635,7 @@ class AppNotifier extends ChangeNotifier {
       final reportedOnline = latest.first.reportedOnline;
       if (reportedOnline == null) return;
       machine.machine = latest.first;
+      _connectionOf(machineId)?.listed(online: reportedOnline);
       await _applyInventoryNodeStatus(machine, reportedOnline);
     } catch (error) {
       debugPrint('offline node retry failed: $machineId: $error');
@@ -12549,6 +12551,14 @@ class AppNotifier extends ChangeNotifier {
     // repaint: every machine-list read used to pay that again for nothing. Linking it connects it,
     // and the connection loads with force (`_onMachineConnected`); so does a person's reload.
     if (machine.needsLink && !force) return;
+    // The relay says a relayed machine is off: a list's load would only wait out its 10 s on the
+    // parked socket and redial it, every safety net for as long as it is off (#5297). Its own
+    // recheck, the list's online word or node_status wakes it; a person's Reload is forced.
+    if (!force &&
+        !machine.isLocalMachine &&
+        _connectionOf(machine.machine.machineId)?.isParked == true) {
+      return;
+    }
     if (machine.isLocalMachine &&
         !machine.usesLocalTransport &&
         _localLinkLive(machine) &&
@@ -18220,6 +18230,11 @@ class AppNotifier extends ChangeNotifier {
   /// An inventory snapshot can predate a successful remote selection. Keep its
   /// offline status from taking a live connection down; socket failures and
   /// explicit node_status pushes still go through _applyNodeStatus directly.
+  ///
+  /// Nor does its online status bring back a machine the relay says is off (WsConn.isParked): the
+  /// backend lists a waking machine about 34 s before the relay lets its socket in, and believing
+  /// the list flipped its tiles every ~5.5 s for the whole wake (#5297). The socket connecting or
+  /// node_status brings it back.
   Future<void> _applyInventoryNodeStatus(
     MachineState machine,
     bool online,
@@ -18227,6 +18242,11 @@ class AppNotifier extends ChangeNotifier {
     if (!online &&
         machine.nodeOnline == true &&
         machine._selectedConnectionReady) {
+      return;
+    }
+    if (online &&
+        !machine.isLocalMachine &&
+        _connectionOf(machine.machine.machineId)?.isParked == true) {
       return;
     }
     await _applyNodeStatus(machine, online, why: 'machine inventory');
