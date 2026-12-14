@@ -104,10 +104,9 @@ void main() {
     expect(usage.sharing, isFalse);
     expect(store.values, {ProductMeasurement.setupPreferenceKey: 'false'});
     await usage.flush();
-    expect(
-      api.writes.last,
-      isNull,
-    ); // The confirmed opt-out is not posted on every poll.
+    // The confirmed opt-out is not posted again: with nothing to send and the
+    // settings known, a batch asks nothing.
+    expect(api.writes, [false, false]);
   });
 
   test('an account default cannot erase pending opt-out; an explicit Settings opt-in can', () async {

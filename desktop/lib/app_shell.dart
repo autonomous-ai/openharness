@@ -376,13 +376,12 @@ class _RootShellState extends ConsumerState<RootShell>
     // A sign-in still waiting on the browser or a phone ends with the app: its
     // CLI would otherwise wait on, holding the lock the next sign-in needs.
     if (app.canCancelLogin) app.cancelLogin();
-    // Save the final arrangement, with a bound so an unavailable disk cannot
-    // trap the user in the app. Input and tab switching never wait for disk.
+    // Save the final arrangement and send the waiting product batch, under one
+    // bound so an unavailable disk or network cannot trap the user in the app.
+    // Input and tab switching never wait for disk.
     try {
-      await app.flushPaneLayout().timeout(
-        const Duration(seconds: 1),
-        onTimeout: () {},
-      );
+      await Future.wait([app.flushPaneLayout(), app.productMeasurement.flush()])
+          .timeout(const Duration(seconds: 1), onTimeout: () => const []);
     } finally {
       flushAppLog(durable: true);
     }

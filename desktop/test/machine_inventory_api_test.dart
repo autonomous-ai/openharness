@@ -165,8 +165,8 @@ void main() {
       }
       api.sharesChanged();
       expect(ids(await load(shared: 's2')), ['owned', 's2']);
-      // And at most every five minutes otherwise.
-      now = now.add(const Duration(minutes: 4, seconds: 59));
+      // And at most every 15 minutes otherwise.
+      now = now.add(const Duration(minutes: 14, seconds: 59));
       await load();
       now = now.add(const Duration(seconds: 1));
       expect(ids(await load(shared: 's3')), ['owned', 's3']);

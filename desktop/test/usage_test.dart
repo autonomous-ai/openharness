@@ -1,8 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/usage/claude_usage_report.dart';
 import 'package:harness/usage/codex_usage_report.dart';
-import 'package:harness/usage/usage_controller.dart';
-import 'package:harness/usage/usage_source.dart';
 import 'package:harness/usage/usage_window.dart';
 
 void main() {
@@ -165,54 +163,4 @@ void main() {
       );
     });
   });
-
-  group('controller', () {
-    test('a controller nobody started is not loading', () {
-      // A rail that drew a skeleton for it would promise an answer that was
-      // never coming.
-      final controller = UsageController(sources: const [], autoStart: false);
-      expect(controller.loading, isFalse);
-      controller.dispose();
-    });
-
-    test('the last good reading survives a failed refresh, and goes stale', () async {
-      final source = _SwitchableSource();
-      final controller = UsageController(sources: [source], autoStart: false);
-
-      await controller.refresh();
-      expect(controller.answered.single.windows.single.usedPercent, 2);
-      expect(controller.stale, isFalse);
-      expect(controller.loading, isFalse);
-
-      source.failing = true;
-      await controller.refresh();
-
-      // An account that answered a minute ago has not stopped existing because
-      // one request timed out.
-      expect(controller.stale, isTrue);
-      controller.dispose();
-    });
-  });
-}
-
-/// A source that answers, and then stops answering.
-class _SwitchableSource implements UsageSource {
-  bool failing = false;
-
-  @override
-  UsageProvider get provider => UsageProvider.claude;
-
-  @override
-  Future<ProviderUsage> read() async => failing
-      ? const ProviderUsage(
-          provider: UsageProvider.claude,
-          status: UsageStatus.failed,
-          message: 'Could not reach Claude',
-        )
-      : ProviderUsage(
-          provider: UsageProvider.claude,
-          status: UsageStatus.ok,
-          windows: const [UsageWindow(label: 'Session', usedPercent: 2)],
-          fetchedAt: DateTime.now(),
-        );
 }

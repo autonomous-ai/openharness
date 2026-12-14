@@ -8,7 +8,7 @@ import type { CorePorts } from '../core/api.js'
  * Harness never opens a Claude or ChatGPT sign-in to ask (#4137).
  *
  * The reply keeps the shape the vendors' answers had, which Desktop from the last 30 days parses with the same code as
- * its own reading (desktop/lib/usage/*_usage_source.dart, remote_usage.dart): `answered` with HTTP 200 and the vendor's
+ * its own reading (desktop/lib/usage/*_usage_report.dart, remote_usage.dart): `answered` with HTTP 200 and the vendor's
  * field names, so a window is named in one place. `source: 'cli'` is the only addition.
  */
 import type { CoreApi, ServiceRequests } from '../core/api.js'
@@ -47,8 +47,11 @@ export interface UsageDeps {
 // The login shell's variables over the daemon's, as every pane launches (lib/engineHomes.ts launchEnvironment). Read
 // here and not taken from that cache: this service may run in harnessd's edge process, where nothing else warms it.
 const DEPS: UsageDeps = { codex: readCodexRateLimits, now: Date.now, env: async () => ({ ...process.env, ...await warmLoginShellEnvironment() }) }
-/** How long one Codex read stands for its home: Desktop asks every 5 minutes while in sight, the account picker when it
- *  opens, and the phone's Usage page each minute. */
+/** How long one Codex read stands for its home. Desktop reads a machine after a turn ends there, when it connects or a
+ *  usage menu opens, at most once a minute, again about 2 minutes after a late or busy reply, and every 45 minutes as a
+ *  safety net. A read after a turn that came within this of the one before may get this cached answer, so the Desktop
+ *  reads again once it is over 3 minutes old (desktop/lib/usage/models_menu_controller.dart `codexCached`). The account
+ *  picker reads when it opens, and the phone's Usage page each minute. */
 const CODEX_FRESH_MS = 3 * 60_000
 /** How long a late answer stands from when it came: past Desktop's next ask, or it would never be shown there. */
 const CODEX_LATE_MS = 6 * 60_000
@@ -58,6 +61,7 @@ const NO_CLAUDE_REPORT = 'Claude Code has not reported its allowance on this mac
 const CLAUDE_REPORT_FRESH_MS = 60 * 60_000
 const STALE_CLAUDE_REPORT = 'Claude Code last reported its allowance on this machine more than an hour ago: it reports again after its next reply in a session Harness started.'
 const RESET_SINCE_REPORT = 'Claude Code\'s allowance reset after its last report on this machine: it reports again after its next reply in a session Harness started.'
+// desktop/lib/usage/remote_usage.dart matches `late`, `busy` and busyLong's words, word for word.
 const CODEX_UNREACHABLE = {
   missing: 'Codex is not installed where this machine\'s daemon can start it.',
   failed: 'Codex did not answer when asked for its allowance on this machine.',

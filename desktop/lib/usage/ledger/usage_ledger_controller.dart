@@ -6,9 +6,10 @@
 /// not have to hold three `ListenableBuilder`s and re-derive the overview in
 /// each of them.
 ///
-/// ⚠️ **Nothing here polls.** `UsageController` beside it runs a 60-second timer
-/// because a rate limit moves on its own; a ledger moves only when an agent
-/// writes to this disk, and a full rescan walks every transcript on the machine.
+/// ⚠️ **Nothing here polls.** The Models menu reads a rate limit after each turn
+/// and on a 45-minute safety net, because a rate limit also moves with usage
+/// spent outside Harness; a ledger moves only when an agent writes to this disk,
+/// and a full rescan walks every transcript on the machine.
 /// So this scans when the panel opens and when somebody asks — and
 /// `kLedgerStaleAfter` keeps even that from re-walking the disk on every visit.
 library;
