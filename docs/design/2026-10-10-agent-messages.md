@@ -291,8 +291,11 @@ computer that refused it) and `too_old`.
 
 Each recipient's daemon owns its delivery. A message for an agent on another machine is handed to that
 machine's daemon over the existing paired E2EE relay (`agent_messages` in the
-application-frame sets); the sender's daemon keeps it in an outbox until that machine takes it, and asks it later
-what became of it.
+application-frame sets); the sender's daemon keeps it in an outbox until that machine takes it. The receiving
+daemon then tells the sender each time the delivery moves (`status_changed`), and says in its answers that it does
+(`pushes`). The sender asks what became of it once as it wakes and then every 15 minutes, in case a push was lost;
+a daemon from before the push is asked every 15 s, and about a message 7 days old only every 15 minutes, which
+reads "Waiting on <machine>; its Harness is too old to end this message. Update it."
 
 A delivery waits in the recipient daemon's `agent-messages/` state until it is delivered. **It fails at 7 days**
 (`EXPIRED`), saying why it waited, and is never dropped. Two routes race for it, and an atomic rename decides which

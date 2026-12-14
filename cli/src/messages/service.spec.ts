@@ -11,7 +11,8 @@ import { PaneInbox } from './inbox.js'
 import { deliveryKey, FYI_REASON, MAX_BACKOFF_MS, PUMP_MS } from './mailbox.js'
 import { header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, type Message } from './model.js'
 import { RefusedError, type Rpc } from './rpc.js'
-import { HELD_OFF_REASON, HELD_OUTSIDE_MS, MESSAGES_OFF_TEXT, REMOTE_STATUS_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
+import { HELD_OFF_REASON, HELD_OUTSIDE_MS, MESSAGES_OFF_TEXT, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
+import { REMOTE_SAFETY_MS, REMOTE_STATUS_MS } from './statusAsks.js'
 import { MessageStore } from './store.js'
 import { PUSH_BATCH_MS, PUSH_MAX, PUSH_REFUSED_MS } from './statusPush.js'
 import { Ledger, ledgerPath } from '../agentClient/ledger.js'
@@ -1149,8 +1150,6 @@ describe('from the owner\'s other machines', () => {
 })
 
 describe('asking other machines what became of this machine\'s messages', () => {
-  /** How long a pushing machine is not asked: REMOTE_SAFETY_MS. */
-  const SAFETY_MS = 15 * 60_000
   /** m2 as a fake: it takes each hand-over and answers each ask queued, by `answer`; `pushes`, a release that pushes. */
   function peer(pushes: boolean) {
     const calls: Array<Record<string, unknown>> = []
@@ -1214,7 +1213,7 @@ describe('asking other machines what became of this machine\'s messages', () => 
     t.service.start()
     await idle(t, TICK_MS)
     expect(m2.asks()).toEqual([{ action: 'status', ids: [id] }])
-    await idle(t, SAFETY_MS - TICK_MS)
+    await idle(t, REMOTE_SAFETY_MS - TICK_MS)
     expect(m2.asks()).toHaveLength(1)
     await idle(t, TICK_MS)
     expect(m2.asks()).toHaveLength(2)
@@ -1236,7 +1235,7 @@ describe('asking other machines what became of this machine\'s messages', () => 
     // Asked, and answered queued in m2's words: the person still reads what ends it.
     expect(m2.asks()).toHaveLength(asked + 1)
     expect(await status()).toMatchObject({ state: 'queued', reason: 'Waiting on laptop; its Harness is too old to end this message. Update it.' })
-    await idle(t, SAFETY_MS - TICK_MS)
+    await idle(t, REMOTE_SAFETY_MS - TICK_MS)
     expect(m2.asks()).toHaveLength(asked + 1)
     m2.answers((messageId) => ({ messageId, agentId: 'phone', state: 'delivered', via: 'prompt' }))
     await idle(t, TICK_MS)
