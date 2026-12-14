@@ -24,7 +24,7 @@ import { exactTranscript, exactWorkspaces } from '../engines/kit/exactTranscript
 import { readSessionHeader } from '../engines/kit/sessionIdentity.js'
 import { sessionStoreOf } from '../engines/sessionStoreContracts.js'
 import type { AgentEngine } from '../engines/types.js'
-import { HERMES_CREATED_SOURCE_SQL, HERMES_HOMES, HERMES_HISTORY_ID_RE, HERMES_ID_SQL, HERMES_SOURCE, HERMES_SOURCE_SQL, hermesTextSql } from '../engines/hermes/contract.js'
+import { HERMES_HOMES, HERMES_HISTORY_ID_RE, HERMES_SOURCE, hermesCreatedSourceSql, hermesIdSql, hermesSourceSql, hermesTextSql } from '../engines/hermes/contract.js'
 import { readStorePool } from '../engines/kit/storePool.js'
 import { isInteractiveSource, rowSessionSource } from '../engines/kit/storeSource.js'
 import { museSessionIdentity, piSessionFolder, readPiHead } from '../engines/repairIdentities.js'
@@ -532,8 +532,8 @@ export async function findLiveSession(
       // started_at has no guard: Hermes declares it REAL, whose affinity step loads the value before any guard
       // sees it, so the pool's value limit bounds it instead (#5291).
       const found = await readStorePool(HERMES_HOMES, env.HERMES_HOME, {
-        sql: columns => `SELECT ${HERMES_ID_SQL} AS id, ${HERMES_SOURCE_SQL} AS source, started_at, typeof(cwd) AS cwd_type,`
-          + (columns.has('created_source') ? ` ${HERMES_CREATED_SOURCE_SQL} AS created_source,` : '')
+        sql: columns => `SELECT ${hermesIdSql()} AS id, ${hermesSourceSql()} AS source, started_at, typeof(cwd) AS cwd_type,`
+          + (columns.has('created_source') ? ` ${hermesCreatedSourceSql()} AS created_source,` : '')
           + ` ${hermesTextSql('cwd', 4096)} AS cwd`
           + ' FROM sessions LIMIT 8193;',
         params: [], maxRows: 8192, maxBuffer: 40 * 1024 * 1024,

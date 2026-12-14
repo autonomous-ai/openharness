@@ -4,6 +4,7 @@
  */
 import { join } from 'node:path'
 import { env as hookEnvironment } from '../../config/env.js'
+import { utf8Bytes } from '../../lib/sqlitePage.js'
 import type { StoreHomes } from '../kit/storeHomes.js'
 import type { StoreSourceRule } from '../kit/storeSource.js'
 
@@ -43,17 +44,22 @@ export const HERMES_HOMES: StoreHomes = { profiles: 'profiles', store: hermesDbP
  * (a 256 MiB `cwd`: 47 ms and 48 MiB RSS against 112 ms and 304 MiB through `CAST`, #5291), so the NUL check only
  * loads a value already within the bound. SQLite skips the load only for a column without REAL affinity; the store
  * pool's value limit holds the rest.
+ * Built at each read, through `utf8Bytes`: the sqlite3 CLI may be older than `octet_length` (3.43), so there the guard
+ * sizes the value through `CAST`, which loads it, bounded by the pool's ceiling, as before #5291. Hermes's SQL is
+ * built when read, never at import, which would load node:sqlite in every process that imports this file.
  */
 export function hermesTextSql(column: string, maxBytes: number): string {
-  return `CASE WHEN typeof(${column}) = 'text' AND octet_length(${column}) <= ${maxBytes}`
+  return `CASE WHEN typeof(${column}) = 'text' AND ${utf8Bytes(column)} <= ${maxBytes}`
     + ` AND instr(CAST(${column} AS BLOB), x'00') = 0 THEN ${column} END`
 }
 
-export const HERMES_ID_SQL = hermesTextSql('id', 128)
-export const HERMES_SOURCE_SQL = hermesTextSql('source', 128)
+export function hermesIdSql(): string { return hermesTextSql('id', 128) }
+export function hermesSourceSql(): string { return hermesTextSql('source', 128) }
 // The creator's column is nullable and NULL means "not stamped yet" (`hermes_state_compression.py`
 // `_UNSET_CREATED_SOURCES`), so it reads as '' and only a malformed value reads as NULL.
-export const HERMES_CREATED_SOURCE_SQL = "CASE WHEN created_source IS NULL THEN '' ELSE " + hermesTextSql('created_source', 128) + ' END'
+export function hermesCreatedSourceSql(): string {
+  return "CASE WHEN created_source IS NULL THEN '' ELSE " + hermesTextSql('created_source', 128) + ' END'
+}
 
 /**
  * A Hermes sub-agent is a full Hermes session of its own and runs the same shell hooks, so it announces itself to
@@ -75,14 +81,14 @@ export const HERMES_CREATED_SOURCE_SQL = "CASE WHEN created_source IS NULL THEN 
  */
 export const HERMES_SOURCE: StoreSourceRule = {
   id: new RegExp(`^(?:[0-9]{8}_[0-9]{6}_[0-9a-fA-F]{4,16}|${HERMES_LOCAL_ID})$`),
-  query: `SELECT ${HERMES_SOURCE_SQL} AS source FROM sessions WHERE id = ? LIMIT 2;`,
+  query: () => `SELECT ${hermesSourceSql()} AS source FROM sessions WHERE id = ? LIMIT 2;`,
   column: 'source',
   interactive: ['', 'cli', 'tui'],
   maxBuffer: 1 << 20,
   surface: {
     source: 'local',
     column: 'created_source',
-    query: `SELECT ${HERMES_SOURCE_SQL} AS source, ${HERMES_CREATED_SOURCE_SQL} AS created_source FROM sessions WHERE id = ? LIMIT 2;`,
+    query: () => `SELECT ${hermesSourceSql()} AS source, ${hermesCreatedSourceSql()} AS created_source FROM sessions WHERE id = ? LIMIT 2;`,
     probe: "SELECT 1 AS present FROM pragma_table_xinfo('sessions') WHERE name = 'created_source' AND hidden = 0 LIMIT 1;",
     pending: ['', 'unknown', 'local'],
   },
@@ -97,12 +103,12 @@ export const HERMES_SOURCE: StoreSourceRule = {
  * The join to the session's own row keeps the read to the home that holds that session; `state_meta` must be a plain table.
  */
 // A frozen policy past the read's reply cap could never be answered: the guard reads it as no pane before
-// `json_extract` loads it (#5291).
+// `json_extract` loads it (#5291); on the sqlite3 CLI, after `CAST` loads it (`hermesTextSql` says why).
 const HERMES_PANE_MAX_BYTES = 1 << 20
 export const HERMES_SESSION_PANE = {
   names: ['HARNESS_PANE', 'TMUX_PANE'],
   key: (sessionId: string): string => `gateway.local_policy.v1:${sessionId}`,
-  query: `SELECT ${hermesTextSql('s.id', 128)} AS id, CASE WHEN octet_length(m.value) <= ${HERMES_PANE_MAX_BYTES}`
+  query: (): string => `SELECT ${hermesTextSql('s.id', 128)} AS id, CASE WHEN ${utf8Bytes('m.value')} <= ${HERMES_PANE_MAX_BYTES}`
     + " THEN json_extract(m.value, '$.policy.client_env_json') END AS client_env FROM sessions s JOIN state_meta m ON m.key = ?"
     + " WHERE s.id = ? AND (SELECT type FROM sqlite_schema WHERE name = 'state_meta') = 'table' LIMIT 2;",
   maxBuffer: HERMES_PANE_MAX_BYTES,

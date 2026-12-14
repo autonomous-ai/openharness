@@ -3,6 +3,7 @@ import { lstatSync, statSync, type BigIntStats } from 'node:fs'
 import { lstat, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
+import { utf8Bytes } from '../../lib/sqlitePage.js'
 import { sqliteReadAll, type SqliteParam, type SqliteRow } from '../../lib/sqliteRead.js'
 import { identityEntries, IdentityReadUnavailable, listingHeldSync, mtimeMsUp } from './identityScan.js'
 import { nativeFileKey } from './nativePaths.js'
@@ -175,7 +176,9 @@ export async function readStorePool(
     // An oversized statement reads as NULL without being loaded: substr loads it whole, which the probe's value limit
     // refuses (#5291). A string the guard lets through is never longer than 16,384 UTF-16 units either. On a 64 KiB
     // page, one kept on its row's own page fails the read instead (see the walk below): held all the same.
-    const schema = await read('SELECT type, CASE WHEN octet_length(sql) <= 16384 THEN sql END AS sql FROM sqlite_schema WHERE name = ? LIMIT 2', ['sessions'], 20_000)
+    // The guards here and the walk's sum size through `utf8Bytes`: the sqlite3 CLI may be older than `octet_length`
+    // (3.43), so there they size through `CAST`, which loads each value, bounded by the ceiling, as before #5291.
+    const schema = await read(`SELECT type, CASE WHEN ${utf8Bytes('sql')} <= 16384 THEN sql END AS sql FROM sqlite_schema WHERE name = ? LIMIT 2`, ['sessions'], 20_000)
     if (schema.length !== 1 || schema[0].type !== 'table' || typeof schema[0].sql !== 'string'
       || !/^CREATE\s+TABLE\s/i.test(schema[0].sql)) unavailable('the native session table schema is unavailable')
     const columns = await read('SELECT name, type, hidden, pk FROM pragma_table_xinfo(?) LIMIT 257', ['sessions'], 32_768)
@@ -192,7 +195,7 @@ export async function readStorePool(
       // one. Hermes keeps only numbers in its REAL columns and declares no generated one; the ceiling bounds a store
       // built otherwise.
       const terms = columns.filter(column => column.hidden === 0 && !realAffinity(String(column.type)))
-        .map(column => `ifnull(octet_length("${String(column.name).replaceAll('"', '""')}"), 0)`)
+        .map(column => `ifnull(${utf8Bytes(`"${String(column.name).replaceAll('"', '""')}"`)}, 0)`)
       const [sum] = await read(`SELECT ifnull(sum(walked), 0) AS walked FROM (SELECT ${['0', ...terms].join(' + ')} AS walked FROM sessions LIMIT ?)`,
         [query.maxRows + 1], 65_536)
       walked += Number(sum.walked)
