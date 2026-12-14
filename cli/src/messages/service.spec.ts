@@ -1015,6 +1015,31 @@ describe('from the owner\'s other machines', () => {
       .toEqual(['[agent-messages] status hour · mins=60 · pushes_sent=0 pushes_received=1 pushes_refused=0 asks_wake=0 asks_safety=0 asks_older=0'])
   })
 
+  it('counts its own pushes another machine refused apart from the pushes it did not read, in the hour\'s line', async () => {
+    vi.useFakeTimers()
+    const logged: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
+    onTestFinished(() => log.mockRestore())
+    const t = setup({ rpc: async (_target, payload) => {
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
+      // m2 runs a release from before the push.
+      if (payload.action === 'status_changed') throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
+      return { statuses: [] }
+    } })
+    // m2's message here, taken by api: this machine's push of it, which m2 refuses.
+    await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
+    t.deliveryEvent({ deliveryId: t.delivered.at(-1)![2], sessionId: 'api', state: 'delivered' })
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    // m3's pushes here, two past the limit: those two are not read.
+    const desk: Asker = { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } }
+    for (let i = 0; i < PUSH_LIMIT + 2; i++) expect(await t.ask({ action: 'status_changed', statuses: [] }, desk)).toEqual({ ok: true })
+    // The first count an hour on writes the hour's line.
+    t.tick(HOUR_MS)
+    expect(await t.ask({ action: 'status_changed', statuses: [] }, desk)).toEqual({ ok: true })
+    expect(logged.filter((line) => line.startsWith('[agent-messages] status hour'))).toEqual([
+      `[agent-messages] status hour · mins=60 · pushes_sent=0 pushes_received=${PUSH_LIMIT} pushes_refused=1 pushes_limited=2 asks_wake=0 asks_safety=0 asks_older=0`])
+  })
+
   it('a forged push changes nothing', async () => {
     const count = vi.fn()
     const t = setup({ count })
