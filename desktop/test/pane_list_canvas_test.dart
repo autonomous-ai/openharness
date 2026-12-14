@@ -6,6 +6,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show SemanticsNode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
@@ -939,6 +940,42 @@ void main() {
     expect(width(browser), moreOrLessEquals(minimum));
     expect(tester.getRect(_frame(viewer)).right, _right(tester).right);
     expect(tester.takeException(), isNull);
+    await _unmount(tester, app);
+  }, skip: _windows != null);
+
+  testWidgets('a screen reader hears the steps List takes', (tester) async {
+    final app = _sizedListApp(3, []);
+    final owner = app.panes[0];
+    app.focusPane(owner.id);
+    await _mount(tester, app, size: _wide);
+    // Two viewers: their block's minimum is two minimum tiles.
+    await _openBrowser(
+      tester,
+      app,
+      owner,
+      viewerUrl: 'http://fixture.invalid/viewer',
+    );
+    final semantics = tester.ensureSemantics();
+    final divider = find.semantics.byLabel('Resize pane columns');
+    SemanticsNode node() =>
+        tester.getSemantics(find.bySemanticsLabel('Resize pane columns'));
+
+    // Far right: the block at its minimum, so nothing more to give.
+    await _dragDivider(tester, 3000);
+    expect(node().increasedValue, node().value);
+    final decreased = node().decreasedValue;
+    tester.semantics.decrease(divider);
+    await _settle(tester);
+    expect(node().value, decreased);
+
+    // Far left: the agent at its 40 columns.
+    await _dragDivider(tester, -3000);
+    expect(node().decreasedValue, node().value);
+    final increased = node().increasedValue;
+    tester.semantics.increase(divider);
+    await _settle(tester);
+    expect(node().value, increased);
+    semantics.dispose();
     await _unmount(tester, app);
   }, skip: _windows != null);
 
