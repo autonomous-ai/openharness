@@ -59,12 +59,13 @@ async function look(opts: { wake?: string[] } = {}): Promise<GridSection[]> {
   return shown()
 }
 
-/** What a picker is shown now. An ask at a later clock also starts the reads that came due; they land before
- *  the test goes on, behind an answer built from the pictures as they stood (every grid here is known). */
+/** What a picker is shown now, once the reads that came due at this clock have landed. The answer is the second
+ *  ask's: every grid was just read at this clock, so nothing is due and it starts no read, and no answer here
+ *  depends on whether a read's network call or `grid` process returns before it is built. */
 async function shown(): Promise<GridSection[]> {
-  const sections = await service.sections(OWN)
+  await service.sections(OWN)
   await service.settled()
-  return sections
+  return service.sections(OWN)
 }
 
 const later = (seconds = 125): void => { clock += seconds * 1000 }
@@ -196,8 +197,12 @@ describe('an explicit wake', () => {
     let overviews = 0
     answer(OWN_ID, OVERVIEW, () => ++overviews < 2 ? asleep() : awake([node('mac', ['small-q4'])]))
 
-    expect(section(await look({ wake: [OWN] }), OWN)).toMatchObject({ state: 'awake', models: [{ id: 'small-q4', node: 'mac' }] })
+    await service.sections(OWN, { wake: [OWN] })
+    await service.settled()
     expect(requests(OWN_ID, OVERVIEW).length - before).toBe(2)
+    // Up and serving, and its owner's status says so: the next look shows what the wake found.
+    grid.replan(plan('running'))
+    expect(section(await shown(), OWN)).toMatchObject({ state: 'awake', models: [{ id: 'small-q4', node: 'mac' }] })
   })
 })
 
