@@ -335,6 +335,16 @@ States: **queued**, **delivered** (claimed by the hook, or typed; "unconfirmed" 
 **failed** (the recipient left the tab, Agent Messages were turned off on its computer, or it waited 7 days), each
 with the time, the route and a reason.
 
+A message ends at 7 days on the machine that holds it. The recipient's daemon fails a delivery still queued 7 days
+after it took it, and the sender's fails a text message still in its outbox 7 days after it was sent (its receiver
+never came back): both `EXPIRED`, reading "Not delivered in 7 days: <why it waited>", the first clause of the reason
+it waited, or just "Not delivered in 7 days" when that is no words for a person (a code, news). The sender never ends
+a message it handed over, which the receiver may still type. A receiver asked about an id it does not hold as a
+message from the asker (its history let it go, or it never came) answers `failed`, `EXPIRED`, with no recipient and
+no reason, the same whether it holds another sender's message by that id or none; the sender then ends its
+recipients there still queued, reading "Not delivered: <machine> no longer holds it". A daemon reads at most 10
+pushes in 10 s from one machine; past that a push is not read, and the 15-minute ask brings what it said.
+
 A delivery no tab carries any more (Agent Messages turned off on the recipient's computer, or the two no longer
 share a tab) is held for 5 minutes before it fails: out of the hook's reach and never typed, so off still means
 off, and put back once it is carried again. A tab's 💬 turned off by a slip of the mouse and on again a minute
@@ -362,6 +372,7 @@ Files (below; MB means MiB):
 | Files arriving on one machine | 30 from one harness, 500 in all | `RATE_LIMITED`, sent again later |
 | A shared tab's relay | 10 file frames per 1.1 s per tab, a computer's chunks and its replies together; 4 chunks in flight per tab | none: paced |
 | A message not delivered | 7 days | `EXPIRED`, with why it waited |
+| A message its receiver no longer holds | — | `EXPIRED` ("Not delivered: <machine> no longer holds it") |
 | A file not delivered | 7 days | `FILE_EXPIRED`, the spool copy deleted |
 | A file damaged on the way | sent again once | `FILE_CORRUPT` |
 | A receiver without files | — | `FILE_UNSUPPORTED` ("update Harness on <machine name>"; another account's: "<owner>'s computer's Harness cannot take files") |
