@@ -11,6 +11,8 @@ import 'package:harness_mobile/state/attached_task_delivery.dart';
 import 'package:harness_mobile/state/harness_attachments.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 
+import 'viewer_app_fixture.dart';
+
 // The desktop's `test/harness_attachments_test.dart`, carried with the code it tests
 // (`state/attached_task_delivery.dart`): the same waits and the same order on the phone.
 
@@ -85,8 +87,15 @@ AppNotifier _app({
         )
         ..terminalPasteFileAvailable = canPasteFiles
         ..terminalPasteRawAvailable = true
+        ..terminalCapabilityAvailable = true
         ..agents = [
-          Agent(id: 'a1', name: 'Weather', launchState: launch, engine: engine),
+          Agent(
+            id: 'a1',
+            name: 'Weather',
+            launchState: launch,
+            engine: engine,
+            terminalAvailable: true,
+          ),
         ];
   return app;
 }
@@ -322,6 +331,91 @@ void main() {
       await tester.pump(kAttachedTaskOpenTimeout + const Duration(seconds: 1));
       await tester.pump();
       expect(problem, contains('did not open in time'));
+    });
+  });
+
+  // A real session on a machine that answers a polite open as a watcher (`noTakeover`): the take
+  // is the open the daemon gets, not a fake's word for it.
+  group('Start with files on a terminal a desktop holds', () {
+    const desktop = {'kind': 'desktop', 'name': 'Studio'};
+
+    List<Map<String, dynamic>> opens(ViewerRig rig) => rig.conn('m').opens;
+
+    /// The phone's live terminal, taken by the desktop.
+    Future<TerminalSession> takenByDesktop(ViewerRig rig) async {
+      final session = await openAgent(rig, 'm', 'a');
+      await push(rig, 'm', 'terminal_closed', {
+        'streamId': session.streamId,
+        'code': 'TERMINAL_TAKEN_OVER',
+        'takenBy': desktop,
+      });
+      await settle();
+      expect(session.status, TerminalSessionStatus.takenOver);
+      return session;
+    }
+
+    /// Start with files, handing `a` one file. The pane is closed at the end, which ends a
+    /// delivery still waiting.
+    void startWithFiles(ViewerRig rig) {
+      unawaited(
+        deliverAttachedTask(
+          rig.app,
+          machineId: 'm',
+          agentId: 'a',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ),
+      );
+      addTearDown(() async {
+        final pane = rig.app.paneOfAgent('m', 'a');
+        if (pane != null) await rig.app.closePane(pane.id);
+      });
+    }
+
+    test('a watched terminal is asked for with a takeover', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      final session = await takenByDesktop(rig);
+      // The machine coming back shows the agent without claiming it: the phone watches.
+      await rig.app.selectAgent('m', 'a', intent: AttachIntent.automatic);
+      await settle();
+      await push(rig, 'm', 'terminal_ready', {
+        'requestId': opens(rig).last['requestId'],
+        'agentId': 'a',
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': newStreamId(),
+        'readOnly': true,
+        'heldBy': desktop,
+      });
+      expect(session.watching, isTrue);
+      final before = opens(rig).length;
+
+      startWithFiles(rig);
+      await settle();
+
+      expect(opens(rig), hasLength(before + 1));
+      expect(opens(rig).last.containsKey('takeover'), isFalse);
+      await answerOpen(rig, session);
+      expect(session.acceptsInput, isTrue);
+    });
+
+    test('a terminal taken from the phone is asked for again', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      final session = await takenByDesktop(rig);
+      final before = opens(rig).length;
+
+      startWithFiles(rig);
+      await settle();
+
+      expect(opens(rig), hasLength(before + 1));
+      expect(opens(rig).last.containsKey('takeover'), isFalse);
+      await answerOpen(rig, session);
+      expect(session.acceptsInput, isTrue);
     });
   });
 
