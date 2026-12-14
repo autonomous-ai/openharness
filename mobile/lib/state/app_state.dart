@@ -10645,8 +10645,12 @@ class AppNotifier extends ChangeNotifier {
       return;
     }
     // In a pocket nobody asked either, and a stream opened there sends no heartbeat
-    // ([TerminalSession.pocket]): the daemon would close it 30 s later, and the next push open it
-    // again. The way back opens what is waiting ([_resumeBackgroundPolls]).
+    // ([TerminalSession.pocket]): the daemon would close it 30 s later, and the next push (or the
+    // close itself, [TerminalSession.onLeaseLapsed]) open it again, on and on. This guards only
+    // this reattach, the one pushes repeat. The other automatic opens (a machine's recovery after
+    // it was away, a device showing an agent, a session reopening its own stream) are one-shot: a
+    // stream one of them opens in a pocket expires once and stays closed. The way back opens what
+    // is waiting ([_resumeBackgroundPolls]).
     if (intent == AttachIntent.automatic && _pausedAt != null) return;
     final machineId = machine.machine.machineId;
     for (final pane in allPanes.toList()) {
