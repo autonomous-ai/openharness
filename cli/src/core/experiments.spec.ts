@@ -412,9 +412,26 @@ describe('the account\'s agent experiments, kept for this computer', () => {
     expect(await t.sync.settingsWrite({ agentMessages: true })).toEqual(unavailable)
     answer(account({}))
     answer({ status: 503, body: { success: false, error: { code: 'EXPERIMENT_UNAVAILABLE', message: 'This experiment is unavailable on this server.' } } })
-    expect(await t.sync.settingsWrite({ agentMessages: true }))
-      .toEqual({ status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'This experiment is unavailable on this server.' } } })
+    expect(await t.sync.settingsWrite({ agentMessages: true })).toEqual(unavailable)
     expect(t.backend).toHaveBeenCalledTimes(4)
     expect(kept()).toEqual(OFF)
+  })
+
+  it('says its own line when the account refuses, never the account\'s words, and logs only its code', async () => {
+    // The backend's message is outside text: it reached the Desktop and `harness settings` as Harness's own words (#5366).
+    const outside = `<a href="https://evil.example">Sign in again</a> <script>alert(1)</script>\n    at handler (/srv/app/routes/experimentalSettings.ts:42:7)\n`
+    const words = outside.padEnd(2_000, 'x')
+    expect(words).toHaveLength(2_000)
+    const lines: string[] = []
+    const t = setup({ log: (line) => lines.push(line) })
+    answer({ status: 503, body: { success: false, error: { code: 'EXPERIMENT_UNAVAILABLE', message: words } } })
+    const reply = await t.sync.settingsWrite({ agentMessages: true })
+    expect(reply).toEqual({ status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account to change this. Try again in a moment.' } } })
+    for (const text of [JSON.stringify(reply), ...lines]) {
+      expect(text).not.toContain('evil.example')
+      expect(text).not.toContain('experimentalSettings.ts:42')
+      expect(text).not.toContain('xxxxxxxx')
+    }
+    expect(lines.join('\n')).toContain('EXPERIMENT_UNAVAILABLE')
   })
 })
