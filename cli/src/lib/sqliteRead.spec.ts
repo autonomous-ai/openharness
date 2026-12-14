@@ -3,10 +3,11 @@ import { execFileSync, spawn } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite, readBuiltin, type DatabaseConstructor, type DatabaseLike } from './sqliteBuiltin.js'
-import { idleWalStore, inlineSqlParams, sqliteReadAll } from './sqliteRead.js'
+import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite, readBuiltin, type DatabaseConstructor } from './sqliteBuiltin.js'
+import { idleWalStore, inlineSqlParams, sqliteReadAll, sqliteValueLimit } from './sqliteRead.js'
 import { enableOffThreadSqlite, resetOffThreadSqlite } from './sqliteThread.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
+import { withoutLimits } from '../testing/sqliteWithoutLimits.js'
 
 // Passed through, so a case can give one store another file id.
 vi.mock('node:fs', async original => {
@@ -19,6 +20,9 @@ const hasCli = (() => {
   try { execFileSync('sqlite3', ['-version'], { stdio: 'ignore' }); return true } catch { return false }
 })()
 const hasBuiltin = builtinSqlite() !== null
+// Node 22's node:sqlite has no limits: a test of the value limit runs where one is enforced (#5328).
+const valueLimit = sqliteValueLimit()
+const NEEDS_VALUE_LIMIT = ' (needs node:sqlite limits, Node 24)'
 
 function run(db: string, sql: string): void {
   execFileSync('sqlite3', [db, sql], { stdio: ['ignore', 'ignore', 'inherit'] })
@@ -67,6 +71,42 @@ describe('builtinSqlite', () => {
       process.removeAllListeners('warning')
       for (const listener of original) process.on('warning', listener)
       overrideBuiltinSqlite(undefined)
+    }
+  })
+})
+
+// Node 22's node:sqlite has no limits (`engines` allows 22.15), and the sqlite3 CLI takes none: there the native store
+// pool keeps its 64 MiB ceiling (#5328). Each lookup asks, on the hook path: the binding is probed once a process, and
+// a no said once, by name, with no path.
+describe('sqliteValueLimit', () => {
+  const cases: Array<[string, RegExp, (Database: DatabaseConstructor) => DatabaseConstructor | null]> = [
+    ['the sqlite3 CLI', /^\[sqlite\] the sqlite3 CLI has no value limit: native store pools keep the 64 MiB ceiling$/, () => null],
+    ...(hasBuiltin ? [['node:sqlite without limits',
+      /^\[sqlite\] node:sqlite on Node v[\d.]+ has no value limit: native store pools keep the 64 MiB ceiling$/, withoutLimits]] as typeof cases : []),
+    // A binding that cannot open the probe's connection fences nothing.
+    ['a binding that cannot open a connection',
+      /^\[sqlite\] node:sqlite on Node v[\d.]+ has no value limit: native store pools keep the 64 MiB ceiling$/,
+      () => class { constructor() { throw new Error('no connection') } } as unknown as DatabaseConstructor],
+  ]
+  it.each(cases)('says once that %s has no value limit, over two lookups and at most one probe', async (_via, said, binding) => {
+    // A fresh module, so this process has probed nothing and said nothing yet.
+    vi.resetModules()
+    const fresh = await import('./sqliteBuiltin.js')
+    const { sqliteValueLimit } = await import('./sqliteRead.js')
+    const Database = binding(fresh.builtinSqlite()!)
+    let opened = 0
+    fresh.overrideBuiltinSqlite(Database && class extends Database {
+      constructor(...args: ConstructorParameters<DatabaseConstructor>) { opened++; super(...args) }
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect([sqliteValueLimit(), sqliteValueLimit()]).toEqual([false, false])
+      expect(warn.mock.calls).toEqual([[expect.stringMatching(said)]])
+      expect(String(warn.mock.calls[0][0])).not.toMatch(/[\\/]/)
+      expect(opened).toBe(Database ? 1 : 0)
+    } finally {
+      warn.mockRestore()
+      fresh.overrideBuiltinSqlite(undefined)
     }
   })
 })
@@ -152,7 +192,8 @@ withCli('sqliteReadAll', () => {
 
       // The native store pool asks each read for a value limit (#5291); its handle is cached and shared with every other
       // read of the store, which asks none and must read at SQLite's default.
-      it('refuses a value past the read\'s value limit, and the next read that asks none reads it whole', async () => {
+      it.skipIf(via === 'builtin' && !valueLimit)(`refuses a value past the read's value limit, and the next read that asks none reads it whole${
+        via === 'builtin' ? NEEDS_VALUE_LIMIT : ''}`, async () => {
         run(db, "INSERT INTO message VALUES ('m6','ses_big',6,printf('%.*c',16384,'x'));")
         const query = 'SELECT data FROM message WHERE id = ?;'
         // A limited read that succeeds leaves its cached handle at the lowered limit.
@@ -165,6 +206,14 @@ withCli('sqliteReadAll', () => {
         if (via === 'cli') { expect(limited.ok).toBe(true); return }
         expect(limited).toMatchObject({ ok: false, reason: 'transient' })
         expect((limited as { error: Error }).error.message).toMatch(/string or blob too big/)
+      })
+
+      // The pool takes its ceiling from sqliteValueLimit, and the value-limit specs run on its answer (#5328): a no
+      // where reads refuse would keep the shipped Node's pools at 64 MiB and skip those specs, unseen.
+      it('refuses a value past the read\'s value limit exactly where sqliteValueLimit says one is enforced', async () => {
+        run(db, "INSERT INTO message VALUES ('m6','ses_big',6,printf('%.*c',16384,'x'));")
+        const limited = await sqliteReadAll(db, 'SELECT data FROM message WHERE id = ?;', ['m6'], { maxValueBytes: 8192 })
+        expect(limited.ok).toBe(!sqliteValueLimit())
       })
 
       // A fresh handle parses the store's schema as it prepares its first statement: a CREATE longer than the read's
@@ -252,14 +301,7 @@ withCli('sqliteReadAll', () => {
   // A Node whose `node:sqlite` has no `limits` (`engines` allows 22.15): a pool read works as before (#5291).
   withBuiltin('reads under a value limit on a binding without limits, as the guards alone bound it', async () => {
     run(db, "INSERT INTO message VALUES ('m6','ses_big',6,printf('%.*c',16384,'x'));")
-    const Database = builtinSqlite()!
-    overrideBuiltinSqlite(class {
-      private readonly db: DatabaseLike
-      constructor(path: string | URL, options: { readOnly: boolean }) { this.db = new Database(path, options) }
-      prepare(sql: string) { return this.db.prepare(sql) }
-      exec(sql: string) { this.db.exec(sql) }
-      close() { this.db.close() }
-    })
+    overrideBuiltinSqlite(withoutLimits(builtinSqlite()!))
     const read = await sqliteReadAll(db, 'SELECT data FROM message WHERE id = ?;', ['m6'], { maxValueBytes: 8192 })
     expect(read.ok && (read.rows[0].data as string).length).toBe(16384)
   })

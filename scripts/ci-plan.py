@@ -661,6 +661,8 @@ PR_READS = {
                 "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts", "cli/src/lib/viewerFrames.ts",
                 # The Windows pipe's shared proof vectors.
                 "cli/src/lib/windows/__fixtures__/pipe-auth-vectors.json", "cli/src/messages/wire.ts",
+                # usage_read_outcome_test.dart pins the daemon's late and busy usage sentences (#5298).
+                "cli/src/services/usage.ts",
                 "cli/src/sharing/protocol.ts", "daemons/frames.json", "docs/images/",
                 "daemons/plates.json",
                 "daemons/roster.json", "daemons/tools/illustrated/appearance.py", "daemons/tools/illustrated/daemon_art.py",

@@ -348,15 +348,26 @@ void main() {
 
         expect(s.watching, isTrue);
         expect(s.heldBy?.name, 'Studio');
-        expect(
-          s.takeover,
-          isTrue,
-          reason: 'nothing was won, so nothing is spent',
-        );
         expect(s.acceptsInput, isFalse);
         expect(wire.binaries, isEmpty);
       },
     );
+
+    // The open the claim rode has been answered, read only or not. Left up, the next forced open
+    // with nobody behind it (Start with files) took the terminal on a press long spent.
+    test('a takeover answered read only is spent too', () async {
+      final s = session();
+      await s.open();
+      await ready(
+        s,
+        readOnly: true,
+        heldBy: {'kind': 'desktop', 'name': 'Studio'},
+      );
+
+      expect(s.takeover, isFalse);
+      await s.reopen(force: true);
+      expect(wire.last('terminal_open')['takeover'], isFalse);
+    });
 
     test(
       'a second answer to the same open leaves one heartbeat, and none after',
@@ -604,6 +615,59 @@ void main() {
         });
       },
     );
+
+    // Android keeps an app in a pocket running, and the beat went on there: a terminal nobody
+    // looked at kept its lease, a send every five seconds for as long as the phone stayed away. A
+    // watched one beats as a driven one does (#5319), so it rests in a pocket the same way.
+    for (final (kind, readOnly) in [('driven', false), ('watched', true)]) {
+      test('a pocket sends no beat; back, one at once, then each 5s '
+          '($kind)', () {
+        fakeAsync((async) {
+          final s = session(disposeAtEnd: false);
+          liveOn(async, s, readOnly: readOnly);
+          expect(s.watching, readOnly);
+
+          s.pocket();
+          async.elapse(const Duration(seconds: 60));
+          expect(wire.of('terminal_alive'), isEmpty);
+
+          s.backFromPocket();
+          async.flushMicrotasks();
+          expect(wire.of('terminal_alive'), hasLength(1));
+          async.elapse(const Duration(seconds: 10));
+          expect(wire.of('terminal_alive'), hasLength(3));
+          s.dispose();
+        });
+      });
+    }
+
+    test('an answer in a pocket arms no beat until the way back', () {
+      fakeAsync((async) {
+        final s = session(disposeAtEnd: false);
+        s.open();
+        async.flushMicrotasks();
+        s.pocket();
+        final streamId = _streamId();
+        s.handleFrame('terminal_ready', {
+          'requestId': wire.last('terminal_open')['requestId'],
+          'agentId': 'a',
+          'protocolVersion': TerminalSession.protocolVersion,
+          'streamId': streamId,
+        });
+        s.handleBinary(_keyframe(streamId));
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(seconds: 30));
+        expect(wire.of('terminal_alive'), isEmpty);
+
+        s.backFromPocket();
+        async.flushMicrotasks();
+        expect(wire.of('terminal_alive'), hasLength(1));
+        async.elapse(const Duration(seconds: 5));
+        expect(wire.of('terminal_alive'), hasLength(2));
+        s.dispose();
+      });
+    });
 
     test('a terminal only watched is not resynced for being quiet', () {
       fakeAsync((async) {

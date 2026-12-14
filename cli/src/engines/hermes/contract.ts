@@ -42,7 +42,7 @@ export const HERMES_HOMES: StoreHomes = { profiles: 'profiles', store: hermesDbP
  * interactive authority, or a malformed id into a valid prefix. `octet_length` reads the stored length, not the value
  * (a 256 MiB `cwd`: 47 ms and 48 MiB RSS against 112 ms and 304 MiB through `CAST`, #5291), so the NUL check only
  * loads a value already within the bound. SQLite skips the load only for a column without REAL affinity; the store
- * pool's value limit holds the rest.
+ * pool's value limit holds the rest, or its 64 MiB ceiling where no read can refuse a value (#5328).
  * [bytes] sizes the value as the reader can (`SqlBytes`): the sqlite3 CLI may be older than `octet_length` (3.43), so
  * there the guard sizes it through `CAST`, which loads it, bounded by the pool's ceiling, as before #5291.
  */

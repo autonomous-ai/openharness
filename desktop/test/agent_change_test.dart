@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -20,6 +21,7 @@ import 'package:harness/core/engine_availability.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/devices/devices_harness_controller.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/pane_list_widths.dart';
 import 'package:harness/state/swarm_search.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/usage/usage_account_key.dart';
@@ -28,7 +30,7 @@ import 'package:harness/widgets/engine_identity.dart';
 import 'support/harness_monitor.dart';
 import 'experimental_features_test.dart' show AccountSettings;
 import 'swarm_screen_test.dart' show mount, terminal;
-import 'swarm_state_test.dart' show createApp;
+import 'swarm_state_test.dart' show MemoryStore, createApp;
 
 class SwitchConnection extends MonitorConnection {
   late AppNotifier app;
@@ -260,16 +262,22 @@ AppNotifier fixture(
   String? claudeHome,
   String? codexHome,
   HomeLook? homeLook,
+  MemoryStore? store,
 }) {
-  final app = createApp(connectionForTest: (_) => connection, connected: true)
-    // macOS unless a test says otherwise: the folders it pins are ~/.harness's.
-    ..homeLook =
-        homeLook ??
-        HomeLook(
-          linux: false,
-          environment: const {},
-          exists: (path) => throw StateError('looked at $path off Linux'),
-        );
+  final app =
+      createApp(
+          store: store,
+          connectionForTest: (_) => connection,
+          connected: true,
+        )
+        // macOS unless a test says otherwise: the folders it pins are ~/.harness's.
+        ..homeLook =
+            homeLook ??
+            HomeLook(
+              linux: false,
+              environment: const {},
+              exists: (path) => throw StateError('looked at $path off Linux'),
+            );
   connection.app = app;
   final source = Agent(
     id: 'a0',
@@ -422,6 +430,72 @@ void main() {
     expect(connection.completedHandoffs, hasLength(1));
     expect(app.panes.single.agentId, isNot('a0'));
   });
+
+  test('a Change agent keeps the agent\'s List width', () async {
+    final app = fixture(SwitchConnection());
+    addTearDown(app.dispose);
+    await app.addAgentToSwarm('m', 'a0');
+    app.paneListWidths.set('m', 'a0', 0.55);
+    expect(await app.changeAgent('m', 'a0', 'claude'), isNull);
+    expect(app.paneListWidths.of('m', 'local-session'), 0.55);
+    expect(app.paneListWidths.of('m', 'a0'), isNull);
+  });
+
+  test(
+    'a Change agent finished on a retry keeps the agent\'s List width',
+    () async {
+      final connection = SwitchConnection()
+        ..completionThrows = const WsRequestFailure(
+          responseType: 'agent_handoff_complete_result',
+          code: 'SERVICE_UNAVAILABLE',
+        );
+      final app = fixture(connection);
+      addTearDown(app.dispose);
+      await app.addAgentToSwarm('m', 'a0');
+      app.paneListWidths.set('m', 'a0', 0.55);
+      expect(
+        await app.changeAgent('m', 'a0', 'claude'),
+        contains('new agent started'),
+      );
+      connection.completionThrows = null;
+      expect(await app.changeAgent('m', 'a0', 'claude'), isNull);
+      expect(app.paneListWidths.of('m', 'local-session'), 0.55);
+      expect(app.paneListWidths.of('m', 'a0'), isNull);
+    },
+  );
+
+  test(
+    'a Change agent that never finishes drops the List width with its agent',
+    () async {
+      final store = MemoryStore();
+      final connection = SwitchConnection()
+        ..completionThrows = const WsRequestFailure(
+          responseType: 'agent_handoff_complete_result',
+          code: 'SERVICE_UNAVAILABLE',
+        );
+      final app = fixture(connection, store: store);
+      addTearDown(app.dispose);
+      await app.addAgentToSwarm('m', 'a0');
+      app.paneListWidths.set('m', 'a0', 0.55);
+      expect(
+        await app.changeAgent('m', 'a0', 'claude'),
+        contains('new agent started'),
+      );
+      // The person gives up on it: closes the tile, and the agent is gone.
+      await app.closePane(app.panes.single.id);
+      await app.handleEventForTest('m', {
+        'type': 'agent_deleted',
+        'payload': {'agentId': 'a0'},
+      });
+      await pumpEventQueue();
+      expect(app.paneListWidths.of('m', 'a0'), isNull);
+      final note = jsonDecode(store.values[PaneListWidths.storageKey]!) as List;
+      expect(
+        note.map((entry) => (entry as Map)['agentId']),
+        isNot(contains('a0')),
+      );
+    },
+  );
 
   test('Devices offers every agent while absent from the public catalog', () {
     final connection = SwitchConnection();

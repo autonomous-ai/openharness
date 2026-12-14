@@ -473,7 +473,7 @@ describe('the agent browser on real Podman', () => {
       const shown = (await row())?.browser
       return shown && (shown.state === 'ready' || shown.state === 'failed') ? shown : null
     }, ms, 500)
-    expect(browser, JSON.stringify(browser)).toEqual({ state: 'ready' })
+    expect(browser, JSON.stringify(browser)).toEqual({ state: 'ready', screen: { width: 1080, height: 1920 } })
   }
 
   async function saveSettings(change: Record<string, unknown>): Promise<void> {
@@ -753,7 +753,7 @@ describe('the agent browser on real Podman', () => {
       return ran.code === 1 && ran.stderr.trimEnd().endsWith('Run this command again.') ? null : ran
     }, START_MS, 1000)
     expect(on.code, on.stderr).toBe(0)
-    expect((await row())?.browser).toEqual({ state: 'ready' })
+    expect((await row())?.browser).toEqual({ state: 'ready', screen: { width: 1080, height: 1920 } })
   })
 
   step('the agent\'s commands drive it: navigate, snapshot, click by ref, type, screenshot to a file', 6 * CALL_MS, async () => {

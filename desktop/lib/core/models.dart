@@ -314,6 +314,7 @@ class AgentBrowser {
     this.cause,
     this.machine,
     this.platform,
+    this.screen,
   });
 
   /// `setup`, `starting`, `ready` or `failed`.
@@ -334,6 +335,16 @@ class AgentBrowser {
 
   /// During `failed`: the browser's computer, one of [platforms]; the panel picks its commands by it.
   final String? platform;
+
+  /// In every state: the browser's screen in pixels, which sets a Browser's width in List. Null when the CLI sends
+  /// none (an older CLI, or a state file it cannot read) or one this build cannot use; read [defaultScreen] then.
+  final ({int width, int height})? screen;
+
+  /// The browser's own default screen (the CLI's `1080x1920`).
+  static const defaultScreen = (width: 1080, height: 1920);
+
+  /// The largest side a screen may have: 16384 px, far past any real display, so a broken frame can't size a tile.
+  static const _maxScreenSide = 16384;
 
   static const causes = {'no_podman', 'no_machine', 'wont_start'};
   static const platforms = {'darwin', 'linux'};
@@ -366,6 +377,7 @@ class AgentBrowser {
     final step = raw['step'], error = raw['error'];
     final cause = raw['cause'], machine = raw['machine'];
     final platform = raw['platform'];
+    final screen = raw['screen'];
     final failed = state == 'failed';
     final known = failed && errors.contains(error) ? error as String : null;
     return AgentBrowser(
@@ -381,7 +393,18 @@ class AgentBrowser {
       platform: failed && platforms.contains(platform)
           ? platform as String
           : null,
+      screen: _screen(screen),
     );
+  }
+
+  static ({int width, int height})? _screen(Object? raw) {
+    if (raw is! Map) return null;
+    final width = raw['width'], height = raw['height'];
+    bool side(Object? value) =>
+        value is int && value >= 1 && value <= _maxScreenSide;
+    return side(width) && side(height)
+        ? (width: width as int, height: height as int)
+        : null;
   }
 
   @override
@@ -392,9 +415,11 @@ class AgentBrowser {
       error == other.error &&
       cause == other.cause &&
       machine == other.machine &&
-      platform == other.platform;
+      platform == other.platform &&
+      screen == other.screen;
   @override
-  int get hashCode => Object.hash(state, step, error, cause, machine, platform);
+  int get hashCode =>
+      Object.hash(state, step, error, cause, machine, platform, screen);
 }
 
 /// Display-only fallbacks; never send these to a CLI as a user rename.

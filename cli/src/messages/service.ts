@@ -11,10 +11,12 @@
  * - `file_begin`, `file_chunk`: a file sent with a message (docs/plans/2026-12-09-send-file-design.md), from
  *   `harness send --file` in a pane here before its `send`, and from another machine before its `deliver`: the
  *   owner's over the paired relay, another account's through a tab shared with this one (`answerTab`).
- * - `deliver`, `status`, `who`: from the owner's other machines, over the paired relay, a hand-over's sender on the
- *   machine the relay's record names (`fromAsker`); and from another account's
+ * - `deliver`, `status`, `status_changed`, `who`: from the owner's other machines, over the paired relay, a hand-over's
+ *   sender on the machine the relay's record names (`fromAsker`); and from another account's
  *   machine in a tab shared with this one, through the tab's relay (sharedTabs.ts `request`, answered by `answerTab`),
- *   each checked against the tab's roster this computer holds (tabDelivery.ts).
+ *   each checked against the tab's roster this computer holds (tabDelivery.ts). `status_changed` is a receiver's push
+ *   of what became of this machine's messages there, taken only from the machine holding the recipient
+ *   (`statusChanged`).
  * - `resolve`: from `harness show <Name-xxxx>` on this machine (agentClient/commands.ts `showCommand`), which harness of the
  *   account a name is and on which computer, for the CLI to read it there as `--machine` does.
  * - `history`: the windows' log of a tab.
@@ -26,8 +28,9 @@
  *   from the owner's other machines, only while it is awake; `tab_keychange`, this machine's signature over another's
  *   key for a tab it shares, which that machine is taking (`share_move`), from the owner's other machines only.
  * Deliveries to this machine's agents are the mailbox's (mailbox.ts); a message for another machine's agent is
- * handed to that machine's daemon, which owns its delivery and is asked what became of it: a machine of this account
- * over the paired relay, another account's through the shared tab they are in (`route`).
+ * handed to that machine's daemon, which owns its delivery, pushes what became of it to the sender's (`pushTo`), and is
+ * asked too, at wake and then every 15 minutes, or every 15 s when it is older and does not push (statusAsks.ts): a
+ * machine of this account over the paired relay, another account's through the shared tab they are in (`route`).
  *
  * Off costs nothing. It runs in the edge host on every computer, and only while this computer is signed in and has
  * Agent Messages on does it read the account's tabs (every 15 s), look at its deliveries (every 2 s) and at its notes,
@@ -45,6 +48,7 @@ import { hostname } from 'node:os'
 import { basename, join } from 'node:path'
 import { type Asker, SHARED_ACTIVITY_WINDOW_FRAME, SHARED_TABS_WINDOW_FRAME, type CoreApi, type ServiceRequests, type TabFrame, type TurnDelivery } from '../core/api.js'
 import { env } from '../config/env.js'
+import { HourlyCounts } from '../lib/hourlyCounts.js'
 import { agentProject } from '../lib/agentProject.js'
 import { agentSettingsPath, askThePersonFirst, readAgentSettings } from '../lib/agentSettings.js'
 import type { AGENT_MESSAGES_REFUSALS } from '../lib/productUsageContract.js'
@@ -53,7 +57,7 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { accountTabsOf, type Directory, type DirectoryTab, HACHI_TAB, inAccount, keysTab, MessageDirectory, type Member, OUTSIDE_ANY_TAB } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, type FileHeader, fileLine, type FromTab, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
+import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
@@ -82,6 +86,8 @@ import { ActivityIn, ActivityOut, type ActivityNow, type ActivityState } from '.
 import { cleanSummary } from '../lib/activitySummary.js'
 import { VERSION } from '../version.js'
 import { createTaskReader, type TaskReader, type TaskResult } from './tasks.js'
+import { PUSH_LIMIT, PUSH_LIMIT_MS, PUSH_MAX, type PushResult, StatusPush } from './statusPush.js'
+import { REMOTE_STATUS_MS, StatusAsks } from './statusAsks.js'
 import { type FileOutgoing, MessageStore, type Entry, type LocalDelivery, type Outgoing } from './store.js'
 import { PTY_HOST_INSTANCE_SOURCE } from '../lib/ptyHost/instance.js'
 
@@ -155,12 +161,13 @@ const FILE_FINAL = new Set(['FILE_UNSUPPORTED', 'FILE_CORRUPT', 'RECEIVED_FULL',
 const ANSWERS_WAITING = FILE_FRAMES * Math.floor(FILE_REQUEST_MS / FILE_FRAME_WINDOW_MS)
 /** How often a tab id this desk does not list may make the desk be read again (`tabActivity`). */
 export const MISSED_TAB_READ_MS = 15_000
-/** How often a message waiting on another machine is asked about. */
-export const REMOTE_STATUS_MS = 15_000
 /** How long another machine's names for its agents are kept, and how often each machine is asked for them at most. */
 export const WHO_MS = 60_000
 /** The most agents one `who` names, asked or answered. */
 const WHO_IDS = 64
+/** The most statuses of one `deliver` or `status` answer read (`applyRemote`): a status ask names at most 200 ids, each
+ *  with at most LIMITS.recipients recipients. A push is cut sooner, at PUSH_MAX. */
+const ANSWER_MAX = 200 * LIMITS.recipients
 /** What another computer said of one of its harnesses in its answer to `who`, and when it was asked. */
 type Told = { name: string; engine: string; project?: string; branch?: string; at: number }
 /** The refusals of a message across the account (the spec's section 10), each logged by its code alone and counted by
@@ -247,9 +254,27 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   function fromAsker(claimed: string, asker: Asker): void {
     if (asker.machine && asker.machine.machineId === claimed) return
+    notYours()
+  }
+  function notYours(): never {
     core.count?.('agent_messages_refused_not_yours')
     throw new MessageError('NOT_YOURS', NOT_FROM_ASKER)
   }
+  /** Whether `machineId` sent the entry's message: the one test of which statuses a machine is told or may set (the
+   *  `status` answer, the push, applyRemote). */
+  const sentBy = (entry: Entry, machineId: string | undefined): boolean => !!machineId && entry.message.from.machineId === machineId
+  /** The status pushes and asks of each hour, by kind alone, in one line: what the push saves (#5299).
+   *  `pushes_refused`: this machine's, refused by an older release; `pushes_limited`: other machines', not read here
+   *  past PUSH_LIMIT. */
+  const counts = new HourlyCounts('[agent-messages] status hour',
+    ['pushes_sent', 'pushes_received', 'pushes_refused', 'pushes_limited', 'asks_wake', 'asks_safety', 'asks_older'], now)
+  /** What became of other machines' messages here, pushed to each sender in batches (`pushTo`). */
+  const statusPush = new StatusPush({ send: pushTo, now })
+  /** Which machines push, and when each is asked next (`remoteStatus`). */
+  const asks = new StatusAsks(now)
+  /** The pushes taken from each machine, for PUSH_LIMIT (`statusChanged`); bounded by the directory's machines
+   *  (`forgetLeft`), as `asks` is. */
+  const pushesTaken = new RateCounter()
   const at = (machineId: string) => ({ port: core.daemon.port, machineId, dataDir: options.dataDir ?? core.dataDir })
   const stateDir = options.stateDir ?? join(core.dataDir, 'agent-messages')
   const store = new MessageStore(stateDir)
@@ -363,6 +388,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const outboxOutside = new Map<string, number>()
   let timer: ReturnType<typeof setInterval> | null = null
   let lastRemoteStatus = -Infinity
+  /** Set as the service wakes: its next look asks every machine with messages waiting, once the directory is read. */
+  let wakeAsk = false
   /** When the files' sweep last ran: at start, then from the tick once LIMITS.fileSweep has gone by. */
   let lastFileSweep = -Infinity
   /**
@@ -421,7 +448,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (response.status !== 200 || response.body.success !== true) throw new Error('directory unavailable')
       return response.body.data
     },
-    changed: () => { forgetLeft(); mailbox.refuseAll(); notesPump(); options.changed?.() },
+    // A first read, or a tab that now lists a machine, may be the way to a push kept for want of one.
+    changed: () => { forgetLeft(); mailbox.refuseAll(); notesPump(); statusPush.flushSoon(); options.changed?.() },
     // The shared tabs this computer holds, once it knows its account: which rosters are its own depends on it, and which
     // machines are its own, this one always (as sharedTabs.ts `checkOwn` takes them). This machine's harnesses are in
     // another account's tab only as it asked (`consent`). Every tab of another account's it is in, as the shares read
@@ -620,7 +648,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       // The note rode with this message: the agent has it. A note held rode with none (`noteHeld`).
       if (roster && !noteHeld(delivery.agentId)) { store.state.noted[delivery.agentId] = roster.signature; withdrawNote(delivery.agentId) }
     }
-    if (store.status(full)) tellWindows(full.messageId)
+    if (store.status(full)) {
+      tellWindows(full.messageId)
+      // Another machine's message: its sender hears of the change now, where it asked every 15 s (#5299).
+      const entry = store.entry(full.messageId)
+      if (entry && !sentBy(entry, self())) statusPush.changed(entry.message.from.machineId, full)
+    }
     options.changed?.()
   }
 
@@ -901,6 +934,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // One back is asked at once: a note held for it waits for that ask alone (`noteHeld`), not the minute of the last.
     for (const machineId of answeredOnce) if (!machines.has(machineId)) { answeredOnce.delete(machineId); asked.delete(machineId) }
     for (const machineId of lastTold.keys()) if (!directory.ownMachine(machineId)) lastTold.delete(machineId)
+    asks.keepOnly(machines)
+    pushesTaken.keepOnly(machines)
   }
 
   /** The machines the directory lists: the account's, and every one a tab has a harness on. None while it is not read. */
@@ -1707,6 +1742,19 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     }
   }
 
+  /** Fails a message's recipients on machineId that still wait, and no other: a push may have said one was delivered
+   *  while a lost `deliver` answer kept the message in the outbox, and a final state is never replaced by its sender's
+   *  guess (the plan's decision 5). True when one changed: the caller tells the windows, once for the message. */
+  function failQueued(entry: Entry, machineId: string, failure: Pick<DeliveryStatus, 'reason' | 'code'>): boolean {
+    let changed = false
+    for (const r of entry.message.to.filter((r) => r.machineId === machineId)) {
+      const prior = entry.statuses.find((s) => s.machineId === machineId && s.agentId === r.agentId)
+      if (prior && prior.state !== 'queued') continue
+      if (store.status({ messageId: entry.message.id, machineId, agentId: r.agentId, state: 'failed', ...failure, at: now() })) changed = true
+    }
+    return changed
+  }
+
   /**
    * The shared tab's roster, as this computer holds it, when it still carries a hand-over to another account's machine,
    * which may then go now: its frame names only that roster's harnesses (`wireMessage`). One it no longer carries waits
@@ -1764,12 +1812,16 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     await Promise.all(looked.map(async (outgoing) => {
       const entry = store.entry(outgoing.messageId)
       if (!entry) { endHandOver(outgoing); changed = true; return }
-      // A file waits 7 days for a machine that is away, then fails with its copy deleted (call 8), whatever the route.
-      if (isFile(outgoing) && now() - entry.message.at >= LIMITS.fileExpiry) {
+      // A message waits 7 days for a machine that is away, then fails, whatever the route: this machine stops trying, so
+      // it can never be typed later (#5299). A file keeps its own code and words, and its copy is deleted (call 8).
+      if (now() - entry.message.at >= LIMITS.expiry) {
         endHandOver(outgoing)
-        setStatuses(entry, outgoing.machineId, { state: 'failed', code: 'FILE_EXPIRED', reason: FILE_REASONS.FILE_EXPIRED })
-        console.log(fileLog({ kind: 'handed over', bytes: outgoing.file.size, way: outgoing.sharedTabId ? 'tab' : 'relay', chunks: 0, resent: 0,
-          ms: now() - entry.message.at, code: 'FILE_EXPIRED' }))
+        if (failQueued(entry, outgoing.machineId, isFile(outgoing) ? { code: 'FILE_EXPIRED', reason: FILE_REASONS.FILE_EXPIRED }
+          : { code: 'EXPIRED', reason: expiredReason(outgoing.reason) })) tellWindows(entry.message.id)
+        if (isFile(outgoing)) {
+          console.log(fileLog({ kind: 'handed over', bytes: outgoing.file.size, way: outgoing.sharedTabId ? 'tab' : 'relay', chunks: 0, resent: 0,
+            ms: now() - entry.message.at, code: 'FILE_EXPIRED' }))
+        }
         changed = true
         return
       }
@@ -1792,11 +1844,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       changed = true
       handing.add(outgoing)
       try {
+        const heard = asks.pushesHeard(outgoing.machineId)
         const answer = roster
           ? await askTab(roster.sharedTabId, outgoing.machineId, { action: 'deliver', message: wireMessage(entry.message, roster) }, 10_000)
           : await rpc(at(outgoing.machineId), { action: 'deliver', message: entry.message }, 10_000)
         endHandOver(outgoing)
-        applyRemote(outgoing.machineId, answer.statuses)
+        asks.answered(outgoing.machineId, answer.pushes === true)
+        applyRemote(outgoing.machineId, answer.statuses, heard)
       } catch (error) {
         // No try changes these, so they fail at once in this computer's words: a frame no relay carries, as `harness
         // send` refuses one now; and a machine's word that the relay names another computer than this one (the plan's
@@ -1939,12 +1993,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         }
         // Not paced: a message never waits behind a file's chunks. Its file not whole there after all (that daemon
         // restarted since its last chunk), it is begun again.
+        const heard = asks.pushesHeard(machineId)
         const answer = await ask({ action: 'deliver', message }).catch((error: unknown) => {
           if (error instanceof RefusedError && error.code === 'FILE_INCOMPLETE' && begins < PUSH_BEGINS) return null
           throw error
         })
         if (!answer) continue
-        applyRemote(machineId, answer.statuses)
+        asks.answered(machineId, answer.pushes === true)
+        applyRemote(machineId, answer.statuses, heard)
         endHandOver(outgoing)
         console.log(fileLog({ kind: 'handed over', bytes: file.size, way: by, ...measure, ms: now() - started, code: null }))
         saveQuietly()
@@ -1973,13 +2029,41 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * What another machine said became of its agents' deliveries. Every way one arrives is kept: a message an agent
    * read with `harness send` came back as a bare "delivered" to the machine that sent it, so its sender never saw
    * that it was read (two machines, 2026-10-12). Only for a recipient of that message on that machine, and its words
-   * cleaned: another account's machine answers through a shared tab, and a reason is shown to the person.
+   * cleaned: another account's machine answers through a shared tab, and a reason is shown to the person. And only for
+   * a message this machine sent: the recipient check was enough while statuses came only as answers to this machine's
+   * own asks, but a push comes unasked and names any message: without it, that machine could set the status of any
+   * message here from another sender that names one of its agents, its own among them (#5299).
+   * A status that names no recipient is that machine's word that it does not hold the message (`statusOf`): taken only
+   * as `failed`, `EXPIRED`, for this machine's recipients there that still wait, in this machine's words.
+   * The windows hear once of each message changed, however many of its statuses one answer or push carries: one
+   * naming a recipient 200 times, its reason changing each time, sent 200 frames to every window (final review).
+   * Past ANSWER_MAX, statuses are not read: another machine sized the list.
+   * `heard`, for an answer: the pushes heard from that machine as its ask or hand-over went (`asks.pushesHeard`). One
+   * heard since may be newer than the answer, which that machine made before it: such an answer's queued statuses are
+   * not taken, so an older reason never comes back over a newer one (fix review); its final ones are, a final state
+   * being final. That machine pushes every change, and is asked again at the next look (`asks.askSoon`): what was not
+   * taken is known within REMOTE_STATUS_MS even when its next push is lost. The receiver's own `at` is not compared:
+   * this machine stamps its own statuses for that recipient too (queued as it is sent, a hand-over's wait, an older
+   * machine's), an answer's `at` is when the status last changed there, days back maybe, and the two clocks differ.
    */
-  function applyRemote(machineId: string, statuses: unknown): void {
-    for (const s of Array.isArray(statuses) ? statuses as Record<string, unknown>[] : []) {
-      if (typeof s.messageId !== 'string' || typeof s.agentId !== 'string' || !['queued', 'delivered', 'failed'].includes(String(s.state))) continue
+  function applyRemote(machineId: string, statuses: unknown, heard?: number): boolean {
+    const changed = new Set<string>()
+    const overtaken = heard !== undefined && asks.pushesHeard(machineId) !== heard
+    let skipped = false
+    for (const s of Array.isArray(statuses) ? (statuses as Record<string, unknown>[]).slice(0, ANSWER_MAX) : []) {
+      if (typeof s.messageId !== 'string' || !['queued', 'delivered', 'failed'].includes(String(s.state))) continue
       const entry = store.entry(s.messageId)
-      if (!entry?.message.to.some((r) => r.machineId === machineId && r.agentId === s.agentId)) continue
+      if (!entry || !sentBy(entry, self())) continue
+      if (typeof s.agentId !== 'string') {
+        if (s.state === 'failed' && s.code === 'EXPIRED'
+          && failQueued(entry, machineId, { code: 'EXPIRED', reason: `Not delivered: ${machineCalled(machineId)} no longer holds it` })) changed.add(entry.message.id)
+        continue
+      }
+      if (!entry.message.to.some((r) => r.machineId === machineId && r.agentId === s.agentId)) continue
+      if (overtaken && s.state === 'queued') {
+        skipped = true
+        continue
+      }
       let reason = cleanText(s.reason, 300), code = statusCode(s.code)
       // A machine of this account that has not said it knows the account's rules, failing a recipient that shares no tab
       // with its sender in the older release's own words, refused it by that release's tab rule: the person is told what
@@ -1990,19 +2074,50 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         code = 'TOO_OLD'
         reason = tooOld(machineId)
       }
+      // A machine that does not push never ends a message (an older release): past LIMITS.expiry its "queued" says so,
+      // not why it waits there, or each 15-minute ask would swap the two words back and forth.
+      if (s.state === 'queued' && waitsOnOlder(entry, machineId)) reason = olderReason(machineId)
       const status: DeliveryStatus = { messageId: s.messageId, machineId, agentId: s.agentId, state: s.state as DeliveryStatus['state'],
         ...(s.via === 'hook' || s.via === 'prompt' || s.via === 'read' ? { via: s.via } : {}), ...(reason ? { reason } : {}), ...(code ? { code } : {}), at: now() }
-      if (store.status(status)) tellWindows(status.messageId)
+      if (store.status(status)) changed.add(status.messageId)
     }
+    if (skipped) asks.askSoon(machineId)
+    for (const id of changed) tellWindows(id)
+    return changed.size > 0
+  }
+
+  /** A message of this machine's waiting LIMITS.expiry on a machine that said it does not push, which will never end
+   *  it. One not heard from since this machine started is not taken for one (`asks.older`). */
+  function waitsOnOlder(entry: Entry, machineId: string): boolean {
+    return now() - entry.message.at >= LIMITS.expiry && asks.older(machineId)
+  }
+
+  /** What a message waiting on an older machine past LIMITS.expiry says: that machine must update for it to end. Only
+   *  one of the account's own is the person's to update; another account's is its owner's (the leader, #5299 Q5). */
+  function olderReason(machineId: string): string {
+    const waiting = `Waiting on ${machineCalled(machineId)}; its Harness is too old to end this message.`
+    return directory.ownMachine(machineId) ? `${waiting} Update it.` : waiting
+  }
+
+  /** Another machine, as this machine's own words about a message waiting there name it: one of the account's by its
+   *  name, another account's as its owner's computer, never by a name that account gave it (the plan's decision 11). */
+  function machineCalled(machineId: string): string {
+    return directory.ownMachine(machineId) ? machineName(machineId) : `${accountName(machineId)}'s computer`
   }
 
   /**
-   * Ask other machines what became of this machine's messages still waiting there, each by its route. One waiting on
+   * Ask other machines what became of this machine's messages still waiting there, each by its route, when each is due
+   * (`asks`): at wake, then every 15 minutes a machine that pushes, every 15 s one that does not. One waiting on
    * another account's machine that no held tab lists any more cannot be asked: once it has been so for
    * HELD_OUTSIDE_MS it fails NOT_IN_TAB, saying what is not known, rather than wait for good (review of B2).
    */
   async function remoteStatus(): Promise<void> {
-    const waiting = new Map<string, { machineId: string; tab?: string; ids: string[] }>()
+    // Unread, no route is known, and the wake ask waits for the read.
+    if (!directory.current()) return
+    const wake = wakeAsk
+    wakeAsk = false
+    /** Per machine, its waiting messages and the ids to ask each of its routes about. */
+    const waiting = new Map<string, { messages: Array<{ id: string; at: number }>; routes: Map<string, { tab?: string; ids: string[] }> }>()
     let changed = false
     for (const entry of store.state.history) {
       if (entry.message.from.machineId !== self()) continue
@@ -2022,18 +2137,39 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           continue
         }
         outboxOutside.delete(held)
+        // At wake this machine does not know yet which machines push: their answers to the wake ask say.
+        if (!wake && waitsOnOlder(entry, s.machineId) && store.status({ ...s, reason: olderReason(s.machineId), at: now() })) {
+          tellWindows(entry.message.id)
+          changed = true
+        }
         const tab = way === 'relay' ? undefined : way.tab!
-        const k = `${s.machineId} ${tab ?? ''}`
-        const ask = waiting.get(k) ?? { machineId: s.machineId, ...(tab ? { tab } : {}), ids: [] }
+        let machine = waiting.get(s.machineId)
+        if (!machine) waiting.set(s.machineId, machine = { messages: [], routes: new Map() })
+        let ask = machine.routes.get(tab ?? '')
+        if (!ask) machine.routes.set(tab ?? '', ask = { ...(tab ? { tab } : {}), ids: [] })
         if (!ask.ids.includes(entry.message.id)) ask.ids.push(entry.message.id)
-        waiting.set(k, ask)
+        // One entry's statuses come together: a message already listed for this machine is the last one listed.
+        if (machine.messages.at(-1)?.id !== entry.message.id) machine.messages.push({ id: entry.message.id, at: entry.message.at })
       }
     }
-    await Promise.all([...waiting.values()].map(async ({ machineId, tab, ids }) => {
-      const payload = { action: 'status', ids: ids.slice(-200) }
-      try { applyRemote(machineId, (tab ? await askTab(tab, machineId, payload, 10_000) : await rpc(at(machineId), payload, 10_000)).statuses) } catch { /* asked again later */ }
+    await Promise.all([...waiting].flatMap(([machineId, { messages, routes }]) => {
+      const due = asks.due(machineId, messages, wake)
+      if (!due) return []
+      const dueIds = new Set(due.ids)
+      return [...routes.values()].map(async ({ tab, ids }) => {
+        const asked = ids.filter((id) => dueIds.has(id)).slice(-200)
+        if (!asked.length) return
+        counts.count(`asks_${due.kind}`)
+        const payload = { action: 'status', ids: asked }
+        try {
+          const heard = asks.pushesHeard(machineId)
+          const answer = tab ? await askTab(tab, machineId, payload, 10_000) : await rpc(at(machineId), payload, 10_000)
+          asks.answered(machineId, answer.pushes === true)
+          if (applyRemote(machineId, answer.statuses, heard)) changed = true
+        } catch { /* asked again when due */ }
+      })
     }))
-    if (waiting.size || changed) saveQuietly()
+    if (changed) saveQuietly()
   }
 
   // ── keys from any harness of the account (`harness keys`) ────────────────────────────────────────
@@ -2421,20 +2557,23 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /**
    * Another account's machine's request, through a tab shared with this account (sharedTabs.ts `answer`): only
-   * `deliver` with a file's `file_begin` and `file_chunk` before it, `status`, `activity` and `who`, each against the
-   * tab's roster as this computer holds it and the relay's stamp.
+   * `deliver` with a file's `file_begin` and `file_chunk` before it, `status`, `status_changed`, `activity` and `who`,
+   * each against the tab's roster as this computer holds it and the relay's stamp.
    */
   async function answerTab(ctx: TabContext, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const roster = rosters?.current(ctx.sharedTabId)?.roster
     if (!roster) throw new MessageError('NOT_SHARED', 'This computer holds no such shared tab.')
     const me = await signedInAs()
     switch (payload.action) {
-      case 'deliver': return deliverFromTab(ctx, roster, me.accountId, payload)
+      // Saying this machine pushes what becomes of it, as `statusOf` does.
+      case 'deliver': return { ...await deliverFromTab(ctx, roster, me.accountId, payload), pushes: true }
       // A file with its message: its frames are no messages, never counted toward the tab's limits (call 6).
       case 'file_begin': return answerFile(ctx.sharedTabId, () => receiveTabFile(ctx, roster, me.accountId, payload))
       case 'file_chunk': return answerFile(ctx.sharedTabId, () => receiveChunk(payload, { stamped: ctx.from.machineId }))
       // Only what that machine sent: what became of anyone else's messages is not its to know.
       case 'status': return statusOf(payload, ctx.from.machineId)
+      // Only for this machine's messages to that machine's harnesses, as the relay stamped it.
+      case 'status_changed': return statusChanged(payload, ctx.from.machineId)
       // Only this machine's harnesses the tab lists under this account, and in another account's tab only those this
       // machine asked for (consentStore.ts): an unshared one, or one taken out, is never named to another account.
       // Another account's machine says its harnesses work, to the windows (tabActivity.ts): not a message, so never counted
@@ -2526,13 +2665,75 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return { statuses: message.to.filter((r) => r.machineId === self()).map((r) => ({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', code, reason, at: now() })) }
   }
 
-  /** What became of messages here, for the machine that asks: with `from`, only the messages that machine sent. */
-  function statusOf(payload: Record<string, unknown>, from?: string): Record<string, unknown> {
-    const ids = Array.isArray(payload.ids) ? payload.ids.filter((id): id is string => typeof id === 'string').slice(0, 200) : []
-    return { statuses: ids.flatMap((id) => {
+  /**
+   * What became of messages here, for the machine that asks, `from` as the relay's pairing record or the tab's sealed
+   * sender names it, never the request: only the messages that machine sent. An id this machine does not hold as one of
+   * them is answered `failed`, `EXPIRED`, with no recipient and no reason: its history let the message go, or it never
+   * came, and the asker would otherwise wait on it for good. The answer is the same when the id is another sender's
+   * message here, so it never tells one machine whether another's message exists, nor anything of it (#5299, the
+   * spec's section 4). An asker that names no machine is told of none. Only ids of a message's shape are answered: any
+   * other string came back as asked, markup or as long as a frame holds (final review). `pushes`: this machine pushes
+   * what changes (`pushTo`), as its `deliver` answers say too, so the asker may ask less often.
+   */
+  function statusOf(payload: Record<string, unknown>, from: string | undefined): Record<string, unknown> {
+    const ids = from && Array.isArray(payload.ids) ? payload.ids.filter(isMessageId).slice(0, 200) : []
+    return { statuses: ids.flatMap((id): Array<Omit<DeliveryStatus, 'agentId'>> => {
       const entry = store.entry(id)
-      return entry && (!from || entry.message.from.machineId === from) ? entry.statuses.filter((s) => s.machineId === self()) : []
-    }) }
+      return entry && sentBy(entry, from) ? entry.statuses.filter((s) => s.machineId === self())
+        : [{ messageId: id, machineId: self(), state: 'failed', code: 'EXPIRED', at: now() }]
+    }), pushes: true }
+  }
+
+  /**
+   * One push of what became of messages `machineId` sent, to that machine by the way their hand-over came (`route`): one
+   * of this account's over the paired relay, another account's through a shared tab that lists it, whichever of its
+   * messages. None while no way is known yet (the tabs not read): 'later', kept for the directory's read, as the
+   * mailbox ends what waited 7 days before it (`start`). None to a machine no tab lists: that machine's asks bring the
+   * statuses. One that answers UNKNOWN_ACTION is a release from before the push, which StatusPush then leaves alone for
+   * an hour.
+   */
+  async function pushTo(machineId: string, statuses: DeliveryStatus[]): Promise<PushResult> {
+    const message = statuses.map((s) => store.entry(s.messageId)?.message).find((m) => m !== undefined)
+    const way = message && route(machineId, message)
+    if (way === null) return 'later'
+    if (!way || (way !== 'relay' && !way.tab)) return 'failed'
+    const payload = { action: 'status_changed', statuses }
+    try {
+      await (way === 'relay' ? rpc(at(machineId), payload, 10_000) : askTab(way.tab!, machineId, payload, 10_000))
+    } catch (error) {
+      if (!(error instanceof RefusedError && error.code === 'UNKNOWN_ACTION')) return 'failed'
+      counts.count('pushes_refused')
+      return 'refused'
+    }
+    counts.count('pushes_sent')
+    return 'sent'
+  }
+
+  /**
+   * A receiver's push of what became of this machine's messages there (#5299), so this machine need not ask every
+   * 15 s. The pushing machine is `machineId`, the relay's pairing record or the tab's sealed sender, never the
+   * payload's word: applyRemote then takes a status only for a message this machine sent and a recipient on that
+   * machine. An asker that names no machine is refused, as `fromAsker` refuses one. Past PUSH_MAX, a push's statuses
+   * are not read: a receiver sends no more in one, and a longer one would have this machine walk a list another
+   * machine sized. Past PUSH_LIMIT pushes in PUSH_LIMIT_MS from that machine, a push is answered as taken and not read,
+   * counted limited: before the push, statuses came only as answers to this machine's own asks, and another account's
+   * machine could otherwise make this one write its state and tell every window as often as it liked (final review).
+   * That machine is asked at the next look, within REMOTE_STATUS_MS, which brings what such a push said: a receiver
+   * never sends a push again, and the safety ask 15 minutes on left a dropped "delivered" showing queued until then.
+   */
+  function statusChanged(payload: Record<string, unknown>, machineId: string | undefined): Record<string, unknown> {
+    if (!machineId) notYours()
+    // That machine pushes: what it says waits is its own word, never "too old" (`waitsOnOlder`).
+    asks.pushed(machineId)
+    if (!pushesTaken.take(machineId, PUSH_LIMIT, PUSH_LIMIT_MS, now())) {
+      asks.askSoon(machineId)
+      counts.count('pushes_limited')
+      return { ok: true }
+    }
+    const statuses = Array.isArray(payload.statuses) ? payload.statuses.slice(0, PUSH_MAX) : []
+    if (applyRemote(machineId, statuses)) saveQuietly()
+    counts.count('pushes_received')
+    return { ok: true }
   }
 
   /** This machine's agents' names, for the machine that asks (`ownMachine`: one of the account's own, which is also told each
@@ -2903,7 +3104,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       notesPump()
       void shareActivity().catch(() => {})
       void handOver()
-      if (now() - lastRemoteStatus >= REMOTE_STATUS_MS) { lastRemoteStatus = now(); void remoteStatus() }
+      if (wakeAsk || now() - lastRemoteStatus >= REMOTE_STATUS_MS) { lastRemoteStatus = now(); void remoteStatus() }
       if (now() - lastFileSweep >= LIMITS.fileSweep) fileSweep()
     }, TICK_MS)
     timer.unref?.()
@@ -2931,6 +3132,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const tellShare = (): void => { if (flipped && rosters?.all().length) options.observers?.() }
     mode = next
     if (next === 'awake') {
+      wakeAsk = true
       unwatch?.()
       unwatch = null
       directory.start()
@@ -2968,7 +3170,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         // A pane is only this machine's to name, and `show`'s name only this machine's CLI to resolve; a hand-over, its
         // status and its names are another machine's daemon's to ask, over the relay, never a process here's.
         const fromHere = ['send', 'keys', 'wake', 'resolve'].includes(String(payload.action))
-        if (['send', 'keys', 'wake', 'resolve', 'deliver', 'press_keys', 'status', 'who', 'started', 'handed', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
+        if (['send', 'keys', 'wake', 'resolve', 'deliver', 'press_keys', 'status', 'status_changed', 'who', 'started', 'handed', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
           throw new MessageError(fromHere ? 'LOCAL_ONLY' : 'REMOTE_ONLY', fromHere ? 'That is asked on this machine only.' : 'Only another of your machines hands messages over.')
         }
         // The person's own windows, here or over the relay, manage shared tabs; another of the owner's machines asks
@@ -2983,9 +3185,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           case 'keys': return keySend(payload)
           // `harness show <Name-xxxx>`: which harness of the account that is, and on which computer.
           case 'resolve': return resolve(payload)
-          case 'deliver': return deliver(payload, asker)
+          // Saying this machine pushes what becomes of it, as `statusOf` does.
+          case 'deliver': return { ...await deliver(payload, asker), pushes: true }
           case 'press_keys': return press(payload, asker)
-          case 'status': return statusOf(payload)
+          case 'status': return statusOf(payload, asker.machine?.machineId)
+          case 'status_changed': return statusChanged(payload, asker.machine?.machineId)
           case 'who': return whoAre(payload)
           case 'started': return started(payload, asker)
           case 'handed': return handed(payload, asker)
@@ -3059,6 +3263,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       stopTick()
       stopHearing()
       stopNotices()
+      statusPush.stop()
       sharedDown()
       mailbox.stop()
       directory.stop()

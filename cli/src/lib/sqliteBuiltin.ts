@@ -9,7 +9,7 @@ export interface DatabaseLike {
   prepare(sql: string): StatementLike
   exec(sql: string): void
   close(): void
-  /** The connection's limits; absent on a binding older than the shipped Node's. */
+  /** The connection's limits; absent on Node 22's binding, where no read can fence a value (#5328). */
   limits?: { length: number }
 }
 export interface DatabaseConstructor { new (path: string | URL, options: { readOnly: boolean }): DatabaseLike }
@@ -145,7 +145,7 @@ function read(dbPath, sql, params, busyTimeoutMs, maxValueBytes) {
     // A read's value limit (#5291) is the handle's, and the handle is cached and shared with every read of the store:
     // each read sets its own, SQLite's default when it asks none. The statement is prepared at the default, since a
     // fresh handle parses the store's schema there, and a CREATE longer than the limit fails that parse (a 51 KB one
-    // under 20,000, measured). A binding without limits reads as before.
+    // under 20,000, measured). A binding without limits (Node 22) reads as before, and the pool keeps 64 MiB (#5328).
     const limits = db.limits
     if (limits) limits.length = DEFAULT_VALUE_LIMIT
     const statement = db.prepare(sql)

@@ -9814,55 +9814,102 @@ class AppNotifier extends ChangeNotifier {
         existing.warm = false;
         _persistLayout();
       }
-      final terminal = existing.session;
-      if (terminal != null) {
-        // The guest keeps the terminal; the page watches what they do.
-        if (intent == AttachIntent.person && terminal.heldByGuest) return;
-        // Arming the NEXT open, and only that one: the flag is lowered again the moment an open it
-        // armed is answered (see the `terminal_ready` branch of `TerminalSession`), so a claim
-        // cannot outlive the arrival that made it and come back as a reconnect hours later. Coming
-        // back to the agent raises it again, because that is another arrival. A holder already
-        // known, and no guest, is taken at once: there is nothing for a polite open to learn.
-        final heldElsewhere =
-            terminal.watching ||
-            terminal.status == TerminalSessionStatus.takenOver;
-        _armOpen(
-          terminal,
-          machineId,
-          intent == AttachIntent.person && heldElsewhere
-              ? AttachIntent.takeControl
-              : intent,
-        );
-      }
-      if (terminal == null) {
-        // The pane wanted this agent before `_attachSession` could actually attach it (the agent's
-        // terminal wasn't verified yet, the machine was briefly offline, ...). Nothing else retries a
-        // null session on its own — see `_attachPendingPanes` — so a click here has to.
-        await _attachSession(existing, intent: intent);
-      } else if (terminal.watching && person) {
-        // ⚠️ **The one reopen that replaces a perfectly live stream.** A watcher renders the
-        // terminal without holding it (see [TerminalSession.watching]), so by every other measure
-        // here it is healthy — `controlling`, with a stream id — and the branches below would
-        // leave it alone. What this page wants is the KEYBOARD, and the only way to ask for it is
-        // a fresh open that takes the lease. Its retained output stays on screen meanwhile.
-        if (!_canAttachPane(existing)) return;
-        await terminal.reopen(force: true);
-      } else if (terminal.status == TerminalSessionStatus.takenOver) {
-        // Somebody else took it while this page held it. Arriving back on the page asks for it
-        // again — the same open the band's button makes.
-        if (!_canAttachPane(existing)) return;
-        await terminal.reopen();
-      } else if (terminal.status != TerminalSessionStatus.opening &&
-          terminal.status != TerminalSessionStatus.controlling &&
-          terminal.status != TerminalSessionStatus.resyncing) {
-        if (!_canAttachPane(existing)) return;
-        // Retry the dead stream in place so its output and view context remain
-        // available until the next keyframe. Healthy panes stay focus-only.
-        await terminal.reopen();
-      }
+      await _openPaneFor(existing, intent);
       return;
     }
     await addAgentToSwarm(machineId, agentId, intent: intent);
+  }
+
+  /// Take [agentId]'s terminal for this phone, from anyone, a guest too, and move nothing else:
+  /// the take [selectAgent] makes for [AttachIntent.takeControl], without its focus.
+  ///
+  /// For a gesture that is not a look at the pane, Start with files
+  /// (`deliverAttachedTask`): its take can land after the person has moved to another agent, and
+  /// pulling focus back then took them off the page they chose, and could close it
+  /// (`phone_navigation.dart` keeps only the focused pane). Nothing for an agent with no pane.
+  Future<void> takeControlOf(String machineId, String agentId) async {
+    final pane = paneOfAgent(machineId, agentId);
+    if (pane == null) return;
+    _redialNow(machineId);
+    await _openPaneFor(pane, AttachIntent.takeControl);
+  }
+
+  /// Opens [pane]'s terminal for [intent] where it needs an open, and arms what that open claims:
+  /// a watcher, a stream taken from it, one still opening, a dead one, or none yet. Moves no focus;
+  /// [selectAgent] focuses first.
+  Future<void> _openPaneFor(TerminalPane pane, AttachIntent intent) async {
+    final person = intent != AttachIntent.automatic;
+    final terminal = pane.session;
+    if (terminal == null) {
+      // The pane wanted this agent before `_attachSession` could actually attach it (the agent's
+      // terminal wasn't verified yet, the machine was briefly offline, ...). Nothing else retries a
+      // null session on its own — see `_attachPendingPanes` — so a click here has to.
+      await _attachSession(pane, intent: intent);
+      return;
+    }
+    // The guest keeps the terminal; the page watches what they do.
+    if (intent == AttachIntent.person && terminal.heldByGuest) return;
+    // Arming the NEXT open, and only that one: the flag is lowered again the moment an open it
+    // armed is answered (see the `terminal_ready` branch of `TerminalSession`), so a claim
+    // cannot outlive the arrival that made it and come back as a reconnect hours later. Each
+    // open this arrival sends below raises it again. A holder already known, and no guest, is
+    // taken at once: there is nothing for a polite open to learn.
+    //
+    // ⚠️ **A claim rides only an open a person's gesture sent:** one sent below, or one still out
+    // with no answer yet. Anywhere else no open follows — a stream already answered, or a pane
+    // its machine cannot open now — and nothing is armed. An automatic open lowers the claim
+    // ([_reattachPane], [TerminalSession.takeover]), so one whose open never answered cannot wait
+    // for it and take the terminal off whoever held it by then, with nobody at the phone.
+    final heldElsewhere =
+        terminal.watching || terminal.status == TerminalSessionStatus.takenOver;
+    void arm() => _armOpen(
+      terminal,
+      pane.machineId,
+      intent == AttachIntent.person && heldElsewhere
+          ? AttachIntent.takeControl
+          : intent,
+    );
+    if (terminal.watching && person) {
+      // ⚠️ **The one reopen that replaces a perfectly live stream.** A watcher renders the
+      // terminal without holding it (see [TerminalSession.watching]), so by every other measure
+      // here it is healthy — `controlling`, with a stream id — and the branches below would
+      // leave it alone. What this page wants is the KEYBOARD, and the only way to ask for it is
+      // a fresh open that takes the lease. Its retained output stays on screen meanwhile.
+      if (!_canAttachPane(pane)) return;
+      arm();
+      await terminal.reopen(force: true);
+    } else if (terminal.status == TerminalSessionStatus.takenOver) {
+      // Somebody else took it while this page held it. Arriving back on the page asks for it
+      // again — the same open the band's button makes.
+      if (!_canAttachPane(pane)) return;
+      arm();
+      await terminal.reopen();
+    } else if (terminal.status == TerminalSessionStatus.opening) {
+      // The claim rides an open still out with no answer yet. One answered before its first
+      // screen has nothing left to spend it on, so a claim armed there waits for a later open.
+      //
+      // A person arriving here is an arrival whatever the machine's capability reads (a read
+      // that timed out reads false): the open out decides. A polite one's answer names the
+      // holder, and an arrival spares a guest (#5035); an old daemon takes on it anyway and
+      // answers read-write, which spends the arrival.
+      //
+      // An automatic call leaves the claim alone: it sends no open of its own, and the open out
+      // may be a person's, whose arrival or take a recovery selecting the agent would lower.
+      if (terminal.streamId == null) {
+        if (intent == AttachIntent.person) {
+          terminal.armArrival();
+        } else if (intent == AttachIntent.takeControl) {
+          arm();
+        }
+      }
+    } else if (terminal.status != TerminalSessionStatus.controlling &&
+        terminal.status != TerminalSessionStatus.resyncing) {
+      if (!_canAttachPane(pane)) return;
+      arm();
+      // Retry the dead stream in place so its output and view context remain
+      // available until the next keyframe. Healthy panes stay focus-only.
+      await terminal.reopen();
+    }
   }
 
   /// What the next open of [terminal] claims, for [intent]: [AttachIntent.automatic] nothing,
@@ -9931,10 +9978,12 @@ class AppNotifier extends ChangeNotifier {
   ///
   /// ⚠️ **The one open that never takes a terminal another app is driving.**
   /// Landing on an agent claims it (see [_attachSession]); this is a guess
-  /// about the next swipe, and a guess must cost the desktop nothing. The
-  /// machine answers only if the terminal is free; otherwise the tile sits as
-  /// `takenOver` until a person actually arrives on it, and arriving is what
-  /// claims it.
+  /// about the next swipe, and a guess must cost the desktop nothing. The open
+  /// is polite: the machine hands over the terminal only if it is free, and
+  /// otherwise answers it read only, so the tile watches until a person
+  /// actually arrives on it, and arriving is what claims it. The read-only
+  /// answer is today's CLI: a `noTakeover` one that predates watchers refused
+  /// with `CONTROL_LEASE_HELD`, and the tile sat `takenOver`.
   ///
   /// ⚠️ **Nothing is opened at all on an OLDER machine.** A CLI that predates
   /// the key ignores it and takes the terminal over like any other open — so on
@@ -9947,9 +9996,9 @@ class AppNotifier extends ChangeNotifier {
     final existing = paneOfAgent(machineId, agentId);
     if (existing != null) {
       // Only a tile that is still warm, whose session asks politely. One a
-      // person has looked at reopens WITH a takeover, and that is for the
-      // recovery every tile shares (`_attachPendingPanes`) to decide, never
-      // for a guess about the next swipe.
+      // person has looked at reopens when a person comes back to it (a pick,
+      // a tab switch) or through the recovery every tile shares
+      // (`_attachPendingPanes`), never for a guess about the next swipe.
       if (existing.warm && _paneNeedsAttach(existing)) {
         // ⚠️ Automatic, spelled out: [_reattachPane] defaults to a PERSON,
         // which raises the session's takeover — and a guess reopened that way
@@ -10213,6 +10262,14 @@ class AppNotifier extends ChangeNotifier {
           why: 'a terminal stream and its socket went quiet',
         );
       },
+      // In a pocket this opens nothing, and the way back reattaches it; after the way back it is
+      // the only thing that does at once — the agent sync's next list or push does, later
+      // ([TerminalSession.onLeaseLapsed]).
+      onLeaseLapsed: () {
+        final machine = machineStates[pane.machineId];
+        if (machine == null) return;
+        _attachPendingPanes(machine, intent: AttachIntent.automatic);
+      },
     );
     // ⚠️ **Opening IS taking, for everything a person does.** A page opened, swiped onto or
     // restored at launch claims the terminal, from anyone but a guest. What no person caused — a
@@ -10221,6 +10278,8 @@ class AppNotifier extends ChangeNotifier {
     // [TerminalSession.takeover] and [warmAgentPane].
     _armOpen(terminal, pane.machineId, intent);
     pane.session = terminal;
+    // Built in a pocket: no beat until the way back, as every other session ([handleAppPaused]).
+    if (_pausedAt != null) _pocketTerminal(pane);
     // Back to an agent read a moment ago: its last screen, at once, until the stream's arrives.
     final keptKey = '${pane.machineId}/${agent.id}';
     final kept = _keptScreens.remove(keptKey);
@@ -10635,6 +10694,14 @@ class AppNotifier extends ChangeNotifier {
         !machine.terminalNoTakeoverAvailable) {
       return;
     }
+    // In a pocket nobody asked either, and a stream opened there sends no heartbeat
+    // ([TerminalSession.pocket]): the daemon would close it 30 s later, and the next push (or the
+    // close itself, [TerminalSession.onLeaseLapsed]) open it again, on and on. This guards only
+    // this reattach, the one pushes repeat. The other automatic opens (a machine's recovery after
+    // it was away, a device showing an agent, a session reopening its own stream) are one-shot: a
+    // stream one of them opens in a pocket expires once and stays closed. The way back opens what
+    // is waiting ([_resumeBackgroundPolls]).
+    if (intent == AttachIntent.automatic && _pausedAt != null) return;
     final machineId = machine.machine.machineId;
     for (final pane in allPanes.toList()) {
       if (!panes.contains(pane) && pane.session == null) continue;
@@ -10671,6 +10738,10 @@ class AppNotifier extends ChangeNotifier {
 
   /// Reopen a dead stream in its existing session, keeping its rendered output.
   /// An already-lost stream needs no close addressed to its previous owner.
+  ///
+  /// ⚠️ **An automatic reattach lowers the claim too.** One armed for an open that never answered
+  /// (its socket dropped, the open failed or timed out) is still up on the dead session, and this
+  /// reopen, which nobody at the phone asked for, took a desktop's terminal with it.
   Future<void> _reattachPane(
     TerminalPane pane, {
     AttachIntent intent = AttachIntent.person,
@@ -10680,9 +10751,7 @@ class AppNotifier extends ChangeNotifier {
     if (session == null) {
       await _attachSession(pane, intent: intent);
     } else {
-      if (intent != AttachIntent.automatic) {
-        _armOpen(session, pane.machineId, intent);
-      }
+      _armOpen(session, pane.machineId, intent);
       await session.reopen();
     }
   }
@@ -11283,6 +11352,11 @@ class AppNotifier extends ChangeNotifier {
     // was in a pocket reached nobody.
     if (status == AppStatus.authenticated) unawaited(zoo.refresh());
     // Only back from a pocket: a moment on the app switcher (`inactive`) stopped nothing.
+    if (pausedAt != null) {
+      for (final pane in allPanes) {
+        pane.session?.backFromPocket();
+      }
+    }
     if (pausedAt != null && status == AppStatus.authenticated) {
       _resumeBackgroundPolls();
       _quickenMachineReads();
@@ -11300,6 +11374,8 @@ class AppNotifier extends ChangeNotifier {
   ///   again already ([_rereadMachinesWhileDeaf], above), which answers the same question.
   /// - **The key watch**: only started again — the device log was just read ([handleAppResumed]'s
   ///   `ensureRegistered`).
+  /// - **Terminals**, per connected machine: what the daemon closed while the pocket sent no
+  ///   heartbeat is opened again.
   void _resumeBackgroundPolls() {
     final now = DateTime.now();
     for (final machine in machineStates.values.toList()) {
@@ -11307,6 +11383,10 @@ class AppNotifier extends ChangeNotifier {
       if (machine.connectionStatus == ConnectionStatus.connected) {
         _startAgentSyncTimer(machineId);
         _agentSyncTick(machineId, now);
+        // A terminal whose lease ran out in the pocket was closed there, on a socket that stayed
+        // up — so no redial puts it back ([_redialSocketsSilentSince]). Opened again now, as any
+        // other reattach: no takeover ([_attachPendingPanes]).
+        _attachPendingPanes(machine, intent: AttachIntent.automatic);
       }
       if (machine.nodeOnline == false &&
           machine.pendingOfflineAgentId != null &&
@@ -11340,6 +11420,11 @@ class AppNotifier extends ChangeNotifier {
     // asking — the agent lists, an offline machine, the device log while a key is awaited. A read
     // already under way still lands. [handleAppResumed] starts them again ([_resumeBackgroundPolls]).
     _pauseBackgroundPolls();
+    // The terminals' heartbeats too: each keeps a lease for a screen nobody is looking at. The way
+    // back beats at once and reopens what the daemon closed meanwhile ([_resumeBackgroundPolls]).
+    for (final pane in allPanes) {
+      _pocketTerminal(pane);
+    }
     // A socket waiting on a machine that is off stops dialling it while nobody is looking;
     // [handleAppResumed]'s reconnectAll asks again the moment the phone is back
     // ([WsConn.pauseParkedRecheck]).
@@ -11354,6 +11439,16 @@ class AppNotifier extends ChangeNotifier {
 
   /// When the app last went into the background ([handleAppPaused]); null while it is in front.
   DateTime? _pausedAt;
+
+  /// Stops this pane's terminal beat for the pocket ([TerminalSession.pocket]) — unless its
+  /// machine's CLI can only open a terminal by taking it. Nothing reopens one of those that its
+  /// lease closed without a person ([_attachPendingPanes]), so its beat keeps going, as before.
+  void _pocketTerminal(TerminalPane pane) {
+    if (machineStates[pane.machineId]?.terminalNoTakeoverAvailable != true) {
+      return;
+    }
+    pane.session?.pocket();
+  }
 
   /// [handleAppPaused]'s half of [_resumeBackgroundPolls]: the timers go, what they counted stays
   /// (timeouts, a poll in flight) — a pocket is not the machine going.

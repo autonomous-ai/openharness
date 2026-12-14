@@ -172,7 +172,7 @@ void main() {
   test('a polite reopen after its own takeover stays a watcher after an earlier arrival', () async {
     final s = session();
     final streamId = await live(s);
-    // A person lands on the live page again: no open goes, so nothing answers the arrival.
+    // An arrival no open has answered yet: the claim the reopen writes replaces it.
     s.armArrival();
 
     await s.handleFrame('terminal_closed', {
