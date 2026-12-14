@@ -18,9 +18,8 @@ export const SHARED_TAB_LINES: KnownLines<SharedTabCode> = {
   ALREADY_MEMBER: 'They are already in this tab.',
   NOT_FOUND: 'This invitation is no longer available.',
   EXPIRED: 'This invitation expired.',
-  // The roster PUT's words, the route that shares a tab of the desk; the backend's invite, member, move and delete
-  // routes say "Choose a shared tab." for the same code.
-  INVALID_TAB: 'Choose a tab on your desk.',
+  // The invite, member, move and delete routes' words; the roster PUT's are its own (ROSTER_LINES).
+  INVALID_TAB: 'Choose a shared tab.',
   BACKEND_REFUSED: 'Harness refused it. Try again in a moment.',
   // No answer: the backend's own, an answer with no code, or the gateway's for a call that got none (NO_ANSWER_CODES).
   BACKEND_UNAVAILABLE: 'Harness could not reach the backend. Try again in a moment.',
@@ -38,4 +37,10 @@ export const MOVE_LINES: KnownLines<SharedTabCode> = {
   ...SHARED_TAB_LINES,
   FORBIDDEN: 'Only the tab\'s owner can move it, to a computer of theirs that is signed in.',
   NOT_FOUND: 'This tab is no longer shared.',
+}
+
+/** The roster PUT shares a tab of the desk: its INVALID_TAB names that tab, as the backend's roster route says it. */
+export const ROSTER_LINES: KnownLines<SharedTabCode> = {
+  ...SHARED_TAB_LINES,
+  INVALID_TAB: 'Choose a tab on your desk.',
 }

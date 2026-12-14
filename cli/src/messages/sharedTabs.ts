@@ -48,7 +48,7 @@ import type { QueuedRequest, RequestStore } from './requestStore.js'
 import { cleanName, encodeRoster, fitsRoster, keyChangeBytes, parseRoster, ROSTER_LIMITS, verifyRoster, type KeyChange, type Roster, type RosterHarness, type SignedRoster } from './roster.js'
 import type { ConsentStore } from './consentStore.js'
 import type { RosterStore } from './rosterStore.js'
-import { MOVE_LINES, NO_ANSWER_CODES, SHARED_TAB_LINES, type SharedTabCode } from './sharedTabLines.js'
+import { MOVE_LINES, NO_ANSWER_CODES, ROSTER_LINES, SHARED_TAB_LINES, type SharedTabCode } from './sharedTabLines.js'
 import { composeCut, harnessRef, judge, peerKey, PUB, record, same, sameRoster, sharedTabIdOf, shareOf, signedOf, UNNAMED, wireHarness, type ShareView } from './sharedTabsRoster.js'
 import { fitsRequest, REQUEST_ID_LENGTH, type TabContext } from './tabDelivery.js'
 
@@ -690,7 +690,7 @@ export class SharedTabs {
     let tried = await once(roster)
     const held = staleAt(tried.reply)
     if (held !== null) tried = await once({ ...roster, version: Math.max(held, roster.version) + 1 })
-    return { data: dataOf(tried.reply), roster: tried.roster, signed: tried.signed }
+    return { data: dataOf(tried.reply, ROSTER_LINES), roster: tried.roster, signed: tried.signed }
   }
 
   private async sign(roster: Roster): Promise<SignedRoster> {
