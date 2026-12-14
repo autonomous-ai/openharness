@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { Agent, request } from 'node:http'
 import { connect, type Socket } from 'node:net'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -15,7 +15,7 @@ import {
   ATTACH_MAX_BYTES, ATTACH_PER_SECOND, attachHandler, DIAL_MAX_BYTES, DIAL_NAME_MAX, DIAL_PER_SECOND, dialStream, FRONT_MAX_BYTES, FRONT_PER_SECOND,
   frontHandler, LISTENER_DROPPED_PER_SECOND, LISTENER_MAX_CONNECTIONS, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES,
   NOTICE_PER_SECOND, noticeDoneHandler, noticeHandler, noticeListHandler, NOTIFY_MAX_BYTES, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, nudgeHandler, type NudgeAnswer, type NudgeAsk,
-  NOTIFY_PER_SECOND, notifyHandler, openDevicesListener, ORCA_FRONT_MAX_BYTES, ORCA_FRONT_MAX_TERMINALS, ORCA_FRONT_MAX_WORKSPACE, ORCA_FRONT_PER_SECOND, orcaFrontHandler,
+  NOTIFY_PER_SECOND, notifyHandler, openDevicesListener, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, quotaHandler, ORCA_FRONT_MAX_BYTES, ORCA_FRONT_MAX_TERMINALS, ORCA_FRONT_MAX_WORKSPACE, ORCA_FRONT_PER_SECOND, orcaFrontHandler,
   REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, tabHandler, THREAD_MAX_BYTES, THREAD_PER_SECOND, threadHandler,
   TABS_MAX_BYTES, TABS_PER_SECOND, tabsStream, WRITES_PENDING, WROTE_MAX_BYTES, WROTE_PER_SECOND,
   type DevicesListener, type ListenerHandler, type ListenerStream, type ListenerStreamHandler, type NoticeWho, type StreamEnd,
@@ -2962,6 +2962,63 @@ describe('nudge', () => {
       await open({ nudge: nudgeHandler(({ again }) => again ? { nudge: false } : { nudge: true, cards }) }, { path: devicesListenerPath(dir)! })
       expect(await askDevices(dir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true, again: false })).toStrictEqual({ nudge: true, cards })
       expect(await askDevices(dir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: false, again: true })).toStrictEqual({ nudge: false })
+    })
+  })
+})
+
+describe('quota', () => {
+  const gone = new AbortController().signal
+  const quota = (fields: Record<string, unknown>): Record<string, unknown> => ({ type: 'quota', engine: 'claude', sessionId: 'S1', ...fields })
+
+  it('quota hands on the engine, the session and the stop, and answers nothing', () => {
+    const report = vi.fn()
+    const handler = quotaHandler(report)
+    expect(handler.handle(quota({ kind: 'model', limit: 'Opus', resets: 1797237900000 }), gone)).toBeUndefined()
+    expect(handler.handle(quota({ engine: 'codex', sessionId: 's-2', kind: 'usage' }), gone)).toBeUndefined()
+    expect(report.mock.calls).toStrictEqual([
+      [{ engine: 'claude', sessionId: 'S1' }, { kind: 'model', limit: 'Opus', resets: 1797237900000 }],
+      [{ engine: 'codex', sessionId: 's-2' }, { kind: 'usage' }],
+    ])
+  })
+
+  // `monthly` is a kind since Task 1 took the monthly spend limit in: an unknown kind stands for it here.
+  it.each<[string, Record<string, unknown>]>([
+    ['engine gemini', { engine: 'gemini', kind: 'usage' }],
+    ['no engine', { engine: undefined, kind: 'usage' }],
+    ['a bad session id', { sessionId: 'a/b', kind: 'usage' }],
+    ['a session id too long', { sessionId: 'a'.repeat(129), kind: 'usage' }],
+    ['no session id', { sessionId: undefined, kind: 'usage' }],
+    ['an unknown kind', { kind: 'daily' }],
+    ['no kind', {}],
+    ['limit on kind session', { kind: 'session', limit: 'Opus' }],
+    ['limit a<b', { kind: 'model', limit: 'a<b' }],
+    ['resets 1.5', { kind: 'weekly', resets: 1.5 }],
+    ["resets '1'", { kind: 'weekly', resets: '1' }],
+    ['an extra text key', { kind: 'usage', text: "You've hit your limit" }],
+    ['an extra last_assistant_message key', { kind: 'usage', last_assistant_message: "You've hit your limit" }],
+  ])('quota refuses %s', (_name, fields) => {
+    const report = vi.fn()
+    expect(quotaHandler(report).handle(quota(fields), gone)).toBe(REFUSED)
+    expect(report).not.toHaveBeenCalled()
+  })
+
+  it('its bounds: the hook\'s longest report with a Claude session id fits', () => {
+    const handler = quotaHandler(() => {})
+    expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
+    expect(handler).toMatchObject({ maxBytes: QUOTA_MAX_BYTES, perSecond: QUOTA_PER_SECOND })
+    expect([QUOTA_MAX_BYTES, QUOTA_PER_SECOND]).toEqual([256, 1])
+    const longest = quota({ sessionId: randomUUID(), kind: 'model', limit: 'A'.repeat(32), resets: Number.MAX_SAFE_INTEGER })
+    expect(handler.handle(longest, gone)).toBeUndefined()
+    expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(QUOTA_MAX_BYTES)
+  })
+
+  describe.skipIf(process.platform === 'win32')('on a real listener', () => {
+    it('askDevices with a quota report hands it on and is answered nothing', async () => {
+      const dir = shortDir()
+      const report = vi.fn()
+      await open({ quota: quotaHandler(report) }, { path: devicesListenerPath(dir)! })
+      await askDevices(dir, { type: 'quota', engine: 'claude', sessionId: 's-1', kind: 'weekly', resets: 1797522600000 })
+      expect(report).toHaveBeenCalledExactlyOnceWith({ engine: 'claude', sessionId: 's-1' }, { kind: 'weekly', resets: 1797522600000 })
     })
   })
 })
