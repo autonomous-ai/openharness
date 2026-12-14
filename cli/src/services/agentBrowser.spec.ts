@@ -470,6 +470,33 @@ describe('the agent browser service', () => {
     expect(core.agents.sync).not.toHaveBeenCalled()
   })
 
+  // The frame's screen is read from the state file: one that cannot be read must not stop the frame, which goes out
+  // without it, and the Desktop draws the default.
+  it('a state file that cannot be read publishes the browser without its screen', async () => {
+    const rejections: unknown[] = []
+    const rejected = (reason: unknown) => { rejections.push(reason) }
+    process.on('unhandledRejection', rejected)
+    try {
+      // Podman's event stream, which the case writes: a1's container exited.
+      const podman = createPodman({ resolve: async () => fake.path, platform: 'linux' })
+      const events = new PassThrough()
+      vi.spyOn(podman, 'spawn').mockImplementation(() => Object.assign(new EventEmitter(), { stdout: events, stderr: null, kill: vi.fn() }) as unknown as ChildProcess)
+      const { port } = start(fakeCore({ dataDir }), { podman })
+      port.running(session('a1'))
+      await ready(port, 'a1')
+      writeFileSync(join(dataDir, 'agent-browser.json'), '{ not json')
+      const labels = { 'harness.agent': 'a1', 'harness.daemon': daemonIdOf(dataDir) }
+      fake.reply('ps -a --filter label=harness.agent=a1', { stdout: JSON.stringify([{ Names: ['harness-browser-a1'], Image: 'x', State: 'exited', ExitCode: 1, Labels: labels }]) })
+      events.write(`${JSON.stringify({ Status: 'died', Type: 'container', Attributes: labels })}\n`)
+      await eventually(() => expect(port.published('a1')).toEqual({ state: 'failed', error: 'state_unreadable', platform: 'linux' }))
+      // Every chain of promises not waiting on a call has run.
+      await new Promise(done => setImmediate(done))
+      expect(rejections).toEqual([])
+    } finally {
+      process.off('unhandledRejection', rejected)
+    }
+  })
+
   it('setup refuses a non-local asker', async () => {
     const count = vi.fn()
     const { requests } = start(fakeCore({ dataDir, count }))
@@ -2294,27 +2321,6 @@ describe('the agent\'s command and Podman\'s measure', () => {
     for (let n = 0; n < 2; n++) expect(await s.run()).toEqual({ error: 'NOT_READY', state })
     expect(asked()).toEqual(before)
     expect(log.mock.calls.flat().join('\n')).not.toContain('retry by agent')
-  })
-
-  // The frame's screen is read from the state file: one that cannot be read must not stop the frame, which goes out
-  // without it, and the Desktop draws the default.
-  it('a state file that cannot be read publishes the browser without its screen', async () => {
-    const rejections: unknown[] = []
-    const rejected = (reason: unknown) => { rejections.push(reason) }
-    process.on('unhandledRejection', rejected)
-    try {
-      const s = alone({ platform: 'linux' })
-      const exit = exits(s)
-      await s.run()
-      await ready(s.port, 'a1')
-      writeFileSync(join(dataDir, 'agent-browser.json'), '{ not json')
-      exit(1)
-      await eventually(() => expect(s.port.published('a1')).toEqual({ state: 'failed', error: 'state_unreadable', platform: 'linux' }))
-      await settled()
-      expect(rejections).toEqual([])
-    } finally {
-      process.off('unhandledRejection', rejected)
-    }
   })
 
   // Decision 10: an image builds at most once per its person's Start or Retry. Stopped by the agent, the failure was off,
