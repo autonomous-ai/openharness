@@ -8,7 +8,7 @@ import 'package:harness/app_shell.dart';
 import 'package:harness/measurement/product_measurement.dart';
 import 'package:harness/state/app_state.dart';
 
-import 'swarm_state_test.dart' show createApp;
+import 'swarm_state_test.dart' show MemoryStore, createApp;
 
 /// Counts the batches asked for; [gate] holds each one open until completed.
 class _Flushes extends ProductMeasurement {
@@ -21,6 +21,12 @@ class _Flushes extends ProductMeasurement {
     flushes++;
     return gate?.future ?? Future<void>.value();
   }
+}
+
+/// A disk that never finishes a write.
+class _StuckDisk extends MemoryStore {
+  @override
+  Future<void> write(String key, String value) => Completer<void>().future;
 }
 
 void main() {
@@ -39,9 +45,10 @@ void main() {
 
   Future<(AppNotifier, WidgetsBindingObserver)> pumpShell(
     WidgetTester tester,
-    _Flushes measurement,
-  ) async {
-    final app = createApp(productMeasurement: measurement)
+    _Flushes measurement, {
+    MemoryStore? store,
+  }) async {
+    final app = createApp(productMeasurement: measurement, store: store)
       ..status = AppStatus.authenticated;
     await tester.pumpWidget(
       ProviderScope(
@@ -70,19 +77,30 @@ void main() {
     await tearDownShell(tester, app);
   });
 
-  testWidgets('a batch that hangs holds the quit no longer than 1 second', (
-    tester,
-  ) async {
-    final measurement = _Flushes()..gate = Completer<void>();
-    final (app, observer) = await pumpShell(tester, measurement);
-    final flushesBefore = measurement.flushes;
-    AppExitResponse? result;
-    unawaited(observer.didRequestAppExit().then((r) => result = r));
-    await tester.pump();
-    expect(measurement.flushes - flushesBefore, 1);
-    expect(result, isNull, reason: 'the batch is still going');
-    await tester.pump(const Duration(seconds: 1));
-    expect(result, AppExitResponse.exit);
-    await tearDownShell(tester, app);
-  });
+  testWidgets(
+    'a batch and a layout save that hang hold the quit no longer than 1 second',
+    (tester) async {
+      final measurement = _Flushes()..gate = Completer<void>();
+      final (app, observer) = await pumpShell(
+        tester,
+        measurement,
+        store: _StuckDisk(),
+      );
+      app.renameSwarm(app.activeSwarmId, 'Plan');
+      var saved = false;
+      unawaited(app.flushPaneLayout().then((_) => saved = true));
+      final flushesBefore = measurement.flushes;
+      AppExitResponse? result;
+      unawaited(observer.didRequestAppExit().then((r) => result = r));
+      await tester.pump();
+      expect(measurement.flushes - flushesBefore, 1);
+      expect(result, isNull, reason: 'the batch is still going');
+      await tester.pump(const Duration(milliseconds: 999));
+      expect(result, isNull);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(result, AppExitResponse.exit);
+      expect(saved, isFalse, reason: 'the layout save still hangs');
+      await tearDownShell(tester, app);
+    },
+  );
 }
