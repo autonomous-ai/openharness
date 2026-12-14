@@ -5,7 +5,8 @@
 // the same order. And what a row shows (#5292): each pane's engine mark where
 // the ring was, and its state word in the activity colour as the state moves.
 // And an agent's Browser in List (#5308): right of its agent, as wide as its
-// screen's shape, and where it was after a row switch.
+// screen's shape, and where it was after a row switch; its divider dragged,
+// stepped by key and reset.
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
@@ -577,6 +578,80 @@ void main() {
       _shows(tester, app, p[1]);
       await click(p[0]);
       expect((tester.getRect(_frame(p[0])), tester.getRect(tile)), shown);
+
+      // 7. Back on the browser's own 1080x1920 screen, its divider: hovered,
+      // it says what it does.
+      await _browserFrame(app, 'a0');
+      await tester.pump();
+      final portrait = tester.getRect(tile).width;
+      final divider = find.byKey(ValueKey('pane-list-divider:${p[0].id}'));
+      // The mouse the clicks above brought in, moved over it.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.moveTo(tester.getCenter(divider));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.text('Drag to resize panes · Double-click to reset'),
+        findsOneWidget,
+      );
+      await mouse.moveTo(tester.getCenter(_column));
+      await tester.pump(const Duration(seconds: 1));
+
+      // 8. Dragged 120 to the left, the Browser is 120 wider.
+      final drag = await tester.startGesture(
+        tester.getCenter(divider),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      for (var i = 0; i < 6; i++) {
+        await drag.moveBy(const Offset(-20, 0));
+        await tester.pump();
+      }
+      await drag.up();
+      await tester.pump();
+      final dragged = tester.getRect(tile).width;
+      expect(dragged, moreOrLessEquals(portrait + 120, epsilon: 1));
+      final stored = app.paneListWidths.of('m', 'a0');
+      expect(stored, isNotNull);
+
+      // 9. a1's row and back: the dragged width stays.
+      await click(p[1]);
+      await click(p[0]);
+      expect(tester.getRect(tile).width, dragged);
+
+      // 10. Focused, as Tab reaches it, → moves the cut 2% to the right and
+      // keeps it.
+      tester
+          .widget<Focus>(
+            find.descendant(
+              of: divider,
+              matching: find.byWidgetPredicate(
+                (w) => w is Focus && w.focusNode?.debugLabel == 'Resize panes',
+              ),
+            ),
+          )
+          .focusNode!
+          .requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(
+        tester.getRect(tile).width,
+        moreOrLessEquals(dragged - .02 * (side + kPaneGap)),
+      );
+      expect(app.paneListWidths.of('m', 'a0'), moreOrLessEquals(stored! - .02));
+
+      // 11. A double-click: the screen's shape again, and nothing kept.
+      await tester.tap(divider, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(divider, kind: PointerDeviceKind.mouse);
+      await settle();
+      expect(tester.getRect(tile).width, moreOrLessEquals(portrait));
+      expect(
+        area().width,
+        moreOrLessEquals(area().height * 1080 / 1920, epsilon: 1),
+      );
+      expect(app.paneListWidths.of('m', 'a0'), isNull);
 
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

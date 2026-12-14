@@ -4,12 +4,14 @@
 import 'dart:convert';
 import 'dart:io' show Platform;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_list.dart';
+import 'package:harness/state/pane_list_widths.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_binary.dart';
@@ -21,7 +23,7 @@ import 'package:xterm/xterm.dart';
 
 import 'keymap_host_test.dart' show key;
 import 'swarm_screen_test.dart' show terminal;
-import 'swarm_state_test.dart' show createApp;
+import 'swarm_state_test.dart' show MemoryStore, createApp;
 
 Finder _keyed(String prefix, {bool offstage = false}) => find.byWidgetPredicate(
   (w) =>
@@ -73,8 +75,8 @@ TerminalSession _sizedSession(String id, List<String> resizes) =>
 
 /// A tab of [count] harnesses `a0`… in the grid, their resizes written into
 /// [resizes].
-AppNotifier _sizedApp(int count, List<String> resizes) {
-  final app = createApp();
+AppNotifier _sizedApp(int count, List<String> resizes, {MemoryStore? store}) {
+  final app = createApp(store: store);
   app.machineStates['m']!.nodeOnline = true;
   for (var i = 0; i < count; i++) {
     app.adoptSessionForTest(_sizedSession('a$i', resizes));
@@ -83,8 +85,22 @@ AppNotifier _sizedApp(int count, List<String> resizes) {
 }
 
 /// The same tab in List.
-AppNotifier _sizedListApp(int count, List<String> resizes) =>
-    _sizedApp(count, resizes)..setPreset(count, PanePreset.list);
+AppNotifier _sizedListApp(
+  int count,
+  List<String> resizes, {
+  MemoryStore? store,
+}) =>
+    _sizedApp(count, resizes, store: store)..setPreset(count, PanePreset.list);
+
+/// A store that counts the List widths written to it.
+class _CountingStore extends MemoryStore {
+  int widthWrites = 0;
+  @override
+  Future<void> write(String key, String value) {
+    if (key == PaneListWidths.storageKey) widthWrites++;
+    return super.write(key, value);
+  }
+}
 
 /// The agents of [resizes] whose id starts with [prefix].
 List<String> _resized(List<String> resizes, String prefix) => [
@@ -153,7 +169,10 @@ Future<void> _mount(
   await tester.pumpWidget(
     MaterialApp(
       theme: grid.buildAppTheme(brightness: Brightness.dark),
-      home: PaneGrid(notifier: app, swarmMode: true, soloFocused: solo),
+      // On a sheet, as the workspace draws it: a Finder's controls ink it.
+      home: Material(
+        child: PaneGrid(notifier: app, swarmMode: true, soloFocused: solo),
+      ),
     ),
   );
   await tester.pump();
@@ -187,6 +206,7 @@ Future<void> _browserFrame(
   AppNotifier app,
   String agentId, {
   ({int width, int height})? screen,
+  String? viewerUrl,
 }) => app.handleEventForTest('m', {
   'type': 'agent_synced',
   'payload': {
@@ -195,6 +215,7 @@ Future<void> _browserFrame(
       'name': 'Agent $agentId',
       'engine': 'codex',
       'status': 'active',
+      'viewerUrl': ?viewerUrl,
       'terminal': {
         'available': true,
         'runtimes': [
@@ -211,15 +232,21 @@ Future<void> _browserFrame(
 });
 
 /// [owner]'s Browser opened beside it, as its header's button opens it, and
-/// its browser starting on [screen].
+/// its browser starting on [screen]; its harness's viewer at [viewerUrl].
 Future<TerminalPane> _openBrowser(
   WidgetTester tester,
   AppNotifier app,
   TerminalPane owner, {
   ({int width, int height})? screen,
+  String? viewerUrl,
 }) async {
   await app.toggleBrowserPane('m', owner.agentId!);
-  await _browserFrame(app, owner.agentId!, screen: screen);
+  await _browserFrame(
+    app,
+    owner.agentId!,
+    screen: screen,
+    viewerUrl: viewerUrl,
+  );
   await _settle(tester);
   return app.panes.singleWhere(
     (pane) => pane.isBrowser && pane.viewsAgent('m', owner.agentId!),
@@ -249,6 +276,35 @@ const _wide = Size(2400, 1400);
 
 const _portrait = (width: 1080, height: 1920);
 const _landscape = (width: 1920, height: 1080);
+
+/// The List's divider, beside the shown group's viewers.
+final _divider = _keyed('pane-list-divider:');
+
+/// A mouse pressed on the List's divider.
+Future<TestGesture> _pressDivider(WidgetTester tester) async {
+  final gesture = await tester.startGesture(
+    tester.getCenter(_divider),
+    kind: PointerDeviceKind.mouse,
+  );
+  await tester.pump();
+  return gesture;
+}
+
+/// The List's divider dragged by [dx] and let go.
+Future<void> _dragDivider(WidgetTester tester, double dx) async {
+  final gesture = await _pressDivider(tester);
+  await gesture.moveBy(Offset(dx, 0));
+  await _settle(tester);
+  await gesture.up();
+  await _settle(tester);
+}
+
+/// [agent]'s viewers' block as drawn, as a fraction of the right side.
+double _block(WidgetTester tester, TerminalPane agent) {
+  final right = _right(tester);
+  return (right.width - tester.getRect(_frame(agent)).width) /
+      (right.width + kPaneGap);
+}
 
 void _expectRect(Rect actual, Rect expected) {
   expect(actual.left, moreOrLessEquals(expected.left));
@@ -746,6 +802,224 @@ void main() {
     );
     await _unmount(tester, app);
   }, skip: _windows != null);
+
+  testWidgets(
+    'List draws its divider only beside a shown group that can resize',
+    (tester) async {
+      final app = _listApp(3);
+      final (owner, other) = (app.panes[0], app.panes[1]);
+      // Other's only viewer is a Finder showing its files: as wide as they
+      // are, so nothing to drag.
+      final finder = TerminalPane(
+        id: 100,
+        machineId: 'm',
+        kind: PaneKind.finder,
+        finderRoot: '/work/repo',
+        ownerAgentId: other.agentId,
+      );
+      app.panes.add(finder);
+      app.focusPane(owner.id);
+      await _mount(tester, app, size: _wide);
+      expect(_divider, findsNothing, reason: 'a row with no viewers');
+
+      final browser = await _openBrowser(tester, app, owner);
+      expect(
+        find.byKey(ValueKey('pane-list-divider:${owner.id}')),
+        findsOneWidget,
+      );
+      // On the agent's side of the Browser's edge, never over its webview.
+      final divider = tester.getRect(_divider);
+      final tile = tester.getRect(_frame(browser));
+      expect(divider.right, moreOrLessEquals(tile.left));
+      expect(
+        divider.left,
+        lessThanOrEqualTo(tester.getRect(_frame(owner)).right),
+      );
+      expect(divider.width, greaterThanOrEqualTo(kPaneGap));
+      expect(divider.height, moreOrLessEquals(tile.height));
+      expect(_keyed('resize:'), findsNothing);
+
+      app.toggleZoomPane();
+      await _settle(tester);
+      expect(_divider, findsNothing, reason: 'zoomed');
+      app.toggleZoomPane();
+      await _settle(tester);
+      expect(_divider, findsOneWidget);
+
+      app.focusPane(other.id);
+      await _settle(tester);
+      expect(_frame(finder), findsOneWidget);
+      expect(finder.fixedWidth, isNotNull);
+      expect(_divider, findsNothing, reason: 'a pinned Finder');
+
+      app.focusPane(owner.id);
+      await _mount(tester, app, size: _wide, solo: true);
+      expect(_frame(owner), findsOneWidget);
+      expect(_divider, findsNothing, reason: 'solo');
+      expect(tester.takeException(), isNull);
+      await _unmount(tester, app);
+    },
+    skip: _windows != null,
+  );
+
+  testWidgets(
+    'a drag reflows the agent live and writes the width once, at its end',
+    (tester) async {
+      final store = _CountingStore();
+      final resizes = <String>[];
+      final app = _sizedListApp(3, resizes, store: store);
+      final owner = app.panes[0];
+      app.focusPane(owner.id);
+      await _mount(tester, app, size: _wide);
+      await _openBrowser(tester, app, owner);
+      await _settle(tester);
+
+      final gesture = await _pressDivider(tester);
+      var width = tester.getRect(_frame(owner)).width;
+      var cols = owner.session!.cols;
+      for (var i = 0; i < 10; i++) {
+        resizes.clear();
+        await gesture.moveBy(const Offset(-20, 0));
+        await _settle(tester);
+        final now = tester.getRect(_frame(owner)).width;
+        expect(now, moreOrLessEquals(width - 20), reason: 'step $i');
+        expect(_resized(resizes, 'a0'), isNotEmpty, reason: 'step $i');
+        expect(owner.session!.cols, lessThan(cols), reason: 'step $i');
+        (width, cols) = (now, owner.session!.cols);
+      }
+      expect(store.widthWrites, 0);
+      expect(app.paneListWidths.of('m', 'a0'), isNull);
+
+      await gesture.up();
+      await _settle(tester);
+      expect(store.widthWrites, 1);
+      expect(
+        app.paneListWidths.of('m', 'a0'),
+        moreOrLessEquals(_block(tester, owner)),
+      );
+      expect(tester.getRect(_frame(owner)).width, moreOrLessEquals(width));
+      await _unmount(tester, app);
+    },
+    skip: _windows != null,
+  );
+
+  testWidgets('a drag stops at both minimums', (tester) async {
+    final resizes = <String>[];
+    final app = _sizedListApp(3, resizes);
+    final owner = app.panes[0];
+    app.focusPane(owner.id);
+    await _mount(tester, app, size: _wide);
+    // Beside the Browser, the harness's viewer: a viewer with no width of
+    // its own, as a Finder with a file open is.
+    final browser = await _openBrowser(
+      tester,
+      app,
+      owner,
+      viewerUrl: 'http://fixture.invalid/viewer',
+    );
+    final viewer = app.panes.singleWhere((pane) => pane.isWeb);
+    double width(TerminalPane pane) => tester.getRect(_frame(pane)).width;
+    final shape = width(browser);
+    final rest = width(viewer);
+
+    // A little to the right: the other viewer gives way first.
+    await _dragDivider(tester, 100);
+    expect(width(browser), moreOrLessEquals(shape));
+    expect(width(viewer), moreOrLessEquals(rest - 100));
+
+    // Far left: the agent keeps its 40 columns.
+    await _dragDivider(tester, -3000);
+    expect(owner.session!.cols, 40);
+    final minimum = width(owner);
+    expect(width(browser), moreOrLessEquals(shape));
+
+    // Far right: each viewer at that minimum, the Browser last.
+    await _dragDivider(tester, 3000);
+    expect(width(viewer), moreOrLessEquals(minimum));
+    expect(width(browser), moreOrLessEquals(minimum));
+    expect(tester.getRect(_frame(viewer)).right, _right(tester).right);
+    expect(tester.takeException(), isNull);
+    await _unmount(tester, app);
+  }, skip: _windows != null);
+
+  testWidgets(
+    'Escape, a drag back to where it began, and a row switch mid-drag write '
+    'nothing',
+    (tester) async {
+      final store = _CountingStore();
+      final resizes = <String>[];
+      final app = _sizedListApp(3, resizes, store: store);
+      final (first, second) = (app.panes[0], app.panes[1]);
+      app.focusPane(first.id);
+      await _mount(tester, app, size: _wide);
+      await _openBrowser(tester, app, first);
+      final secondBrowser = await _openBrowser(tester, app, second);
+      app.focusPane(first.id);
+      await _settle(tester);
+      double width() => tester.getRect(_frame(first)).width;
+      final drawn = width();
+      // Hidden, it waits at the size it is shown at.
+      final secondTile = tester.getSize(_frame(secondBrowser, offstage: true));
+
+      // Escape mid-drag: back to the width drawn before.
+      var gesture = await _pressDivider(tester);
+      await gesture.moveBy(const Offset(-100, 0));
+      await _settle(tester);
+      expect(width(), moreOrLessEquals(drawn - 100));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+      expect(width(), moreOrLessEquals(drawn));
+      await gesture.moveBy(const Offset(-50, 0));
+      await gesture.up();
+      await _settle(tester);
+      expect(width(), moreOrLessEquals(drawn));
+
+      // Out and back to where it began.
+      gesture = await _pressDivider(tester);
+      await gesture.moveBy(const Offset(-100, 0));
+      await _settle(tester);
+      await gesture.moveBy(const Offset(100, 0));
+      await _settle(tester);
+      await gesture.up();
+      await _settle(tester);
+      expect(width(), moreOrLessEquals(drawn));
+
+      // Another row shown before the release.
+      gesture = await _pressDivider(tester);
+      await gesture.moveBy(const Offset(-100, 0));
+      await _settle(tester);
+      app.focusPane(second.id);
+      await _settle(tester);
+      await gesture.up();
+      await _settle(tester);
+      expect(tester.getSize(_frame(secondBrowser)), secondTile);
+      app.focusPane(first.id);
+      await _settle(tester);
+      expect(width(), moreOrLessEquals(drawn));
+      expect(app.paneListWidths.of('m', 'a0'), isNull);
+      expect(app.paneListWidths.of('m', 'a1'), isNull);
+      expect(store.widthWrites, 0);
+
+      // A stored width a smaller window clamps: out and back keeps it.
+      app.paneListWidths.set('m', 'a0', .95);
+      tester.view.physicalSize = const Size(2400, 1000);
+      await _settle(tester);
+      expect(first.session!.cols, 40);
+      store.widthWrites = 0;
+      gesture = await _pressDivider(tester);
+      await gesture.moveBy(const Offset(100, 0));
+      await _settle(tester);
+      await gesture.moveBy(const Offset(-100, 0));
+      await _settle(tester);
+      await gesture.up();
+      await _settle(tester);
+      expect(store.widthWrites, 0);
+      expect(app.paneListWidths.of('m', 'a0'), .95);
+      expect(tester.takeException(), isNull);
+      await _unmount(tester, app);
+    },
+    skip: _windows != null,
+  );
 
   testWidgets(
     'one row draws its pane full; zoom draws the zoomed pane full; both come back to List',
