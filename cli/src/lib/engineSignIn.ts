@@ -55,9 +55,10 @@ const OPERATION_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 export type SignInEngine = 'claude' | 'codex'
 
 /** The page `claude auth login` prints for a browser elsewhere: the one whose end is Claude's code page. It ends at the
- *  first character that is not printable ASCII, so a terminal colour code printed after it is not part of it (#5366). */
+ *  first character that is not printable ASCII, and is read only once that character has come: the output is read
+ *  chunk by chunk, and a chunk can end inside the page (#5385). */
 export function claudeSignInPageOf(output: string): string | null {
-  return /visit:\s*(https:\/\/[\x21-\x7e]+)/i.exec(output)?.[1] ?? null
+  return /visit:\s*(https:\/\/[\x21-\x7e]+)(?=[^\x21-\x7e])/i.exec(output)?.[1] ?? null
 }
 
 /** Each engine's own sign-in hosts. Claude: Anthropic's; Claude Code 2.1.346 prints claude.com's page for a subscription
