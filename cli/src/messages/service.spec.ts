@@ -1337,6 +1337,29 @@ describe('asking other machines what became of this machine\'s messages', () => 
     expect(await status()).toMatchObject({ state: 'queued', reason: 'a dialog is open in its pane' })
   })
 
+  it('reads at most 200 messages\' recipients of statuses in one answer, a hand-over\'s or an ask\'s', async () => {
+    vi.useFakeTimers()
+    // m2 answers with 200 × LIMITS.recipients statuses queued, the reason changing each time, then one delivered.
+    const most = 200 * LIMITS.recipients
+    const flood = (messageId: string) => [...Array.from({ length: most }, (_, i) => ({ messageId, agentId: 'phone', state: 'queued', reason: `r${i}` })),
+      { messageId, agentId: 'phone', state: 'delivered', via: 'prompt' }]
+    const asked: string[][] = []
+    const t = setup({ rpc: async (_target, payload) => {
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
+      if (payload.action === 'deliver') return { statuses: flood((payload.message as { id: string }).id) }
+      if (payload.action !== 'status') return {}
+      asked.push(payload.ids as string[])
+      return { statuses: (payload.ids as string[]).flatMap(flood) }
+    } })
+    t.service.start()
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    const status = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses[0]
+    expect(await status()).toMatchObject({ state: 'queued', reason: `r${most - 1}` })
+    await idle(t, TICK_MS)
+    expect(asked).toEqual([[id]])
+    expect(await status()).toMatchObject({ state: 'queued', reason: `r${most - 1}` })
+  })
+
   it('ends its recipients a receiver no longer holds, and only those still waiting', async () => {
     vi.useFakeTimers()
     const asks: Array<Record<string, unknown>> = []
