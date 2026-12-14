@@ -26,6 +26,7 @@ import { knownCode } from '../lib/knownLine.js'
 import type { KeysCode } from './keys.js'
 import type { ReplyRefusal } from './replyLocal.js'
 import type { TellRefusal } from './tell.js'
+import { SHARED_TAB_LINES } from './sharedTabLines.js'
 import { messagesRpc, openMessagesLine, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { PTY_HOST_PANE } from '../lib/ptyHost/instance.js'
 import { refusedFlag } from '../config/localPath.js'
@@ -362,13 +363,13 @@ const REPLY_CODES: Record<ReplyRefusal['code'], true> = { REPLY_OFF: true, NOT_R
 
 /**
  * The codes `--json` passes on to the agent as its `error`: the ones the messages code and its process name (a spec
- * holds each code named by a helper or a `code:` field to this list), the typed unions' (held by their type), the
- * core's when the service is away, and the relay's select refusals. A refusal can carry a code-shaped word a backend
- * sent (a shared tab's keeps any code that has a code's shape), which is still its words: any code not listed is
- * FAILED (#5366).
+ * holds each code named by a helper or a `code:` field to this list), the typed unions' and the shared tabs' lines'
+ * (held by their type), the core's when the service is away, and the relay's select refusals. A refusal can carry a
+ * code-shaped word a backend sent (a shared tab's keeps any code that has a code's shape), which is still its words:
+ * any code not listed is FAILED (#5366).
  */
 export const PANE_COMMAND_CODES: ReadonlySet<string> = new Set([
-  ...Object.keys(KEYS_CODES), ...Object.keys(TELL_CODES), ...Object.keys(REPLY_CODES),
+  ...Object.keys(KEYS_CODES), ...Object.keys(TELL_CODES), ...Object.keys(REPLY_CODES), ...Object.keys(SHARED_TAB_LINES),
   'ACCOUNT_UNAVAILABLE', 'AGENT_CHANGED', 'AGENT_NOT_FOUND', 'ALREADY_MEMBER', 'AMBIGUOUS_RECIPIENT', 'BACKEND_REFUSED',
   'BACKEND_UNAVAILABLE', 'BAD_KEY', 'CANCELLED', 'CHANGED', 'DAEMON_UNREACHABLE', 'DIRECTORY_UNAVAILABLE', 'DISCONNECTED',
   'DISK_FULL', 'EXPIRED', 'FILE_BUDGET', 'FILE_CHUNK', 'FILE_CORRUPT', 'FILE_EXPIRED', 'FILE_INCOMPLETE', 'FILE_LOST',

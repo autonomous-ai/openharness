@@ -7,7 +7,7 @@ import type { KnownLines } from '../lib/knownLine.js'
  * say today (backend/src/routes/agentMessages.ts), and any other code is told in one general line.
  */
 export type SharedTabCode = 'FORBIDDEN' | 'STALE_ROSTER' | 'ROSTER_TOO_LARGE' | 'SELF_INVITE' | 'TAB_FULL' | 'ALREADY_MEMBER'
-  | 'NOT_FOUND' | 'EXPIRED' | 'INVALID_TAB' | 'BACKEND_REFUSED'
+  | 'NOT_FOUND' | 'EXPIRED' | 'INVALID_TAB' | 'BACKEND_REFUSED' | 'BACKEND_UNAVAILABLE' | 'NOT_SIGNED_IN'
 
 export const SHARED_TAB_LINES: KnownLines<SharedTabCode> = {
   FORBIDDEN: 'Only the tab\'s owner, from the computer that shares it, can do that.',
@@ -22,7 +22,15 @@ export const SHARED_TAB_LINES: KnownLines<SharedTabCode> = {
   // routes say "Choose a shared tab." for the same code.
   INVALID_TAB: 'Choose a tab on your desk.',
   BACKEND_REFUSED: 'Harness refused it. Try again in a moment.',
+  // No answer: the backend's own, an answer with no code, or the gateway's for a call that got none (NO_ANSWER_CODES).
+  BACKEND_UNAVAILABLE: 'Harness could not reach the backend. Try again in a moment.',
+  // The gateway's (gateway/accountHttp.ts), when the account signed out: no wait changes it.
+  NOT_SIGNED_IN: 'Not signed in. Sign in again with harness login.',
 }
+
+/** The gateway's own codes for a call the backend never answered (gateway/accountHttp.ts): the sign-in not renewed, no
+ *  connection, no answer in time. Each told as no answer, never as a refusal Harness gave (#5366). */
+export const NO_ANSWER_CODES: ReadonlySet<string> = new Set(['BACKEND_UNREACHABLE', 'BACKEND_TIMEOUT', 'AUTH_UNAVAILABLE'])
 
 /** A move's refusals mean something else than the same codes elsewhere: told in words of their own, as the backend's
  *  move route tells them. */

@@ -48,7 +48,7 @@ import type { QueuedRequest, RequestStore } from './requestStore.js'
 import { cleanName, encodeRoster, fitsRoster, keyChangeBytes, parseRoster, ROSTER_LIMITS, verifyRoster, type KeyChange, type Roster, type RosterHarness, type SignedRoster } from './roster.js'
 import type { ConsentStore } from './consentStore.js'
 import type { RosterStore } from './rosterStore.js'
-import { MOVE_LINES, SHARED_TAB_LINES, type SharedTabCode } from './sharedTabLines.js'
+import { MOVE_LINES, NO_ANSWER_CODES, SHARED_TAB_LINES, type SharedTabCode } from './sharedTabLines.js'
 import { composeCut, harnessRef, judge, peerKey, PUB, record, same, sameRoster, sharedTabIdOf, shareOf, signedOf, UNNAMED, wireHarness, type ShareView } from './sharedTabsRoster.js'
 import { fitsRequest, REQUEST_ID_LENGTH, type TabContext } from './tabDelivery.js'
 
@@ -158,14 +158,15 @@ const unsupported = () => new MessageError('SHARED_TABS_UNSUPPORTED', 'Shared ta
  *  Said as BACKEND_UNAVAILABLE, "try again in a moment" never came true until that backend was updated. */
 const missing = (reply: Reply): boolean => reply.status === 404 && typeof record(reply.body.error)?.code !== 'string'
 /** What a route answered, or the refusal it gave, told by its code in [lines]: the backend's message is another
- *  program's words, never shown (#5366). A code the table does not hold keeps its code when it is one, and is told in
+ *  program's words, never shown (#5366). No code, or the gateway's for no answer (its calls go through
+ *  gateway/accountHttp.ts), is no answer. A code the table does not hold keeps its code when it is one, and is told in
  *  the general line. */
 const dataOf = (reply: Reply, lines: KnownLines<SharedTabCode> = SHARED_TAB_LINES): Wire => {
   const data = record(reply.body.data)
   if (reply.status === 200 && reply.body.success === true && data) return data
   if (missing(reply)) throw unsupported()
   const code = record(reply.body.error)?.code
-  if (typeof code !== 'string') throw new MessageError('BACKEND_UNAVAILABLE', 'Harness could not reach the backend. Try again in a moment.')
+  if (typeof code !== 'string' || NO_ANSWER_CODES.has(code)) throw new MessageError('BACKEND_UNAVAILABLE', lineOf(lines, 'BACKEND_UNAVAILABLE'))
   throw Object.hasOwn(lines, code) ? new MessageError(code, lineOf(lines, code as SharedTabCode))
     : new MessageError(codeOf(code, 'BACKEND_REFUSED'), lineOf(lines, 'BACKEND_REFUSED'))
 }
