@@ -14,6 +14,8 @@ const CLI_ROOT = fileURLToPath(new URL('..', import.meta.url))
 // The computer's name is macOS's to give, which a test cannot set: the bundle names it with a fake.
 const cli = useBundledCli({ stubs: { 'lib/computerName.ts': fileURLToPath(new URL('./__fixtures__/computerNameFake.ts', import.meta.url)) } })
 const FP = /^[0-9A-F]{4}(·[0-9A-F]{4}){3}$/
+/** Another program's words: long, with markup and a stack line. None of it may reach a person (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
 const dirs: string[] = []
 const servers: Server[] = []
 
@@ -670,8 +672,48 @@ describe('harness login --json', () => {
     const result = await runAsync(root, ['login', '--json'], 'http://127.0.0.1:1')
     expect(result.status).toBe(1)
     const lines = result.stdout.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
-    expect(lines).toEqual([{ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: expect.any(String) }])
+    expect(lines).toEqual([{ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: 'Could not reach Harness. Check the connection and try again.' }])
   })
+
+  it('every refusal under --json is a fixed line, never the backend\'s or SSO\'s words (#5366)', async () => {
+    const signedIn = { token: 'tok_new', refreshToken: 'refresh_new', expiresIn: 3600, autonomousEnv: 'prod' }
+    const rows: Array<{ where: string; seeded?: boolean; fake: Parameters<typeof fakeBackend>[0]; landing?: string; result: Record<string, unknown> }> = [
+      { where: 'already signed in', seeded: true, fake: { resolveComputer: () => new Refusal(503, 'UNAVAILABLE', OUTSIDE) },
+        result: { code: 'BACKEND_ERROR', message: 'Harness answered 503. Try again shortly.' } },
+      { where: 'authorize', fake: { authorizeNative: () => new Refusal(502, 'SSO_FAILED', OUTSIDE) },
+        result: { code: 'BACKEND_ERROR', message: 'Harness answered 502. Try again shortly.' } },
+      { where: 'callback', fake: {}, landing: `?error=${encodeURIComponent(OUTSIDE)}`,
+        result: { code: 'CALLBACK_ERROR', message: 'Sign-in failed in the browser. Try again.' } },
+      { where: 'exchange', fake: { exchange: () => new Refusal(502, 'SSO_FAILED', OUTSIDE) }, landing: '?code=code_123&state=state_456',
+        result: { code: 'EXCHANGE_FAILED', message: 'Harness answered 502. Try again shortly.' } },
+      { where: 'machine', fake: { exchange: () => signedIn, resolveComputer: () => new Refusal(503, 'UNAVAILABLE', OUTSIDE) }, landing: '?code=code_123&state=state_456',
+        result: { code: 'BACKEND_ERROR', message: 'Harness answered 503. Try again shortly.' } },
+    ]
+    for (const row of rows) {
+      const root = tempRoot()
+      if (row.seeded) seedSession(root)
+      let redirectUri = ''
+      const { base } = await fakeBackend({
+        authorizeNative: (body) => { redirectUri = body.redirectUri; return { authorizeUrl: 'https://sso.example.test/authorize?tx=abc', tx: 'tx_abc' } },
+        ...row.fake,
+      })
+      const login = jsonChild(root, base, ['login', '--json'])
+      let stderr = ''
+      login.child.stderr.on('data', (c: Buffer) => { stderr += c.toString() })
+      const lines: Record<string, unknown>[] = []
+      if (row.landing) {
+        lines.push(await login.next())
+        expect(lines[0], row.where).toMatchObject({ type: 'authorize_url' })
+        await fetch(`${redirectUri}${row.landing}`)
+      }
+      const result = await login.next()
+      expect(result, row.where).toEqual({ type: 'result', status: 'error', ...row.result })
+      expect(await login.exit, row.where).toBe(1)
+      lines.push(result, ...await login.rest())
+      expect(JSON.stringify(lines), row.where).not.toContain('OUTSIDE-WORDS-5366')
+      expect(stderr, row.where).not.toContain('OUTSIDE-WORDS-5366')
+    }
+  }, 60_000)
 
   it('names the account the person chose and the surface that asked, and nothing it was not told', async () => {
     // `--google` / `--apple` are what the app's two buttons and the terminal picker send; a client
@@ -813,6 +855,16 @@ describe('harness login --json', () => {
 })
 
 describe('harness login (human)', () => {
+  it('without --json, a refusal is one line on stderr, never the backend\'s words (#5366)', async () => {
+    const root = tempRoot()
+    const { base } = await fakeBackend({ authorizeNative: () => new Refusal(502, 'SSO_FAILED', OUTSIDE) })
+    const result = await runAsync(root, ['login'], base)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('✗ Harness answered 502. Try again shortly.')
+    expect(result.stderr).not.toContain('Failed to start adapter')
+    expect(result.stdout + result.stderr).not.toContain('OUTSIDE-WORDS-5366')
+  })
+
   it('already signed in: names this machine and its key code, then the start hint', async () => {
     const root = tempRoot()
     seedSession(root)
