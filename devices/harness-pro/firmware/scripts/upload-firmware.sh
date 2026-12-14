@@ -5,6 +5,10 @@
 #   scripts/upload-firmware.sh [--board pro|max] --check-only BIN   image checks only; exit 0 ok / 1 refused
 #   scripts/upload-firmware.sh [--board pro|max] --dry-run          next version + build + checks; PRINT the gcloud commands
 #   scripts/upload-firmware.sh [--board pro|max]                    the same, then upload for real
+#   scripts/upload-firmware.sh [--board pro|max] --repoint X.Y.Z [--dry-run] [--sha256 HEX]
+#     for a bad release: point the board's manifest entry back at its own image X.Y.Z, published earlier, checked and
+#     read back (devices/firmware-release/repoint.py, the dial's tool's too). It stops more boards from taking the bad
+#     version; one already on it stays. The next release then takes the version above the highest image in bin/.
 #   --no-build, with --dry-run or the upload: skip the build and publish build-release/'s image as it is, once it
 #     passes the checks and its app version is the next one (#5051). Every build embeds its build time (IDF's default
 #     CONFIG_APP_COMPILE_TIME_DATE), so after a lost manifest race only the image already uploaded matches the bucket's.
@@ -13,7 +17,7 @@
 # (data["harness-pro"] or data["harness-max"]); every other key, the round dial's included, is never touched.
 set -euo pipefail
 
-USAGE="usage: $0 [--board pro|max] [--no-build] [--dry-run | --check-only BIN]"
+USAGE="usage: $0 [--board pro|max] [--no-build] [--dry-run | --check-only BIN] | [--board pro|max] --repoint X.Y.Z [--dry-run] [--sha256 HEX]"
 BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
 BASE_URL="${GCS_PUBLIC_BASE_URL:-https://storage.googleapis.com/${BUCKET}}"
 METADATA_PATH="harness/esp32/ota/metadata.json"
@@ -23,6 +27,7 @@ BUILD_DIR="build-release"
 usage() { echo "$USAGE" >&2; exit 64; }
 # A flag's value missing or empty is the usage line: an empty --check-only would otherwise fall through to a release.
 BOARD=""; DRY=0; NO_BUILD=0; CHECK_ONLY=""; MERGE_TEST=""; VERIFY_TEST=""; VERSION_TEST=""; PLAN_TEST=""
+REPOINT=""; SHA_PIN=""; NEXT_TEST=""
 while [ $# -gt 0 ]; do
     case "$1" in
         # A second --board is refused, never the last one wins: make upload-max ARGS="--board pro" adds one.
@@ -30,6 +35,9 @@ while [ $# -gt 0 ]; do
         --dry-run) DRY=1; shift ;;
         --no-build) NO_BUILD=1; shift ;;
         --check-only) [ -n "${2:-}" ] || usage; CHECK_ONLY="$2"; shift 2 ;;
+        --repoint) [ -n "${2:-}" ] && [ -z "$REPOINT" ] || usage; REPOINT="$2"; shift 2 ;;
+        --sha256) [ -n "${2:-}" ] && [ -z "$SHA_PIN" ] || usage; SHA_PIN="$2"; shift 2 ;;
+        --next-test) [ -n "${2:-}" ] || usage; NEXT_TEST="$2"; shift 2 ;;     # hidden, offline tests
         --merge-test) [ -n "${2:-}" ] || usage; MERGE_TEST="$2"; shift 2 ;;   # hidden, offline tests
         --verify-test) [ -n "${2:-}" ] && [ -n "${3:-}" ] || usage; VERIFY_TEST="$2"; VERIFY_DST="$3"; shift 3 ;;
         --version-test) [ -n "${2:-}" ] || usage; VERSION_TEST="$2"; shift 2 ;;
@@ -47,6 +55,18 @@ case "$BOARD" in
     *) usage ;;
 esac
 
+# The one helper both boards' tools share for the repoint and for the highest version published in a board's bin/.
+REPOINT_PY="$(dirname "$0")/../../../firmware-release/repoint.py"
+if [ -n "$REPOINT" ]; then
+    # Only --dry-run and --sha256 go with it: a repoint builds, checks and uploads no image.
+    [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERIFY_TEST$VERSION_TEST$PLAN_TEST$NEXT_TEST" ] || usage
+    REPOINT_ARGS=(repoint "$BOARD" "$REPOINT")
+    [ "$DRY" -eq 0 ] || REPOINT_ARGS+=(--dry-run)
+    [ -z "$SHA_PIN" ] || REPOINT_ARGS+=(--sha256 "$SHA_PIN")
+    exec python3 -I "$REPOINT_PY" "${REPOINT_ARGS[@]}"
+fi
+[ -z "$SHA_PIN" ] || usage
+
 # The build's font bake needs Pillow at CI's pin (#5114). A run that builds picks the first python3 that has it, from
 # CMake's list minus the IDF venv (no Pillow by default), with the python3 on PATH resolved before the IDF export
 # changes PATH, and passes the checked interpreter, its sys.executable, to idf.py as -DPRO_PYTHON. With none it stops
@@ -63,7 +83,7 @@ print("%s\t%d.%d\t%s" % (sys.executable, sys.version_info[0], sys.version_info[1
 # PROBE_RE: that line, split on its tabs alone, so an empty sys.executable is still a field.
 PROBE_RE=$'^(.*)\t([0-9]+)\\.([0-9]+)\t([^\t]+)$'
 BAKE_PY=""
-if [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERIFY_TEST$VERSION_TEST$PLAN_TEST" ]; then
+if [ "$NO_BUILD" -eq 0 ] && [ -z "$CHECK_ONLY$MERGE_TEST$VERIFY_TEST$VERSION_TEST$PLAN_TEST$NEXT_TEST" ]; then
     if [ -n "${UPLOAD_FW_PYTHONS:-}" ]; then read -ra CANDIDATES <<<"$UPLOAD_FW_PYTHONS"
     else CANDIDATES=(/usr/local/bin/python3 /opt/homebrew/bin/python3 /usr/bin/python3 "$(command -v python3 || true)"); fi
     # tried: what each candidate has. fix_py: the first that is Python 3.10 or later, the oldest Pillow 12.1.1 takes.
@@ -148,14 +168,25 @@ if [ -n "$VERIFY_TEST" ]; then python3 -I -c "$CHECK_PY" "$VERIFY_TEST" "$VERIFY
 # key_version < manifest: the board key's version, the one reader of both PREV (public) and GOT (the bucket's copy).
 key_version() { python3 -I -c "$KEY_PY" "$OTA_KEY"; }
 
-# versions: VER and PREV from the manifest text in MANIFEST, and the line the release prints for them.
+# versions: VER and PREV from the manifest text in MANIFEST, and the line the release prints for them. With LOOKUP=1
+# VER is one patch above the higher of PREV and the highest image in the board's bin/ (#5361): after a repoint the bad
+# version stays published there, and is never built or overwritten again. Only a build looks: a --no-build run
+# publishes the image a lost manifest race left in bin/ under its own version, PREV's patch + 1 (#5051), and its
+# --dry-run calls no gcloud. --version-test stays offline.
+LOOKUP=0
 versions() {
     VER="$(printf '%s' "$MANIFEST" | python3 -I -c "$NEXT_PY" "$OTA_KEY")" || return 1
     PREV="$(printf '%s' "$MANIFEST" | key_version)" || return 1
+    if [ "$LOOKUP" -eq 1 ]; then
+        local base major minor patch
+        base="$(python3 -I "$REPOINT_PY" next-base "$BOARD" "$PREV")" || return 1
+        if [ -n "$base" ]; then IFS=. read -r major minor patch <<<"$base"; VER="$major.$minor.$((10#$patch + 1))"; fi
+    fi
     echo ">> next version: $VER (public manifest has: ${PREV:-none})"
 }
 
 if [ -n "$VERSION_TEST" ]; then MANIFEST="$(cat "$VERSION_TEST")"; versions || exit 1; exit 0; fi
+if [ -n "$NEXT_TEST" ]; then MANIFEST="$(cat "$NEXT_TEST")"; LOOKUP=1; versions || exit 1; exit 0; fi
 
 # release_facts: what VER's image BIN publishes and where, for the plan and the upload alike.
 release_facts() {
@@ -246,6 +277,7 @@ fi
 # response headers into the manifest (#5109).
 MANIFEST="$(curl -q -fsS -H 'Cache-Control: no-cache' "$BASE_URL/$METADATA_PATH")" \
     || { echo "error: cannot read $BASE_URL/$METADATA_PATH" >&2; exit 1; }
+[ "$NO_BUILD" -eq 1 ] || LOOKUP=1
 versions || exit 1
 
 # --- build (fresh config each time: sdkconfig is gitignored and can be stale) ---

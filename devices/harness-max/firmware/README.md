@@ -152,7 +152,8 @@ to it: `--dry-run` and the upload refuse while that file does not define `CABLE_
 whose hello carries no `ota` is never offered a later one and needs a USB reflash. From the repository root:
 
 1. Preview: `make upload-max ARGS=--dry-run`. It reads the `harness-max` key of the shared manifest
-   (`harness/esp32/ota/metadata.json`), picks its patch + 1 (`0.1.0` the first time, when the key is absent), builds
+   (`harness/esp32/ota/metadata.json`), picks one patch above the higher of it and the highest image in
+   `harness/esp32-max/bin/` (`0.1.0` the first time, when there is neither), builds
    into this folder's `build-release/` with a throwaway sdkconfig, checks the image, and prints the gcloud commands.
 2. Publish: `make upload-max`. It uploads `harness/esp32-max/bin/X.Y.Z.bin` (never over a published .bin), then
    merges only `data["harness-max"]` = `{version,url,sha256,size}` into the manifest; the Pro's and the round dial's
@@ -163,6 +164,9 @@ whose hello carries no `ota` is never offered a later one and needs a USB reflas
    it is the next version. Build nothing in between: a plain `--dry-run` rebuilds `build-release/`, and that version
    stays stuck behind the uploaded image. Preview the re-run with `ARGS="--dry-run --no-build"`.
 3. Vet any image by hand: `make upload-max ARGS="--check-only BIN"`.
+4. A bad release, first of all (#5361): `make upload-max ARGS="--repoint X.Y.Z"` (preview with `--dry-run` added) points
+   the `harness-max` entry back at an image this board published earlier, checked and read back, as the Pro's runbook
+   says. Boards already on the bad version stay on it; the next release skips it.
 
 An image is refused unless it is chip esp32p4, minimum revision v3.0, project `harness_max`, and a plain `X.Y.Z`
 version, so a Pro image never publishes as the Max's, nor the reverse. Test:

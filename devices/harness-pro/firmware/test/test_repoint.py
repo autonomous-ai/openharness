@@ -183,13 +183,13 @@ class Repoint(unittest.TestCase):
 
     def test_after_a_repoint_the_next_pro_upload_skips_the_bad_version(self):
         self.assertEqual(self.repoint('pro').returncode, 0)
-        r = self.run_tool('pro', '--next-test')
+        r = self.run_tool('pro', '--next-test', str(self.root / META))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('>> next version: 0.1.37', r.stdout)
 
     def test_after_a_repoint_the_next_circle_upload_skips_the_bad_version(self):
         self.assertEqual(self.repoint('circle').returncode, 0)
-        r = self.run_tool('circle', '--next-test')
+        r = self.run_tool('circle', '--next-test', str(self.root / META))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('>> next version: 0.1.37', r.stdout)
 
