@@ -56,7 +56,7 @@ export class VoiceSegments {
   private waiting?: { resolve(text: string): void; reject(error: unknown): void }
   /** Set by a failure that is not retried, or by abort(): nothing more is sent. */
   private stopped?: { error: unknown }
-  /** A recording sent as one segment, as the dial sent it: what again() sends. */
+  /** A recording sent as one segment and raised, as the dial sent it: what again() sends. */
   private asSent?: Buffer
 
   constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer }) {

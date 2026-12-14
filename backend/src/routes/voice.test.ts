@@ -197,7 +197,7 @@ describe('POST /api/voice/stt', () => {
 
   // #5340: a 12 s wait for a 12 s clip, and only the sum in the daemon's log. The caller learns this side's share.
   describe('says where its time went', () => {
-    afterEach(() => { vi.useRealTimers() })
+    afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
     it('in Server-Timing and its log line, numbers only, answered or failed', async () => {
       vi.useFakeTimers({ toFake: ['performance'] })

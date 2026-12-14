@@ -95,9 +95,9 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
   })
 
   async function transcribe(req: FastifyRequest, reply: FastifyReply, userId: string): Promise<void> {
-    // Where the request's time went, in whole ms: reading the upload (the caller's uplink is most of it), the day's
-    // quota, Deepgram, and all of it from the request's arrival (sign-in and the rest between). The caller logs it
-    // beside its own wait, so a slow answer names its part (#5340).
+    // Where the request's time went, in whole ms: reading what is left of the upload once sign-in has passed, the day's
+    // quota, Deepgram, and all of it from the request's arrival (sign-in, the commit and the rest between are only in
+    // total). The caller logs it beside its own wait, so a slow answer names its part (#5340).
     const began = performance.now()
     const since = (from: number) => Math.round(performance.now() - from)
     let file
