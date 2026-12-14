@@ -154,6 +154,136 @@ void main() {
       },
     );
 
+    // With no machine connected the phone has no socket to hear a push on, so it reads the machine
+    // list itself: at its fast beat for 2 minutes after the app comes to the front, a machine goes to
+    // sleep or an agent is opened on one asleep, then once a minute (#5313). The beats are the
+    // app's own, not the day-long ones [_phone] puts the others at.
+    test('no machine: the list every 5 s for 2 minutes, then every 60 s; back in front, 5 s again', () {
+      fakeAsync((async) {
+        final rig = _listening(machines: false);
+        rig.app.bootstrap();
+        async.flushMicrotasks();
+        final start = rig.api.machineFetches;
+        async.elapse(const Duration(seconds: 115));
+        expect(
+          rig.api.machineFetches - start,
+          23,
+          reason: '5 s apart at first',
+        );
+
+        final slow = rig.api.machineFetches;
+        async.elapse(const Duration(minutes: 10));
+        expect(
+          rig.api.machineFetches - slow,
+          inInclusiveRange(10, 11),
+          reason: 'then a minute apart',
+        );
+
+        rig.app.handleAppPaused();
+        rig.app.handleAppResumed();
+        async.flushMicrotasks();
+        final back = rig.api.machineFetches;
+        async.elapse(const Duration(seconds: 30));
+        expect(
+          rig.api.machineFetches - back,
+          6,
+          reason: 'back in front: 5 s apart again',
+        );
+
+        rig.app.dispose();
+      });
+    });
+
+    // The issue's number: an idle hour in front, the account's one machine asleep, 900 reads before.
+    test('one machine asleep: 4 s for 2 minutes, then a minute apart — 88 reads in an idle hour', () {
+      fakeAsync((async) {
+        final rig = _listening(machines: false);
+        rig.api.onMachines = () async => [
+          remoteMachine('m', status: 'offline'),
+        ];
+        rig.app.bootstrap();
+        async.flushMicrotasks();
+        expect(rig.app.stateOf('m')!.nodeOnline, isFalse);
+        final start = rig.api.machineFetches;
+        async.elapse(const Duration(hours: 1));
+        expect(rig.api.machineFetches - start, inInclusiveRange(87, 89));
+
+        rig.app.dispose();
+      });
+    });
+
+    test('an offline machine an agent waits on: 5 s for 2 minutes, then 60 s; '
+        'its sleep, an agent opened on it and the app\'s return each bring the 5 s back', () {
+      fakeAsync((async) {
+        final rig = _phone();
+        rig.app.bootstrap();
+        async.flushMicrotasks();
+        rig.app.stateOf('m')!.pendingOfflineAgentId = 'a';
+        rig.api.onMachines = () async => [
+          remoteMachine('m', status: 'offline'),
+        ];
+        void nodeStatus(bool online) {
+          rig.app.handleEventForTest('m', {
+            'type': 'node_status',
+            'payload': {'online': online},
+          });
+          async.flushMicrotasks();
+        }
+
+        int readsIn(Duration span) {
+          final before = rig.api.machineFetches;
+          async.elapse(span);
+          return rig.api.machineFetches - before;
+        }
+
+        nodeStatus(false);
+        expect(
+          readsIn(const Duration(seconds: 115)),
+          23,
+          reason: '5 s apart at first',
+        );
+        expect(
+          readsIn(const Duration(minutes: 10)),
+          inInclusiveRange(10, 11),
+          reason: 'then a minute apart',
+        );
+
+        // An agent opened on the sleeping machine.
+        unawaited(rig.app.assignAgentToPane(null, 'm', 'a'));
+        async.flushMicrotasks();
+        expect(
+          readsIn(const Duration(seconds: 30)),
+          6,
+          reason: 'opened: 5 s again',
+        );
+        expect(readsIn(const Duration(minutes: 10)), inInclusiveRange(10, 11));
+
+        // The machine wakes and goes back to sleep.
+        nodeStatus(true);
+        rig.api.onMachines = () async => [
+          remoteMachine('m', status: 'offline'),
+        ];
+        nodeStatus(false);
+        expect(
+          readsIn(const Duration(seconds: 30)),
+          6,
+          reason: 'asleep again: 5 s',
+        );
+        expect(readsIn(const Duration(minutes: 10)), inInclusiveRange(10, 11));
+
+        rig.app.handleAppPaused();
+        rig.app.handleAppResumed();
+        async.flushMicrotasks();
+        expect(
+          readsIn(const Duration(seconds: 30)),
+          6,
+          reason: 'back in front: 5 s',
+        );
+
+        rig.app.dispose();
+      });
+    });
+
     test(
       'key watch: paused — no request for 3 intervals; resumed — one read',
       () {
@@ -315,6 +445,17 @@ class _Api extends FakeApi {
     ..deafMachineListInterval = const Duration(days: 1)
     ..asleepMachineListInterval = const Duration(days: 1)
     ..asleepMachinesListInterval = const Duration(days: 1);
+  return (app: rig.app, api: api, conn: rig.conn);
+}
+
+/// [_phone] with the machine list re-read at the app's own beats.
+({AppNotifier app, _Api api, ScriptedConn Function(String) conn}) _listening({
+  bool machines = true,
+}) {
+  final rig = viewerApp();
+  final api = _Api();
+  rig.app.api = api;
+  api.onMachines = () async => [if (machines) remoteMachine('m')];
   return (app: rig.app, api: api, conn: rig.conn);
 }
 

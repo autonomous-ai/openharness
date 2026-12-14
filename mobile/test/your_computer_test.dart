@@ -194,18 +194,15 @@ void main() {
     },
   );
 
-  testWidgets('the account is asked for its computers every five seconds', (
-    tester,
-  ) async {
+  // The app model reads the list while no machine is connected, 5 s apart at first
+  // (background_polling_test.dart): the page asks nothing beside it (#5313).
+  testWidgets('the page starts no poll of its own', (tester) async {
     final app = edgeApp(noMachines: true);
     final api = _CountingApi(app);
     app.api = api;
     await pump(tester, app: app);
+    await tester.pump(const Duration(seconds: 20));
     expect(api.asked, 0);
-    await tester.pump(ComputerWatch.every);
-    expect(api.asked, 1);
-    await tester.pump(ComputerWatch.every);
-    expect(api.asked, 2);
     await unmount(tester);
   });
 
