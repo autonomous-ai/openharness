@@ -1,10 +1,11 @@
 import { BackendLine } from './backendLine.js'
 import { KnownLine, type KnownLines } from './knownLine.js'
 
-/** The account area's lines: the Harness backend's refusals that tell a person what to do, by the backend's code. */
+/** The account area's lines: the Harness backend's refusals that tell a person what to do, by the backend's code, and
+ *  the daemon's own refusal of a call whose account changed meanwhile (gateway/accountHttp.ts). */
 export type AccountLineKind = 'INVALID_NAME' | 'NAME_RESERVED' | 'NEEDS_AUTONOMOUS_SIGN_IN' | 'QR_INVALID' | 'QR_ANSWERED'
   | 'QR_EXPIRED' | 'SPOKEN_CODE_LIMITED' | 'RATE_LIMITED' | 'HANDOFF_NOT_ALLOWED' | 'NEW_MACHINE_RATE_LIMITED'
-  | 'AUTONOMOUS_ENV_MISMATCH' | 'AUTONOMOUS_ENV_NOT_ALLOWED'
+  | 'AUTONOMOUS_ENV_MISMATCH' | 'AUTONOMOUS_ENV_NOT_ALLOWED' | 'ACCOUNT_CHANGED'
 
 /**
  * Each in our own words, which are the backend's of today (backend/src, named beside each), one line a code where the
@@ -31,7 +32,13 @@ export const ACCOUNT_LINES: KnownLines<AccountLineKind> = {
   // lib/ssoAuth.ts, the sign-in's exchange.
   AUTONOMOUS_ENV_MISMATCH: 'Sign in through the configured Autonomous environment.',
   AUTONOMOUS_ENV_NOT_ALLOWED: 'Staging access is not enabled for this account.',
+  // The daemon's own (gateway/accountHttp.ts): a sign-out or sign-in came while the call waited for its token.
+  ACCOUNT_CHANGED: 'The account changed. Refresh and try again.',
 }
+
+/** The daemon's own codes for a call the backend never answered (gateway/accountHttp.ts): the sign-in not renewed, no
+ *  connection, no answer in time. Each said as no answer, not as a status Harness answered (#5366). */
+const NO_ANSWER: ReadonlySet<string> = new Set(['BACKEND_UNREACHABLE', 'BACKEND_TIMEOUT', 'AUTH_UNAVAILABLE'])
 
 /** A refusal whose code the account area has a line for (#5366). */
 export class AccountLine extends KnownLine<AccountLineKind> {
@@ -41,8 +48,11 @@ export class AccountLine extends KnownLine<AccountLineKind> {
   }
 }
 
-/** What a Harness backend's refusal of [status] with [code] says: the account area's line for that code, else the
- *  status line. Never the backend's message, which this does not take (#5366). */
+/** What a Harness backend's refusal of [status] with [code] says: the account area's line for that code, the line for
+ *  no answer for the daemon's own codes of one, else the status line. Never the message, which this does not take
+ *  (#5366). */
 export function refusalLine(status: number, code: unknown): AccountLine | BackendLine {
-  return typeof code === 'string' && Object.hasOwn(ACCOUNT_LINES, code) ? new AccountLine(code as AccountLineKind) : new BackendLine('answered', status)
+  if (typeof code !== 'string') return new BackendLine('answered', status)
+  if (Object.hasOwn(ACCOUNT_LINES, code)) return new AccountLine(code as AccountLineKind)
+  return NO_ANSWER.has(code) ? new BackendLine('unreachable') : new BackendLine('answered', status)
 }
