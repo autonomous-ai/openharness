@@ -86,6 +86,10 @@ class _Daemon extends WsConn {
   @override
   bool get isParked => parked.contains(id);
 
+  /// This computer's daemon holds its socket open.
+  @override
+  bool get isReady => true;
+
   @override
   Future<void> waitUntilReady({required Duration timeout}) async {}
 
@@ -327,6 +331,34 @@ void main() {
       expect(f.app.machineStates['m2']!.nodeOnline, isTrue);
       expect(f.reads('m2'), 2);
       expect(f.hasRow('m2'), isTrue);
+      f.dispose();
+    });
+  });
+
+  test("this computer's machine is read when a frame from its daemon brings it back online", () {
+    fakeAsync((async) {
+      final f = _Fixture(async);
+      f.app.machineStates['m1']!
+        ..localOnly = true
+        ..localEndpoint = LocalCliEndpoint(
+          computerId: 'fixture',
+          wsUri: Uri.parse('ws://fixture.invalid'),
+          protocolVersion: 1,
+          terminalProtocolVersion: 3,
+        );
+      async.elapse(const Duration(minutes: 2));
+
+      f.nodeStatus('m1', online: false);
+      expect(f.hasRow('m1'), isFalse);
+      f.app.handleEventForTest('m1', const {
+        'type': 'agent_activity',
+        'payload': <String, dynamic>{},
+      });
+      async.flushMicrotasks();
+
+      expect(f.app.machineStates['m1']!.nodeOnline, isTrue);
+      expect(f.reads('m1'), 2);
+      expect(f.hasRow('m1'), isTrue);
       f.dispose();
     });
   });
