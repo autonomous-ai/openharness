@@ -244,7 +244,7 @@ function fakeFs(folders: Record<string, string[]>, files: Record<string, FakeFil
   const seen = { readdirs: [] as string[], opens: [] as string[], closes: [] as string[], calls: [] as string[], inFlight: 0, maxInFlight: 0 }
   const missing = () => Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
   const exists = (path: string) => path in folders || path in files
-  const call = async <T>(path: string, work: () => T, kind = ''): Promise<T> => {
+  const call = async <T>(path: string, work: () => T, kind: string): Promise<T> => {
     seen.calls.push(`${kind} ${path}`)
     seen.inFlight++
     seen.maxInFlight = Math.max(seen.maxInFlight, seen.inFlight)
