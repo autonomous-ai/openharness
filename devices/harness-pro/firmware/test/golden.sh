@@ -35,7 +35,7 @@ screens=(tabs tabs:bell tabs:mock tabs:0+2 tabs:2+2 tabs:long tabs:9 tabs:linkdo
  recap:desk:toast@200 recap:desk:toast@2500 recap:docs:toast@4900
  recap:desk recap:desk:unread recap:desk:long recap:desk:long:mid recap:desk:long:end recap:desk:scroll recap:desk:viet recap:desk:short recap:desk:medium recap:docs:long recap:docs:unreadfail agent:fw:unread recap:docs recap:kilo recap:desk:testfail recap:desk:extreme recap:desk:banner
  talk:fw talk:fw:quiet talk:fw:send talk:cur talk:cur:send talk:be talk:be:send
- inbox inbox:viet inbox:quiet inbox:failed ota:0 ota:62 ota:100 ota:restart
+ inbox inbox:viet inbox:quiet inbox:failed ota:0 ota:62 ota:100 ota:restart notice:queued
  tabs:switch tabs:notices:switch apps apps:harness apps:noicon apps:nowindow agent:chatgpt:seeit
  need:short need:long need:long:mid need:long:end need:one need:answerin need:pane need:proceed need:line need:offline need:again need:sending need:reply need:ignored need:ignored:last
  inbox:needs agent:fw:need agent:be:needs tabs:needs tabs:notices:needs

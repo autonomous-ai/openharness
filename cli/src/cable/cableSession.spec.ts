@@ -1206,7 +1206,7 @@ describe('cable session', () => {
     const other = await connect(makeHost())
     expect(tell.device).not.toBe((other.session as unknown as { tell: { device: string } }).tell.device)
     port.sent.length = 0
-    tell.say('Sent to api.')
+    tell.say({ kind: 'sent', name: 'api' })
     await settle()
     expect(port.sent).toEqual([expect.objectContaining({ t: 'toast', text: 'Sent to api.' })])
     await other.session.stop()
@@ -1228,7 +1228,7 @@ describe('cable session', () => {
     const unhandled = vi.fn()
     process.on('unhandledRejection', unhandled)
     try {
-      tell.say('Sent to api.')
+      tell.say({ kind: 'sent', name: 'api' })
       await settle()
       await settle()
       expect(unhandled).not.toHaveBeenCalled()
@@ -3088,12 +3088,79 @@ describe('cable session', () => {
     expect(port.types().filter((t) => t === 'toast')).toEqual([])
 
     port.say({ t: 'agent.fork', agentId: 'a2' })
-    await vi.waitFor(() => expect(port.sent.find((m) => m.t === 'toast')).toMatchObject({ text: 'Wait for it to finish, then fork.' }))
+    // a2's name has 21 characters: cut to 11 and "…" (#5364).
+    await vi.waitFor(() => expect(port.sent.find((m) => m.t === 'toast')).toMatchObject({ text: 'Fork after Device firm…\'s turn.' }))
     await session.stop()
   })
 
   describe('the Fork toast shows only known lines (#5352)', () => {
     const OUTSIDE = 'PROVIDER-WORDS-5352 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/stt/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+
+    // The P1 table (#5364): a line by the refusal's code, never its detail; the log keeps the code alone.
+    it.each([
+      ['AGENT_BUSY', 'Fork after Fix login s…\'s turn.'],
+      ['AGENT_NOT_FOUND', 'That agent is gone.'],
+      // Refusals a second try cannot change: the engine, the grid or the computer cannot fork it, a guest's harness is
+      // never forked, or its dsh is gone.
+      ['FORK_UNSUPPORTED', 'This agent can\'t be forked.'],
+      ['FORK_ON_GRID_UNSUPPORTED', 'This agent can\'t be forked.'],
+      ['UNSUPPORTED', 'This agent can\'t be forked.'],
+      ['UNSUPPORTED_ON_REMOTE', 'This agent can\'t be forked.'],
+      ['GUEST_HARNESS', 'This agent can\'t be forked.'],
+      ['INVALID_DSH', 'This agent can\'t be forked.'],
+      // The rest may pass on a second try: no session until it answers once, a folder whose computer is not answering.
+      ['FORK_NO_SESSION', 'Could not fork. Try again.'],
+      ['CWD_NOT_FOUND', 'Could not fork. Try again.'],
+      ['AGENT_CHANGED', 'Could not fork. Try again.'],
+      ['NATIVE_LAUNCH_HELD', 'Could not fork. Try again.'],
+      ['FORK_FAILED', 'Could not fork. Try again.'],
+    ])('a fork refused %s shows its fixed line, never the refusal\'s words (#5364)', async (code, line) => {
+      const lines: string[] = []
+      const forkAgent = vi.fn(async () => ({ ok: false as const, error: code, detail: OUTSIDE }))
+      const { session, port } = await connect(makeHost({ forkAgent, log: (l) => lines.push(l) }))
+      try {
+        port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        port.say({ t: 'agent.fork', agentId: 'a1' })
+        await vi.waitFor(() => expect(port.sent.filter((m) => m.t === 'toast')).toEqual([{ t: 'toast', text: line }]))
+        expect(lines).toContain(`cable: fork refused code=${code}`)
+        expect(JSON.stringify(port.sent)).not.toContain('PROVIDER-WORDS-5352')
+        expect(lines.join('\n')).not.toContain('PROVIDER-WORDS-5352')
+      } finally { await session.stop() }
+    })
+
+    it('a refusal whose code is outside words logs only its length, and shows the fixed line (#5364)', async () => {
+      const lines: string[] = []
+      const forkAgent = vi.fn(async () => ({ ok: false as const, error: OUTSIDE }))
+      const { session, port } = await connect(makeHost({ forkAgent, log: (l) => lines.push(l) }))
+      try {
+        port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        port.say({ t: 'agent.fork', agentId: 'a1' })
+        await vi.waitFor(() => expect(port.sent.filter((m) => m.t === 'toast')).toEqual([{ t: 'toast', text: 'Could not fork. Try again.' }]))
+        expect(lines.join('\n')).not.toContain('PROVIDER-WORDS-5352')
+        expect(JSON.stringify(port.sent)).not.toContain('PROVIDER-WORDS-5352')
+      } finally { await session.stop() }
+    })
+
+    it('a busy agent the host cannot name shows the fixed line (#5364)', async () => {
+      const forkAgent = vi.fn(async () => ({ ok: false as const, error: 'AGENT_BUSY' }))
+      const { session, port } = await connect(makeHost({ forkAgent, describe: () => undefined }))
+      try {
+        port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        port.say({ t: 'agent.fork', agentId: 'a1' })
+        await vi.waitFor(() => expect(port.sent.filter((m) => m.t === 'toast')).toEqual([{ t: 'toast', text: 'Could not fork. Try again.' }]))
+      } finally { await session.stop() }
+    })
+
+    it('toast takes a typed line, never free text (checked by npm run typecheck)', () => {
+      const typeOnly = (session: CableSession) => {
+        // @ts-expect-error free text is no toast line
+        void session.toast(OUTSIDE)
+      }
+      expect(typeOnly).toBeTypeOf('function')
+    })
 
     it('a fork refused with no words of its own shows the fixed line, never its code (#5352)', async () => {
       const forkAgent = vi.fn(async () => ({ ok: false as const, error: 'FORK_FAILED' }))
@@ -3102,7 +3169,7 @@ describe('cable session', () => {
         port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
         await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
         port.say({ t: 'agent.fork', agentId: 'a1' })
-        await vi.waitFor(() => expect(port.sent.find((m) => m.t === 'toast')).toMatchObject({ text: 'Could not fork it. Try again.' }))
+        await vi.waitFor(() => expect(port.sent.find((m) => m.t === 'toast')).toMatchObject({ text: 'Could not fork. Try again.' }))
         expect(JSON.stringify(port.sent)).not.toContain('FORK_FAILED')
       } finally { await session.stop() }
     })
@@ -3115,7 +3182,7 @@ describe('cable session', () => {
         port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
         await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
         port.say({ t: 'agent.fork', agentId: 'a1' })
-        await vi.waitFor(() => expect(port.sent.find((m) => m.t === 'toast')).toMatchObject({ text: 'Could not fork it. Try again.' }))
+        await vi.waitFor(() => expect(port.sent.find((m) => m.t === 'toast')).toMatchObject({ text: 'Could not fork. Try again.' }))
         expect(lines).toContain('cable: fork failed kind=Error')
         expect(JSON.stringify(port.sent)).not.toContain('PROVIDER-WORDS-5352')
         expect(lines.join('\n')).not.toContain('PROVIDER-WORDS-5352')
@@ -6491,7 +6558,7 @@ describe('hello capabilities', () => {
         rows.push({ ...row, id: 'w0000001', agentId: 'a2', engine: 'codex', text: 'Run the tests?', kind: 'wait', where: 'Ghostty' })
         await session.syncNeeds(true)
         await session.setSettings({ brightness: 40 })
-        await session.toast('Saved.')
+        await session.toast({ kind: 'answer_here' })
 
         const live = port.seqs[port.sent.findLastIndex((m) => m.t === 'summary' && m.agentId === 'a1' && !m.restore)]!
         port.say({ t: 'resync', lost: [live, live] })
@@ -10307,7 +10374,7 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
     // to a1 and the dial's scroll went to a1's terminal. An open that fails sends no focus of its own.
     it("a round dial's card tap keeps the dial on the card's agent through a failed open and the next push", async () => {
       const dialShows = vi.fn<NonNullable<CableHost['dialShows']>>()
-      const { host } = desk({ dialShows, openAgent: vi.fn(async () => ({ ok: false as const, error: 'Harness did not open it.' })) })
+      const { host } = desk({ dialShows, openAgent: vi.fn(async () => ({ ok: false as const, line: { kind: 'not_opened' as const, app: 'harness' } })) })
       const { session, port } = await greeted(host, ROUND)
       session.recordFocus('a1')
       clear(port)
@@ -11495,7 +11562,7 @@ function appHost(over: Partial<CableHost> = {}) {
     capsOf: (id) => all().find((a) => a.id === id)?.caps,
     hostOf: (id) => all().find((a) => a.id === id)?.host,
     markSeen: vi.fn(),
-    openAgent: vi.fn(async () => ({ ok: false as const, error: 'Harness did not open it.' })),
+    openAgent: vi.fn(async () => ({ ok: false as const, line: { kind: 'not_opened' as const, app: 'harness' } })),
     ...over,
   })
   return { host, state, asked, pickApp, list, cards }
@@ -13560,7 +13627,7 @@ describe('the app filter', () => {
 
     // docs/plans/2026-11-30-pro-app-swipe-design.md §2. The attach landed the record on g1.
     describe('its agent.open is its move', () => {
-      const FAILED = { ok: false as const, error: 'Harness did not open it.' }
+      const FAILED = { ok: false as const, line: { kind: 'not_opened' as const, app: 'harness' } }
       type Opened = Awaited<ReturnType<CableHost['openAgent']>>
       /** An open, or a read, that lasts until the test settles it. */
       function heldOpen() {
@@ -14281,13 +14348,13 @@ describe('what the dial cannot do for an agent', () => {
     try {
       port.say({ t: 'answer', agentId: 'a1', requestId: 'approval:r1', answers: { approval: 'Allow' } })
       await vi.waitFor(() => expect(toasts(port)).toEqual([{ t: 'toast',
-        text: 'This agent is in Orca. Answering it from the device comes in an update.' }]))
+        text: 'Answer it in Orca.' }]))
       expect(host.answer).not.toHaveBeenCalled()
     } finally { await session.stop() }
   })
 
   it('a failed open is toasted; a void open says nothing', async () => {
-    const openAgent = vi.fn(async (id: string) => id === 'a1' ? { ok: false as const, error: 'Orca did not open it.' } : undefined)
+    const openAgent = vi.fn(async (id: string) => id === 'a1' ? { ok: false as const, line: { kind: 'not_opened' as const, app: 'orca' } } : undefined)
     const { session, port } = await greeted(caps({ openAgent }))
     try {
       port.say({ t: 'agent.open', agentId: 'a2' })
@@ -14303,7 +14370,7 @@ describe('what the dial cannot do for an agent', () => {
   it('a tap that opens an agent in another app moves the dial to it; a failed open or a question screen does not', async () => {
     let opened = true
     const openAgent = vi.fn(async (_id: string, reason?: string) =>
-      reason || opened ? undefined : { ok: false as const, error: 'Orca did not open it.' })
+      reason || opened ? undefined : { ok: false as const, line: { kind: 'not_opened' as const, app: 'orca' } })
     const { session, port } = await greeted(caps({ openAgent }))
     const focuses = () => port.sent.filter((m) => m.t === 'focus')
     try {
@@ -14387,7 +14454,7 @@ describe('what the dial cannot do for an agent', () => {
     try {
       port.say({ t: 'answer', agentId: 'a1', requestId: 'r1', answers: { q: 'yes' } })
       await vi.waitFor(() => expect(toasts(port)).toEqual([{ t: 'toast',
-        text: 'This agent is in Orca. Answering it from the device comes in an update.' }]))
+        text: 'Answer it in Orca.' }]))
       expect(host.answer).not.toHaveBeenCalled()
       port.say({ t: 'answer', agentId: 'a2', requestId: 'r2', answers: { q: 'yes' } })
       await vi.waitFor(() => expect(host.answer).toHaveBeenCalledWith('a2', 'r2', { q: 'yes' }))
@@ -14400,12 +14467,12 @@ describe('what the dial cannot do for an agent', () => {
     try {
       port.say({ t: 'turn.stop', agentId: 'a1' })
       await vi.waitFor(() => expect(toasts(port)).toEqual([{ t: 'toast',
-        text: 'This agent is in Orca. Stopping it from the device comes in an update.' }]))
+        text: 'Stop it in Orca.' }]))
       expect(host.stopTurn).not.toHaveBeenCalled()
       // The picker still gets its answer, empty, so it closes rather than waiting on a spinner.
       port.say({ t: 'models.list', agentId: 'a1', request: 7 })
       await vi.waitFor(() => expect(port.sent).toContainEqual({ t: 'models', agentId: 'a1', request: 7, items: [] }))
-      expect(toasts(port).at(-1)).toEqual({ t: 'toast', text: 'This agent is in Orca. Changing its model from the device comes in an update.' })
+      expect(toasts(port).at(-1)).toEqual({ t: 'toast', text: 'Change its model in Orca.' })
       expect(host.listModels).not.toHaveBeenCalled()
       port.say({ t: 'turn.stop', agentId: 'a2' })
       await vi.waitFor(() => expect(host.stopTurn).toHaveBeenCalledWith('a2'))
@@ -14418,10 +14485,10 @@ describe('what the dial cannot do for an agent', () => {
     try {
       port.say({ t: 'turn.stop', agentId: 'a1' })
       await vi.waitFor(() => expect(toasts(port)).toEqual([{ t: 'toast',
-        text: 'This agent is in Orca. Stopping it from the device comes in an update.' }]))
+        text: 'Stop it in Orca.' }]))
       port.say({ t: 'models.list', agentId: 'a1', request: 7 })
       await vi.waitFor(() => expect(port.sent).toContainEqual({ t: 'models', agentId: 'a1', request: 7, items: [] }))
-      expect(toasts(port).at(-1)).toEqual({ t: 'toast', text: 'This agent is in Orca. Changing its model from the device comes in an update.' })
+      expect(toasts(port).at(-1)).toEqual({ t: 'toast', text: 'Change its model in Orca.' })
       expect(host.stopTurn).not.toHaveBeenCalled()
       expect(host.listModels).not.toHaveBeenCalled()
     } finally { await session.stop() }

@@ -96,6 +96,11 @@ import {
   ATTACH_MAX_BYTES, ATTACH_PER_SECOND, FRONT_MAX_BYTES, FRONT_PER_SECOND, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES, NOTICE_PER_SECOND, NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, TABS_MAX_BYTES, TABS_PER_SECOND, THREAD_MAX_BYTES, THREAD_PER_SECOND,
   WROTE_MAX_BYTES, WROTE_PER_SECOND, type DevicesListener, type ListenerHandler, type ListenerStreamHandler,
 } from './devicesListener.js'
+import { toastText } from '../cable/toastLine.js'
+
+/** A failed open's toast as the device reads it: its typed line's words (#5364). */
+const openedLine = (opened: unknown): unknown =>
+  opened && typeof opened === 'object' && 'line' in opened ? toastText((opened as { line: Parameters<typeof toastText>[0] }).line) : opened
 
 // A dial's and a route's refusal, in words holding a path: the daemon's log must name them by length alone.
 const { SETTINGS_REFUSED, FAR_REFUSED } = vi.hoisted(() => ({
@@ -3788,7 +3793,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     const { port } = startHere({ core: harnessAgent(), orca: { ...mac, run: async (file, args, timeoutMs) => { orcaRuns.push([file, args, timeoutMs]); return { code: 1, stdout: '' } } } })
     attach(port)
     expect(await caps()).toEqual([{ id: 'h1', caps: 'svfa' }])
-    expect(await host().openAgent('h1')).toEqual({ ok: false, error: 'Harness did not open it.' })
+    expect(openedLine(await host().openAgent('h1'))).toBe('Harness did not open it.')
   })
 
   it('off macOS a Harness agent lists no f, and a tap starts nothing', async () => {
@@ -3824,7 +3829,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
       expect(await host().openAgent(ID)).toBeUndefined()
       linux.answer = false
-      expect(await host().openAgent(ID)).toEqual({ ok: false, error: 'Ghostty did not open it.' })
+      expect(openedLine(await host().openAgent(ID))).toBe('Ghostty did not open it.')
       expect(linux.raised).toEqual([{ pid: 4242, app: 'ghostty' }, { pid: 4242, app: 'ghostty' }])
       expect(orcaRuns).toEqual([])
     })
@@ -4001,7 +4006,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     // A Codex hook is placed once the served lookup says its caller is no server (observed.ts askServed).
     await landed()
     attach(port)
-    expect(await host().openAgent(CX)).toEqual({ ok: false, error: 'ChatGPT did not open it.' })
+    expect(openedLine(await host().openAgent(CX))).toBe('ChatGPT did not open it.')
     expect(orcaRuns).toEqual([threadLink, codexForward, codexForward])
     expect(said().filter((line) => line === '[device] open · codex · fallback')).toHaveLength(2)
   })
@@ -6980,7 +6985,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
   it('a tap whose open -b fails writes no select', async () => {
     const { listener } = await inTab({ orca: { ...mac, run: async (file, args, timeoutMs) => { orcaRuns.push([file, args, timeoutMs]); return { code: 1, stdout: '' } } } })
     const stream = listener.tabs()
-    expect(await host().openAgent(ID)).toEqual({ ok: false, error: 'Terminal did not open it.' })
+    expect(openedLine(await host().openAgent(ID))).toBe('Terminal did not open it.')
     expect(orcaRuns).toEqual([['/usr/bin/open', ['-b', 'com.apple.Terminal'], 10_000]])
     expect(stream.lines).toEqual([])
   })
@@ -18525,7 +18530,7 @@ describe("opencode's sessions, over its local server (docs/plans/2026-11-17-dial
     const { live } = withOpencode()
     await live()
     const [{ id }] = await listed()
-    expect(await host().openAgent(id)).toEqual({ ok: false, error: 'opencode did not open it.' })
+    expect(openedLine(await host().openAgent(id))).toBe('opencode did not open it.')
     expect(orcaRuns).toEqual([])
   })
 
@@ -27754,7 +27759,7 @@ describe('Rex\'s ring goes as Rex\'s sidebar, and the dial follows the block foc
         focus.now = new Map([[SESSION, B(1)]])
         await settle('rex')
         const said: string[] = []
-        const tell = { device: 'dial-9', say: (text: string) => { said.push(text) } }
+        const tell = { device: 'dial-9', say: (line: Parameters<typeof toastText>[0]) => { said.push(toastText(line)) } }
         for (const n of [2, 1, 2]) {
           host().swipeEnded(agent(n), 'rest', { apps: true }, tell)
           await settled()

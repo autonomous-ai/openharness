@@ -1059,6 +1059,14 @@ static void handle_voice_error(const cJSON *p)
     pro_app_voice_result(PRO_VOICE_ERROR, message ? message : "");
 }
 
+// A toast with no words has nothing to show: refused and counted.
+static void handle_toast(const cJSON *p)
+{
+    const char *text = cut_of(p, "text", s_verb, sizeof s_verb);
+    if (!text || !text[0]) { s_bad++; return; }
+    pro_app_toast(text);
+}
+
 // ── session ─────────────────────────────────────────────────────────────────────────────────────────
 
 static void session_up(const cJSON *p)
@@ -1181,6 +1189,7 @@ static void handle_message(const cJSON *root)
     if (!strcmp(t, "needs.text")) { handle_needs_text(p); return; }
     if (!strcmp(t, "clarify.result")) { handle_clarify_result(p); return; }
     if (!strcmp(t, "clock")) { handle_clock(p); return; }
+    if (!strcmp(t, "toast")) { handle_toast(p); return; }
 
     if (!strcmp(t, "fw.offer")) {
         // A missing or mistyped field becomes NULL/0, which fw_update refuses (and answers with fw.error).
@@ -1224,7 +1233,7 @@ static void handle_message(const cJSON *root)
     }
 
     // Everything else the round dial uses (carry, draft, form, visit, workspace, selection, metrics,
-    // models, speech, toast, wifi...). Counted, never fatal.
+    // models, speech, wifi...). Counted, never fatal.
     s_unknown++;
     ESP_LOGD(TAG, "unhandled message '%s'", t);
 }

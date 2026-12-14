@@ -17,8 +17,18 @@ typedef enum { MAX_STATE_NEEDS, MAX_STATE_WORKING, MAX_STATE_FAILED, MAX_STATE_D
 // NEEDS: pod_model_eff == POD_ASKING; WORKING; FAILED: POD_IDLE with a->failed; DONE; RESTING: POD_IDLE; OFFLINE.
 max_state_t max_state_of(const pod_model_t *m, const pod_agent_t *a);
 
+// The one pill over any linked screen (C4), the Pro's notice: an update's words, or the daemon's toast (pro_app_toast,
+// #5364). A newer one takes the pill.
+#define MAX_NOTICE_MS 3000u   // pod_ui_notice(_bad)'s 3 s
+typedef enum { MAX_NOTICE_UPDATE, MAX_NOTICE_TOAST } max_notice_kind_t;
+typedef struct {
+    max_notice_kind_t kind;           // a link drop ends a toast; an update's stays for the relink
+    char text[80];                    // "": none (pod_glue.h's notice[80])
+    bool bad;                         // the update's failure: drawn in FAIL
+    uint32_t ms;                      // shown from; ends at + MAX_NOTICE_MS
+} max_notice_t;
+
 // An update over the cable (spec M5; pro_app.c:1185-1255). Only the Pro's words.
-#define MAX_UPDATE_NOTICE_MS 3000u                                       // pod_ui_notice(_bad)'s 3 s
 #define MAX_UPDATE_FAILED "Update failed \xc2\xb7 trying again later"   // pro_app.c fw_update_ui_failed
 #define MAX_UPDATED_FMT "Updated to %s"                                  // pro_app.c show_updated
 #define MAX_UPDATE_BACKED_OUT "Updating"                                 // pro_app.c block_reason
@@ -28,9 +38,6 @@ typedef struct {
     char to[32];                      // the new version (esp_app_desc_t.version's size), cut to fit
     int pct;                          // 0..100
     bool restarting;
-    char notice[48];                  // MAX_UPDATE_FAILED or "Updated to <v>"; "": none (pro_app.c's text[48])
-    bool notice_bad;                  // the failure's: drawn in FAIL
-    uint32_t notice_ms;               // shown from; ends at + MAX_UPDATE_NOTICE_MS
     char updated[24];                 // a confirmed update's version until a linked tick shows it; "": none (s_updated)
 } max_update_t;
 
@@ -63,8 +70,8 @@ typedef struct {
     const ht_need_t *cell_need[MAX_PER_PAGE];     // OVERVIEW: the row cell i's tap opens (max_feed_cell_need); NULL:
                                                   // its agent's page, as in M2
     const max_update_t *update;                   // UPDATE: the whole frame
-    const char *notice;                           // update.notice over a linked screen while it lasts; NULL: none
-    bool notice_bad;                              // update.notice_bad
+    const char *notice;                           // the feed's notice over a linked screen while it lasts; NULL: none
+    bool notice_bad;                              // its bad
     int16_t recap_scroll;                         // AGENT: the recap's first row on the glass; the view clamps it
     const pod_app_t *app_card[MAX_APPS_PER_PAGE]; // APPS: this page's cards, in pod_apps_cards' order
     int app_cards;
@@ -108,6 +115,9 @@ typedef struct {
     char frozen[POD_AGENTS_MAX][ID_MAX];          // the Overview's order when the page opened (spec section 3)
     uint8_t frozen_n;
     max_update_t update;
+    max_notice_t notice;
+    char toast_wait[80];                          // the daemon's toast held behind the card or Talk ("" none), and
+    uint32_t toast_wait_ms;                       // when it came (max_feed_toast)
     int16_t recap_scroll;                         // the page's recap: its first row on the glass (frame 07)
     int16_t recap_from;                           // the recap's scroll when the drag began
     bool apps_open;                               // the Apps page is up (frame 09)
@@ -136,11 +146,11 @@ bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, 
 // The card on the glass: whole texts, touches, the take and the next edge.
 void max_feed_needs_text(max_feed_t *f, const char *id, const char *text);   // cleaned as max_feed_needs' rows
 void max_feed_touch(max_feed_t *f, bool down, uint32_t now_ms);   // every DOWN and every lift
-// The Clarify's 80 s, the toast's and the update notice's ends, "Updated to" on a linked screen, then the take; true:
-// the glass changed.
+// The Clarify's 80 s, the toast's and the notice's ends, "Updated to" on a linked screen, then the take, then a daemon's
+// toast that waited (max_feed_toast); true: the glass changed.
 bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms);
 int max_feed_text_asks(max_feed_t *f, uint32_t now_ms, char out[2][16]);   // the needs.text ids to send now
-// ms to the card's next edge, or the toast's or the update notice's end
+// ms to the card's next edge, or the toast's or the notice's end
 uint32_t max_feed_edge(const max_feed_t *f, uint32_t now_ms);
 // The ring: the chime, and the bell, the toast and a needing cell that open the card (none under a voice).
 // true: due now (muted or not); unconfirmed: this boot runs a new image not confirmed yet (fw_update_unconfirmed)
@@ -192,6 +202,12 @@ void max_feed_update_failed(max_feed_t *f, uint32_t now_ms);         // the scre
 void max_feed_update_confirmed(max_feed_t *f, const char *version);  // pro_app_note_update: waits for a linked tick
 void max_feed_talk_backed_out(max_feed_t *f, uint32_t now_ms);       // a start that met the hold
 
+// The daemon's toast (pro_app_toast, the Pro's pod_ui_toast): the notice at once, never Talk's (no voice failure),
+// unless the card or Talk (its voice, or a Reply's) is up. Then it waits in one slot, a newer toast replacing it, and
+// max_feed_card_tick shows it once neither is; one that waited longer than PRO_TOAST_WAIT_MS is dropped. One in the pill
+// ends when the card or Talk comes up. A link drop forgets it.
+void max_feed_toast(max_feed_t *f, const char *text, uint32_t now_ms);
+
 // The Overview's list: by need (max_state_t), ties in the daemon's order. At most `max` agents.
 int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max);
 int max_feed_pages(const max_feed_t *f);                    // ceil(list / 3); 0 for none
@@ -199,7 +215,7 @@ bool max_feed_turn_page(max_feed_t *f, int delta);          // +1 next, -1 previ
 // UPDATE while its screen is on, over everything; UNLINKED; TALK while Talk is up; CARD while the card is up and not
 // replying; APPS while it is open; AGENT while the page is open on a listed agent (one no longer listed closes it: the
 // glass moved); else M1's EMPTY or OVERVIEW. Clamps f->page to the list and f->apps_page to the cards first. A linked
-// screen carries the update's notice while it lasts.
+// screen carries the notice while it lasts.
 void max_feed_screen(max_feed_t *f, max_screen_t *out);
 
 // The Apps page (frame 09): pod_apps_cards' cards, six a page. Back (max_feed_back) closes it onto the Overview's page

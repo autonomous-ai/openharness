@@ -6,6 +6,7 @@
 #include "pod/home/ph.h"
 #include "pod/pod_card.h"
 #include "pod/pod_clock.h"
+#include "pro_app_api.h"   // PRO_TOAST_WAIT_MS
 #include "pro_canvas.h"
 
 static void set_id(char *dst, const char *src) { strncpy(dst, src ? src : "", ID_MAX - 1); dst[ID_MAX - 1] = 0; }
@@ -20,6 +21,7 @@ void pod_ui_init(pod_ui_t *u)
 
 static const pod_frame_t *top(const pod_ui_t *u);
 static bool toast_fits(const pod_ui_t *u);
+static bool toast_due(pod_ui_t *u, uint32_t now_ms);
 
 void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
 {
@@ -45,6 +47,8 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
         ph_toast(&u->frame, &u->model, ban, pod_ui_banner_shown_ms(u), now_ms);
     }
     if (u->notice_on && (int32_t)(now_ms - u->notice_until) >= 0) u->notice_on = false;
+    // A toast never stands over a card or Talk that came up after it: it ends there (an update's notice stays).
+    if (u->notice_on && u->notice_toast && (u->nav.card.up || pod_ui_talking(u))) u->notice_on = false;
     if (u->notice_on && u->model.linked) {
         // Two runs: the pill and its line. Present or absent is a different state, each constant.
         const ht_pro_font_t *font = &ht_pro_24;
@@ -97,8 +101,9 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
         pod_card_link_down(&u->model, &u->nav.card, u->model.clock_ms, &r);
         card_apply(u, &r);
         // The glass moved by itself, which ends the toast and the notice pill as any view move ends the round's toast;
-        // the entry stays unread in Notices.
+        // the entry stays unread in Notices. The daemon's toast still waiting was that session's words: it goes too.
         u->ban_on = u->ban_touch = u->band_touch = u->notice_on = false;
+        u->toast_wait[0] = 0;
     }
     if (up && !u->model.linked) {   // a real down -> up transition: the start runs again on this link on swarms this link brings
         u->started = u->room_lost;   // unless the drop closed a room: the person was somewhere, and the link back lands on Home
@@ -953,10 +958,11 @@ bool pod_ui_clock_tick(pod_ui_t *u, uint32_t now_ms)
     // is gone from the next one.
     const bool unanswered = ht_needs_tick(&u->model.needs, now_ms);
     if (unanswered) u->dirty = true;
+    const bool toasted = toast_due(u, now_ms);   // a card or Talk that held a toast may have just closed
     uint32_t next = now_ms + edge_ms(u, now_ms);
     bool due = (int32_t)(now_ms - u->clock_stamp) >= 0, sooner = (int32_t)(next - u->clock_stamp) < 0;
     if (due || sooner) u->clock_stamp = next;
-    return due || sooner || unanswered;
+    return due || sooner || unanswered || toasted;
 }
 
 // ---- the library sweep -------------------------------------------------------------------------------------
@@ -1018,7 +1024,7 @@ void pod_ui_notice(pod_ui_t *u, const char *text, uint32_t now_ms)
     pod_copy_str(u->notice, sizeof u->notice, text);
     u->notice_until = now_ms + 3000;
     u->notice_on = u->notice[0] != 0;
-    u->notice_bad = false;
+    u->notice_bad = u->notice_toast = false;
     u->dirty = true;
 }
 
@@ -1026,6 +1032,26 @@ void pod_ui_notice_bad(pod_ui_t *u, const char *text, uint32_t now_ms)
 {
     pod_ui_notice(u, text, now_ms);
     u->notice_bad = true;
+}
+
+// The waiting toast as the notice once no card or Talk holds it; taken either way, so a stale one is gone, not shown.
+static bool toast_due(pod_ui_t *u, uint32_t now_ms)
+{
+    if (!u->toast_wait[0] || u->nav.card.up || pod_ui_talking(u)) return false;
+    const bool fresh = (int32_t)(now_ms - u->toast_wait_ms) <= PRO_TOAST_WAIT_MS;
+    if (fresh) {
+        pod_ui_notice(u, u->toast_wait, now_ms);
+        u->notice_toast = true;
+    }
+    u->toast_wait[0] = 0;
+    return fresh;
+}
+
+bool pod_ui_toast(pod_ui_t *u, const char *text, uint32_t now_ms)
+{
+    pod_copy_str(u->toast_wait, sizeof u->toast_wait, text);
+    u->toast_wait_ms = now_ms;
+    return toast_due(u, now_ms);
 }
 
 void pod_ui_ota(pod_ui_t *u, const char *from, const char *to, int pct, bool restarting)

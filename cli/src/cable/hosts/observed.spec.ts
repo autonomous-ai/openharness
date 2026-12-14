@@ -2879,8 +2879,11 @@ describe('ObservedSource actions', () => {
     expect(await src.send(src.list()[0], 'next')).toEqual({ ok: false, reason: 'proj did not answer.' })
   })
 
-  // An adapter's answer outside its type says nothing either: no refusal is read off it.
-  it.each([undefined, null, 'typed', {}, { refused: 7 }])('an adapter that answers %j says did not answer', async (answer) => {
+  // An adapter's answer outside its type says nothing either: no refusal is read off it, nor a refusal in words that are
+  // not one of the adapters' fixed sentences (ADAPTER_REFUSALS), which could be an app's own and would reach the device
+  // (#5352's missed case, #5364).
+  it.each([undefined, null, 'typed', {}, { refused: 7 },
+    { refused: 'PROVIDER-WORDS-5364 sk-live-abc123 at handler (/srv/x.js:42:13)' }])('an adapter that answers %j says did not answer', async (answer) => {
     const { actions } = fakeActions({ orcaSend: vi.fn(async () => answer as unknown as TypeResult) })
     const { src, ev } = setup({ actions })
     src.ingest(ev('session-start', withHandle))
@@ -9635,7 +9638,7 @@ describe('ObservedSource and words on their way to a session', () => {
     ['it waits on a prompt, for a terminal', inOrca, { hooks: ['turn-start', 'needs-input'] }],
     ['its terminal says busy', inOrca, typed('busy')],
     ['its terminal says it waits', inOrca, typed('waiting')],
-    ['its terminal refuses', inOrca, typed({ refused: 'Not now.' })],
+    ['its terminal refuses', inOrca, typed({ refused: 'Bring it to the front of its terminal.' })],
     ['its terminal says why not', inOrca, typed({ notSent: 'shared' })],
     ['Codex\'s queue holds the last words', cx, { fakes: queue(async () => ({ outcome: 'busy' })) }],
     ['Codex\'s queue refuses', cx, { fakes: queue(async () => ({ outcome: 'failed', reason: 'refused' })) }],
@@ -10978,7 +10981,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
       ['its mod threw', () => atRest({ fakes: { toMod: () => Promise.reject(new Error('gone')) } })],
       ['its terminal says busy', () => inTerminal({ fakes: typed('busy') })],
       ['its terminal says it waits', () => inTerminal({ fakes: typed('waiting') })],
-      ['its terminal refuses', () => inTerminal({ fakes: typed({ refused: 'Not now.' }) })],
+      ['its terminal refuses', () => inTerminal({ fakes: typed({ refused: 'Bring it to the front of its terminal.' }) })],
       ...TABS_REASONS.map((reason): [string, () => Promise<Rig>] =>
         [`its terminal says why not: ${reason}`, () => inTerminal({ fakes: typed({ notSent: reason }) })]),
       ['its terminal took none', () => inTerminal({ fakes: typed(false) })],
@@ -10997,7 +11000,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
 
     // The person's prompt took its record while the route was still at it.
     it.each<[string, TypeResult | Error]>([
-      ['says busy', 'busy'], ['says it waits', 'waiting'], ['refuses', { refused: 'Not now.' }], ['says why not', { notSent: 'busy' }],
+      ['says busy', 'busy'], ['says it waits', 'waiting'], ['refuses', { refused: 'Bring it to the front of its terminal.' }], ['says why not', { notSent: 'busy' }],
       ['took none', false], ['threw', new Error('gone')],
     ])('its terminal %s, a start heard meanwhile', async (_why, answer) => {
       for (const prompted of [false, true]) {
