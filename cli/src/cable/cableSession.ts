@@ -749,8 +749,6 @@ export interface DeviceSettings {
   round: boolean
   /** Harness Pro only: which interface the screen shows. Absent from round dials and older Pro firmware. */
   uiSkin?: 'classic' | 'console'
-  /** Harness Pro only: Pets or Inbox mode. Absent from round dials, the Max and older Pro firmware. */
-  screen?: 'pets' | 'inbox'
   voiceLang: string
   /** Presence advertises companion.set support. Omitted by older firmware. */
   followCompanion?: boolean
@@ -836,8 +834,8 @@ export const openDialPort: PortOpener = async (onData, onClosed) => {
  * setting the device does not have — the exact failure `settings.state` exists to prevent.
  */
 /** The optional settings a firmware may lack; a patch naming one the device did not report would be ignored by it. */
-type ReportedKey = 'uiSkin' | 'screen'
-const REPORTED_KEYS: readonly ReportedKey[] = ['uiSkin', 'screen']
+type ReportedKey = 'uiSkin'
+const REPORTED_KEYS: readonly ReportedKey[] = ['uiSkin']
 /** Which of those keys the device's settings carry at all. */
 const reportedKeys = (value: unknown): ReportedKey[] =>
   typeof value === 'object' && value !== null ? REPORTED_KEYS.filter(key => key in value) : []
@@ -863,7 +861,6 @@ function readSettings(value: unknown): DeviceSettings | undefined {
     round: raw.round as boolean,
     voiceLang: raw.voiceLang,
     ...(raw.uiSkin === 'classic' || raw.uiSkin === 'console' ? { uiSkin: raw.uiSkin as 'classic' | 'console' } : {}),
-    ...(raw.screen === 'pets' || raw.screen === 'inbox' ? { screen: raw.screen as 'pets' | 'inbox' } : {}),
     ...(raw.companionProtocol === 2 ? {companionProtocol:2, companionDetails:readCompanionIdentity(raw.companionDetails)} : {}),
     ...(typeof raw.followCompanion === 'boolean' &&
         (raw.companion === null || typeof raw.companion === 'string')
@@ -3504,10 +3501,6 @@ export class CableSession {
     if (!fields.length) return true
     if (patch.uiSkin !== undefined && !this.reported.has('uiSkin')) {
       this.log('cable: uiSkin not written — this device did not report one (older firmware)')
-      return false
-    }
-    if (patch.screen !== undefined && !this.reported.has('screen')) {
-      this.log('cable: screen write refused · not reported')
       return false
     }
     const sent = await this.send({ t: 'settings.set', ...Object.fromEntries(fields) })

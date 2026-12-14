@@ -1070,7 +1070,7 @@ describe('cable session', () => {
     await session.stop()
   })
 
-  it('readSettings keeps screen pets and inbox and drops any other value', async () => {
+  it("readSettings drops an old Pro's screen", async () => {
     const seen: any[] = []
     const { session, port } = await connect(makeHost({ onDialStatus: (s) => seen.push(s) }))
     const base = {
@@ -1078,42 +1078,11 @@ describe('cable session', () => {
       focusFace: false, scrollReversed: false, round: false, voiceLang: 'en',
     }
     port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', board: 'pro', proto: 3, settings: { ...base, screen: 'inbox' } })
-    await vi.waitFor(() => expect(seen.at(-1)?.settings?.screen).toBe('inbox'))
+    await vi.waitFor(() => expect(seen.at(-1)?.settings?.brightness).toBe(80))
+    expect(seen.at(-1).settings).not.toHaveProperty('screen')
     port.say({ t: 'settings.state', ok: true, settings: { ...base, brightness: 20, screen: 'pets' } })
     await vi.waitFor(() => expect(seen.at(-1).settings.brightness).toBe(20))
-    expect(seen.at(-1).settings.screen).toBe('pets')
-    port.say({ t: 'settings.state', ok: true, settings: { ...base, brightness: 10, screen: 'focus' } })
-    await vi.waitFor(() => expect(seen.at(-1).settings.brightness).toBe(10))
     expect(seen.at(-1).settings).not.toHaveProperty('screen')
-    await session.stop()
-  })
-
-  it('a screen write to a device that reported none is refused', async () => {
-    const lines: string[] = []
-    const { session, port } = await connect(makeHost({ log: (line) => lines.push(line) }))
-    const base = {
-      brightness: 80, character: 0, face: 720, muted: false, quiet: false, straightTitle: false,
-      focusFace: false, scrollReversed: false, round: false, voiceLang: 'en', uiSkin: 'classic',
-    }
-    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', board: 'pro', proto: 3, settings: base })
-    await settle()
-    const before = port.sent.length
-    expect(await session.setSettings({ screen: 'inbox' })).toBe(false)
-    expect(port.sent.length).toBe(before)
-    expect(lines.filter((line) => line.includes('screen'))).toEqual(['cable: screen write refused · not reported'])
-    await session.stop()
-  })
-
-  it('a screen write to a device that reported screen goes as settings.set', async () => {
-    const { session, port } = await connect(makeHost({}))
-    const base = {
-      brightness: 80, character: 0, face: 720, muted: false, quiet: false, straightTitle: false,
-      focusFace: false, scrollReversed: false, round: false, voiceLang: 'en',
-    }
-    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', board: 'pro', proto: 3, settings: { ...base, screen: 'pets' } })
-    await settle()
-    expect(await session.setSettings({ screen: 'inbox' })).toBe(true)
-    expect(port.sent.at(-1)).toEqual({ t: 'settings.set', screen: 'inbox' })
     await session.stop()
   })
 
@@ -2704,8 +2673,7 @@ describe('cable session', () => {
       expect(measures()).toEqual([])
     }
 
-    it.each([['pets'], ['inbox'], [undefined]])("a Pro's voice goes to the agent it names, not the window's focused one (screen %s)",
-      async (screen) => named({ ...PRO, needs: 'v1', ...(screen ? { settings: { screen } } : {}) }))
+    it("a Pro's voice goes to the agent it names, not the window's focused one", () => named({ ...PRO, needs: 'v1' }))
 
     it("a Max's voice goes to the agent it names", () => named({ board: 'max', swarms: 'members-v1' }))
 
