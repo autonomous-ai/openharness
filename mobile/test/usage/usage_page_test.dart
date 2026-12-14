@@ -22,14 +22,19 @@ class _Usage extends AppNotifier {
 
   final List<MachineUsage> answer;
 
+  /// How many times a machine was asked.
+  int reads = 0;
+
   @override
   Iterable<String> get usageMachineIds => [
     for (final machine in answer) machine.machineName,
   ];
 
   @override
-  Future<MachineUsage?> readMachineUsage(String machineId) async =>
-      answer.where((m) => m.machineName == machineId).firstOrNull;
+  Future<MachineUsage?> readMachineUsage(String machineId) async {
+    reads++;
+    return answer.where((m) => m.machineName == machineId).firstOrNull;
+  }
 }
 
 /// The Usage page's headline and the Settings row it feeds: the tightest
@@ -57,7 +62,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(brightness: Brightness.dark),
-        home: UsagePage(notifier: app),
+        home: UsagePage(notifier: app, now: tester.binding.clock.now),
       ),
     );
     await tester.pumpAndSettle();
@@ -177,5 +182,135 @@ void main() {
 
     expect(find.text('No usage data'), findsOneWidget);
     expect(lastUsageSummary.value, '15% remaining');
+  });
+
+  group('an open page with nothing new to read', () {
+    /// Studio's Claude account, read at [at]: a session window [used] spent that starts over
+    /// [resets] after it, and a week with no reset time.
+    List<MachineUsage> studio(
+      DateTime at, {
+      double used = 30,
+      Duration? resets,
+    }) => [
+      MachineUsage(
+        machineName: 'Studio',
+        readings: [
+          ProviderUsage(
+            provider: UsageProvider.claude,
+            status: UsageStatus.ok,
+            account: 'claude',
+            fetchedAt: at,
+            windows: [
+              UsageWindow(
+                label: 'Session',
+                usedPercent: used,
+                resetsAt: resets == null ? null : at.add(resets),
+              ),
+              const UsageWindow(label: kWeeklyWindowLabel, usedPercent: 10),
+            ],
+          ),
+        ],
+      ),
+    ];
+
+    void lifecycle(WidgetTester tester, List<AppLifecycleState> states) {
+      for (final state in states) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+    }
+
+    testWidgets('keeps its age and countdown current, and asks nobody', (
+      tester,
+    ) async {
+      final at = tester.binding.clock.now();
+      final app = await openPage(
+        tester,
+        studio(at, resets: const Duration(minutes: 50, seconds: 30)),
+      );
+      expect(find.text('Updated just now'), findsOneWidget);
+      expect(find.text('Resets in 50m'), findsOneWidget);
+
+      await tester.pump(const Duration(minutes: 5));
+
+      expect(find.text('Updated 5m ago'), findsOneWidget);
+      expect(find.text('Resets in 45m'), findsOneWidget);
+      expect(app.reads, 1, reason: 'the redraw reads nothing');
+    });
+
+    testWidgets('a window that starts over while it is open reads as expired', (
+      tester,
+    ) async {
+      final at = tester.binding.clock.now();
+      await openPage(
+        tester,
+        studio(at, used: 100, resets: const Duration(minutes: 10, seconds: 30)),
+      );
+      expect(find.text('0% remaining'), findsOneWidget);
+
+      await tester.pump(const Duration(minutes: 11));
+
+      // Its spent figure is from before the reset, and no longer true.
+      expect(find.text('0% remaining'), findsNothing);
+      expect(find.text('Expired. Pull down to refresh.'), findsOneWidget);
+    });
+
+    testWidgets('in a pocket it does not redraw; back in front it does', (
+      tester,
+    ) async {
+      final at = tester.binding.clock.now();
+      final app = await openPage(tester, studio(at));
+      await tester.pump(const Duration(minutes: 1));
+      expect(find.text('Updated 1m ago'), findsOneWidget);
+
+      lifecycle(tester, const [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]);
+      await tester.pump(const Duration(minutes: 3));
+      // No frame is drawn in a pocket, so a redraw asked for there would wait, dirty.
+      expect(
+        tester.element(find.byType(UsagePage)).dirty,
+        isFalse,
+        reason: 'no redraw asked for in a pocket',
+      );
+
+      lifecycle(tester, const [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]);
+      await tester.pump();
+      expect(app.reads, 2, reason: "the return's one read");
+      expect(find.text('Updated 4m ago'), findsOneWidget);
+    });
+
+    testWidgets('closed, it leaves no clock running', (tester) async {
+      final app = _Usage(studio(tester.binding.clock.now()));
+      addTearDown(app.dispose);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          theme: buildAppTheme(brightness: Brightness.dark),
+          home: const SizedBox(),
+        ),
+      );
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              UsagePage(notifier: app, now: tester.binding.clock.now),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Updated just now'), findsOneWidget);
+
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(minutes: 3));
+      expect(app.reads, 1);
+      // flutter_test fails a test whose timer is still pending once the tree is gone.
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 }
