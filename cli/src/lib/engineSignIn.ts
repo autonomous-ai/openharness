@@ -58,10 +58,11 @@ export type SignInEngine = 'claude' | 'codex'
 
 /** Each engine's printed page, after its own words: `claude auth login`'s for a browser elsewhere, whose end is Claude's
  *  code page, and `codex login`'s localhost page, which Codex rust-v0.177.4 prints on every platform
- *  (codex-rs/cli/src/login.rs:124-126; #5390). */
+ *  (codex-rs/cli/src/login.rs:124-126; #5390). An http page is read too, so that [signInPage] refuses it at once: left
+ *  unread, the sign-in would stay starting until its time is up (#5390). */
 const PRINTED_PAGE: Record<SignInEngine, RegExp> = {
-  claude: /visit:\s*(https:\/\/[\x21-\x7e]+)(?=[^\x21-\x7e])/i,
-  codex: /navigate to this URL to authenticate:\s*(https:\/\/[\x21-\x7e]+)(?=[^\x21-\x7e])/i,
+  claude: /visit:\s*(https?:\/\/[\x21-\x7e]+)(?=[^\x21-\x7e])/i,
+  codex: /navigate to this URL to authenticate:\s*(https?:\/\/[\x21-\x7e]+)(?=[^\x21-\x7e])/i,
 }
 
 /** The page [engine]'s login printed. It ends at the first character that is not printable ASCII, and is read only once
@@ -356,16 +357,18 @@ export class EngineSignIns {
   }
 }
 
-/** `claude auth login --claudeai`, or `codex login`, run as on [platform], its pages for the phone: each prints its own,
- *  and no display is passed, so nothing opens on this computer's screen. Claude Code's input stays open for a code; Codex
- *  asks for none. */
+/** `claude auth login --claudeai`, or `codex login`, run as on [platform], its pages for the phone: each prints its own.
+ *  On macOS and Windows each also opens its page in this computer's browser, as it does when run by hand; only on Linux,
+ *  with no display passed and BROWSER set, does none open here. Claude Code's input stays open for a code; Codex asks for
+ *  none. */
 export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform = process.platform): EngineLogin {
   const { WAYLAND_DISPLAY: _wayland, DISPLAY: _x11, ...env } = process.env
   const args = engine === 'codex' ? ['login'] : ['auth', 'login', '--claudeai']
   const spawn = (browsing: NodeJS.ProcessEnv = {}): ChildProcess =>
     spawnTied(engineExecutable(engine), args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, ...browsing } })
-  // Neither engine reads BROWSER on macOS or Windows: Claude Code 2.1.347 opens a page with `open` or
-  // `rundll32 url.dll,OpenURL`, and Codex's webbrowser crate reads it on Linux and BSD alone (#5390).
+  // BROWSER is set on Linux alone. Neither engine reads it on macOS or Windows: Claude Code 2.1.347 opens a page with
+  // `open` or `rundll32 url.dll,OpenURL`, and Codex its default browser. Other Unix (BSD), where Codex's webbrowser crate
+  // reads it too, are not a Harness platform, and the printed page still works there (#5390).
   if (platform !== 'linux') return { child: spawn(), done: () => {} }
   // Linux reads it: Claude Code's localhost page comes through it (xdg-open honours BROWSER with no display; the phone
   // caught that redirect on Harness OS, #4645). For Codex it only keeps a browser from opening on this computer; its
