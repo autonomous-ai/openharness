@@ -1022,6 +1022,61 @@ void main() {
   );
 
   testWidgets(
+    'a drag whose divider goes while its row stays shown ends there and '
+    'writes nothing',
+    (tester) async {
+      final store = _CountingStore();
+      final resizes = <String>[];
+      final app = _sizedListApp(3, resizes, store: store);
+      final (owner, other) = (app.panes[0], app.panes[1]);
+      app.focusPane(owner.id);
+      await _mount(tester, app, size: _wide);
+      var browser = await _openBrowser(tester, app, owner);
+      double width() => tester.getRect(_frame(browser)).width;
+      final drawn = width();
+
+      // The row's last viewer closed mid-drag.
+      var gesture = await _pressDivider(tester);
+      await gesture.moveBy(const Offset(-100, 0));
+      await _settle(tester);
+      expect(width(), moreOrLessEquals(drawn + 100));
+      await app.toggleBrowserPane('m', 'a0');
+      await _settle(tester);
+      expect(_divider, findsNothing);
+      await gesture.up();
+      await _settle(tester);
+      browser = await _openBrowser(tester, app, owner);
+      expect(width(), moreOrLessEquals(drawn));
+      // Its row hidden, the agent is laid out at the width it was drawn at.
+      resizes.clear();
+      await tester.tap(_row(other));
+      await _settle(tester);
+      expect(_resized(resizes, 'a0'), isEmpty);
+      app.focusPane(owner.id);
+      await _settle(tester);
+
+      // The window narrowed below both minimums mid-drag.
+      gesture = await _pressDivider(tester);
+      await gesture.moveBy(const Offset(-100, 0));
+      await _settle(tester);
+      tester.view.physicalSize = const Size(900, 1400);
+      await _settle(tester);
+      expect(_divider, findsNothing);
+      await gesture.moveBy(const Offset(-50, 0));
+      await gesture.up();
+      await _settle(tester);
+      tester.view.physicalSize = _wide;
+      await _settle(tester);
+      expect(width(), moreOrLessEquals(drawn));
+      expect(app.paneListWidths.of('m', 'a0'), isNull);
+      expect(store.widthWrites, 0);
+      expect(tester.takeException(), isNull);
+      await _unmount(tester, app);
+    },
+    skip: _windows != null,
+  );
+
+  testWidgets(
     'one row draws its pane full; zoom draws the zoomed pane full; both come back to List',
     (tester) async {
       final app = _listApp(2);
