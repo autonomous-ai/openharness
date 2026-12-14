@@ -10214,7 +10214,8 @@ class AppNotifier extends ChangeNotifier {
         );
       },
       // In a pocket this opens nothing, and the way back reattaches it; after the way back it is
-      // the only thing that does ([TerminalSession.onLeaseLapsed]).
+      // the only thing that does at once — the agent sync's next list or push does, later
+      // ([TerminalSession.onLeaseLapsed]).
       onLeaseLapsed: () {
         final machine = machineStates[pane.machineId];
         if (machine == null) return;
