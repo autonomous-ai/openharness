@@ -232,15 +232,29 @@ Future<({TerminalSession? session, String? problem})?> _readySession(
     //
     // Never from a guest of a write-shared harness: only Take control on the
     // page takes from one (#5035). The wait's end says a guest holds it.
+    final pane = app.allPanes
+        .where((pane) => identical(pane.session, session))
+        .firstOrNull;
     if (!claimed &&
+        pane != null &&
         !session.heldByGuest &&
         (session.watching ||
             session.status == TerminalSessionStatus.takenOver)) {
       claimed = true;
       appLog.info('attach', 'taking control of $agentId to hand it its files');
-      // A local takeover can notify synchronously. Check again after the take
-      // returns so that notification cannot be cancelled by this call's null.
-      unawaited(app.takeControlOf(machineId, agentId).then((_) => check()));
+      unawaited(
+        app.takeControlOf(pane).then((sent) {
+          // A local takeover can notify synchronously: check again after the
+          // take returns so that notification cannot be cancelled by this
+          // call's null. A take that sent nothing (its machine cannot open the
+          // pane yet) is not spent: the next change asks again.
+          if (sent) {
+            check();
+          } else {
+            claimed = false;
+          }
+        }),
+      );
     }
     return null;
   }
