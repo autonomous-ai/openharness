@@ -367,6 +367,41 @@ void main() {
     });
   });
 
+  // #5297: a park that ends on another close forgets the list's word, or the machine's next park
+  // would hold its rechecks at 30 s on a word no list has said since.
+  test("a close for another reason forgets the list's word", () {
+    fakeAsync((async) {
+      final rig = _LocalRig(async);
+      unawaited(rig.conn.connect());
+      async.elapse(const Duration(seconds: 1));
+      expect(rig.conn.isParked, isTrue);
+
+      rig.refuseReason = 'rejected';
+      rig.conn.listed(online: true);
+      for (var i = 0; i < 1000 && rig.conn.isParked; i++) {
+        async.elapse(const Duration(milliseconds: 1));
+      }
+      expect(rig.conn.isParked, isFalse, reason: 'the wake was rejected');
+
+      rig.refuseReason = 'MACHINE_OFFLINE';
+      final rejected = rig.dialedAt.length;
+      for (var i = 0; i < 60000 && !rig.conn.isParked; i++) {
+        async.elapse(const Duration(milliseconds: 1));
+      }
+      expect(rig.conn.isParked, isTrue, reason: 'its backoff parked again');
+      final parkedBy = rig.dialedAt.length - 1;
+      expect(parkedBy, greaterThanOrEqualTo(rejected));
+
+      async.elapse(const Duration(minutes: 4));
+      expect(
+        [for (final gap in rig.gapsFrom(parkedBy).take(3)) gap.inSeconds],
+        [30, 60, 120],
+      );
+      unawaited(rig.conn.close());
+      async.flushMicrotasks();
+    });
+  });
+
   // #5297: while the list says a parked machine is online its recheck stays at 30 s; the daemon's
   // own relay backoff decides when a dial actually reaches the relay. A machine the list says is
   // off goes back to the waits that double.
