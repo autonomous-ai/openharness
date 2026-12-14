@@ -693,13 +693,13 @@ describe('a voice failure shows a known line, never outside words (#5352)', () =
 
   it('a known line behind either catch shows its own words', async () => {
     const lines: string[] = []
-    const stt = await talk({ transcribe: async () => { throw new DeviceLine('quota', 'Voice service busy. Try again shortly') },
+    const stt = await talk({ transcribe: async () => { throw new DeviceLine('quota') },
       log: (line) => lines.push(line) })
     stt.speak({ agentId: 'a1' }); await stt.answered()
     expect(stt.port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message: 'Voice service busy. Try again shortly' }])
     expect(lines).toContain('cable: voice stt failed kind=quota')
 
-    const routed = await talk({ route: async () => { throw new DeviceLine('voice_unavailable', 'Voice service unavailable. Try again') },
+    const routed = await talk({ route: async () => { throw new DeviceLine('voice_unavailable') },
       log: (line) => lines.push(line) })
     routed.speak(); await routed.answered()
     expect(routed.port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message: 'Voice service unavailable. Try again' }])

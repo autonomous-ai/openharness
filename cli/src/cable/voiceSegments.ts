@@ -206,7 +206,7 @@ export class VoiceSegments {
     attempt.timeout = this.timer.set(() => {
       controller.abort()
       // The daemon's own line, so the voice catch-all shows it rather than its generic one (#5352).
-      this.failed(attempt, segment, new DeviceLine('upload_timed_out', 'Voice upload timed out. Try again'))
+      this.failed(attempt, segment, new DeviceLine('upload_timed_out'))
     }, ATTEMPT_TIMEOUT_MS)
     // The transcriber may ignore the signal (it awaits the access token before fetch): answered() and failed() drop
     // an answer to an attempt that timed out or was aborted, so it is never used. A throw in either (a transcript that

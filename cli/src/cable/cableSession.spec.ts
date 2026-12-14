@@ -2443,7 +2443,7 @@ describe('cable session', () => {
   })
 
   it('tags transcription errors with the recording id', async () => {
-    const host = makeHost({ transcribe: async () => { throw new DeviceLine('voice_unavailable', 'Voice service unavailable. Try again') } })
+    const host = makeHost({ transcribe: async () => { throw new DeviceLine('voice_unavailable') } })
     const { session, port } = await connect(host)
     try {
       port.say({ t: 'voice.begin', uploadId: 'failed' })
@@ -15555,7 +15555,7 @@ describe('a long recording is transcribed while the person talks', () => {
   it('a long recording whose upload fails twice before Done says why at Done, and sends nothing more', async () => {
     const lines: string[] = []
     const { calls, transcribe } = transcriber(async n => {
-      if (n < 2) throw new DeviceLine('voice_unavailable', 'Voice service unavailable. Try again')
+      if (n < 2) throw new DeviceLine('voice_unavailable')
       return 'fix the login screen'
     })
     const { session, port, host } = await connect(makeHost({ transcribe, log: line => lines.push(line) }))

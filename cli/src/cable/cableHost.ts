@@ -1953,7 +1953,7 @@ export class DaemonCableHost implements CableHost {
     // The text reaches the dial's glass as a toast, so it is addressed to the person holding it, not to
     // a terminal: signing in happens on the computer, and that is the one thing they need to know.
     const accessToken = this.wiring.accessToken
-    if (!accessToken || this.wiring.signedIn?.() === false) throw new DeviceLine('signed_out', 'Sign in on your computer to use voice')
+    if (!accessToken || this.wiring.signedIn?.() === false) throw new DeviceLine('signed_out')
     const autonomousEnv = this.wiring.environment?.() ?? ''
 
     const url = `${this.backendHttpBase()}${env.CABLE_STT_PATH}?lang=${encodeURIComponent(lang)}`
@@ -1994,8 +1994,8 @@ export class DaemonCableHost implements CableHost {
       const code = err instanceof AuthSessionError ? err.code : errorKind(err)
       this.wiring.log(`cable: stt token failed code=${code}`)
       throw SIGN_IN_TOKEN_CODES.has(code)
-        ? new DeviceLine('sign_in', SIGN_IN_AGAIN_LINE)
-        : new DeviceLine('voice_unavailable', 'Voice service unavailable. Try again')
+        ? new DeviceLine('sign_in')
+        : new DeviceLine('voice_unavailable')
     })
 
     let res: Response
@@ -2030,8 +2030,8 @@ export class DaemonCableHost implements CableHost {
       const code = knownSttCode(json.error?.code)
       this.wiring.log(`cable: stt failed code=${code}`)
       throw SIGN_IN_STT_CODES.has(code)
-        ? new DeviceLine('sign_in', SIGN_IN_AGAIN_LINE)
-        : new DeviceLine('stt_failed', 'Transcription failed. Try again')
+        ? new DeviceLine('sign_in')
+        : new DeviceLine('stt_failed')
     }
     return json.data?.transcript ?? ''
   }
@@ -2065,7 +2065,6 @@ const STT_CODES: ReadonlySet<string> = new Set([
 const SIGN_IN_STT_CODES: ReadonlySet<string> = new Set(['UNAUTHORIZED', 'AUTONOMOUS_ENV_MISMATCH', 'AUTONOMOUS_ENV_NOT_ALLOWED'])
 /** The session's codes for a sign-in that is over; UNAVAILABLE is one that could not be renewed just now. */
 const SIGN_IN_TOKEN_CODES: ReadonlySet<string> = new Set(['MISSING', 'INVALID_REFRESH', 'SIGN_IN_AGAIN'])
-const SIGN_IN_AGAIN_LINE = 'Sign in again on your computer to use voice'
 
 const knownSttCode = (candidate: unknown): string =>
   typeof candidate === 'string' && STT_CODES.has(candidate) ? candidate : 'unknown'
@@ -2085,11 +2084,11 @@ async function transcriptionFailure(res: Response): Promise<{ line: DeviceLine; 
   const ray = res.headers.get('cf-ray') ?? ''
   const request = /^[a-f0-9]{16}-[A-Z]{3,8}$/.test(ray) ? ray : 'unknown'
   const line = res.status === 401 || code === 'AUTONOMOUS_ENV_MISMATCH' || code === 'AUTONOMOUS_ENV_NOT_ALLOWED'
-    ? new DeviceLine('sign_in', SIGN_IN_AGAIN_LINE)
-    : res.status === 403 ? new DeviceLine('upload_refused', 'Voice service rejected upload (403). Try again')
-    : res.status === 429 ? new DeviceLine('quota', 'Voice service busy. Try again shortly')
-    : res.status >= 500 ? new DeviceLine('voice_unavailable', 'Voice service unavailable. Try again')
-    : new DeviceLine('stt_http', `Transcription failed (HTTP ${res.status})`)
+    ? new DeviceLine('sign_in')
+    : res.status === 403 ? new DeviceLine('upload_refused')
+    : res.status === 429 ? new DeviceLine('quota')
+    : res.status >= 500 ? new DeviceLine('voice_unavailable')
+    : new DeviceLine('stt_http', res.status)
   return { line, code, kind, request }
 }
 
