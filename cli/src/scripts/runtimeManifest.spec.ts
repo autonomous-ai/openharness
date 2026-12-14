@@ -98,7 +98,7 @@ describe('the runtime manifests the publish scripts write', () => {
     expect(newer('0.4.18', 'cli', 'pty.win32-x64').status).toBe(1)
     // A published version that reads as no release is refused, never passed over.
     writeFileSync(manifest, JSON.stringify({ cli: { version: '1.3' } }))
-    expect(newer('1.2.3', 'cli').stderr).toContain('1.3 is no release version')
+    expect(newer('1.2.3', 'cli').stderr).toContain('the published 1.3 (cli) is no release version')
   })
 
   it('reads a missing or empty manifest as empty, and refuses a malformed one', () => {

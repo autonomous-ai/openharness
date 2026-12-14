@@ -83,6 +83,7 @@ out, *names = sys.argv[1:]
 with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as archive:
     for name in names:
         info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        info.create_system = 3  # Unix, wherever this runs: the same files make the same zip on every OS
         info.external_attr = 0o644 << 16
         with open(name, "rb") as source:
             archive.writestr(info, source.read())
@@ -98,6 +99,8 @@ done
 if [ "$DRY_RUN" != 1 ]; then
   # The existing manifest: start from {} only when it is confirmed absent; any other failure aborts.
   fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
+  # Never back to an older payload: the same zips are skipped, not refused, so this is the check (runtimeManifest.mjs).
+  node "$ROOT/scripts/lib/runtimeManifest.mjs" newer "$WORK/metadata.json" "$PTY_VERSION" pty.win32-x64 pty.win32-arm64
   for item in "${UPLOADS[@]}"; do
     IFS='|' read -r zip object size sha <<< "$item"
     echo ">> uploading $zip ($size bytes)"

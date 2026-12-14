@@ -146,6 +146,8 @@ INBOX_SHA="$(sha256_of "$INBOX")";   INBOX_SIZE="$(wc -c < "$INBOX" | tr -d ' ')
 # The manifest first: a read that fails other than "not there" stops here, before any upload (lib/gcs.sh).
 SRC="$(mktemp)"; DST="$(mktemp)"   # removed by cleanup() on EXIT
 fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" metadata.json
+# Never back to an older release: the same bytes are skipped, not refused, so this is the check (runtimeManifest.mjs).
+node "$ADAPTER_DIR/scripts/lib/runtimeManifest.mjs" newer "$SRC" "$VER" "$OTA_KEY"
 
 echo ">> uploading cli.js ($CLI_SIZE bytes) + notify.mjs ($NOTIFY_SIZE bytes) + inbox.mjs ($INBOX_SIZE bytes)"
 # Immutable per-version path — see the CDN_ASSET_BASE_URL note above. Long max-age here is what

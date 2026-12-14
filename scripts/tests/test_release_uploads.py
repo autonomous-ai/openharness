@@ -195,7 +195,7 @@ class CliUploadTests(FakeStore, unittest.TestCase):
         self.stored(self.MANIFEST).write_text('{"desktop-macos": ')
         result = self.upload()
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("nothing was written", result.stderr)
+        self.assertIn("does not hold a JSON object", result.stderr)
         self.assertEqual(self.stored(self.MANIFEST).read_text(), '{"desktop-macos": ')
 
 
