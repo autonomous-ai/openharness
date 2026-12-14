@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Publish the two install-shaped Windows desktop zips and harness-install.exe under a staging prefix only.
 # DRY_RUN=1 writes proposed Windows entries and local copies without contacting GCS.
-# Live publication reads one observed manifest generation and conditionally replaces it;
-# a failed or partial publish burns this version and must be followed by a new one.
+# Live publication reads one observed manifest generation and conditionally replaces it. A rerun after a partial
+# publish goes on with the files already there when they are the same bytes; other bytes need a new version.
 set -euo pipefail
 
 VERSION="${1:-}"
@@ -95,14 +95,6 @@ if [ "$DRY_RUN" = 1 ]; then
   exit 0
 fi
 
-for object in "${OBJECTS[@]}"; do
-  uri="gs://${GCS_BUCKET}/${object}"
-  if exists "$uri"; then
-    echo "error: $uri already exists. Versioned artifacts are immutable; publish a new version." >&2
-    exit 1
-  fi
-done
-
 METADATA_PATH="${STAGING_PREFIX}/desktop/metadata.json"
 METADATA_URI="gs://${GCS_BUCKET}/${METADATA_PATH}"
 if exists "$METADATA_URI"; then
@@ -139,8 +131,10 @@ for i in 0 1 2; do
   arch="${ARCHES[$i]}"
   uri="gs://${GCS_BUCKET}/${OBJECTS[$i]}"
   echo ">> uploading $arch (${SIZES[$i]} bytes) to $uri"
-  if ! gcloud storage cp --if-generation-match=0 --cache-control='public, max-age=31536000, immutable' "${ZIPS[$i]}" "$uri"; then
-    echo "error: $arch upload failed; attempted $arch object outcome is unknown. Confirmed prior uploads: ${UPLOADED[*]:-none}. Inspect staging and publish a new version; no metadata was written." >&2
+  # The one check before every versioned upload (#5382, #5406): the same bytes already there skip, so a rerun after a
+  # partial publish goes on; other bytes fail and are never overwritten (a new version is the fix).
+  if ! python3 -I "$REPO/scripts/gcs_put_once.py" "${ZIPS[$i]}" "$uri" --sha256 "${HASHES[$i]}"; then
+    echo "error: $arch was not uploaded. Confirmed prior uploads: ${UPLOADED[*]:-none}. No metadata was written." >&2
     exit 1
   fi
   UPLOADED+=("$arch")

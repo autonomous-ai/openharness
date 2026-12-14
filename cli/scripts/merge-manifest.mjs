@@ -3,7 +3,8 @@
 // The inbox triple is optional so a caller with no inbox.mjs writes the entry as before; a partial one
 // is a caller bug, refused before anything is written
 // (docs/plans/2026-11-27-windows-follower-ram-design.md section 4).
-import { readFileSync, writeFileSync } from 'fs'
+import { writeFileSync } from 'fs'
+import { readDocument } from './lib/runtimeManifest.mjs'
 
 const args = process.argv.slice(2)
 if (args.length !== 10 && args.length !== 13) {
@@ -16,14 +17,15 @@ if (args.length !== 10 && args.length !== 13) {
 const [src, dst, key, version, cliUrl, cliSha, cliSize, notifyUrl, notifySha, notifySize, inboxUrl, inboxSha, inboxSize] =
   args
 
-let data = {}
+// The manifests' one reader: a missing or empty one is {}, and one that does not read as an object stops the merge, so a
+// publish never drops the keys of a manifest it could not read (#5406).
+let data
 try {
-  const raw = readFileSync(src, 'utf8')
-  data = raw.trim() ? JSON.parse(raw) : {}
-} catch {
-  data = {}
+  data = readDocument(src)
+} catch (error) {
+  process.stderr.write(`error: ${src}: ${error.message}; nothing was written\n`)
+  process.exit(1)
 }
-if (typeof data !== 'object' || data === null || Array.isArray(data)) data = {}
 
 data[key] = {
   version,

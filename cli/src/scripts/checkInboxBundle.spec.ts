@@ -81,6 +81,6 @@ describe('check-inbox-bundle.mjs', () => {
     const upload = readFileSync(join(process.cwd(), 'scripts', 'upload-cli.sh'), 'utf8')
     const at = upload.indexOf('node "$ADAPTER_DIR/scripts/check-inbox-bundle.mjs" "$INBOX"')
     expect(at).toBeGreaterThan(upload.indexOf('[ -f "$INBOX" ]'))
-    expect(at).toBeLessThan(upload.indexOf('gcs_refuse_republish "gs://'))
+    expect(at).toBeLessThan(upload.indexOf('python3 -I "$PUT_ONCE"'))
   })
 })

@@ -88,19 +88,12 @@ gcs_cp() {
   gcloud "${args[@]}" "$src" "$dst"
 }
 
-# gcs_refuse_republish <gs://…> — a versioned artifact is IMMUTABLE once published: the CDN in front of
-# it caches for a year and serves the FIRST bytes it saw for that path, so a re-upload of the same
-# version leaves the manifest naming bytes no daemon will ever receive (the self-updater verifies the
-# sha and refuses). Same guard as desktop/scripts/upload-desktop.sh; always a new version, never an
-# overwrite.
-gcs_refuse_republish() {
-  local dst="$1"
-  if gcloud storage ls "$dst" >/dev/null 2>&1; then
-    echo "error: $dst already exists — versioned artifacts are immutable (the CDN keeps the first bytes)." >&2
-    echo "       Publish a NEW version instead of re-uploading this one (see cli/RELEASE.md)." >&2
-    exit 1
-  fi
-}
+# exists, fetch_manifest and sha256_of: the publish scripts' one reading of the bucket (a manifest that is not there
+# starts from {}, and any other failure stops the run). gcs_put_once.py: the one check before every versioned upload
+# (#5382): the same bytes already there skip, other bytes fail, and nothing is overwritten.
+source "$ADAPTER_DIR/scripts/lib/gcs.sh"
+PUT_ONCE="$ADAPTER_DIR/../scripts/gcs_put_once.py"
+command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found" >&2; exit 1; }
 
 cleanup() { rm -f "${SRC:-}" "${DST:-}"; }
 trap cleanup EXIT
@@ -148,11 +141,6 @@ NOTIFY_URL="${CDN_ASSET_BASE_URL%/}/${NOTIFY_GCS}"
 INBOX_URL="${CDN_ASSET_BASE_URL%/}/${INBOX_GCS}"
 # `shasum` is a Perl script and is absent from minimal Linux images (only perl-base is installed);
 # `sha256sum` is coreutils and is always there. Prefer it so a release can also be cut from Ubuntu.
-sha256_of() {
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
-  else shasum -a 256 "$1" | awk '{print $1}'
-  fi
-}
 CLI_SHA="$(sha256_of "$CLI")";     CLI_SIZE="$(wc -c < "$CLI" | tr -d ' ')"
 NOTIFY_SHA="$(sha256_of "$NOTIFY")"; NOTIFY_SIZE="$(wc -c < "$NOTIFY" | tr -d ' ')"
 INBOX_SHA="$(sha256_of "$INBOX")";   INBOX_SIZE="$(wc -c < "$INBOX" | tr -d ' ')"
@@ -160,19 +148,16 @@ INBOX_SHA="$(sha256_of "$INBOX")";   INBOX_SIZE="$(wc -c < "$INBOX" | tr -d ' ')
 echo ">> uploading cli.js ($CLI_SIZE bytes) + notify.mjs ($NOTIFY_SIZE bytes) + inbox.mjs ($INBOX_SIZE bytes)"
 # Immutable per-version path — see the CDN_ASSET_BASE_URL note above. Long max-age here is what
 # actually lets the CDN cache these instead of hitting GCS on every daemon's install/update.
-gcs_refuse_republish "gs://${GCS_BUCKET}/${CLI_GCS}"
-gcs_refuse_republish "gs://${GCS_BUCKET}/${NOTIFY_GCS}"
-gcs_refuse_republish "gs://${GCS_BUCKET}/${INBOX_GCS}"
-gcs_cp "$CLI"    "gs://${GCS_BUCKET}/${CLI_GCS}"    "public, max-age=31536000, immutable"
-gcs_cp "$NOTIFY" "gs://${GCS_BUCKET}/${NOTIFY_GCS}" "public, max-age=31536000, immutable"
-gcs_cp "$INBOX"  "gs://${GCS_BUCKET}/${INBOX_GCS}"  "public, max-age=31536000, immutable"
+# A path that already holds other bytes fails here and is never overwritten: the CDN keeps the first bytes it served
+# for a path, so the fix is a new version. A rerun after a partial upload finds this build's own bytes and goes on.
+# --sha256: each file must still be the bytes the manifest below names.
+python3 -I "$PUT_ONCE" "$CLI"    "gs://${GCS_BUCKET}/${CLI_GCS}"    --sha256 "$CLI_SHA"
+python3 -I "$PUT_ONCE" "$NOTIFY" "gs://${GCS_BUCKET}/${NOTIFY_GCS}" --sha256 "$NOTIFY_SHA"
+python3 -I "$PUT_ONCE" "$INBOX"  "gs://${GCS_BUCKET}/${INBOX_GCS}"  --sha256 "$INBOX_SHA"
 
 echo ">> merging manifest: gs://${GCS_BUCKET}/${METADATA_PATH}  (${OTA_KEY})"
 SRC="$(mktemp)"; DST="$(mktemp)"   # removed by cleanup() on EXIT
-if ! gcs_cp "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" 2>/dev/null; then
-  echo "   (no existing metadata.json — creating a new one)"
-  printf '{}' > "$SRC"
-fi
+fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" metadata.json
 # Pass paths/values via argv (NOT a heredoc through stdin — that would claim the pipe and blank the file).
 node "$ADAPTER_DIR/scripts/merge-manifest.mjs" \
   "$SRC" "$DST" "$OTA_KEY" "$VER" \
