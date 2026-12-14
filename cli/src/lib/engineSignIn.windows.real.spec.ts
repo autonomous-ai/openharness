@@ -14,6 +14,8 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { removeRoot } from '../testing/removeRoot.js'
 import { EngineSignIns, loopbackRedirectOf, startEngineLogin, type EngineLogin } from './engineSignIn.js'
+import { processExists } from './processLiveness.js'
+import { windowsProcessRows } from './windows/processTable.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
@@ -26,13 +28,21 @@ const NODE = join(dirname(process.execPath), 'node.exe')
 /** Codex rust-v0.177.4's `codex login`: it prints its page on stderr (codex-rs/cli/src/login.rs:124-126), for Codex's own
  *  client. It listens on PORT, where Codex's listens on 1455 or 1457, which another login on this computer may hold: the
  *  sign-in is told that port is Codex's. It notes its page and the callback it was given, in files named by its pid, and
- *  ends with 0 once its own `go` is there, by itself after 60 s. */
+ *  ends with 0 once its own `go` is there, by itself after 60 s. Asked by a `grandchild` file, it first starts what a
+ *  wrapper may start outside Node's kill-on-close job, which holds only Node's own child (docs/windows-rules.md): cmd.exe,
+ *  in this process's job, whose ping is in none, and notes cmd.exe's pid. */
 const FAKE = String.raw`
+const { spawn } = require('node:child_process')
 const { appendFileSync, existsSync } = require('node:fs')
 const { createServer } = require('node:http')
 const { join } = require('node:path')
-const at = (name) => join(DIR, process.pid + '.' + name)
+const dir = DIR
+const at = (name) => join(dir, process.pid + '.' + name)
 setTimeout(() => process.exit(1), 60000)
+if (existsSync(join(dir, 'grandchild'))) {
+  const cmd = spawn(join(process.env.SystemRoot, 'System32', 'cmd.exe'), ['/d', '/c', 'ping -n 120 127.0.0.1'], { stdio: 'ignore', windowsHide: true })
+  appendFileSync(at('cmd'), String(cmd.pid))
+}
 const server = createServer((request, response) => {
   appendFileSync(at('callback'), request.url + '\n')
   response.end()
@@ -62,6 +72,8 @@ describe.runIf(process.platform === 'win32')('Codex signed in on real Windows', 
   /** Where the fake Codex listens: Codex's login server port, for these sign-ins. */
   let codexPort = 0
   let logins: EngineLogin[] = []
+  /** What a fake started, by pid: ended after its test if it still runs. */
+  let started: number[] = []
   const at = (...names: string[]): string => join(dir, ...names)
   const noted = (pid: number, name: string): string | null => {
     try { return readFileSync(at(`${pid}.${name}`), 'utf8') } catch { return null }
@@ -83,12 +95,14 @@ describe.runIf(process.platform === 'win32')('Codex signed in on real Windows', 
     const path = [dirname(process.execPath), join(process.env.SystemRoot ?? '', 'System32')].join(';')
     for (const name of Object.keys(process.env)) if (name.toLowerCase() === 'path') vi.stubEnv(name, path)
     logins = []
+    started = []
   })
   afterEach(async () => {
     vi.unstubAllEnvs()
     // By the handle of each, which ends none that has ended.
     for (const { child } of logins.filter(running)) child.kill()
     await soon(() => expect(logins.filter(running)).toEqual([]))
+    for (const pid of started.filter(processExists)) { try { process.kill(pid) } catch { /* gone */ } }
     await removeRoot(dir)
   }, 30_000)
 
@@ -113,5 +127,29 @@ describe.runIf(process.platform === 'win32')('Codex signed in on real Windows', 
     writeFileSync(at(`${child.pid}.go`), '')
     await soon(async () => expect(await ask()).toEqual({ ok: true, state: 'done' }))
     expect(logins).toHaveLength(1)
+  })
+
+  // Ending node.exe alone, cmd.exe ends with its job and ping runs on. The tree is read from the host's table, as a
+  // launch's is (`harness-pty ps`): Windows CI builds it (HARNESS_PTY_BIN).
+  it.skipIf(!process.env.HARNESS_PTY_BIN)('a sign-in that is ended ends what its engine started', async () => {
+    writeFileSync(at('grandchild'), '')
+    const signIns = new EngineSignIns((engine) => {
+      const login = startEngineLogin(engine)
+      logins.push(login)
+      return login
+    }, undefined, undefined, () => {}, () => {}, undefined, [codexPort])
+    await soon(async () => expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toMatchObject({ state: 'page' }))
+    const { child } = logins[0]!
+    const cmd = Number(noted(child.pid!, 'cmd'))
+    started.push(cmd)
+    const ping = await soon(async () => {
+      const pid = (await windowsProcessRows(null))?.find((row) => row.parentPid === cmd && /ping\.exe$/i.test(row.executable))?.pid
+      expect(pid).toBeDefined()
+      return pid!
+    })
+    started.push(ping)
+    // Claude Code's sign-in under a new id ends Codex's at once.
+    await signIns.read({ operationId: 'op2', engine: 'claude' })
+    await soon(() => expect([child.pid!, cmd, ping].filter(processExists)).toEqual([]))
   })
 })
