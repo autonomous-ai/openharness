@@ -1028,7 +1028,10 @@ class ProductMeasurement extends ChangeNotifier {
   }
 
   /// A batch at once, or at the end of [earlyBatchSpacing] after the last.
+  /// One already open may have built its reports before this counter: its end
+  /// sends it early instead ([_schedule]).
   void _early() {
+    if (_flushing != null) return;
     final now = _now(), next = _earlyAt?.add(earlyBatchSpacing);
     if (next != null && now.isBefore(next)) {
       _arm(next.difference(now), early: true);
@@ -1088,6 +1091,9 @@ class ProductMeasurement extends ChangeNotifier {
   /// stop counting for the whole session. A hold moves the batch: one while
   /// every waiting channel is held would read settings and send nothing, and
   /// a counter that passed [earlyFlushCount] meanwhile goes as its hold ends.
+  /// One that passed it and a batch left behind (its reports were built
+  /// before, or it carried its 8) goes early, not 15 minutes later: a 120 Hz
+  /// frame sample would reach its cap by then.
   void _schedule() {
     if (!automatic || _disposed || _flushing != null) return;
     final held = _heldUntil.keys.where(_held).toList();
@@ -1113,7 +1119,23 @@ class ProductMeasurement extends ChangeNotifier {
         delay = holdLeft(channel);
       }
     }
-    _arm(delay);
+    var early = false;
+    for (final channel in waiting) {
+      if (held.contains(channel) ||
+          _pending[channel] != null ||
+          !_full(channel)) {
+        continue;
+      }
+      final opens = _earlyAt?.add(earlyBatchSpacing);
+      final left = opens == null || !opens.isAfter(now)
+          ? Duration.zero
+          : opens.difference(now);
+      if (left < delay) {
+        delay = left;
+        early = true;
+      }
+    }
+    _arm(delay, early: early);
   }
 
   /// One batch; one already open is joined. The next is timed from its end.
