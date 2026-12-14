@@ -185,14 +185,22 @@ describe('what harness send prints', () => {
     expect(out.join('\n')).not.toContain('CALL_18005550100')
     expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: refusing('TAB_FULL') })).toBe(1)
     expect(JSON.parse(out.at(-1)!)).toMatchObject({ error: 'TAB_FULL' })
+    // A code of a typed union (replyLocal.ts ReplyRefusal), and the messages process's own (services/messagesProcess.ts).
+    for (const code of ['NOT_IDLE', 'DAEMON_TOO_OLD']) {
+      expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: refusing(code) })).toBe(1)
+      expect(JSON.parse(out.at(-1)!)).toMatchObject({ error: code })
+    }
   })
 
-  // A new refusal reaches the agent by its code: each code the messages code throws by name is listed.
+  // A new refusal reaches the agent by its code: each code the messages code and its process name, by any helper or as
+  // a `code:` field, is listed. A typed union's codes are held by the type (command.ts).
   it('lists every code the messages code throws by name', () => {
     const here = fileURLToPath(new URL('.', import.meta.url))
+    const files = readdirSync(here).filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && !f.includes('Fixtures'))
+      .map((f) => join(here, f)).concat(join(here, '../services/messagesProcess.ts'))
     const thrown = new Set<string>()
-    for (const file of readdirSync(here).filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && !f.includes('Fixtures'))) {
-      for (const m of readFileSync(join(here, file), 'utf8').matchAll(/\b(?:MessageError|RefusedError|NotSentError|failed)\('([A-Z][A-Z_]+)'/g)) thrown.add(m[1]!)
+    for (const file of files) {
+      for (const m of readFileSync(file, 'utf8').matchAll(/\b(?:(?:MessageError|RefusedError|NotSentError|failed|refusal|leave)\(|code: )'([A-Z][A-Z_]+)'/g)) thrown.add(m[1]!)
     }
     expect(thrown.size).toBeGreaterThan(50)
     expect([...thrown].filter((code) => !PANE_COMMAND_CODES.has(code))).toEqual([])
