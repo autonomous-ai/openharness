@@ -10221,6 +10221,8 @@ class AppNotifier extends ChangeNotifier {
     // [TerminalSession.takeover] and [warmAgentPane].
     _armOpen(terminal, pane.machineId, intent);
     pane.session = terminal;
+    // Built in a pocket: no beat until the way back, as every other session ([handleAppPaused]).
+    if (_pausedAt != null) terminal.pocket();
     // Back to an agent read a moment ago: its last screen, at once, until the stream's arrives.
     final keptKey = '${pane.machineId}/${agent.id}';
     final kept = _keptScreens.remove(keptKey);
@@ -10635,6 +10637,10 @@ class AppNotifier extends ChangeNotifier {
         !machine.terminalNoTakeoverAvailable) {
       return;
     }
+    // In a pocket nobody asked either, and a stream opened there sends no heartbeat
+    // ([TerminalSession.pocket]): the daemon would close it 30 s later, and the next push open it
+    // again. The way back opens what is waiting ([_resumeBackgroundPolls]).
+    if (intent == AttachIntent.automatic && _pausedAt != null) return;
     final machineId = machine.machine.machineId;
     for (final pane in allPanes.toList()) {
       if (!panes.contains(pane) && pane.session == null) continue;
@@ -11283,6 +11289,11 @@ class AppNotifier extends ChangeNotifier {
     // was in a pocket reached nobody.
     if (status == AppStatus.authenticated) unawaited(zoo.refresh());
     // Only back from a pocket: a moment on the app switcher (`inactive`) stopped nothing.
+    if (pausedAt != null) {
+      for (final pane in allPanes) {
+        pane.session?.backFromPocket();
+      }
+    }
     if (pausedAt != null && status == AppStatus.authenticated) {
       _resumeBackgroundPolls();
       _quickenMachineReads();
@@ -11300,6 +11311,8 @@ class AppNotifier extends ChangeNotifier {
   ///   again already ([_rereadMachinesWhileDeaf], above), which answers the same question.
   /// - **The key watch**: only started again — the device log was just read ([handleAppResumed]'s
   ///   `ensureRegistered`).
+  /// - **Terminals**, per connected machine: what the daemon closed while the pocket sent no
+  ///   heartbeat is opened again.
   void _resumeBackgroundPolls() {
     final now = DateTime.now();
     for (final machine in machineStates.values.toList()) {
@@ -11307,6 +11320,10 @@ class AppNotifier extends ChangeNotifier {
       if (machine.connectionStatus == ConnectionStatus.connected) {
         _startAgentSyncTimer(machineId);
         _agentSyncTick(machineId, now);
+        // A terminal whose lease ran out in the pocket was closed there, on a socket that stayed
+        // up — so no redial puts it back ([_redialSocketsSilentSince]). Opened again now, as any
+        // other reattach: no takeover ([_attachPendingPanes]).
+        _attachPendingPanes(machine, intent: AttachIntent.automatic);
       }
       if (machine.nodeOnline == false &&
           machine.pendingOfflineAgentId != null &&
@@ -11340,6 +11357,11 @@ class AppNotifier extends ChangeNotifier {
     // asking — the agent lists, an offline machine, the device log while a key is awaited. A read
     // already under way still lands. [handleAppResumed] starts them again ([_resumeBackgroundPolls]).
     _pauseBackgroundPolls();
+    // The terminals' heartbeats too: each keeps a lease for a screen nobody is looking at. The way
+    // back beats at once and reopens what the daemon closed meanwhile ([_resumeBackgroundPolls]).
+    for (final pane in allPanes) {
+      pane.session?.pocket();
+    }
     // A socket waiting on a machine that is off stops dialling it while nobody is looking;
     // [handleAppResumed]'s reconnectAll asks again the moment the phone is back
     // ([WsConn.pauseParkedRecheck]).

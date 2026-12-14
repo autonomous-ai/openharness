@@ -953,10 +953,7 @@ class TerminalSession extends ChangeNotifier {
         _heartbeat?.cancel();
         _quietBeats = 0;
         _lastHeardOnStream = DateTime.now();
-        _heartbeat = Timer.periodic(
-          const Duration(seconds: 5),
-          (_) => unawaited(_sendHeartbeat()),
-        );
+        _armHeartbeat();
         _armInitialKeyframeWatchdog();
         if (_arrival) {
           _arrival = false;
@@ -2277,6 +2274,39 @@ class TerminalSession extends ChangeNotifier {
     if (!sent && _isCurrent(generation)) {
       transportLost('Terminal ACK was not sent');
     }
+  }
+
+  /// The app went into a pocket (`AppNotifier.handleAppPaused`): no heartbeat goes out until it is
+  /// back ([backFromPocket]). Android keeps an app there running, and the beat kept the lease of a
+  /// terminal nobody was looking at, a send every five seconds for as long as the phone was away.
+  /// Without it the daemon closes the stream when the lease runs out (30 s), and the app opens it
+  /// again on the way back. [_quietBeats] stays as it was: a gap is no beat ([_sendHeartbeat]).
+  void pocket() {
+    _inPocket = true;
+    _heartbeat?.cancel();
+    _heartbeat = null;
+  }
+
+  /// Back from [pocket]: a stream this session still holds gets a beat at once, which keeps the
+  /// lease if the daemon has not closed it meanwhile and asks it to say so if it has, and then the
+  /// five-second beat again.
+  void backFromPocket() {
+    if (!_inPocket) return;
+    _inPocket = false;
+    if (_disposed || streamId == null || !holdsTerminal) return;
+    _armHeartbeat();
+    unawaited(_sendHeartbeat());
+  }
+
+  bool _inPocket = false;
+
+  /// The five-second beat of a stream the daemon answered — none in a pocket ([pocket]).
+  void _armHeartbeat() {
+    if (_inPocket) return;
+    _heartbeat = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_sendHeartbeat()),
+    );
   }
 
   /// Keeps the lease, and notices a stream that went quiet without a word.
