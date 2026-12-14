@@ -284,6 +284,19 @@ describe('Claude Code signed in from Chat UI', () => {
     expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: LOCAL_PAGE, codeUrl: CODE_PAGE })
   })
 
+  it('a page in colour is read up to its colour code, and a crafted one still is not Claude\'s (#5366)', async () => {
+    const f = fakeLogin(null)
+    let now = 0
+    const signIns = signInsOf(() => f.login, vi.fn(), () => now)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(`If the browser didn't open, visit: ${CODE_PAGE}\x1b[0m\nPaste code here if prompted > `)
+    await tick()
+    now = 5_000
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: CODE_PAGE, codeUrl: CODE_PAGE })
+    expect(claudeSignInPageOf(`visit: https://claude.com\x1b[0m@evil.example/oauth/authorize\n`)).toBe('https://claude.com')
+    expect(claudeSignInPage('https://claude.com')).toBeNull()
+  })
+
   it('an http page, or one that does not parse, is not Claude\'s (#5366)', () => {
     expect(claudeSignInPage('http://claude.com/cai/oauth/authorize')).toBeNull()
     expect(claudeSignInPage('http://platform.claude.com/oauth/authorize')).toBeNull()
