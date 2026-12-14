@@ -198,6 +198,39 @@ describe('a backend refusal, said by its status (#5366)', () => {
     clean(name, patch.lines)
   })
 
+  // The backend's refusals that tell a person what to do, each in our own words, by its code: today's backend words
+  // (backend/src lib/accountName.ts, routes/qrSignIn.ts, routes/machines.ts, routes/auth.ts, middlewares/routeRateLimit.ts,
+  // services/MachineService.ts, lib/ssoAuth.ts), one line a code where the backend has several.
+  it.each([
+    ['INVALID_NAME', 400, 'Use a name: 1 to 60 characters, no hidden ones, not an email or web address.'],
+    ['NAME_RESERVED', 400, 'That is a role\'s name. Choose another.'],
+    ['NEEDS_AUTONOMOUS_SIGN_IN', 403, 'Billing needs your Autonomous sign-in. Sign in with Google or Apple on this device (harness login --force).'],
+    ['QR_INVALID', 404, 'No device is waiting with that code. Check it, or get a new one.'],
+    ['QR_ANSWERED', 409, 'This code was already answered.'],
+    ['QR_EXPIRED', 410, 'This code has expired.'],
+    ['SPOKEN_CODE_LIMITED', 429, 'Too many wrong codes. Try again in an hour.'],
+    ['RATE_LIMITED', 429, 'Too many tries. Try again in a minute.'],
+    ['HANDOFF_NOT_ALLOWED', 403, 'Add a phone from a computer signed in to Harness.'],
+    ['NEW_MACHINE_RATE_LIMITED', 429, 'Too many new computers on this account. Try again later.'],
+    ['AUTONOMOUS_ENV_MISMATCH', 403, 'Sign in through the configured Autonomous environment.'],
+    ['AUTONOMOUS_ENV_NOT_ALLOWED', 403, 'Staging access is not enabled for this account.'],
+  ])('a refusal that tells the person what to do keeps its line, by its code, never the backend\'s words (#5366): %s', async (code, status, line) => {
+    const { routes, lines } = refusing(status, { success: false, error: { code, message: OUTSIDE } })
+    const answer = await routes('PATCH', '/api/auth/me', '{"name":"Elvis"}')
+    expect(answer).toEqual({ status, body: { success: false, error: { code, message: line } } })
+    expect(lines).toEqual([`[gateway] PATCH refused: ${status} ${code}`])
+    clean(answer, lines)
+  })
+
+  it('says a code it has no line for, and a name no table holds, by the status (#5366)', async () => {
+    for (const code of ['NO_REVIEW', 'toString', '__proto__', 'constructor']) {
+      const { routes, lines } = refusing(404, { success: false, error: { code, message: OUTSIDE } })
+      const answer = await routes('DELETE', '/api/store/harnesses/autonomous/marp/review')
+      expect((answer.body as { error: { message: string } }).error.message).toBe('Harness answered 404. Try again shortly.')
+      clean(answer, lines)
+    }
+  })
+
   it('says a refused usage report by its status, its Retry-After kept (#5366)', async () => {
     const { routes, lines } = refusing(503, { success: false, error: { code: 'USAGE_PAUSED', message: OUTSIDE } })
     const answer = await routes('POST', '/api/product-usage/report', JSON.stringify(REPORT))
