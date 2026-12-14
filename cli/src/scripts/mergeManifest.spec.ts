@@ -69,6 +69,20 @@ describe('merge-manifest.mjs', () => {
     expect(JSON.parse(readFileSync(dst, 'utf8'))).toEqual({ cli: cliEntry })
   })
 
+  // Without the create-only refusal, publishing an older version again would move the manifest back (#5406).
+  it('refuses a version older than the one the manifest names, and writes nothing', () => {
+    for (const published of ['1.2.10', '2.0.0', '1.3.0']) {
+      const { run, dst } = merge(JSON.stringify({ cli: { ...cliEntry, version: published } }), base)
+      expect(run.status, published).not.toBe(0)
+      expect(run.stderr).toContain(`1.2.3 is older than the published ${published}`)
+      expect(existsSync(dst)).toBe(false)
+    }
+    for (const published of ['1.2.3', '1.2.2', '0.9.99']) {
+      const { run } = merge(JSON.stringify({ cli: { ...cliEntry, version: published } }), base)
+      expect(run.status, run.stderr).toBe(0)
+    }
+  })
+
   it('refuses one or two of the inbox arguments, and writes nothing', () => {
     for (const extra of [inbox.slice(0, 1), inbox.slice(0, 2)]) {
       const { run, dst } = merge('{}', [...base, ...extra])

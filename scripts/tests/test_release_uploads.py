@@ -1,12 +1,16 @@
 """The CLI release's and the Windows staging publish's uploads against a fake store (#5406): the real scripts, copied
 into a temporary tree with the files they call, over a fake gcloud. A rerun after a partial upload goes on when the same
 bytes are there, fails when other bytes are, and a manifest that cannot be read stops the run."""
+import gzip
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -38,6 +42,9 @@ if plain[:2] == ["storage", "ls"]:
     if fail == "manifest-read" and plain[2].endswith("metadata.json"):
         print("ERROR: (gcloud.storage.ls) HTTPError 403: caller does not have storage.objects.list access.",
               file=sys.stderr)
+        sys.exit(1)
+    if fail == "manifest-read-404-words" and plain[2].endswith("metadata.json"):
+        print("ERROR: (gcloud.auth) The credentials file /run/404/key.json was not found.", file=sys.stderr)
         sys.exit(1)
     if not stored(plain[2]).exists():
         print(f"ERROR: (gcloud.storage.ls) One or more URLs matched no objects: {plain[2]}", file=sys.stderr)
@@ -162,18 +169,31 @@ class CliUploadTests(FakeStore, unittest.TestCase):
         self.assertEqual(self.stored(self.FILES[0]).read_text(), before)
         self.assertEqual(self.generation(self.MANIFEST), 1)
 
-    def test_a_manifest_read_that_fails_otherwise_stops_and_writes_no_manifest(self):
-        result = self.upload(STORE_FAIL="manifest-read")
+    def test_a_manifest_read_that_fails_otherwise_stops_before_any_upload(self):
+        # Words that hold "404" and "not found" are no absence either: only gcloud's own not-found is (#5406).
+        for failure in ("manifest-read", "manifest-read-404-words"):
+            with self.subTest(failure=failure):
+                result = self.upload(STORE_FAIL=failure)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f"could not check gs://fixture-bucket/{self.MANIFEST}", result.stderr)
+                self.assertNotIn("creating", result.stdout)
+                self.assertFalse(any(self.stored(path).exists() for path in (*self.FILES, self.MANIFEST)))
+
+    # The create-only refusal also kept an older version from being published again; the merge keeps that (#5406).
+    def test_an_older_version_than_the_published_one_is_refused(self):
+        self.stored(self.MANIFEST).parent.mkdir(parents=True)
+        self.stored(self.MANIFEST).write_text('{"cli": {"version": "1.2.10"}}')
+        result = self.upload()
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn(f"could not check gs://fixture-bucket/{self.MANIFEST}", result.stderr)
-        self.assertNotIn("creating", result.stdout)
-        self.assertFalse(self.stored(self.MANIFEST).exists())
+        self.assertIn("1.2.3 is older than the published 1.2.10", result.stderr)
+        self.assertEqual(self.stored(self.MANIFEST).read_text(), '{"cli": {"version": "1.2.10"}}')
 
     def test_a_manifest_that_does_not_parse_stops_and_stays(self):
         self.stored(self.MANIFEST).parent.mkdir(parents=True)
         self.stored(self.MANIFEST).write_text('{"desktop-macos": ')
         result = self.upload()
         self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("nothing was written", result.stderr)
         self.assertEqual(self.stored(self.MANIFEST).read_text(), '{"desktop-macos": ')
 
 
@@ -322,6 +342,11 @@ class PtyPayloadTests(FakeStore, unittest.TestCase):
 
     def test_a_rerun_with_the_same_files_skips_each_zip_and_still_writes_the_manifest(self):
         self.assertEqual(self.publish().returncode, 0)
+        # A rerun downloads the payload again: the same files with other times and modes give the same zips.
+        for folder in self.payloads.values():
+            for name in self.FILES:
+                os.utime(folder / name, (1_800_000_000, 1_800_000_000))
+                (folder / name).chmod(0o755)
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for path in self.ZIPS:
@@ -338,6 +363,113 @@ class PtyPayloadTests(FakeStore, unittest.TestCase):
         self.assertIn(f"error: gs://fixture-bucket/{self.ZIPS[0]} already holds different bytes", result.stderr)
         self.assertEqual(self.stored(self.ZIPS[0]).read_bytes(), before)
         self.assertEqual(self.generation(self.MANIFEST), 1)
+
+
+class ManagedRuntimeCases:
+    """The cases every managed runtime publisher shares: the subclass names its files, manifest and publish()."""
+
+    def test_nothing_there_uploads_each_archive_and_writes_the_manifest_beside_the_other_keys(self):
+        self.stored(self.MANIFEST).parent.mkdir(parents=True)
+        self.stored(self.MANIFEST).write_text('{"other": {"kept": true}}')
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for path in self.FILES:
+            self.assertIn(f">> uploaded gs://fixture-bucket/{path} (", result.stdout)
+        manifest = json.loads(self.stored(self.MANIFEST).read_text())
+        self.assertEqual(manifest["other"], {"kept": True})
+        self.assertEqual(len(manifest[self.KEY]), len(self.FILES))
+
+    def test_a_rerun_with_the_same_bytes_skips_each_archive_and_still_writes_the_manifest(self):
+        self.assertEqual(self.publish().returncode, 0)
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for path in self.FILES:
+            self.assertIn(f">> already uploaded: gs://fixture-bucket/{path} (sha256=", result.stdout)
+            self.assertEqual(self.generation(path), 1)
+        self.assertEqual(self.generation(self.MANIFEST), 2)
+
+    def test_a_rerun_with_other_bytes_fails_naming_the_path_and_overwrites_nothing(self):
+        self.assertEqual(self.publish().returncode, 0)
+        before = self.stored(self.FILES[0]).read_bytes()
+        self.build(b" rebuilt")
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"error: gs://fixture-bucket/{self.FILES[0]} already holds different bytes", result.stderr)
+        self.assertEqual(self.stored(self.FILES[0]).read_bytes(), before)
+        self.assertEqual(self.generation(self.MANIFEST), 1)
+
+    def test_a_manifest_read_that_fails_otherwise_stops_before_any_upload(self):
+        result = self.publish(STORE_FAIL="manifest-read")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"could not check gs://fixture-bucket/{self.MANIFEST}", result.stderr)
+        self.assertFalse(any(self.stored(path).exists() for path in (*self.FILES, self.MANIFEST)))
+
+    def test_a_manifest_that_does_not_parse_stops_and_stays(self):
+        self.stored(self.MANIFEST).parent.mkdir(parents=True)
+        self.stored(self.MANIFEST).write_text('{"other": ')
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("metadata.json is not a JSON object", result.stderr)
+        self.assertEqual(self.stored(self.MANIFEST).read_text(), '{"other": ')
+
+
+class ManagedNodeRuntimeTests(ManagedRuntimeCases, FakeStore, unittest.TestCase):
+    """desktop/scripts/publish-managed-node-runtime.sh against a fake nodejs.org (file://)."""
+
+    KEY = "node"
+    MANIFEST = "harness/staging/runtime/metadata.json"
+    ARCHIVES = tuple(f"node-v24.0.1-{name}.tar.gz" for name in ("darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"))
+    FILES = tuple(f"harness/runtime/node/v24.0.1/{name}" for name in ARCHIVES)
+
+    def setUp(self):
+        super().setUp()
+        self.copy("desktop/scripts/publish-managed-node-runtime.sh", "cli/scripts/lib/gcs.sh", "scripts/gcs_put_once.py")
+        self.dist = self.root / "dist" / "v24.0.1"
+        self.dist.mkdir(parents=True)
+        self.build(b"")
+
+    def build(self, mark):
+        sums = []
+        for name in self.ARCHIVES:
+            data = name.encode() + mark
+            (self.dist / name).write_bytes(data)
+            sums.append(f"{hashlib.sha256(data).hexdigest()}  {name}")
+        (self.dist / "SHASUMS256.txt").write_text("\n".join(sums) + "\n")
+
+    def publish(self, **env):
+        return subprocess.run(["bash", str(self.tree / "desktop/scripts/publish-managed-node-runtime.sh"), "24.0.1"],
+                              env=dict(self.env, NODE_DIST_BASE=(self.root / "dist").as_uri(), **env),
+                              capture_output=True, text=True, timeout=60)
+
+
+class ManagedTmuxRuntimeTests(ManagedRuntimeCases, FakeStore, unittest.TestCase):
+    """desktop/scripts/publish-managed-tmux-runtime.sh over archives build-managed-tmux.sh would make."""
+
+    KEY = "tmux"
+    MANIFEST = "harness/runtime/tmux/metadata.json"
+    ARCHIVES = tuple(f"tmux-3.5a-{platform}.tar.gz" for platform in ("darwin-arm64", "darwin-x64"))
+    FILES = tuple(f"harness/runtime/tmux/v3.5a/{name}" for name in ARCHIVES)
+
+    def setUp(self):
+        super().setUp()
+        self.copy("desktop/scripts/publish-managed-tmux-runtime.sh", "cli/scripts/lib/gcs.sh", "scripts/gcs_put_once.py")
+        self.archives = self.root / "archives"
+        self.archives.mkdir()
+        self.build(b"")
+
+    def build(self, mark):
+        for name in self.ARCHIVES:
+            root = name[:-len(".tar.gz")]
+            # Fixed times: the same files give the same bytes, as a rebuild of the same tmux does.
+            with gzip.GzipFile(self.archives / name, "wb", mtime=0) as packed, tarfile.open(fileobj=packed, mode="w") as archive:
+                data = b"tmux" + mark
+                info = tarfile.TarInfo(f"{root}/bin/tmux")
+                info.size, info.mtime = len(data), 0
+                archive.addfile(info, io.BytesIO(data))
+
+    def publish(self, **env):
+        return subprocess.run(["bash", str(self.tree / "desktop/scripts/publish-managed-tmux-runtime.sh"), "3.5a",
+                               str(self.archives)], env=dict(self.env, **env), capture_output=True, text=True, timeout=60)
 
 
 if __name__ == "__main__":
