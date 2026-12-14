@@ -111,14 +111,21 @@ export async function setWindow(send, { width, height }) {
 
 /**
  * `setWindow` through the CDP session `open()` gives, which ends with the call; bounded at `ms` (`window timed out`).
+ * Work still running past it sends Chrome nothing more: the daemon has answered the window as not set, and the panel
+ * may have asked another size since (#5308). Opening alone can outlast it: connectWithRetry tries for up to 21.75 s.
  */
 export async function windowWithin(open, size, ms) {
-  return withTimeout((async () => {
-    const session = await open()
-    try {
-      return await setWindow((method, params) => session.send(method, params), size)
-    } finally {
-      await session.detach().catch(() => {})
-    }
-  })(), ms, 'window')
+  let over = false
+  try {
+    return await withTimeout((async () => {
+      const session = await open()
+      try {
+        return await setWindow((method, params) => over ? Promise.reject(new Error('window timed out')) : session.send(method, params), size)
+      } finally {
+        await session.detach().catch(() => {})
+      }
+    })(), ms, 'window')
+  } finally {
+    over = true
+  }
 }
