@@ -1960,8 +1960,19 @@ export class DaemonCableHost implements CableHost {
     const boundary = `harness-${Math.random().toString(36).slice(2)}`
     const body = multipart(wav(pcm, sampleRate), 'voice.wav', 'audio/wav', boundary)
 
-    const post = async (token: string) =>
-      fetch(url, {
+    // Where the wait went, one line per upload, numbers only (#5340: a 12 s clip waited 12.4 s, and the log held only
+    // the sum): the sign-in, the posts until their answer, and the backend's own parts of it.
+    const spent = { token: 0, wait: 0, posts: 0 }
+    const timed = async <T>(part: 'token' | 'wait', step: () => Promise<T>): Promise<T> => {
+      const from = performance.now()
+      try { return await step() } finally { spent[part] += performance.now() - from }
+    }
+    const said = (end: string) => this.wiring.log(`cable: stt token=${Math.round(spent.token)}ms ` +
+      `wait=${Math.round(spent.wait)}ms posts=${spent.posts} · ${end}`)
+
+    const post = async (token: string) => {
+      spent.posts++
+      return fetch(url, {
         method: 'POST',
         headers: {
           authorization: `Bearer ${token}`,
@@ -1973,17 +1984,25 @@ export class DaemonCableHost implements CableHost {
         body,
         signal,
       })
-
-    let token = await accessToken()
-    let res = await post(token)
-    if (res.status === 401) {
-      // `failedToken` is what makes this one refresh rather than a loop: the manager only refreshes when
-      // the token that failed is still the current one, so two callers racing a stale token do not each
-      // burn a refresh.
-      await res.body?.cancel()
-      token = await accessToken({ force: true, failedToken: token })
-      res = await post(token)
     }
+
+    let res: Response
+    try {
+      let token = await timed('token', () => accessToken())
+      res = await timed('wait', () => post(token))
+      if (res.status === 401) {
+        // `failedToken` is what makes this one refresh rather than a loop: the manager only refreshes when
+        // the token that failed is still the current one, so two callers racing a stale token do not each
+        // burn a refresh.
+        await res.body?.cancel()
+        token = await timed('token', () => accessToken({ force: true, failedToken: token }))
+        res = await timed('wait', () => post(token))
+      }
+    } catch (err) {
+      said('failed')
+      throw err
+    }
+    said(`server ${serverParts(res.headers.get('server-timing'))}`)
     if (!res.ok) {
       const failure = await transcriptionFailure(res)
       // Keep the backend error category and edge request id, never the audio, transcript, token or raw
@@ -2005,6 +2024,16 @@ export class DaemonCableHost implements CableHost {
   log(line: string): void {
     this.wiring.log(line)
   }
+}
+
+/** The backend's parts of an upload's time, from its Server-Timing (backend/src/routes/voice.ts): whole ms for the
+ *  names it sends and nothing else, so no other service's entry and no text reaches the log; `none` from an older one. */
+function serverParts(header: string | null): string {
+  const parts = ['read', 'quota', 'stt', 'total'].flatMap((name) => {
+    const dur = header?.match(new RegExp(`(?:^|,)\\s*${name};dur=(\\d{1,9})\\s*(?=,|$)`))?.[1]
+    return dur ? [`${name}=${dur}ms`] : []
+  })
+  return parts.length > 0 ? parts.join(' ') : 'none'
 }
 
 /** Turn known service failures into short device instructions without reflecting response contents. */
