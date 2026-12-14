@@ -5,7 +5,9 @@
 /// machine's `agents_list` and `usage_read`, the product-usage settings read
 /// and reports, and the four backend reads (the machine list, the desk, the
 /// experimental settings and the harness shares). Each hour prints its counts,
-/// one JSON line per kind, so the same test run on `main` gives the "before".
+/// one JSON line per kind. For the "before", run it on `main` with this
+/// branch's `ApiClient.machinesGet` seam cherry-picked: `main` has no such seam,
+/// and without it this file does not build there.
 ///
 /// Fixtures as in hidden_window_rereads_test.dart: a fake CLI that never signs
 /// this Mac out, a memory store, one fake socket per machine.
@@ -320,11 +322,12 @@ const _kinds = [
 
 /// One simulated hour of a signed-in, shown Desktop with both machines
 /// connected, counted from the end of setup and one minute of settling.
-/// [each2Minutes] runs every 2 minutes of the hour.
+/// [work] runs every [workEvery] of the hour.
 _Counts _hour(
   String name, {
   bool sharing = true,
-  void Function(AppNotifier app)? each2Minutes,
+  void Function(AppNotifier app)? work,
+  Duration workEvery = const Duration(seconds: 10),
 }) {
   final counts = _Counts();
   fakeAsync((async) {
@@ -346,13 +349,9 @@ _Counts _hour(
       const Duration(minutes: 1),
       (_) => app.productMeasurement.health(ProductHealthMeasure.rssUnder256m),
     );
-    Timer? work;
-    if (each2Minutes != null) {
-      work = Timer.periodic(
-        const Duration(minutes: 2),
-        (_) => each2Minutes(app),
-      );
-    }
+    final working = work == null
+        ? null
+        : Timer.periodic(workEvery, (_) => work(app));
     async.elapse(const Duration(minutes: 1));
     counts.kinds.clear();
 
@@ -361,7 +360,7 @@ _Counts _hour(
 
     final hour = Map.of(counts.kinds);
     sample.cancel();
-    work?.cancel();
+    working?.cancel();
     app.dispose();
     async.flushMicrotasks();
     counts.kinds
@@ -381,7 +380,8 @@ void main() {
   test('an idle hour asks each thing on its safety net alone', () {
     final counts = _hour('idle');
     for (final id in ['m1', 'm2']) {
-      expect(counts['agents_list $id'], lessThanOrEqualTo(12));
+      // The agent sync, every 5 minutes: 12 in an hour, give or take one at its edges.
+      expect(counts['agents_list $id'], inInclusiveRange(11, 12), reason: id);
       expect(counts['usage_read $id'], lessThanOrEqualTo(2));
     }
     // One batch every 15 minutes; the hour's counters never fill one early.
@@ -394,7 +394,8 @@ void main() {
       'experimental settings',
       '/api/harness-shares',
     ]) {
-      expect(counts[read], lessThanOrEqualTo(4), reason: read);
+      // The backend tick, every 15 minutes: 4 in an hour, give or take one at its edges.
+      expect(counts[read], inInclusiveRange(3, 4), reason: read);
     }
   });
 
@@ -408,13 +409,15 @@ void main() {
   test('a working hour reads the working machine at most once a minute', () {
     final counts = _hour(
       'working',
-      each2Minutes: (app) => unawaited(
+      // A turn ends every 10 s, six times the cap: the cap, not the turns, sets the count.
+      work: (app) => unawaited(
         app.handleEventForTest('m1', {
           'type': 'turn_ended',
           'payload': {'agentId': 'a1'},
         }),
       ),
     );
-    expect(counts['usage_read m1'], lessThanOrEqualTo(60));
+    // Once a minute with a trailing read, and room for one settle read after the burst.
+    expect(counts['usage_read m1'], inInclusiveRange(30, 61));
   });
 }
