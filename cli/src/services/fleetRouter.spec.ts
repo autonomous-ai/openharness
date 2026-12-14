@@ -660,6 +660,22 @@ describe('a fork, on the agent’s own machine', () => {
     expect(refused.result).toEqual({ ok: false, error: 'FORK_FAILED' })
     expect(JSON.stringify(refused)).not.toContain('PROVIDER-WORDS-5352')
   })
+
+  it('logs why a remote fork failed: its code, or only its length, never its words (#5352)', async () => {
+    const OUTSIDE = 'PROVIDER-WORDS-5352 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/stt/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+    const fleet = fleetOf([REMOTE], { other: [{ id: 'r1', name: 'api' }] })
+    fleet.forkAgent = vi.fn(async () => { throw new Error(OUTSIDE) })
+    const log = vi.fn()
+    const router = new FleetRouter(localOf({ log }), fleet)
+    await settled(router)
+    await router.forkAgent('r1')
+    expect(log).toHaveBeenCalledWith('cable: fork on other failed (text(2000))')
+    expect(JSON.stringify(log.mock.calls)).not.toContain('PROVIDER-WORDS-5352')
+    // A code-shaped failure (no socket, a gone E2EE session) is logged by its code.
+    fleet.forkAgent = vi.fn(async () => { throw new Error('E2EE_SESSION_GONE') })
+    await router.forkAgent('r1')
+    expect(log).toHaveBeenCalledWith('cable: fork on other failed (E2EE_SESSION_GONE)')
+  })
 })
 
 describe('the lane, held while a dial is plugged in', () => {
