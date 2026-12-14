@@ -77,15 +77,16 @@ node "$ROOT/scripts/check-inbox-bundle.mjs" "$INBOX"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+CLI_SHA="$(sha256_of "$CLI")" NOTIFY_SHA="$(sha256_of "$NOTIFY")" INBOX_SHA="$(sha256_of "$INBOX")"
 # The `cli` entry upload-cli.sh (merge-manifest.mjs) writes: version, then url, sha256 and size per file.
 node -e '
   const [version, cliUrl, cliSha, cliSize, notifyUrl, notifySha, notifySize, inboxUrl, inboxSha, inboxSize, out] = process.argv.slice(1)
   const entry = { version, cli: { url: cliUrl, sha256: cliSha, size: Number(cliSize) }, notify: { url: notifyUrl, sha256: notifySha, size: Number(notifySize) }, inbox: { url: inboxUrl, sha256: inboxSha, size: Number(inboxSize) } }
   require("node:fs").writeFileSync(out, JSON.stringify(entry))
 ' "$VERSION" \
-  "${CDN_ASSET_BASE_URL%/}/${CLI_OBJECT}" "$(sha256_of "$CLI")" "$(wc -c < "$CLI" | tr -d ' ')" \
-  "${CDN_ASSET_BASE_URL%/}/${NOTIFY_OBJECT}" "$(sha256_of "$NOTIFY")" "$(wc -c < "$NOTIFY" | tr -d ' ')" \
-  "${CDN_ASSET_BASE_URL%/}/${INBOX_OBJECT}" "$(sha256_of "$INBOX")" "$(wc -c < "$INBOX" | tr -d ' ')" \
+  "${CDN_ASSET_BASE_URL%/}/${CLI_OBJECT}" "$CLI_SHA" "$(wc -c < "$CLI" | tr -d ' ')" \
+  "${CDN_ASSET_BASE_URL%/}/${NOTIFY_OBJECT}" "$NOTIFY_SHA" "$(wc -c < "$NOTIFY" | tr -d ' ')" \
+  "${CDN_ASSET_BASE_URL%/}/${INBOX_OBJECT}" "$INBOX_SHA" "$(wc -c < "$INBOX" | tr -d ' ')" \
   "$WORK/cli-entry.json"
 
 if [ "$DRY_RUN" = 1 ]; then
@@ -104,9 +105,10 @@ if [ "$DRY_RUN" = 1 ]; then
   exit 0
 fi
 echo ">> uploading cli.js + notify.mjs + inbox.mjs ($VERSION) to gs://${GCS_BUCKET}/${STAGING_PREFIX}/cli/${VERSION}/"
-python3 -I "$ROOT/../scripts/gcs_put_once.py" "$CLI" "gs://${GCS_BUCKET}/${CLI_OBJECT}"
-python3 -I "$ROOT/../scripts/gcs_put_once.py" "$NOTIFY" "gs://${GCS_BUCKET}/${NOTIFY_OBJECT}"
-python3 -I "$ROOT/../scripts/gcs_put_once.py" "$INBOX" "gs://${GCS_BUCKET}/${INBOX_OBJECT}"
+# --sha256: each file must still be the bytes the manifest names.
+python3 -I "$ROOT/../scripts/gcs_put_once.py" "$CLI" "gs://${GCS_BUCKET}/${CLI_OBJECT}" --sha256 "$CLI_SHA"
+python3 -I "$ROOT/../scripts/gcs_put_once.py" "$NOTIFY" "gs://${GCS_BUCKET}/${NOTIFY_OBJECT}" --sha256 "$NOTIFY_SHA"
+python3 -I "$ROOT/../scripts/gcs_put_once.py" "$INBOX" "gs://${GCS_BUCKET}/${INBOX_OBJECT}" --sha256 "$INBOX_SHA"
 gcloud storage cp --content-type=application/json --cache-control='no-cache, no-store, must-revalidate' \
   "$WORK/metadata.next.json" "gs://${GCS_BUCKET}/${METADATA_PATH}"
 echo ">> published the CLI $VERSION to https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}"

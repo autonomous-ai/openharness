@@ -49,6 +49,10 @@ gcs_cp() {
   gcloud "${args[@]}" "$src" "$dst"
 }
 
+# exists and fetch_manifest: the publish scripts' one reading of the bucket. gcs_put_once.py: the one check before every
+# versioned upload (#5382, #5406): the same bytes already there skip, other bytes fail, and nothing is overwritten.
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$REPO/cli/scripts/lib/gcs.sh"
 GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
 PUBLIC_BASE="${GCS_PUBLIC_BASE_URL:-https://storage.googleapis.com/${GCS_BUCKET}}"
 METADATA_PATH="${METADATA_PATH:-harness/runtime/tmux/metadata.json}"
@@ -77,32 +81,31 @@ for platform in darwin-arm64 darwin-x64; do
   ENTRIES+=("$platform|$VERSION|$archive|$sha256|$size|$root")
 done
 
+# The manifest first: a read that fails other than "not there" stops here, before any upload.
+fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" metadata.json
 for entry in "${ENTRIES[@]}"; do
   IFS='|' read -r platform version archive sha256 size root <<< "$entry"
   object_path="harness/runtime/tmux/v${version}/${archive}"
   echo ">> uploading $archive ($size bytes, sha256 $sha256)"
-  gcs_cp "$ARCHIVES_DIR/$archive" "gs://${GCS_BUCKET}/${object_path}" \
-    'public, max-age=31536000, immutable'
+  python3 -I "$REPO/scripts/gcs_put_once.py" "$ARCHIVES_DIR/$archive" "gs://${GCS_BUCKET}/${object_path}" --sha256 "$sha256"
 done
-
-if ! gcs_cp "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" 2>/dev/null; then
-  printf '{}' > "$SRC"
-fi
 
 python3 - "$SRC" "$DST" "${PUBLIC_BASE%/}" "${ENTRIES[@]}" <<'PY'
 import json, sys
 src, dst, public_base, *entries = sys.argv[1:]
+# fetch_manifest wrote {} for a manifest that is not there. One that is there but does not read as an object stops:
+# starting from {} would publish a manifest without every other key (#5406).
+with open(src) as f:
+    raw = f.read()
 try:
-    with open(src) as f:
-        document = json.load(f)
-except (OSError, json.JSONDecodeError):
-    document = {}
+    document = json.loads(raw) if raw.strip() else {}
+except json.JSONDecodeError as error:
+    sys.exit(f"error: metadata.json is not a JSON object ({error}); nothing was merged")
 if not isinstance(document, dict):
-    document = {}
-tmux = document.get("tmux")
+    sys.exit("error: metadata.json is not a JSON object; nothing was merged")
+tmux = document.setdefault("tmux", {})
 if not isinstance(tmux, dict):
-    tmux = {}
-document["tmux"] = tmux
+    sys.exit("error: metadata.json's tmux entry is not a JSON object; nothing was merged")
 for entry in entries:
     platform, version, archive, sha256, size, root = entry.split("|", 5)
     tmux[platform] = {

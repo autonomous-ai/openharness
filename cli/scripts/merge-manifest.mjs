@@ -26,6 +26,19 @@ try {
   process.stderr.write(`error: ${src}: ${error.message}; nothing was written\n`)
   process.exit(1)
 }
+// A versioned file that is already there with the same bytes is skipped, not refused (scripts/gcs_put_once.py), so
+// publishing an older release again would move the manifest back: refused here, by X.Y.Z (#5406). The same version
+// passes, as a rerun must.
+const release = (value) => /^\d+\.\d+\.\d+$/.test(String(value)) ? String(value).split('.').map(Number) : undefined
+const published = release(data[key]?.version)
+const publishing = release(version)
+if (published && publishing) {
+  const order = publishing.findIndex((part, index) => part !== published[index])
+  if (order !== -1 && publishing[order] < published[order]) {
+    process.stderr.write(`error: ${version} is older than the published ${data[key].version}; nothing was written\n`)
+    process.exit(1)
+  }
+}
 
 data[key] = {
   version,

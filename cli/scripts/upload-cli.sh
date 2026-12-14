@@ -139,11 +139,13 @@ INBOX_GCS="harness/cli/${VER}/inbox.mjs"
 CLI_URL="${CDN_ASSET_BASE_URL%/}/${CLI_GCS}"
 NOTIFY_URL="${CDN_ASSET_BASE_URL%/}/${NOTIFY_GCS}"
 INBOX_URL="${CDN_ASSET_BASE_URL%/}/${INBOX_GCS}"
-# `shasum` is a Perl script and is absent from minimal Linux images (only perl-base is installed);
-# `sha256sum` is coreutils and is always there. Prefer it so a release can also be cut from Ubuntu.
 CLI_SHA="$(sha256_of "$CLI")";     CLI_SIZE="$(wc -c < "$CLI" | tr -d ' ')"
 NOTIFY_SHA="$(sha256_of "$NOTIFY")"; NOTIFY_SIZE="$(wc -c < "$NOTIFY" | tr -d ' ')"
 INBOX_SHA="$(sha256_of "$INBOX")";   INBOX_SIZE="$(wc -c < "$INBOX" | tr -d ' ')"
+
+# The manifest first: a read that fails other than "not there" stops here, before any upload (lib/gcs.sh).
+SRC="$(mktemp)"; DST="$(mktemp)"   # removed by cleanup() on EXIT
+fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" metadata.json
 
 echo ">> uploading cli.js ($CLI_SIZE bytes) + notify.mjs ($NOTIFY_SIZE bytes) + inbox.mjs ($INBOX_SIZE bytes)"
 # Immutable per-version path — see the CDN_ASSET_BASE_URL note above. Long max-age here is what
@@ -156,8 +158,6 @@ python3 -I "$PUT_ONCE" "$NOTIFY" "gs://${GCS_BUCKET}/${NOTIFY_GCS}" --sha256 "$N
 python3 -I "$PUT_ONCE" "$INBOX"  "gs://${GCS_BUCKET}/${INBOX_GCS}"  --sha256 "$INBOX_SHA"
 
 echo ">> merging manifest: gs://${GCS_BUCKET}/${METADATA_PATH}  (${OTA_KEY})"
-SRC="$(mktemp)"; DST="$(mktemp)"   # removed by cleanup() on EXIT
-fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" metadata.json
 # Pass paths/values via argv (NOT a heredoc through stdin — that would claim the pipe and blank the file).
 node "$ADAPTER_DIR/scripts/merge-manifest.mjs" \
   "$SRC" "$DST" "$OTA_KEY" "$VER" \

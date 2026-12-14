@@ -74,13 +74,24 @@ for pair in "${PAIRS[@]}"; do
     [ -f "$dir/$file" ] || { echo "error: the $key payload in $dir has no $file" >&2; exit 1; }
   done
   zip="harness-pty-${VERSION}-${key}.zip"
-  # Python's zipfile: the files at the zip's root, whatever OS this runs on (GNU tar cannot write zip).
-  ( cd "$dir" && python3 -m zipfile -c "$WORK/$zip" "${FILES[@]}" )
+  # Python's zipfile: the files at the zip's root, whatever OS this runs on (GNU tar cannot write zip). A fixed time
+  # and mode, stored as before: the same files make the same bytes, so a rerun with the payload downloaded again finds
+  # its own zip already there and goes on (#5406).
+  ( cd "$dir" && python3 -I -c '
+import sys, zipfile
+out, *names = sys.argv[1:]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as archive:
+    for name in names:
+        info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        info.external_attr = 0o644 << 16
+        with open(name, "rb") as source:
+            archive.writestr(info, source.read())
+' "$WORK/$zip" "${FILES[@]}" )
   object="${OBJECT_PREFIX}/pty/${VERSION}/${zip}"
   url="${CDN_ASSET_BASE_URL%/}/${object}"
   sha="$(sha256_of "$WORK/$zip")"
   size="$(wc -c < "$WORK/$zip" | tr -d ' ')"
-  UPLOADS+=("$zip|$object|$size")
+  UPLOADS+=("$zip|$object|$size|$sha")
   node "$ROOT/scripts/lib/runtimeManifest.mjs" entry "$WORK/entries.json" "$key" "$PTY_VERSION" "$url" "$sha" "$size"
 done
 
@@ -88,9 +99,9 @@ if [ "$DRY_RUN" != 1 ]; then
   # The existing manifest: start from {} only when it is confirmed absent; any other failure aborts.
   fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
   for item in "${UPLOADS[@]}"; do
-    IFS='|' read -r zip object size <<< "$item"
+    IFS='|' read -r zip object size sha <<< "$item"
     echo ">> uploading $zip ($size bytes)"
-    python3 -I "$ROOT/../scripts/gcs_put_once.py" "$WORK/$zip" "gs://${GCS_BUCKET}/${object}"
+    python3 -I "$ROOT/../scripts/gcs_put_once.py" "$WORK/$zip" "gs://${GCS_BUCKET}/${object}" --sha256 "$sha"
   done
 else
   printf '{}' > "$WORK/metadata.json"

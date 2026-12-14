@@ -152,12 +152,11 @@ PUT_ONCE="$APP_DIR/../scripts/gcs_put_once.py"
 # starts from {}; any other failed read stops the run, so a merge never starts from an empty manifest (#5406).
 source "$APP_DIR/../cli/scripts/lib/gcs.sh"
 
-# gcs_cp <src> <dst> [cache-control] [content-type] [generation-match].
+# gcs_cp <src> <dst> [cache-control] [content-type].
 gcs_cp() {
-  local src="$1" dst="$2" cc="${3:-}" ct="${4:-}" generation="${5:-}" args=(storage cp)
+  local src="$1" dst="$2" cc="${3:-}" ct="${4:-}" args=(storage cp)
   if [ -n "$cc" ]; then args+=("--cache-control=$cc"); fi
   if [ -n "$ct" ]; then args+=("--content-type=$ct"); fi
-  if [ -n "$generation" ]; then args+=("--if-generation-match=$generation"); fi
   gcloud "${args[@]}" "$src" "$dst"
 }
 

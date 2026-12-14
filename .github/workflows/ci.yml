@@ -163,6 +163,12 @@ jobs:
             /scripts/
             /desktop/scripts/
             /cli/scripts/release-cli.sh
+            /cli/scripts/upload-cli.sh
+            /cli/scripts/publish-cli-staging.sh
+            /cli/scripts/publish-pty-payload.sh
+            /cli/scripts/merge-manifest.mjs
+            /cli/scripts/lib/gcs.sh
+            /cli/scripts/lib/runtimeManifest.mjs
             /backend/scripts/release-be.sh
             /cli/src/architecture.coreFiles.txt
             /cli/src/architecture.coreSpecs.txt
