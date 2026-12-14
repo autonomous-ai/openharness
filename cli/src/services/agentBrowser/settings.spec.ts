@@ -117,6 +117,12 @@ describe('agent browser settings', () => {
     expect(screenSize('1366x768')).toEqual({ width: 1366, height: 768 })
   })
 
+  // A state file written by hand, or by a build with other screens, may hold any string: none of them is a size.
+  it('screenSize is null for anything but a screen it offers, and clampWindow then holds the default screen', () => {
+    for (const screen of ['bogus', '800x600', '1080x', '']) expect(screenSize(screen), screen).toBeNull()
+    expect(clampWindow(1500, 2500, 'bogus')).toEqual({ width: 1080, height: 1920 })
+  })
+
   // Chrome's window takes the panel's size, held to the screen (spec: The window fits the panel). No floor: Chrome
   // keeps its own minimum and answers the size it set.
   it('clampWindow rounds, holds the screen, and is null for anything but two sizes of at least one pixel', () => {

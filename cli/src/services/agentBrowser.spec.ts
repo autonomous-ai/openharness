@@ -631,6 +631,15 @@ describe('the agent browser service', () => {
     expect(port.published('a1')).toEqual({ state: 'setup', step: 'installing', screen: { width: 1366, height: 768 } })
   })
 
+  // A screen the state file holds that is no screen of the settings: the frame goes out without it, as the core refuses
+  // a part that is not a size, and the Desktop draws the default.
+  it('a saved screen that is no screen publishes the browser without one', async () => {
+    saveState({ a1: { ...defaultSettings(HOST), screen: 'bogus' as BrowserSettings['screen'] } })
+    const { port } = start()
+    port.running(session('a1'))
+    await eventually(() => expect(port.published('a1')).toEqual({ state: 'ready' }))
+  })
+
   it('settings_save stores what it was given, keeps a password it was not sent, and answers it as read', async () => {
     const { port, requests } = start()
     port.running(session('a1'))
