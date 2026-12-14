@@ -18244,6 +18244,8 @@ class AppNotifier extends ChangeNotifier {
     // socket being live again is the connect it was waiting for.
     _startAgentSyncTimer(machine.machine.machineId);
     _rereadDevicesAfterDaemonReconnect(machine.machine.machineId);
+    // Its going offline forgot its usage row ([_applyNodeStatus]).
+    if (wasOffline) _modelsMenu?.machineConnected(machine.machine.machineId);
     _logLocalMachine(
       machine,
       'restored ($why${restoredEndpoint != null ? ', endpoint' : ''})',
