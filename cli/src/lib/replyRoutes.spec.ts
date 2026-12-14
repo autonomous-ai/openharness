@@ -92,6 +92,52 @@ describe('ReplyRoutes', () => {
     expect(aged.routes.route('agent_messages_result', 'young')).toEqual({ kind: 'to', clients: ['a'] })
   })
 
+  it('a client that floods the records pushes out only its own', () => {
+    const { routes } = setup()
+    routes.record('a', 'agent_messages', 'a1')
+    for (let i = 0; i <= REPLY_RECORDS_MAX; i++) routes.record('b', 'agents_list', `b${i}`)
+    expect(routes.size).toBe(REPLY_RECORDS_MAX)
+    expect(routes.route('agents_list_result', 'b0')).toEqual({ kind: 'all' })
+    expect(routes.route('agent_messages_result', 'a1')).toEqual({ kind: 'to', clients: ['a'] })
+
+    // The records full of b's before a asks: a's own still records, and b's oldest goes.
+    routes.record('b', 'agents_list', 'b-more')
+    routes.record('a', 'agent_messages', 'a2')
+    expect(routes.size).toBe(REPLY_RECORDS_MAX)
+    expect(routes.route('agent_messages_result', 'a2')).toEqual({ kind: 'to', clients: ['a'] })
+
+    // A flooder that left: its asker-gone records go before a's.
+    const gone = setup()
+    gone.routes.record('a', 'agent_messages', 'a1')
+    for (let i = 0; i < REPLY_RECORDS_MAX; i++) gone.routes.record('b', 'agents_list', `b${i}`)
+    gone.routes.left('b')
+    gone.routes.record('a', 'agent_messages', 'a2')
+    expect(gone.routes.size).toBe(REPLY_RECORDS_MAX)
+    expect(gone.routes.route('agent_messages_result', 'a1')).toEqual({ kind: 'to', clients: ['a'] })
+    expect(gone.routes.route('agent_messages_result', 'a2')).toEqual({ kind: 'to', clients: ['a'] })
+  })
+
+  it('records an id of at most 128 characters, and a type of at most 64', () => {
+    const { routes } = setup()
+    routes.record('a', 'agents_list', 'i'.repeat(129))
+    routes.record('a', 't'.repeat(65), 'long-type')
+    expect(routes.size).toBe(0)
+    expect(routes.route('agents_list_result', 'i'.repeat(129))).toEqual({ kind: 'all' })
+
+    routes.record('a', 'agents_list', 'i'.repeat(128))
+    routes.record('a', 't'.repeat(64), 'type-64')
+    expect(routes.route('agents_list_result', 'i'.repeat(128))).toEqual({ kind: 'to', clients: ['a'] })
+    expect(routes.route(`${'t'.repeat(64)}_result`, 'type-64')).toEqual({ kind: 'to', clients: ['a'] })
+  })
+
+  it('a record holds at most the 3 reply types of a terminal open', () => {
+    const { routes } = setup()
+    for (let i = 0; i < 100; i++) routes.record('a', `kind${i}`, 'same')
+    expect(routes.route('kind3_result', 'same')).toEqual({ kind: 'all' })
+    expect(routes.route('kind99_result', 'same')).toEqual({ kind: 'all' })
+    expect(routes.route('kind2_result', 'same')).toEqual({ kind: 'to', clients: ['a'] })
+  })
+
   it('counts each outcome', () => {
     const { routes, lines, at } = setup()
     routes.record('a', 'agent_messages', 'routed')
