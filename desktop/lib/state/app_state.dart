@@ -331,6 +331,10 @@ class _AgentChange {
   bool handoffPrepared = false;
   String? handoff;
 
+  /// The source's List width, read before its stop drops it with the agent;
+  /// the new agent takes it once the switch is done.
+  double? listWidth;
+
   /// The handoff ran and left the new agent without a first prompt: say so once the switch is done.
   bool handoffEmpty = false;
 
@@ -13584,11 +13588,7 @@ class AppNotifier extends ChangeNotifier {
     _closeTabsEmptiedByStop(affected);
     _dismissedViewers.remove(_viewerKey(machineId, agentId));
     finderRoots.forget(machineId, agentId);
-    // A Change agent stops its source before the new agent exists; the width
-    // moves to that agent once it does ([_changeAgent]).
-    if (_agentChanges[(machineId, agentId)]?.preservingViews != true) {
-      paneListWidths.forget(machineId, agentId);
-    }
+    paneListWidths.forget(machineId, agentId);
     _browserTiles.forget(machineId, agentId);
     _persistLayout();
     _announceAppFocus();
@@ -17606,6 +17606,7 @@ class AppNotifier extends ChangeNotifier {
       latest,
       changeId: change.handoffPrepared ? change.creation._id : null,
     );
+    change.listWidth ??= paneListWidths.of(machineId, source.id);
     change.preservingViews = true;
     if (!latest.isStopped) {
       final saved = await close('now');
@@ -17741,7 +17742,10 @@ class AppNotifier extends ChangeNotifier {
       if (allPanes.contains(pane)) pane.ownerAgentId = nextId;
     }
     finderRoots.move(machineId, source.id, nextId);
-    paneListWidths.move(machineId, source.id, nextId);
+    paneListWidths.forget(machineId, source.id);
+    if (change.listWidth case final width?) {
+      paneListWidths.set(machineId, nextId, width);
+    }
     _browserTiles.move(machineId, source.id, nextId);
     for (final swarm in swarms) {
       if (swarm.titleMachineId == machineId &&

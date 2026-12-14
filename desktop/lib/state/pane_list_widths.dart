@@ -66,12 +66,6 @@ class PaneListWidths {
     if (_blocks.remove((machineId, agentId)) != null) _save();
   }
 
-  /// A chat that became another agent (Change agent) keeps its width.
-  void move(String machineId, String from, String to) {
-    final block = _blocks.remove((machineId, from));
-    if (block != null) set(machineId, to, block);
-  }
-
   static bool _usable(double block) => block > 0 && block < 1;
 
   void _save() {

@@ -78,21 +78,6 @@ void main() {
     },
   );
 
-  test('a moved width is the new agent\'s', () async {
-    final kept = widths()
-      ..set('m', 'old', 0.45)
-      ..set('m', 'other', 0.6)
-      ..move('m', 'old', 'new');
-    expect(kept.of('m', 'old'), isNull);
-    expect(kept.of('m', 'new'), 0.45);
-    expect(kept.of('m', 'other'), 0.6);
-    await pumpEventQueue();
-    final next = widths();
-    await next.load();
-    expect(next.of('m', 'old'), isNull);
-    expect(next.of('m', 'new'), 0.45);
-  });
-
   test(
     'with no store, widths are kept for this run and nothing throws',
     () async {
@@ -101,10 +86,8 @@ void main() {
       kept
         ..set('m', 'a', 0.5)
         ..set('m', 'b', 0.6)
-        ..move('m', 'a', 'c')
         ..forget('m', 'b');
-      expect(kept.of('m', 'c'), 0.5);
-      expect(kept.of('m', 'a'), isNull);
+      expect(kept.of('m', 'a'), 0.5);
       expect(kept.of('m', 'b'), isNull);
     },
   );
