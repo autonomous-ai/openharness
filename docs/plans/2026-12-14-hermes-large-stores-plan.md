@@ -436,7 +436,7 @@ a, b, c, d.
 **Status: landed** (3db9200f44 red, fb75c37ae1 green). After T10 the budget is 48 MiB, not 64: on the Dell a walk
 of 64 MiB took 340 to 390 ms (about 5.5 to 6 ms per MiB, not the 4 estimated), plus about 150 ms fixed per lookup, so
 case `e`'s worst lookup took 491 to 548 ms, past the 500 ms rule. Leader02 kept the rule and lowered the budget
-(e3374f1e74 red, f5ca1aa453 green); the tests below moved to 48 MiB (and 24 MiB per store for the sum across stores).
+(706248c941 red, 4a01caa6aa green); the tests below moved to 48 MiB (and 24 MiB per store for the sum across stores).
 The text below is history.
 
 Short name: `walk budget` · Effort: `xhigh` (SQL built from a store's own column names and types; the core's read path;
