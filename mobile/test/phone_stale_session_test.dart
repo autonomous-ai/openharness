@@ -428,8 +428,8 @@ void main() {
       });
     });
 
-    // A list read times out; whether its machine is slow or gone is told by what the relay
-    // carried from it since the list was asked: the list itself went over the relay.
+    // A list read times out; whether its machine is slow or gone is told by what the machine
+    // sealed since the list was asked, over the relay or the P2P link.
     group('a list read that times out', () {
       /// A reload of `m`'s list that answers nothing for 10 s; 5 s in, [heard] runs.
       ViewerRig reloadTimesOut(
@@ -460,8 +460,8 @@ void main() {
         });
       });
 
-      test('with only P2P bytes heard after it was asked, the relay is '
-          'dialled again', () {
+      test('with only P2P bytes heard after it was asked, the machine is '
+          'slow, not gone', () {
         fakeAsync((async) {
           final rig = reloadTimesOut(
             async,
@@ -469,10 +469,10 @@ void main() {
                 (rig.conn('m') as _P2pConn).heardOverP2p = rig.app.syncClock(),
           );
 
-          // A terminal streaming over the P2P link says nothing of the relay session the list
-          // went over, and that session is what goes stale.
-          expect(rig.conn('m').redials, 1);
-          expect(rig.app.stateOf('m')!.nodeOnline, isFalse);
+          // The machine answers by either path (owner, 2026-10-01); a stale relay session behind
+          // it is the silence watch's to find.
+          expect(rig.conn('m').redials, 0);
+          expect(rig.app.stateOf('m')!.nodeOnline, isTrue);
 
           rig.app.dispose();
         });
