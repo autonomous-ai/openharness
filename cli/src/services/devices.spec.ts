@@ -13642,6 +13642,21 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             expect(core.turns.send).not.toHaveBeenCalled()
           })
 
+          // Its agent stopped again while the words were on their way: they answered the stop the person heard, not this one.
+          it('words that reached once a newer stop took the row\'s place leave the newer row', async () => {
+            const { listener, delivered, tell } = paneRig({ transcribe: async () => WORDS })
+            await plugged([NEEDS], async ([dial]) => {
+              listener.quota({ engine: 'claude', sessionId: 's-h1', kind: 'weekly' })
+              dial.voice({ agentId: 'h1', replyId: quotaRow('h1') })
+              await eventually(() => expect(delivered()).toEqual(['h1', WORDS, DIAL_ID]))
+              listener.quota({ engine: 'claude', sessionId: 's-h1', kind: 'credits' })
+              const newer = quotaRow('h1')
+              tell('delivered')
+              await eventually(() => expect(framed(dial, 'voice.transcript')).toEqual([expect.objectContaining({ agentId: 'h1', text: WORDS })]))
+              expect(rows()).toEqual([expect.objectContaining({ id: newer, text: 'Out of credits' })])
+            })
+          })
+
           // Where the agent's voice already goes, by the check a card's Voice makes (NeedsDeps.voice): Claude Code by its mod,
           // Codex by Harness's queue. A Codex whose queue is not Harness's takes no words, and its row has no Reply.
           it('an outside agent\'s row has Reply where its words already go, and they reach it as they are', async () => {
