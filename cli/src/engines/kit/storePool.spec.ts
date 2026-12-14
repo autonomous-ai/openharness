@@ -90,6 +90,9 @@ vi.mock('node:fs', async original => {
   }
   return { ...fs, statSync: guarded('statSync'), lstatSync: guarded('lstatSync'), opendirSync: vi.fn(fs.opendirSync) }
 })
+// One binding for the file. The reader's mock below is built once, and vi.resetModules does not rebuild it: without this,
+// each test's own copy of the binding (its override, and the SQL sqlitePage writes for it) is not the one it reads with.
+vi.mock('../../lib/sqliteBuiltin.js', async original => original())
 vi.mock('../../lib/sqliteRead.js', async original => {
   const sqlite = await original<typeof import('../../lib/sqliteRead.js')>()
   return { ...sqlite, sqliteReadAll: async (...args: Parameters<typeof sqlite.sqliteReadAll>) => {
@@ -450,12 +453,36 @@ it('holds a failed final inspection even after a successful SQL query', async ()
   await held(find())
 })
 
-it('reads a pool past 64 MiB whose history is in another table', async () => {
-  const path = store(home)
-  update(path, `CREATE TABLE messages (body BLOB);
+/** A store past 64 MiB whose session table is small: its history, 65 MiB, is in another table. */
+function pastSixtyFour(): void {
+  update(store(home), `CREATE TABLE messages (body BLOB);
     WITH RECURSIVE rows(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM rows WHERE n<65) INSERT INTO messages SELECT zeroblob(1048576) FROM rows`)
+}
+
+it('reads a pool past 64 MiB whose history is in another table', async () => {
+  pastSixtyFour()
   expect(await find()).toEqual({ sessionId: id, hermesHome: home })
   expect(await read()).toHaveLength(1)
+})
+
+// Node 22's node:sqlite has no limits (`engines` allows 22.15), and the sqlite3 CLI takes none: there no read can refuse
+// a value, so the 512 MiB ceiling has no fence and the pool keeps 64 MiB (#5328).
+it.each(['node:sqlite without limits', 'the sqlite3 CLI'])('refuses a pool past 64 MiB whose history is in another table, through %s', async via => {
+  pastSixtyFour()
+  const { overrideBuiltinSqlite } = await import('../../lib/sqliteBuiltin.js')
+  const Real = Database as unknown as import('../../lib/sqliteBuiltin.js').DatabaseConstructor
+  overrideBuiltinSqlite(via === 'the sqlite3 CLI' ? null : class {
+    private readonly db: import('../../lib/sqliteBuiltin.js').DatabaseLike
+    constructor(path: string | URL, options: { readOnly: boolean }) { this.db = new Real(path, options) }
+    prepare(sql: string) { return this.db.prepare(sql) }
+    exec(sql: string) { this.db.exec(sql) }
+    close() { this.db.close() }
+  })
+  onTestFinished(() => overrideBuiltinSqlite(undefined))
+  control.cli = true
+  await expect(find()).rejects.toThrow('the native store pool exceeds the 64 MiB read limit')
+  await expect(read()).rejects.toThrow('the native store pool exceeds the 64 MiB read limit')
+  expect(control.statements).toEqual([])
 })
 
 // Written out, not imported: a change to the ceiling fails here first (#5291).
