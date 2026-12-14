@@ -1,7 +1,8 @@
 /// A hidden window asks nothing on a timer (task #2953, roadmap Phase 3 item 2).
 ///
-/// A signed-in window keeps two background re-reads: each connected machine's
-/// agent list every minute, and the machine list (with the desk) every five.
+/// A signed-in window keeps two background re-reads, each a safety net for a
+/// missed push: each connected machine's agent list on every agent sync, and
+/// the machine list (with the desk) on every backend tick.
 /// While the window is hidden — minimised, behind other windows, closed to the
 /// menu bar, a browser tab in the background — they used to keep going. These
 /// pin that they stop while it is hidden, and that coming back reads once at
@@ -204,7 +205,7 @@ void _launch(FakeAsync async, _Desktop app) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const minute = AppNotifier.agentSyncInterval;
+  const agentSync = AppNotifier.agentSyncInterval;
   const safetyNet = AppNotifier.machineListSafetyNetInterval;
 
   /// A signed-in Desktop with this computer connected and its first reads done.
@@ -231,29 +232,119 @@ void main() {
     async.flushMicrotasks();
   }
 
-  test('hidden: no agent list for five minutes; shown: one at once, then '
-      'every minute', () {
+  test('hidden: no agent list for five agent syncs; shown: one at once, then '
+      'every agent sync', () {
     fakeAsync((async) {
       final asked = _Asked();
       final app = signedIn(async, asked);
-      // Shown, the minute's sync runs.
+      // Shown, the agent sync runs.
       var before = asked.agentReads;
-      async.elapse(minute);
+      async.elapse(agentSync);
       async.flushMicrotasks();
-      expect(asked.agentReads, before + 1, reason: 'shown: every minute');
+      expect(asked.agentReads, before + 1, reason: 'shown: every agent sync');
 
       hide(app);
       before = asked.agentReads;
-      async.elapse(minute * 5);
+      async.elapse(agentSync * 5);
       async.flushMicrotasks();
       expect(asked.agentReads, before, reason: 'no agent sync while hidden');
 
       show(app);
       async.flushMicrotasks();
       expect(asked.agentReads, before + 1, reason: 'one read on return');
-      async.elapse(minute);
+      async.elapse(agentSync);
       async.flushMicrotasks();
-      expect(asked.agentReads, before + 2, reason: 'then every minute again');
+      expect(
+        asked.agentReads,
+        before + 2,
+        reason: 'then every agent sync again',
+      );
+      done(async, app);
+    });
+  });
+
+  test('the agent sync runs every 5 minutes, not every minute', () {
+    fakeAsync((async) {
+      expect(AppNotifier.agentSyncInterval, const Duration(minutes: 5));
+      final asked = _Asked();
+      final app = signedIn(async, asked);
+      final before = asked.agentReads;
+      async.elapse(const Duration(minutes: 1));
+      async.flushMicrotasks();
+      expect(asked.agentReads, before, reason: 'nothing at one minute');
+      async.elapse(const Duration(minutes: 4));
+      async.flushMicrotasks();
+      expect(asked.agentReads, before + 1, reason: 'one read at 5 minutes');
+      async.elapse(const Duration(minutes: 5));
+      async.flushMicrotasks();
+      expect(asked.agentReads, before + 2, reason: 'one more at 10 minutes');
+      done(async, app);
+    });
+  });
+
+  // Between safety nets the daemon's pushes keep the list current, with no read.
+  test('a pushed agent change shows with no agents_list request', () {
+    fakeAsync((async) {
+      final asked = _Asked();
+      final app = signedIn(async, asked);
+      final before = asked.agentReads;
+      List<Agent> agents() => app.machineStates['local-machine']!.agents;
+
+      unawaited(
+        app.handleEventForTest('local-machine', {
+          'type': 'agent_created',
+          'payload': {
+            'agent': {
+              'id': 'a2',
+              'name': 'pushed',
+              'engine': 'claude',
+              'terminal': {'available': true},
+            },
+          },
+        }),
+      );
+      async.flushMicrotasks();
+      expect(agents().map((a) => a.name), contains('pushed'));
+      expect(asked.agentReads, before, reason: 'added by push');
+
+      unawaited(
+        app.handleEventForTest('local-machine', {
+          'type': 'agent_renamed',
+          'payload': {'agentId': 'a2', 'name': 'renamed'},
+        }),
+      );
+      async.flushMicrotasks();
+      expect(agents().singleWhere((a) => a.id == 'a2').name, 'renamed');
+      expect(asked.agentReads, before, reason: 'renamed by push');
+
+      unawaited(
+        app.handleEventForTest('local-machine', {
+          'type': 'agent_deleted',
+          'payload': {'agentId': 'a2'},
+        }),
+      );
+      async.flushMicrotasks();
+      expect(agents().where((a) => a.id == 'a2'), isEmpty);
+      expect(asked.agentReads, before, reason: 'gone by push');
+      done(async, app);
+    });
+  });
+
+  test('a reconnect reads the agent list once', () {
+    fakeAsync((async) {
+      final asked = _Asked();
+      final app = signedIn(async, asked);
+      final before = asked.agentReads;
+      app.connectionStatusForTest(
+        'local-machine',
+        ConnectionStatus.reconnecting,
+      );
+      app.connectionStatusForTest('local-machine', ConnectionStatus.connected);
+      async.flushMicrotasks();
+      expect(asked.agentReads, before + 1, reason: 'one read on reconnect');
+      async.elapse(const Duration(minutes: 4, seconds: 59));
+      async.flushMicrotasks();
+      expect(asked.agentReads, before + 1, reason: 'nothing more before 5 min');
       done(async, app);
     });
   });
@@ -264,7 +355,7 @@ void main() {
       final app = signedIn(async, asked);
       app.appLifecycleChanged(AppLifecycleState.inactive);
       final before = asked.agentReads;
-      async.elapse(minute * 3);
+      async.elapse(agentSync * 3);
       async.flushMicrotasks();
       expect(asked.agentReads, before + 3);
       done(async, app);
@@ -293,7 +384,7 @@ void main() {
       expect(
         asked.machineReads,
         machines + 2,
-        reason: 'then every five minutes again',
+        reason: 'then every safety net again',
       );
       done(async, app);
     });
@@ -314,7 +405,7 @@ void main() {
       }
       expect(asked.agentReads, agents, reason: 'nothing came due');
       expect(asked.machineReads, machines, reason: 'nothing came due');
-      async.elapse(minute);
+      async.elapse(agentSync);
       async.flushMicrotasks();
       expect(asked.agentReads, agents + 1, reason: 'one timer, not four');
       done(async, app);
@@ -322,7 +413,7 @@ void main() {
   });
 
   test('a machine connecting while hidden reads its list once, and starts '
-      'its minute only when shown', () {
+      'its agent sync only when shown', () {
     fakeAsync((async) {
       final asked = _Asked();
       final app = signedIn(async, asked);
@@ -331,9 +422,9 @@ void main() {
       app.onMachineConnectedForTest('local-machine');
       async.elapse(const Duration(seconds: 1));
       final before = asked.agentReads;
-      async.elapse(minute * 4);
+      async.elapse(agentSync * 4);
       async.flushMicrotasks();
-      expect(asked.agentReads, before, reason: 'no minute sync while hidden');
+      expect(asked.agentReads, before, reason: 'no agent sync while hidden');
       show(app);
       async.flushMicrotasks();
       expect(asked.agentReads, before + 1);
@@ -364,7 +455,7 @@ void main() {
       async.flushMicrotasks();
       hide(app);
       final before = asked.agentReads;
-      async.elapse(minute * 2);
+      async.elapse(agentSync * 2);
       async.flushMicrotasks();
       expect(asked.agentReads, before, reason: 'held: no re-read while hidden');
       show(app);
