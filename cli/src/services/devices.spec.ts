@@ -12645,6 +12645,32 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(quotaLines()).toEqual([`[device] quota · codex · ${c.stop!.kind} · rang`])
         })
 
+      // No round dial on sale says `needs` yet: one that does not is told the failed turn as before, which rings it, and
+      // keeps it in its drawer and in Needs you's news. The row stands for that card on the dial beside it alone.
+      it('a dial that does not say needs is told a Codex pane\'s quota stop as the failed turn it was, and the dial beside it that says needs has the row alone', async () => {
+        vi.setSystemTime(AT_C)
+        const { port, listener } = devices({ core: codexPane() })
+        expect(listener.notify('you')).toEqual({ mode: 'you' })
+        port.swarms(null)
+        await host().listAgentSnapshot()
+        await plugged([ROUND, NEEDS], async ([round, needs]) => {
+          port.card(processing())
+          port.card(failed(AT_TIME))
+          await vi.advanceTimersByTimeAsync(0)
+          const text = deviceErrorText(AT_TIME, 'codex')
+          await eventually(() => expect(framed(round, 'turn.error')).toEqual([{ t: 'turn.error', agentId: 'h1', message: text }]))
+          await eventually(() => expect(framed(needs, 'turn.done').map(({ agentId }) => agentId)).toEqual(['h1']))
+          expect([framed(round, 'turn.done'), framed(needs, 'turn.error')]).toEqual([[], []])
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', ring: true })])
+          // The window's news of it: kept on the dial that does not say `needs`, as a failure, in the window's words.
+          const NEWS = 'Codex stopped on its usage limit.'
+          port.unread([{ agentId: 'h1', machineId: 'm1', question: false, text: NEWS }])
+          await vi.advanceTimersByTimeAsync(0)
+          expect(items(framed(round, 'notif.replace').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', summary: NEWS, failed: true })])
+          expect(items(framed(needs, 'notif.replace').at(-1))).toEqual([])
+        }, ['turnError', 'turnDone', 'summary'])
+      })
+
       // `rate limit exceeded: …` is a limit Codex retries, and its turn fails in it only once its retries are spent
       // (codex-rs core/src/responses_retry.rs): the server's own words follow, never a quota sentence Codex writes itself.
       it.each([...CODEX.filter((c) => c.stop === null).map((c) => c.text), 'rate limit exceeded: You’ve hit your usage limit. Try again later.'])(
