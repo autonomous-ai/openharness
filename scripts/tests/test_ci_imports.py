@@ -1296,6 +1296,82 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("usage:", gate.stdout)
         self.assertEqual(list(self.root.rglob("*.imported")), [])
 
+    def meeting_modules(self, names, wait):
+        """Modules that each mark their start in MEET_DIR, wait up to `wait` seconds for the others to be running
+        (started, not ended), write whether they saw that, and mark their end a moment later: only modules that run at
+        once see each other."""
+        for name in names:
+            others = [other for other in names if other != name]
+            (self.tests / f"{name}.py").write_text(textwrap.dedent(f"""\
+                import os
+                import time
+                import unittest
+
+
+                def running(folder, name):
+                    return (os.path.exists(os.path.join(folder, name + ".start"))
+                            and not os.path.exists(os.path.join(folder, name + ".end")))
+
+
+                class Tests(unittest.TestCase):
+                    def test_meets(self):
+                        folder = os.environ["MEET_DIR"]
+                        open(os.path.join(folder, "{name}.start"), "w").close()
+                        deadline = time.monotonic() + {wait}
+                        while time.monotonic() < deadline and not all(running(folder, other) for other in {others!r}):
+                            time.sleep(0.05)
+                        seen = all(running(folder, other) for other in {others!r})
+                        with open(os.path.join(folder, "{name}.saw"), "w") as out:
+                            out.write(str(seen))
+                        time.sleep(1)  # the others look for this one before it ends
+                        open(os.path.join(folder, "{name}.end"), "w").close()
+                """))
+
+    def discover(self, **env):
+        return subprocess.run([sys.executable, "-I", RUNNER, "discover", "-s", "scripts/tests", "-p", "test_*.py", "-v"],
+                              cwd=self.root, capture_output=True, text=True, timeout=120, env={**os.environ, **env})
+
+    # process-checks ran the folder's modules one after another and hit its 3-minute bound (#5398): each module runs
+    # in its own process, up to the CPU count at once and at most 4, HARNESS_TEST_WORKERS lowering it.
+    def test_discover_runs_the_modules_at_once_each_in_its_own_process(self):
+        meet = self.root / "meet"
+        meet.mkdir()
+        self.meeting_modules(["test_a", "test_b"], 20)
+        run = self.discover(MEET_DIR=str(meet), HARNESS_TEST_WORKERS="2")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual([(meet / f"test_{name}.saw").read_text() for name in "ab"], ["True", "True"])
+        self.assertIn(f"3 test modules, {min(2, os.cpu_count())} at once", run.stderr)
+
+    def test_harness_test_workers_lowers_the_count_and_four_is_the_most(self):
+        meet = self.root / "meet"
+        meet.mkdir()
+        self.meeting_modules(["test_a", "test_b"], 1)
+        run = self.discover(MEET_DIR=str(meet), HARNESS_TEST_WORKERS="1")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(sorted((meet / f"test_{name}.saw").read_text() for name in "ab"), ["False", "False"])
+        self.assertIn("3 test modules, 1 at once", run.stderr)
+        for meet_file in meet.iterdir():
+            meet_file.unlink()
+        run = self.discover(MEET_DIR=str(meet), HARNESS_TEST_WORKERS="99")
+        self.assertIn(f"3 test modules, {min(4, os.cpu_count())} at once", run.stderr)
+
+    def test_a_failing_module_fails_the_run_and_every_output_prints_whole_in_name_order(self):
+        for name, body in (("test_m2", "self.assertTrue(True)"), ("test_m1", 'self.fail("m1 broke")')):
+            (self.tests / f"{name}.py").write_text(textwrap.dedent(f"""\
+                import unittest
+
+
+                class Tests(unittest.TestCase):
+                    def test_it(self):
+                        {body}
+                """))
+        run = self.discover()
+        self.assertEqual(run.returncode, 1, run.stderr)
+        blocks = [run.stderr.index(f"== {name}\n") for name in ("test_m1", "test_m2", "test_x")]
+        self.assertEqual(blocks, sorted(blocks))
+        self.assertIn("AssertionError: m1 broke", run.stderr[blocks[0]:blocks[1]])
+        self.assertTrue(run.stderr.rstrip().endswith("FAILED: test_m1"), run.stderr[-300:])
+
     def test_the_runner_exits_with_unittests_status(self):
         (self.tests / "test_y.py").write_text(textwrap.dedent("""\
             import unittest
