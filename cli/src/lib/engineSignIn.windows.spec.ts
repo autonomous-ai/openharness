@@ -17,6 +17,9 @@ vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH
 
 /** The fake file system: each file's text by its path in lower case, as Windows reads a name in any case. */
 const files = new Map<string, string>()
+/** Of those, the links, each one's target by its path in lower case: a Store app's alias is one into WindowsApps
+ *  (lib/windows/storeAppAlias.ts). */
+const links = new Map<string, string>()
 /** Only a Windows path is the fake's; any other is this host's, as the modules and the shim's fixture are read. */
 const windowsPath = (path: unknown): boolean => /^[A-Za-z]:\\/.test(String(path))
 const missing = (path: unknown) => Object.assign(new Error(`ENOENT: ${String(path)}`), { code: 'ENOENT' })
@@ -37,6 +40,17 @@ vi.mock('node:fs', async (original) => {
       const text = files.get(String(path).toLowerCase())
       if (text === undefined) throw missing(path)
       return text
+    }),
+    lstatSync: vi.fn((path: fs.PathLike, options?: fs.StatSyncOptions) => {
+      if (!windowsPath(path)) return real.lstatSync(path, options)
+      if (!files.has(String(path).toLowerCase())) throw missing(path)
+      return { isSymbolicLink: () => links.has(String(path).toLowerCase()) }
+    }),
+    readlinkSync: vi.fn((path: fs.PathLike, options?: fs.EncodingOption) => {
+      if (!windowsPath(path)) return real.readlinkSync(path, options)
+      const target = links.get(String(path).toLowerCase())
+      if (target === undefined) throw Object.assign(new Error(`EINVAL: ${String(path)}`), { code: 'EINVAL' })
+      return target
     }),
   }
 })
@@ -90,6 +104,7 @@ afterEach(() => {
   Object.defineProperty(process, 'platform', platform)
   vi.unstubAllEnvs()
   files.clear()
+  links.clear()
   spawned.length = 0
   startOptions.length = 0
   children.length = 0
@@ -129,6 +144,48 @@ describe("an engine's login on Windows opens no console window", () => {
     // The flag alone: the options also carry the environment, which no failure should print.
     expect(spawned).toEqual([{ file: `${HOME}\\.local\\bin\\${engine}.exe`, args: expect.any(Array) }])
     expect(startOptions.map((options) => options.windowsHide)).toEqual([true])
+  })
+})
+
+describe("an engine's login on Windows starts neither a Store app's alias nor a bare name", () => {
+  // A Store app's alias is no engine, as a launch finds (docs/windows-rules.md): older Claude desktop apps registered
+  // `claude.exe`. And `spawn` looks for a bare name in the working folder before the search path.
+  const WINDOWS_APPS = `${HOME}\\AppData\\Local\\Microsoft\\WindowsApps`
+  const alias = (engine: string): void => {
+    const path = `${WINDOWS_APPS}\\${engine}.exe`.toLowerCase()
+    files.set(path, '')
+    links.set(path, `C:\\Program Files\\WindowsApps\\App_1.0.0.0_x64__8wekyb3d8bbwe\\${engine}.exe`)
+  }
+  const NOT_INSTALLED = { claude: 'Claude Code isn\'t installed on this computer.', codex: 'Codex isn\'t installed on this computer.' }
+
+  it.each(['claude', 'codex'] as const)("%s with a Store app's alias on the search path alone: not installed, nothing starts", async (engine) => {
+    vi.stubEnv('PATH', `${WINDOWS_APPS};C:\\harness`)
+    alias(engine)
+    await expect(login(engine)).rejects.toThrow(NOT_INSTALLED[engine])
+    expect(spawned).toEqual([])
+  })
+
+  it.each(['claude', 'codex'] as const)('%s found nowhere: not installed, never its bare name', async (engine) => {
+    await expect(login(engine)).rejects.toThrow(NOT_INSTALLED[engine])
+    expect(spawned).toEqual([])
+  })
+
+  it("Codex past a Store app's alias, npm's shim later on the search path: the script that shim runs, under node", async () => {
+    const npm = `${HOME}\\AppData\\Roaming\\npm`
+    vi.stubEnv('PATH', `${WINDOWS_APPS};${npm};C:\\harness`)
+    alias('codex')
+    put(`${npm}\\codex.cmd`, `${npm}\\node_modules\\@openai\\codex\\bin\\codex.js`)
+    await login('codex')
+    expect(spawned).toEqual([{ file: NODE, args: [`${npm}\\node_modules\\@openai\\codex\\bin\\codex.js`, 'login'] }])
+  })
+
+  it.each(['claude', 'codex'] as const)('%s: the sign-in says so in a fixed line, and its log names the line', async (engine) => {
+    const logged: string[] = []
+    const { EngineSignIns } = await import('./engineSignIn.js')
+    const signIns = new EngineSignIns(undefined, vi.fn(), Date.now, () => {}, () => {}, (line) => { logged.push(line) })
+    expect(await signIns.read({ operationId: 'op1', engine })).toEqual({ error: 'ENGINE_UNAVAILABLE', detail: NOT_INSTALLED[engine] })
+    expect(logged).toEqual([`[engine-sign-in] ${engine} · not started · ${engine}NotInstalled`])
+    expect(spawned).toEqual([])
   })
 })
 

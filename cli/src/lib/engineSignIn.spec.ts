@@ -580,7 +580,7 @@ describe('Claude Code signed in from Chat UI', () => {
     await signIns.read({ operationId: 'op1', engine: 'codex' })
     f.child.emit('error', new Error('ENOENT'))
     expect(await signIns.read({ operationId: 'op1', engine: 'codex' }))
-      .toEqual({ error: 'ENGINE_UNAVAILABLE', detail: 'Codex is not installed on this computer.' })
+      .toEqual({ error: 'ENGINE_UNAVAILABLE', detail: 'Codex isn\'t installed on this computer.' })
   })
 
   // On Windows a login can be refused before it starts: as lib/windows/launch.ts refuses a batch file (its
