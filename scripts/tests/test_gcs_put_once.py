@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,6 +38,11 @@ if args[:3] == ['storage', 'objects', 'describe']:
     print(json.dumps({'generation': str(obj['generation']), 'size': len(bytes.fromhex(obj['data']))}))
     done()
 if args[:2] == ['storage', 'cat']:
+    if os.environ.get('FAKE_CAT_HANG'):
+        sys.stdout.buffer.write(b'part of an object')
+        sys.stdout.flush()
+        import time
+        time.sleep(60)
     uri, generation = args[2].rsplit('#', 1)
     obj = objects.get(uri)
     if obj is None or str(obj['generation']) != generation:
@@ -172,6 +178,35 @@ class PutOnceTests(unittest.TestCase):
         helper = load_helper()
         with self.assertRaises(ValueError):
             helper.put_once("--recursive", DST, size=1, sha256="0" * 64, run=self.fail)
+
+    def read_back(self, **env):
+        helper = load_helper()
+        self.seed(b"first build")
+        old = os.environ.copy()
+        os.environ.update(self.env, **env)
+        try:
+            return helper.read_sha256(f"{DST}#3", timeout=1)
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def test_a_stalled_read_back_is_stopped_at_its_timeout(self):
+        started = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "timed out after 1 s"):
+            self.read_back(FAKE_CAT_HANG="1")
+        self.assertLess(time.monotonic() - started, 20)
+
+    def test_a_failed_read_back_says_why(self):
+        self.assertEqual(self.read_back(), hashlib.sha256(b"first build").hexdigest())
+        helper = load_helper()
+        old = os.environ.copy()
+        os.environ.update(self.env)
+        try:
+            with self.assertRaisesRegex(RuntimeError, "HTTPError 404: generation gone"):
+                helper.read_sha256(f"{DST}#9", timeout=5)
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
 
     def test_a_writer_that_wins_the_race_is_read_again(self):
         # The store is empty at the check; another writer creates the object before this create-only copy lands.
