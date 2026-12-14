@@ -647,6 +647,30 @@ class SelectionTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         subprocess.run(["git", "add", "-A"], cwd=root, check=True)
 
+    def test_the_scan_follows_an_angle_include_through_the_builds_include_folders(self):
+        # A board header named like a system one shadows it through the build's include folders (#5393): the Eye's
+        # <string.h> is the Pro's display/string.h, and a change to it must run the Eye's jobs. A system header found
+        # in none of those folders is the toolchain's, outside the repository.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.eye_tree(root, {"devices/harness-eye/firmware/main/core/eye.c": "#include <string.h>\n#include <stdio.h>\n",
+                                 "devices/harness-pro/firmware/main/display/string.h": "#include <frame_api.h>\n",
+                                 "devices/harness-pro/firmware/main/display/frame_api.h": "",
+                                 # Not in an include folder the build names: <> never looks beside the source.
+                                 "devices/harness-pro/firmware/main/app/stdio.h": ""})
+            read = eye_build_reads(root)
+            self.assertIn("devices/harness-pro/firmware/main/display/string.h", read)
+            self.assertIn("devices/harness-pro/firmware/main/display/frame_api.h", read)
+            self.assertNotIn("devices/harness-pro/firmware/main/app/stdio.h", read)
+
+    def test_a_board_read_no_scan_finds_is_stale(self):
+        # PR_READS rots the other way too: an entry the board no longer reads runs its jobs on PRs that cannot break it,
+        # and hides the real reads among dead ones (#5393).
+        reads = {"devices/harness-pro/firmware/main/pod/pets.c", "devices/harness-pro/firmware/fonts/Inter-Bold.ttf"}
+        self.assertEqual(stale_reads(("devices/harness-pro/firmware/main/pod/pets.c", "devices/harness-pro/firmware/fonts/",
+                                      "devices/harness-pro/firmware/main/pod/pod_calm.c", ".github/assets/apps/"), reads),
+                         ["devices/harness-pro/firmware/main/pod/pod_calm.c"])
+
     def test_the_eye_scan_reads_a_symlinked_source_where_it_points(self):
         # CMake's GLOB_RECURSE and run.sh compile a symlink under main/ as the file it names: a Pro file reached so is
         # read, not an Eye file.
