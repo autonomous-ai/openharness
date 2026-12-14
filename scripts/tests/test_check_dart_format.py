@@ -138,7 +138,8 @@ class FormattingTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    """Each app's existing Flutter job runs the check after its pub get, from the plan job's record of the paths."""
+    """Each app's existing Flutter job runs the check after its tests, from the plan job's record of the paths: a
+    format failure then hides no test result."""
 
     def setUp(self):
         workflow = CI.read_text()
@@ -158,19 +159,25 @@ class WorkflowTests(unittest.TestCase):
         download = self.index(job, "uses: actions/download-artifact@v4\n")
         self.assertIn("          name: ci-plan\n          path: ${{ runner.temp }}/ci-plan\n", steps[download])
         self.assertIn("          CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json\n", steps[check])
-        self.assertLess(self.index(job, after), check)
+        for step in after:
+            self.assertLess(self.index(job, step), download)
         self.assertLess(download, check)
         return steps[download], steps[check]
 
-    def test_desktop_tests_first_shard_checks_desktop_after_its_pub_get(self):
+    def test_desktop_tests_first_shard_checks_desktop_after_its_tests(self):
         # The composite action runs `flutter pub get` in desktop/.
-        for step in self.assert_check("desktop-tests", "desktop", "uses: ./.github/actions/desktop-flutter\n"):
+        steps = self.assert_check("desktop-tests", "desktop", ["uses: ./.github/actions/desktop-flutter\n",
+                                                               "name: Run bounded Desktop VM shard\n"])
+        for step in steps:
             self.assertIn("if: matrix.shard == 1\n", step)
+        # The shard's logs are kept whether the check passes or fails.
+        upload = self.index("desktop-tests", "name: Preserve complete test logs and receipts\n")
+        self.assertIn("if: ${{ !cancelled() }}\n", self.steps("desktop-tests")[upload])
 
-    def test_mobile_checks_checks_mobile_after_its_pub_get(self):
-        self.assert_check("mobile-checks", "mobile", "run: flutter pub get\n")
-        self.assertLess(self.index("mobile-checks", "check-dart-format.py"),
-                        self.index("mobile-checks", "flutter test --no-pub --concurrency 4"))
+    def test_mobile_checks_checks_mobile_after_its_tests(self):
+        self.assert_check("mobile-checks", "mobile", ["run: flutter pub get\n",
+                                                      "run: flutter test --no-pub --concurrency 4",
+                                                      "flutter test --no-pub test/product_measurement_test.dart\n"])
 
 
 if __name__ == "__main__":

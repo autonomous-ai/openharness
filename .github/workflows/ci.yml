@@ -314,6 +314,11 @@ jobs:
         # Tests compile only what they import, so nothing checked desktop/tool/ (#5013).
         working-directory: desktop
         run: flutter analyze --no-fatal-infos
+      - name: Run bounded Desktop VM shard
+        env:
+          DESKTOP_SHARD: ${{ matrix.shard }}
+        run: python3 -I scripts/test-desktop.py --shard "$DESKTOP_SHARD/6" --workers 4 --timeout 600
+      # After the tests, so a format failure hides no test result.
       # The plan job's record of the PR's changed paths: this checkout has no history to diff.
       - uses: actions/download-artifact@v4
         if: matrix.shard == 1
@@ -325,10 +330,6 @@ jobs:
         env:
           CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
         run: python3 -I scripts/check-dart-format.py desktop
-      - name: Run bounded Desktop VM shard
-        env:
-          DESKTOP_SHARD: ${{ matrix.shard }}
-        run: python3 -I scripts/test-desktop.py --shard "$DESKTOP_SHARD/6" --workers 4 --timeout 600
       - name: Preserve complete test logs and receipts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
@@ -956,6 +957,15 @@ jobs:
           cache: true
       - run: flutter pub get
         working-directory: mobile
+      - run: flutter test --no-pub --concurrency 4 --reporter expanded
+        working-directory: mobile
+      # A report's day is a UTC date (#5334): the runner's zone is UTC, where reading it in local time
+      # cannot fail, so the measurement specs run again west and east of UTC.
+      - run: |
+          TZ=America/Los_Angeles flutter test --no-pub test/product_measurement_test.dart
+          TZ=Asia/Ho_Chi_Minh flutter test --no-pub test/product_measurement_test.dart
+        working-directory: mobile
+      # After the tests, so a format failure hides no test result.
       # The plan job's record of the PR's changed paths: this checkout has no history to diff.
       - uses: actions/download-artifact@v4
         with:
@@ -965,14 +975,6 @@ jobs:
         env:
           CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
         run: python3 -I scripts/check-dart-format.py mobile
-      - run: flutter test --no-pub --concurrency 4 --reporter expanded
-        working-directory: mobile
-      # A report's day is a UTC date (#5334): the runner's zone is UTC, where reading it in local time
-      # cannot fail, so the measurement specs run again west and east of UTC.
-      - run: |
-          TZ=America/Los_Angeles flutter test --no-pub test/product_measurement_test.dart
-          TZ=Asia/Ho_Chi_Minh flutter test --no-pub test/product_measurement_test.dart
-        working-directory: mobile
 
   daemons-checks:
     concurrency:
