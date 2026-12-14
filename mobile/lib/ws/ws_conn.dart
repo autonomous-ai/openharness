@@ -195,18 +195,30 @@ class WsConn {
 
   bool get isReady => _ready && _channel != null;
 
-  /// When this connection last opened a frame its MACHINE sealed — proof the end-to-end session
-  /// with the machine is alive, as against the relay merely being up. Null until the first.
+  /// When this connection last opened a frame its MACHINE sealed, over the relay or the P2P link —
+  /// proof the machine itself is alive, as against the relay merely being up. Null until the first.
   ///
   /// ⚠️ **Sealed frames only, never the relay's own.** `node_status`, `machines_status` and the
   /// handshake come from the backend, and keep coming while the session behind them is dead (the
   /// machine's Harness restarted and dropped it); counted, they would make a stale session look
-  /// like a slow one. Read by a terminal's open watchdog (`TerminalSession.lastHeardFromMachine`)
-  /// and by the agent-list timeout, to tell a machine that is slow from one that is gone.
+  /// like a slow one. Read by a terminal's open watchdog (`TerminalSession.lastHeardFromMachine`),
+  /// by the agent-list timeout and by the stale-socket redial, which want to know the machine
+  /// answers by either path.
   DateTime? get lastHeardFromMachineAt => _lastHeardFromMachineAt;
   DateTime? _lastHeardFromMachineAt;
 
+  /// When this connection last opened a frame its machine sealed AND the relay carried — the relay
+  /// session's own proof of life. A terminal on the P2P link moves [lastHeardFromMachineAt], never
+  /// this: the relay session is what goes stale, and P2P bytes say nothing about it. For telling
+  /// a stale relay session from a quiet one.
+  DateTime? get lastHeardOverRelayAt => _lastHeardOverRelayAt;
+  DateTime? _lastHeardOverRelayAt;
+
   void _heardFromMachine() => _lastHeardFromMachineAt = DateTime.now();
+
+  /// A sealed frame the relay carried: both times, from one clock read, so they compare equal.
+  void _heardOverRelay() =>
+      _lastHeardFromMachineAt = _lastHeardOverRelayAt = DateTime.now();
 
   /// Wait for this machine's handshake without queuing a request or changing
   /// its timeout. Callers can then start independent RPCs with their own budgets.
@@ -617,7 +629,7 @@ class WsConn {
             final local = codec == null ? bytes : codec.decodeBinary(bytes);
             if (local == null) return;
             // Every relay binary frame is sealed by the machine — see [lastHeardFromMachineAt].
-            if (codec != null) _heardFromMachine();
+            if (codec != null) _heardOverRelay();
             await _plugin?.observeWsBinary(local);
             await onBinaryFrame?.call(local);
           })
@@ -891,7 +903,7 @@ class WsConn {
     if (clear == null) return;
     // Only a frame that arrived sealed and opened: the relay's own frames pass through
     // [RelayCodec.decodeFrame] in the clear — see [lastHeardFromMachineAt].
-    if (payload['__e2e'] is Map) _heardFromMachine();
+    if (payload['__e2e'] is Map) _heardOverRelay();
     final plain = <String, dynamic>{
       ...clear,
       'payload': (clear['payload'] as Map<String, dynamic>?) ?? {},
