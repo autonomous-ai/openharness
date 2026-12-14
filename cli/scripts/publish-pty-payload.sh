@@ -15,8 +15,9 @@
 # release.yml publishes a release here with OBJECT_PREFIX set to its staging prefix (harness/staging, or
 # harness/staging-dry-run for a dry run), so a dry run never takes a real version's objects. The production manifest
 # (harness/pty/metadata.json) is the owner's step, once the staging E2E passes: promote-pty-payload.sh <version> points
-# it at those same objects and uploads nothing (its header gives the owner's whole production order). Running this
-# script again for production would build zips of other bytes and be refused, as their names are taken.
+# it at those same objects and uploads nothing (its header gives the owner's whole production order). Each zip goes up
+# through scripts/gcs_put_once.py (#5382, #5406): a rerun that builds the same bytes skips them and goes on; zips of
+# other bytes at a taken name (running this again for production) are refused, and nothing is overwritten.
 # DRY_RUN=1 DRY_RUN_OUT=<dir> builds and checks the zips, writes them and the manifest into <dir>, and touches no bucket.
 set -euo pipefail
 
@@ -84,20 +85,12 @@ for pair in "${PAIRS[@]}"; do
 done
 
 if [ "$DRY_RUN" != 1 ]; then
-  # Every check before any upload: a failure must not leave one immutable object published without the other.
-  for item in "${UPLOADS[@]}"; do
-    IFS='|' read -r zip object size <<< "$item"
-    if exists "gs://${GCS_BUCKET}/${object}"; then
-      echo "error: gs://${GCS_BUCKET}/${object} already exists. Versioned artifacts are immutable (the CDN keeps the first bytes); release a new version." >&2
-      exit 1
-    fi
-  done
   # The existing manifest: start from {} only when it is confirmed absent; any other failure aborts.
   fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
   for item in "${UPLOADS[@]}"; do
     IFS='|' read -r zip object size <<< "$item"
     echo ">> uploading $zip ($size bytes)"
-    gcloud storage cp --cache-control='public, max-age=31536000, immutable' "$WORK/$zip" "gs://${GCS_BUCKET}/${object}"
+    python3 -I "$ROOT/../scripts/gcs_put_once.py" "$WORK/$zip" "gs://${GCS_BUCKET}/${object}"
   done
 else
   printf '{}' > "$WORK/metadata.json"

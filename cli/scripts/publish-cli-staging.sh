@@ -10,8 +10,9 @@
 # With or without --no-build, upload-cli.sh's checks refuse a bundle built without this checkout's guarded require.
 #
 # STAGING_PREFIX (default harness/staging) must be harness/staging or a folder under it; anything else is refused.
-# A version that is already there is refused before any upload: versioned objects are immutable (the CDN keeps the
-# first bytes). The manifest starts from {} only when it is confirmed absent (lib/gcs.sh).
+# Each file goes up through scripts/gcs_put_once.py (#5382, #5406): the same bytes already there skip, so a rerun after
+# a partial publish goes on; other bytes fail naming the path, and nothing is overwritten (versioned objects are
+# immutable: the CDN keeps the first bytes). The manifest starts from {} only when it is confirmed absent (lib/gcs.sh).
 # DRY_RUN=1 DRY_RUN_OUT=<dir> checks the bundle, writes it and the manifest into <dir>, and touches no bucket.
 set -euo pipefail
 
@@ -54,15 +55,8 @@ CLI_OBJECT="${STAGING_PREFIX}/cli/${VERSION}/cli.js"
 NOTIFY_OBJECT="${STAGING_PREFIX}/cli/${VERSION}/notify.mjs"
 INBOX_OBJECT="${STAGING_PREFIX}/cli/${VERSION}/inbox.mjs"
 METADATA_PATH="${STAGING_PREFIX}/cli/metadata.json"
-# Before the bundle, so a version that is already there fails in seconds; and every check before any upload, so a
-# failure never leaves one immutable object published without the others.
 if [ "$DRY_RUN" != 1 ]; then
-  for object in "$CLI_OBJECT" "$NOTIFY_OBJECT" "$INBOX_OBJECT"; do
-    if exists "gs://${GCS_BUCKET}/${object}"; then
-      echo "error: gs://${GCS_BUCKET}/${object} already exists. Versioned artifacts are immutable (the CDN keeps the first bytes); publish a new version." >&2
-      exit 1
-    fi
-  done
+  command -v python3 >/dev/null 2>&1 || { echo "error: python3 is required" >&2; exit 1; }
 fi
 
 if [ "$DO_BUILD" = 1 ]; then
@@ -110,9 +104,9 @@ if [ "$DRY_RUN" = 1 ]; then
   exit 0
 fi
 echo ">> uploading cli.js + notify.mjs + inbox.mjs ($VERSION) to gs://${GCS_BUCKET}/${STAGING_PREFIX}/cli/${VERSION}/"
-gcloud storage cp --cache-control='public, max-age=31536000, immutable' "$CLI" "gs://${GCS_BUCKET}/${CLI_OBJECT}"
-gcloud storage cp --cache-control='public, max-age=31536000, immutable' "$NOTIFY" "gs://${GCS_BUCKET}/${NOTIFY_OBJECT}"
-gcloud storage cp --cache-control='public, max-age=31536000, immutable' "$INBOX" "gs://${GCS_BUCKET}/${INBOX_OBJECT}"
+python3 -I "$ROOT/../scripts/gcs_put_once.py" "$CLI" "gs://${GCS_BUCKET}/${CLI_OBJECT}"
+python3 -I "$ROOT/../scripts/gcs_put_once.py" "$NOTIFY" "gs://${GCS_BUCKET}/${NOTIFY_OBJECT}"
+python3 -I "$ROOT/../scripts/gcs_put_once.py" "$INBOX" "gs://${GCS_BUCKET}/${INBOX_OBJECT}"
 gcloud storage cp --content-type=application/json --cache-control='no-cache, no-store, must-revalidate' \
   "$WORK/metadata.next.json" "gs://${GCS_BUCKET}/${METADATA_PATH}"
 echo ">> published the CLI $VERSION to https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}"
