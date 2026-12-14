@@ -117,6 +117,7 @@ describe('Codex signed in from Chat UI', () => {
   // fixed line and no page, as does any page off auth.openai.com's, or one that does not return to this machine.
   const REDIRECT = 'redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=s'
   it.each([
+    ['http', `http://auth.openai.com/oauth/authorize?${REDIRECT}`],
     ['another host', `https://evil.example/oauth/authorize?${REDIRECT}`],
     ['another issuer', `https://auth.example.com/oauth/authorize?${REDIRECT}`],
     ['Claude\'s host', `https://claude.com/cai/oauth/authorize?${REDIRECT}`],
@@ -304,6 +305,8 @@ describe('Claude Code signed in from Chat UI', () => {
     'https://cl\u0430ude.com/oauth/authorize',
     // Node decodes it to claude.com; a strict reading does not.
     'https://claude%2Ecom/oauth/authorize',
+    // http: refused at once, never left starting until the sign-in's time is up.
+    'http://claude.com/cai/oauth/authorize',
   ])('a sign-in page off Claude\'s own host opens nothing and says so (#5366): %s', async (page) => {
     logged.length = 0
     const f = fakeLogin()
