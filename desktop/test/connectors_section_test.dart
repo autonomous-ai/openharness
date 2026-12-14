@@ -22,6 +22,9 @@ class _ConnectorsApp extends ModelManagerTestApp {
   /// Services whose sign-in is gone (the token `needs_reconnect`): the listing gives them `state: 'reconnect'`.
   final reconnect = <String>{};
 
+  /// Custom servers the person added, by code: their names. The listing gives each `custom: true`.
+  final custom = <String, String>{};
+
   /// The service the sign-in being followed is for.
   String flowing = 'linear';
   final flowScript = <Object>[];
@@ -51,7 +54,7 @@ class _ConnectorsApp extends ModelManagerTestApp {
         ? 'reconnect'
         : 'not_connected',
     'auth': auth,
-    'custom': false,
+    'custom': custom.containsKey(code),
     'tools': true,
     'reason': auth == 'app' && !gridSignedIn ? 'Needs harness login' : '',
   };
@@ -74,6 +77,8 @@ class _ConnectorsApp extends ModelManagerTestApp {
             _card('github', 'GitHub', 'app'),
             _card('notion', 'Notion', 'dcr'),
             if (engines != null) _card('gmail', 'Gmail', 'app'),
+            for (final MapEntry(key: code, value: name) in custom.entries)
+              _card(code, name, 'custom'),
           ],
         };
       case 'connect':
@@ -588,11 +593,9 @@ void main() {
     );
   });
 
-  testWidgets('at larger text, a card that needs Reconnect still fits', (
+  testWidgets('a card that offers Reconnect shows no Reconnect badge', (
     tester,
   ) async {
-    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final app = await pump(tester);
     app
       ..gridSignedIn = true
@@ -600,31 +603,49 @@ void main() {
     await tester.tap(find.byTooltip(ConnectorsSection.syncTooltip));
     await tester.pumpAndSettle();
 
-    // An overflow fails the test on its own; the action stays whole as the badge gives way, cut short with an ellipsis.
+    // The button says it already: one Reconnect on the card, and it is the button.
     final linear = find.byKey(const ValueKey('connector-linear'));
+    final said = find.descendant(of: linear, matching: find.text('Reconnect'));
+    expect(said, findsOneWidget);
     expect(
-      find.descendant(
-        of: linear,
-        matching: find.widgetWithText(TextButton, 'Reconnect'),
-      ),
+      find.ancestor(of: said, matching: find.byType(TextButton)),
       findsOneWidget,
     );
-    expect(tester.takeException(), isNull);
-    // The badge is the Reconnect that gives way in the name's row, not the button's.
-    final badge = find.descendant(
-      of: find.descendant(of: linear, matching: find.byType(Flexible)),
-      matching: find.text('Reconnect'),
-    );
-    expect(badge, findsOneWidget);
-    expect(
-      find.ancestor(of: badge, matching: find.byType(TextButton)),
-      findsNothing,
-    );
-    expect(
-      tester.renderObject<RenderParagraph>(badge).didExceedMaxLines,
-      isTrue,
-    );
   });
+
+  testWidgets(
+    'at larger text, a custom server that needs Reconnect shows its badge and still fits',
+    (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final app = await pump(tester);
+      app
+        ..gridSignedIn = true
+        ..custom['sentinel-server'] = 'Sentinel server'
+        ..reconnect.add('sentinel-server');
+      await tester.tap(find.byTooltip(ConnectorsSection.syncTooltip));
+      await tester.pumpAndSettle();
+
+      // A custom server has no Reconnect button: the badge says it. An overflow fails the test on its own; the badge
+      // gives way beside the name, cut short with an ellipsis.
+      final mine = find.byKey(const ValueKey('connector-sentinel-server'));
+      expect(
+        find.descendant(of: mine, matching: find.byType(TextButton)),
+        findsNothing,
+      );
+      final badge = find.descendant(of: mine, matching: find.text('Reconnect'));
+      expect(badge, findsOneWidget);
+      expect(
+        find.ancestor(of: badge, matching: find.byType(TextButton)),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.renderObject<RenderParagraph>(badge).didExceedMaxLines,
+        isTrue,
+      );
+    },
+  );
 
   testWidgets('disconnect asks first', (tester) async {
     final app = await pump(tester);

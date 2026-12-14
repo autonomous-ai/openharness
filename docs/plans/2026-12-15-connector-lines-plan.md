@@ -435,9 +435,14 @@ from the token's `needs_reconnect` (`cli/src/lib/connectors/store.ts:342`, `brid
   - No such test exists today, so it pins the current behavior. Run it with
     `cd desktop && $HOME/.local/flutter/bin/flutter test --concurrency=4 test/connectors_section_test.dart`.
   - The card's Reconnect badge sits in a `Flexible` in the name's row, ellipsized, so the badge gives way and the card
-    fits a 1200-pixel window; the test runs at that width, with no wider window of its own. A second test,
-    "at larger text, a card that needs Reconnect still fits", runs at 1.3x text: no overflow, the Reconnect button
-    whole, and the badge (found inside the row's `Flexible`, never the button) cut short with an ellipsis.
+    fits a 1200-pixel window; the test runs at that width, with no wider window of its own.
+  - The leader's option A: only a custom server, which has no Reconnect button, shows the Reconnect badge; any other
+    card in the reconnect state shows the button alone. "a card that offers Reconnect shows no Reconnect badge" pins
+    the button and no badge. "at larger text, a custom server that needs Reconnect shows its badge and still fits"
+    runs at 1.3x text: no Reconnect button, no overflow, and the badge (a Reconnect with no `TextButton` above it)
+    cut short with an ellipsis beside a long name.
+  - The design doc's "Connections card" entry and the gallery's `connections-card` section draw the three states:
+    signed in, Reconnect, and a custom server's badge.
   - Format only this file.
 
 ### B. The snapshot of the 5 changed lines goes in the PR
@@ -462,5 +467,6 @@ The fix review changed four things. The lines above now say them in place.
    through `renew.ts` (`no_token`, asked with the resource and then without, never marked). The fake service's
    `refusals` and `tokenForms` drive them.
 3. **The Reconnect badge gives way in its row** (`Flexible`, ellipsized), so the card fits a 1200-pixel window and 1.3x
-   text, with the 1.3x test in Task 4.
+   text, with the 1.3x test in Task 4. Then the leader chose option A: the badge shows only on a custom server, which
+   has no Reconnect button, so a card says Reconnect once.
 4. **The kinds now number 63 own plus the 2 spread**, 65 in all.

@@ -298,7 +298,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `browser-setup`,
 `browser-settings`, `browser-pane`, `hachi-tab`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button` and `notification-inbox`. Words are left out of the
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox` and `connections-card`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 section draws only what every host draws: the images are compared on macOS,
@@ -985,6 +985,15 @@ A chip, 16-point `AppIcons.check` and `Copied` on the tooltip's surface, shows
 click, even one that slips inside a letter, a selection the app makes (Find,
 select all, a restored selection) and touch copy nothing; a failed copy shows
 no chip. ⌘C and the platform's copy keys work as before.
+
+**Connections card** (Settings ▸ Connectors, `ConnectorsSection`; gallery
+`connections-card`) — one card per service: its mark, its name, its state and
+its action. A card says its state once. Signed in shows the account, or
+`Signed in`, as a badge beside the name. A card that needs sign-in again shows a
+`Reconnect` button before its Disconnect, and no badge. A custom server has no
+button, so it shows a `Reconnect` badge beside its name instead. A badge gives
+way in its row, cut with `…` before the row overflows, at large text too; the
+action stays whole.
 
 **Show Agent Messages rows** (`AgentMessagesView`) — one row per message,
 newest last: the time (`14:02` today, `Oct 9 14:02` before) in an 88-point

@@ -14,9 +14,11 @@ import 'package:harness/browser/browser_settings.dart';
 import 'package:harness/browser/browser_settings_page.dart';
 import 'package:harness/browser/browser_setup_dialog.dart';
 import 'package:harness/browser/browser_stream.dart';
+import 'package:harness/connectors/connectors_controller.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/notify/alert_sounds.dart';
+import 'package:harness/settings/sections/connectors_section.dart';
 import 'package:harness/widgets/notification_inbox.dart';
 import 'package:harness/devices/device_app.dart';
 import 'package:harness/devices/device_app_offer.dart';
@@ -167,6 +169,9 @@ Future<void> _decodePictures(WidgetTester tester, AssetBundle bundle) async {
         // The device cards' photographs.
         'assets/devices/harness-front.webp',
         'assets/devices/harness-square.png',
+        // The Connections cards' marks.
+        'assets/connector-icons/linear.png',
+        'assets/connector-icons/notion.png',
         // Every engine's mark: a List row and a pane header draw them. All of
         // them decode in about a tenth of a second.
         for (final asset in assets.listAssets())
@@ -331,6 +336,12 @@ Future<Future<void> Function()> _show(
       'limited': {'machineId': 'm', 'agentId': 'ops'},
     });
   final (listApp, listClock) = await _listApp();
+  // Settings ▸ Connectors' cards, as the computer lists them: one connected, one to sign in to again, and a custom
+  // server to sign in to again.
+  final connectorsApp = createApp();
+  addTearDown(connectorsApp.dispose);
+  final connectors = _ConnectorCards(connectorsApp);
+  addTearDown(connectors.dispose);
   final listBrowserApps = [
     _listBrowserApp(null),
     _listBrowserApp((width: 1920, height: 1080)),
@@ -338,7 +349,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 8700);
+  tester.view.physicalSize = const Size(760, 9400);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -357,6 +368,8 @@ Future<Future<void> Function()> _show(
           listApp: listApp,
           listClock: listClock,
           listBrowserApps: listBrowserApps,
+          connectorsApp: connectorsApp,
+          connectors: connectors,
         ),
       ),
     ),
@@ -663,6 +676,8 @@ class _Gallery extends StatelessWidget {
     required this.listApp,
     required this.listClock,
     required this.listBrowserApps,
+    required this.connectorsApp,
+    required this.connectors,
   });
 
   /// Where Browser settings reads Faye's.
@@ -695,6 +710,10 @@ class _Gallery extends StatelessWidget {
   /// List tabs whose selected agent has its Browser beside it: on a portrait
   /// screen, then a landscape one.
   final List<AppNotifier> listBrowserApps;
+
+  /// The computer Settings ▸ Connectors reads, and its cards.
+  final AppNotifier connectorsApp;
+  final ConnectorsController connectors;
 
   /// Each section's boundary is keyed this prefix and its id, the name of its images.
   static const sectionPrefix = 'elements/';
@@ -1195,6 +1214,21 @@ class _Gallery extends StatelessWidget {
               ),
             ],
           ),
+          section(
+            'connections-card',
+            'Connections cards: signed in; Reconnect to sign in again; a '
+                'custom server, which has no button, with its Reconnect badge',
+            [
+              SizedBox(
+                width: 720,
+                height: 600,
+                child: ConnectorsSection(
+                  notifier: connectorsApp,
+                  controller: connectors,
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -1247,6 +1281,41 @@ final _agentMessages = [
 ];
 
 /// Faye's computer as Browser settings and her Browser panels ask it: a SOCKS5 proxy whose password it keeps.
+/// Three cards as a computer lists them, with nothing asked of it.
+class _ConnectorCards extends ConnectorsController {
+  _ConnectorCards(super.app) {
+    cards = const [
+      ConnectorCard(
+        code: 'linear',
+        name: 'Linear',
+        description: 'Issues, projects and cycles.',
+        state: 'connected',
+        account: 'ana@example.com',
+        tools: true,
+      ),
+      ConnectorCard(
+        code: 'notion',
+        name: 'Notion',
+        description: 'Pages and databases.',
+        state: 'reconnect',
+        tools: true,
+      ),
+      ConnectorCard(
+        code: 'team-wiki',
+        name: 'Team wiki',
+        description: 'A server this computer added.',
+        state: 'reconnect',
+        auth: 'custom',
+        custom: true,
+        tools: true,
+      ),
+    ];
+  }
+
+  @override
+  Future<void> refresh({bool sync = false}) async {}
+}
+
 class _BrowserSettingsApp extends AppNotifier {
   _BrowserSettingsApp()
     : super(
