@@ -60,24 +60,37 @@ void main() {
         'payload': <String, dynamic>{'agent': agentJson(agentId)},
       });
 
+  /// The daemon's answer to the last open: the terminal itself, or only a watch of it while
+  /// [heldBy] drives it.
+  Future<void> answer(
+    TerminalSession session, {
+    Map<String, dynamic>? heldBy,
+  }) => session.handleFrame('terminal_ready', {
+    'requestId': conn.frames
+        .lastWhere((f) => f.$1 == 'terminal_open')
+        .$2['requestId'],
+    'agentId': 'a',
+    'protocolVersion': TerminalSession.protocolVersion,
+    'streamId': 'stream-a',
+    if (heldBy != null) 'readOnly': true,
+    'heldBy': ?heldBy,
+  });
+
   /// A terminal the app opened itself, so it carries the app's own hooks, answered by the daemon.
-  Future<TerminalSession> opened() async {
-    final selecting = app.selectAgent('m', 'a');
+  Future<TerminalSession> opened({
+    AttachIntent intent = AttachIntent.person,
+    Map<String, dynamic>? heldBy,
+  }) async {
+    final selecting = app.selectAgent('m', 'a', intent: intent);
     final session = app.paneOfAgent('m', 'a')!.session!;
     // The pane measures itself, which is what the open waits for.
     session.reportViewport(80, 24);
     await selecting;
     await pumpEventQueue();
-    await session.handleFrame('terminal_ready', {
-      'requestId': conn.frames
-          .lastWhere((f) => f.$1 == 'terminal_open')
-          .$2['requestId'],
-      'agentId': 'a',
-      'protocolVersion': TerminalSession.protocolVersion,
-      'streamId': 'stream-a',
-    });
+    await answer(session, heldBy: heldBy);
     await goLive(session);
-    expect(session.acceptsInput, isTrue, reason: 'the stream is live');
+    expect(session.status, TerminalSessionStatus.controlling);
+    expect(session.watching, heldBy != null);
     return session;
   }
 
@@ -177,6 +190,22 @@ void main() {
 
     expect(conn.opens, 1);
     expect(session.status, TerminalSessionStatus.opening);
+  });
+
+  // A watcher sends no heartbeat, so the daemon closes its stream on the lease in front too (#5317):
+  // reopened on that close, a watched pane would open again every 30 s.
+  test('a watched stream its lease closed stays closed', () async {
+    final session = await opened(
+      intent: AttachIntent.automatic,
+      heldBy: {'kind': 'desktop', 'name': 'Studio'},
+    );
+    conn.frames.clear();
+
+    await leaseRunsOut(session);
+    await pumpEventQueue();
+
+    expect(conn.opens, 0);
+    expect(session.status, TerminalSessionStatus.closed);
   });
 
   // An older CLI can only open a terminal by taking it, so nothing reopens one its lease closed
