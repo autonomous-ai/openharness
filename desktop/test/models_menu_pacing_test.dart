@@ -66,6 +66,22 @@ MachineUsageRead _late(String id, {double claude = 20}) => MachineUsageRead(
   ),
 );
 
+/// The daemon answered, but Claude's report is past its hour, reset since, or never written: the
+/// daemon's `unreachable`, which reaches the menu as a failed Claude reading.
+MachineUsageRead _claudeUnknown(String id) => MachineUsageRead(
+  MachineUsageOutcome.answered,
+  MachineUsage(
+    machineName: id,
+    readings: const [
+      ProviderUsage(
+        provider: UsageProvider.claude,
+        status: UsageStatus.failed,
+        message: 'Could not reach Claude',
+      ),
+    ],
+  ),
+);
+
 MachineUsageRead _failed(String id) => const MachineUsageRead.failed();
 
 MachineUsageRead _empty(String id) =>
@@ -312,6 +328,28 @@ void main() {
       expect(daemons.reads('m1'), 2);
       expect(_row(menu, 'm1')!['status'], '50% remaining');
       expect(_row(menu, 'm1', engine: 'codex')!['status'], '60% remaining');
+    });
+  });
+
+  test("the daemon's stale, reset or no-report Claude answer replaces the "
+      'last figure', () {
+    _run((async, daemons, menu, _) {
+      // A 50-minute-old Claude report read at 09:55, stale by 10:01.
+      daemons.script['m1'] = [_answered, _claudeUnknown];
+      _at(async, _m(55));
+      menu.start();
+      async.flushMicrotasks();
+      expect(_row(menu, 'm1')!['status'], '80% remaining');
+      _at(async, _m(61));
+      menu.turnEnded('m1');
+      async.flushMicrotasks();
+      expect(daemons.reads('m1'), 2);
+      expect(
+        _row(menu, 'm1'),
+        isNull,
+        reason:
+            'the daemon says the figure is unknown; it is not kept to 10:55',
+      );
     });
   });
 
