@@ -1509,6 +1509,62 @@ void main() {
     }
   });
 
+  // A watched stream that ended kept naming its holder, or nobody, and the
+  // app's gestures took a closed pane from the guest who held it (#5348).
+  group('every end of a stream', () {
+    final ends = <String, Future<void> Function()>{
+      'the daemon closes it': () => session.handleFrame('terminal_closed', {
+        'streamId': streamId,
+        'reason': 'tmux pane/control client closed',
+      }),
+      'this app closes it': () => session.close(),
+      'the link is lost': () async => session.transportLost(),
+      'the terminal fails': () => session.handleFrame('terminal_error', {
+        'streamId': streamId,
+        'code': 'TERMINAL_RUNTIME_UNAVAILABLE',
+      }),
+    };
+
+    /// A watched stream, live: answered read-only and drawn.
+    Future<void> watched(Map<String, dynamic> heldBy) async {
+      await session.open(initialCols: 100, initialRows: 30);
+      await readyAs({'readOnly': true, 'heldBy': heldBy});
+      await session.handleBinary(
+        output(0, utf8.encode('screen'), keyframe: true, cols: 100, rows: 30),
+      );
+      expect(session.watching, isTrue);
+    }
+
+    for (final end in ends.entries) {
+      test('forgets who held it when ${end.key}', () async {
+        await watched({'kind': 'guest', 'name': 'Dana'});
+        await session.handleFrame('terminal_link_mode', {
+          'streamId': streamId,
+          'mode': 'p2p',
+        });
+        expect(session.heldByGuest, isTrue);
+
+        await end.value();
+
+        expect(session.streamId, isNull);
+        expect(session.linkMode, isNull);
+        expect(session.heldBy, isNull);
+        expect(session.watching, isFalse);
+        expect(session.heldByGuest, isFalse);
+      });
+
+      test('forgets that the holder left when ${end.key}', () async {
+        await watched({'kind': 'desktop', 'name': 'Mac mini'});
+        await session.handleFrame('terminal_free', {'streamId': streamId});
+        expect(session.holderLeft, isTrue);
+
+        await end.value();
+
+        expect(session.holderLeft, isFalse);
+      });
+    }
+  });
+
   test(
     'terminal_link_mode updates linkMode, ignoring a stale stream id',
     () async {
