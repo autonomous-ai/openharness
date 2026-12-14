@@ -1563,15 +1563,15 @@ class AppNotifier extends ChangeNotifier {
   /// window; a minute after it.
   static const offlineRetryInterval = Duration(seconds: 5);
 
-  /// How often a connected machine's agent list is read again, under the pushes — see
-  /// [_syncAgentsIfChanged].
+  /// How often a connected machine's agent list is read again: the safety net under the pushes,
+  /// for one they missed — see [_syncAgentsIfChanged]. A relay session gone stale is the silence
+  /// watch's to find ([_checkSilence]), not this.
   ///
-  /// ⚠️ **Two minutes, not one.** The pushes keep the list live; this catches only what they miss,
-  /// and a relay session gone stale ([agentSyncStaleTicks] of these timing out in a row). And it is
-  /// not cheap where it lands: the machine reads every agent's git state and history to answer —
-  /// one to two seconds for 150 of them — and every keystroke sent to it meanwhile waits behind
-  /// that answer. Once a minute, on each machine, was a stall in somebody's typing every minute.
-  static const agentSyncInterval = Duration(seconds: 120);
+  /// ⚠️ **Five minutes, a net only.** The pushes keep the list live. And it is not cheap where it
+  /// lands: the machine reads every agent's git state and history to answer — one to two seconds
+  /// for 150 of them — and every keystroke sent to it meanwhile waits behind that answer. Once a
+  /// minute, on each machine, was a stall in somebody's typing every minute.
+  static const agentSyncInterval = Duration(minutes: 5);
 
   MachineState? stateOf(String machineId) => machineStates[machineId];
 
@@ -3111,7 +3111,13 @@ class AppNotifier extends ChangeNotifier {
     if (_pausedAt != null) return;
     _agentSyncTimers[machineId] = Timer.periodic(
       agentSyncInterval,
-      (_) => _agentSyncTick(machineId, DateTime.now()),
+      (_) => _agentSyncTick(machineId, syncClock()),
+    );
+    // The silence watch keeps the list timer's lifetime: connected, and in front.
+    _silenceChecks.remove(machineId)?.cancel();
+    _silenceChecks[machineId] = Timer.periodic(
+      silenceCheckInterval,
+      (_) => _checkSilence(machineId),
     );
   }
 
@@ -3153,8 +3159,7 @@ class AppNotifier extends ChangeNotifier {
   /// well, and a tick landing a minute later asked the machine for the same answer again — a second
   /// or two of its queue, keystrokes included, for nothing. A list read over this socket within the
   /// interval did the tick's job, liveness included (it was answered), so the tick waits until that
-  /// list comes due and looks again. The gap between two answered lists stays one interval, which
-  /// is what [agentSyncStaleTicks] counts on.
+  /// list comes due and looks again. The gap between two answered lists stays one interval.
   void _agentSyncTick(String machineId, DateTime dueSince) {
     final machine = machineStates[machineId];
     if (machine == null) {
@@ -3162,7 +3167,7 @@ class AppNotifier extends ChangeNotifier {
       return;
     }
     if (_agentSyncHolds.containsKey(machineId)) return;
-    final now = DateTime.now();
+    final now = syncClock();
     final listedAt = machine.agentsListedAt;
     final sinceListed = listedAt == null ? null : now.difference(listedAt);
     // A clock set back puts the list in the future: no telling when it was read, so the tick runs.
@@ -3178,7 +3183,7 @@ class AppNotifier extends ChangeNotifier {
       _agentSyncHolds[machineId] = Timer(agentSyncInterval - sinceListed, () {
         _agentSyncHolds.remove(machineId);
         if (_disposed || !_agentSyncTimers.containsKey(machineId)) return;
-        _agentSyncTick(machineId, DateTime.now());
+        _agentSyncTick(machineId, syncClock());
       });
       return;
     }
@@ -3197,7 +3202,8 @@ class AppNotifier extends ChangeNotifier {
   void _stopAgentSyncTimer(String machineId) {
     _agentSyncTimers.remove(machineId)?.cancel();
     _agentSyncHolds.remove(machineId)?.cancel();
-    _agentSyncTimeouts.remove(machineId);
+    _silenceChecks.remove(machineId)?.cancel();
+    _staleProbeTimeouts.remove(machineId);
   }
 
   void _stopAllAgentSyncTimers() {
@@ -3209,22 +3215,153 @@ class AppNotifier extends ChangeNotifier {
       hold.cancel();
     }
     _agentSyncHolds.clear();
-    _agentSyncTimeouts.clear();
+    for (final check in _silenceChecks.values) {
+      check.cancel();
+    }
+    _silenceChecks.clear();
+    _staleProbeTimeouts.clear();
   }
 
-  /// How many [agentSyncInterval] ticks in a row may time out before the machine
-  /// is treated as gone and redialled ([_recoverStaleSession]).
-  ///
-  /// Two, not one: a single missed tick is a busy machine or a slow relay, and a
-  /// forced redial costs every terminal on it a resync. Two in a row is minutes
-  /// of a machine not answering a request it always answers, which nothing
-  /// healthy does.
-  @visibleForTesting
-  static const agentSyncStaleTicks = 2;
+  // ── the silence watch ───────────────────────────────────────────────────────────────────────────
 
-  /// Consecutive timed-out [_syncAgentsIfChanged] ticks, per machine. Cleared by
-  /// any answer, by any other failure, and by the timer stopping.
-  final Map<String, int> _agentSyncTimeouts = {};
+  /// How often the silence watch looks at a connected machine ([_checkSilence]). A look reads a
+  /// time and sends nothing; only [silenceBeforeProbe] of relay silence earns a probe.
+  static const silenceCheckInterval = Duration(minutes: 1);
+
+  /// How long the relay may carry nothing from a machine before the watch asks it something.
+  ///
+  /// ⚠️ **Two minutes on a one-minute look, and the second probe at once after a timeout.** A
+  /// session gone stale just after its last frame is found silent by 3 minutes at the latest, and
+  /// its two probes have timed out by 3 min 20 s: inside the 4 minutes the agent list's old
+  /// 2-minute tick took. A quiet machine that answers starts its silence over with each answer, so
+  /// it is probed once every 2 to 3 minutes, at most 30 times an hour; one that pushes, never.
+  static const silenceBeforeProbe = Duration(minutes: 2);
+
+  /// How long a probe waits for its answer.
+  static const staleProbeTimeout = Duration(seconds: 10);
+
+  /// How many probes in a row may time out before the machine is treated as gone and redialled
+  /// ([_recoverStaleSession]).
+  ///
+  /// Two, not one: a single timeout is a busy machine or a slow relay, and a forced redial costs
+  /// every terminal on it a resync. Two in a row is a machine not answering the cheapest request
+  /// it has, which nothing healthy does.
+  @visibleForTesting
+  static const staleProbesBeforeRedial = 2;
+
+  /// The clock the agent list's tick and the silence watch read: a field only so a test under a
+  /// fake clock moves it.
+  @visibleForTesting
+  DateTime Function() syncClock = DateTime.now;
+
+  /// Per machine, the silence watch's look ([_checkSilence]), on its agent-list timer's lifetime.
+  final Map<String, Timer> _silenceChecks = {};
+
+  /// Per machine, a probe still waiting on its answer: one at a time.
+  final Set<String> _staleProbing = {};
+
+  /// Consecutive probe timeouts, per machine. Cleared by an answer, a frame heard after the probe
+  /// went, any other failure, a redial and the watch stopping; kept through a pocket.
+  final Map<String, int> _staleProbeTimeouts = {};
+
+  /// One look at [machineId]'s silence, as its timer makes it.
+  @visibleForTesting
+  void checkSilenceForTest(String machineId) => _checkSilence(machineId);
+
+  /// Probes [machineId] when the relay has carried nothing from it for [silenceBeforeProbe].
+  ///
+  /// ⚠️ **What this watches for.** A stale relay session (see [_recoverStaleSession]) leaves the
+  /// transport "connected", the machine `nodeOnline`, its list `loaded`, so no screen is wrong and
+  /// no push arrives to correct it. Unwatched, that state was permanent: measured at 16 minutes
+  /// and still going, a phone showing a machine's agent list from before its Harness restarted,
+  /// every agent made since invisible, and a desk tab whose harnesses had all vanished.
+  ///
+  /// ⚠️ **Relay frames only** ([WsConn.lastHeardOverRelayAt]). The relay session is what goes
+  /// stale, and a terminal streaming over the P2P link says nothing about it.
+  ///
+  /// ⚠️ **A heard time after now is silence.** A clock set back puts the last frame in the future;
+  /// read as recent, it would stall stale detection for as long as the clock went back.
+  void _checkSilence(String machineId) {
+    final machine = machineStates[machineId];
+    if (machine == null) {
+      _stopAgentSyncTimer(machineId);
+      return;
+    }
+    if (machine.connectionStatus != ConnectionStatus.connected) return;
+    final connection = _heldConnection(machineId);
+    if (connection == null || !connection.isReady) return;
+    final heard = connection.lastHeardOverRelayAt;
+    final now = syncClock();
+    if (heard != null &&
+        !heard.isAfter(now) &&
+        now.difference(heard) < silenceBeforeProbe) {
+      return;
+    }
+    unawaited(_probeStaleSession(machine, connection));
+  }
+
+  /// One probe of a quiet relay: `terminal_capabilities`, which the daemon answers from flags it
+  /// holds, reading no agent, history or repository, and which a view-only or shared-machine guest
+  /// may send too.
+  ///
+  /// ⚠️ **With `protocolVersion`, and its answer dropped.** A write guest's path answers nothing
+  /// without the version (`cli/src/sharing/guestStreams.ts`), so a healthy session would time out
+  /// and be redialled. The answer is never applied: the terminal's capabilities are the
+  /// negotiation's ([_readTerminalCapabilities]); a probe asks only whether anyone answers.
+  ///
+  /// A timeout sends the second probe at once, not at the next look, and its timeout redials. A
+  /// timeout that lands in a pocket counts and sends nothing: the first look after the return goes
+  /// on from it.
+  Future<void> _probeStaleSession(
+    MachineState machine,
+    WsConn connection,
+  ) async {
+    final machineId = machine.machine.machineId;
+    if (!_staleProbing.add(machineId)) return;
+    final revision = _authRevision;
+    final sent = syncClock();
+    var timedOut = false;
+    try {
+      await connection.request(
+        'terminal_capabilities',
+        payload: {'protocolVersion': TerminalSession.protocolVersion},
+        timeout: staleProbeTimeout,
+      );
+    } on WsRequestTimeout {
+      timedOut = true;
+    } catch (_) {
+      // A refusal, or a socket that dropped and is redialling already: not a stale session.
+    } finally {
+      _staleProbing.remove(machineId);
+    }
+    if (!_machineWorkCurrent(machine, revision) ||
+        machine.connectionStatus != ConnectionStatus.connected) {
+      return;
+    }
+    // Slow, not gone: the relay carried a frame from the machine after the probe went, so its
+    // session is alive and the answer is only behind the rest of its traffic.
+    final heard = connection.lastHeardOverRelayAt;
+    final heardSince =
+        heard != null && heard.isAfter(sent) && !heard.isAfter(syncClock());
+    if (!timedOut || heardSince) {
+      _staleProbeTimeouts.remove(machineId);
+      return;
+    }
+    final missed = (_staleProbeTimeouts[machineId] ?? 0) + 1;
+    final watching = _silenceChecks.containsKey(machineId);
+    // In a pocket the watch is stopped: the count waits for the first look after the return.
+    if (!watching || missed < staleProbesBeforeRedial) {
+      _staleProbeTimeouts[machineId] = missed;
+      if (watching) unawaited(_probeStaleSession(machine, connection));
+      return;
+    }
+    _staleProbeTimeouts.remove(machineId);
+    appLog.warn(
+      'ws',
+      '${_shortId(machineId)}: $missed probes of a quiet relay timed out — redialling',
+    );
+    _recoverStaleSession(machine, connection);
+  }
 
   /// Silent safety-net reconciliation, ticked every [agentSyncInterval] while a machine is connected.
   /// Only writes/notifies if the fetched list actually differs from what's already shown — a steady
@@ -3233,16 +3370,8 @@ class AppNotifier extends ChangeNotifier {
   /// a real connectivity problem is already surfaced by the push path, and a quiet background tick
   /// should not fight it.
   ///
-  /// ⚠️ **Except a timeout, which this is the only thing left watching for.** A
-  /// stale relay session (see [_recoverStaleSession]) leaves the transport
-  /// "connected", the machine `nodeOnline`, its list `loaded` — so no screen is
-  /// wrong, no push arrives to correct it, and nothing calls
-  /// [_performMachineDataLoad], which is where the offline detection this used
-  /// to defer to actually lives. Swallowed here, that state was permanent:
-  /// measured at 16 minutes and still going, a phone showing a machine's agent
-  /// list from before its Harness restarted, with every agent made since
-  /// invisible — and, with the list feeding `deskGroups`, a desk tab whose
-  /// harnesses had all silently vanished off the phone.
+  /// A timeout too: a stale relay session is the silence watch's to find ([_checkSilence]), and a
+  /// list read every [agentSyncInterval] is too far apart to notice it in time.
   ///
   /// ⚠️ **One at a time per machine.** A phone back from minutes in the background finds every
   /// timer due at once — a tick held for a fresh list ([_agentSyncTick]) and the periodic one
@@ -3283,7 +3412,6 @@ class AppNotifier extends ChangeNotifier {
           ' in ${tickAsked.elapsedMilliseconds}ms',
         );
       }
-      _agentSyncTimeouts.remove(machineId);
       if (!_machineWorkCurrent(machine, revision)) return;
       // ⚠️ A terminal switched off by a negotiation that never got an answer stayed off until
       // the next reconnect: the machine answered this, so the link is up — ask again.
@@ -3299,7 +3427,7 @@ class AppNotifier extends ChangeNotifier {
       // machine's list has been confirmed — a tick never stands in for that first one.
       if (machine.agentLoadStatus == AgentLoadStatus.loaded &&
           !machine.agentsFromCache) {
-        machine.agentsListedAt = DateTime.now();
+        machine.agentsListedAt = syncClock();
       }
       if (agentsEqual(machine.agents, agents)) {
         if (handling != null) {
@@ -3333,21 +3461,8 @@ class AppNotifier extends ChangeNotifier {
           ' this thread in ${handling.elapsedMilliseconds}ms',
         );
       }
-    } on WsRequestTimeout {
-      if (!_machineWorkCurrent(machine, revision)) return;
-      final missed = (_agentSyncTimeouts[machineId] ?? 0) + 1;
-      _agentSyncTimeouts[machineId] = missed;
-      if (missed < agentSyncStaleTicks) return;
-      _agentSyncTimeouts.remove(machineId);
-      appLog.warn(
-        'ws',
-        'agents_list timed out $missed× on $machineId — redialling',
-      );
-      _recoverStaleSession(machine, connection);
     } catch (_) {
-      // Silent by design — see doc comment above. A socket that dropped
-      // mid-request is already redialling, so the count starts over.
-      _agentSyncTimeouts.remove(machineId);
+      // Silent by design, a timeout included — see doc comment above.
     }
   }
 
@@ -5377,7 +5492,7 @@ class AppNotifier extends ChangeNotifier {
       // Outside [remaining]: the wait is the phone's choice, not the machine being slow to answer.
       await _yieldToFocusedTerminal(machine);
       if (!_machineWorkCurrent(machine, revision)) return;
-      listAskedAt = DateTime.now();
+      listAskedAt = syncClock();
       final asked = kTypingTrace ? (Stopwatch()..start()) : null;
       if (kTypingTrace) {
         typingEvent('list load ${_shortId(machine.machine.machineId)}: ask');
@@ -5425,7 +5540,7 @@ class AppNotifier extends ChangeNotifier {
       }
       _replaceAgents(machine, agents);
       machine.agentLoadStatus = AgentLoadStatus.loaded;
-      machine.agentsListedAt = DateTime.now();
+      machine.agentsListedAt = syncClock();
       machine.agentsRefreshing = false;
       machine.agentsLoadError = null;
       debugPrint(
@@ -5445,17 +5560,20 @@ class AppNotifier extends ChangeNotifier {
     } catch (error) {
       if (!_machineWorkCurrent(machine, revision)) return;
       machine.agentsRefreshing = false;
-      final heard = connection.lastHeardFromMachineAt;
+      final heard = connection.lastHeardOverRelayAt;
       if (error is WsRequestTimeout &&
           listAskedAt != null &&
           heard != null &&
           heard.isAfter(listAskedAt)) {
-        // ⚠️ **Slow, not gone (owner, 2026-10-01).** The machine sealed frames to this connection
+        // ⚠️ **Slow, not gone (owner, 2026-10-01).** The relay carried frames the machine sealed
         // after the list was asked for, so its session is alive and the list is only behind the
         // rest of its traffic. Read as offline, this took the machine down — its agents off every
         // screen, the one on Home included — and redialled, which started the whole launch over
         // on a relay already behind. Nothing is reported; the list is asked again shortly, while
         // the cached one, if any, keeps standing in.
+        //
+        // Relay frames only: the list went over the relay, and a terminal streaming over the P2P
+        // link says nothing of that session, which is what goes stale (#5312).
         machine.agentsLoadError = null;
         if (!hadAgents) _askSlowMachineAgain(machine, revision);
       } else if (error is WsRequestTimeout) {
@@ -11372,6 +11490,8 @@ class AppNotifier extends ChangeNotifier {
   ///   older than its interval and waits for a fresher one to come due ([_agentSyncTick]) — a list
   ///   costs the machine a second or two of the queue its keystrokes wait in. A socket lost while
   ///   away is not connected yet, and reads its whole list when it is ([_onConnectionStatus]).
+  ///   Its silence watch starts again beside it, going on from the probe timeouts it counted, and
+  ///   takes its first look a minute on ([_checkSilence]).
   /// - **An offline machine something waits on**: its poll, unless the machine list is being read
   ///   again already ([_rereadMachinesWhileDeaf], above), which answers the same question.
   /// - **The key watch**: only started again — the device log was just read ([handleAppResumed]'s
@@ -11379,7 +11499,7 @@ class AppNotifier extends ChangeNotifier {
   /// - **Terminals**, per connected machine: what the daemon closed while the pocket sent no
   ///   heartbeat is opened again.
   void _resumeBackgroundPolls() {
-    final now = DateTime.now();
+    final now = syncClock();
     for (final machine in machineStates.values.toList()) {
       final machineId = machine.machine.machineId;
       if (machine.connectionStatus == ConnectionStatus.connected) {
@@ -11463,6 +11583,10 @@ class AppNotifier extends ChangeNotifier {
       hold.cancel();
     }
     _agentSyncHolds.clear();
+    for (final check in _silenceChecks.values) {
+      check.cancel();
+    }
+    _silenceChecks.clear();
     for (final timer in _offlineRetryTimers.values) {
       timer.cancel();
     }
