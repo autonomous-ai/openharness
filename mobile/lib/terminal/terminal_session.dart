@@ -326,7 +326,8 @@ class TerminalSession extends ChangeNotifier {
   ///
   /// ⚠️ **This is a normal, useful state, not a failure.** The page shows real output and the
   /// header offers "Take control"; pressing it is what asks for the terminal itself. Reset by every
-  /// open, so it can never outlive the stream it describes.
+  /// open and every end of a stream ([_endStream]), so it can never outlive the stream it
+  /// describes.
   bool watching = false;
 
   late Terminal terminal;
@@ -944,19 +945,22 @@ class TerminalSession extends ChangeNotifier {
         heldBy = watching
             ? TerminalClientDescriptor.fromJson(payload['heldBy'])
             : null;
-        // ⚠️ **The press is spent here.** A takeover was asked for and ANSWERED, so the claim it
-        // was making is now a lease this session holds — and holding it is what later opens should
-        // rest on, not the press that won it.
+        // ⚠️ **The press is spent here, read only or not.** The open the claim rode has been
+        // answered: read-write, the claim is now a lease this session holds, and holding it is what
+        // later opens rest on; read only, the claim lost, and nothing but a person asks again.
         //
         // Left standing, the flag outlived the moment: an app backgrounded for hours would come
         // back through a reconnect and take the terminal again, off whoever was working in it by
         // then, with nobody having asked for it since the morning. That is exactly the silent
         // takeover a press is supposed to be the only cause of. See [takeover].
         //
-        // Nothing is lost by lowering it. A reconnect that finds the terminal still free opens
-        // normally; one that finds it taken is refused and lands on [takenOver], where the button
-        // is — a person asks again, which is the whole rule.
-        if (!watching) takeover = false;
+        // The arrival and a take raised while this open was out are decided on the flags as they
+        // came in, before they are lowered, and each raises the claim again for the one forced
+        // open it sends below.
+        final arrival = _arrival;
+        final takeAfterSend =
+            !arrival && watching && takeover && !_openAskedTakeover;
+        takeover = false;
         _resyncTimer?.cancel();
         _resyncTimer = null;
         // ⚠️ Cancelled first: a second `terminal_ready` for this same open is
@@ -970,18 +974,18 @@ class TerminalSession extends ChangeNotifier {
         _lastHeardOnStream = DateTime.now();
         _armHeartbeat();
         _armInitialKeyframeWatchdog();
-        if (_arrival) {
-          _arrival = false;
+        if (arrival) {
           if (watching && heldBy?.kind != 'guest') {
             takeover = true;
             unawaited(reopen(force: true));
           }
-        } else if (watching && takeover && !_openAskedTakeover) {
+        } else if (takeAfterSend) {
           // A take raised after this open went out politely rode no open. Left standing, it would
           // be lost: the next reopen nobody asked for — a dropped socket, a lease close — lowers
           // it. Taken now instead, from a guest too: what raises it in place on a daemon that
           // answers politely is a person's own take (`AppNotifier.selectAgent`). The forced open
           // asks for the takeover, so a read-only answer to it does not come back here.
+          takeover = true;
           unawaited(reopen(force: true));
         }
         return true;
@@ -1067,14 +1071,12 @@ class TerminalSession extends ChangeNotifier {
         takenOverBy = takenOver
             ? TerminalClientDescriptor.fromJson(payload['takenBy'])
             : null;
-        heldBy = null;
         errorMessage = takenOver
             ? (takenOverBy == null
                   ? 'Another client connected to this terminal.'
                   : '${takenOverBy!.name} connected to this terminal.')
             : payload['reason']?.toString();
-        streamId = null;
-        linkMode = null;
+        _endStream();
         _abortActiveUpload();
         notifyListeners();
         if (takenOver && takenOverBy?.kind == 'guest') {
@@ -2493,8 +2495,7 @@ class TerminalSession extends ChangeNotifier {
     if (previousStream != null) {
       unawaited(send('terminal_close', {'streamId': previousStream}));
     }
-    // No person asked for this open: a claim still up (a take the daemon answered read only) does
-    // not ride it. See [takeover].
+    // No person asked for this open, so it claims nothing. See [takeover].
     takeover = false;
     await _open(
       initialCols: cols,
@@ -2510,8 +2511,7 @@ class TerminalSession extends ChangeNotifier {
     final closingStream = streamId;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
     status = TerminalSessionStatus.closed;
     _abortActiveUpload();
     notifyListeners();
@@ -2535,8 +2535,7 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
     status = TerminalSessionStatus.error;
     errorCode = transportLostCode;
     errorMessage = message;
@@ -2586,8 +2585,7 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
     status = TerminalSessionStatus.takenOver;
     errorCode = code;
     errorMessage = 'Another client controls this terminal.';
@@ -2600,13 +2598,24 @@ class TerminalSession extends ChangeNotifier {
     _generation++;
     _cancelTimers();
     _inputBytes.clear();
-    streamId = null;
-    linkMode = null;
+    _endStream();
     status = TerminalSessionStatus.error;
     errorCode = code;
     errorMessage = message;
     _abortActiveUpload();
     notifyListeners();
+  }
+
+  /// Forgets what described the stream that just ended, on every way one ends: nobody watches a
+  /// stream that is gone. Left standing, [watching] and [heldBy] outlived it: a closed pane a guest
+  /// held read as held by nobody's guest, a failed one still named the desktop after a guest took
+  /// the terminal, and either way a plain pick took it from the guest (`AppNotifier.selectAgent`).
+  /// Only the next open can say who holds it now.
+  void _endStream() {
+    streamId = null;
+    linkMode = null;
+    watching = false;
+    heldBy = null;
   }
 
   /// A safety net for any path that resets the stream (transport loss, a real failure) while an
