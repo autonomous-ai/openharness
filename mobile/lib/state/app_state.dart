@@ -9973,9 +9973,9 @@ class AppNotifier extends ChangeNotifier {
     final existing = paneOfAgent(machineId, agentId);
     if (existing != null) {
       // Only a tile that is still warm, whose session asks politely. One a
-      // person has looked at reopens WITH a takeover, and that is for the
-      // recovery every tile shares (`_attachPendingPanes`) to decide, never
-      // for a guess about the next swipe.
+      // person has looked at reopens when a person comes back to it (a pick,
+      // a tab switch) or through the recovery every tile shares
+      // (`_attachPendingPanes`), never for a guess about the next swipe.
       if (existing.warm && _paneNeedsAttach(existing)) {
         // ⚠️ Automatic, spelled out: [_reattachPane] defaults to a PERSON,
         // which raises the session's takeover — and a guess reopened that way

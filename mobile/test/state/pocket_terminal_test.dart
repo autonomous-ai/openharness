@@ -413,7 +413,7 @@ void main() {
   });
 
   // A take raised while a polite open is out rides no open: it is honoured when that open is
-  // answered read-only, or the next automatic reopen spends it with nobody at the phone.
+  // answered read-only, or it is lost: the next automatic reopen lowers it.
   group('a take while a polite open is out', () {
     for (final (label, heldBy) in [
       ('a desktop', <String, dynamic>{'kind': 'desktop', 'name': 'Studio'}),
@@ -455,7 +455,9 @@ void main() {
       'terminal', () async {
     final session = await politeOpenOut();
     // The capability read failed meanwhile, which reads as a CLI without polite opens.
-    app.stateOf('m')!.terminalNoTakeoverAvailable = false;
+    app.stateOf('m')!
+      ..terminalCapabilityAvailable = false
+      ..terminalNoTakeoverAvailable = false;
     await app.selectAgent('m', 'a');
     await pumpEventQueue();
 

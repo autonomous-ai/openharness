@@ -260,8 +260,8 @@ class TerminalSession extends ChangeNotifier {
   /// Read by every open this session sends, its own recoveries included, so a polite session never
   /// turns into a takeover behind a reconnect. What raises it is a person's own take on the page (a
   /// tap, a scroll, a send: `AttachIntent.takeControl`), an arrival on a pane another app is known
-  /// to hold and no guest does, and any arrival on a daemon without `noTakeover`. Any other
-  /// arrival does not raise it: it opens politely and takes only once answered ([armArrival]). A
+  /// to hold and no guest does, and an arrival that sends its own open on a daemon without
+  /// `noTakeover`. Any other arrival does not raise it: it opens politely and takes only once answered ([armArrival]). A
   /// polite open refused after it was raised asks again, properly: see the `terminal_error` branch
   /// of [handleFrame].
   ///
@@ -977,8 +977,8 @@ class TerminalSession extends ChangeNotifier {
             unawaited(reopen(force: true));
           }
         } else if (watching && takeover && !_openAskedTakeover) {
-          // A take raised after this open went out politely rode no open. Left standing, the next
-          // reopen nobody asked for — a dropped socket, a lease close, hours later — would spend
+          // A take raised after this open went out politely rode no open. Left standing, it would
+          // be lost: the next reopen nobody asked for — a dropped socket, a lease close — lowers
           // it. Taken now instead, from a guest too: what raises it in place on a daemon that
           // answers politely is a person's own take (`AppNotifier.selectAgent`). The forced open
           // asks for the takeover, so a read-only answer to it does not come back here.
