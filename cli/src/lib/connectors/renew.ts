@@ -4,9 +4,13 @@ import * as gateway from './gateway.js'
 import * as oauth from './oauth.js'
 import { errorKind, hashOf } from '../log.js'
 
-/** How a log line names a connection: a custom server's code is made from the name the person gave it (connect.ts customCode). */
+/**
+ * How a log line names a connection: a custom server's code is made from the name the person gave it (connect.ts customCode).
+ * Only a token known not to be one is named by its code: a renewal saves a custom server as `dcr` and keeps only its label
+ * (renewNow), and a connection removed meanwhile has no token left to tell (#5401).
+ */
 export function logCode(code: string, token: Token | null | undefined): string {
-  return token?.source === 'custom' ? 'custom' : code
+  return token && token.source !== 'custom' && !token.label ? code : 'custom'
 }
 
 /** Serialises renewals in this process: the file lock (store.locked) is held only around each write. */
