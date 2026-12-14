@@ -2237,6 +2237,22 @@ describe('DeviceLogSyncer — register refusals', () => {
     expect(JSON.stringify([words, coded, t.syncer.list(), lines])).not.toContain('OUTSIDE-WORDS-5366')
   })
 
+  // A code-shaped word is still the backend's words: only a code the device log lists reaches the Desktop (#5366).
+  it('a code-shaped refusal the device log does not list is REFUSED; a listed one passes (#5366)', async () => {
+    const t = setup()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    t.backend.append.mockImplementationOnce(async () => ({ error: 'CALL_18005550100_TO_UNLOCK' }))
+    await t.syncer.register()
+    expect(t.syncer.list().registerError).toBe('REFUSED')
+    t.backend.append.mockImplementationOnce(async () => ({ error: 'KEY_REMOVED' }))
+    await t.syncer.register()
+    expect(t.syncer.list().registerError).toBe('KEY_REMOVED')
+    await t.syncer.register()
+    t.backend.append.mockImplementationOnce(async () => ({ error: 'CALL_18005550100_TO_UNLOCK' }))
+    expect(await t.syncer.remove(phone.pub)).toEqual({ ok: false, error: 'REFUSED' })
+    expect(JSON.stringify(t.syncer.list())).not.toContain('CALL_18005550100')
+  })
+
   it('a race (STALE_HEAD) is not a refusal', async () => {
     const t = setup()
     t.backend.append.mockImplementation(async () => ({ error: 'STALE_HEAD' }))
