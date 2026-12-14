@@ -45,7 +45,8 @@ const { spawnSync } = require('node:child_process')
 const { appendFileSync, existsSync, linkSync, writeFileSync } = require('node:fs')
 const { createServer } = require('node:http')
 const at = (name) => DIR + '/' + process.pid + '.' + name
-const pageTo = (redirect) => 'https://claude.com/cai/oauth/authorize?code=true&redirect_uri=' + encodeURIComponent(redirect) + '&state=' + process.pid
+const pageTo = (redirect) => 'https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&redirect_uri='
+  + encodeURIComponent(redirect) + '&state=' + process.pid
 process.on('exit', (code) => appendFileSync(at('exited'), 'code ' + code))
 setTimeout(() => process.exit(1), 60000)
 const server = createServer((request, response) => {

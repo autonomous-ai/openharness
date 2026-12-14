@@ -68,7 +68,7 @@ const { join } = require('node:path')
 const dir = DIR
 const at = (name) => join(dir, process.pid + '.' + name)
 setTimeout(() => process.exit(1), 60000)
-const page = 'https://claude.com/cai/oauth/authorize?code=true&redirect_uri='
+const page = 'https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&redirect_uri='
   + encodeURIComponent('https://platform.claude.com/oauth/code/callback') + '&state=' + process.pid
 appendFileSync(at('printed'), page)
 process.stdout.write("Opening browser to sign in...\nIf the browser didn't open, visit: " + page + '\nPaste code here if prompted > ')
