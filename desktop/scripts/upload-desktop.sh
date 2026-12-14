@@ -232,8 +232,9 @@ publish() {
   # A path that already holds other bytes fails here and is never overwritten: the CDN keeps the first bytes
   # it served for a path (1.1.56, 2026-09-18: one path, two zips, self-update broken), so the fix is a new
   # version. A rerun that finds this build's own bytes there skips them.
-  python3 -I "$PUT_ONCE" "$ZIP" "gs://${GCS_BUCKET}/${GCS_PATH}"
-  python3 -I "$PUT_ONCE" "$DMG" "gs://${GCS_BUCKET}/${DMG_GCS_PATH}"
+  # --sha256: the file must still be the bytes the manifest below names.
+  python3 -I "$PUT_ONCE" "$ZIP" "gs://${GCS_BUCKET}/${GCS_PATH}" --sha256 "$SHA"
+  python3 -I "$PUT_ONCE" "$DMG" "gs://${GCS_BUCKET}/${DMG_GCS_PATH}" --sha256 "$DMG_SHA"
 
   echo ">> merging manifest: gs://${GCS_BUCKET}/${METADATA_PATH}  (${OTA_KEY}, ${DMG_KEY})"
   SRC="$(mktemp)"; DST="$(mktemp)"   # removed by cleanup() on EXIT

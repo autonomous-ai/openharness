@@ -8,7 +8,8 @@ this reads what is at the path:
 - different bytes: fail, naming the path and both hashes; nothing is overwritten, and the fix is a new version.
 GCS keeps no sha-256, so an object that is there is read back (pinned to its generation) and hashed: only on a rerun.
 
-Usage: gcs_put_once.py <file> <gs://bucket/object> [--cache-control VALUE] [--content-type VALUE]
+Usage: gcs_put_once.py <file> <gs://bucket/object> [--sha256 HEX] [--cache-control VALUE] [--content-type VALUE]
+--sha256 is the hash the caller already wrote down (the manifest's): the file must still have it.
 """
 import argparse
 import hashlib
@@ -16,13 +17,15 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 
 IMMUTABLE = "public, max-age=31536000, immutable"
 OBJECT = re.compile(r"gs://[a-z0-9][a-z0-9._-]*[a-z0-9]/[A-Za-z0-9._/-]*[A-Za-z0-9._-]")
-# A 404 is the one answer that means "nothing there": any other failure (auth, 503) stops the upload.
-ABSENT = re.compile(r"\b404\b")
+# gcloud's not-found is the one answer that means "nothing there": any other failure (auth, 503) stops the upload.
+# Its wording, not a bare 404, which a path such as .../1.404.0/... would hold too.
+ABSENT = re.compile(r"not found: 404\b|HTTPError 404\b")
 # Someone created the object between the check and the create-only upload: read it again.
-LOST_RACE = re.compile(r"\b412\b")
+LOST_RACE = re.compile(r"HTTPError 412\b|[Pp]re-?conditions? you specified did not hold")
 
 
 class Refused(RuntimeError):
@@ -36,12 +39,22 @@ def gcloud(*args, timeout=900):
     return result.stdout
 
 
-def read_sha256(uri):
-    """The sha-256 of an object, uri pinned as gs://…#generation."""
-    result = subprocess.run(["gcloud", "storage", "cat", uri], capture_output=True, timeout=900)
-    if result.returncode:
-        raise RuntimeError(result.stderr.decode(errors="replace").strip() or "gcloud storage cat failed")
-    return hashlib.sha256(result.stdout).hexdigest()
+def read_sha256(uri, timeout=900):
+    """The sha-256 of an object, uri pinned as gs://…#generation, streamed: a release file is never held whole."""
+    digest = hashlib.sha256()
+    with tempfile.TemporaryFile() as errors:
+        with subprocess.Popen(["gcloud", "storage", "cat", uri], stdout=subprocess.PIPE, stderr=errors) as process:
+            try:
+                for chunk in iter(lambda: process.stdout.read(1 << 20), b""):
+                    digest.update(chunk)
+                process.wait(timeout=timeout)
+            except BaseException:
+                process.kill()
+                raise
+        if process.returncode:
+            errors.seek(0)
+            raise RuntimeError(errors.read().decode(errors="replace").strip() or "gcloud storage cat failed")
+    return digest.hexdigest()
 
 
 def found(run, uri):
@@ -60,6 +73,8 @@ def put_once(source, destination, *, size, sha256, cache_control=IMMUTABLE, cont
 
     Returns "uploaded" or "skipped"; raises Refused when destination holds other bytes."""
     run = run or gcloud
+    if source.startswith("-"):
+        raise ValueError(f"{source!r} reads as a flag; nothing was uploaded")
     if not OBJECT.fullmatch(destination) or ".." in destination.split("/"):
         raise ValueError(f"{destination!r} is not a literal gs://bucket/object path; nothing was uploaded")
     for _ in range(2):
@@ -101,11 +116,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("file")
     parser.add_argument("destination")
+    parser.add_argument("--sha256")
     parser.add_argument("--cache-control", default=IMMUTABLE)
     parser.add_argument("--content-type")
     args = parser.parse_args(argv)
     try:
         sha256, size = file_digest(args.file)
+        if args.sha256 is not None and args.sha256 != sha256:
+            raise ValueError(f"{args.file} no longer matches the sha256 {args.sha256} written for it "
+                             f"(it is {sha256}); nothing was uploaded")
         put_once(args.file, args.destination, size=size, sha256=sha256, cache_control=args.cache_control,
                  content_type=args.content_type)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:

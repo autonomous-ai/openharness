@@ -91,4 +91,7 @@ def artifact_upload_script(script_name, variable):
     # Linux and Windows upload their files in a loop, so their calls are indented; the line runs the same alone.
     invocation = next(line.strip() for line in source.splitlines()
                       if line.strip().startswith(f'python3 -I "$PUT_ONCE" "${variable}" '))
-    return f"PUT_ONCE={shlex.quote(str(ROOT / 'scripts/gcs_put_once.py'))}\n" + invocation + "\n"
+    # The macOS lines pass the hash the manifest names (--sha256 "$SHA"): here, the payload's own.
+    digest = f'"$(python3 -I -c \'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())\' "${variable}")"'
+    return (f"PUT_ONCE={shlex.quote(str(ROOT / 'scripts/gcs_put_once.py'))}\nSHA={digest}\nDMG_SHA=$SHA\n"
+            + invocation + "\n")
