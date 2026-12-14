@@ -35,12 +35,14 @@ vi.mock('node:fs', async (original) => {
     }),
   }
 })
-/** What the login started: nothing runs. */
+/** What the login started, and the options it was started with: nothing runs. */
 const spawned = vi.hoisted(() => [] as Array<{ file: string; args: readonly string[] }>)
+const startOptions = vi.hoisted(() => [] as Array<{ windowsHide?: boolean }>)
 vi.mock('node:child_process', async (original) => ({
   ...await original<typeof import('node:child_process')>(),
-  spawn: vi.fn((file: string, args: readonly string[]) => {
+  spawn: vi.fn((file: string, args: readonly string[], options: { windowsHide?: boolean }) => {
     spawned.push({ file, args })
+    startOptions.push(options)
     return {}
   }),
 }))
@@ -65,6 +67,7 @@ afterEach(() => {
   vi.unstubAllEnvs()
   files.clear()
   spawned.length = 0
+  startOptions.length = 0
 })
 
 const login = async (engine: 'claude' | 'codex') => (await import('./engineSignIn.js')).startEngineLogin(engine)
@@ -89,5 +92,17 @@ describe("an engine's login on Windows starts what a launch of the engine runs",
     put(`${npm}\\codex`, `${npm}\\codex.cmd`, `${npm}\\node_modules\\@openai\\codex\\bin\\codex.js`)
     await login('codex')
     expect(spawned).toEqual([{ file: NODE, args: [`${npm}\\node_modules\\@openai\\codex\\bin\\codex.js`, 'login'] }])
+  })
+})
+
+describe("an engine's login on Windows opens no console window", () => {
+  // The daemon has no console of its own: a console program it starts without windowsHide gets a new one, which
+  // flashes up as the phone starts a sign-in (docs/windows-rules.md, rule 1).
+  it.each(['claude', 'codex'] as const)('%s: started hidden', async (engine) => {
+    put(`${HOME}\\.local\\bin\\${engine}.exe`)
+    await login(engine)
+    // The flag alone: the options also carry the environment, which no failure should print.
+    expect(spawned).toEqual([{ file: `${HOME}\\.local\\bin\\${engine}.exe`, args: expect.any(Array) }])
+    expect(startOptions.map((options) => options.windowsHide)).toEqual([true])
   })
 })
