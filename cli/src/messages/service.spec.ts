@@ -1079,6 +1079,27 @@ describe('from the owner\'s other machines', () => {
     expect(told()).toBe(11)
   })
 
+  it('reads every push of a receiver flushing each second, its transit uneven, its last flush split in pushes of 200', async () => {
+    const counted = vi.spyOn(HourlyCounts.prototype, 'count')
+    onTestFinished(() => counted.mockRestore())
+    const t = setup()
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    const reason = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<{ reason?: string }> }>).find((m) => m.id === id)!.statuses[0].reason
+    // m2 flushes each PUSH_BATCH_MS for 10 s, one push at a time: its first push 400 ms in transit and the others at
+    // once, 11 flushes land within 9.6 s. Its last carries LIMITS.waiting changes, every delivery waiting there, sent in
+    // pushes of PUSH_MAX one after another: 13 pushes in all.
+    const split = Math.ceil(LIMITS.waiting / PUSH_MAX)
+    const landings = [400, ...Array.from({ length: 9 }, (_, i) => (i + 1) * PUSH_BATCH_MS), ...Array.from({ length: split }, () => 10 * PUSH_BATCH_MS)]
+    let clock = 0
+    for (const [i, at] of landings.entries()) {
+      t.tick(at - clock)
+      clock = at
+      expect(await t.ask({ action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', state: 'queued', reason: `push ${i}` }] }, OWNER_LAPTOP)).toEqual({ ok: true })
+      expect(await reason()).toBe(`push ${i}`)
+    }
+    expect(counted.mock.calls.filter(([kind]) => kind === 'pushes_received')).toHaveLength(landings.length)
+  })
+
   it('pushes what ended as it started once it knows the way, its directory read after the push\'s batch', async () => {
     vi.useFakeTimers()
     // m2's message for api, taken here by an earlier run of this service.
