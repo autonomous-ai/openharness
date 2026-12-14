@@ -605,6 +605,54 @@ void main() {
       },
     );
 
+    // Android keeps an app in a pocket running, and the beat went on there: a terminal nobody
+    // looked at kept its lease, a send every five seconds for as long as the phone stayed away.
+    test('a pocket sends no beat; back, one at once, then each 5s', () {
+      fakeAsync((async) {
+        final s = session(disposeAtEnd: false);
+        liveOn(async, s);
+
+        s.pocket();
+        async.elapse(const Duration(seconds: 60));
+        expect(wire.of('terminal_alive'), isEmpty);
+
+        s.backFromPocket();
+        async.flushMicrotasks();
+        expect(wire.of('terminal_alive'), hasLength(1));
+        async.elapse(const Duration(seconds: 10));
+        expect(wire.of('terminal_alive'), hasLength(3));
+        s.dispose();
+      });
+    });
+
+    test('an answer in a pocket arms no beat until the way back', () {
+      fakeAsync((async) {
+        final s = session(disposeAtEnd: false);
+        s.open();
+        async.flushMicrotasks();
+        s.pocket();
+        final streamId = _streamId();
+        s.handleFrame('terminal_ready', {
+          'requestId': wire.last('terminal_open')['requestId'],
+          'agentId': 'a',
+          'protocolVersion': TerminalSession.protocolVersion,
+          'streamId': streamId,
+        });
+        s.handleBinary(_keyframe(streamId));
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(seconds: 30));
+        expect(wire.of('terminal_alive'), isEmpty);
+
+        s.backFromPocket();
+        async.flushMicrotasks();
+        expect(wire.of('terminal_alive'), hasLength(1));
+        async.elapse(const Duration(seconds: 5));
+        expect(wire.of('terminal_alive'), hasLength(2));
+        s.dispose();
+      });
+    });
+
     test('a terminal only watched is not resynced for being quiet', () {
       fakeAsync((async) {
         final s = session(disposeAtEnd: false);
