@@ -6,6 +6,8 @@
  * control-plane call does (lib/controlPlane.ts).
  */
 import { hasAuthSession } from '../authSession.js'
+import { BACKEND_LINES } from '../backendLine.js'
+import { codeOf, lineOf } from '../knownLine.js'
 import { bearer, ConnectorError, type Token } from './store.js'
 import type { GatewayRow } from './catalog.js'
 import { cleanRestEntry } from './rest.js'
@@ -38,7 +40,7 @@ export async function call(path: string, body?: unknown): Promise<Record<string,
       headers: { ...headers, Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), 'User-Agent': 'Harness-Connections' },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
-  } catch { throw new GatewayError('Could not reach Harness. Check the connection and try again.') }
+  } catch { throw new GatewayError(BACKEND_LINES.unreachable) }
   let envelope: { success?: boolean, data?: unknown, error?: { code?: string, message?: string } } | null
   try { envelope = await response.json() as typeof envelope } catch { envelope = null }
   const code = envelope?.error?.code ?? ''
@@ -46,8 +48,10 @@ export async function call(path: string, body?: unknown): Promise<Record<string,
   // logs the code, one of GRANT_GONE's fixed words.
   if (GRANT_GONE.includes(code)) throw Object.assign(new GatewayError('invalid_grant'), { code })
   if (response.status === 401 || response.status === 403) throw new GatewayError('Your Harness sign-in has expired. Run harness login, then try again.')
+  // The gateway's own message is never read: it reached the Desktop's Connections as it came. A refusal is told by its
+  // status, and its code rides along for the log only when it cannot be words (#5366).
   if (!response.ok || envelope?.success === false) {
-    throw new GatewayError(envelope?.error?.message || `Harness answered ${response.status}. Try again shortly.`)
+    throw Object.assign(new GatewayError(lineOf(BACKEND_LINES, 'answered', response.status)), { code: codeOf(code, 'BACKEND_ERROR') })
   }
   const data = envelope?.data
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new GatewayError('Harness sent an unexpected answer.')
@@ -112,7 +116,8 @@ export class GatewaySignIn implements SignIn {
       const result = await call('connectors/poll', { pickup_code: this.pickup })
       if (result.status === 'ready') return tokenFrom(result)
       if (result.status === 'failed' || result.status === 'expired' || result.status === 'consumed') {
-        throw new GatewayError(typeof result.error === 'string' && result.error ? result.error : 'The sign-in did not finish. Try again.')
+        // The gateway's `error` is its own words, never shown (#5366).
+        throw new GatewayError('The sign-in did not finish. Try again.')
       }
       if (result.status !== 'pending') throw new GatewayError('The connector service sent an unexpected answer.')
       await new Promise(resolve => setTimeout(resolve, this.interval * 1000))

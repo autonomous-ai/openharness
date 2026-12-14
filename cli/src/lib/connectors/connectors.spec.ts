@@ -28,6 +28,8 @@ let home: string
 let env: NodeJS.ProcessEnv
 let vault: Store
 const closers: (() => void)[] = []
+/** Another program's words: long, with markup and a stack line. They reach no answer, flow or log (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'connectors-'))
@@ -570,7 +572,7 @@ describe('the connector gateway', () => {
     expect(vault.token('github')).toMatchObject({ needs_reconnect: true })
     vault.save('github', due)
     fake.fail = { status: 503, code: 'CONNECTORS_FAILED', message: 'Connections are unavailable. Try again.' }
-    await expect(refresh(vault, 'github')).rejects.toThrow('Connections are unavailable. Try again.')
+    await expect(refresh(vault, 'github')).rejects.toThrow('Harness answered 503. Try again shortly.')
     expect(vault.token('github')!.needs_reconnect).toBeUndefined()
     fake.fail = { status: 502, code: '', message: '' }
     await expect(gateway.call('connectors/refresh', {})).rejects.toThrow('Harness answered 502. Try again shortly.')
@@ -581,6 +583,38 @@ describe('the connector gateway', () => {
     await expect(gateway.call('connectors')).rejects.toThrow('Could not reach Harness')
     Object.assign(gateway.backend, { signedIn: () => false })
     await expect(new gateway.GatewaySignIn('github').prepare()).rejects.toThrow('Sign in to Harness first')
+  })
+
+  it('the gateway\'s refusal is said by its status alone, its code kept for the log (#5366)', async () => {
+    const fake = await signedIn()
+    fake.fail = { status: 404, code: 'UNKNOWN_CONNECTOR', message: OUTSIDE }
+    const refused = await gateway.call('connectors/start', {}).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(gateway.GatewayError)
+    expect(refused).toMatchObject({ message: 'Harness answered 404. Try again shortly.', code: 'UNKNOWN_CONNECTOR' })
+    fake.fail = { status: 503, code: OUTSIDE, message: OUTSIDE }
+    const worded = await gateway.call('connectors/start', {}).catch((error: unknown) => error)
+    expect(worded).toMatchObject({ message: 'Harness answered 503. Try again shortly.', code: 'BACKEND_ERROR' })
+    expect(JSON.stringify([refused, worded, String(refused), String(worded)])).not.toContain('OUTSIDE-WORDS-5366')
+  })
+
+  it('a sign-in the gateway says failed is said in Harness\'s own line (#5366)', async () => {
+    // The gateway's poll answers, as a success, that the sign-in failed, with its own words for why.
+    const failing = createServer((request, response) => {
+      const data = request.url === '/api/connectors/start'
+        ? { authorize_url: 'https://github.com/login/oauth/authorize?state=harness_x', pickup_code: 'pickup-1', poll_interval: 1, expires_in: 60 }
+        : { status: 'failed', error: OUTSIDE }
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ success: true, data }))
+    })
+    await new Promise<void>(resolve => failing.listen(0, '127.0.0.1', resolve))
+    closers.push(() => failing.close())
+    Object.assign(gateway.backend, { signedIn: () => true, base: async () => `http://127.0.0.1:${(failing.address() as AddressInfo).port}`, headers: async () => ({}) })
+    const direct = new gateway.GatewaySignIn('github')
+    await direct.prepare()
+    await expect(direct.wait()).rejects.toThrow(new gateway.GatewayError('The sign-in did not finish. Try again.'))
+    const flows = new Flows(vault, env)
+    const { flow } = await flows.start('github', new gateway.GatewaySignIn('github'))
+    await vi.waitFor(() => expect(flows.get(flow).state).toBe('failed'))
+    expect(flows.get(flow).error).toBe('The sign-in did not finish. Try again.')
   })
 
   it('refuses an answer that is not the gateway\'s', async () => {

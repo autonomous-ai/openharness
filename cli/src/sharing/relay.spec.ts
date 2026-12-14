@@ -19,6 +19,8 @@ import { HarnessShareRelay, RELAY_MESSAGES_PER_SECOND, SharingEndedError } from 
 import { VERSION } from '../version.js'
 import { SHARE_REQUEST_TYPES, SHARE_RESULT_TYPES } from './protocol.js'
 import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
+/** Another program's words: one long, odd message with markup and a stack line (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
 describe('recipient relay', () => {
   const identity = newIdentity()
   const share = { id: 'share', agentId: 'agent', name: 'Demo', engine: null,
@@ -133,18 +135,38 @@ describe('recipient relay', () => {
   it('distinguishes revocation from owner disconnects and ignores sends after a transport closes', async () => {
     const first = await ready()
     first.ws.emit('close', 4403, Buffer.from('Access removed'))
-    expect(closed).toHaveBeenCalledWith(4403, 'Access removed')
+    expect(closed).toHaveBeenCalledWith(4403, 'SHARING_ENDED')
     first.ws.readyState = 3
     await first.session.send({ type: 'terminal_alive' })
     const second = await ready()
     second.ws.emit('close', 1006, Buffer.alloc(0))
-    expect(closed).toHaveBeenLastCalledWith(1012, 'Owner disconnected')
+    expect(closed).toHaveBeenLastCalledWith(1012, 'OWNER_OFFLINE')
     const third = await ready()
     frame(third.ws, 'observer_closed', { reason: 'Owner disconnected', retry: true })
-    expect(closed).toHaveBeenLastCalledWith(1012, 'Owner disconnected')
+    expect(closed).toHaveBeenLastCalledWith(1012, 'OWNER_OFFLINE')
     const fourth = await ready()
     frame(fourth.ws, 'observer_closed')
-    expect(closed).toHaveBeenLastCalledWith(4403, 'Sharing ended')
+    expect(closed).toHaveBeenLastCalledWith(4403, 'SHARING_ENDED')
+  })
+  it('a close says a relay code, never the words it came with (#5366)', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const cases: [(ws: any) => void, [number, string]][] = [
+      [ws => ws.emit('close', 4403, Buffer.from(OUTSIDE)), [4403, 'SHARING_ENDED']],
+      [ws => ws.emit('close', 1006, Buffer.alloc(0)), [1012, 'OWNER_OFFLINE']],
+      [ws => frame(ws, 'observer_closed', { reason: OUTSIDE, retry: true }), [1012, 'OWNER_OFFLINE']],
+      // The owner's own words (owner.ts) are read only to tell which code it is.
+      [ws => frame(ws, 'observer_closed', { reason: 'Access removed' }), [4403, 'ACCESS_REMOVED']],
+      [ws => frame(ws, 'observer_closed', { reason: OUTSIDE }), [4403, 'SHARING_ENDED']],
+    ]
+    for (const [event, said] of cases) {
+      const { ws } = await ready()
+      event(ws)
+      expect(closed).toHaveBeenLastCalledWith(...said)
+    }
+    const seen = JSON.stringify([closed.mock.calls, sink.sendFrame.mock.calls, log.mock.calls, warn.mock.calls, error.mock.calls])
+    expect(seen).not.toContain('OUTSIDE-WORDS-5366')
   })
   it('fails closed on forged identity, malformed frames, and replayed ciphertext', async () => {
     const first = await begin()
@@ -167,10 +189,26 @@ describe('recipient relay', () => {
     await vi.advanceTimersByTimeAsync(15_000); await timed
     const second = await begin(); const error = expect(second.pending).rejects.toThrow('Could not connect')
     second.ws.emit('error', new Error('offline')); await error
-    const third = await begin(); const revoked = expect(third.pending).rejects.toThrow('Sharing ended')
+    const third = await begin(); const revoked = expect(third.pending).rejects.toThrow('SHARING_ENDED')
     frame(third.ws, 'observer_closed'); await revoked
-    const fourth = await begin(); const offline = expect(fourth.pending).rejects.toThrow('offline')
+    const fourth = await begin(); const offline = expect(fourth.pending).rejects.toThrow('OWNER_OFFLINE')
     fourth.ws.emit('close', 1006, Buffer.alloc(0)); await offline
+  })
+  it('before admission, a close rejects with a code (#5366)', async () => {
+    const said = async (event: (ws: any) => void) => {
+      const { pending, ws } = await begin()
+      const caught = pending.catch((error: unknown) => error)
+      event(ws)
+      return ((await caught) as Error).message
+    }
+    expect(await said(ws => ws.emit('close', 4403, Buffer.from(OUTSIDE)))).toBe('SHARING_ENDED')
+    expect(await said(ws => ws.emit('close', 1006, Buffer.alloc(0)))).toBe('OWNER_OFFLINE')
+    expect(await said(ws => frame(ws, 'observer_closed', { reason: OUTSIDE }))).toBe('SHARING_ENDED')
+    // The owner's machine went away for now: a retry, not the end of the sharing.
+    expect(await said(ws => frame(ws, 'observer_closed', { reason: OUTSIDE, retry: true }))).toBe('OWNER_OFFLINE')
+    // Access removed rejects as the window is told: the same code for both.
+    expect(await said(ws => frame(ws, 'observer_closed', { reason: 'Access removed' }))).toBe('ACCESS_REMOVED')
+    expect(JSON.stringify(closed.mock.calls)).not.toContain('OUTSIDE-WORDS-5366')
   })
 
   it('says out loud when the liveness watcher is the one that gave up', async () => {

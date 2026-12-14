@@ -158,10 +158,10 @@ describe('the account\'s routes of the door', () => {
     expect(await ask(d, 'POST', '/api/product-usage/report', { body: JSON.stringify(report) }))
       .toEqual(json(200, '{"success":true,"data":{"accepted":true}}', VOCABULARY))
     expect(backend.productUsage!.reports).toContainEqual(report)
-    // A busy backend's Retry-After reaches the Desktop, which waits it out.
+    // A busy backend's Retry-After reaches the Desktop, which waits it out; its code too, its words never (#5366).
     backend.productUsage!.busySeconds = 7
     expect(await ask(d, 'POST', '/api/product-usage/report', { body: JSON.stringify(report) }))
-      .toEqual(json(429, '{"success":false,"error":{"code":"USAGE_WRITE_CONFLICT","message":"Usage measurement busy"}}', { ...VOCABULARY, retryAfter: '7' }))
+      .toEqual(json(429, '{"success":false,"error":{"code":"USAGE_WRITE_CONFLICT","message":"Harness answered 429. Try again shortly."}}', { ...VOCABULARY, retryAfter: '7' }))
     delete backend.productUsage!.busySeconds
     // The choice, written through: the collector reads it again.
     expect(await ask(d, 'POST', '/api/product-usage/settings', { body: '{"enabled":true}' })).toEqual(json(200, '{"success":true,"data":{"enabled":true,"revision":1}}'))

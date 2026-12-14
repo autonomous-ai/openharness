@@ -6,6 +6,8 @@
 import type { DevLogConflict, DevLogDeparted, DevLogFile } from './deviceLogStore.js'
 import type { DeviceLogListing } from './deviceLogSyncer.js'
 import type { DevLogHistoryRow } from './deviceHistory.js'
+import { knownCode } from '../knownLine.js'
+import { DEVLOG_REFUSALS } from './deviceLog.js'
 
 /** The fields of a listing row this module reads. `seq` (log position) and `firstSeen` (when this
  *  machine first applied the add) are the two a device cannot choose for itself; both optional so a
@@ -137,6 +139,7 @@ export function shortFingerprint(fp: string, groups = 1): string {
 }
 
 const nameOf = (row: Pick<DeviceRow, 'label'>): string => row.label || '(no name)'
+
 const kindOf = (row: Pick<DeviceRow, 'kind' | 'machineId'>): string => (row.kind === 'machine' ? `computer ${row.machineId.slice(0, 8)}` : 'app')
 
 /** The lines of `harness devices list`: shown in `orderDevices` order, each row keeping its `logOrder`
@@ -166,7 +169,7 @@ export function formatDeviceList(
     if (why) {
       lines.push(why === 'TOO_MANY'
         ? '  ⚠ This account has too many devices — remove unused ones: harness devices remove <fingerprint>'
-        : `  ⚠ The account refused this computer's key (${why}) — see the daemon's log`)
+        : `  ⚠ The account refused this computer's key (${knownCode(DEVLOG_REFUSALS, why, 'REFUSED')}) — see the daemon's log`)
     }
     lines.push('')
   }

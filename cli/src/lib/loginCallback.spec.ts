@@ -1,8 +1,11 @@
 import { createServer, type Server } from 'http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { awaitLoginCallback, callbackAttribution, extractCallbackParams, LOGIN_TIMEOUT_MESSAGE } from './loginCallback.js'
+import { awaitLoginCallback, callbackAttribution, extractCallbackParams, LoginLine, ssoRefusal } from './loginCallback.js'
 
 const REDIRECT = 'http://127.0.0.1:4321/callback'
+
+/** Another program's words: long, with markup and a stack line. None of it may reach a person (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
 
 const servers: Server[] = []
 afterEach(async () => {
@@ -110,25 +113,42 @@ describe('awaitLoginCallback', () => {
     expect(await pending).not.toHaveProperty('attribution')
   })
 
-  it('rejects on an error redirect, with a 400 for the browser', async () => {
-    const { server, redirectUri } = await listening()
-    // The rejection lands before the browser's response is read, so the expectation is attached first.
-    const rejected = expect(awaitLoginCallback({ server, redirectUri, manual: null, timeoutMs: 60_000 }))
-      .rejects.toThrow('SSO login failed: access_denied')
-    const response = await fetch(`${redirectUri}?error=access_denied`)
-    expect(response.status).toBe(400)
-    await rejected
+  it('rejects an error redirect with a fixed line, never its words, and a 400 for the browser (#5366)', async () => {
+    // Anyone can send `?error=` to the loopback callback: it is classified, never shown.
+    for (const [error, line] of [
+      ['access_denied', 'Sign-in was cancelled in the browser.'],
+      [OUTSIDE, 'Sign-in failed in the browser. Try again.'],
+    ] as const) {
+      const { server, redirectUri } = await listening()
+      // The rejection lands before the browser's response is read, so it is caught first.
+      const rejected = awaitLoginCallback({ server, redirectUri, manual: null, timeoutMs: 60_000 }).catch((err: unknown) => err)
+      const response = await fetch(`${redirectUri}?error=${encodeURIComponent(error)}`)
+      expect(response.status).toBe(400)
+      expect(await response.text()).not.toContain('OUTSIDE-WORDS-5366')
+      const thrown = await rejected
+      expect(thrown).toBeInstanceOf(LoginLine)
+      expect((thrown as Error).message).toBe(line)
+    }
   })
 
   it('rejects with the TIMEOUT message when nobody answers, and the timer never keeps the loop alive', async () => {
     spyTimers()
     const server = createServer()
-    const rejected = expect(awaitLoginCallback({ server, redirectUri: REDIRECT, manual: null, timeoutMs: 1_000 }))
-      .rejects.toThrow(LOGIN_TIMEOUT_MESSAGE)
+    const rejected = awaitLoginCallback({ server, redirectUri: REDIRECT, manual: null, timeoutMs: 1_000 }).catch((err: unknown) => err)
     expect(timerCleared(1_000)).toBe(false)
     await vi.advanceTimersByTimeAsync(1_000)
-    await rejected
+    const thrown = await rejected
+    expect(thrown).toBeInstanceOf(LoginLine)
+    expect(thrown).toMatchObject({ kind: 'timed_out', message: 'SSO login timed out' })
     expect(timerCleared(1_000)).toBe(true)
+  })
+})
+
+describe('ssoRefusal', () => {
+  it('reads a pasted `?error=` only to classify it; the line is fixed (#5366)', () => {
+    expect(ssoRefusal('access_denied')).toMatchObject({ kind: 'cancelled', message: 'Sign-in was cancelled in the browser.' })
+    expect(ssoRefusal(OUTSIDE)).toMatchObject({ kind: 'failed', message: 'Sign-in failed in the browser. Try again.' })
+    expect(ssoRefusal(OUTSIDE)).toBeInstanceOf(LoginLine)
   })
 })
 

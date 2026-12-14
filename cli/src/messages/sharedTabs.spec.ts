@@ -2865,3 +2865,87 @@ describe('what the directory reads of shared tabs', () => {
     expect(w.bob.shared.memberTabs()).toEqual(new Set())
   })
 })
+
+describe('another program\'s words (#5366)', () => {
+  /** A backend's (or another daemon's) message is data: one long, odd one, which must reach no reply or notice. */
+  const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+  const refusing = (deps: SharedTabsDeps, ending: string, status: number, code: string): SharedTabsDeps => ({ ...deps,
+    backend: async (method, path, body) => path.endsWith(ending)
+      ? { status, body: { success: false, error: { code, message: OUTSIDE } } } : deps.backend(method, path, body) })
+  /** The refusal [work] rejects with, as the service sends it on: its code and its words. */
+  const told = async (work: Promise<unknown>): Promise<{ code: string; message: string }> => {
+    const error = await work.then(() => null, (e: unknown) => e) as MessageError
+    expect(error).toBeInstanceOf(MessageError)
+    const seen = { code: error.code, message: error.message }
+    expect(JSON.stringify(seen)).not.toContain('OUTSIDE-WORDS-5366')
+    return seen
+  }
+
+  it('a backend refusal is told in Harness\'s own line for its code, never the backend\'s words (#5366)', async () => {
+    const w = world()
+    const id = await share(w)
+    await w.alice.shared.invite(id, ['bob@y.io'], 7)
+    const [invite] = await w.bob.shared.invites()
+    expect(await told(new SharedTabs(refusing(w.bob.deps, '/accept', 404, 'NOT_FOUND')).accept(invite.id)))
+      .toEqual({ code: 'NOT_FOUND', message: 'This invitation is no longer available.' })
+    expect(await told(new SharedTabs(refusing(w.bob.deps, '/accept', 410, 'EXPIRED')).accept(invite.id)))
+      .toEqual({ code: 'EXPIRED', message: 'This invitation expired.' })
+    // A move's refusals mean something else than the same codes elsewhere: told in lines of their own.
+    const laptop = w.make('m4-alice', 'u-alice', 'alice@x.io')
+    w.alice.keys.set(laptop.id, laptop.pub)
+    laptop.keys.set(w.alice.id, w.alice.pub)
+    laptop.panes.set('tab-1', [{ machineId: w.alice.id, agentId: 'lead', name: 'lead', engine: 'codex' }])
+    await laptop.shared.refresh()
+    expect(await told(new SharedTabs(refusing(laptop.deps, '/move', 403, 'FORBIDDEN')).move(id)))
+      .toEqual({ code: 'FORBIDDEN', message: 'Only the tab\'s owner can move it, to a computer of theirs that is signed in.' })
+    expect(await told(new SharedTabs(refusing(laptop.deps, '/move', 404, 'NOT_FOUND')).move(id)))
+      .toEqual({ code: 'NOT_FOUND', message: 'This tab is no longer shared.' })
+    // A code Harness does not know keeps its code, when it is one, and is told in Harness's general line.
+    expect(await told(new SharedTabs(refusing(w.alice.deps, `/invites/${invite.id}`, 409, 'WHO_KNOWS')).revoke(invite.id)))
+      .toEqual({ code: 'WHO_KNOWS', message: 'Harness refused it. Try again in a moment.' })
+    expect(await told(new SharedTabs(refusing(w.alice.deps, `/invites/${invite.id}`, 409, OUTSIDE)).revoke(invite.id)))
+      .toEqual({ code: 'BACKEND_REFUSED', message: 'Harness refused it. Try again in a moment.' })
+  })
+
+  // Messages' backend calls go through the gateway's accountHttp, whose own failures carry a code: a call the backend
+  // never answered is no answer, and a sign-in gone is said as one, never as a refusal Harness gave (#5366).
+  it('the gateway\'s own no-answer and signed-out codes are told as such, not as a refusal (#5366)', async () => {
+    const w = world()
+    const id = await share(w)
+    await w.alice.shared.invite(id, ['bob@y.io'], 7)
+    const [invite] = await w.bob.shared.invites()
+    const revoked = (status: number, code: string) =>
+      told(new SharedTabs(refusing(w.alice.deps, `/invites/${invite.id}`, status, code)).revoke(invite.id))
+    for (const [status, code] of [[502, 'BACKEND_UNREACHABLE'], [504, 'BACKEND_TIMEOUT'], [502, 'AUTH_UNAVAILABLE']] as const) {
+      expect(await revoked(status, code)).toEqual({ code: 'BACKEND_UNAVAILABLE', message: 'Harness could not reach the backend. Try again in a moment.' })
+    }
+    expect(await revoked(401, 'NOT_SIGNED_IN')).toEqual({ code: 'NOT_SIGNED_IN', message: 'Not signed in. Sign in again with harness login.' })
+  })
+
+  // INVALID_TAB names a tab of the desk only on the roster PUT; the member, delete, move and invite routes name a shared
+  // tab with it, as the backend's own words do.
+  it('INVALID_TAB says a desk tab on the roster put, a shared tab elsewhere (#5366)', async () => {
+    const w = world()
+    expect(await told(new SharedTabs(refusing(w.alice.deps, '/roster', 400, 'INVALID_TAB')).share('tab-1', 'app')))
+      .toEqual({ code: 'INVALID_TAB', message: 'Choose a tab on your desk.' })
+    const id = await share(w)
+    expect(await told(new SharedTabs(refusing(w.alice.deps, '/members/u-bob', 400, 'INVALID_TAB')).removeMember(id, 'u-bob')))
+      .toEqual({ code: 'INVALID_TAB', message: 'Choose a shared tab.' })
+    expect(await told(new SharedTabs(refusing(w.alice.deps, `/shares/${id}`, 400, 'INVALID_TAB')).stop(id)))
+      .toEqual({ code: 'INVALID_TAB', message: 'Choose a shared tab.' })
+  })
+
+  it('a roster refusal from another machine is noticed by a code alone (#5366)', async () => {
+    const w = world()
+    w.alice.panes.set('tab-1', Array.from({ length: ROSTER_LIMITS.harnesses - 1 }, (_, i) => ({ machineId: w.alice.id, agentId: `a${i}`, name: `a${i}`, engine: 'codex' })))
+    const id = await added(w, 'api')
+    // Alice refuses Bob's add, as at the harness limit, but in words, as another daemon could.
+    const seal = w.alice.key.seal.bind(w.alice.key)
+    vi.spyOn(w.alice.key, 'seal').mockImplementation((link, frame) => seal(link, frame.kind === 'roster_refused' ? { ...frame, error: OUTSIDE } : frame))
+    await w.bob.shared.addHarness(id, harnessOf(w.bob, 'more'))
+    await w.net.settle()
+    const notices = readAll(w.bob.shared)
+    expect(notices).toEqual([{ id: expect.any(String), sharedTabId: id, kind: 'refused', error: 'REFUSED', machineId: w.bob.id, agentId: 'more', at: expect.any(String) }])
+    expect(JSON.stringify(notices)).not.toContain('OUTSIDE-WORDS-5366')
+  })
+})

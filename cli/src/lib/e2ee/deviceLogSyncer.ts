@@ -21,7 +21,7 @@
  *    confirms a new device once, on any of their devices, not on every one.
  */
 import {
-  applyDevLogEntries, compareDevLogHead, DevLogError, devLogHash, devLogMessage, emptyDevLogState, nextDevLogEntry,
+  applyDevLogEntries, compareDevLogHead, DEVLOG_REFUSALS, DevLogError, devLogHash, devLogMessage, emptyDevLogState, nextDevLogEntry,
   parseDevLogEntry, signDevLogEntry, type DevLogEntry, type DevLogHead, type DevLogMember, type DevLogState,
 } from './deviceLog.js'
 import { checkDevAck, DEVACK_VERSION, signDevAck, type DevAck } from './deviceAck.js'
@@ -32,6 +32,7 @@ import {
 import { devLogHistory, type DevLogHistoryRow } from './deviceHistory.js'
 import { b64d, fingerprint, verify } from './core.js'
 import { codeOrLength, errorKind } from '../log.js'
+import { knownCode } from '../knownLine.js'
 import { StateFileUnreadable } from '../secureState.js'
 
 export interface DeviceLogFetched { acct: string; head: DevLogHead; entries: unknown[] }
@@ -299,7 +300,8 @@ export class DeviceLogSyncer {
         if (!answer) return
         if ('head' in answer && !('error' in answer)) { this.registerError = null; await this.refresh(); return }
         if (answer.error !== 'STALE_HEAD') {
-          this.registerError = answer.error
+          // The Desktop shows registerError: a code the device log lists passes, anything else becomes REFUSED (#5366).
+          this.registerError = knownCode(DEVLOG_REFUSALS, answer.error, 'REFUSED')
           this.deps.log?.(`[devlog] register refused: ${codeOrLength(answer.error)}`)
           this.deps.changed?.()
           return
@@ -913,7 +915,11 @@ export class DeviceLogSyncer {
     const task = Promise.resolve().then(() => this.removeOnce(pub))
       // A log that cannot be read is an answer, not a throw: most callers start a removal and do not wait for it.
       .catch((err: unknown): DeviceLogRemoveResult => {
-        if (err instanceof StateFileUnreadable) return { ok: false, error: 'UNAVAILABLE', detail: err.message }
+        // A code, not err.message: the person's line is DEVLOG_LINES' (#5366). The log names the kind alone.
+        if (err instanceof StateFileUnreadable) {
+          this.deps.log?.(`[devlog] remove failed: ${errorKind(err)}`)
+          return { ok: false, error: 'UNAVAILABLE', detail: 'STATE_UNREADABLE' }
+        }
         throw err
       })
       .finally(() => { this.removing.delete(pub); this.inFlightRemovals.delete(pub) })
@@ -938,7 +944,12 @@ export class DeviceLogSyncer {
       const answer = await this.deps.append(entry)
       if (!answer) return { ok: false, error: 'UNAVAILABLE' }
       if (!('error' in answer)) { await this.refresh(); return { ok: true } }
-      if (answer.error !== 'STALE_HEAD') return { ok: false, error: 'REFUSED', detail: answer.error }
+      if (answer.error !== 'STALE_HEAD') {
+        // detail reaches the Desktop and `harness devices remove`: only a code the device log lists, else none (#5366).
+        this.deps.log?.(`[devlog] remove refused: ${codeOrLength(answer.error)}`)
+        const code = knownCode(DEVLOG_REFUSALS, answer.error, '')
+        return { ok: false, error: 'REFUSED', ...(code ? { detail: code } : {}) }
+      }
       await this.refresh()
       await this.sleep(200 + Math.floor(Math.random() * 800) * (attempt + 1))
     }
