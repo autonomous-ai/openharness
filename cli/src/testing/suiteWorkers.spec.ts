@@ -10,6 +10,7 @@ import { suiteWorkers } from './suiteWorkers.js'
 afterEach(() => { vi.unstubAllEnvs() })
 
 it('takes half the machine\'s cores, and never less than one worker', () => {
+  vi.stubEnv('HARNESS_TEST_WORKERS', '')                     // the shared machine's own bound, if this run has one
   expect(suiteWorkers(16)).toBe(8)
   expect(suiteWorkers(5)).toBe(2)
   expect(suiteWorkers(1)).toBe(1)

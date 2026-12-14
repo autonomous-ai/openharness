@@ -189,7 +189,7 @@ Every session and subagent follows these. They are linked, not repeated here.
 - No per-task review. No full suite locally: only the tests of what changed, plus the local gates once per pushed head.
 - **A shared machine** (builders of several tabs on one computer) runs every test with `HARNESS_TEST_WORKERS=4` in the
   command's environment, `local-checks.py --run` included: each suite then takes at most 4 workers, and its receipt
-  stays the plain command.
+  stays the plain command. A command's own `--maxWorkers` or `--workers` still decides.
 - On GitHub, run only workflows that test, never one that releases, publishes, deploys or writes outside its own run;
   at most one heavy workflow the team starts at a time, across every builder (the PR's own CI does not count). No
   workflow is added to run a check, not even a temporary one: a long check with none runs locally, and when later PRs
