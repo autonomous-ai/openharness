@@ -63,14 +63,16 @@ class ModelsMenuController extends ChangeNotifier {
   /// is read (task #2953): a read that comes due is owed, and each owed machine is read once on
   /// return.
   final ValueListenable<bool>? _seen;
-  final Set<String> _owed = {};
+
+  /// Each owed machine, and whether its owed read is a follow-up (every read it stands for was).
+  final Map<String, bool> _owed = {};
 
   void _seenChanged() {
     if (_seen?.value != true || _owed.isEmpty) return;
-    final owed = [..._owed];
+    final owed = {..._owed};
     _owed.clear();
-    for (final id in owed) {
-      unawaited(_ask(id));
+    for (final MapEntry(key: id, value: followUp) in owed.entries) {
+      unawaited(_ask(id, followUp: followUp));
     }
   }
 
@@ -164,7 +166,8 @@ class ModelsMenuController extends ChangeNotifier {
     for (final id in [...?_machinesNow?.call()]) _ask(id),
   ];
 
-  /// Reads [id] now, or at the end of its cap. Completes when the read under way lands.
+  /// Reads [id] now, or at the end of its cap, or once the read under way lands. Completes when the
+  /// read under way lands.
   Future<void> _ask(String id, {bool followUp = false}) {
     if (_disposed ||
         _readMachine == null ||
@@ -172,22 +175,23 @@ class ModelsMenuController extends ChangeNotifier {
       return Future.value();
     }
     if (_seen?.value == false) {
-      _owed.add(id);
+      _owed[id] = (_owed[id] ?? true) && followUp;
       return Future.value();
     }
     final pace = _machines.putIfAbsent(id, _MachinePace.new);
-    final now = _now();
+    if (pace.reading case final reading?) {
+      // Asked again when it lands, through the cap: a timer here would only find it still running.
+      pace
+        ..queuedFollowUp = (!pace.queued || pace.queuedFollowUp) && followUp
+        ..queued = true;
+      return reading;
+    }
     final opens = pace.lastStart?.add(machineCap);
-    if (pace.reading == null && (opens == null || !now.isBefore(opens))) {
+    if (opens == null || !_now().isBefore(opens)) {
       return _read(id, pace, followUp: followUp);
     }
-    _arm(
-      id,
-      pace,
-      opens != null && opens.isAfter(now) ? opens : now,
-      followUp: followUp,
-    );
-    return pace.reading ?? Future.value();
+    _arm(id, pace, opens, followUp: followUp);
+    return Future.value();
   }
 
   /// One waiting read per machine: the earliest asked wins, and it is a follow-up only when every
@@ -212,12 +216,6 @@ class ModelsMenuController extends ChangeNotifier {
         ..timer = null
         ..due = null;
       if (_machines[id] != pace) return;
-      // A read still under way: this one goes when it lands.
-      if (pace.reading != null) {
-        pace.queued = true;
-        pace.queuedFollowUp = followUp;
-        return;
-      }
       unawaited(_ask(id, followUp: followUp));
     });
   }
@@ -441,7 +439,8 @@ class _MachinePace {
   DateTime? due;
   bool dueFollowUp = false;
 
-  /// A waiting read came due while one was under way, and goes when it lands.
+  /// A read was asked for while one was under way, and is asked again when it lands; a follow-up
+  /// only when every ask it stands for was one.
   bool queued = false;
   bool queuedFollowUp = false;
 
