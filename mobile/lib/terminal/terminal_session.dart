@@ -216,6 +216,16 @@ class TerminalSession extends ChangeNotifier {
   /// them back, screens kept, once the new socket is up.
   final bool Function()? onTransportSilent;
 
+  /// The daemon closed this stream, driven or [watching], because no heartbeat kept its lease
+  /// ([leaseLapsedReason]), as it does to a phone in a pocket ([pocket]).
+  /// The caller opens it again, politely: a close that lands after the way back comes after the
+  /// return's reattach, and nothing else would at once.
+  final void Function()? onLeaseLapsed;
+
+  /// The daemon's `terminal_closed` reason for a lease nobody renewed (CLI `terminalStreamManager`
+  /// `expireLeases`). Its words are the wire value: the close carries no code for it.
+  static const leaseLapsedReason = 'heartbeat timeout';
+
   /// This client's own introduction, sent with every `terminal_open`; null
   /// for a viewer that never takes control and so is never anyone's taker.
   final TerminalClientDescriptor? client;
@@ -231,6 +241,7 @@ class TerminalSession extends ChangeNotifier {
     this.onOpenStalled,
     this.lastHeardFromMachine,
     this.onTransportSilent,
+    this.onLeaseLapsed,
     this.resyncTimeout = const Duration(seconds: 4),
     this.uploadStallTimeout = const Duration(seconds: 30),
     this._takeover = true,
@@ -249,8 +260,8 @@ class TerminalSession extends ChangeNotifier {
   /// Read by every open this session sends, its own recoveries included, so a polite session never
   /// turns into a takeover behind a reconnect. What raises it is a person's own take on the page (a
   /// tap, a scroll, a send: `AttachIntent.takeControl`), an arrival on a pane another app is known
-  /// to hold and no guest does, and any arrival on a daemon without `noTakeover`. Any other
-  /// arrival does not raise it: it opens politely and takes only once answered ([armArrival]). A
+  /// to hold and no guest does, and an arrival that sends its own open on a daemon without
+  /// `noTakeover`. Any other arrival does not raise it: it opens politely and takes only once answered ([armArrival]). A
   /// polite open refused after it was raised asks again, properly: see the `terminal_error` branch
   /// of [handleFrame].
   ///
@@ -264,11 +275,10 @@ class TerminalSession extends ChangeNotifier {
   /// and takes over regardless. The caller checks — `MachineState.terminalNoTakeoverAvailable`.
   bool get takeover => _takeover;
 
-  /// ⚠️ **Setting the claim drops a pending arrival ([armArrival]).** An arrival on a live pane
-  /// sends no open, so nothing answers it and its flag stays up. The next write decides the claim
-  /// instead: a machine coming back lowers it (`AttachIntent.automatic`), as does the reopen after
-  /// this phone's own takeover, and a stale arrival then took a desktop's terminal off the polite
-  /// open they meant.
+  /// ⚠️ **Setting the claim drops a pending arrival ([armArrival]).** The latest write decides what
+  /// the next open claims: every automatic open lowers it (`AttachIntent.automatic`, the session's
+  /// own recovery), as does the reopen after this phone's own takeover, and an arrival kept under
+  /// them took a desktop's terminal off the polite open they meant.
   set takeover(bool value) {
     _takeover = value;
     _arrival = false;
@@ -288,6 +298,11 @@ class TerminalSession extends ChangeNotifier {
   /// session takes the terminal once that open is answered, unless a guest of a write-shared
   /// harness holds it (#5035). A guest is only ever taken from by the owner's own Take control,
   /// never by the owner's phone coming to the page.
+  ///
+  /// ⚠️ **It rides only an open a person's gesture sent**: one still out with no answer yet, or one
+  /// about to go. Every automatic open lowers it ([takeover], `AppNotifier._reattachPane`,
+  /// `_recoverByReopen`), so one whose open never answered, or one armed where no open followed,
+  /// cannot wait for the next open nobody asked for, a recovery, and take the terminal then.
   ///
   /// ⚠️ **Polite first, then a takeover: one more round trip, only when another app holds it.**
   /// The phone cannot know the holder before it asks, and it never asks Share's process
@@ -953,10 +968,7 @@ class TerminalSession extends ChangeNotifier {
         _heartbeat?.cancel();
         _quietBeats = 0;
         _lastHeardOnStream = DateTime.now();
-        _heartbeat = Timer.periodic(
-          const Duration(seconds: 5),
-          (_) => unawaited(_sendHeartbeat()),
-        );
+        _armHeartbeat();
         _armInitialKeyframeWatchdog();
         if (_arrival) {
           _arrival = false;
@@ -964,6 +976,13 @@ class TerminalSession extends ChangeNotifier {
             takeover = true;
             unawaited(reopen(force: true));
           }
+        } else if (watching && takeover && !_openAskedTakeover) {
+          // A take raised after this open went out politely rode no open. Left standing, it would
+          // be lost: the next reopen nobody asked for — a dropped socket, a lease close — lowers
+          // it. Taken now instead, from a guest too: what raises it in place on a daemon that
+          // answers politely is a person's own take (`AppNotifier.selectAgent`). The forced open
+          // asks for the takeover, so a read-only answer to it does not come back here.
+          unawaited(reopen(force: true));
         }
         return true;
       case 'terminal_keyframe':
@@ -1066,6 +1085,11 @@ class TerminalSession extends ChangeNotifier {
           unawaited(reopen());
         } else if (takenOver && _takenBySelf(takenOverBy)) {
           _reopenAfterOwnTakeover();
+        } else if (!takenOver && payload['reason'] == leaseLapsedReason) {
+          // A watched stream too: it beats like a driven one ([_sendHeartbeat], #5319), so its lease
+          // lapses only in a pocket, never in front, and reopening it cannot loop. The reopen is
+          // automatic, so it claims nothing: a watcher stays a watcher.
+          onLeaseLapsed?.call();
         }
         return true;
       case 'terminal_error':
@@ -2279,6 +2303,39 @@ class TerminalSession extends ChangeNotifier {
     }
   }
 
+  /// The app went into a pocket (`AppNotifier.handleAppPaused`): no heartbeat goes out until it is
+  /// back ([backFromPocket]). Android keeps an app there running, and the beat kept the lease of a
+  /// terminal nobody was looking at, a send every five seconds for as long as the phone was away.
+  /// Without it the daemon closes the stream when the lease runs out (30 s), and the app opens it
+  /// again on the way back. [_quietBeats] stays as it was: a gap is no beat ([_sendHeartbeat]).
+  void pocket() {
+    _inPocket = true;
+    _heartbeat?.cancel();
+    _heartbeat = null;
+  }
+
+  /// Back from [pocket]: a stream this session still holds gets a beat at once, which keeps the
+  /// lease if the daemon has not closed it meanwhile and asks it to say so if it has, and then the
+  /// five-second beat again.
+  void backFromPocket() {
+    if (!_inPocket) return;
+    _inPocket = false;
+    if (_disposed || streamId == null || !holdsTerminal) return;
+    _armHeartbeat();
+    unawaited(_sendHeartbeat());
+  }
+
+  bool _inPocket = false;
+
+  /// The five-second beat of a stream the daemon answered — none in a pocket ([pocket]).
+  void _armHeartbeat() {
+    if (_inPocket) return;
+    _heartbeat = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_sendHeartbeat()),
+    );
+  }
+
   /// Keeps the lease, and notices a stream that went quiet without a word.
   ///
   /// ⚠️ **A send that succeeds proves only that the socket takes bytes, not that THIS stream is
@@ -2436,6 +2493,9 @@ class TerminalSession extends ChangeNotifier {
     if (previousStream != null) {
       unawaited(send('terminal_close', {'streamId': previousStream}));
     }
+    // No person asked for this open: a claim still up (a take the daemon answered read only) does
+    // not ride it. See [takeover].
+    takeover = false;
     await _open(
       initialCols: cols,
       initialRows: rows,

@@ -226,8 +226,10 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
   }
 
   /// Back in the foreground: a p2p retry waiting out its delay fires now, and so does every machine
-  /// socket the phone lost while it was away. Going to the background needs nothing — the OS
-  /// suspends the socket, and the redial tears the old wire down and negotiates a fresh one.
+  /// socket the phone lost while it was away. Going to the background stops the p2p trials and
+  /// retries (`phoneTerminalP2p.pause`) — Android keeps the app running there — and leaves the
+  /// sockets to the OS, which suspends them; the redial tears the old wire down and negotiates a
+  /// fresh one.
   ///
   /// ⚠️ The two used to be one line, and the missing half showed. P2P was kicked here from the
   /// start; the WebSocket underneath it was not, so a phone coming back sat through a backoff that
@@ -247,6 +249,7 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
       // front of somebody stops here. The sockets are not touched — the OS
       // suspends them, and the redial on the way back is what recovers them.
       widget.notifier.handleAppPaused();
+      phoneTerminalP2p.pause();
       return;
     }
     if (state != AppLifecycleState.resumed) return;

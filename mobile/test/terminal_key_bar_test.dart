@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1179,6 +1181,54 @@ void main() {
       await tester.pump();
       expect(paste, findsOneWidget, reason: 'without waiting for the poll');
       await done(tester);
+    });
+
+    // Android keeps an app in a pocket running: the poll asked nothing there, but still woke the
+    // phone every second to find that out.
+    testWidgets('the poll stops in a pocket and starts again on the way back', (
+      tester,
+    ) async {
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
+      // Every turn of a periodic timer started under this zone: the strip's poll is the only one.
+      var ticks = 0;
+      final counted = ZoneSpecification(
+        createPeriodicTimer: (self, parent, zone, period, tick) =>
+            parent.createPeriodicTimer(zone, period, (timer) {
+              ticks++;
+              tick(timer);
+            }),
+      );
+      await runZoned(() async {
+        await pumpPaste(tester);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        ticks = 0;
+        await tester.pump(const Duration(seconds: 5));
+        expect(ticks, 0, reason: 'nothing wakes the phone in a pocket');
+
+        asked.clear();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+        expect(asked.where((m) => m == 'Clipboard.hasStrings'), hasLength(1));
+        await nextPoll(tester);
+        await nextPoll(tester);
+        expect(ticks, 2);
+        expect(asked.where((m) => m == 'Clipboard.hasStrings'), hasLength(3));
+        await done(tester);
+      }, zoneSpecification: counted);
     });
   });
 }
