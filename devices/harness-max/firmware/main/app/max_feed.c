@@ -413,6 +413,14 @@ static void reply_over(max_feed_t *f, const char *error, uint32_t now_ms);
 // A Reply not yet sent ends with them: its row is gone, so no tap may send it with that replyId. Talk goes down here,
 // and the voice it leaves is the next step's orphan (max_talk_tick), as pro_app.c's orphan rule ends a voice whose
 // Reply card is not up. A sent clip is on its way, as the Pro leaves it: its result ends the Reply.
+void max_feed_inbox(max_feed_t *f, bool on, uint32_t now_ms)
+{
+    (void)now_ms;
+    if (f->inbox == on) return;
+    f->inbox = on;
+    f->model->revision++;
+}
+
 void max_feed_needs_on(max_feed_t *f, bool needs, bool text)
 {
     const uint32_t now_ms = f->model->clock_ms;

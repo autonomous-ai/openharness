@@ -2915,6 +2915,21 @@ static void test_apps_back_after_a_failed_update(void)
     CHECK(notice_shows(MAX_UPDATE_FAILED) && sc.notice_bad);
 }
 
+// The Inbox mode (#5320): settings.set screen and the stored mode at boot set it; a repeat changes nothing.
+static void test_inbox_flag(void)
+{
+    fresh();
+    CHECK(!s_feed.inbox);   // Pets by default
+    uint32_t rev = s_model.revision;
+    max_feed_inbox(&s_feed, true, 2000);
+    CHECK(s_feed.inbox && s_model.revision != rev);   // max_app.c redraws on the revision
+    rev = s_model.revision;
+    max_feed_inbox(&s_feed, true, 2100);
+    CHECK(s_feed.inbox && s_model.revision == rev);   // the mode it is in: nothing to draw
+    max_feed_inbox(&s_feed, false, 2200);
+    CHECK(!s_feed.inbox && s_model.revision != rev);
+}
+
 int main(void)
 {
     test_agents();
@@ -3056,6 +3071,7 @@ int main(void)
     test_apps_list_changes_under_the_page();
     test_apps_refused_under_the_update();
     test_apps_back_after_a_failed_update();
+    test_inbox_flag();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }

@@ -124,7 +124,6 @@ void pro_app_needs_text(const char *id, const char *text);
 void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message);
 
 // ---- the Inbox mode (`clock` and `recents` in the hello, `screen` in the settings: cable.md sections 1 and 2) ----
-// Only a build with CABLE_SCREEN_MODES 1 (the Pro's) calls these; the Max's compiles their callers out.
 // settings.set `screen`, already saved: true Inbox, false Pets.
 void pro_app_screen(bool inbox);
 // A `clock` frame, checked whole: epoch_s is UTC seconds, offset_min is -720..840 minutes east of UTC.

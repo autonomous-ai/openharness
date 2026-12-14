@@ -105,9 +105,8 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE HT_WIDTH=1920 HT_HEIGHT=480 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE HT_NEEDS_PITCH=48 HT_NEEDS_WINDOW=240 HT_NEEDS_WINDOW_LINE=192)
 # The Pro's hello says it is a Max and offers updates (ota "v1"; max_app.c takes an offer behind the voice gate). The
 # daemon offers a Max the `harness-max` manifest key, and nothing while that key is absent from the manifest.
-# The Max has no Inbox mode: no `screen` setting, and no `clock` or `recents` asked for or read.
-# The Pro's build sets none of these.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE "CABLE_BOARD=\"max\"" CABLE_HELLO_OTA=1 CABLE_SCREEN_MODES=0)
+# The Pro's build sets neither.
+target_compile_definitions(${COMPONENT_LIB} PRIVATE "CABLE_BOARD=\"max\"" CABLE_HELLO_OTA=1)
 
 # As the Pro: snprintf() truncates safely, and -O2's format-truncation analysis errors on same-size copies.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-format-truncation)

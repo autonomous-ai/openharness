@@ -40,6 +40,7 @@
 #include "pro_app_api.h"
 #include "pro_display.h"
 #include "pro_frame.h"
+#include "sys/config_store.h"
 #include "sys/fw_update.h"
 #include "task_stacks.h"
 
@@ -212,6 +213,29 @@ void pro_app_needs(const ht_need_t *rows, int count, int total)
     const bool due = max_feed_chime(&s_feed, rang, s_feed.update.held, fw_update_unconfirmed(), now);
     unlock_redraw(revision);
     if (due && !pro_settings_muted()) audio_beep();
+}
+
+// ---- the Inbox mode (#5320): settings.set `screen` (pro_cable saved it first), the wall clock and Recents ----------
+
+void pro_app_screen(bool inbox)
+{
+    const uint32_t revision = lock_feed();
+    max_feed_inbox(&s_feed, inbox, now_ms());
+    unlock_redraw(revision);
+}
+
+void pro_app_wall(uint32_t epoch_s, int offset_min, bool h24)
+{
+    const uint32_t revision = lock_feed();
+    pod_model_wall(&s_model, epoch_s, offset_min, h24, now_ms());
+    unlock_redraw(revision);
+}
+
+void pro_app_talked(const pod_talked_t *rows, int n)
+{
+    const uint32_t revision = lock_feed();
+    pod_model_talked(&s_model, rows, n);
+    unlock_redraw(revision);
 }
 
 // A card's whole text (needs.text), asked by the render task; the card draws it now.
@@ -848,6 +872,7 @@ void max_app_start(void)
         abort();
     }
     max_feed_init(&s_feed, &s_model);
+    max_feed_inbox(&s_feed, config_load_screen() != 0, now_ms());   // the stored mode, as the Pro's start; no key is Pets
     // The image's state, read here at boot (pro_app.c's start) so a chime's check under the lock is an atomic load.
     (void)fw_update_unconfirmed();
     if (xTaskCreatePinnedToCore(render_task, "max_render", RENDER_STACK, NULL, 5, &s_render, 1) != pdPASS) {

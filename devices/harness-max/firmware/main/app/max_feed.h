@@ -116,6 +116,7 @@ typedef struct {
     int16_t recap_from;                           // the recap's scroll when the drag began
     bool apps_open;                               // the Apps page is up (frame 09)
     int apps_page;                                // its page of cards; max_feed_screen clamps it
+    bool inbox;                                   // the Inbox mode (settings `screen`, #5320); false: Pets
 } max_feed_t;
 
 void max_feed_init(max_feed_t *f, pod_model_t *m);          // pod_model_reset
@@ -134,6 +135,9 @@ void max_feed_summary(max_feed_t *f, const char *id, const char *text, const cha
 void max_feed_question(max_feed_t *f, const char *id, const char *request, const char *text);
 void max_feed_question_close(max_feed_t *f, const char *id, const char *request);
 void max_feed_needs_on(max_feed_t *f, bool needs, bool text);   // off: the card closes with the rows
+// The screen mode (#5320): settings.set `screen` (already saved) and the stored mode at boot. A change moves the model's
+// revision, so max_app.c redraws; the mode it is in changes nothing.
+void max_feed_inbox(max_feed_t *f, bool on, uint32_t now_ms);
 bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, uint32_t now_ms);  // true: a row rings
 
 // The Needs you card (spec Part (b)): pod_card.c's state machine, with the Max's toast, bell and chime.
