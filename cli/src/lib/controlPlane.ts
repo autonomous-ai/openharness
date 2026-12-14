@@ -6,6 +6,8 @@
 import { AuthSessionManager } from './authRefresh.js'
 import { readAuthSession, type AuthSession } from './authSession.js'
 import { backendHttpBase } from './backendHttpBase.js'
+import { BackendLine } from './backendLine.js'
+import { codeOf } from './knownLine.js'
 
 // How long a control-plane call the daemon proxies for a local client (`/api/machines`, `/api/auth/me`)
 // may wait on the backend. Under the desktop app's own 30s receive timeout, so a slow backend is
@@ -36,11 +38,13 @@ export async function requestJson<T>(
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     signal: signal ?? AbortSignal.timeout(PROXY_BACKEND_TIMEOUT_MS),
   })
-  const json = (await res.json().catch(() => ({}))) as { success?: boolean; data?: T; error?: { message?: string; code?: string } }
+  const json = (await res.json().catch(() => ({}))) as { success?: boolean; data?: T; error?: { code?: unknown } }
   if (!res.ok || json.success === false) {
-    // `status` and the backend's `code` ride along, for a caller that answers a refusal differently
-    // from a backend that is down.
-    throw Object.assign(new Error(json.error?.message || `HTTP ${res.status}`), { status: res.status, code: json.error?.code })
+    // A refusal is told by its status alone: the backend's message is another program's words, and it reached
+    // `harness login`'s terminal and the Desktop's sign-in screen as it came (#5366). `status` and the backend's
+    // `code` ride along, for a caller that answers a refusal differently from a backend that is down; a code that is
+    // words is no code.
+    throw Object.assign(new BackendLine('answered', res.status), { status: res.status, code: codeOf(json.error?.code, 'BACKEND_ERROR') })
   }
   return json.data as T
 }

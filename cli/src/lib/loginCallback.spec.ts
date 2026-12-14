@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { awaitLoginCallback, callbackAttribution, extractCallbackParams, LOGIN_TIMEOUT_MESSAGE, LoginLine, ssoRefusal } from './loginCallback.js'
+import { awaitLoginCallback, callbackAttribution, extractCallbackParams, LoginLine, ssoRefusal } from './loginCallback.js'
 
 const REDIRECT = 'http://127.0.0.1:4321/callback'
 
@@ -140,7 +140,6 @@ describe('awaitLoginCallback', () => {
     const thrown = await rejected
     expect(thrown).toBeInstanceOf(LoginLine)
     expect(thrown).toMatchObject({ kind: 'timed_out', message: 'SSO login timed out' })
-    expect(LOGIN_TIMEOUT_MESSAGE).toBe('SSO login timed out')
     expect(timerCleared(1_000)).toBe(true)
   })
 })
