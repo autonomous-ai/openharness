@@ -200,3 +200,6 @@ branch. A test also asserts the after counts:
 - **Settings unknown at sign-in (my call, from the plan):** a failed settings read retries at 1, 2, 5, then 15 min
   while no read has answered since sign-in, even with nothing waiting. Otherwise a network blip at sign-in stops
   counting for the whole session. Once a read answers, nothing reads on a clock with the queue empty.
+- **Call 4 reversed (leader, P4):** the agent list and the backend tick both count "since the last read". Back in
+  sight, each reads at once if its interval has passed since its last read, and otherwise arms a one-shot timer for
+  the rest, then runs on its interval. Short hides no longer put either off.

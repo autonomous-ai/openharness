@@ -1214,7 +1214,7 @@ class AppNotifier extends ChangeNotifier {
   // Safety-net reconciliation for a connected machine's agent list, on top of the push events
   // (agent_synced/agent_created/agent_renamed/agent_deleted) that normally keep it live — catches the
   // rare case a push event was dropped. Runs silently: see _syncAgentsIfChanged.
-  final Map<String, Timer> _agentSyncTimers = {};
+  final Map<String, _Reread> _agentSyncs = {};
 
   /// Machines with a harness the daemon holds back ([_watchHeldLaunches]).
   final Map<String, Timer> _heldSyncTimers = {};
@@ -1232,7 +1232,8 @@ class AppNotifier extends ChangeNotifier {
   // Backend REST can fail while the daemon and its WebSocket remain ready. Recover that list
   // independently, with capped backoff and the same in-flight request as a manual retry.
   Timer? _machineRecoveryTimer;
-  Timer? _sharingDiscoveryTimer;
+  /// The backend tick ([machineListSafetyNetInterval]): null while signed out.
+  _Reread? _backendTick;
   // A `machines_changed` push waiting for its copies from the other machines ([machinesPushCollapse]).
   Timer? _machinesPushTimer;
   // A viewer with no machine socket open hears no push at all — a machine that joins the account is
@@ -7543,8 +7544,8 @@ class AppNotifier extends ChangeNotifier {
     _stopAllAgentSyncTimers();
     _daemonSupervisionTimer?.cancel();
     _daemonSupervisionTimer = null;
-    _sharingDiscoveryTimer?.cancel();
-    _sharingDiscoveryTimer = null;
+    _backendTick?.pause();
+    _backendTick = null;
     _machinesPushTimer?.cancel();
     _machinesPushTimer = null;
     _deafMachineListWatch.stop();
@@ -9963,26 +9964,25 @@ class AppNotifier extends ChangeNotifier {
     _armMachineListSafetyNet();
   }
 
-  /// The machine list's safety net, every [machineListSafetyNetInterval] while the window is in
-  /// sight ([inSight]). The list is pushed (`machines_changed`); this only catches a missed push.
-  void _armMachineListSafetyNet() {
-    if (_disposed || isGuest || !inSight.value) return;
-    _sharingDiscoveryTimer ??= Timer.periodic(machineListSafetyNetInterval, (
-      timer,
-    ) {
-      // Belt and braces: sign-out cancels it, and a guest never arms it.
-      if (isGuest) {
-        timer.cancel();
-        if (identical(_sharingDiscoveryTimer, timer)) {
-          _sharingDiscoveryTimer = null;
-        }
-        return;
-      }
-      _machineListSafetyNetTick();
-    });
+  /// The backend tick, every [machineListSafetyNetInterval] from the last one while the window is
+  /// in sight ([inSight]): the desk, the machine list and the experimental settings, each pushed
+  /// (`desk_changed`, `machines_changed`); this only catches a missed push. Back in sight, it ticks
+  /// at once if one came due while away. Returns whether it ticked.
+  bool _armMachineListSafetyNet() {
+    if (_disposed || isGuest || !inSight.value) return false;
+    return (_backendTick ??= _Reread(
+      machineListSafetyNetInterval,
+      _machineListSafetyNetTick,
+    )).resume();
   }
 
   void _machineListSafetyNetTick() {
+    // Belt and braces: sign-out stops it, and a guest never arms it.
+    if (isGuest) {
+      _backendTick?.pause();
+      _backendTick = null;
+      return;
+    }
     // The desk is pushed too, and a missed desk push is caught here as well:
     // one small GET, and an unchanged revision applies nothing.
     if (!_disposed &&
@@ -10006,46 +10006,34 @@ class AppNotifier extends ChangeNotifier {
     unawaited(_rereadMachinesInBackground(pushed: false));
   }
 
-  /// When the window last went out of sight ([inSight] false); null while it is in sight.
-  DateTime? _unseenSince;
-
   /// The window went out of sight: minimised, behind other windows, closed to the menu bar, or a
   /// browser tab in the background. Its background re-reads stop (Phase 3 of the WebSocket
   /// roadmap, task #2953): nobody sees what they would bring, and every open window kept asking
-  /// every machine for its agents each minute and the backend for the machine list every five.
+  /// every machine for its agents on each agent sync and the backend on each tick.
   /// Pushes still land; [_resumeBackgroundRereads] catches up on what came due meanwhile.
   void _pauseBackgroundRereads() {
-    _unseenSince = clock.now();
-    for (final timer in [
-      ..._agentSyncTimers.values,
-      ..._heldSyncTimers.values,
-    ]) {
+    for (final sync in _agentSyncs.values) {
+      sync.pause();
+    }
+    for (final timer in _heldSyncTimers.values) {
       timer.cancel();
     }
-    _agentSyncTimers.clear();
     _heldSyncTimers.clear();
-    _sharingDiscoveryTimer?.cancel();
-    _sharingDiscoveryTimer = null;
+    _backendTick?.pause();
   }
 
-  /// Back in sight: each re-read that came due while away reads once, now, and every timer runs
-  /// again from here. A glance away shorter than an interval reads nothing.
+  /// Back in sight: each re-read counts from its last read ([_Reread]), so one that came due while
+  /// away reads once, now, and the others when they come due. Hiding and showing the window often
+  /// neither adds reads nor puts them off.
   void _resumeBackgroundRereads() {
-    final since = _unseenSince;
-    _unseenSince = null;
     if (_disposed || isGuest || status != AppStatus.authenticated) return;
-    final away = since == null ? Duration.zero : clock.now().difference(since);
     for (final machine in machineStates.values.toList()) {
       if (machine.connectionStatus != ConnectionStatus.connected) continue;
-      _startAgentSyncTimer(machine.machine.machineId);
-      if (away >= agentSyncInterval) {
-        unawaited(_syncAgentsIfChanged(machine));
-      } else {
+      if (!_startAgentSyncTimer(machine.machine.machineId)) {
         _watchHeldLaunches(machine);
       }
     }
     _armMachineListSafetyNet();
-    if (away >= machineListSafetyNetInterval) _machineListSafetyNetTick();
     final parked = _recoveryParked;
     _recoveryParked = null;
     if (parked != null) _scheduleMachineRecovery(parked);
@@ -10431,37 +10419,43 @@ class AppNotifier extends ChangeNotifier {
     _cancelPaneRetries();
   }
 
-  void _startAgentSyncTimer(String machineId) {
+  /// Runs [machineId]'s agent sync, every [agentSyncInterval] from its last read. A connected
+  /// machine's sync starts counting at its connect, whose load is a read; back in sight it reads at
+  /// once if one came due while away ([_Reread]). Returns whether it read.
+  bool _startAgentSyncTimer(String machineId) {
     // A guest asks nothing on a timer: an unattended computer on the sign-in
     // page must go idle. Sign-in starts it ([_startBackgroundRereads]).
-    if (isGuest) return;
+    if (isGuest) return false;
+    final sync = _agentSyncs.putIfAbsent(
+      machineId,
+      () => _Reread(agentSyncInterval, () {
+        final machine = machineStates[machineId];
+        if (machine == null) {
+          _stopAgentSyncTimer(machineId);
+          return;
+        }
+        unawaited(_syncAgentsIfChanged(machine));
+      }),
+    );
     // Out of sight it arms nothing; coming back does ([_resumeBackgroundRereads]).
-    if (!inSight.value) return;
-    if (_agentSyncTimers.containsKey(machineId)) return;
-    _agentSyncTimers[machineId] = Timer.periodic(agentSyncInterval, (_) {
-      final machine = machineStates[machineId];
-      if (machine == null) {
-        _stopAgentSyncTimer(machineId);
-        return;
-      }
-      unawaited(_syncAgentsIfChanged(machine));
-    });
+    if (!inSight.value) return false;
+    return sync.resume();
   }
 
   void _stopAgentSyncTimer(String machineId) {
-    _agentSyncTimers.remove(machineId)?.cancel();
+    _agentSyncs.remove(machineId)?.pause();
     _heldSyncTimers.remove(machineId)?.cancel();
     _heldSyncRounds.remove(machineId);
   }
 
   void _stopAllAgentSyncTimers() {
-    for (final timer in [
-      ..._agentSyncTimers.values,
-      ..._heldSyncTimers.values,
-    ]) {
+    for (final sync in _agentSyncs.values) {
+      sync.pause();
+    }
+    for (final timer in _heldSyncTimers.values) {
       timer.cancel();
     }
-    _agentSyncTimers.clear();
+    _agentSyncs.clear();
     _heldSyncTimers.clear();
     _heldSyncRounds.clear();
   }
@@ -22785,7 +22779,7 @@ class AppNotifier extends ChangeNotifier {
     agentUnread.dispose();
     harnessOs.dispose();
     _disposed = true;
-    _sharingDiscoveryTimer?.cancel();
+    _backendTick?.pause();
     _machinesPushTimer?.cancel();
     _deafMachineListWatch.stop();
     _stopMachineRecovery();
@@ -22875,4 +22869,44 @@ String newClaudeAccountFolder(
     n++;
   }
   return '$profiles/$n';
+}
+
+/// A background re-read that counts from its last read, run only while the window is in sight
+/// (#5298). Paused, its last read is kept; resumed, it reads at once if [interval] has passed since
+/// then, and otherwise when it will have, then every [interval]. A clock restarted on each return
+/// read nothing for a window hidden and shown more often than [interval].
+class _Reread {
+  /// Made when a read has just happened (a connect's load, a sign-in's reads): it counts from now.
+  _Reread(this.interval, this._read) : _last = clock.now();
+
+  final Duration interval;
+  final void Function() _read;
+  DateTime _last;
+  Timer? _timer;
+
+  /// Runs the clock, reading now if a read came due. Returns whether it read. A running clock is
+  /// left as it is.
+  bool resume() {
+    if (_timer != null) return false;
+    final since = clock.now().difference(_last);
+    if (since >= interval) {
+      _tick();
+      return true;
+    }
+    _timer = Timer(interval - since, _tick);
+    return false;
+  }
+
+  /// Stops the clock and keeps its last read.
+  void pause() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  void _tick() {
+    _last = clock.now();
+    // Armed before the read, which may stop it.
+    _timer = Timer(interval, _tick);
+    _read();
+  }
 }
