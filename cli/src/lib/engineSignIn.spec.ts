@@ -256,6 +256,34 @@ describe('Claude Code signed in from Chat UI', () => {
     expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: href, codeUrl: href })
   })
 
+  // #5366: the phone opens the page BROWSER was handed when it returns here, so it is checked as the printed one is.
+  it.each([
+    'https://evil.example/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A57823%2Fcallback&state=s',
+    'https://claude.com\\@evil.example/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A57823%2Fcallback&state=s',
+    'https://user@claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A57823%2Fcallback&state=s',
+  ])('a page BROWSER was handed off Claude\'s own host opens nothing and says so: %s', async (local) => {
+    logged.length = 0
+    const f = fakeLogin(local)
+    const signIns = signInsOf(() => f.login, vi.fn())
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(OUTPUT)
+    await tick()
+    const answer = await signIns.read({ operationId: 'op1', engine: 'claude' })
+    expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' })
+    expect(f.child.kill.mock.calls).toEqual([['SIGKILL']])
+    expect(logged).toEqual(['[engine-sign-in] claude · page refused'])
+    expect(JSON.stringify([answer, logged])).not.toContain('evil.example')
+  })
+
+  it('a page BROWSER was handed on Claude\'s own host is sent as it was checked', async () => {
+    const f = fakeLogin(LOCAL_PAGE.replace('https://claude.com', 'https://Claude.com'))
+    const signIns = signInsOf(() => f.login, vi.fn())
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(OUTPUT)
+    await tick()
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: LOCAL_PAGE, codeUrl: CODE_PAGE })
+  })
+
   it('an http page, or one that does not parse, is not Claude\'s (#5366)', () => {
     expect(claudeSignInPage('http://claude.com/cai/oauth/authorize')).toBeNull()
     expect(claudeSignInPage('http://platform.claude.com/oauth/authorize')).toBeNull()
