@@ -5,9 +5,9 @@ and the round dial are two clients of that one daemon. They differ only in what 
 
 **The hello capabilities are the contract.** A capability key in the hello turns on extra daemon output for that
 session. A device that names none of them (an older Pro) gets exactly the traffic it gets today: no new field, no
-new message, byte-identical frames. The round dial names `appFilter` and `questionTier` alone, and the others change
-none of its frames; its next firmware also names `needs` (section 2), which no dial on sale does yet. The Pro names
-`needs` too. A daemon that predates a capability simply ignores the key, and the Pro must still work with empty
+new message, byte-identical frames. The round dial names `appFilter` and `questionTier`, and the others change none of
+its frames; its firmware names `needs` (section 2) too since #4711, the Pro's since #4741, and the Max's always.
+Firmware older than that does not. A daemon that predates a capability simply ignores the key, and the Pro must still work with empty
 bodies (plan, Review Focus 1).
 
 Sources: branch `dev/firmware-pro` at 0c73edf72 (read-only), merge base with main `59ce00535`; main at
@@ -63,14 +63,16 @@ Capabilities are per session: they reset on a new port and on close, like the br
 | `needs: "v1"` | the `needs` frame, `agent.open.id`; feature `needs` in `welcome.features` | Below. |
 | `clock: "v1"` | the `clock` frame | `{t:"clock", epochS, offsetMin, h24}`. Below. No welcome feature. |
 
-**`needs: "v1"`** (docs/plans/2026-11-30-notice-reply-design.md; no dial on sale says it yet). The Pro says it too
+**`needs: "v1"`** (docs/plans/2026-11-30-notice-reply-design.md; the round dial's firmware since #4711). The Pro says it too
 (docs/plans/2026-12-03-pro-notice-design.md): each row is a page of its own over the screen, with Reply and Clarify, and
 an `asks` row in Notices. The Pro has no bell, so `once` changes nothing on it. Every
 notice card, wait and pane question of this computer, a cloud agent's excepted, and each agent's stop on its usage quota
 (#5343: `Usage limit reached · Resets 15:40`, `kind: "pane"`, until its agent's next turn starts; that turn ends on this
-dial with `turn.done` in place of `turn.error` and a `silent` summary in place of one that rings or lists, which a dial
-that does not say `needs` is told as before; a card of that turn told first, within 30 s, is taken off by `notif.seen`,
-and the row does not ring where it rang) is a row of its own in one frame, `needs`,
+dial with `turn.done` in place of `turn.error` and a `silent` summary in place of one that rings or lists; a card of
+that turn told first, within 30 s, is taken off by `notif.seen`, and the row does not ring where it rang. A dial whose
+firmware is older than `needs` gets no row: it is told the stop as one `turn.error` whose `message` is the row's line,
+which rings under both Notifications settings and is its drawer's failed row; a card of that turn told first, within
+30 s, is followed by that `turn.error`, which takes its drawer row's place, within the 30 s its beep is coalesced in) is a row of its own in one frame, `needs`,
 daemon to dial. It is the whole list, replaced on arrival: sent at attach after the drawer, as the answer to an
 `agents.list` ends, and when a row changes or rings (what no event tells is read each second); a change of `ageS` alone
 sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that

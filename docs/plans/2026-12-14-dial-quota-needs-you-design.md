@@ -13,6 +13,8 @@ Code's looks like an ordinary finished turn.
 
 - A Needs you row for each agent stopped on its quota, on Pro, Max and every dial that says `needs`. It rings, wakes and
   pins the row under both Notifications settings. No firmware change.
+- A dial whose firmware is older than `needs` (round dial before #4711, Pro before #4741) gets the stop as one failed-turn
+  card, `turn.error`, whose text is the row's line: it rings under both Notifications settings, as every failed turn does.
 - One text for the row: `Usage limit reached · Resets 15:40`, `Opus limit reached · Resets 15:40`, `Out of credits`, or
   `Usage limit reached` alone when no reset time can be read. The time is in the computer's own offset and hour cycle,
   as the dial's clock frame (`cable/dialClock.ts`).
@@ -100,10 +102,11 @@ The Codex rule (`CODEX_USAGE_LIMIT`, `TRY_AGAIN_AT`) and its spec case leave `co
 text with links and trace ids dropped, as for any engine. In `toCable`, an `error` card of this computer's agent (not a
 sub-agent's, not `cloud_`) is read by `quotaStop`: on a stop the agent gets its row, and that row is the turn's one
 entry on each cable dial that says `needs` (the leader's answer to the plan's question 1): the turn ends there with
-`turn.done` alone, no failed-turn card, silent or not, and no failure kept for its drawer. A dial without `needs`, which
-gets no row, is told the failed turn as before: `turn.error` with the core's text, which rings, its failed row in the
-round dial's drawer and Needs you's news (`CableSession.turnError`'s `quota`). The Wi-Fi device gets the core's
-text: the PR shows its card before and after (today the real `’` text already reaches it unrewritten).
+`turn.done` alone, no failed-turn card, silent or not, and no failure kept for its drawer. A dial whose firmware is older
+than `needs`, which gets no row, is told the failed turn as `turn.error` with the row's line as its text (the card's
+`quota`, the line, `CableSession.turnError`'s third argument): it rings, and its failed row in the round dial's drawer
+holds that line in place of the window's news of that turn. The Wi-Fi device gets the core's text: the PR shows its card
+before and after (today the real `’` text already reaches it unrewritten).
 
 ### D3b. The row in place of its turn's card, in either order (review finding 1)
 
@@ -118,16 +121,30 @@ a person could start, run and end meanwhile. State: the time each agent's end wa
 end the row stands for (`quotaEnds`), at most 64 each; each dial's own record of the end it was told
 (`CableSession.endsTold`, 64), all cleared at the agent's next turn.
 
-- **The row first.** The card is marked `quota`, as Codex's card the row is read from (D3): one way for both engines. It is
-  read as it comes and again as it is told, as a pane's summary may wait behind its done's token read (2 s) past the row. A
-  dial that says `needs` ends the turn with `turn.done` (a failure) or a `silent` summary (the tile alone); any other,
-  which gets no row, is told the card as before.
+- **The row first.** The card is marked `quota` with the row's line, as Codex's card the row is read from (D3): one way
+  for both engines. It is read as it comes and again as it is told, as a pane's summary may wait behind its done's token
+  read (2 s) past the row. A summary so marked is a failed turn's (`failed`), told as one on screen or past a card of its
+  turn. A dial that says `needs` ends the turn with `turn.done` (a failure) or a `silent` summary (the tile alone); one
+  whose firmware is older is told `turn.error` in the row's line (after a `silent` summary, its tile, for a pane's).
+  Nothing goes to that dial at the row: its card is to come, while the agent's turn is under way (`began`, or `ended` for
+  a summary after its done).
 - **The card first.** The new row calls `CableSession.quotaReplaced` on every dial. One that says `needs` and was told
   that end as news sends `notif.seen` for the agent, which takes the card's news row off the round dial's drawer and the
   Pro's Notices, and where that card rang it marks the row rung (`NeedsDial.rang`), so its frame rings it no second time.
-  The Max chimes no turn's end, so the row rings there.
-- **The drawer.** A dial that says `needs` keeps neither that turn's failure (`failedRows`) nor its news (`newsKept`)
-  while the row stands for it (`quotaEnds`); a dial without `needs` keeps both.
+  The Max chimes no turn's end, so the row rings there. One whose firmware is older than `needs` is sent `turn.error` in
+  the row's line. Neither older firmware has a silent failed card or a frame that rewrites one row, but both keep one
+  drawer row an agent, so that `turn.error` replaces the card's row in place, a failure's or a summary's (round
+  `ui_turn_error`, `notice_add` removes the agent's row first; Pro `pod_model_unread_add`). Both coalesce their beep to
+  one in 30 s (round `audio_notify_done`, Pro `POD_BEEP_COALESCE_MS`), and the window is 30 s, so where the card beeped
+  the `turn.error` does not beep again; it still wakes the screen and shows its toast (round, 8 s; Pro, over another
+  agent's room). Where the card did not beep (a `silent` or `list` summary, or a beep coalesced into another agent's),
+  the `turn.error` is the stop's one ring.
+- **No card of that turn** (no turn under way and no end told within 30 s: a report past its window, a stop of a turn the
+  devices never heard): the same call, with nothing on a dial that says `needs` but the row, and `turn.error` in the row's
+  line on an older one. A repeated report of the same line is the row already open (`same`): nothing more on any dial.
+- **The drawer.** No dial keeps that turn's news (`newsKept`) while the stop stands for it (`quotaEnds`). A dial that says
+  `needs` keeps no failure (`failedRows`) either: the row stands for both. An older one keeps the failure in the row's
+  line (`failedLast`), which `notif.replace` gives its drawer at an attach or a window's list.
 - **Where two entries stay:** the Max, card first, after a summary not silent: it takes no `notif.seen` or
   `notif.replace` (max_app.c), so its bell keeps the summary's entry beside the row, which rings once. A Max told a
   `turn.error` first has one entry, as it files none for a failure.
@@ -190,5 +207,6 @@ One log line a quota stop, fixed words only: `[device] quota · <engine> · <kin
 - The texts the leader added to the table (Codex's `Your workspace is out of credits…` and `You hit your spend cap…`;
   Claude Code's `… requires usage credits`, `<Model> limit reached`, monthly, spend and team budget) are recognized,
   each from a fixture of its real text. A text with no real sample stays out.
-- A dial without `needs` (older firmware) gets only what it got before.
+- A dial whose firmware is older than `needs` gets one `turn.error` a stop in the row's line, not the row. Card first,
+  that `turn.error` follows the card within 30 s: one beep by the firmware's own coalescing, but a second wake and toast.
 - `e2e/paneProbe.ts` keeps its own matcher (D6).
