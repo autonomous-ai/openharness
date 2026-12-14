@@ -3063,6 +3063,16 @@ static void test_inbox_off_mid_talk(void)
     CHECK(s_feed.talk_nav.depth == 0 && screen().kind == MAX_SCREEN_TALK);
 }
 
+// The Inbox's letter scrolls in its own window: 7 lines, 6 under the daemon's line (MAX_INBOX_WINDOW).
+static void test_inbox_drag_window(void)
+{
+    inbox_fresh();
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    tick(T_TAKE);
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 2000, 10, T_TAKE + 800));
+    CHECK(ht_needs_page(&s_model.needs)->scroll == 10 * 48 - 336);
+}
+
 int main(void)
 {
     test_agents();
@@ -3212,6 +3222,7 @@ int main(void)
     test_inbox_talk_stack();
     test_inbox_recent_pick();
     test_inbox_off_mid_talk();
+    test_inbox_drag_window();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }

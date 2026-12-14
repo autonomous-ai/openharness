@@ -34,6 +34,10 @@ class MaxIconTests(unittest.TestCase):
         self.assertIn("max_app_icon_44(", (APP / "max_app_icons.h").read_text())
         self.assertIn("m_orca_44_px[1936]", (APP / "max_app_icons.c").read_text())
 
+    def test_committed_files_hold_the_28_px_set(self):
+        self.assertIn("max_app_icon_28(", (APP / "max_app_icons.h").read_text())
+        self.assertIn("m_orca_28_px[784]", (APP / "max_app_icons.c").read_text())
+
     def test_committed_files_hold_the_72_px_set(self):
         self.assertIn("max_app_icon_72(", (APP / "max_app_icons.h").read_text())
         self.assertIn("m_orca_72_px[5184]", (APP / "max_app_icons.c").read_text())

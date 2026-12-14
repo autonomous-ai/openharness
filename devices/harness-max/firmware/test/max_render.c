@@ -11,7 +11,9 @@
 //     the update over page 1 (updating()): update-0, update-42, update-restarting, update-failed;
 //     the Apps page from page 1 (apps_page()): apps, frame 09's six cards; apps-page2, the second page of nine apps;
 //     apps-none, no app with agents;
-//     overview-bell-done: page1 with flaky-e2e's turn filed POD_TIER_LIST, the bell counting its entry
+//     overview-bell-done: page1 with flaky-e2e's turn filed POD_TIER_LIST, the bell counting its entry;
+//     the Inbox mode (inbox()): inbox-1, inbox-kn, inbox-long, inbox-clarify, inbox-sent, calm-orbit,
+//     calm-orbit-asleep, calm-clock, calm-clock-idle
 #include <stdio.h>
 #include <string.h>
 
@@ -159,6 +161,84 @@ static const char *needs(const char *name)
     return screen.kind == MAX_SCREEN_CARD ? NULL : "the card is not on the glass";
 }
 
+// The Inbox mode (#5320) over the six agents, needs and whole texts on: inbox-1, fix-login's question; inbox-kn, page 2
+// of four rows from three engines and apps; inbox-long, an 8-line question dragged three lines down; inbox-clarify,
+// Not sent. Try again. over the card after a Clarify; inbox-sent, the check 200 ms after a Reply reached its agent.
+// Calm: calm-orbit and calm-clock with three working (Mon 14 Dec 09:41 on the clock), calm-orbit-asleep and
+// calm-clock-idle with nobody working. NULL, or why the fixture did not reach its screen.
+static const char *inbox(const char *name)
+{
+    const bool calm = !strncmp(name, "calm-", 5), idle = strstr(name, "asleep") || strstr(name, "idle");
+    // Mon 14 Dec 2026 09:41 UTC at NOW, the clock frame taken before every event the fixture feeds (the model's clock
+    // only moves on, and a wall frame after it would read as one 49.7 days old)
+    if (!strncmp(name, "calm-clock", 10)) pod_model_wall(&m, 1797241260u - 600u, 0, true, NOW - 600000);
+    if (idle) max_feed_agents(&f, NULL, 0, true, true, NOW);
+    else if (calm) {   // auth-refactor works already: two more, one of them Codex
+        max_feed_turn(&f, "docs-pass", "started", "", 0, NOW - 60000);
+        max_feed_turn(&f, "migrate-db", "started", "", 0, NOW - 30000);
+    }
+    max_feed_needs_on(&f, true, true);
+    max_feed_inbox(&f, true, NOW);
+    if (calm) {
+        max_feed_card_tick(&f, NOW);
+        max_feed_screen(&f, &screen);
+        const pod_calm_t want = strstr(name, "orbit") ? POD_CALM_ORBIT : POD_CALM_STANDBY;
+        if (screen.kind != MAX_SCREEN_CALM || screen.calm != want) return "not that calm scene";
+        return pod_home_working(&m) == (idle ? 0 : 3) ? NULL : "not that many working";
+    }
+    ht_need_t fix = need("n1", "fix-login", "claude", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, "",
+                         "The payment test fails only when the clock passes midnight. Should I freeze the clock in the "
+                         "test, or fix the date math in nextBillingDay?");
+    strcpy(fix.app, "orca");
+    static const cable_app_t three[] = {{"orca", "Orca", 6, 1, 1}, {"vscode", "VS Code", 1, 0, 0},
+                                        {"terminal", "Terminal", 1, 0, 0}};
+    if (!strcmp(name, "inbox-kn")) max_feed_apps(&f, three, 3, "orca");
+    static const char LONG[] = "Before I migrate the billing tables I need to know whether the old invoices keep their "
+                         "currency.\nThe migration touches every row written since March.\nIt cannot be undone "
+                         "without the nightly backup.\nSo I would rather ask first than guess and redo it all.\nThe "
+                         "new rows already use euros.\nThe old ones are in dollars and pounds.\nFinance wants one "
+                         "currency per account.\nTell me which and I go on.\nOr say wait and I hold the branch.\nThe branch is "
+        "billing-currency and it has two commits on it so far: the schema change and the backfill script, neither "
+        "run.\nIf you want both currencies kept I will add a column for the original and convert only the totals "
+        "shown on the dashboard.\nIf you want one currency I will convert every row at the rate of the day it was "
+        "written, from the rates table we already keep.";
+    ht_need_t rate = need("n2", "rate-limiter", "codex", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, "",
+                          "Limit by user or by IP? By user is fairer to teams behind one office IP.");
+    strcpy(rate.app, "vscode");
+    ht_need_t gem = need("n3", "release-notes", "gemini", HT_NEED_CARD, HT_NEED_VOICE, "",
+                         "Ship the notes as they are, or wait for the changelog?");
+    strcpy(gem.app, "terminal");
+    ht_need_t perm = need("n4", "auth-refactor", "claude", HT_NEED_WAIT, 0, "Orca",
+                          "Claude needs your permission to use Bash: npm publish --tag next");
+    if (!strcmp(name, "inbox-kn")) max_feed_needs(&f, (ht_need_t[]){fix, rate, gem, perm}, 4, 4, T_TAKE);
+    else max_feed_needs(&f, &fix, 1, 1, T_TAKE);
+    max_feed_card_tick(&f, T_TAKE);
+    if (!strcmp(name, "inbox-kn") && !max_feed_card_turn(&f, +1, T_PRESS)) return "no second page";
+    if (!strcmp(name, "inbox-long")) {   // its whole text asked for and landed, as max_app.c drives it
+        char asked[2][16];
+        if (max_feed_text_asks(&f, T_PRESS, asked) < 1 || strcmp(asked[0], "n1")) return "no whole text asked";
+        max_feed_needs_text(&f, "n1", LONG);
+        max_feed_screen(&f, &screen);
+        max_view(&s, &screen, NOW, &hits);
+        if (!max_feed_card_drag(&f, "n1", true, 3 * 48, hits.letter_lines, T_PRESS)) return "the letter did not move";
+    }
+    if (!strcmp(name, "inbox-clarify")) {
+        if (!clarify()) return "the Clarify did not go out";
+        max_feed_clarify_result(&f, "n1", "c-1", false, NULL, T_PRESS + 2000);
+    }
+    if (!strcmp(name, "inbox-sent")) {
+        if (!reply(T_PRESS)) return "the Reply is not listening";
+        if (max_feed_talk_tap(&f, false, false, T_PRESS + 3000) != MAX_TALK_DO_SEND) return "the tap did not send";
+        max_feed_voice_result(&f, true, true, "fix-login", NOW - 200);
+        max_feed_card_tick(&f, NOW);
+        max_feed_screen(&f, &screen);
+        return screen.kind == MAX_SCREEN_SENT ? NULL : "no sent check";
+    }
+    max_feed_card_tick(&f, NOW);
+    max_feed_screen(&f, &screen);
+    return screen.kind == MAX_SCREEN_INBOX ? NULL : "the Inbox page is not on the glass";
+}
+
 // An update to 0.1.4 over the Overview's page 1, through the feed as max_app.c drives it (M5): update-0 at its begin,
 // update-42 at 42 %, update-restarting, and update-failed, the Overview back with the failure notice. NULL, or why the
 // fixture did not reach its screen.
@@ -222,6 +302,8 @@ int main(int argc, char **argv)
         {"toast", NULL}, {"bell", NULL},
         {"update-0", NULL}, {"update-42", NULL}, {"update-restarting", NULL}, {"update-failed", NULL},
         {"apps", NULL}, {"apps-page2", NULL}, {"apps-none", NULL}, {"overview-bell-done", NULL},
+        {"inbox-1", NULL}, {"inbox-kn", NULL}, {"inbox-long", NULL}, {"inbox-clarify", NULL}, {"inbox-sent", NULL},
+        {"calm-orbit", NULL}, {"calm-orbit-asleep", NULL}, {"calm-clock", NULL}, {"calm-clock-idle", NULL},
     };
     if (argc != 3) {
         fprintf(stderr, "usage: max_render <screen> <out.ppm>\n");
@@ -287,6 +369,7 @@ int main(int argc, char **argv)
     const char *why = needing                        ? needs(name)
                       : !strncmp(name, "update-", 7) ? updating(name)
                       : !strncmp(name, "apps", 4)    ? apps_page(name)
+                      : !strncmp(name, "inbox", 5) || !strncmp(name, "calm", 4) ? inbox(name)
                                                      : NULL;
     if (why) {
         fprintf(stderr, "max_render: %s: %s\n", name, why);

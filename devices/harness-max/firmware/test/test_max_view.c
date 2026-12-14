@@ -3942,6 +3942,38 @@ static void test_apps_touch(void)
     CHECK(t.hit != NULL && t.hit->kind == MAX_HIT_BACK && !t.drag_ok);
 }
 
+// ---- the Inbox mode (#5320): the page (v3's layout C), calm and the sent check ------------------------------------
+
+// The page: Reply and Clarify in v3's pills right of the card, the text opening the agent's app, the card's band for
+// k/N; no ✕ (the Inbox's pages are its root).
+static void test_inbox_hits(void)
+{
+    fresh();
+    two_buttons_row();
+    card_screen(1, 1, 0);
+    sc.kind = MAX_SCREEN_INBOX;
+    draw_card(NOW);
+    CHECK(hits.kind == MAX_SCREEN_INBOX);
+    CHECK(hits.n == 3);
+    check_card_hit(0, MAX_HIT_NEED_REPLY, 1460, 120, 420, 120, "n1");
+    check_card_hit(1, MAX_HIT_NEED_CLARIFY, 1460, 264, 420, 120, "n1");
+    check_card_hit(2, MAX_HIT_NEED_OPEN, 40, 104, 1380, 360, "n1");
+    CHECK(hits.band_x0 == 0 && hits.band_x1 == 1440);
+    CHECK(hits.letter_lines == 1);
+    CHECK(find_rect(40, 104, 1380, 360) != NULL);   // v3's card, the letter on its cream
+    for (int i = 0; i < s.count; i++) CHECK(s.runs[i].pro_font != &mx_rg_36 || s.runs[i].x == 70);
+
+    // Calm and the sent check take no tap and no swipe.
+    sc.kind = MAX_SCREEN_CALM;
+    sc.calm = POD_CALM_ORBIT;
+    draw_card(NOW);
+    CHECK(hits.kind == MAX_SCREEN_CALM && hits.n == 0 && hits.band_x0 == 0 && hits.band_x1 == 0);
+    sc.kind = MAX_SCREEN_SENT;
+    draw_card(NOW);
+    CHECK(hits.kind == MAX_SCREEN_SENT && hits.n == 0 && hits.band_x1 == 0);
+    CHECK(s.count > 0);
+}
+
 int main(void)
 {
     test_unlinked();
@@ -3991,6 +4023,7 @@ int main(void)
     test_talk_run_budget();
     test_codex_black_twin();
     test_card_two_buttons();
+    test_inbox_hits();
     test_card_reply_alone();
     test_card_answer_in();
     test_card_tap_to_open();

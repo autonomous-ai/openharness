@@ -46,6 +46,9 @@ typedef enum { MAX_SCREEN_UNLINKED, MAX_SCREEN_EMPTY, MAX_SCREEN_OVERVIEW, MAX_S
 // Talk's lists in the Inbox mode: Talk (Recents and Apps), Harness's Tabs, a tab's agents, an app's agents.
 typedef enum { MAX_LIST_TALK, MAX_LIST_TABS, MAX_LIST_TAB_AGENTS, MAX_LIST_APP_AGENTS } max_list_t;
 #define MAX_LIST_DEPTH 3   // Talk, Tabs, a tab's agents
+// The Inbox page's letter window (v3's card, 48 px lines): 7 lines, 6 under the card's line (HT_NEEDS_WINDOW is Pets').
+#define MAX_INBOX_WINDOW 336
+#define MAX_INBOX_WINDOW_LINE 288
 // A list row's tap (max_feed_list_pick): max_view's hits map to these, so this header needs no view's.
 typedef enum { MAX_PICK_RECENT, MAX_PICK_APP, MAX_PICK_TAB, MAX_PICK_AGENT } max_pick_t;
 // What max_view draws: filled by max_feed_screen (M4), or by hand in the view tests.

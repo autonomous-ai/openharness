@@ -739,7 +739,9 @@ bool max_feed_card_drag(max_feed_t *f, const char *row, bool first, int travel, 
     const ht_need_t *page = pod_card_hit_page(f->model, row);
     if (!page) return false;   // another page is up now: the rest of the drag scrolls nothing
     if (first) f->drag_from = (int16_t)page->scroll;
-    const int window = max_feed_card_line(n, page, &f->talk, now_ms) ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW;
+    const bool line = max_feed_card_line(n, page, &f->talk, now_ms);
+    const int window = f->inbox ? (line ? MAX_INBOX_WINDOW_LINE : MAX_INBOX_WINDOW)
+                                : (line ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW);
     ht_needs_scroll(n, f->drag_from, travel, lines, window);
     return true;
 }
