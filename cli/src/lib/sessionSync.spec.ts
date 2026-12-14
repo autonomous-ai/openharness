@@ -1,7 +1,7 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { agentFrame } from './agentFrame.js'
 import { registry, type RegisteredSession } from './registry.js'
-import { createSessionSync, type SessionSyncDeps } from './sessionSync.js'
+import { createSessionSync, reconcilePass, type SessionSyncDeps } from './sessionSync.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
 
 // A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
@@ -98,5 +98,66 @@ describe('session sync', () => {
     expect(h.warn).toHaveBeenCalledWith('TypeError')
     expect(h.send).not.toHaveBeenCalled()
     expect(h.sendCommander).not.toHaveBeenCalled()
+  })
+})
+
+// The 5-min safety pass sent every agent's frame, changed or not: 5,893 `agent_synced` a quiet day at one Desktop
+// (#5300). It sends what its own reads changed; a (re)connect still gets every agent.
+describe('the safety pass', () => {
+  afterEach(() => vi.useRealTimers())
+
+  function pass() {
+    const a = row({ agentId: 'agent-a', sessionId: 'session-a', title: 'Fix the build' })
+    const b = row({ agentId: 'agent-b', sessionId: 'session-b', title: 'Review the plan' })
+    const live = { sessions: [a, b] }
+    const sync = vi.fn(), announce = vi.fn()
+    const run = (read: () => void = () => {}, all = false) => reconcilePass({
+      sessions: () => live.sessions,
+      project: (s) => agentFrame(s, { selectedModel: null, terminalAvailable: true }),
+      read: async () => { read() },
+      announceAll: () => all,
+      announce,
+      sync,
+    })
+    const told = (spy: typeof sync) => spy.mock.calls.map(([s]) => (s as RegisteredSession).agentId)
+    return { a, b, live, run, sync, announce, told }
+  }
+
+  it('sends nothing when its reads change nothing, minutes apart', async () => {
+    vi.useFakeTimers()
+    const { run, sync, announce } = pass()
+    await run(() => { vi.advanceTimersByTime(5 * 60_000) })
+    expect(sync).not.toHaveBeenCalled()
+    expect(announce).not.toHaveBeenCalled()
+  })
+
+  it('sends the agent whose frame its reads changed, and one that arrived while it read', async () => {
+    const { b, live, run, told, sync } = pass()
+    await run(() => { live.sessions = [live.sessions[0], { ...b, title: 'Merge the plan' }] })
+    expect(told(sync)).toEqual(['agent-b'])
+    sync.mockClear()
+    await run(() => { live.sessions = [...live.sessions, row({ agentId: 'agent-c', sessionId: 'session-c' })] })
+    expect(told(sync)).toEqual(['agent-c'])
+  })
+
+  it('sends an agent whose frame it cannot project, so its sync says why', async () => {
+    const { a, live, sync } = pass()
+    let fail = false
+    await reconcilePass({
+      sessions: () => live.sessions,
+      project: async (s) => { if (fail && s.agentId === a.agentId) throw new TypeError('x'); return agentFrame(s, { selectedModel: null, terminalAvailable: true }) },
+      read: async () => { fail = true },
+      announceAll: () => false,
+      announce: vi.fn(),
+      sync,
+    })
+    expect(sync.mock.calls.map(([s]) => (s as RegisteredSession).agentId)).toEqual(['agent-a'])
+  })
+
+  it('announces every agent to a client that (re)connected', async () => {
+    const { run, sync, announce, told } = pass()
+    await run(() => {}, true)
+    expect(told(announce)).toEqual(['agent-a', 'agent-b'])
+    expect(sync).not.toHaveBeenCalled()
   })
 })

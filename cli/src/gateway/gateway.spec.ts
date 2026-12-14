@@ -278,6 +278,23 @@ describe('events only a terminal app reads', () => {
     gateway.broadcast({ type: 'tool_end', agentId: 'a1', payload: {} }, 'guest@example.com')
     expect(queue.map(item => (item.msg as { targetConnId?: string }).targetConnId)).toEqual(['guest-conn'])
   })
+
+  // What an app that joins is re-announced goes to it alone (#5300): no machine-wide copy, sealed for its session.
+  it('sends a frame for one app to it alone, sealed for its session, and nothing to an app with none', async () => {
+    const { socket, gateway } = setup()
+    const e2ee = (gateway as unknown as { e2ee: { wrapFor(c: string, f: Frame): Frame | null } }).e2ee
+    vi.spyOn(e2ee, 'wrapFor').mockImplementation((connId, frame) => (connId === 'app-2' ? { ...frame, payload: { __e2e: 'sealed' } } : null))
+    await dispatchDown(socket, { type: '__tui_open', payload: { forMs: 0 } }, '')
+    const queue = upstreamOf(socket).queue
+    queue.length = 0
+    gateway.broadcast({ type: 'commander_questions_open', payload: { requestIds: ['q1'] } }, undefined, 'app-2')
+    gateway.broadcast({ type: 'commander_question', agentId: 'a1', payload: { requestId: 'q2' } }, 'guest@example.com', 'app-2')
+    gateway.broadcast({ type: 'commander_questions_open', payload: { requestIds: [] } }, undefined, 'gone')
+    expect(queue.map(item => item.msg)).toEqual([
+      { t: 'up', targetConnId: 'app-2', frame: { type: 'commander_questions_open', payload: { __e2e: 'sealed' } } },
+      { t: 'up', targetConnId: 'app-2', frame: { type: 'commander_question', agentId: 'a1', payload: { __e2e: 'sealed' } } },
+    ])
+  })
 })
 
 // Part 4 of docs/superpowers/specs/2026-11-02-swarm-cache-delta-design.md: a machine's live events go to the relay only
