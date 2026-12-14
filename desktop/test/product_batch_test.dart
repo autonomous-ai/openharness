@@ -22,9 +22,13 @@ class _Backend {
   /// While set, a report waits for it before its answer.
   Future<void>? gate;
 
+  /// While set, a settings read waits for it before its answer.
+  Future<void>? readGate;
+
   Future<Map<String, dynamic>> read() async {
     settings++;
     readAt.add(clock.now());
+    if (readGate case final gate?) await gate;
     if (settingsFail) throw StateError('offline');
     return choice;
   }
@@ -57,20 +61,21 @@ class _Backend {
   (int, int) get asked => (settings, reports.length);
 }
 
-/// Signed in, sharing on, the clock the fake one; the sign-in batch is the
-/// first settings read.
-ProductMeasurement _signIn(_Backend backend) => ProductMeasurement(
-  surface: 'desktop',
-  automatic: true,
-  now: clock.now,
-  random: () => 0.5,
-  context: ProductUsageContext(
-    release: '1.2.77',
-    platform: 'macos',
-    production: true,
-  ),
-  sendSetup: (_) async => throw StateError('No signed-out report expected'),
-)..account('scope', choice: backend.read, send: backend.send);
+/// Signed in, sharing on, the clock the fake one unless [now] is given; the
+/// sign-in batch is the first settings read.
+ProductMeasurement _signIn(_Backend backend, {DateTime Function()? now}) =>
+    ProductMeasurement(
+      surface: 'desktop',
+      automatic: true,
+      now: now ?? clock.now,
+      random: () => 0.5,
+      context: ProductUsageContext(
+        release: '1.2.77',
+        platform: 'macos',
+        production: true,
+      ),
+      sendSetup: (_) async => throw StateError('No signed-out report expected'),
+    )..account('scope', choice: backend.read, send: backend.send);
 
 /// The spec's pacing: a batch 15 minutes after its first waiting counter, of
 /// at most 8 reports with the server's 32 counters each.
@@ -435,6 +440,30 @@ void main() {
     });
   });
 
+  test('a count made by the expiry pass of a starting batch joins it', () {
+    fakeAsync((async) {
+      var ahead = Duration.zero;
+      final backend = _Backend();
+      final usage = _signIn(backend, now: () => clock.now().add(ahead));
+      async.flushMicrotasks();
+      // 31 waiting with the open observation's start and collector_days.
+      usage.begin(ProductFlow.remoteConnect);
+      for (final m in _plain.take(29)) {
+        usage.health(m);
+      }
+      async.flushMicrotasks();
+      expect(backend.asked, (1, 0));
+      // The observation is due before its own timer fires: the batch's expiry
+      // pass ends it, and its two counts make a full report.
+      ahead = const Duration(minutes: 16);
+      unawaited(usage.flush());
+      async.flushMicrotasks();
+      expect(backend.asked, (2, 2));
+      expect(backend.totals()['ui_desktop_remote_connect_unknown'], 1);
+      usage.dispose();
+    }, initialTime: DateTime.utc(2026, 12, 14, 12));
+  });
+
   test('with nothing waiting, nothing reads settings on a clock', () {
     for (final enabled in [true, false]) {
       fakeAsync((async) {
@@ -504,51 +533,85 @@ void main() {
     },
   );
 
-  test('after CHOICE_CHANGED the settings are read at once, and counting goes on', () {
-    fakeAsync((async) {
-      final backend = _Backend()
-        ..answers.add({'accepted': false, 'reason': 'CHOICE_CHANGED'});
-      final usage = _signIn(backend);
-      async.flushMicrotasks();
-      usage.health(ProductHealthMeasure.rssUnder256m);
-      async.elapse(_batchDelay);
-      expect(backend.asked, (3, 1));
-      expect(usage.sharing, isTrue);
-      // A window never hidden: the next count goes in the next batch.
-      usage.health(ProductHealthMeasure.rssUnder256m);
-      async.elapse(_batchDelay);
-      expect(backend.asked, (4, 2));
-      expect(backend.totals()['health_desktop_rss_under_256m'], 1);
-      usage.dispose();
-    });
-  });
+  test(
+    'after CHOICE_CHANGED the settings are read at once, and counting goes on',
+    () {
+      fakeAsync((async) {
+        final backend = _Backend()
+          ..answers.add({'accepted': false, 'reason': 'CHOICE_CHANGED'});
+        final usage = _signIn(backend);
+        async.flushMicrotasks();
+        usage.health(ProductHealthMeasure.rssUnder256m);
+        async.elapse(_batchDelay);
+        expect(backend.asked, (3, 1));
+        expect(usage.sharing, isTrue);
+        // A window never hidden: the next count goes in the next batch.
+        usage.health(ProductHealthMeasure.rssUnder256m);
+        async.elapse(_batchDelay);
+        expect(backend.asked, (4, 2));
+        expect(backend.totals()['health_desktop_rss_under_256m'], 1);
+        usage.dispose();
+      });
+    },
+  );
 
-  test('a failed settings read after CHOICE_CHANGED retries with the backoff', () {
+  test(
+    'a failed settings read after CHOICE_CHANGED retries with the backoff',
+    () {
+      fakeAsync((async) {
+        final answer = Completer<void>();
+        final backend = _Backend()
+          ..answers.add({'accepted': false, 'reason': 'CHOICE_CHANGED'})
+          ..gate = answer.future;
+        final usage = _signIn(backend);
+        async.flushMicrotasks();
+        usage.health(ProductHealthMeasure.rssUnder256m);
+        async.elapse(_batchDelay);
+        expect(backend.asked, (2, 1));
+        // The read after the refusal fails.
+        backend
+          ..settingsFail = true
+          ..gate = null;
+        answer.complete();
+        async.flushMicrotasks();
+        expect(backend.asked, (3, 1));
+        async.elapse(const Duration(minutes: 1));
+        expect(backend.asked, (4, 1));
+        backend.settingsFail = false;
+        async.elapse(const Duration(minutes: 2));
+        expect(backend.asked, (5, 1));
+        expect(usage.sharing, isTrue);
+        async.elapse(const Duration(hours: 3));
+        expect(backend.asked, (5, 1));
+        usage.dispose();
+      });
+    },
+  );
+
+  test('a failed settings read of the account before does not count against the new one', () {
     fakeAsync((async) {
-      final answer = Completer<void>();
-      final backend = _Backend()
-        ..answers.add({'accepted': false, 'reason': 'CHOICE_CHANGED'})
-        ..gate = answer.future;
-      final usage = _signIn(backend);
-      async.flushMicrotasks();
-      usage.health(ProductHealthMeasure.rssUnder256m);
-      async.elapse(_batchDelay);
-      expect(backend.asked, (2, 1));
-      // The read after the refusal fails.
-      backend
+      final start = clock.now();
+      final hold = Completer<void>();
+      final before = _Backend()
         ..settingsFail = true
-        ..gate = null;
-      answer.complete();
+        ..readGate = hold.future;
+      final usage = _signIn(before);
       async.flushMicrotasks();
-      expect(backend.asked, (3, 1));
-      async.elapse(const Duration(minutes: 1));
-      expect(backend.asked, (4, 1));
-      backend.settingsFail = false;
-      async.elapse(const Duration(minutes: 2));
-      expect(backend.asked, (5, 1));
-      expect(usage.sharing, isTrue);
-      async.elapse(const Duration(hours: 3));
-      expect(backend.asked, (5, 1));
+      expect(before.settings, 1);
+      final after = _Backend()..settingsFail = true;
+      usage.account('other', choice: after.read, send: after.send);
+      // The read before fails after the sign-in.
+      hold.complete();
+      async.flushMicrotasks();
+      expect(after.settings, 1);
+      // The new account's first failure: its retries come at 1, then 2
+      // minutes.
+      async.elapse(const Duration(minutes: 3));
+      expect(after.readAt.map((t) => t.difference(start)), [
+        Duration.zero,
+        const Duration(minutes: 1),
+        const Duration(minutes: 3),
+      ]);
       usage.dispose();
     });
   });
