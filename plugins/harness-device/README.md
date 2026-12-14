@@ -104,8 +104,9 @@ turn's last answer and whether the stop already continues one. For Codex it also
 rollout, only a regular file inside the session's Codex home, to know a headless run.
 
 Not on Windows in this release: there the CLI writes both hooks files without the `Stop` entry, for Claude Code and
-Codex (Claude Code's `StopFailure` entry stays, below). The engine waits for the hook at every turn end, and on a Windows 11 ARM64 VM it added 0.7-1.5 s to each, most
-of it PowerShell starting and Node loading the CLI. It comes back with a faster start.
+Codex (Claude Code's `StopFailure` entry stays, below). The engine waits for the hook at every turn end, and on a
+Windows 11 ARM64 VM it added 0.7-1.5 s to each, most of it PowerShell starting and Node loading the CLI. It comes back
+with a faster start.
 
 It tells the devices nothing, and the turn ends as it would without Harness, for a headless run (`claude -p`,
 `codex exec`, Codex run as another agent's MCP tool), a session in Harness's data folder (Harness's own one-shots), or
@@ -139,6 +140,7 @@ can take up to 3 s.
 
 What the person sees: one more round of the agent, and in Claude Code a plain "Stop hook says:" line with the text,
 not the problem line Claude Code shows for a block.
+`harness device claude disable` and `harness device codex disable` take it away.
 
 ### A quota stop
 
@@ -148,13 +150,12 @@ usage-quota stop (`You've hit your weekly limit · resets Dec 17 at 3:50pm (UTC)
 is at most 400 characters) is reported to the devices first, so the dial shows a Needs you row for the agent. The
 report holds the engine, the session's id, the limit's kind, a model's name for a model's own limit, and the reset as a
 time, nothing else: never the message. A `StopFailure` then ends, with no nudge; a `Stop` goes on as above. An API
-error that is not a quota stop, and an answer that only quotes the sentence, report nothing. Codex's quota stop
-reaches the dial by its failed-turn card, so its hook reports none.
+error that is not a quota stop, and an answer that only quotes the sentence, report nothing. The devices read a Codex
+pane's quota stop from its failed-turn card, so Codex's hook reports none.
 
 On Windows the `StopFailure` entry stays: it runs only on an API error. An install made before gets it at the first
 dial pass after the CLI update, which writes the plugin's folder again in place; a session already running keeps the
-hooks it loaded.
-`harness device claude disable` and `harness device codex disable` take it away.
+hooks it loaded. `harness device claude disable` takes it away with the rest.
 
 ## Measured hook times
 
