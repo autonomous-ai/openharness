@@ -348,15 +348,26 @@ void main() {
 
         expect(s.watching, isTrue);
         expect(s.heldBy?.name, 'Studio');
-        expect(
-          s.takeover,
-          isTrue,
-          reason: 'nothing was won, so nothing is spent',
-        );
         expect(s.acceptsInput, isFalse);
         expect(wire.binaries, isEmpty);
       },
     );
+
+    // The open the claim rode has been answered, read only or not. Left up, the next forced open
+    // with nobody behind it (Start with files) took the terminal on a press long spent.
+    test('a takeover answered read only is spent too', () async {
+      final s = session();
+      await s.open();
+      await ready(
+        s,
+        readOnly: true,
+        heldBy: {'kind': 'desktop', 'name': 'Studio'},
+      );
+
+      expect(s.takeover, isFalse);
+      await s.reopen(force: true);
+      expect(wire.last('terminal_open')['takeover'], isFalse);
+    });
 
     test(
       'a second answer to the same open leaves one heartbeat, and none after',
