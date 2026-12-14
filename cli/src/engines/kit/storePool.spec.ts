@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { removeLink } from '../../lib/removePath.js'
 import { sqliteValueLimit } from '../../lib/sqliteRead.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../../testing/largeFileId.js'
+import { withoutLimits } from '../../testing/sqliteWithoutLimits.js'
 
 const control = vi.hoisted(() => ({
   failures: new Map<string, string>(),
@@ -477,14 +478,8 @@ withValueLimit('reads a pool past 64 MiB whose history is in another table (need
 it.each(['node:sqlite without limits', 'the sqlite3 CLI'])('refuses a pool past 64 MiB whose history is in another table, through %s', async via => {
   pastSixtyFour()
   const { overrideBuiltinSqlite } = await import('../../lib/sqliteBuiltin.js')
-  const Real = Database as unknown as import('../../lib/sqliteBuiltin.js').DatabaseConstructor
-  overrideBuiltinSqlite(via === 'the sqlite3 CLI' ? null : class {
-    private readonly db: import('../../lib/sqliteBuiltin.js').DatabaseLike
-    constructor(path: string | URL, options: { readOnly: boolean }) { this.db = new Real(path, options) }
-    prepare(sql: string) { return this.db.prepare(sql) }
-    exec(sql: string) { this.db.exec(sql) }
-    close() { this.db.close() }
-  })
+  overrideBuiltinSqlite(via === 'the sqlite3 CLI' ? null
+    : withoutLimits(Database as unknown as import('../../lib/sqliteBuiltin.js').DatabaseConstructor))
   onTestFinished(() => overrideBuiltinSqlite(undefined))
   await expect(find()).rejects.toThrow('the native store pool exceeds the 64 MiB read limit')
   await expect(read()).rejects.toThrow('the native store pool exceeds the 64 MiB read limit')

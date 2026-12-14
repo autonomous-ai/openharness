@@ -3,10 +3,11 @@ import { execFileSync, spawn } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite, readBuiltin, type DatabaseConstructor, type DatabaseLike } from './sqliteBuiltin.js'
+import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite, readBuiltin, type DatabaseConstructor } from './sqliteBuiltin.js'
 import { idleWalStore, inlineSqlParams, sqliteReadAll, sqliteValueLimit } from './sqliteRead.js'
 import { enableOffThreadSqlite, resetOffThreadSqlite } from './sqliteThread.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
+import { withoutLimits } from '../testing/sqliteWithoutLimits.js'
 
 // Passed through, so a case can give one store another file id.
 vi.mock('node:fs', async original => {
@@ -25,17 +26,6 @@ const NEEDS_VALUE_LIMIT = ' (needs node:sqlite limits, Node 24)'
 
 function run(db: string, sql: string): void {
   execFileSync('sqlite3', [db, sql], { stdio: ['ignore', 'ignore', 'inherit'] })
-}
-
-/** [Database] as Node 22's `node:sqlite` is: a connection with no `limits`. */
-function withoutLimits(Database: DatabaseConstructor): DatabaseConstructor {
-  return class {
-    private readonly db: DatabaseLike
-    constructor(path: string | URL, options: { readOnly: boolean }) { this.db = new Database(path, options) }
-    prepare(sql: string) { return this.db.prepare(sql) }
-    exec(sql: string) { this.db.exec(sql) }
-    close() { this.db.close() }
-  }
 }
 
 describe('inlineSqlParams', () => {
