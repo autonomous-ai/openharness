@@ -180,7 +180,8 @@ bool max_feed_inbox_home(max_feed_t *f, uint32_t now_ms);
 // A list row's tap. RECENT and AGENT: Talk to that agent over the list (max_talk_start; *todo the voice call), nothing
 // for one off the roster or offline (D22b). APP: Harness opens its Tabs, another app its agents. TAB (arg the tab):
 // its agents. False: nothing changed.
-// A sideways swipe on the top list: its next (+1) or previous (-1) page. False past either end, or with no list.
+// A sideways swipe on the top list: its next (+1) or previous (-1) page; -1 on its first page is one list back
+// (max_feed_inbox_back). False past the last page, or with no list.
 bool max_feed_list_turn(max_feed_t *f, int delta);
 bool max_feed_list_pick(max_feed_t *f, max_pick_t kind, const char *id, int arg, bool voice_open, uint32_t now_ms,
                         max_talk_do_t *todo);
@@ -266,7 +267,8 @@ int max_feed_apps_pages(const max_feed_t *f);      // ceil(cards / 6); 0 for non
 // The agent page (spec section 3). While it is open the page walks the Overview's order as it was when the page opened,
 // minus the agents no longer listed, then the agents listed since, by need.
 bool max_feed_open(max_feed_t *f, const char *id);        // a listed agent's page; false (no change) otherwise or during Talk
-void max_feed_back(max_feed_t *f);                         // the Overview on the page holding page_agent; frozen dropped
+void max_feed_back(max_feed_t *f);                         // the Overview on the page holding page_agent; frozen dropped;
+                                                           // over Talk's lists, one list back
 const char *max_feed_step(max_feed_t *f, int dir);         // +1 next (finger left), -1 previous, wrapping; the new id,
                                                            // NULL with one agent, no page or Talk up
 bool max_feed_goto(max_feed_t *f, const char *id);         // the next column's tap: to the drawn agent if it is still

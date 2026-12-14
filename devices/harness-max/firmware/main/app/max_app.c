@@ -528,6 +528,7 @@ static void touch_down(int x, int y, max_gesture_state_t *contact, touch_t *t)
     contact->band_x0 = on.band_x0;
     contact->band_x1 = on.band_x1;
     contact->drag_ok = on.drag_ok;
+    contact->edges = on.edges;
     max_feed_touch(&s_feed, true, now_ms());
     unlock();
 }
@@ -760,6 +761,40 @@ static void apps_turn(int dir)
     ESP_LOGI(TAG, "apps page %d/%d", page, pages);
 }
 
+// A row of Talk's lists (Inbox mode): an agent's Talk over the list, begun as the page's is, or the next list. Its hit
+// carries the agent's or app's id, or a tab's index in arg.
+static void list_pick(max_pick_t kind, const max_hit_t *hit)
+{
+    char agent[ID_MAX];
+    max_talk_do_t todo;
+    lock();
+    const bool moved = max_feed_list_pick(&s_feed, kind, hit->agent, hit->arg, pro_voice_open(), now_ms(), &todo);
+    snprintf(agent, sizeof agent, "%s", s_feed.talk.agent);
+    unlock();
+    if (!moved) return;
+    xTaskNotifyGive(s_render);
+    if (todo == MAX_TALK_DO_BEGIN) begin_voice(agent, "");
+}
+
+// The Inbox mode's moves between the page and Talk's lists: max_feed_inbox_talk (a swipe up from the foot),
+// max_feed_inbox_home (a swipe down from the top, or the Needs you tab).
+static void inbox_move(bool (*move)(max_feed_t *, uint32_t))
+{
+    lock();
+    const bool moved = move(&s_feed, now_ms());
+    unlock();
+    if (moved) xTaskNotifyGive(s_render);
+}
+
+// A sideways swipe on Talk's lists: a page, or one list back from the first (max_feed_list_turn).
+static void list_turn(int dir)
+{
+    lock();
+    const bool moved = max_feed_list_turn(&s_feed, dir);
+    unlock();
+    if (moved) xTaskNotifyGive(s_render);
+}
+
 // A tap acts on what was drawn under its touch-down. A card's hit carries its row's id, an Apps card's its app's.
 static void tap(const max_hit_t *hit)
 {
@@ -779,11 +814,11 @@ static void tap(const max_hit_t *hit)
     case MAX_HIT_NEED_CELL: open_card(hit->kind, hit->agent); break;
     case MAX_HIT_APPS: apps_open(); break;
     case MAX_HIT_APP: app_pick(hit->agent); break;
-    case MAX_HIT_RECENT:   // TEMP(#5320 task 6): Talk's lists' taps are routed in the next commit of this branch
-    case MAX_HIT_LIST_APP:
-    case MAX_HIT_TAB:
-    case MAX_HIT_LIST_AGENT:
-    case MAX_HIT_NEEDS_TAB: break;
+    case MAX_HIT_RECENT: list_pick(MAX_PICK_RECENT, hit); break;
+    case MAX_HIT_LIST_APP: list_pick(MAX_PICK_APP, hit); break;
+    case MAX_HIT_TAB: list_pick(MAX_PICK_TAB, hit); break;
+    case MAX_HIT_LIST_AGENT: list_pick(MAX_PICK_AGENT, hit); break;
+    case MAX_HIT_NEEDS_TAB: inbox_move(max_feed_inbox_home); break;
     }
 }
 
@@ -818,7 +853,7 @@ static void card_turn(int delta)
 
 // A swipe, by the frame drawn at its touch-down: on an agent's page, the next agent (+1, finger left) or the previous
 // one, opened as a swipe; on the Overview, M1's page of cells. Talk's frame has no swipe band, so no swipe reaches here
-// while it is up, the card's goes to card_turn and Apps' to apps_turn.
+// while it is up, the card's and the Inbox page's go to card_turn, Apps' to apps_turn and Talk's lists' to list_turn.
 static void swipe(bool page_drawn, int dir)
 {
     char id[ID_MAX] = "";
@@ -856,11 +891,18 @@ static void touch_task(void *arg)
         case MAX_GESTURE_PREV: {
             const int dir = gesture == MAX_GESTURE_NEXT ? +1 : -1;
             if (touch_dropped()) break;
-            if (touch.kind == MAX_SCREEN_CARD) card_turn(dir);
+            if (touch.kind == MAX_SCREEN_CARD || touch.kind == MAX_SCREEN_INBOX) card_turn(dir);
             else if (touch.kind == MAX_SCREEN_APPS) apps_turn(dir);
+            else if (touch.kind == MAX_SCREEN_TALK_LIST) list_turn(dir);
             else swipe(touch.kind == MAX_SCREEN_AGENT, dir);
             break;
         }
+        case MAX_GESTURE_EDGE_UP:
+            if (!touch_dropped()) inbox_move(max_feed_inbox_talk);
+            break;
+        case MAX_GESTURE_EDGE_DOWN:
+            if (!touch_dropped()) inbox_move(max_feed_inbox_home);
+            break;
         case MAX_GESTURE_NONE: break;
         }
         vTaskDelay(pdMS_TO_TICKS(TOUCH_POLL_MS));

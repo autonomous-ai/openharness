@@ -57,8 +57,9 @@ const max_hit_t *max_view_hit(const max_hits_t *hits, int x, int y);
 // A contact's touch-down at (x, y) on the frame drawn: its hit (max_view_hit's), the swipe band it may page in (0, 0:
 // none) and whether a vertical drag scrolls (the card's letter, or the text box of a Done recap longer than its four
 // rows). A contact that starts on the toast belongs to it, as the Pro's toast takes the whole contact: it only taps,
-// and its swipe or drag reaches nothing under it.
-typedef struct { const max_hit_t *hit; int16_t band_x0, band_x1; bool drag_ok; } max_touch_t;
+// and its swipe or drag reaches nothing under it. `edges`: an Inbox mode frame that takes the edge swipes (the page,
+// calm, Talk's lists); Talk's voice and the sent check do not.
+typedef struct { const max_hit_t *hit; int16_t band_x0, band_x1; bool drag_ok, edges; } max_touch_t;
 max_touch_t max_view_touch(const max_hits_t *hits, int x, int y);
 // The chip's words for the screen's cell at now_ms (spec section 4, Copy), as max_view draws them; declared for the test.
 void max_view_chip_text(const max_screen_t *screen, int cell, uint32_t now_ms, char *out, size_t n);

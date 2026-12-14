@@ -580,7 +580,8 @@ bool max_feed_list_turn(max_feed_t *f, int delta)
     if (!f->talk_nav.depth) return false;
     const int k = f->talk_nav.depth - 1, pages = list_pages(f, k);
     const int at = (f->talk_nav.page[k] < pages ? f->talk_nav.page[k] : pages - 1) + delta;
-    if (at < 0 || at >= pages) return false;
+    if (at < 0) return max_feed_inbox_back(f, 0);   // a right swipe on the first page: one list back
+    if (at >= pages) return false;
     f->talk_nav.page[k] = (uint8_t)at;
     f->model->revision++;
     return true;
@@ -1205,6 +1206,10 @@ bool max_feed_open(max_feed_t *f, const char *id)
 
 void max_feed_back(max_feed_t *f)
 {
+    if (f->talk_nav.depth) {   // Talk's lists (Inbox): one list back
+        (void)max_feed_inbox_back(f, 0);
+        return;
+    }
     if (f->apps_open) {   // the Overview's page as it was
         f->apps_open = false;
         return;

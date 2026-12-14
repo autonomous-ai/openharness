@@ -3951,6 +3951,8 @@ static void test_inbox_hits(void)
     fresh();
     two_buttons_row();
     card_screen(1, 1, 0);
+    draw_card(NOW);
+    CHECK(hits.kind == MAX_SCREEN_CARD && !max_view_touch(&hits, 300, 300).edges);   // Pets has no edge swipes
     sc.kind = MAX_SCREEN_INBOX;
     draw_card(NOW);
     CHECK(hits.kind == MAX_SCREEN_INBOX);
@@ -3962,15 +3964,23 @@ static void test_inbox_hits(void)
     CHECK(hits.letter_lines == 1);
     CHECK(find_rect(40, 104, 1380, 360) != NULL);   // v3's card, the letter on its cream
     for (int i = 0; i < s.count; i++) CHECK(s.runs[i].pro_font != &mx_rg_36 || s.runs[i].x == 70);
+    // The letter drags as the Pets card's does; a touch-down anywhere may be an edge swipe (Talk, or home).
+    max_touch_t on = max_view_touch(&hits, 300, 300);
+    CHECK(on.hit && on.hit->kind == MAX_HIT_NEED_OPEN && on.drag_ok && on.edges);
+    CHECK(on.band_x0 == 0 && on.band_x1 == 1440);
+    on = max_view_touch(&hits, 1600, 150);
+    CHECK(on.hit && on.hit->kind == MAX_HIT_NEED_REPLY && !on.drag_ok && on.edges);
 
     // Calm and the sent check take no tap and no swipe.
     sc.kind = MAX_SCREEN_CALM;
     sc.calm = POD_CALM_ORBIT;
     draw_card(NOW);
     CHECK(hits.kind == MAX_SCREEN_CALM && hits.n == 0 && hits.band_x0 == 0 && hits.band_x1 == 0);
+    CHECK(max_view_touch(&hits, 960, 420).edges);   // calm: a swipe up opens Talk
     sc.kind = MAX_SCREEN_SENT;
     draw_card(NOW);
     CHECK(hits.kind == MAX_SCREEN_SENT && hits.n == 0 && hits.band_x1 == 0);
+    CHECK(!max_view_touch(&hits, 960, 420).edges);   // the check's 900 ms take nothing
     CHECK(s.count > 0);
 }
 
@@ -4022,6 +4032,10 @@ static void test_talk_list_hits(void)
     CHECK(h && h->kind == MAX_HIT_RECENT && !strcmp(h->agent, "Quill"));
     h = max_view_hit(&hits, 1400, 140);
     CHECK(h && h->kind == MAX_HIT_LIST_APP && !strcmp(h->agent, "harness"));
+    // One page, yet the whole glass swipes: a right swipe is Back; edges go home.
+    CHECK(sc.list_pages <= 1);
+    const max_touch_t on = max_view_touch(&hits, 600, 120);
+    CHECK(on.band_x0 == 0 && on.band_x1 == 1920 && on.edges && !on.drag_ok);
 
     talk_list_model(2);
     draw_card(NOW);

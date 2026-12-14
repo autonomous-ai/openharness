@@ -3089,7 +3089,6 @@ static void test_inbox_list_pages(void)
     CHECK(max_feed_inbox_talk(&s_feed, 2000));
     max_screen_t sc = screen();
     CHECK(sc.list_page == 0 && sc.list_pages == 2);
-    CHECK(!max_feed_list_turn(&s_feed, -1));
     CHECK(max_feed_list_turn(&s_feed, +1) && screen().list_page == 1);
     CHECK(!max_feed_list_turn(&s_feed, +1));
     max_talk_do_t todo;
@@ -3097,6 +3096,38 @@ static void test_inbox_list_pages(void)
     sc = screen();
     CHECK(sc.list == MAX_LIST_APP_AGENTS && sc.list_page == 0 && sc.list_pages == 1);
     CHECK(max_feed_inbox_back(&s_feed, 2200) && screen().list_page == 1);
+}
+
+// A right swipe on a list (#5320): its previous page, and on its first page one list back, to the Inbox from Talk's
+// own. ‹ (max_feed_back) is one list back from any page.
+static void test_inbox_list_swipe_back(void)
+{
+    inbox_fresh();
+    cable_app_t apps[7];
+    memset(apps, 0, sizeof apps);
+    for (int i = 0; i < 7; i++) {
+        snprintf(apps[i].id, sizeof apps[i].id, "app%d", i);
+        snprintf(apps[i].name, sizeof apps[i].name, "App %d", i);
+        apps[i].count = 1;
+    }
+    max_feed_apps(&s_feed, apps, 7, "");
+    CHECK(max_feed_inbox_talk(&s_feed, 2000));
+    max_talk_do_t todo;
+    CHECK(max_feed_list_turn(&s_feed, +1));
+    CHECK(max_feed_list_pick(&s_feed, MAX_PICK_APP, "app6", 0, false, 2100, &todo));
+    CHECK(screen().list_depth == 2);
+    CHECK(max_feed_list_turn(&s_feed, -1));   // one page: back to Talk's list, on the page it was
+    max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_TALK_LIST && sc.list_depth == 1 && sc.list_page == 1);
+    CHECK(max_feed_list_turn(&s_feed, -1) && screen().list_page == 0);
+    CHECK(max_feed_list_turn(&s_feed, -1));   // Talk's own first page: the Inbox
+    CHECK(screen().kind != MAX_SCREEN_TALK_LIST && !s_feed.talk_nav.depth);
+    CHECK(!max_feed_list_turn(&s_feed, -1));
+
+    CHECK(max_feed_inbox_talk(&s_feed, 2300));
+    CHECK(max_feed_list_pick(&s_feed, MAX_PICK_APP, "app0", 0, false, 2400, &todo));
+    max_feed_back(&s_feed);   // ‹
+    CHECK(screen().kind == MAX_SCREEN_TALK_LIST && screen().list_depth == 1);
 }
 
 int main(void)
@@ -3250,6 +3281,7 @@ int main(void)
     test_inbox_off_mid_talk();
     test_inbox_drag_window();
     test_inbox_list_pages();
+    test_inbox_list_swipe_back();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }

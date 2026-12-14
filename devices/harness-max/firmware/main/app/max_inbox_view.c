@@ -181,13 +181,12 @@ static void needs_tab(ht_scene_t *s, int waiting, max_hits_t *hits)
     max_view_add_hit(hits, MAX_HIT_NEEDS_TAB, NTAB_X, 0, NTAB_W, NTAB_HIT_H, "", 0);
 }
 
-// The page dots centred on cx, when there is more than one page; a sideways swipe anywhere turns them.
-static void page_dots(ht_scene_t *s, const max_screen_t *screen, int cx, int cy, max_hits_t *hits)
+// The page dots centred on cx, when there is more than one page. A sideways swipe anywhere on a list turns them, and a
+// right swipe on its first page is Back (max_view_talk_list sets the band).
+static void page_dots(ht_scene_t *s, const max_screen_t *screen, int cx, int cy)
 {
     const int n = screen->list_pages;
     if (n < 2) return;
-    hits->band_x0 = 0;
-    hits->band_x1 = HT_WIDTH;
     for (int i = 0, x = cx - (n * (PDOT + PDOT_GAP) - PDOT_GAP) / 2; i < n; i++, x += PDOT + PDOT_GAP)
         ht_pro_rect_aa(s, x, cy - PDOT / 2, PDOT, PDOT, PDOT / 2, C(i == screen->list_page ? INK : DOT_OFF));
 }
@@ -231,7 +230,7 @@ static uint32_t talk_list(ht_scene_t *s, const max_screen_t *screen, uint32_t no
     if (m->app_count) {
         ph_text(s, apps_x + LABEL_IN, top + LABEL_H / 2, CARD_W, &mx_sb_26, GREY, "Apps");
         ht_pro_rect_aa(s, apps_x, card_y, CARD_W, card_h, CARD_R, C(SURF));
-        page_dots(s, screen, apps_x + CARD_W - 2 * CARD_R, top + LABEL_H / 2, hits);
+        page_dots(s, screen, apps_x + CARD_W - 2 * CARD_R, top + LABEL_H / 2);
     }
     const int first = screen->list_page * MAX_LIST_TALK_ROWS, last = min_i(m->app_count, first + MAX_LIST_TALK_ROWS);
     for (int i = first; i < last; i++) {
@@ -283,7 +282,7 @@ static void tabs_list(ht_scene_t *s, const max_screen_t *screen, max_hits_t *hit
         ph_text(s, x + 112, cy + 19, 300, &mx_rg_24, GREY, n);
         max_view_add_hit(hits, MAX_HIT_TAB, x, TAB_Y, CARD3_W, TAB_H, tab->id, t);
     }
-    page_dots(s, screen, HT_WIDTH / 2, PDOT_Y, hits);
+    page_dots(s, screen, HT_WIDTH / 2, PDOT_Y);
 }
 
 // A tab's or an app's agents, three cards a page: the pet (its rim when it asks), the name, its status, the mic.
@@ -319,13 +318,15 @@ static uint32_t agents_list(ht_scene_t *s, const max_screen_t *screen, uint32_t 
         max_view_mic(s, x + CARD3_W - 70, AGENT_Y + AGENT_H - 28 - MIC_HEIGHT, C(MIC_INK));
         max_view_add_hit(hits, MAX_HIT_LIST_AGENT, x, AGENT_Y, CARD3_W, AGENT_H, a->id, i);
     }
-    page_dots(s, screen, HT_WIDTH / 2, PDOT_Y, hits);
+    page_dots(s, screen, HT_WIDTH / 2, PDOT_Y);
     return moves ? POD_PH_ANIM_MS : UINT32_MAX;
 }
 
 uint32_t max_view_talk_list(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits)
 {
     uint32_t next = UINT32_MAX;
+    hits->band_x0 = 0;   // the whole glass: pages sideways, and Back by a right swipe on the first
+    hits->band_x1 = HT_WIDTH;
     switch (screen->list) {
     case MAX_LIST_TALK: next = talk_list(s, screen, now_ms, hits); break;
     case MAX_LIST_TABS: tabs_list(s, screen, hits); break;

@@ -1723,11 +1723,13 @@ const max_hit_t *max_view_hit(const max_hits_t *hits, int x, int y)
 
 max_touch_t max_view_touch(const max_hits_t *hits, int x, int y)
 {
-    max_touch_t t = {max_view_hit(hits, x, y), 0, 0, false};
+    max_touch_t t = {max_view_hit(hits, x, y), 0, 0, false, false};
     if (t.hit && t.hit->kind == MAX_HIT_TOAST) return t;
     t.band_x0 = hits->band_x0;
     t.band_x1 = hits->band_x1;
-    t.drag_ok = hits->kind == MAX_SCREEN_CARD && t.hit && t.hit->kind == MAX_HIT_NEED_OPEN;
+    t.drag_ok = (hits->kind == MAX_SCREEN_CARD || hits->kind == MAX_SCREEN_INBOX) && t.hit &&
+                t.hit->kind == MAX_HIT_NEED_OPEN;
+    t.edges = hits->kind == MAX_SCREEN_INBOX || hits->kind == MAX_SCREEN_CALM || hits->kind == MAX_SCREEN_TALK_LIST;
     // A Done recap longer than its box scrolls by a drag on the box.
     if (hits->kind == MAX_SCREEN_AGENT && hits->recap_rows > TEXT_ROWS && x >= TEXT_X && x < TEXT_X + WIDE_W &&
         y >= TEXT_TOP && y < TEXT_TOP + TEXT_ROWS * TEXT_STEP)
