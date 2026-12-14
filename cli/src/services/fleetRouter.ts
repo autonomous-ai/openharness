@@ -347,7 +347,9 @@ export class FleetRouter implements FleetRouting {
    * Fork an agent on its own machine: the same `agent_fork` the window sends. The new agent is noted on
    * that machine at once, so the open that follows lands before any list has named it. The outcome says
    * which machine was asked, and whether anyone was: a refusal before asking (an agent never listed, a
-   * daemon or a fleet that cannot fork) is only an answer.
+   * daemon or a fleet that cannot fork) is only an answer. A remote refusal carries its code alone: the
+   * far end's message can hold a backend's or a provider's words, and those never become the dial's
+   * (#5352). The lane already logs the far end's own code or length as the answer arrives (deviceLink).
    */
   async forkAgent(agentId: string): Promise<ForkOutcome> {
     const machineId = this.machineOf(agentId)
@@ -361,8 +363,8 @@ export class FleetRouter implements FleetRouting {
       if (!this.fleet?.forkAgent) return refused({ ok: false, error: 'UNSUPPORTED_ON_REMOTE' })
       try {
         result = { ok: true, agentId: await this.fleet.forkAgent(machineId, agentId) }
-      } catch (err) {
-        result = { ok: false, error: 'FORK_FAILED', detail: (err as Error).message }
+      } catch {
+        result = { ok: false, error: 'FORK_FAILED' }
       }
     }
     if (result.ok) this.seenOn.set(result.agentId, machineId)
