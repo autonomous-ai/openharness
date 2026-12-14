@@ -165,6 +165,42 @@ void main() {
     expect(payloads['a2']!.single['takeover'], isTrue);
   });
 
+  // A stream that ends forgets who held it (#5327, the phone's #5322): a guest may hold the terminal
+  // by now, and only the open a pick sends can tell. So a pick asks politely; Take control takes.
+  for (final (end, endStream) in <(String, void Function(TerminalSession))>[
+    (
+      'closed',
+      (s) => s.handleFrame('terminal_closed', {
+        'streamId': 's1',
+        'reason': 'agent exited',
+      }),
+    ),
+    (
+      'failed',
+      (s) => s.handleFrame('terminal_error', {
+        'streamId': 's1',
+        'code': 'TERMINAL_NOT_FOUND',
+      }),
+    ),
+    ('lost with its link', (s) => s.transportLost()),
+  ]) {
+    test('picking a pane that watched a guest, its stream $end, does not take '
+        'it', () async {
+      const guest = TerminalClientDescriptor(kind: 'guest', name: 'Dana');
+      final watcher = session('a1', status: TerminalSessionStatus.controlling)
+        ..watching = true
+        ..heldBy = guest
+        ..streamId = 's1';
+      app.adoptSessionForTest(watcher);
+      endStream(watcher);
+      await pumpEventQueue();
+
+      await app.selectAgent('m', 'a1');
+      expect(opens('a1'), ['terminal_open']);
+      expect(payloads['a1']!.last['takeover'], isFalse);
+    });
+  }
+
   testWidgets('keeps an owner pane watching after a guest takes it', (
     tester,
   ) async {
