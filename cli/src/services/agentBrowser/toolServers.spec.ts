@@ -324,8 +324,8 @@ describe('ToolServers', () => {
     expect(eight.every(call => call.value === undefined)).toBe(true)
   })
 
-  it('the window is written while a call runs, answers its size, and is WINDOW_FAILED after 5 s or on an error, killing nothing', async () => {
-    expect(WINDOW_MS).toBe(5_000)
+  it('the window is written while a call runs, answers its size, and is WINDOW_FAILED after 25 s or on an error, killing nothing', async () => {
+    expect(WINDOW_MS).toBe(25_000)
     const { servers, children, spawn } = harness()
     const call = track(servers.call('a1', 'browser_navigate', { url: 'example.com' }, 'normal'))
     const sized = servers.window('a1', 1280, 800)
@@ -359,6 +359,24 @@ describe('ToolServers', () => {
     await reply(child, child.lines[0]!.id, { result: text('example.com · Example') })
     expect(call.value).toEqual({ reply: text('example.com · Example') })
     expect(spawn).toHaveBeenCalledTimes(1)
+  })
+
+  it('a window answered after 5 s, within the tool server\'s 20 s, is its size; its own timeout error is WINDOW_FAILED at once', async () => {
+    const { servers, children } = harness()
+    const slow = track(servers.window('a1', 1100, 700))
+    await settle()
+    const child = children[0]!
+    await vi.advanceTimersByTimeAsync(20_000 - 1)
+    expect(slow.value).toBeUndefined()
+    await reply(child, child.lines[0]!.id, { result: { width: 1100, height: 700 } })
+    expect(slow.value).toEqual({ width: 1100, height: 700 })
+
+    const timedOut = track(servers.window('a1', 1100, 700))
+    await settle()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(timedOut.value).toBeUndefined()
+    await reply(child, child.lines[1]!.id, { error: { code: -32000, message: 'window timed out' } })
+    expect(timedOut.value).toEqual({ error: 'WINDOW_FAILED' })
   })
 
   it('a window with no tool server running starts one, and fails when it cannot start or ends first', async () => {
