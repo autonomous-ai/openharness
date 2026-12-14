@@ -232,6 +232,17 @@ it.each(['\0tool', 'cli\0tool', 'x'.repeat(129)])('holds a malformed original so
   expect(f.registered).not.toHaveBeenCalled()
 })
 
+// The read's value limit is its 1 MiB reply cap (#5291): the guard skips a larger value instead of loading it.
+it.each(['source', 'created_source'])('holds a %s past the read\'s value limit as an invalid record, as one past 128 bytes', async column => {
+  const f = await fixture()
+  const own = local(8), big = 'x'.repeat(2 << 20)
+  f.store(f.home, [column === 'source' ? [own, big] : [own, 'local', big]])
+  await f.hook(own)
+  await vi.waitFor(() => expect(f.held('the Hermes source record is invalid'), f.logs.join('\n')).toBe(true))
+  expect(f.current().sessionId).toBe('')
+  expect(f.registered).not.toHaveBeenCalled()
+})
+
 it('includes the known custom home and cannot authorize its hook from a different home', async () => {
   const f = await fixture()
   const own = '20261009_120000_aabbcc'

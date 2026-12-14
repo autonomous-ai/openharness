@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { closeSqliteHandles } from '../../lib/sqliteBuiltin.js'
+import { sqliteReadAll } from '../../lib/sqliteRead.js'
 import {
-  HERMES_INTERFACE, HERMES_RECORD_SINCE, HERMES_SANDBOX_HOLD, HERMES_TERMINAL_RECORD, HERMES_TERMINAL_SAID, HERMES_VERSION,
+  HERMES_CREATED_SOURCE_SQL, HERMES_ID_SQL, HERMES_INTERFACE, HERMES_RECORD_SINCE, HERMES_SANDBOX_HOLD, HERMES_SOURCE_SQL,
+  HERMES_TERMINAL_RECORD, HERMES_TERMINAL_SAID, HERMES_VERSION, hermesTextSql,
 } from './contract.js'
 
 describe('Hermes contract', () => {
@@ -28,5 +34,31 @@ describe('Hermes contract', () => {
     expect(HERMES_TERMINAL_SAID.sandbox).toBe('hermes runs in a sandbox · followed from its terminal record')
     expect(HERMES_TERMINAL_SAID.fallback).toBe('hermes keeps no terminal record · its session switches are not followed')
     expect(HERMES_TERMINAL_SAID.ignored('malformed')).toBe('hermes terminal record ignored · malformed')
+  })
+
+  // The pool reads under a value limit (#5291): a guard that loaded the value to measure it would fail the read.
+  it('reads a value past its guard as NULL, under a value limit it never loads', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hermes-guards-'))
+    onTestFinished(() => { closeSqliteHandles(); rmSync(dir, { recursive: true, force: true }) })
+    const path = join(dir, 'state.db')
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as {
+      DatabaseSync: new (path: string) => { exec(sql: string): void; prepare(sql: string): { run(...args: unknown[]): void }; close(): void }
+    }
+    const db = new DatabaseSync(path)
+    db.exec('CREATE TABLE t (id TEXT, source TEXT, created_source TEXT, cwd TEXT)')
+    const insert = db.prepare('INSERT INTO t VALUES (?, ?, ?, ?)')
+    insert.run('a'.repeat(128), 'cli', null, 'c'.repeat(4096))
+    insert.run('b'.repeat(129), 's'.repeat(129), 'd'.repeat(129), 'c'.repeat(4097))
+    // Past one 4 KiB page and the limit, so SQLite keeps it off the row's page and a guard can skip it.
+    const large = 'x'.repeat(16_384)
+    insert.run(large, large, large, large)
+    insert.run('e\0f', 'cli\0tool', 'tui\0x', '/w\0x')
+    db.close()
+    const read = await sqliteReadAll(path, `SELECT ${HERMES_ID_SQL} AS id, ${HERMES_SOURCE_SQL} AS source,`
+      + ` ${HERMES_CREATED_SOURCE_SQL} AS created_source, ${hermesTextSql('cwd', 4096)} AS cwd FROM t ORDER BY rowid`, [], { maxValueBytes: 8192 })
+    const none = { id: null, source: null, created_source: null, cwd: null }
+    expect(read).toEqual({ ok: true, via: 'builtin', rows: [
+      { id: 'a'.repeat(128), source: 'cli', created_source: '', cwd: 'c'.repeat(4096) }, none, none, none,
+    ] })
   })
 })

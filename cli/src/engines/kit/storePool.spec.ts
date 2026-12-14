@@ -404,6 +404,12 @@ it('holds a large value in a column the store declares REAL, which octet_length 
     .rejects.toThrow('a native store query is unavailable')
 })
 
+it('holds a working directory past the scan\'s value limit as invalid discovery evidence, without loading it', async () => {
+  // 40 MiB + 1 byte, past the scan's 40 MiB reply cap: the guard reads it as NULL instead of loading it (#5291).
+  update(store(home), "UPDATE sessions SET cwd = printf('%.*c', 41943041, 'x')")
+  await expect(find()).rejects.toThrow('invalid discovery evidence')
+})
+
 it('holds a sessions schema past 16,384 bytes as unavailable, without loading it', async () => {
   mkdirSync(home, { recursive: true })
   // A CREATE of about 34 KB, past the probe's 20,000-byte value limit: the guard reads it as NULL instead (#5291).
