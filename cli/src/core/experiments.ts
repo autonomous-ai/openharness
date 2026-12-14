@@ -12,7 +12,7 @@ import { readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENT_SETTING_EXPERIMENTS, AGENT_SETTING_NAMES, agentSettingsFromAnswer, ownsAgentSettings, readAgentSettings, saveAgentSettings, type AgentSettings } from '../lib/agentSettings.js'
 import type { AuthSession } from '../lib/authSession.js'
-import { errorKind } from '../lib/log.js'
+import { codeOrLength, errorKind } from '../lib/log.js'
 import type { BackendNotice } from './api.js'
 
 type Experiments = Readonly<Record<string, { state: readonly string[] }>>
@@ -60,7 +60,7 @@ type Answer = { status: number; body: Record<string, unknown> }
 /** What `harness settings` and an older window's Settings ▸ Agents are told while this computer is signed out. */
 export const AGENT_SETTINGS_SIGNED_OUT = 'Sign in to Harness to change this: what agents may do is an experiment of your account (Settings ▸ Experimental).'
 const GRANTABLE: ReadonlySet<string> = new Set(Object.values(AGENT_SETTING_NAMES))
-const ACCOUNT_UNAVAILABLE = 'Harness could not reach your account to change this. Try again in a moment.'
+const ACCOUNT_UNAVAILABLE = 'Harness could not reach your account. Try again in a moment, or sign in again with harness login.'
 
 /**
  * The account's three agent experiments (lib/agentSettings.ts), kept for this computer: the copy in the data folder is
@@ -130,10 +130,16 @@ export function createAgentSettingsSync(deps: {
     return running
   }
 
+  /** The account's message is outside text, so the windows get this daemon's own line and the log only its code (#5366).
+   *  Reads come here too, and so does a 2xx with no account in it, so the line says only that the answer was no. */
   const failed = (answer: Answer): Answer => {
-    const error = answer.body.error as { message?: unknown } | undefined
-    return { status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: typeof error?.message === 'string' && error.message ? error.message : ACCOUNT_UNAVAILABLE } } }
+    const error = answer.body.error
+    log(`[experiments] the account answered no · ${codeOrLength(error && typeof error === 'object' ? (error as { code?: unknown }).code : error)}`)
+    return { status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: ACCOUNT_UNAVAILABLE } } }
   }
+  /** A 2xx is the experiments' data and goes on as it came; any other answer is a failure, the account's refusal or a
+   *  gateway's (a 502, 503 or 504 means the account was never reached). */
+  const passed = (answer: Answer): Answer => answer.status >= 200 && answer.status < 300 ? answer : failed(answer)
 
   return {
     start(): void {
@@ -154,15 +160,16 @@ export function createAgentSettingsSync(deps: {
     },
     /** Reads the account's experiments now; resolves once read (or not). */
     sync: request,
-    /** GET /api/experimental-settings for the windows, through this daemon: the answer is kept too. */
+    /** GET /api/experimental-settings for the windows, through this daemon: the answer is kept too, and a refusal
+     *  says this daemon's own line (`failed`): the windows read any failure alike, by none of its status or words. */
     async experimentalRead(): Promise<Answer> {
       const asked = deps.session()
-      return heard(await deps.backend('GET', EXPERIMENTAL_SETTINGS), asked)
+      return passed(heard(await deps.backend('GET', EXPERIMENTAL_SETTINGS), asked))
     },
     /** PATCH /api/experimental-settings from the windows: the account's answer is kept, so it holds here at once. */
     async experimentalWrite(body: unknown): Promise<Answer> {
       const asked = deps.session()
-      return heard(await deps.backend('PATCH', EXPERIMENTAL_SETTINGS, body), asked)
+      return passed(heard(await deps.backend('PATCH', EXPERIMENTAL_SETTINGS, body), asked))
     },
     /** GET /api/agent-settings: the settings as this computer reads them, and whether it is signed in. */
     async settingsRead(): Promise<Answer> {

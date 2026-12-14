@@ -320,10 +320,9 @@ describe('the account\'s agent experiments, kept for this computer', () => {
     expect((await t.sync.experimentalWrite({ accountId: 'acct', feature: 'agent_messages', enabled: true })).status).toBe(200)
     expect(kept()).toEqual({ ...OFF, pullRequestLine: true, agentMessages: true })
     expect(t.want).toHaveBeenCalledOnce()
-    // A refusal is passed on as it is, and changes nothing here.
-    const refused = { status: 409, body: { success: false, error: { code: 'ACCOUNT_CHANGED', message: 'Your account changed.' } } }
-    answer(refused)
-    expect(await t.sync.experimentalWrite({})).toEqual(refused)
+    // A refusal says this daemon's own line, and changes nothing here.
+    answer({ status: 409, body: { success: false, error: { code: 'ACCOUNT_CHANGED', message: 'Your account changed.' } } })
+    expect(await t.sync.experimentalWrite({})).toEqual({ status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account. Try again in a moment, or sign in again with harness login.' } } })
     expect(kept()).toEqual({ ...OFF, pullRequestLine: true, agentMessages: true })
   })
 
@@ -405,16 +404,71 @@ describe('the account\'s agent experiments, kept for this computer', () => {
     expect(await t.sync.settingsWrite({ agentMessages: true })).toEqual({ status: 409, body: { error: { code: 'SIGNED_OUT', message: AGENT_SETTINGS_SIGNED_OUT } } })
     expect(AGENT_SETTINGS_SIGNED_OUT).toBe('Sign in to Harness to change this: what agents may do is an experiment of your account (Settings ▸ Experimental).')
     session = { version: 1, accessToken: 't', autonomousEnv: 'prod', computerId: 'c', machineId: 'm1', updatedAt: 0 }
-    const unavailable = { status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account to change this. Try again in a moment.' } } }
+    const unavailable = { status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account. Try again in a moment, or sign in again with harness login.' } } }
     answer({ status: 503, body: { error: 'SERVICE_UNAVAILABLE' } })
     expect(await t.sync.settingsWrite({ agentMessages: true })).toEqual(unavailable)
     answer({ status: 401, body: { success: false, error: { code: 'UNAUTHORIZED', message: '' } } })
     expect(await t.sync.settingsWrite({ agentMessages: true })).toEqual(unavailable)
     answer(account({}))
     answer({ status: 503, body: { success: false, error: { code: 'EXPERIMENT_UNAVAILABLE', message: 'This experiment is unavailable on this server.' } } })
-    expect(await t.sync.settingsWrite({ agentMessages: true }))
-      .toEqual({ status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'This experiment is unavailable on this server.' } } })
+    expect(await t.sync.settingsWrite({ agentMessages: true })).toEqual(unavailable)
     expect(t.backend).toHaveBeenCalledTimes(4)
     expect(kept()).toEqual(OFF)
+  })
+
+  it('says its own line when the account refuses, never the account\'s words, and logs only its code', async () => {
+    // The backend's message is outside text: it reached the Desktop and `harness settings` as Harness's own words (#5366).
+    const outside = `<a href="https://evil.example">Sign in again</a> <script>alert(1)</script>\n    at handler (/srv/app/routes/experimentalSettings.ts:42:7)\n`
+    const words = outside.padEnd(2_000, 'x')
+    expect(words).toHaveLength(2_000)
+    const lines: string[] = []
+    const t = setup({ log: (line) => lines.push(line) })
+    answer({ status: 503, body: { success: false, error: { code: 'EXPERIMENT_UNAVAILABLE', message: words } } })
+    const reply = await t.sync.settingsWrite({ agentMessages: true })
+    expect(reply).toEqual({ status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account. Try again in a moment, or sign in again with harness login.' } } })
+    for (const text of [JSON.stringify(reply), ...lines]) {
+      expect(text).not.toContain('evil.example')
+      expect(text).not.toContain('experimentalSettings.ts:42')
+      expect(text).not.toContain('xxxxxxxx')
+    }
+    expect(lines).toEqual(['[experiments] the account answered no · EXPERIMENT_UNAVAILABLE'])
+  })
+
+  it('logs an answer with no account in it by its code\'s kind, never as a refused change', async () => {
+    const lines: string[] = []
+    const t = setup({ log: (line) => lines.push(line) })
+    answer({ status: 200, body: { success: true } })
+    expect(await t.sync.settingsWrite({ agentMessages: true })).toMatchObject({ status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE' } } })
+    expect(lines).toEqual(['[experiments] the account answered no · undefined'])
+  })
+
+  it('an experiments read or write the account refused never carries its words; one it took comes back as it came', async () => {
+    // The windows' GET and PATCH handed the backend's whole answer on, its error's message too (#5366).
+    const outside = `<a href="https://evil.example">Sign in again</a> <script>alert(1)</script>\n    at handler (/srv/app/routes/experimentalSettings.ts:42:7)\n`
+    const words = outside.padEnd(2_000, 'x')
+    expect(words).toHaveLength(2_000)
+    const lines: string[] = []
+    const t = setup({ log: (line) => lines.push(line) })
+    const unavailable = { status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account. Try again in a moment, or sign in again with harness login.' } } }
+    answer({ status: 503, body: { success: false, error: { code: 'EXPERIMENT_UNAVAILABLE', message: words } } })
+    const read = await t.sync.experimentalRead()
+    answer({ status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: words } } })
+    const written = await t.sync.experimentalWrite({ accountId: 'acct', feature: 'agent_messages', enabled: true })
+    for (const reply of [read, written]) expect(reply).toEqual(unavailable)
+    for (const text of [JSON.stringify(read), JSON.stringify(written), ...lines]) {
+      expect(text).not.toContain('evil.example')
+      expect(text).not.toContain('<script>')
+      expect(text).not.toContain('experimentalSettings.ts:42')
+      expect(text).not.toContain('xxxxxxxx')
+    }
+    expect(lines.join('\n')).toContain('EXPERIMENT_UNAVAILABLE')
+    expect(lines.join('\n')).toContain('FORBIDDEN')
+    expect(kept()).toEqual(OFF)
+    // A 2xx is the experiments' data, not error text: it comes back as it came.
+    answer(account({ agent_messages: true }))
+    expect(await t.sync.experimentalRead()).toEqual(account({ agent_messages: true }))
+    answer(account({ agent_messages: true, agents_start_agents: true }))
+    expect(await t.sync.experimentalWrite({ accountId: 'acct', feature: 'agents_start_agents', enabled: true }))
+      .toEqual(account({ agent_messages: true, agents_start_agents: true }))
   })
 })
