@@ -116,8 +116,6 @@ const SENT_KEPT = 32
 const SENT_RECENT_MS = 60_000
 /** The frames that carry what the person said or chose: a turn, a stop, an answer. */
 const DELIVERABLE = new Set(['message', 'cancel', 'question_response'])
-/** A result's error in the clear that reaches its caller: a code, never words (#5352). Anything else is REFUSED. */
-const CLEAR_CODE = /^[A-Z_]{1,64}$/
 /** The error a request gets when its machine's session goes before the answer came: never asked again. */
 export const SESSION_GONE = 'E2EE_SESSION_GONE'
 
@@ -1224,8 +1222,9 @@ export class DeviceLink {
       if (typeof payload.error === 'string') {
         this.opts.log(`device: ${type} error=${codeOrLength(payload.error)}`)
         // In the clear, the hub may have written an exception's text here (backend deviceWs.ts errMsg): only a code
-        // reaches the caller. Only a frame the gateway opened is a machine's own reply, kept as it came (#5352).
-        waiter.reject(new Error(sealed || CLEAR_CODE.test(payload.error) ? payload.error : 'REFUSED'))
+        // reaches the caller, a code by the log's one rule (codeOrLength). Only a frame the gateway opened is a
+        // machine's own reply, kept as it came (#5352).
+        waiter.reject(new Error(sealed || codeOrLength(payload.error) === payload.error ? payload.error : 'REFUSED'))
         return
       }
       waiter.resolve(payload)
