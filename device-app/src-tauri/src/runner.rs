@@ -30,7 +30,7 @@ pub struct Doors {
     pub login_item: Arc<dyn LoginItem>,
     pub state: Arc<dyn StateFile>,
     pub log: Arc<dyn Log>,
-    /// What opens a page, the logs' zip and the desktop app (`open::system`).
+    /// What opens a page and the logs' zip (`open::system`).
     pub open: Arc<dyn Opener>,
     /// Which app is in front (`front::system`), started once with the runner.
     pub front: Arc<dyn FrontSource>,
@@ -283,7 +283,6 @@ impl Runner {
                 }
             }
             Effect::OpenUrl(url) => shared.open(|open| open.url(&url), "browser"),
-            Effect::OpenDesktop => shared.open(|open| open.desktop(), "desktop app"),
             // On the caller's thread: one ServiceManagement call, once at start.
             Effect::RegisterLoginItem => {
                 let registered = shared.doors.login_item.register();
@@ -656,7 +655,7 @@ mod tests {
         /// The lines each shell run behind the Install screen hands its sink.
         prints: Mutex<Vec<String>>,
         ran: Mutex<Vec<String>>,
-        /// `url <u>`, `reveal <zip>` or `desktop`.
+        /// `url <u>` or `reveal <zip>`.
         opened: Mutex<Vec<String>>,
         saved: Mutex<Vec<Saved>>,
         /// How many times the login item was refreshed, and whether a refresh changes it.
@@ -682,10 +681,6 @@ mod tests {
 
         fn reveal(&self, zip: &Path) -> io::Result<()> {
             self.open(format!("reveal {}", zip.display()))
-        }
-
-        fn desktop(&self) -> io::Result<()> {
-            self.open("desktop".into())
         }
     }
 
@@ -1153,7 +1148,7 @@ mod tests {
         assert_eq!(w.answer(Effect::RegisterLoginItem), Event::LoginItem(false));
         let url = Effect::OpenUrl("https://id.example/a".into());
         let reveal = Effect::Reveal(PathBuf::from("/tmp/harness-logs-20261118-1030.zip"));
-        for effect in [Effect::Save(Saved::default()), url, Effect::OpenDesktop, reveal] {
+        for effect in [Effect::Save(Saved::default()), url, reveal] {
             assert_eq!(w.runner.run(effect), None);
         }
         assert_eq!(
@@ -1162,7 +1157,6 @@ mod tests {
                 "login item: Login item not set (error 1).",
                 "state: could not save: disk full",
                 "browser: could not open: no browser",
-                "desktop app: could not open: no browser",
                 "logs: could not open: no browser",
             ]
         );
@@ -1254,10 +1248,8 @@ mod tests {
     #[test]
     fn what_opens_is_fixed() {
         let w = world();
-        for effect in [Effect::OpenDesktop, Effect::OpenUrl("https://id.example/a?state=S".into())] {
-            assert_eq!(w.runner.run(effect), None);
-        }
-        assert_eq!(*w.doubles.opened.lock().unwrap(), ["desktop", "url https://id.example/a?state=S"]);
+        assert_eq!(w.runner.run(Effect::OpenUrl("https://id.example/a?state=S".into())), None);
+        assert_eq!(*w.doubles.opened.lock().unwrap(), ["url https://id.example/a?state=S"]);
     }
 
     #[test]
@@ -1317,7 +1309,6 @@ mod tests {
             Effect::SetVoice(VoiceLang::Vi),
             Effect::SetScreen(ScreenMode::Pets),
             Effect::OpenUrl("https://id.example/a".into()),
-            Effect::OpenDesktop,
             Effect::RegisterLoginItem,
             Effect::Save(Saved::default()),
             Effect::Log("menu: Quit".into()),
@@ -2100,7 +2091,7 @@ mod tests {
         w.fake.script("hardware watch --json", &[r#"{"attached":true,"fw":"0.0.95"}"#, "@stdin"]);
         w.fake.script("auth status --json", &[r#"{"loggedIn":true}"#]);
         w.fake.script("--version", &["0.6.58"]);
-        let (mut app, mut effects) = App::new(Saved::default(), w.runner.find_cli(), false, B, false);
+        let (mut app, mut effects) = App::new(Saved::default(), w.runner.find_cli(), B, false);
         let connected = MenuItem::Text("Device ready".into());
         let (mut dial, mut auth, mut version) = (false, false, false);
         loop {

@@ -217,7 +217,6 @@ pub enum MenuAction {
     Voice(VoiceLang),
     Screen(ScreenMode),
     Update,
-    OpenHarness,
     About,
     Quit,
     ExportLogs,
@@ -260,7 +259,6 @@ pub struct AppState {
     pub daemon: Daemon,
     pub dial: Option<DialStatus>,
     pub signed_in: Option<bool>,
-    pub desktop_installed: bool,
     pub saved: Saved,
     pub app_update: AppUpdate,
     /// What `harness --version` printed, for the About panel.
@@ -282,7 +280,7 @@ pub enum LoginEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Tick { now: u64, desktop_running: bool },
-    MenuOpened { now: u64, desktop_installed: bool },
+    MenuOpened { now: u64 },
     Cli(bool),
     WatchLine(DialStatus),
     WatchExit(Option<i32>),
@@ -323,7 +321,6 @@ pub enum Effect {
     SetVoice(VoiceLang),
     SetScreen(ScreenMode),
     OpenUrl(String),
-    OpenDesktop,
     RegisterLoginItem,
     Save(Saved),
     Log(String),
