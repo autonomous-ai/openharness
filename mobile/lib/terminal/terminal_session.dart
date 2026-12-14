@@ -2299,8 +2299,14 @@ class TerminalSession extends ChangeNotifier {
   ///   skipping the resync tries and the open's patience that only a live socket could answer.
   /// - **The socket still hears the machine** (another agent's output, its sync frames, a reply):
   ///   only this stream is gone, and the daemon can repair it — the resync, then a reopen.
+  ///
+  /// ⚠️ **Every stream this session holds beats, a watched one too.** The beat is the stream's lease:
+  /// the daemon closes a stream that sends none for 30 s, a watcher's included (`expireLeases`), and a
+  /// watched terminal went half a minute after it opened (#5317). Only the quiet check below is for a
+  /// stream that takes input; a watcher's stream that is gone is reported by `reportMissing` and opened
+  /// again.
   Future<void> _sendHeartbeat() async {
-    if (!acceptsInput) return;
+    if (status != TerminalSessionStatus.controlling || streamId == null) return;
     final generation = _generation;
     final sent = await send('terminal_alive', {
       'streamId': streamId,
