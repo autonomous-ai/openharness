@@ -446,9 +446,10 @@ it('holds a working directory past its guard as invalid discovery evidence, and 
   expect(control.queries).toEqual([])
 })
 
-it('holds a sessions schema past 16,384 bytes as unavailable, without loading it', async () => {
+withValueLimit('holds a sessions schema past 16,384 bytes as unavailable, without loading it (needs node:sqlite limits, Node 24)', async () => {
   mkdirSync(home, { recursive: true })
   // A CREATE of about 34 KB, past the probe's 20,000-byte value limit: the guard reads it as NULL instead (#5291).
+  // Without a value limit nothing refuses a guard that loads it, and the store is held all the same (#5328).
   update(join(home, 'state.db'), `CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, cwd TEXT, started_at REAL, ${
     Array.from({ length: 1000 }, (_, n) => `column_with_a_long_name_${n} TEXT`).join(', ')})`)
   await expect(find()).rejects.toThrow('the native session table schema is unavailable')
