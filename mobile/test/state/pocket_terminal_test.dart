@@ -293,6 +293,45 @@ void main() {
 
       await expectOnePoliteOpen(session);
     });
+
+    // Answered, the open is spent: the stream drives the terminal before its first screen lands.
+    test('picked between its answer and its first screen', () async {
+      final selecting = app.selectAgent('m', 'a');
+      final session = app.paneOfAgent('m', 'a')!.session!;
+      session.reportViewport(80, 24);
+      await selecting;
+      await pumpEventQueue();
+      await answer(session);
+      expect(session.status, TerminalSessionStatus.opening);
+      await app.selectAgent('m', 'a');
+      await pumpEventQueue();
+      await goLive(session);
+      conn.frames.clear();
+
+      session.transportLost();
+      await agentSynced('a');
+      await pumpEventQueue();
+
+      await expectOnePoliteOpen(session);
+    });
+
+    // A tap on a dead terminal whose machine is away sends no open, so it claims nothing for the
+    // reopen when the machine comes back.
+    test('tapped while its machine is away', () async {
+      final session = await opened();
+      session.transportLost();
+      app.stateOf('m')!.nodeOnline = false;
+      await app.selectAgent('m', 'a');
+      await pumpEventQueue();
+      expect(session.status, TerminalSessionStatus.error);
+      conn.frames.clear();
+
+      app.stateOf('m')!.nodeOnline = true;
+      await agentSynced('a');
+      await pumpEventQueue();
+
+      await expectOnePoliteOpen(session);
+    });
   });
 
   // An older CLI can only open a terminal by taking it, so nothing reopens one its lease closed
