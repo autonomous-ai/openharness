@@ -13,7 +13,7 @@ each read's reply cap; every other read runs at SQLite's default. (2) Every colu
 set by memory (bench case (d)); WAL and journal bytes keep a 64 MiB cap of their own. (4) A walk budget bounds the
 repair scan's time: before it runs, the pool sums the stored bytes of the rows it would read (header-only
 `octet_length`), across the pool's stores, and refuses past 64 MiB; point reads have none. (3) and (4) are Leader02's
-option A after T6's measurement (spec, "Change after the measurement"). T1-T6 are landed; their text below is history
+option A after T6's measurement (spec, "Change after the measurement"). T1-T9 are landed; their text below is history
 and may name the provisional 1 GiB and the old ceiling rule.
 
 **Tech Stack:** TypeScript, Node 24.22.2 `node:sqlite` (SQLite 3.53.4), vitest, tsx for the bench.
@@ -431,6 +431,8 @@ a, b, c, d.
 
 ### Task T7: Walk budget for the repair scan
 
+**Status: landed** (3db9200f44 red, fb75c37ae1 green).
+
 Short name: `walk budget` · Effort: `xhigh` (SQL built from a store's own column names and types; the core's read path;
 hostile stores) · Depends on: none open (T1-T4 landed)
 
@@ -520,6 +522,8 @@ Expected: FAIL in the three marked red: the over-budget `find()` resolves (a bin
 
 ### Task T8: Set the pool's ceiling to 512 MiB
 
+**Status: landed** (159f327d06 red, 26020d99e7 green).
+
 Short name: `ceiling 512` · Effort: `medium` · Depends on: T7 (the same two files; its comment names `MAX_SCAN_BYTES`)
 
 **Files:**
@@ -537,6 +541,8 @@ Short name: `ceiling 512` · Effort: `medium` · Depends on: T7 (the same two fi
 ---
 
 ### Task T9: Bench: case (a)'s margin, and case `e`, the walk at the budget
+
+**Status: landed** (c3dfb44acd).
 
 Short name: `bench budget case` · Effort: `high` (fixture arithmetic the PR's numbers rest on) · Depends on: none (it
 imports nothing new; T10 needs T7 and T8 to measure)
