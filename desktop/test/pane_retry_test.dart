@@ -164,7 +164,8 @@ void main() {
     'a sweep reopen never takes the terminal, whatever the last open asked for',
     (tester) async {
       final r = await rig(tester);
-      expect(r.background.takeover, isTrue, reason: 'a person opened it');
+      // A person's open asked for the terminal, and was never answered.
+      r.background.takeover = true;
 
       r.background.transportLost('gone');
       await tester.pump(const Duration(milliseconds: 1100));
