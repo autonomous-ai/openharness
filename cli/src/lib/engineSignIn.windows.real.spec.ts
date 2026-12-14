@@ -1,0 +1,102 @@
+/**
+ * Codex signed in from the phone on real Windows: its login starts from npm's own `.cmd` shim as a launch of it does, its
+ * script under node, and its page reaches the phone (#5390). engineSignIn.windows.spec.ts has what each install starts, on
+ * any OS; engineSignIn.real.spec.ts has real logins on macOS and Linux. The engine is a fake, a Node script behind npm's
+ * shim in a throwaway home: the real one is never run. Windows only; it runs on Windows CI (scripts/ci-plan.py
+ * WINDOWS_SPECS).
+ *   cd cli && npx vitest run src/lib/engineSignIn.windows.real.spec.ts
+ */
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { removeRoot } from '../testing/removeRoot.js'
+import { EngineSignIns, loopbackRedirectOf, startEngineLogin, type EngineLogin } from './engineSignIn.js'
+
+// A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
+vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
+
+/** What npm's shim runs, beside it. */
+const SCRIPT = 'node_modules\\@openai\\codex\\bin\\codex.js'
+/** The node the shim's script runs under: the one on the search path. */
+const NODE = join(dirname(process.execPath), 'node.exe')
+
+/** Codex rust-v0.177.4's `codex login`: it prints its page on stderr (codex-rs/cli/src/login.rs:124-126). It notes its page
+ *  and the callback it was given, in files named by its pid, and ends with 0 once its own `go` is there, by itself after
+ *  60 s. */
+const FAKE = String.raw`
+const { appendFileSync, existsSync } = require('node:fs')
+const { createServer } = require('node:http')
+const { join } = require('node:path')
+const at = (name) => join(DIR, process.pid + '.' + name)
+setTimeout(() => process.exit(1), 60000)
+const server = createServer((request, response) => {
+  appendFileSync(at('callback'), request.url + '\n')
+  response.end()
+})
+server.listen(0, '127.0.0.1', () => {
+  const port = server.address().port
+  const page = 'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_X&redirect_uri='
+    + encodeURIComponent('http://localhost:' + port + '/auth/callback') + '&state=' + process.pid + '&originator=codex_cli_rs'
+  appendFileSync(at('printed'), page)
+  process.stderr.write('Starting local login server on http://localhost:' + port + '.\nIf your browser did not open, navigate to this URL to '
+    + 'authenticate:\n\n' + page + '\n\nOn a remote or headless machine? Use \x60codex login --device-auth\x60 instead.\n')
+  setInterval(() => { if (existsSync(at('go'))) process.exit(0) }, 20)
+})
+`
+
+describe.runIf(process.platform === 'win32')('Codex signed in on real Windows', { timeout: 60_000 }, () => {
+  let dir = ''
+  let logins: EngineLogin[] = []
+  const at = (...names: string[]): string => join(dir, ...names)
+  const noted = (pid: number, name: string): string | null => {
+    try { return readFileSync(at(`${pid}.${name}`), 'utf8') } catch { return null }
+  }
+  const soon = <T>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { timeout: 20_000, interval: 20 })
+  const running = ({ child }: EngineLogin): boolean => child.exitCode === null && child.signalCode === null
+
+  beforeEach(() => {
+    dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'engine-sign-in-windows-')))
+    // The home, where Harness installs Codex with npm (lib/engineInstall.ts): its sh script, which nothing on Windows runs,
+    // its `.cmd` shim, and the script the shim runs.
+    for (const name of ['HOME', 'USERPROFILE']) vi.stubEnv(name, dir)
+    mkdirSync(dirname(at('.local', SCRIPT)), { recursive: true })
+    writeFileSync(at('.local', 'codex'), '#!/bin/sh\nexit 9\n')
+    writeFileSync(at('.local', 'codex.cmd'), readFileSync(join(import.meta.dirname, 'windows', 'fixtures', 'npm-codex.cmd'), 'utf8'))
+    writeFileSync(at('.local', SCRIPT), FAKE.replace('DIR', () => JSON.stringify(dir)))
+    // Node's folder and System32 the search path, however its name is spelled.
+    const path = [dirname(process.execPath), join(process.env.SystemRoot ?? '', 'System32')].join(';')
+    for (const name of Object.keys(process.env)) if (name.toLowerCase() === 'path') vi.stubEnv(name, path)
+    logins = []
+  })
+  afterEach(async () => {
+    vi.unstubAllEnvs()
+    // By the handle of each, which ends none that has ended.
+    for (const { child } of logins.filter(running)) child.kill()
+    await soon(() => expect(logins.filter(running)).toEqual([]))
+    await removeRoot(dir)
+  }, 30_000)
+
+  it("starts its login from npm's shim, its script under node, and gives the page it printed", async () => {
+    const signIns = new EngineSignIns((engine) => {
+      const login = startEngineLogin(engine)
+      logins.push(login)
+      return login
+    }, undefined, undefined, () => {}, () => {})
+    const ask = (sent: Record<string, unknown> = {}) => signIns.read({ operationId: 'op1', engine: 'codex', ...sent })
+    const answer = await soon(async () => {
+      const answer = await ask()
+      expect(answer).toMatchObject({ state: 'page' })
+      return answer
+    })
+    const { child } = logins[0]!
+    expect([child.spawnfile.toLowerCase(), ...child.spawnargs.slice(1)]).toEqual([NODE.toLowerCase(), at('.local', SCRIPT), 'login'])
+    expect(answer).toEqual({ ok: true, state: 'page', url: noted(child.pid!, 'printed'), codeUrl: null })
+    const redirect = loopbackRedirectOf(String(answer.url))!
+    expect(await ask({ callback: `${redirect.href}?code=c` })).toEqual({ ok: true, state: 'checking' })
+    expect(noted(child.pid!, 'callback')).toBe('/auth/callback?code=c\n')
+    writeFileSync(at(`${child.pid}.go`), '')
+    await soon(async () => expect(await ask()).toEqual({ ok: true, state: 'done' }))
+    expect(logins).toHaveLength(1)
+  })
+})

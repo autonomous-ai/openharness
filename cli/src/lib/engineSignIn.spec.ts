@@ -553,6 +553,27 @@ describe('Claude Code signed in from Chat UI', () => {
     expect(await signIns.read({ operationId: 'op1', engine: 'codex' }))
       .toEqual({ error: 'ENGINE_UNAVAILABLE', detail: 'Codex is not installed on this computer.' })
   })
+
+  // On Windows a login can be refused before it starts: as lib/windows/launch.ts refuses a batch file (its
+  // WindowsBatchLaunchRefused, stood for here by its name), or as `spawn` refuses one at once (EINVAL). Their words name
+  // the program in the person's profile: the phone gets a fixed line, and the log the error's kind alone (#5390).
+  it.each([
+    ['by Windows', 'WindowsBatchLaunchRefused', () => Object.assign(new Error('Harness cannot start codex on Windows with these '
+      + 'arguments: C:\\Users\\person\\.local\\codex.cmd is a batch file'), { name: 'WindowsBatchLaunchRefused' })],
+    ['by spawn', 'EINVAL', () => Object.assign(new Error('spawn C:\\Users\\person\\.local\\codex.cmd EINVAL'), { code: 'EINVAL' })],
+  ])('says in a fixed line that the engine cannot start here, its login refused %s', async (_, kind, refusal) => {
+    logged.length = 0
+    const answers = []
+    for (const engine of ['claude', 'codex']) {
+      answers.push(await signInsOf(() => { throw refusal() }).read({ operationId: 'op1', engine }))
+    }
+    expect(answers).toEqual([
+      { error: 'ENGINE_LAUNCH_REFUSED', detail: 'Harness can\'t start Claude Code on this computer.' },
+      { error: 'ENGINE_LAUNCH_REFUSED', detail: 'Harness can\'t start Codex on this computer.' },
+    ])
+    expect(logged).toEqual([`[engine-sign-in] claude · not started · ${kind}`, `[engine-sign-in] codex · not started · ${kind}`])
+    expect(JSON.stringify([answers, logged])).not.toMatch(/person|codex\.cmd|batch/)
+  })
 })
 
 // engineSignIn.real.spec.ts has what becomes of the processes.
