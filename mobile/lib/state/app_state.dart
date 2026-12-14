@@ -9823,16 +9823,27 @@ class AppNotifier extends ChangeNotifier {
         // cannot outlive the arrival that made it and come back as a reconnect hours later. Coming
         // back to the agent raises it again, because that is another arrival. A holder already
         // known, and no guest, is taken at once: there is nothing for a polite open to learn.
+        //
+        // ⚠️ **A stream this page already drives arms nothing.** The terminal is this phone's and
+        // no open follows below, so the claim would wait for the next open nobody asked for — a
+        // reopen after a dropped socket or a lost stream — and take the terminal off whoever held
+        // it by then, with nobody at the phone.
+        final drives =
+            !terminal.watching &&
+            (terminal.status == TerminalSessionStatus.controlling ||
+                terminal.status == TerminalSessionStatus.resyncing);
         final heldElsewhere =
             terminal.watching ||
             terminal.status == TerminalSessionStatus.takenOver;
-        _armOpen(
-          terminal,
-          machineId,
-          intent == AttachIntent.person && heldElsewhere
-              ? AttachIntent.takeControl
-              : intent,
-        );
+        if (!drives) {
+          _armOpen(
+            terminal,
+            machineId,
+            intent == AttachIntent.person && heldElsewhere
+                ? AttachIntent.takeControl
+                : intent,
+          );
+        }
       }
       if (terminal == null) {
         // The pane wanted this agent before `_attachSession` could actually attach it (the agent's

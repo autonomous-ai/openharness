@@ -226,7 +226,7 @@ void main() {
     expect(session.status, TerminalSessionStatus.closed);
   });
 
-  // Picking the agent again arms an arrival on a live stream, and sends no open to answer it.
+  // Picking the agent again on a live stream sends no open, so it arms nothing a later one spends.
   test('the reopen after a lease close takes nothing from a desktop', () async {
     final session = await opened();
     await app.selectAgent('m', 'a');

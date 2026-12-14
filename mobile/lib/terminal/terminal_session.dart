@@ -275,11 +275,10 @@ class TerminalSession extends ChangeNotifier {
   /// and takes over regardless. The caller checks — `MachineState.terminalNoTakeoverAvailable`.
   bool get takeover => _takeover;
 
-  /// ⚠️ **Setting the claim drops a pending arrival ([armArrival]).** An arrival on a live pane
-  /// sends no open, so nothing answers it and its flag stays up. The next write decides the claim
-  /// instead: a machine coming back lowers it (`AttachIntent.automatic`), as does the reopen after
-  /// this phone's own takeover, and a stale arrival then took a desktop's terminal off the polite
-  /// open they meant.
+  /// ⚠️ **Setting the claim drops a pending arrival ([armArrival]).** The latest write decides what
+  /// the next open claims: a machine coming back lowers it (`AttachIntent.automatic`), as does the
+  /// reopen after this phone's own takeover, and an arrival kept under them took a desktop's
+  /// terminal off the polite open they meant.
   set takeover(bool value) {
     _takeover = value;
     _arrival = false;
@@ -299,6 +298,10 @@ class TerminalSession extends ChangeNotifier {
   /// session takes the terminal once that open is answered, unless a guest of a write-shared
   /// harness holds it (#5035). A guest is only ever taken from by the owner's own Take control,
   /// never by the owner's phone coming to the page.
+  ///
+  /// ⚠️ **Armed only where an open answers it**, one in flight or one about to go. Armed on a stream
+  /// this session already drives, it waited for the next open nobody asked for, a recovery, and took
+  /// the terminal then: `AppNotifier.selectAgent` arms nothing there.
   ///
   /// ⚠️ **Polite first, then a takeover: one more round trip, only when another app holds it.**
   /// The phone cannot know the holder before it asks, and it never asks Share's process
@@ -1064,10 +1067,6 @@ class TerminalSession extends ChangeNotifier {
             : payload['reason']?.toString();
         streamId = null;
         linkMode = null;
-        // An arrival armed on a live stream ([armArrival]) waits for an open's answer, and none was
-        // sent: with the stream gone it is stale. Kept, the next open nobody asked for (the reopen
-        // after a lease close) took the terminal off whoever held it by then.
-        if (!takenOver) _arrival = false;
         _abortActiveUpload();
         notifyListeners();
         if (takenOver && takenOverBy?.kind == 'guest') {
