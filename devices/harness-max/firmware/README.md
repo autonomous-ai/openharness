@@ -86,7 +86,7 @@ image scripts serve the Max with `--board max`.
   box), Apps, Talk, the card, the toast and the bell, and where each tap zone was drawn.
 - `main/app/max_gesture.c`: one finger to a tap, a swipe or a drag.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
-- `main/app/max_app_icons.c`, `max_fonts.h`: the 104, 72, 44, 28 and 56 px app icons (committed), Harness's own among
+- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px, 72 px and 44 px app icons (committed), Harness's own among
   them at every size (#5353), with v5's `>_` tile
   for the daemon's `terminal` at all three sizes, drawn by the Pro's `scripts/gen_app_icons.py --max` in Inter Bold, and
   the Max's faces (baked at build).

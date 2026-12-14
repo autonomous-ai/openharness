@@ -84,9 +84,7 @@ MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # 
              ('mx_sb_34', 'Inter-SemiBold.ttf', 34, '', CONSOLE_EXTRA),
              ('mx_sb_32', 'Inter-SemiBold.ttf', 32, '', CONSOLE_EXTRA + A3),  # the hint row (the daemon's words)
              ('mx_sb_28', 'Inter-SemiBold.ttf', 28, '', CONSOLE_EXTRA),       # the next agent's name
-             # the toast's chip; the Inbox mode's list labels and its Needs you tab
-             ('mx_sb_26', 'Inter-SemiBold.ttf', 26, '', CONSOLE_EXTRA),
-             ('mx_rg_24', 'Inter-Regular.ttf', 24, '', CONSOLE_EXTRA),        # the Inbox mode's lists' second lines
+             ('mx_sb_26', 'Inter-SemiBold.ttf', 26, 'Needs you', CONSOLE_EXTRA),          # the toast's chip
              ('mx_bd_28', 'Inter-Bold.ttf', 28, '0123456789', CONSOLE_EXTRA)]             # the bell's count
 # The Harness Eye's faces: the big line; "Sent to …" and "Too dark"; the second line and the Verdict; the asker line,
 # the small line and the pill. Baked from --font, so the Eye's text is the Pro's.

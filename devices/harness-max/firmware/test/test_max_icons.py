@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Max's 104, 44, 72, 28 and 56 px app icons, baked by the Pro's scripts/gen_app_icons.py --max into
+"""The Max's 104 px, 44 px and 72 px app icons, baked by the Pro's scripts/gen_app_icons.py --max into
 main/app/max_app_icons.{c,h}, Harness's own at every size, with the `>_` tile it draws for the daemon's `terminal`.
 
 The Pro's own icons and their --check stay in the Pro's test/test_app_icons.py."""
@@ -34,20 +34,11 @@ class MaxIconTests(unittest.TestCase):
         self.assertIn("max_app_icon_44(", (APP / "max_app_icons.h").read_text())
         self.assertIn("m_orca_44_px[1936]", (APP / "max_app_icons.c").read_text())
 
-    def test_committed_files_hold_the_28_px_set(self):
-        self.assertIn("max_app_icon_28(", (APP / "max_app_icons.h").read_text())
-        self.assertIn("m_orca_28_px[784]", (APP / "max_app_icons.c").read_text())
-
-    def test_committed_files_hold_the_56_px_set(self):
-        c = (APP / "max_app_icons.c").read_text()
-        self.assertIn("max_app_icon_56(", (APP / "max_app_icons.h").read_text())
-        self.assertIn("m_orca_56_px[3136]", c)
-
     def test_committed_files_hold_harness_at_every_size(self):
         # Pets draws Harness's real icon wherever it draws the app (#5353): the app column and Apps card (104), Back
-        # (72), the card (44); the Inbox mode its page header (28) and Apps rows (56).
+        # (72), the card (44).
         c = (APP / "max_app_icons.c").read_text()
-        for n in (104, 44, 72, 28, 56):
+        for n in (104, 44, 72):
             self.assertIn(f"m_harness_{n}_px[{n * n}]", c)
 
     def test_committed_files_hold_the_72_px_set(self):
@@ -82,13 +73,11 @@ class MaxIconTests(unittest.TestCase):
                 '    if (!t72 || t72->size != 72 || !t72->rgb565 || !t72->alpha) { puts("terminal 72"); return 1; }\n'
                 # Harness: its real icon at every size.
                 '    const max_app_icon_t *hs[] = {max_app_icon("harness"), max_app_icon_44("harness"),\n'
-                '        max_app_icon_72("harness"), max_app_icon_28("harness"), max_app_icon_56("harness")};\n'
-                '    const int sizes[] = {104, 44, 72, 28, 56};\n'
-                '    for (int k = 0; k < 5; k++)\n'
+                '        max_app_icon_72("harness")};\n'
+                '    const int sizes[] = {104, 44, 72};\n'
+                '    for (int k = 0; k < 3; k++)\n'
                 '        if (!hs[k] || hs[k]->size != sizes[k] || !hs[k]->rgb565 || !hs[k]->alpha) {\n'
                 '            printf("harness %d\\n", sizes[k]); return 1; }\n'
-                '    const max_app_icon_t *h = max_app_icon_56("orca");\n'
-                '    if (!h || h->size != 56 || !h->rgb565 || !h->alpha) { puts("orca 56"); return 1; }\n'
                 # Rex's own app icon (#5345) at the Max's sizes.
                 '    const max_app_icon_t *r = max_app_icon("rex");\n'
                 '    if (!r || r->size != 104 || !max_app_icon_44("rex") || !max_app_icon_72("rex")) { puts("rex"); return 1; }\n'
