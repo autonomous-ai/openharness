@@ -9957,10 +9957,10 @@ class AppNotifier extends ChangeNotifier {
   ///
   /// ⚠️ **The one open that never takes a terminal another app is driving.**
   /// Landing on an agent claims it (see [_attachSession]); this is a guess
-  /// about the next swipe, and a guess must cost the desktop nothing. The
-  /// machine answers only if the terminal is free; otherwise the tile sits as
-  /// `takenOver` until a person actually arrives on it, and arriving is what
-  /// claims it.
+  /// about the next swipe, and a guess must cost the desktop nothing. The open
+  /// is polite: the machine hands over the terminal only if it is free, and
+  /// otherwise answers it read only, so the tile watches until a person
+  /// actually arrives on it, and arriving is what claims it.
   ///
   /// ⚠️ **Nothing is opened at all on an OLDER machine.** A CLI that predates
   /// the key ignores it and takes the terminal over like any other open — so on
