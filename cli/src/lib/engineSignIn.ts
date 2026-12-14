@@ -79,22 +79,22 @@ export function printedSignInPageOf(engine: SignInEngine, output: string): strin
 
 /** Each engine's own sign-in hosts. Claude: Anthropic's; Claude Code 2.1.340, 2.1.341, 2.1.345, 2.1.346 and 2.1.347 print
  *  claude.com's page (`/cai/oauth/authorize`) for a subscription and platform.claude.com's (`/oauth/authorize`) for a
- *  Console account, and no other (each executable's strings, #5411): claude.ai's and console.anthropic.com's are refused.
- *  Codex: OpenAI's, from Codex's own source at rust-v0.177.4, the release Harness installs:
- *  `codex-rs/login/src/server.rs:78` `DEFAULT_ISSUER: &str = "https://auth.openai.com"`, whose page is
+ *  Console account (each executable's strings, #5411); 2.1.6 and older, which Harness still signs in, claude.ai's or
+ *  console.anthropic.com's ([SIGN_IN_PINS]). Codex: OpenAI's, from Codex's own source at rust-v0.177.4, the release
+ *  Harness installs: `codex-rs/login/src/server.rs:78` `DEFAULT_ISSUER: &str = "https://auth.openai.com"`, whose page is
  *  `format!("{issuer}/oauth/authorize")` (:609). That issuer is only a default: a Codex set to another one is refused, as
  *  no host of another issuer is known here (#5385). */
 const SIGN_IN_HOSTS: Record<SignInEngine, ReadonlySet<string>> = {
-  claude: new Set(['claude.com', 'platform.claude.com']),
+  claude: new Set(['claude.com', 'platform.claude.com', 'claude.ai', 'console.anthropic.com']),
   codex: new Set(['auth.openai.com']),
 }
 
 /** Where an engine's page came from: the one its login printed, or the localhost one Claude Code handed BROWSER (Linux). */
 export type SignInPageFrom = 'printed' | 'browser'
 
-/** Where a page returns: exactly [url], or [path] on this machine (`localhost` or `127.0.0.1`) at one of [ports], at any
- *  port when it names none. */
-type SignInReturn = { url: string } | { path: string; ports?: readonly number[] }
+/** Where a page returns: exactly one of [urls], or [path] on this machine (`localhost` or `127.0.0.1`) at one of
+ *  [ports], at any port when it names none. */
+type SignInReturn = { urls: readonly string[] } | { path: string; ports?: readonly number[] }
 interface SignInPin { client: string; returns: Partial<Record<SignInPageFrom, SignInReturn>> }
 
 /** Each engine's own login, which its page must be for: its OAuth `client`, and where each page it gives `returns`, by
@@ -104,7 +104,12 @@ interface SignInPin { client: string; returns: Partial<Record<SignInPageFrom, Si
  *
  *  Claude Code's: from Claude Code 2.1.347 (same in 2.1.340–2.1.347), read as plain text in its executable's string table:
  *  its OAuth `CLIENT_ID`, and its `MANUAL_REDIRECT_URL`, Claude's code page, where the page it prints for a browser
- *  elsewhere returns. The page it hands BROWSER returns to its login on this machine, at a port it picks, on `/callback`
+ *  elsewhere returns: platform.claude.com's. Harness installs the latest Claude Code with no minimum for sign-in, so an
+ *  older one prints its page too: read by string search of each version's npm tarball, nothing run, 1.0.100, 2.0.0,
+ *  2.1.0, 2.1.4 and 2.1.6 print claude.ai's or console.anthropic.com's page for the same client, returning to
+ *  console.anthropic.com's code page; 2.1.7, 2.1.9, 2.1.21, 2.1.47, 2.1.100, 2.1.200, 2.1.287 and 2.1.340–2.1.347 only
+ *  claude.com's or platform.claude.com's, returning to platform.claude.com's, and none carries console.anthropic.com's.
+ *  The page it hands BROWSER returns to its login on this machine, at a port it picks, on `/callback`
  *  (the pages caught on Harness OS, #4645). A Claude Code set to another client or OAuth host (`CLAUDE_CODE_OAUTH_CLIENT_ID`,
  *  `CLAUDE_CODE_CUSTOM_OAUTH_URL`) is refused, as a Codex set to another issuer is.
  *  Codex's: from Codex's source at rust-v0.177.4, the release Harness installs: its client,
@@ -114,7 +119,10 @@ interface SignInPin { client: string; returns: Partial<Record<SignInPageFrom, Si
 export const SIGN_IN_PINS = {
   claude: {
     client: '9d1c250a-e61b-44d9-88ed-5944d1962f5e',
-    returns: { printed: { url: 'https://platform.claude.com/oauth/code/callback' }, browser: { path: '/callback' } },
+    returns: {
+      printed: { urls: ['https://platform.claude.com/oauth/code/callback', 'https://console.anthropic.com/oauth/code/callback'] },
+      browser: { path: '/callback' },
+    },
   },
   codex: { client: 'app_EMoamEEZ73f0CkXaXp7hrann', returns: { printed: { path: '/auth/callback', ports: [1455, 1457] } } },
 } as const satisfies Record<SignInEngine, SignInPin>
@@ -154,7 +162,7 @@ export function signInPage(engine: SignInEngine, page: string, from: SignInPageF
   const pin: SignInPin = SIGN_IN_PINS[engine], returns = pin.returns[from], redirect = once('redirect_uri')
   if (once('client_id') !== pin.client) return { refused: 'client' }
   if (!returns || redirect === null) return { refused: 'redirect' }
-  if ('url' in returns) return redirect === returns.url ? { page: url.href } : { refused: 'redirect' }
+  if ('urls' in returns) return returns.urls.includes(redirect) ? { page: url.href } : { refused: 'redirect' }
   const loopback = loopbackRedirectOf(url.href)
   return loopback && loopback.pathname === returns.path && (!returns.ports || (ports ?? returns.ports).includes(Number(loopback.port)))
     ? { page: url.href } : { refused: 'redirect' }
