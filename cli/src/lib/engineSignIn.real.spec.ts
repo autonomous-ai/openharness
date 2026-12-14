@@ -1,9 +1,12 @@
 /**
- * Two sign-ins of Claude Code at once, on real processes: each with a page, a port and a folder of its own. The real one is
- * never run: a fake is a Node script in a throwaway folder, that folder the whole search path and the home, which notes what
- * it is given and ends by itself. engineSignIn.spec.ts has the rest, on the clock.
+ * Two sign-ins of Claude Code at once, on real processes: each with a page, a port and a folder of its own; and Codex's
+ * printed page, and where BROWSER is set, as on each platform. The real one is never run: a fake is a Node script in a
+ * throwaway folder, that folder the whole search path and the home, which notes what it is given and ends by itself.
+ * engineSignIn.spec.ts has the rest, on the clock.
  */
 import { appendFileSync, chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,10 +14,24 @@ import { writeExecutable } from '../testing/executableFixture.js'
 import { alive } from '../testing/spawnedRuns.js'
 import { tiedScene } from '../testing/tiedStandIn.js'
 import { resolveBinaryOnPath } from './binaryOnPath.js'
-import { engineExecutable, EngineSignIns, loopbackRedirectOf, startEngineLogin, type EngineLogin } from './engineSignIn.js'
+import { engineExecutable, EngineSignIns, loopbackRedirectOf, startEngineLogin, type EngineLogin, type SignInEngine } from './engineSignIn.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
+
+/** Set, the next tied start throws, as `spawn` does for what it refuses at once (lib/tied.ts); every other one is real. */
+const refuseStart = vi.hoisted(() => ({ next: false }))
+vi.mock('./tied.js', async (original) => {
+  const real = await original<typeof import('./tied.js')>()
+  return {
+    ...real,
+    spawnTied: (...args: Parameters<typeof real.spawnTied>) => {
+      if (!refuseStart.next) return real.spawnTied(...args)
+      refuseStart.next = false
+      throw Object.assign(new TypeError('refused'), { code: 'ERR_INVALID_ARG_VALUE' })
+    },
+  }
+})
 
 const SECOND = 1_000
 const q = JSON.stringify
@@ -46,12 +63,59 @@ server.listen(0, '127.0.0.1', () => {
 })
 `
 
+/** Codex rust-v0.177.4's `codex login` as it is on every platform: it prints its page on stderr, in Codex's own words
+ *  (codex-rs/cli/src/login.rs:124-126), for Codex's own client, and never runs BROWSER, which Harness sets on Linux alone
+ *  (#5390). It listens on PORT, where Codex's listens on 1455 or 1457, which another login on this computer may hold: the
+ *  sign-ins it starts for are told that port is Codex's. It notes its page and what it was given, and ends as the fake
+ *  above does. */
+const CODEX_FAKE = String.raw`
+const { appendFileSync, existsSync } = require('node:fs')
+const { createServer } = require('node:http')
+const at = (name) => DIR + '/' + process.pid + '.' + name
+process.on('exit', (code) => appendFileSync(at('exited'), 'code ' + code))
+setTimeout(() => process.exit(1), 60000)
+const server = createServer((request, response) => {
+  appendFileSync(at('callback'), request.url + '\n')
+  response.end()
+})
+server.listen(PORT, '127.0.0.1', () => {
+  appendFileSync(at('env'), JSON.stringify({ BROWSER: process.env.BROWSER ?? null, HARNESS_SIGN_IN_PAGE: process.env.HARNESS_SIGN_IN_PAGE ?? null }))
+  const port = server.address().port
+  const page = 'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_EMoamEEZ73f0CkXaXp7hrann&redirect_uri='
+    + encodeURIComponent('http://localhost:' + port + '/auth/callback') + '&scope=openid%20profile%20email%20offline_access'
+    + '&code_challenge=abc&code_challenge_method=S256&id_token_add_organizations=true&codex_cli_simplified_flow=true'
+    + '&state=' + process.pid + '&originator=codex_cli_rs'
+  appendFileSync(at('printed'), page)
+  process.stderr.write('Starting local login server on http://localhost:' + port + '.\nIf your browser did not open, navigate to this URL to '
+    + 'authenticate:\n\n' + page + '\n\nOn a remote or headless machine? Use \x60codex login --device-auth\x60 instead.\n')
+  setInterval(() => { if (existsSync(at('go'))) process.exit(0) }, 20)
+})
+`
+
+/** A port nothing on this computer listens on now. */
+async function freePort(): Promise<number> {
+  const server: Server = createServer()
+  await new Promise<void>((resolve, reject) => { server.once('error', reject).listen(0, '127.0.0.1', resolve) })
+  const { port } = server.address() as AddressInfo
+  await new Promise((resolve) => { server.close(resolve) })
+  return port
+}
+
 // Windows ends one through `child.kill` as anywhere, and starts one as it did.
 describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real processes', () => {
   interface Login { id: string; pid: number; folder: string; redirect: URL }
   let dir = ''
+  /** Where the fake Codex listens: Codex's login server port, for these sign-ins. */
+  let codexPort = 0
   let logins: EngineLogin[] = []
   let signIns: EngineSignIns
+  /** Sign-ins whose logins start as on [platform]. */
+  const signInsOn = (platform: NodeJS.Platform): EngineSignIns => new EngineSignIns((engine) => {
+    const login = startEngineLogin(engine, platform)
+    logins.push(login)
+    return login
+  }, undefined, undefined, () => {}, () => {}, undefined, [codexPort])
+  const codexFake = (): string => `#!${process.execPath}\n${CODEX_FAKE.replace(/\bDIR\b/g, q(dir)).replace(/\bPORT\b/, String(codexPort))}`
 
   const soon = async (check: () => unknown): Promise<void> => {
     for (const until = realNow() + 20_000; ;) {
@@ -79,19 +143,19 @@ describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real
     expect([first, second].map(({ pid, folder }) => [alive(pid), existsSync(folder)])).toEqual([[true, true], [true, true]])
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
     dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'engine-sign-in-')))
+    codexPort = await freePort()
     for (const name of ['HOME', 'PATH', 'TMPDIR']) vi.stubEnv(name, dir)
     writeExecutable(join(dir, 'claude'), `#!${process.execPath}\n${FAKE.replace(/\bDIR\b/g, q(dir))}`)
+    writeExecutable(join(dir, 'codex'), codexFake())
     // Before any start: what would be started is the fake.
     expect(homedir()).toBe(dir)
     expect(resolveBinaryOnPath(engineExecutable('claude'))).toBe(join(dir, 'claude'))
+    expect(resolveBinaryOnPath(engineExecutable('codex'))).toBe(join(dir, 'codex'))
     logins = []
-    signIns = new EngineSignIns((engine) => {
-      const login = startEngineLogin(engine)
-      logins.push(login)
-      return login
-    }, undefined, undefined, () => {}, () => {})
+    // Claude Code's localhost page comes through BROWSER on Linux alone.
+    signIns = signInsOn('linux')
   })
   afterEach(async () => {
     vi.useRealTimers()
@@ -130,6 +194,60 @@ describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real
     expect(noted({ pid }, 'before')).toBe('')
     expect(readFileSync(join(folder, 'page'), 'utf8')).toMatch(/^https:\/\/claude\.com\/cai\/oauth\/authorize\?[^\n]*&state=\d+\n$/)
     expect(readdirSync(folder).sort()).toEqual(['browser', 'page'])
+  })
+
+  // Codex prints its page on every platform; BROWSER is set on Linux alone (#5390).
+  it.each<NodeJS.Platform>(['darwin', 'linux', 'win32'])('Codex gives the page it printed, as on %s', async (platform) => {
+    signIns = signInsOn(platform)
+    let answer: Record<string, unknown> = {}
+    await soon(async () => {
+      answer = await signIns.read({ operationId: 'op1', engine: 'codex' })
+      expect(answer).toMatchObject({ state: 'page' })
+    })
+    const pid = logins.at(-1)!.child.pid!
+    expect(answer).toEqual({ ok: true, state: 'page', url: noted({ pid }, 'printed'), codeUrl: null })
+    const redirect = loopbackRedirectOf(String(answer.url))!
+    expect(redirect.href).toBe(`http://localhost:${codexPort}/auth/callback`)
+    expect(await signIns.read({ operationId: 'op1', engine: 'codex', callback: `${redirect.href}?code=c` })).toEqual({ ok: true, state: 'checking' })
+    expect(noted({ pid }, 'callback')).toBe('/auth/callback?code=c\n')
+    appendFileSync(join(dir, `${pid}.go`), '')
+    await soon(async () => expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ ok: true, state: 'done' }))
+  })
+
+  // BROWSER is set on Linux alone. On macOS and Windows neither engine reads it (Claude Code opens a page with `open` or
+  // rundll32, Codex its default browser), so none is written or set, and no localhost page is read (#5390).
+  it.each<[NodeJS.Platform, SignInEngine, boolean]>([
+    ['darwin', 'claude', false], ['darwin', 'codex', false], ['win32', 'claude', false], ['win32', 'codex', false],
+    ['linux', 'claude', true], ['linux', 'codex', true],
+  ])('BROWSER as on %s, for %s: %s', async (platform, engine, set) => {
+    // The fake notes what it was given; Codex's serves for both. This process's own BROWSER, which would pass through as a
+    // person's does, is taken away.
+    vi.stubEnv('BROWSER', undefined)
+    writeExecutable(join(dir, 'claude'), codexFake())
+    const login = startEngineLogin(engine, platform)
+    logins.push(login)
+    const pid = login.child.pid!
+    await soon(() => expect(noted({ pid }, 'env')).not.toBeNull())
+    const env = JSON.parse(noted({ pid }, 'env')!) as Record<string, string | null>
+    const folders = readdirSync(dir).filter((name) => name.startsWith(`harness-${engine}-sign-in-`))
+    if (set) {
+      expect(folders.map((name) => readdirSync(join(dir, name)))).toEqual([['browser']])
+      expect(env).toEqual({ BROWSER: join(dir, folders[0]!, 'browser'), HARNESS_SIGN_IN_PAGE: join(dir, folders[0]!, 'page') })
+    } else {
+      expect(folders).toEqual([])
+      expect(env).toEqual({ BROWSER: null, HARNESS_SIGN_IN_PAGE: null })
+    }
+    // Only Claude Code's localhost page is read from BROWSER, and only where BROWSER is read.
+    expect(typeof login.page).toBe(set && engine === 'claude' ? 'function' : 'undefined')
+    login.done()
+    expect(readdirSync(dir).filter((name) => name.startsWith('harness-'))).toEqual([])
+  })
+
+  // The folder BROWSER writes into is made before the login starts: a start refused at once takes it away too (#5390).
+  it.each<SignInEngine>(['claude', 'codex'])('a login of %s refused as it starts leaves no folder, as on Linux', (engine) => {
+    refuseStart.next = true
+    expect(() => startEngineLogin(engine, 'linux')).toThrow('refused')
+    expect(readdirSync(dir).filter((name) => name.startsWith('harness-'))).toEqual([])
   })
 
   it('the first is ended at 60 s', async () => {
