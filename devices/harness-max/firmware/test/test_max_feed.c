@@ -335,14 +335,14 @@ static void test_page_kept_and_clamped(void)
     CHECK(max_feed_turn_page(&s_feed, +1));
     max_feed_turn(&s_feed, "r1", "started", "", 0, 3000);   // r1 moves up from page 1 to page 0
     max_feed_screen(&s_feed, &sc);
-    CHECK(sc.page == 1);
+    CHECK(s_feed.page == 1);
     CHECK(sc.cells == 3 && !strcmp(sc.cell[0]->id, "w1"));
 
     CHECK(max_feed_turn_page(&s_feed, +1) && s_feed.page == 2);
     static const char *const four[] = {"r1", "d1", "w1", "q1"};
     listed(four, 4, 4000);
     max_feed_screen(&s_feed, &sc);
-    CHECK(sc.pages == 2 && sc.page == 1 && s_feed.page == 1);
+    CHECK(max_feed_pages(&s_feed) == 2 && s_feed.page == 1);
     CHECK(sc.cells == 1 && !strcmp(sc.cell[0]->id, "d1"));
 }
 
@@ -377,7 +377,7 @@ static void test_screen(void)
     CHECK(sc.model == &s_model);
     CHECK(!strcmp(sc.app_id, "orca") && !strcmp(sc.app_name, "Orca"));
     CHECK(sc.agents == 7);   // PM decision 5: the agents listed, never the row's count
-    CHECK(sc.pages == 3 && sc.page == 0);
+    CHECK(max_feed_pages(&s_feed) == 3 && s_feed.page == 0);
     CHECK(sc.cells == 3 && !strcmp(sc.cell[0]->id, "q1") && !strcmp(sc.cell[2]->id, "w1"));
     CHECK(sc.cell_state[0] == MAX_STATE_NEEDS && sc.cell_state[1] == MAX_STATE_NEEDS &&
           sc.cell_state[2] == MAX_STATE_WORKING);
@@ -408,7 +408,7 @@ static void test_screen_pages_of_nine(void)
     max_feed_question(&s_feed, "a9", "r4", "Four?");
     max_screen_t sc;
     max_feed_screen(&s_feed, &sc);
-    CHECK(sc.agents == 9 && sc.pages == 3 && sc.page == 0 && sc.cells == 3);
+    CHECK(sc.agents == 9 && max_feed_pages(&s_feed) == 3 && s_feed.page == 0 && sc.cells == 3);
     for (int i = 0; i < 3; i++) CHECK(sc.cell_state[i] == MAX_STATE_NEEDS);
 }
 
@@ -846,7 +846,7 @@ static void test_page_back(void)
     const max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_OVERVIEW);
     CHECK(!s_feed.page_open && s_feed.frozen_n == 0);
-    CHECK(sc.page == 1 && sc.cells == 3);
+    CHECK(s_feed.page == 1 && sc.cells == 3);
     CHECK(sc.cell[0] == agent("w1") && sc.cell[1] == agent("f1") && sc.cell[2] == agent("d1"));
 }
 

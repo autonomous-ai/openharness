@@ -263,7 +263,6 @@ static void overview_page(int n, const max_state_t *states)
     sc.app_id = "orca";
     sc.app_name = "Orca";
     sc.agents = n;
-    sc.pages = 1;
     for (int i = 0; i < n; i++) {
         sc.cell[i] = &m.agents[i];
         sc.cell_state[i] = states[i];
@@ -649,23 +648,20 @@ static void test_no_right_column(void)
     fresh();
     for (int i = 0; i < 3; i++) agent(i, i == 0 ? "a" : i == 1 ? "b" : "c", "claude", POD_ASKING);
     const max_state_t asking[] = {MAX_STATE_NEEDS, MAX_STATE_NEEDS, MAX_STATE_NEEDS};
-    for (int waiting = 0; waiting <= 12; waiting += 12)
-        for (int page = 0; page < 3; page++) {
-            overview_page(3, asking);
-            sc.agents = 9;
-            sc.pages = 3;
-            sc.page = page;
-            sc.waiting = waiting;
-            draw_overview();
-            CHECK(text_run(&mx_rg_30, "9 agents") != NULL);
-            check_nothing_right_of_the_cells();
-            CHECK(find_rect(1744, 0, 2, 480) == NULL);
-            // No page dot (18 px) anywhere.
-            for (int i = 0; i < s.count; i++) {
-                const ht_rect_t b = ht_run_bounds(&s.runs[i]);
-                CHECK(b.w != 18 || b.h != 18);
-            }
+    for (int waiting = 0; waiting <= 12; waiting += 12) {
+        overview_page(3, asking);
+        sc.agents = 9;
+        sc.waiting = waiting;
+        draw_overview();
+        CHECK(text_run(&mx_rg_30, "9 agents") != NULL);
+        check_nothing_right_of_the_cells();
+        CHECK(find_rect(1744, 0, 2, 480) == NULL);
+        // No page dot (18 px) anywhere.
+        for (int i = 0; i < s.count; i++) {
+            const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+            CHECK(b.w != 18 || b.h != 18);
         }
+    }
 }
 
 static void test_one_agent(void)
@@ -935,7 +931,6 @@ static void worst_pages(ht_need_t *toast, int waiting)
             sc.app_id = POD_APP_HARNESS;
             sc.app_name = "Harness";
             sc.agents = POD_AGENTS_MAX;
-            sc.pages = MAX_PAGES_MAX;
             sc.waiting = waiting;
             if (toast) {
                 pod_copy_str(toast->engine, sizeof toast->engine, engines[e]);
@@ -3021,7 +3016,6 @@ static void test_bell(void)
     for (unsigned c = 0; c < sizeof cases / sizeof cases[0]; c++) {
         three_cells();
         sc.agents = 5;
-        sc.pages = 2;
         sc.waiting = cases[c].waiting;
         draw_overview();
         check_bell(cases[c].count);
@@ -3037,22 +3031,18 @@ static void test_bell(void)
     }
 }
 
-// Review Focus 5: nothing waits, no bell, at every page count: the column's foot is empty and opens Apps.
+// Review Focus 5: nothing waits, no bell: the column's foot is empty and opens Apps.
 static void test_no_bell_when_none_waits(void)
 {
-    for (int pages = 1; pages <= MAX_PAGES_MAX; pages++) {
-        three_cells();
-        sc.pages = pages;
-        sc.page = pages - 1;
-        sc.waiting = 0;
-        draw_overview();
-        check_no_bell();
-        for (int y = 352; y < 464; y++)
-            for (int x = 24; x < 136; x++) CHECK(at(x, y) == ht_rgb(GROUND));
-        CHECK(hits.n == 4);
-        for (int i = 0; i < 3; i++) CHECK(hits.hit[i].kind == MAX_HIT_CELL);
-        check_nothing_right_of_the_cells();
-    }
+    three_cells();
+    sc.waiting = 0;
+    draw_overview();
+    check_no_bell();
+    for (int y = 352; y < 464; y++)
+        for (int x = 24; x < 136; x++) CHECK(at(x, y) == ht_rgb(GROUND));
+    CHECK(hits.n == 4);
+    for (int i = 0; i < 3; i++) CHECK(hits.hit[i].kind == MAX_HIT_CELL);
+    check_nothing_right_of_the_cells();
 }
 
 static void test_bell_on_empty(void)
@@ -3146,7 +3136,6 @@ static void test_toast_over_overview(void)
 
     // With the bell: six hits, the toast first, then the cells, the bell and the app column.
     sc.waiting = 2;
-    sc.pages = 2;
     draw_overview();
     check_toast("rate-limiter", "Limit by user or by IP?", "codex");
     check_bell("2");

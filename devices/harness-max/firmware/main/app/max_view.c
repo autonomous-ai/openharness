@@ -46,7 +46,6 @@
 #define APP_NAME_W (COLUMN_LINE_X - 56)   // the name alone on its line: every real app's name whole
 #define EMPTY_Y 200
 #define COUNT_Y 296
-#define COUNT_W 280
 #define APP_DOT 16         // the Apps cards' dots
 #define CELL_X0 (COLUMN_LINE_X + 8)
 #define CELL_STEP 524
@@ -363,9 +362,11 @@ static uint16_t down_px[DOWN_W * DOWN_H];
 static uint8_t down_alpha[DOWN_W * DOWN_H];
 static const int16_t down_seg[][4] = {{P(2), P(2), P(8), P(8)}, {P(8), P(8), P(14), P(2)}};
 static stroke_t down_chevron = {down_seg, 2, P(3), 0x1F1A14, 0, 0, DOWN_W, DOWN_H, down_px, down_alpha, false};
-// The bell: v5's outline, its 3.5-unit ink scaled with its viewBox to 3.23 px, its curves BELL_STEPS chords each
-// (bell_path), in a box from (58, 388): the outline spans (60.3, 390.5)..(91.7, 426.5), grown by half the width and
-// the ramp.
+// The bell: v5's outline, its 3.5-unit ink scaled with its viewBox to 3.25 px, its curves BELL_STEPS chords each
+// (bell_path), in a box from (58, 388), 6 and 4 px into the bell's square: the outline spans (60.3, 390.5)..(91.7,
+// 426.5), grown by half the width and the ramp. Tied to BELL_X and BELL_Y, so a moved disc moves the box with it.
+#define BELL_BOX_X (BELL_X + 6)
+#define BELL_BOX_Y (BELL_Y + 4)
 #define BELL_W 36
 #define BELL_H 41
 #define BELL_SEGS (3 * BELL_STEPS + 5)   // two cubics and the clapper's half circle; two sides, the lip and its ends
@@ -373,7 +374,7 @@ static int16_t bell_seg[BELL_SEGS][4];
 static uint16_t bell_px[BELL_W * BELL_H];
 static uint8_t bell_alpha[BELL_W * BELL_H];
 static stroke_t bell = {(const int16_t (*)[4])bell_seg, 0, (P(7) * BELL_SIZE + BELL_VIEW) / (2 * BELL_VIEW), INK,
-                        58, 388, BELL_W, BELL_H, bell_px, bell_alpha, false};
+                        BELL_BOX_X, BELL_BOX_Y, BELL_W, BELL_H, bell_px, bell_alpha, false};
 
 // The distance, in sixteenths of a px, from (px, py) to segment g, all in sixteenths.
 static unsigned segment_distance(const int16_t g[4], int px, int py)
@@ -1043,7 +1044,7 @@ static uint32_t overview(ht_scene_t *s, const max_screen_t *screen, uint32_t now
 {
     char count[24];
     agents_text(screen->agents, count, sizeof count);
-    ht_pro_text(s, APP_X, COUNT_Y, COUNT_W, &mx_rg_30, ht_rgb(DIM), count);
+    ht_pro_text(s, APP_X, COUNT_Y, APP_NAME_W, &mx_rg_30, ht_rgb(DIM), count);
 
     uint32_t next = UINT32_MAX;
     const int cells = screen->cells < MAX_PER_PAGE ? screen->cells : MAX_PER_PAGE;

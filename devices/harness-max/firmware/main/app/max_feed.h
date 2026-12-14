@@ -35,7 +35,6 @@ typedef struct {
 } max_update_t;
 
 #define MAX_PER_PAGE 3
-#define MAX_PAGES_MAX ((POD_AGENTS_MAX + MAX_PER_PAGE - 1) / MAX_PER_PAGE)   // 11
 #define MAX_DOTS_MAX 8   // an Apps card's dots
 #define MAX_APPS_PER_PAGE 6   // the Apps page's cards (frame 09)
 #define MAX_APPS_PAGES_MAX ((POD_APPS_MAX + MAX_APPS_PER_PAGE - 1) / MAX_APPS_PER_PAGE)   // 3
@@ -68,7 +67,6 @@ typedef struct {
     const char *app_name;                         // the shown row's name, or "Harness"
     int agents;                                   // the list's length: "N agents"
     const pod_agent_t *cell[MAX_PER_PAGE]; max_state_t cell_state[MAX_PER_PAGE]; int cells;
-    int page, pages;                              // the page whose cells these are, of how many
     const char *why;                              // AGENT: why its agent cannot talk (max_feed_why_not_talk), NULL when it can
     const max_talk_t *talk;                       // AGENT: the notice; TALK: the whole frame (its agent may have left the list)
     int waiting;                                  // OVERVIEW, EMPTY: the bell's count, the waiting rows (ht_needs_waiting)

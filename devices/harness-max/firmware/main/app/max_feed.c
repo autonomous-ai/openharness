@@ -1097,7 +1097,6 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         .app_id = POD_APP_HARNESS,
         .app_name = "Harness",
         .agents = n,   // the agents listed, never the app row's count (PM decision 5)
-        .pages = pages_of(n),
         .talk = &f->talk,
     };
     // The update screen owns the glass, Not connected's too: nothing else is drawn, no toast and no notice.
@@ -1122,7 +1121,7 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
             }
         }
     }
-    out->page = clamp_page(&f->page, out->pages);
+    const int page = clamp_page(&f->page, pages_of(n));
     if (f->inbox && m->linked) {   // the Inbox mode: no Overview, page, Apps, toast or bell (D22a)
         out->kind = f->sent                         ? MAX_SCREEN_SENT
                     : f->talk.phase != MAX_TALK_IDLE ? MAX_SCREEN_TALK
@@ -1203,7 +1202,7 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         out->waiting = ht_needs_waiting(&m->needs, NULL);
         for (int i = 0; i < m->unread_count; i++) out->waiting += counts(f, list, n, &m->unread[i]);
     }
-    for (int i = out->page * MAX_PER_PAGE; i < n && out->cells < MAX_PER_PAGE; i++) {
+    for (int i = page * MAX_PER_PAGE; i < n && out->cells < MAX_PER_PAGE; i++) {
         const max_state_t s = max_state_of(m, list[i]);
         // Decision 11: a cell that needs you opens its card's row, decided here so the tap acts on what was drawn.
         if (m->linked && s == MAX_STATE_NEEDS) out->cell_need[out->cells] = max_feed_cell_need(m, list[i]);
