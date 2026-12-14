@@ -229,11 +229,21 @@ describe('a backend refusal, said by its status (#5366)', () => {
     ['BACKEND_TIMEOUT', 504, 'Could not reach Harness. Check the connection and try again.'],
     ['AUTH_UNAVAILABLE', 502, 'Could not reach Harness. Check the connection and try again.'],
     ['ACCOUNT_CHANGED', 409, 'The account changed. Refresh and try again.'],
+    ['NOT_SIGNED_IN', 401, 'Not signed in. Sign in again with harness login.'],
+    ['BACKEND_BAD_RESPONSE', 502, 'Harness sent an answer it could not read. Try again shortly.'],
   ])('says the daemon\'s own failure by its own line, not as an answer (#5366): %s', async (code, status, line) => {
     const { routes, lines } = refusing(status, { success: false, error: { code, message: OUTSIDE } })
     const answer = await routes('GET', '/api/desk')
     expect(answer).toEqual({ status, body: { success: false, error: { code, message: line } } })
     expect(lines).toEqual([`[gateway] GET refused: ${status} ${code}`])
+    clean(answer, lines)
+  })
+
+  // backend routes/agentMessages.ts: the tab switch names a tab on the account's desk.
+  it('says a tab switch refused for its tab by its own line (#5366)', async () => {
+    const { routes, lines } = refusing(400, { success: false, error: { code: 'INVALID_TAB', message: OUTSIDE } })
+    const answer = await routes('PATCH', '/api/agent-messages/tabs/app', '{"enabled":true}')
+    expect(answer).toEqual({ status: 400, body: { success: false, error: { code: 'INVALID_TAB', message: 'Choose a tab on your desk.' } } })
     clean(answer, lines)
   })
 
