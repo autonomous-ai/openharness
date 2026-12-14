@@ -971,6 +971,8 @@ describe('harness login --ticket', () => {
     const result = await runAsync(root, ['login', '--ticket=hnp_ticket', '--json'], base)
     expect(result.status).toBe(0)
     expect(JSON.parse(result.stdout.trim())).toMatchObject({ type: 'result', status: 'success', email: 'dee@example.com' })
+    // The backend's words are not shown: the machine lookup's refusal is a fixed line (#5366).
+    expect(result.stdout + result.stderr).not.toContain('try later')
     const saved = JSON.parse(readFileSync(join(root, 'auth', 'session.json'), 'utf8')) as Record<string, unknown>
     expect(saved).toMatchObject({ accessToken: 'tok_box', method: 'qr' })
     expect(saved).not.toHaveProperty('machineId')
