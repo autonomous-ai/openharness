@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""The Inbox mode is gone from the Pro and the Max (#5339): no firmware source reads or names what only it used.
+
+Walks every *.c and *.h under the Pro's and the Max's main/. GONE_FILES are paths that must not exist; GONE are
+regexes that must match no file. `"screen"` pins that nothing reads the NVS key a Pro set to Inbox may still hold: the
+stored byte is ignored, not erased.
+
+The naming trap: "Inbox" is also Pets' Notices screen (ph_inbox.c, POD_V_INBOX, POD_A_INBOX, the inbox* goldens), and
+Pets has its own `need:*` cards and Recent tab (POD_TAB_RECENT, pod_model_recent). All of those stay, so no entry here
+names them. The mode the code also calls "Needs" (needs:*, POD_MODE_NEEDS, ph_needs_*) is what goes."""
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.normpath(os.path.join(HERE, "../../../.."))
+ROOTS = [os.path.join(REPO, "devices/harness-pro/firmware/main"), os.path.join(REPO, "devices/harness-max/firmware/main")]
+
+GONE_FILES = []   # from the repository's root
+GONE = [
+    r"\bconfig_load_screen\b",
+    r"\bconfig_save_screen\b",
+    r"\bpro_app_screen\b",
+    r"\bpro_app_talked\b",
+    r"\bhandle_recents\b",
+    r"\bscreen_apply_locked\b",
+    r"\bs_held_screen\b",
+    r'"screen"',
+    r'"recents"',
+]
+
+failures = [f"{p}: still exists" for p in GONE_FILES if os.path.exists(os.path.join(REPO, p))]
+patterns = [re.compile(g) for g in GONE]
+for root in ROOTS:
+    for dirpath, dirs, files in os.walk(root):
+        dirs.sort()
+        for f in sorted(files):
+            if not f.endswith((".c", ".h")):
+                continue
+            path = os.path.join(dirpath, f)
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                for n, line in enumerate(fh, 1):
+                    for p in patterns:
+                        if p.search(line):
+                            failures.append(f"{os.path.relpath(path, REPO)}:{n}: {p.pattern}")
+
+if failures:
+    print("\n".join(failures))
+    print("FAIL")
+    sys.exit(1)
+print("PASS")

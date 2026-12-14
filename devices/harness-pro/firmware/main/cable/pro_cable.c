@@ -36,8 +36,7 @@
 #include "task_stacks.h"
 
 // The hello's board and whether it offers the update path; another device that builds this file sets both (Harness
-// Max: CABLE_BOARD="max", CABLE_HELLO_OTA=1). The Pro's build sets neither. Both boards have the Inbox mode (the
-// `screen` setting, and the `clock` and `recents` frames it reads).
+// Max: CABLE_BOARD="max", CABLE_HELLO_OTA=1). The Pro's build sets neither.
 #ifndef CABLE_BOARD
 #define CABLE_BOARD "pro"
 #endif
@@ -194,8 +193,7 @@ const char *pro_cable_fw_version(void)
 // The app's per-device card (Sound, Brightness, Voice language). The wire brightness is a percent, like the round
 // dial's; NVS and the panel keep 0..255. The round-only fields are fixed: the app parses the object only when every key
 // is present, and a set that names one of them differently is refused. face is the glass, in pixels across (HT_WIDTH:
-// the Pro's 720, a Max's 1920), for the app's facts line; no host sets it. screen (the Pro's alone) is the stored mode,
-// "pets" or "inbox", which the menu shows and sets only while a device reports it.
+// the Pro's 720, a Max's 1920), for the app's facts line; no host sets it.
 static int bright_pct(void) { return (config_load_brightness() * 100 + 127) / 255; }
 
 static bool msg_settings(cJSON **root)
@@ -211,8 +209,7 @@ static bool msg_settings(cJSON **root)
                            cJSON_AddBoolToObject(o, "muted", config_load_muted()) &&
                            cJSON_AddBoolToObject(o, "quiet", false) && cJSON_AddBoolToObject(o, "straightTitle", false) &&
                            cJSON_AddBoolToObject(o, "focusFace", false) && cJSON_AddBoolToObject(o, "scrollReversed", false) &&
-                           cJSON_AddBoolToObject(o, "round", false) &&
-                           cJSON_AddStringToObject(o, "screen", config_load_screen() ? "inbox" : "pets"));
+                           cJSON_AddBoolToObject(o, "round", false));
 }
 
 // Absent means unchanged. The whole set is checked before any of it is applied.
@@ -235,9 +232,6 @@ static void handle_settings_set(const cJSON *p)
     const cJSON *lang = cJSON_GetObjectItemCaseSensitive(p, "voiceLang");
     if (cJSON_IsString(lang) && (!lang->valuestring || !lang->valuestring[0] || strlen(lang->valuestring) >= CFG_VLANG_MAX))
         error = "Language code is not valid.";
-    // "pets" or "inbox"; any other value is ignored, so a later app's new mode refuses nothing else in the set.
-    const char *screen = str_of(p, "screen");
-    const int inbox = !screen ? -1 : !strcmp(screen, "inbox") ? 1 : !strcmp(screen, "pets") ? 0 : -1;
     if (!error) {
         if (cJSON_IsNumber(bright)) {
             const double pct = bright->valuedouble < 0 ? 0 : bright->valuedouble > 100 ? 100 : bright->valuedouble;
@@ -247,11 +241,6 @@ static void handle_settings_set(const cJSON *p)
         }
         if (cJSON_IsBool(muted) && !config_save_muted(cJSON_IsTrue(muted))) error = "Could not save.";
         if (cJSON_IsString(lang) && !config_save_voicelang(lang->valuestring)) error = "Could not save.";
-        // Saved first: a mode the Pro shows is the one it reports, and the one it boots in.
-        if (inbox >= 0) {
-            if (config_save_screen((uint8_t)inbox)) pro_app_screen(inbox);
-            else error = "Could not save.";
-        }
     }
     ESP_LOGI(TAG, "settings.set ok=%d muted=%d", error == NULL, (int)config_load_muted());
     cJSON *root = msg("settings.state");
@@ -286,7 +275,6 @@ static void send_hello(void)
     msg_settings(&root);
     msg_string(&root, "needs", "v1");
     msg_string(&root, "clock", "v1");
-    msg_string(&root, "recents", "v1");
     send_json(root);
 }
 
@@ -1036,10 +1024,11 @@ static void handle_context(const cJSON *p)
                     cut_of(p, "engine", engine, sizeof engine) ? engine : "");
 }
 
-// ── the Inbox mode's frames (cable.md section 2: `clock` and `recents`) ──────────────────────────────
+// ── the wall clock (cable.md section 2: `clock`) ─────────────────────────────────────────────────
 
-// `clock` {epochS, offsetMin, h24}: the computer's wall clock, taken whole or not at all. A wrong hour on StandBy would be
-// shown as true; none keeps the last one (or no StandBy before the first). A drop names the first field that failed.
+// `clock` {epochS, offsetMin, h24}: the computer's wall clock, taken whole or not at all. Pets' holiday look reads it
+// (pod_xmas_on): a wrong date would be shown as true, so none keeps the last one (or no holiday look before the first). A
+// drop names the first field that failed.
 static void handle_clock(const cJSON *p)
 {
     double epoch = 0, offset = 0;
@@ -1050,39 +1039,6 @@ static void handle_clock(const cJSON *p)
                                                                            : NULL;
     if (bad) { ESP_LOGI(TAG, "clock dropped: %s", bad); return; }
     pro_app_wall((uint32_t)epoch, (int)offset, cJSON_IsTrue(h24));
-}
-
-// `recents` {items:[{id, name, engine, host, state, ageS}]}: Talk's Recents, newest first, the whole list replaced. An
-// item whose id is missing or too long is dropped (a cut id names another agent) and the rest are kept; a name or an
-// engine too long is cut on a character; a host that does not fit is "" (a cut app id names another app). A list that is
-// not an array keeps the last one, and its line names the field, as a dropped clock's does.
-static void handle_recents(const cJSON *p)
-{
-    const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *it = NULL;
-    if (!cJSON_IsArray(items)) { ESP_LOGI(TAG, "recents dropped: items"); return; }
-    static pod_talked_t rows[POD_TALKED_MAX];   // static: over the cable_link task's 1 KB frame
-    static const char *const states[] = {"needs", "working", "done", "idle"};   // pod_talked_state_t's order
-    _Static_assert(sizeof states / sizeof states[0] == POD_TALKED_IDLE + 1, "a word for each pod_talked_state_t");
-    int n = 0;
-    cJSON_ArrayForEach(it, items) {
-        if (n >= POD_TALKED_MAX) break;
-        pod_talked_t *row = &rows[n];
-        memset(row, 0, sizeof *row);
-        if (!need_text(it, "id", row->id, sizeof row->id, true)) continue;
-        cut_of(it, "name", row->name, sizeof row->name);
-        cut_of(it, "engine", row->engine, sizeof row->engine);
-        const char *host = str_of(it, "host");
-        if (host && strlen(host) < sizeof row->app) strcpy(row->app, host);
-        // A state a later daemon adds reads as idle: the row still lets the person talk to its agent.
-        const char *state = str_of(it, "state");
-        row->state = POD_TALKED_IDLE;
-        for (unsigned s = 0; state && s < sizeof states / sizeof states[0]; s++)
-            if (!strcmp(state, states[s])) row->state = (pod_talked_state_t)s;
-        n++;
-    }
-    pro_app_talked(rows, n);
-    const int dropped = cJSON_GetArraySize(items) - n;   // past 10 as well; how many, never which
-    if (dropped > 0) ESP_LOGI(TAG, "recents: %d kept · %d dropped", n, dropped);
 }
 
 // ── voice replies ───────────────────────────────────────────────────────────────────────────────────
@@ -1148,9 +1104,6 @@ static void session_up(const cJSON *p)
     s_agents_torn = false;
     s_agent_count = 0;
     atomic_store(&s_lib_requested, false);
-    // Recents are the session's: this daemon sends its own at session up, and an older one none, so a tap never sends
-    // voice to an agent of the last session. The wall clock stays: the time is the same on any computer.
-    pro_app_talked(NULL, 0);
     // The same computer back inside the hold: pro_app would read another link-up as a new host and empty the app ring.
     // It relinks instead, asking again for the library whose request the unplug dropped.
     if (!s_shown || moved) pro_app_link(true, s_machine_name);
@@ -1233,7 +1186,6 @@ static void handle_message(const cJSON *root)
     if (!strcmp(t, "needs.text")) { handle_needs_text(p); return; }
     if (!strcmp(t, "clarify.result")) { handle_clarify_result(p); return; }
     if (!strcmp(t, "clock")) { handle_clock(p); return; }
-    if (!strcmp(t, "recents")) { handle_recents(p); return; }
 
     if (!strcmp(t, "fw.offer")) {
         // A missing or mistyped field becomes NULL/0, which fw_update refuses (and answers with fw.error).
@@ -1282,8 +1234,8 @@ static void handle_message(const cJSON *root)
     ESP_LOGD(TAG, "unhandled message '%s'", t);
 }
 
-// A refused frame's type for its measure line (the guard's or cJSON's refusal), from the first 32 bytes only: `{"t":"recents"` or `{"t":"clock"` as the
-// daemon writes them (`t` first), else "other". Never the frame's own words: the line carries no name, id or text.
+// A refused frame's type for its measure line (the guard's or cJSON's refusal), from the first 32 bytes only: `{"t":"clock"` as the
+// daemon writes it (`t` first), else "other". Never the frame's own words: the line carries no name, id or text.
 static const char *refused_type(const uint8_t *payload, size_t payload_len)
 {
     static const char head[] = "{\"t\":\"";
@@ -1292,7 +1244,6 @@ static const char *refused_type(const uint8_t *payload, size_t payload_len)
     const uint8_t *name = payload + h, *quote = memchr(name, '"', n - h);
     if (!quote) return "other";
     const size_t len = (size_t)(quote - name);
-    if (len == 7 && !memcmp(name, "recents", 7)) return "recents";
     if (len == 5 && !memcmp(name, "clock", 5)) return "clock";
     return "other";
 }

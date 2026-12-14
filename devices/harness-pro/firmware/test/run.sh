@@ -26,6 +26,7 @@ python3 "$here/test_pro_ask.py"
 bash "$fw/scripts/gen_pro_xmas.sh" --check   # the holiday look's sprites, from today's frames (#5141)
 python3 "$here/codex_size.py"   # Codex's on-screen size against the pre-change baseline
 python3 "$here/test_sanitize_recover.py"   # every sanitizer build here aborts on a report
+python3 "$here/test_no_inbox_mode.py"   # the Inbox mode is gone: no firmware source reads or names what only it used
 
 # Stack guard. Pod's model, nav, Needs you card and glue run on the cable_link task (STACK_CABLE_LINK, 12 KB, under
 # pro_app_lock); the render task (24 KB) draws. A frame over the limit overflows the stack on the device ("Stack
