@@ -250,6 +250,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     core.count?.('agent_messages_refused_not_yours')
     throw new MessageError('NOT_YOURS', NOT_FROM_ASKER)
   }
+  /** Whether `machineId` sent the entry's message: the one test of which statuses a machine is told or may set (the
+   *  `status` answer, the push, applyRemote). */
+  const sentBy = (entry: Entry, machineId: string | undefined): boolean => !!machineId && entry.message.from.machineId === machineId
   const at = (machineId: string) => ({ port: core.daemon.port, machineId, dataDir: options.dataDir ?? core.dataDir })
   const stateDir = options.stateDir ?? join(core.dataDir, 'agent-messages')
   const store = new MessageStore(stateDir)
@@ -1973,13 +1976,16 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * What another machine said became of its agents' deliveries. Every way one arrives is kept: a message an agent
    * read with `harness send` came back as a bare "delivered" to the machine that sent it, so its sender never saw
    * that it was read (two machines, 2026-10-12). Only for a recipient of that message on that machine, and its words
-   * cleaned: another account's machine answers through a shared tab, and a reason is shown to the person.
+   * cleaned: another account's machine answers through a shared tab, and a reason is shown to the person. And only for
+   * a message this machine sent: the recipient check was enough while statuses came only as answers to this machine's
+   * own asks, but a push comes unasked and names any message: without it, that machine could set the status of any
+   * message here from another sender that names one of its agents, its own among them (#5299).
    */
   function applyRemote(machineId: string, statuses: unknown): void {
     for (const s of Array.isArray(statuses) ? statuses as Record<string, unknown>[] : []) {
       if (typeof s.messageId !== 'string' || typeof s.agentId !== 'string' || !['queued', 'delivered', 'failed'].includes(String(s.state))) continue
       const entry = store.entry(s.messageId)
-      if (!entry?.message.to.some((r) => r.machineId === machineId && r.agentId === s.agentId)) continue
+      if (!entry || !sentBy(entry, self()) || !entry.message.to.some((r) => r.machineId === machineId && r.agentId === s.agentId)) continue
       let reason = cleanText(s.reason, 300), code = statusCode(s.code)
       // A machine of this account that has not said it knows the account's rules, failing a recipient that shares no tab
       // with its sender in the older release's own words, refused it by that release's tab rule: the person is told what
@@ -2526,12 +2532,16 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return { statuses: message.to.filter((r) => r.machineId === self()).map((r) => ({ messageId: message.id, machineId: self(), agentId: r.agentId, state: 'failed', code, reason, at: now() })) }
   }
 
-  /** What became of messages here, for the machine that asks: with `from`, only the messages that machine sent. */
-  function statusOf(payload: Record<string, unknown>, from?: string): Record<string, unknown> {
+  /**
+   * What became of messages here, for the machine that asks, `from` as the relay's pairing record or the tab's sealed
+   * sender names it, never the request: only the messages that machine sent. What became of another machine's message
+   * is not its to know, and an asker that names no machine is told of none.
+   */
+  function statusOf(payload: Record<string, unknown>, from: string | undefined): Record<string, unknown> {
     const ids = Array.isArray(payload.ids) ? payload.ids.filter((id): id is string => typeof id === 'string').slice(0, 200) : []
     return { statuses: ids.flatMap((id) => {
       const entry = store.entry(id)
-      return entry && (!from || entry.message.from.machineId === from) ? entry.statuses.filter((s) => s.machineId === self()) : []
+      return entry && sentBy(entry, from) ? entry.statuses.filter((s) => s.machineId === self()) : []
     }) }
   }
 
@@ -2985,7 +2995,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           case 'resolve': return resolve(payload)
           case 'deliver': return deliver(payload, asker)
           case 'press_keys': return press(payload, asker)
-          case 'status': return statusOf(payload)
+          case 'status': return statusOf(payload, asker.machine?.machineId)
           case 'who': return whoAre(payload)
           case 'started': return started(payload, asker)
           case 'handed': return handed(payload, asker)
