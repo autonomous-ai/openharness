@@ -396,6 +396,52 @@ void main() {
     });
   });
 
+  test('back before the batch is due, a counter that passed 500 in the pocket goes at once', () {
+    fakeAsync((async) {
+      final backend = _Backend(async);
+      final usage = _signIn(async, backend);
+      async.flushMicrotasks();
+      _repeat(usage, 1); // due at 15:00
+      async.elapse(const Duration(minutes: 5));
+      usage.pause();
+      _repeat(usage, 600);
+      async.elapse(const Duration(minutes: 1));
+      expect(backend.asked, (1, 0), reason: 'no early batch in a pocket');
+      usage.resume();
+      async.flushMicrotasks();
+      expect(backend.asked, (2, 1));
+      expect(backend.totals(), {_repeated: 601});
+      async.elapse(const Duration(hours: 3));
+      expect(backend.asked, (2, 1));
+      usage.dispose();
+    });
+  });
+
+  test('back before the batch is due, more than a report\'s 32 counters from the pocket go at once', () {
+    fakeAsync((async) {
+      final backend = _Backend(async);
+      final usage = _signIn(async, backend);
+      async.flushMicrotasks();
+      _repeat(usage, 1); // due at 15:00
+      async.elapse(const Duration(minutes: 5));
+      usage.pause();
+      final names = _distinct(usage, 33);
+      async.elapse(const Duration(minutes: 1));
+      expect(backend.asked, (1, 0), reason: 'no early batch in a pocket');
+      usage.resume();
+      async.flushMicrotasks();
+      // 34 counters: 32 and 2.
+      expect(backend.asked, (2, 2));
+      expect(backend.totals(), {
+        _repeated: 1,
+        for (final name in names) name: 1,
+      });
+      async.elapse(const Duration(hours: 3));
+      expect(backend.asked, (2, 2));
+      usage.dispose();
+    });
+  });
+
   test('an explicit flush still runs in a pocket', () {
     fakeAsync((async) {
       final backend = _Backend(async);
