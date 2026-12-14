@@ -5,7 +5,9 @@ FAKE_GCS_STATE, and every call is appended to FAKE_GCS_LOG as a JSON list. The b
 one case: FAKE_FAIL_DESCRIBE (an object whose describe fails with FAKE_DESCRIBE_ERROR, else a 403),
 FAKE_DESCRIBE_STDOUT_FOR + FAKE_DESCRIBE_STDOUT (what that object's describe prints instead of its generation),
 FAKE_DESCRIBE_STDERR (a notice after every describe that succeeds), FAKE_RACE_AFTER_DESCRIBE (someone uploads that
-object right after we saw it missing) and FAKE_BUMP_AFTER_READ (another board publishes right after our read).
+object right after we saw it missing) and FAKE_BUMP_AFTER_READ (another board publishes right after our read). For the
+repoint (#5361): FAKE_DESCRIBE_SIZE_FOR + FAKE_DESCRIBE_SIZE (the size that object's describe reports instead of its
+own), FAKE_CORRUPT_WRITE (an object written as {} whatever was sent) and `storage ls`.
 """
 import json
 import os
@@ -46,12 +48,14 @@ def die(msg):
     sys.exit(1)
 
 
+if args in (['--help'], ['storage', '--help']):
+    sys.exit(0)
 describe = args[:3] == ['storage', 'objects', 'describe']
 rest = args[3:] if describe else args[2:]
 flags = [a for a in rest if a.startswith('--')]
 pos = [a for a in rest if not a.startswith('--')]
 if describe:
-    assert flags == ['--format=value(generation)'], flags
+    assert flags in (['--format=value(generation)'], ['--format=value(generation,size)']), flags
     path, _ = obj(pos[0])
     if path == os.environ.get('FAKE_FAIL_DESCRIBE'):
         die(os.environ.get('FAKE_DESCRIBE_ERROR') or
@@ -63,8 +67,20 @@ if describe:
     if gen is None:
         # gcloud names the object as its request URL does, '/' as %2F (googlecloudsdk api_lib/storage/errors.py).
         die('ERROR: (gcloud.storage.objects.describe) %s%s not found: 404.' % (prefix, urllib.parse.quote(path, safe='')))
+    if flags == ['--format=value(generation,size)']:
+        size = os.path.getsize(os.path.join(root, path))
+        if path == os.environ.get('FAKE_DESCRIBE_SIZE_FOR'):
+            size = os.environ['FAKE_DESCRIBE_SIZE']
+        gen = '%s\t%s' % (gen, size)
     print(os.environ['FAKE_DESCRIBE_STDOUT'] if path == os.environ.get('FAKE_DESCRIBE_STDOUT_FOR') else gen)
     sys.stderr.write(os.environ.get('FAKE_DESCRIBE_STDERR', ''))
+    sys.exit(0)
+if args[:2] == ['storage', 'ls'] and len(pos) == 1 and not flags:
+    path, _ = obj(pos[0])
+    found = sorted(p for p in state['gens'] if p.startswith(path))
+    if not found:
+        die('ERROR: (gcloud.storage.ls) One or more URLs matched no objects.')
+    print('\n'.join(prefix + p for p in found))
     sys.exit(0)
 if args[:2] == ['storage', 'cp'] and len(pos) == 2:
     src, dst = pos
@@ -98,7 +114,7 @@ if args[:2] == ['storage', 'cp'] and len(pos) == 2:
     if pre and int(pre[0]) != (cur or 0):
         die('ERROR: (gcloud.storage.cp) HTTPError 412: At least one of the pre-conditions you specified did not hold.')
     with open(src, 'rb') as f:
-        put(path, f.read())
+        put(path, b'{}' if path == os.environ.get('FAKE_CORRUPT_WRITE') else f.read())
     state['headers'][path] = sorted(fl for fl in flags if fl.startswith(('--content-type', '--cache-control')))
     save()
     sys.exit(0)
