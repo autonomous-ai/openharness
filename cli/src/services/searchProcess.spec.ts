@@ -157,7 +157,6 @@ describe('search in its own process', () => {
     api.clients.viewerChanged('live')
     expect(api.clients.viewerFrame('c1', 'viewer_data', {})).toBe(false)
     api.clients.gridNamed('grid')
-    api.clients.gridModelsChanged()
     api.clients.dshInstallStatus({ phase: 'clone' })
     api.clients.windows({ type: 'orchestrator_changed', payload: {} })
     expect(api.clients.observer('observer:x', 'observer_frame', {})).toBe(false)

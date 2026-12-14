@@ -95,12 +95,12 @@ const ADDRESS_MEMO_MS = 10 * 60_000
 const OWN_STATUS_AWAKE_MEMO_MS = 15_000
 const OWN_STATUS_ASLEEP_MEMO_MS = 60_000
 
-/** Several changes landing together (three grids refreshed at once) are one push, not three. */
+/** Several changes landing together (three grids refreshed at once) are one change, not three. */
 const CHANGE_COALESCE_MS = 250
 
 /** How long an ask waits for the FIRST read of a grid this daemon has never seen before answering with
  *  what it has. Kept well inside the app's 12s `grid_models_list` timeout, which the grid-name wait
- *  (`GRID_ATTACH_WAIT_MS`, 6s) shares: a read slower than this lands behind the answer and is pushed. */
+ *  (`GRID_ATTACH_WAIT_MS`, 6s) shares: a read slower than this lands behind the answer, for the next ask. */
 const FIRST_READ_WAIT_MS = 4_000
 
 /** An explicit wake re-reads the grid, without a credential, this often and for this long after its one
@@ -281,14 +281,14 @@ export class GridModelsService {
    * has never seen is waited for, and only for [FIRST_READ_WAIT_MS]: an answer made of nothing is worse
    * than a short wait, and a timed-out ask is worse than both.
    */
-  async sections(ownGridName: string | null, opts: { refresh?: boolean; wake?: readonly string[] } = {}): Promise<GridSection[]> {
+  async sections(ownGridName: string | null, opts: { wake?: readonly string[] } = {}): Promise<GridSection[]> {
     const rows = await this.gridRows(ownGridName)
     const sections = await Promise.all(rows.map(async (row) => {
       const tracked = await this.track(row, row.name === ownGridName)
       // A person asked for this one to start: its wake is running before the answer is built, so the
       // answer says "waking" — and a wake's own re-reads stand in for the refresh below.
       if (opts.wake?.includes(row.name)) this.startWake(tracked)
-      if (opts.refresh !== false && !tracked.waking && this.due(tracked)) {
+      if (!tracked.waking && this.due(tracked)) {
         const refreshing = this.refresh(tracked)
         if (!tracked.known) await this.within(refreshing, this.deps.firstReadWaitMs)
         else void refreshing.catch(() => {})
@@ -500,7 +500,7 @@ export class GridModelsService {
     return shown
   }
 
-  /** What a push is about: the rows (labels included), the state and a wake's outcome — not the ages,
+  /** What a change is about: the rows (labels included), the state and a wake's outcome — not the ages,
    *  which move every second. */
   private async signature(tracked: Tracked): Promise<unknown> {
     const view = await this.view(tracked)
@@ -562,7 +562,7 @@ export class GridModelsService {
       if (servesAModel(read.nodes)) return
     }
     tracked.wakeOutcome = { outcome: cameUp ? 'nobody_serving' : 'not_started', at: this.deps.now() }
-    // It stops being said with no read to notice: tell the windows when it does.
+    // It stops being said with no read to notice: say so when it does.
     this.deps.after(WAKE_OUTCOME_STANDS_MS, () => this.changed())
   }
 
@@ -748,7 +748,7 @@ export function warmGridModels(): Promise<void> {
 
 /** Every grid this computer is signed into, each with its models, own grid first. `wake` names the
  *  sections a person asked to start (issue 03's explicit wake). */
-export function listAllGridModels(ownGridName: string | null, opts: { refresh?: boolean; wake?: readonly string[] } = {}): Promise<GridSection[]> {
+export function listAllGridModels(ownGridName: string | null, opts: { wake?: readonly string[] } = {}): Promise<GridSection[]> {
   return service.sections(ownGridName, opts)
 }
 

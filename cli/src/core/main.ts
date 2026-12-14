@@ -955,7 +955,6 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     browserFrame: (connId, type, payload) => browserStreamsRef?.frame(connId, type, payload) ?? false,
     browserBytes: (frame) => browserStreamsRef?.bytes(frame) ?? false,
     gridNamed: (name) => backendRef?.setHarnessGridName(name),
-    gridModelsChanged: () => { void backendRef?.pushGridModels() },
     privateGridName: async () => backendRef?.gridName() ?? null,
     machineName: () => backendRef?.machineName() ?? null,
     // An experiment's account-wide settings, and Agent Messages' tabs, signed in by this core.

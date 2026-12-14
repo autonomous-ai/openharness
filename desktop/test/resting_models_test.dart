@@ -328,8 +328,8 @@ void main() {
           section('home', own: true),
           section('team', state: 'waking'),
         ]);
-        // The daemon answers at once with the section waking; the outcome comes from asking again
-        // (a window that gets no push), which a plain read does.
+        // The daemon answers at once with the section waking; the outcome comes from asking again,
+        // which a plain read does.
         daemon.reply = daemon.wakeReply!;
 
         final answer = await app.wakeGridModels('m', 'team');

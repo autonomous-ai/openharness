@@ -1131,7 +1131,7 @@ class _AgentHomeState extends State<AgentHome>
       headlineKey: const ValueKey('home-go-to'),
       scene: OnboardingScene.looking,
       enterFrom: notifier.signedInThisRun ? OnboardingScene.welcome : null,
-      underHeadline: ComputerWatch(
+      underHeadline: FastMachineReads(
         notifier: notifier,
         child: GoToComputer(
           account: notifier.currentUser?.email,
