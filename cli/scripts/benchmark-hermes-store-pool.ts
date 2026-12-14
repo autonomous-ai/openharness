@@ -1,26 +1,28 @@
-/** How long Hermes's native store pool takes to read, and how much memory one read takes, at a candidate ceiling
- * (#5291): its sessions are held while a pool is past the ceiling, so the ceiling is the largest pool this measures as
- * fast and small enough. Each lookup goes through the core's own callers, on a read thread as in the core, against
- * synthetic stores in a temporary folder: never a real Hermes home, never the daemon.
+/** How long Hermes's native store pool takes to read, and how much memory one read takes (#5291). The pool's ceiling
+ * is set by memory: a key the seek compares is loaded whole (case d). Its time is set by the walk budget: the repair
+ * scan reads at most 64 MiB of session rows, whatever the file's size (case e). Each lookup goes through the core's
+ * own callers, on a read thread as in the core, against synthetic stores in a temporary folder: never a real Hermes
+ * home, never the daemon.
  * Adapted from #5216's `large-hermes-identity-bench.ts` (Tonbaumeister).
  *
  * Run from cli/:
- *   node --import tsx scripts/benchmark-hermes-store-pool.ts run <a|b|c|d> <MiB> [--dir <folder>] [--samples <n>]
+ *   node --import tsx scripts/benchmark-hermes-store-pool.ts run <a|b|c|d|e> <MiB> [--dir <folder>] [--samples <n>]
  *     builds the case in a new hermes-store-pool- folder under --dir (default the OS temp folder), runs one sample it
  *     does not count (it warms the file cache), then --samples (default 5), prints a summary, removes the folder.
- *   node --import tsx scripts/benchmark-hermes-store-pool.ts build <a|b|c|d> <MiB> [--dir <folder>]
+ *   node --import tsx scripts/benchmark-hermes-store-pool.ts build <a|b|c|d|e> <MiB> [--dir <folder>]
  *     builds the case and prints its store folder; the caller removes it.
- *   node --import tsx scripts/benchmark-hermes-store-pool.ts sample <a|b|c|d> --dir <store folder>
+ *   node --import tsx scripts/benchmark-hermes-store-pool.ts sample <a|b|c|d|e> --dir <store folder>
  *     one sample of a built store (a cold sample drops the page cache between `build` and this).
  * Each sample prints {case, mib, ms, rssBeforeMiB, maxRssMiB, outcome}; `run` ends with
  * {case, mib, platform, arch, node, sqlite, storeBytes, samples, worstMs, worstMaxRssMiB, outcomes}.
  *
- * Cases, each filled to the candidate less 1 MiB:
+ * Cases, each filled to the size given less 1 MiB:
  *   a  one session row beside a history table of large blobs: the pages the repair scan never walks.
  *   b  8,193 session rows, each selected column behind a large value: the repair scan's worst walk, held at its row
- *      limit after reading every row.
+ *      limit after reading every row. Where its rows pass 64 MiB, the pool refuses the scan before the walk.
  *   c  the default home and five profiles in the (b) shape, 8,190 rows in all: the walk spread over six stores.
  *   d  the hook's source lookup, where the seek compares (and so loads) one key of nearly the whole store.
+ *   e  (b) with the walk at the budget: 8,193 session rows of 64 MiB in all, the rest a history table as in (a).
  */
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -30,7 +32,7 @@ import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 
 const MIB = 1024 * 1024
-const CASES = ['a', 'b', 'c', 'd'] as const
+const CASES = ['a', 'b', 'c', 'd', 'e'] as const
 type Case = typeof CASES[number]
 const PROFILES = ['p1', 'p2', 'p3', 'p4', 'p5']
 const LOOKED_UP = '20261214_000000_abcd'
@@ -40,6 +42,12 @@ const STARTED_AT = 1_765_700_000.5
 // SQLite refuses one value past 1,000,000,000 bytes, so large history is many rows.
 const HISTORY_ROW = 64 * MIB
 const MAX_KEY = 999_000_000
+// The repair scan's row limit (sessionRepair.ts, 8,192) and one more: the pool refuses the scan at that row.
+const SCAN_ROWS = 8193
+// storePool.ts `MAX_SCAN_BYTES`: the repair scan's walk budget, the session rows' summed bytes.
+const WALK_BYTES = 64 * MIB
+// Case (e)'s pad: its rows' selected bytes, `started_at` aside (REAL, which the pool does not count), sum to the budget.
+const WALK_PAD = Math.floor(WALK_BYTES / SCAN_ROWS) - (LOOKED_UP.length + 'cli'.length + ELSEWHERE.length)
 // The case and candidate of a built store folder, for its samples. Hermes reads nothing of it.
 const MARK = 'bench.json'
 // A sample is one lookup under a 2 s deadline; past this its process is stuck, not slow.
@@ -47,8 +55,8 @@ const SAMPLE_TIMEOUT_MS = 120_000
 
 interface Sample { case: Case; mib: number; ms: number; rssBeforeMiB: number; maxRssMiB: number; outcome: string }
 
-const USAGE = 'usage: run <a|b|c|d> <MiB> [--dir <folder>] [--samples <n>] | build <a|b|c|d> <MiB> [--dir <folder>]'
-  + ' | sample <a|b|c|d> --dir <store folder>'
+const USAGE = 'usage: run <a|b|c|d|e> <MiB> [--dir <folder>] [--samples <n>] | build <a|b|c|d|e> <MiB> [--dir <folder>]'
+  + ' | sample <a|b|c|d|e> --dir <store folder>'
 function usage(): never {
   console.error(USAGE)
   process.exit(2)
@@ -104,12 +112,30 @@ function rowBytes(pad: number): number {
   const db = new DatabaseSync(':memory:')
   try {
     db.exec(PADDED)
-    const pages = (): number => (db.prepare('PRAGMA page_count').get() as { page_count: number }).page_count
     padRows(db, probe, pad, 0)
-    const before = pages()
+    const before = pragma(db, 'page_count')
     padRows(db, probe, pad, probe)
-    return (pages() - before) * (db.prepare('PRAGMA page_size').get() as { page_size: number }).page_size / probe
+    return (pragma(db, 'page_count') - before) * pragma(db, 'page_size') / probe
   } finally { db.close() }
+}
+
+function pragma(db: Database, name: 'page_count' | 'page_size'): number {
+  return (db.prepare(`PRAGMA ${name}`).get() as Record<string, number>)[name]
+}
+
+/**
+ * Fills the store up to [target] bytes with a history table of blobs, beside the rows already in it. A blob takes
+ * `N / (pageSize - 4)` pages, as an overflow page keeps 4 bytes for the next one's number: a fixed 1 MiB margin falls
+ * short as the store grows (T6: case (a) at 1024 MiB passed its size by 28,672 bytes). So the blobs fill the pages
+ * left, each page's share less those 4 bytes.
+ */
+function fillHistory(db: Database, target: number): void {
+  db.exec('CREATE TABLE history (body BLOB)')
+  const pageSize = pragma(db, 'page_size')
+  const total = Math.floor((target - pragma(db, 'page_count') * pageSize) / pageSize) * (pageSize - 4)
+  if (total <= 0) throw new Error('the session rows leave no room for history')
+  const insert = db.prepare('INSERT INTO history VALUES (zeroblob(?))')
+  for (let left = total; left > 0; left -= HISTORY_ROW) insert.run(Math.min(HISTORY_ROW, left))
 }
 
 /**
@@ -150,12 +176,20 @@ function build(kase: Case, mib: number, folder: string): void {
     writeStore(store(folder), (db) => {
       db.exec('CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, cwd TEXT, started_at REAL)')
       db.prepare("INSERT INTO sessions VALUES (?, 'cli', ?, ?)").run(LOOKED_UP, ELSEWHERE, STARTED_AT)
-      db.exec('CREATE TABLE history (body BLOB)')
-      const insert = db.prepare('INSERT INTO history VALUES (zeroblob(?))')
-      for (let left = target; left > 0; left -= HISTORY_ROW) insert.run(Math.min(HISTORY_ROW, left))
+      fillHistory(db, target)
     })
   } else if (kase === 'b') {
-    writeStore(store(folder), db => paddedStore(db, 8193, target, 0))
+    writeStore(store(folder), db => paddedStore(db, SCAN_ROWS, target, 0))
+  } else if (kase === 'e') {
+    writeStore(store(folder), (db) => {
+      db.exec(PADDED)
+      padRows(db, SCAN_ROWS, WALK_PAD, 0)
+      // The sum the pool's walk takes, so the case measures the walk at the budget and is never refused for it.
+      const walked = (db.prepare('SELECT sum(octet_length(pad) + octet_length(id) + octet_length(source)'
+        + ' + octet_length(cwd)) AS walked FROM sessions').get() as { walked: number }).walked
+      if (walked > WALK_BYTES) throw new Error(`the case e session rows are ${walked} bytes, past the ${WALK_BYTES} walk budget`)
+      fillHistory(db, target)
+    })
   } else if (kase === 'c') {
     const homes = [folder, ...PROFILES.map(name => join(folder, 'profiles', name))]
     homes.forEach((home, i) => {
