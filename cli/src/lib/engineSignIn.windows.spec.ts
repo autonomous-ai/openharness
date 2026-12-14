@@ -190,8 +190,9 @@ describe("an engine's login on Windows starts neither a Store app's alias nor a 
 })
 
 describe("a sign-in on Windows ends its engine's whole tree", () => {
-  // A kill there is TerminateProcess of one process: npm's codex.js under node.exe, whose codex.exe, with its login server
-  // on 127.0.0.1, would run on. So what a sign-in ends, its tree ends, as a launch's engine does (lib/ptyHostBackend.ts).
+  // A kill there is TerminateProcess of one process: what it started, an engine's own program behind a wrapper with its
+  // login server on 127.0.0.1, ends with it only where that wrapper ties it so. So what a sign-in ends, its tree ends, as
+  // a launch's engine does (lib/ptyHostBackend.ts).
   type SignIns = InstanceType<typeof import('./engineSignIn.js').EngineSignIns>
   const tick = () => new Promise((resolve) => { setImmediate(resolve) })
   const signInsHere = async (): Promise<SignIns> =>

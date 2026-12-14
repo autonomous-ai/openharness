@@ -123,7 +123,8 @@ const CODEX_LOGIN_PORTS: readonly number[] = [1455, 1457]
 /** Whether [page], on OpenAI's own host already ([signInPage]), is Codex's own login: for Codex's client alone, returning
  *  to Codex's login server on this machine, `http://127.0.0.1:{port}/auth/callback` (`server.rs:197`) at one of [ports].
  *  Read from mixed output, another program's page there for a client and a port of its own would have the phone's code
- *  replayed to that port, where the program waits (#5390). Each is given once, so no reader takes another one. */
+ *  replayed to that port, where the program waits (#5390). Its client and its redirect are each given once, so no reader
+ *  of the page takes a second one. */
 function codexLogin(page: string, ports: readonly number[]): boolean {
   const query = new URL(page).searchParams
   const redirect = loopbackRedirectOf(page), clients = query.getAll('client_id')
@@ -155,12 +156,13 @@ export interface EngineLogin {
   child: ChildProcess; end: () => void; page?: () => string | null; done: () => void
 }
 
-/** Ends [child], a login that runs. On Windows a kill is TerminateProcess of that one process: npm's codex.js under
- *  node.exe, whose codex.exe, with its login server on 127.0.0.1, would run on, as no tie holds it there (lib/tied.ts).
- *  So its whole tree is ended (lib/windows/treeKill.ts), as a launch's engine is (lib/ptyHostBackend.ts
- *  `signalProcess`), and as cable/hosts/orca.ts ends its watch: the root by its own handle, as Windows gives its pid to no
- *  other process until Node has seen it exit, and once it has, a table read is not used, as its pid and the parent pid of
- *  what it started can be another's by then (#5390). */
+/** Ends [child], a login that runs. On Windows a kill is TerminateProcess of that one process, and the job Node starts it
+ *  in holds it alone (docs/windows-rules.md): what it started, an engine's own program behind a wrapper (npm's codex.js
+ *  runs codex.exe), with its login server on 127.0.0.1, ends with it only where that wrapper ties it so. So its whole
+ *  tree is ended (lib/windows/treeKill.ts), as a launch's engine is (lib/ptyHostBackend.ts `signalProcess`), and as
+ *  cable/hosts/orca.ts ends its watch: the root by its own handle, as Windows gives its pid to no other process until Node
+ *  has seen it exit, and once it has, a table read is not used, as its pid and the parent pid of what it started can be
+ *  another's by then (#5390). */
 function endLogin(child: ChildProcess): void {
   if (process.platform !== 'win32') { child.kill('SIGKILL'); return }
   const running = (): boolean => child.exitCode === null && child.signalCode === null
@@ -423,8 +425,8 @@ export class EngineSignIns {
 /** `claude auth login --claudeai`, or `codex login`, run as on [platform], its pages for the phone: each prints its own.
  *  On macOS and Windows each also opens its page in this computer's browser, as it does when run by hand; only on Linux,
  *  with no display passed and BROWSER set, does none open here. Claude Code's input stays open for a code; Codex asks for
- *  none. Throws for a login Windows cannot start: `WindowsLaunchRefused` (lib/windows/launch.ts), or `spawn`'s EINVAL for
- *  a batch file. */
+ *  none. Throws for a login Windows cannot start: the engine found nowhere there, its own line ([engineExecutable]),
+ *  `WindowsLaunchRefused` (lib/windows/launch.ts), or `spawn`'s EINVAL for a batch file. */
 export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform = process.platform): EngineLogin {
   const { WAYLAND_DISPLAY: _wayland, DISPLAY: _x11, ...env } = process.env
   const login = engine === 'codex' ? ['login'] : ['auth', 'login', '--claudeai']
