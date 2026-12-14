@@ -29,6 +29,8 @@ vi.mock('../lib/connectors/renew.js', async (original) => {
 })
 
 const OWNER = { local: true, owner: true }
+/** Another program's words: long, with markup and a stack line. They reach no answer or log (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
 /**
  * How long the bridge may take to answer: a known key is answered only once it has asked who is calling, which on a Mac is
  * lsof, about a second at load 28 and allowed LSOF_MS. A second cut that lookup off on a loaded Mac (cli-core gate, load 30).
@@ -236,9 +238,27 @@ describe('the connectors service', () => {
       fake.fail = { status: 400, code: 'BAD', message: 'The service said no.' }
       let failed = await ask(again.flow)
       while (failed.state === 'pending') { await new Promise(resolve => setTimeout(resolve, 100)); failed = await ask(again.flow) }
-      expect(failed).toEqual({ connector: 'github', state: 'failed', reason: 'The service said no.' })
+      expect(failed).toEqual({ connector: 'github', state: 'failed', reason: 'Harness answered 400. Try again shortly.' })
     } finally { Object.assign(gateway.backend, original); fake.close() }
   }, 15_000)
+
+  it('a refusal is answered in a fixed line and logged by its kind (#5366)', async () => {
+    const fake = await new FakeGateway().start()
+    const original = { ...gateway.backend }
+    Object.assign(gateway.backend, { signedIn: () => true, base: async () => fake.base, headers: async () => ({ authorization: 'Bearer harness-session' }) })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const vault = new Store(join(home, 'store'), env)
+      const offered = async () => ({ github: { code: 'github', auth_type: 'app', mcp_url: 'https://api.githubcopilot.com/mcp/' } })
+      const requests = startConnectors(fakeCore(), emptyPorts(), { vault, env, port: 0, offered })
+      fake.fail = { status: 502, code: OUTSIDE, message: OUTSIDE }
+      const answer = await requests.connectors!({ action: 'connect', connector: 'github' }, OWNER)
+      expect(answer).toEqual({ error: 'CONNECTORS_FAILED', detail: 'Harness answered 502. Try again shortly.' })
+      const said = warn.mock.calls.map(call => call.map(String).join(' '))
+      expect(said).toContain('[connections] refused: GatewayError BACKEND_ERROR')
+      expect(JSON.stringify(answer) + said.join('\n')).not.toContain('OUTSIDE-WORDS-5366')
+    } finally { warn.mockRestore(); Object.assign(gateway.backend, original); fake.close() }
+  })
 
   it('a failure that is not a connection\'s own says only that connections are unavailable', async () => {
     const vault = new Store(join(home, 'store'), env)

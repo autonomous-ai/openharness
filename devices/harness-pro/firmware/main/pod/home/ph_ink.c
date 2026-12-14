@@ -1,10 +1,8 @@
-// The Pets tokens' shared ink (#5320): text centred on a line, a colour mixed over another, the working equaliser, an
-// engine's colours, a tab's main engine and a 45-degree stroke. Their own file, so a screen drawn outside Pets (pod_calm.c, on the Pro and the Harness Max) links
-// them without Pets' screens.
+// Pets' shared ink: text centred on a line, a colour mixed over another, the working equaliser, an engine's colours and a
+// tab's main engine. More than one of Pets' screens draw with them, so they live here and not in any one screen's file.
 #include <string.h>
 
 #include "pod/home/ph.h"
-#include "pod/pod_draw.h"
 #include "pro_canvas.h"
 
 #define C(rgb) ht_rgb(rgb)
@@ -62,13 +60,4 @@ const char *ph_tab_engine(const pod_model_t *m, const pod_tab_t *tab)
         if (n > best_n) { best_n = n; best = e; }
     }
     return best;
-}
-
-// A stroke at 45 degrees from (x0, y0) to (x1, y1), in 16ths of a px, o 16ths to each side along each axis: two triangles sharing an
-// inner diagonal (ph_check's way).
-void ph_stroke45(ht_scene_t *s, int x0, int y0, int x1, int y1, int o, uint16_t ink)
-{
-    const int nx = (y1 > y0 ? 1 : -1) * o, ny = (x1 > x0 ? -1 : 1) * o;
-    pod_tri_inner(s, x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, ink, 1u << 2);
-    pod_tri_inner(s, x0 + nx, y0 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, ink, 1u << 0);
 }

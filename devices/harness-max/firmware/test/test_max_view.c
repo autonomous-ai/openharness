@@ -3982,7 +3982,7 @@ static void test_apps_toast_hits(void)
     draw_overview();
     check_toast("rate-limiter", "Limit by user or by IP?", "codex");
     check_toast_hit("t1");
-    CHECK(MAX_VIEW_HITS >= 8 && hits.n == 8);
+    CHECK(MAX_VIEW_HITS == 8 && hits.n == 8);
     CHECK(hits.hit[1].kind == MAX_HIT_BACK);
     for (int i = 0; i < 6; i++) CHECK(hits.hit[2 + i].kind == MAX_HIT_APP);
     CHECK(s.count < HT_RUNS);
@@ -3998,137 +3998,6 @@ static void test_apps_touch(void)
     CHECK(t.band_x0 == 240 && t.band_x1 == 1920 && !t.drag_ok);
     t = max_view_touch(&hits, 100, 200);
     CHECK(t.hit != NULL && t.hit->kind == MAX_HIT_BACK && !t.drag_ok);
-}
-
-// ---- the Inbox mode (#5320): the page (v3's layout C), calm and the sent check ------------------------------------
-
-// The page: Reply and Clarify in v3's pills right of the card, the text opening the agent's app, the card's band for
-// k/N; no ✕ (the Inbox's pages are its root).
-static void test_inbox_hits(void)
-{
-    fresh();
-    two_buttons_row();
-    card_screen(1, 1, 0);
-    draw_card(NOW);
-    CHECK(hits.kind == MAX_SCREEN_CARD && !max_view_touch(&hits, 300, 300).edges);   // Pets has no edge swipes
-    sc.kind = MAX_SCREEN_INBOX;
-    draw_card(NOW);
-    CHECK(hits.kind == MAX_SCREEN_INBOX);
-    CHECK(hits.n == 3);
-    check_card_hit(0, MAX_HIT_NEED_REPLY, 1460, 120, 420, 120, "n1");
-    check_card_hit(1, MAX_HIT_NEED_CLARIFY, 1460, 264, 420, 120, "n1");
-    check_card_hit(2, MAX_HIT_NEED_OPEN, 40, 104, 1380, 360, "n1");
-    CHECK(hits.band_x0 == 0 && hits.band_x1 == 1440);
-    CHECK(hits.letter_lines == 1);
-    CHECK(find_rect(40, 104, 1380, 360) != NULL);   // v3's card, the letter on its cream
-    for (int i = 0; i < s.count; i++) CHECK(s.runs[i].pro_font != &mx_rg_36 || s.runs[i].x == 70);
-    // The letter drags as the Pets card's does; a touch-down anywhere may be an edge swipe (Talk, or home).
-    max_touch_t on = max_view_touch(&hits, 300, 300);
-    CHECK(on.hit && on.hit->kind == MAX_HIT_NEED_OPEN && on.drag_ok && on.edges);
-    CHECK(on.band_x0 == 0 && on.band_x1 == 1440);
-    on = max_view_touch(&hits, 1600, 150);
-    CHECK(on.hit && on.hit->kind == MAX_HIT_NEED_REPLY && !on.drag_ok && on.edges);
-
-    // Calm and the sent check take no tap and no swipe.
-    sc.kind = MAX_SCREEN_CALM;
-    sc.calm = POD_CALM_ORBIT;
-    draw_card(NOW);
-    CHECK(hits.kind == MAX_SCREEN_CALM && hits.n == 0 && hits.band_x0 == 0 && hits.band_x1 == 0);
-    CHECK(max_view_touch(&hits, 960, 420).edges);   // calm: a swipe up opens Talk
-    sc.kind = MAX_SCREEN_SENT;
-    draw_card(NOW);
-    CHECK(hits.kind == MAX_SCREEN_SENT && hits.n == 0 && hits.band_x1 == 0);
-    CHECK(!max_view_touch(&hits, 960, 420).edges);   // the check's 900 ms take nothing
-    CHECK(s.count > 0);
-}
-
-// Talk's lists: five Recents and the apps side by side, ‹ past the first list, the Needs you tab only while a row waits.
-static void talk_list_model(int waiting)
-{
-    fresh();
-    static const char *const names[6] = {"Quill", "Juniper", "Basil", "Hazel", "Rook", "Sage"};
-    pod_talked_t r[6];
-    memset(r, 0, sizeof r);
-    for (int i = 0; i < 6; i++) {
-        pod_copy_str(r[i].id, sizeof r[i].id, names[i]);
-        pod_copy_str(r[i].name, sizeof r[i].name, names[i]);
-        pod_copy_str(r[i].engine, sizeof r[i].engine, i % 2 ? "codex" : "claude");
-        r[i].state = POD_TALKED_IDLE;
-    }
-    pod_model_talked(&m, r, 6);
-    for (int i = 0; i < 6; i++) agent(i, names[i], r[i].engine, POD_IDLE);   // the roster holds each
-    static const cable_app_t apps[3] = {{"harness", "Harness", 6, 1, 1}, {"terminal", "Terminal", 3, 0, 1},
-                                        {"vscode", "VS Code", 2, 0, 0}};
-    pod_model_apps(&m, apps, 3, "");
-    pod_model_link(&m, true);
-    for (int i = 0; i < waiting; i++) R[i] = row_of(i ? "n2" : "n1", "a1", "Quill", "claude", HT_NEED_VOICE, HT_NEED_CARD,
-                                                   "", "Ship it?");
-    pod_model_needs_on(&m, true, true);
-    pod_model_needs(&m, R, waiting, waiting, 1000);
-    memset(&sc, 0, sizeof sc);
-    sc.kind = MAX_SCREEN_TALK_LIST;
-    sc.model = &m;
-    sc.list = MAX_LIST_TALK;
-    sc.list_depth = 1;
-    sc.waiting = waiting;
-}
-
-static int hits_of(max_hit_kind_t kind)
-{
-    int n = 0;
-    for (int i = 0; i < hits.n; i++) n += hits.hit[i].kind == kind;
-    return n;
-}
-
-static void test_talk_list_hits(void)
-{
-    talk_list_model(0);
-    draw_card(NOW);
-    // A row that cannot talk says why (max_feed_list_pick): Talk's notice in the notice pill for its 3 s, then gone.
-    memset(&talk, 0, sizeof talk);
-    max_talk_notice(&talk, "Answer its question first.", NOW);
-    sc.talk = &talk;
-    CHECK(draw_card(NOW + 1000) <= MAX_TALK_NOTICE_MS - 1000);
-    CHECK(text_run(&mx_sb_32, "Answer its question first.") != NULL);
-    draw_card(NOW + MAX_TALK_NOTICE_MS);
-    CHECK(text_run(&mx_sb_32, "Answer its question first.") == NULL);
-    strcpy(talk.reply, "n1");   // a Reply's notice is its card's (decision 10), not the list's
-    CHECK(draw_card(NOW + 1000) > MAX_TALK_NOTICE_MS);
-    CHECK(text_run(&mx_sb_32, "Answer its question first.") == NULL);
-    sc.talk = NULL;
-    draw_card(NOW);
-    CHECK(hits.kind == MAX_SCREEN_TALK_LIST);
-    CHECK(hits_of(MAX_HIT_RECENT) == 5 && hits_of(MAX_HIT_LIST_APP) == 3);   // v3: five Recents, nothing scrolls
-    CHECK(hits_of(MAX_HIT_BACK) == 0 && hits_of(MAX_HIT_NEEDS_TAB) == 0);
-    const max_hit_t *h = max_view_hit(&hits, 600, 120);
-    CHECK(h && h->kind == MAX_HIT_RECENT && !strcmp(h->agent, "Quill"));
-    h = max_view_hit(&hits, 1400, 140);
-    CHECK(h && h->kind == MAX_HIT_LIST_APP && !strcmp(h->agent, "harness"));
-    // A Recents row outside the roster (the ring) talks all the same; one on it that is offline is dim, with no hit.
-    m.agent_count = 4;   // Rook and Sage out of the ring; Sage is past the first page anyway
-    m.agents[0].state = POD_OFFLINE;   // Quill
-    draw_card(NOW);
-    CHECK(hits_of(MAX_HIT_RECENT) == 4);
-    for (int i = 0; i < hits.n; i++) CHECK(hits.hit[i].kind != MAX_HIT_RECENT || strcmp(hits.hit[i].agent, "Quill"));
-    talk_list_model(0);
-    draw_card(NOW);
-    // One page, yet the whole glass swipes: a right swipe is Back; edges go home.
-    CHECK(sc.list_pages <= 1);
-    const max_touch_t on = max_view_touch(&hits, 600, 120);
-    CHECK(on.band_x0 == 0 && on.band_x1 == 1920 && on.edges && !on.drag_ok);
-
-    talk_list_model(2);
-    draw_card(NOW);
-    CHECK(hits_of(MAX_HIT_NEEDS_TAB) == 1);
-    h = max_view_hit(&hits, 960, 20);
-    CHECK(h && h->kind == MAX_HIT_NEEDS_TAB);
-
-    sc.list = MAX_LIST_TABS;
-    sc.list_depth = 2;
-    draw_card(NOW);
-    CHECK(hits_of(MAX_HIT_BACK) == 1 && hits_of(MAX_HIT_NEEDS_TAB) == 1 && hits_of(MAX_HIT_RECENT) == 0);
-    h = max_view_hit(&hits, 60, 56);
-    CHECK(h && h->kind == MAX_HIT_BACK);
 }
 
 // argv[1]: the daemon's toast lines (run.sh passes the Pro's test/toast_lines.txt).
@@ -4182,8 +4051,6 @@ int main(int argc, char **argv)
     test_talk_run_budget();
     test_codex_black_twin();
     test_card_two_buttons();
-    test_inbox_hits();
-    test_talk_list_hits();
     test_card_reply_alone();
     test_card_answer_in();
     test_card_tap_to_open();

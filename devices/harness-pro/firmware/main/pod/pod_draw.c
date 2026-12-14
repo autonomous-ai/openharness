@@ -771,25 +771,3 @@ void pod_draw_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     default: break;
     }
 }
-
-void pod_check(ht_scene_t *s, int cx, int cy, int size, unsigned rgb)
-{
-    const uint16_t ink = ht_rgb(rgb);
-    // The path's points in 16ths of a px, from tenths of the box's 24 units.
-    const int x0 = cx * 16 - size * 8, y0 = cy * 16 - size * 8;
-#define U(t) ((t) * size * 16 / 240)
-    const int ax = x0 + U(50), ay = y0 + U(125), bx = x0 + U(95), by = y0 + U(170), qx = x0 + U(190), qy = y0 + U(75);
-#undef U
-    // Both strokes run at 45 degrees, so half the 2.8-unit stroke is 1.4 / sqrt 2 = 0.99 units along each axis.
-    const int o = size * 16 * 99 / 2400;
-    // A -> B runs down and right: its sides lie (+o, -o) and (-o, +o) off it. Two triangles share the diagonal, marked inner.
-    pod_tri_inner(s, ax + o, ay - o, bx + o, by - o, bx - o, by + o, ink, 1u << 2);
-    pod_tri_inner(s, ax + o, ay - o, bx - o, by + o, ax - o, ay + o, ink, 1u << 0);
-    // B -> C runs up and right: its sides lie (+o, +o) and (-o, -o) off it.
-    pod_tri_inner(s, bx - o, by - o, qx - o, qy - o, qx + o, qy + o, ink, 1u << 2);
-    pod_tri_inner(s, bx - o, by - o, qx + o, qy + o, bx + o, by + o, ink, 1u << 0);
-    // The round caps and join: a dot the stroke's width across on each point.
-    const int d = size * 28 / 240;
-    const int pts[3][2] = {{ax, ay}, {bx, by}, {qx, qy}};
-    for (int i = 0; i < 3; i++) ht_pro_rect_aa(s, (pts[i][0] - d * 8 + 8) >> 4, (pts[i][1] - d * 8 + 8) >> 4, d, d, d / 2, ink);
-}

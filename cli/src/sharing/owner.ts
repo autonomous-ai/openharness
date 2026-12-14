@@ -1,4 +1,6 @@
 import type { Identity } from '../lib/e2ee/core.js'
+import type { KnownLines } from '../lib/knownLine.js'
+import { codeOrLength } from '../lib/log.js'
 import { b64e } from '../lib/e2ee/core.js'
 import { projectDisplayName, type RegisteredSession } from '../lib/registry.js'
 import type { TerminalBackendCoordinator } from '../lib/terminalBackendCoordinator.js'
@@ -59,6 +61,24 @@ export interface ShareOwnerDeps {
   history?: ControlHistoryStore
   measure?: (name: ShareMeasure) => void
   now?: () => number
+}
+
+/** What an owner reads when the backend refuses an invitation: today's words, chosen by the backend's code or status,
+ *  never its message. The message is another program's text, and it was saved to grants.json and shown as it came
+ *  (#5366). */
+const SHARE_LINES: KnownLines<'self_invite' | 'exists' | 'unavailable' | 'refused'> = {
+  self_invite: 'You already own this harness.',
+  exists: 'This harness is already shared with that person.',
+  unavailable: 'This machine is not available to share.',
+  refused: 'This invitation could not be shared. Remove it or add the email again to retry.',
+}
+const SHARE_LINE_SET: ReadonlySet<string> = new Set(Object.values(SHARE_LINES))
+
+/** The line for a refused invitation: by its code first, then by its status (#5366). */
+function shareLine(status: number, code: unknown): string {
+  return code === 'SELF_INVITE' ? SHARE_LINES.self_invite
+    : code === 'SHARE_EXISTS' || status === 409 ? SHARE_LINES.exists
+      : status === 403 ? SHARE_LINES.unavailable : SHARE_LINES.refused
 }
 
 /** This is the complete observer dispatch surface. It never calls the ordinary daemon RPC switch. */
@@ -398,7 +418,9 @@ export class HarnessShareOwner {
       permission: grant.permission, expired: Date.parse(grant.expiresAt) <= this.now(), hasHistory: !!history?.has(grant.id) })
     const shares = [
       ...this.deps.grants.list(machineId, agentId).map(grant => ({ ...row(grant), pending: grant.pending,
-        error: grant.publicationError,
+        // A daemon from before #5366 saved the backend's own words: only a known line is shown, and the file stays.
+        error: grant.publicationError === null || SHARE_LINE_SET.has(grant.publicationError) ? grant.publicationError
+          : SHARE_LINES.refused,
         watching: [...this.observers.values()].filter(o => o.grant.agentId === agentId && o.grant.recipientEmail === grant.recipientEmail).length,
       })),
       // A removed invitation stays while its history is kept, so its owner can still read who held control under it.
@@ -484,10 +506,12 @@ export class HarnessShareOwner {
             if (current?.revoked === grant.revoked && current.expiresAt === grant.expiresAt
               && current.permission === grant.permission) this.deps.grants.synced(grant.id)
           } else if (!grant.revoked && [400, 403, 409, 422].includes(result.status)) {
-            const body = result.body as { error?: { message?: string }; message?: string }
+            // Only the code is read: the backend's message is its own text, never saved or shown (#5366).
+            const code = (result.body as { error?: { code?: unknown } } | undefined)?.error?.code
+            console.log(`[sharing] invitation refused · ${result.status} ${codeOrLength(code)}`)
             const current = this.deps.grants.all().find(g => g.id === grant.id)
             if (current && !current.revoked && current.expiresAt === grant.expiresAt && current.permission === grant.permission) {
-              this.deps.grants.failed(grant.id, body.error?.message || body.message || 'This invitation could not be shared. Remove it or add the email again to retry.')
+              this.deps.grants.failed(grant.id, shareLine(result.status, code))
             }
           }
         } catch { /* Persisted pending change is retried, including after daemon restart. */ }

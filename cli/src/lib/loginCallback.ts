@@ -1,4 +1,5 @@
 import type { IncomingMessage, Server, ServerResponse } from 'http'
+import { KnownLine, type KnownLines } from './knownLine.js'
 import { renderLoginSuccessHtml } from './loginPage.js'
 
 /** The `utm_*` and `rid` of a sign-in, under their URL keys. See callbackAttribution. */
@@ -33,8 +34,29 @@ export function callbackAttribution(params: URLSearchParams): CallbackAttributio
   return Object.keys(attribution).length ? attribution : undefined
 }
 
-/** The exact message `harness login --json` maps to `code: 'TIMEOUT'` — keep the string stable. */
-export const LOGIN_TIMEOUT_MESSAGE = 'SSO login timed out'
+/** The fixed token a sign-in's own line is logged by. */
+export type LoginLineKind = 'cancelled' | 'failed' | 'timed_out'
+
+/** The browser sign-in's area: what `harness login` says when the browser did not bring a code back. The `?error=`
+ *  the callback gets is anyone's words (any page can send it to the loopback port), so it only picks a line (#5366). */
+export const LOGIN_LINES: KnownLines<LoginLineKind> = {
+  cancelled: 'Sign-in was cancelled in the browser.',
+  failed: 'Sign-in failed in the browser. Try again.',
+  timed_out: 'SSO login timed out',
+}
+
+/** A browser sign-in that did not bring a code back, in this daemon's own words (#5366). */
+export class LoginLine extends KnownLine<LoginLineKind> {
+  constructor(kind: LoginLineKind) {
+    super(LOGIN_LINES, kind)
+    this.name = 'LoginLine'
+  }
+}
+
+/** `access_denied` is `cancelled`; any other `?error=` is `failed`. The text is read only to classify. */
+export function ssoRefusal(error: string): LoginLine {
+  return new LoginLine(error === 'access_denied' ? 'cancelled' : 'failed')
+}
 
 /**
  * Pulls `code`/`state`/`error` out of whatever the user pasted — the full callback URL, just its query
@@ -96,7 +118,7 @@ export function awaitLoginCallback(opts: {
     res.end(error || !code || !state
       ? '<h1>Harness login failed</h1><p>You can close this window.</p>'
       : renderLoginSuccessHtml(entryPoint))
-    if (error) reject(new Error(`SSO login failed: ${error}`))
+    if (error) reject(ssoRefusal(error))
     else if (code && state) {
       const attribution = callbackAttribution(url.searchParams)
       resolve({ code, state, ...(attribution ? { attribution } : {}) })
@@ -109,7 +131,7 @@ export function awaitLoginCallback(opts: {
   return new Promise<LoginCallbackParams>((res, rej) => {
     resolve = res
     reject = rej
-    timeout = setTimeout(() => reject(new Error(LOGIN_TIMEOUT_MESSAGE)), timeoutMs)
+    timeout = setTimeout(() => reject(new LoginLine('timed_out')), timeoutMs)
     timeout.unref?.()
     server.on('request', onRequest)
     manual?.then(resolve, reject)

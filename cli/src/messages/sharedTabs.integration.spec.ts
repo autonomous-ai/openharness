@@ -37,6 +37,9 @@ import { FakeBackend, resign, shareIdOf, type Pane } from './sharedTabsFixtures.
 const SHARE_ID = /^[a-f0-9]{24}$/
 const MAX_FRAME = 128 * 1024
 const NOT_IN_TAB = 'Not in this shared tab'
+// The daemon hands on a 4403's code alone, never the relay's words (#5366).
+const CLOSED_4403 = { code: 4403, reason: '' }
+const saidNotInTab = (m: Machine) => JSON.stringify(m.heard).includes(NOT_IN_TAB)
 
 interface Socket { ws: WebSocket; userId: string; machineId: string; share: string }
 
@@ -236,7 +239,8 @@ describe('shared tabs across three accounts, every piece real but the backend', 
 
     // Bob's machine is not admitted to Alice's tab, and a frame Alice addresses to it there is carried nowhere.
     await bob.relay.open(A)
-    await until(() => expect(bob.heard).toContainEqual({ sharedTabId: A, closed: { code: 4403, reason: NOT_IN_TAB } }))
+    await until(() => expect(bob.heard).toContainEqual({ sharedTabId: A, closed: CLOSED_4403 }))
+    expect(saidNotInTab(bob)).toBe(false)
     expect(relay.closes).toContainEqual({ share: A, machine: bob.id, code: 4403 })
     expect(await alice.relay.send(A, bob.id, { kind: 'probe' })).toBe(true)
     await until(() => expect(alice.heard).toContainEqual({ sharedTabId: A, undeliverable: bob.id }))
@@ -385,7 +389,8 @@ describe('shared tabs across three accounts, every piece real but the backend', 
   it('6. Alice removes Carol: the relay closes Carol\'s socket 4403 on its re-check, Carol forgets the tab, Bob\'s roster drops carol/web', async () => {
     const heard = carol.heard.length
     await alice.shared.removeMember(A, 'u-carol')
-    await until(() => expect(heardSince(carol, heard)).toContainEqual({ sharedTabId: A, closed: { code: 4403, reason: NOT_IN_TAB } }))
+    await until(() => expect(heardSince(carol, heard)).toContainEqual({ sharedTabId: A, closed: CLOSED_4403 }))
+    expect(saidNotInTab(carol)).toBe(false)
     expect(relay.closes).toContainEqual({ share: A, machine: carol.id, code: 4403 })
     await until(() => expect(carol.store.current(A)).toBeNull())
     expect(carol.shared.rosters()).toEqual([])
@@ -410,7 +415,8 @@ describe('shared tabs across three accounts, every piece real but the backend', 
   it('7. Alice stops sharing and shares tab-1 again: Bob is out, and the version carries on past the stopped share\'s', async () => {
     const before = published(A), heard = bob.heard.length
     await alice.shared.stop(A)
-    await until(() => expect(heardSince(bob, heard)).toContainEqual({ sharedTabId: A, closed: { code: 4403, reason: NOT_IN_TAB } }))
+    await until(() => expect(heardSince(bob, heard)).toContainEqual({ sharedTabId: A, closed: CLOSED_4403 }))
+    expect(saidNotInTab(bob)).toBe(false)
     await until(() => expect(bob.store.current(A)).toBeNull())
     expect(await alice.shared.share('tab-1', 'app')).toEqual({ sharedTabId: A })
     expect(published(A)).toBe(before + 2)

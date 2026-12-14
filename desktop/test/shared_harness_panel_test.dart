@@ -501,7 +501,8 @@ void main() {
         );
         await tester.runAsync(() async {
           closingSockets.add(sockets.last);
-          await sockets.last.close(4403, 'Access removed');
+          // The share relay's code (#5366): the panel shows its own line.
+          await sockets.last.close(4403, 'ACCESS_REMOVED');
         });
         await settleNetwork(
           () => find.text('Sharing ended').evaluate().isNotEmpty,
@@ -1496,5 +1497,37 @@ void main() {
       expect(await bands(), 1);
       await finish(tester);
     });
+
+    // A close reason came from the owner's daemon or the backend: the pane
+    // shows its own line per code, never the words (#5366).
+    final outside =
+        ('OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n' *
+                30)
+            .substring(0, 2000);
+    for (final reason in [outside.substring(0, 120), 'Access removed']) {
+      testWidgets(
+        'a share closed with words shows Sharing ended, never the words '
+        '(${reason.substring(0, 14)}) (#5366)',
+        (tester) async {
+          await startDaemon(tester, (_) => true);
+          grant = grantOf('read');
+          await draw(tester);
+          await liveOn(tester, 0);
+          await tester.runAsync(() => daemon.sockets[0].close(4403, reason));
+          await settle(
+            tester,
+            () => find.text('Sharing ended').evaluate().isNotEmpty,
+          );
+          expect(find.text('Sharing ended'), findsOneWidget);
+          expect(find.textContaining('OUTSIDE-WORDS-5366'), findsNothing);
+          expect(find.text('Access removed'), findsNothing);
+          expect(
+            panel(tester).session.terminal.buffer.getText(),
+            isNot(contains('OUTSIDE-WORDS-5366')),
+          );
+          await finish(tester);
+        },
+      );
+    }
   });
 }

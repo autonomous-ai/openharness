@@ -9,6 +9,9 @@ const echo = (): AccountBackend & ReturnType<typeof vi.fn> => vi.fn(async (metho
 const BAD_REQUEST = { status: 400, body: { error: 'BAD_REQUEST' } }
 const INVALID_JSON = { status: 400, body: { error: { code: 'BAD_REQUEST', message: 'Invalid JSON body' } } }
 const NOT_FOUND = { status: 404, body: { error: 'not found' } }
+/** Another program's words: long, with markup and a stack line. None of it may reach an answer or the log (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+const refused = (status: number, code: string) => ({ status, body: { success: false, error: { code, message: `Harness answered ${status}. Try again shortly.` } } })
 const REPORT = { schemaVersion: 1, revision: 0, id: '12345678-1234-4234-8234-123456789012', day: '2026-10-14', counters: { ui_desktop_sign_in_ok: 1 } }
 
 describe('the account\'s routes, answered by the gateway', () => {
@@ -99,7 +102,7 @@ describe('the account\'s routes, answered by the gateway', () => {
     expect(backend).toHaveBeenLastCalledWith('POST', '/api/product-usage/report', { ...desktop, counters: { ...desktop.counters, health_desktop_report_unknown_metric: 1 } })
     const busy = { success: false, error: { code: 'USAGE_WRITE_CONFLICT', message: 'Usage measurement busy' } }
     backend.mockResolvedValueOnce({ status: 429, body: busy, retryAfterMs: 90_500 })
-    expect(await routes('POST', '/api/product-usage/report', JSON.stringify(REPORT))).toEqual({ status: 429, body: busy, headers: { 'retry-after': '91' } })
+    expect(await routes('POST', '/api/product-usage/report', JSON.stringify(REPORT))).toEqual({ ...refused(429, 'USAGE_WRITE_CONFLICT'), headers: { 'retry-after': '91' } })
     backend.mockRejectedValueOnce(new Error('PRIVATE'))
     expect(await routes('POST', '/api/product-usage/report', JSON.stringify(REPORT)))
       .toEqual({ status: 502, body: { success: false, error: { code: 'USAGE_UNAVAILABLE', message: 'Product usage unavailable' } } })
@@ -145,15 +148,120 @@ describe('the account\'s routes, answered by the gateway', () => {
   it('answers a backend call that throws as the door\'s proxy did, said in the log', async () => {
     const log = vi.fn()
     const routes = accountRoutes(async () => { throw new TypeError('fetch failed') }, log)
-    expect(await routes('GET', '/api/desk')).toEqual({ status: 502, body: { success: false, error: { code: 'PROXY_FAILED', message: 'fetch failed' } } })
+    const unreachable = { status: 502, body: { success: false, error: { code: 'PROXY_FAILED', message: 'Could not reach Harness. Check the connection and try again.' } } }
+    expect(await routes('GET', '/api/desk')).toEqual(unreachable)
     expect(log).toHaveBeenCalledWith('[gateway] GET failed: TypeError')
     const odd = accountRoutes(async () => { throw 'odd' as unknown as Error }, log)
-    expect(await odd('GET', '/api/desk')).toEqual({ status: 502, body: { success: false, error: { code: 'PROXY_FAILED', message: 'INTERNAL' } } })
+    expect(await odd('GET', '/api/desk')).toEqual(unreachable)
     expect(log).toHaveBeenLastCalledWith('[gateway] GET failed: string')
     const silent = vi.spyOn(console, 'error').mockImplementation(() => {})
     expect(await accountRoutes(echo())('PATCH', '/api/machines/%E0', '{}')).toEqual({ status: 500, body: { error: 'INTERNAL' } })
     expect(silent).toHaveBeenCalledWith('[gateway] PATCH failed: URIError')
     silent.mockRestore()
+  })
+})
+
+describe('a backend refusal, said by its status (#5366)', () => {
+  /** The routes over a backend that refuses with [body], and every line they log. */
+  const refusing = (status: number, body: unknown) => {
+    const lines: string[] = []
+    return { routes: accountRoutes(async () => ({ status, body: body as never }), (line) => lines.push(line)), lines }
+  }
+  const clean = (answer: unknown, lines: string[]) => {
+    expect(JSON.stringify(answer)).not.toContain('OUTSIDE-WORDS-5366')
+    for (const line of lines) expect(line).not.toContain('OUTSIDE-WORDS-5366')
+  }
+
+  it.each([
+    ['a code and words', { success: false, error: { code: 'DESK_BUSY', message: OUTSIDE } }, 'DESK_BUSY', 'DESK_BUSY'],
+    ['words for a code', { success: false, error: { code: OUTSIDE, message: OUTSIDE } }, 'BACKEND_ERROR', 'text(2000)'],
+    ['words for the error', { error: OUTSIDE }, 'BACKEND_ERROR', 'text(2000)'],
+    ['a framework\'s own refusal', { message: OUTSIDE, error: 'Forbidden', statusCode: 403 }, 'BACKEND_ERROR', 'text(9)'],
+  ])('a backend refusal reaches the window as a fixed line by its status, never its words (#5366): %s', async (_name, body, code, logged) => {
+    const { routes, lines } = refusing(403, body)
+    const answer = await routes('GET', '/api/desk')
+    expect(answer).toEqual(refused(403, code))
+    expect(lines).toEqual([`[gateway] GET refused: 403 ${logged}`])
+    clean(answer, lines)
+  })
+
+  it('says a Store write\'s and the account name\'s refusal the same way (#5366)', async () => {
+    const put = refusing(409, { success: false, error: { code: 'REVIEW_EXISTS', message: OUTSIDE } })
+    const review = await put.routes('PUT', '/api/store/harnesses/autonomous/marp/review', '{"rating":5}')
+    expect(review).toEqual(refused(409, 'REVIEW_EXISTS'))
+    expect(put.lines).toEqual(['[gateway] PUT refused: 409 REVIEW_EXISTS'])
+    clean(review, put.lines)
+    const patch = refusing(400, { success: false, error: { code: 'name too long', message: OUTSIDE } })
+    const name = await patch.routes('PATCH', '/api/auth/me', '{"name":"Elvis"}')
+    expect(name).toEqual(refused(400, 'BACKEND_ERROR'))
+    expect(patch.lines).toEqual(['[gateway] PATCH refused: 400 text(13)'])
+    clean(name, patch.lines)
+  })
+
+  // The backend's refusals that tell a person what to do, each in our own words, by its code: today's backend words
+  // (backend/src lib/accountName.ts, routes/qrSignIn.ts, routes/machines.ts, routes/auth.ts, middlewares/routeRateLimit.ts,
+  // services/MachineService.ts, lib/ssoAuth.ts), one line a code where the backend has several.
+  it.each([
+    ['INVALID_NAME', 400, 'Use a name: 1 to 60 characters, no hidden ones, not an email or web address.'],
+    ['NAME_RESERVED', 400, 'That is a role\'s name. Choose another.'],
+    ['NEEDS_AUTONOMOUS_SIGN_IN', 403, 'Billing needs your Autonomous sign-in. Sign in with Google or Apple on this device (harness login --force).'],
+    ['QR_INVALID', 404, 'No device is waiting with that code. Check it, or get a new one.'],
+    ['QR_ANSWERED', 409, 'This code was already answered.'],
+    ['QR_EXPIRED', 410, 'This code has expired.'],
+    ['SPOKEN_CODE_LIMITED', 429, 'Too many wrong codes. Try again in an hour.'],
+    ['RATE_LIMITED', 429, 'Too many tries. Try again in a minute.'],
+    ['HANDOFF_NOT_ALLOWED', 403, 'Add a phone from a computer signed in to Harness.'],
+    ['NEW_MACHINE_RATE_LIMITED', 429, 'Too many new computers on this account. Try again later.'],
+    ['AUTONOMOUS_ENV_MISMATCH', 403, 'Sign in through the configured Autonomous environment.'],
+    ['AUTONOMOUS_ENV_NOT_ALLOWED', 403, 'Staging access is not enabled for this account.'],
+  ])('a refusal that tells the person what to do keeps its line, by its code, never the backend\'s words (#5366): %s', async (code, status, line) => {
+    const { routes, lines } = refusing(status, { success: false, error: { code, message: OUTSIDE } })
+    const answer = await routes('PATCH', '/api/auth/me', '{"name":"Elvis"}')
+    expect(answer).toEqual({ status, body: { success: false, error: { code, message: line } } })
+    expect(lines).toEqual([`[gateway] PATCH refused: ${status} ${code}`])
+    clean(answer, lines)
+  })
+
+  // The daemon's own failures (gateway/accountHttp.ts): no answer is not an answer, and a call whose account changed
+  // keeps its own line. The words they carried named another program's error (a fetch cause), so only the code is read.
+  it.each([
+    ['BACKEND_UNREACHABLE', 502, 'Could not reach Harness. Check the connection and try again.'],
+    ['BACKEND_TIMEOUT', 504, 'Could not reach Harness. Check the connection and try again.'],
+    ['AUTH_UNAVAILABLE', 502, 'Could not reach Harness. Check the connection and try again.'],
+    ['ACCOUNT_CHANGED', 409, 'The account changed. Refresh and try again.'],
+    ['NOT_SIGNED_IN', 401, 'Not signed in. Sign in again with harness login.'],
+    ['BACKEND_BAD_RESPONSE', 502, 'Couldn\'t read Harness\'s answer. Try again shortly.'],
+  ])('says the daemon\'s own failure by its own line, not as an answer (#5366): %s', async (code, status, line) => {
+    const { routes, lines } = refusing(status, { success: false, error: { code, message: OUTSIDE } })
+    const answer = await routes('GET', '/api/desk')
+    expect(answer).toEqual({ status, body: { success: false, error: { code, message: line } } })
+    expect(lines).toEqual([`[gateway] GET refused: ${status} ${code}`])
+    clean(answer, lines)
+  })
+
+  // backend routes/agentMessages.ts: the tab switch names a tab on the account's desk.
+  it('says a tab switch refused for its tab by its own line (#5366)', async () => {
+    const { routes, lines } = refusing(400, { success: false, error: { code: 'INVALID_TAB', message: OUTSIDE } })
+    const answer = await routes('PATCH', '/api/agent-messages/tabs/app', '{"enabled":true}')
+    expect(answer).toEqual({ status: 400, body: { success: false, error: { code: 'INVALID_TAB', message: 'Choose a tab on your desk.' } } })
+    clean(answer, lines)
+  })
+
+  it('says a code it has no line for, and a name no table holds, by the status (#5366)', async () => {
+    for (const code of ['NO_REVIEW', 'toString', '__proto__', 'constructor']) {
+      const { routes, lines } = refusing(404, { success: false, error: { code, message: OUTSIDE } })
+      const answer = await routes('DELETE', '/api/store/harnesses/autonomous/marp/review')
+      expect((answer.body as { error: { message: string } }).error.message).toBe('Harness answered 404. Try again shortly.')
+      clean(answer, lines)
+    }
+  })
+
+  it('says a refused usage report by its status, its Retry-After kept (#5366)', async () => {
+    const { routes, lines } = refusing(503, { success: false, error: { code: 'USAGE_PAUSED', message: OUTSIDE } })
+    const answer = await routes('POST', '/api/product-usage/report', JSON.stringify(REPORT))
+    expect(answer).toEqual(refused(503, 'USAGE_PAUSED'))
+    expect(lines).toEqual(['[gateway] POST refused: 503 USAGE_PAUSED'])
+    clean(answer, lines)
   })
 })
 

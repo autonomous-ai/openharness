@@ -1253,8 +1253,9 @@ describe('RemoteRelayPool and agent browser frames from the relay', () => {
   const cleanups: Array<() => Promise<void>> = []
   afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup() })
 
-  /** A real relay socket and the remote machine's E2EE session behind it, as remoteRelayRestart.spec.ts builds them. */
-  async function relayed() {
+  /** A real relay socket and the remote machine's E2EE session behind it, as remoteRelayRestart.spec.ts builds them.
+   *  [onClosed] hears the window's close; `server()` is the relay's end of the socket. */
+  async function relayed(onClosed: (code: number, reason: string) => void = () => {}) {
     const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
     await new Promise<void>(resolve => wss.once('listening', resolve))
     let socket: WebSocket | null = null
@@ -1278,9 +1279,25 @@ describe('RemoteRelayPool and agent browser frames from the relay', () => {
       await new Promise<void>(resolve => wss.close(() => resolve()))
     })
     const inbox: Array<{ type: string; payload?: Record<string, unknown> }> = []
-    await pool.acquire(machineId, 'prod', { type: 'machine_select', payload: { machineId } }, { sendFrame: frame => { inbox.push(frame as never); return true }, sendBinary: () => true }, () => {})
-    return { inbox, push: (frame: unknown) => socket!.send(JSON.stringify(frame)), seal: (type: string, payload: Record<string, unknown>) => manager.wrapTarget('remote-1', type, payload) }
+    await pool.acquire(machineId, 'prod', { type: 'machine_select', payload: { machineId } }, { sendFrame: frame => { inbox.push(frame as never); return true }, sendBinary: () => true }, onClosed)
+    return { inbox, server: () => socket!, push: (frame: unknown) => socket!.send(JSON.stringify(frame)), seal: (type: string, payload: Record<string, unknown>) => manager.wrapTarget('remote-1', type, payload) }
   }
+
+  // The window's close reason (localWsServer.ts) is read by code on the Desktop: a relay's words never become it (#5366).
+  it('a close after the session is up says a known code or RELAY_CLOSED (#5366)', async () => {
+    const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+    for (const [code, reason, expected] of [
+      [4000, OUTSIDE.slice(0, 120), 'RELAY_CLOSED'],
+      [4403, 'NOT_YOUR_MACHINE', 'NOT_YOUR_MACHINE'],
+      [4000, '', 'RELAY_CLOSED'],
+    ] as const) {
+      const onClosed = vi.fn()
+      const r = await relayed(onClosed)
+      r.server().close(code, reason)
+      await vi.waitFor(() => expect(onClosed).toHaveBeenCalled())
+      expect(onClosed.mock.calls).toEqual([[code, expected]])
+    }
+  })
 
   it('an unsealed agent_browser stream frame from the relay is refused', async () => {
     const r = await relayed()

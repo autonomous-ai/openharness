@@ -262,8 +262,9 @@ class ApiClient {
 
   /// Saves the signed-in person's own account name (backend `PATCH
   /// /api/auth/me`, task #2654) and answers the profile as [me] does. The
-  /// backend validates it and says why it refused in words; a daemon or backend
-  /// from before the route answers 404.
+  /// backend validates it; the daemon says a refusal in its own fixed line by
+  /// the backend's code (#5366). A daemon or backend from before the route
+  /// answers 404.
   Future<Map<String, dynamic>?> updateMe({required String name}) async {
     final res = await _dio.patch(
       '/api/auth/me',
@@ -922,7 +923,8 @@ bool isTransientApiError(Object error) {
 /// and useless to the person reading it: what they need is which leg failed.
 /// The daemon not listening, the daemon not answering (it proxies to the
 /// backend, so that is nearly always the backend being slow), or the backend
-/// answering with a sentence of its own, which the daemon forwards verbatim.
+/// refusing, which the daemon says in a fixed line of its own, never the
+/// backend's words (#5366).
 String describeApiError(Object error) {
   if (error is ApiException) return error.message;
   if (error is DioException) {

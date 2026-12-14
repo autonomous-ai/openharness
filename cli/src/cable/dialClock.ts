@@ -1,9 +1,11 @@
-/** The dial's wall clock: the computer's time, its offset from UTC and its hour cycle, for a dial that says `clock`: the
- *  Pro, which shows the time, and the round dial, which takes the date alone for its seasonal look (#5142). */
+/** The dial's wall clock: the computer's time, its offset from UTC and its hour cycle, for a dial that says `clock`. No
+ *  board shows the time: the Pro's Pets take the date for their holiday look (#5141), the round dial takes it for its
+ *  seasonal look (#5142), and the Max takes the frame and ignores it. */
 // A type, not an interface: only a type is a frame the session's send takes, with its index signature.
 export type ClockFrame = { t: 'clock'; epochS: number; offsetMin: number; h24: boolean }
 
-/** The dial's clock drifts between frames, and a frame every ten minutes keeps it to the minute it shows. */
+/** The dial's clock drifts between frames, and a frame every ten minutes corrects it long before the drift could put
+ *  its date wrong. */
 export const CLOCK_EVERY_MS = 600_000
 
 export function clockFrame(nowMs: number, offsetMin: number, h24: boolean): ClockFrame {
