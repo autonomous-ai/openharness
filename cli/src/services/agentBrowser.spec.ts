@@ -640,6 +640,18 @@ describe('the agent browser service', () => {
     await eventually(() => expect(port.published('a1')).toEqual({ state: 'ready' }))
   })
 
+  // Only a state file that cannot be read is let pass, as `state_unreadable` already says it: any other failure is a
+  // bug, and reaches whoever told the service (the core's followers say it in the log, core/agentLife.ts).
+  it('a frame part that fails for anything but its state file is not swallowed', async () => {
+    let heard!: (event: import('../core/api.js').AgentLife) => void
+    const row = { ...session('a1'), frameEpoch: 'core:1' }
+    const core = fakeCore({ dataDir, agents: { follow: listener => { heard = listener; listener({ kind: 'running', session: row }); return () => {} } } })
+    const { port } = start(core)
+    await ready(port, 'a1')
+    vi.spyOn(StateFile.prototype, 'read').mockImplementationOnce(() => { throw new TypeError('a bug') })
+    expect(() => heard({ kind: 'running', session: row })).toThrow(TypeError)
+  })
+
   it('settings_save stores what it was given, keeps a password it was not sent, and answers it as read', async () => {
     const { port, requests } = start()
     port.running(session('a1'))
