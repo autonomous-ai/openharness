@@ -364,7 +364,7 @@ export function createRexAdapter(deps: RexDeps): HostAdapter & Required<Pick<Hos
       // and the app stays on its tab. Only the person can turn it on, in Rex's Settings.
       else if (tell && answer?.stderr?.includes('code=refused') && !toldOff.has(client)) {
         toldOff.add(client)
-        tell.say('Rex: turn on Remote Control')
+        tell.line('rex_remote_control')
         deps.log('[device] show · rex · remote control off · told')
       }
     }

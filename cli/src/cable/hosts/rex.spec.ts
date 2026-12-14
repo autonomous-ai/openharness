@@ -178,12 +178,13 @@ describe('the Rex adapter', () => {
     // Rex.app with Remote Control off, its default, refuses to change its tab (#5345): the server's focus moves, the app
     // stays. The person is told once per Rex launch (its app client), on the device that rested, never on every rest.
     it('refused by Remote Control off, tells the resting device once per Rex launch, with one line', async () => {
+      // A kind, never words: the cable side shows that kind's fixed line (deviceLine.ts, #5352).
       const said: string[] = []
-      const tell = { device: 'dial-1', say: (text: string) => { said.push(text) } }
+      const tell = { line: (kind: 'rex_remote_control') => { said.push(kind) } }
       const off = recorder({}, { refuse: true })
       expect(await off.adapter.show(OWN, 'a1', tell)).toBe('ok')
       expect(await off.adapter.show(OWN, 'a1', tell)).toBe('ok')
-      expect(said).toEqual(['Rex: turn on Remote Control'])
+      expect(said).toEqual(['rex_remote_control'])
       expect(off.lines).toEqual(['[device] show · rex · remote control off · told'])
       // Rex launched again: a new app client, told again.
       const relaunched = clientList.stdout.replaceAll(clientList.appClient, 'client:01a2ffff-0000-7000-8000-000000000001')
