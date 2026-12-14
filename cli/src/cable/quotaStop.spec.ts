@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest'
+import { ADDED_ROWS, AT_A, AT_C, ISSUE_ROWS, NOT_A_STOP, QUOTA_CASES } from './__fixtures__/quotaStops.js'
+import { isQuotaStop, QUOTA_TEXT_MAX, quotaLine, quotaStop } from './quotaStop.js'
+
+const at7 = (): number => 420
+const h24 = { h24: true, offsetMin: at7 }
+
+describe('quotaStop', () => {
+  it.each(QUOTA_CASES)('$engine: $text', ({ text, now, offsetMin, stop, line }) => {
+    expect(quotaStop(text, now, () => offsetMin)).toEqual(stop)
+    if (stop) expect(quotaLine(stop, now, { h24: true, offsetMin: () => offsetMin })).toBe(line)
+  })
+
+  it('every Codex row reads the same with its links dropped, as the core sends it', () => {
+    for (const c of QUOTA_CASES.filter((c) => c.engine === 'codex')) {
+      expect(quotaStop(c.text.replace(/\s*(?:visit\s+)?https?:\/\/\S+/gi, ''), c.now, at7), c.text).toEqual(c.stop)
+    }
+  })
+
+  it('a 12-hour computer', () => {
+    expect(quotaLine({ kind: 'session', resets: 1797237900000 }, AT_A, { h24: false, offsetMin: at7 }))
+      .toBe('Usage limit reached · Resets 3:45 PM')
+    expect(quotaLine({ kind: 'weekly', resets: 1797786000000 }, AT_A, { h24: false, offsetMin: at7 }))
+      .toBe('Usage limit reached · Resets Mon 12:00 AM')
+  })
+
+  it('a week or more ahead names the date', () => {
+    expect(quotaLine({ kind: 'weekly', resets: 1797926400000 }, AT_A, h24)).toBe('Usage limit reached · Resets Dec 22 15:00')
+  })
+
+  it('each new kind has its own line, and credits never a reset', () => {
+    const resets = 1797237900000
+    expect(quotaLine({ kind: 'spend', resets }, AT_A, h24)).toBe('Spend cap reached · Resets 15:45')
+    expect(quotaLine({ kind: 'monthly', resets }, AT_A, h24)).toBe('Monthly limit reached · Resets 15:45')
+    expect(quotaLine({ kind: 'team', resets }, AT_A, h24)).toBe('Team budget reached · Resets 15:45')
+    expect(quotaLine({ kind: 'credits', resets }, AT_A, h24)).toBe('Out of credits')
+  })
+
+  it('a time alone that has passed today is tomorrow for Claude Code', () => {
+    // 3:45am at A (Mon 15:00 at UTC+7) is Tue 03:45 there.
+    expect(quotaStop("You've hit your session limit · resets 3:45am", AT_A, at7))
+      .toEqual({ kind: 'session', resets: AT_A + 12.75 * 3_600_000 })
+    // A minute late still reads as today: the text was written as the minute turned.
+    expect(quotaStop("You've hit your session limit · resets 2:59pm", AT_A, at7))
+      .toEqual({ kind: 'session', resets: AT_A - 60_000 })
+  })
+
+  it("a weekday that is today and still ahead is today", () => {
+    expect(quotaStop("You've hit your weekly limit · resets Mon 11pm", AT_A, at7))
+      .toEqual({ kind: 'weekly', resets: AT_A + 8 * 3_600_000 })
+  })
+
+  it('a zone with daylight saving lands on its own offset', () => {
+    // 2026-03-29T00:30Z, a Sunday: Paris moves from +1 to +2 at 01:00Z, so 3pm there is 13:00Z.
+    const now = Date.UTC(2026, 2, 29, 0, 30)
+    expect(quotaStop("You've hit your session limit · resets 3pm (Europe/Paris)", now, at7))
+      .toEqual({ kind: 'session', resets: Date.UTC(2026, 2, 29, 13, 0) })
+  })
+
+  it('the computer\'s own offset by default', () => {
+    const stop = quotaStop('You’ve hit your usage limit. Try again at Dec 14th, 2026 11:59 PM.', AT_A)
+    const local = new Date(2026, 11, 14, 23, 59).getTime()
+    expect(stop).toEqual(local >= AT_A - 60_000 ? { kind: 'usage', resets: local } : { kind: 'usage' })
+  })
+
+  it('a reset after a monthly or model limit is read as the docs show it', () => {
+    // The docs' "· your session limit resets 3:45pm" after a spend limit; the reset is the window's, not the month's.
+    expect(quotaStop("You've hit your monthly spend limit · your session limit resets 3:45pm", AT_A, at7))
+      .toEqual({ kind: 'monthly', resets: 1797237900000 })
+    expect(quotaStop('Fable 5 limit reached · resets 3:45pm', AT_A, at7))
+      .toEqual({ kind: 'model', limit: 'Fable 5', resets: 1797237900000 })
+  })
+
+  it('no reset it cannot trust', () => {
+    expect(quotaStop('You’ve hit your usage limit. Try again at 1:36 PM.', AT_A, at7)).toEqual({ kind: 'usage' })
+    expect(quotaStop("You've hit your session limit · resets 3:45pm (Mars/Base)", AT_A, at7)).toEqual({ kind: 'session' })
+    expect(quotaStop('You’ve hit your usage limit. Try again at Jan 23rd, 2027 11:31 AM.', AT_A, at7)).toEqual({ kind: 'usage' })
+    expect(quotaStop("You've hit your weekly limit · resets Feb 30 at 3pm", AT_A, at7)).toEqual({ kind: 'weekly' })
+    expect(quotaStop("You've hit your weekly limit · resets Dec 1 at 3pm", AT_A, at7)).toEqual({ kind: 'weekly' })
+    expect(quotaStop("You've hit your session limit · resets 13:45pm", AT_A, at7)).toEqual({ kind: 'session' })
+    expect(quotaStop("You've hit your session limit · resets soon", AT_A, at7)).toEqual({ kind: 'session' })
+    expect(quotaStop('You’ve hit your usage limit. Try again at 13:36 PM.', AT_C, at7)).toEqual({ kind: 'usage' })
+  })
+
+  it('a name it cannot keep is no model', () => {
+    expect(quotaStop("You've hit your <script> limit · resets 3pm", AT_A, at7)).toEqual({ kind: 'usage', resets: AT_A })
+    expect(quotaStop('You’ve hit your usage limit for <b>. Try again later.', AT_A, at7)).toEqual({ kind: 'usage' })
+  })
+
+  it('a text over QUOTA_TEXT_MAX is none', () => {
+    const text = "You've hit your session limit · resets 3:45pm"
+    expect(quotaStop(text.padEnd(QUOTA_TEXT_MAX + 1, ' x'), AT_A, at7)).toBeNull()
+    expect(quotaStop(text.padEnd(QUOTA_TEXT_MAX, ' x'), AT_A, at7)).toEqual({ kind: 'session', resets: 1797237900000 })
+  })
+
+  it('isQuotaStop', () => {
+    for (const c of QUOTA_CASES) if (c.stop) expect(isQuotaStop(c.stop), c.text).toBe(true)
+    for (const bad of [
+      { kind: 'monthly', limit: 'Opus' }, { kind: 'session', limit: 'Opus' }, { kind: 'model' }, { kind: 'model', limit: 'a<b' },
+      { kind: 'model', limit: 7 }, { kind: 'usage', resets: 1.5 }, { kind: 'usage', resets: '1' }, { kind: 'usage', text: 'x' },
+      { kind: 'hourly' }, { kind: 7 }, {}, null, [], 'usage', 1,
+    ]) expect(isQuotaStop(bad), JSON.stringify(bad)).toBe(false)
+  })
+
+  it("the fixtures hold every row of the issue's table and each added text", () => {
+    expect(new Set(QUOTA_CASES.map((c) => c.row))).toEqual(new Set([...ISSUE_ROWS, ...ADDED_ROWS, NOT_A_STOP]))
+    for (const row of ADDED_ROWS) expect(QUOTA_CASES.some((c) => c.row === row && c.stop), row).toBe(true)
+  })
+})
+
