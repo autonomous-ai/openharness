@@ -313,6 +313,37 @@ void main() {
       ]);
     });
 
+    // The harness opened; a guest of a write-shared harness drives it, and only Take control
+    // takes from one (#5035). Saying it "did not open in time" would send the person looking
+    // for a fault that is not there.
+    testWidgets('says a guest holds the terminal when the wait ends', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final session = _RecordingSession()
+        ..watching = true
+        ..heldBy = const TerminalClientDescriptor(kind: 'guest', name: 'Dana');
+      app.adoptSessionForTest(session);
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(kAttachedTaskOpenTimeout + const Duration(seconds: 1));
+      await tester.pump();
+      expect(session.calls, isEmpty);
+      expect(
+        problem,
+        'A guest controls the harness. Attach the files in its pane.',
+      );
+    });
+
     testWidgets('gives up with a message when the harness never opens', (
       tester,
     ) async {
