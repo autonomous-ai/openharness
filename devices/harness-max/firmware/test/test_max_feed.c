@@ -379,25 +379,22 @@ static void test_screen(void)
     CHECK(sc.agents == 7);   // PM decision 5: the agents listed, never the row's count
     CHECK(sc.pages == 3 && sc.page == 0);
     CHECK(sc.cells == 3 && !strcmp(sc.cell[0]->id, "q1") && !strcmp(sc.cell[2]->id, "w1"));
-    CHECK(sc.cell_state[0] == MAX_STATE_NEEDS && sc.cell_state[2] == MAX_STATE_WORKING);
-    static const max_state_t dots[] = {MAX_STATE_NEEDS, MAX_STATE_NEEDS, MAX_STATE_WORKING, MAX_STATE_FAILED,
-                                       MAX_STATE_DONE, MAX_STATE_RESTING, MAX_STATE_OFFLINE};
-    CHECK(sc.dots == 7);
-    for (int i = 0; i < sc.dots; i++) CHECK(sc.dot[i] == dots[i]);
-    CHECK(sc.asking_pages == 0x1);
+    CHECK(sc.cell_state[0] == MAX_STATE_NEEDS && sc.cell_state[1] == MAX_STATE_NEEDS &&
+          sc.cell_state[2] == MAX_STATE_WORKING);
 
+    // Harness's own app id, so the view draws its real icon as any other app's.
     max_feed_agents(&s_feed, rows, 7, false, true, 5100);   // the window's tab
     max_feed_screen(&s_feed, &sc);
-    CHECK(!strcmp(sc.app_id, "") && !strcmp(sc.app_name, "Harness"));
+    CHECK(!strcmp(sc.app_id, POD_APP_HARNESS) && !strcmp(sc.app_name, "Harness"));
 
     max_feed_agents(&s_feed, rows, 7, true, true, 5200);
     orca_row("zed");   // a shown app the rows do not hold
     max_feed_screen(&s_feed, &sc);
-    CHECK(!strcmp(sc.app_id, "") && !strcmp(sc.app_name, "Harness"));
+    CHECK(!strcmp(sc.app_id, POD_APP_HARNESS) && !strcmp(sc.app_name, "Harness"));
 }
 
-// Nine agents, four asking: the dots stop at eight, and the asking agents ring pages 0 and 1.
-static void test_screen_dots_cap(void)
+// Nine agents, four asking: three pages, the asking ones first on page 0.
+static void test_screen_pages_of_nine(void)
 {
     max_feed_init(&s_feed, &s_model);
     max_feed_link(&s_feed, true);
@@ -411,10 +408,8 @@ static void test_screen_dots_cap(void)
     max_feed_question(&s_feed, "a9", "r4", "Four?");
     max_screen_t sc;
     max_feed_screen(&s_feed, &sc);
-    CHECK(sc.agents == 9 && sc.pages == 3);
-    CHECK(sc.dots == MAX_DOTS_MAX);
-    CHECK(sc.dot[3] == MAX_STATE_NEEDS && sc.dot[4] == MAX_STATE_RESTING && sc.dot[7] == MAX_STATE_RESTING);
-    CHECK(sc.asking_pages == 0x3);
+    CHECK(sc.agents == 9 && sc.pages == 3 && sc.page == 0 && sc.cells == 3);
+    for (int i = 0; i < 3; i++) CHECK(sc.cell_state[i] == MAX_STATE_NEEDS);
 }
 
 // ---- M5: the library sweep ------------------------------------------------------------------------------
@@ -3249,7 +3244,7 @@ int main(void)
     test_pages();
     test_page_kept_and_clamped();
     test_screen();
-    test_screen_dots_cap();
+    test_screen_pages_of_nine();
     test_sweep_full();
     test_sweep_statuses();
     test_sweep_keeps_done();

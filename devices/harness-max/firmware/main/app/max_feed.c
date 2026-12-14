@@ -1094,7 +1094,7 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
     *out = (max_screen_t){
         .kind = !m->linked ? MAX_SCREEN_UNLINKED : n ? MAX_SCREEN_OVERVIEW : MAX_SCREEN_EMPTY,
         .model = m,
-        .app_id = "",
+        .app_id = POD_APP_HARNESS,
         .app_name = "Harness",
         .agents = n,   // the agents listed, never the app row's count (PM decision 5)
         .pages = pages_of(n),
@@ -1171,11 +1171,10 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         uint8_t card[POD_APPS_MAX];
         const int n_cards = pod_apps_cards(m, card, POD_APPS_MAX);
         const int first = clamp_page(&f->apps_page, apps_pages_of(n_cards)) * MAX_APPS_PER_PAGE;
-        const char *shown = out->app_id[0] ? out->app_id : POD_APP_HARNESS;
         out->app_shown_card = -1;
         for (int i = first; i < n_cards && out->app_cards < MAX_APPS_PER_PAGE; i++) {
             const pod_app_t *a = &m->apps[card[i]];
-            if (!strcmp(a->id, shown)) out->app_shown_card = out->app_cards;
+            if (!strcmp(a->id, out->app_id)) out->app_shown_card = out->app_cards;
             out->app_card[out->app_cards++] = a;
         }
         return;
@@ -1204,16 +1203,12 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         out->waiting = ht_needs_waiting(&m->needs, NULL);
         for (int i = 0; i < m->unread_count; i++) out->waiting += counts(f, list, n, &m->unread[i]);
     }
-    for (int i = 0; i < n; i++) {
+    for (int i = out->page * MAX_PER_PAGE; i < n && out->cells < MAX_PER_PAGE; i++) {
         const max_state_t s = max_state_of(m, list[i]);
-        if (i < MAX_DOTS_MAX) out->dot[out->dots++] = s;
-        if (i / MAX_PER_PAGE == out->page) {
-            // Decision 11: a cell that needs you opens its card's row, decided here so the tap acts on what was drawn.
-            if (m->linked && s == MAX_STATE_NEEDS) out->cell_need[out->cells] = max_feed_cell_need(m, list[i]);
-            out->cell[out->cells] = list[i];
-            out->cell_state[out->cells++] = s;
-        }
-        if (s == MAX_STATE_NEEDS) out->asking_pages |= (uint16_t)(1u << (i / MAX_PER_PAGE));
+        // Decision 11: a cell that needs you opens its card's row, decided here so the tap acts on what was drawn.
+        if (m->linked && s == MAX_STATE_NEEDS) out->cell_need[out->cells] = max_feed_cell_need(m, list[i]);
+        out->cell[out->cells] = list[i];
+        out->cell_state[out->cells++] = s;
     }
 }
 
