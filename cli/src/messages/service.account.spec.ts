@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Asker, BackendNotice } from '../core/api.js'
 import { TabSessions } from '../gateway/tabKey.js'
 import { b64e, newIdentity } from '../lib/e2ee/core.js'
@@ -207,6 +207,8 @@ function setup(over: Setup = {}) {
   const door = vi.fn(async (_agentId: string, _keys: string[], _by: { engine: string; deadlineMs: number }): Promise<Record<string, unknown>> => ({ ok: true }))
   const service = startAgentMessages(core, { stateDir, inboxRoot, receivedRoot: join(root, `received-${machineId}`), rpc, openLine, pressKeys: door, now: () => clock,
     watchSetting: () => () => {}, project: async () => null, tasks: async () => { throw new MessageError('GH_MISSING', 'No gh runs in a test.') } })
+  // No service outlives its test: one left running pushes, hears and asks during the tests after it.
+  onTestFinished(() => service.stop())
   const ask = (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
   /** What became of a message for one recipient, as this computer's log keeps it. */
   const status = async (messageId: string, agentId: string) => ((await ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>)

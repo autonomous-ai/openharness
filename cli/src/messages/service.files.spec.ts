@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
@@ -118,6 +118,8 @@ function setup(remote: Array<{ machineId: string; agentId: string }> = [{ machin
   const openLine = async (target: RpcTarget): Promise<MessagesLine> => ({ request: (payload, timeoutMs) => rpc(target, payload, timeoutMs), close: () => {} })
   const service = startAgentMessages(core, { inboxRoot: join(dataDir ?? root, 'inbox-root'), rpc, openLine, now: () => Date.now(),
     ...(dataDir ? {} : { stateDir, receivedRoot: receivedDir }) })
+  // No service outlives its test: one left running pushes, hears and asks during the tests after it.
+  onTestFinished(() => service.stop())
   const ask: Ask = async (payload, asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
   return {
     service, delivered, rpcCalls, stateDir, receivedDir, ...cli(ask),

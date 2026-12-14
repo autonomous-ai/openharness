@@ -139,6 +139,8 @@ function setup(over: { me?: { accountId: string; email: string } | null; stateDi
   const service = startAgentMessages(core, { stateDir: over.stateDir ?? join(root, 'state'), inboxRoot: join(root, 'inbox'), receivedRoot: receivedDir, rpc,
     watchSetting: () => () => {}, onTabFrame: (l) => { listeners.add(l); return () => listeners.delete(l) }, project: over.project ?? (async () => null),
     tasks: over.tasks ?? (async () => { throw new MessageError('GH_MISSING', 'No gh runs in a test that does not say how.') }), ...(over.now ? { now: over.now } : {}), ...(over.observers ? { observers: over.observers } : {}) })
+  // No service outlives its test: one left running pushes, hears and asks during the tests after it.
+  onTestFinished(() => service.stop())
   const ask = (payload: Record<string, unknown>, asker = OWNER_LOCAL) => Promise.resolve(service.requests.agent_messages(payload, asker))
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
   return { service, ask, relay, sentAt, receivedDir, backend, calls, shares, listeners, notices, rpcCalls, identity, phone, settle, delivered, deliveryIds,

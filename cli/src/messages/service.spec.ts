@@ -98,6 +98,8 @@ function setup(over: Setup = {}) {
   })
   const service = startAgentMessages(core, { stateDir: join(root, 'state'), inboxRoot: join(root, 'inbox-root'), rpc: over.rpc ? over.rpc : rpc, now: () => clock, changed,
     watchSetting: (_path, heard) => { watchers.add(heard); return () => { watchers.delete(heard) } } })
+  // No service outlives its test: one left running pushes, hears and asks during the tests after it.
+  onTestFinished(() => service.stop())
   const ask = (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
   return {
     service, ask, delivered, quiet, windows, backend, rpcCalls, agents, tabs, directory, changed, watchers,
@@ -1324,6 +1326,7 @@ describe('the roster note and the directory', () => {
     t.inbox.put('%8', 'fresh', { session: 'other daemon', text: 'fresh' })
     const again = startAgentMessages(fakeCore({ dataDir: root, daemon: { machineId: () => 'm1', port: 18473 }, agents: { live: () => t.agents, displayName: (s) => (s as unknown as { title: string }).title, terminalAvailable: () => true }, account: { backend: t.backend } }),
       { stateDir: join(root, 'state'), inboxRoot: join(root, 'inbox-root'), now: () => Date.now() })
+    onTestFinished(() => again.stop())
     again.start()
     expect(t.inbox.waiting('%7', 'm0000999-aaaa')).toBe(false)
     expect(t.inbox.waiting('%8', 'fresh')).toBe(true)
@@ -1375,6 +1378,7 @@ describe('the roster note and the directory', () => {
   it('answers a failure it did not expect without saying more', async () => {
     const t = setup()
     const broken = startAgentMessages(fakeCore({ dataDir: root, agents: { live: () => { throw new Error('boom') } } }), { stateDir: join(root, 's2'), inboxRoot: join(root, 'i2') })
+    onTestFinished(() => broken.stop())
     expect(await broken.requests.agent_messages!({ action: 'send', pane: '%1', to: 'a', text: 'b' }, OWNER_LOCAL)).toEqual({ error: 'MESSAGES_UNAVAILABLE', detail: expect.any(String) })
     broken.stop()
     t.service.stop()
@@ -1522,6 +1526,7 @@ describe('off costs nothing', () => {
     setAgentSettingsForTest(root, { agentMessages: false })
     const backend = vi.fn(async () => ({ status: 503, body: {} }))
     const real = startAgentMessages(fakeCore({ dataDir: root, account: { backend } }), { stateDir: join(root, 's3'), inboxRoot: join(root, 'i3') })
+    onTestFinished(() => real.stop())
     real.start()
     setAgentSettingsForTest(root, { agentMessages: true })
     for (let i = 0; i < 250 && !backend.mock.calls.length; i++) await new Promise((settle) => setTimeout(settle, 20))
