@@ -46,6 +46,10 @@ typedef enum { MAX_SCREEN_UNLINKED, MAX_SCREEN_EMPTY, MAX_SCREEN_OVERVIEW, MAX_S
 // Talk's lists in the Inbox mode: Talk (Recents and Apps), Harness's Tabs, a tab's agents, an app's agents.
 typedef enum { MAX_LIST_TALK, MAX_LIST_TABS, MAX_LIST_TAB_AGENTS, MAX_LIST_APP_AGENTS } max_list_t;
 #define MAX_LIST_DEPTH 3   // Talk, Tabs, a tab's agents
+// A list longer than v3 draws turns sideways a page at a time: Talk's apps five rows to a page (its five Recents stay),
+// tabs and agents three cards.
+#define MAX_LIST_TALK_ROWS 5
+#define MAX_LIST_CARDS 3
 // The Inbox page's letter window (v3's card, 48 px lines): 7 lines, 6 under the card's line (HT_NEEDS_WINDOW is Pets').
 #define MAX_INBOX_WINDOW 336
 #define MAX_INBOX_WINDOW_LINE 288
@@ -88,6 +92,7 @@ typedef struct {
     int list_tab;
     const char *list_app;
     int list_depth;                               // TALK_LIST: 1 for Talk's own list; past it, ‹
+    int list_page, list_pages;                    // TALK_LIST: the page shown, of how many (1 or more)
 } max_screen_t;
 
 typedef struct {
@@ -141,6 +146,7 @@ typedef struct {
         max_list_t list[MAX_LIST_DEPTH];
         int8_t tab[MAX_LIST_DEPTH];
         char app[MAX_LIST_DEPTH][CABLE_APP_ID_MAX];
+        uint8_t page[MAX_LIST_DEPTH];             // each list's page, kept while a list over it shows
         uint8_t depth;                            // 0: no list, the Inbox's root
     } talk_nav;
 } max_feed_t;
@@ -174,6 +180,8 @@ bool max_feed_inbox_home(max_feed_t *f, uint32_t now_ms);
 // A list row's tap. RECENT and AGENT: Talk to that agent over the list (max_talk_start; *todo the voice call), nothing
 // for one off the roster or offline (D22b). APP: Harness opens its Tabs, another app its agents. TAB (arg the tab):
 // its agents. False: nothing changed.
+// A sideways swipe on the top list: its next (+1) or previous (-1) page. False past either end, or with no list.
+bool max_feed_list_turn(max_feed_t *f, int delta);
 bool max_feed_list_pick(max_feed_t *f, max_pick_t kind, const char *id, int arg, bool voice_open, uint32_t now_ms,
                         max_talk_do_t *todo);
 bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, uint32_t now_ms);  // true: a row rings

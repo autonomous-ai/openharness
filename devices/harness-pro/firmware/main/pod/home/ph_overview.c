@@ -184,21 +184,6 @@ void ph_working_tint(const pod_model_t *m, unsigned *c1, unsigned *c2)
     ph_engine_tint("codex", c1, c2);
 }
 
-const char *ph_tab_engine(const pod_model_t *m, const pod_tab_t *tab)
-{
-    const char *best = NULL;
-    int best_n = 0;
-    for (int k = 0; k < tab->count && k < POD_PANES_MAX; k++) {
-        if (tab->agent[k] < 0 || tab->agent[k] >= m->agent_count) continue;
-        const char *e = m->agents[tab->agent[k]].engine;
-        int n = 0;
-        for (int j = 0; j < tab->count && j < POD_PANES_MAX; j++)
-            if (tab->agent[j] >= 0 && tab->agent[j] < m->agent_count && !strcmp(m->agents[tab->agent[j]].engine, e)) n++;
-        if (n > best_n) { best_n = n; best = e; }
-    }
-    return best;
-}
-
 // The characters ph_sb_48 bakes (gen_fonts.CONSOLE_CUT): a name with any other falls to the full 34 px face.
 static bool name_fits_48(const char *t)
 {

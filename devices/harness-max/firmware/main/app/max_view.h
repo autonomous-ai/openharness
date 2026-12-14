@@ -16,12 +16,15 @@ typedef enum { MAX_HIT_CELL, MAX_HIT_BACK, MAX_HIT_PAGE, MAX_HIT_NEXT, MAX_HIT_C
                MAX_HIT_TOAST, MAX_HIT_BELL,
                MAX_HIT_NEED_CELL,   // an Overview cell that needs you: its card (decision 11)
                MAX_HIT_APPS,        // the app column of the Overview and No agents yet: the Apps page
-               MAX_HIT_APP } max_hit_kind_t;   // an Apps card
-#define MAX_VIEW_HITS 8   // the most a frame draws: Apps' toast, Back and six cards
+               MAX_HIT_APP,         // an Apps card
+               // Talk's lists in the Inbox mode (#5320): a Recents row, an app's row, a tab's card (arg its index), an
+               // agent's card, and the Needs you tab back to the Inbox. ‹ is MAX_HIT_BACK.
+               MAX_HIT_RECENT, MAX_HIT_LIST_APP, MAX_HIT_TAB, MAX_HIT_LIST_AGENT, MAX_HIT_NEEDS_TAB } max_hit_kind_t;
+#define MAX_VIEW_HITS 12  // the most a frame draws: Talk's list's five Recents, five apps, ‹ and the Needs you tab
 // The id is copied, so a list that reorders after the frame still acts on the agent drawn under the finger.
 // agent: the agent; for MAX_HIT_NEED_*, MAX_HIT_TOAST and MAX_HIT_NEED_CELL the row id (needs rows' ids are 15 B at
 // most); for MAX_HIT_APP the app row's id (CABLE_APP_ID_MAX).
-typedef struct { max_hit_kind_t kind; int16_t x, y, w, h; char agent[ID_MAX]; } max_hit_t;
+typedef struct { max_hit_kind_t kind; int16_t x, y, w, h; char agent[ID_MAX]; int16_t arg; } max_hit_t;
 // band: max_gesture's swipe band for the frame drawn; 0, 0 is no swipe.
 typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
                  max_screen_kind_t kind;   // the screen drawn: the touch task's dispatch (replaces M2's band test)
@@ -43,6 +46,12 @@ typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
 // sample (100 ms after the last); UINT32_MAX when nothing moves. Call it from one task, the render task: it bakes its
 // strokes (the chevrons, Talk's ✕, the bell) on first use and keeps them.
 uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits);
+// Between max_view.c and max_inbox_view.c, which draws Talk's lists (MAX_SCREEN_TALK_LIST): its frame, a hit (arg for
+// MAX_HIT_TAB) and M2's mic glyph.
+uint32_t max_view_talk_list(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits);
+void max_view_add_hit(max_hits_t *hits, max_hit_kind_t kind, int x, int y, int w, int h, const char *id, int arg);
+void max_view_mic(ht_scene_t *s, int x, int y, uint16_t ink);
+void max_view_chevron_down(ht_scene_t *s, int x, int y);   // the Needs you tab's ⌄, 16 x 12 from (x, y)
 // The first hit holding (x, y), or NULL: read from the frame drawn, never the list now.
 const max_hit_t *max_view_hit(const max_hits_t *hits, int x, int y);
 // A contact's touch-down at (x, y) on the frame drawn: its hit (max_view_hit's), the swipe band it may page in (0, 0:

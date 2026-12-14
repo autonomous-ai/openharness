@@ -370,6 +370,14 @@ static uint8_t cross_alpha[CLOSE_CROSS * CLOSE_CROSS];
 static const int16_t cross_seg[][4] = {{P(1838), P(62), P(1858), P(82)}, {P(1858), P(62), P(1838), P(82)}};
 static stroke_t close_cross = {cross_seg, 2, P(4), INK,
                                1835, 59, CLOSE_CROSS, CLOSE_CROSS, cross_px, cross_alpha, false};
+// The Inbox mode's Needs you tab's ⌄ (the Pro's band's path, M2 2 l6 6 6-6 in a 16 x 10 box, 3 px), baked at the
+// origin and drawn where its count ends (max_view_chevron_down): pod_tri reaches no further than x 1023.
+#define DOWN_W 16
+#define DOWN_H 12
+static uint16_t down_px[DOWN_W * DOWN_H];
+static uint8_t down_alpha[DOWN_W * DOWN_H];
+static const int16_t down_seg[][4] = {{P(2), P(2), P(8), P(8)}, {P(8), P(8), P(14), P(2)}};
+static stroke_t down_chevron = {down_seg, 2, P(3), 0x1F1A14, 0, 0, DOWN_W, DOWN_H, down_px, down_alpha, false};
 // The bell: v5's outline in 3.5 px ink, its curves BELL_STEPS chords each (bell_path), in a box from (1812, 162).
 #define BELL_W 40
 #define BELL_H 45
@@ -469,6 +477,7 @@ static void stroke_at(ht_scene_t *s, stroke_t *k, int dx, int dy)
 }
 
 static void stroke(ht_scene_t *s, stroke_t *k) { stroke_at(s, k, 0, 0); }
+void max_view_chevron_down(ht_scene_t *s, int x, int y) { stroke_at(s, &down_chevron, x, y); }
 
 // ---- shared parts -------------------------------------------------------------------------------------------------
 
@@ -574,16 +583,21 @@ static bool next_row(const char **text, const ht_pro_font_t *f, int width, char 
     return true;
 }
 
-static void add_hit(max_hits_t *hits, max_hit_kind_t kind, int x, int y, int w, int h_px, const char *id)
+void max_view_add_hit(max_hits_t *hits, max_hit_kind_t kind, int x, int y, int w, int h_px, const char *id, int arg)
 {
     if (hits->n >= MAX_VIEW_HITS) return;
     max_hit_t *h = &hits->hit[hits->n++];
-    *h = (max_hit_t){.kind = kind, .x = (int16_t)x, .y = (int16_t)y, .w = (int16_t)w, .h = (int16_t)h_px};
+    *h = (max_hit_t){.kind = kind, .x = (int16_t)x, .y = (int16_t)y, .w = (int16_t)w, .h = (int16_t)h_px,
+                     .arg = (int16_t)arg};
     pod_copy_str(h->agent, sizeof h->agent, id);
+}
+static void add_hit(max_hits_t *hits, max_hit_kind_t kind, int x, int y, int w, int h_px, const char *id)
+{
+    max_view_add_hit(hits, kind, x, y, w, h_px, id, 0);
 }
 
 // M2's mic glyph, MIC_W x MIC_H from (x, y): a capsule, the lower half of a ring under it and a stand.
-static void mic(ht_scene_t *s, int x, int y, uint16_t ink)
+void max_view_mic(ht_scene_t *s, int x, int y, uint16_t ink)
 {
     ht_pro_rect_aa(s, x + 9, y + 2, 12, 20, 6, ink);
     pod_arc(s, (x + 15) * 16, (y + 17) * 16, 11 * 16, 3 * 16, 270, 90, ink);
@@ -911,7 +925,7 @@ static uint32_t hint_row(ht_scene_t *s, const max_screen_t *screen, uint32_t now
         return UINT32_MAX;
     }
     // The mic, centred on the text's line.
-    mic(s, TEXT_X, HINT_Y + (mx_sb_32.height - MIC_H) / 2, ht_rgb(DIM));
+    max_view_mic(s, TEXT_X, HINT_Y + (mx_sb_32.height - MIC_H) / 2, ht_rgb(DIM));
     ht_pro_text(s, HINT_TEXT_X, HINT_Y, HINT_TEXT_W, &mx_sb_32, ht_rgb(DIM), TAP_TO_TALK);
     return UINT32_MAX;
 }
@@ -1225,7 +1239,7 @@ static void button(ht_scene_t *s, int y, const button_t *b, const char *label, b
         return;
     }
     const int tw = ht_pro_width(&mx_sb_34, label), x = BUTTON_X + (BUTTON_W - (MIC_W + MIC_GAP + tw)) / 2;
-    mic(s, x, y + (BUTTON_H - MIC_H) / 2, ht_rgb(ink));
+    max_view_mic(s, x, y + (BUTTON_H - MIC_H) / 2, ht_rgb(ink));
     ht_pro_text(s, x + MIC_W + MIC_GAP, ty, tw, &mx_sb_34, ht_rgb(ink), label);
 }
 
@@ -1688,7 +1702,8 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
     case MAX_SCREEN_SENT:
         inbox_sent(s);
         break;
-    case MAX_SCREEN_TALK_LIST:   // TEMP(#5320 task 5): Talk's lists are drawn in the next commit of this branch
+    case MAX_SCREEN_TALK_LIST:
+        next = max_view_talk_list(s, screen, now_ms, hits);
         break;
     }
     if (toasting) next = min_u32(next, toast(s, screen, now_ms));

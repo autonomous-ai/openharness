@@ -103,6 +103,8 @@ void ph_engine_tint(const char *engine, unsigned *c1, unsigned *c2);
 // A tab's main engine, whose colours its card and tile wear: the one with the most of its agents, a tie to the first in pane order; NULL
 // for a tab with none.
 const char *ph_tab_engine(const pod_model_t *, const pod_tab_t *);
+// A stroke at 45 degrees from (x0, y0) to (x1, y1) in 16ths of a px, o 16ths to each side along each axis (‹'s arms).
+void ph_stroke45(ht_scene_t *, int x0, int y0, int x1, int y1, int o, uint16_t ink);
 void ph_working_tint(const pod_model_t *, unsigned *c1, unsigned *c2);
 void ph_card_art(ht_scene_t *, int cx, int cy, int side, const pod_model_t *, const pod_agent_t *, unsigned fill, uint32_t now_ms);
 

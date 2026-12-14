@@ -190,15 +190,6 @@ static int count_and_more(ht_scene_t *s, int cy, int count, bool waits)
     return x;
 }
 
-// A stroke at 45 degrees from (x0, y0) to (x1, y1), in 16ths of a px, o 16ths to each side along each axis: two triangles sharing an
-// inner diagonal (ph_check's way).
-static void stroke45(ht_scene_t *s, int x0, int y0, int x1, int y1, int o, uint16_t ink)
-{
-    const int nx = (y1 > y0 ? 1 : -1) * o, ny = (x1 > x0 ? -1 : 1) * o;
-    pod_tri_inner(s, x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, ink, 1u << 2);
-    pod_tri_inner(s, x0 + nx, y0 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, ink, 1u << 0);
-}
-
 // The header: ‹ (not at the root), and the title after its lead (an app's 44 px icon, or a tab's tile in c[0] -> c[1]), the two centred.
 static void header(const list_t *l, bool back, const char *title, const pod_app_icon_t *icon, const unsigned *tile)
 {
@@ -225,8 +216,8 @@ void ph_needs_back(pod_out_frame_t *f, int off)
     // v7's ‹: M10 2 L2 10 l8 8 in a 12 x 20 box shown 20 x 32, a 2.6-unit stroke with round ends: 13 px arms, 4 px wide, its tip 23 px in.
     enum { TIP_X = BACK_X + 23, ARM = 13, STROKE = 4 };
     const int tx = TIP_X * 16, ty = (by + BACK / 2) * 16, ex = (TIP_X + ARM) * 16, o = STROKE * 16 * 707 / 2000;
-    stroke45(s, ex, ty - ARM * 16, tx, ty, o, C(INK));
-    stroke45(s, tx, ty, ex, ty + ARM * 16, o, C(INK));
+    ph_stroke45(s, ex, ty - ARM * 16, tx, ty, o, C(INK));
+    ph_stroke45(s, tx, ty, ex, ty + ARM * 16, o, C(INK));
     const int pts[3][2] = { { TIP_X + ARM, by + BACK / 2 - ARM }, { TIP_X, by + BACK / 2 }, { TIP_X + ARM, by + BACK / 2 + ARM } };
     for (int i = 0; i < 3; i++) ht_pro_rect_aa(s, pts[i][0] - STROKE / 2, pts[i][1] - STROKE / 2, STROKE, STROKE, STROKE / 2, C(INK));
     pod_hit_add(f, BACK_X, by, BACK, BACK, POD_A_BACK, 0);

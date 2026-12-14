@@ -13,7 +13,8 @@
 //     apps-none, no app with agents;
 //     overview-bell-done: page1 with flaky-e2e's turn filed POD_TIER_LIST, the bell counting its entry;
 //     the Inbox mode (inbox()): inbox-1, inbox-kn, inbox-long, inbox-clarify, inbox-sent, calm-orbit,
-//     calm-orbit-asleep, calm-clock, calm-clock-idle
+//     calm-orbit-asleep, calm-clock, calm-clock-idle; Talk's lists (talk_lists()): talk-lists, talk-lists-norecents,
+//     talk-tabs, talk-agents, talk-lists-needs
 #include <stdio.h>
 #include <string.h>
 
@@ -239,6 +240,57 @@ static const char *inbox(const char *name)
     return screen.kind == MAX_SCREEN_INBOX ? NULL : "the Inbox page is not on the glass";
 }
 
+// Talk's lists in the Inbox mode, over the six agents: Recents of five (one needs you, one works, one is offline) and
+// v3's apps, Harness first (talk-lists); no Recents frame yet (talk-lists-norecents); Harness's tabs (talk-tabs) and the
+// Docs tab's agents (talk-agents); talk-lists with two rows waiting, under the Needs you tab (talk-lists-needs). NULL, or
+// why the fixture did not reach its screen.
+static const char *talk_lists(const char *name)
+{
+    static const cable_app_t rows[] = {{"harness", "Harness", 6, 1, 1}, {"terminal", "Terminal", 3, 1, 1},
+                                       {"vscode", "VS Code", 2, 1, 1}, {"ghostty", "Ghostty", 1, 0, 0},
+                                       {"cursor", "Cursor", 1, 0, 1}};
+    max_feed_apps(&f, rows, 5, "");
+    if (strcmp(name, "talk-lists-norecents")) {
+        static const struct { const char *id, *engine, *app; pod_talked_state_t st; } r[5] = {
+            {"fix-login", "claude", "terminal", POD_TALKED_NEEDS}, {"auth-refactor", "claude", "vscode", POD_TALKED_WORKING},
+            {"rate-limiter", "codex", "vscode", POD_TALKED_NEEDS}, {"old-spike", "claude", "ghostty", POD_TALKED_DONE},
+            {"docs-pass", "claude", "terminal", POD_TALKED_IDLE}};
+        pod_talked_t t[5];
+        memset(t, 0, sizeof t);
+        for (int i = 0; i < 5; i++) {
+            strcpy(t[i].id, r[i].id);
+            strcpy(t[i].name, r[i].id);
+            strcpy(t[i].engine, r[i].engine);
+            strcpy(t[i].app, r[i].app);
+            t[i].state = r[i].st;
+        }
+        pod_model_talked(&m, t, 5);   // old-spike is on no roster: offline
+    }
+    cable_swarm_t tabs[3] = {{"s1", "Docs", 3, 3}, {"s2", "Release", 2, 2}, {"s3", "Research", 1, 1}};
+    static const char *const docs[3] = {"fix-login", "auth-refactor", "flaky-e2e"}, *const rel[2] = {"rate-limiter",
+                                                                                                       "migrate-db"},
+                             *const res[1] = {"docs-pass"};
+    const char *const *ids[3] = {docs, rel, res};
+    uint8_t counts[3] = {3, 2, 1};
+    pod_model_swarms(&m, tabs, ids, counts, 3, "s1", NULL, 0);
+    max_feed_needs_on(&f, true, true);
+    if (!strcmp(name, "talk-lists-needs")) {
+        ht_need_t a = need("n1", "fix-login", "claude", HT_NEED_CARD, HT_NEED_VOICE, "", "Ship it?");
+        ht_need_t b = need("n2", "rate-limiter", "codex", HT_NEED_CARD, HT_NEED_VOICE, "", "By user or by IP?");
+        max_feed_needs(&f, (ht_need_t[]){a, b}, 2, 2, T_TAKE);
+    }
+    max_feed_inbox(&f, true, NOW);
+    if (!max_feed_inbox_talk(&f, NOW)) return "Talk's list did not open";
+    max_talk_do_t todo;
+    if (!strcmp(name, "talk-tabs") || !strcmp(name, "talk-agents")) {
+        if (!max_feed_list_pick(&f, MAX_PICK_APP, "harness", 0, false, NOW, &todo)) return "no Tabs";
+        if (!strcmp(name, "talk-agents") && !max_feed_list_pick(&f, MAX_PICK_TAB, "s1", 0, false, NOW, &todo))
+            return "no Docs agents";
+    }
+    max_feed_screen(&f, &screen);
+    return screen.kind == MAX_SCREEN_TALK_LIST ? NULL : "Talk's list is not on the glass";
+}
+
 // An update to 0.1.4 over the Overview's page 1, through the feed as max_app.c drives it (M5): update-0 at its begin,
 // update-42 at 42 %, update-restarting, and update-failed, the Overview back with the failure notice. NULL, or why the
 // fixture did not reach its screen.
@@ -304,6 +356,8 @@ int main(int argc, char **argv)
         {"apps", NULL}, {"apps-page2", NULL}, {"apps-none", NULL}, {"overview-bell-done", NULL},
         {"inbox-1", NULL}, {"inbox-kn", NULL}, {"inbox-long", NULL}, {"inbox-clarify", NULL}, {"inbox-sent", NULL},
         {"calm-orbit", NULL}, {"calm-orbit-asleep", NULL}, {"calm-clock", NULL}, {"calm-clock-idle", NULL},
+        {"talk-lists", NULL}, {"talk-lists-norecents", NULL}, {"talk-tabs", NULL}, {"talk-agents", NULL},
+        {"talk-lists-needs", NULL},
     };
     if (argc != 3) {
         fprintf(stderr, "usage: max_render <screen> <out.ppm>\n");
@@ -356,7 +410,7 @@ int main(int argc, char **argv)
         }
     }
     // A fixture that stops reaching the screen named fails here, so the golden never records the wrong screen.
-    const bool talking = !strncmp(name, "talk-", 5);
+    const bool talking = !strcmp(name, "talk-listening") || !strcmp(name, "talk-sending");
     if (talking && !talk()) {
         fprintf(stderr, "max_render: Talk is not listening\n");
         return 1;
@@ -370,6 +424,8 @@ int main(int argc, char **argv)
                       : !strncmp(name, "update-", 7) ? updating(name)
                       : !strncmp(name, "apps", 4)    ? apps_page(name)
                       : !strncmp(name, "inbox", 5) || !strncmp(name, "calm", 4) ? inbox(name)
+                      : !strncmp(name, "talk-lists", 10) || !strcmp(name, "talk-tabs") || !strcmp(name, "talk-agents")
+                          ? talk_lists(name)
                                                      : NULL;
     if (why) {
         fprintf(stderr, "max_render: %s: %s\n", name, why);

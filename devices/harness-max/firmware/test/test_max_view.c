@@ -3924,7 +3924,7 @@ static void test_apps_toast_hits(void)
     draw_overview();
     check_toast("rate-limiter", "Limit by user or by IP?", "codex");
     check_toast_hit("t1");
-    CHECK(MAX_VIEW_HITS == 8 && hits.n == 8);
+    CHECK(MAX_VIEW_HITS >= 8 && hits.n == 8);
     CHECK(hits.hit[1].kind == MAX_HIT_BACK);
     for (int i = 0; i < 6; i++) CHECK(hits.hit[2 + i].kind == MAX_HIT_APP);
     CHECK(s.count < HT_RUNS);
@@ -3972,6 +3972,69 @@ static void test_inbox_hits(void)
     draw_card(NOW);
     CHECK(hits.kind == MAX_SCREEN_SENT && hits.n == 0 && hits.band_x1 == 0);
     CHECK(s.count > 0);
+}
+
+// Talk's lists: five Recents and the apps side by side, ‹ past the first list, the Needs you tab only while a row waits.
+static void talk_list_model(int waiting)
+{
+    fresh();
+    static const char *const names[6] = {"Quill", "Juniper", "Basil", "Hazel", "Rook", "Sage"};
+    pod_talked_t r[6];
+    memset(r, 0, sizeof r);
+    for (int i = 0; i < 6; i++) {
+        pod_copy_str(r[i].id, sizeof r[i].id, names[i]);
+        pod_copy_str(r[i].name, sizeof r[i].name, names[i]);
+        pod_copy_str(r[i].engine, sizeof r[i].engine, i % 2 ? "codex" : "claude");
+        r[i].state = POD_TALKED_IDLE;
+    }
+    pod_model_talked(&m, r, 6);
+    static const cable_app_t apps[3] = {{"harness", "Harness", 6, 1, 1}, {"terminal", "Terminal", 3, 0, 1},
+                                        {"vscode", "VS Code", 2, 0, 0}};
+    pod_model_apps(&m, apps, 3, "");
+    pod_model_link(&m, true);
+    for (int i = 0; i < waiting; i++) R[i] = row_of(i ? "n2" : "n1", "a1", "Quill", "claude", HT_NEED_VOICE, HT_NEED_CARD,
+                                                   "", "Ship it?");
+    pod_model_needs_on(&m, true, true);
+    pod_model_needs(&m, R, waiting, waiting, 1000);
+    memset(&sc, 0, sizeof sc);
+    sc.kind = MAX_SCREEN_TALK_LIST;
+    sc.model = &m;
+    sc.list = MAX_LIST_TALK;
+    sc.list_depth = 1;
+    sc.waiting = waiting;
+}
+
+static int hits_of(max_hit_kind_t kind)
+{
+    int n = 0;
+    for (int i = 0; i < hits.n; i++) n += hits.hit[i].kind == kind;
+    return n;
+}
+
+static void test_talk_list_hits(void)
+{
+    talk_list_model(0);
+    draw_card(NOW);
+    CHECK(hits.kind == MAX_SCREEN_TALK_LIST);
+    CHECK(hits_of(MAX_HIT_RECENT) == 5 && hits_of(MAX_HIT_LIST_APP) == 3);   // v3: five Recents, nothing scrolls
+    CHECK(hits_of(MAX_HIT_BACK) == 0 && hits_of(MAX_HIT_NEEDS_TAB) == 0);
+    const max_hit_t *h = max_view_hit(&hits, 600, 120);
+    CHECK(h && h->kind == MAX_HIT_RECENT && !strcmp(h->agent, "Quill"));
+    h = max_view_hit(&hits, 1400, 140);
+    CHECK(h && h->kind == MAX_HIT_LIST_APP && !strcmp(h->agent, "harness"));
+
+    talk_list_model(2);
+    draw_card(NOW);
+    CHECK(hits_of(MAX_HIT_NEEDS_TAB) == 1);
+    h = max_view_hit(&hits, 960, 20);
+    CHECK(h && h->kind == MAX_HIT_NEEDS_TAB);
+
+    sc.list = MAX_LIST_TABS;
+    sc.list_depth = 2;
+    draw_card(NOW);
+    CHECK(hits_of(MAX_HIT_BACK) == 1 && hits_of(MAX_HIT_NEEDS_TAB) == 1 && hits_of(MAX_HIT_RECENT) == 0);
+    h = max_view_hit(&hits, 60, 56);
+    CHECK(h && h->kind == MAX_HIT_BACK);
 }
 
 int main(void)
@@ -4024,6 +4087,7 @@ int main(void)
     test_codex_black_twin();
     test_card_two_buttons();
     test_inbox_hits();
+    test_talk_list_hits();
     test_card_reply_alone();
     test_card_answer_in();
     test_card_tap_to_open();

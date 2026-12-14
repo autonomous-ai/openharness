@@ -550,7 +550,38 @@ static bool list_push(max_feed_t *f, max_list_t list, int tab, const char *app)
     const int k = f->talk_nav.depth++;
     f->talk_nav.list[k] = list;
     f->talk_nav.tab[k] = (int8_t)tab;
+    f->talk_nav.page[k] = 0;
     pod_copy_str(f->talk_nav.app[k], sizeof f->talk_nav.app[k], app);
+    f->model->revision++;
+    return true;
+}
+
+// The rows of list k (Talk's: its apps), and its pages.
+static int list_rows(const max_feed_t *f, int k)
+{
+    const pod_model_t *m = f->model;
+    const pod_agent_t *out[POD_AGENTS_MAX];
+    switch (f->talk_nav.list[k]) {
+    case MAX_LIST_TALK: return m->app_count;
+    case MAX_LIST_TABS: return m->tab_count;
+    case MAX_LIST_TAB_AGENTS: return pod_model_tab_agents(m, f->talk_nav.tab[k], out, POD_AGENTS_MAX);
+    case MAX_LIST_APP_AGENTS: return pod_app_agents(m, f->talk_nav.app[k], out, POD_AGENTS_MAX);
+    }
+    return 0;
+}
+static int list_pages(const max_feed_t *f, int k)
+{
+    const int per = f->talk_nav.list[k] == MAX_LIST_TALK ? MAX_LIST_TALK_ROWS : MAX_LIST_CARDS, n = list_rows(f, k);
+    return n > per ? (n + per - 1) / per : 1;
+}
+
+bool max_feed_list_turn(max_feed_t *f, int delta)
+{
+    if (!f->talk_nav.depth) return false;
+    const int k = f->talk_nav.depth - 1, pages = list_pages(f, k);
+    const int at = (f->talk_nav.page[k] < pages ? f->talk_nav.page[k] : pages - 1) + delta;
+    if (at < 0 || at >= pages) return false;
+    f->talk_nav.page[k] = (uint8_t)at;
     f->model->revision++;
     return true;
 }
@@ -1079,6 +1110,10 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
             out->list_tab = f->talk_nav.tab[k];
             out->list_app = f->talk_nav.app[k];
             out->list_depth = f->talk_nav.depth;
+            out->list_pages = list_pages(f, k);   // a list that shrank shows its last page
+            out->list_page = f->talk_nav.page[k] < out->list_pages ? f->talk_nav.page[k] : out->list_pages - 1;
+            // The Needs you tab over Talk's lists counts what waits (the bell is Pets').
+            if (m->needs_on) out->waiting = ht_needs_waiting(&m->needs, NULL);
         }
         return;
     }

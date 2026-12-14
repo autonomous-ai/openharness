@@ -20,6 +20,7 @@ idf_component_register(
         "app/max_gesture.c"
         "app/max_talk.c"
         "app/max_view.c"
+        "app/max_inbox_view.c"
         "audio/max_audio.c"
         "audio/max_beep.c"
         "board/board_max.c"

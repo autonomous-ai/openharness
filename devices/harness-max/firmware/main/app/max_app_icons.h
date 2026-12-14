@@ -6,3 +6,4 @@ const max_app_icon_t *max_app_icon(const char *app_id);   // the 104 px icon; NU
 const max_app_icon_t *max_app_icon_44(const char *app_id);   // the 44 px icon; NULL for NULL, an unknown id or an app with no icon
 const max_app_icon_t *max_app_icon_72(const char *app_id);   // the 72 px icon; NULL for NULL, an unknown id or an app with no icon
 const max_app_icon_t *max_app_icon_28(const char *app_id);   // the 28 px icon; NULL for NULL, an unknown id or an app with no icon
+const max_app_icon_t *max_app_icon_56(const char *app_id);   // the 56 px icon; NULL for NULL, an unknown id or an app with no icon

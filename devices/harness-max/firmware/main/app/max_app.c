@@ -779,6 +779,11 @@ static void tap(const max_hit_t *hit)
     case MAX_HIT_NEED_CELL: open_card(hit->kind, hit->agent); break;
     case MAX_HIT_APPS: apps_open(); break;
     case MAX_HIT_APP: app_pick(hit->agent); break;
+    case MAX_HIT_RECENT:   // TEMP(#5320 task 6): Talk's lists' taps are routed in the next commit of this branch
+    case MAX_HIT_LIST_APP:
+    case MAX_HIT_TAB:
+    case MAX_HIT_LIST_AGENT:
+    case MAX_HIT_NEEDS_TAB: break;
     }
 }
 

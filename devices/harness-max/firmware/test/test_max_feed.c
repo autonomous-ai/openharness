@@ -3073,6 +3073,32 @@ static void test_inbox_drag_window(void)
     CHECK(ht_needs_page(&s_model.needs)->scroll == 10 * 48 - 336);
 }
 
+// A list longer than its page turns sideways: Talk's apps five at a time, tabs and agents three; the page is kept per
+// list, and a new list starts on its first.
+static void test_inbox_list_pages(void)
+{
+    inbox_fresh();
+    cable_app_t apps[7];
+    memset(apps, 0, sizeof apps);
+    for (int i = 0; i < 7; i++) {
+        snprintf(apps[i].id, sizeof apps[i].id, "app%d", i);
+        snprintf(apps[i].name, sizeof apps[i].name, "App %d", i);
+        apps[i].count = 1;
+    }
+    max_feed_apps(&s_feed, apps, 7, "");
+    CHECK(max_feed_inbox_talk(&s_feed, 2000));
+    max_screen_t sc = screen();
+    CHECK(sc.list_page == 0 && sc.list_pages == 2);
+    CHECK(!max_feed_list_turn(&s_feed, -1));
+    CHECK(max_feed_list_turn(&s_feed, +1) && screen().list_page == 1);
+    CHECK(!max_feed_list_turn(&s_feed, +1));
+    max_talk_do_t todo;
+    CHECK(max_feed_list_pick(&s_feed, MAX_PICK_APP, "app6", 0, false, 2100, &todo));
+    sc = screen();
+    CHECK(sc.list == MAX_LIST_APP_AGENTS && sc.list_page == 0 && sc.list_pages == 1);
+    CHECK(max_feed_inbox_back(&s_feed, 2200) && screen().list_page == 1);
+}
+
 int main(void)
 {
     test_agents();
@@ -3223,6 +3249,7 @@ int main(void)
     test_inbox_recent_pick();
     test_inbox_off_mid_talk();
     test_inbox_drag_window();
+    test_inbox_list_pages();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }

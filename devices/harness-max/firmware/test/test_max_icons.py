@@ -38,6 +38,17 @@ class MaxIconTests(unittest.TestCase):
         self.assertIn("max_app_icon_28(", (APP / "max_app_icons.h").read_text())
         self.assertIn("m_orca_28_px[784]", (APP / "max_app_icons.c").read_text())
 
+    def test_committed_files_hold_the_56_px_set_with_harness(self):
+        # The Inbox mode's Apps rows (56) and page header (28) draw Harness's own icon; Pets' sizes never do (D13).
+        c = (APP / "max_app_icons.c").read_text()
+        self.assertIn("max_app_icon_56(", (APP / "max_app_icons.h").read_text())
+        self.assertIn("m_orca_56_px[3136]", c)
+        self.assertIn("m_harness_56_px[3136]", c)
+        self.assertIn("m_harness_28_px[784]", c)
+        self.assertNotIn("m_harness_44_px", c)
+        self.assertNotIn("m_harness_72_px", c)
+        self.assertNotIn("m_harness_104_px", c)
+
     def test_committed_files_hold_the_72_px_set(self):
         self.assertIn("max_app_icon_72(", (APP / "max_app_icons.h").read_text())
         self.assertIn("m_orca_72_px[5184]", (APP / "max_app_icons.c").read_text())
@@ -68,6 +79,10 @@ class MaxIconTests(unittest.TestCase):
                 '    if (!t44 || t44->size != 44 || !t44->rgb565 || !t44->alpha) { puts("terminal 44"); return 1; }\n'
                 '    const max_app_icon_t *t72 = max_app_icon_72("terminal");\n'
                 '    if (!t72 || t72->size != 72 || !t72->rgb565 || !t72->alpha) { puts("terminal 72"); return 1; }\n'
+                # Harness: the Inbox mode's 28 and 56 px only, never Pets' sizes (D13).
+                '    if (!max_app_icon_28("harness") || !max_app_icon_56("harness")) { puts("harness"); return 1; }\n'
+                '    const max_app_icon_t *h = max_app_icon_56("orca");\n'
+                '    if (!h || h->size != 56 || !h->rgb565 || !h->alpha) { puts("orca 56"); return 1; }\n'
                 '    const char *absent[] = {NULL, "", "nope", "harness", "rex"};\n'
                 "    for (size_t k = 0; k < sizeof absent / sizeof absent[0]; k++)\n"
                 '        if (max_app_icon(absent[k]) || max_app_icon_44(absent[k])\n'
