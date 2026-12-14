@@ -80,7 +80,9 @@ vi.mock('node:fs', async original => {
 vi.mock('../../lib/sqliteRead.js', async original => {
   const sqlite = await original<typeof import('../../lib/sqliteRead.js')>()
   return { ...sqlite, sqliteReadAll: async (...args: Parameters<typeof sqlite.sqliteReadAll>) => {
-    if (args[1].includes('sqlite_schema') || args[1].includes('pragma_table_xinfo')) return sqlite.sqliteReadAll(...args)
+    if (args[1].includes('sqlite_schema') || args[1].includes('pragma_table_xinfo') || args[1].includes('AS walked')) {
+      return sqlite.sqliteReadAll(...args)
+    }
     control.queries.push({ path: args[0], options: args[3] ?? {} })
     const answer = control.result ?? await sqlite.sqliteReadAll(...args)
     await control.afterQuery?.(args[0])
@@ -106,7 +108,10 @@ let Database: {
   new(path: string): { exec(sql: string): void; prepare(sql: string): { run(...args: unknown[]): void }; close(): void }
 }
 const id = '20261009_120000_aaaa', other = '20261009_120001_bbbb'
-const query = { sql: 'SELECT id FROM sessions WHERE cwd = ? LIMIT 2', params: ['/fixture/work'], maxRows: 2, maxBuffer: 4096, columns: ['id', 'cwd'] }
+const MIB = 1024 * 1024
+/** The bytes store() writes besides started_at, which is REAL and left out of the walk. */
+const fixed = id.length + 'cli'.length + '/fixture/work'.length
+const query ={ sql: 'SELECT id FROM sessions WHERE cwd = ? LIMIT 2', params: ['/fixture/work'], maxRows: 2, maxBuffer: 4096, columns: ['id', 'cwd'] }
 function store(dir: string, ids: string[] = [id]): string {
   mkdirSync(dir, { recursive: true })
   const path = join(dir, 'state.db')
@@ -460,6 +465,45 @@ it.each(['wal', 'journal', 'aggregate'])('bounds %s journal bytes before SQLite 
   }
   await expect(find()).rejects.toThrow('the native store journals exceed the 64 MiB read limit')
   expect(control.queries).toEqual([])
+})
+
+it('refuses a scan whose session rows pass the 64 MiB walk budget, before the scan runs', async () => {
+  // Hermes's schema 17 stores system_prompt before cwd, so the repair scan walks every prompt (#5291).
+  const path = store(home)
+  update(path, `ALTER TABLE sessions ADD COLUMN system_prompt TEXT; UPDATE sessions SET system_prompt = zeroblob(${64 * MIB - fixed})`)
+  expect(await find()).toEqual({ sessionId: id, hermesHome: home })
+  // One stored byte more, in a row of its own: rewriting the prompt's row would double the store to 128 MiB.
+  update(path, "INSERT INTO sessions (id) VALUES ('x')")
+  control.queries = []
+  await expect(find()).rejects.toThrow('the native session scan exceeds the 64 MiB read limit')
+  expect(control.queries).toEqual([])
+})
+
+it('sums the walk across the pool\'s stores and never scans the store that passes it', async () => {
+  // One lookup reads its stores one after another, so the budget is the lookup's, not each store's (#5291).
+  const prompt = `ALTER TABLE sessions ADD COLUMN system_prompt TEXT; UPDATE sessions SET system_prompt = zeroblob(${32 * MIB})`
+  update(store(home), prompt)
+  update(store(join(home, 'profiles', 'second'), [other]), prompt)
+  await expect(find()).rejects.toThrow('the native session scan exceeds the 64 MiB read limit')
+  expect(control.queries.map(q => q.path)).toEqual([join(home, 'state.db')])
+})
+
+it.each(['REAL', 'FLOAT', 'DOUBLE PRECISION', 'floa'])('leaves a %s column out of the walk, which octet_length would load, and counts a quoted name', async type => {
+  // Counted, the REAL column's 128 KiB value would be loaded past the walk read's value limit. The TEXT one is counted
+  // from its header alone; its name, unquoted or with its quote not doubled, would not parse (Review Focus 6, #5291).
+  update(store(home), `ALTER TABLE sessions ADD COLUMN "odd ""real" ${type}; ALTER TABLE sessions ADD COLUMN "odd ""text" TEXT;
+    UPDATE sessions SET "odd ""real" = printf('%.*c', 131072, 'x'), "odd ""text" = printf('%.*c', 131072, 'x')`)
+  expect(await read()).toHaveLength(1)
+})
+
+it('reads the walk of a store with 64 KiB pages', async () => {
+  // SQLite checks a value kept on its row's own page against the value limit even when octet_length skips it, so the
+  // walk read's limit covers a whole 64 KiB page (#5291).
+  mkdirSync(home)
+  update(join(home, 'state.db'), `PRAGMA page_size = 65536;
+    CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, system_prompt TEXT, cwd TEXT, started_at REAL);
+    INSERT INTO sessions VALUES ('${id}', 'cli', printf('%.*c', 40000, 'p'), '/fixture/work', 1791547200)`)
+  expect(await find()).toEqual({ sessionId: id, hermesHome: home })
 })
 
 it('refuses an oversized unindexed sessions table after a bounded prefix without sorting it', async () => {

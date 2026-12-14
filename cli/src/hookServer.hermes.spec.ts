@@ -243,6 +243,24 @@ it.each(['source', 'created_source'])('holds a %s past the read\'s value limit a
   expect(f.registered).not.toHaveBeenCalled()
 })
 
+it('admits a session by its id while its store\'s repair scan is past the walk budget', async () => {
+  // A point read walks only the row its key finds, so a heavy user's hook still binds where the repair scan holds (#5291).
+  const f = await fixture()
+  const own = '20261214_120000_aaaaaa'
+  f.store(f.home, [[own, 'cli']])
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as {
+    DatabaseSync: new (path: string) => { exec(sql: string): void; prepare(sql: string): { run(...args: Array<string | number>): void }; close(): void }
+  }
+  const db = new DatabaseSync(join(f.home, 'state.db'))
+  db.exec('ALTER TABLE sessions ADD COLUMN system_prompt TEXT; ALTER TABLE sessions ADD COLUMN started_at REAL; ALTER TABLE sessions ADD COLUMN cwd TEXT')
+  db.prepare('UPDATE sessions SET system_prompt = zeroblob(?), started_at = ?, cwd = ?').run(64 * 1024 * 1024 + 1, Date.now() / 1000, root)
+  db.close()
+  const { findLiveSession } = await import('./lib/sessionRepair.js')
+  await expect(findLiveSession('hermes', root, 0)).rejects.toThrow('the native session scan exceeds the 64 MiB read limit')
+  await f.hook(own)
+  await vi.waitFor(() => expect(f.current().sessionId).toBe(own), { timeout: 4_000 })
+})
+
 it('includes the known custom home and cannot authorize its hook from a different home', async () => {
   const f = await fixture()
   const own = '20261009_120000_aabbcc'
