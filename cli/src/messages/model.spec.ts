@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { accountList, chunkCount, chunkLength, fileSizeText, header, LIST_MAX, moreLine, note, parseMessage, rendered, RULES, type Teammate } from './model.js'
+import { accountList, chunkCount, chunkLength, expiredReason, fileSizeText, header, LIST_MAX, moreLine, note, parseMessage, rendered, RULES, type Teammate } from './model.js'
 
 /* The note an agent reads (docs/design/2026-10-10-agent-messages.md, "The agent's side"), and the section a tab shared
  * with other accounts adds (docs/superpowers/specs/2026-10-15-agent-messages-across-accounts-design.md, "The tab's note"). */
@@ -233,5 +233,16 @@ describe('a file header', () => {
     expect([chunkCount(0), chunkCount(65536), chunkCount(65537)]).toEqual([0, 1, 2])
     expect(chunkLength(65537, 0)).toBe(65536)
     expect(chunkLength(65537, 1)).toBe(1)
+  })
+})
+
+/* A message that waited 7 days fails `EXPIRED` (docs/plans/2026-12-14-messages-status-push-design.md, section 4): its
+ * reason says why it waited, as the person read it then. */
+describe('an expired message', () => {
+  it('says why a message waited when it expired', () => {
+    expect(expiredReason('its harness is stopped')).toBe('Not delivered in 7 days: its harness is stopped')
+    expect(expiredReason('that machine is away: it is handed over once it is back')).toBe('Not delivered in 7 days: that machine is away')
+    expect(expiredReason(undefined)).toBe('Not delivered in 7 days')
+    expect(expiredReason('')).toBe('Not delivered in 7 days')
   })
 })
