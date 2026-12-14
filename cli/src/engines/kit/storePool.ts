@@ -150,9 +150,11 @@ export async function readStorePool(
     // Repair scans a bounded prefix of this ordinary table, with no full-table sort. Point reads
     // require the declared key to lead the primary index. The pool's ceiling bounds the pages a query can walk;
     // the column guards and the read's value limit bound what it loads (#5291).
-    const schema = await read('SELECT type, substr(sql, 1, 16385) AS sql FROM sqlite_schema WHERE name = ? LIMIT 2', ['sessions'], 20_000)
+    // An oversized statement reads as NULL without being loaded: substr loads it whole, which the probe's value limit
+    // refuses (#5291). A string the guard lets through is never longer than 16,384 UTF-16 units either.
+    const schema = await read('SELECT type, CASE WHEN octet_length(sql) <= 16384 THEN sql END AS sql FROM sqlite_schema WHERE name = ? LIMIT 2', ['sessions'], 20_000)
     if (schema.length !== 1 || schema[0].type !== 'table' || typeof schema[0].sql !== 'string'
-      || schema[0].sql.length > 16384 || !/^CREATE\s+TABLE\s/i.test(schema[0].sql)) unavailable('the native session table schema is unavailable')
+      || !/^CREATE\s+TABLE\s/i.test(schema[0].sql)) unavailable('the native session table schema is unavailable')
     const columns = await read('SELECT name, hidden, pk FROM pragma_table_xinfo(?) LIMIT 257', ['sessions'], 32_768)
     if (columns.length > 256 || query.columns.some(name => !columns.some(column => column.name === name && column.hidden === 0))
       || (query.pointKey && !columns.some(column => column.name === query.pointKey && column.pk === 1))) {
