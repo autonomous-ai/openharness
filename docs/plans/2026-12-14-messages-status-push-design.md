@@ -80,8 +80,10 @@ pushing peer. (b) The receiver keeps each push until the sender takes it: a new 
 - **Keyed by client and id.** Two clients may send the same id (counter-based e2e drivers; the TUI's
   `question_response` reuses the question's id): the record holds the set of clients that sent it, and the reply goes
   to each.
-- **Bounds.** At most 1,024 records per relay entry, oldest dropped first; a record older than 10 minutes (every
-  client's own wait is 20-30 s) is dropped when the next is recorded. A reply with no record (never recorded, or
+- **Bounds.** At most 1,024 records per relay entry; at the cap, the client holding the most records loses its oldest
+  (clients that have left count as one holder), so a client flooding ids only pushes out its own. A record older than
+  10 minutes (every client's own wait is 20-30 s) is dropped when the next is recorded. An id over 128 characters or a
+  type over 64 is not recorded, and a record keeps at most 3 reply types (`terminal_open`'s set). A reply with no record (never recorded, or
   dropped by the cap or the age) goes to every attached client: today's behavior, never a lost reply to a client still
   waiting. The drop count is measured (below).
 - **An asker that has gone.** When a client leaves the entry (`detach`; the sink refusing it in `bindAttached`), its
