@@ -76,10 +76,12 @@ class UsageController extends ChangeNotifier {
   Future<void> refresh() => _refreshLocal();
 
   /// One machine's answer, merged by [machineId]. An answer, late or not,
-  /// replaces that machine's readings provider by provider, and a provider it
-  /// could not read keeps its last figure (a late Codex beside a live Claude).
-  /// A failed or empty read changes nothing: the last figure stays until the
-  /// menu's age limit retires it.
+  /// replaces that machine's readings provider by provider. Only a late answer
+  /// keeps a figure: Codex's last one, while Codex is still reading beside a
+  /// live Claude. Any other provider the daemon could not read is replaced,
+  /// since the daemon is saying it no longer knows (a Claude report over an
+  /// hour old, reset since, or never written). A failed or empty read changes
+  /// nothing: the last figure stays until the menu's age limit retires it.
   void applyMachine(String machineId, MachineUsageRead read) {
     final usage = read.usage;
     if (_disposed || usage == null) return;
@@ -95,19 +97,25 @@ class UsageController extends ChangeNotifier {
             isLocal: usage.isLocal,
             readings: [
               for (final reading in usage.readings)
-                _keptFigure(previous, reading) ?? reading,
+                (read.outcome == MachineUsageOutcome.late
+                        ? _keptCodex(previous, reading)
+                        : null) ??
+                    reading,
             ],
           );
     notifyListeners();
   }
 
-  /// [previous]'s figure for [reading]'s provider, when [reading] failed and
-  /// there is one to keep.
-  static ProviderUsage? _keptFigure(
+  /// [previous]'s Codex figure, when [reading] is the Codex that has not
+  /// answered yet and there is one to keep.
+  static ProviderUsage? _keptCodex(
     MachineUsage previous,
     ProviderUsage reading,
   ) {
-    if (reading.status != UsageStatus.failed) return null;
+    if (reading.provider != UsageProvider.codex ||
+        reading.status != UsageStatus.failed) {
+      return null;
+    }
     for (final last in previous.readings) {
       if (last.provider == reading.provider && last.hasFigures) return last;
     }
