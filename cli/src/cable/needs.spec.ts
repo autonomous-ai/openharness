@@ -25,6 +25,8 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
     places: { orca: 'Orca', harness: 'Harness' } as Record<string, string>,
     /** The agents no list holds now, or whose session ended. */
     unlisted: new Set<string>(),
+    /** The rows an answer is on its way for (Notices.claimed). */
+    claimed: new Set<string>(),
   }
   const needs = new Needs({
     cards: () => state.cards,
@@ -41,6 +43,7 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
     // An agent on a list is named by where it is, whatever host is said.
     place: (agentId, host) => state.places[agentId] ?? state.places[host] ?? 'Terminal',
     engineOf: (agentId) => agentId === 'a2' ? 'codex' : 'claude',
+    claimed: (id) => state.claimed.has(id),
     now: () => state.now,
     clock: () => state.clock,
     uuid: () => {
@@ -771,13 +774,28 @@ describe("a quota stop's row (#5343)", () => {
     const { needs, row } = plugged()
     needs.quota('a1', ask(L, S1))
     const { id } = row()
-    expect(needs.quotaPin(id, 'a1')).toEqual({ id, agentId: 'a1', engine: 'claude', session: S1, line: L, at: CLOCK, quota: true })
-    expect(needs.quotaPin(id, 'a2')).toBeUndefined()
-    expect(needs.quotaPin('u00000000', 'a1')).toBeUndefined()
+    const gone = { ok: false, why: 'gone' }
+    expect(needs.quotaPin(id, 'a1')).toEqual({ ok: true,
+      pin: { id, agentId: 'a1', engine: 'claude', session: S1, line: L, at: CLOCK, quota: true } })
+    expect(needs.quotaPin(id, 'a2')).toEqual(gone)
+    expect(needs.quotaPin('u00000000', 'a1')).toEqual(gone)
     needs.quota('a2', ask(L, 'codex:T2'))
-    expect(needs.quotaPin(needs.rows()[1].id, 'a2')).toMatchObject({ engine: 'codex', session: 'codex:T2' })
+    expect(needs.quotaPin(needs.rows()[1].id, 'a2')).toMatchObject({ ok: true, pin: { engine: 'codex', session: 'codex:T2' } })
     needs.quota('a1', ask('Usage limit reached'))
-    expect(needs.quotaPin(needs.rows().find(({ agentId }) => agentId === 'a1')!.id, 'a1')).toBeUndefined()
+    expect(needs.quotaPin(needs.rows().find(({ agentId }) => agentId === 'a1')!.id, 'a1')).toEqual(gone)
+  })
+
+  // As a card's (Notices.pin): a second press while the first's words are on their way is told so as its recording
+  // begins, not after it at the send.
+  it('quotaPin of a row whose answer is on its way says it is sending', () => {
+    const { needs, row, state } = plugged()
+    needs.quota('a1', ask(L, S1))
+    const { id } = row()
+    state.claimed.add(id)
+    expect(needs.quotaPin(id, 'a1')).toEqual({ ok: false, why: 'sending' })
+    expect(needs.quotaPin(id, 'a2')).toEqual({ ok: false, why: 'gone' })
+    state.claimed.delete(id)
+    expect(needs.quotaPin(id, 'a1')).toMatchObject({ ok: true })
   })
 
   it('✕ takes it off every dial', () => {

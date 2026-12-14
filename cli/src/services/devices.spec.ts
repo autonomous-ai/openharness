@@ -13544,6 +13544,128 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           seen.host.spoke!('h1')
           expect(left(listener, 's-h1')).toEqual([PROCEEDING])
         })
+
+        // Reply on an agent's quota stop (#5343): where its voice already goes, the person's words alone, typed once, and
+        // its row goes once they reached it.
+        describe('on a quota stop\'s row (#5343)', () => {
+          const STOPPED = 'You’ve hit your usage limit. Try again at 1:36 PM.'
+          const HERE = '00000001-a3b7-7270-b39e-1245893274c1'
+          const ELSEWHERE = '00000002-a3b7-7270-b39e-1245893274c1'
+          /** That agent's quota row's id. */
+          const quotaRow = (agentId: string) => rows().find((row) => row.agentId === agentId && QUOTA_ROW_ID.test(row.id))!.id
+          /** h1's Codex turn failed on its quota, its card as the core writes it: its row's id. */
+          const codexStopped = (port: DevicesPort): string => {
+            port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'error', text: deviceErrorText(STOPPED, 'codex') } })
+            return quotaRow('h1')
+          }
+          const errors = (dial: Dial) => framed(dial, 'voice.error').map(({ message }) => message)
+          beforeEach(() => { vi.setSystemTime(AT_C) })
+
+          it('Reply on a Codex pane\'s row delivers the words as they are, once, and the row goes from every dial once delivered', async () => {
+            const transcribe = vi.fn(async () => WORDS)
+            const { port, core, delivered, tell } = paneRig({ transcribe }, 'codex')
+            let id = ''
+            await plugged([NEEDS], async ([dial]) => {
+              id = codexStopped(port)
+              await eventually(() => expect(items(framed(dial, 'needs').at(-1))).toEqual([expect.objectContaining({ id, agentId: 'h1', act: 'v' })]))
+              dial.voice({ agentId: 'h1', replyId: id })
+              await eventually(() => expect(delivered()).toEqual(['h1', WORDS, DIAL_ID]))
+              expect(rows()).toEqual([expect.objectContaining({ id })])
+              tell('delivered')
+              await eventually(() => expect(framed(dial, 'voice.transcript')).toEqual([expect.objectContaining({ agentId: 'h1', text: WORDS })]))
+              await eventually(() => expect(items(framed(dial, 'needs').at(-1))).toEqual([]))
+              expect(rows()).toEqual([])
+              dial.voice({ agentId: 'h1', replyId: id })
+              await eventually(() => expect(errors(dial)).toEqual(['Answered elsewhere.']))
+            })
+            // Plugged in again, a press it sends again finds no row.
+            await plugged([NEEDS], async ([dial]) => {
+              dial.voice({ agentId: 'h1', replyId: id })
+              await eventually(() => expect(errors(dial)).toEqual(['Answered elsewhere.']))
+            })
+            expect(core.turns.deliver).toHaveBeenCalledOnce()
+            expect(core.turns.send).not.toHaveBeenCalled()
+            expect(transcribe).toHaveBeenCalledOnce()
+          })
+
+          // As a card's (Notices.claim): one send a row at a time, from whichever dial, and a press meanwhile is told so as it
+          // begins, not after its words were taken down.
+          it('a press while its words are on their way is told so as it begins, on any dial, and nothing more is typed', async () => {
+            const transcribe = vi.fn(async () => WORDS)
+            const { port, core, delivered, tell } = paneRig({ transcribe }, 'codex')
+            await plugged([NEEDS, NEEDS], async ([first, second]) => {
+              const id = codexStopped(port)
+              first.voice({ agentId: 'h1', replyId: id })
+              await eventually(() => expect(delivered()).toEqual(['h1', WORDS, DIAL_ID]))
+              second.voice({ agentId: 'h1', replyId: id })
+              await eventually(() => expect(errors(second)).toEqual(['Still sending.']))
+              expect(transcribe).toHaveBeenCalledOnce()
+              tell('delivered')
+              await eventually(() => expect(rows()).toEqual([]))
+            })
+            expect(core.turns.deliver).toHaveBeenCalledOnce()
+          })
+
+          // Claude Code's menu after a usage limit holds its pane (#5324): the core types nothing, and #5331's line says where
+          // to act, alone.
+          it('Reply held by a question open in its pane types nothing, says where to act, and keeps the row', async () => {
+            const { port, listener, core, delivered, tell } = paneRig({ transcribe: async () => WORDS }, 'codex')
+            await plugged([NEEDS], async ([dial]) => {
+              const id = codexStopped(port)
+              dial.voice({ agentId: 'h1', replyId: id })
+              await eventually(() => expect(delivered()).toEqual(['h1', WORDS, DIAL_ID]))
+              tell('rejected', 'question_open')
+              await eventually(() => expect(errors(dial)).toEqual(['Not sent. Answer on the computer.']))
+              await vi.advanceTimersByTimeAsync(1_000)
+              expect(errors(dial)).toEqual(['Not sent. Answer on the computer.'])
+              expect(framed(dial, 'voice.transcript')).toEqual([])
+              expect(rows()).toEqual([expect.objectContaining({ id, act: 'v' })])
+              expect(items(framed(dial, 'needs').at(-1))).toEqual([expect.objectContaining({ id })])
+            })
+            expect(left(listener, 's-h1', 'codex')).toEqual([])
+            expect(core.turns.deliver).toHaveBeenCalledOnce()
+            expect(core.turns.send).not.toHaveBeenCalled()
+          })
+
+          it('Reply on a Claude Code pane\'s row, from the plugin\'s report, goes the same way', async () => {
+            const { listener, core, delivered, tell } = paneRig({ transcribe: async () => WORDS })
+            await plugged([NEEDS], async ([dial]) => {
+              listener.quota({ engine: 'claude', sessionId: 's-h1', kind: 'weekly' })
+              const id = quotaRow('h1')
+              await eventually(() => expect(items(framed(dial, 'needs').at(-1))).toEqual([expect.objectContaining({ id, act: 'v' })]))
+              dial.voice({ agentId: 'h1', replyId: id })
+              await eventually(() => expect(delivered()).toEqual(['h1', WORDS, DIAL_ID]))
+              tell('delivered')
+              await eventually(() => expect(rows()).toEqual([]))
+            })
+            expect(core.turns.deliver).toHaveBeenCalledOnce()
+            expect(core.turns.send).not.toHaveBeenCalled()
+          })
+
+          // Where the agent's voice already goes, by the check a card's Voice makes (NeedsDeps.voice): Claude Code by its mod,
+          // Codex by Harness's queue. A Codex whose queue is not Harness's takes no words, and its row has no Reply.
+          it('an outside agent\'s row has Reply where its words already go, and they reach it as they are', async () => {
+            const { port, listener } = withNeeds({ transcribe: async () => WORDS })
+            port.observed(hook('session-start'))
+            port.observed(codexHook('session-start', HERE))
+            port.observed(codexHook('session-start', ELSEWHERE, '/elsewhere/.codex'))
+            listener.quota({ engine: 'claude', sessionId: 'sess-1', kind: 'weekly' })
+            listener.quota({ engine: 'codex', sessionId: HERE, kind: 'weekly' })
+            listener.quota({ engine: 'codex', sessionId: ELSEWHERE, kind: 'weekly' })
+            const [here, elsewhere] = [observedAgentId('codex', HERE), observedAgentId('codex', ELSEWHERE)]
+            expect(Object.fromEntries(rows().map(({ agentId, act }) => [agentId, act]))).toEqual({ [ID]: 'v', [here]: 'v', [elsewhere]: '' })
+            await plugged([NEEDS], async ([dial]) => {
+              const poll = polls(port)
+              dial.voice({ agentId: ID, replyId: quotaRow(ID) })
+              await eventually(() => expect(framed(dial, 'voice.transcript')).toEqual([expect.objectContaining({ agentId: ID, text: WORDS })]))
+              expect(await poll).toEqual({ text: WORDS })
+              await eventually(() => expect(rows().map(({ agentId }) => agentId)).toEqual([here, elsewhere]))
+              dial.voice({ agentId: here, replyId: quotaRow(here) })
+              await eventually(() => expect(rows().map(({ agentId }) => agentId)).toEqual([elsewhere]))
+            })
+            expect(queued()).toEqual([['queue', '--thread', HERE, `--message=${WORDS}`]])
+          })
+        })
       })
     })
 
