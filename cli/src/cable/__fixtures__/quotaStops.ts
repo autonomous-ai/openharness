@@ -89,6 +89,8 @@ export const QUOTA_CASES: readonly QuotaCase[] = [
     { kind: 'session', resets: 1797256800000 }, 'Usage limit reached · Resets 21:00'),
   claude("Claude a model's own limit", "You've hit your Opus limit · resets 3:45pm",
     { kind: 'model', limit: 'Opus', resets: 1797237900000 }, 'Opus limit reached · Resets 15:45'),
+  claude("Claude a model's own limit", "You've hit your Sonnet limit · resets 3:45pm",
+    { kind: 'model', limit: 'Sonnet', resets: 1797237900000 }, 'Sonnet limit reached · Resets 15:45'),
   claude('Claude out of usage credits', "You're out of usage credits", { kind: 'credits' }, 'Out of credits'),
   // Claude Code 2.1.346's own string, with the curly apostrophe some texts carry.
   claude('Claude out of usage credits', 'You’re out of usage credits. /model to switch models.', { kind: 'credits' }, 'Out of credits'),

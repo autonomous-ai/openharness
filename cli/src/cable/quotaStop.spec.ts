@@ -100,8 +100,18 @@ describe('quotaStop', () => {
     expect(quotaStop('You’ve hit your usage limit. Try again at 13:36 PM.', AT_C, at7)).toEqual({ kind: 'usage' })
   })
 
+  it("Claude's limit names a model only when it is a model family, and a name it does not know is no stop", () => {
+    expect(quotaStop("You've hit your Sonnet 4.5 limit · resets 3:45pm", AT_A, at7))
+      .toEqual({ kind: 'model', limit: 'Sonnet 4.5', resets: 1797237900000 })
+    // No sample of these two forms yet: each says what it is, so each reads as its kind, never as a model.
+    expect(quotaStop("You've hit your spend limit", AT_A, at7)).toEqual({ kind: 'spend-limit' })
+    expect(quotaStop("You've hit your monthly limit", AT_A, at7)).toEqual({ kind: 'monthly' })
+    for (const name of ['daily', 'hourly', 'GPT-5', 'opus', 'Opus-ish', '<script>']) {
+      expect(quotaStop(`You've hit your ${name} limit · resets 3pm`, AT_A, at7), name).toBeNull()
+    }
+  })
+
   it('a name it cannot keep is no model', () => {
-    expect(quotaStop("You've hit your <script> limit · resets 3pm", AT_A, at7)).toEqual({ kind: 'usage', resets: AT_A })
     expect(quotaStop('You’ve hit your usage limit for <b>. Try again later.', AT_A, at7)).toEqual({ kind: 'usage' })
   })
 
