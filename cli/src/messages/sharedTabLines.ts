@@ -27,10 +27,6 @@ export const SHARED_TAB_LINES: KnownLines<SharedTabCode> = {
   NOT_SIGNED_IN: 'Not signed in. Sign in again with harness login.',
 }
 
-/** The gateway's own codes for a call the backend never answered (gateway/accountHttp.ts): the sign-in not renewed, no
- *  connection, no answer in time. Each told as no answer, never as a refusal Harness gave (#5366). */
-export const NO_ANSWER_CODES: ReadonlySet<string> = new Set(['BACKEND_UNREACHABLE', 'BACKEND_TIMEOUT', 'AUTH_UNAVAILABLE'])
-
 /** A move's refusals mean something else than the same codes elsewhere: told in words of their own, as the backend's
  *  move route tells them. */
 export const MOVE_LINES: KnownLines<SharedTabCode> = {

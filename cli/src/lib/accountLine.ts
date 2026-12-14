@@ -44,8 +44,9 @@ export const ACCOUNT_LINES: KnownLines<AccountLineKind> = {
 }
 
 /** The daemon's own codes for a call the backend never answered (gateway/accountHttp.ts): the sign-in not renewed, no
- *  connection, no answer in time. Each said as no answer, not as a status Harness answered (#5366). */
-const NO_ANSWER: ReadonlySet<string> = new Set(['BACKEND_UNREACHABLE', 'BACKEND_TIMEOUT', 'AUTH_UNAVAILABLE'])
+ *  connection, no answer in time. Each said as no answer, not as a status Harness answered, by the account area and the
+ *  shared-tab routes alike (#5366). */
+export const NO_ANSWER_CODES: ReadonlySet<string> = new Set(['BACKEND_UNREACHABLE', 'BACKEND_TIMEOUT', 'AUTH_UNAVAILABLE'])
 
 /** A refusal whose code the account area has a line for (#5366). */
 export class AccountLine extends KnownLine<AccountLineKind> {
@@ -61,5 +62,5 @@ export class AccountLine extends KnownLine<AccountLineKind> {
 export function refusalLine(status: number, code: unknown): AccountLine | BackendLine {
   if (typeof code !== 'string') return new BackendLine('answered', status)
   if (Object.hasOwn(ACCOUNT_LINES, code)) return new AccountLine(code as AccountLineKind)
-  return NO_ANSWER.has(code) ? new BackendLine('unreachable') : new BackendLine('answered', status)
+  return NO_ANSWER_CODES.has(code) ? new BackendLine('unreachable') : new BackendLine('answered', status)
 }
