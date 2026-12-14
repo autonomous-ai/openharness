@@ -2049,19 +2049,16 @@ void main() {
       });
     });
 
-    test(
-      'a model subscription reading asks only its selected computer',
-      () async {
-        final rig = await signedInWith({'m': [], 'n': []});
-        addTearDown(rig.app.dispose);
-        await rig.app.readRemoteUsage(machineId: 'n');
-        expect(rig.conn('m').asked, isNot(contains('usage_read')));
-        expect(rig.conn('n').asked, contains('usage_read'));
-      },
-    );
+    test('a usage reading asks only the machine it names', () async {
+      final rig = await signedInWith({'m': [], 'n': []});
+      addTearDown(rig.app.dispose);
+      await rig.app.readMachineUsage('n');
+      expect(rig.conn('m').asked, isNot(contains('usage_read')));
+      expect(rig.conn('n').asked, contains('usage_read'));
+    });
 
     test(
-      'usage is read from each connected machine, and silence adds nothing',
+      'usage may be read from each connected machine, and silence adds nothing',
       () async {
         final rig = await signedInWith({
           'm': ['a'],
@@ -2085,9 +2082,13 @@ void main() {
         rig.conn('n').answers['usage_read'] = (_) =>
             throw const WsRequestTimeout('usage_read');
 
-        final usage = await rig.app.readRemoteUsage();
+        expect(rig.app.usageMachineIds, ['m', 'n']);
+        final usage = [
+          for (final machineId in rig.app.usageMachineIds)
+            await rig.app.readMachineUsage(machineId),
+        ];
 
-        expect(usage.map((u) => u.machineName), ['Machine m']);
+        expect(usage.map((u) => u?.machineName), ['Machine m', null]);
         expect(rig.conn('o').asked, isNot(contains('usage_read')));
       },
     );

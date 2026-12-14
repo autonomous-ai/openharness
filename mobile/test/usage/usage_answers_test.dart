@@ -287,7 +287,7 @@ void main() {
 
     test('one odd timestamp costs its window, not the machine\'s answer', () {
       // The regression behind the RangeError guard in `parseResetTimestamp`:
-      // the caller (`AppNotifier.readRemoteUsage`) catches anything thrown
+      // the caller (`AppNotifier.readMachineUsage`) catches anything thrown
       // here by dropping the MACHINE, so a Claude reset time in the wrong unit
       // used to take the machine's Codex figure down with it.
       final readings = parseUsageReadResult({

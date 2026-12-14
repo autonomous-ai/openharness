@@ -6184,8 +6184,16 @@ class AppNotifier extends ChangeNotifier {
   /// late, or a slow machine answers it late, and that is not a list gone stale.
   static const _listCurrentMargin = Duration(seconds: 30);
 
-  /// What every connected machine's agent accounts have spent, asked in
-  /// parallel and read there with that machine's own credentials (`usage_read`).
+  /// The machines whose usage may be read now: the connected ones.
+  Iterable<String> get usageMachineIds => [
+    for (final machine in machineStates.values)
+      if (machine.connectionStatus == ConnectionStatus.connected)
+        machine.machine.machineId,
+  ];
+
+  /// What [machineId]'s agent accounts have spent, read there with that
+  /// machine's own credentials (`usage_read`): null when it does not answer or
+  /// has nothing to say. Never throws.
   ///
   /// A machine may be signed in to a different subscription, and a rate limit
   /// belongs to an account rather than a computer, so the only honest way to
@@ -6197,22 +6205,11 @@ class AppNotifier extends ChangeNotifier {
   /// timeout, not an `UNSUPPORTED`, which is why this asks with a short one and
   /// treats every failure alike: a machine that cannot say has nothing to add,
   /// and it must never hold up the figures of the ones that can.
-  Future<List<MachineUsage>> readRemoteUsage({String? machineId}) async {
-    final remotes = [
-      for (final machine in machineStates.values)
-        if (machine.connectionStatus == ConnectionStatus.connected &&
-            (machineId == null || machine.machine.machineId == machineId))
-          machine,
-    ];
-    final answers = await Future.wait([
-      for (final machine in remotes) _readMachineUsage(machine),
-    ]);
-    return [for (final answer in answers) ?answer];
-  }
-
-  Future<MachineUsage?> _readMachineUsage(MachineState machine) async {
+  Future<MachineUsage?> readMachineUsage(String machineId) async {
+    final machine = machineStates[machineId];
+    if (machine == null) return null;
     try {
-      final reply = await _conn(machine.machine.machineId)
+      final reply = await _conn(machineId)
           .request('usage_read', timeout: const Duration(seconds: 10));
       final readings = parseUsageReadResult(reply);
       if (readings.isEmpty) return null;
@@ -6224,6 +6221,10 @@ class AppNotifier extends ChangeNotifier {
       return null;
     }
   }
+
+  /// Set by the open Usage page: a machine's turn ended, so its accounts spent
+  /// some of their allowance.
+  void Function(String machineId)? onTurnEnded;
 
   /// Media uses the existing machine-scoped, encrypted file RPC. It is never
   /// queued for a disconnected machine or resolved against this app's cwd.
@@ -11107,6 +11108,7 @@ class AppNotifier extends ChangeNotifier {
         if (!changed) return;
         break;
       case 'turn_ended':
+        onTurnEnded?.call(machine.machine.machineId);
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
           // The answer just landed — the moment a recency sort should follow.

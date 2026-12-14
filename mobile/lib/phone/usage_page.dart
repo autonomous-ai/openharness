@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -30,9 +32,13 @@ import 'phone_header.dart';
 /// on rather than treating an unlabelled figure as "mine" the way the desktop
 /// does: on a phone there is no "mine".
 class UsagePage extends StatefulWidget {
-  const UsagePage({super.key, required this.notifier});
+  const UsagePage({super.key, required this.notifier, this.now});
 
   final AppNotifier notifier;
+
+  /// The clock a machine's minute between reads is measured on (tests: the
+  /// widget test's own, which `DateTime.now` does not follow).
+  final DateTime Function()? now;
 
   @override
   State<UsagePage> createState() => _UsagePageState();
@@ -40,27 +46,32 @@ class UsagePage extends StatefulWidget {
 
 class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
   /// Owned by the page rather than by the app, which is the opposite of the
-  /// desktop's choice and right for the opposite reason. There the rail
-  /// unmounts whenever the sidebar folds, so a poller living in it would
-  /// restart on every unfold; here the page is a pushed route that exists only
-  /// while somebody is looking at it, and a minute-ly poll that outlived it
-  /// would be a phone spending radio on a screen nobody has open.
-  ///
-  /// The timer dies with [dispose], so nothing leaks when the page pops.
+  /// desktop's choice and right for the opposite reason. There the figures
+  /// feed a footer that is always on screen; here the page is a pushed route
+  /// that exists only while somebody is looking at it, so it reads when it
+  /// opens and when a machine's turn ends while it is open, and nothing once
+  /// it pops.
   late final UsageController _usage = UsageController(
-    remote: widget.notifier.readRemoteUsage,
+    readMachine: widget.notifier.readMachineUsage,
+    machineIds: () => widget.notifier.usageMachineIds,
+    now: widget.now,
   );
 
   @override
   void initState() {
     super.initState();
+    // Asked before the summary listens: with nobody to ask, the answer lands
+    // at once, inside this build, where telling the Settings row behind the
+    // page would be a setState during build.
+    unawaited(_usage.refresh());
     _usage.addListener(_rememberSummary);
+    widget.notifier.onTurnEnded = _usage.turnEnded;
     WidgetsBinding.instance.addObserver(this);
   }
 
-  /// In a pocket (`hidden`, `paused`) the page asks nothing; back in front, one cycle at once and
-  /// the minute's poll again ([UsageController.pause]). `inactive` — the app switcher, a system
-  /// sheet — is still in front of somebody, and changes nothing.
+  /// In a pocket (`hidden`, `paused`) the page asks nothing; back in front, every machine through
+  /// its minute ([UsageController.pause]). `inactive` — the app switcher, a system sheet — is
+  /// still in front of somebody, and changes nothing.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
@@ -76,15 +87,19 @@ class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    // Only if still ours: a page opened over this one has taken the hook.
+    if (widget.notifier.onTurnEnded == _usage.turnEnded) {
+      widget.notifier.onTurnEnded = null;
+    }
     _usage.removeListener(_rememberSummary);
     _usage.dispose();
     super.dispose();
   }
 
-  /// Hands the Settings row the figure this cycle came to — see
+  /// Hands the Settings row the figure the reads came to — see
   /// [lastUsageSummary].
   ///
-  /// Only once a cycle has actually LANDED: a controller still on its first
+  /// Only once a read has actually LANDED: a controller still on its first
   /// round trip would otherwise clear a perfectly good figure from the row
   /// behind this page the moment the page opened, and the reader would watch it
   /// blank and come back.
@@ -131,8 +146,8 @@ class _Body extends StatelessWidget {
   Widget build(BuildContext context) {
     AppTheme.watch(context);
     // Blank at the size of the answer, and only before the FIRST one: once
-    // figures exist they stay through every refresh rather than flicking back
-    // to skeletons once a minute.
+    // figures exist they stay through every read rather than flicking back
+    // to skeletons each time a turn ends.
     if (usage.loading && !usage.hasAnswer) {
       return const PhoneListSkeleton(rows: 2);
     }
@@ -347,9 +362,9 @@ class _AccountCardState extends State<_AccountCard> {
     );
   }
 
-  /// How long ago the figures were read, at the granularity the poll actually
-  /// has. Anything finer would be a precision the once-a-minute refresh behind
-  /// it cannot back up.
+  /// How long ago the figures were read, in minutes: a machine is read at most
+  /// once a minute, so anything finer would be a precision the reads behind it
+  /// cannot back up.
   static String _freshness(DateTime at) {
     final since = DateTime.now().difference(at);
     if (since.inMinutes < 1) return 'Updated just now';

@@ -195,7 +195,13 @@ void main() {
       async.elapse(const Duration(seconds: 10));
 
       usage.pause();
-      async.elapse(const Duration(minutes: 5));
+      async.elapse(const Duration(minutes: 2));
+      // A turn that ends in a pocket (Android keeps the app running) reads
+      // nothing and arms nothing.
+      usage.turnEnded('m2');
+      async.flushMicrotasks();
+      expect(async.pendingTimers, isEmpty);
+      async.elapse(const Duration(minutes: 3));
       expect(machines.reads, {'m1': 1, 'm2': 1});
 
       usage.resume();

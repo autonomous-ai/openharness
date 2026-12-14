@@ -10,7 +10,8 @@ import 'package:harness_mobile/usage/usage_accounts.dart';
 import 'package:harness_mobile/usage/usage_summary.dart';
 import 'package:harness_mobile/usage/usage_window.dart';
 
-/// A phone whose linked machines answer `usage_read` with [answer].
+/// A phone whose linked machines, one per entry of [answer] and named for it,
+/// answer `usage_read` with it.
 class _Usage extends AppNotifier {
   _Usage(this.answer)
     : super(
@@ -22,8 +23,13 @@ class _Usage extends AppNotifier {
   final List<MachineUsage> answer;
 
   @override
-  Future<List<MachineUsage>> readRemoteUsage({String? machineId}) async =>
-      answer;
+  Iterable<String> get usageMachineIds => [
+    for (final machine in answer) machine.machineName,
+  ];
+
+  @override
+  Future<MachineUsage?> readMachineUsage(String machineId) async =>
+      answer.where((m) => m.machineName == machineId).firstOrNull;
 }
 
 /// The Usage page's headline and the Settings row it feeds: the tightest
@@ -41,8 +47,7 @@ void main() {
         account: provider.name,
       );
 
-  /// Opens the page on [answer] and pulls it down once: under test the page's
-  /// controller never polls on its own, so the pull is its first cycle.
+  /// Opens the page on [answer]: opening is the page's first read.
   Future<_Usage> openPage(
     WidgetTester tester,
     List<MachineUsage> answer,
@@ -54,11 +59,6 @@ void main() {
         theme: buildAppTheme(brightness: Brightness.dark),
         home: UsagePage(notifier: app),
       ),
-    );
-    await tester.fling(
-      find.byType(Scrollable).first,
-      const Offset(0, 400),
-      1000,
     );
     await tester.pumpAndSettle();
     return app;
@@ -151,5 +151,31 @@ void main() {
     expect(inkOf(tester, '5% remaining'), AppPalette.usageCritical);
     // Claude's headline is its 6% window; Codex's 5% is the least left.
     expect(lastUsageSummary.value, '5% remaining');
+  });
+
+  testWidgets('opened from Settings with no machine to ask, the row behind '
+      'keeps its figure', (tester) async {
+    // The open read resolves at once with nobody to ask, inside the build
+    // that mounts the page: telling the row then would be a setState during
+    // build.
+    lastUsageSummary.value = '15% remaining';
+    final app = _Usage(const []);
+    addTearDown(app.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(brightness: Brightness.dark),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => buildUsageSettingsRow(context, app),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Usage'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('No usage data'), findsOneWidget);
+    expect(lastUsageSummary.value, '15% remaining');
   });
 }
