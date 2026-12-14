@@ -36,6 +36,7 @@ def sibling(name):
 
 
 publisher = sibling('publish-desktop-manifest')
+put = sibling('gcs_put_once')
 Client = sibling('record-ci-validation').Client
 verification = publisher.verification
 WORKFLOW = '.github/workflows/release-desktop.yml'
@@ -336,7 +337,7 @@ def check_sources(receipt):
 
 
 def promote(receipt, destination, scratch):
-    """Copy pinned generations, never overwrite any release artifact."""
+    """Copy pinned generations, never overwrite any release artifact; a rerun skips what is there with the same bytes."""
     bucket, version = receipt['bucket'], receipt['version']
     require(destination == f'harness/desktop/{version}' or
             re.fullmatch(r'harness/desktop/\.candidate-check/[1-9][0-9]*-[1-9][0-9]*/artifacts', destination), 'invalid promotion destination')
@@ -344,8 +345,9 @@ def promote(receipt, destination, scratch):
     # Publish refuses parts without a Linux signature: refuse such a receipt before the first immutable copy.
     verification.entries_for_version(receipt['artifacts'], version)
     def copy(key):
-        publisher.gcloud('storage', 'cp', source_uri(receipt, key), f'gs://{bucket}/{destination}/{FILES[key]}',
-                         '--if-generation-match=0', '--cache-control=public, max-age=31536000, immutable')
+        artifact = receipt['artifacts'][key]
+        put.put_once(source_uri(receipt, key), f'gs://{bucket}/{destination}/{FILES[key]}', size=artifact['size'],
+                     sha256=artifact['sha256'], run=publisher.gcloud)
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(copy, FILES))
     base = 'https://cdn.autonomous.ai' if destination == f'harness/desktop/{version}' else f'https://storage.googleapis.com/{bucket}'
@@ -358,8 +360,9 @@ def promote(receipt, destination, scratch):
                     entry['signature'] = receipt['artifacts'][key]['signature']
             path = Path(folder) / name
             path.write_text(json.dumps(entries) + '\n')
-            publisher.gcloud('storage', 'cp', str(path), f'gs://{bucket}/{scratch}/{name}', '--if-generation-match=0',
-                             '--content-type=application/json', '--cache-control=no-cache, no-store, must-revalidate')
+            digest, size = put.file_digest(path)
+            put.put_once(str(path), f'gs://{bucket}/{scratch}/{name}', size=size, sha256=digest, run=publisher.gcloud,
+                         cache_control='no-cache, no-store, must-revalidate', content_type='application/json')
 
 
 def expired_objects(objects, now):

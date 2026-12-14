@@ -82,8 +82,8 @@ def main():
             assert publisher.read_live(uri)[0] == concurrent
             print("PASS: stale generation cannot overwrite a concurrent writer", flush=True)
 
-            # Use the production shell helper AND each actual upload call site.
-            # Bypass the advisory exists check to exercise the atomic race guard.
+            # Each actual upload call site and the check it runs before the upload (#5382): the same bytes again
+            # skip, so a rerun of a release is safe; other bytes fail and the first bytes stay.
             payload = root / "artifact"
             for script, variable in (("upload-desktop.sh", "ZIP"), ("upload-desktop.sh", "DMG"), ("upload-desktop-linux.sh", "OUTPUT"),
                                      ("upload-desktop-windows.sh", "FILE")):
@@ -92,11 +92,13 @@ def main():
                 env = dict(os.environ, **{variable: str(payload)}, GCS_BUCKET=bucket, GCS_PATH=path, DMG_GCS_PATH=path)
                 command = ["bash", "-eu", "-c", artifact_upload_script(script, variable)]
                 subprocess.run(command, env=env, check=True, capture_output=True, text=True, timeout=90)
+                again = subprocess.run(command, env=env, check=True, capture_output=True, text=True, timeout=90)
+                assert "already uploaded" in again.stdout, again.stdout
                 payload.write_text("replacement fixture bytes")
                 result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=90)
                 assert result.returncode != 0, result.stdout
                 assert publisher.gcloud("storage", "cat", f"gs://{bucket}/{path}") == "original fixture bytes"
-            print("PASS: macOS ZIP/DMG, Linux and Windows upload commands refuse immutable overwrites", flush=True)
+            print("PASS: macOS ZIP/DMG, Linux and Windows upload commands skip the same bytes and refuse other bytes", flush=True)
         if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(summary, "a") as stream:
                 stream.write("Desktop publication contract passed against disposable GCS fixtures: every platform's publication/downloads, superseded and duplicate versions, incomplete builds, concurrent manifest writes, and immutable artifacts.\n")

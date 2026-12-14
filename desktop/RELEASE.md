@@ -169,7 +169,9 @@ commit, differing in one Info.plist key, `FLTEnableImpeller` — which renderer 
 
 CI calls `scripts/build-macos-variants.py <version> --metadata-prefix <run-prefix>`.
 It compiles one universal app, copies it into separate directories, pins and verifies each
-renderer, then packages, notarizes and uploads both variants in parallel. Version/build-number,
+renderer, then packages and notarizes both variants in parallel, and uploads them only once both have
+packaged (`upload-desktop.sh --no-upload`, then `--upload-packaged`): a packaging failure uploads nothing, so
+its rerun starts clean (#5382; 1.4.73's Apple Silicon dmg failed after the Intel zip was up). Version/build-number,
 arm64/x86_64 slices, signatures and hardened runtime are checked before publication. Each variant
 still receives both app and DMG notarization, with the stapled app inside the DMG. Separate scratch
 manifests are combined only after all macOS, Linux and Windows builds succeed, followed by verification of
@@ -277,11 +279,23 @@ For one macOS build, `publish-macos-variant.sh`:
 7. Notarizes the zip, staples the ticket into the `.app`, and asserts Gatekeeper accepts it (`spctl`).
 8. Packages a `.dmg` from that same stapled bundle — a staging folder holding `Harness.app` plus an
    `/Applications` symlink, imaged with `hdiutil` — then signs, notarizes and staples the image too.
+   `hdiutil` gets at most 3 tries, each logged with its status and `hdiutil`'s own error, the failed
+   image removed between them; a retry signs or notarizes nothing again.
    The final ZIP is rebuilt during DMG notarization; both artifacts must finish and pass their checks.
-9. Uploads **both** artifacts with a year-long immutable `Cache-Control` (see "GCS layout").
+9. Uploads **both** artifacts with a year-long immutable `Cache-Control` (see "GCS layout"), each through
+   `scripts/gcs_put_once.py`, as every versioned upload on every platform is: nothing at the path uploads;
+   the same sha-256 there skips ("already uploaded"); other bytes fail, naming the path, and are never
+   overwritten.
 10. Download-merge-reuploads `metadata.json` in a single write, touching only that build's two keys.
 
 A failed build stops the release; nothing is uploaded and no version is consumed.
+
+**Rerunning a failed release** (`gh run rerun --failed`) is safe: the Linux and Windows uploads and a
+candidate's promotion find their own files already there with the same bytes and skip them. A macOS
+rerun builds, signs and notarizes again, so its files always differ from the first attempt's (1.4.73's
+Intel zip: two attempts, two sha-256s). Since nothing uploads until both macOS builds have packaged, that
+matters only when an upload itself failed midway: the rerun then fails naming the path, nothing is
+overwritten, and the release goes out as the next version.
 
 ### One build, two artifacts — per macOS build — and why the dmg is separate
 

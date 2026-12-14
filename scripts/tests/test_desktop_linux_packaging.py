@@ -96,11 +96,11 @@ class UploadTest(unittest.TestCase):
             self.assertIn("--if-generation-match=0", call)
         for arch in ARCHES:
             name = f"Harness-linux-{arch}.AppImage"
-            upload = next(call for call in calls if call.endswith(f"gs://fixture-bucket/harness/desktop/{VERSION}/{name}"))
+            upload = next(call for call in calls if f"gs://fixture-bucket/harness/desktop/{VERSION}/{name}" in call.split())
             self.assertIn("--cache-control=public, max-age=31536000, immutable", upload)
             data = (self.release / name).read_bytes()
             self.assertEqual((self.root / f"uploaded-{name}").read_bytes(), data)
-            part_call = next(call for call in calls if call.endswith(f"gs://fixture-bucket/{SCRATCH}/linux-{arch}.json"))
+            part_call = next(call for call in calls if f"gs://fixture-bucket/{SCRATCH}/linux-{arch}.json" in call.split())
             self.assertIn("--cache-control=no-cache, no-store, must-revalidate", part_call)
             self.assertIn("--content-type=application/json", part_call)
             part = json.loads((self.root / f"uploaded-linux-{arch}.json").read_text())
@@ -112,7 +112,7 @@ class UploadTest(unittest.TestCase):
                 "signature": (self.release / f"{name}.sig").read_text().strip(),
             }})
         # The parts follow the files, so a failed upload leaves no part naming bytes that are not there.
-        self.assertTrue(all(call.endswith(".AppImage") for call in calls[:2]), calls)
+        self.assertTrue(all(call.split()[3].endswith(".AppImage") for call in calls[:2]), calls)
 
     def test_a_rerun_with_the_same_files_skips_every_upload(self):
         self.assertEqual(self.run_upload().returncode, 0)

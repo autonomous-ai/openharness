@@ -180,6 +180,7 @@ jobs:
             /scripts/verify-desktop-release.py
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
       # GCP auth, WITHOUT a long-lived key — the same pattern release.yml and production-be-build.yaml
       # already run. A service-account JSON key is a bearer credential with no expiry: it is only as
@@ -242,7 +243,7 @@ jobs:
           path: desktop-candidate-reuse.json
 
   # Compile the universal app once, then derive the two renderer bundles. Both
-  # retain arm64+x86_64; their packaging/notarization/uploads run in parallel.
+  # retain arm64+x86_64; they package and notarize in parallel, and upload only once both have packaged.
   build-macos:
     needs: [version, preflight]
     if: needs.preflight.outputs.reused != 'true'
@@ -266,6 +267,7 @@ jobs:
             /scripts/validate-change.py
             /scripts/verify-desktop-release.py
             /mobile/pubspec.lock
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
 
       # main prepares shared caches. A release only restores: per-tag uploads cannot
@@ -461,6 +463,7 @@ jobs:
             /desktop/scripts/upload-desktop-linux.sh
             /scripts/verify-desktop-release.py
             /device-app/src-tauri/tauri.conf.json
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
@@ -703,6 +706,7 @@ jobs:
             /.github/actions/setup-gcloud/
             /desktop/scripts/check-windows-zip.py
             /desktop/scripts/upload-desktop-windows.sh
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
@@ -894,6 +898,7 @@ jobs:
             /scripts/record-ci-validation.py
             /scripts/publish-desktop-manifest.py
             /scripts/verify-desktop-release.py
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
       - name: Authenticate to GCP (workload identity federation)
         uses: google-github-actions/auth@v2
@@ -946,6 +951,7 @@ jobs:
             /scripts/publish-desktop-manifest.py
             /scripts/verify-desktop-release.py
             /device-app/src-tauri/tauri.conf.json
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
       - uses: google-github-actions/auth@v2
         with:
@@ -981,6 +987,7 @@ jobs:
             /scripts/record-ci-validation.py
             /scripts/publish-desktop-manifest.py
             /scripts/verify-desktop-release.py
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
       - uses: google-github-actions/auth@v2
         with:
@@ -1010,6 +1017,7 @@ jobs:
             /desktop/scripts/upload-desktop.sh
             /desktop/scripts/upload-desktop-linux.sh
             /desktop/scripts/upload-desktop-windows.sh
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
       - uses: google-github-actions/auth@v2
         with:

@@ -240,6 +240,7 @@ class MacOSUploadTests(unittest.TestCase):
 
     def test_a_rerun_with_the_same_bytes_skips_each_upload_and_still_writes_the_manifest(self):
         self.assertEqual(self.upload().returncode, 0)
+        (self.app / "ticket").unlink()  # a fresh build: the same bytes again
         result = self.upload()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for path in ("fixture/Harness.zip", "fixture/Harness.dmg"):
@@ -250,6 +251,7 @@ class MacOSUploadTests(unittest.TestCase):
 
     def test_a_rerun_with_rebuilt_bytes_fails_naming_the_path_and_overwrites_nothing(self):
         self.assertEqual(self.upload().returncode, 0)
+        (self.app / "ticket").unlink()
         result = self.upload(UPLOAD_REBUILT="1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("error: gs://fixture-bucket/fixture/Harness.zip already holds different bytes", result.stderr)
