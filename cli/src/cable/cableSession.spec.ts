@@ -2638,8 +2638,8 @@ describe('cable session', () => {
     expect(hachi[0].pcm.equals(speech)).toBe(true)
   })
 
-  // D21: a Pro (a Talk pick, an agent's room) and a Max name the agent on their own screen, which need not be the one the
-  // window focuses: the window's tab is on a2 throughout.
+  // A Pro (a Talk pick, an agent's room) and a Max name the agent on their own screen, which need not be the one the
+  // window focuses, so its voice goes to that agent (#4962): the window's tab is on a2 throughout.
   describe('a board that names its agent', () => {
     async function board(hello: Record<string, unknown>, over: Partial<CableHost> = {}) {
       const host = makeHost({ appFocus: () => ({ machineId: 'mac-local', agentId: 'a2' }), route: vi.fn(), ...over })
@@ -5603,8 +5603,8 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       expect(await script(says)).toEqual(AS_IT_WAS)
     })
 
-    // D21: a Pro names the agent on its own screen, so each plain voice naming a1 reaches a1 (u1, u2, the drafts of u12, u13
-    // and u15, u18, u20, u21 and the dropped one), not the window's a2. Every other line is as it was.
+    // A Pro names the agent on its own screen, so each plain voice naming a1 reaches a1 (u1, u2, the drafts of u12, u13
+    // and u15, u18, u20, u21 and the dropped one), not the window's a2 (#4962). Every other line is as it was.
     it('a Harness Pro', async () => {
       const toA1 = new Set(['u1', 'u2', 'u12', 'u13', 'u15', 'u18', 'u20', 'u21'])
       let at = ''

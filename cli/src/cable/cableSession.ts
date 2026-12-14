@@ -2414,9 +2414,9 @@ export class CableSession {
         // A round dial mirrors the window and can still name the previous pane while a focus frame is in flight, or
         // after the devices process restarted: its ordinary dictation belongs to the window's selection at capture
         // start. A Pro or Max names the agent on its own screen (a Talk pick, an agent's room), which the window need not
-        // focus, so its words go to that agent (D21). Quoted text, carried text, questions, cards and edits already have
-        // their own pinned targets. On an app's ring the host names no selection: the words go to the agent on the dial's
-        // face, as with no window.
+        // focus, so its words go to that agent (#4962). Quoted text, carried text, questions, cards and edits already
+        // have their own pinned targets. On an app's ring the host names no selection: the words go to the agent on the
+        // dial's face, as with no window.
         const plain = str('agentId') && !reply && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('selectionId' in msg)
         const focused = plain && !this.swarmMembers ? this.host.appFocus?.(this.asItself) : undefined
         const agentId = reply?.pin.agentId ?? focused?.agentId ?? str('agentId')
@@ -3552,9 +3552,9 @@ export class CableSession {
   }
 
   /** The list this dial is sent: the shown app's ring for a dial that says `appFilter`, the single ring for one that does
-   *  not, the tab's while a window holds it. A dial that says `appCards` lists Harness among the tab's apps: the Pro's
-   *  Talk opens Harness's Tabs from that row (#5087), and the Max reads `apps` only in the machine view; the round dial's
-   *  switch is on Harness already. */
+   *  not, the tab's while a window holds it. A dial that says `appCards` (the Pro and the Max) lists Harness among the
+   *  tab's apps (#5087): the Max's Apps page draws that row as its first card, the Harness card on the window's tab
+   *  (`pod_apps_cards`); the Pro's Pets build their Harness card from the tabs and skip the row. */
   private async agentSnapshot() {
     const opts = this.appCards ? { ...this.asItself, withHarness: true } : this.asItself
     return this.host.listAgentSnapshot ? await this.host.listAgentSnapshot(opts) : {

@@ -11,7 +11,7 @@ it, at every Max size, where its Pets draws the Harness app; the Pro never does.
 
 `devices/harness-pro/firmware/scripts/gen_app_icons.py` bakes them into the firmware at 72 px (all but `harness.png`)
 and measures each card's colour from them. Each file is named by its app id in `cli/src/cable/hosts/hostDetect.ts`; `codex.png` is the
-ChatGPT app's icon. `gen_app_icons.py --max` bakes them for the Harness Max too, as its 104 px set in
+ChatGPT app's icon. `gen_app_icons.py --max` bakes them for the Harness Max too, at its 104, 44 and 72 px in
 `devices/harness-max/firmware/main/app/max_app_icons.{c,h}`.
 
 ## Sources

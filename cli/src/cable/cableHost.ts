@@ -1301,8 +1301,8 @@ export class DaemonCableHost implements CableHost {
   /** The apps the window's tab can switch to: every app with agents but Harness, which the tab already is, in the order
    *  they appeared, as the machine view's list. It never asks `filter.shown()`, which can switch the filter and push
    *  every dial from a read that shows no app. With `window`, the window's agents, a Harness row goes first, counting
-   *  them by the states their cards left, as the Pro's Harness card does: the Pro's Talk lists it and opens Tabs from it,
-   *  where the round dial draws every row it is sent (#5087). */
+   *  them by the states their cards left, as the Pro's Harness card does: the Max's Apps page draws it as its first
+   *  card, where the round dial draws every row it is sent (#5087). */
   private tabApps(agents: HostAgent[], window?: readonly string[]): AppList {
     this.rings.update(agents, this.ranks)
     const states = (window ?? []).map((id) => this.harness.stateOf(id))
