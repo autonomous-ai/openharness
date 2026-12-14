@@ -1,0 +1,429 @@
+import 'dart:async';
+
+import 'package:clock/clock.dart';
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/measurement/product_measurement.dart';
+import 'package:harness/measurement/product_report_failure.dart';
+
+/// The backend as product usage sees it through the local CLI: the settings
+/// read and the report.
+class _Backend {
+  var settings = 0;
+  final readAt = <DateTime>[];
+  var settingsFail = false;
+  Map<String, dynamic> choice = {'enabled': true, 'revision': 0};
+  final reports = <Map<String, dynamic>>[], accepted = <Map<String, dynamic>>[];
+
+  /// The next reports' answers, in order: a map is answered, anything else
+  /// thrown. Every other report is accepted.
+  final answers = <Object>[];
+
+  /// While set, a report waits for it before its answer.
+  Future<void>? gate;
+
+  Future<Map<String, dynamic>> read() async {
+    settings++;
+    readAt.add(clock.now());
+    if (settingsFail) throw StateError('offline');
+    return choice;
+  }
+
+  Future<Map<String, dynamic>> send(Map<String, dynamic> report) async {
+    reports.add(report);
+    if (gate case final gate?) await gate;
+    if (answers.isEmpty) {
+      accepted.add(report);
+      return {'accepted': true};
+    }
+    final answer = answers.removeAt(0);
+    if (answer is Map<String, dynamic>) return answer;
+    throw answer;
+  }
+
+  /// Every counter the backend took, summed.
+  Map<String, int> totals() {
+    final sum = <String, int>{};
+    for (final report in accepted) {
+      for (final MapEntry(:key, :value)
+          in (report['counters'] as Map<String, int>).entries) {
+        sum[key] = (sum[key] ?? 0) + value;
+      }
+    }
+    return sum;
+  }
+
+  /// Settings reads and reports sent so far.
+  (int, int) get asked => (settings, reports.length);
+}
+
+/// Signed in, sharing on, the clock the fake one; the sign-in batch is the
+/// first settings read.
+ProductMeasurement _signIn(_Backend backend) => ProductMeasurement(
+  surface: 'desktop',
+  automatic: true,
+  now: clock.now,
+  random: () => 0.5,
+  context: ProductUsageContext(
+    release: '1.2.77',
+    platform: 'macos',
+    production: true,
+  ),
+  sendSetup: (_) async => throw StateError('No signed-out report expected'),
+)..account('scope', choice: backend.read, send: backend.send);
+
+/// The spec's pacing: a batch 15 minutes after its first waiting counter, of
+/// at most 8 reports with the server's 32 counters each.
+const _batchDelay = Duration(minutes: 15);
+const _maxReports = 8;
+const _perReport = 32;
+
+/// Health measures every proxy forwards, but collector_days, which a day's
+/// first count adds by itself.
+final _plain = ProductHealthMeasure.values
+    .where((m) => m.vocabulary == 1 && m != ProductHealthMeasure.collectorDays)
+    .toList();
+
+void main() {
+  test(
+    'a batch goes 15 minutes after the first waiting counter, not each minute',
+    () {
+      fakeAsync((async) {
+        final backend = _Backend();
+        final usage = _signIn(backend);
+        async.flushMicrotasks();
+        // The runtime sample, every minute while the window is in sight.
+        usage.health(ProductHealthMeasure.rssUnder256m);
+        final sample = Timer.periodic(
+          const Duration(minutes: 1),
+          (_) => usage.health(ProductHealthMeasure.rssUnder256m),
+        );
+        async.elapse(const Duration(minutes: 14, seconds: 59));
+        expect(backend.asked, (1, 0));
+        async.elapse(const Duration(seconds: 1));
+        expect(backend.asked, (2, 1));
+        async.elapse(const Duration(minutes: 15));
+        expect(backend.asked, (3, 2));
+        sample.cancel();
+        usage.dispose();
+      });
+    },
+  );
+
+  test('one batch sends report after report until the queue is empty', () {
+    fakeAsync((async) {
+      final backend = _Backend();
+      final usage = _signIn(backend);
+      async.flushMicrotasks();
+      // 16 counters on each side of midnight: collector_days and 15 more.
+      final counted = {
+        for (final m in [
+          ProductHealthMeasure.collectorDays,
+          ..._plain.take(15),
+        ])
+          'health_desktop_${m.wire}': 1,
+      };
+      for (final m in _plain.take(15)) {
+        usage.health(m);
+      }
+      async.elapse(const Duration(minutes: 11));
+      for (final m in _plain.take(15)) {
+        usage.health(m);
+      }
+      async.elapse(const Duration(minutes: 3, seconds: 59));
+      expect(backend.asked, (1, 0));
+      async.elapse(const Duration(seconds: 1));
+      expect(backend.asked, (2, 2));
+      expect(backend.reports.map((r) => r['day']), [
+        '2026-12-13',
+        '2026-12-14',
+      ]);
+      for (final report in backend.reports) {
+        expect(report['counters'], counted);
+      }
+      usage.dispose();
+    }, initialTime: DateTime.utc(2026, 12, 13, 23, 50));
+  });
+
+  test('a batch sends at most 8 reports; the rest goes in the next batch', () {
+    fakeAsync((async) {
+      final backend = _Backend();
+      final usage = _signIn(backend)..proxyVocabulary = 1 << 20;
+      async.flushMicrotasks();
+      final counted = <String, int>{};
+      void add(String name, [int times = 1]) =>
+          counted[name] = (counted[name] ?? 0) + times;
+      for (final m in ProductHealthMeasure.values) {
+        usage.health(m);
+        add('health_desktop_${m.wire}');
+      }
+      add('health_desktop_collector_days'); // the day's first count
+      for (final flow in ProductFlow.values) {
+        for (final outcome in ProductOutcome.values) {
+          usage.begin(flow)(outcome);
+          add('ui_desktop_${flow.wire}_${outcome.name}');
+        }
+        add('ui_desktop_${flow.wire}_started', ProductOutcome.values.length);
+        add('ui_desktop_${flow.wire}_under_1s', ProductOutcome.values.length);
+      }
+      add('health_desktop_funnel_sign_in_seen'); // sign_in's first begin
+      expect(counted.length, greaterThan(_maxReports * _perReport));
+      async.flushMicrotasks();
+      expect(backend.asked, (2, _maxReports));
+      async.elapse(_batchDelay);
+      expect(backend.settings, 3);
+      expect(backend.totals(), counted);
+      usage.dispose();
+    });
+  });
+
+  test('more than 32 waiting counters, or one counter at 500, sends the batch at once', () {
+    fakeAsync((async) {
+      final backend = _Backend();
+      final usage = _signIn(backend);
+      async.flushMicrotasks();
+      // collector_days and 31 more: one full report, still no batch.
+      for (final m in _plain.take(31)) {
+        usage.health(m);
+      }
+      async.flushMicrotasks();
+      expect(backend.asked, (1, 0));
+      usage.health(_plain[31]);
+      async.flushMicrotasks();
+      expect(backend.asked, (2, 2));
+
+      for (var i = 0; i < 499; i++) {
+        usage.health(ProductHealthMeasure.rssUnder256m);
+      }
+      async.flushMicrotasks();
+      expect(backend.asked, (2, 2));
+      usage.health(ProductHealthMeasure.rssUnder256m);
+      async.flushMicrotasks();
+      expect(backend.asked, (3, 3));
+      expect(backend.reports.last['counters'], {
+        'health_desktop_rss_under_256m': 500,
+      });
+      usage.dispose();
+    });
+  });
+
+  test('a held channel starts no early batch', () {
+    fakeAsync((async) {
+      // A busy answer (429) that asks for 10 minutes.
+      final backend = _Backend()
+        ..answers.add(
+          const ProductReportFailure(
+            ProductHealthMeasure.reportFailureRateLimited,
+            backOff: true,
+            retryAfter: Duration(minutes: 10),
+          ),
+        );
+      final usage = _signIn(backend);
+      async.flushMicrotasks();
+      usage.health(ProductHealthMeasure.rssUnder256m);
+      async.elapse(_batchDelay);
+      expect(backend.asked, (2, 1));
+      final refused = backend.reports.single['id'];
+      // Held until 25:00: 40 more counters and one counted 600 times.
+      async.elapse(const Duration(minutes: 1));
+      for (final m
+          in _plain
+              .where(
+                (m) => !const [
+                  ProductHealthMeasure.rssUnder256m,
+                  ProductHealthMeasure.reportFailed,
+                  ProductHealthMeasure.reportFailureRateLimited,
+                ].contains(m),
+              )
+              .take(40)) {
+        usage.health(m);
+      }
+      for (var i = 0; i < 600; i++) {
+        usage.health(ProductHealthMeasure.rssUnder256m);
+      }
+      async.elapse(const Duration(minutes: 13, seconds: 59));
+      expect(backend.asked, (2, 1));
+      // The next batch, 15 minutes after the refused one: one settings read.
+      async.elapse(const Duration(seconds: 1));
+      expect(backend.settings, 3);
+      expect(backend.reports[1]['id'], refused);
+      expect(backend.totals()['health_desktop_rss_under_256m'], 601);
+      async.elapse(const Duration(hours: 3));
+      expect(backend.settings, 3);
+      usage.dispose();
+    });
+  });
+
+  test('counters the proxy cannot carry yet start no early batch', () {
+    fakeAsync((async) {
+      final backend = _Backend();
+      final usage = _signIn(backend);
+      async.flushMicrotasks();
+      expect(usage.proxyVocabulary, 1);
+      // 30 ready with collector_days, and 10 newer than the proxy.
+      for (final m in _plain.take(29)) {
+        usage.health(m);
+      }
+      for (final m in HachiMeasure.values) {
+        usage.hachiCounted(m);
+      }
+      usage.layoutChosen(LayoutChoice.list);
+      async.elapse(const Duration(minutes: 14, seconds: 59));
+      expect(backend.asked, (1, 0));
+      async.elapse(const Duration(seconds: 1));
+      expect(backend.asked, (2, 1));
+      expect(backend.reports.single['counters'], hasLength(30));
+      // Only names no report can carry wait now: no batch goes for them.
+      async.elapse(const Duration(hours: 3));
+      expect(backend.asked, (2, 1));
+      usage.dispose();
+    });
+  });
+
+  test('settings that fail to load hold the batch, and retry at 1, 2, 5, then 15 minutes', () {
+    fakeAsync((async) {
+      final start = clock.now();
+      final backend = _Backend();
+      final usage = _signIn(backend);
+      async.flushMicrotasks();
+      backend.settingsFail = true;
+      async.elapse(const Duration(seconds: 30));
+      usage.health(ProductHealthMeasure.rssUnder256m);
+      async.elapse(const Duration(minutes: 60));
+      Duration at(int minutes) => Duration(minutes: minutes, seconds: 30);
+      expect(backend.readAt.skip(1).map((t) => t.difference(start)), [
+        at(15),
+        at(16),
+        at(18),
+        at(23),
+        at(38),
+        at(53),
+      ]);
+      expect(backend.reports, isEmpty);
+      backend.settingsFail = false;
+      async.elapse(const Duration(minutes: 8));
+      expect(backend.readAt.last.difference(start), at(68));
+      expect(backend.reports, hasLength(1));
+      expect(backend.totals()['health_desktop_rss_under_256m'], 1);
+      async.elapse(const Duration(hours: 3));
+      expect(backend.asked, (8, 1));
+      usage.dispose();
+    });
+  });
+
+  test('a flush with nothing waiting asks nothing once settings are known', () {
+    fakeAsync((async) {
+      final backend = _Backend();
+      final usage = _signIn(backend);
+      async.flushMicrotasks();
+      expect(backend.asked, (1, 0));
+      unawaited(usage.flush());
+      async.flushMicrotasks();
+      expect(backend.asked, (1, 0));
+      usage.dispose();
+    });
+  });
+
+  test('an observation still open at 15 minutes counts unknown, as before', () {
+    fakeAsync((async) {
+      final backend = _Backend();
+      final usage = _signIn(backend);
+      async.flushMicrotasks();
+      final finish = usage.begin(ProductFlow.remoteConnect);
+      // A batch at 1:00 (the window hid) sends its start, so no batch is due
+      // at 15:00 to end it.
+      async.elapse(const Duration(minutes: 1));
+      unawaited(usage.flush());
+      async.elapse(const Duration(minutes: 19));
+      finish(ProductOutcome.ok);
+      async.elapse(const Duration(hours: 1));
+      final totals = backend.totals();
+      expect(totals['ui_desktop_remote_connect_started'], 1);
+      expect(totals['ui_desktop_remote_connect_unknown'], 1);
+      expect(totals, isNot(contains('ui_desktop_remote_connect_ok')));
+      usage.dispose();
+    });
+  });
+
+  test('with nothing waiting, nothing reads settings on a clock', () {
+    for (final enabled in [true, false]) {
+      fakeAsync((async) {
+        final backend = _Backend()
+          ..choice = {'enabled': enabled, 'revision': 0};
+        final usage = _signIn(backend);
+        async.flushMicrotasks();
+        // With sharing off, the runtime sample counts nothing.
+        final sample = Timer.periodic(const Duration(minutes: 1), (_) {
+          if (!enabled) usage.health(ProductHealthMeasure.rssUnder256m);
+        });
+        async.elapse(const Duration(hours: 3));
+        expect(backend.asked, (1, 0), reason: 'enabled: $enabled');
+        sample.cancel();
+        usage.dispose();
+      });
+    }
+  });
+
+  test(
+    'unknown settings retry with backoff until one answers, then nothing',
+    () {
+      fakeAsync((async) {
+        final backend = _Backend()..settingsFail = true;
+        final usage = _signIn(backend);
+        async.flushMicrotasks();
+        expect(backend.settings, 1);
+        async.elapse(const Duration(minutes: 1));
+        expect(backend.settings, 2);
+        backend.settingsFail = false;
+        async.elapse(const Duration(minutes: 1, seconds: 59));
+        expect(backend.settings, 2);
+        async.elapse(const Duration(seconds: 1));
+        expect(backend.settings, 3);
+        async.elapse(const Duration(hours: 3));
+        expect(backend.asked, (3, 0));
+        usage.dispose();
+      });
+      // Known once: a later read that fails with nothing waiting arms nothing.
+      fakeAsync((async) {
+        // The choice changed elsewhere: the queue is dropped and the settings
+        // are unknown again.
+        final backend = _Backend()
+          ..answers.add({'accepted': false, 'reason': 'CHOICE_CHANGED'});
+        final usage = _signIn(backend);
+        async.flushMicrotasks();
+        usage.health(ProductHealthMeasure.rssUnder256m);
+        async.elapse(_batchDelay);
+        expect(backend.asked, (2, 1));
+        backend.settingsFail = true;
+        unawaited(usage.flush());
+        async.flushMicrotasks();
+        expect(backend.asked, (3, 1));
+        async.elapse(const Duration(hours: 3));
+        expect(backend.asked, (3, 1));
+        usage.dispose();
+      });
+    },
+  );
+
+  test('a sign-in while a batch of the account before is open reads the new settings at once', () {
+    fakeAsync((async) {
+      final hold = Completer<void>();
+      final before = _Backend()..gate = hold.future;
+      final usage = _signIn(before);
+      async.flushMicrotasks();
+      usage.health(ProductHealthMeasure.rssUnder256m);
+      unawaited(usage.flush());
+      async.flushMicrotasks();
+      expect(before.asked, (2, 1));
+      final after = _Backend();
+      usage.account('other', choice: after.read, send: after.send);
+      async.flushMicrotasks();
+      hold.complete();
+      async.flushMicrotasks();
+      expect(after.asked, (1, 0));
+      async.elapse(const Duration(hours: 3));
+      expect(after.asked, (1, 0));
+      usage.dispose();
+    });
+  });
+}
