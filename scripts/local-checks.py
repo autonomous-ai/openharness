@@ -462,8 +462,9 @@ def host_platform():
 
 def run_command(name):
     """The command --run runs for CHECKS[name]: its own, and for the Desktop suite the budget the docs give a slower
-    Mac. Vitest suites size their own workers to half the machine's cores (cli/src/testing/suiteWorkers.ts), which a
-    --maxWorkers would override."""
+    Mac. Each suite sizes its own workers (cli/src/testing/suiteWorkers.ts, scripts/test-desktop.py), which a
+    --maxWorkers would override; a shared machine's HARNESS_TEST_WORKERS reaches them from --run's environment and only
+    lowers that count, so the receipt keeps this command."""
     command = CHECKS[name]["command"]
     return command + ' ARGS="--timeout 3600"' if "resources" in CHECKS[name] else command
 

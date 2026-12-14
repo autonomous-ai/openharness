@@ -41,7 +41,11 @@ def default_workers():
     # Twelve workers improved the complete suite on a 16-CPU host. Leave a
     # quarter of large hosts free; retain the existing share on smaller hosts.
     share = cpus * 3 // 4 if cpus >= 16 else cpus // 2
-    return min(12, max(1, share))
+    own = min(12, max(1, share))
+    # A machine several agents share keeps every run to one bound (docs/joining.md, Limits), as the CLI's suites do
+    # (cli/src/testing/suiteWorkers.ts). It only lowers the count; anything but a whole number of workers is no bound.
+    bound = os.environ.get("HARNESS_TEST_WORKERS", "")
+    return min(own, int(bound)) if re.fullmatch(r"[1-9][0-9]{0,3}", bound) else own
 
 
 def summarize(log, selected):
