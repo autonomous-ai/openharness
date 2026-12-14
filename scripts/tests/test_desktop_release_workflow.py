@@ -200,6 +200,27 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(sorted(needed - checkout(job)), [])
 
 
+    def test_every_job_that_reaches_a_versioned_upload_checks_out_the_one_check_before_it(self):
+        # Each uploader runs scripts/gcs_put_once.py before every versioned upload (#5382): a job without it fails
+        # its first upload with "can't open file".
+        reaches = ("upload-desktop-linux.sh", "upload-desktop-windows.sh", "build-macos-variants.py",
+                   "desktop-release-candidate.py", "check-desktop-publication-gcs.py")
+        workflows = {name: jobs((ROOT / ".github/workflows" / name).read_text())
+                     for name in ("release-desktop.yml", "desktop-internal-build.yml")}
+        found = set()
+        for workflow, listed in workflows.items():
+            for name, job in listed.items():
+                if "\n    steps:\n" not in job or not any(script in "".join(steps(job)) for script in reaches):
+                    continue
+                found.add(f"{workflow}:{name}")
+                with self.subTest(workflow=workflow, job=name):
+                    self.assertIn("scripts/gcs_put_once.py", checkout(job))
+        # The walk itself is checked: a renamed script would otherwise leave nothing to look at.
+        self.assertEqual(found, {f"release-desktop.yml:{name}" for name in (
+            "preflight", "build-macos", "upload-linux", "upload-windows", "cleanup", "candidate", "expire-candidates",
+            "publication-test")} | {"desktop-internal-build.yml:build-macos"})
+
+
 class ModulesTests(unittest.TestCase):
     def test_modules_follows_each_name_of_one_import(self):
         with tempfile.TemporaryDirectory() as folder:

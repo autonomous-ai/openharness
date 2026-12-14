@@ -137,6 +137,7 @@ jobs:
             /scripts/validate-change.py
             /scripts/verify-desktop-release.py
             /mobile/pubspec.lock
+            /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/desktop-flutter

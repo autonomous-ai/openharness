@@ -11,6 +11,9 @@
 #   bash scripts/upload-desktop.sh --no-bump     # keep the current published version, build + upload
 #   bash scripts/upload-desktop.sh --no-build    # upload the existing build/ artifact as-is
 #   bash scripts/upload-desktop.sh --no-notarize # skip Apple notarization (Developer ID signed only)
+#   bash scripts/upload-desktop.sh --no-build 1.3.0 --no-upload        # package, sign and notarize; upload nothing
+#   bash scripts/upload-desktop.sh --no-build 1.3.0 --upload-packaged  # upload exactly what --no-upload packaged
+#                                                 # (build-macos-variants.py: both builds package before either uploads)
 #   GCS_BUCKET=other bash scripts/upload-desktop.sh   # env overrides (see below)
 #
 # The CURRENT version is read from the remote metadata.json on GCS (single source of truth) and the
@@ -36,7 +39,7 @@
 set -euo pipefail
 set +x
 
-APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # repository root
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # desktop/, the Flutter app's root
 APP_BUNDLE="${APP_BUNDLE:-$APP_DIR/build/macos/Build/Products/Release/Harness.app}"
 OUTPUT_DIR="${OUTPUT_DIR:-$APP_DIR/build}"
 
@@ -101,12 +104,16 @@ DO_BUMP=1
 DO_FORCE=0
 DO_BUILD=1
 DO_NOTARIZE=1
+DO_UPLOAD=1
+UPLOAD_PACKAGED=0
 for arg in "$@"; do
   case "$arg" in
     --force)       DO_FORCE=1 ;;
     --no-bump)     DO_BUMP=0 ;;
     --no-build)    DO_BUILD=0 ;;
     --no-notarize) DO_NOTARIZE=0 ;;
+    --no-upload)   DO_UPLOAD=0 ;;
+    --upload-packaged) UPLOAD_PACKAGED=1 ;;
     -*)            echo "error: unknown flag '$arg'" >&2; exit 1 ;;
     *)             NEW_VER="$arg" ;;
   esac
@@ -114,6 +121,11 @@ done
 if [ "$DO_FORCE" -eq 1 ] && [ "$DO_BUMP" -eq 0 ]; then
   echo "error: --force and --no-bump contradict each other" >&2
   exit 1
+fi
+if [ "$UPLOAD_PACKAGED" -eq 1 ]; then
+  [ "$DO_UPLOAD" -eq 1 ] || { echo "error: --no-upload and --upload-packaged contradict each other" >&2; exit 1; }
+  [ "$DO_BUILD" -eq 0 ] || { echo "error: --upload-packaged requires --no-build: it uploads what --no-upload packaged" >&2; exit 1; }
+  [ -n "$NEW_VER" ] || { echo "error: --upload-packaged requires the version that was packaged" >&2; exit 1; }
 fi
 
 NOTARY_PROFILE="${NOTARY_PROFILE:-harness-notarize}"
@@ -124,14 +136,18 @@ NOTARY_PROFILE="${NOTARY_PROFILE:-harness-notarize}"
 # external-account (federated) credential Workload Identity Federation issues, so every call fails
 # under WIF while the identical `gcloud storage` call works — it is the same gcloud binary that
 # performed the token exchange. Every release path here runs on WIF now. Do not reintroduce it.
-command -v gcloud >/dev/null 2>&1 || {
-  echo "error: gcloud not found — install/authenticate the gcloud SDK" >&2
-  exit 1
-}
-gcloud storage --help >/dev/null 2>&1 || {
-  echo "error: this gcloud is too old for 'gcloud storage' — update the gcloud SDK" >&2
-  exit 1
-}
+if [ "$DO_UPLOAD" -eq 1 ]; then
+  command -v gcloud >/dev/null 2>&1 || {
+    echo "error: gcloud not found — install/authenticate the gcloud SDK" >&2
+    exit 1
+  }
+  gcloud storage --help >/dev/null 2>&1 || {
+    echo "error: this gcloud is too old for 'gcloud storage' — update the gcloud SDK" >&2
+    exit 1
+  }
+fi
+# The one check before every versioned upload (#5382): the same bytes already there skip, other bytes fail.
+PUT_ONCE="$APP_DIR/../scripts/gcs_put_once.py"
 
 # gcs_cp <src> <dst> [cache-control] [content-type] [generation-match].
 gcs_cp() {
@@ -142,24 +158,12 @@ gcs_cp() {
   gcloud "${args[@]}" "$src" "$dst"
 }
 
-# gcs_refuse_republish <gs://…> — a versioned artifact is IMMUTABLE once published: the CDN in front of
-# it caches for a year and serves the FIRST bytes it saw for that path. Re-uploading the same version
-# (a re-run of a failed release workflow, a second tag on the same version) leaves the manifest naming
-# bytes the CDN will never serve — every updater then fails its size/sha check with "Could not
-# download and verify". Measured on 1.1.56 (2026-09-18): three workflow runs, one path, two different
-# zips, self-update broken for every Mac. The fix is always a new version, never an overwrite.
-gcs_refuse_republish() {
-  local dst="$1"
-  if gcloud storage ls "$dst" >/dev/null 2>&1; then
-    echo "error: $dst already exists — versioned artifacts are immutable (the CDN keeps the first bytes)." >&2
-    echo "       Publish a NEW version instead of re-uploading this one (see RELEASE.md)." >&2
-    exit 1
-  fi
-}
 command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found" >&2; exit 1; }
-command -v flutter >/dev/null 2>&1 || { echo "error: flutter not found" >&2; exit 1; }
-if [ "$DO_NOTARIZE" -eq 1 ]; then
-  command -v xcrun >/dev/null 2>&1 || { echo "error: xcrun not found — install Xcode command line tools" >&2; exit 1; }
+if [ "$UPLOAD_PACKAGED" -eq 0 ]; then
+  command -v flutter >/dev/null 2>&1 || { echo "error: flutter not found" >&2; exit 1; }
+  if [ "$DO_NOTARIZE" -eq 1 ]; then
+    command -v xcrun >/dev/null 2>&1 || { echo "error: xcrun not found — install Xcode command line tools" >&2; exit 1; }
+  fi
 fi
 
 ZIP_PID=""
@@ -201,6 +205,99 @@ fi
 BUILD_NUM="$(build_number_for "$VER")"
 echo ">> releasing version: $VER (build $BUILD_NUM)"
 
+ZIP="$OUTPUT_DIR/Harness-macos-$VER.zip"
+DMG="$OUTPUT_DIR/Harness-macos-$VER.dmg"
+# Written last by packaging, once both files passed every check: their sha-256s and whether they were notarized,
+# which --upload-packaged holds the files to. Any packaging run removes it first, so a run that fails leaves none.
+PACKAGED="$OUTPUT_DIR/Harness-macos-$VER.packaged"
+NOTARIZATION="notarization: $([ "$DO_NOTARIZE" -eq 1 ] && echo on || echo off)"
+[ "$UPLOAD_PACKAGED" -eq 1 ] || rm -f "$PACKAGED"
+sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
+
+# --- Step 4: upload the artifacts + merge the manifest (run last, or alone by --upload-packaged) ---
+publish() {
+  GCS_PATH="${GCS_PATH:-harness/desktop/${VER}/Harness-macos.zip}"
+  URL="${CDN_ASSET_BASE_URL%/}/${GCS_PATH#/}"
+  SHA="$(sha256_of "$ZIP")"
+  SIZE="$(wc -c < "$ZIP" | tr -d ' ')"
+
+  DMG_GCS_PATH="${DMG_GCS_PATH:-harness/desktop/${VER}/Harness-macos.dmg}"
+  DMG_URL="${CDN_ASSET_BASE_URL%/}/${DMG_GCS_PATH#/}"
+  DMG_SHA="$(sha256_of "$DMG")"
+  DMG_SIZE="$(wc -c < "$DMG" | tr -d ' ')"
+
+  echo ">> uploading release $VER"
+  # Immutable per-version path — see the CDN_ASSET_BASE_URL note near the top of this script. Long
+  # max-age here is what actually lets the CDN cache these instead of hitting GCS on every install/update.
+  # A path that already holds other bytes fails here and is never overwritten: the CDN keeps the first bytes
+  # it served for a path (1.1.56, 2026-09-18: one path, two zips, self-update broken), so the fix is a new
+  # version. A rerun that finds this build's own bytes there skips them.
+  # --sha256: the file must still be the bytes the manifest below names.
+  python3 -I "$PUT_ONCE" "$ZIP" "gs://${GCS_BUCKET}/${GCS_PATH}" --sha256 "$SHA"
+  python3 -I "$PUT_ONCE" "$DMG" "gs://${GCS_BUCKET}/${DMG_GCS_PATH}" --sha256 "$DMG_SHA"
+
+  echo ">> merging manifest: gs://${GCS_BUCKET}/${METADATA_PATH}  (${OTA_KEY}, ${DMG_KEY})"
+  SRC="$(mktemp)"; DST="$(mktemp)"   # removed by cleanup() on EXIT
+  if ! gcs_cp "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" 2>/dev/null; then
+    echo "   (no existing metadata.json — creating a new one)"
+    printf '{}' > "$SRC"
+  fi
+  # NOTE: pass paths/values via argv, NEVER pipe the existing JSON into this heredoc — the heredoc
+  # claims stdin, so the pipe is silently dropped and every upload would blank metadata.json.
+  # BOTH entries are written in ONE read-modify-write. Merging them in two passes would mean the
+  # second read racing the first upload, and whichever landed last would drop the other key.
+  python3 - "$SRC" "$DST" \
+    "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" \
+    "$DMG_KEY" "$VER" "$DMG_URL" "$DMG_SHA" "$DMG_SIZE" <<'PY'
+import json, sys
+src, dst = sys.argv[1:3]
+rest = sys.argv[3:]
+try:
+    with open(src) as f:
+        raw = f.read()
+    data = json.loads(raw) if raw.strip() else {}
+except (OSError, json.JSONDecodeError):
+    data = {}
+if not isinstance(data, dict):
+    data = {}
+# Remaining argv is groups of five: key, version, url, sha256, size.
+for i in range(0, len(rest), 5):
+    key, version, url, sha, size = rest[i:i + 5]
+    data[key] = {"version": version, "url": url, "sha256": sha, "size": int(size)}
+with open(dst, "w") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+PY
+  gcs_cp "$DST" "gs://${GCS_BUCKET}/${METADATA_PATH}" \
+         "no-cache, no-store, must-revalidate" "application/json"
+
+  echo
+  echo ">> published desktop app $VER"
+  echo "   zip:      $URL"
+  echo "   dmg:      $DMG_URL"
+  echo "   download: https://harness.autonomous.ai/desktop/download-macos  (redirects to the dmg above)"
+  echo "   sha256:   $SHA"
+  echo "   manifest: ${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}"
+  echo "   Running apps poll this on their own schedule (DesktopUpdater, every few hours + on launch)."
+}
+
+if [ "$UPLOAD_PACKAGED" -eq 1 ]; then
+  # Upload exactly what --no-upload packaged, signed and notarized: nothing is built, signed or notarized again.
+  [ -f "$PACKAGED" ] || { echo "error: $VER was not packaged in $OUTPUT_DIR (run --no-upload first); nothing was uploaded" >&2; exit 1; }
+  grep -Fxq "$NOTARIZATION" "$PACKAGED" || {
+    echo "error: $VER was packaged with$([ "$DO_NOTARIZE" -eq 1 ] && echo out) notarization: upload it with the same flags; nothing was uploaded" >&2
+    exit 1
+  }
+  for file in "$ZIP" "$DMG"; do
+    [ "$(sha256_of "$file" 2>/dev/null)  $(basename "$file")" = "$(grep -F "  $(basename "$file")" "$PACKAGED")" ] || {
+      echo "error: $file changed since it was packaged, or is missing; nothing was uploaded" >&2
+      exit 1
+    }
+  done
+  publish
+  exit 0
+fi
+
 # --- Step 2: build ---
 if [ "$DO_BUILD" -eq 1 ]; then
   [ "$APP_BUNDLE" = "$APP_DIR/build/macos/Build/Products/Release/Harness.app" ] \
@@ -227,7 +324,6 @@ STAMPED="$(plutil -extract CFBundleShortVersionString raw "$APP_BUNDLE/Contents/
 
 # --- Step 3: package ---
 mkdir -p "$OUTPUT_DIR"
-ZIP="$OUTPUT_DIR/Harness-macos-$VER.zip"
 rm -f "$ZIP"
 echo ">> packaging $ZIP"
 package_zip() {
@@ -319,13 +415,34 @@ fi
 # `hdiutil` rather than `create-dmg`: the latter is a dependency the release machine would have to
 # install, and all it buys here is window chrome. The `/Applications` symlink is what actually makes
 # the drag-to-install gesture obvious, and that is one line.
-DMG="$OUTPUT_DIR/Harness-macos-$VER.dmg"
 DMG_STAGE="$(mktemp -d)"   # removed by cleanup() on EXIT
 echo ">> packaging $DMG"
-rm -f "$DMG"
 ditto --clone "$APP_BUNDLE" "$DMG_STAGE/$(basename "$APP_BUNDLE")"
 ln -s /Applications "$DMG_STAGE/Applications"
-packaging_time dmg-create hdiutil create -quiet -srcfolder "$DMG_STAGE" -volname "Harness" -fs HFS+ -format UDZO -ov "$DMG"
+# No -quiet: it closes hdiutil's stdout and stderr, so 1.4.73's failure was status 1 and no word (#5382). The
+# failures seen on hosted runners are brief (the stage or an image still held: "Resource busy") and do not say
+# which they are, so every failure is tried again, at most 3 tries, the failed try's image removed first. This runs
+# after the app was signed, notarized and stapled and before the image is signed: a retry signs or notarizes nothing.
+dmg_create() {
+  local attempt output status=1
+  for attempt in 1 2 3; do
+    rm -f "$DMG"
+    if output="$(hdiutil create -srcfolder "$DMG_STAGE" -volname "Harness" -fs HFS+ -format UDZO "$DMG" 2>&1)"; then
+      echo ">> dmg-create: try $attempt of 3 passed" >&2
+      return 0
+    else
+      status=$?
+    fi
+    # hdiutil's own words: paths on the runner and the reason, nothing secret.
+    printf '%s\n' "$output" >&2
+    echo ">> dmg-create: try $attempt of 3 failed (status $status)" >&2
+    [ "$attempt" -lt 3 ] || break
+    sleep $((attempt * 5)) || return
+  done
+  rm -f "$DMG"
+  return "$status"
+}
+packaging_time dmg-create dmg_create
 
 # Sign the image itself. The app inside is already signed and stapled; this is about the FILE the
 # browser hands the user — an unsigned disk image is what turns a clean install into a scary one.
@@ -373,67 +490,11 @@ else
   echo ">> skipping dmg notarization (--no-notarize) — Developer ID signed only"
 fi
 
-# --- Step 4: upload the artifact + merge the manifest ---
-GCS_PATH="${GCS_PATH:-harness/desktop/${VER}/Harness-macos.zip}"
-URL="${CDN_ASSET_BASE_URL%/}/${GCS_PATH#/}"
-SHA="$(shasum -a 256 "$ZIP" | awk '{print $1}')"
-SIZE="$(wc -c < "$ZIP" | tr -d ' ')"
-
-DMG_GCS_PATH="${DMG_GCS_PATH:-harness/desktop/${VER}/Harness-macos.dmg}"
-DMG_URL="${CDN_ASSET_BASE_URL%/}/${DMG_GCS_PATH#/}"
-DMG_SHA="$(shasum -a 256 "$DMG" | awk '{print $1}')"
-DMG_SIZE="$(wc -c < "$DMG" | tr -d ' ')"
-
-echo ">> uploading release $VER"
-# Immutable per-version path — see the CDN_ASSET_BASE_URL note near the top of this script. Long
-# max-age here is what actually lets the CDN cache these instead of hitting GCS on every install/update.
-echo "   zip: gs://${GCS_BUCKET}/${GCS_PATH}  ($SIZE bytes, sha256=$SHA)"
-gcs_refuse_republish "gs://${GCS_BUCKET}/${GCS_PATH}"
-gcs_cp "$ZIP" "gs://${GCS_BUCKET}/${GCS_PATH}" "public, max-age=31536000, immutable" "" 0
-echo "   dmg: gs://${GCS_BUCKET}/${DMG_GCS_PATH}  ($DMG_SIZE bytes, sha256=$DMG_SHA)"
-gcs_refuse_republish "gs://${GCS_BUCKET}/${DMG_GCS_PATH}"
-gcs_cp "$DMG" "gs://${GCS_BUCKET}/${DMG_GCS_PATH}" "public, max-age=31536000, immutable" "" 0
-
-echo ">> merging manifest: gs://${GCS_BUCKET}/${METADATA_PATH}  (${OTA_KEY}, ${DMG_KEY})"
-SRC="$(mktemp)"; DST="$(mktemp)"   # removed by cleanup() on EXIT
-if ! gcs_cp "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" 2>/dev/null; then
-  echo "   (no existing metadata.json — creating a new one)"
-  printf '{}' > "$SRC"
+# Both files passed every check above: record their hashes, so --upload-packaged uploads exactly these bytes.
+printf '%s  %s\n%s  %s\n%s\n' "$(sha256_of "$ZIP")" "$(basename "$ZIP")" "$(sha256_of "$DMG")" "$(basename "$DMG")" \
+  "$NOTARIZATION" > "$PACKAGED"
+if [ "$DO_UPLOAD" -eq 0 ]; then
+  echo ">> packaged $VER: $ZIP and $DMG (--no-upload; --upload-packaged uploads them)"
+  exit 0
 fi
-# NOTE: pass paths/values via argv, NEVER pipe the existing JSON into this heredoc — the heredoc
-# claims stdin, so the pipe is silently dropped and every upload would blank metadata.json.
-# BOTH entries are written in ONE read-modify-write. Merging them in two passes would mean the
-# second read racing the first upload, and whichever landed last would drop the other key.
-python3 - "$SRC" "$DST" \
-  "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" \
-  "$DMG_KEY" "$VER" "$DMG_URL" "$DMG_SHA" "$DMG_SIZE" <<'PY'
-import json, sys
-src, dst = sys.argv[1:3]
-rest = sys.argv[3:]
-try:
-    with open(src) as f:
-        raw = f.read()
-    data = json.loads(raw) if raw.strip() else {}
-except (OSError, json.JSONDecodeError):
-    data = {}
-if not isinstance(data, dict):
-    data = {}
-# Remaining argv is groups of five: key, version, url, sha256, size.
-for i in range(0, len(rest), 5):
-    key, version, url, sha, size = rest[i:i + 5]
-    data[key] = {"version": version, "url": url, "sha256": sha, "size": int(size)}
-with open(dst, "w") as f:
-    json.dump(data, f, indent=2)
-    f.write("\n")
-PY
-gcs_cp "$DST" "gs://${GCS_BUCKET}/${METADATA_PATH}" \
-       "no-cache, no-store, must-revalidate" "application/json"
-
-echo
-echo ">> published desktop app $VER"
-echo "   zip:      $URL"
-echo "   dmg:      $DMG_URL"
-echo "   download: https://harness.autonomous.ai/desktop/download-macos  (redirects to the dmg above)"
-echo "   sha256:   $SHA"
-echo "   manifest: ${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}"
-echo "   Running apps poll this on their own schedule (DesktopUpdater, every few hours + on launch)."
+publish
