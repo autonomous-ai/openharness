@@ -281,8 +281,11 @@ class CodexProfileDiscovery {
     // These are Codex data, never configuration scripts to inspect.
     if (isDataFile(path)) return
     let file: DiscoveryFile
+    // Checked after each call, not only before: a call that returns past the bound may be one a stalled disk held, and the
+    // next would stall too, keeping a threadpool thread and this scan's place under MAX_SCANS (#5388).
     try {
       const st = await this.fs.stat(path)
+      if (this.timedOut()) return
       if (!st.isFile() || st.size > MAX_FILE_BYTES) return
       if (executable && (st.mode & ANY_EXEC_MODE) === 0) return
       const resolved = await this.fs.realpath(path)
@@ -297,6 +300,7 @@ class CodexProfileDiscovery {
       return
     }
     try {
+      if (this.timedOut()) return // Its close is the one call left.
       // Cap the read too: a file can grow after stat. No named pipes/devices.
       const buffer = Buffer.alloc(MAX_FILE_BYTES + 1)
       const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)

@@ -365,7 +365,7 @@ describe('discoverCodexProfiles — off the daemon\'s thread (#5388)', () => {
     vi.useFakeTimers()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const zshenv = join(H, '.zshenv')
-    for (const kind of ['stat', 'open']) {
+    for (const kind of ['stat', 'realpath', 'open']) {
       resetDiscoveryForTests()
       const stall = held()
       const { fs, seen } = fakeFs({ [H]: [] }, { [zshenv]: { text: 'export CODEX_HOME=/x\n' } }, { [`${kind} ${zshenv}`]: stall.hold })
