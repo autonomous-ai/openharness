@@ -596,14 +596,16 @@ with the viewers it owns beside it in the 70/30 group. The column is one width,
 own pane frame: `AppPalette.windowBg`, the pane radius and rim.
 - One row per pane of the tab, in the tab's one order; a viewer another pane
   owns has no row and shows, moves and closes with its owner. A row: the ⠿ handle (`AppIcons.gripVertical`, 16
-  points, hint ink), the activity mark (`ActivityMark`, idle shown too, an
-  empty cell when there is none, so names line up), the name in the control's
+  points, hint ink), the engine mark (`EngineMark`, 16 points, the identity the
+  pane header draws, centred in one workspace cell it overhangs, an empty cell
+  when there is none, so names line up), the name in the control's
   medium type as the pane header names it (a machine pane: the machine's name,
   else `Machine`), and under it one line in metadata type, `<state> · <how
-  long> · <computer>`: `Working · 5m · Studio`. Working counts from the turn's
+  long> · <computer>`: `Working · 5m · Studio`, the state word in the activity
+  colour (idle too), the rest metadata ink. Working counts from the turn's
   start, needs the person from the question, idle and the rest from the last
   activity; a time this window never saw leaves the state alone
-  (`Working · Studio`); a pane with no agent activity has no mark and no state
+  (`Working · Studio`); a pane with no agent activity has no state
   (`3d · Studio`); a viewer of its own (a Finder whose owner is in another tab,
   Companion, Devices) has its name only. Name and line are one line each, cut
   with `…`. An agent that needs the person adds the alert at the row's end

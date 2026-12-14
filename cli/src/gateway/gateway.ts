@@ -347,7 +347,13 @@ export class RelayGateway implements GatewayPort {
    *  [guest]: the guest whose harness the frame is about (the core reads it from the registry). The group
    *  never reaches a guest (manager.ts `groupKeyFor`, backend/src/lib/hub.ts), so its sessions are sent
    *  the frame sealed for each of them. */
-  broadcast(frame: Frame, guest?: string): void {
+  broadcast(frame: Frame, guest?: string, only?: string): void {
+    // One app's alone (core/questions.ts re-announces to an app that joins): sealed for its session, as a guest's
+    // copy is, and neither a change a watch follows nor a measure.
+    if (only !== undefined) {
+      if (!this.link.servesThisComputerOnly()) this.sealFor(only, frame)
+      return
+    }
     // Before the viewer gate below: a machine following a harness here is told its changes while no app views it.
     this.harnessWatches.observe(frame)
     if ((frame.type === 'turn_started' || frame.type === 'turn_ended' || frame.type === 'text_delta' || frame.type === 'error') && typeof frame.agentId === 'string') {
@@ -369,12 +375,13 @@ export class RelayGateway implements GatewayPort {
     }
     if (this.link.servesThisComputerOnly()) return
     if (!this.heldForNoTerminalApp(frame.type) && !this.heldForNoUi(frame.type)) this.link.enqueue({ t: 'up', frame: this.e2ee.wrapUp(frame) })
-    if (guest) {
-      for (const connId of this.e2ee.guestSessions(guest)) {
-        const sealed = this.e2ee.wrapFor(connId, frame)
-        if (sealed) this.link.enqueue({ t: 'up', targetConnId: connId, frame: sealed })
-      }
-    }
+    if (guest) for (const connId of this.e2ee.guestSessions(guest)) this.sealFor(connId, frame)
+  }
+
+  /** [frame] to one session, sealed for it; nothing when it holds none. */
+  private sealFor(connId: string, frame: Frame): void {
+    const sealed = this.e2ee.wrapFor(connId, frame)
+    if (sealed) this.link.enqueue({ t: 'up', targetConnId: connId, frame: sealed })
   }
 
   /** Whether [type] is an event only a terminal app reads and the account has none open now, once the backend has said

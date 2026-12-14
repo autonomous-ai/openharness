@@ -216,6 +216,9 @@ describe('the gateway\'s process, spoken to by the core', () => {
     w.link.port.broadcast({ type: 'turn_started' })
     // A guest's harness's event, named for that guest's sessions (gateway/gateway.ts `broadcast`).
     w.link.port.broadcast({ type: 'turn_started', agentId: 'guests' }, 'kim@acme.io')
+    // One app's alone, the owner's or a guest's (gateway/gateway.ts `broadcast`, #5300).
+    w.link.port.broadcast({ type: 'commander_questions_open' }, undefined, 'phone-1')
+    w.link.port.broadcast({ type: 'commander_question', agentId: 'guests' }, 'kim@acme.io', 'phone-1')
     w.link.port.commander({ type: 'commander_event' })
     w.link.port.user({ type: 'notification' })
     w.link.port.reply('phone-1', 'agents_list', 'r-1', { agents: [] })
@@ -235,6 +238,8 @@ describe('the gateway\'s process, spoken to by the core', () => {
     await w.link.stop()
     expect(port.broadcast).toHaveBeenCalledWith({ type: 'turn_started' })
     expect(port.broadcast).toHaveBeenCalledWith({ type: 'turn_started', agentId: 'guests' }, 'kim@acme.io')
+    expect(port.broadcast).toHaveBeenCalledWith({ type: 'commander_questions_open' }, undefined, 'phone-1')
+    expect(port.broadcast).toHaveBeenCalledWith({ type: 'commander_question', agentId: 'guests' }, 'kim@acme.io', 'phone-1')
     expect(port.commander).toHaveBeenCalledWith({ type: 'commander_event' })
     expect(port.user).toHaveBeenCalledWith({ type: 'notification' })
     expect(port.reply).toHaveBeenCalledWith('phone-1', 'agents_list', 'r-1', { agents: [] })
@@ -254,7 +259,7 @@ describe('the gateway\'s process, spoken to by the core', () => {
     // Stopped: what the core says after is for no gateway, and is dropped.
     expect(w.gateways[0].stop).toHaveBeenCalled()
     w.link.port.broadcast({ type: 'after' })
-    expect(port.broadcast).toHaveBeenCalledTimes(2)
+    expect(port.broadcast).toHaveBeenCalledTimes(4)
   })
 
   it('tells the core everything the gateway says, as the same call', () => {

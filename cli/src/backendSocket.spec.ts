@@ -2670,7 +2670,7 @@ describe('BackendSocket outbound queue', () => {
     socket.fromGateway.client('r1', { role: 'web', label: null, identity: 'PUB', direct: false })
     // The same session said again (a label it was paired under, learned later) is not a second arrival.
     socket.fromGateway.client('r1', { role: 'web', label: 'Phone', identity: 'PUB', direct: false })
-    expect(joined).toHaveBeenCalledTimes(1)
+    expect(joined).toHaveBeenCalledExactlyOnceWith('r1')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     socket.onRemoteAppJoined = () => { throw new Error('replay broke') }
     socket.fromGateway.client('r2', { role: 'web', label: null, identity: 'PUB2', direct: false })
@@ -2707,6 +2707,28 @@ describe('BackendSocket outbound queue', () => {
     socket.sendRemote(asked)
     expect(broadcast).not.toHaveBeenCalled()
     await socket.unregisterLocalClient('local:window')
+    await socket.stop()
+  })
+
+  // A question re-announced to an app that joins goes to it alone (#5300), and only if it may read it: the owner's
+  // apps read every harness's, a guest only its own harnesses' (gateway.ts `broadcast`, as for the whole relay).
+  it('sends a frame for one app away from this desk to that app alone, and to a guest only of its own harnesses', async () => {
+    const socket = relaySocket('token')
+    const broadcast = vi.spyOn(gatewayOf(socket), 'broadcast')
+    socket.agentGuest = (agentId) => (agentId === 'kims' ? 'kim@acme.io' : null)
+    socket.fromGateway.client('owner', { role: 'web', label: null, identity: 'PUB', direct: false, accountOwner: true })
+    socket.fromGateway.client('kim', { role: 'web', label: null, identity: 'KIM', direct: false, guest: 'kim@acme.io' })
+    const open = { type: 'commander_questions_open', payload: { requestIds: ['q1'] } }
+    const owners = { type: 'commander_question', agentId: 'mine', dbSessionId: 's1', payload: { requestId: 'q1' } }
+    const kims = { type: 'commander_question', agentId: 'kims', dbSessionId: 's2', payload: { requestId: 'q2' } }
+    for (const frame of [open, owners, kims]) {
+      socket.sendRemote(frame, 'owner')
+      socket.sendRemote(frame, 'kim')
+      socket.sendRemote(frame, 'gone')
+    }
+    expect(broadcast.mock.calls).toEqual([
+      [open, undefined, 'owner'], [owners, undefined, 'owner'], [kims, 'kim@acme.io', 'owner'], [kims, 'kim@acme.io', 'kim'],
+    ])
     await socket.stop()
   })
 

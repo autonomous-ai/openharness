@@ -270,6 +270,7 @@ import { cursorDataDir } from '../engines/cursor/contract.js'
 import { TranscriptPager } from '../lib/transcriptPages.js'
 import { AgentCreationReceipts } from '../lib/agentCreationReceipt.js'
 import { agentFrame, agentStarting, lastActivityAt, type AgentFrame } from '../lib/agentFrame.js'
+import { reconcilePass } from '../lib/sessionSync.js'
 import { transcriptActivityAt } from '../lib/transcriptActivity.js'
 import { createUsageLink } from './usageLink.js'
 import type { UsageSnapshots } from './usageLink.js'
@@ -843,12 +844,14 @@ async function runForeground(session: AuthSession | null): Promise<void> {
 
   // Telling the app and the dial about agents (core/agents/events.ts). The socket is read when each
   // frame goes out: until it exists, frames are dropped, and start-up announces every agent again.
+  const projectSession = (s: RegisteredSession): Promise<AgentFrame> =>
+    projectFrame(s, runtimeProfiles.selectedModel(s), runtimeProfiles.workspace(s))
   const agentEvents = createAgentEvents({
     sink: () => backendRef,
     terminalAvailable: (agentId) => registry.terminalAvailable(agentId),
     resolve: (target) => registry.resolve(target),
     stopped: (agentId) => stoppedAgents.get(agentId),
-    project: (s) => projectFrame(s, runtimeProfiles.selectedModel(s), runtimeProfiles.workspace(s)),
+    project: projectSession,
   })
   const syncSession = agentEvents.syncSession
   const announceRename = agentEvents.announceRename
@@ -1558,7 +1561,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const cloud = cloudAgents
   backend.questionProvider = createQuestionResponse((payload) => cloud.answer(payload) ?? asking.answer(payload))
   // An app away from this desk is told what is still being asked as it connects (core/questions.ts).
-  backend.onRemoteAppJoined = () => asking.reannounceRemote()
+  backend.onRemoteAppJoined = (connId) => asking.reannounceRemote(connId)
   const openQuestions = asking.openQuestions
   // The agents on this machine (core/agents/list.ts), in the socket's frames, with its monitor readings.
   backend.agentsProvider = createAgentList({
@@ -2755,27 +2758,33 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   await agentReconciler.start(env.TERMINAL_RECONCILE_INTERVAL_MS ?? env.TMUX_REAP_INTERVAL_MS)
 
   // Reconciliation is deliberately full: drain every transcript to EOF, inspect each live pane, then
-  // publish every session even when Model/Effort did not change. Reconnect runs the same path, while
-  // JSONL watcher events still provide immediate local-to-web updates between these safety passes.
+  // publish each session whose frame that changed (lib/sessionSync.ts `reconcilePass`). Reconnect runs the
+  // same path and publishes every session, while JSONL watcher events still provide immediate
+  // local-to-web updates between these safety passes.
   let reconcileInFlight: Promise<void> | null = null
   let reconcileNeedsDeviceAnnouncement = false
   fullReconcile = (announceDevice = false): Promise<void> => {
     reconcileNeedsDeviceAnnouncement ||= announceDevice
     if (reconcileInFlight) return reconcileInFlight
-    reconcileInFlight = (async () => {
-      await runtimeProfiles.withoutChangeEvents(async () => {
-        await Promise.all(registry.advertised().map((session) => runtimeProfiles.ingestConfig(session, true)))
-        await watcher.pollAll()
-        await Promise.all(registry.advertised().map(session => runtimeProfiles.capturePane(session, captureTerminal, 120, true)))
-      })
-      await syncTerminalTitles()
-      const includeDevice = reconcileNeedsDeviceAnnouncement
-      reconcileNeedsDeviceAnnouncement = false
-      for (const session of registry.advertised()) {
-        if (includeDevice) announceSession(session)
-        else syncSession(session)
-      }
-    })().finally(() => { reconcileInFlight = null })
+    reconcileInFlight = reconcilePass({
+      sessions: () => registry.advertised(),
+      project: projectSession,
+      read: async () => {
+        await runtimeProfiles.withoutChangeEvents(async () => {
+          await Promise.all(registry.advertised().map((session) => runtimeProfiles.ingestConfig(session, true)))
+          await watcher.pollAll()
+          await Promise.all(registry.advertised().map(session => runtimeProfiles.capturePane(session, captureTerminal, 120, true)))
+        })
+        await syncTerminalTitles()
+      },
+      announceAll: () => {
+        const all = reconcileNeedsDeviceAnnouncement
+        reconcileNeedsDeviceAnnouncement = false
+        return all
+      },
+      announce: (session) => announceSession(session),
+      sync: (session) => { void syncSession(session) },
+    }).finally(() => { reconcileInFlight = null })
     return reconcileInFlight
   }
   // Command Code keeps its reasoning level in a config FILE — nothing in the transcript, the pane or the

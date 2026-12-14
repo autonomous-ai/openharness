@@ -27,8 +27,8 @@ typedef AccessTokenProvider = Future<String> Function(
 
 enum WsTransportKind { cloudE2ee, localPlaintext }
 
-/// Opens a backend socket ([WsConn.cloudSocket]).
-typedef CloudSocketFactory = WebSocketChannel Function(
+/// Opens a socket, the backend's or the daemon's ([WsConn.openSocket]).
+typedef SocketFactory = WebSocketChannel Function(
   Uri uri,
   Iterable<String>? protocols,
 );
@@ -243,9 +243,9 @@ class WsConn {
   /// local transport, the dev fixture — means every frame rides the socket.
   final TerminalTransportPluginFactory? transportPlugins;
 
-  /// Opens the backend socket. Null dials a real one; tests pass a fake.
+  /// Opens the socket, the backend's or the daemon's. Null dials a real one; tests pass a fake.
   @visibleForTesting
-  final CloudSocketFactory? cloudSocket;
+  final SocketFactory? openSocket;
 
   /// [firstConnectWindow]; a test's own.
   final Duration firstConnectFor;
@@ -296,9 +296,19 @@ class WsConn {
 
   bool get isReady => _ready && _channel != null;
 
-  /// Waiting for its machine, which the daemon's relay said is off ([_park]).
-  bool get isParked => _parked;
+  /// The daemon's relay last said its machine is off ([_park]), and no socket has connected since.
+  /// True through the dials a [wake] or a recheck makes: a list read that lands before the relay
+  /// answers must not take the machine for back (#5297). A close for any other reason ends it.
+  bool get isParked => _offAtRelay;
+  bool _offAtRelay = false;
+
+  /// A recheck is waiting and no dial is in flight: what [wake] acts on.
   bool _parked = false;
+
+  /// The newest machine list's word on this machine ([listed]), until the park ends: a connect, a
+  /// close for another reason, or [close]. Words read while not parked are ignored, so one kept past
+  /// its park would hold the next park's rechecks at 30 s.
+  bool _listedOnline = false;
 
   /// The rechecks dialled in a row on their own, each parked again: what doubles the next wait.
   int _parkedRechecks = 0;
@@ -322,7 +332,10 @@ class WsConn {
   /// minutes, living a median 0.4 s. A relayed machine that was off was redialled on the 15–30 s
   /// backoff for as long as the app ran, and each dial cost the daemon a backend socket refused at
   /// once: about 2.7 a minute for every machine that was off, in every window.
+  ///
+  /// It stays parked ([isParked]) until a socket connects, whatever dials it makes meanwhile.
   void _park() {
+    _offAtRelay = true;
     _parked = true;
     _reconnectTimer?.cancel();
     final wait = parkedRecheckAfter(_parkedRechecks);
@@ -334,16 +347,34 @@ class WsConn {
     );
   }
 
-  /// Dial a parked connection now: the machine is reported back, or somebody asks for it. Its own
-  /// recheck makes the next wait longer; anything else starts the waits over.
+  /// Dial a parked connection now: the machine is reported back, or somebody asks for it. It reads
+  /// parked until the dial connects. Its own recheck makes the next wait longer, except while the
+  /// list says the machine is online: then it keeps to the relay's 30 s. The daemon's own relay
+  /// backoff decides when a dial actually reaches the relay. Anything else starts the waits over.
   void wake(String reason) {
     if (!_parked || _closing) return;
     _parked = false;
-    _parkedRechecks = reason == _recheck ? _parkedRechecks + 1 : 0;
+    _parkedRechecks = reason != _recheck
+        ? 0
+        : _listedOnline
+        ? _parkedRechecks
+        : _parkedRechecks + 1;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _attempt = 0;
     unawaited(connect());
+  }
+
+  /// The newest machine list's word on this machine while it is parked: online [wake]s it, and
+  /// keeps its rechecks at 30 s until a list says offline or a socket connects. Online also starts
+  /// the waits over when a recheck's dial is in flight, which has counted itself already. A word
+  /// read while the machine is up says nothing about its next outage.
+  void listed({required bool online}) {
+    if (!isParked) return;
+    _listedOnline = online;
+    if (!online) return;
+    _parkedRechecks = 0;
+    wake('listed online');
   }
 
   /// Wait for this machine's handshake without queuing a request or changing
@@ -416,7 +447,7 @@ class WsConn {
     this.fixedReconnectDelay,
     this.relayCodecs,
     this.transportPlugins,
-    this.cloudSocket,
+    this.openSocket,
     Random? random,
     @visibleForTesting this.firstConnectFor = firstConnectWindow,
   }) : _random = random ?? Random();
@@ -566,24 +597,28 @@ class WsConn {
           },
         );
       }
-      final pipe = isLocal ? localTransport?.trustedPipe : null;
+      // A test's socket stands in for the pipe, the Unix socket and the port alike.
+      final open = openSocket;
+      final pipe = isLocal && open == null ? localTransport?.trustedPipe : null;
       final overPipe = pipe == null
           ? null
           : await _connectTrustedPipe(uri, pipe);
       if (pipe != null && overPipe == null) {
         throw StateError('The local daemon pipe is unavailable');
       }
-      final socket = isLocal && overPipe == null ? _localSocket() : null;
-      final channel =
-          overPipe ??
-          (!isLocal
-              ? (cloudSocket ?? _connectCloud)(
-                  uri,
-                  token == null || token.isEmpty ? null : [token],
-                )
-              : socket != null
-              ? await _connectLocalSocket(uri, socket) ?? _connectLocalPort(uri)
-              : _connectLocalPort(uri));
+      final socket = isLocal && open == null && overPipe == null
+          ? _localSocket()
+          : null;
+      final protocols = token == null || token.isEmpty ? null : [token];
+      final channel = open != null
+          ? open(uri, protocols)
+          : overPipe ??
+                (!isLocal
+                    ? _connectCloud(uri, protocols)
+                    : socket != null
+                    ? await _connectLocalSocket(uri, socket) ??
+                          _connectLocalPort(uri)
+                    : _connectLocalPort(uri));
       _overPipe = overPipe != null;
       if (_closing) {
         await channel.sink.close();
@@ -737,6 +772,10 @@ class WsConn {
   void _markReady() {
     _observerHandshakeTimer?.cancel();
     _parkedRechecks = 0;
+    // Before the status: the app's connected handler must read it as not parked. A connect is
+    // newer than any list.
+    _offAtRelay = false;
+    _listedOnline = false;
     _ready = true;
     if (!_everReady) {
       _everReady = true;
@@ -1217,6 +1256,8 @@ class WsConn {
     _codec = null;
     _disposePlugin();
     _ready = false;
+    // The relay's MACHINE_OFFLINE parks it again below; a close for any other reason ends the park.
+    _offAtRelay = false;
     _rejectPending('WS disconnected');
     if (_closing) {
       onStatus(ConnectionStatus.disconnected);
@@ -1228,6 +1269,8 @@ class WsConn {
         _park();
         return;
       }
+      // The park has ended: its word goes with it. Only a local connection parks.
+      _listedOnline = false;
       if (finalSelectRefusals.contains(channel.closeReason)) {
         // The relay could not select the machine, for good: told as a 4404 is, never redialled.
         _closing = true;
@@ -1291,6 +1334,8 @@ class WsConn {
       return;
     }
     _closing = true;
+    _offAtRelay = false;
+    _listedOnline = false;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _disposePlugin();
@@ -1372,6 +1417,8 @@ class WsConn {
 
   Future<void> close() async {
     _closing = true;
+    _offAtRelay = false;
+    _listedOnline = false;
     _observerHandshakeTimer?.cancel();
     _ready = false;
     _codec = null;

@@ -1754,8 +1754,10 @@ export interface GatewayPort {
   /** Whether the backend link is up. */
   connected(): boolean
   /** A frame for the web audience: sealed under the group key when it carries content, queued while the
-   *  link is down. [guest]: the guest whose harness it is about, whose sessions get it sealed for each. */
-  broadcast(frame: Record<string, unknown>, guest?: string): void
+   *  link is down. [guest]: the guest whose harness it is about, whose sessions get it sealed for each.
+   *  [only]: the one session it is for, sealed for it alone, with no copy for the rest (the core has checked
+   *  that session may read it). */
+  broadcast(frame: Record<string, unknown>, guest?: string, only?: string): void
   /** A frame for the devices (the commander audience), sealed the same way. */
   commander(frame: Record<string, unknown>): void
   /** A notification for every browser signed in to the account (the user audience). */
