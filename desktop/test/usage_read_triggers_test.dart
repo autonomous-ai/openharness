@@ -2,8 +2,9 @@
 ///
 /// A machine's figure moves when a turn ends on it, and may have moved while it
 /// was away, so its `turn_ended` and its connect read that machine alone. A
-/// machine that is only reconnecting keeps its row; one that goes offline,
-/// leaves the list or is removed loses it at once.
+/// machine that is only reconnecting keeps its row; one that goes offline (its
+/// socket closed, parked by the relay, or `node_status` offline), leaves the
+/// list or is removed loses it at once.
 library;
 
 import 'package:fake_async/fake_async.dart';
@@ -65,9 +66,9 @@ class _Discovery extends LocalCliDiscovery {
 }
 
 /// [id]'s daemon: counts its `usage_read`s and answers each with a Claude figure
-/// of its own account.
+/// of its own account. Parked while [parked] names it (the relay said `MACHINE_OFFLINE`).
 class _Daemon extends WsConn {
-  _Daemon(this.id, this.asked)
+  _Daemon(this.id, this.asked, this.parked)
     : super(
         wsBaseUrl: 'ws://fixture.invalid',
         autonomousEnv: 'test',
@@ -80,6 +81,10 @@ class _Daemon extends WsConn {
 
   final String id;
   final Map<String, int> asked;
+  final Set<String> parked;
+
+  @override
+  bool get isParked => parked.contains(id);
 
   @override
   Future<void> waitUntilReady({required Duration timeout}) async {}
@@ -133,7 +138,7 @@ class _Fixture {
       configStore: null,
       cliLogin: _Cli(),
       localCliDiscovery: _Discovery(),
-      connectionForTest: (id) => _Daemon(id, asked),
+      connectionForTest: (id) => _Daemon(id, asked, parked),
     )..api = api;
     app
       ..status = AppStatus.authenticated
@@ -152,6 +157,7 @@ class _Fixture {
   final FakeAsync async;
   final api = _Api();
   final asked = <String, int>{};
+  final parked = <String>{};
   late final AppNotifier app;
 
   /// [machine] on the list, connected.
@@ -170,6 +176,14 @@ class _Fixture {
 
   void status(String id, ConnectionStatus status) {
     app.connectionStatusForTest(id, status);
+    async.flushMicrotasks();
+  }
+
+  void nodeStatus(String id, {required bool online}) {
+    app.handleEventForTest(id, {
+      'type': 'node_status',
+      'payload': {'online': online},
+    });
     async.flushMicrotasks();
   }
 
@@ -245,6 +259,40 @@ void main() {
       f.status('m2', ConnectionStatus.connected);
       expect(f.reads('m2'), 2);
       expect(f.hasRow('m2'), isTrue);
+      f.dispose();
+    });
+  });
+
+  test('a machine the relay parks loses its row, and is read again when it connects', () {
+    fakeAsync((async) {
+      final f = _Fixture(async);
+      async.elapse(const Duration(minutes: 2));
+
+      f.parked.add('m2');
+      f.status('m2', ConnectionStatus.reconnecting);
+      expect(f.hasRow('m2'), isFalse);
+      expect(f.hasRow('m1'), isTrue);
+
+      f.parked.remove('m2');
+      f.status('m2', ConnectionStatus.connected);
+      expect(f.reads('m2'), 2);
+      expect(f.hasRow('m2'), isTrue);
+      f.dispose();
+    });
+  });
+
+  test('a machine whose node_status says offline loses its row and is not asked', () {
+    fakeAsync((async) {
+      final f = _Fixture(async);
+      async.elapse(const Duration(minutes: 2));
+
+      f.nodeStatus('m2', online: false);
+      expect(f.hasRow('m2'), isFalse);
+      expect(f.hasRow('m1'), isTrue);
+
+      f.turnEnded('m2');
+      async.elapse(const Duration(minutes: 2));
+      expect(f.reads('m2'), 1, reason: 'an offline machine is not asked');
       f.dispose();
     });
   });
