@@ -1619,7 +1619,7 @@ void main() {
     expect(app.windows, hasLength(1));
     await tester.pump(BrowserPanel.windowSettle);
     final area = screenArea(tester);
-    final window = browserWindowFor(area, AgentBrowser.defaultScreen);
+    final window = browserWindowFor(area, AgentBrowser.defaultScreen)!;
     expect(app.windows, [app.windows.first, (window.width, window.height)]);
   });
 }

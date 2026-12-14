@@ -219,16 +219,16 @@ const kBrowserWindowMinWidth = 1024;
 
 /// The window [_BrowserPanelState._fitWindow] asks for a screen area of [area] logical pixels on [screen]: the area
 /// itself from [kBrowserWindowMinWidth] up (the machine caps it at the screen), else that width at the area's shape,
-/// capped at the screen. An area laid out at no width or height (parked, mid-relayout) is asked as it is.
-({int width, int height}) browserWindowFor(
+/// capped at the screen. Null for an area laid out at no width or height (parked, mid-relayout): no window fits it,
+/// and the machine would refuse the ask.
+({int width, int height})? browserWindowFor(
   (int, int) area,
   ({int width, int height}) screen,
 ) {
   final (width, height) = area;
+  if (width < 1 || height < 1) return null;
   final floor = math.min(kBrowserWindowMinWidth, screen.width);
-  if (width >= floor || width < 1 || height < 1) {
-    return (width: width, height: height);
-  }
+  if (width >= floor) return (width: width, height: height);
   return (
     width: floor,
     height: math.min(screen.height, (height * floor / width).round()),
@@ -482,12 +482,13 @@ class _BrowserPanelState extends State<BrowserPanel> {
         _fitting) {
       return;
     }
-    _asked = screen;
-    _fitting = true;
     final window = browserWindowFor(
       screen,
       _browser?.screen ?? AgentBrowser.defaultScreen,
     );
+    if (window == null) return;
+    _asked = screen;
+    _fitting = true;
     final set = await _app.agentBrowserWindow(
       widget.machineId,
       widget.agentId,
