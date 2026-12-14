@@ -120,15 +120,17 @@ remote-machine:
 ## authenticated `gcloud storage` and a sourced IDF env on the machine that runs it. There is no CI runner with
 ## a board attached to check the result. See devices/harness-device/firmware/RELEASE.md.
 ##
-## No --dry-run here: it stops as an unknown flag. ARGS="X.Y.Z" for an explicit version. A version that is not
-## higher than the one published in metadata.json stops the upload; to roll back, publish the older code under a
-## higher version. A failed read of metadata.json stops the upload, whatever the ARGS.
+## --dry-run only with --repoint. ARGS="X.Y.Z" for an explicit version. A version that is not higher than the one
+## published in metadata.json stops the upload; to roll back, publish the older code under a higher version. A failed
+## read of metadata.json stops the upload, whatever the ARGS. A bad release, first: ARGS="--repoint X.Y.Z" points
+## the manifest back at an image this dial published earlier, checked (RELEASE.md section 4).
 upload-circle:
 	bash devices/harness-device/firmware/scripts/upload-firmware.sh $(ARGS)
 
 ## upload-pro: next patch version -> build -> publish the Harness Pro's firmware OTA. MAINTAINER ONLY.
 ## Same constraints as upload-circle (local IDF 5.5.4, authenticated gcloud). ARGS="--dry-run" to preview,
-## ARGS="--check-only BIN" to just vet an image. See devices/harness-pro/firmware/README.md.
+## ARGS="--check-only BIN" to just vet an image. A bad release, first: ARGS="--repoint X.Y.Z" points the manifest back
+## at an image this board published earlier, checked. See devices/harness-pro/firmware/README.md.
 upload-pro:
 	bash devices/harness-pro/firmware/scripts/upload-firmware.sh $(ARGS)
 
