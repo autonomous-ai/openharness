@@ -493,7 +493,7 @@ DEPENDS = {
     # device-install.spec.ts holds the one-line installer's app-list entry to the vectors. LISTING_FILES: above.
     "website": ("backend/src/", "cli/packages/harness-mcp/", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/lib/newCommand.ts",
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
-                "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
+                "docs/branding/app-logo/harness-app-icon-512.png",
                 "tests/fixtures/app-list-entry-vectors.json", *LISTING_FILES),
 }
 # An end-to-end suite reads what the unit suites of the code it runs read, and all of that code: windows.yml builds the
@@ -713,7 +713,7 @@ PR_READS = {
     # LISTING_FILES: what listings.spec.ts and agents-site.spec.ts read or check from outside website/ (above).
     "website": ("backend/src/lib/", "cli/packages/harness-mcp/", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/lib/newCommand.ts",
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
-                "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
+                "docs/branding/app-logo/harness-app-icon-512.png",
                 "tests/fixtures/app-list-entry-vectors.json", *LISTING_FILES),
     # windows.yml loads ci-plan.py, and with it local-checks.py, for its spec list: x64 alone, neither is Windows-only.
     "windows-e2e": tuple(sorted(PLANNER_FILES)),
