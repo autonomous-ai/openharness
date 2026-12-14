@@ -21,7 +21,7 @@ import 'window_chrome.dart';
 import '../browser/browser_panel.dart';
 import '../clipboard/image_bytes.dart';
 import '../core/runtime_platform.dart';
-import '../core/models.dart' show ConnectionStatus;
+import '../core/models.dart' show AgentBrowser, ConnectionStatus;
 import '../clipboard/native_clipboard.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/appearance_prefs_store.dart';
@@ -511,7 +511,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     final Rect rect;
     final Size canvas;
     if (_inList) {
-      final list = _ListGeometry(app.panes, viewport, minimum);
+      final list = _listGeometry(viewport);
       rect = list.rectangles[panes[index].id]!;
       canvas = list.size;
     } else {
@@ -656,6 +656,36 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     sizes: widget.notifier.activeSwarm.paneSizes,
   );
 
+  /// How the active tab is laid out as List in [viewport]: each row's group
+  /// at its agent's Browser screen and its stored width.
+  _ListGeometry _listGeometry(Size viewport) {
+    final app = widget.notifier;
+    final rim = _MinTile.rim();
+    return _ListGeometry(
+      app.panes,
+      viewport,
+      _MinTile.of(context),
+      screenOf: (row) => app
+          .stateOf(row.machineId)
+          ?.agents
+          .where((agent) => agent.id == row.agentId)
+          .firstOrNull
+          ?.browser
+          ?.screen,
+      blockOf: (row) => switch (row.agentId) {
+        final agentId? => app.paneListWidths.of(row.machineId, agentId),
+        null => null,
+      },
+      // A Browser tile's header is a workspace pane header with a 1-point
+      // rule under it (BrowserPanel's header and Divider): Chrome's screen
+      // is drawn in what the rim and those leave.
+      browserChrome: Size(
+        rim.horizontal,
+        rim.vertical + terminalHeaderHeight(compact: true) + 1,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     TerminalFontScope.watch(context);
@@ -677,7 +707,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         var hiddenAtShownSize = const <int>{};
         if (inList) {
           // List records no grid arrangement and has no divider to drag.
-          final list = _ListGeometry(app.panes, constraints.biggest, minimum);
+          final list = _listGeometry(constraints.biggest);
           rectangles = {
             for (final pane in visible) pane.id: list.rectangles[pane.id]!,
           };
@@ -1163,34 +1193,42 @@ class _SwarmGeometry {
 /// List (#5144): the column at the left, full height, and on the right every
 /// row's group laid out as it is drawn when that row is selected, so a hidden
 /// pane already has the size it is shown at. The right side is at least one
-/// [_MinTile] each way; a Finder that asks for its own width gets it, as in
-/// the grid.
+/// [_MinTile] each way. A group is its pane, then its viewers at the right
+/// edge, as wide as [paneListGroupLayout] makes them for the row agent's
+/// Browser screen ([screenOf]) and stored width ([blockOf]).
 class _ListGeometry {
-  _ListGeometry(List<TerminalPane> panes, Size viewport, Size minimum) {
+  _ListGeometry(
+    List<TerminalPane> panes,
+    Size viewport,
+    Size minimum, {
+    required ({int width, int height})? Function(TerminalPane row) screenOf,
+    required double? Function(TerminalPane row) blockOf,
+    required Size browserChrome,
+  }) {
     final left = kPaneListWidth + kPaneGap;
-    final side = Size(
+    side = Size(
       math.max(viewport.width - left, minimum.width),
       math.max(viewport.height, minimum.height),
     );
     size = Size(left + side.width, side.height);
     for (final row in paneListRows(panes)) {
       final group = paneListGroup(panes, row);
-      final tiles = _SwarmGeometry._pixels(
-        paneListGroupTiles(group.length - 1),
-        side.width,
-        side.height,
+      // Only a Browser has a shape: no other group looks its agent up.
+      final screen =
+          (group.any((pane) => pane.isBrowser) ? screenOf(row) : null) ??
+          AgentBrowser.defaultScreen;
+      final layout = paneListGroupLayout(
+        group,
+        side,
+        gap: kPaneGap,
+        minimum: minimum,
+        screen: Size(screen.width.toDouble(), screen.height.toDouble()),
+        browserChrome: browserChrome,
+        block: blockOf(row),
       );
-      final pinned =
-          pinFixedColumn(
-            tiles,
-            [for (final pane in group) pane.fixedWidth],
-            side,
-            gap: kPaneGap,
-            minOther: minimum.width,
-          ) ??
-          tiles;
+      resizable[row.id] = layout.resizable;
       for (var i = 0; i < group.length; i++) {
-        rectangles[group[i].id] = pinned[i].shift(Offset(left, 0));
+        rectangles[group[i].id] = layout.tiles[i].shift(Offset(left, 0));
       }
     }
   }
@@ -1198,8 +1236,14 @@ class _ListGeometry {
   /// The canvas.
   late final Size size;
 
+  /// The right side, where each row's group is drawn.
+  late final Size side;
+
   /// Every pane of the tab, by id.
   final rectangles = <int, Rect>{};
+
+  /// Whether each row's divider can move, by the row's id.
+  final resizable = <int, bool>{};
 }
 
 /// Non-retained grids use the same geometry for the new spanning presets.
@@ -1589,6 +1633,12 @@ class _MinTile {
   static (TerminalStyle, double, PaneStyle)? _key;
   static Size _cached = Size.zero;
 
+  /// The rim a tile's frame draws in the pane style set now.
+  static EdgeInsetsGeometry rim() => _paneRim(
+    terminalPaneBorder(),
+    compact: appearancePrefsStore.value.panes.style == PaneStyle.compact,
+  ).dimensions;
+
   /// The floor where [context] is drawn: its screen's pixel ratio sets the
   /// height of a row.
   static Size of(BuildContext context) {
@@ -1614,10 +1664,7 @@ class _MinTile {
     // its header, rule and padding (a Swarm tile's header is compact) and the
     // rim its frame draws.
     final chrome = terminalChrome(compact: true);
-    final rim = _paneRim(
-      terminalPaneBorder(),
-      compact: panes == PaneStyle.compact,
-    ).dimensions;
+    final rim = _MinTile.rim();
     // A tile comes back from the layout's fractions a few binary digits off,
     // and the renderer counts whole cells: a hair short of 12 rows is 11. So
     // the floor holds a millionth of a point more, never seen.

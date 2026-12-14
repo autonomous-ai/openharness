@@ -35,14 +35,19 @@ TerminalPane? paneListRowOf(List<TerminalPane> panes, int? paneId) {
   return paneListOwnerOf(panes, pane) ?? pane;
 }
 
-/// What [row] draws on the right: the viewers it owns in the tab's order, then
-/// itself, as a grid draws a viewer left of its terminal.
-List<TerminalPane> paneListGroup(List<TerminalPane> panes, TerminalPane row) =>
-    [
-      for (final pane in panes)
-        if (pane != row && pane.viewsAgent(row.machineId, row.agentId)) pane,
-      row,
-    ];
+/// What [row] draws on the right, left to right: itself, then the viewers it
+/// owns, its Browsers before the others, each in the tab's order.
+List<TerminalPane> paneListGroup(List<TerminalPane> panes, TerminalPane row) {
+  final viewers = [
+    for (final pane in panes)
+      if (pane != row && pane.viewsAgent(row.machineId, row.agentId)) pane,
+  ];
+  return [
+    row,
+    ...viewers.where((pane) => pane.isBrowser),
+    ...viewers.where((pane) => !pane.isBrowser),
+  ];
+}
 
 /// [panes] with [row] and its viewers taken out and put back as the row at
 /// [toRow] (clamped): a move, never a swap, and no other pane changes place
@@ -81,19 +86,6 @@ List<TerminalPane> paneListMoved(
     at--;
   }
   return rest..insertAll(at, moved);
-}
-
-/// The selected group's tiles, as fractions of the right side, in
-/// [paneListGroup]'s order: the [viewers] share the left of today's 70/30
-/// evenly and the pane keeps the right.
-List<Rect> paneListGroupTiles(int viewers) {
-  if (viewers == 0) return const [Rect.fromLTRB(0, 0, 1, 1)];
-  final split = PaneArrangement.viewerBesideTerminal.tiles.first.right;
-  return [
-    for (var i = 0; i < viewers; i++)
-      Rect.fromLTRB(split * i / viewers, 0, split * (i + 1) / viewers, 1),
-    Rect.fromLTRB(split, 0, 1, 1),
-  ];
 }
 
 /// [group] in [paneListGroup]'s order: the row's pane, then its viewers,
