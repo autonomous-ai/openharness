@@ -187,7 +187,7 @@ end the row stands for (`quotaEnds`), at most 64 each; each dial's own record of
   question open and a quota row of that agent on a dial that says `needs`, the read answers `ok: false` with the row's
   line as its `error` (`cableSession.ts`, from `needRows`), which the dial shows under the agent's name where a read
   failed, not `No readable question. Check the terminal.` A question open beside the row is read as before: the answer
-  path acts on the inbox's question alone. The dial keeps 119 bytes of that error (`error[120]`); the longest line, a
+  path acts on the open question alone (`questionInbox`). The dial keeps 119 bytes of that error (`error[120]`); the longest line, a
   32-character model name with `Resets Dec 28 12:00 PM`, is 72 bytes. The Pro and the Max send no `question.read`.
 - The tap is use of the dial and answers no wait (`rowTapped`, `services/devices.ts`): a quota stop is no wait in
   `docs/product-measurement.md`, and its row never marks its agent's open question answered on the dial.
