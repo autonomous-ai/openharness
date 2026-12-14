@@ -18,6 +18,8 @@ import 'package:harness/screens/swarm_menu_bus.dart';
 import 'package:harness/shared/theme/app_theme.dart';
 import 'package:harness/shared/widgets/app_menu.dart' show AppMenuItem;
 import 'package:harness/widgets/in_window_menu_bar.dart';
+import 'package:harness/widgets/native_webview_host.dart';
+import 'package:harness/widgets/transient_menus.dart';
 
 import 'keymap_host_test.dart' show MemoryKeymap;
 
@@ -103,6 +105,24 @@ void main() {
     }
     fail('no tappable widget for $key');
   }
+
+  testWidgets('menu bar reserves the foreground until dismissal or disposal', (
+    tester,
+  ) async {
+    await pumpBar(
+      tester,
+      body: const NativeWebViewHost(child: Text('Native viewer')),
+    );
+    await tap(tester, 'menu-bar-harness');
+    expect(transientMenusVisible.value, isTrue);
+    await tap(tester, 'menu-bar-harness');
+    await tester.pumpAndSettle();
+    expect(transientMenusVisible.value, isFalse);
+    await tap(tester, 'menu-bar-harness');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(transientMenusVisible.value, isFalse);
+  });
 
   String? clipboard;
   setUp(() {

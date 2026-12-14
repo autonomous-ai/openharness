@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../theme/app_theme.dart';
 import 'app_menu.dart';
+import '../../widgets/transient_menus.dart';
 
 /// One choice in an [AppSelectField].
 @immutable
@@ -192,6 +193,7 @@ class AppSelectField<T> extends StatefulWidget {
 
 class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
   final _controller = MenuController();
+  VoidCallback? _releaseNativeMenu;
   final _ownedFocus = FocusNode(debugLabel: 'Select field');
   FocusNode get _fieldFocus => widget.focusNode ?? _ownedFocus;
   final _optionFocus = <T, FocusNode>{};
@@ -264,6 +266,7 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
 
   @override
   void dispose() {
+    _releaseNativeMenu?.call();
     _ownedFocus.dispose();
     _filterFocus.dispose();
     _filterController.dispose();
@@ -556,7 +559,11 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
     return MenuAnchor(
       controller: _controller,
       childFocusNode: _fieldFocus,
+      onOpen: () =>
+          _releaseNativeMenu ??= registerTransientMenu(_controller.close),
       onClose: () {
+        _releaseNativeMenu?.call();
+        _releaseNativeMenu = null;
         _prefix = '';
         _lastTyped = null;
         _pendingFocus = null;
