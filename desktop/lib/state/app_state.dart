@@ -1109,6 +1109,7 @@ class AppNotifier extends ChangeNotifier {
 
   late final sessionPreviews = SessionPreviewStore(
     canFetch: _canFetchPreview,
+    now: clock.now,
     fetchRecent: (key) => _conn(key.machineId).request(
       'agent_recent',
       payload: {'agentId': key.agentId, 'n': 3},
