@@ -15720,7 +15720,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
               expect(logs.filter((line) => line.startsWith('[cable] notify') && !line.includes(' · day ')))
                 .toEqual(['[cable] notify · alert · rule:failed · turn.error · 0ms'])
               // Needs you's list keeps it.
-              expect(seen.host.newsKept!(ID, false)).toBe(true)
+              expect(seen.host.newsKept!(ID)).toBe(true)
               // The next turn's failure rings.
               opens(hook('turn-start'))(all)
               opens(hook('turn-error'))(all)

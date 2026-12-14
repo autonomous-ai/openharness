@@ -36,7 +36,7 @@ import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrar
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
-import { NeedsDial, QUOTA_ROW_ID, type NeedRow } from './needs.js'
+import { NeedsDial, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
 import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
@@ -4386,11 +4386,12 @@ export class CableSession {
    * `tier` is how loudly to tell (lib/notifyTier.ts): `alert` beeps and wakes; `list` is a drawer entry only (`quiet`);
    * `silent` draws the tile only (`silent`). `quiet`/`silent` ride along as well as
    * `tier`, so firmware that predates `tier` still behaves. `subagent`: a sub-agent's end is not its main agent's.
-   * `quota`: its turn ended on its account's quota (#5343).
+   * `quota`: its turn ended on its account's quota, in that row's line (#5343).
    */
-  async summary(agentId: string, recap: string, text: string, tier: Tier = 'alert', fullText?: string, subagent = false, quota = false): Promise<void> {
-    // Its agent's quota row stands for it on a dial that says `needs` (#5343): the tile alone, as for turnError's.
-    if (quota && this.needs) tier = 'silent'
+  async summary(agentId: string, recap: string, text: string, tier: Tier = 'alert', fullText?: string, subagent = false, quota?: string): Promise<void> {
+    // The tile alone (#5343): its agent's quota row stands for it on a dial that says `needs`, and its failed turn in the
+    // row's words follows on one whose firmware is older.
+    if (quota !== undefined) tier = 'silent'
     if (!subagent) this.endLive(agentId)   // a sub-agent's end is not its main agent's
     if (!subagent && tier !== 'silent') this.endTold(agentId, tier === 'alert')
     this.activityReads.delete(agentId)
@@ -4401,6 +4402,7 @@ export class CableSession {
     // copy as written, masked here; the host's comes masked already, and a second pass would drop another word at its cut.
     const full = this.fullField(this.longRecap ? (fullText !== undefined ? maskFullText(fullText) : await this.storedFullText(agentId, text)) : undefined)
     await this.send(this.withinCap({ t: 'summary', agentId, name, engine, machine, recap, text, ...full, tier, ...(tier === 'list' ? { quiet: true } : {}), ...(tier === 'silent' ? { silent: true } : {}) }))
+    if (quota !== undefined && !this.needs) return this.turnError(agentId, quota)
     await this.reholdNotice(agentId)
   }
 
@@ -4568,16 +4570,16 @@ export class CableSession {
     this.notificationReplay?.seen.add(readToken ? `${agentId}\0${readToken}` : agentId)
     await this.send({ t: 'notif.seen', agentId, ...(readToken ? { readToken } : {}) })
   }
-  /** A failed turn. [quota]: it failed on its account's quota (#5343). A dial that says `needs` has its agent's Needs you
-   *  row in the card's place, so the turn ends there with no card; any other, none of which gets the row, is told the
-   *  failure as before. */
-  async turnError(agentId: string, message: string, quota = false): Promise<void> {
-    if (quota && this.needs) return this.turnDone(agentId)
+  /** A failed turn. [quota]: it failed on its account's quota, in that row's line (#5343). A dial that says `needs` has its
+   *  agent's Needs you row in the card's place, so the turn ends there with no card; one whose firmware is older, which gets
+   *  no row, is told the failure in the row's words. */
+  async turnError(agentId: string, message: string, quota?: string): Promise<void> {
+    if (quota !== undefined && this.needs) return this.turnDone(agentId)
     this.endLive(agentId)
     this.activityReads.delete(agentId)
     this.activityEndedAt.set(agentId, Date.now())
     this.endTold(agentId, true)
-    await this.send({ t: 'turn.error', agentId, message })
+    await this.send({ t: 'turn.error', agentId, message: quota ?? message })
     await this.reholdNotice(agentId)
   }
   /** That agent's turn's end was told as news: [alert], whether it sounds where a dial sounds one. */
@@ -4587,15 +4589,20 @@ export class CableSession {
     if (this.endsTold.size > ENDS_KEPT) this.endsTold.delete(this.endsTold.keys().next().value!)
   }
   /**
-   * That agent's quota row ([row], made now) stands for the end of its turn this dial was just told (#5343): one entry and
-   * one ring a stop. On a dial that says `needs`, the card's news row goes, as a window's look takes it (`notif.seen`:
-   * the round dial's drawer row, the Pro's Notices entry; the Max takes none and keeps its bell's), and where the card
-   * rang the row rings no second time. Marked before the first wait, so the rows' frame the devices send next reads it.
+   * That agent's quota row ([row], made now) stands for the end of its turn: one entry and one ring a stop (#5343). [ends]:
+   * the end this dial was just told, within QUOTA_TURN_MS; otherwise no card of that turn was told nor is to come. On a
+   * dial that says `needs`, the card's news row goes, as a window's look takes it (`notif.seen`: the round dial's drawer
+   * row, the Pro's Notices entry; the Max takes none and keeps its bell's), and where the card rang the row rings no second
+   * time. Marked before the first wait, so the rows' frame the devices send next reads it. One whose firmware is older than
+   * `needs` gets no row: it is told the failed turn in the row's words, which takes the place of the card it was told (its
+   * drawer keeps one row an agent, round ui_turn_error and Pro pod_model_unread_add), within the 30 s its beep is
+   * coalesced in.
    */
-  async quotaReplaced(agentId: string, row: { id: string; newAt?: number }): Promise<void> {
+  async quotaReplaced(agentId: string, row: QuotaNew, ends: boolean): Promise<void> {
     const rang = this.endsTold.get(agentId)
     this.endsTold.delete(agentId)
-    if (!this.needs || rang === undefined) return
+    if (!this.needs) return this.turnError(agentId, row.line)
+    if (!ends || rang === undefined) return
     if (rang && row.newAt !== undefined) this.needsDial.rang(row.id, row.newAt)
     await this.agentSeen(agentId)
   }

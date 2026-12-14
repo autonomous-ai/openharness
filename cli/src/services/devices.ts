@@ -282,9 +282,10 @@ const NO_AGENT_LIST = 'no agent list yet'
 const SEND_REFUSALS: ReadonlySet<string> = new Set([NO_AGENT_LIST, FLEET_UNAVAILABLE, TURN_UNANSWERED])
 const unrouted = (reason: string): RouteAnswer => ({ agentId: '', machineId: '', name: '', confidence: 0, reason, candidates: [], weighed: 0, machines: 0, via: '' })
 const sid = (id: string): string => id.slice(0, 8)
-/** A card for the dial, and the machine it came from when another machine sent it (services/fleet.ts). [quota]: a failed
- *  turn its agent's Needs you row stands for on a dial that says `needs` (#5343). */
-type DialEvent = NonNullable<ReturnType<typeof cableEventFor>> & { machineId?: string; quota?: true }
+/** A card for the dial, and the machine it came from when another machine sent it (services/fleet.ts). [quota]: the line
+ *  of the quota stop its turn ended on (#5343): its agent's Needs you row stands for it on a dial that says `needs`, and one
+ *  whose firmware is older is told the failed turn in those words. */
+type DialEvent = NonNullable<ReturnType<typeof cableEventFor>> & { machineId?: string; quota?: string }
 /** What a dial made of a local follow, by its cause, or the settle's that asked it as an attach: the outcome only, never
  *  the app or the agent. Only a thread report says the agent was already shown: each report gets one outcome line, which
  *  the ChatGPT app's eval (X4) waits on; any other cause repeats as a stuck engine repeats its event, and would flood the
@@ -483,19 +484,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // out one the person `opened`: turn.error tells the round dial once, and a failure while it was unplugged never showed
   // on it.
   const failedLast = new Map<string, { text: string; opened: boolean }>()
-  // The agents whose last turn's end is their quota stop's Needs you row (#5343), at most FAILED_KEPT, until their next
-  // turn: a dial that says `needs` keeps neither that turn's failure nor its news, as the row stands for them. A dial that
-  // does not, which gets no row, keeps both.
+  // The agents whose last turn's end is their quota stop (#5343), at most FAILED_KEPT, until their next turn. No dial keeps
+  // that turn's news: a dial that says `needs` has the stop's Needs you row in place of it and of the failure; one whose
+  // firmware is older, which gets no row, keeps the failure alone, in the row's words (failedLast).
   const quotaEnds = new Set<string>()
-  const quotaEnded = (agentId: string): void => {
-    quotaEnds.delete(agentId)
-    quotaEnds.add(agentId)
-    if (quotaEnds.size > FAILED_KEPT) quotaEnds.delete(quotaEnds.values().next().value!)
-  }
   const noteTurn = (agentId: string, failed: boolean, text: string, quota: boolean): void => {
     failedLast.delete(agentId)
     quotaEnds.delete(agentId)
-    if (quota) quotaEnded(agentId)
+    if (quota) quotaEnds.add(agentId)
+    if (quotaEnds.size > FAILED_KEPT) quotaEnds.delete(quotaEnds.values().next().value!)
     if (!failed) return
     failedLast.set(agentId, { text: noticeSummary(text), opened: false })
     if (failedLast.size > FAILED_KEPT) failedLast.delete(failedLast.keys().next().value!)
@@ -509,10 +506,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     endedAt.set(agentId, monotonic())
     if (endedAt.size > FAILED_KEPT) endedAt.delete(endedAt.keys().next().value!)
   }
-  /** Whether that agent's last turn's end stays news on a dial that says `needs` or not. */
-  const keptFor = (agentId: string, needs: boolean): boolean => !(needs && quotaEnds.has(agentId))
-  /** Whether that agent's last turn failed, as a dial that says `needs` or not is told it. */
-  const failedFor = (agentId: string, needs: boolean): boolean => failedLast.has(agentId) && keptFor(agentId, needs)
   /** The person looked at the agent, in a window or by a tap on a dial, or it was deleted or left its list: its failure is
    *  told. Needs you still keeps it. */
   const failureOpened = (agentId: string): void => {
@@ -1672,9 +1665,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       })
     },
     noticeFrom: (agentId) => notices.from(agentId),
-    newsKept: (agentId, needs) => keptFor(agentId, needs) && (notifyMode.get() !== 'you' || failedLast.has(agentId)),
+    newsKept: (agentId) => !quotaEnds.has(agentId) && (notifyMode.get() !== 'you' || failedLast.has(agentId)),
     // Newest first, as the window's unread is.
-    failedRows: (needs) => [...failedLast].reverse().filter(([agentId, { opened }]) => !opened && failedFor(agentId, needs))
+    failedRows: (needs) => [...failedLast].reverse().filter(([agentId, { opened }]) => !opened && !(needs && quotaEnds.has(agentId)))
       .map(([agentId, { text }]) => ({ agentId, text })),
     // A caller no list holds has no face on the dial to ask on, and with no session its next turn is never heard: kept,
     // its card would stay pinned until the devices restart. The tap is that card's end, as its leaving would be. Only a
@@ -2083,7 +2076,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (event.kind !== 'processing') latestUpdate.delete(event.agentId)
     // A turn starting or ending says whether its agent's last one failed; a sub-agent's or a restored card is not its turn.
     if (event.kind !== 'done' && !event.subagent) {
-      noteTurn(event.agentId, event.kind === 'error' || event.failed === true, event.kind === 'error' ? event.text : event.recap || event.text, event.quota === true)
+      noteTurn(event.agentId, event.kind === 'error' || event.failed === true, event.quota ?? (event.kind === 'error' ? event.text : event.recap || event.text), event.quota !== undefined)
       // Its end as it is told: a quota stop reported after it stands for it (quotaStopped).
       endTold(event.agentId, event.kind !== 'processing')
     }
@@ -2183,16 +2176,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       tally('alert', 'rule:failed', 'turn.error', 0)
       count((usage) => usage.turnAnnounced(event.agentId))
       // On a quota stop each dial that says `needs` has its agent's Needs you row as the turn's one entry and ends the turn
-      // with no card; every other is told the failed turn as before (#5343).
-      const told = event.quota ? cable.turnError(event.agentId, event.text, true) : cable.turnError(event.agentId, event.text)
+      // with no card; one whose firmware is older is told the failed turn in the row's words (#5343).
+      const told = event.quota !== undefined ? cable.turnError(event.agentId, event.text, event.quota) : cable.turnError(event.agentId, event.text)
       void told.then(() => cardBack(event.agentId, 'alert'))
     }
   }
-  /** A turn's end with its [recap], decided at [tier], as each dial is told it: with `quota` where its agent's quota row stands for it
-   *  (#5343), as turnError's. */
+  /** A turn's end with its [recap], decided at [tier], as each dial is told it: with its quota stop's line where it ended
+   *  on one (#5343), as turnError's. */
   const summaryTold = (event: DialEvent, recap: string, tier: Tier): Promise<void> => {
     const { agentId, text, fullText } = event
-    return event.quota ? cable.summary(agentId, recap, text, tier, fullText, false, true)
+    return event.quota !== undefined ? cable.summary(agentId, recap, text, tier, fullText, false, event.quota)
       : cable.summary(agentId, recap, text, tier, fullText, false)
   }
   /** A failed turn rings whatever card its agent holds (rule 8), and an alert end whatever card an earlier turn left
@@ -2250,10 +2243,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** A turn's end of an agent whose quota row was just made is that stop's: the row stands for its card, one entry and one
    *  ring (#5343), as for the Codex card the row was read from (toCable). Claude Code's hooks run side by side, so the
    *  plugin's report can come first; the card told first is quotaStopped's. Read as the card comes, since a turn start
-   *  before it is told ends the row, and again as it is told (dispatch). */
-  const quotaMarked = (event: DialEvent): DialEvent =>
-    (event.kind === 'error' || event.kind === 'summary') && !event.subagent && !event.quota && needs.quotaNew(event.agentId)
-      ? { ...event, quota: true } : event
+   *  before it is told ends the row, and again as it is told (dispatch). A summary so marked is a failed turn's: it is told
+   *  as one wherever it is told, on screen or past a card of its turn, as a failure rings under both Notifications
+   *  settings. */
+  const quotaMarked = (event: DialEvent): DialEvent => {
+    if ((event.kind !== 'error' && event.kind !== 'summary') || event.subagent || event.quota !== undefined) return event
+    const row = needs.quotaNew(event.agentId)
+    return row ? { ...event, quota: row.line, ...(event.kind === 'summary' && { failed: true }) } : event
+  }
   const toDial = (given: DialEvent): void => {
     const event = quotaMarked(given)
     // The last streamed text goes out before the turn's end, in the same per-agent order.
@@ -3907,8 +3904,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   deps.onCoreGone?.(endHookCalls)
 
   /** That agent stopped on its account's quota (#5343): its Needs you row, in the dial's clock, rung within the notify
-   *  limits with a dial attached. Its log line holds fixed words alone: the stop's text and its ids are the person's. */
-  const quotaStopped = (agentId: string, stop: QuotaStop, engine: 'claude' | 'codex', host: string, session?: string): void => {
+   *  limits with a dial attached. [card]: its turn's card is here, told next (Codex's, the row's source), and stands for
+   *  the stop on the dials as quotaMarked has it. Its log line holds fixed words alone: the stop's text and its ids are the
+   *  person's. The row's line. */
+  const quotaStopped = (agentId: string, stop: QuotaStop, engine: 'claude' | 'codex', host: string, session: string | undefined, card: boolean): string => {
     const line = quotaLine(stop, Date.now(), { h24: cableHost.localClock().h24, offsetMin: localOffsetMin })
     const rings = (): boolean => {
       let sounds = false
@@ -3917,18 +3916,21 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     const said = needs.quota(agentId, { line, host, session, rings })
     log(`[device] quota · ${engine} · ${stop.kind} · ${said}`)
-    if (said === 'same') return
-    // Its turn's card was told the dials already, within QUOTA_TURN_MS: the row takes its place (one entry and one ring a
-    // stop), on each dial as that dial can (CableSession.quotaReplaced), and that turn's failure or news is no longer kept
-    // for a dial that says `needs`. The row's frame follows, read by then.
+    if (said === 'same') return line
+    // Its turn's card was told the dials already, within QUOTA_TURN_MS, or none of its turn was or is to come (no turn under
+    // way: a report past its window, or of a turn the dials never heard): the row takes its place (one entry and one ring
+    // a stop), on each dial as that dial can (CableSession.quotaReplaced), and that turn's end is the stop's (noteTurn). A
+    // card still to come is told so as it comes (quotaMarked). The row's frame follows, read by then.
     const at = endedAt.get(agentId)
-    if (at !== undefined && monotonic() - at <= QUOTA_TURN_MS) {
+    const ends = at !== undefined && monotonic() - at <= QUOTA_TURN_MS
+    if (!card && (ends || !(began.has(agentId) || ended.has(agentId)))) {
       endedAt.delete(agentId)
-      quotaEnded(agentId)
+      noteTurn(agentId, true, line, true)
       // Made just now, so within its own window.
-      void cable.quotaReplaced(agentId, needs.quotaNew(agentId)!)
+      void cable.quotaReplaced(agentId, needs.quotaNew(agentId)!, ends)
     }
     needsChanged()
+    return line
   }
   /** A stop the harness-device plugin's hook reported: the row of the agent its session names, found as its notice is. A
    *  session no list holds has no agent a row could name, nor a next turn that would clear it. */
@@ -3938,18 +3940,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       log(`[device] quota · ${engine} · ${stop.kind} · unlisted`)
       return
     }
-    quotaStopped(caller.agentId, stop, engine, caller.host, `${engine}:${sessionId}`)
+    quotaStopped(caller.agentId, stop, engine, caller.host, `${engine}:${sessionId}`, false)
   }
-  /** Whether that failed turn is this computer's Codex agent in a pane stopped on its quota, its row made if so. Codex's
-   *  alone: Claude Code's quota comes from its hook, as its failed turn carries none of its text. A cloud agent has no pane
-   *  here (P22). */
-  const codexQuota = (agentId: string, text: string): boolean => {
+  /** The row's line if that failed turn is this computer's Codex agent in a pane stopped on its quota, its row made if so.
+   *  Codex's alone: Claude Code's quota comes from its hook, as its failed turn carries none of its text. A cloud agent has
+   *  no pane here (P22). */
+  const codexQuota = (agentId: string, text: string): string | undefined => {
     const own = agentId.startsWith('cloud_') ? undefined : paneAgent(core.agents, agentId)
-    if (own?.engine !== 'codex') return false
+    if (own?.engine !== 'codex') return undefined
     const stop = quotaStop(text, Date.now())
-    if (!stop) return false
-    quotaStopped(agentId, stop, 'codex', 'harness', listedAgent(agentId, own).session)
-    return true
+    if (!stop) return undefined
+    return quotaStopped(agentId, stop, 'codex', 'harness', listedAgent(agentId, own).session, true)
   }
   // `harness hardware watch` tells the devices' own listener which app is in front, and the dial follows it once it
   // settles, with no window or with one in the apps view (cable/hosts/appFilter.ts), the harness-device mod tells it the
@@ -4122,8 +4123,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A silent one (a sub-agent's, a restored recap) is not news of the agent itself.
     if (!event.subagent) cableHost.harness.noteCard(event.agentId, event.kind)
     // A turn that failed on its account's quota is its agent's Needs you row, in place of the failed-turn card on the dials
-    // (#5343). A sub-agent's failure is not its agent stopping. Every other client keeps the core's card as it is.
-    toDial(event.kind === 'error' && !event.subagent && codexQuota(event.agentId, event.text) ? { ...event, quota: true } : event)
+    // that say `needs`, and the failed turn in the row's words on the others (#5343). A sub-agent's failure is not its agent
+    // stopping. Every other client keeps the core's card as it is.
+    const quota = event.kind === 'error' && !event.subagent ? codexQuota(event.agentId, event.text) : undefined
+    toDial(quota !== undefined ? { ...event, quota } : event)
   }
   /**
    * A turn's start outside a pane turns the dials to its agent only when a person typed its prompt in the app settled in

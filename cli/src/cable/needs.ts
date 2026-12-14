@@ -69,6 +69,10 @@ export interface QuotaAsk { line: string; host: string; session?: string; rings(
  *  start parts them sooner, as it ends the row and the card's mark. */
 export const QUOTA_TURN_MS = 30_000
 
+/** A quota stop's row just made (Needs.quotaNew): its id, when it rang if it did, and its line, which a dial whose firmware
+ *  is older than `needs` is told as its failed turn's words. */
+export interface QuotaNew { id: string; newAt?: number; line: string }
+
 const ROUTE_KEEP_MS = 1_000
 /** Past the core's poll of the panes (1.5 s) and a start of both: what a dial's plug has told again is heard by then. */
 const PANE_SETTLE_MS = 5_000
@@ -167,10 +171,10 @@ export class Needs {
     return newAt === undefined ? 'quiet' : 'rang'
   }
 
-  /** That agent's quota row made within QUOTA_TURN_MS: its id, and when it rang if it did. */
-  quotaNew(agentId: string): { id: string; newAt?: number } | undefined {
+  /** That agent's quota row made within QUOTA_TURN_MS: its id, when it rang if it did, and its line. */
+  quotaNew(agentId: string): QuotaNew | undefined {
     const quota = this.quotas.get(agentId)
-    return quota && this.deps.now() - quota.made <= QUOTA_TURN_MS ? { id: quota.id, newAt: quota.newAt } : undefined
+    return quota && this.deps.now() - quota.made <= QUOTA_TURN_MS ? { id: quota.id, newAt: quota.newAt, line: quota.text } : undefined
   }
 
   /** That agent's quota row goes, or with [id], only while it is that row: a stale close leaves a newer stop's. Whether a
