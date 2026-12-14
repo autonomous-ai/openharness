@@ -9332,9 +9332,11 @@ class AppNotifier extends ChangeNotifier {
     } else if (nextStatus == ConnectionStatus.reconnecting ||
         nextStatus == ConnectionStatus.disconnected) {
       _stopAgentSyncTimer(machineId);
-      // Offline, its row goes. Only reconnecting, it keeps its row: `usageMachineIds` leaves it
-      // out meanwhile, so nothing asks it, and its figure ages out at `maxAge` as any figure does.
-      if (nextStatus == ConnectionStatus.disconnected) {
+      // Offline (closed, or parked: the relay said `MACHINE_OFFLINE`), its usage row goes. Only
+      // reconnecting, it keeps its row: `usageMachineIds` leaves it out meanwhile, so nothing asks
+      // it, and its figure ages out at `maxAge` as any figure does.
+      if (nextStatus == ConnectionStatus.disconnected ||
+          _connectionOf(machineId)?.isParked == true) {
         _modelsMenu?.forgetMachine(machineId);
       }
       // The daemon ends their execs with this connection; a new one opens a new stream.
@@ -14506,11 +14508,12 @@ class AppNotifier extends ChangeNotifier {
     );
   }
 
-  /// The machines whose usage may be read now: connected, linked, the account's
-  /// own, not a team's.
+  /// The machines whose usage may be read now: connected, online, linked, the
+  /// account's own, not a team's.
   Iterable<String> get usageMachineIds => [
     for (final machine in machineStates.values)
       if (machine.connectionStatus == ConnectionStatus.connected &&
+          machine.nodeOnline != false &&
           !machine.needsLink &&
           !machine.belongsToOtherAccount &&
           !machine.machine.isTeamAccount)
@@ -18293,6 +18296,11 @@ class AppNotifier extends ChangeNotifier {
 
     if (!online) {
       if (wasOnline != false) _resetMachineDiscovery(machine);
+      // The machine is off (`node_status`, the list, a read that timed out): its usage row goes.
+      // A socket only reconnecting says nothing of the machine and keeps it ([_onConnectionStatus]).
+      if (machine.connectionStatus != ConnectionStatus.reconnecting) {
+        _modelsMenu?.forgetMachine(machineId);
+      }
       _markSessionsUnreachable(
         machine,
         machine.isLocalMachine
