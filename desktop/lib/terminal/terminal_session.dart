@@ -234,9 +234,9 @@ class TerminalSession extends ChangeNotifier {
 
   /// ⚠️ **Setting the claim drops a pending arrival ([armArrival]).** The
   /// latest write decides what the next open claims: an automatic open lowers
-  /// it (the pane-retry sweep, the rewatch after a takeover) and a Take
-  /// control raises it, and an arrival kept under either would decide the
-  /// answer to an open no person arrived for.
+  /// it (the pane-retry sweep, a machine's reattach, the rewatch after a
+  /// takeover) and a Take control raises it, and an arrival kept under either
+  /// would decide the answer to an open no person arrived for.
   set takeover(bool value) {
     _takeover = value;
     _arrival = false;

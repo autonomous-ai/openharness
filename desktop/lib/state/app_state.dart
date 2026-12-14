@@ -740,7 +740,9 @@ class _AgentStop {
 /// every attach has to say whether a person on THIS window asked for it.
 /// [person] may take the terminal from whoever holds it; [automatic] never may
 /// — it opens as a watcher where the daemon supports that, and does not open at
-/// all where it does not. Everything that is not a gesture on this Mac is
+/// all where it does not. A person's reopen of a pane whose stream ended asks
+/// first, and spares a guest of a shared harness: see
+/// [AppNotifier._armOpen]. Everything that is not a gesture on this Mac is
 /// automatic: a tab another Mac opened arriving over the desk, a reconnect, a
 /// machine answering its agent list, a push, the dial turning, a handoff.
 enum AttachIntent { person, automatic }
@@ -3191,7 +3193,10 @@ class AppNotifier extends ChangeNotifier {
         // arriving at the tab is not aimed at it.
         if (session.heldByGuest) continue;
         if (!_canAttachPane(pane)) continue;
-        unawaited(_reattachPane(pane, intent: AttachIntent.person));
+        // Forced, as `retakeTakenOverPanes` is: a live watcher whose holder
+        // is not a guest, unlike a pane whose stream ended, which a person's
+        // open asks for first ([_armOpen]).
+        unawaited(session.reopen(force: true));
       }
     }
     notifyListeners();
@@ -18746,7 +18751,9 @@ class AppNotifier extends ChangeNotifier {
   /// or a click in the pane (#5082). Only that takes a terminal a guest of a
   /// shared harness holds; selecting the agent any other way (the rail, a
   /// session brought forward) focuses its tile and leaves the guest typing
-  /// (#5035).
+  /// (#5035). A closed or failed pane is asked for politely first, with or
+  /// without [takeControl]: nobody here can see who holds it, so the answer
+  /// decides, and a guest keeps it (#5348, [_armOpen]).
   Future<void> selectAgent(
     String machineId,
     String agentId, {
@@ -18766,14 +18773,15 @@ class AppNotifier extends ChangeNotifier {
   /// Takes [pane]'s terminal as Take control does, without moving focus or
   /// tab: a person asked for it by another gesture (Start with files, ⌘B) and
   /// may be elsewhere by now. It takes from a guest too, so a caller that must
-  /// not (#5035) checks [TerminalSession.heldByGuest] first. False when it sent
-  /// nothing, as while its machine cannot open the pane.
+  /// not (#5035) checks [TerminalSession.heldByGuest] first. A closed or failed
+  /// pane is asked for politely first, as [selectAgent] says. False when it
+  /// sent nothing, as while its machine cannot open the pane.
   Future<bool> takeControlOf(TerminalPane pane) =>
       _openPaneFor(pane, takeControl: true);
 
   /// Opens [existing]'s terminal where a person's selection needs it: a watched
-  /// stream becomes control, a dead one is retried in place. See [selectAgent].
-  /// False when it sent nothing.
+  /// or taken-over stream becomes control, a closed or failed one is asked for
+  /// politely in place. See [selectAgent]. False when it sent nothing.
   Future<bool> _openPaneFor(
     TerminalPane existing, {
     required bool takeControl,
@@ -18791,17 +18799,52 @@ class AppNotifier extends ChangeNotifier {
       // thing that turns it into control — the band's button takes this same
       // road. `force` arms the one takeover that asks for the terminal.
       await terminal.reopen(force: true);
-    } else if (terminal.status != TerminalSessionStatus.opening &&
-        terminal.status != TerminalSessionStatus.controlling &&
-        terminal.status != TerminalSessionStatus.resyncing) {
+    } else if (terminal.status == TerminalSessionStatus.takenOver) {
+      if (!_canAttachPane(existing)) return false;
+      // Another client took it from this one, and the band says so: a person
+      // asking takes it back.
+      await terminal.reopen(force: true);
+    } else if (terminal.status == TerminalSessionStatus.closed ||
+        terminal.status == TerminalSessionStatus.error) {
       if (!_canAttachPane(existing)) return false;
       // Retry the dead stream in place so its output and view context remain
-      // available until the next keyframe. Healthy panes stay focus-only.
-      await terminal.reopen(force: true);
+      // available until the next keyframe. Nobody watches a stream that ended,
+      // so nothing here says who holds its terminal now: the open asks first.
+      _armOpen(terminal, existing.machineId, AttachIntent.person);
+      await terminal.reopen();
     } else {
+      // Opening, or live: healthy panes stay focus-only, and an open already
+      // out keeps what it claims.
       return false;
     }
     return true;
+  }
+
+  /// What the next open of [terminal] claims, for [intent]:
+  /// [AttachIntent.automatic] nothing, and [AttachIntent.person] the terminal
+  /// unless a guest of a shared harness holds it, asked politely first where
+  /// the daemon answers a polite open as a watcher naming the holder
+  /// (`noTakeover`; [TerminalSession.armArrival]). An older daemon takes on
+  /// every open anyway, and has no guests to spare.
+  ///
+  /// ⚠️ **Only right before an open is sent.** A claim written where no open
+  /// follows (a pane already `opening`, or live) would rewrite what the open
+  /// out claims, or wait for the next open, which nobody here asked for.
+  void _armOpen(
+    TerminalSession terminal,
+    String machineId,
+    AttachIntent intent,
+  ) {
+    switch (intent) {
+      case AttachIntent.automatic:
+        terminal.takeover = false;
+      case AttachIntent.person:
+        if (machineStates[machineId]?.terminalNoTakeoverAvailable == true) {
+          terminal.armArrival();
+        } else {
+          terminal.takeover = true;
+        }
+    }
   }
 
   /// Show a MACHINE in the grid, for the states that belong to the machine
@@ -21441,6 +21484,13 @@ class AppNotifier extends ChangeNotifier {
 
   /// Reopen a dead stream in its existing session, keeping its rendered output.
   /// An already-lost stream needs no close addressed to its previous owner.
+  /// Only for a pane [_paneNeedsAttach] says is closed, failed or never
+  /// attached, so the claim [_armOpen] writes rides the open sent here.
+  ///
+  /// ⚠️ **An automatic reattach lowers the claim too.** One a person's open
+  /// armed and never had answered (its link dropped first) is still up on the
+  /// dead session, and this reopen, which nobody here asked for, would take
+  /// the terminal on it.
   Future<void> _reattachPane(
     TerminalPane pane, {
     AttachIntent intent = AttachIntent.person,
@@ -21450,7 +21500,8 @@ class AppNotifier extends ChangeNotifier {
     if (session == null) {
       await _attachSession(pane, intent: intent);
     } else {
-      await session.reopen(force: intent == AttachIntent.person);
+      _armOpen(session, pane.machineId, intent);
+      await session.reopen();
     }
   }
 
