@@ -1,7 +1,10 @@
 // One machine's `usage_read` reply, classified for the models menu's pacing.
 // `usage_read` has no reason field, so a late or busy Codex is told by the
 // daemon's own sentences (cli/src/services/usage.ts CODEX_UNREACHABLE and
-// busyLong), quoted here exactly: if the daemon rewords them, this fails.
+// busyLong), quoted here exactly and found verbatim in that file: if the
+// daemon rewords them, the first test fails.
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/usage/remote_usage.dart';
 import 'package:harness/usage/usage_window.dart';
@@ -55,6 +58,22 @@ MachineUsageRead _read(Map<String, dynamic> reply) =>
     machineUsageReadFrom(reply, machineName: 'studio', isLocal: false);
 
 void main() {
+  test("the daemon says each sentence this matches, word for word", () {
+    final daemon = File('../cli/src/services/usage.ts').readAsStringSync();
+    expect(daemon, contains("late: '$_late',"));
+    expect(daemon, contains("busy: '$_busy',"));
+    // busyLong's template, with the duration this test fills in.
+    const template =
+        r'`Codex has been busy for ${duration} on this machine. If it does not end, restart this computer.`';
+    expect(daemon, contains(template));
+    expect(
+      template
+          .substring(1, template.length - 1)
+          .replaceFirst(r'${duration}', '12 minutes'),
+      _busyLong,
+    );
+  });
+
   test('an error reply is failed, with no usage', () {
     final read = _read({'error': 'USAGE_READ_FAILED'});
     expect(read.outcome, MachineUsageOutcome.failed);

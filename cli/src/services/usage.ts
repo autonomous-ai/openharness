@@ -61,6 +61,7 @@ const NO_CLAUDE_REPORT = 'Claude Code has not reported its allowance on this mac
 const CLAUDE_REPORT_FRESH_MS = 60 * 60_000
 const STALE_CLAUDE_REPORT = 'Claude Code last reported its allowance on this machine more than an hour ago: it reports again after its next reply in a session Harness started.'
 const RESET_SINCE_REPORT = 'Claude Code\'s allowance reset after its last report on this machine: it reports again after its next reply in a session Harness started.'
+// desktop/lib/usage/remote_usage.dart matches `late`, `busy` and busyLong's words, word for word.
 const CODEX_UNREACHABLE = {
   missing: 'Codex is not installed where this machine\'s daemon can start it.',
   failed: 'Codex did not answer when asked for its allowance on this machine.',
