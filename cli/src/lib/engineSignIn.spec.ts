@@ -30,17 +30,18 @@ const OUTPUT = `Opening browser to sign in…\nIf the browser didn't open, visit
 
 /** A login that prints its page and waits. BROWSER's page is Claude Code's on Linux alone: [local] is the one it handed
  *  BROWSER (null: none yet), and `false` gives a login with no BROWSER page, as Codex's everywhere and Claude Code's on
- *  macOS and Windows (#5390). */
+ *  macOS and Windows (#5390). Its `end` is what a sign-in ends it by (engineSignIn.windows.spec.ts has the tree a real one
+ *  ends on Windows). */
 function fakeLogin(local: string | null | false = LOCAL_PAGE) {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null as number | null,
-    signalCode: null as NodeJS.Signals | null, kill: vi.fn(),
+    signalCode: null as NodeJS.Signals | null,
   })
   const typed: string[] = []
   child.stdin.on('data', (d: Buffer) => typed.push(d.toString()))
   const close = (status: number) => { child.exitCode = status; child.emit('close', status) }
-  const done = vi.fn()
-  return { login: { child: child as never, ...(local === false ? {} : { page: () => local }), done }, child, typed, close, done }
+  const end = vi.fn(), done = vi.fn()
+  return { login: { child: child as never, end, ...(local === false ? {} : { page: () => local }), done }, child, typed, close, end, done }
 }
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
@@ -74,7 +75,7 @@ describe('Codex signed in from Chat UI', () => {
     expect(replay).toHaveBeenCalledWith('http://127.0.0.1:1455/auth/callback?code=c&state=s')
     f.close(0)
     expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ ok: true, state: 'done' })
-    expect(f.child.kill).not.toHaveBeenCalled()
+    expect(f.end).not.toHaveBeenCalled()
   })
 
   it('reads its page from its output alone, never from BROWSER', async () => {
@@ -153,7 +154,7 @@ describe('Codex signed in from Chat UI', () => {
     await tick()
     const answer = await signIns.read({ operationId: 'op1', engine: 'codex' })
     expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Codex\'s. Try again.' })
-    expect(f.child.kill.mock.calls).toEqual([['SIGKILL']])
+    expect(f.end).toHaveBeenCalledTimes(1)
     expect(logged).toEqual(['[engine-sign-in] codex · page refused'])
     expect(JSON.stringify([answer, logged])).not.toMatch(/oauth|redirect_uri|evil|example|claude\.com|openai\.com|8443/)
   })
@@ -345,7 +346,7 @@ describe('Claude Code signed in from Chat UI', () => {
     for (const answer of answers) {
       expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' })
     }
-    expect(f.child.kill.mock.calls).toEqual([['SIGKILL']])
+    expect(f.end).toHaveBeenCalledTimes(1)
     expect(f.done).toHaveBeenCalledTimes(1)
     expect(logged).toEqual(['[engine-sign-in] claude · page refused'])
     expect(JSON.stringify([answers, logged])).not.toContain(page)
@@ -379,7 +380,7 @@ describe('Claude Code signed in from Chat UI', () => {
     await tick()
     const answer = await signIns.read({ operationId: 'op1', engine: 'claude' })
     expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' })
-    expect(f.child.kill.mock.calls).toEqual([['SIGKILL']])
+    expect(f.end).toHaveBeenCalledTimes(1)
     expect(logged).toEqual(['[engine-sign-in] claude · page refused'])
     expect(JSON.stringify([answer, logged])).not.toContain('evil.example')
   })
@@ -413,7 +414,7 @@ describe('Claude Code signed in from Chat UI', () => {
     await tick()
     const answer = await signIns.read({ operationId: 'op1', engine: 'claude' })
     expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' })
-    expect(f.child.kill.mock.calls).toEqual([['SIGKILL']])
+    expect(f.end).toHaveBeenCalledTimes(1)
     expect(logged).toEqual(['[engine-sign-in] claude · page refused'])
     expect(JSON.stringify([answer, logged])).not.toMatch(/evil|example|oauth/)
   })
@@ -457,7 +458,7 @@ describe('Claude Code signed in from Chat UI', () => {
     await tick()
     now = 5_000
     expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: CODE_PAGE, codeUrl: CODE_PAGE })
-    expect(f.child.kill).not.toHaveBeenCalled()
+    expect(f.end).not.toHaveBeenCalled()
   })
 
   it('an http page, or one that does not parse, is not Claude\'s (#5366)', () => {
@@ -486,7 +487,7 @@ describe('Claude Code signed in from Chat UI', () => {
     await tick()
     now = 5_000
     expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: page, codeUrl: page })
-    expect(f.child.kill).not.toHaveBeenCalled()
+    expect(f.end).not.toHaveBeenCalled()
   })
 
   it('a sign-in the engine refuses says a fixed line; the log keeps its exit code (#5366)', async () => {
@@ -635,12 +636,12 @@ describe('a sign-in replaced by another', () => {
   const takenBy = async (login: Login, sent: Record<string, unknown>): Promise<void> =>
     expect(await read(login, sent)).toEqual({ ok: true, state: 'checking' })
   const taken = (login: Login): Promise<void> => takenBy(login, { callback: callbackOf(login) })
-  const notEnded = ({ child, done }: Login): void => {
-    expect(child.kill).not.toHaveBeenCalled()
+  const notEnded = ({ end, done }: Login): void => {
+    expect(end).not.toHaveBeenCalled()
     expect(done).not.toHaveBeenCalled()
   }
-  const ended = ({ child, done }: Login): void => {
-    expect(child.kill.mock.calls).toEqual([['SIGKILL']])
+  const ended = ({ end, done }: Login): void => {
+    expect(end).toHaveBeenCalledTimes(1)
     expect(done).toHaveBeenCalledTimes(1)
   }
 
@@ -690,7 +691,7 @@ describe('a sign-in replaced by another', () => {
     const second = await begins('op2')
     ended(first)
     const started = start.mock.invocationCallOrder[1]!
-    expect(first.child.kill.mock.invocationCallOrder[0]).toBeLessThan(started)
+    expect(first.end.mock.invocationCallOrder[0]).toBeLessThan(started)
     expect(first.done.mock.invocationCallOrder[0]).toBeLessThan(started)
     notEnded(second)
   })
@@ -754,7 +755,7 @@ describe('a sign-in replaced by another', () => {
       await advance(1)
       expect(await read(first, { callback: callbackOf(first) })).toEqual(STOPPED)
       expect(start).toHaveBeenCalledTimes(2)
-      expect(first.child.kill).not.toHaveBeenCalled()
+      expect(first.end).not.toHaveBeenCalled()
       expect(first.done).toHaveBeenCalledTimes(1)
       notEnded(second)
     })
@@ -773,7 +774,7 @@ describe('a sign-in replaced by another', () => {
       expect(await read(first, { callback: callbackOf(first) })).toEqual(STOPPED)
       expect(start).toHaveBeenCalledTimes(2)
       expect(firstRuns).toEqual([])
-      expect(first.child.kill).not.toHaveBeenCalled()
+      expect(first.end).not.toHaveBeenCalled()
       expect(first.done).toHaveBeenCalledTimes(1)
       notEnded(second)
     })
@@ -889,7 +890,7 @@ describe('a sign-in replaced by another', () => {
       const second = await begins('op2')
       first.child.signalCode = 'SIGTERM'
       const third = await begins('op3')
-      expect(first.child.kill).not.toHaveBeenCalled()
+      expect(first.end).not.toHaveBeenCalled()
       expect(first.done).toHaveBeenCalledTimes(1)
       notEnded(second)
       notEnded(third)
@@ -924,7 +925,7 @@ describe('a sign-in replaced by another', () => {
       await advance(15 * MINUTE - 1)
       notEnded(first)
       await advance(1)
-      expect(first.child.kill.mock.calls).toEqual([['SIGKILL']])
+      expect(first.end).toHaveBeenCalledTimes(1)
       expect(await read(first)).toEqual(TOO_LONG)
     })
 
@@ -950,7 +951,7 @@ describe('a sign-in replaced by another', () => {
       first.close(0)
       await advance(10 * MINUTE)
       expect(await read(first)).toEqual({ ok: true, state: 'done' })
-      expect(first.child.kill).not.toHaveBeenCalled()
+      expect(first.end).not.toHaveBeenCalled()
     })
 
     it.each([
@@ -979,7 +980,7 @@ describe('a sign-in replaced by another', () => {
   ])('codex login is ended as today: %s', async (_, until) => {
     const first = await begins('op1', 'codex')
     await until(first)
-    expect(first.child.kill.mock.calls).toEqual([['SIGKILL']])
+    expect(first.end).toHaveBeenCalledTimes(1)
     first.child.emit('close', null, 'SIGKILL')
     expect(first.done).toHaveBeenCalled()
   })
@@ -1006,7 +1007,7 @@ describe('a sign-in replaced by another', () => {
     const second = await begins('op2')
     await begins('op1')
     expect(start).toHaveBeenCalledTimes(3)
-    expect(first.child.kill).not.toHaveBeenCalled()
+    expect(first.end).not.toHaveBeenCalled()
     expect(first.done).toHaveBeenCalledTimes(1)
     notEnded(second)
   })
@@ -1019,7 +1020,7 @@ describe('a sign-in replaced by another', () => {
     expect(first.done).toHaveBeenCalledTimes(1)
     await begins('op1')
     expect(start).toHaveBeenCalledTimes(3)
-    expect(first.child.kill).not.toHaveBeenCalled()
+    expect(first.end).not.toHaveBeenCalled()
     notEnded(second)
   })
 

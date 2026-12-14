@@ -40,6 +40,7 @@ import { errorKind } from './log.js'
 import { awakeTimeout, type AwakeTimeout } from './sleepAware.js'
 import { spawnTied } from './tied.js'
 import { windowsEngineArgv } from './windows/launch.js'
+import { endProcessTree, processTreeKillDeps } from './windows/treeKill.js'
 import { accountHome } from './accountHome.js'
 
 type Json = Record<string, unknown>
@@ -141,10 +142,27 @@ function executable(path: string): boolean {
   try { accessSync(path, constants.X_OK); return true } catch { return false }
 }
 
-/** A login under way: its process, and for Claude Code on Linux, the one place BROWSER is read, the localhost page its
- *  BROWSER wrote (#5390). */
+/** A login under way: its process, how it is ended ([endLogin]), and for Claude Code on Linux, the one place BROWSER is
+ *  read, the localhost page its BROWSER wrote (#5390). */
 export interface EngineLogin {
-  child: ChildProcess; page?: () => string | null; done: () => void
+  child: ChildProcess; end: () => void; page?: () => string | null; done: () => void
+}
+
+/** Ends [child], a login that runs. On Windows a kill is TerminateProcess of that one process: npm's codex.js under
+ *  node.exe, whose codex.exe, with its login server on 127.0.0.1, would run on, as no tie holds it there (lib/tied.ts).
+ *  So its whole tree is ended (lib/windows/treeKill.ts), as a launch's engine is (lib/ptyHostBackend.ts
+ *  `signalProcess`), and as cable/hosts/orca.ts ends its watch: the root by its own handle, as Windows gives its pid to no
+ *  other process until Node has seen it exit, and once it has, a table read is not used, as its pid and the parent pid of
+ *  what it started can be another's by then (#5390). */
+function endLogin(child: ChildProcess): void {
+  if (process.platform !== 'win32') { child.kill('SIGKILL'); return }
+  const running = (): boolean => child.exitCode === null && child.signalCode === null
+  const byPid = processTreeKillDeps(null)
+  if (child.pid !== undefined) void endProcessTree(child.pid, {
+    ...byPid,
+    rows: async () => { const rows = await byPid.rows(); return running() ? rows : null },
+    kill: (pid) => { if (pid === child.pid) child.kill('SIGKILL'); else byPid.kill(pid) },
+  })
 }
 
 /** Who the person signs in to, for what is said to them. */
@@ -295,7 +313,7 @@ export class EngineSignIns {
     job.rest?.cancel()
     this.beside.delete(job.id)
     if (job.over) return
-    if (runs(job)) job.login.child.kill('SIGKILL')
+    if (runs(job)) job.login.end()
     job.over = true
     job.login.done()
   }
@@ -410,7 +428,10 @@ export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform
   // BROWSER is set on Linux alone. Neither engine reads it on macOS or Windows: Claude Code 2.1.347 opens a page with
   // `open` or `rundll32 url.dll,OpenURL`, and Codex its default browser. Other Unix (BSD), where Codex's webbrowser crate
   // reads it too, are not a Harness platform, and the printed page still works there (#5390).
-  if (platform !== 'linux') return { child: spawn(), done: () => {} }
+  if (platform !== 'linux') {
+    const child = spawn()
+    return { child, end: () => endLogin(child), done: () => {} }
+  }
   // Linux reads it: Claude Code's localhost page comes through it (xdg-open honours BROWSER with no display; the phone
   // caught that redirect on Harness OS, #4645). For Codex it only keeps a browser from opening on this computer; its
   // page is still the one it printed.
@@ -420,8 +441,10 @@ export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform
   // engine may run it with a search path of its own.
   writeFileSync(browser, '#!/bin/sh\nprintf \'%s\\n\' "$1" > "$HARNESS_SIGN_IN_PAGE.tmp" && /bin/mv -f "$HARNESS_SIGN_IN_PAGE.tmp" "$HARNESS_SIGN_IN_PAGE"\n',
     { mode: 0o700 })
+  const child = spawn({ BROWSER: browser, HARNESS_SIGN_IN_PAGE: page })
   return {
-    child: spawn({ BROWSER: browser, HARNESS_SIGN_IN_PAGE: page }),
+    child,
+    end: () => endLogin(child),
     ...(engine === 'claude' ? { page: () => { try { return readFileSync(page, 'utf8').trim() || null } catch { return null } } } : {}),
     // Never thrown: the timers that end a sign-in call it, and it would end the service, with the other sign-in (the tie).
     done: () => { try { rmSync(folder, { recursive: true, force: true }) } catch { /* it stays in the temporary folder */ } },
