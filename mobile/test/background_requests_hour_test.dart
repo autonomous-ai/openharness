@@ -103,6 +103,11 @@ void main() {
         rig.app.connectionStatusForTest(machineId, ConnectionStatus.connected);
       }
       async.flushMicrotasks();
+      // `m` pushes from the connect on: no look of the hour leans on another answer to hear it.
+      final pushes = Timer.periodic(
+        const Duration(seconds: 90),
+        (_) => rig.conn('m').heardOverRelay = now(),
+      );
       async.elapse(const Duration(minutes: 16));
       final before = count(rig);
 
@@ -114,10 +119,6 @@ void main() {
       );
       rig.app.onTurnEnded = usage.turnEnded;
       unawaited(usage.refresh());
-      final pushes = Timer.periodic(
-        const Duration(seconds: 90),
-        (_) => rig.conn('m').heardOverRelay = now(),
-      );
       final screens = counting
           ? Timer.periodic(
               const Duration(minutes: 1),
@@ -151,15 +152,15 @@ void main() {
     final counts = hour('idle');
     for (final machineId in ['m', 'n']) {
       // The agent list, every 5 minutes.
-      expect(counts['agents_list $machineId'], lessThanOrEqualTo(12));
+      expect(counts['agents_list $machineId'], 12);
       // The Usage page's read as it opens, and nothing on a clock.
       expect(counts['usage_read $machineId'], 1);
     }
     // A machine that pushes is heard, so never probed; a quiet one at most every 2 minutes.
     expect(counts['probe m'], 0);
-    expect(counts['probe n'], lessThanOrEqualTo(30));
+    expect(counts['probe n'], inInclusiveRange(1, 30));
     // The desk's net, every 15 minutes.
-    expect(counts['/api/desk'], lessThanOrEqualTo(4));
+    expect(counts['/api/desk'], 4);
     // Nothing counted, so no batch: no settings read, no report.
     expect(counts['product settings'], 0);
     expect(counts['product report'], 0);
