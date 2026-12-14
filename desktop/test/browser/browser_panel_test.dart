@@ -1577,6 +1577,21 @@ void main() {
     });
   });
 
+  testWidgets('a narrow panel asks for no more than its browser\'s screen', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      const AgentBrowser(state: 'ready', screen: (width: 1366, height: 768)),
+    );
+    app.answer();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(screenArea(tester).$1, lessThan(1024));
+    expect(app.windows, [(1024, 768)]);
+  });
+
   testWidgets('a panel 1024 points wide or more asks for its own size, as '
       'today', (tester) async {
     tester.view.physicalSize = const Size(1600, 1000);
