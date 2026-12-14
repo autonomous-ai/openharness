@@ -6,7 +6,7 @@
 import { AuthSessionManager } from './authRefresh.js'
 import { readAuthSession, type AuthSession } from './authSession.js'
 import { backendHttpBase } from './backendHttpBase.js'
-import { BackendLine } from './backendLine.js'
+import { refusalLine } from './accountLine.js'
 import { codeOf } from './knownLine.js'
 
 // How long a control-plane call the daemon proxies for a local client (`/api/machines`, `/api/auth/me`)
@@ -40,11 +40,11 @@ export async function requestJson<T>(
   })
   const json = (await res.json().catch(() => ({}))) as { success?: boolean; data?: T; error?: { code?: unknown } }
   if (!res.ok || json.success === false) {
-    // A refusal is told by its status alone: the backend's message is another program's words, and it reached
-    // `harness login`'s terminal and the Desktop's sign-in screen as it came (#5366). `status` and the backend's
-    // `code` ride along, for a caller that answers a refusal differently from a backend that is down; a code that is
-    // words is no code.
-    throw Object.assign(new BackendLine('answered', res.status), { status: res.status, code: codeOf(json.error?.code, 'BACKEND_ERROR') })
+    // A refusal is told by its code's own line when it tells the person what to do, else by its status: the backend's
+    // message is another program's words, and it reached `harness login`'s terminal and the Desktop's sign-in screen as
+    // it came (#5366). `status` and the backend's `code` ride along, for a caller that answers a refusal differently
+    // from a backend that is down; a code that is words is no code.
+    throw Object.assign(refusalLine(res.status, json.error?.code), { status: res.status, code: codeOf(json.error?.code, 'BACKEND_ERROR') })
   }
   return json.data as T
 }

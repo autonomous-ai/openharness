@@ -13,6 +13,7 @@
  */
 import type { HttpAnswer, ServiceRequest } from '../core/api.js'
 import { appProductUsageReport } from '../lib/appProductUsageReport.js'
+import { refusalLine } from '../lib/accountLine.js'
 import { BACKEND_LINES } from '../lib/backendLine.js'
 import { codeOf, lineOf } from '../lib/knownLine.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
@@ -60,15 +61,16 @@ const codeIn = (body: unknown): unknown => {
 
 /**
  * A backend's answer as the window gets it. A 2xx as the door wrote it from the gateway's process, a body that is no
- * record (`null`, a list) as `{}`. Any other status as a fixed line by that status, with the backend's code only when
- * it cannot be words (the windows branch on codes, never on words), logged by its status and code (#5366).
+ * record (`null`, a list) as `{}`. Any other status as a fixed line: the account area's for a code that tells the person
+ * what to do (lib/accountLine.ts), else the status line, with the backend's code only when it cannot be words (the
+ * windows branch on codes, never on words), logged by its status and code (#5366).
  */
 const recorded = (method: string, result: HttpAnswer, log: Log): HttpAnswer => {
   const { status, body } = result
   if (status >= 200 && status < 300) return body && typeof body === 'object' && !Array.isArray(body) ? result : { ...result, body: {} }
   const code = codeIn(body)
   log(`[gateway] ${method} refused: ${status} ${codeOrLength(code)}`)
-  return { status, body: { success: false, error: { code: codeOf(code, 'BACKEND_ERROR'), message: lineOf(BACKEND_LINES, 'answered', status) } } }
+  return { status, body: { success: false, error: { code: codeOf(code, 'BACKEND_ERROR'), message: refusalLine(status, code).message } } }
 }
 
 function routeOf(backend: AccountBackend, log: Log, method: string, target: string, text: string | undefined, socket: boolean): Route {

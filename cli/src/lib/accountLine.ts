@@ -1,0 +1,48 @@
+import { BackendLine } from './backendLine.js'
+import { KnownLine, type KnownLines } from './knownLine.js'
+
+/** The account area's lines: the Harness backend's refusals that tell a person what to do, by the backend's code. */
+export type AccountLineKind = 'INVALID_NAME' | 'NAME_RESERVED' | 'NEEDS_AUTONOMOUS_SIGN_IN' | 'QR_INVALID' | 'QR_ANSWERED'
+  | 'QR_EXPIRED' | 'SPOKEN_CODE_LIMITED' | 'RATE_LIMITED' | 'HANDOFF_NOT_ALLOWED' | 'NEW_MACHINE_RATE_LIMITED'
+  | 'AUTONOMOUS_ENV_MISMATCH' | 'AUTONOMOUS_ENV_NOT_ALLOWED'
+
+/**
+ * Each in our own words, which are the backend's of today (backend/src, named beside each), one line a code where the
+ * backend has several. A refusal that tells someone what to do keeps saying it once the backend's own message no longer
+ * passes (#5366): only the code is read, never the words.
+ */
+export const ACCOUNT_LINES: KnownLines<AccountLineKind> = {
+  // lib/accountName.ts `parseAccountName`: its three INVALID_NAME lines in one.
+  INVALID_NAME: 'Use a name: 1 to 60 characters, no hidden ones, not an email or web address.',
+  NAME_RESERVED: 'That is a role\'s name. Choose another.',
+  // routes/machines.ts `requestAccessToken`.
+  NEEDS_AUTONOMOUS_SIGN_IN: 'Billing needs your Autonomous sign-in. Sign in with Google or Apple on this device (harness login --force).',
+  // routes/qrSignIn.ts: QR_INVALID's three lines in one.
+  QR_INVALID: 'No device is waiting with that code. Check it, or get a new one.',
+  QR_ANSWERED: 'This code was already answered.',
+  QR_EXPIRED: 'This code has expired.',
+  SPOKEN_CODE_LIMITED: 'Too many wrong codes. Try again in an hour.',
+  // routes/qrSignIn.ts `tooMany` and middlewares/routeRateLimit.ts, both a minute's window.
+  RATE_LIMITED: 'Too many tries. Try again in a minute.',
+  // routes/auth.ts, Add Phone's code.
+  HANDOFF_NOT_ALLOWED: 'Add a phone from a computer signed in to Harness.',
+  // services/MachineService.ts, a computer's first sign-in.
+  NEW_MACHINE_RATE_LIMITED: 'Too many new computers on this account. Try again later.',
+  // lib/ssoAuth.ts, the sign-in's exchange.
+  AUTONOMOUS_ENV_MISMATCH: 'Sign in through the configured Autonomous environment.',
+  AUTONOMOUS_ENV_NOT_ALLOWED: 'Staging access is not enabled for this account.',
+}
+
+/** A refusal whose code the account area has a line for (#5366). */
+export class AccountLine extends KnownLine<AccountLineKind> {
+  constructor(kind: AccountLineKind) {
+    super(ACCOUNT_LINES, kind)
+    this.name = 'AccountLine'
+  }
+}
+
+/** What a Harness backend's refusal of [status] with [code] says: the account area's line for that code, else the
+ *  status line. Never the backend's message, which this does not take (#5366). */
+export function refusalLine(status: number, code: unknown): AccountLine | BackendLine {
+  return typeof code === 'string' && Object.hasOwn(ACCOUNT_LINES, code) ? new AccountLine(code as AccountLineKind) : new BackendLine('answered', status)
+}
