@@ -12,11 +12,10 @@ near-black colour is lifted to the charcoal; then R, G and B are scaled down tog
 on the colour as RGB565 decodes it (what the panel shows). The bottom of the gradient is that top at half brightness.
 Writes main/pod/app_icons.{c,h}: per app and size an RGB565 array in native order (what ht_pro_image wants) and an
 alpha8 array, a table and pod_app_style(). --check writes nothing and fails when the committed files are stale.
---max writes the Harness Max's set instead: a 104 px, a 44 px, a 72 px, a 28 px and a 56 px icon per app, the same
-crop, resize and alpha rule, no card colours, into devices/harness-max/firmware/main/app/max_app_icons.{c,h} with
-max_app_icon(), max_app_icon_44(), max_app_icon_72(), max_app_icon_28() and max_app_icon_56().
-Harness's own icon (INBOX_ONLY) is baked at the Pro's Inbox mode's sizes only: no 72 px icon (NULL) and no card
-colours (0). On the Max it is baked at every size, as any app's.
+--max writes the Harness Max's set instead: a 104 px, a 44 px and a 72 px icon per app, the same crop, resize and
+alpha rule, no card colours, into devices/harness-max/firmware/main/app/max_app_icons.{c,h} with max_app_icon(),
+max_app_icon_44() and max_app_icon_72().
+Harness's own icon (MAX_ONLY) is baked for the Max alone, at every Max size as any app's; the Pro's set never has it.
 The daemon's `terminal` (an app it cannot name) has no icon to vendor, so --max draws v5's `>_` tile for it
 (terminal_tile, from the committed Inter Bold) at every Max size, and the Pro's set never has it.
 """
@@ -29,13 +28,11 @@ from PIL import Image, ImageDraw, ImageFont
 # cli/src/cable/hosts/hostDetect.ts NAMES order; "harness" and "terminal" get no card. codex is ChatGPT.
 APPS = ("harness orca herdr rex zellij tmux kitty wezterm iterm terminal-app ghostty cmux vscode cursor warp claude codex "
         "opencode").split()
-SIZES = (72, 44, 60, 26, 24)   # the Pets cards draw 72 and 44, the Inbox mode's rows 60, 26 and 24
-# Harness's own icon shows on the Pro only in the Inbox mode (D25): the Talk list's 60, the Tabs title's 44, the rows'
-# 26 and 24. Never at 72, so no Pets card changes.
-INBOX_ONLY = {"harness": (44, 60, 26, 24)}
-MAX_SIZES = (104, 44, 72, 28, 56)   # the Max's app column and Apps cards, the Needs you card, the agent page's 72 px
-                                    # Back; the Inbox mode's page header (28) and its Apps rows and titles (56). Every
-                                    # app at each, Harness too: the Max draws its real icon wherever it draws the app.
+SIZES = (72,)                   # the Pets cards draw 72
+# Harness's own icon: the Max's Pets draws it wherever it draws the app (#5353); the Pro draws none.
+MAX_ONLY = {"harness"}
+MAX_SIZES = (104, 44, 72)       # the Max's app column and Apps cards, the Needs you card, then the agent page's 72 px
+                                # Back. Every app at each, Harness too: the Max draws its real icon wherever it draws it.
 # The daemon's `terminal`, drawn here, not vendored, at every Max size (the leader, 2026-12-10: its Apps card, a terminal
 # agent's Back and its Needs you card), as v5 draws it (max-ui-v5.html APPS.terminal through its icon()).
 TERMINAL_TILE = {"bg": (0x22, 0x22, 0x22), "border": (0x2A, 0x2A, 0x32), "fg": (0xEA, 0xEA, 0xF0), "glyph": ">_"}
@@ -122,18 +119,17 @@ def render(src: Path, max_: bool = False) -> tuple:
     unknown = sorted(p.name for p in src.glob("*.png") if p.stem not in APPS)
     if unknown:
         raise ValueError(f"{src}: not an app id in APPS: {', '.join(unknown)}")
-    # A row holds one field per lookup: the Max's five icon sizes, the Pro's one style.
+    # A row holds one field per lookup: the Max's three icon sizes, the Pro's one style.
     name, kind, lookups = (
         ("max_app_icons", "max_app_icon_t", (("max_app_icon", "icon"), ("max_app_icon_44", "icon44"),
-                                             ("max_app_icon_72", "icon72"), ("max_app_icon_28", "icon28"),
-                                             ("max_app_icon_56", "icon56"))) if max_ else
+                                             ("max_app_icon_72", "icon72"))) if max_ else
         ("app_icons", "pod_app_style_t", (("pod_app_style", "style"),)))
     c = [HEADER, "// px is RGB565 in native order (what ht_pro_image wants), a is alpha; one pre-rendered pair per size.",
          "#include <string.h>", f'#include "{name}.h"', ""]
     rows = []
 
     def max_row(app: str, source) -> None:
-        """The Max's arrays and row for app, one icon per size in MAX_SIZES from source(size)."""
+        """The Max's arrays and row for app, one icon per MAX_SIZES from source(size)."""
         cid = app.replace("-", "_")
         for s in MAX_SIZES:
             px, alpha = icon(source(s), s)
@@ -146,28 +142,25 @@ def render(src: Path, max_: bool = False) -> tuple:
         path = src / f"{app}.png"
         if not path.exists():
             continue
+        if app in MAX_ONLY and not max_:
+            continue
         im = Image.open(path).convert("RGBA")
         cid = app.replace("-", "_")
         if max_:
             max_row(app, lambda s: im)
             continue
-        sizes = INBOX_ONLY.get(app, SIZES)
-        if app in INBOX_ONLY:
-            top = bottom = 0
-            c.append(f"// {app}: the Inbox mode's sizes only, no card")
-        else:
-            measured = measure(im)
-            top, bottom = card_colours(measured)
-            hexc = lambda rgb: "#%02X%02X%02X" % rgb
-            c.append(f"// {app}: measured {hexc(measured)}, "
-                     f"top {hexc(decode565(top))} {contrast_white(decode565(top)):.2f}:1, "
-                     f"bottom {hexc(decode565(bottom))} {contrast_white(decode565(bottom)):.2f}:1")
-        for s in sizes:
+        measured = measure(im)
+        top, bottom = card_colours(measured)
+        hexc = lambda rgb: "#%02X%02X%02X" % rgb
+        c.append(f"// {app}: measured {hexc(measured)}, "
+                 f"top {hexc(decode565(top))} {contrast_white(decode565(top)):.2f}:1, "
+                 f"bottom {hexc(decode565(bottom))} {contrast_white(decode565(bottom)):.2f}:1")
+        for s in SIZES:
             px, alpha = icon(im, s)
             c.append(f"static const uint16_t a_{cid}_{s}_px[{s * s}] = {{{','.join(map(str, px))}}};")
             c.append(f"static const uint8_t a_{cid}_{s}_a[{s * s}] = {{{','.join(map(str, alpha))}}};")
             c.append(f"static const pod_app_icon_t a_{cid}_{s} = {{a_{cid}_{s}_px, a_{cid}_{s}_a, {s}}};")
-        icons = "".join(f"&a_{cid}_{s}, " if s in sizes else "NULL, " for s in SIZES)
+        icons = "".join(f"&a_{cid}_{s}, " for s in SIZES)
         rows.append(f'    {{"{app}", {{{icons}0x{top:04X}, 0x{bottom:04X}}}}},')
     if max_:
         c.append("// terminal: v5's '>_' tile, drawn by the script in Inter Bold")
@@ -195,7 +188,7 @@ def render(src: Path, max_: bool = False) -> tuple:
 def main(argv: list, src: Path = SRC, dest: Path = None) -> int:
     # argparse refuses any other argument (exit 2, nothing written): an ignored one let `--max --check` check the Pro.
     parser = argparse.ArgumentParser(description="Bake the app icons into the firmware.")
-    parser.add_argument("--max", action="store_true", help="the Harness Max's 104, 44, 72, 28 and 56 px set")
+    parser.add_argument("--max", action="store_true", help="the Harness Max's 104 px, 44 px and 72 px set")
     parser.add_argument("--check", action="store_true", help="write nothing; fail when the committed files are stale")
     args = parser.parse_args(argv)
     name = "max_app_icons" if args.max else "app_icons"
@@ -209,10 +202,10 @@ def main(argv: list, src: Path = SRC, dest: Path = None) -> int:
         return 1
     for p, text in out.items():
         p.write_text(text)
-    baked = [app for app in APPS if (src / f"{app}.png").exists()]
-    sizes = lambda app: MAX_SIZES if args.max else INBOX_ONLY.get(app, SIZES)
-    drawn = ["terminal"] if args.max else []
-    print("app icon bytes (px + alpha):", sum(s * s * 3 for app in baked + drawn for s in sizes(app)))
+    baked = sum(1 for app in APPS if (src / f"{app}.png").exists() and (args.max or app not in MAX_ONLY))
+    baked += 1 if args.max else 0   # --max draws terminal
+    sizes = MAX_SIZES if args.max else SIZES
+    print("app icon bytes (px + alpha):", baked * sum(s * s * 3 for s in sizes))
     return 0
 
 

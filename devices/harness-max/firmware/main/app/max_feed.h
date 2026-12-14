@@ -39,21 +39,7 @@ typedef struct {
 #define MAX_APPS_PER_PAGE 6   // the Apps page's cards (frame 09)
 #define MAX_APPS_PAGES_MAX ((POD_APPS_MAX + MAX_APPS_PER_PAGE - 1) / MAX_APPS_PER_PAGE)   // 3
 typedef enum { MAX_SCREEN_UNLINKED, MAX_SCREEN_EMPTY, MAX_SCREEN_OVERVIEW, MAX_SCREEN_AGENT, MAX_SCREEN_TALK,
-               MAX_SCREEN_CARD, MAX_SCREEN_UPDATE, MAX_SCREEN_APPS,
-               // the Inbox mode (#5320): a waiting row's page, calm while none, the Reply's sent check, Talk's lists
-               MAX_SCREEN_INBOX, MAX_SCREEN_CALM, MAX_SCREEN_SENT, MAX_SCREEN_TALK_LIST } max_screen_kind_t;
-// Talk's lists in the Inbox mode: Talk (Recents and Apps), Harness's Tabs, a tab's agents, an app's agents.
-typedef enum { MAX_LIST_TALK, MAX_LIST_TABS, MAX_LIST_TAB_AGENTS, MAX_LIST_APP_AGENTS } max_list_t;
-#define MAX_LIST_DEPTH 3   // Talk, Tabs, a tab's agents
-// A list longer than v3 draws turns sideways a page at a time: Talk's apps five rows to a page (its five Recents stay),
-// tabs and agents three cards.
-#define MAX_LIST_TALK_ROWS 5
-#define MAX_LIST_CARDS 3
-// The Inbox page's letter window (v3's card, 48 px lines): 7 lines, 6 under the card's line (HT_NEEDS_WINDOW is Pets').
-#define MAX_INBOX_WINDOW 336
-#define MAX_INBOX_WINDOW_LINE 288
-// A list row's tap (max_feed_list_pick): max_view's hits map to these, so this header needs no view's.
-typedef enum { MAX_PICK_RECENT, MAX_PICK_APP, MAX_PICK_TAB, MAX_PICK_AGENT } max_pick_t;
+               MAX_SCREEN_CARD, MAX_SCREEN_UPDATE, MAX_SCREEN_APPS } max_screen_kind_t;
 // What max_view draws: filled by max_feed_screen (M4), or by hand in the view tests.
 // AGENT: cell[0]/cell_state[0] is the agent shown, cell[1]/cell_state[1] the next one (cells == 1: it is alone);
 // app_id and app_name as the Overview's (the Back column's icon).
@@ -83,12 +69,6 @@ typedef struct {
     const pod_app_t *app_card[MAX_APPS_PER_PAGE]; // APPS: this page's cards, in pod_apps_cards' order
     int app_cards;
     int app_shown_card;                           // APPS: the Shown card's index on this page, -1 for none
-    pod_calm_t calm;                              // CALM: the scene drawn at its begin
-    max_list_t list;                              // TALK_LIST: the list on top, its tab (TAB_AGENTS) or app (APP_AGENTS)
-    int list_tab;
-    const char *list_app;
-    int list_depth;                               // TALK_LIST: 1 for Talk's own list; past it, ‹
-    int list_page, list_pages;                    // TALK_LIST: the page shown, of how many (1 or more)
 } max_screen_t;
 
 typedef struct {
@@ -132,19 +112,6 @@ typedef struct {
     int16_t recap_from;                           // the recap's scroll when the drag began
     bool apps_open;                               // the Apps page is up (frame 09)
     int apps_page;                                // its page of cards; max_feed_screen clamps it
-    bool inbox;                                   // the Inbox mode (settings `screen`, #5320); false: Pets
-    pod_calm_t calm;                              // the calm scene drawn when calm began, kept while it shows
-    bool calm_on;                                 // calm is on the glass (the next begin draws again)
-    bool sent;                                    // the Reply's sent check is up, from sent_ms for POD_SENT_MS (D18)
-    uint32_t sent_ms;
-    char answered[16];                            // the row the last Reply reached: not its page again while listed
-    struct {
-        max_list_t list[MAX_LIST_DEPTH];
-        int8_t tab[MAX_LIST_DEPTH];
-        char app[MAX_LIST_DEPTH][CABLE_APP_ID_MAX];
-        uint8_t page[MAX_LIST_DEPTH];             // each list's page, kept while a list over it shows
-        uint8_t depth;                            // 0: no list, the Inbox's root
-    } talk_nav;
 } max_feed_t;
 
 void max_feed_init(max_feed_t *f, pod_model_t *m);          // pod_model_reset
@@ -163,25 +130,6 @@ void max_feed_summary(max_feed_t *f, const char *id, const char *text, const cha
 void max_feed_question(max_feed_t *f, const char *id, const char *request, const char *text);
 void max_feed_question_close(max_feed_t *f, const char *id, const char *request);
 void max_feed_needs_on(max_feed_t *f, bool needs, bool text);   // off: the card closes with the rows
-// The screen mode (#5320): settings.set `screen` (already saved) and the stored mode at boot. A change moves the model's
-// revision, so max_app.c redraws; the mode it is in changes nothing.
-void max_feed_inbox(max_feed_t *f, bool on, uint32_t now_ms);
-// Talk's lists (Inbox only). Each returns whether the glass changed. _talk: a swipe up from the bottom edge opens Talk's
-// list, not over another list, the sent check or a voice. _back: ‹ or a right swipe, one list back, from Talk's own to
-// the Inbox (Talk's listening is ended by its ✕, as in Pets). _home: a swipe down from the top edge or the Needs you
-// tab: every list closed.
-bool max_feed_inbox_talk(max_feed_t *f, uint32_t now_ms);
-bool max_feed_inbox_back(max_feed_t *f, uint32_t now_ms);
-bool max_feed_inbox_home(max_feed_t *f, uint32_t now_ms);
-// A list row's tap. RECENT and AGENT: Talk to that agent over the list (max_talk_start; *todo the voice call), or why it
-// cannot (max_feed_why_not_talk, as Talk's notice); nothing for one offline (D22b). A Recents agent outside the ring
-// (the roster) talks by its row's id, name and engine. APP: Harness opens its Tabs, another app its agents. TAB (arg the tab):
-// its agents. False: nothing changed.
-// A sideways swipe on the top list: its next (+1) or previous (-1) page; -1 on its first page is one list back
-// (max_feed_inbox_back). False past the last page, or with no list.
-bool max_feed_list_turn(max_feed_t *f, int delta);
-bool max_feed_list_pick(max_feed_t *f, max_pick_t kind, const char *id, int arg, bool voice_open, uint32_t now_ms,
-                        max_talk_do_t *todo);
 bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, uint32_t now_ms);  // true: a row rings
 
 // The Needs you card (spec Part (b)): pod_card.c's state machine, with the Max's toast, bell and chime.
@@ -264,8 +212,7 @@ int max_feed_apps_pages(const max_feed_t *f);      // ceil(cards / 6); 0 for non
 // The agent page (spec section 3). While it is open the page walks the Overview's order as it was when the page opened,
 // minus the agents no longer listed, then the agents listed since, by need.
 bool max_feed_open(max_feed_t *f, const char *id);        // a listed agent's page; false (no change) otherwise or during Talk
-void max_feed_back(max_feed_t *f);                         // the Overview on the page holding page_agent; frozen dropped;
-                                                           // over Talk's lists, one list back
+void max_feed_back(max_feed_t *f);                         // the Overview on the page holding page_agent; frozen dropped
 const char *max_feed_step(max_feed_t *f, int dir);         // +1 next (finger left), -1 previous, wrapping; the new id,
                                                            // NULL with one agent, no page or Talk up
 bool max_feed_goto(max_feed_t *f, const char *id);         // the next column's tap: to the drawn agent if it is still
