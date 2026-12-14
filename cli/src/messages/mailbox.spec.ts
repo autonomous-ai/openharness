@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PaneInbox } from './inbox.js'
 import { ATTEMPT_MS, deliveryKey, FINISHED_KEEP_MS, FYI_REASON, HOOKLESS_MS, HOOKLESS_REASON, Mailbox, MAX_BACKOFF_MS, PARK_MS, PARKED_MAX_MS, PUMP_MS, WITHHELD, type MailboxAgent, type MailboxDeps } from './mailbox.js'
-import { NOTICE_TEXT, paneNotice, type DeliveryStatus, type Message } from './model.js'
+import { LIMITS, NOTICE_TEXT, paneNotice, type DeliveryStatus, type Message } from './model.js'
 import { MessageStore } from './store.js'
 
 let root: string
@@ -402,6 +402,94 @@ describe('Agent Messages\' mailbox', () => {
     t.tick(MAX_BACKOFF_MS)
     t.mailbox.pump()
     expect(delivery).toMatchObject({ state: 'failed', reason: 'the message is no longer kept' })
+  })
+
+  it('fails a delivery still waiting 7 days after it took it, EXPIRED, and takes its inbox file', () => {
+    // Seven messages that never ended were asked about every 15 s, all day (2026-12-13, #5293): a waiting one ends.
+    const t = setup()
+    const delivery = t.accept()
+    // Not `team_waiting_idle`: its reason turns into HOOKLESS_REASON once HOOKLESS_MS have passed.
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_user')
+    expect(t.inbox.waiting('%3', delivery.key)).toBe(true)
+    // News for the same agent waits in the same inbox: only the expired delivery's own file goes.
+    t.tick(1)
+    const news = t.accept({ ...message('m0000002'), fyi: true })
+    t.tick(LIMITS.expiry - 1)
+    t.mailbox.pump()
+    expect(delivery.state).toBe('failed')
+    expect(t.statuses.at(-1)).toMatchObject({ messageId: 'm0000001', state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane' })
+    expect(t.inbox.waiting('%3', delivery.key)).toBe(false)
+    expect(news.state).toBe('queued')
+    expect(t.inbox.waiting('%3', news.key)).toBe(true)
+  })
+
+  it('says the stopped harness it waited on', () => {
+    const t = setup()
+    t.setAgent(null)
+    const delivery = t.accept()
+    t.tick(LIMITS.expiry)
+    t.mailbox.pump()
+    expect(delivery.state).toBe('failed')
+    expect(t.statuses.at(-1)).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: its harness is stopped' })
+  })
+
+  it('never ends a delivery while a typed attempt is in flight', () => {
+    const t = setup()
+    const delivery = t.accept()
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_user')
+    t.tick(LIMITS.expiry - 1)
+    t.mailbox.pump()
+    const attempt = delivery.attempt!.id
+    expect(attempt).toBe(`team:msg:${delivery.key}:2`)
+    t.tick(1)
+    t.mailbox.pump()
+    expect(delivery.state).toBe('queued')
+    expect(t.mailbox.canWrite(attempt)).toBe(true)
+    t.event(attempt, 'rejected', 'team_waiting_user')
+    t.mailbox.pump()
+    expect(delivery.state).toBe('failed')
+    expect(t.statuses.at(-1)).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane' })
+    expect(t.mailbox.canWrite(attempt)).toBe(false)
+    expect(t.inbox.waiting('%3', delivery.key)).toBe(false)
+  })
+
+  it('ends at start what waited 7 days while it was stopped', () => {
+    const t = setup()
+    const seed = (m: Message): string => {
+      t.store.record(m)
+      const key = deliveryKey(m.id, 'api')
+      t.store.state.local.push({ key, messageId: m.id, agentId: 'api', pane: '%3', session: 's1', state: 'queued', reason: 'a dialog is open in its pane',
+        tries: 1, nextTryAt: t.now(), at: t.now() - LIMITS.expiry })
+      t.inbox.put('%3', key, { session: 's1', text: `[${m.id}] ${m.text}` })
+      return key
+    }
+    const key = seed(message())
+    // The hook took this one while the service was stopped: it was delivered, and is never called EXPIRED.
+    const taken = seed(message('m0000002'))
+    t.claim('%3', taken)
+    t.mailbox.start()
+    t.mailbox.stop()
+    expect(t.statuses).toEqual([expect.objectContaining({ messageId: 'm0000001', state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane' })])
+    expect(new MessageStore(join(root, 'state')).state.local.find((d) => d.key === key)).toMatchObject({ state: 'failed' })
+    expect(t.inbox.waiting('%3', key)).toBe(false)
+    expect(t.delivered).toEqual([])
+    t.mailbox.pump()
+    expect(t.statuses.at(-1)).toMatchObject({ messageId: 'm0000002', state: 'delivered', via: 'hook' })
+  })
+
+  it('a delivery 1 ms short of 7 days keeps waiting', () => {
+    const t = setup()
+    t.setAgent(null)
+    const delivery = t.accept()
+    t.tick(LIMITS.expiry - 1)
+    t.mailbox.pump()
+    t.mailbox.start()
+    t.mailbox.stop()
+    expect(delivery).toMatchObject({ state: 'queued', reason: 'its harness is stopped' })
+    // At 7 days to the ms, it ends.
+    t.tick(1)
+    t.mailbox.pump()
+    expect(delivery).toMatchObject({ state: 'failed', reason: 'Not delivered in 7 days: its harness is stopped' })
   })
 
   it('on start and on a new core: every attempt in flight goes back to the hook; finished deliveries are kept a day', () => {

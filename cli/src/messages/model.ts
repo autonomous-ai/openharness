@@ -59,8 +59,8 @@ export interface FileHeader {
   sha256: string
 }
 
-/** What became of a message for one recipient. A message never expires: it is queued until delivered, or
- *  failed for a reason a person can read. */
+/** What became of a message for one recipient: queued until it is delivered or fails, for a reason a person can
+ *  read, at the latest at 7 days (`LIMITS.expiry`). */
 export type DeliveryState = 'queued' | 'delivered' | 'failed'
 export interface DeliveryStatus {
   messageId: string
@@ -110,8 +110,8 @@ export const LIMITS = {
   spoolBytes: 500 * MiB,
   /** Received files this machine keeps, the oldest delivered deleted first. */
   receivedBytes: 500 * MiB,
-  /** How long a file waits for a machine that is away before it fails `FILE_EXPIRED`. */
-  fileExpiry: 7 * DAY,
+  /** How long a message waits before it fails: `EXPIRED`, a file's `FILE_EXPIRED`. */
+  expiry: 7 * DAY,
   /** How long a received file is kept. */
   receivedAge: 7 * DAY,
   /** How long a `.part` file no transfer owns is left before the sweep deletes it. */
@@ -119,6 +119,16 @@ export const LIMITS = {
   /** How often the sweep runs, besides at the service's start. */
   fileSweep: 60 * 60_000,
 } as const
+
+/** Why a message that waited LIMITS.expiry failed: "Not delivered in 7 days", and the first clause of why it waited
+ *  (up to its first ': '), as the person read it then. A clause of one bare token is left out: a refusal or hold the
+ *  mailbox keeps as the core gave it (`queue_full`, `permission_open`, `cancelled`), one with no reason (`waiting`), or
+ *  news's mark (`news`), which says what the message was, not why it waited. Every other reason a waiting message
+ *  carries, the mailbox's and the outbox's, is a phrase. */
+export function expiredReason(waited?: string): string {
+  const why = waited?.split(': ')[0]
+  return why && /\s/.test(why) ? `Not delivered in 7 days: ${why}` : 'Not delivered in 7 days'
+}
 
 /** One chunk of a file, on every path: every chunk but the last is this long. */
 export const CHUNK_BYTES = 64 * 1024

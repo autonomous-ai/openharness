@@ -118,7 +118,7 @@ export function fitsRequest(payload: Record<string, unknown>): boolean {
 }
 
 /** How many things happened per key within a window, for the limits (the spec's "Limits"): kept only while in the
- *  window, so a key that went quiet costs nothing. */
+ *  window, each key's times dropped at its next look, or with the key (`keepOnly`). */
 export class RateCounter {
   private readonly times = new Map<string, number[]>()
 
@@ -140,5 +140,11 @@ export class RateCounter {
     if (kept.length >= limit) return false
     this.times.set(key, [...kept, now])
     return true
+  }
+
+  /** Forgets every key not in `keys`: a key that went quiet is dropped only at its next look, and one never looked at
+   *  again would stay for good. */
+  keepOnly(keys: ReadonlySet<string>): void {
+    for (const key of this.times.keys()) if (!keys.has(key)) this.times.delete(key)
   }
 }

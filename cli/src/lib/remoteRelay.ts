@@ -39,6 +39,8 @@ import { VIEWER_UP_TYPES } from './viewerWire.js'
 import { isWrapped } from './e2ee/core.js'
 import { admitRelayedPairFrame, AGENT_BROWSER_DOWN_TYPES, AGENT_BROWSER_UP_TYPES, HARNESS_EVENT, isPairFrameType } from './e2ee/applicationFrames.js'
 import { declaredClientQuery } from './declaredClient.js'
+import { HourlyCounts } from './hourlyCounts.js'
+import { REPLY_COUNTS, ReplyRoutes, type ReplyCount } from './replyRoutes.js'
 
 const CONNECT_TIMEOUT_MS = 15_000
 const LINGER_MS = 30_000
@@ -153,21 +155,31 @@ interface AttachedClient {
 }
 
 /**
- * `entry.sink` / `entry.onClosed` as the fan-out over what is attached: a frame reaches every client,
- * a client whose socket refuses it is dropped, and a close is told to each. Null when nobody is
+ * `entry.sink` / `entry.onClosed` as the fan-out over what is attached: a reply reaches only the client
+ * whose request carried its id (`entry.replies`), any other frame every client, a client whose socket
+ * refuses a frame is dropped, and a close is told to each. Every frame from the machine comes through
+ * here, relayed or over P2P, and the viewer proxy's delayed deliveries too. Null when nobody is
  * attached — which is what the linger and the viewer proxy already key on.
  */
 function bindAttached(entry: Entry): void {
   const clients = entry.attached
   if (clients.size === 0) { entry.sink = null; entry.onClosed = null; return }
+  // Gone from the entry, so a reply to it later is dropped, never handed to the clients still here.
+  const refused = (client: AttachedClient): void => { clients.delete(client); entry.replies.left(client) }
   entry.sink = {
     sendFrame: (frame) => {
+      const type = typeof frame.type === 'string' ? frame.type : ''
       // Not delivered, and not a refusal either: nobody is dropped for a frame that never goes out.
-      if (typeof frame.type === 'string' && DAEMON_LOCAL_ONLY_TYPES.has(frame.type)) return true
+      if (DAEMON_LOCAL_ONLY_TYPES.has(type)) return true
+      // A reply is its asker's alone: an idle Desktop read every answer the messages service was sent on the entry
+      // its window shared, 5,755 a day (#5299).
+      const route = entry.replies.route(type, framePayload(frame).requestId)
+      // Its asker has gone, and no other client may read it: nobody is dropped for it either.
+      if (route.kind === 'drop') return true
       let delivered = false
-      for (const client of [...clients]) {
+      for (const client of route.kind === 'to' ? route.clients.filter((c) => clients.has(c)) : [...clients]) {
         if (client.sink.sendFrame(frame)) delivered = true
-        else clients.delete(client)
+        else refused(client)
       }
       return delivered
     },
@@ -175,7 +187,7 @@ function bindAttached(entry: Entry): void {
       let delivered = false
       for (const client of [...clients]) {
         if (client.sink.sendBinary(frame)) delivered = true
-        else clients.delete(client)
+        else refused(client)
       }
       return delivered
     },
@@ -190,10 +202,14 @@ interface Entry {
   /**
    * Every local client selected onto this machine right now. ONE upstream session per machine — the
    * desktop's, usually — but a second local client (`harness remote` creating a terminal there, an
-   * E2E script watching) must not take the desktop's place: `sink` fans out to all of them and
-   * `onClosed` tells each, and the entry lingers only once the last one has detached.
+   * E2E script watching) must not take the desktop's place: `sink` fans out to all of them, but a
+   * reply only to the one that asked, `onClosed` tells each, and the entry lingers only once the
+   * last one has detached.
    */
   attached: Set<AttachedClient>
+  /** Which attached client asked for each reply in flight. The entry's own: a reply to a session that was replaced
+   *  cannot arrive on the next, whose clients must not read it. */
+  replies: ReplyRoutes<AttachedClient>
   sink: LocalClientSink | null
   onClosed: ((code: number, reason: string) => void) | null
   lingerTimer: ReturnType<typeof setTimeout> | null
@@ -310,6 +326,9 @@ export interface RemoteRelayPoolOptions {
   /** Ask the machine list again unless it was read within `maxAgeMs`: a held select may be of a machine back since. It
    *  settles once the list read (and `listed()` was told), or failed. */
   recheckList?: (maxAgeMs: number) => Promise<void>
+  /** The relay's hourly reply counts: the background pools count in their window pool's, so the gateway writes one
+   *  line. Absent, the pool makes its own. */
+  replyCounts?: HourlyCounts<ReplyCount>
 }
 
 /** The machines the account's machine list last showed offline, when it was read, and when a held select last asked
@@ -340,6 +359,7 @@ export class RemoteRelayPool {
   private readonly now: () => number
   private readonly listedOffline: ListedOffline
   private readonly recheckList: ((maxAgeMs: number) => Promise<void>) | null
+  private readonly replyCounts: HourlyCounts<ReplyCount>
   /** Warm background pools per machine, each holding one lingering session nobody is attached to —
    *  see acquireIsolated(). A pool is either here (idle) or in a client's hands, never both. */
   private readonly idleIsolated = new Map<string, RemoteRelayPool[]>()
@@ -366,6 +386,7 @@ export class RemoteRelayPool {
     this.now = opts.now ?? Date.now
     this.listedOffline = opts.listedOffline ?? { ids: new Set(), at: 0, asked: 0 }
     this.recheckList = opts.recheckList ?? null
+    this.replyCounts = opts.replyCounts ?? new HourlyCounts('[relay] replies hour', REPLY_COUNTS, this.now)
   }
 
   /** The account's machine list was read: these of its machines are offline. null: the list is not the backend's
@@ -442,7 +463,7 @@ export class RemoteRelayPool {
     const pool = shelf.pop() ?? new RemoteRelayPool(this.auth, this.backendWsBase, this.selfIdentity, this.peers,
       { p2p: false, lingerMs: ISOLATED_LINGER_MS, dialCooldownMs: ISOLATED_DIAL_COOLDOWN_MS, dialFailures: this.lastDialFailure,
         ...(this.expectsTrust ? { expectsTrust: this.expectsTrust } : {}), denials: this.denials, refusals: this.refusals, now: this.now,
-        listedOffline: this.listedOffline, ...(this.recheckList ? { recheckList: this.recheckList } : {}) })
+        listedOffline: this.listedOffline, ...(this.recheckList ? { recheckList: this.recheckList } : {}), replyCounts: this.replyCounts })
     const session = await pool.acquire(machineId, autonomousEnv, selectFrame, {
       ...sink,
       sendFrame: frame => sink.sendFrame(frame.type === 'connected'
@@ -660,6 +681,7 @@ export class RemoteRelayPool {
       upgradeDone: false,
       browserStreams: new Map(),
       browserOpens: new Map(),
+      replies: new ReplyRoutes(this.replyCounts, this.now),
     }
     entry.viewers = new RemoteViewerProxy({
       supported: () => crypto.viewerForwardingVersion === 1,
@@ -939,6 +961,10 @@ export class RemoteRelayPool {
     let detached = false
     return {
       send: async (frame) => {
+        // Before a browser frame takes its own path: every request's reply is its sender's alone. The pool's own sends
+        // (no client: a migration's terminal_resync) have nobody waiting.
+        const requestId = framePayload(frame).requestId
+        if (client && typeof frame.type === 'string' && typeof requestId === 'string') entry.replies.record(client, frame.type, requestId)
         if (typeof frame.type === 'string' && AGENT_BROWSER_DOWN_TYPES.has(frame.type)) return this.sendBrowserFrame(machineId, entry, frame)
         if (frame.type === 'terminal_open') {
           frame = { ...frame, payload: { ...framePayload(frame), viewId } }
@@ -996,7 +1022,7 @@ export class RemoteRelayPool {
         detached = true
         // This client only; the upstream stays for whoever else is on it, and lingers a while for
         // the next select once nobody is.
-        if (client) entry.attached.delete(client)
+        if (client) { entry.attached.delete(client); entry.replies.left(client) }
         bindAttached(entry)
         if (entry.attached.size > 0) return
         if (this.entries.get(machineId) !== entry) return

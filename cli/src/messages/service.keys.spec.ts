@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Asker } from '../core/api.js'
 import { TabSessions } from '../gateway/tabKey.js'
 import { b64e, newIdentity } from '../lib/e2ee/core.js'
@@ -179,6 +179,8 @@ function setup(over: Setup = {}) {
   })
   const service = startAgentMessages(core, { stateDir, inboxRoot: join(root, `inbox-${machineId}`), rpc, pressKeys, now: () => clock,
     watchSetting: () => () => {}, project: async () => null, tasks: async () => { throw new MessageError('GH_MISSING', 'No gh runs in a test.') } })
+  // No service outlives its test: one left running pushes, hears and asks during the tests after it.
+  onTestFinished(() => service.stop())
   const ask = (payload: Record<string, unknown>, asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
   const history = async (tabId = 'app') => (await ask({ action: 'history', tabId })).messages as Array<Record<string, unknown>>
   const frames = () => windows.filter((f) => f.type === 'messages_changed').map((f) => f.payload)

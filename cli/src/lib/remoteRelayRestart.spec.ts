@@ -121,6 +121,22 @@ describe('remote daemon restart recovery', () => {
     session.detach()
   })
 
+  // The viewer proxy holds an agents_list_result to rewrite its viewers, and hands it on later through the entry's
+  // sink: that reply still reaches only the client that asked (#5299).
+  it('the viewer proxy\'s delayed agents_list_result reaches only the client that asked', async () => {
+    const f = await fixture()
+    const mine: Frame[] = []
+    const other: Frame[] = []
+    const inbox = (frames: Frame[]): LocalClientSink => ({ sendFrame: frame => { frames.push(frame as Frame); return true }, sendBinary: () => true })
+    const asker = await f.pool.acquire(machineId, 'prod', f.select, inbox(mine), () => {})
+    const watcher = await f.pool.acquire(machineId, 'prod', f.select, inbox(other), () => {})
+    await asker.send({ type: 'agents_list', payload: { requestId: 'mine' } })
+    await vi.waitFor(() => expect(mine.some(frame => frame.type === 'agents_list_result' && frame.payload?.requestId === 'mine')).toBe(true))
+    // One fan-out hands a frame to every client it goes to at once: the other's inbox is final here.
+    expect(other.filter(frame => frame.type === 'agents_list_result')).toEqual([])
+    asker.detach(); watcher.detach()
+  })
+
   it('an obsolete view detaching cannot evict the replacement connection later', async () => {
     const f = await fixture({ lingerMs: 10 })
     const sink = { sendFrame: () => true, sendBinary: () => true }

@@ -2,17 +2,19 @@ import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { FILE_IN_FLIGHT, FILE_REASONS } from './files.js'
-import { deliveryKey, MAX_BACKOFF_MS } from './mailbox.js'
+import { deliveryKey, MAX_BACKOFF_MS, PUMP_MS } from './mailbox.js'
 import { CHUNK_BYTES, type DeliveryStatus, LIMITS, type Message, MessageError } from './model.js'
 import { type MessagesLine, NotSentError, RefusedError, type Rpc, type RpcTarget } from './rpc.js'
-import { type AgentMessages, REMOTE_STATUS_MS, startAgentMessages, TICK_MS } from './service.js'
+import { type AgentMessages, startAgentMessages, TICK_MS } from './service.js'
+import { REMOTE_STATUS_MS } from './statusAsks.js'
 import { MessageStore } from './store.js'
+import { PUSH_BATCH_MS } from './statusPush.js'
 
 /* `harness send --file` on the sender's machine (docs/plans/2026-12-09-send-file-design.md, Task 8 of its plan): the CLI
  * streams the file to the service (`file_begin`, `file_chunk`, then `send` naming the transfer), which spools it,
@@ -117,6 +119,8 @@ function setup(remote: Array<{ machineId: string; agentId: string }> = [{ machin
   const openLine = async (target: RpcTarget): Promise<MessagesLine> => ({ request: (payload, timeoutMs) => rpc(target, payload, timeoutMs), close: () => {} })
   const service = startAgentMessages(core, { inboxRoot: join(dataDir ?? root, 'inbox-root'), rpc, openLine, now: () => Date.now(),
     ...(dataDir ? {} : { stateDir, receivedRoot: receivedDir }) })
+  // No service outlives its test: one left running pushes, hears and asks during the tests after it.
+  onTestFinished(() => service.stop())
   const ask: Ask = async (payload, asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
   return {
     service, delivered, rpcCalls, stateDir, receivedDir, ...cli(ask),
@@ -718,7 +722,11 @@ describe('a file pushed to another machine of this account', () => {
   type Call = (payload?: Record<string, unknown>) => Promise<Record<string, unknown>>
   interface Machine extends Cli {
     service: AgentMessages
+    /** Its live harnesses, as its core lists them: a test stops one by taking it out. */
+    agents: RegisteredSession[]
     delivered: Array<[string, string, string]>
+    /** The core's word on a typed attempt (core.turns.onDelivery). */
+    deliveryEvent(event: TurnDelivery): void
     stateDir: string
     receivedDir: string
     outgoing(): string[]
@@ -797,17 +805,19 @@ describe('a file pushed to another machine of this account', () => {
       mkdirSync(dir)
       setAgentSettingsForTest(dir, { agentMessages: true })
       const delivered: Array<[string, string, string]> = []
+      const heard = new Set<(event: TurnDelivery) => void>()
       const core = fakeCore({
         dataDir: dir,
         daemon: { machineId: () => machineId, port: 18473 },
         agents: { live: () => agents, displayName: (s) => (s as unknown as { title: string }).title, terminalAvailable: () => true },
-        turns: { deliver: (agentId, text, id) => { delivered.push([agentId, text, id]) }, onDelivery: () => () => {} },
+        turns: { deliver: (agentId, text, id) => { delivered.push([agentId, text, id]) }, onDelivery: (l) => { heard.add(l); return () => heard.delete(l) } },
         account: { backend: vi.fn(async () => ({ status: 200, body: { success: true, data: directory } })) },
       })
       const stateDir = join(dir, 'state'), receivedDir = join(dir, 'received')
       const m: Machine = {
         ...cli(async (payload, asker = OWNER_LOCAL) => m.service.requests.agent_messages!(payload, asker)),
-        service: null as unknown as AgentMessages, delivered, stateDir, receivedDir,
+        service: null as unknown as AgentMessages, agents, delivered, stateDir, receivedDir,
+        deliveryEvent: (event) => { for (const l of heard) l(event) },
         outgoing: () => spooled(stateDir),
         restart: () => {
           m.service?.stop()
@@ -1197,7 +1207,7 @@ describe('a file pushed to another machine of this account', () => {
     expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'queued', reason: 'that machine is away: it is handed over once it is back' })
     expect(fileOutbox(p)).toEqual([expect.objectContaining({ messageId: reply.id, tries: 1 })])
     expect(p.m1.outgoing()).toEqual([reply.id])
-    vi.setSystemTime(Date.now() + LIMITS.fileExpiry)
+    vi.setSystemTime(Date.now() + LIMITS.expiry)
     await vi.advanceTimersByTimeAsync(TICK_MS)
     expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'failed', code: 'FILE_EXPIRED', reason: FILE_REASONS.FILE_EXPIRED })
     expect(p.m1.outgoing()).toEqual([])
@@ -1338,7 +1348,7 @@ describe('a file pushed to another machine of this account', () => {
     it('fails the file once 7 days old, sending nothing more', async () => {
       const p = pair()
       const id = await downgraded(p, randomBytes(MiB))
-      vi.setSystemTime(Date.now() + LIMITS.fileExpiry)
+      vi.setSystemTime(Date.now() + LIMITS.expiry)
       p.m1.restart().start()
       await vi.advanceTimersByTimeAsync(TICK_MS)
       expect(await phoneStatus(p, id)).toMatchObject({ state: 'failed', code: 'FILE_EXPIRED', reason: FILE_REASONS.FILE_EXPIRED })
@@ -1373,5 +1383,64 @@ describe('a file pushed to another machine of this account', () => {
     expect(handedLines()).toHaveLength(1)
     const secrets = ['roadmap-q3', content.subarray(0, 16).toString(), String(reply.id), 'm1', 'm2']
     expect(logged.filter((line) => secrets.some((secret) => line.includes(secret)))).toEqual([])
+  })
+
+  /* A text message (#5299): what becomes of it on m2 comes back to m1 by m2's push, never by m1's ask. */
+  const asked = (p: Pair, action: string): Relayed[] => p.requests.filter((r) => r.payload.action === action)
+
+  it('a status reaches the sender with no ask: the receiver pushes it', async () => {
+    const p = pair()
+    p.m1.service.start()
+    const sent = await p.m1.ask({ action: 'send', pane: '%1', to: 'phone', text: 'the build is green' })
+    await settle()
+    expect(sent.recipients).toEqual([{ name: 'phone-phon', state: 'queued' }])
+    expect(asked(p, 'deliver')).toEqual([expect.objectContaining({ answer: expect.objectContaining({ statuses: [expect.objectContaining({ state: 'queued' })] }) })])
+    // phone is working: its typed attempt goes back to the hook, and phone reads its messages itself (`harness send` alone).
+    p.m2.deliveryEvent({ deliveryId: p.m2.delivered[0][2], sessionId: 'phone', state: 'rejected', reason: 'team_waiting_idle' })
+    await p.m2.ask({ action: 'send', pane: '%1' })
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(await phoneStatus(p, sent.id)).toMatchObject({ state: 'delivered', via: 'read' })
+    expect(asked(p, 'status')).toEqual([])
+    // One push, to the machine that sent it, with its last status alone.
+    expect(asked(p, 'status_changed')).toEqual([expect.objectContaining({ by: p.m2.service, to: 'm1', answer: { ok: true } })])
+    expect(asked(p, 'status_changed')[0].payload.statuses).toEqual([{ messageId: sent.id, machineId: 'm2', agentId: 'phone', state: 'delivered', via: 'read', at: expect.any(Number) }])
+  })
+
+  it('a file hand-over\'s answer a newer push overtook keeps the push\'s words', async () => {
+    const p = pair()
+    // m2 takes the message; then a dialog opens in phone's pane, and m2's push of it lands before the hand-over's
+    // answer.
+    p.around = async (payload, call) => {
+      const answer = await call()
+      if (payload.action === 'deliver') {
+        const statuses = [{ messageId: (payload.message as Message).id, agentId: 'phone', state: 'queued', reason: 'a dialog is open in its pane' }]
+        await p.m1.service.requests.agent_messages!({ action: 'status_changed', statuses }, relayed('m2'))
+      }
+      return answer
+    }
+    const reply = await sendFile(p.m1, '%1', 'phone', randomBytes(MiB))
+    await settle()
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'queued', reason: 'a dialog is open in its pane' })
+  })
+
+  it('pushes a delivery the mailbox ends at 7 days, EXPIRED, with why it waited', async () => {
+    const p = pair()
+    // phone's harness stops as its message reaches m2: it waits there, saying why.
+    p.around = (payload, call) => {
+      if (payload.action === 'deliver') p.m2.agents.length = 0
+      return call()
+    }
+    const sent = await p.m1.ask({ action: 'send', pane: '%1', to: 'phone', text: 'the build is green' })
+    await settle()
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(await phoneStatus(p, sent.id)).toMatchObject({ state: 'queued', reason: 'its harness is stopped' })
+    // m2's mailbox looks every PUMP_MS from its start.
+    p.m2.service.start()
+    vi.setSystemTime(Date.now() + LIMITS.expiry)
+    await vi.advanceTimersByTimeAsync(PUMP_MS)
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(await phoneStatus(p, sent.id)).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: its harness is stopped' })
+    expect(asked(p, 'status')).toEqual([])
   })
 })

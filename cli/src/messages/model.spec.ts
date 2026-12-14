@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { accountList, chunkCount, chunkLength, fileSizeText, header, LIST_MAX, moreLine, note, parseMessage, rendered, RULES, type Teammate } from './model.js'
+import { FYI_REASON, HOOKLESS_REASON } from './mailbox.js'
+import { accountList, chunkCount, chunkLength, expiredReason, fileSizeText, header, LIST_MAX, moreLine, note, parseMessage, rendered, RULES, type Teammate } from './model.js'
 
 /* The note an agent reads (docs/design/2026-10-10-agent-messages.md, "The agent's side"), and the section a tab shared
  * with other accounts adds (docs/superpowers/specs/2026-10-15-agent-messages-across-accounts-design.md, "The tab's note"). */
@@ -233,5 +234,24 @@ describe('a file header', () => {
     expect([chunkCount(0), chunkCount(65536), chunkCount(65537)]).toEqual([0, 1, 2])
     expect(chunkLength(65537, 0)).toBe(65536)
     expect(chunkLength(65537, 1)).toBe(1)
+  })
+})
+
+/* A message that waited 7 days fails `EXPIRED` (docs/plans/2026-12-14-messages-status-push-design.md, section 4): its
+ * reason says why it waited, as the person read it then. */
+describe('an expired message', () => {
+  it('says why a message waited when it expired', () => {
+    expect(expiredReason('its harness is stopped')).toBe('Not delivered in 7 days: its harness is stopped')
+    expect(expiredReason('that machine is away: it is handed over once it is back')).toBe('Not delivered in 7 days: that machine is away')
+    expect(expiredReason(undefined)).toBe('Not delivered in 7 days')
+    expect(expiredReason('')).toBe('Not delivered in 7 days')
+  })
+
+  it('says why only in words a person reads: never a code the core gave, nor news\'s mark', () => {
+    // A refusal the mailbox keeps as the core gave it, a hold, a refusal with no reason, and news, which waits for its
+    // reader by design.
+    for (const waited of ['queue_full', 'permission_open', 'cancelled', 'waiting', FYI_REASON]) expect(expiredReason(waited)).toBe('Not delivered in 7 days')
+    expect(expiredReason('terminal control lease is unavailable or changed')).toBe('Not delivered in 7 days: terminal control lease is unavailable or changed')
+    expect(expiredReason(HOOKLESS_REASON)).toBe('Not delivered in 7 days: working, and no tool call has taken it')
   })
 })
