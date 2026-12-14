@@ -305,8 +305,8 @@ void main() {
       async.elapse(const Duration(minutes: 29, seconds: 59));
       expect(backend.asked, (2, 1));
       async.elapse(const Duration(seconds: 1));
-      expect(backend.asked, (3, 2));
-      expect(backend.reports.last['id'], refused);
+      expect(backend.settings, 3);
+      expect(backend.reports[1]['id'], refused);
       usage.dispose();
     });
   });

@@ -1060,27 +1060,55 @@ class ProductMeasurement extends ChangeNotifier {
 
   /// What a batch would send: a report not yet answered, or a counter the
   /// proxy forwards. A name newer than it waits for a report that goes anyway.
-  bool get _waiting =>
-      _pending.isNotEmpty ||
-      _days.values.any((counters) => counters.keys.any(_ready));
+  bool get _waiting => const ['setup', 'ui'].any(_waitingIn);
+
+  bool _waitingIn(String channel) =>
+      _pending.containsKey(channel) ||
+      _days.entries.any(
+        (day) => day.key.startsWith('$channel:') && day.value.keys.any(_ready),
+      );
+
+  /// A counter the proxy forwards at or past [earlyFlushCount].
+  bool _full(String channel) => _days.entries.any(
+    (day) =>
+        day.key.startsWith('$channel:') &&
+        day.value.entries.any(
+          (counter) => counter.value >= earlyFlushCount && _ready(counter.key),
+        ),
+  );
 
   /// No timed settings read: a batch is armed only while counters wait. A
   /// failed settings read backs off, and is retried also with nothing waiting
   /// while no read has answered since sign-in: a blip then would otherwise
-  /// stop counting for the whole session.
+  /// stop counting for the whole session. A hold moves the batch: one while
+  /// every waiting channel is held would read settings and send nothing, and
+  /// a counter that passed [earlyFlushCount] meanwhile goes as its hold ends.
   void _schedule() {
-    if (!automatic || _disposed || _timer != null || _flushing != null) {
+    if (!automatic || _disposed || _flushing != null) return;
+    final held = _heldUntil.keys.where(_held).toList();
+    if (_timer != null && held.isEmpty) return;
+    final waiting = const ['setup', 'ui'].where(_waitingIn).toList();
+    final retry =
+        _settingsFailures > 0 && (waiting.isNotEmpty || !_settingsAnswered);
+    if (retry) {
+      final retries = settingsRetryDelays.length;
+      _arm(settingsRetryDelays[min(_settingsFailures, retries) - 1]);
       return;
     }
-    final waiting = _waiting;
-    final retry = _settingsFailures > 0 && (waiting || !_settingsAnswered);
-    if (!retry && !waiting) return;
-    final retries = settingsRetryDelays.length;
-    _arm(
-      retry
-          ? settingsRetryDelays[min(_settingsFailures, retries) - 1]
-          : batchDelay,
-    );
+    if (waiting.isEmpty) return;
+    final now = _now();
+    Duration holdLeft(String channel) => _heldUntil[channel]!.difference(now);
+    var delay = batchDelay;
+    if (waiting.every(held.contains)) {
+      final last = waiting.map(holdLeft).reduce((a, b) => a > b ? a : b);
+      if (last > delay) delay = last;
+    }
+    for (final channel in held) {
+      if (holdLeft(channel) < delay && _full(channel)) {
+        delay = holdLeft(channel);
+      }
+    }
+    _arm(delay);
   }
 
   /// One batch; one already open is joined. The next is timed from its end.
