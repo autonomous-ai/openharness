@@ -35,11 +35,12 @@ import { launchContract } from '../engines/launches.js'
 import { engineInstallPaths, engineInstallRecipe } from './engineInstall.js'
 import { launchHomeOf, launchPersonalHome } from './engineHomes.js'
 import { projectsRoot } from './projectFolder.js'
-import { lineOf, type KnownLines } from './knownLine.js'
-import { errorKind } from './log.js'
+import { windowsLaunchCandidates } from './binaryOnPath.js'
+import { KnownLine, lineOf, shownLine, type KnownLines } from './knownLine.js'
 import { awakeTimeout, type AwakeTimeout } from './sleepAware.js'
 import { spawnTied } from './tied.js'
 import { windowsEngineArgv } from './windows/launch.js'
+import { notStoreAppAlias } from './windows/storeAppAlias.js'
 import { endProcessTree, processTreeKillDeps } from './windows/treeKill.js'
 import { accountHome } from './accountHome.js'
 
@@ -132,10 +133,16 @@ function codexLogin(page: string, ports: readonly number[]): boolean {
 
 /** [engine]'s executable here: where Harness installs it first (lib/engineInstall.ts), else the PATH's. On Windows each
  *  path is looked for as a launch looks for it (kit/launchExecutable.ts): its `.exe`, or npm's `.cmd` shim, never the sh
- *  script npm writes beside the shim, which nothing on Windows runs (#5390). */
+ *  script npm writes beside the shim, which nothing on Windows runs; and past a Store app's alias, which is no engine
+ *  (lib/windows/storeAppAlias.ts). There an engine found nowhere is not installed: never its bare name, which `spawn`
+ *  looks for in the working folder before the PATH (docs/windows-rules.md; #5390). */
 export function engineExecutable(engine: SignInEngine, exists: (path: string) => boolean = executable): string {
   const recipe = engineInstallRecipe(engine)
-  return (recipe ? engineInstallPaths(recipe, accountHome()).flatMap(windowsPrograms) : []).find(exists) ?? engine
+  const installed = recipe ? engineInstallPaths(recipe, accountHome()).flatMap(windowsPrograms) : []
+  if (process.platform !== 'win32') return installed.find(exists) ?? engine
+  const found = [...installed, ...windowsLaunchCandidates(engine)].find((path) => exists(path) && notStoreAppAlias(path))
+  if (!found) throw new KnownLine(ENGINE_SIGN_IN_LINES, `${engine}NotInstalled`)
+  return found
 }
 
 function executable(path: string): boolean {
@@ -167,17 +174,20 @@ function endLogin(child: ChildProcess): void {
 
 /** Who the person signs in to, for what is said to them. */
 const ACCOUNT: Record<SignInEngine, string> = { claude: 'Claude', codex: 'ChatGPT' }
-const NAME: Record<SignInEngine, string> = { claude: 'Claude Code', codex: 'Codex' }
 
-/** The engine sign-in's area: a refused page, a login that ended unsigned, and one that could not start, by its engine.
- *  Never the login's own output, which mixes in other programs' words (#5366), nor an error's (#5390). */
-const ENGINE_SIGN_IN_LINES: KnownLines<`${SignInEngine}PageRefused` | `${SignInEngine}NotStarted` | SignInEngine> = {
+/** The engine sign-in's area: a refused page, a login that ended unsigned, one that could not start, and an engine not
+ *  here, by its engine. Never the login's own output, which mixes in other programs' words (#5366), nor an error's
+ *  (#5390). */
+type EngineSignInLine = `${SignInEngine}${'PageRefused' | 'NotStarted' | 'NotInstalled'}` | SignInEngine
+const ENGINE_SIGN_IN_LINES: KnownLines<EngineSignInLine> = {
   claudePageRefused: 'That sign-in page isn\'t Claude\'s. Try again.',
   codexPageRefused: 'That sign-in page isn\'t Codex\'s. Try again.',
   claude: 'Claude did not take it. Try again.',
   codex: 'Codex did not take it. Try again.',
   claudeNotStarted: 'Harness can\'t start Claude Code on this computer.',
   codexNotStarted: 'Harness can\'t start Codex on this computer.',
+  claudeNotInstalled: 'Claude Code isn\'t installed on this computer.',
+  codexNotInstalled: 'Codex isn\'t installed on this computer.',
 }
 
 interface Job {
@@ -256,10 +266,12 @@ export class EngineSignIns {
       }
       if (!this.replace()) return BUSY
       try { job = this.job = this.begin(input.operationId, engine) } catch (error) {
-        // A login Windows cannot start as asked (lib/windows/launch.ts), or a batch file `spawn` refuses at once (EINVAL):
-        // a fixed line, as the error's words name the program in the person's profile; the log names its kind (#5390).
-        this.log(`[engine-sign-in] ${engine} · not started · ${errorKind(error)}`)
-        return { error: 'ENGINE_LAUNCH_REFUSED', detail: lineOf(ENGINE_SIGN_IN_LINES, `${engine}NotStarted`) }
+        // An engine found nowhere on Windows, its own line ([engineExecutable]); else a login Windows cannot start as
+        // asked (lib/windows/launch.ts), or a batch file `spawn` refuses at once (EINVAL): a fixed line, as the error's
+        // words name the program in the person's profile. The log names its kind (#5390).
+        const { line, kind } = shownLine(error, lineOf(ENGINE_SIGN_IN_LINES, `${engine}NotStarted`))
+        this.log(`[engine-sign-in] ${engine} · not started · ${kind}`)
+        return { error: error instanceof KnownLine ? 'ENGINE_UNAVAILABLE' : 'ENGINE_LAUNCH_REFUSED', detail: line }
       }
     }
     this.look(job)
@@ -386,7 +398,7 @@ export class EngineSignIns {
     child.stdin?.on('error', () => { /* it exited before reading the code */ })
     child.on('error', () => {
       ended()
-      job.result = { error: 'ENGINE_UNAVAILABLE', detail: `${NAME[engine]} is not installed on this computer.` }
+      job.result = { error: 'ENGINE_UNAVAILABLE', detail: lineOf(ENGINE_SIGN_IN_LINES, `${engine}NotInstalled`) }
     })
     child.on('close', (status) => {
       ended()
