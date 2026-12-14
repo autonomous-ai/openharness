@@ -30,7 +30,9 @@ remind_ms = int(re.search(r'^const REMIND_MS = ([\d_]+)$', devices_ts, re.M)[1].
 # The daemon's lines for a Reply that a screen in its agent's pane held (cli/src/cable/paneDelivery.ts `HELD_LINES`): the
 # Needs page draws each whole, as it does its own (#5324).
 pane_delivery = (here / '../../../../cli/src/cable/paneDelivery.ts').read_text()
-held_lines = re.findall(r"^  \w+: '([^'\\]+)',$", pane_delivery.split('export const HELD_LINES = {', 1)[1].split('} as const', 1)[0], re.M)
+# Pasted into the C below as string literals: plain printable ASCII with no quote, backslash or line break, or the run
+# stops here rather than compile what a line could make of the code around it.
+held_lines = re.findall(r"^  \w+: '([ !#-&(-\[\]-~]+)',$", pane_delivery.split('export const HELD_LINES = {', 1)[1].split('} as const', 1)[0], re.M)
 assert len(held_lines) == 4, held_lines
 assert remind_ms < int(re.search(r'^#define BUSY_FUSE_MS (\d+)u$', source, re.M)[1]), remind_ms
 
