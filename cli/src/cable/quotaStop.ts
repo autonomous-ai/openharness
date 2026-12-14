@@ -13,8 +13,9 @@ import { localOffsetMin } from './dialClock.js'
  * `__fixtures__/quotaStops.ts`.
  */
 
-/** session and weekly are Claude Code's plan windows; usage Codex's plain limit; model one model's own limit. */
-export type QuotaKind = 'session' | 'weekly' | 'model' | 'usage' | 'credits' | 'spend' | 'monthly' | 'team'
+/** session and weekly are Claude Code's plan windows; usage Codex's plain limit; model one model's own limit; spend
+ *  Codex's spend cap; monthly a Claude spend limit that says "monthly", spend-limit one that names no month. */
+export type QuotaKind = 'session' | 'weekly' | 'model' | 'usage' | 'credits' | 'spend' | 'monthly' | 'spend-limit' | 'team'
 /** `limit` is the model's name, on `model` alone; `resets` an epoch in ms, never text. */
 export interface QuotaStop { kind: QuotaKind; limit?: string; resets?: number }
 /** What the hook sends the devices' listener: the stop alone, never the agent's text. */
@@ -43,8 +44,10 @@ const CODEX_TRY_AT = /\btry again at ([^.]*?\d{1,2}:\d{2} ?[AP]M)/i
 const CODEX_CREDITS = /^Your workspace is out of credits\./
 const CODEX_SPEND = /^You hit your spend cap\b/
 const CLAUDE_TEAM = new RegExp(`^You${AP}ve hit your team${AP}s shared budget\\b`)
-// A member's own spend limit is monthly unless it names another period; usage-based billing says `usage limit`.
-const CLAUDE_MONTHLY = new RegExp(`^You${AP}ve hit your (?:(?:org|channel)${AP}s monthly|monthly|individual) (?:spend|usage) limit\\b`)
+// Usage-based billing says `usage limit` where a plan says `spend limit`. The dial says "monthly" only when the text
+// does, so an org's, a channel's or a member's limit that names no month is a spend limit.
+const CLAUDE_MONTHLY = new RegExp(`^You${AP}ve hit your (?:(?:org|channel)${AP}s |individual )?monthly (?:spend|usage) limit\\b`)
+const CLAUDE_SPEND_LIMIT = new RegExp(`^You${AP}ve hit your (?:(?:org|channel)${AP}s|individual) (?:spend|usage) limit\\b`)
 const CLAUDE_HIT = new RegExp(`^You${AP}ve hit your (?:([^·\\n]{1,40}?) )?limit(?=\\s*·|\\.|$)`)
 const CLAUDE_MODEL = new RegExp(`^(${FAMILY}) limit reached(?=\\s*·|\\.|$)`)
 const CLAUDE_CREDITS = new RegExp(`^(?:You${AP}re out of usage credits\\b|(?:Claude stopped here because )?${FAMILY} (?:now )?requires usage credits\\b|${FAMILY} now uses usage credits · the prompt to confirm went unanswered\\b)`)
@@ -76,6 +79,8 @@ function claudeStop(said: string): { stop: QuotaStop; length: number } | null {
   if (team) return { stop: { kind: 'team' }, length: team[0].length }
   const monthly = CLAUDE_MONTHLY.exec(said)
   if (monthly) return { stop: { kind: 'monthly' }, length: monthly[0].length }
+  const spendLimit = CLAUDE_SPEND_LIMIT.exec(said)
+  if (spendLimit) return { stop: { kind: 'spend-limit' }, length: spendLimit[0].length }
   const model = CLAUDE_MODEL.exec(said)
   if (model) return { stop: { kind: 'model', limit: model[1] }, length: model[0].length }
   const hit = CLAUDE_HIT.exec(said)
@@ -196,6 +201,7 @@ const LINES: Record<Exclude<QuotaKind, 'model'>, string> = {
   credits: 'Out of credits',
   spend: 'Spend cap reached',
   monthly: 'Monthly limit reached',
+  'spend-limit': 'Spend limit reached',
   team: 'Team budget reached',
 }
 
@@ -219,7 +225,7 @@ function resetWhen(resets: number, now: number, clock: { h24: boolean; offsetMin
   return `${MONTHS[local.getUTCMonth()]} ${local.getUTCDate()} ${time}`
 }
 
-const KINDS: ReadonlySet<string> = new Set<QuotaKind>(['session', 'weekly', 'model', 'usage', 'credits', 'spend', 'monthly', 'team'])
+const KINDS: ReadonlySet<string> = new Set<QuotaKind>(['session', 'weekly', 'model', 'usage', 'credits', 'spend', 'monthly', 'spend-limit', 'team'])
 
 /** The listener's check: kind known; limit only on 'model' and matching QUOTA_LIMIT; resets a safe integer; no other key. */
 export function isQuotaStop(value: unknown): value is QuotaStop {
