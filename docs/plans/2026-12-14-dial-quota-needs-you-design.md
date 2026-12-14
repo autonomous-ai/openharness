@@ -49,20 +49,24 @@ Pure, no daemon state, no import but `cable/dialClock.ts`. `quotaStop(text, now,
 - **Anchored:** the trimmed text must *start* with the quota sentence and be at most 400 characters. An agent's answer
   that quotes the sentence mid-text is not a stop. Both apostrophes (`'` and `’`) are read: Codex writes `You’ve`
   (codex-rs `protocol/src/error.rs`), which today's core rule (`you'?ve`) never matched.
-- **Kinds:** `session` (`session`, `5-hour`), `weekly`, `model` (any other `You've hit your <name> limit`, and Codex's
-  `usage limit for <name>`), `credits` (`You're out of usage credits`), `usage` (Codex's plain usage limit). `limit` is
-  the model's name, kept only if it matches `^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$`; otherwise the stop is `usage`.
+- **Kinds:** `session` (`session`, `5-hour`), `weekly`, `model` (Claude's `You've hit your <family> limit` and
+  `<family> limit reached`, for a model family alone, and Codex's `usage limit for <name>`), `credits` (`You're out of
+  usage credits`, `<family> requires usage credits`, Codex's workspace credits), `usage` (Codex's plain usage limit,
+  Claude's `You've hit your limit`), `spend` (Codex's spend cap), `monthly` (a spend limit that says monthly),
+  `spend-limit` (one that names no month), `team` (the team's shared budget). Any other Claude name is no stop. A Codex
+  `limit` is kept only if it matches `^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$`; otherwise the stop is `usage`.
 - **Resets** is an epoch in ms, never text. Parsing (the texts carry no year but Codex's):
   - Claude `resets 3:45pm`, `3pm`, `Mon 12:00am`, `Dec 17 at 3:50pm`, each with an optional `(Area/City)` or `(UTC)`:
     in that zone (Intl), else in the computer's zone. A time alone is its next occurrence (today if not more than a
-    minute past), a weekday its next such day, a month and day this year.
+    minute past), a weekday its next such day, a month and day this year, or next year once this year's has passed.
   - Codex `Try again at 1:36 PM.` (Codex prints a time alone for today) and `try again at Dec 4th, 2026 11:31 AM.`,
     in the computer's zone, as Codex formats in its own local zone. `try again later` has none.
   - An unknown zone, a time more than a minute in the past or more than 31 days ahead: no `resets`.
 - **The line:** `Usage limit reached` for session, weekly and usage; `<limit> limit reached` for model; `Out of
-  credits` for credits (never a reset). With `resets`: ` · Resets <when>`. `<when>` is the time alone within 24 h,
-  weekday and time within 7 days (`Mon 00:00`), else month, day and time (`Dec 21 00:00`); `15:40` or `3:40 PM` by the
-  hour cycle. English, as every dial line.
+  credits` for credits (never a reset); `Spend cap reached`, `Monthly limit reached`, `Spend limit reached` and `Team
+  budget reached` for spend, monthly, spend-limit and team. With `resets`: ` · Resets <when>`. `<when>` is the time
+  alone within 24 h, weekday and time within 7 days (`Mon 00:00`), else month, day and time (`Dec 21 00:00`); `15:40`
+  or `3:40 PM` by the hour cycle. English, as every dial line.
 - **No:** `Usage limit reached · wrapping up`, `You've used 85% of your session limit`, `API Error: Rate limit reached`
   (a bare `rate_limit` StopFailure), `Selected model is at capacity…`: none starts with a quota sentence.
 
@@ -87,15 +91,17 @@ openai/codex#12299. No real account's quota.
   minute per agent, 20 an hour per computer, shared with notices), and only with a dial attached. Past them it is shown
   quiet. Several agents: one row and one ring each; no grouping.
 - **Clears:** a pane's `turn_started` card, the agent's deletion, an outside agent's observed `turn-start` or
-  `session-end` (`caller` in `port.observed`), ✕ on a dial (`needs.ignore(id, 'pane')`), and a Reply that reached.
+  `session-end` (`caller` in `port.observed`) or its leaving every list (a crash ends no session), ✕ on a dial
+  (`needs.ignore(id, 'pane')`), and a Reply that reached.
 
 ### D3. Codex: the core's error card, read in the devices; the core rule removed
 
 The Codex rule (`CODEX_USAGE_LIMIT`, `TRY_AGAIN_AT`) and its spec case leave `core/cardText.ts`; the core sends Codex's
 text with links and trace ids dropped, as for any engine. In `toCable`, an `error` card of this computer's agent (not a
-sub-agent's, not `cloud_`) is read by `quotaStop`: on a stop the agent gets its row, and the card's text for the dial
-becomes `quotaLine`, so the dial's failed-turn card does not regress. The Wi-Fi device gets the core's text: the PR
-shows its card before and after (today the real `’` text already reaches it unrewritten).
+sub-agent's, not `cloud_`) is read by `quotaStop`: on a stop the agent gets its row, and that row is the turn's one
+entry on the cable dials (the leader's answer to the plan's question 1): the turn ends with `turn.done` alone, no
+failed-turn card, silent or not, and no failure kept for the round dial's drawer. The Wi-Fi device gets the core's
+text: the PR shows its card before and after (today the real `’` text already reaches it unrewritten).
 
 ### D4. Claude Code: the harness-device plugin's hook, through the devices' listener
 
@@ -152,8 +158,8 @@ One log line a quota stop, fixed words only: `[device] quota · <engine> · <kin
 - Codex outside a pane, and another machine's agents, do not ring.
 - An outside Claude Code session's auto-resume: if it runs no prompt hook, the row stays until the next turn start or
   ✕. To check in the real check.
-- Texts seen in the sources and not in the table, not recognized: Codex's `Your workspace is out of credits…` and
-  `You hit your spend cap…`; Claude Code's `Fable 5 requires usage credits…`, `<Model> limit reached`, monthly and
-  team budget.
+- The texts the leader added to the table (Codex's `Your workspace is out of credits…` and `You hit your spend cap…`;
+  Claude Code's `… requires usage credits`, `<Model> limit reached`, monthly, spend and team budget) are recognized,
+  each from a fixture of its real text. A text with no real sample stays out.
 - A dial without `needs` (older firmware) gets only what it got before.
 - `e2e/paneProbe.ts` keeps its own matcher (D6).
