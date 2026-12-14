@@ -233,5 +233,112 @@ class WindowsStagingTests(FakeStore, unittest.TestCase):
         self.assertEqual(self.generation(self.MANIFEST), 1)
 
 
+class CliStagingTests(FakeStore, unittest.TestCase):
+    """cli/scripts/publish-cli-staging.sh --no-build over a fake dist/: the bundle checks are stood in for here."""
+
+    def setUp(self):
+        super().setUp()
+        self.copy("cli/scripts/publish-cli-staging.sh", "cli/scripts/lib/gcs.sh", "cli/scripts/lib/runtimeManifest.mjs",
+                  "scripts/gcs_put_once.py")
+        for check in ("test-core-harness-upgrade.mjs", "check-lean-bundle.mjs", "check-inbox-bundle.mjs"):
+            (self.tree / "cli/scripts" / check).write_text("")
+        self.build("")
+
+    def build(self, mark):
+        dist = self.tree / "cli/dist"
+        dist.mkdir(parents=True, exist_ok=True)
+        (dist / "cli.js").write_text(f"#!/usr/bin/env node\nconsole.log('1.2.3-dev.1')\n// {mark}\n")
+        (dist / "notify.mjs").write_text("// notify\n")
+        (dist / "inbox.mjs").write_text("// inbox\n")
+
+    def publish(self):
+        return subprocess.run(["bash", str(self.tree / "cli/scripts/publish-cli-staging.sh"), "1.2.3-dev.1", "--no-build"],
+                              env=self.env, capture_output=True, text=True, timeout=60)
+
+    FILES = tuple(f"harness/staging/cli/1.2.3-dev.1/{name}" for name in ("cli.js", "notify.mjs", "inbox.mjs"))
+    MANIFEST = "harness/staging/cli/metadata.json"
+
+    def test_nothing_there_uploads_each_file_and_writes_the_manifest(self):
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for path in self.FILES:
+            self.assertIn(f">> uploaded gs://fixture-bucket/{path} (", result.stdout)
+        self.assertEqual(json.loads(self.stored(self.MANIFEST).read_text())["cli"]["version"], "1.2.3-dev.1")
+
+    def test_a_rerun_with_the_same_bytes_skips_each_file_and_still_writes_the_manifest(self):
+        self.assertEqual(self.publish().returncode, 0)
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for path in self.FILES:
+            self.assertIn(f">> already uploaded: gs://fixture-bucket/{path} (sha256=", result.stdout)
+            self.assertEqual(self.generation(path), 1)
+        self.assertEqual(self.generation(self.MANIFEST), 2)
+
+    def test_a_rerun_with_other_bytes_fails_naming_the_path_and_writes_nothing(self):
+        self.assertEqual(self.publish().returncode, 0)
+        before = self.stored(self.FILES[0]).read_text()
+        self.build("rebuilt")
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"error: gs://fixture-bucket/{self.FILES[0]} already holds different bytes", result.stderr)
+        self.assertEqual(self.stored(self.FILES[0]).read_text(), before)
+        self.assertEqual(self.generation(self.MANIFEST), 1)
+
+
+class PtyPayloadTests(FakeStore, unittest.TestCase):
+    """cli/scripts/publish-pty-payload.sh: it zips each payload folder itself, so the same files give the same bytes."""
+
+    FILES = ("harness-pty.exe", "harness-launch.exe", "harness.exe", "conpty.dll", "OpenConsole.exe",
+             "harness-serial.exe")
+
+    def setUp(self):
+        super().setUp()
+        self.copy("cli/scripts/publish-pty-payload.sh", "cli/scripts/lib/gcs.sh", "cli/scripts/lib/runtimeManifest.mjs",
+                  "scripts/gcs_put_once.py")
+        self.payloads = {arch: self.root / arch for arch in ("x64", "arm64")}
+        self.build("")
+
+    def build(self, mark):
+        for arch, folder in self.payloads.items():
+            folder.mkdir(exist_ok=True)
+            for name in self.FILES:
+                (folder / name).write_text(f"{arch} {name}{mark}")
+                os.utime(folder / name, (1_700_000_000, 1_700_000_000))
+
+    def publish(self):
+        return subprocess.run(["bash", str(self.tree / "cli/scripts/publish-pty-payload.sh"), "1.2.3",
+                               str(self.payloads["x64"]), str(self.payloads["arm64"])],
+                              env=self.env, capture_output=True, text=True, timeout=60)
+
+    ZIPS = tuple(f"harness/pty/1.2.3/harness-pty-1.2.3-{key}.zip" for key in ("win32-x64", "win32-arm64"))
+    MANIFEST = "harness/staging/pty/metadata.json"
+
+    def test_nothing_there_uploads_each_zip_and_writes_the_manifest(self):
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for path in self.ZIPS:
+            self.assertIn(f">> uploaded gs://fixture-bucket/{path} (", result.stdout)
+        self.assertEqual(set(json.loads(self.stored(self.MANIFEST).read_text())["pty"]), {"win32-x64", "win32-arm64"})
+
+    def test_a_rerun_with_the_same_files_skips_each_zip_and_still_writes_the_manifest(self):
+        self.assertEqual(self.publish().returncode, 0)
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for path in self.ZIPS:
+            self.assertIn(f">> already uploaded: gs://fixture-bucket/{path} (sha256=", result.stdout)
+            self.assertEqual(self.generation(path), 1)
+        self.assertEqual(self.generation(self.MANIFEST), 2)
+
+    def test_a_rerun_with_other_files_fails_naming_the_path_and_writes_nothing(self):
+        self.assertEqual(self.publish().returncode, 0)
+        before = self.stored(self.ZIPS[0]).read_bytes()
+        self.build(" rebuilt")
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"error: gs://fixture-bucket/{self.ZIPS[0]} already holds different bytes", result.stderr)
+        self.assertEqual(self.stored(self.ZIPS[0]).read_bytes(), before)
+        self.assertEqual(self.generation(self.MANIFEST), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
