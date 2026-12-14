@@ -255,8 +255,10 @@ void main() {
 
         clock.elapse(const Duration(minutes: 4));
 
-        // The list really was read, every 4 s.
-        expect(rig.api.machineReads - reads, greaterThanOrEqualTo(60));
+        // The list really was read, every 4 s: on Desktop once a push, the last push's read still
+        // in its 2-s collapse (AppNotifier.machinesPushCollapse) as the four minutes end. The
+        // backend tick, every 15 minutes since #5298, falls outside them.
+        expect(rig.api.machineReads - reads, greaterThanOrEqualTo(59));
         expect(loads(), 0);
         expect(lines, isEmpty);
         // The link retry alone, 30 s apart by now.
