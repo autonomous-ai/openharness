@@ -253,10 +253,10 @@ it('admits a session by its id while its store\'s repair scan is past the walk b
   }
   const db = new DatabaseSync(join(f.home, 'state.db'))
   db.exec('ALTER TABLE sessions ADD COLUMN system_prompt TEXT; ALTER TABLE sessions ADD COLUMN started_at REAL; ALTER TABLE sessions ADD COLUMN cwd TEXT')
-  db.prepare('UPDATE sessions SET system_prompt = zeroblob(?), started_at = ?, cwd = ?').run(64 * 1024 * 1024 + 1, Date.now() / 1000, root)
+  db.prepare('UPDATE sessions SET system_prompt = zeroblob(?), started_at = ?, cwd = ?').run(48 * 1024 * 1024 + 1, Date.now() / 1000, root)
   db.close()
   const { findLiveSession } = await import('./lib/sessionRepair.js')
-  await expect(findLiveSession('hermes', root, 0)).rejects.toThrow('the native session scan exceeds the 64 MiB read limit')
+  await expect(findLiveSession('hermes', root, 0)).rejects.toThrow('the native session scan exceeds the 48 MiB read limit')
   await f.hook(own)
   await vi.waitFor(() => expect(f.current().sessionId).toBe(own), { timeout: 4_000 })
 })

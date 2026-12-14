@@ -467,25 +467,25 @@ it.each(['wal', 'journal', 'aggregate'])('bounds %s journal bytes before SQLite 
   expect(control.queries).toEqual([])
 })
 
-it.each(['TEXT', 'FLOATING POINT'])('refuses a scan whose session rows pass the 64 MiB walk budget, before the scan runs (%s)', async type => {
+it.each(['TEXT', 'FLOATING POINT'])('refuses a scan whose session rows pass the 48 MiB walk budget, before the scan runs (%s)', async type => {
   // Hermes's schema 17 stores system_prompt before cwd, so the repair scan walks every prompt (#5291). FLOATING POINT
   // names FLOA but has INTEGER affinity (its INT wins, sqlite.org/datatype3.html §3.1): counted, never left out as REAL.
   const path = store(home)
-  update(path, `ALTER TABLE sessions ADD COLUMN system_prompt ${type}; UPDATE sessions SET system_prompt = zeroblob(${64 * MIB - fixed})`)
+  update(path, `ALTER TABLE sessions ADD COLUMN system_prompt ${type}; UPDATE sessions SET system_prompt = zeroblob(${48 * MIB - fixed})`)
   expect(await find()).toEqual({ sessionId: id, hermesHome: home })
-  // One stored byte more, in a row of its own: rewriting the prompt's row would double the store to 128 MiB.
+  // One stored byte more, in a row of its own: rewriting the prompt's row would double the store to 96 MiB.
   update(path, "INSERT INTO sessions (id) VALUES ('x')")
   control.queries = []
-  await expect(find()).rejects.toThrow('the native session scan exceeds the 64 MiB read limit')
+  await expect(find()).rejects.toThrow('the native session scan exceeds the 48 MiB read limit')
   expect(control.queries).toEqual([])
 })
 
 it('sums the walk across the pool\'s stores and never scans the store that passes it', async () => {
   // One lookup reads its stores one after another, so the budget is the lookup's, not each store's (#5291).
-  const prompt = `ALTER TABLE sessions ADD COLUMN system_prompt TEXT; UPDATE sessions SET system_prompt = zeroblob(${32 * MIB})`
+  const prompt = `ALTER TABLE sessions ADD COLUMN system_prompt TEXT; UPDATE sessions SET system_prompt = zeroblob(${24 * MIB})`
   update(store(home), prompt)
   update(store(join(home, 'profiles', 'second'), [other]), prompt)
-  await expect(find()).rejects.toThrow('the native session scan exceeds the 64 MiB read limit')
+  await expect(find()).rejects.toThrow('the native session scan exceeds the 48 MiB read limit')
   expect(control.queries.map(q => q.path)).toEqual([join(home, 'state.db')])
 })
 
