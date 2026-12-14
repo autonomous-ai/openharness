@@ -160,16 +160,23 @@ void main() {
 /// decode begun in the test's fake time can still be on its way when a
 /// section's image is taken, and the image would miss its picture.
 Future<void> _decodePictures(WidgetTester tester, AssetBundle bundle) async {
-  await tester.runAsync(
-    () => Future.wait([
+  await tester.runAsync(() async {
+    final assets = await AssetManifest.loadFromAssetBundle(bundle);
+    await Future.wait([
       for (final picture in [
         // The device cards' photographs.
         'assets/devices/harness-front.webp',
         'assets/devices/harness-square.png',
+        // Every engine's mark: a List row and a pane header draw them. All of
+        // them decode in about a tenth of a second.
+        for (final asset in assets.listAssets())
+          if (asset.startsWith('assets/engine-icons/') &&
+              asset.endsWith('.png'))
+            asset,
       ])
         _decoded(AssetImage(picture), bundle),
-    ]),
-  );
+    ]);
+  });
 }
 
 /// Completes once [image] is decoded from [bundle], as a widget at one device
