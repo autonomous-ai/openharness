@@ -1,6 +1,7 @@
 import 'dart:collection';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../auth/auth_session.dart';
 import '../core/config.dart';
@@ -762,10 +763,15 @@ class ApiClient {
     }
   }
 
+  /// The two GETs [machines] makes (`/api/machines`, `/api/harness-shares`): its own method, so a test can answer and
+  /// count them under a fake clock.
+  @visibleForTesting
+  Future<Response<dynamic>> machinesGet(String path) => _dio.get(path);
+
   Future<List<Machine>> machines() async {
     final account = _accountRevision;
     final request = ++_machineRequestRevision;
-    final res = await _dio.get('/api/machines');
+    final res = await machinesGet('/api/machines');
     _requireAccount(account);
     final data = unwrapApiResponse(res) as Map<String, dynamic>;
     var stale = data['stale'] == true;
@@ -784,7 +790,7 @@ class ApiClient {
     if (_sharesDue(now)) {
       final asked = _sharesAsked;
       try {
-        final shared = await _dio.get('/api/harness-shares');
+        final shared = await machinesGet('/api/harness-shares');
         _requireAccount(account);
         if (shared.statusCode == 404) {
           sharedMachines = [];
