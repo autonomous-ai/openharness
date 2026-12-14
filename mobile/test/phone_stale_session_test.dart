@@ -338,6 +338,8 @@ void main() {
 
           stop(rig);
           async.flushMicrotasks();
+          // At once, not at its next look.
+          expect(watches(async), 0);
           at(async, const Duration(hours: 1));
 
           expect(watches(async), 0);
