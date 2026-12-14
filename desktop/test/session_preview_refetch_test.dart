@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/state/app_state.dart';
@@ -6,7 +8,8 @@ import 'package:harness/ws/ws_conn.dart';
 import 'swarm_state_test.dart' show createApp;
 
 /// A machine whose `agents_list` answers [agents] and whose `agent_recent`
-/// calls are recorded by agent.
+/// calls are recorded by agent. An agent in [failing] gets an error reply; one
+/// in [held] waits for its completer.
 class _ListConnection extends WsConn {
   _ListConnection()
     : super(
@@ -20,6 +23,8 @@ class _ListConnection extends WsConn {
       );
   List<Map<String, dynamic>> agents = [];
   final recent = <String>[];
+  final failing = <String>{};
+  final held = <String, Completer<void>>{};
   @override
   Future<Map<String, dynamic>> request(
     String type, {
@@ -28,8 +33,11 @@ class _ListConnection extends WsConn {
   }) async {
     if (type == 'agents_list') return {'agents': agents};
     if (type == 'agent_recent') {
-      recent.add(payload['agentId'] as String);
-      return {'agentId': payload['agentId'], 'asks': [], 'events': []};
+      final agentId = payload['agentId'] as String;
+      recent.add(agentId);
+      await held[agentId]?.future;
+      if (failing.contains(agentId)) return {'error': 'UNAVAILABLE'};
+      return {'agentId': agentId, 'asks': [], 'events': []};
     }
     return {};
   }
@@ -94,20 +102,70 @@ void main() {
     });
   });
 
-  test('a list read asks for the agent whose turn ended', () {
+  test('a list read asks again for a preview whose read failed', () {
+    return withClock(Clock(() => now), () async {
+      final conn = _ListConnection()
+        ..agents = [_agent('a'), _agent('b')]
+        ..failing.add('b');
+      final app = createApp(connected: true, connectionForTest: (_) => conn);
+      addTearDown(app.dispose);
+      app.machineStates['m']!.agents = [];
+      await app.syncAgentsIfChangedForTest('m');
+      await pumpEventQueue();
+      conn
+        ..recent.clear()
+        ..failing.clear();
+      minutesPass();
+      conn.agents = [_agent('a', title: 'Reviewing'), _agent('b')];
+      await app.syncAgentsIfChangedForTest('m');
+      await pumpEventQueue();
+      expect(conn.recent, ['b']);
+    });
+  });
+
+  // `agent_recent` serves a turn's recap from its `turn_summary` on: the read
+  // the turn's last activity started, inside the same minute, lacks it.
+  Future<void> summary(AppNotifier app, String agentId) =>
+      app.handleMachineEventForTest('m', {
+        'type': 'turn_summary',
+        'payload': {
+          'agentId': agentId,
+          'sessionId': 'session-$agentId',
+          'summary': 'Done',
+          'notification': {'id': 'n-$agentId-$now', 'kind': 'done'},
+        },
+      });
+
+  test('a turn summary asks again inside the minute', () {
+    return withClock(Clock(() => now), () async {
+      final (app, conn) = await listed();
+      addTearDown(app.dispose);
+      await summary(app, 'b');
+      await pumpEventQueue();
+      expect(conn.recent, ['b']);
+    });
+  });
+
+  test('a turn summary during a read asks again after it', () {
     return withClock(Clock(() => now), () async {
       final (app, conn) = await listed();
       addTearDown(app.dispose);
       minutesPass();
-      conn.agents = [_agent('a'), _agent('b', state: 'working', revision: 2)];
-      await app.syncAgentsIfChangedForTest('m');
-      await pumpEventQueue();
-      expect(conn.recent, isEmpty);
-      minutesPass();
-      conn.agents = [_agent('a'), _agent('b', revision: 3)];
+      final read = conn.held['b'] = Completer<void>();
+      conn.agents = [
+        _agent('a'),
+        _agent('b', updatedAt: '2026-12-14T08:05:00.000Z'),
+      ];
       await app.syncAgentsIfChangedForTest('m');
       await pumpEventQueue();
       expect(conn.recent, ['b']);
+      await summary(app, 'b');
+      await pumpEventQueue();
+      expect(conn.recent, ['b']);
+      conn.held.clear();
+      read.complete();
+      await pumpEventQueue();
+      expect(conn.recent, ['b', 'b']);
     });
   });
 

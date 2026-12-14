@@ -1109,7 +1109,7 @@ class AppNotifier extends ChangeNotifier {
 
   late final sessionPreviews = SessionPreviewStore(
     canFetch: _canFetchPreview,
-    now: clock.now,
+    now: () => clock.now(),
     fetchRecent: (key) => _conn(key.machineId).request(
       'agent_recent',
       payload: {'agentId': key.agentId, 'n': 3},
@@ -1147,8 +1147,9 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// Asks for the agents whose recent turns may have changed: a preview not
-  /// read yet, a changed last activity, or a turn that ended. Any other field
-  /// (tokens, git, title, the activity lease) asks for none (#5296).
+  /// read yet (or whose read failed), or a changed last activity. Any other
+  /// field (tokens, git, title, the activity lease) asks for none; a turn's
+  /// recap asks on its own push, `turn_summary` (#5296).
   void _warmPreviews(
     MachineState machine,
     Iterable<Agent> agents,
@@ -1157,10 +1158,11 @@ class AppNotifier extends ChangeNotifier {
     final machineId = machine.machine.machineId;
     sessionPreviews.warm([
       for (final agent in agents)
-        if (sessionPreviews.read(previewKey(machineId, agent)) == null ||
-            previous(agent)?.lastActivityAt != agent.lastActivityAt ||
-            (previous(agent)?.activity?.state == 'working' &&
-                agent.activity?.state != 'working'))
+        if (sessionPreviews.read(previewKey(machineId, agent)) case final record
+            when record == null ||
+                !record.fetched ||
+                record.unavailable ||
+                previous(agent)?.lastActivityAt != agent.lastActivityAt)
           previewKey(machineId, agent),
     ]);
   }
@@ -22483,6 +22485,15 @@ class AppNotifier extends ChangeNotifier {
       case 'turn_summary':
         final notification = payload['notification'];
         final agentId = _eventAgentId(machine, event, payload);
+        final sessionId = _eventSessionId(event, payload);
+        // The recap `agent_recent` serves exists from this push on, which is
+        // after the turn's end and often inside the store's minute (#5296).
+        if (machine.agents.where((a) => a.id == agentId).firstOrNull
+            case final agent?
+            when event['replay'] != true &&
+                (sessionId == null || sessionId == agent.sessionId)) {
+          sessionPreviews.refresh(previewKey(machineId, agent));
+        }
         if (agentId == null || notification is! Map) return;
         final id = notification['id'];
         if (id is! String || id.isEmpty || notification['kind'] != 'done') {
