@@ -25,10 +25,11 @@ const MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 /**
  * Stored bytes of the rows one lookup's scans may walk, summed across the pool's stores, since one lookup reads them
  * one after another. Hermes's schema 17 stores system_prompt before started_at and cwd, so the repair scan walks
- * every prompt; 64 MiB is today's proven bound, about 260 ms on the Dell, where overflow pages read at about 4 ms per
- * MiB (#5291). Point reads walk only what their key finds, and have none.
+ * every prompt. On the Windows Dell a walk of 64 MiB took 340 to 390 ms (about 5.5 to 6 ms per MiB), plus about
+ * 150 ms fixed per lookup: the worst lookup took 491 to 548 ms, past the 500 ms rule, so 48 MiB keeps it under
+ * (#5291). Point reads walk only what their key finds, and have none.
  */
-const MAX_SCAN_BYTES = 64 * 1024 * 1024
+const MAX_SCAN_BYTES = 48 * 1024 * 1024
 const MAX_POOL_ROWS = 8192
 
 // Bigint stats: NTFS gives file ids above 2^53, which a Number stat rounds, so two stores read as one (#5007).
@@ -196,7 +197,7 @@ export async function readStorePool(
         [query.maxRows + 1], 65_536)
       walked += Number(sum.walked)
       // Not `>`: a sum that is not a number refuses too.
-      if (!(walked <= MAX_SCAN_BYTES)) unavailable('the native session scan exceeds the 64 MiB read limit')
+      if (!(walked <= MAX_SCAN_BYTES)) unavailable(`the native session scan exceeds the ${MAX_SCAN_BYTES / 1024 / 1024} MiB read limit`)
     }
     const sql = typeof query.sql === 'string' ? query.sql
       : query.sql(new Set(columns.filter(column => column.hidden === 0).map(column => String(column.name))))

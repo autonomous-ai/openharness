@@ -1,6 +1,6 @@
 /** How long Hermes's native store pool takes to read, and how much memory one read takes (#5291). The pool's ceiling
  * is set by memory: a key the seek compares is loaded whole (case d). Its time is set by the walk budget: the repair
- * scan reads at most 64 MiB of session rows, whatever the file's size (case e). Each lookup goes through the core's
+ * scan reads at most 48 MiB of session rows, whatever the file's size (case e). Each lookup goes through the core's
  * own callers, on a read thread as in the core, against synthetic stores in a temporary folder: never a real Hermes
  * home, never the daemon.
  * Adapted from #5216's `large-hermes-identity-bench.ts` (Tonbaumeister).
@@ -19,10 +19,11 @@
  * Cases, each filled to the size given less 1 MiB:
  *   a  one session row beside a history table of large blobs: the pages the repair scan never walks.
  *   b  8,193 session rows, each selected column behind a large value: the repair scan's worst walk, held at its row
- *      limit after reading every row. Where its rows pass 64 MiB, the pool refuses the scan before the walk.
+ *      limit after reading every row. Where its rows pass 48 MiB, the pool refuses the scan before the walk.
  *   c  the default home and five profiles in the (b) shape, 8,190 rows in all: the walk spread over six stores.
  *   d  the hook's source lookup, where the seek compares (and so loads) one key of nearly the whole store.
- *   e  (b) with the walk at the budget: 8,193 session rows of 64 MiB in all, the rest a history table as in (a).
+ *   e  (b) with the walk at the budget: 8,193 session rows of 48 MiB less one byte in all, the rest a history table
+ *      as in (a).
  */
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -45,9 +46,12 @@ const MAX_KEY = 999_000_000
 // The repair scan's row limit (sessionRepair.ts, 8,192) and one more: the pool refuses the scan at that row.
 const SCAN_ROWS = 8193
 // storePool.ts `MAX_SCAN_BYTES`: the repair scan's walk budget, the session rows' summed bytes.
-const WALK_BYTES = 64 * MIB
-// Case (e)'s pad: its rows' selected bytes, `started_at` aside (REAL, which the pool does not count), sum to the budget.
-const WALK_PAD = Math.floor(WALK_BYTES / SCAN_ROWS) - (LOOKED_UP.length + 'cli'.length + ELSEWHERE.length)
+const WALK_BYTES = 48 * MIB
+// Case (e)'s pads: its rows' selected bytes, `started_at` aside (REAL, which the pool does not count), sum to one byte
+// under the budget. 48 MiB does not divide by 8,193 rows, so WALK_WIDER rows take one byte more.
+const WALK_ROW = Math.floor((WALK_BYTES - 1) / SCAN_ROWS)
+const WALK_PAD = WALK_ROW - (LOOKED_UP.length + 'cli'.length + ELSEWHERE.length)
+const WALK_WIDER = WALK_BYTES - 1 - WALK_ROW * SCAN_ROWS
 // The case and candidate of a built store folder, for its samples. Hermes reads nothing of it.
 const MARK = 'bench.json'
 // A sample is one lookup under a 2 s deadline; past this its process is stuck, not slow.
@@ -183,11 +187,12 @@ function build(kase: Case, mib: number, folder: string): void {
   } else if (kase === 'e') {
     writeStore(store(folder), (db) => {
       db.exec(PADDED)
-      padRows(db, SCAN_ROWS, WALK_PAD, 0)
+      padRows(db, WALK_WIDER, WALK_PAD + 1, 0)
+      padRows(db, SCAN_ROWS - WALK_WIDER, WALK_PAD, WALK_WIDER)
       // The sum the pool's walk takes, so the case measures the walk at the budget and is never refused for it.
       const walked = (db.prepare('SELECT sum(octet_length(pad) + octet_length(id) + octet_length(source)'
         + ' + octet_length(cwd)) AS walked FROM sessions').get() as { walked: number }).walked
-      if (walked > WALK_BYTES) throw new Error(`the case e session rows are ${walked} bytes, past the ${WALK_BYTES} walk budget`)
+      if (walked !== WALK_BYTES - 1) throw new Error(`the case e session rows are ${walked} bytes, not one under the ${WALK_BYTES} walk budget`)
       fillHistory(db, target)
     })
   } else if (kase === 'c') {
