@@ -39,3 +39,25 @@ export function createSessionSync(deps: SessionSyncDeps) {
     }
   }
 }
+
+export interface ReconcilePassDeps {
+  /** The sessions the apps are told of (registry.advertised), read before and after the pass reads. */
+  sessions(): readonly RegisteredSession[]
+  /** What the pass drains that no push carried: config files, transcripts to EOF, pane footers, titles. */
+  read(): Promise<void>
+  /** Read once the reads are done: whether a (re)connect asked, while or before this pass ran, for every agent. */
+  announceAll(): boolean
+  /** Every agent, with its name, to the app and the dial (a client that reconnected needs them all). */
+  announce(session: RegisteredSession): void
+  sync(session: RegisteredSession): void
+}
+
+/** The daemon's safety pass (core/main.ts `fullReconcile`): read what no push carried, then publish. */
+export async function reconcilePass(deps: ReconcilePassDeps): Promise<void> {
+  await deps.read()
+  const all = deps.announceAll()
+  for (const session of deps.sessions()) {
+    if (all) deps.announce(session)
+    else deps.sync(session)
+  }
+}

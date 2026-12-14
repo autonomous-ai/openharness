@@ -270,6 +270,7 @@ import { cursorDataDir } from '../engines/cursor/contract.js'
 import { TranscriptPager } from '../lib/transcriptPages.js'
 import { AgentCreationReceipts } from '../lib/agentCreationReceipt.js'
 import { agentFrame, agentStarting, lastActivityAt, type AgentFrame } from '../lib/agentFrame.js'
+import { reconcilePass } from '../lib/sessionSync.js'
 import { transcriptActivityAt } from '../lib/transcriptActivity.js'
 import { createUsageLink } from './usageLink.js'
 import type { UsageSnapshots } from './usageLink.js'
@@ -2763,20 +2764,24 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   fullReconcile = (announceDevice = false): Promise<void> => {
     reconcileNeedsDeviceAnnouncement ||= announceDevice
     if (reconcileInFlight) return reconcileInFlight
-    reconcileInFlight = (async () => {
-      await runtimeProfiles.withoutChangeEvents(async () => {
-        await Promise.all(registry.advertised().map((session) => runtimeProfiles.ingestConfig(session, true)))
-        await watcher.pollAll()
-        await Promise.all(registry.advertised().map(session => runtimeProfiles.capturePane(session, captureTerminal, 120, true)))
-      })
-      await syncTerminalTitles()
-      const includeDevice = reconcileNeedsDeviceAnnouncement
-      reconcileNeedsDeviceAnnouncement = false
-      for (const session of registry.advertised()) {
-        if (includeDevice) announceSession(session)
-        else syncSession(session)
-      }
-    })().finally(() => { reconcileInFlight = null })
+    reconcileInFlight = reconcilePass({
+      sessions: () => registry.advertised(),
+      read: async () => {
+        await runtimeProfiles.withoutChangeEvents(async () => {
+          await Promise.all(registry.advertised().map((session) => runtimeProfiles.ingestConfig(session, true)))
+          await watcher.pollAll()
+          await Promise.all(registry.advertised().map(session => runtimeProfiles.capturePane(session, captureTerminal, 120, true)))
+        })
+        await syncTerminalTitles()
+      },
+      announceAll: () => {
+        const all = reconcileNeedsDeviceAnnouncement
+        reconcileNeedsDeviceAnnouncement = false
+        return all
+      },
+      announce: (session) => announceSession(session),
+      sync: (session) => { void syncSession(session) },
+    }).finally(() => { reconcileInFlight = null })
     return reconcileInFlight
   }
   // Command Code keeps its reasoning level in a config FILE — nothing in the transcript, the pane or the
