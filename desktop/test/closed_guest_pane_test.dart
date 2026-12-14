@@ -5,6 +5,7 @@
 // another pane, a tab switched to) must not take it from them, and a person's
 // own open of the pane asks first: it takes only once the answer names a
 // holder who is not a guest.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -384,4 +385,49 @@ void main() {
       },
     );
   }
+
+  /// A person put `a1` on screen in a new tile. It has never had a stream, so
+  /// nobody here has seen who holds its terminal either.
+  Future<TerminalSession> newTile(WidgetTester tester, AppNotifier app) async {
+    // Not awaited: the attach waits up to 2 s for the tile to measure itself.
+    unawaited(app.addAgentToSwarm('m', 'a1'));
+    await tester.pump(const Duration(seconds: 3));
+    return app.paneOfAgent('m', 'a1')!.session!;
+  }
+
+  testWidgets('a new tile asks politely while a guest holds the terminal', (
+    tester,
+  ) async {
+    final app = rig();
+    final session = await newTile(tester, app);
+    expect(claims('a1'), [false]);
+
+    await answer(session, 's1', {'readOnly': true, 'heldBy': _dana});
+    await tester.pump();
+
+    expect(claims('a1'), [false], reason: 'nothing took it from Dana');
+    expect(session.heldByGuest, isTrue);
+    await finish(tester, app);
+  });
+
+  testWidgets('a new tile takes from a desktop once answered', (tester) async {
+    final app = rig();
+    final session = await newTile(tester, app);
+
+    await answer(session, 's1', {'readOnly': true, 'heldBy': _macBookPro});
+    await tester.pump();
+
+    expect(claims('a1'), [false, true]);
+    await finish(tester, app);
+  });
+
+  testWidgets('a new tile on a daemon without noTakeover takes at once', (
+    tester,
+  ) async {
+    final app = rig(noTakeover: false);
+    await newTile(tester, app);
+
+    expect(claims('a1'), [true]);
+    await finish(tester, app);
+  });
 }
