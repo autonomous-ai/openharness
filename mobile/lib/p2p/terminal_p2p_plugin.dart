@@ -89,14 +89,27 @@ class TerminalP2pPlugins {
       onDisposed: _live.remove,
     );
     _live.add(plugin);
+    if (_paused) plugin.pause();
     return plugin;
   }
 
+  /// The app went into a pocket: see [TerminalP2pPlugin.pause]. [kickRetry] is the way back.
+  void pause() {
+    _paused = true;
+    for (final plugin in _live) {
+      plugin.pause();
+    }
+  }
+
   void kickRetry() {
+    _paused = false;
     for (final plugin in List.of(_live)) {
       plugin.kickRetry();
     }
   }
+
+  /// A connection made in a pocket waits for the way back like the rest.
+  bool _paused = false;
 
   int get liveCount => _live.length;
 }
@@ -300,13 +313,17 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
   /// and a link sitting on TURN gets an upgrade trial at once — coming back usually
   /// means the network changed, which is exactly when a direct pair may have
   /// become possible.
+  ///
+  /// It also ends a [pause]: a retry held there runs now.
   void kickRetry() {
     if (_disposed) return;
+    _paused = false;
     final timer = _retryTimer;
-    if (timer != null) {
-      timer.cancel();
+    if (timer != null || _retryHeld) {
+      timer?.cancel();
       _retryTimer = null;
       _retryDeferred = false;
+      _retryHeld = false;
       _log('retry kicked · app resumed');
       if (_link == null) _startP2p();
       return;
@@ -318,8 +335,34 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
       _upgradeTimer = null;
       _log('upgrade kicked · app resumed');
       _attemptUpgrade();
+      // Held back (a trial under a minute ago, a link not ready yet): the next one still comes, on
+      // its timer — with the timer cancelled above and none armed, trials stopped for good.
+      if (_upgradeShadow == null) _scheduleUpgradeAttempt();
     }
   }
+
+  /// The app went into a pocket. Android keeps it running there, and each trial and retry is a
+  /// full negotiation — ICE, and the offer and answer over the relay — for terminals nobody is
+  /// looking at. So none is made until [kickRetry]: the upgrade timer goes and none is armed, and a
+  /// retry waiting or coming due is held, with no timer and no slot of the hourly budget spent.
+  void pause() {
+    if (_disposed) return;
+    _paused = true;
+    _upgradeTimer?.cancel();
+    _upgradeTimer = null;
+    final timer = _retryTimer;
+    if (timer == null) return;
+    timer.cancel();
+    _retryTimer = null;
+    _retryDeferred = false;
+    _retryHeld = true;
+  }
+
+  /// In a pocket ([pause]) until [kickRetry].
+  bool _paused = false;
+
+  /// A retry that waited or came due in a pocket, run by [kickRetry].
+  bool _retryHeld = false;
 
   /// Somebody is typing into a terminal the relay carries while a retry waits out its delay, after a
   /// channel that was up went away: the retry runs now, as a resume's does ([kickRetry]). A round
@@ -417,6 +460,11 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
 
   void _scheduleRetry() {
     if (_disposed) return;
+    if (_paused) {
+      _retryHeld = true;
+      _log('retry held · app in a pocket');
+      return;
+    }
     if (_retryTimer != null) {
       _log('retry already pending');
       return;
@@ -962,7 +1010,12 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
   // ── TURN → direct upgrade ─────────────────────────────────────────────────
 
   void _scheduleUpgradeAttempt() {
-    if (_upgradeTimer != null || _upgradeShadow != null || _upgradeDone) return;
+    if (_paused ||
+        _upgradeTimer != null ||
+        _upgradeShadow != null ||
+        _upgradeDone) {
+      return;
+    }
     final delay = _upgradeAttempts < _upgradeQuickAttempts
         ? _upgradeRetryDelay
         : _upgradeSlowRetryDelay;

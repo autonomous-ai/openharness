@@ -1,8 +1,9 @@
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { writeExecutable } from '../../testing/executableFixture.js'
+import { removeRootSync } from '../../testing/removeRoot.js'
 import { HOST_READ_HEADER_BYTES, HOST_READ_REFUSAL_BYTES, HOST_READ_TIMEOUT_MS, hostReadFile, type HostRun } from './hostReadFile.js'
 import { installedPtyHost } from './installedHost.js'
 
@@ -22,7 +23,8 @@ const dirs: string[] = []
 afterEach(() => {
   // A stubbed TEMP would otherwise move every later test's folder.
   vi.unstubAllEnvs()
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  // A host the test just ran from the folder can hold its .exe locked for a moment after it exits on Windows (EPERM).
+  for (const dir of dirs.splice(0)) removeRootSync(dir)
 })
 
 function folder(): string {

@@ -40,6 +40,11 @@ export interface SqliteReadOptions {
   timeoutMs?: number
   /** Cap on the rows a read off the caller's thread returns: the CLI's stdout, or the read thread's reply. */
   maxBuffer?: number
+  /**
+   * The longest string or blob the statement may load, SQLite's `limits.length`; unset, SQLite's default. Only the
+   * native store pool asks one (#5291); the CLI path ignores it.
+   */
+  maxValueBytes?: number
 }
 
 export type SqliteReadResult =
@@ -141,9 +146,9 @@ export async function sqliteReadAll(
   // master's heartbeats, and the master killed it again and again.
   if (Database && offThreadSqliteActive()) {
     return readOffThread(dbPath, sql, params, busyTimeoutMs,
-      options.timeoutMs ?? DEFAULT_TIMEOUT_MS, options.maxBuffer ?? DEFAULT_MAX_BUFFER)
+      options.timeoutMs ?? DEFAULT_TIMEOUT_MS, options.maxBuffer ?? DEFAULT_MAX_BUFFER, options.maxValueBytes)
   }
-  if (Database) return readBuiltin(Database, dbPath, sql, params, busyTimeoutMs)
+  if (Database) return readBuiltin(Database, dbPath, sql, params, busyTimeoutMs, options.maxValueBytes)
   return readCli(
     dbPath,
     sql,

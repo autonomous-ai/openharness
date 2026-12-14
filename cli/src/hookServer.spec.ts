@@ -1113,8 +1113,8 @@ describe('a Hermes hook from its shared gateway', () => {
   const FC = 'local-fc37402fa0f9bc03c97ab45ce86220a06510ce9e8fced80fb9ed2a39324ce67a'
   const DESKTOP = 'local-d199d58e8da30774bce4db24f350f2c05b7142a62dc92ed6df8f4d68a85eb6fd'
   const GATEWAY_PANE = { backend: 'ptyhost', instance: 'p2-0.5.80', paneId: '%2002' }
-  /** Hermes 0.22.7's two tables, as much of them as is read: the session's row and its frozen policy. */
-  const store = (rows: Array<[string, Record<string, string> | null]>) => {
+  /** Hermes 0.22.7's two tables, as much of them as is read: the session's row and its frozen policy, [pad] beside it. */
+  const store = (rows: Array<[string, Record<string, string> | null, string?]>) => {
     const { DatabaseSync } = (process as unknown as { getBuiltinModule(name: string): unknown }).getBuiltinModule('node:sqlite') as {
       DatabaseSync: new (path: string) => { exec(sql: string): void; close(): void }
     }
@@ -1123,9 +1123,9 @@ describe('a Hermes hook from its shared gateway', () => {
     const db = new DatabaseSync(join(env.HERMES_HOME, 'state.db'))
     const quote = (text: string) => `'${text.replaceAll('\'', '\'\'')}'`
     db.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT); CREATE TABLE state_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      ${rows.map(([id, clientEnv]) => `INSERT INTO sessions VALUES (${quote(id)}, 'local');
+      ${rows.map(([id, clientEnv, pad]) => `INSERT INTO sessions VALUES (${quote(id)}, 'local');
         INSERT INTO state_meta VALUES (${quote(`gateway.local_policy.v1:${id}`)},
-          ${quote(JSON.stringify({ session_id: id, policy: { client_env_json: clientEnv && JSON.stringify(clientEnv), source: 'cli' } }))});`).join('\n')}`)
+          ${quote(JSON.stringify({ session_id: id, policy: { client_env_json: clientEnv && JSON.stringify(clientEnv), source: 'cli' }, pad }))});`).join('\n')}`)
     db.close()
   }
   const hook = (base: string, headers: Record<string, string>, sessionId: string) => fetch(`${base}/api/hook/session-start`, {
@@ -1152,6 +1152,19 @@ describe('a Hermes hook from its shared gateway', () => {
     const response = await hook(base, headers, DESKTOP)
     expect(await response.json()).toEqual({ ignored: true, reason: 'hermes_gateway_session_has_no_pane' })
     expect(resolveHookAgent).not.toHaveBeenCalled()
+  })
+
+  // The read's value limit is its 1 MiB reply cap (#5291): the guard skips a larger policy instead of loading it,
+  // so the session has no pane, as one whose policy names none, and the read never fails.
+  it('is ignored, and says why, when its session\'s frozen policy is past 1 MiB, never reading it', async () => {
+    store([[FC, { HARNESS_PANE: 'p2-0.5.80:%2005' }, 'p'.repeat(1 << 20)]])
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const resolveHookAgent = vi.fn(async () => null)
+    const { base, headers } = await start({ resolveHookAgent, hookViaSharedProcess: async () => true })
+    const response = await hook(base, headers, FC)
+    expect(await response.json()).toEqual({ ignored: true, reason: 'hermes_gateway_session_has_no_pane' })
+    expect(resolveHookAgent).not.toHaveBeenCalled()
+    expect(log.mock.calls.map(args => args.join(' ')).filter(line => line.includes('session pane unreadable'))).toEqual([])
   })
 
   it('leaves a hook its pane\'s own Hermes ran as it came (Hermes 0.21 and older)', async () => {

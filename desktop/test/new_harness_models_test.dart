@@ -8,9 +8,8 @@ import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/usage/models_menu_controller.dart';
+import 'package:harness/usage/remote_usage.dart';
 import 'package:harness/usage/usage_accounts.dart';
-import 'package:harness/usage/usage_controller.dart';
-import 'package:harness/usage/usage_source.dart';
 import 'package:harness/usage/usage_window.dart';
 import 'package:harness/widgets/new_agent_dialog.dart';
 import 'package:harness/widgets/new_harness_form.dart';
@@ -109,20 +108,15 @@ class _Connection extends WsConn {
   }
 }
 
-class _Source implements UsageSource {
-  _Source(this.provider, this.account);
-  @override
-  final UsageProvider provider;
-  final String account;
-  @override
-  Future<ProviderUsage> read() async => ProviderUsage(
-    provider: provider,
-    status: UsageStatus.ok,
-    account: account,
-    fetchedAt: DateTime.now(),
-    windows: const [UsageWindow(label: 'Session', usedPercent: 25)],
-  );
-}
+/// [provider]'s subscription on [account], as a machine's daemon reports it.
+ProviderUsage _subscription(UsageProvider provider, String account) =>
+    ProviderUsage(
+      provider: provider,
+      status: UsageStatus.ok,
+      account: account,
+      fetchedAt: DateTime.now(),
+      windows: const [UsageWindow(label: 'Session', usedPercent: 25)],
+    );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -589,30 +583,36 @@ void main() {
     await box.refreshModels();
   });
   test('subscription usage matches the engine and selected machine, never another account', () async {
-    final usage = UsageController(
-      sources: [
-        _Source(UsageProvider.codex, '1111111111111111'),
-        _Source(UsageProvider.claude, '2222222222222222'),
-      ],
-      remote: () async => [
-        MachineUsage(
-          machineName: 'M2',
-          readings: [
-            ProviderUsage(
-              provider: UsageProvider.codex,
-              status: UsageStatus.ok,
-              account: '3333333333333333',
-              fetchedAt: DateTime.now(),
-              windows: const [UsageWindow(label: 'Session', usedPercent: 40)],
-            ),
-          ],
-        ),
-      ],
-      autoStart: false,
+    final menu = ModelsMenuController(
+      machines: () => const ['local', 'm2'],
+      readMachine: (id) async => MachineUsageRead(
+        MachineUsageOutcome.answered,
+        id == 'local'
+            ? MachineUsage(
+                machineName: 'This Mac',
+                isLocal: true,
+                readings: [
+                  _subscription(UsageProvider.codex, '1111111111111111'),
+                  _subscription(UsageProvider.claude, '2222222222222222'),
+                ],
+              )
+            : MachineUsage(
+                machineName: 'M2',
+                readings: [
+                  ProviderUsage(
+                    provider: UsageProvider.codex,
+                    status: UsageStatus.ok,
+                    account: '3333333333333333',
+                    fetchedAt: DateTime.now(),
+                    windows: const [
+                      UsageWindow(label: 'Session', usedPercent: 40),
+                    ],
+                  ),
+                ],
+              ),
+      ),
     );
-    final menu = ModelsMenuController(usage: usage);
     addTearDown(menu.dispose);
-    addTearDown(usage.dispose);
     await menu.refresh();
     expect(
       menu.subscriptionFor('codex', local: true, machineName: '')?['accountKey'],

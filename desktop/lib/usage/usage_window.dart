@@ -41,7 +41,7 @@ enum UsageProvider {
 /// [signedOut] is deliberately kept apart from [failed]: signing in fixes the
 /// first and retrying fixes the second, and offering a Retry for a missing
 /// session fails identically forever.
-enum UsageStatus { loading, ok, signedOut, failed }
+enum UsageStatus { ok, signedOut, failed }
 
 /// One rate-limit window: how much of it is spent, and when it starts over.
 class UsageWindow {
@@ -67,9 +67,9 @@ class UsageWindow {
   /// The countdown as the rail prints it — `4h 34m`, `5d 11h`, `43m` — or null
   /// when there is no reset time or it has already passed.
   ///
-  /// Minute granularity on purpose: the poll behind this runs once a minute, so
-  /// a seconds figure would be wrong for most of its life and would need a
-  /// second timer to stop being wrong.
+  /// Minute granularity on purpose: a machine's figure is read at most once a
+  /// minute, so a seconds figure would be wrong for most of its life and would
+  /// need a second timer to stop being wrong.
   String? resetsInLabel({DateTime? now}) {
     final at = resetsAt;
     if (at == null) return null;
@@ -94,15 +94,6 @@ class ProviderUsage {
     this.account,
     this.email,
   });
-
-  /// The state a provider is in before it has ever answered.
-  const ProviderUsage.loading(this.provider)
-    : status = UsageStatus.loading,
-      windows = const [],
-      message = null,
-      fetchedAt = null,
-      account = null,
-      email = null;
 
   final UsageProvider provider;
   final UsageStatus status;

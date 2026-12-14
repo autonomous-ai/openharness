@@ -1355,6 +1355,29 @@ void main() {
     expect(session.heldByGuest, isFalse);
   });
 
+  // The daemon closes a stream that sends no beat for 30 s, a watcher's too (`expireLeases`, cli
+  // `terminalStreamManager.ts`): the Desktop beats for every stream it holds, watched ones included
+  // (#5317, where the phone did not).
+  testWidgets('a watched terminal beats, so the daemon keeps it', (
+    tester,
+  ) async {
+    await session.open(initialCols: 100, initialRows: 30);
+    await readyAs({'readOnly': true});
+    await session.handleBinary(
+      output(0, utf8.encode('screen'), keyframe: true, cols: 80, rows: 24),
+    );
+    expect(session.watching, isTrue);
+    expect(session.status, TerminalSessionStatus.controlling);
+
+    await tester.pump(const Duration(seconds: 60));
+
+    expect(
+      sent.where((frame) => frame.type == 'terminal_alive'),
+      hasLength(12),
+    );
+    await session.close();
+  });
+
   test('hears that the holder left', () async {
     await session.open(initialCols: 100, initialRows: 30);
     await readyAs({

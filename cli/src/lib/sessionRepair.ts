@@ -24,7 +24,7 @@ import { exactTranscript, exactWorkspaces } from '../engines/kit/exactTranscript
 import { readSessionHeader } from '../engines/kit/sessionIdentity.js'
 import { sessionStoreOf } from '../engines/sessionStoreContracts.js'
 import type { AgentEngine } from '../engines/types.js'
-import { HERMES_CREATED_SOURCE_SQL, HERMES_HOMES, HERMES_HISTORY_ID_RE, HERMES_ID_SQL, HERMES_SOURCE, HERMES_SOURCE_SQL } from '../engines/hermes/contract.js'
+import { HERMES_HOMES, HERMES_HISTORY_ID_RE, HERMES_SOURCE, hermesCreatedSourceSql, hermesIdSql, hermesSourceSql, hermesTextSql } from '../engines/hermes/contract.js'
 import { readStorePool } from '../engines/kit/storePool.js'
 import { isInteractiveSource, rowSessionSource } from '../engines/kit/storeSource.js'
 import { museSessionIdentity, piSessionFolder, readPiHead } from '../engines/repairIdentities.js'
@@ -32,6 +32,7 @@ import { PI_HEADER, PI_SESSION_ID } from '../engines/pi/contract.js'
 import { transcriptOf, processSessionOf as nativeProcessSession } from '../engines/identities.js'
 import { COPILOT_CWD } from '../engines/copilot/contract.js'
 import { recordCwd } from '../engines/kit/sessionLocation.js'
+import { utf8Bytes } from './sqlitePage.js'
 import { sqliteReadAll, type SqliteParam } from './sqliteRead.js'
 import { sqlitePreflightMessage } from './sqliteAvailability.js'
 import { startMarkerMs } from './processProof.js'
@@ -528,10 +529,13 @@ export async function findLiveSession(
       // Hermes 0.23's unified runtime keeps a CLI or TUI session as `source='local'` with its creator in
       // `created_source` (contract.ts `HERMES_SOURCE`), a column a store from before it lacks, so each
       // store is asked for it only when it has one.
+      //
+      // started_at has no guard: Hermes declares it REAL, whose affinity step loads the value before any guard
+      // sees it, so the pool's value limit bounds it instead (#5291).
       const found = await readStorePool(HERMES_HOMES, env.HERMES_HOME, {
-        sql: columns => `SELECT ${HERMES_ID_SQL} AS id, ${HERMES_SOURCE_SQL} AS source, started_at, typeof(cwd) AS cwd_type,`
-          + (columns.has('created_source') ? ` ${HERMES_CREATED_SOURCE_SQL} AS created_source,` : '')
-          + " CASE WHEN typeof(cwd) = 'text' AND length(CAST(cwd AS BLOB)) <= 4096 AND instr(CAST(cwd AS BLOB), x'00') = 0 THEN cwd END AS cwd"
+        sql: columns => `SELECT ${hermesIdSql(utf8Bytes)} AS id, ${hermesSourceSql(utf8Bytes)} AS source, started_at, typeof(cwd) AS cwd_type,`
+          + (columns.has('created_source') ? ` ${hermesCreatedSourceSql(utf8Bytes)} AS created_source,` : '')
+          + ` ${hermesTextSql('cwd', 4096, utf8Bytes)} AS cwd`
           + ' FROM sessions LIMIT 8193;',
         params: [], maxRows: 8192, maxBuffer: 40 * 1024 * 1024,
         columns: ['id', 'source', 'cwd', 'started_at'], knownHome: opts?.hermesHome,

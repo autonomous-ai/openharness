@@ -357,6 +357,52 @@ void main() {
     }
   });
 
+  test('shares are read again after 15 minutes, not 5, unless a push says they changed', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var sharesReads = 0;
+    server.listen((request) async {
+      if (request.uri.path == '/api/harness-shares') sharesReads++;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode({
+          'success': true,
+          'data': {'machines': []},
+        }),
+      );
+      await request.response.close();
+    });
+    try {
+      final t0 = DateTime(2026, 12, 14, 12);
+      var now = t0;
+      final api = ApiClient(
+        config: AppConfig(
+          apiBaseUrl: 'http://unused.invalid',
+          localCliBaseUrl: 'http://127.0.0.1:${server.port}',
+        ),
+        session: AuthSession(),
+        clock: () => now,
+      );
+      await api.machines();
+      expect(sharesReads, 1);
+      now = t0.add(const Duration(minutes: 5));
+      await api.machines();
+      expect(sharesReads, 1);
+      now = t0.add(const Duration(minutes: 14, seconds: 59));
+      await api.machines();
+      expect(sharesReads, 1);
+      now = t0.add(const Duration(minutes: 15));
+      await api.machines();
+      expect(sharesReads, 2);
+      // A push that the shares changed reads them at the next machine read, whatever the interval.
+      api.sharesChanged();
+      now = t0.add(const Duration(minutes: 16));
+      await api.machines();
+      expect(sharesReads, 3);
+    } finally {
+      await server.close(force: true);
+    }
+  });
+
   group('describeApiError', () {
     final options = RequestOptions(
       path: '/api/machines',
