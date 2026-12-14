@@ -464,7 +464,7 @@ private extension SwarmTabButton {
   }
 
   func checkHoverClose() throws {
-    // Room for the name beside 20pt targets 8pt apart (they were 16pt and 3pt apart, in 240pt).
+    // The × is the pane's 28pt target, shown on hover beside the name (#1453).
     frame = NSRect(x: 0, y: 0, width: 260, height: 40)
     name = "1: Release planning"
     displayLabel = name
@@ -639,9 +639,11 @@ private extension SwarmTabButton {
       revealed.maxX + trailingSpace <= closeButton.frame.minX + 0.01,
       "Revealed, the title moves only left, and only as far as × needs")
     try checkTitlebar(selectButton.frame == bounds, "Selection and drag retain the whole tab target beneath its accessory")
-    // × keeps one gap below, above and to the body's straight side, the shoulder in (#1453): 11pt in a 40pt tab.
+    // × keeps one gap below, above and to the body's straight side, the shoulder in (#1453): 8 + 3 in a 40pt
+    // tab, 8 + 9 in the window's 52pt strip.
+    let closeInset: [CGFloat: CGFloat] = [40: 11, 52: 17]
     try checkTitlebar(subviews.count == 2 &&
-      closeButton.frame.maxX == bounds.maxX - SwarmTabGeometry.shoulder - closeButton.frame.minY,
+      closeInset[bounds.height].map { closeButton.frame.maxX == bounds.maxX - $0 } == true,
       "The close action alone stays inset inside the tab's curved body")
   }
 

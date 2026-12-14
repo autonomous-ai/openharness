@@ -57,8 +57,10 @@ if [[ -z "$mode" ]]; then
   for index in "${!pids[@]}"; do
     if ! wait "${pids[$index]}"; then failed+=("${names[$index]}"); fi
   done
-  # Each check ends with one "<name>: <n> checks passed" line.
-  for count in $(cat "$run_dir"/*.log | sed -n 's/^[^:]*: \([0-9][0-9]*\) checks passed.*/\1/p'); do
+  # Each check ends with one "<name>: <n> checks passed" line; the benchmarks and previews print none.
+  logs=()
+  for name in "${names[@]}"; do logs+=("$run_dir/$name.log"); done
+  for count in $(cat "${logs[@]}" | sed -n 's/^[^:]*: \([0-9][0-9]*\) checks passed.*/\1/p'); do
     passed=$((passed + count))
   done
   if (( ${#failed[@]} )); then
@@ -68,7 +70,7 @@ if [[ -z "$mode" ]]; then
     done
     exit 1
   fi
-  grep -h '^[^:]*: [0-9][0-9]* checks passed' "$run_dir"/*.log || true
+  grep -h '^[^:]*: [0-9][0-9]* checks passed' "${logs[@]}" || true
   echo "Tests $passed passed"
   exit 0
 fi
