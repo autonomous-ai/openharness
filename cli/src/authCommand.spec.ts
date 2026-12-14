@@ -1,6 +1,6 @@
-import { spawn, spawnSync } from 'child_process'
+import { execFileSync, spawn, spawnSync } from 'child_process'
 import { createServer, type Server } from 'http'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'fs'
+import { createReadStream, createWriteStream, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'fs'
 import { hostname, tmpdir } from 'os'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
@@ -854,7 +854,55 @@ describe('harness login --json', () => {
   })
 })
 
+const quote = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`
+/** `script(1)` gives the CLI a terminal without node-pty (as devicesCommand.spec.ts does); anything else skips. */
+const HAS_SCRIPT = (process.platform === 'darwin' || process.platform === 'linux') && spawnSync('sh', ['-c', 'command -v script && command -v mkfifo'], { stdio: 'ignore' }).status === 0
+
+/**
+ * `harness login [args]` with stdin a terminal, as over SSH, and its stdout and stderr each a pipe of their own, so
+ * what the CLI writes is read apart from the terminal's echo of what is typed. Once it asks for the URL the browser
+ * landed on, [paste] is typed. `open` and `xdg-open` are no-ops: no browser opens on the computer running the test.
+ */
+function loginAtTerminal(root: string, backendUrl: string, args: string[], paste: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const dir = mkdtempSync(join(tmpdir(), 'harness-cli-tty-'))
+  dirs.push(dir)
+  const [keyboard, out, err] = ['keyboard', 'out', 'err'].map((name) => join(dir, name))
+  for (const fifo of [keyboard, out, err]) execFileSync('mkfifo', [fifo])
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  for (const opener of ['open', 'xdg-open']) writeFileSync(join(bin, opener), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  const cmd = `${[process.execPath, cli(), 'login', ...args].map(quote).join(' ')} >${quote(out)} 2>${quote(err)}`
+  const script = process.platform === 'darwin' ? `script -q /dev/null sh -c ${quote(cmd)}` : `script -qec ${quote(cmd)} /dev/null`
+  const env = { ...envFor(root, backendUrl), PATH: `${bin}:${process.env.PATH ?? ''}` }
+  return new Promise((resolve) => {
+    // The keyboard is a FIFO piped in by cat: BSD script refuses a socket or a FIFO as stdin, not a pipe.
+    const child = spawn('sh', ['-c', `cat ${quote(keyboard)} | ${script}`], { cwd: CLI_ROOT, env, stdio: ['ignore', 'ignore', 'ignore'] })
+    const keys = createWriteStream(keyboard)
+    keys.on('error', () => {})
+    let stdout = ''
+    let stderr = ''
+    let typed = false
+    createReadStream(out).on('data', (c) => {
+      stdout += c.toString()
+      if (!typed && stdout.includes('paste the URL')) { typed = true; keys.end(`${paste}\n`) }
+    })
+    createReadStream(err).on('data', (c) => { stderr += c.toString() })
+    child.once('close', (status) => { keys.destroy(); resolve({ status, stdout, stderr }) })
+  })
+}
+
 describe('harness login (human)', () => {
+  // A pasted URL's `?error=` is anyone's words: it only picks a fixed line (#5366). A terminal takes a line of at
+  // most 1024 bytes, so the pasted marker is the outside text's first 300 characters, encoded.
+  it.skipIf(!HAS_SCRIPT)('a pasted URL whose ?error= holds outside words says a fixed line, never those words (#5366)', async () => {
+    const root = tempRoot()
+    const { base } = await fakeBackend({ authorizeNative: () => ({ authorizeUrl: 'https://sso.example.test/authorize?tx=abc', tx: 'tx_abc' }) })
+    const result = await loginAtTerminal(root, base, ['--google'], `http://127.0.0.1:1/callback?error=${encodeURIComponent(OUTSIDE.slice(0, 300))}`)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('✗ Sign-in failed in the browser. Try again.')
+    expect(result.stdout + result.stderr).not.toContain('OUTSIDE-WORDS-5366')
+  }, 30_000)
+
   it('without --json, a refusal is one line on stderr, never the backend\'s words (#5366)', async () => {
     const root = tempRoot()
     const { base } = await fakeBackend({ authorizeNative: () => new Refusal(502, 'SSO_FAILED', OUTSIDE) })
@@ -926,6 +974,19 @@ describe('harness login --ticket', () => {
     const saved = JSON.parse(readFileSync(join(root, 'auth', 'session.json'), 'utf8')) as Record<string, unknown>
     expect(saved).toMatchObject({ accessToken: 'tok_box', method: 'qr' })
     expect(saved).not.toHaveProperty('machineId')
+  }, 30_000)
+
+  it('a machine lookup refused after the ticket is spent says a fixed line, never the backend\'s words (#5366)', async () => {
+    const root = tempRoot()
+    const { base } = await fakeBackend({
+      routes: { '/api/auth/qr/claim': claimed },
+      resolveComputer: () => new Refusal(503, 'UNAVAILABLE', OUTSIDE),
+    })
+    const result = await runAsync(root, ['login', '--ticket=hnp_ticket', '--json'], base)
+    expect(result.status).toBe(0)
+    expect(JSON.parse(result.stdout.trim())).toEqual({ type: 'result', status: 'success', email: 'dee@example.com', fingerprint: expect.stringMatching(FP) })
+    expect(result.stderr).toContain('(machine id not resolved yet — Harness answered 503. Try again shortly.;')
+    expect(result.stdout + result.stderr).not.toContain('OUTSIDE-WORDS-5366')
   }, 30_000)
 
   it('says TICKET_INVALID for a ticket the backend refuses, and writes no session', async () => {
