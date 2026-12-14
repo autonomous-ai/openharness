@@ -185,8 +185,9 @@ describe('what harness send prints', () => {
     expect(out.join('\n')).not.toContain('CALL_18005550100')
     expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: refusing('TAB_FULL') })).toBe(1)
     expect(JSON.parse(out.at(-1)!)).toMatchObject({ error: 'TAB_FULL' })
-    // A code of a typed union (replyLocal.ts ReplyRefusal), and the messages process's own (services/messagesProcess.ts).
-    for (const code of ['NOT_IDLE', 'DAEMON_TOO_OLD']) {
+    // A code of a typed union (replyLocal.ts ReplyRefusal), the messages process's own (services/messagesProcess.ts), and
+    // a shared tab's signed out (sharedTabs.ts).
+    for (const code of ['NOT_IDLE', 'DAEMON_TOO_OLD', 'NOT_SIGNED_IN']) {
       expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: refusing(code) })).toBe(1)
       expect(JSON.parse(out.at(-1)!)).toMatchObject({ error: code })
     }
