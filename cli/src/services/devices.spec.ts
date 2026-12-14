@@ -12938,6 +12938,27 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             await eventually(() => expect(toldOf(needs, 'h1')).toEqual({ card: ['summary'], rang: 1, seen: 0 }))
           }, ['turnError', 'turnDone', 'summary'])
         })
+
+        // A card that came before the row may still wait its turn to be told: a pane's summary waits behind its done's
+        // token read (up to 2 s). Told after the row, it is the row's turn's end as one that came after it.
+        it('a card that came first but is told after the row is the turn\'s end alone where the row is', async () => {
+          let n = 0
+          const readUsage = (_id: string) => (++n === 1 ? Promise.resolve({ input: 1, cached: 0, output: 1 }) : new Promise<never>(() => {}))
+          const { port, listener } = devices({ core: bound(), readUsage })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await plugged([NEEDS, PRO], async ([needs, pro]) => {
+            port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+            PANE.start(port)
+            await vi.advanceTimersByTimeAsync(1_000)
+            PANE.end(port)
+            await vi.advanceTimersByTimeAsync(0)
+            listener.quota({ engine: 'claude', sessionId: 's-h1', kind: 'weekly' })
+            await vi.advanceTimersByTimeAsync(2_000)
+            await eventually(() => expect(needs.heard.filter((m) => m.agentId === 'h1').map(({ t }) => t)).toContain('summary'))
+            for (const dial of [needs, pro]) expect(toldOf(dial, 'h1')).toEqual({ card: [], rang: 1, seen: 0 })
+          }, ['turnError', 'turnDone', 'summary'])
+        })
       })
     })
 
