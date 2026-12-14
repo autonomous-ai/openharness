@@ -12,6 +12,8 @@ import { MachinePeerStore } from './e2ee/machinePeers.js'
 import { E2eeStore } from './e2ee/store.js'
 import { StateFileUnreadable } from './secureState.js'
 import { TerminalBinaryKind } from './terminalBinary.js'
+import { HourlyCounts } from './hourlyCounts.js'
+import { REPLY_COUNTS, ReplyRoutes } from './replyRoutes.js'
 
 /** Minimal fake of the private `Entry` shape `noteTerminalResponse`/`demoteP2p` operate on — exercised
  *  directly (bypassing the class's `private` marker, the lightest way to unit-test this without a real
@@ -42,6 +44,7 @@ function fakeEntry(overrides: Partial<Record<string, unknown>> = {}) {
     upgradeDone: false,
     browserStreams: new Map<string, unknown>(),
     browserOpens: new Map<string, unknown>(),
+    replies: new ReplyRoutes(new HourlyCounts('[relay] replies hour', REPLY_COUNTS, Date.now), Date.now),
     ...overrides,
   }
 }
@@ -580,30 +583,31 @@ describe('RemoteRelayPool sendBinary backpressure handling', () => {
   })
 })
 
-describe('RemoteRelayPool shares one upstream between every local client selected onto a machine', () => {
-  // `acquire` on an entry that already exists never dials: it attaches. So the pool is seeded with an
-  // entry the way a completed dial leaves one, and acquire/detach are driven from there.
-  function poolWithEntry() {
-    const pool = new RemoteRelayPool(
-      { accessToken: async () => 'unused' } as never,
-      'ws://unused',
-      { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-      { pin: () => {}, get: () => null } as never,
-    )
-    const entry = fakeEntry({ attached: new Set(), sink: null, ws: { send: vi.fn(), close: vi.fn() }, viewers: { reset: vi.fn(), close: vi.fn() } }) as unknown as {
-      attached: Set<unknown>
-      sink: { sendFrame: (frame: unknown) => boolean; sendBinary: (frame: Uint8Array) => boolean } | null
-      onClosed: ((code: number, reason: string) => void) | null
-      lingerTimer: ReturnType<typeof setTimeout> | null
-      viewers: { reset: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }
-      ws: { send: ReturnType<typeof vi.fn> }
-      p2p: { isReady: boolean; send: ReturnType<typeof vi.fn> } | null
-    }
-    ;(pool as unknown as { entries: Map<string, unknown> }).entries.set('m1', entry)
-    return { pool, entry }
+// `acquire` on an entry that already exists never dials: it attaches. So the pool is seeded with an
+// entry the way a completed dial leaves one, and acquire/detach are driven from there.
+function poolWithEntry() {
+  const pool = new RemoteRelayPool(
+    { accessToken: async () => 'unused' } as never,
+    'ws://unused',
+    { pub: new Uint8Array(), priv: new Uint8Array() } as never,
+    { pin: () => {}, get: () => null } as never,
+  )
+  const entry = fakeEntry({ attached: new Set(), sink: null, ws: { send: vi.fn(), close: vi.fn(), terminate: vi.fn() }, viewers: { reset: vi.fn(), close: vi.fn() } }) as unknown as {
+    attached: Set<unknown>
+    sink: { sendFrame: (frame: unknown) => boolean; sendBinary: (frame: Uint8Array) => boolean } | null
+    onClosed: ((code: number, reason: string) => void) | null
+    lingerTimer: ReturnType<typeof setTimeout> | null
+    viewers: { reset: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }
+    ws: { send: ReturnType<typeof vi.fn> }
+    p2p: { isReady: boolean; send: ReturnType<typeof vi.fn> } | null
+    replies: ReplyRoutes<unknown>
   }
-  const sink = () => ({ sendFrame: vi.fn(() => true), sendBinary: vi.fn(() => true) })
+  ;(pool as unknown as { entries: Map<string, unknown> }).entries.set('m1', entry)
+  return { pool, entry }
+}
+const sink = () => ({ sendFrame: vi.fn(() => true), sendBinary: vi.fn(() => true) })
 
+describe('RemoteRelayPool shares one upstream between every local client selected onto a machine', () => {
   it.each(['relay', 'p2p'])('preserves distinct view ownership on terminal opens over %s', async (transport) => {
     const { pool, entry } = poolWithEntry()
     if (transport === 'p2p') entry.p2p = { isReady: true, send: vi.fn(() => true) }
@@ -689,6 +693,190 @@ describe('RemoteRelayPool shares one upstream between every local client selecte
     expect(entry.attached.size).toBe(1)
     expect(entry.sink!.sendBinary(new Uint8Array([1]))).toBe(true)
     expect(live.sendBinary).toHaveBeenCalled()
+  })
+})
+
+// An idle Desktop got 5,755 agent_messages_result frames on 2026-12-13, each the answer to an ask the messages service
+// made on the relay entry the Desktop's window shares (#5299). A reply goes to the client whose request carried its id;
+// anything else still goes to every client.
+describe('RemoteRelayPool gives each reply only to the client that asked (#5299)', () => {
+  const select = { type: 'machine_select', payload: {} }
+  const reply = (type: string, requestId: string, more: Record<string, unknown> = {}) => ({ type, payload: { requestId, ...more } })
+  const status = (requestId: string) => ({ type: 'agent_messages', payload: { action: 'status', requestId } })
+
+  it('the privacy test: another client on the entry never reads a reply it did not ask for', async () => {
+    const { pool, entry } = poolWithEntry()
+    const desktop = sink()
+    const messages = sink()
+    await pool.acquire('m1', 'env', select, desktop, vi.fn())
+    const line = await pool.acquire('m1', 'env', select, messages, vi.fn())
+    await line.send(status('m-1'))
+    const answer = reply('agent_messages_result', 'm-1', { statuses: [] })
+    entry.sink!.sendFrame(answer)
+    expect(messages.sendFrame).toHaveBeenCalledWith(answer)
+    expect(desktop.sendFrame).not.toHaveBeenCalledWith(answer)
+  })
+
+  it('a frame no one asked for (a push) still reaches every client', async () => {
+    const { pool, entry } = poolWithEntry()
+    const desktop = sink()
+    const messages = sink()
+    await pool.acquire('m1', 'env', select, desktop, vi.fn())
+    const line = await pool.acquire('m1', 'env', select, messages, vi.fn())
+    await line.send(status('m-1'))
+    for (const push of [{ type: 'agent_created', payload: { agent: { id: 'a1' } } }, { type: 'machines_changed', payload: {} }]) {
+      entry.sink!.sendFrame(push)
+      expect(desktop.sendFrame).toHaveBeenCalledWith(push)
+      expect(messages.sendFrame).toHaveBeenCalledWith(push)
+    }
+  })
+
+  // The request shapes the relay sees from each client of spec §5.
+  it('each client kind still gets its own replies, and no other client does', async () => {
+    const { pool, entry } = poolWithEntry()
+    const clients = { desktop: sink(), tui: sink(), messages: sink() }
+    const desktop = await pool.acquire('m1', 'env', select, clients.desktop, vi.fn())
+    const tui = await pool.acquire('m1', 'env', select, clients.tui, vi.fn())
+    const messages = await pool.acquire('m1', 'env', select, clients.messages, vi.fn())
+    /** `frame` comes from the machine and reaches `asker` alone. */
+    const reachesOnly = (asker: keyof typeof clients, frame: Record<string, unknown>) => {
+      entry.sink!.sendFrame(frame)
+      for (const [name, client] of Object.entries(clients)) {
+        if (name === asker) expect(client.sendFrame, name).toHaveBeenCalledWith(frame)
+        else expect(client.sendFrame, name).not.toHaveBeenCalledWith(frame)
+      }
+    }
+    // The Desktop's ids: dsk_ and 32 hex for a request; term_ and brw_ for a terminal's and a browser's open.
+    const dsk = `dsk_${'0123456789abcdef'.repeat(2)}`
+    await desktop.send({ type: 'agents_list', payload: { requestId: dsk } })
+    reachesOnly('desktop', reply('agents_list_result', dsk, { agents: [] }))
+    await desktop.send({ type: 'terminal_open', payload: { requestId: 'term_1', agentId: 'a1' } })
+    reachesOnly('desktop', reply('terminal_ready', 'term_1', { streamId: 's1' }))
+    await desktop.send({ type: 'terminal_open', payload: { requestId: 'term_2', agentId: 'a1' } })
+    reachesOnly('desktop', reply('terminal_error', 'term_2', { error: 'AGENT_NOT_FOUND' }))
+    // A browser's open leaves on a path of its own (sendBrowserFrame), here the relay: entry.p2p is null.
+    await desktop.send({ type: 'agent_browser_open', payload: { requestId: 'brw_1', agentId: 'a1' } })
+    reachesOnly('desktop', reply('agent_browser_open_result', 'brw_1', { streamId: 'b1' }))
+    // The TUI answers a question with the question's own id, and the close that id also carries is every window's.
+    await tui.send({ type: 'question_response', payload: { requestId: 'q-1', answer: 'yes' } })
+    const close = reply('commander_question_close', 'q-1')
+    entry.sink!.sendFrame(close)
+    for (const client of Object.values(clients)) expect(client.sendFrame).toHaveBeenCalledWith(close)
+    reachesOnly('tui', reply('question_response_result', 'q-1', { ok: true }))
+    await messages.send(status('m-1'))
+    reachesOnly('messages', reply('agent_messages_result', 'm-1', { statuses: [] }))
+  })
+
+  // The messages service's line closes when its own wait ends: the common late reply. Broadcast, it would bring back
+  // the very leak this closes.
+  it('a late reply to an asker that detached is dropped, never broadcast', async () => {
+    const { pool, entry } = poolWithEntry()
+    const desktop = sink()
+    const messages = sink()
+    await pool.acquire('m1', 'env', select, desktop, vi.fn())
+    const line = await pool.acquire('m1', 'env', select, messages, vi.fn())
+    await line.send(status('m-1'))
+    line.detach()
+    const late = reply('agent_messages_result', 'm-1', { statuses: [] })
+    // Nobody is dropped for it: it went where it had to, nowhere.
+    expect(entry.sink!.sendFrame(late)).toBe(true)
+    expect(desktop.sendFrame).not.toHaveBeenCalledWith(late)
+    expect(messages.sendFrame).not.toHaveBeenCalledWith(late)
+    expect(entry.attached.size).toBe(1)
+  })
+
+  it.each(['frame', 'binary frame'] as const)('a client dropped for refusing a %s loses its replies too', async (kind) => {
+    const { pool, entry } = poolWithEntry()
+    const desktop = sink()
+    const messages = { sendFrame: vi.fn(() => false), sendBinary: vi.fn(() => false) }
+    await pool.acquire('m1', 'env', select, desktop, vi.fn())
+    const line = await pool.acquire('m1', 'env', select, messages, vi.fn())
+    await line.send(status('m-1'))
+    if (kind === 'frame') entry.sink!.sendFrame({ type: 'agent_created', payload: {} })
+    else entry.sink!.sendBinary(new Uint8Array([1]))
+    expect(entry.attached.size).toBe(1)
+    const late = reply('agent_messages_result', 'm-1', { statuses: [] })
+    entry.sink!.sendFrame(late)
+    expect(desktop.sendFrame).not.toHaveBeenCalledWith(late)
+    expect(messages.sendFrame).not.toHaveBeenCalledWith(late)
+  })
+
+  // Review focus 2: a Desktop that reconnects inside the linger. It failed its pending requests as its socket closed
+  // (ws_conn.dart `_rejectPending`), so nothing waits on the old reply.
+  it('a client that reconnects gets its new replies, not its old one\'s', async () => {
+    const { pool, entry } = poolWithEntry()
+    const desktop = sink()
+    const before = sink()
+    const after = sink()
+    await pool.acquire('m1', 'env', select, desktop, vi.fn())
+    const first = await pool.acquire('m1', 'env', select, before, vi.fn())
+    await first.send(status('m-1'))
+    first.detach()
+    const second = await pool.acquire('m1', 'env', select, after, vi.fn())
+    await second.send(status('m-2'))
+    const old = reply('agent_messages_result', 'm-1', { statuses: [] })
+    entry.sink!.sendFrame(old)
+    for (const client of [desktop, before, after]) expect(client.sendFrame).not.toHaveBeenCalledWith(old)
+    const fresh = reply('agent_messages_result', 'm-2', { statuses: [] })
+    entry.sink!.sendFrame(fresh)
+    expect(after.sendFrame).toHaveBeenCalledWith(fresh)
+    expect(desktop.sendFrame).not.toHaveBeenCalledWith(fresh)
+  })
+
+  // Review focus 1: the first frame of the reply type takes the record. No client of spec §5 sends a request answered
+  // twice; were one to, the rest go to every client, as before: never lost.
+  it('a second frame of the reply type goes to every client', async () => {
+    const { pool, entry } = poolWithEntry()
+    const desktop = sink()
+    const messages = sink()
+    const window = await pool.acquire('m1', 'env', select, desktop, vi.fn())
+    await pool.acquire('m1', 'env', select, messages, vi.fn())
+    await window.send({ type: 'agents_list', payload: { requestId: 'dsk_1' } })
+    const first = reply('agents_list_result', 'dsk_1', { agents: [{ id: 'a1' }] })
+    const second = reply('agents_list_result', 'dsk_1', { agents: [{ id: 'a2' }] })
+    entry.sink!.sendFrame(first)
+    expect(desktop.sendFrame).toHaveBeenCalledWith(first)
+    expect(messages.sendFrame).not.toHaveBeenCalledWith(first)
+    entry.sink!.sendFrame(second)
+    expect(desktop.sendFrame).toHaveBeenCalledWith(second)
+    expect(messages.sendFrame).toHaveBeenCalledWith(second)
+  })
+
+  it('an internal terminal_resync records nothing', async () => {
+    const { pool, entry } = poolWithEntry()
+    const window = await pool.acquire('m1', 'env', select, sink(), vi.fn())
+    // A migration's resync is the pool's own (sessionFor with no client): no client waits on it.
+    const internal = (pool as unknown as { sessionFor: (machineId: string, entry: unknown) => { send: (frame: Record<string, unknown>) => Promise<void> } })
+      .sessionFor('m1', entry)
+    await internal.send({ type: 'terminal_resync', payload: { streamId: 's1', requestId: 'resync-1' } })
+    expect(entry.replies.size).toBe(0)
+    await window.send({ type: 'agents_list', payload: { requestId: 'dsk_1' } })
+    expect(entry.replies.size).toBe(1)
+  })
+
+  // A forceReconnect select: the pool drops the entry and dials a new one (here, one left as a completed dial leaves
+  // it). A reply to the old session cannot arrive on the new one, which knows no request of the old.
+  it('an entry that is replaced takes its records with it', async () => {
+    const { pool, entry } = poolWithEntry()
+    const desktop = sink()
+    const messages = sink()
+    const window = await pool.acquire('m1', 'env', select, desktop, vi.fn())
+    await pool.acquire('m1', 'env', select, messages, vi.fn())
+    await window.send({ type: 'agents_list', payload: { requestId: 'dsk_1' } })
+    expect(entry.replies.size).toBe(1)
+    const next = poolWithEntry().entry
+    const connect = vi.spyOn(pool as unknown as { connect: () => Promise<unknown> }, 'connect').mockResolvedValue(next)
+    try {
+      pool.invalidate('m1')
+      await pool.acquire('m1', 'env', select, desktop, vi.fn())
+      await pool.acquire('m1', 'env', select, messages, vi.fn())
+      expect(next.replies.size).toBe(0)
+      const stale = reply('agents_list_result', 'dsk_1', { agents: [] })
+      next.sink!.sendFrame(stale)
+      expect(messages.sendFrame).toHaveBeenCalledWith(stale)
+    } finally {
+      connect.mockRestore()
+    }
   })
 })
 
@@ -865,6 +1053,28 @@ describe('RemoteRelayPool keeps background (isolated) clients cheap', () => {
       expect(shut[0].ws.close).toHaveBeenCalledWith(1000, 'shelf full')
       expect(made.some((entry) => entry.ws.terminate.mock.calls.length > 0)).toBe(false)
       for (const entry of made) clearTimeout(entry.lingerTimer!)
+    } finally {
+      pool.close()
+      dialSpy.mockRestore()
+    }
+  })
+
+  // One hourly line for the gateway's relay, whichever pool counted (#5299).
+  it('a background pool counts its replies in the window pool\'s one hourly line', async () => {
+    const pool = new RemoteRelayPool(...ctorArgs)
+    const dialSpy = vi.spyOn(RemoteRelayPool.prototype as unknown as { connect: (machineId: string) => Promise<unknown> }, 'connect')
+      .mockImplementation(async function (this: unknown, machineId: string) {
+        const entry = fakeEntry({ attached: new Set(), sink: null, ws: { send: vi.fn(), close: vi.fn(), terminate: vi.fn() }, viewers: { reset: vi.fn(), close: vi.fn() } })
+        ;(this as { entries: Map<string, unknown> }).entries.set(machineId, entry)
+        return entry
+      })
+    try {
+      const session = await pool.acquireIsolated('m1', 'env', select, sink(), vi.fn())
+      session.detach()
+      const shelved = (pool as unknown as { idleIsolated: Map<string, unknown[]> }).idleIsolated.get('m1')![0]
+      const counts = (owner: unknown) => (owner as { replyCounts?: unknown }).replyCounts
+      expect(counts(pool)).toBeInstanceOf(HourlyCounts)
+      expect(counts(shelved)).toBe(counts(pool))
     } finally {
       pool.close()
       dialSpy.mockRestore()
