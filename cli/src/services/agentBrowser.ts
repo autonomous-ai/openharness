@@ -247,11 +247,15 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   // Built after setup, which tells it each step.
   let browsers: Browsers
   /** The frame's `browser` part: its state and the screen's size, which the Desktop's List draws the browser in. The
-   *  screen stays out of BrowserState, whose fields are compared one by one. A state file that cannot be read must not
-   *  stop the frame: the part goes out without the screen, and the Desktop draws the default. */
+   *  screen stays out of BrowserState, whose fields are compared one by one. A state file that cannot be read, or a
+   *  saved screen that is none of the settings', must not stop the frame: the part goes out without the screen, and the
+   *  Desktop draws the default. */
   const browserPart = (agentId: string, shown: BrowserState | undefined) => {
     if (!shown) return {}
-    try { return { browser: { ...shown, screen: screenSize(browsers.settings(agentId).screen) } } } catch { return { browser: shown } }
+    try {
+      const screen = screenSize(browsers.settings(agentId).screen)
+      return { browser: screen ? { ...shown, screen } : shown }
+    } catch { return { browser: shown } }
   }
   /**
    * The viewers' streams of this machine's browsers (agentBrowser/streams.ts). Each is this service's own exec into a

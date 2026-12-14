@@ -10,6 +10,7 @@ const SCHEMES = ['http', 'https', 'socks5'] as const
 // Portrait first, and the default: the Desktop's Browser panel sits beside the chat, taller than wide, and a
 // 1920x1080 window left black bands above and below it. Each is a real monitor turned on its side.
 const SCREENS = ['1080x1920', '1200x1920', '1050x1680', '1920x1080', '1680x1050', '1536x864', '1440x900', '1366x768'] as const
+const DEFAULT_SCREEN = SCREENS[0]
 const SPEEDS = ['slow', 'normal', 'fast'] as const
 
 export type BrowserSettings = {
@@ -39,7 +40,7 @@ export function defaultSettings(host: BrowserHost): BrowserSettings {
     proxy: null,
     timeZone: null,
     languages: host.languages,
-    screen: '1080x1920',
+    screen: DEFAULT_SCREEN,
     humanInput: true,
     humanSpeed: 'normal',
     device: null,
@@ -157,12 +158,14 @@ const isSize = (value: unknown): value is number => typeof value === 'number' &&
  *  scale. */
 export function clampWindow(width: unknown, height: unknown, screen: string): { width: number; height: number } | null {
   if (!isSize(width) || !isSize(height)) return null
-  const max = screenSize(screen)
+  const max = screenSize(screen) ?? screenSize(DEFAULT_SCREEN)!
   return { width: Math.min(max.width, Math.round(width)), height: Math.min(max.height, Math.round(height)) }
 }
 
-/** A screen setting ("1080x1920") as its width and height. */
-export function screenSize(screen: string): { width: number; height: number } {
+/** A screen setting ("1080x1920") as its width and height; null for anything but one of `SCREENS`, which a state file
+ *  written by hand or by another build may hold. */
+export function screenSize(screen: string): { width: number; height: number } | null {
+  if (!(SCREENS as readonly string[]).includes(screen)) return null
   const [width, height] = screen.split('x').map(Number) as [number, number]
   return { width, height }
 }
