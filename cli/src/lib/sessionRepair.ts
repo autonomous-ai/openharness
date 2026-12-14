@@ -24,7 +24,7 @@ import { exactTranscript, exactWorkspaces } from '../engines/kit/exactTranscript
 import { readSessionHeader } from '../engines/kit/sessionIdentity.js'
 import { sessionStoreOf } from '../engines/sessionStoreContracts.js'
 import type { AgentEngine } from '../engines/types.js'
-import { HERMES_CREATED_SOURCE_SQL, HERMES_HOMES, HERMES_HISTORY_ID_RE, HERMES_ID_SQL, HERMES_SOURCE, HERMES_SOURCE_SQL } from '../engines/hermes/contract.js'
+import { HERMES_CREATED_SOURCE_SQL, HERMES_HOMES, HERMES_HISTORY_ID_RE, HERMES_ID_SQL, HERMES_SOURCE, HERMES_SOURCE_SQL, hermesTextSql } from '../engines/hermes/contract.js'
 import { readStorePool } from '../engines/kit/storePool.js'
 import { isInteractiveSource, rowSessionSource } from '../engines/kit/storeSource.js'
 import { museSessionIdentity, piSessionFolder, readPiHead } from '../engines/repairIdentities.js'
@@ -528,10 +528,13 @@ export async function findLiveSession(
       // Hermes 0.23's unified runtime keeps a CLI or TUI session as `source='local'` with its creator in
       // `created_source` (contract.ts `HERMES_SOURCE`), a column a store from before it lacks, so each
       // store is asked for it only when it has one.
+      //
+      // started_at has no guard: Hermes declares it REAL, whose affinity step loads the value before any guard
+      // sees it, so the pool's value limit bounds it instead (#5291).
       const found = await readStorePool(HERMES_HOMES, env.HERMES_HOME, {
         sql: columns => `SELECT ${HERMES_ID_SQL} AS id, ${HERMES_SOURCE_SQL} AS source, started_at, typeof(cwd) AS cwd_type,`
           + (columns.has('created_source') ? ` ${HERMES_CREATED_SOURCE_SQL} AS created_source,` : '')
-          + " CASE WHEN typeof(cwd) = 'text' AND length(CAST(cwd AS BLOB)) <= 4096 AND instr(CAST(cwd AS BLOB), x'00') = 0 THEN cwd END AS cwd"
+          + ` ${hermesTextSql('cwd', 4096)} AS cwd`
           + ' FROM sessions LIMIT 8193;',
         params: [], maxRows: 8192, maxBuffer: 40 * 1024 * 1024,
         columns: ['id', 'source', 'cwd', 'started_at'], knownHome: opts?.hermesHome,

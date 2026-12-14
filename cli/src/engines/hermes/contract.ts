@@ -36,14 +36,24 @@ export const HERMES_HISTORY_ID_RE = new RegExp(
  */
 export const HERMES_HOMES: StoreHomes = { profiles: 'profiles', store: hermesDbPath, max: 64, ttlMs: 30_000 }
 
-// Validate the original bytes. SQLite text substr/length stop at NUL and would turn a malformed
-// source such as "cli\0tool" into interactive authority, or a malformed id into a valid prefix.
-export const HERMES_ID_SQL = "CASE WHEN typeof(id) = 'text' AND length(CAST(id AS BLOB)) <= 128 AND instr(CAST(id AS BLOB), x'00') = 0 THEN id END"
-export const HERMES_SOURCE_SQL = "CASE WHEN typeof(source) = 'text' AND length(CAST(source AS BLOB)) <= 128 AND instr(CAST(source AS BLOB), x'00') = 0 THEN source END"
+/**
+ * [column] as stored when it is text of at most [maxBytes] bytes with no NUL, else NULL. The original bytes are
+ * validated: SQLite text substr/length stop at NUL and would turn a malformed source such as "cli\0tool" into
+ * interactive authority, or a malformed id into a valid prefix. `octet_length` reads the stored length, not the value
+ * (a 256 MiB `cwd`: 47 ms and 48 MiB RSS against 112 ms and 304 MiB through `CAST`, #5291), so the NUL check only
+ * loads a value already within the bound. SQLite skips the load only for a column without REAL affinity; the store
+ * pool's value limit holds the rest.
+ */
+export function hermesTextSql(column: string, maxBytes: number): string {
+  return `CASE WHEN typeof(${column}) = 'text' AND octet_length(${column}) <= ${maxBytes}`
+    + ` AND instr(CAST(${column} AS BLOB), x'00') = 0 THEN ${column} END`
+}
+
+export const HERMES_ID_SQL = hermesTextSql('id', 128)
+export const HERMES_SOURCE_SQL = hermesTextSql('source', 128)
 // The creator's column is nullable and NULL means "not stamped yet" (`hermes_state_compression.py`
 // `_UNSET_CREATED_SOURCES`), so it reads as '' and only a malformed value reads as NULL.
-export const HERMES_CREATED_SOURCE_SQL = "CASE WHEN created_source IS NULL THEN '' WHEN typeof(created_source) = 'text'"
-  + " AND length(CAST(created_source AS BLOB)) <= 128 AND instr(CAST(created_source AS BLOB), x'00') = 0 THEN created_source END"
+export const HERMES_CREATED_SOURCE_SQL = "CASE WHEN created_source IS NULL THEN '' ELSE " + hermesTextSql('created_source', 128) + ' END'
 
 /**
  * A Hermes sub-agent is a full Hermes session of its own and runs the same shell hooks, so it announces itself to
@@ -86,12 +96,16 @@ export const HERMES_SOURCE: StoreSourceRule = {
  * hermes_state_local.py). Harness lists its pane names there (`HERMES_HOOK_SETTINGS.passthrough`) and reads them back here.
  * The join to the session's own row keeps the read to the home that holds that session; `state_meta` must be a plain table.
  */
+// A frozen policy past the read's reply cap could never be answered: the guard reads it as no pane before
+// `json_extract` loads it (#5291).
+const HERMES_PANE_MAX_BYTES = 1 << 20
 export const HERMES_SESSION_PANE = {
   names: ['HARNESS_PANE', 'TMUX_PANE'],
   key: (sessionId: string): string => `gateway.local_policy.v1:${sessionId}`,
-  query: "SELECT s.id AS id, json_extract(m.value, '$.policy.client_env_json') AS client_env FROM sessions s JOIN state_meta m ON m.key = ?"
+  query: `SELECT ${hermesTextSql('s.id', 128)} AS id, CASE WHEN octet_length(m.value) <= ${HERMES_PANE_MAX_BYTES}`
+    + " THEN json_extract(m.value, '$.policy.client_env_json') END AS client_env FROM sessions s JOIN state_meta m ON m.key = ?"
     + " WHERE s.id = ? AND (SELECT type FROM sqlite_schema WHERE name = 'state_meta') = 'table' LIMIT 2;",
-  maxBuffer: 1 << 20,
+  maxBuffer: HERMES_PANE_MAX_BYTES,
 } as const
 
 /** A profile needs its own command as soon as config exists, before its first history row (#191). */
