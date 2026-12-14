@@ -225,6 +225,49 @@ void main() {
     });
   });
 
+  test("a turn read within 3 minutes of the last read, Codex's cached answer, "
+      'is read again once that cache has gone', () {
+    _run((async, daemons, menu, _) {
+      daemons.script['m1'] = [_answeredBoth];
+      menu.start();
+      _at(async, _m(1, 30));
+      menu.turnEnded('m1');
+      _at(async, _m(44, 59));
+      expect(daemons.readAt['m1'], [_m(0), _m(1, 30), _m(3)]);
+    });
+  });
+
+  test('a burst of turns ends with one settle read', () {
+    _run((async, daemons, menu, _) {
+      daemons.script['m1'] = [_answeredBoth];
+      menu.start();
+      for (var at = _m(1); at < _m(5); at += const Duration(seconds: 10)) {
+        _at(async, at);
+        menu.turnEnded('m1');
+      }
+      _at(async, _m(44, 59));
+      expect(daemons.readAt['m1'], [
+        _m(0),
+        _m(1),
+        _m(2),
+        _m(3),
+        _m(4),
+        _m(5),
+        _m(7),
+      ], reason: '3 minutes after the read before the last');
+    });
+  });
+
+  test('a Claude-only machine needs no settle read', () {
+    _run((async, daemons, menu, _) {
+      menu.start();
+      _at(async, _m(1, 30));
+      menu.turnEnded('m1');
+      _at(async, _m(44, 59));
+      expect(daemons.readAt['m1'], [_m(0), _m(1, 30)]);
+    });
+  });
+
   test('a busy hour reads a machine at most 60 times', () {
     _run((async, daemons, menu, _) {
       menu.start();
@@ -524,11 +567,10 @@ void main() {
       seen.value = true;
       async.flushMicrotasks();
       _at(async, _m(44, 59));
-      expect(
-        daemons.readAt['m1'],
-        [_m(0), _m(3)],
-        reason: 'its late answer arms no further follow-up',
-      );
+      expect(daemons.readAt['m1'], [
+        _m(0),
+        _m(3),
+      ], reason: 'its late answer arms no further follow-up');
     });
   });
 
