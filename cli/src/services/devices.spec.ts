@@ -12615,6 +12615,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       const turnStarted = () => ({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
       const quotaLines = () => logs.filter((line) => line.startsWith('[device] quota'))
       const WEEKLY: QuotaStop = { kind: 'weekly' }
+      /** A dial whose firmware is older than `needs`: it gets no row. */
+      const OLDER = ROUND
       const AT_TIME = 'You’ve hit your usage limit. Try again at 1:36 PM.'
 
       it.each(CODEX.filter((c) => c.stop !== null).map((c) => [c.text, c] as const))(
@@ -12646,28 +12648,28 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(quotaLines()).toEqual([`[device] quota · codex · ${c.stop!.kind} · rang`])
         })
 
-      // No round dial on sale says `needs` yet: one that does not is told the failed turn as before, which rings it, and
-      // keeps it in its drawer and in Needs you's news. The row stands for that card on the dial beside it alone.
-      it('a dial that does not say needs is told a Codex pane\'s quota stop as the failed turn it was, and the dial beside it that says needs has the row alone', async () => {
+      // A dial whose firmware is older than `needs` has no row: it is told the stop as its failed turn, in the row's words,
+      // which rings it under both Notifications settings and stays in its drawer in those words. The dial beside it that
+      // says `needs` has the row alone.
+      it('a dial whose firmware is older than needs is told a Codex pane\'s quota stop as its failed turn in the row\'s words, and the dial beside it that says needs has the row alone', async () => {
         vi.setSystemTime(AT_C)
         const { port, listener } = devices({ core: codexPane() })
         expect(listener.notify('you')).toEqual({ mode: 'you' })
         port.swarms(null)
         await host().listAgentSnapshot()
-        await plugged([ROUND, NEEDS], async ([round, needs]) => {
+        const line = lineOf(readOf(AT_TIME, AT_C), AT_C)
+        await plugged([OLDER, NEEDS], async ([older, needs]) => {
           port.card(processing())
           port.card(failed(AT_TIME))
           await vi.advanceTimersByTimeAsync(0)
-          const text = deviceErrorText(AT_TIME, 'codex')
-          await eventually(() => expect(framed(round, 'turn.error')).toEqual([{ t: 'turn.error', agentId: 'h1', message: text }]))
+          await eventually(() => expect(framed(older, 'turn.error')).toEqual([{ t: 'turn.error', agentId: 'h1', message: line }]))
           await eventually(() => expect(framed(needs, 'turn.done').map(({ agentId }) => agentId)).toEqual(['h1']))
-          expect([framed(round, 'turn.done'), framed(needs, 'turn.error')]).toEqual([[], []])
-          expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', ring: true })])
-          // The window's news of it: kept on the dial that does not say `needs`, as a failure, in the window's words.
-          const NEWS = 'Codex stopped on its usage limit.'
-          port.unread([{ agentId: 'h1', machineId: 'm1', question: false, text: NEWS }])
+          expect([framed(older, 'turn.done'), framed(needs, 'turn.error')]).toEqual([[], []])
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', text: line, ring: true })])
+          // The window's news of it: on the older dial, its failed row in the row's words.
+          port.unread([{ agentId: 'h1', machineId: 'm1', question: false, text: 'Codex stopped on its usage limit.' }])
           await vi.advanceTimersByTimeAsync(0)
-          expect(items(framed(round, 'notif.replace').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', summary: NEWS, failed: true })])
+          expect(items(framed(older, 'notif.replace').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', summary: line, failed: true })])
           expect(items(framed(needs, 'notif.replace').at(-1))).toEqual([])
         }, ['turnError', 'turnDone', 'summary'])
       })
@@ -12846,7 +12848,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         it.each([['an outside', OUTSIDE], ['a Harness pane\'s', PANE]] as const)(
           '%s Claude Code\'s: its card first, the row takes its place, rung where the card rang not', async (_, agent) => {
             const { port, listener } = await both()
-            await plugged([ROUND, NEEDS, PRO, MAX], async ([round, needs, pro, max]) => {
+            await plugged([OLDER, NEEDS, PRO, MAX], async ([older, needs, pro, max]) => {
               agent.start(port)
               await vi.advanceTimersByTimeAsync(1_000)
               agent.end(port)
@@ -12855,8 +12857,10 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
               listener.quota({ engine: 'claude', sessionId: agent.sessionId, kind: 'weekly' })
               await vi.advanceTimersByTimeAsync(0)
               expect(rows().map(({ agentId, kind }) => [agentId, kind])).toEqual([[agent.agentId, 'pane']])
-              // The dial that does not say `needs` has the card alone, as before.
-              expect(toldOf(round, agent.agentId)).toEqual({ card: [agent.card], rang: 0, seen: 0 })
+              // The dial whose firmware is older than `needs` has no row: the stop is told it as its failed turn, in the row's
+              // words, which takes the card's place in its drawer.
+              await eventually(() => expect(toldOf(older, agent.agentId)).toEqual({ card: [agent.card, 'turn.error'], rang: 0, seen: 0 }))
+              expect(framed(older, 'turn.error').at(-1)).toEqual({ t: 'turn.error', agentId: agent.agentId, message: 'Usage limit reached' })
               // Those that say it rang for the card: its news row goes, and the row is shown quiet in its place.
               await eventually(() => expect(toldOf(needs, agent.agentId)).toEqual({ card: [agent.card], rang: 0, seen: 1 }))
               expect(toldOf(pro, agent.agentId)).toEqual({ card: [agent.card], rang: 0, seen: 1 })
@@ -12864,32 +12868,35 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
               // The Max chimes no turn's end, so the row rings there: its bell keeps a summary's entry beside it, as it
               // takes no notif.seen.
               expect(toldOf(max, agent.agentId)).toEqual({ card: [agent.card], rang: 1, seen: 1 })
-              // The window's news of that turn: in the drawer of the dial that does not say `needs` alone.
+              // The window's news of that turn: on the older dial alone, its failed row in the row's words.
               port.unread([{ agentId: agent.agentId, machineId: 'm1', question: false, text: NEWS }])
               await vi.advanceTimersByTimeAsync(0)
-              expect(items(framed(round, 'notif.replace').at(-1))?.map(({ agentId }) => agentId)).toEqual([agent.agentId])
+              expect(items(framed(older, 'notif.replace').at(-1))).toEqual([expect.objectContaining({ agentId: agent.agentId, summary: 'Usage limit reached', failed: true })])
               expect([framed(needs, 'notif.replace').at(-1), framed(pro, 'notif.replace').at(-1)].map((frame) => items(frame))).toEqual([[], []])
             }, ['turnError', 'turnDone', 'summary'])
           })
 
         it.each([['an outside', OUTSIDE], ['a Harness pane\'s', PANE]] as const)(
-          '%s Claude Code\'s: the row first, its card is the turn\'s end alone where the row is', async (_, agent) => {
+          '%s Claude Code\'s: the row first, its card is the turn\'s end alone where the row is, and the failed turn in the row\'s words on a dial whose firmware is older than needs', async (_, agent) => {
             const { port, listener } = await both()
-            await plugged([ROUND, NEEDS, PRO, MAX], async ([round, needs, pro, max]) => {
+            await plugged([OLDER, NEEDS, PRO, MAX], async ([older, needs, pro, max]) => {
               agent.start(port)
               await vi.advanceTimersByTimeAsync(1_000)
               listener.quota({ engine: 'claude', sessionId: agent.sessionId, kind: 'weekly' })
               await vi.advanceTimersByTimeAsync(1_000)
+              // Nothing yet on the older dial: its card is to come.
+              expect(toldOf(older, agent.agentId).card).toEqual([])
               agent.end(port)
-              await eventually(() => expect(toldOf(round, agent.agentId).card).toEqual([agent.card]))
+              await eventually(() => expect(toldOf(older, agent.agentId).card).toEqual(['turn.error']))
               await vi.advanceTimersByTimeAsync(0)
-              expect(toldOf(round, agent.agentId)).toEqual({ card: [agent.card], rang: 0, seen: 0 })
+              expect(toldOf(older, agent.agentId)).toEqual({ card: ['turn.error'], rang: 0, seen: 0 })
+              expect(framed(older, 'turn.error')).toEqual([{ t: 'turn.error', agentId: agent.agentId, message: 'Usage limit reached' }])
               for (const dial of [needs, pro, max]) expect(toldOf(dial, agent.agentId)).toEqual({ card: [], rang: 1, seen: 0 })
               // Its turn ended there all the same.
               expect(needs.heard.filter((m) => m.agentId === agent.agentId).map(({ t }) => t)).toContain(agent.card === 'summary' ? 'summary' : 'turn.done')
               port.unread([{ agentId: agent.agentId, machineId: 'm1', question: false, text: NEWS }])
               await vi.advanceTimersByTimeAsync(0)
-              expect(items(framed(round, 'notif.replace').at(-1))?.map(({ agentId }) => agentId)).toEqual([agent.agentId])
+              expect(items(framed(older, 'notif.replace').at(-1))).toEqual([expect.objectContaining({ agentId: agent.agentId, summary: 'Usage limit reached', failed: true })])
               expect([framed(needs, 'notif.replace').at(-1), framed(pro, 'notif.replace').at(-1)].map((frame) => items(frame))).toEqual([[], []])
             }, ['turnError', 'turnDone', 'summary'])
           })
@@ -12911,6 +12918,39 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           }, ['turnError', 'turnDone', 'summary'])
         })
 
+        // A report with no card of its turn told within the window nor to come (no turn under way): the older dial is told
+        // it as a failed turn all the same, once however often Claude Code repeats it (anthropics/claude-code#91419).
+        it.each([['an outside', OUTSIDE], ['a Harness pane\'s', PANE]] as const)(
+          '%s Claude Code\'s stop with no card of its turn is one failed turn in the row\'s words on a dial whose firmware is older than needs, and the row alone beside it', async (_, agent) => {
+            const { port, listener } = await both()
+            await plugged([OLDER, NEEDS], async ([older, needs]) => {
+              agent.start(port)
+              await vi.advanceTimersByTimeAsync(1_000)
+              agent.end(port)
+              await eventually(() => expect(toldOf(older, agent.agentId).card).toEqual([agent.card]))
+              await vi.advanceTimersByTimeAsync(QUOTA_TURN_MS + 1)
+              for (let n = 0; n < 3; n++) {
+                listener.quota({ engine: 'claude', sessionId: agent.sessionId, kind: 'weekly' })
+                await vi.advanceTimersByTimeAsync(4_000)
+              }
+              await eventually(() => expect(toldOf(older, agent.agentId).card).toEqual([agent.card, 'turn.error']))
+              expect(framed(older, 'turn.error').at(-1)).toEqual({ t: 'turn.error', agentId: agent.agentId, message: 'Usage limit reached' })
+              expect(toldOf(needs, agent.agentId)).toEqual({ card: [agent.card], rang: 1, seen: 0 })
+            }, ['turnError', 'turnDone', 'summary'])
+          })
+
+        it('a Harness pane\'s Claude Code stop with no turn heard is one failed turn on the older dial, however often reported', async () => {
+          const { listener } = await both()
+          await plugged([OLDER, NEEDS], async ([older, needs]) => {
+            for (let n = 0; n < 3; n++) {
+              listener.quota({ engine: 'claude', sessionId: 's-h1', kind: 'weekly' })
+              await vi.advanceTimersByTimeAsync(4_000)
+            }
+            expect(framed(older, 'turn.error')).toEqual([{ t: 'turn.error', agentId: 'h1', message: 'Usage limit reached' }])
+            expect(toldOf(needs, 'h1')).toEqual({ card: [], rang: 1, seen: 0 })
+          }, ['turnError', 'turnDone', 'summary'])
+        })
+
         it('the 65th agent whose end its row stands for pushes out the first: that one\'s news is kept again', async () => {
           const sessions = Array.from({ length: 65 }, (_, n) => ({ agentId: `h${n}`, registeredAt: 1, engine: 'claude', sessionId: `s-h${n}` }) as RegisteredSession)
           const { port, listener } = devices({ core: paned(() => sessions) })
@@ -12921,8 +12961,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             port.card({ type: 'commander_event', agentId, payload: { kind: 'summary', text: 'done', recap: 'Built.', tier: 'alert' } })
           }
           await vi.advanceTimersByTimeAsync(0)
-          expect(['h0', 'h1', 'h64'].map((id) => seen.host.newsKept!(id, true))).toEqual([true, false, false])
-          expect(seen.host.newsKept!('h1', false)).toBe(true)
+          // On every dial: one that says `needs` has the row, one whose firmware is older its failed row in the row's words.
+          expect(['h0', 'h1', 'h64'].map((id) => seen.host.newsKept!(id))).toEqual([true, false, false])
         })
 
         // Its next turn's start ends both: a card of that turn is its own, and a row after it its own stop's.
