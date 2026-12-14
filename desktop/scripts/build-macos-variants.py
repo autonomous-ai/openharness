@@ -131,7 +131,7 @@ def publication_checks(version, metadata_prefix, artifact_prefix, artifact_suffi
             f"METADATA_PATH={metadata_prefix}/macos-{variant}.json",
             "bash", str(desktop / "scripts/upload-desktop.sh"), "--no-build", version,
             "--no-upload" if mode == "package" else "--upload-packaged",
-        ], 1800 if mode == "package" else 900))
+        ], 1800))
     return checks
 
 

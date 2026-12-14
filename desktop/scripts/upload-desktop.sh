@@ -39,7 +39,7 @@
 set -euo pipefail
 set +x
 
-APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # repository root
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # desktop/, the Flutter app's root
 APP_BUNDLE="${APP_BUNDLE:-$APP_DIR/build/macos/Build/Products/Release/Harness.app}"
 OUTPUT_DIR="${OUTPUT_DIR:-$APP_DIR/build}"
 
@@ -207,8 +207,11 @@ echo ">> releasing version: $VER (build $BUILD_NUM)"
 
 ZIP="$OUTPUT_DIR/Harness-macos-$VER.zip"
 DMG="$OUTPUT_DIR/Harness-macos-$VER.dmg"
-# Written last by packaging, once both files passed every check: their sha-256s, which --upload-packaged uploads.
+# Written last by packaging, once both files passed every check: their sha-256s and whether they were notarized,
+# which --upload-packaged holds the files to. Any packaging run removes it first, so a run that fails leaves none.
 PACKAGED="$OUTPUT_DIR/Harness-macos-$VER.packaged"
+NOTARIZATION="notarization: $([ "$DO_NOTARIZE" -eq 1 ] && echo on || echo off)"
+[ "$UPLOAD_PACKAGED" -eq 1 ] || rm -f "$PACKAGED"
 sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
 
 # --- Step 4: upload the artifacts + merge the manifest (run last, or alone by --upload-packaged) ---
@@ -280,6 +283,10 @@ PY
 if [ "$UPLOAD_PACKAGED" -eq 1 ]; then
   # Upload exactly what --no-upload packaged, signed and notarized: nothing is built, signed or notarized again.
   [ -f "$PACKAGED" ] || { echo "error: $VER was not packaged in $OUTPUT_DIR (run --no-upload first); nothing was uploaded" >&2; exit 1; }
+  grep -Fxq "$NOTARIZATION" "$PACKAGED" || {
+    echo "error: $VER was packaged with$([ "$DO_NOTARIZE" -eq 1 ] && echo out) notarization: upload it with the same flags; nothing was uploaded" >&2
+    exit 1
+  }
   for file in "$ZIP" "$DMG"; do
     [ "$(sha256_of "$file" 2>/dev/null)  $(basename "$file")" = "$(grep -F "  $(basename "$file")" "$PACKAGED")" ] || {
       echo "error: $file changed since it was packaged, or is missing; nothing was uploaded" >&2
@@ -316,7 +323,7 @@ STAMPED="$(plutil -extract CFBundleShortVersionString raw "$APP_BUNDLE/Contents/
 
 # --- Step 3: package ---
 mkdir -p "$OUTPUT_DIR"
-rm -f "$PACKAGED" "$ZIP"
+rm -f "$ZIP"
 echo ">> packaging $ZIP"
 package_zip() {
   ( cd "$(dirname "$APP_BUNDLE")" && ditto -c -k --sequesterRsrc --keepParent "$@" "$(basename "$APP_BUNDLE")" "$ZIP" )
@@ -419,7 +426,7 @@ dmg_create() {
   local attempt output status=1
   for attempt in 1 2 3; do
     rm -f "$DMG"
-    if output="$(hdiutil create -srcfolder "$DMG_STAGE" -volname "Harness" -fs HFS+ -format UDZO -ov "$DMG" 2>&1)"; then
+    if output="$(hdiutil create -srcfolder "$DMG_STAGE" -volname "Harness" -fs HFS+ -format UDZO "$DMG" 2>&1)"; then
       echo ">> dmg-create: try $attempt of 3 passed" >&2
       return 0
     else
@@ -483,7 +490,8 @@ else
 fi
 
 # Both files passed every check above: record their hashes, so --upload-packaged uploads exactly these bytes.
-printf '%s  %s\n' "$(sha256_of "$ZIP")" "$(basename "$ZIP")" "$(sha256_of "$DMG")" "$(basename "$DMG")" > "$PACKAGED"
+printf '%s  %s\n%s  %s\n%s\n' "$(sha256_of "$ZIP")" "$(basename "$ZIP")" "$(sha256_of "$DMG")" "$(basename "$DMG")" \
+  "$NOTARIZATION" > "$PACKAGED"
 if [ "$DO_UPLOAD" -eq 0 ]; then
   echo ">> packaged $VER: $ZIP and $DMG (--no-upload; --upload-packaged uploads them)"
   exit 0

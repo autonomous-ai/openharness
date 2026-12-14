@@ -283,7 +283,8 @@ For one macOS build, `publish-macos-variant.sh`:
    image removed between them; a retry signs or notarizes nothing again.
    The final ZIP is rebuilt during DMG notarization; both artifacts must finish and pass their checks.
 9. Uploads **both** artifacts with a year-long immutable `Cache-Control` (see "GCS layout"), each through
-   `scripts/gcs_put_once.py`, as every versioned upload on every platform is: nothing at the path uploads;
+   `scripts/gcs_put_once.py`, as every versioned upload of the Desktop release is (macOS, Linux, Windows and a
+   candidate's promotion): nothing at the path uploads;
    the same sha-256 there skips ("already uploaded"); other bytes fail, naming the path, and are never
    overwritten.
 10. Download-merge-reuploads `metadata.json` in a single write, touching only that build's two keys.
@@ -291,7 +292,8 @@ For one macOS build, `publish-macos-variant.sh`:
 A failed build stops the release; nothing is uploaded and no version is consumed.
 
 **Rerunning a failed release** (`gh run rerun --failed`) is safe: the Linux and Windows uploads and a
-candidate's promotion find their own files already there with the same bytes and skip them. A macOS
+candidate's promotion find their own files already there with the same bytes and skip them (their builds
+are not rerun: a build that failed uploaded nothing). A macOS
 rerun builds, signs and notarizes again, so its files always differ from the first attempt's (1.4.73's
 Intel zip: two attempts, two sha-256s). Since nothing uploads until both macOS builds have packaged, that
 matters only when an upload itself failed midway: the rerun then fails naming the path, nothing is
