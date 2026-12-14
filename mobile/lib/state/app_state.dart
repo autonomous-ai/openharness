@@ -9815,58 +9815,59 @@ class AppNotifier extends ChangeNotifier {
         _persistLayout();
       }
       final terminal = existing.session;
-      if (terminal != null) {
-        // The guest keeps the terminal; the page watches what they do.
-        if (intent == AttachIntent.person && terminal.heldByGuest) return;
-        // Arming the NEXT open, and only that one: the flag is lowered again the moment an open it
-        // armed is answered (see the `terminal_ready` branch of `TerminalSession`), so a claim
-        // cannot outlive the arrival that made it and come back as a reconnect hours later. Coming
-        // back to the agent raises it again, because that is another arrival. A holder already
-        // known, and no guest, is taken at once: there is nothing for a polite open to learn.
-        //
-        // ⚠️ **A stream this page already drives arms nothing.** The terminal is this phone's and
-        // no open follows below, so the claim would wait for the next open nobody asked for — a
-        // reopen after a dropped socket or a lost stream — and take the terminal off whoever held
-        // it by then, with nobody at the phone.
-        final drives =
-            !terminal.watching &&
-            (terminal.status == TerminalSessionStatus.controlling ||
-                terminal.status == TerminalSessionStatus.resyncing);
-        final heldElsewhere =
-            terminal.watching ||
-            terminal.status == TerminalSessionStatus.takenOver;
-        if (!drives) {
-          _armOpen(
-            terminal,
-            machineId,
-            intent == AttachIntent.person && heldElsewhere
-                ? AttachIntent.takeControl
-                : intent,
-          );
-        }
-      }
       if (terminal == null) {
         // The pane wanted this agent before `_attachSession` could actually attach it (the agent's
         // terminal wasn't verified yet, the machine was briefly offline, ...). Nothing else retries a
         // null session on its own — see `_attachPendingPanes` — so a click here has to.
         await _attachSession(existing, intent: intent);
-      } else if (terminal.watching && person) {
+        return;
+      }
+      // The guest keeps the terminal; the page watches what they do.
+      if (intent == AttachIntent.person && terminal.heldByGuest) return;
+      // Arming the NEXT open, and only that one: the flag is lowered again the moment an open it
+      // armed is answered (see the `terminal_ready` branch of `TerminalSession`), so a claim
+      // cannot outlive the arrival that made it and come back as a reconnect hours later. Each
+      // open this arrival sends below raises it again. A holder already known, and no guest, is
+      // taken at once: there is nothing for a polite open to learn.
+      //
+      // ⚠️ **Armed only where an open answers it:** right before an open below, or on one still out
+      // with no answer yet. Anywhere else no open follows — a stream already answered, or a pane
+      // its machine cannot open now — so the claim would wait for the next open nobody asked for, a
+      // reopen after a dropped socket, a lost stream or the machine coming back, and take the
+      // terminal off whoever held it by then, with nobody at the phone.
+      final heldElsewhere =
+          terminal.watching ||
+          terminal.status == TerminalSessionStatus.takenOver;
+      void arm() => _armOpen(
+        terminal,
+        machineId,
+        intent == AttachIntent.person && heldElsewhere
+            ? AttachIntent.takeControl
+            : intent,
+      );
+      if (terminal.watching && person) {
         // ⚠️ **The one reopen that replaces a perfectly live stream.** A watcher renders the
         // terminal without holding it (see [TerminalSession.watching]), so by every other measure
         // here it is healthy — `controlling`, with a stream id — and the branches below would
         // leave it alone. What this page wants is the KEYBOARD, and the only way to ask for it is
         // a fresh open that takes the lease. Its retained output stays on screen meanwhile.
         if (!_canAttachPane(existing)) return;
+        arm();
         await terminal.reopen(force: true);
       } else if (terminal.status == TerminalSessionStatus.takenOver) {
         // Somebody else took it while this page held it. Arriving back on the page asks for it
         // again — the same open the band's button makes.
         if (!_canAttachPane(existing)) return;
+        arm();
         await terminal.reopen();
-      } else if (terminal.status != TerminalSessionStatus.opening &&
-          terminal.status != TerminalSessionStatus.controlling &&
+      } else if (terminal.status == TerminalSessionStatus.opening) {
+        // The claim rides an open still out with no answer yet. One answered before its first
+        // screen has nothing left to spend it on, so a claim armed there waits for a later open.
+        if (terminal.streamId == null) arm();
+      } else if (terminal.status != TerminalSessionStatus.controlling &&
           terminal.status != TerminalSessionStatus.resyncing) {
         if (!_canAttachPane(existing)) return;
+        arm();
         // Retry the dead stream in place so its output and view context remain
         // available until the next keyframe. Healthy panes stay focus-only.
         await terminal.reopen();

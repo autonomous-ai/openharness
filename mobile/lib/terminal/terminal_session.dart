@@ -299,9 +299,10 @@ class TerminalSession extends ChangeNotifier {
   /// harness holds it (#5035). A guest is only ever taken from by the owner's own Take control,
   /// never by the owner's phone coming to the page.
   ///
-  /// ⚠️ **Armed only where an open answers it**, one in flight or one about to go. Armed on a stream
-  /// this session already drives, it waited for the next open nobody asked for, a recovery, and took
-  /// the terminal then: `AppNotifier.selectAgent` arms nothing there.
+  /// ⚠️ **Armed only where an open answers it**: one still out with no answer yet, or one about to
+  /// go. Armed anywhere else (a stream already answered, a pane its machine cannot open now) it
+  /// waited for the next open nobody asked for, a recovery, and took the terminal then:
+  /// `AppNotifier.selectAgent` arms it nowhere else.
   ///
   /// ⚠️ **Polite first, then a takeover: one more round trip, only when another app holds it.**
   /// The phone cannot know the holder before it asks, and it never asks Share's process
