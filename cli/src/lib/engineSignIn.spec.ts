@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computerSleeps } from '../testing/computerSleep.js'
-import { claudeSignInPageOf, EngineSignIns, finishFirstRun, isClaudeSignInPage, loopbackRedirectOf, trustHarnessFolder, type EngineLogin, type SignInEngine } from './engineSignIn.js'
+import { claudeSignInPage, claudeSignInPageOf, EngineSignIns, finishFirstRun, loopbackRedirectOf, trustHarnessFolder, type EngineLogin, type SignInEngine } from './engineSignIn.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
@@ -257,10 +257,10 @@ describe('Claude Code signed in from Chat UI', () => {
   })
 
   it('an http page, or one that does not parse, is not Claude\'s (#5366)', () => {
-    expect(isClaudeSignInPage('http://claude.com/cai/oauth/authorize')).toBe(false)
-    expect(isClaudeSignInPage('http://platform.claude.com/oauth/authorize')).toBe(false)
-    expect(isClaudeSignInPage('not a page')).toBe(false)
-    expect(isClaudeSignInPage('')).toBe(false)
+    expect(claudeSignInPage('http://claude.com/cai/oauth/authorize')).toBeNull()
+    expect(claudeSignInPage('http://platform.claude.com/oauth/authorize')).toBeNull()
+    expect(claudeSignInPage('not a page')).toBeNull()
+    expect(claudeSignInPage('')).toBeNull()
   })
 
   // Claude Code 2.1.346 prints claude.com's page for a subscription and platform.claude.com's for a Console account;
@@ -273,7 +273,7 @@ describe('Claude Code signed in from Chat UI', () => {
     'https://claude.ai/oauth/authorize?code=true&state=s',
     'https://console.anthropic.com/oauth/authorize?code=true&state=s',
   ])('Claude\'s own page passes: %s', async (page) => {
-    expect(isClaudeSignInPage(page)).toBe(true)
+    expect(claudeSignInPage(page)).toBe(page)
     const f = fakeLogin(null)
     let now = 0
     const signIns = signInsOf(() => f.login, vi.fn(), () => now)

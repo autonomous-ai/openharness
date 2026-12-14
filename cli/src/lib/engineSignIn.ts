@@ -61,13 +61,19 @@ export function claudeSignInPageOf(output: string): string | null {
  *  platform.claude.com's for a Console account; older builds printed claude.ai's and console.anthropic.com's. */
 const CLAUDE_SIGN_IN_HOSTS = new Set(['claude.com', 'claude.ai', 'platform.claude.com', 'console.anthropic.com'])
 
-/** Whether [page] is Claude's own sign-in page. The page is read from the engine's mixed output, so another program's
- *  "visit:" line can be caught there, and the phone opens it: only Claude's own hosts' sign-in page passes (#5366). */
-export function isClaudeSignInPage(page: string): boolean {
+/** [page] as the phone is sent it, when it is Claude's own sign-in page, else null. The page is read from the engine's
+ *  mixed output, so another program's "visit:" line can be caught there, and the phone opens it: only Claude's own hosts'
+ *  sign-in page passes (#5366). The phone parses it again with Dart's reader, so it is sent the page as checked here
+ *  (WHATWG's `href`), never the engine's text, and only a page whose host a strict RFC 3986 reading gives too: printable
+ *  ASCII, no backslash (`https://claude.com\@evil.example/` is claude.com here and evil.example to Dart), no userinfo,
+ *  no port, and its authority as written is its host (`claude%2Ecom` is decoded here). */
+export function claudeSignInPage(page: string): string | null {
+  if (!/^[\x21-\x7e]+$/.test(page) || page.includes('\\')) return null
   let url: URL
-  try { url = new URL(page) } catch { return false }
-  return url.protocol === 'https:' && CLAUDE_SIGN_IN_HOSTS.has(url.hostname) && !url.username && !url.password && !url.port
-    && url.pathname.endsWith('/oauth/authorize')
+  try { url = new URL(page) } catch { return null }
+  const authority = /^https:\/\/([^/?#]*)/i.exec(page)?.[1]?.toLowerCase()
+  return url.protocol === 'https:' && authority === url.host && CLAUDE_SIGN_IN_HOSTS.has(url.hostname) && !url.username
+    && !url.password && !url.port && url.pathname.endsWith('/oauth/authorize') ? url.href : null
 }
 
 /** Where [page] returns to on this machine: its `http://localhost:PORT/…` redirect, or null for any other page. */
@@ -275,9 +281,10 @@ export class EngineSignIns {
     const read = (chunk: Buffer): void => {
       if (job.output.length < MAX_OUTPUT) job.output += chunk.toString('utf8')
       if (job.codeUrl || job.result.error || login.codePages === false) return
-      const page = claudeSignInPageOf(job.output)
-      if (!page) return
-      if (!isClaudeSignInPage(page)) {
+      const printed = claudeSignInPageOf(job.output)
+      if (!printed) return
+      const page = claudeSignInPage(printed)
+      if (!page) {
         // Never the page itself: it is another program's words (#5366).
         this.end(job)
         job.result = { error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' }
