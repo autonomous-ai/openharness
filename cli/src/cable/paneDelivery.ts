@@ -8,6 +8,7 @@
 // check on top of the core's own delivery (#5173).
 
 import type { AgentView, CoreApi, TurnDelivery } from '../core/api.js'
+import { isMessageHold, type MessageHold } from '../lib/messageHolds.js'
 import type { SendOutcome } from './cableSession.js'
 
 /** Heard `queued` and nothing more this long: answered queued. The core says `queued` for a delivery it types at once as
@@ -45,12 +46,21 @@ interface Press {
   timers: Array<() => void>
 }
 
-const outcome = (end: End, name: string): SendOutcome => {
+const outcome = (end: End, name: string, reason?: string): SendOutcome => {
   if (end === 'reached') return { ok: true }
   // Ok: the core holds the words and types them once, so the card goes and a press again would send them twice.
   if (end === 'queued') return { ok: true, queued: true }
-  if (end === 'refused') return { ok: false, message: 'Not sent. Try again.' }
+  if (end === 'refused') return { ok: false, message: reason && isMessageHold(reason) && reason !== 'screen_unreadable' ? heldBy(reason, name) : 'Not sent. Try again.' }
   return { ok: false, message: `${name} did not answer.` }
+}
+
+/** A screen in its pane that Enter would answer, which the core never types into (lib/messageHolds.ts): what waits there
+ *  and where it is answered. A press again cannot pass it, so "Try again" is never the answer, as it was to every Reply
+ *  after Claude Code's menu at a usage limit (#5324). A screen that could not be read is the one a press again can pass. */
+function heldBy(hold: MessageHold, name: string): string {
+  if (hold === 'question_open') return `Not sent: ${name} is asking a question. Answer it on your computer.`
+  if (hold === 'permission_open') return `Not sent: ${name} is asking for permission. Answer it on your computer.`
+  return `Not sent: ${name} has a screen open. Finish it on your computer.`
 }
 
 export class PaneDelivery {
@@ -97,15 +107,15 @@ export class PaneDelivery {
       if (press.timers.length === 1) press.timers.push(this.deps.after(PANE_QUEUED_MS, () => this.end(event.deliveryId, press, 'queued')))
     } else if (event.state === 'delivered' || event.state === 'started'
       || (event.state === 'unknown' && event.reason === TYPED_MID_TURN)) this.end(event.deliveryId, press, 'reached')
-    else if (event.state === 'rejected') this.end(event.deliveryId, press, 'refused')
+    else if (event.state === 'rejected') this.end(event.deliveryId, press, 'refused', event.reason)
     else this.end(event.deliveryId, press, 'unknown')
   }
 
   /** Answers [press] once: its id is forgotten, so a late event for it changes nothing. Fixed words in the log alone. */
-  private end(id: string, press: Press, end: End): void {
+  private end(id: string, press: Press, end: End, reason?: string): void {
     this.forget(id, press)
     this.deps.log(`[device] pane words · ${end}`)
-    press.answer(outcome(end, press.name))
+    press.answer(outcome(end, press.name, reason))
   }
 
   private forget(id: string, press: Press): void {
