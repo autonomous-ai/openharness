@@ -118,18 +118,21 @@ the file size. Decided:
 - **Walk budget.** Before the repair scan runs, the pool sums the stored bytes of the rows that scan would read. The
   sum is header-only: `octet_length` of each non-hidden column that is not REAL-affinity, over the same 8,193-row
   prefix. It took 3 ms on the 1 GiB worst-walk store on macOS, against 195 ms for the walk itself. REAL columns are
-  left out, because reading them loads their value. A scan whose rows exceed **48 MiB** is refused under its own
+  left out, because reading them loads their value. A scan whose rows exceed **32 MiB** is refused under its own
   named reason. The log line has no paths or content, and the lookup holds as on any refusal. The budget was first
   64 MiB, estimated at about 260 ms of walk on the Dell. T10 measured it there: 340 to 390 ms of walk at 64 MiB (about
   5.5 to 6 ms per MiB), plus about 150 ms fixed per lookup, so case (e)'s worst lookup took 491 to 548 ms, past the
-  500 ms rule. Leader02 kept the rule and lowered the budget to 48 MiB, which keeps the worst under 500 ms. The
+  500 ms rule. Leader02 kept the rule and lowered the budget to 48 MiB. Remeasured on the Dell, case (e) at 48 MiB
+  took 588 to 620 ms worst with background load (Windows Search indexing, a running daemon) and 394 to 561 ms
+  quieter: load moves it by about 150 ms or more. Leader02 lowered the budget to 32 MiB: about 190 ms of walk plus
+  about 150 ms fixed, near 340 ms quiet, keeps the worst under 500 ms with room on a loaded machine. The
   budget is summed across the pool's stores, since they are read one after another in one lookup. Point reads (hook
   admission, the pane) have no budget.
 - **Ceiling.** 512 MiB, set by memory: case (d) peaked at 613 MiB at 512 and at 1,057 MiB at 1 GiB, against Q3's
   1 GiB. The journal cap stays at 64 MiB. The time rule now applies to the walk under the budget, not to the file
   size.
-- **Trade-off, in one line in the PR:** on a store with more than about 48 MiB of session rows, hook admission still
-  works, but repairing a lost binding holds.
+- **Trade-off, in one line in the PR:** on a store with more than about 32 MiB of session rows (about 1,000 sessions
+  with 30 KB prompts), hook admission still works, but repairing a lost binding holds.
 - **Tests:** a red test for the walk-budget refusal, and one where hook admission succeeds on a store whose repair scan
   is refused.
 - **The `sqlite3` CLI.** A daemon without `node:sqlite` reads through the `sqlite3` CLI, which may be older than
@@ -137,7 +140,7 @@ the file size. Decided:
   `octet_length` with the binding, `length(CAST(… AS BLOB))` on the CLI, where the value is loaded, bounded by the
   ceiling, as before. Hermes's SQL is built at each read, with the sizer passed in (`kit/storeSource.ts` `SqlBytes`):
   the contract stays data and loads no reader.
-- **Re-measure on the Dell:** (a) at 512 MiB, (b) with the walk at the budget (48 MiB of session rows in a 512 MiB
+- **Re-measure on the Dell:** (a) at 512 MiB, (b) with the walk at the budget (32 MiB of session rows in a 512 MiB
   store), and (d) at 512 MiB. Report the Windows numbers. The macOS and Linux numbers from T6 stand, plus (b) under
   the budget on macOS.
 

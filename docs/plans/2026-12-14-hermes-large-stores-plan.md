@@ -4,7 +4,7 @@
 > task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A Hermes store pool over 64 MiB, up to 512 MiB, is read again, so its sessions admit on macOS, Windows and
-Linux and repair while their session rows stay within 48 MiB, with memory per read flat whatever a selected value's size.
+Linux and repair while their session rows stay within 32 MiB, with memory per read flat whatever a selected value's size.
 
 **Architecture:** Four bounds replace the 64 MiB file-size proxy, all in the core's one SQLite read path. (1) The
 native reader takes an optional value limit (SQLite's `limits.length`), which only `readStorePool` asks for, equal to
@@ -12,7 +12,7 @@ each read's reply cap; every other read runs at SQLite's default. (2) Every colu
 `octet_length`, so SQLite never loads an oversized value; the value limit enforces it. (3) The pool's ceiling is 512 MiB,
 set by memory (bench case (d)); WAL and journal bytes keep a 64 MiB cap of their own. (4) A walk budget bounds the
 repair scan's time: before it runs, the pool sums the stored bytes of the rows it would read (header-only
-`octet_length`), across the pool's stores, and refuses past 48 MiB; point reads have none. (3) and (4) are Leader02's
+`octet_length`), across the pool's stores, and refuses past 32 MiB; point reads have none. (3) and (4) are Leader02's
 option A after T6's measurement (spec, "Change after the measurement"). T1-T9 are landed; their text below is history
 and may name the provisional 1 GiB and the old ceiling rule.
 
@@ -35,15 +35,15 @@ and may name the provisional 1 GiB and the old ceiling rule.
   query its `maxBuffer`). Every read that asks none runs at SQLite's default, 1,000,000,000, because handles are cached
   and shared. No limit on a binding without `limits` or on the `sqlite3` CLI path.
 - WAL + journal bytes across the pool: 64 MiB. Pool ceiling (DB + WAL + journal of the distinct stores): 512 MiB.
-  Walk budget of a scan (a pool query without `pointKey`): 48 MiB, the summed `octet_length` of every non-hidden,
+  Walk budget of a scan (a pool query without `pointKey`): 32 MiB, the summed `octet_length` of every non-hidden,
   non-REAL-affinity column over the scan's 8,193-row prefix, summed across the pool's stores. Reasons, exactly:
   `the native store pool exceeds the 512 MiB read limit`, `the native store journals exceed the 64 MiB read limit`,
-  `the native session scan exceeds the 48 MiB read limit`; they reach today's hold and log lines unchanged, with no
+  `the native session scan exceeds the 32 MiB read limit`; they reach today's hold and log lines unchanged, with no
   paths or content.
 - Time and memory rule (replaces the ceiling rule, spec "Change after the measurement"): the walk at the budget (bench
   case `e` at 512 MiB, the spec's "(b) with the walk at the budget") has a worst warm sample of at most 500 ms on every
   platform measured; case (d) at 512 MiB peaks at most 1 GiB RSS. T6's macOS and Linux numbers stand.
-- The PR carries the trade-off in one line: on a store with more than about 48 MiB of session rows, hook admission still
+- The PR carries the trade-off in one line: on a store with more than about 32 MiB of session rows, hook admission still
   works, but repairing a lost binding holds.
 - Every existing fence stays: schema and primary-key checks, file evidence and its final verification, row ceilings
   (`maxRows`, 8,192 per pool), reply ceilings, the 2 s deadline.
@@ -80,7 +80,7 @@ and may name the provisional 1 GiB and the old ceiling rule.
 7. **A store with 64 KiB pages** (`PRAGMA page_size`). SQLite checks a value kept on its row's own page against the
    value limit even when `octet_length` skips it (measured: a 10,000-byte value on a 64 KiB page fails a 4,096 limit),
    so the walk read's limit must cover a whole page. Pinned in T7.
-8. **A session row past the budget spread over profiles** (each store under 48 MiB, the pool over). The budget is the
+8. **A session row past the budget spread over profiles** (each store under 32 MiB, the pool over). The budget is the
    lookup's, summed across stores; a store past it is never scanned. Pinned in T7.
 9. **A heavy Hermes user's hook** on a store whose repair scan is refused: the session must still be admitted, since
    point reads have no budget. Pinned in T7.
@@ -434,11 +434,16 @@ a, b, c, d.
 
 ### Task T7: Walk budget for the repair scan
 
-**Status: landed** (3db9200f44 red, fb75c37ae1 green). After T10 the budget is 48 MiB, not 64: on the Dell a walk
+**Status: landed** (3db9200f44 red, fb75c37ae1 green). After T10 the budget is 32 MiB, not 64. On the Dell a walk
 of 64 MiB took 340 to 390 ms (about 5.5 to 6 ms per MiB, not the 4 estimated), plus about 150 ms fixed per lookup, so
-case `e`'s worst lookup took 491 to 548 ms, past the 500 ms rule. Leader02 kept the rule and lowered the budget
-(706248c941 red, 4a01caa6aa green); the tests below moved to 48 MiB (and 24 MiB per store for the sum across stores).
-The text below is history.
+case `e`'s worst lookup took 491 to 548 ms, past the 500 ms rule. Leader02 kept the rule and lowered the budget to
+48 MiB (706248c941 red, 4a01caa6aa green). Remeasured on the Dell, case `e` at 48 MiB took 588 to 620 ms worst with
+background load (Windows Search indexing, a running daemon) and 394 to 561 ms quieter: load moves it by about 150 ms
+or more. Leader02 lowered the budget to 32 MiB (about 190 ms of walk plus about 150 ms fixed, near 340 ms quiet), so
+the worst stays under 500 ms with room on a loaded machine; repair of a lost binding then holds from about 1,000
+sessions with 30 KB prompts (bba2ed991f red, b6048117c0 green). The tests below moved to 32 MiB (and 16 MiB per store
+for the sum across stores); the working directory past the scan's 40 MiB value limit is now refused by the budget
+before the scan, and the cwd guard is pinned at 4,097 bytes. The text below is history.
 
 Short name: `walk budget` · Effort: `xhigh` (SQL built from a store's own column names and types; the core's read path;
 hostile stores) · Depends on: none open (T1-T4 landed)
@@ -566,7 +571,7 @@ No red test: a measuring tool, not product behavior. One commit. The bench stays
   when that is not positive. Why, in its comment: an overflow page keeps 4 bytes for the next page's number, so a value
   takes `N / (pageSize - 4)` pages and a fixed 1 MiB margin falls short as the store grows (T6: case (a) at 1024 MiB
   overshot by 28,672 bytes). Case (a) fills its history with it.
-- Produces (since moved to 48 MiB, with its rows summing to one byte under the budget; see T7's status): case `e`,
+- Produces (since moved to 32 MiB, with its rows summing to one byte under the budget; see T7's status): case `e`,
   the spec's "(b) with the walk at the budget": the `PADDED` table, 8,193 rows with
   `pad = Math.floor(WALK_BYTES / 8193) - (LOOKED_UP.length + 'cli'.length + ELSEWHERE.length)` (8,152), where
   `WALK_BYTES = 64 * MIB` is written out with a comment naming `storePool.ts` `MAX_SCAN_BYTES` (`started_at` is REAL and
@@ -595,7 +600,9 @@ At the feature branch's head after T7-T9 land, each machine in its own worktree 
 after. Commands from `cli/`, warm, five samples (the default).
 
 **Result at 64 MiB:** on the Dell case `e`'s worst warm lookup took 491 to 548 ms, past 500 ms; Leader02 lowered the
-walk budget to 48 MiB (T7's status). Rerun `run e 512` on the Dell and the Mac Studio at the head that carries it.
+walk budget to 48 MiB. **Result at 48 MiB:** on the Dell case `e`'s worst took 588 to 620 ms under background load
+and 394 to 561 ms quieter; Leader02 lowered the walk budget to 32 MiB (T7's status). Rerun `run e 512` on the Dell and
+the Mac Studio at the head that carries it.
 
 - [ ] **Windows (Dell, over SSH, after the leader's go; one tester at a time):** the login is read from
   `/Users/macken/harnesses/dell-ssh.txt` at run time and never printed, copied or quoted. The branch head in a scratch
@@ -652,7 +659,7 @@ No check needs the user, a real Hermes or an account. No production backend is t
 
 The PR body: the platforms (macOS, Windows, Linux); the red-then-green commits; the bench tables (T6's macOS and Linux,
 T10's Windows and macOS case `e`) with the command that reproduces them (`cli/scripts/benchmark-hermes-store-pool.ts`);
-the ceiling of 512 MiB set by memory (case d) and the 48 MiB walk budget that bounds the repair scan's time; the
+the ceiling of 512 MiB set by memory (case d) and the 32 MiB walk budget that bounds the repair scan's time; the
 trade-off line (Global Constraints); that cold reads were not forced on macOS and Windows, and that on Linux the VM's
 page cache was dropped while the Mac may still hold the VM disk's blocks; the residual bound (a key the seek compares
 loads whole: case (d)'s peak per read, two reads at once on two read threads); that a column the store declares REAL is
