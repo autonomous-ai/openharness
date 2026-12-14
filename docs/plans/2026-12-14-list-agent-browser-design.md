@@ -179,7 +179,8 @@ Chrome driven by the CLI's own `browser-tools-lib.mjs` and the Restore click sen
 - **CLI, timing:** a window request gets the tool server's full time, so a failure means Chrome was not resized. The
   CLI's total wait stays under the Desktop's request timeout (20 s, `app_state.dart` ~2415), or that timeout moves
   with it. A failure is still logged as `window_failed`. A window past the tool server's own 20 s sends Chrome nothing
-  more (added in review: its work went on, and `connectWithRetry` alone can take 21.75 s).
+  more (added in review: its work went on, and `connectWithRetry` alone can take 21.75 s), nor does one a newer window
+  ask has overtaken: a stream that opens again, or a panel built anew, asks while its old ask is still out.
 - **CLI, maximized:** `setWindow` (`cli/assets/browser/browser-tools-lib.mjs`) reads the window's state first. When
   the window is not `normal`, it restores it with `{windowState: 'normal'}` alone, then sets the size, and returns the
   size asked for (capped as today).

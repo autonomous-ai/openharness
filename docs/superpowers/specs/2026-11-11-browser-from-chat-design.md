@@ -413,8 +413,9 @@ removes the container, the volume, the network, the secret and the settings.
 - **Failures.** A request that fails (`window_failed`: the CDP call did not answer in 5 s) is logged by name; the panel
   keeps scaling the whole screen, as today, and tries again at the next resize. (Replaced on 2026-12-14 by B of
   [the #5308 design](../../plans/2026-12-14-list-agent-browser-design.md): the machine waits the tool server's 20 s,
-  and 5 s more for one that says nothing; a window past its 20 s sends Chrome nothing more. The panel asks the same
-  size again after 2, 4 and 8 s, then at the next resize, with one request out at a time.)
+  and 5 s more for one that says nothing; a window past its 20 s, or overtaken by a newer one, sends Chrome nothing
+  more. The panel asks the same size again after 2, 4 and 8 s, then at the next resize, with one request out at a
+  time.)
 - **Cost.** One request per settled resize. The stream does not change: the rest of the screen is Chrome's backdrop and
   sends almost nothing.
 
