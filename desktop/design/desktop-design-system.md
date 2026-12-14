@@ -298,7 +298,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `browser-setup`,
 `browser-settings`, `browser-pane`, `hachi-tab`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip` and `share-button`. Words are left out of the
+`agent-messages`, `copied-chip`, `share-button` and `notification-inbox`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 section draws only what every host draws: the images are compared on macOS,
@@ -563,7 +563,12 @@ dims its controls. It opens fresh: no row is lit when a pointer opened it, the
 first is focused only when a key did. The Settings page is a page: the tab
 row stays live over it and a click there leaves Settings, then acts. Only a
 real modal dialog holds the titlebar. The bell's empty inbox is its heading
-and × (Type and language, rule 7).
+and × (Type and language, rule 7); while it lists something, `Mark read`, a
+quiet compact `DesktopPill`, stands before the × and reads every row (gallery
+`notification-inbox`). The inbox opens from View → Notifications… on every
+system, in the Mac's menu bar and in the in-window menu on Windows and Linux
+(Windows' ☰ has no Window menu): Harness has no menu-bar or tray icon of its
+own; the Harness Device app's is the one (#5341).
 
 **Task dialogs** — one heading, optional short explanation, fields, and fixed
 trailing actions. Rename, confirmation, linking and sharing use the same type,
@@ -1030,19 +1035,6 @@ Settings ▸ About adds one body-size secondary line under the app identity, `No
 `Node v22.23.2 · stays on 22: <reason>`, from the daemon's status; it is absent when the daemon
 sends no Node.
 
-**macOS notification menu** — one Notifications section with up to five unread
-session rows and a route to the full inbox. Use a 13-point semibold session title,
-13-point message preview capped at two lines, and quiet 12-point timestamps.
-The name and message are the content hierarchy. Use the same Harness activity
-marks and theme colors as tabs and panes; do not add status captions or unread
-dots beside them. Tab/machine context, full text and status descriptions remain
-in accessibility and tooltips. Questions precede results; each kind is newest
-first. Mark all read is the shared close icon in a 32-point target beside the
-heading. Working starts expanded, with 28-point name/status/elapsed rows, and
-is absent when empty. Its shared Braille clock only runs while the menu is
-open and expanded, respecting Reduce Motion. The unread count excludes work in progress. Use
-native menu selection and system colors; no inner cards or decorative borders.
-Settings stays in the application menu; this menu ends with Show Harness and Quit.
 Pane-resize guidance is app navigation: use the shared popover surface, system
 type and wrapping keyboard hints. It must not look like terminal output.
 

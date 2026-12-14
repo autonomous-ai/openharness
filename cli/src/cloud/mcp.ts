@@ -7,6 +7,10 @@ import { CloudError } from './types.js'
 
 const PROTOCOL = '2025-06-18'
 
+/** A refusal Fo asks to be retried: its conversation is still finishing the run that just replied (2026-10-11:
+ *  an answer sent a second after Fo's question was refused "session busy with another run, retry"). */
+const BUSY = /session busy|busy with another run|retry/i
+
 export interface McpTool { name: string; inputSchema?: { properties?: Record<string, { type?: string }>; required?: string[] } }
 
 /** The JSON-RPC message answering `id` in a reply, JSON or an event stream. */
@@ -61,6 +65,12 @@ export class McpClient {
     if (status >= 400) throw new CloudError('CLOUD_FAILED', `${this.name} answered ${status}.`)
   }
 
+  /** A failed call, as one neutral line. The server's words are read only to tell busy apart, then dropped: they
+   *  are never shown or logged, since they would reach the dial and the cards as they came (#5352). */
+  private failed(text: unknown): CloudError {
+    return new CloudError(typeof text === 'string' && BUSY.test(text) ? 'BUSY' : 'CLOUD_FAILED', `${this.name} did not answer. Try again.`)
+  }
+
   /** One request, after initializing; a session the server forgot (404) is opened again, once. */
   async request(method: string, params: Record<string, unknown>, timeoutMs = 30_000, signal?: AbortSignal, again = true): Promise<Record<string, unknown>> {
     await this.initialize()
@@ -74,7 +84,7 @@ export class McpClient {
     this.check(answer.status, answer.body)
     const reply = replyTo(id, answer.type, answer.body)
     const error = reply?.error as { message?: unknown } | undefined
-    if (!reply || error) throw new CloudError('CLOUD_FAILED', `${this.name}: ${typeof error?.message === 'string' ? error.message.slice(0, 200) : 'no answer.'}`)
+    if (!reply || error) throw this.failed(error?.message)
     return (reply.result ?? {}) as Record<string, unknown>
   }
 
@@ -88,7 +98,7 @@ export class McpClient {
     const result = await this.request('tools/call', { name: tool, arguments: args }, timeoutMs, signal)
     const text = (Array.isArray(result.content) ? result.content as { type?: string; text?: string }[] : [])
       .filter((part) => part.type === 'text' && typeof part.text === 'string').map((part) => part.text).join('\n')
-    if (result.isError === true) throw new CloudError('CLOUD_FAILED', `${this.name}: ${text.slice(0, 300) || 'the request failed.'}`)
+    if (result.isError === true) throw this.failed(text)
     if (result.structuredContent && typeof result.structuredContent === 'object') return result.structuredContent as Record<string, unknown>
     try {
       const parsed = JSON.parse(text) as unknown

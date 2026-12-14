@@ -1,8 +1,15 @@
-// A watched pane a guest of a shared harness held, whose stream then ended,
-// clicked through as a person does (#5348). The ended stream says nothing about
-// who holds the terminal now, so nothing a person does next — a click in
-// another pane, a tab switch, the pane's Reconnect — may take it by force: the
-// Reconnect asks politely, and the answer naming the guest leaves it hers.
+// Panes whose holder nobody here can name, clicked through as a person does.
+//
+// A watched pane a guest of a shared harness held, whose stream then ended
+// (#5348). The ended stream says nothing about who holds the terminal now, so
+// nothing a person does next — a click in another pane, a tab switch, the
+// pane's Reconnect — may take it by force: the Reconnect asks politely, and the
+// answer naming the guest leaves it hers.
+//
+// A pane whose polite open was refused with `CONTROL_LEASE_HELD`, which names
+// no holder (#5358). The holder may be a guest, so a gesture not aimed at the
+// pane — a click in another pane, a pick by keys, a tab switch back — asks
+// again politely and never takes it; only Take control on it does.
 import 'dart:async';
 import 'dart:convert';
 
@@ -134,6 +141,16 @@ void main() {
     await tester.pump(step);
   }
 
+  /// The daemon refuses [agentId]'s latest open, a polite one: another client
+  /// holds the terminal, and the refusal does not say who.
+  Future<void> refuse(WidgetTester tester, String agentId) async {
+    await sessionOf(agentId).handleFrame('terminal_error', {
+      'requestId': opensOf(agentId).last['requestId'],
+      'code': 'CONTROL_LEASE_HELD',
+    });
+    await tester.pump(step);
+  }
+
   testWidgets(
     'a closed pane a guest held stays hers through a click, a tab switch and Reconnect',
     (tester) async {
@@ -251,6 +268,125 @@ void main() {
       projects.dispose();
       // The open watchdog and any debounced layout write fall due on a
       // torn-down tree rather than at teardown.
+      await tester.pump(const Duration(seconds: 20));
+    },
+  );
+
+  testWidgets(
+    'a pane taken by nobody named is asked for, not taken, until Take control',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final work = app.activeSwarmId;
+      app
+        ..newSwarm(name: 'Build')
+        ..selectSwarm(work);
+      final band = inPanel(
+        'a0',
+        find.text('Another app took control of this terminal'),
+      );
+      final takeControl = inPanel(
+        'a0',
+        find.widgetWithText(FilledButton, 'Take control'),
+      );
+
+      // 1. Two harnesses; a1's open is answered, and a1 controls.
+      unawaited(app.addAgentToSwarm('m', 'a0'));
+      unawaited(app.addAgentToSwarm('m', 'a1'));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SwarmScreen(
+            notifier: app,
+            nativeTabs: false,
+            projectStore: projects,
+          ),
+        ),
+      );
+      await tester.pump(step);
+      await answer(tester, 'a1', '00000000-0000-4000-8000-000000000a01');
+      expect(sessionOf('a1').status, TerminalSessionStatus.controlling);
+
+      // 2. a0's polite open is refused: someone holds its terminal, and the
+      // refusal does not say who.
+      await refuse(tester, 'a0');
+      expect(band, findsOneWidget);
+      expect(takeControl, findsOneWidget);
+      expect(sessionOf('a0').takenOverBy, isNull);
+      conn.opens.clear();
+
+      // 3. A click in the other pane asks for a0 politely, once.
+      await tester.tap(inPanel('a1', find.byType(TerminalView)));
+      await tester.pump(step);
+      var asked = opensOf('a0').toList();
+      expect(asked, hasLength(1), reason: 'one open: $asked');
+      expect(
+        asked.single['takeover'],
+        isFalse,
+        reason: 'a click in a1 is not aimed at a0, whose holder may be a guest',
+      );
+      await refuse(tester, 'a0');
+      expect(band, findsOneWidget);
+      expect(opensOf('a0'), hasLength(1), reason: 'a refusal asks no more');
+
+      // 4. A pick of a0 by keys, from a1 on its right.
+      expect(
+        tester.getCenter(panelOf('a0')).dx,
+        lessThan(tester.getCenter(panelOf('a1')).dx),
+      );
+      await _press(tester, _bound(ShortcutAction.focusPaneLeft));
+      await tester.pump(step);
+      expect(app.focusedPane?.agentId, 'a0');
+      asked = opensOf('a0').toList();
+      expect(asked, hasLength(2), reason: 'one more open: $asked');
+      expect(
+        asked.last['takeover'],
+        isFalse,
+        reason: 'a pick is not Take control',
+      );
+      await refuse(tester, 'a0');
+
+      // 5. To the other tab and back, by its keys, with a0 focused.
+      await _press(tester, _bound(ShortcutAction.nextSwarm));
+      await tester.pump(step);
+      expect(app.activeSwarm.name, 'Build');
+      await _press(tester, _bound(ShortcutAction.previousSwarm));
+      await tester.pump(step);
+      expect(app.activeSwarmId, work);
+      asked = opensOf('a0').toList();
+      expect(asked, hasLength(3), reason: 'one more open: $asked');
+      expect(
+        asked.last['takeover'],
+        isFalse,
+        reason: 'a tab arrival is not Take control',
+      );
+      await refuse(tester, 'a0');
+      expect(
+        opensOf('a0').where((open) => open['takeover'] == true),
+        isEmpty,
+        reason: 'only Take control takes a0',
+      );
+
+      // 6. Take control, on a0's band.
+      await tester.tap(takeControl);
+      await tester.pump(step);
+      asked = opensOf('a0').toList();
+      expect(asked, hasLength(4), reason: 'one more open: $asked');
+      expect(
+        asked.last['takeover'],
+        isTrue,
+        reason: 'the person aimed at a0 and asked for it',
+      );
+
+      // 7. The daemon hands it over.
+      await answer(tester, 'a0', '00000000-0000-4000-8000-000000000a00');
+      expect(sessionOf('a0').status, TerminalSessionStatus.controlling);
+      expect(inPanel('a0', find.text('Take control')), findsNothing);
+      expect(opensOf('a1'), isEmpty, reason: 'a1 kept its stream throughout');
+
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+      projects.dispose();
       await tester.pump(const Duration(seconds: 20));
     },
   );

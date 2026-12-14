@@ -979,8 +979,11 @@ class _TerminalPanelState extends State<TerminalPanel>
   ///
   /// Every caller is a person acting on this app (⏎, the band's button, the
   /// header chip, [_autoTakeControl]), so every other tile the same client
-  /// took comes back with this one — one gesture, the whole app. A guest's
-  /// shared pane is not one of the app's tiles: it takes its own stream only.
+  /// took comes back with this one — one gesture, the whole app. This tile is
+  /// left to its own `selectAgent`, which takes it: the app-wide retake only
+  /// asks for a tile nobody named, and its open would go out first (#5358).
+  /// A guest's shared pane is not one of the app's tiles: it takes its own
+  /// stream only.
   Future<void> _takeControl() async {
     final session = widget.session;
     if (_inputBlocked && !_retakingControl) {
@@ -989,7 +992,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     if (widget.sharedGuest) {
       await session.reopen(force: true);
     } else {
-      unawaited(widget.notifier.retakeTakenOverPanes());
+      unawaited(widget.notifier.retakeTakenOverPanes(except: session));
       // `takeControl`: the one way a pane a guest holds is taken back.
       await widget.notifier.selectAgent(
         session.machineId,
@@ -1017,11 +1020,11 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// The band stays for what this cannot cover (an attach the daemon declines).
   ///
   /// ⚠️ Only ever from a USER gesture — a click, a key that focused the tile, a
-  /// tab switched to, the window brought to the front — never from a session
-  /// or focus-node callback. Those fire on BOTH ends of a takeover: this app's
-  /// pane pulls the keyboard into its terminal the moment it loses the stream
-  /// (`_onSessionChanged`), and a retake on that would have two apps trading
-  /// the one stream forever.
+  /// tab switched to — never from a session or focus-node callback. Those fire
+  /// on BOTH ends of a takeover: this app's pane pulls the keyboard into its
+  /// terminal the moment it loses the stream (`_onSessionChanged`), and a
+  /// retake on that would have two apps trading the one stream forever. Nor
+  /// from the window coming to the front (`didChangeAppLifecycleState`).
   ///
   /// A guest's shared pane, and a pane a guest holds or just took
   /// (`rewatching`), are taken only by a [click] in them: it is aimed at that
@@ -1029,6 +1032,11 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// computers (#5082). Focus that is not a click (⌘1–9, a tab switched to)
   /// takes nothing there. A guest's shared pane is not one of the app's
   /// tiles, so a click while the guest holds it takes nothing else either.
+  ///
+  /// A pane another client took without saying who may be a guest's too, so
+  /// it is likewise forced only by a [click] in it: focus that is not a click
+  /// asks for it politely, with the app's other taken panes, and the answer
+  /// decides (`retakeTakenOverPanes`, #5358).
   void _autoTakeControl({bool click = false}) {
     if (!mounted || !widget.visible) return;
     final session = widget.session;
@@ -1036,7 +1044,7 @@ class _TerminalPanelState extends State<TerminalPanel>
         (widget.sharedGuest || session.heldByGuest || session.rewatching)) {
       return;
     }
-    if (_inputBlocked) {
+    if (_inputBlocked && (click || !session.takenByUnknown)) {
       unawaited(_takeControl());
     } else if (!widget.sharedGuest) {
       unawaited(widget.notifier.retakeTakenOverPanes());

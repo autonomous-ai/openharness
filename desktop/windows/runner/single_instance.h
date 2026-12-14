@@ -7,9 +7,9 @@
 #include <string>
 
 // WM_HARNESS_QUIT: the registered message that makes the running app quit,
-// as the tray's Quit does, hidden to the tray or not. Registered, not a WM_APP
-// value, so it means the same in every process and no other program's private
-// message can be read as it. `Harness.exe` (pty/src/desktop/win.rs,
+// as its own Quit does. Registered, not a WM_APP value, so it means the same
+// in every process and no other program's private message can be read as it.
+// `Harness.exe` (pty/src/desktop/win.rs,
 // QUIT_MESSAGE) posts it to the main window (class FLUTTER_RUNNER_WIN32_WINDOW)
 // of each process running from `<install>\app\*\harness-desktop.exe`;
 // `harness-desktop.exe --quit` posts it to the single-instance window. Part of
@@ -75,8 +75,7 @@ class HarnessSingleInstance {
   // Empty if the user identity or test suffix could not be read safely.
   static std::wstring InstanceName();
 
-  // Shows |window| (restored if minimised, shown if hidden to the tray) and
-  // puts it in front.
+  // Shows |window| (restored if minimised) and puts it in front.
   static void BringToFront(HWND window);
 
  private:

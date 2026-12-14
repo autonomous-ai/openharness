@@ -47,6 +47,7 @@ import { semverGt } from '../lib/selfUpdate.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { partitionTexts } from '../lib/questionController.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
+import { shownLine } from './deviceLine.js'
 
 /** Bumped when the VOCABULARY changes. Separate from the frame version, which is the envelope. */
 export const CABLE_PROTO_VERSION = 3   // 3: + question.close (a question answered on another client)
@@ -59,6 +60,10 @@ export const NOTICE_KEY = 'notice'
 export const NEEDS_V1 = 'v1'
 /** Said of a press on a card that makes no sense. */
 const NOT_SENT = 'Not sent. Try again.'
+/** Said of a fork that failed with no words of this computer's own. */
+const NOT_FORKED = 'Could not fork it. Try again.'
+/** Said of a voice turn that failed with no words of this computer's own. */
+const VOICE_FAILED = 'Voice failed. Try again.'
 
 const PING_EVERY_MS = 5_000
 /** No bytes of any kind for this long → the handle is dead. Longer than the dial's own 15 s window, so a
@@ -2186,9 +2191,15 @@ export class CableSession {
         // to hear a refusal, as a toast, so a press that did nothing is not a press that was lost.
         const id = str('agentId')
         if (!id) return
+        // A refusal's code is no line for a person, and a thrown error's message can be another program's words: the
+        // dial shows the local core's own detail or a fixed line, and the log names only the error's kind (#5352).
         void this.host.forkAgent(id).then((result) => {
-          if (!result.ok) return this.toast(result.detail ?? result.error)
-        }).catch((err) => this.toast((err as Error).message))
+          if (!result.ok) return this.toast(result.detail ?? NOT_FORKED)
+        }).catch((err) => {
+          const { line, kind } = shownLine(err, NOT_FORKED)
+          this.log(`cable: fork failed kind=${kind}`)
+          this.toast(line)
+        })
         return
       }
       case 'scroll': {
@@ -3208,12 +3219,16 @@ export class CableSession {
       transcript = await finished
     } catch (err) {
       logTurn('failed')
+      // Any error's message can hold another program's words (a provider's, a proxy's page), and only a DeviceLine is
+      // this daemon's own: the dial shows that line or a fixed one, and the log names only the kind (#5352).
+      const { line, kind } = shownLine(err, VOICE_FAILED)
       // An abort stops the uploads as well: that turn ends cancelled, not failed.
       if (current()) {
+        this.log(`cable: voice stt failed kind=${kind}`)
         decide({ outcome: 'failed', code: 'transcribe_failed', agentId: turn.agentId })
         this.cancelFormVoice(); this.cancelSearchVoice()
       }
-      await reply({ t: 'voice.error', message: (err as Error).message })
+      await reply({ t: 'voice.error', message: line })
       return
     }
     logTurn(String(transcript.length))
@@ -3353,8 +3368,11 @@ export class CableSession {
         // The router's reason paraphrases the spoken sentence, so the log keeps only the pick and how sure it was.
         this.log(`cable: routed → ${agentId} (confidence ${decision.confidence.toFixed(2)})`)
       } catch (err) {
+        // The router's error can carry a model provider's words: only a DeviceLine's reach the dial (#5352).
+        const { line, kind } = shownLine(err, VOICE_FAILED)
+        if (current()) this.log(`cable: voice route failed kind=${kind}`)
         decide({ outcome: 'failed', code: 'route_failed' })
-        await reply({ t: 'voice.error', message: (err as Error).message })
+        await reply({ t: 'voice.error', message: line })
         return
       }
     }

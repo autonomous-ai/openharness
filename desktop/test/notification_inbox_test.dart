@@ -235,12 +235,11 @@ void main() {
           }
         }
 
-        expect(
-          native
-              ? updates.last['unread']
-              : tester.widget<WorkspaceNotificationsButton>(bell).count,
-          2,
-        );
+        // A Mac draws no bell and no menu-bar count (#5341): Window →
+        // Notifications… opens the list.
+        if (!native) {
+          expect(tester.widget<WorkspaceNotificationsButton>(bell).count, 2);
+        }
         await open();
         expect(inbox, findsOneWidget);
         expect(
@@ -274,6 +273,99 @@ void main() {
       },
     );
   }
+
+  // The menu bar's Mark all read, moved into the view (#5341): opening the
+  // inbox or reading one row clears only that row.
+  testWidgets('Mark read reads every row, and an empty list offers none', (
+    tester,
+  ) async {
+    final app = createApp(connected: true);
+    addTearDown(app.dispose);
+    app.agentUnread.mark('m', 'a0', AlertKind.failed);
+    app.agentUnread.mark('m', 'a1', AlertKind.done);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: grid.buildAppTheme(brightness: Brightness.dark),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => unawaited(
+                showNotificationInbox(
+                  context,
+                  app: app,
+                  onOpen: (_) async => false,
+                ),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(app.agentUnread.count, 2, reason: 'opening reads nothing');
+    await tester.tap(find.widgetWithText(TextButton, 'Mark read'));
+    await tester.pumpAndSettle();
+    expect(app.agentUnread.count, 0);
+    expect(row('a0'), findsNothing);
+    expect(inbox, findsOneWidget, reason: 'the inbox stays open');
+    expect(find.text('Mark read'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  // As the menu bar's Mark all read did: what was drawn, not what arrived since.
+  testWidgets('Mark read leaves a result that arrived after the list was '
+      'drawn, and keeps the keyboard', (tester) async {
+    final app = createApp(connected: true);
+    addTearDown(app.dispose);
+    app.agentUnread.mark('m', 'a0', AlertKind.done);
+    app.agentUnread.mark('m', 'a1', AlertKind.done);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: grid.buildAppTheme(brightness: Brightness.dark),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => unawaited(
+                showNotificationInbox(
+                  context,
+                  app: app,
+                  onOpen: (_) async => false,
+                ),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    // A newer result for a0, and a first one for a2, before the next frame
+    // draws them.
+    app.agentUnread.mark('m', 'a0', AlertKind.failed);
+    app.agentUnread.mark('m', 'a2', AlertKind.done);
+    await tester.tap(find.widgetWithText(TextButton, 'Mark read'));
+    await tester.pumpAndSettle();
+    expect(app.agentUnread.kindFor('m', 'a0'), AlertKind.failed);
+    expect(app.agentUnread.kindFor('m', 'a1'), isNull);
+    expect(app.agentUnread.kindFor('m', 'a2'), AlertKind.done);
+
+    // From the keyboard: Mark read takes the last rows and itself away, and
+    // the keys stay in the list.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      isNot('Notifications'),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(app.agentUnread.count, 0);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Notifications');
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'unavailable rows remain, navigation failure retains unread, and new rows append',
@@ -336,6 +428,8 @@ void main() {
       await tester.tap(row('a0'));
       await tester.pump();
       expect(attempts, 1, reason: 'offline notification cannot navigate');
+      // Mark read, then the close control.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);

@@ -281,6 +281,141 @@ void main() {
     expect(session.watching, isTrue);
   });
 
+  // Someone took the page and nobody named them: a polite open refused (`CONTROL_LEASE_HELD`
+  // carries no holder), or a takeover that did not say who. It may be a guest, so a gesture not
+  // aimed at the page asks politely and the answer decides; Take control on it still takes it.
+  group('a page nobody named took (#5358)', () {
+    /// Shown without a claim (the machine coming back), and that polite open refused.
+    Future<void> refused(ViewerRig rig) async {
+      final opening = rig.app.selectAgent(
+        'm',
+        'a',
+        intent: AttachIntent.automatic,
+      );
+      await settle();
+      rig.app.paneOfAgent('m', 'a')!.session!.reportViewport(80, 24);
+      await opening;
+      await push(rig, 'm', 'terminal_error', {
+        'requestId': opensFor(rig, 'a').last['requestId'],
+        'code': 'CONTROL_LEASE_HELD',
+      });
+    }
+
+    /// The phone's live page, taken by an app that did not say who it is.
+    Future<void> nameless(ViewerRig rig) async {
+      final session = await openAgent(rig, 'm', 'a');
+      await push(rig, 'm', 'terminal_closed', {
+        'streamId': session.streamId,
+        'code': 'TERMINAL_TAKEN_OVER',
+      });
+    }
+
+    /// A phone whose page `a` [source] left taken by nobody named.
+    Future<(ViewerRig, TerminalSession)> takenBy(
+      Future<void> Function(ViewerRig rig) source, {
+      bool noTakeover = true,
+    }) async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      }, noTakeover: noTakeover);
+      addTearDown(rig.app.dispose);
+      await source(rig);
+      await settle();
+      final session = rig.app.paneOfAgent('m', 'a')!.session!;
+      expect(session.status, TerminalSessionStatus.takenOver);
+      expect(session.takenOverBy, isNull);
+      return (rig, session);
+    }
+
+    for (final (name, source) in [
+      ('refused', refused),
+      ('nameless', nameless),
+    ]) {
+      test('picking it asks politely ($name)', () async {
+        final (rig, _) = await takenBy(source);
+        final before = opensFor(rig, 'a').length;
+
+        await rig.app.selectAgent('m', 'a');
+        await settle();
+
+        expect(opensFor(rig, 'a'), hasLength(before + 1));
+        expect(opensFor(rig, 'a').last['takeover'], isFalse);
+      });
+
+      test('Take control takes it ($name)', () async {
+        final (rig, _) = await takenBy(source);
+        final before = opensFor(rig, 'a').length;
+
+        await rig.app.selectAgent('m', 'a', intent: AttachIntent.takeControl);
+        await settle();
+
+        expect(opensFor(rig, 'a'), hasLength(before + 1));
+        // A forced open carries no `takeover` key.
+        expect(opensFor(rig, 'a').last.containsKey('takeover'), isFalse);
+      });
+    }
+
+    group('picked after its polite open was refused', () {
+      /// The refused page, picked: its polite open out. Returns the opens sent so far.
+      Future<(ViewerRig, TerminalSession, int)> picked() async {
+        final (rig, session) = await takenBy(refused);
+        await rig.app.selectAgent('m', 'a');
+        await settle();
+        expect(opensFor(rig, 'a').last['takeover'], isFalse);
+        return (rig, session, opensFor(rig, 'a').length);
+      }
+
+      test(
+        'the polite answer naming the guest leaves her the terminal',
+        () async {
+          final (rig, session, sent) = await picked();
+
+          await answerWatching(rig, 'a', guest);
+          await settle();
+
+          expect(opensFor(rig, 'a'), hasLength(sent));
+          expect(session.heldByGuest, isTrue);
+        },
+      );
+
+      test('the polite answer naming a desktop takes it, once', () async {
+        final (rig, _, sent) = await picked();
+
+        await answerWatching(rig, 'a', desktop);
+        await settle();
+        expect(opensFor(rig, 'a'), hasLength(sent + 1));
+        expect(opensFor(rig, 'a').last.containsKey('takeover'), isFalse);
+
+        // The take answered read only too: nothing asks again.
+        await answerWatching(rig, 'a', desktop);
+        await settle();
+        expect(opensFor(rig, 'a'), hasLength(sent + 1));
+      });
+
+      test('a daemon refusing again leaves the page as it is', () async {
+        final (rig, session, sent) = await picked();
+
+        await push(rig, 'm', 'terminal_error', {
+          'requestId': opensFor(rig, 'a').last['requestId'],
+          'code': 'CONTROL_LEASE_HELD',
+        });
+        await settle();
+
+        expect(session.status, TerminalSessionStatus.takenOver);
+        expect(opensFor(rig, 'a'), hasLength(sent));
+      });
+    });
+
+    test('on a machine older than watching, a pick takes as before', () async {
+      final (rig, _) = await takenBy(nameless, noTakeover: false);
+
+      await rig.app.selectAgent('m', 'a');
+      await settle();
+
+      expect(opensFor(rig, 'a').last.containsKey('takeover'), isFalse);
+    });
+  });
+
   group('the page of a pane a guest holds', () {
     late AppNotifier app;
     late TerminalSession session;

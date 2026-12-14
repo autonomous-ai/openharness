@@ -301,9 +301,9 @@ export class DeviceFleet implements MachineFleet {
   }
 
   async forkAgent(machineId: string, agentId: string): Promise<string> {
+    // A refusal never reaches here as a field: the lane rejects every `*_result` that carries an error (deviceLink).
     const res = await this.rpc(machineId, 'agent_fork', { agentId })
     const agent = res.agent as { id?: unknown } | undefined
-    if (typeof res.error === 'string') throw new Error(typeof res.detail === 'string' ? res.detail : res.error)
     if (typeof agent?.id !== 'string' || !agent.id) throw new Error('the machine answered without an agent')
     return agent.id
   }

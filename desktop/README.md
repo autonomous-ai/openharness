@@ -4,7 +4,7 @@ Harness Desktop is the native Flutter client for browsing Harness machines and
 interacting with their terminal-backed agents. **macOS is the primary supported and tested
 experience.** Linux builds exist, with feature parity still in progress.
 Windows 10 and 11 (x64 and arm64) run the full local app, as "this computer" with the CLI
-installed by `install.ps1 -Desktop`; the trusted pipe, native notifications, tray, `harness://`
+installed by `install.ps1 -Desktop`; the trusted pipe, native notifications, `harness://`
 links and self-install are still being added (see
 [the design](../docs/superpowers/specs/2026-10-18-windows-desktop-design.md)).
 Native embedded harness viewers require macOS;

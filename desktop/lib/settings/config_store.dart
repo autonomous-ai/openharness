@@ -16,6 +16,9 @@ class ConfigStore {
   // No longer read or written: live pre-flight runs on every launch. Kept only
   // so Reset can clean state written by older desktop builds.
   static const _legacyEnvironmentSetupVersionKey = 'environment_setup_version';
+  // Written by builds with a Windows tray, whose first hide said it was still
+  // running there. No build has the tray now (#5341): the load drops it.
+  static const _legacyTrayNoticeKey = 'app_tray_notice_shown';
   static const String defaultBaseUrl = AppConfig.defaultApiUrl;
 
   ConfigStore({LocalKeyValueStore? storage})
@@ -36,6 +39,10 @@ class ConfigStore {
     final baseUrl = await _storage.read(_baseUrlKey);
     final environment = await _storage.read(_environmentKey);
     final skippedUpdate = await _storage.read(_skippedDesktopUpdateVersionKey);
+    // Read first: most homes never had it, and a delete would write the file.
+    if (await _storage.read(_legacyTrayNoticeKey) != null) {
+      await _storage.delete(_legacyTrayNoticeKey);
+    }
     _cachedBaseUrl = baseUrl ?? defaultBaseUrl;
     _cachedEnvironment = environment == 'stag' ? 'stag' : 'prod';
     _cachedSkippedDesktopUpdateVersion = skippedUpdate?.trim().isEmpty ?? true
@@ -78,6 +85,7 @@ class ConfigStore {
       _storage.delete(_skippedDesktopUpdateVersionKey),
       _storage.delete(_legacyRunLocalModelSkipDialogKey),
       _storage.delete(_legacyEnvironmentSetupVersionKey),
+      _storage.delete(_legacyTrayNoticeKey),
     ]);
   }
 }

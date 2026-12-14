@@ -152,31 +152,13 @@ void main() {
     );
   });
 
-  test('the tray mirrors the macOS status menu, and the close button hides '
-      'to it', () {
-    final tray = runner('tray.cpp');
-    for (final text in [
-      '"harness/status_menu"',
-      '"update"',
-      '"quit"',
-      '"selected"',
-      '"openApp"',
-      '"hidden"',
-      'L"All caught up"',
-      'L"Open Harness to get started"',
-      'L"Open Harness"',
-      'L"Quit"',
-    ]) {
-      expect(tray, contains(text));
-    }
+  // No tray to hide into (#5341): the close button quits, as a Mac's does
+  // with its last window.
+  test('the close button quits', () {
     final window = runner('flutter_window.cpp');
-    final close = window.indexOf('message == WM_CLOSE && !quitting_');
-    expect(close, isNonNegative);
-    expect(
-      close,
-      lessThan(window.indexOf('HandleTopLevelWindowProc')),
-      reason: 'decided before Flutter and window_manager see WM_CLOSE',
-    );
+    expect(window, isNot(contains('SW_HIDE')));
+    expect(window, isNot(contains('tray')));
+    expect(File('windows/runner/tray.cpp').existsSync(), isFalse);
   });
   test('the clipboard and fonts answer the names Dart calls', () {
     final clipboard = runner('clipboard_image.cpp');

@@ -170,10 +170,10 @@ fn start(handle: &AppHandle, events: Sender<Event>, queue: Receiver<Event>) -> t
                 let _ = chosen.send(Event::Menu(action));
             }
         })
-        // Down only: one click is one MenuOpened.
+        // Down only: one click is one MenuOpened. Tray events arrive on the main thread, where AppKit is read.
         .on_tray_icon_event(move |_, event| {
             if let TrayIconEvent::Click { button_state: MouseButtonState::Down, .. } = event {
-                let _ = clicks.send(tick::menu_opened(SystemClock.now()));
+                let _ = clicks.send(tick::menu_opened(SystemClock.now(), SystemDesktopApp.installed()));
             }
         })
         .build(handle)?;
@@ -208,7 +208,13 @@ fn start(handle: &AppHandle, events: Sender<Event>, queue: Receiver<Event>) -> t
         }
     }
 
-    let (app, first) = App::new(saved, runner.find_cli(), clock.now(), harness_device::update::install_exits_app());
+    let (app, first) = App::new(
+        saved,
+        runner.find_cli(),
+        SystemDesktopApp.installed(),
+        clock.now(),
+        harness_device::update::install_exits_app(),
+    );
     let looping = handle.clone();
     thread::spawn(move || run_loop(&looping, &log, app, &runner, first, queue));
 
@@ -246,7 +252,7 @@ fn tray_image(icon: TrayIcon) -> Image<'static> {
 
 /// What the timer tells now: the desktop app running, and on Linux what a click on the icon would tell.
 fn ticked() -> Vec<Event> {
-    tick::tick(std::env::consts::OS, SystemClock.now(), SystemDesktopApp.running())
+    tick::tick(std::env::consts::OS, SystemClock.now(), SystemDesktopApp.running(), &|| SystemDesktopApp.installed())
 }
 
 /// The one loop that owns the app: each event in the order it was queued, and each of its effects in order, before
@@ -438,6 +444,7 @@ fn menu_id(action: MenuAction) -> &'static str {
         MenuAction::Screen(ScreenMode::Pets) => "screen_pets",
         MenuAction::Screen(ScreenMode::Inbox) => "screen_inbox",
         MenuAction::Update => "update",
+        MenuAction::OpenHarness => "open_harness",
         MenuAction::About => "about",
         MenuAction::Quit => "quit",
         MenuAction::ExportLogs => "export_logs",
@@ -446,7 +453,7 @@ fn menu_id(action: MenuAction) -> &'static str {
 
 fn menu_action(id: &str) -> Option<MenuAction> {
     use MenuAction::*;
-    [Install, SignIn, SoundOn, SoundOff, NotifyFull, NotifyYou, Update, About, Quit, ExportLogs]
+    [Install, SignIn, SoundOn, SoundOff, NotifyFull, NotifyYou, Update, OpenHarness, About, Quit, ExportLogs]
         .into_iter()
         .chain(VoiceLang::ALL.map(Voice))
         .chain(ScreenMode::ALL.map(Screen))
@@ -465,14 +472,15 @@ mod tests {
     #[test]
     fn every_menu_action_has_its_own_id() {
         use MenuAction::*;
-        let actions = [Install, SignIn, SoundOn, SoundOff, NotifyFull, NotifyYou, Update, About, Quit, ExportLogs];
+        let actions =
+            [Install, SignIn, SoundOn, SoundOff, NotifyFull, NotifyYou, Update, OpenHarness, About, Quit, ExportLogs];
         let screens = ScreenMode::ALL.map(MenuAction::Screen);
         let actions: Vec<_> = actions.into_iter().chain(VoiceLang::ALL.map(Voice)).chain(screens).collect();
         for &action in &actions {
             assert_eq!(menu_action(menu_id(action)), Some(action));
         }
         let ids: std::collections::HashSet<_> = actions.into_iter().map(menu_id).collect();
-        assert_eq!(ids.len(), 19);
+        assert_eq!(ids.len(), 20);
         assert_eq!(menu_id(About), "about");
         assert_eq!(menu_id(ExportLogs), "export_logs");
         assert_eq!(menu_id(NotifyFull), "notify_full");

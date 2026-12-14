@@ -16,6 +16,8 @@ import 'package:harness/browser/browser_setup_dialog.dart';
 import 'package:harness/browser/browser_stream.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/notify/alert_sounds.dart';
+import 'package:harness/widgets/notification_inbox.dart';
 import 'package:harness/devices/device_app.dart';
 import 'package:harness/devices/device_app_offer.dart';
 import 'package:harness/devices/device_app_row.dart';
@@ -190,6 +192,12 @@ Future<Future<void> Function()> _show(
     await offer(DeviceAppOfferState.failed, DeviceAppInstallStep.open),
     await offer(DeviceAppOfferState.notRunning),
   ];
+  // A failed result and a finished one, unread: the inbox's header offers
+  // Mark read before its ×.
+  final inboxApp = createApp(connected: true);
+  addTearDown(inboxApp.dispose);
+  inboxApp.agentUnread.mark('m', 'a0', AlertKind.failed);
+  inboxApp.agentUnread.mark('m', 'a1', AlertKind.done);
   final paneApp = createApp();
   addTearDown(paneApp.dispose);
   // Plain shells: no host offers a shell a Browser, so their headers draw the
@@ -256,7 +264,7 @@ Future<Future<void> Function()> _show(
   ];
   tester.view.devicePixelRatio = 1;
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 8400);
+  tester.view.physicalSize = const Size(760, 8700);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -270,6 +278,7 @@ Future<Future<void> Function()> _show(
           deviceAppBands: deviceAppBands,
           deviceAppRows: deviceAppRows,
           paneApp: paneApp,
+          inboxApp: inboxApp,
           paneMarks: paneMarks,
           listApp: listApp,
           listClock: listClock,
@@ -586,6 +595,7 @@ class _Gallery extends StatelessWidget {
     required this.deviceAppBands,
     required this.deviceAppRows,
     required this.paneApp,
+    required this.inboxApp,
     required this.paneMarks,
     required this.listApp,
     required this.listClock,
@@ -604,6 +614,9 @@ class _Gallery extends StatelessWidget {
   /// Four harnesses in the quad layout, whose pane area overflows its box
   /// both ways.
   final AppNotifier paneApp;
+
+  /// The inbox's two unread rows.
+  final AppNotifier inboxApp;
 
   /// lead's message to api, its keys in web's pane and ops' rate limit,
   /// marking all four; Agent Messages' log reads its names.
@@ -1054,6 +1067,17 @@ class _Gallery extends StatelessWidget {
                     (reached: true, complete: true, messages: _agentMessages),
                 onClose: () {},
                 onOpen: (_) {},
+              ),
+            ],
+          ),
+          section(
+            'notification-inbox',
+            'Notifications: two unread, and Mark read before the ×',
+            [
+              NotificationInbox(
+                app: inboxApp,
+                onOpen: (_) async => false,
+                onClose: () {},
               ),
             ],
           ),
