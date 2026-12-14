@@ -1070,6 +1070,10 @@ class TerminalSession extends ChangeNotifier {
         takenOverBy = takenOver
             ? TerminalClientDescriptor.fromJson(payload['takenBy'])
             : null;
+        // Nobody watches a stream that is gone, and the holder it named goes with it. Left
+        // watching with no holder, a closed pane a guest held read as held by nobody's guest, and
+        // a plain pick on it took the terminal from the guest (`AppNotifier.selectAgent`).
+        watching = false;
         heldBy = null;
         errorMessage = takenOver
             ? (takenOverBy == null
