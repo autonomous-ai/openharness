@@ -5,7 +5,6 @@
 
 #include <stdio.h>
 #include <string.h>
-#include "pod/pod_card.h"
 
 bool pod_hit_add(pod_out_frame_t *f, int x, int y, int w, int h, pod_action_t action, int arg)
 {
@@ -90,19 +89,4 @@ int pod_wrap(const char *text, const ht_pro_font_t *font, int width, int max_row
         n++;
     }
     return n;
-}
-
-// The Inbox page's "app · place · age" (pod_card.h): here beside pod_fmt_age, so the card's state machine links without it.
-bool pod_card_where(char *out, size_t cap, const pod_model_t *m, const ht_need_t *row, uint32_t now_ms)
-{
-    const char *app = pod_model_app_name(m, row->app);
-    const bool named = app && app[0];
-    char age[16];
-    pod_fmt_age(age, sizeof age, row->age_s + (now_ms - row->got_ms) / 1000u);
-    const char *part[3] = { named ? app : "", named && !strcmp(row->where, app) ? "" : row->where, age };
-    size_t len = 0;
-    out[0] = 0;
-    for (int i = 0; i < 3 && len < cap; i++)
-        if (part[i][0]) len += (size_t)snprintf(out + len, cap - len, "%s%s", len ? " \xc2\xb7 " : "", part[i]);
-    return named;
 }

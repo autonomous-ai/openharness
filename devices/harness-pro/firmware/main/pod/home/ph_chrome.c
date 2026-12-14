@@ -70,9 +70,7 @@ void ph_title(ht_scene_t *s, const char *t, int cy, int max_w)
 void ph_room_chrome(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t *a)
 {
     f->scene->background = C(PH_AGENT_BG);
-    // In the Inbox mode a room or a recap is Talk's frame, the lists' ‹ over its top left: the name keeps to their title box
-    const int w = m->mode == POD_MODE_NEEDS ? PH_NEEDS_TITLE_W : PH_TITLE_W;
-    ph_title(f->scene, a->name, ph_band_count(nav, m, NULL) > 0 ? PH_NAME_CY_BAND : PH_NAME_CY, w);
+    ph_title(f->scene, a->name, ph_band_count(nav, m, NULL) > 0 ? PH_NAME_CY_BAND : PH_NAME_CY, PH_TITLE_W);
 }
 
 // ---- The Needs you band ------------------------------------------------------------------------------------------------------
@@ -85,9 +83,7 @@ int ph_band_count(const pod_nav_t *nav, const pod_model_t *m, int *first)
     const bool home = !top || top->view == POD_V_TABS || top->view == POD_V_TAB;
     // The agent's own screens: the room and its recap (#4933), so also an AGENT frame that draws the recap before the nav flips it.
     const bool room = top && (top->view == POD_V_AGENT || top->view == POD_V_RECAP);
-    // The Needs mode's Talk lists: the way back to the Inbox.
-    const bool talk = top && (top->view == POD_V_TALK_LIST || top->view == POD_V_TABS_LIST || top->view == POD_V_AGENTS_LIST);
-    return home || room || talk ? ht_needs_waiting(&m->needs, first) : 0;
+    return home || room ? ht_needs_waiting(&m->needs, first) : 0;
 }
 
 enum { BAND_CY = PH_BAND_H / 2, CHEV_GAP = 8, CHEV_W = 16, CHEV_H = 10 };

@@ -16,7 +16,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "../../../.."))
 ROOTS = [os.path.join(REPO, "devices/harness-pro/firmware/main"), os.path.join(REPO, "devices/harness-max/firmware/main")]
 
-GONE_FILES = []   # from the repository's root
+GONE_FILES = [   # from the repository's root
+    "devices/harness-pro/firmware/main/pod/home/ph_needs_page.c",
+    "devices/harness-pro/firmware/main/pod/home/ph_needs_calm.c",
+    "devices/harness-pro/firmware/main/pod/home/ph_needs_talk.c",
+    "devices/harness-pro/firmware/main/pod/pod_calm.c",
+    "devices/harness-pro/firmware/main/pod/pod_calm.h",
+]
 GONE = [
     r"\bconfig_load_screen\b",
     r"\bconfig_save_screen\b",
@@ -31,6 +37,14 @@ GONE = [
     r"\bpod_ui_talk_capped\b",
     r"\bneeds_root_page\b",
     r'"needs:',
+    r"\bpod_check\b",
+    r"\bpod_card_where\b",
+    r"\bph_stroke45\b",
+    r"\bpod_clock_hhmm\b",
+    r"\bpod_clock_date\b",
+    r"\bph_talk_scene_w\b",
+    r"\bPH_NEEDS_",
+    r"\bpod_calm_draw\b",
 ]
 
 failures = [f"{p}: still exists" for p in GONE_FILES if os.path.exists(os.path.join(REPO, p))]
