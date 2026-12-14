@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { DeviceLine } from './deviceLine.js'
 import { VoiceLevel } from './voiceLevel.js'
 import { realTimer, type SegmentTimer, type SegmentTranscriber, VoiceSegments } from './voiceSegments.js'
 
@@ -295,6 +296,9 @@ describe('VoiceSegments', () => {
     fire()
     expect(calls[0]!.signal.aborted).toBe(true)
     await expect(done).rejects.toThrow('Voice upload timed out. Try again')
+    // The daemon's own line, so the voice catch-all shows it rather than its generic one (#5352).
+    await expect(done).rejects.toBeInstanceOf(DeviceLine)
+    await expect(done).rejects.toMatchObject({ kind: 'upload_timed_out' })
     calls[0]!.resolve('too late')
     await flush()
     expect(sent()).toHaveLength(1)

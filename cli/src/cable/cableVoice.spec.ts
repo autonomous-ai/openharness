@@ -19,8 +19,14 @@ import { heardClip } from './__fixtures__/heardClip.js'
 import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DaemonCableHost, type CableHostWiring } from './cableHost.js'
 import { CableSession, type CableAgent, type CableHost, type CablePort, type WindowRoute } from './cableSession.js'
+import { DeviceLine } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
+import { AuthSessionError } from '../lib/authSession.js'
 import { DIAL_VOICE_SURFACE, DIAL_VOICE_SURFACE_HEADER } from '../lib/dialUsageContract.js'
+
+/** Another program's words, long and odd (#5352): none of it may reach a device's line or the log. */
+const OUTSIDE = 'PROVIDER-WORDS-5352 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/stt/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+const MARKER = 'PROVIDER-WORDS-5352'
 
 const pcm = Buffer.alloc(32_000)
 const ok = () => new Response(JSON.stringify({ success: true, data: { transcript: 'a test sentence' } }), {
@@ -200,6 +206,84 @@ describe('cabled voice transcription', () => {
     auth.session = null
     await expect(host.transcribe(pcm, 16000, 'en')).rejects.toThrow('Sign in on your computer')
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  // #5352: a 200 with success:false comes from something in between (a proxy, an older backend), and its message is
+  // that program's words: the device gets a fixed line chosen by the code, and the log only the code.
+  it.each([
+    ['STT_FAILED', 'stt_failed', 'Transcription failed. Try again', 'STT_FAILED'],
+    ['AUTONOMOUS_ENV_MISMATCH', 'sign_in', 'Sign in again on your computer to use voice', 'AUTONOMOUS_ENV_MISMATCH'],
+    ['UNAUTHORIZED', 'sign_in', 'Sign in again on your computer to use voice', 'UNAUTHORIZED'],
+    [undefined, 'stt_failed', 'Transcription failed. Try again', 'unknown'],
+    ['test-access-token', 'stt_failed', 'Transcription failed. Try again', 'unknown'],
+  ] as const)('a 200 that says success:false shows a fixed line by its code, never its words (#5352): %s', async (code, kind, message, logged) => {
+    const { host, fetchMock, log } = setup()
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ success: false, error: { code, message: OUTSIDE } }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    }))
+    const upload = host.transcribe(pcm, 16000, 'en')
+    await expect(upload).rejects.toBeInstanceOf(DeviceLine)
+    await expect(upload).rejects.toMatchObject({ kind, message })
+    expect(log).toHaveBeenCalledWith(`cable: stt failed code=${logged}`)
+    expect(JSON.stringify(log.mock.calls)).not.toContain(MARKER)
+  })
+
+  // #5352: the session's refusal carries the backend's or SSO's words inside a terminal sentence ("Run harness login").
+  it.each([
+    ['MISSING', 'sign_in', 'Sign in again on your computer to use voice'],
+    ['INVALID_REFRESH', 'sign_in', 'Sign in again on your computer to use voice'],
+    ['SIGN_IN_AGAIN', 'sign_in', 'Sign in again on your computer to use voice'],
+    ['UNAVAILABLE', 'voice_unavailable', 'Voice service unavailable. Try again'],
+    ['Error', 'voice_unavailable', 'Voice service unavailable. Try again'],
+  ] as const)('a sign-in the session refuses asks to sign in again; any other token failure says unavailable (#5352): %s', async (code, kind, message) => {
+    const { host, fetchMock, log } = setup()
+    auth.accessToken.mockRejectedValue(code === 'Error' ? new Error(OUTSIDE) : new AuthSessionError(`${OUTSIDE} Run harness login.`, code))
+    const upload = host.transcribe(pcm, 16000, 'en')
+    await expect(upload).rejects.toBeInstanceOf(DeviceLine)
+    await expect(upload).rejects.toMatchObject({ kind, message })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledWith(`cable: stt token failed code=${code}`)
+    const lines = log.mock.calls.map(([line]) => String(line))
+    expect(lines.some((line) => /^cable: stt token=\d+ms wait=\d+ms posts=0 · failed$/.test(line))).toBe(true)
+    expect(JSON.stringify(log.mock.calls)).not.toContain(MARKER)
+  })
+
+  it('a refresh refused after a 401 asks to sign in again, and the upload line counts the post (#5352)', async () => {
+    const { host, fetchMock, log } = setup()
+    auth.accessToken.mockResolvedValueOnce('old-token').mockRejectedValueOnce(new AuthSessionError(OUTSIDE, 'INVALID_REFRESH'))
+    fetchMock.mockResolvedValue(rejected(401, 'UNAUTHORIZED'))
+    const upload = host.transcribe(pcm, 16000, 'en')
+    await expect(upload).rejects.toBeInstanceOf(DeviceLine)
+    await expect(upload).rejects.toMatchObject({ kind: 'sign_in', message: 'Sign in again on your computer to use voice' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(log.mock.calls.some(([line]) => /posts=1 · failed$/.test(String(line)))).toBe(true)
+    expect(JSON.stringify(log.mock.calls)).not.toContain(MARKER)
+  })
+
+  // Every line transcribe() writes is the daemon's own, so the voice catch-all shows it rather than its generic one.
+  it.each([
+    ['401 twice', () => rejected(401, 'UNAUTHORIZED'), 'sign_in', 'Sign in again on your computer to use voice'],
+    ['a 403 env mismatch', () => rejected(403, 'AUTONOMOUS_ENV_MISMATCH'), 'sign_in', 'Sign in again on your computer to use voice'],
+    ['the 403 HTML challenge', () => new Response('<html>private request echo test-access-token</html>', {
+      status: 403, headers: { 'content-type': 'text/html', 'cf-mitigated': 'challenge', 'cf-ray': '0123456789abcdef-HKG' },
+    }), 'upload_refused', 'Voice service rejected upload (403). Try again'],
+    ['a 429', () => rejected(429, 'VOICE_DAILY_LIMIT'), 'quota', 'Voice service busy. Try again shortly'],
+    ['a 503', () => rejected(503, 'X'), 'voice_unavailable', 'Voice service unavailable. Try again'],
+    ['a 418', () => rejected(418, 'X'), 'stt_http', 'Transcription failed (HTTP 418)'],
+  ] as const)('every line it writes is a known line (#5352): %s', async (_name, answer, kind, message) => {
+    const { host, fetchMock } = setup()
+    fetchMock.mockImplementation(async () => answer())
+    const upload = host.transcribe(pcm, 16000, 'en')
+    await expect(upload).rejects.toBeInstanceOf(DeviceLine)
+    await expect(upload).rejects.toMatchObject({ kind, message })
+  })
+
+  it('the signed-out line is a known line (#5352)', async () => {
+    const { host } = setup()
+    auth.session = null
+    const upload = host.transcribe(pcm, 16000, 'en')
+    await expect(upload).rejects.toBeInstanceOf(DeviceLine)
+    await expect(upload).rejects.toMatchObject({ kind: 'signed_out', message: 'Sign in on your computer to use voice' })
   })
 })
 
