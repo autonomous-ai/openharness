@@ -2,7 +2,9 @@
 //
 // Nobody watches a stream that is gone, so nothing here knows who holds its
 // terminal now: the guest, most likely. A gesture aimed elsewhere (a click in
-// another pane, a tab switched to) must not take it from them.
+// another pane, a tab switched to) must not take it from them, and a person's
+// own open of the pane asks first: it takes only once the answer names a
+// holder who is not a guest.
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -42,6 +44,7 @@ class _Conn extends WsConn {
 enum _End { daemonCloses, linkLost, terminalFails }
 
 const _dana = {'kind': 'guest', 'name': 'Dana'};
+const _macBookPro = {'kind': 'desktop', 'name': 'MacBook Pro'};
 
 void main() {
   late _Conn conn;
@@ -67,6 +70,23 @@ void main() {
 
   Iterable<Map<String, dynamic>> forcedOf(String agentId) =>
       opensOf(agentId).where((open) => open['takeover'] == true);
+
+  /// What each of [agentId]'s opens claimed, in order.
+  List<Object?> claims(String agentId) =>
+      opensOf(agentId).map((open) => open['takeover']).toList();
+
+  /// Machine `m` says `a0` is ready, as it does when its link comes back: an
+  /// automatic attach of every tile still waiting.
+  Future<void> machineAnswers(AppNotifier app) => app.handleEventForTest('m', {
+    'type': 'agent_synced',
+    'payload': {
+      'agent': {
+        'id': 'a0',
+        'name': 'A0',
+        'terminal': {'available': true},
+      },
+    },
+  });
 
   /// The daemon answers [session]'s latest open with [streamId], and draws it.
   Future<void> answer(
@@ -94,9 +114,11 @@ void main() {
     );
   }
 
-  /// `a0` on screen, watching Dana: a guest of the shared harness took its
-  /// terminal, and the pane kept showing what she does.
-  Future<TerminalSession> watchingDana(AppNotifier app) async {
+  /// `a0` on screen, controlled here, and taken by [takenBy].
+  Future<TerminalSession> takenBy(
+    AppNotifier app,
+    Map<String, String> takenBy,
+  ) async {
     final session = TerminalSession(
       machineId: 'm',
       agentId: 'a0',
@@ -112,8 +134,15 @@ void main() {
     await session.handleFrame('terminal_closed', {
       'streamId': 's1',
       'code': 'TERMINAL_TAKEN_OVER',
-      'takenBy': _dana,
+      'takenBy': takenBy,
     });
+    return session;
+  }
+
+  /// `a0` on screen, watching Dana: a guest of the shared harness took its
+  /// terminal, and the pane kept showing what she does.
+  Future<TerminalSession> watchingDana(AppNotifier app) async {
+    final session = await takenBy(app, _dana);
     await answer(session, 's2', {'readOnly': true, 'heldBy': _dana});
     expect(session.heldByGuest, isTrue);
     conn.opens.clear();
@@ -173,6 +202,184 @@ void main() {
         await tester.pump();
 
         expect(forcedOf('a0'), isEmpty);
+        await finish(tester, app);
+      },
+    );
+
+    // A person's own gestures on the closed pane: nobody here can see who
+    // holds its terminal now, so each asks before it takes.
+    testWidgets('a pick on a closed guest pane asks politely (${how.name})', (
+      tester,
+    ) async {
+      final app = rig();
+      final session = await watchingDana(app);
+      await end(session, how);
+
+      await app.selectAgent('m', 'a0');
+      await tester.pump();
+
+      expect(claims('a0'), [false]);
+      await finish(tester, app);
+    });
+
+    testWidgets(
+      'Reconnect on a closed guest pane asks politely too (${how.name})',
+      (tester) async {
+        final app = rig();
+        final session = await watchingDana(app);
+        await end(session, how);
+
+        await app.selectAgent('m', 'a0', takeControl: true);
+        await tester.pump();
+
+        expect(claims('a0'), [false]);
+        await finish(tester, app);
+      },
+    );
+
+    testWidgets(
+      'Start with files on a closed guest pane asks politely too (${how.name})',
+      (tester) async {
+        final app = rig();
+        final session = await watchingDana(app);
+        await end(session, how);
+
+        expect(
+          await app.takeControlOf(app.panes.single),
+          isTrue,
+          reason: 'an open was sent',
+        );
+        await tester.pump();
+
+        expect(claims('a0'), [false]);
+        await finish(tester, app);
+      },
+    );
+  }
+
+  /// A person picked `a0` after Dana's watched stream closed.
+  Future<(AppNotifier, TerminalSession)> picked(WidgetTester tester) async {
+    final app = rig();
+    final session = await watchingDana(app);
+    await end(session, _End.daemonCloses);
+    await app.selectAgent('m', 'a0');
+    await tester.pump();
+    return (app, session);
+  }
+
+  testWidgets('the polite answer naming the guest leaves her the terminal', (
+    tester,
+  ) async {
+    final (app, session) = await picked(tester);
+
+    await answer(session, 's3', {'readOnly': true, 'heldBy': _dana});
+    await tester.pump();
+
+    expect(claims('a0'), [false], reason: 'nothing took it from Dana');
+    expect(session.heldByGuest, isTrue);
+    await finish(tester, app);
+  });
+
+  testWidgets('the polite answer naming a desktop takes it, once', (
+    tester,
+  ) async {
+    final (app, session) = await picked(tester);
+
+    await answer(session, 's3', {'readOnly': true, 'heldBy': _macBookPro});
+    await tester.pump();
+    expect(claims('a0'), [false, true]);
+
+    // The take lost a race: the pane watches, and asks no more.
+    await answer(session, 's4', {'readOnly': true, 'heldBy': _macBookPro});
+    await tester.pump();
+    expect(claims('a0'), [false, true]);
+    expect(session.watching, isTrue);
+    await finish(tester, app);
+  });
+
+  testWidgets('a second gesture while the arrival is out sends nothing more', (
+    tester,
+  ) async {
+    final (app, session) = await picked(tester);
+
+    await app.selectAgent('m', 'a0');
+    await app.selectAgent('m', 'a0', takeControl: true);
+    expect(await app.takeControlOf(app.panes.single), isFalse);
+    await app.retakeTakenOverPanes();
+    await machineAnswers(app);
+    await tester.pump();
+    expect(claims('a0'), [false], reason: 'the first pick\'s open only');
+
+    // None of them rewrote what that open claims: its answer still decides.
+    await answer(session, 's3', {'readOnly': true, 'heldBy': _macBookPro});
+    await tester.pump();
+    expect(claims('a0'), [false, true]);
+    await finish(tester, app);
+  });
+
+  testWidgets('a reconnect does not carry an unanswered pick', (tester) async {
+    final (app, session) = await picked(tester);
+
+    session.transportLost();
+    await machineAnswers(app);
+    await tester.pump();
+    expect(claims('a0'), [false, false], reason: 'the machine reattached it');
+
+    await answer(session, 's3', {'readOnly': true, 'heldBy': _macBookPro});
+    await tester.pump();
+
+    expect(forcedOf('a0'), isEmpty, reason: 'nobody here asked since');
+    expect(session.watching, isTrue);
+    await finish(tester, app);
+  });
+
+  testWidgets('a pick while the sweep reopens never takes from the guest', (
+    tester,
+  ) async {
+    final app = rig();
+    final session = await watchingDana(app);
+    await end(session, _End.daemonCloses);
+    await tester.pump(const Duration(milliseconds: 1100));
+    expect(claims('a0'), [false], reason: 'the sweep reopened it politely');
+
+    await app.selectAgent('m', 'a0');
+    await tester.pump();
+    await answer(session, 's3', {'readOnly': true, 'heldBy': _dana});
+    await tester.pump();
+
+    expect(forcedOf('a0'), isEmpty);
+    expect(session.heldByGuest, isTrue);
+    await finish(tester, app);
+  });
+
+  testWidgets('a machine without noTakeover takes on the pick, as today', (
+    tester,
+  ) async {
+    final app = rig(noTakeover: false);
+    final session = await watchingDana(app);
+    await end(session, _End.daemonCloses);
+
+    await app.selectAgent('m', 'a0');
+    await tester.pump();
+
+    expect(claims('a0'), [true]);
+    await finish(tester, app);
+  });
+
+  for (final takeControl in [false, true]) {
+    testWidgets(
+      '${takeControl ? 'Take control' : 'a pick'} on a pane another desktop '
+      'took stays forced',
+      (tester) async {
+        final app = rig();
+        final session = await takenBy(app, _macBookPro);
+        expect(session.status, TerminalSessionStatus.takenOver);
+        conn.opens.clear();
+
+        await app.selectAgent('m', 'a0', takeControl: takeControl);
+        await tester.pump();
+
+        expect(claims('a0'), [true]);
         await finish(tester, app);
       },
     );
