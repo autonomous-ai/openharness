@@ -1,0 +1,23 @@
+import { errorKind } from '../lib/log.js'
+
+/** The fixed token a known line is logged by. */
+export type DeviceLineKind = 'signed_out' | 'sign_in' | 'upload_refused' | 'quota' | 'voice_unavailable'
+  | 'stt_http' | 'stt_failed' | 'upload_timed_out'
+
+/** A line this daemon's own code wrote for a device: a fixed string (with a status number at most), never text another
+ *  program sent. The only error whose words a device catch-all sends: a backend's or provider's message reached the
+ *  dial and the Pro as it came, through catch-alls that sent any error's message (#5352). */
+export class DeviceLine extends Error {
+  constructor(readonly kind: DeviceLineKind, line: string) {
+    super(line)
+    this.name = 'DeviceLine'
+  }
+}
+
+/** What a device catch-all shows for [error], and the kind its log line names: a DeviceLine's own line and kind, else
+ *  [fallback] and errorKind(error). Never the error's message, which may hold another program's words. Told by
+ *  instanceof, never by a name or a field: any error can say it is a DeviceLine (#5352). */
+export function shownLine(error: unknown, fallback: string): { line: string; kind: string } {
+  if (error instanceof DeviceLine) return { line: error.message, kind: error.kind }
+  return { line: fallback, kind: errorKind(error) }
+}
