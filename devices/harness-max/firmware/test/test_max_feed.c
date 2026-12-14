@@ -3035,18 +3035,39 @@ static void test_inbox_talk_stack(void)
 static void test_inbox_recent_pick(void)
 {
     inbox_fresh();
-    pod_talked_t r[2] = {0};
+    pod_talked_t r[3] = {0};
     strcpy(r[0].id, "a1");
     strcpy(r[1].id, "a2");
-    pod_model_talked(&s_model, r, 2);
+    strcpy(r[2].id, "zz");
+    strcpy(r[2].name, "Zed");
+    strcpy(r[2].engine, "claude");
+    pod_model_talked(&s_model, r, 3);
     ((pod_agent_t *)pod_model_find(&s_model, "a1"))->state = POD_OFFLINE;
     max_talk_do_t todo = MAX_TALK_DO_NOTHING;
     CHECK(max_feed_inbox_talk(&s_feed, 2000));
     CHECK(!max_feed_list_pick(&s_feed, MAX_PICK_RECENT, "a1", 0, false, 2100, &todo) && todo == MAX_TALK_DO_NOTHING);
     CHECK(s_feed.talk.phase == MAX_TALK_IDLE);
-    CHECK(!max_feed_list_pick(&s_feed, MAX_PICK_RECENT, "zz", 0, false, 2150, &todo));   // not on this computer's roster
+    CHECK(!max_feed_list_pick(&s_feed, MAX_PICK_RECENT, "nope", 0, false, 2150, &todo));   // on no Recents row
     CHECK(max_feed_list_pick(&s_feed, MAX_PICK_RECENT, "a2", 0, false, 2200, &todo) && todo == MAX_TALK_DO_BEGIN);
     CHECK(screen().kind == MAX_SCREEN_TALK && s_feed.talk_nav.depth == 1);   // the list stays under Talk
+}
+
+// Recents spans every app, the roster only the ring: an agent outside it talks by its row's id, name and engine (the
+// Pro's talk_to; Inbox design (a)4).
+static void test_inbox_recent_off_the_ring(void)
+{
+    inbox_fresh();
+    pod_talked_t r[1] = {0};
+    strcpy(r[0].id, "zz");
+    strcpy(r[0].name, "Zed");
+    strcpy(r[0].engine, "claude");
+    pod_model_talked(&s_model, r, 1);
+    CHECK(pod_model_find(&s_model, "zz") == NULL);
+    CHECK(max_feed_inbox_talk(&s_feed, 2000));
+    max_talk_do_t todo = MAX_TALK_DO_NOTHING;
+    CHECK(max_feed_list_pick(&s_feed, MAX_PICK_RECENT, "zz", 0, false, 2100, &todo) && todo == MAX_TALK_DO_BEGIN);
+    CHECK(!strcmp(s_feed.talk.agent, "zz") && !strcmp(s_feed.talk.name, "Zed") && !strcmp(s_feed.talk.engine, "claude"));
+    CHECK(screen().kind == MAX_SCREEN_TALK);
 }
 
 // Talk's lists keep the page's talk gate (max_feed_why_not_talk, the Pro's block_reason): a row that cannot talk starts
@@ -3074,6 +3095,10 @@ static void test_inbox_list_pick_gate(void)
     said = max_talk_notice_now(&s_feed.talk, T_TAKE + 1200);
     CHECK(todo == MAX_TALK_DO_NOTHING && said && !strcmp(said, "Answer its question first."));
     CHECK(!max_talk_notice_now(&s_feed.talk, T_TAKE + 1200 + MAX_TALK_NOTICE_MS));   // its 3 s over
+    // The refusal is no card's: after a Reply on w1 named it, the notice is not w1's line.
+    strcpy(s_feed.talk.reply, "w1");
+    CHECK(max_feed_list_pick(&s_feed, MAX_PICK_RECENT, "cx", 0, false, T_TAKE + 5000, &todo));
+    CHECK(s_feed.talk.reply[0] == 0);
 }
 
 // A link drop closes Talk's lists and the sent check: the next computer's Inbox starts at its root, calm drawn afresh.
@@ -3113,13 +3138,13 @@ static void test_inbox_talk_closes_the_card(void)
     CHECK(max_feed_inbox_talk(&s_feed, T_TAKE + 1000));
     CHECK(!s_feed.card.up);
     max_feed_touch(&s_feed, true, T_TAKE + 1100);   // a finger on a list row
-    feed(1, (ht_need_t[]){C3}, T_TAKE + 1200);
+    feed(1, (ht_need_t[]){C1}, T_TAKE + 1200);       // the page's row, c3, goes
     tick(T_TAKE + 1200);
     CHECK(!s_feed.dropped && screen().kind == MAX_SCREEN_TALK_LIST);
     max_feed_touch(&s_feed, false, T_TAKE + 1300);
     CHECK(max_feed_inbox_home(&s_feed, T_TAKE + 1400));
     tick(T_TAKE + 1400);
-    CHECK(screen().kind == MAX_SCREEN_INBOX && !strcmp(page_id(), "c3"));
+    CHECK(screen().kind == MAX_SCREEN_INBOX && !strcmp(page_id(), "c1"));
 }
 
 // Pets picked while Talk listens from a list: the lists close, the talk goes on to its end on Pets' Talk screen.
@@ -3356,6 +3381,7 @@ int main(void)
     test_inbox_list_pages();
     test_inbox_list_swipe_back();
     test_inbox_list_pick_gate();
+    test_inbox_recent_off_the_ring();
     test_inbox_link_drop_closes_lists();
     test_inbox_off_to_the_overview();
     test_inbox_talk_closes_the_card();

@@ -4034,6 +4034,9 @@ static void test_talk_list_hits(void)
     CHECK(text_run(&mx_sb_32, "Answer its question first.") != NULL);
     draw_card(NOW + MAX_TALK_NOTICE_MS);
     CHECK(text_run(&mx_sb_32, "Answer its question first.") == NULL);
+    strcpy(talk.reply, "n1");   // a Reply's notice is its card's (decision 10), not the list's
+    CHECK(draw_card(NOW + 1000) > MAX_TALK_NOTICE_MS);
+    CHECK(text_run(&mx_sb_32, "Answer its question first.") == NULL);
     sc.talk = NULL;
     draw_card(NOW);
     CHECK(hits.kind == MAX_SCREEN_TALK_LIST);
@@ -4043,11 +4046,12 @@ static void test_talk_list_hits(void)
     CHECK(h && h->kind == MAX_HIT_RECENT && !strcmp(h->agent, "Quill"));
     h = max_view_hit(&hits, 1400, 140);
     CHECK(h && h->kind == MAX_HIT_LIST_APP && !strcmp(h->agent, "harness"));
-    // A Recents row whose agent left the roster is drawn as an offline one: dim, no mic, no hit (D22b).
-    m.agent_count = 4;   // Rook and Sage gone; Sage is past the first page anyway
+    // A Recents row outside the roster (the ring) talks all the same; one on it that is offline is dim, with no hit.
+    m.agent_count = 4;   // Rook and Sage out of the ring; Sage is past the first page anyway
+    m.agents[0].state = POD_OFFLINE;   // Quill
     draw_card(NOW);
     CHECK(hits_of(MAX_HIT_RECENT) == 4);
-    for (int i = 0; i < hits.n; i++) CHECK(hits.hit[i].kind != MAX_HIT_RECENT || strcmp(hits.hit[i].agent, "Rook"));
+    for (int i = 0; i < hits.n; i++) CHECK(hits.hit[i].kind != MAX_HIT_RECENT || strcmp(hits.hit[i].agent, "Quill"));
     talk_list_model(0);
     draw_card(NOW);
     // One page, yet the whole glass swipes: a right swipe is Back; edges go home.

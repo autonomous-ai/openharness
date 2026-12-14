@@ -638,10 +638,22 @@ bool max_feed_list_pick(max_feed_t *f, max_pick_t kind, const char *id, int arg,
     case MAX_PICK_RECENT:
     case MAX_PICK_AGENT: {
         const pod_agent_t *a = pod_model_find(m, id);
-        if (!a || pod_model_eff(m, a) == POD_OFFLINE) return false;
+        if (a && pod_model_eff(m, a) == POD_OFFLINE) return false;
+        // Recents spans every app, the roster only the ring: an agent outside it talks by its row (the Pro's talk_to),
+        // past the gate's checks of an agent it does not hold, as block_reason with none.
+        const pod_talked_t *row = NULL;
+        for (int i = 0; !a && kind == MAX_PICK_RECENT && i < m->talked_count && !row; i++)
+            if (!strcmp(m->talked[i].id, id)) row = &m->talked[i];
+        if (!a && !row) return false;
         const char *why = max_feed_why_not_talk(f, a);   // the page's gate (the Pro's block_reason): said, not begun
-        if (why) max_talk_notice(&f->talk, why, now_ms);
-        else *todo = max_talk_start(&f->talk, a, voice_open, now_ms);
+        if (why) {
+            f->talk.reply[0] = 0;   // no card's notice (max_feed_card_line): the list's
+            max_talk_notice(&f->talk, why, now_ms);
+        } else if (a) {
+            *todo = max_talk_start(&f->talk, a, voice_open, now_ms);
+        } else {
+            *todo = max_talk_reply(&f->talk, row->id, row->name, row->engine, "", "", voice_open, now_ms);
+        }
         f->model->revision++;
         return true;
     }

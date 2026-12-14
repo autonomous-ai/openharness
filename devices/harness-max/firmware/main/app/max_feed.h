@@ -178,7 +178,8 @@ bool max_feed_inbox_talk(max_feed_t *f, uint32_t now_ms);
 bool max_feed_inbox_back(max_feed_t *f, uint32_t now_ms);
 bool max_feed_inbox_home(max_feed_t *f, uint32_t now_ms);
 // A list row's tap. RECENT and AGENT: Talk to that agent over the list (max_talk_start; *todo the voice call), or why it
-// cannot (max_feed_why_not_talk, as Talk's notice); nothing for one off the roster or offline (D22b). APP: Harness opens its Tabs, another app its agents. TAB (arg the tab):
+// cannot (max_feed_why_not_talk, as Talk's notice); nothing for one offline (D22b). A Recents agent outside the ring
+// (the roster) talks by its row's id, name and engine. APP: Harness opens its Tabs, another app its agents. TAB (arg the tab):
 // its agents. False: nothing changed.
 // A sideways swipe on the top list: its next (+1) or previous (-1) page; -1 on its first page is one list back
 // (max_feed_inbox_back). False past the last page, or with no list.
