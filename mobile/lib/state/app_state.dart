@@ -2865,12 +2865,21 @@ class AppNotifier extends ChangeNotifier {
       // `desk_changed` reaches the phone only over a machine's relay socket, so
       // one sent while no socket was up may have reached nobody. Another machine
       // connected already carried it. In a pocket the return reads it
-      // ([handleAppResumed]).
-      final pushesUp = machineStates.values.any(
-        (other) =>
-            other != machine &&
-            other.connectionStatus == ConnectionStatus.connected,
-      );
+      // ([handleAppResumed]). A half-open socket still says connected after a
+      // dead network: only one the relay was heard on within the silence
+      // watch's window ([silenceBeforeProbe]) counts as carrying pushes.
+      final now = syncClock();
+      final pushesUp = machineStates.values.any((other) {
+        if (other == machine ||
+            other.connectionStatus != ConnectionStatus.connected) {
+          return false;
+        }
+        final heard = _heldConnection(other.machine.machineId)
+            ?.lastHeardOverRelayAt;
+        return heard != null &&
+            !heard.isAfter(now) &&
+            now.difference(heard) < silenceBeforeProbe;
+      });
       if (_pausedAt == null && !pushesUp) unawaited(_desk.refresh());
       _startAgentSyncTimer(machineId);
       // A session came up: the moment to compare trust groups with this machine.
