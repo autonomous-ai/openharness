@@ -88,7 +88,7 @@ vi.mock('../lib/claudeProfiles.js', () => ({
 }))
 vi.mock('../lib/codexProfiles.js', () => ({
   defaultCodexHome: () => '/home/me/.codex',
-  listCodexProfiles: vi.fn((observed: string[]) => observed.map((path) => ({ path, label: 'Codex' }))),
+  listCodexProfiles: vi.fn(async (observed: string[]) => ({ profiles: observed.map((path) => ({ path, label: 'Codex' })), complete: true })),
   linkCodexProfile: vi.fn((path: string) => (path ? { path, label: 'Linked' } : { error: 'INVALID_PATH' })),
 }))
 vi.mock('../lib/appModels.js', () => ({ appEngineOps: vi.fn(() => ({ engines: 'app' })), scanAppModels: vi.fn(async () => []) }))

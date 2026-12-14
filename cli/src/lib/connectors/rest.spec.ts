@@ -280,10 +280,10 @@ describe('through the bridge', () => {
     expect(called.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('no longer connected') }] })
   })
 
-  it('gives agents the connection like any MCP one', () => {
+  it('gives agents the connection like any MCP one', async () => {
     const applied: Record<string, string>[] = []
     const agent = { name: 'fake', installed: () => true, apply: (wanted: Record<string, string>) => { applied.push(wanted); return Object.keys(wanted) } } as unknown as Agent
-    sync(vault, { HOME: home }, [agent])
+    await sync(vault, { HOME: home }, [agent])
     expect(Object.keys(applied[0])).toEqual(['gmail'])
   })
 })

@@ -62,7 +62,7 @@ async function connectHere(vault: Store, raw: string, io: Output): Promise<numbe
     io.out(`Opening the sign-in page. If it does not open, visit:\n${url}\n`)
     openInBrowser(url)
   }
-  finish(vault, code, await signIn.wait())
+  await finish(vault, code, await signIn.wait())
   io.out(`${items[code].label} connected. Agents can use it now.\n`)
   return 0
 }
@@ -125,12 +125,12 @@ export async function connectionsCommand(argv: string[], io: Output = { out: tex
       return 0
     }
     if (verb === 'add-key' && rest.length === 2) {
-      const added = addApiKey(vault, { name: rest[0], url: rest[1], key: await key() })
+      const added = await addApiKey(vault, { name: rest[0], url: rest[1], key: await key() })
       io.out(`Connected ${rest[0]} as ${String(added.connector)}.\n`)
       return 0
     }
     if (verb === 'sync' && rest.length === 0) {
-      const changed = sync(vault)
+      const changed = await sync(vault)
       io.out(`Agents updated: ${Object.keys(changed).sort().join(', ') || 'none installed'}\n`)
       return 0
     }
