@@ -138,8 +138,9 @@ export async function readStorePool(
     const read = async (sql: string, params: SqliteParam[], maxBuffer: number): Promise<SqliteRow[]> => {
       const budget = remaining()
       verify(store.files)
+      // A value past the reply cap could never be answered, so SQLite refuses it instead of loading it (#5291).
       const result = await sqliteReadAll(store.path, sql, params, {
-        busyTimeoutMs: Math.min(250, budget), timeoutMs: budget, maxBuffer,
+        busyTimeoutMs: Math.min(250, budget), timeoutMs: budget, maxBuffer, maxValueBytes: maxBuffer,
       })
       if (!result.ok) unavailable('a native store query is unavailable')
       verify(store.files)
