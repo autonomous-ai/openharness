@@ -261,12 +261,21 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a pro
     for (const part of ['someone', '.codex-work', 'Users', home, tmpdir()]) expect(line).not.toContain(part)
   })
 
-  it('logs the same profile with the same tag within a run', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    await syncProfileHome(vault, 'codex', folder, personEnv)
-    await syncProfileHome(vault, 'codex', folder, personEnv)
-    const [first, second] = lines(warn)
-    expect(first).toMatch(/codex profile [0-9a-f]{8}:/)
-    expect(second).toBe(first)
+  it('logs the same profile with the same tag within a run, and another profile with another', async () => {
+    const other = join(person, '.codex-other')
+    mkdirSync(other)
+    writeFileSync(join(other, 'config.toml'), '')
+    chmodSync(other, 0o555)
+    try {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      await syncProfileHome(vault, 'codex', folder, personEnv)
+      await syncProfileHome(vault, 'codex', folder, personEnv)
+      await syncProfileHome(vault, 'codex', other, personEnv)
+      const [first, second, third] = lines(warn)
+      expect(first).toMatch(/codex profile [0-9a-f]{8}:/)
+      expect(second).toBe(first)
+      expect(third).toMatch(/codex profile [0-9a-f]{8}:/)
+      expect(third).not.toBe(first)
+    } finally { chmodSync(other, 0o755) }
   })
 })
