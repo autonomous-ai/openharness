@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite, readBuiltin, type DatabaseConstructor } from './sqliteBuiltin.js'
+import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite, readBuiltin, type DatabaseConstructor, type DatabaseLike } from './sqliteBuiltin.js'
 import { idleWalStore, inlineSqlParams, sqliteReadAll } from './sqliteRead.js'
 import { enableOffThreadSqlite, resetOffThreadSqlite } from './sqliteThread.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
@@ -150,6 +150,32 @@ withCli('sqliteReadAll', () => {
         expect(Date.now() - started).toBeLessThan(5_000)
       })
 
+      // The native store pool asks each read for a value limit (#5291); its handle is cached and shared with every other
+      // read of the store, which asks none and must read at SQLite's default.
+      it('refuses a value past the read\'s value limit, and the next read that asks none reads it whole', async () => {
+        run(db, "INSERT INTO message VALUES ('m6','ses_big',6,printf('%.*c',16384,'x'));")
+        const query = 'SELECT data FROM message WHERE id = ?;'
+        // A limited read that succeeds leaves its cached handle at the lowered limit.
+        expect(await sqliteReadAll(db, 'SELECT id FROM message WHERE id = ?;', ['m1'], { maxValueBytes: 8192 }))
+          .toEqual({ ok: true, via, rows: [{ id: 'm1' }] })
+        const whole = await sqliteReadAll(db, query, ['m6'])
+        expect(whole.ok && (whole.rows[0].data as string).length).toBe(16384)
+        const limited = await sqliteReadAll(db, query, ['m6'], { maxValueBytes: 8192 })
+        // The CLI takes no value limit: the guards alone bound what it loads (#5291).
+        if (via === 'cli') { expect(limited.ok).toBe(true); return }
+        expect(limited).toMatchObject({ ok: false, reason: 'transient' })
+        expect((limited as { error: Error }).error.message).toMatch(/string or blob too big/)
+      })
+
+      // A fresh handle parses the store's schema as it prepares its first statement: a CREATE longer than the read's
+      // value limit (an FTS table, a long trigger) must not fail that parse (#5291).
+      it('reads a store whose schema is longer than the value limit, on a handle it opens', async () => {
+        const wide = join(dir, 'wide.db') // never opened: a fresh handle on every path
+        run(wide, `CREATE TABLE wide (${Array.from({ length: 1000 }, (_, i) => `column_with_a_long_name_${i} TEXT`).join(', ')});`
+          + "CREATE TABLE message (id TEXT PRIMARY KEY); INSERT INTO message VALUES ('m1');")
+        expect(await sqliteReadAll(wide, 'SELECT id FROM message;', [], { maxValueBytes: 8192 })).toEqual({ ok: true, via, rows: [{ id: 'm1' }] })
+      })
+
       // An engine's idle store must come back exactly as it was: no -wal or -shm made beside it (they
       // would be the daemon's, in the engine's folder, and a held handle keeps the engine from tidying).
       it('reads an idle WAL store without creating anything beside it, and a live one live', async () => {
@@ -221,6 +247,21 @@ withCli('sqliteReadAll', () => {
     renameSync(fresh, db)
     const second = await sqliteReadAll(db, 'SELECT count(*) AS n FROM message;', [])
     expect(second).toEqual({ ok: true, via: 'builtin', rows: [{ n: 1 }] })
+  })
+
+  // A Node whose `node:sqlite` has no `limits` (`engines` allows 22.15): a pool read works as before (#5291).
+  withBuiltin('reads under a value limit on a binding without limits, as the guards alone bound it', async () => {
+    run(db, "INSERT INTO message VALUES ('m6','ses_big',6,printf('%.*c',16384,'x'));")
+    const Database = builtinSqlite()!
+    overrideBuiltinSqlite(class {
+      private readonly db: DatabaseLike
+      constructor(path: string | URL, options: { readOnly: boolean }) { this.db = new Database(path, options) }
+      prepare(sql: string) { return this.db.prepare(sql) }
+      exec(sql: string) { this.db.exec(sql) }
+      close() { this.db.close() }
+    })
+    const read = await sqliteReadAll(db, 'SELECT data FROM message WHERE id = ?;', ['m6'], { maxValueBytes: 8192 })
+    expect(read.ok && (read.rows[0].data as string).length).toBe(16384)
   })
 
   it('never reads a store in the older journal mode, or no store, as idle', () => {

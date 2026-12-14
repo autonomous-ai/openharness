@@ -9,8 +9,9 @@
  *
  * So, here:
  * - **Off the main thread**: at most [THREADS] read threads, each one read at a time, started on the first read.
- * - **Coalesced**: a read the same as one still running (store, statement, parameters, limits) waits for that one and
- *   is handed its answer, so a poller that asks again while a read is still running starts nothing new.
+ * - **Coalesced**: a read the same as one still running (store, statement, parameters, limits, the value limit it asks)
+ *   waits for that one and is handed its answer, so a poller that asks again while a read is still running starts
+ *   nothing new.
  * - **Deadline**: a caller hears `transient` at its deadline. `node:sqlite` cannot interrupt a query: it finishes on its
  *   thread, never on the core's, and a caller that asks the same again joins it.
  * - **Bounded**: at most [MAX_WAITING] reads wait for a thread; past that a read is `transient` at once. A reply past
@@ -40,8 +41,8 @@ process.on('warning', (warning) => {
   for (const listener of previous) listener.call(process, warning)
 })
 const reader = (function (fs, url, Database) {${NATIVE_READER}})(require('node:fs'), require('node:url'), process.getBuiltinModule('node:sqlite').DatabaseSync)
-parentPort.on('message', ({ id, dbPath, sql, params, busyTimeoutMs, maxBuffer }) => {
-  const read = reader.read(dbPath, sql, params, busyTimeoutMs)
+parentPort.on('message', ({ id, dbPath, sql, params, busyTimeoutMs, maxBuffer, maxValueBytes }) => {
+  const read = reader.read(dbPath, sql, params, busyTimeoutMs, maxValueBytes)
   if (!read.ok) {
     parentPort.postMessage({ id, ok: false, message: String((read.error && read.error.message) || read.error) })
     return
@@ -63,7 +64,7 @@ parentPort.on('message', ({ id, dbPath, sql, params, busyTimeoutMs, maxBuffer })
 type Answer = { ok: true; rows: SqliteRow[] } | { ok: false; message: string }
 interface Read {
   id: number
-  dbPath: string; sql: string; params: SqliteParam[]; busyTimeoutMs: number; maxBuffer: number
+  dbPath: string; sql: string; params: SqliteParam[]; busyTimeoutMs: number; maxBuffer: number; maxValueBytes?: number
   answer(answer: Answer): void
 }
 interface Thread { worker: Worker; read: Read | null }
@@ -115,13 +116,15 @@ export async function resetOffThreadSqlite(): Promise<void> {
 const transient = (message: string): SqliteReadResult => ({ ok: false, reason: 'transient', error: new Error(message) })
 
 export function readOffThread(dbPath: string, sql: string, params: SqliteParam[], busyTimeoutMs: number,
-  timeoutMs: number, maxBuffer: number): Promise<SqliteReadResult> {
-  const key = JSON.stringify([dbPath, sql, params, busyTimeoutMs, maxBuffer])
+  timeoutMs: number, maxBuffer: number, maxValueBytes?: number): Promise<SqliteReadResult> {
+  // The value limit too: a pool read and another engine's can ask the same statement, and only one of them refuses a
+  // long value (#5291).
+  const key = JSON.stringify([dbPath, sql, params, busyTimeoutMs, maxBuffer, maxValueBytes ?? null])
   let answer = running.get(key)
   if (!answer) {
     if (waiting.length >= MAX_WAITING) return Promise.resolve(transient(`${MAX_WAITING} SQLite reads are already waiting`))
     const asked = new Promise<Answer>((resolve) => {
-      waiting.push({ id: nextId++, dbPath, sql, params, busyTimeoutMs, maxBuffer, answer: resolve })
+      waiting.push({ id: nextId++, dbPath, sql, params, busyTimeoutMs, maxBuffer, maxValueBytes, answer: resolve })
     })
     answer = asked
     running.set(key, asked)
@@ -148,8 +151,8 @@ function dispatch(): void {
     thread.read = read
     // A read in flight holds the process open, as a child process would; an idle thread never does.
     thread.worker.ref()
-    const { id, dbPath, sql, params, busyTimeoutMs, maxBuffer } = read
-    thread.worker.postMessage({ id, dbPath, sql, params, busyTimeoutMs, maxBuffer })
+    const { id, dbPath, sql, params, busyTimeoutMs, maxBuffer, maxValueBytes } = read
+    thread.worker.postMessage({ id, dbPath, sql, params, busyTimeoutMs, maxBuffer, maxValueBytes })
   }
 }
 

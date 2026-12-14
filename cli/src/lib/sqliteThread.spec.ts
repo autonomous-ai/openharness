@@ -83,6 +83,20 @@ withBuiltin('SQLite reads off the core\'s thread', () => {
     expect(read.ok && (read.rows[0].data as Uint8Array).byteLength).toBe(1000)
   })
 
+  // The pool's source query and identities.ts's are the same statement, parameters and reply cap: only the value limit
+  // the pool asks tells them apart (#5291).
+  it('never hands a read that asks a value limit the answer of one that asks none', async () => {
+    const Database = builtinSqlite()!
+    const store = new Database(db, { readOnly: false })
+    store.exec("INSERT INTO message VALUES ('big', printf('%.*c', 16384, 'x'))")
+    store.close()
+    const query = 'SELECT data FROM message WHERE id = ?'
+    const [limited, whole] = await Promise.all([
+      sqliteReadAll(db, query, ['big'], { maxValueBytes: 8192 }), sqliteReadAll(db, query, ['big'])])
+    expect(limited).toMatchObject({ ok: false, reason: 'transient' })
+    expect(whole.ok && (whole.rows[0].data as string).length).toBe(16384)
+  })
+
   // Harper's review of #4069: a thread that throws as it loads failed every read with nothing said, and was started again
   // for every poll.
   it('says why a read thread failed, by name only, and reads on the caller\'s thread after two in a minute', async () => {
