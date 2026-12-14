@@ -198,6 +198,8 @@ python3 "$here/test_pro_app.py"
 python3 "$here/test_pro_hello.py"
 # The upload script's checks, merge, version and plan for both boards, offline on synthetic apps.
 bash "$here/test_upload_checks.sh"
+# The checked repoint both boards' tools share (#5361), and the next version after it, against a fake bucket.
+python3 -I "$here/test_repoint.py"
 # The factory image: flash_args checks and the merge at 0x0, offline on synthetic parts.
 python3 -I "$here/test_factory_image.py"
 # One board per USB hub while flashing (#5115): the hub check and flash.sh's refusal, offline on recorded device lists.
