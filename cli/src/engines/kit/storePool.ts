@@ -169,10 +169,11 @@ export async function readStorePool(
     // A view, virtual table or generated control column can execute unrelated, unbounded work.
     // Repair scans a bounded prefix of this ordinary table, with no full-table sort. Point reads
     // require the declared key to lead the primary index. The walk budget bounds the bytes a scan walks, and the
-    // pool's ceiling the rest (a key a seek compares, a REAL value); the column guards and the read's value limit
-    // bound what it loads (#5291).
+    // pool's ceiling the rest (a key a seek compares, a column the walk's sum leaves out); the column guards and the
+    // read's value limit bound what it loads (#5291).
     // An oversized statement reads as NULL without being loaded: substr loads it whole, which the probe's value limit
-    // refuses (#5291). A string the guard lets through is never longer than 16,384 UTF-16 units either.
+    // refuses (#5291). A string the guard lets through is never longer than 16,384 UTF-16 units either. On a 64 KiB
+    // page, one kept on its row's own page fails the read instead (see the walk below): held all the same.
     const schema = await read('SELECT type, CASE WHEN octet_length(sql) <= 16384 THEN sql END AS sql FROM sqlite_schema WHERE name = ? LIMIT 2', ['sessions'], 20_000)
     if (schema.length !== 1 || schema[0].type !== 'table' || typeof schema[0].sql !== 'string'
       || !/^CREATE\s+TABLE\s/i.test(schema[0].sql)) unavailable('the native session table schema is unavailable')
@@ -186,6 +187,9 @@ export async function readStorePool(
       // instead of loading it. The sum is per row inside the LIMIT subquery, which SQLite materializes under the
       // aggregate: one number a row, never the row. The 65,536 cap covers a value kept on its row's own page, which
       // SQLite checks against the value limit even when octet_length skips it, up to a 64 KiB page (#5291).
+      // Left out, though the scan may walk them: a REAL column, whose value octet_length would load, and a generated
+      // one. Hermes keeps only numbers in its REAL columns and declares no generated one; the ceiling bounds a store
+      // built otherwise.
       const terms = columns.filter(column => column.hidden === 0 && !realAffinity(String(column.type)))
         .map(column => `ifnull(octet_length("${String(column.name).replaceAll('"', '""')}"), 0)`)
       const [sum] = await read(`SELECT ifnull(sum(walked), 0) AS walked FROM (SELECT ${['0', ...terms].join(' + ')} AS walked FROM sessions LIMIT ?)`,
