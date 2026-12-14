@@ -165,6 +165,9 @@ export const MISSED_TAB_READ_MS = 15_000
 export const WHO_MS = 60_000
 /** The most agents one `who` names, asked or answered. */
 const WHO_IDS = 64
+/** The most statuses of one `deliver` or `status` answer read (`applyRemote`): a status ask names at most 200 ids, each
+ *  with at most LIMITS.recipients recipients. A push is cut sooner, at PUSH_MAX. */
+const ANSWER_MAX = 200 * LIMITS.recipients
 /** What another computer said of one of its harnesses in its answer to `who`, and when it was asked. */
 type Told = { name: string; engine: string; project?: string; branch?: string; at: number }
 /** The refusals of a message across the account (the spec's section 10), each logged by its code alone and counted by
@@ -2028,10 +2031,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * as `failed`, `EXPIRED`, for this machine's recipients there that still wait, in this machine's words.
    * The windows hear once of each message changed, however many of its statuses one answer or push carries: one
    * naming a recipient 200 times, its reason changing each time, sent 200 frames to every window (final review).
+   * Past ANSWER_MAX, statuses are not read: another machine sized the list.
    */
   function applyRemote(machineId: string, statuses: unknown): boolean {
     const changed = new Set<string>()
-    for (const s of Array.isArray(statuses) ? statuses as Record<string, unknown>[] : []) {
+    for (const s of Array.isArray(statuses) ? (statuses as Record<string, unknown>[]).slice(0, ANSWER_MAX) : []) {
       if (typeof s.messageId !== 'string' || !['queued', 'delivered', 'failed'].includes(String(s.state))) continue
       const entry = store.entry(s.messageId)
       if (!entry || !sentBy(entry, self())) continue
