@@ -10213,6 +10213,13 @@ class AppNotifier extends ChangeNotifier {
           why: 'a terminal stream and its socket went quiet',
         );
       },
+      // In a pocket this opens nothing, and the way back reattaches it; after the way back it is
+      // the only thing that does ([TerminalSession.onLeaseLapsed]).
+      onLeaseLapsed: () {
+        final machine = machineStates[pane.machineId];
+        if (machine == null) return;
+        _attachPendingPanes(machine, intent: AttachIntent.automatic);
+      },
     );
     // ⚠️ **Opening IS taking, for everything a person does.** A page opened, swiped onto or
     // restored at launch claims the terminal, from anyone but a guest. What no person caused — a

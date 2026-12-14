@@ -216,6 +216,15 @@ class TerminalSession extends ChangeNotifier {
   /// them back, screens kept, once the new socket is up.
   final bool Function()? onTransportSilent;
 
+  /// The daemon closed this stream because no heartbeat kept its lease ([leaseLapsedReason]), as it
+  /// does to a phone in a pocket ([pocket]). The caller opens it again, politely: a close that lands
+  /// after the way back comes after the return's reattach, and nothing else would.
+  final void Function()? onLeaseLapsed;
+
+  /// The daemon's `terminal_closed` reason for a lease nobody renewed (CLI `terminalStreamManager`
+  /// `expireLeases`). Its words are the wire value: the close carries no code for it.
+  static const leaseLapsedReason = 'heartbeat timeout';
+
   /// This client's own introduction, sent with every `terminal_open`; null
   /// for a viewer that never takes control and so is never anyone's taker.
   final TerminalClientDescriptor? client;
@@ -231,6 +240,7 @@ class TerminalSession extends ChangeNotifier {
     this.onOpenStalled,
     this.lastHeardFromMachine,
     this.onTransportSilent,
+    this.onLeaseLapsed,
     this.resyncTimeout = const Duration(seconds: 4),
     this.uploadStallTimeout = const Duration(seconds: 30),
     this._takeover = true,
@@ -1063,6 +1073,8 @@ class TerminalSession extends ChangeNotifier {
           unawaited(reopen());
         } else if (takenOver && _takenBySelf(takenOverBy)) {
           _reopenAfterOwnTakeover();
+        } else if (!takenOver && payload['reason'] == leaseLapsedReason) {
+          onLeaseLapsed?.call();
         }
         return true;
       case 'terminal_error':
