@@ -367,8 +367,9 @@ void main() {
     });
   });
 
-  // #5297: a machine that is really back must show online within 30 s while the list says so; a
-  // machine the list says is off goes back to the waits that double.
+  // #5297: while the list says a parked machine is online its recheck stays at 30 s; the daemon's
+  // own relay backoff decides when a dial actually reaches the relay. A machine the list says is
+  // off goes back to the waits that double.
   test('while the list says online a parked connection rechecks every 30 s, and once it says '
       'offline the waits double again', () {
     fakeAsync((async) {

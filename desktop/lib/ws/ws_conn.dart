@@ -347,8 +347,8 @@ class WsConn {
 
   /// Dial a parked connection now: the machine is reported back, or somebody asks for it. It reads
   /// parked until the dial connects. Its own recheck makes the next wait longer, except while the
-  /// list says the machine is online: then it keeps to the relay's 30 s, so a machine that is
-  /// really back shows online within it. Anything else starts the waits over.
+  /// list says the machine is online: then it keeps to the relay's 30 s. The daemon's own relay
+  /// backoff decides when a dial actually reaches the relay. Anything else starts the waits over.
   void wake(String reason) {
     if (!_parked || _closing) return;
     _parked = false;
@@ -363,11 +363,16 @@ class WsConn {
     unawaited(connect());
   }
 
-  /// The newest machine list's word on this machine: online [wake]s it, and keeps a parked
-  /// connection's rechecks at 30 s until a list says offline or a socket connects.
+  /// The newest machine list's word on this machine while it is parked: online [wake]s it, and
+  /// keeps its rechecks at 30 s until a list says offline or a socket connects. Online also starts
+  /// the waits over when a recheck's dial is in flight, which has counted itself already. A word
+  /// read while the machine is up says nothing about its next outage.
   void listed({required bool online}) {
+    if (!isParked) return;
     _listedOnline = online;
-    if (online) wake('listed online');
+    if (!online) return;
+    _parkedRechecks = 0;
+    wake('listed online');
   }
 
   /// Wait for this machine's handshake without queuing a request or changing
@@ -1250,9 +1255,7 @@ class WsConn {
     _disposePlugin();
     _ready = false;
     // The relay's MACHINE_OFFLINE parks it again below; a close for any other reason ends the park.
-    if (!(isLocal && channel.closeReason == 'MACHINE_OFFLINE')) {
-      _offAtRelay = false;
-    }
+    _offAtRelay = false;
     _rejectPending('WS disconnected');
     if (_closing) {
       onStatus(ConnectionStatus.disconnected);
