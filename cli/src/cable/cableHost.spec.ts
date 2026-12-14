@@ -15,6 +15,7 @@ import { DeviceLink } from '../device/deviceLink.js'
 import { HostRegistry, type HostEntry } from './hosts/registry.js'
 import { FRONT_SETTLE_MS } from './hosts/appFilter.js'
 import { APP_IDS } from './hosts/hostDetect.js'
+import { toastText, type ToastLine } from './toastLine.js'
 import { observedAgentId } from './hosts/observed.js'
 import type { HostAgent, HostSource, PaneSwitch, SendKind, SendResult } from './hosts/types.js'
 import type { CableAgent, ClarifyOutcome, SendOutcome } from './cableSession.js'
@@ -1510,7 +1511,7 @@ describe('the dial with no window: this computer\'s agents', () => {
       starts[1](false)
       expect(await first).toBeUndefined()
       starts[2](false)
-      expect(await last).toEqual({ ok: false, error: 'Harness did not open it.' })
+      expect(await last).toEqual({ ok: false, line: { kind: 'not_opened', app: 'harness' } })
     })
 
     it('no window in HARNESS_OPEN_WAIT_MS: the open ends, and is said once', async () => {
@@ -1563,7 +1564,7 @@ describe('the dial with no window: this computer\'s agents', () => {
 
     it('Desktop that does not start answers the dial, and nothing waits', async () => {
       const { host, w } = await setup({ launchDesktop: async () => false })
-      expect(await host.openAgent('h1')).toEqual({ ok: false, error: 'Harness did not open it.' })
+      expect(await host.openAgent('h1')).toEqual({ ok: false, line: { kind: 'not_opened', app: 'harness' } })
       onTab(host, [])
       expect(w.opened).not.toHaveBeenCalled()
     })
@@ -1803,7 +1804,7 @@ describe('the dial with no window: this computer\'s agents', () => {
       const tap = failed.host.openAgent('h1')
       await swipe(failed.host)
       start(false)
-      expect(await tap).toEqual({ ok: false, error: 'Harness did not open it.' })
+      expect(await tap).toEqual({ ok: false, line: { kind: 'not_opened', app: 'harness' } })
       let listed = sessions()
       const left = await setup({ openEnded, sessions: () => listed })
       await left.host.openAgent('h1')
@@ -4737,10 +4738,10 @@ describe('the dial reaches the fleet through the core\'s port', () => {
 
     it('a failed focus answers that its own app did not open it', async () => {
       const failed = setup({ focus: vi.fn(async () => false) })
-      expect(await failed.host.openAgent('o1')).toEqual({ ok: false, error: 'Orca did not open it.' })
+      expect(await failed.host.openAgent('o1')).toEqual({ ok: false, line: { kind: 'not_opened', app: 'orca' } })
       // A source with no open of its own cannot bring it forward either.
       const none = setup({ focus: undefined, list: () => [{ ...scratch, host: 'ghostty' }] })
-      expect(await none.host.openAgent('o1')).toEqual({ ok: false, error: 'Ghostty did not open it.' })
+      expect(await none.host.openAgent('o1')).toEqual({ ok: false, line: { kind: 'not_opened', app: 'ghostty' } })
       expect(JSON.stringify([...failed.heard(), ...none.heard()])).not.toContain('o1')
     })
 
@@ -4748,7 +4749,9 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     it('a failed focus on an agent in an unknown terminal names the app it runs in', async () => {
       for (const [app, name] of [['claude', 'Claude'], ['vscode', 'VS Code'], ['terminal', 'Terminal']]) {
         const { host } = setup({ focus: vi.fn(async () => false), list: () => [{ ...scratch, host: 'terminal', app }] })
-        expect(await host.openAgent('o1'), app).toEqual({ ok: false, error: `${name} did not open it.` })
+        const refused = await host.openAgent('o1')
+        expect(refused, app).toEqual({ ok: false, line: { kind: 'not_opened', app } })
+        expect(toastText((refused as { line: ToastLine }).line)).toBe(`${name} did not open it.`)
       }
     })
 
@@ -5558,7 +5561,7 @@ describe('sendTurn to a busy agent outside Harness', () => {
     const host = new DaemonCableHost(w, fleetOf([]))
     host.setRegistry(new HostRegistry([host.harness, source]))
     const said: string[] = []
-    const tell = { device: 'dial-1', say: (text: string) => { said.push(text) } }
+    const tell = { device: 'dial-1', say: (line: ToastLine) => { said.push(toastText(line)) } }
     const change = (over: Partial<HostAgent> | null) => {
       agent = over === null ? undefined : agent && { ...agent, ...over }
       for (const listener of [...listeners]) listener()
@@ -5576,7 +5579,7 @@ describe('sendTurn to a busy agent outside Harness', () => {
     it('is queued at once, types nothing while it works, and sends once when its prompt shows', async () => {
       const s = setup(family)
       expect(await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)).toEqual({ ok: true, queued: true })
-      expect(s.said).toEqual(['Queued. Sent when api is done.'])
+      expect(s.said).toEqual(['Queued for api.'])
       s.change({ lastActivityAt: 3 })
       await settle()
       expect(s.send).toHaveBeenCalledTimes(1)
@@ -5608,12 +5611,12 @@ describe('sendTurn to a busy agent outside Harness', () => {
       s.change({ sessionId: 's-other', state: 'idle' })
       await settle()
       expect(s.send).toHaveBeenCalledTimes(1)
-      expect(s.said.at(-1)).toBe('Not sent: api is no longer there.')
+      expect(s.said.at(-1)).toBe('Not sent: api is gone.')
       const t = setup(family)
       await t.host.sendTurn('o1', 'run the tests', undefined, t.tell)
       t.change(null)
       await settle()
-      expect(t.said.at(-1)).toBe('Not sent: api is no longer there.')
+      expect(t.said.at(-1)).toBe('Not sent: api is gone.')
       expect([s.typed, t.typed]).toEqual([[], []])
     })
 
@@ -5622,7 +5625,7 @@ describe('sendTurn to a busy agent outside Harness', () => {
       await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
       expect(s.live()).toHaveLength(1)
       s.live()[0].run()
-      expect(s.said.at(-1)).toBe('Not sent: api stayed busy 10 minutes.')
+      expect(s.said.at(-1)).toBe('Not sent: api stayed busy.')
       s.change({ state: 'idle' })
       await settle()
       expect(s.typed).toEqual([])
@@ -5633,7 +5636,7 @@ describe('sendTurn to a busy agent outside Harness', () => {
       await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
       expect(await s.host.sendTurn('o1', 'run the linter', undefined, s.tell)).toEqual({ ok: true, queued: true })
       expect(s.send).toHaveBeenCalledTimes(1)
-      expect(s.said).toContain('Replaced by your newer words to api.')
+      expect(s.said).toContain('Replaced by your newer words.')
       s.change({ state: 'idle' })
       await settle()
       expect(s.typed).toEqual(['run the linter'])
@@ -5665,7 +5668,7 @@ describe('sendTurn to a busy agent outside Harness', () => {
       s.change({ state: 'needs-you' })
       const waiting = `api is waiting for your answer in ${family}.`
       expect(await s.host.sendTurn('o1', 'yes', undefined, s.tell)).toEqual({ ok: false, machine: '', reason: waiting, message: waiting })
-      expect(s.said).toEqual(['Queued. Sent when api is done.'])
+      expect(s.said).toEqual(['Queued for api.'])
       s.change({ state: 'idle' })
       await settle()
       expect(s.typed).toEqual(['run the tests'])

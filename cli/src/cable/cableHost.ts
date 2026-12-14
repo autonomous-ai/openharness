@@ -50,10 +50,11 @@ import { notNewsOf, silentCard, type NotNews } from '../lib/agentNotifications.j
 import { DIAL_VOICE_SURFACE, DIAL_VOICE_SURFACE_HEADER, type DialOpenEnd } from '../lib/dialUsageContract.js'
 import { HarnessSource } from './hosts/harness.js'
 import { AppFilter, type AppCounts } from './hosts/appFilter.js'
-import { agentPlaceName, appDisplayName, hostDisplayName } from './hosts/hostDetect.js'
+import { agentPlace, appDisplayName } from './hosts/hostDetect.js'
 import { observedAgentId } from './hosts/observed.js'
 import type { HostEntry, HostRegistry } from './hosts/registry.js'
 import { OutsideHolds, type DeviceTell } from './outsideHolds.js'
+import type { ToastLine } from './toastLine.js'
 import { APP_LIMIT, AppRings, DialRing, pagesOf, type RingRank } from './hosts/select.js'
 import { FRONT_NONE } from './hosts/frontApp.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
@@ -1423,7 +1424,7 @@ export class DaemonCableHost implements CableHost {
     return this.viaFleet((r) => r.machineOf(agentId))
   }
 
-  openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; error: string }> {
+  openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; line: ToastLine }> {
     // The last tap wins, whatever agent it is on: a tap still waiting for Desktop's window, or a rest's or a pick's open
     // still reading its client (brings), would open its agent over the app this one brings forward. A question screen
     // that came up by itself is no tap. A Pro's swipe opens a Harness agent as a tap does, but swiping past an agent is
@@ -1460,7 +1461,7 @@ export class DaemonCableHost implements CableHost {
         // (docs/plans/2026-12-04-pro-swipe-not-answer-design.md).
         if (opened === 'superseded') return opened
         this.openEnded(agentId, opened ? { outcome: 'ok' } : { outcome: 'failed', code: 'not_opened' })
-        return opened ? undefined : { ok: false as const, error: `${agentPlaceName(outside.agent)} did not open it.` }
+        return opened ? undefined : { ok: false as const, line: { kind: 'not_opened' as const, app: agentPlace(outside.agent) } }
       }, (error: unknown) => {
         this.openEnded(agentId, { outcome: 'failed', code: 'not_opened' })
         throw error
@@ -1495,7 +1496,7 @@ export class DaemonCableHost implements CableHost {
   }
 
   /** The tap waits from now, before Desktop is asked: a window that connects while it is still being started finds it. */
-  private async startDesktop(machineId: string, agentId: string, launch: () => Promise<boolean>): Promise<void | { ok: false; error: string }> {
+  private async startDesktop(machineId: string, agentId: string, launch: () => Promise<boolean>): Promise<void | { ok: false; line: ToastLine }> {
     const tap = {
       machineId, agentId, counted: true,
       // Ended through endWaiting: a swipe may have taken the wait over, and then it counts no end.
@@ -1510,7 +1511,7 @@ export class DaemonCableHost implements CableHost {
     // and a later tap answers for itself.
     if (this.waiting !== tap) return
     this.endWaiting({ outcome: 'failed', code: 'desktop_not_started' })
-    return { ok: false, error: `${hostDisplayName('harness')} did not open it.` }
+    return { ok: false, line: { kind: 'not_opened', app: 'harness' } }
   }
 
   form(command: FormCommand): Promise<FormResult> {
