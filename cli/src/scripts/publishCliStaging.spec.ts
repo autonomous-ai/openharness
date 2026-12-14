@@ -49,7 +49,7 @@ describe.skipIf(process.platform === 'win32')('publish-cli-staging.sh', () => {
     expect(run(['0.4.18-dev.win1', '--no-build'], { DRY_RUN: 'yes' }).status).toBe(2)
   })
 
-  // A rerun of a version already there is scripts/tests/test_release_uploads.py's (#5406): the same bytes skip, other
+  // A rerun of a version already there is test_release_uploads.py's (#5406): the same bytes skip, other
   // bytes fail. A read of the bucket that fails for another reason than "not there" stops before any upload.
   it('aborts, uploading nothing, when gcloud fails for a reason other than not found', () => {
     const root = scratch()

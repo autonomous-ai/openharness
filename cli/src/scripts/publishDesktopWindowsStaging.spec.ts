@@ -63,12 +63,25 @@ case "$2" in
     echo 'One or more URLs matched no objects' >&2; exit 1 ;;
   objects)
     [ "$3" = describe ] || exit 92
-    if [ "$SHIM_MODE" = generation-error ]; then echo 'ERROR: generation unavailable' >&2; exit 1; fi
-    printf '17\\n'; exit 0 ;;
+    case "$4" in
+      *metadata.json)
+        if [ "$SHIM_MODE" = generation-error ]; then echo 'ERROR: generation unavailable' >&2; exit 1; fi
+        printf '17\\n'; exit 0 ;;
+    esac
+    # gcs_put_once.py's look before each versioned upload: generation 1 once stored, gcloud's 404 before.
+    stored="$SHIM_ROOT/uploaded-$(basename "$4")"
+    if [ "$SHIM_MODE" = exists-arm ] && [ ! -e "$stored" ]; then case "$4" in *arm64.zip) printf 'other bytes' > "$stored.other";; esac; fi
+    [ -e "$stored.other" ] && stored="$stored.other"
+    if [ ! -e "$stored" ]; then echo "ERROR: (gcloud.storage.objects.describe) $4 not found: 404." >&2; exit 1; fi
+    printf '{"generation": "1", "size": %s}\\n' "$(wc -c < "$stored" | tr -d ' ')"; exit 0 ;;
+  cat)
+    stored="$SHIM_ROOT/uploaded-$(basename "\${3%#*}")"
+    [ -e "$stored.other" ] && stored="$stored.other"
+    cat "$stored"; exit 0 ;;
   cp)
     shift 2
-    while [ "$#" -gt 2 ]; do shift; done
-    src="$1" dst="$2"
+    src='' dst=''
+    for arg in "$@"; do case "$arg" in --*) ;; *) if [ -z "$src" ]; then src="$arg"; else dst="$arg"; fi ;; esac; done
     case "$dst" in
       gs://*)
         case "$dst" in
@@ -176,12 +189,16 @@ describe.skipIf(process.platform === 'win32')('publish-desktop-windows-staging.s
     expect(existsSync(join(root, 'gcloud.log'))).toBe(false)
   })
 
-  it('refuses an existing version before uploading either zip', () => {
+  // Each file goes up through scripts/gcs_put_once.py (#5406): a zip already there with other bytes fails naming its
+  // path, is never overwritten, and no manifest names this version. A rerun is test_release_uploads.py's.
+  it('refuses a zip already there with other bytes, and writes no manifest', () => {
     const root = scratch(), x64 = zip(root, '1.2.90', 'x64'), arm64 = zip(root, '1.2.90', 'arm64'), exe = installer(root)
     const result = run(['1.2.90', x64, arm64, exe], { SHIM_ROOT: root, SHIM_MODE: 'exists-arm', PATH: `${shim(root)}:${process.env.PATH}` })
     expect(result.status).toBe(1)
-    expect(result.stderr).toContain('windows-arm64.zip already exists')
-    expect(readFileSync(join(root, 'gcloud.log'), 'utf8')).not.toMatch(/storage cp/)
+    expect(result.stderr).toContain('windows-arm64.zip already holds different bytes')
+    expect(readFileSync(join(root, 'uploaded-harness-desktop-1.2.90-windows-arm64.zip.other'), 'utf8')).toBe('other bytes')
+    expect(existsSync(join(root, 'uploaded-harness-desktop-1.2.90-windows-arm64.zip'))).toBe(false)
+    expect(existsSync(join(root, 'uploaded-metadata.json'))).toBe(false)
   })
 
   it('aborts before uploading if object lookup fails for an unknown reason', () => {
@@ -205,7 +222,7 @@ describe.skipIf(process.platform === 'win32')('publish-desktop-windows-staging.s
     const result = run(['1.2.90', x64, arm64, exe], { SHIM_ROOT: root, PATH: `${shim(root)}:${process.env.PATH}` })
     expect(result.status, result.stderr).toBe(0)
     const log = readFileSync(join(root, 'gcloud.log'), 'utf8').trim().split('\n')
-    expect(log.filter((line) => line.includes('storage ls'))).toHaveLength(4)
+    expect(log.filter((line) => line.includes('storage ls'))).toHaveLength(1)
     expect(log).toContain('storage objects describe gs://s3-autonomous-upgrade-3/harness/staging/desktop/metadata.json --format=value(generation)')
     expect(log.some((line) => line.includes('gs://s3-autonomous-upgrade-3/harness/staging/desktop/metadata.json#17'))).toBe(true)
     const uploads = log.filter((line) => line.includes('storage cp') && line.includes(' --if-generation-match='))
@@ -264,7 +281,7 @@ describe.skipIf(process.platform === 'win32')('publish-desktop-windows-staging.s
     expect(result.stderr).toContain(`${arch} upload failed`)
     expect(result.stderr).toContain(`${arch} object outcome is unknown`)
     expect(result.stderr).toContain(`Confirmed prior uploads: ${prior}`)
-    expect(result.stderr).toContain('Inspect staging and publish a new version')
+    expect(result.stderr).toContain('Inspect staging: a rerun with the same files keeps what is there')
     expect(existsSync(join(root, 'uploaded-metadata.json'))).toBe(false)
     expect(existsSync(join(root, 'uploaded-harness-desktop-1.2.90-windows-x64.zip'))).toBe(true)
     expect(existsSync(join(root, 'uploaded-harness-desktop-1.2.90-windows-arm64.zip'))).toBe(arch === 'arm64')

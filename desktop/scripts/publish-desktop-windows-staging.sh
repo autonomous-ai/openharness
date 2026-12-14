@@ -134,7 +134,7 @@ for i in 0 1 2; do
   # The one check before every versioned upload (#5382, #5406): the same bytes already there skip, so a rerun after a
   # partial publish goes on; other bytes fail and are never overwritten (a new version is the fix).
   if ! python3 -I "$REPO/scripts/gcs_put_once.py" "${ZIPS[$i]}" "$uri" --sha256 "${HASHES[$i]}"; then
-    echo "error: $arch was not uploaded. Confirmed prior uploads: ${UPLOADED[*]:-none}. No metadata was written." >&2
+    echo "error: $arch upload failed; attempted $arch object outcome is unknown. Confirmed prior uploads: ${UPLOADED[*]:-none}. Inspect staging: a rerun with the same files keeps what is there with these bytes, and other bytes need a new version. No metadata was written." >&2
     exit 1
   fi
   UPLOADED+=("$arch")
