@@ -429,7 +429,7 @@ static void harness_card(const pod_model_t *m, card_t *d)
     memset(d, 0, sizeof *d);   // no "All done", no marks, no icon
     d->c1 = PH_RAISED;
     d->c2 = PH_GROUND;
-    d->name = "Harness";
+    d->name = "Tim";   // the Desktop app, whose agents are the tabs
     d->count = harness_agents(m, &d->working, &d->asking);
 }
 
