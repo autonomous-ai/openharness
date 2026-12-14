@@ -37,8 +37,8 @@ line for 3 s. Clarify asks the agent again in its own app: `Sending`, then the a
 A card that arrives while the bar is in use (a finger on it, the 2 s after a touch, or Talk) shows a 5 s toast
 instead: the pet, the name, the `Needs you` chip and the question's first line. A tap on the toast opens the card,
 which otherwise takes the glass once the bar is free; a swipe that starts on the toast moves nothing under it, as on
-the Pro. While questions wait, the Overview and No agents yet show the bell column with their count, and at most 4
-page dots around the current page; a tap on the bell opens the newest waiting card. A tap on an Overview cell that
+the Pro. While questions wait, the Overview and No agents yet show the bell with their count at the foot of the app
+column; a tap on the bell opens the newest waiting card. A tap on an Overview cell that
 needs you opens its card, with nothing sent to the computer; any other cell opens the agent's page as in M2. A card
 that rings chimes, at most once per 30 s and never with Sound off; a finished turn gets no chime and no toast. The
 chime is the Pro's, through the ES8311's DAC at volume 60, a first value to tune on the board. The mic and the chime
@@ -83,10 +83,11 @@ image scripts serve the Max with `--board max`.
 - `main/app/max_talk.c`: Talk's rules: start, a card's Reply, the mic opening, silence, send, cancel, the reply and
   orphans.
 - `main/app/max_view.c`: Not connected, No agents yet, the Overview, the agent page (with the Done chip and recap
-  box), Apps, Talk, the card, the toast and the bell column, and where each tap zone was drawn.
+  box), Apps, Talk, the card, the toast and the bell, and where each tap zone was drawn.
 - `main/app/max_gesture.c`: one finger to a tap, a swipe or a drag.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
-- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px, 72 px and 44 px app icons (committed), with v5's `>_` tile
+- `main/app/max_app_icons.c`, `max_fonts.h`: the 104, 72, 44, 28 and 56 px app icons (committed), Harness's own among
+  them at every size (#5353), with v5's `>_` tile
   for the daemon's `terminal` at all three sizes, drawn by the Pro's `scripts/gen_app_icons.py --max` in Inter Bold, and
   the Max's faces (baked at build).
 - `main/audio/max_audio.c`: the ES8311's ADC and DAC behind the Pro's `audio_capture.h`, the chip lock and the

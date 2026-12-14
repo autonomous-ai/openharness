@@ -35,8 +35,7 @@ typedef struct {
 } max_update_t;
 
 #define MAX_PER_PAGE 3
-#define MAX_PAGES_MAX ((POD_AGENTS_MAX + MAX_PER_PAGE - 1) / MAX_PER_PAGE)   // 11
-#define MAX_DOTS_MAX 8
+#define MAX_DOTS_MAX 8   // an Apps card's dots
 #define MAX_APPS_PER_PAGE 6   // the Apps page's cards (frame 09)
 #define MAX_APPS_PAGES_MAX ((POD_APPS_MAX + MAX_APPS_PER_PAGE - 1) / MAX_APPS_PER_PAGE)   // 3
 typedef enum { MAX_SCREEN_UNLINKED, MAX_SCREEN_EMPTY, MAX_SCREEN_OVERVIEW, MAX_SCREEN_AGENT, MAX_SCREEN_TALK,
@@ -64,18 +63,15 @@ typedef enum { MAX_PICK_RECENT, MAX_PICK_APP, MAX_PICK_TAB, MAX_PICK_AGENT } max
 typedef struct {
     max_screen_kind_t kind;
     const pod_model_t *model;                     // for pod_model_asks and the agents' words
-    const char *app_id;                           // the app column's icon (max_app_icon); "" for the Harness tile
+    const char *app_id;                           // the app column's icon (max_app_icon); POD_APP_HARNESS for Harness
     const char *app_name;                         // the shown row's name, or "Harness"
     int agents;                                   // the list's length: "N agents"
-    max_state_t dot[MAX_DOTS_MAX]; int dots;      // the first 8 agents' states, in order
     const pod_agent_t *cell[MAX_PER_PAGE]; max_state_t cell_state[MAX_PER_PAGE]; int cells;
-    int page, pages;                              // pages 1: no dots
-    uint16_t asking_pages;                        // bit p: page p holds an agent that needs you
     const char *why;                              // AGENT: why its agent cannot talk (max_feed_why_not_talk), NULL when it can
     const max_talk_t *talk;                       // AGENT: the notice; TALK: the whole frame (its agent may have left the list)
     int waiting;                                  // OVERVIEW, EMPTY: the bell's count, the waiting rows (ht_needs_waiting)
                                                   // and the unread entries of listed agents that hold no row and do not
-                                                  // need you (decision 7); 0: no bell column
+                                                  // need you (decision 7); 0: no bell
     const ht_need_t *toast;                       // the toast's row over OVERVIEW, EMPTY, AGENT, TALK and APPS; NULL:
                                                   // none
     const ht_need_t *cell_need[MAX_PER_PAGE];     // OVERVIEW: the row cell i's tap opens (max_feed_cell_need); NULL:
