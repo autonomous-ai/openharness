@@ -483,7 +483,6 @@ it.each(['node:sqlite without limits', 'the sqlite3 CLI'])('refuses a pool past 
     close() { this.db.close() }
   })
   onTestFinished(() => overrideBuiltinSqlite(undefined))
-  control.cli = true
   await expect(find()).rejects.toThrow('the native store pool exceeds the 64 MiB read limit')
   await expect(read()).rejects.toThrow('the native store pool exceeds the 64 MiB read limit')
   expect(control.statements).toEqual([])
