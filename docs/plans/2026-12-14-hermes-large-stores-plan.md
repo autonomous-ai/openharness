@@ -28,8 +28,9 @@ and may name the provisional 1 GiB and the old ceiling rule.
   caller outcome: `id`, `source`, `created_source` 128 bytes, NUL check kept; repair's `cwd` 4,096 bytes;
   `HERMES_SESSION_PANE` `s.id` through the id guard and `m.value` 1 MiB (`1 << 20`, its reply cap) before
   `json_extract`; the pool's schema probe `sqlite_schema.sql` 16,384 bytes. Each guard and the walk's sum size through
-  `utf8Bytes` (`lib/sqlitePage.ts`), built at each read: the `sqlite3` CLI may be older than `octet_length` (3.43), so
-  there it keeps `length(CAST(x AS BLOB))`, which loads the value, bounded by the ceiling.
+  `utf8Bytes` (`lib/sqlitePage.ts`), built at each read and passed into the contract's SQL (`SqlBytes`): the `sqlite3`
+  CLI may be older than `octet_length` (3.43), so there it keeps `length(CAST(x AS BLOB))`, which loads the value,
+  bounded by the ceiling.
 - Value limit: pool reads only, equal to each read's reply cap (schema probe 20,000; `pragma_table_xinfo` 32,768; the
   query its `maxBuffer`). Every read that asks none runs at SQLite's default, 1,000,000,000, because handles are cached
   and shared. No limit on a binding without `limits` or on the `sqlite3` CLI path.

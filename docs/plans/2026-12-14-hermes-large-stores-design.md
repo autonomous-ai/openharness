@@ -135,7 +135,8 @@ the file size. Decided:
 - **The `sqlite3` CLI.** A daemon without `node:sqlite` reads through the `sqlite3` CLI, which may be older than
   `octet_length` (3.43). Every guard and the walk's sum size a value through `utf8Bytes` (`lib/sqlitePage.ts`):
   `octet_length` with the binding, `length(CAST(… AS BLOB))` on the CLI, where the value is loaded, bounded by the
-  ceiling, as before. Hermes's SQL is built at each read, not at import.
+  ceiling, as before. Hermes's SQL is built at each read, with the sizer passed in (`kit/storeSource.ts` `SqlBytes`):
+  the contract stays data and loads no reader.
 - **Re-measure on the Dell:** (a) at 512 MiB, (b) with the walk at the budget (48 MiB of session rows in a 512 MiB
   store), and (d) at 512 MiB. Report the Windows numbers. The macOS and Linux numbers from T6 stand, plus (b) under
   the budget on macOS.
