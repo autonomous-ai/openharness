@@ -202,7 +202,13 @@ class FakeApi extends ApiClient {
   }
 
   @override
-  Future<Map<String, dynamic>?> desk() async => _deskDocument;
+  Future<Map<String, dynamic>?> desk() async {
+    deskReads++;
+    return _deskDocument;
+  }
+
+  /// Every `GET /api/desk` the phone made.
+  int deskReads = 0;
 
   /// The account's tabs; null answers as a backend with no desk at all.
   List<DeskTab>? deskTabs;
