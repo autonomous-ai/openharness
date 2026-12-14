@@ -17,6 +17,8 @@ const dirs: string[] = []
 let rebaseConflict = false
 /** The daemon answers OTHER_ACCOUNT: on the preview, or only on the confirm. */
 let rebaseOther: 'no' | 'preview' | 'confirm' = 'no'
+/** The fake daemon refuses a removal with this body, when set. */
+let removeRefusal: Record<string, unknown> | null = null
 /** Whether the fake daemon says an "It's mine" reached the account's other devices. */
 let dismissShared = false
 const servers: Server[] = []
@@ -52,6 +54,7 @@ function fakeDaemon(lastSeen: Record<string, number> = { 'pub-old': now - 3 * DA
         if (req.method === 'GET' && req.url === '/api/devices') {
           res.end(JSON.stringify({ head: null, frozen: null, self: 'pub-self', members, frozenPeers: [], lastSeen, ...extra }))
         } else if (req.method === 'POST' && req.url === '/api/devices/remove') {
+          if (removeRefusal) { res.statusCode = 409; res.end(JSON.stringify(removeRefusal)); return }
           removed.push((JSON.parse(raw) as { pub: string }).pub)
           res.end(JSON.stringify({ ok: true }))
         } else if (newRoutes && req.method === 'GET' && req.url === '/api/devices/history') {
@@ -278,6 +281,23 @@ describe('harness devices', () => {
     expect(removed.status).toBe(0)
     expect(daemon.removed).toEqual(['pub-old'])
   }, 60_000)
+
+  it('a refused removal names only a listed device-log code; any other code-shaped word is REFUSED (#5366)', async () => {
+    const daemon = await fakeDaemon()
+    try {
+      // The backend's code is outside text: one shaped as a code may still say anything.
+      removeRefusal = { error: 'REFUSED', detail: 'CALL_18005550100_TO_UNLOCK' }
+      const outside = await run(daemon.port, ['remove', 'aaaa'])
+      expect(outside.status).toBe(1)
+      expect(outside.stderr).toContain('✗ Could not remove old-box: REFUSED (REFUSED)')
+      expect(outside.stdout + outside.stderr).not.toContain('CALL_18005550100')
+      removeRefusal = { error: 'REFUSED', detail: 'SIGNER_NOT_ACTIVE' }
+      const listed = await run(daemon.port, ['remove', 'aaaa'])
+      expect(listed.status).toBe(1)
+      expect(listed.stderr).toContain('✗ Could not remove old-box: REFUSED (SIGNER_NOT_ACTIVE)')
+    } finally { removeRefusal = null }
+    expect(daemon.removed).toEqual([])
+  }, 30_000)
 
   it('a key-code start of 4 or more characters still removes without --yes', async () => {
     const daemon = await fakeDaemon()
