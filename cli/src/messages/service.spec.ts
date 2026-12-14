@@ -1012,7 +1012,7 @@ describe('from the owner\'s other machines', () => {
     t.tick(HOUR_MS)
     expect(await t.ask(push, OWNER_LAPTOP)).toEqual({ ok: true })
     expect(logged.filter((line) => line.startsWith('[agent-messages] status hour')))
-      .toEqual(['[agent-messages] status hour · mins=60 · pushes_sent=0 pushes_received=1 pushes_refused=0 asks_wake=0 asks_safety=0 asks_older=0'])
+      .toEqual(['[agent-messages] status hour · mins=60 · pushes_sent=0 pushes_received=1 pushes_refused=0 pushes_limited=0 asks_wake=0 asks_safety=0 asks_older=0'])
   })
 
   it('counts its own pushes another machine refused apart from the pushes it did not read, in the hour\'s line', async () => {
@@ -1097,7 +1097,7 @@ describe('from the owner\'s other machines', () => {
     expect(told()).toBe(PUSH_LIMIT)
     expect(await reason()).toBe(`again ${PUSH_LIMIT - 2}`)
     const kinds = counted.mock.calls.map(([kind]) => String(kind))
-    expect([kinds.filter((k) => k === 'pushes_received').length, kinds.filter((k) => k === 'pushes_refused').length]).toEqual([PUSH_LIMIT, 51 - PUSH_LIMIT])
+    expect([kinds.filter((k) => k === 'pushes_received').length, kinds.filter((k) => k === 'pushes_limited').length]).toEqual([PUSH_LIMIT, 51 - PUSH_LIMIT])
     // Its 10 s over, a push is read again.
     t.tick(10_000)
     expect(await t.ask(push(['back']), OWNER_LAPTOP)).toEqual({ ok: true })

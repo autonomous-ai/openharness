@@ -263,8 +263,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** Whether `machineId` sent the entry's message: the one test of which statuses a machine is told or may set (the
    *  `status` answer, the push, applyRemote). */
   const sentBy = (entry: Entry, machineId: string | undefined): boolean => !!machineId && entry.message.from.machineId === machineId
-  /** The status pushes and asks of each hour, by kind alone, in one line: what the push saves (#5299). */
-  const counts = new HourlyCounts('[agent-messages] status hour', ['pushes_sent', 'pushes_received', 'pushes_refused', 'asks_wake', 'asks_safety', 'asks_older'], now)
+  /** The status pushes and asks of each hour, by kind alone, in one line: what the push saves (#5299). `pushes_refused`:
+   *  this machine's, refused by an older release; `pushes_limited`: other machines', not read here past PUSH_LIMIT. */
+  const counts = new HourlyCounts('[agent-messages] status hour',
+    ['pushes_sent', 'pushes_received', 'pushes_refused', 'pushes_limited', 'asks_wake', 'asks_safety', 'asks_older'], now)
   /** What became of other machines' messages here, pushed to each sender in batches (`pushTo`). */
   const statusPush = new StatusPush({ send: pushTo, now })
   /** Which machines push, and when each is asked next (`remoteStatus`). */
@@ -2696,7 +2698,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * machine. An asker that names no machine is refused, as `fromAsker` refuses one. Past PUSH_MAX, a push's statuses
    * are not read: a receiver sends no more in one, and a longer one would have this machine walk a list another
    * machine sized. Past PUSH_LIMIT pushes in PUSH_LIMIT_MS from that machine, a push is answered as taken and not read,
-   * counted refused: before the push, statuses came only as answers to this machine's own asks, and another account's
+   * counted limited: before the push, statuses came only as answers to this machine's own asks, and another account's
    * machine could otherwise make this one write its state and tell every window as often as it liked (final review).
    * That machine is asked at the next look, within REMOTE_STATUS_MS, which brings what such a push said: a receiver
    * never sends a push again, and the safety ask 15 minutes on left a dropped "delivered" showing queued until then.
@@ -2707,7 +2709,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     asks.pushed(machineId)
     if (!pushesTaken.take(machineId, PUSH_LIMIT, PUSH_LIMIT_MS, now())) {
       asks.askSoon(machineId)
-      counts.count('pushes_refused')
+      counts.count('pushes_limited')
       return { ok: true }
     }
     const statuses = Array.isArray(payload.statuses) ? payload.statuses.slice(0, PUSH_MAX) : []
