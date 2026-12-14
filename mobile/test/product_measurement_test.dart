@@ -108,8 +108,11 @@ void main() {
       await usage.flush();
       expect(jsonEncode(reports.last), first);
       fail = false;
+      final resent = reports.length;
       await usage.flush();
-      expect(jsonEncode(reports.last), first);
+      // One batch drains the queue: the refused report first, as it was.
+      expect(jsonEncode(reports[resent]), first);
+      expect(reports[resent + 1]['id'], isNot(reports.first['id']));
       await usage.flush();
       await usage.flush();
       for (final r in reports) {
@@ -633,7 +636,7 @@ void main() {
     });
 
     test(
-      'a refused report waits for the next minute, not another try at once',
+      'a refused report waits for the next batch, not another try at once',
       () async {
         await account();
         fail = true;

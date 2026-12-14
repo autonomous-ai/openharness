@@ -581,7 +581,10 @@ void main() {
         expect(usage.sharing, isFalse);
         expect(kept(storage), 'false');
 
+        // Known, and nothing waits: a batch asks nothing. A later read only reads.
         await usage.flush();
+        expect(rig.api.usageChoiceAsks, [false]);
+        await rig.app.productUsageSettings();
         expect(rig.api.usageChoiceAsks, [
           false,
           null,
