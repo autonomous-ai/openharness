@@ -915,7 +915,11 @@ export class DeviceLogSyncer {
     const task = Promise.resolve().then(() => this.removeOnce(pub))
       // A log that cannot be read is an answer, not a throw: most callers start a removal and do not wait for it.
       .catch((err: unknown): DeviceLogRemoveResult => {
-        if (err instanceof StateFileUnreadable) return { ok: false, error: 'UNAVAILABLE', detail: err.message }
+        // A code, not err.message: the person's line is DEVLOG_LINES' (#5366). The log names the kind alone.
+        if (err instanceof StateFileUnreadable) {
+          this.deps.log?.(`[devlog] remove failed: ${errorKind(err)}`)
+          return { ok: false, error: 'UNAVAILABLE', detail: 'STATE_UNREADABLE' }
+        }
         throw err
       })
       .finally(() => { this.removing.delete(pub); this.inFlightRemovals.delete(pub) })
