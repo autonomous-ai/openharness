@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import '../widgets/engine_identity.dart';
+import 'remote_usage.dart';
 import 'usage_accounts.dart';
 import 'usage_controller.dart';
 import 'usage_window.dart';
@@ -13,47 +15,77 @@ String subscriptionSearchId(Map<String, Object?> row) =>
 
 /// Subscription readings for the Models panel, the pane pickers and New Harness.
 ///
-/// Read ahead, not on click: [start] reads once and then every [interval] in the background, so
-/// opening the panel shows a figure already in hand instead of "Checking usage…". Opening still asks
-/// for a fresh read, capped at once per minute. A figure stays on screen for up to [maxAge]; after
-/// that it is too old to trust and the row says "Usage unavailable".
+/// Each machine's daemon is asked on its own (`usage_read`), and its answer merges by machine. A
+/// machine is read when its turn ends, when it connects and when a usage view opens, so a figure is
+/// in hand before anyone looks; [safetyNet] catches usage spent outside Harness. A machine is asked
+/// at most once per [machineCap]: a trigger inside it arms one trailing read at its end, so a busy
+/// day's last turn is still read. A late answer is asked again after [lateFollowUp], and a failed
+/// one at [failureRetries]. A figure stays on screen for up to [maxAge]; after that it is too old
+/// to trust and the row says "Usage unavailable".
 class ModelsMenuController extends ChangeNotifier {
   ModelsMenuController({
     UsageController? usage,
-    Future<List<MachineUsage>> Function()? remote,
+    this._readMachine,
+    Iterable<String> Function()? machines,
     DateTime Function()? now,
-    this.interval = const Duration(minutes: 5),
     ValueListenable<bool>? seen,
-  }) : _usage = usage ?? UsageController(remote: remote, autoStart: false),
+  }) : _usage = usage ?? UsageController(),
        _ownsUsage = usage == null,
-       _now = now ?? DateTime.now,
+       _machinesNow = machines,
+       _now = now ?? clock.now,
        _seen = seen {
     _usage.addListener(_changed);
     seen?.addListener(_seenChanged);
   }
 
-  /// Whether the window is in sight (`AppNotifier.inSight`); null is always. Out of sight [start]'s
-  /// background read asks nothing (task #2953); one that came due meanwhile reads on return.
-  final ValueListenable<bool>? _seen;
-  bool _owed = false;
+  /// At most one read of a machine starts within this.
+  static const machineCap = Duration(minutes: 1);
 
-  void _seenChanged() {
-    if (_seen?.value != true || !_owed) return;
-    _owed = false;
-    unawaited(refresh());
-  }
+  /// Every machine is read this often once [start] ran: usage spent outside Harness pushes nothing,
+  /// and this comes before [maxAge] blanks the figure.
+  static const safetyNet = Duration(minutes: 45);
 
-  final UsageController _usage;
-  final bool _ownsUsage;
-  final DateTime Function() _now;
+  /// A late or busy answer (Codex still reading) is asked again this long after. The daemon keeps
+  /// a late Codex answer for 6 minutes (`CODEX_LATE_MS`), so this one finds it.
+  static const lateFollowUp = Duration(minutes: 2);
 
-  /// How often [start] reads in the background.
-  final Duration interval;
+  /// A failed read is retried after each of these in turn, then waits for [safetyNet].
+  static const failureRetries = [
+    Duration(minutes: 1),
+    Duration(minutes: 2),
+    Duration(minutes: 5),
+  ];
 
   /// How long a figure is shown before it is too old to trust.
   static const maxAge = Duration(hours: 1);
 
-  Timer? _timer;
+  /// Whether the window is in sight (`AppNotifier.inSight`); null is always. Out of sight nothing
+  /// is read (task #2953): a read that comes due is owed, and each owed machine is read once on
+  /// return.
+  final ValueListenable<bool>? _seen;
+  final Set<String> _owed = {};
+
+  void _seenChanged() {
+    if (_seen?.value != true || _owed.isEmpty) return;
+    final owed = [..._owed];
+    _owed.clear();
+    for (final id in owed) {
+      unawaited(_ask(id));
+    }
+  }
+
+  final UsageController _usage;
+  final bool _ownsUsage;
+  final Future<MachineUsageRead> Function(String machineId)? _readMachine;
+  final Iterable<String> Function()? _machinesNow;
+  final DateTime Function() _now;
+
+  /// Each machine's pacing, by machine id.
+  final Map<String, _MachinePace> _machines = {};
+
+  /// The [safetyNet], running from [start] until [reset].
+  Timer? _net;
+
   Future<void>? _pending;
   DateTime? _lastAttempt;
   bool _failed = false;
@@ -62,9 +94,12 @@ class ModelsMenuController extends ChangeNotifier {
   /// Advanced by [reset], so a read the previous account started is told apart from the next's.
   int _account = 0;
 
+  bool get _refreshing =>
+      _pending != null || _machines.values.any((pace) => pace.reading != null);
+
   List<Map<String, Object?>> get rows => [
     for (final account in _usage.accounts)
-      _row(account, _now(), failed: _failed, refreshing: _pending != null),
+      _row(account, _now(), failed: _failed, refreshing: _refreshing),
   ];
 
   /// The subscription the selected agent machine can actually use. An account
@@ -77,50 +112,182 @@ class ModelsMenuController extends ChangeNotifier {
     for (final account in _usage.accounts) {
       if (account.provider.engineId == engine &&
           (local ? account.isLocal : account.machines.contains(machineName))) {
-        return _row(
-          account,
-          _now(),
-          failed: _failed,
-          refreshing: _pending != null,
-        );
+        return _row(account, _now(), failed: _failed, refreshing: _refreshing);
       }
     }
     return null;
   }
 
-  /// Read now and then every [interval], so the figure is ready before anyone opens a menu.
-  /// Callers keep this out of tests: a periodic timer never lets `pumpAndSettle` settle.
+  /// Reads every machine now, each through its cap, and then every [safetyNet], so the figure is
+  /// ready before anyone opens a menu. Triggers ([turnEnded], [machineConnected]) read only after
+  /// this. Callers keep this out of tests: the net is a periodic timer.
   void start() {
-    if (_disposed || _timer != null) return;
-    unawaited(refresh());
-    _timer = Timer.periodic(interval, (_) {
-      if (_seen?.value == false) {
-        _owed = true;
-        return;
-      }
-      unawaited(refresh());
-    });
+    if (_disposed || _net != null) return;
+    _net = Timer.periodic(safetyNet, (_) => _askEvery());
+    _askEvery();
   }
 
+  /// A usage view opened: this computer's sources (at most once a minute) and every machine, each
+  /// through its cap.
   Future<void> refresh() {
     if (_disposed) return Future.value();
     // Re-evaluate expired windows even if another request is already running.
     _changed();
+    final machines = _askEvery();
+    final local = _refreshLocal();
+    // Announce the read itself, so an expired row says "Checking usage…" while it runs rather than
+    // "Usage unavailable" for a figure that is on its way.
+    _changed();
+    return machines.isEmpty ? local : Future.wait([local, ...machines]);
+  }
+
+  /// [machineId] connected: its figure may have moved while it was away.
+  void machineConnected(String machineId) {
+    if (_net != null) unawaited(_ask(machineId));
+  }
+
+  /// A turn ended on [machineId]: it spent some of its allowance.
+  void turnEnded(String machineId) {
+    if (_net != null) unawaited(_ask(machineId));
+  }
+
+  /// [machineId] went offline or was removed: its row goes, its waiting reads with it, and a read
+  /// still on its way lands nowhere.
+  void forgetMachine(String machineId) {
+    if (_disposed) return;
+    _machines.remove(machineId)?.timer?.cancel();
+    _owed.remove(machineId);
+    _usage.forgetMachine(machineId);
+  }
+
+  List<Future<void>> _askEvery() => [
+    for (final id in [...?_machinesNow?.call()]) _ask(id),
+  ];
+
+  /// Reads [id] now, or at the end of its cap. Completes when the read under way lands.
+  Future<void> _ask(String id, {bool followUp = false}) {
+    if (_disposed ||
+        _readMachine == null ||
+        !(_machinesNow?.call().contains(id) ?? false)) {
+      return Future.value();
+    }
+    if (_seen?.value == false) {
+      _owed.add(id);
+      return Future.value();
+    }
+    final pace = _machines.putIfAbsent(id, _MachinePace.new);
+    final now = _now();
+    final opens = pace.lastStart?.add(machineCap);
+    if (pace.reading == null && (opens == null || !now.isBefore(opens))) {
+      return _read(id, pace, followUp: followUp);
+    }
+    _arm(
+      id,
+      pace,
+      opens != null && opens.isAfter(now) ? opens : now,
+      followUp: followUp,
+    );
+    return pace.reading ?? Future.value();
+  }
+
+  /// One waiting read per machine: the earliest asked wins, and it is a follow-up only when every
+  /// read it stands for was one.
+  void _arm(
+    String id,
+    _MachinePace pace,
+    DateTime at, {
+    required bool followUp,
+  }) {
+    final waiting = pace.due;
+    if (waiting != null && !at.isBefore(waiting)) {
+      pace.dueFollowUp = pace.dueFollowUp && followUp;
+      return;
+    }
+    pace.timer?.cancel();
+    pace.dueFollowUp = followUp && (waiting == null || pace.dueFollowUp);
+    pace.due = at;
+    pace.timer = Timer(at.difference(_now()), () {
+      final followUp = pace.dueFollowUp;
+      pace
+        ..timer = null
+        ..due = null;
+      if (_machines[id] != pace) return;
+      // A read still under way: this one goes when it lands.
+      if (pace.reading != null) {
+        pace.queued = true;
+        pace.queuedFollowUp = followUp;
+        return;
+      }
+      unawaited(_ask(id, followUp: followUp));
+    });
+  }
+
+  Future<void> _read(String id, _MachinePace pace, {required bool followUp}) {
+    pace.timer?.cancel();
+    pace
+      ..timer = null
+      ..due = null
+      ..lastStart = _now();
+    final account = _account;
+    final reading = pace.reading = () async {
+      MachineUsageRead read;
+      try {
+        read = await _readMachine!(id);
+      } catch (_) {
+        // Never include a raw exception: it could contain authentication data.
+        read = const MachineUsageRead.failed();
+      }
+      // A machine forgotten, or an account signed out, while this read was on its way.
+      if (_disposed || account != _account || _machines[id] != pace) return;
+      pace.reading = null;
+      _usage.applyMachine(id, read);
+      _landed(id, pace, read.outcome, followUp: followUp);
+      if (pace.queued) {
+        pace.queued = false;
+        unawaited(_ask(id, followUp: pace.queuedFollowUp));
+      }
+      _changed();
+    }();
+    _changed();
+    return reading;
+  }
+
+  void _landed(
+    String id,
+    _MachinePace pace,
+    MachineUsageOutcome outcome, {
+    required bool followUp,
+  }) {
+    switch (outcome) {
+      case MachineUsageOutcome.answered:
+      case MachineUsageOutcome.empty:
+        pace.failures = 0;
+      case MachineUsageOutcome.late:
+        // A follow-up that is late again waits for a trigger or the net: a machine whose Codex
+        // never answers must not be asked every two minutes.
+        if (!followUp) {
+          _arm(id, pace, _now().add(lateFollowUp), followUp: true);
+        }
+      case MachineUsageOutcome.failed:
+        final tried = pace.failures++;
+        if (tried < failureRetries.length) {
+          _arm(id, pace, _now().add(failureRetries[tried]), followUp: false);
+        }
+    }
+  }
+
+  Future<void> _refreshLocal() {
     if (_pending case final pending?) return pending;
     final last = _lastAttempt;
-    if (last != null && _now().difference(last) < const Duration(minutes: 1)) {
+    if (last != null && _now().difference(last) < machineCap) {
       return Future.value();
     }
     _lastAttempt = _now();
     _failed = false;
-    final pending = _pending = _refresh();
-    // Announce the read itself, so an expired row says "Checking usage…" while it runs rather than
-    // "Usage unavailable" for a figure that is on its way.
-    _changed();
-    return pending;
+    return _pending = _readLocal();
   }
 
-  Future<void> _refresh() async {
+  Future<void> _readLocal() async {
     final account = _account;
     try {
       await _usage.refresh();
@@ -135,11 +302,19 @@ class ModelsMenuController extends ChangeNotifier {
     }
   }
 
-  /// Forgets the signed-out account: its other computers' rows go, and the next account reads at
-  /// once instead of waiting out the old one's minute, or joining its read still on the way.
+  /// Forgets the signed-out account: its other computers' rows go, the net and every waiting read
+  /// stop, and the next account reads at once instead of waiting out the old one's minute, or
+  /// joining its read still on the way. [start] arms again.
   void reset() {
     if (_disposed) return;
     _account++;
+    _net?.cancel();
+    _net = null;
+    for (final pace in _machines.values) {
+      pace.timer?.cancel();
+    }
+    _machines.clear();
+    _owed.clear();
     _pending = null;
     _lastAttempt = null;
     _usage.forgetRemote();
@@ -152,7 +327,10 @@ class ModelsMenuController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _timer?.cancel();
+    _net?.cancel();
+    for (final pace in _machines.values) {
+      pace.timer?.cancel();
+    }
     _seen?.removeListener(_seenChanged);
     _usage.removeListener(_changed);
     if (_ownsUsage) _usage.dispose();
@@ -245,4 +423,26 @@ class ModelsMenuController extends ChangeNotifier {
     if (left > 0 && left < 1) return '<1%';
     return '${left.floor()}%';
   }
+}
+
+/// One machine's read pacing.
+class _MachinePace {
+  /// When its last read started; the next waits for [ModelsMenuController.machineCap] after.
+  DateTime? lastStart;
+
+  /// The read under way, if any.
+  Future<void>? reading;
+
+  /// The one waiting read (trailing, follow-up or retry), when it goes, and whether it is a
+  /// follow-up, whose own late answer arms none.
+  Timer? timer;
+  DateTime? due;
+  bool dueFollowUp = false;
+
+  /// A waiting read came due while one was under way, and goes when it lands.
+  bool queued = false;
+  bool queuedFollowUp = false;
+
+  /// Failed reads in a row.
+  int failures = 0;
 }

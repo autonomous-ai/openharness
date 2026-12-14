@@ -14,7 +14,7 @@ import 'package:harness/usage/usage_controller.dart';
 /// The account's subscriptions as the computers answered, without asking any.
 class _Subscriptions extends ModelsMenuController {
   _Subscriptions(this.answer)
-    : super(usage: UsageController(autoStart: false, sources: const []));
+    : super(usage: UsageController(sources: const []));
 
   final List<Map<String, Object?>> answer;
   var refreshes = 0;

@@ -188,14 +188,14 @@ void main() {
     test('a controller nobody has asked is not loading', () {
       // A rail that drew a skeleton for it would promise an answer that was
       // never coming.
-      final controller = UsageController(sources: const [], autoStart: false);
+      final controller = UsageController(sources: const []);
       expect(controller.loading, isFalse);
       controller.dispose();
     });
 
     test('the last good reading survives a failed refresh, and goes stale', () async {
       final source = _SwitchableSource();
-      final controller = UsageController(sources: [source], autoStart: false);
+      final controller = UsageController(sources: [source]);
 
       await controller.refresh();
       expect(controller.answered.single.windows.single.usedPercent, 2);

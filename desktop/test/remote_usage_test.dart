@@ -141,17 +141,19 @@ void main() {
       account: account,
     );
 
+    MachineUsageRead box() => MachineUsageRead(
+      MachineUsageOutcome.answered,
+      MachineUsage(machineName: 'box', readings: [weekly(71, 'k2')]),
+    );
+
     test('a remote machine on another account joins the view', () async {
       final controller = UsageController(
         sources: [_StubUsageSource(weekly(42, 'k1'))],
-        remote: () async => [
-          MachineUsage(machineName: 'box', readings: [weekly(71, 'k2')]),
-        ],
-        autoStart: false,
       );
       addTearDown(controller.dispose);
 
       await controller.refresh();
+      controller.applyMachine('box', box());
 
       expect(controller.accounts.map((a) => a.isLocal), [true, false]);
       // The notice and the offer read [readings], which stays this computer's.
@@ -159,22 +161,14 @@ void main() {
     });
 
     test('a remote failure keeps the last good answer', () async {
-      var fail = false;
       final controller = UsageController(
         sources: [_StubUsageSource(weekly(42, 'k1'))],
-        remote: () async {
-          if (fail) throw StateError('relay down');
-          return [
-            MachineUsage(machineName: 'box', readings: [weekly(71, 'k2')]),
-          ];
-        },
-        autoStart: false,
       );
       addTearDown(controller.dispose);
 
       await controller.refresh();
-      fail = true;
-      await controller.refresh();
+      controller.applyMachine('box', box());
+      controller.applyMachine('box', const MachineUsageRead.failed());
 
       expect(controller.accounts, hasLength(2));
     });

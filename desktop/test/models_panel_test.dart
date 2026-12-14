@@ -543,10 +543,7 @@ void main() {
         addTearDown(() => grid.AppTheme.brightness.value = previous);
         final app = ModelManagerTestApp(ModelManagerConnection());
         final controller = ModelManagerController(app, poll: false);
-        final usage = UsageController(
-          sources: [_Subscription()],
-          autoStart: false,
-        );
+        final usage = UsageController(sources: [_Subscription()]);
         final subscriptions = ModelsMenuController(usage: usage);
         addTearDown(() {
           controller.dispose();
@@ -724,7 +721,7 @@ void main() {
     app.adoptSessionForTest(session);
     app.renameSwarm(app.activeSwarmId, 'My project');
     final projects = SwarmProjectStore();
-    final usage = UsageController(sources: [_Subscription()], autoStart: false);
+    final usage = UsageController(sources: [_Subscription()]);
     final subscriptions = ModelsMenuController(usage: usage);
     var appDisposed = false;
     addTearDown(() {

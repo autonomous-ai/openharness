@@ -153,7 +153,6 @@ import 'workspace_status.dart' show workspaceTabNames;
 import '../shared/theme/appearance_prefs_store.dart';
 import '../usage/models_menu_controller.dart';
 import '../usage/remote_usage.dart';
-import '../usage/usage_accounts.dart';
 import '../orchestrator/orchestrator_controller.dart';
 import '../notify/agent_alerts.dart';
 import '../notify/alert_sounds.dart';
@@ -12187,9 +12186,11 @@ class AppNotifier extends ChangeNotifier {
 
   /// Subscription readings for the whole window: the Models panel, New Harness and every pane's model
   /// picker read this ONE controller. Each used to own its own, read at a different moment, and the
-  /// picker said "Not signed in" beside a menu showing the same account with 8% left.
+  /// picker said "Not signed in" beside a menu showing the same account with 8% left. It reads one
+  /// machine at a time ([readMachineUsage]), among the machines it may ask now ([usageMachineIds]).
   ModelsMenuController get modelsMenu => _modelsMenu ??= ModelsMenuController(
-    remote: readRemoteUsage,
+    readMachine: readMachineUsage,
+    machines: () => usageMachineIds,
     seen: inSight,
   );
 
@@ -14488,27 +14489,41 @@ class AppNotifier extends ChangeNotifier {
     );
   }
 
-  /// What every connected REMOTE machine's agent accounts have spent, asked in
-  /// through their own CLI rate-limit reports. This computer uses the same
-  /// transport: Desktop never opens a vendor credential or usage endpoint.
-  Future<List<MachineUsage>> readRemoteUsage() async {
-    final remotes = [
-      for (final machine in machineStates.values)
-        if (machine.connectionStatus == ConnectionStatus.connected &&
-            !machine.needsLink &&
-            !machine.belongsToOtherAccount &&
-            !machine.machine.isTeamAccount)
-          machine,
-    ];
-    final answers = await Future.wait([
-      for (final machine in remotes) _readMachineUsage(machine),
-    ]);
-    return [for (final answer in answers) ?answer];
+  /// The machines whose usage may be read now: connected, linked, the account's
+  /// own, not a team's.
+  Iterable<String> get usageMachineIds => [
+    for (final machine in machineStates.values)
+      if (machine.connectionStatus == ConnectionStatus.connected &&
+          !machine.needsLink &&
+          !machine.belongsToOtherAccount &&
+          !machine.machine.isTeamAccount)
+        machine.machine.machineId,
+  ];
+
+  /// What [machineId]'s agent accounts have spent, asked of its own CLI
+  /// rate-limit report. This computer uses the same transport: Desktop never
+  /// opens a vendor credential or usage endpoint. A CLI that predates
+  /// `usage_read` goes silent rather than refusing, hence the timeout; any
+  /// failure is [MachineUsageRead.failed], never this computer's problem.
+  Future<MachineUsageRead> readMachineUsage(String machineId) async {
+    final machine = machineStates[machineId];
+    if (machine == null) return const MachineUsageRead.failed();
+    try {
+      final reply = await _conn(machineId)
+          .request('usage_read', timeout: const Duration(seconds: 10));
+      return machineUsageReadFrom(
+        reply,
+        machineName: machine.machine.displayName,
+        isLocal: machine.isLocalMachine,
+      );
+    } catch (_) {
+      return const MachineUsageRead.failed();
+    }
   }
 
   /// What to call THIS computer wherever a usage figure has to say whose it is.
   ///
-  /// The same `displayName` the sidebar prints and `_readMachineUsage` labels
+  /// The same `displayName` the sidebar prints and `readMachineUsage` labels
   /// every remote machine with, so a panel listing one local and one remote
   /// account names them in one vocabulary rather than setting a hostname
   /// beside the words "this computer".
@@ -14721,22 +14736,6 @@ class AppNotifier extends ChangeNotifier {
           machine.nodeOnline != false &&
           machine.connectionStatus == ConnectionStatus.connected,
     );
-  }
-
-  Future<MachineUsage?> _readMachineUsage(MachineState machine) async {
-    try {
-      final reply = await _conn(machine.machine.machineId)
-          .request('usage_read', timeout: const Duration(seconds: 10));
-      final readings = parseUsageReadResult(reply);
-      if (readings.isEmpty) return null;
-      return MachineUsage(
-        machineName: machine.machine.displayName,
-        isLocal: machine.isLocalMachine,
-        readings: readings,
-      );
-    } catch (_) {
-      return null;
-    }
   }
 
   /// Media uses the existing machine-scoped, encrypted file RPC. It is never

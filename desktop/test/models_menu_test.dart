@@ -17,6 +17,7 @@ import 'package:harness/state/harness_placement.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/state/swarm_catalog.dart';
 import 'package:harness/usage/models_menu_controller.dart';
+import 'package:harness/usage/remote_usage.dart';
 import 'package:harness/usage/usage_accounts.dart';
 import 'package:harness/usage/usage_controller.dart';
 import 'package:harness/usage/usage_source.dart';
@@ -131,6 +132,9 @@ class _Source implements UsageSource {
   }
 }
 
+MachineUsageRead _answered(MachineUsage usage) =>
+    MachineUsageRead(MachineUsageOutcome.answered, usage);
+
 void main() {
   final instant = DateTime.utc(2026, 9, 13, 12);
   ProviderUsage reading({
@@ -156,24 +160,29 @@ void main() {
     'remaining means the limiting window, with account deduplication',
     () async {
       final source = _Source(UsageProvider.claude, () async => reading());
-      final usage = UsageController(
-        sources: [source],
-        autoStart: false,
-        remote: () async => [
-          MachineUsage(machineName: 'Shared Mac', readings: [reading()]),
-          MachineUsage(
-            machineName: 'Other Mac',
-            readings: [
-              reading(
-                account: '1122334455667788',
-                email: 'work@example.com',
-                session: 50,
-              ),
-            ],
-          ),
-        ],
+      final usage = UsageController(sources: [source]);
+      final machines = {
+        'shared': MachineUsage(
+          machineName: 'Shared Mac',
+          readings: [reading()],
+        ),
+        'other': MachineUsage(
+          machineName: 'Other Mac',
+          readings: [
+            reading(
+              account: '1122334455667788',
+              email: 'work@example.com',
+              session: 50,
+            ),
+          ],
+        ),
+      };
+      final menu = ModelsMenuController(
+        usage: usage,
+        machines: () => machines.keys,
+        readMachine: (id) async => _answered(machines[id]!),
+        now: () => instant,
       );
-      final menu = ModelsMenuController(usage: usage, now: () => instant);
       addTearDown(usage.dispose);
       addTearDown(menu.dispose);
       await menu.refresh();
@@ -200,7 +209,7 @@ void main() {
       var now = instant;
       var answer = Completer<ProviderUsage>();
       final source = _Source(UsageProvider.claude, () => answer.future);
-      final usage = UsageController(sources: [source], autoStart: false);
+      final usage = UsageController(sources: [source]);
       final menu = ModelsMenuController(usage: usage, now: () => now);
       addTearDown(usage.dispose);
       addTearDown(menu.dispose);
@@ -222,23 +231,26 @@ void main() {
   );
 
   group('sign-out', () {
-    List<MachineUsage> otherAccount() => [
+    MachineUsageRead otherAccount() => _answered(
       MachineUsage(
         machineName: 'Other Mac',
         readings: [
           reading(account: '1122334455667788', email: 'work@example.com'),
         ],
       ),
-    ];
+    );
     bool remoteRow(Map<String, Object?> row) => row['local'] == false;
 
     test('sign-out forgets remote usage rows', () async {
       final usage = UsageController(
         sources: [_Source(UsageProvider.claude, () async => reading())],
-        autoStart: false,
-        remote: () async => otherAccount(),
       );
-      final menu = ModelsMenuController(usage: usage, now: () => instant);
+      final menu = ModelsMenuController(
+        usage: usage,
+        machines: () => const ['other'],
+        readMachine: (_) async => otherAccount(),
+        now: () => instant,
+      );
       addTearDown(usage.dispose);
       addTearDown(menu.dispose);
       await menu.refresh();
@@ -251,17 +263,18 @@ void main() {
     });
 
     test('a remote read the old account started lands nowhere', () async {
-      final answers = <Completer<List<MachineUsage>>>[];
+      final answers = <Completer<MachineUsageRead>>[];
       final source = _Source(UsageProvider.claude, () async => reading());
-      final usage = UsageController(
-        sources: [source],
-        autoStart: false,
-        remote: () {
+      final usage = UsageController(sources: [source]);
+      final menu = ModelsMenuController(
+        usage: usage,
+        machines: () => const ['other'],
+        readMachine: (_) {
           answers.add(Completer());
           return answers.last.future;
         },
+        now: () => instant,
       );
-      final menu = ModelsMenuController(usage: usage, now: () => instant);
       addTearDown(usage.dispose);
       addTearDown(menu.dispose);
       final asked = menu.refresh();
@@ -274,27 +287,28 @@ void main() {
       // The next account reads at once, not a minute after the old one did.
       final next = menu.refresh();
       expect(source.calls, 2);
-      answers.last.complete(const []);
+      answers.last.complete(const MachineUsageRead(MachineUsageOutcome.empty));
       await next;
     });
 
     test('the next account reads while the old one\'s read is held', () async {
       final locals = <Completer<ProviderUsage>>[];
-      final remotes = <Completer<List<MachineUsage>>>[];
+      final remotes = <Completer<MachineUsageRead>>[];
       final source = _Source(UsageProvider.claude, () {
         locals.add(Completer());
         return locals.last.future;
       });
-      final usage = UsageController(
-        sources: [source],
-        autoStart: false,
-        remote: () {
+      final usage = UsageController(sources: [source]);
+      var clock = instant;
+      final menu = ModelsMenuController(
+        usage: usage,
+        machines: () => const ['studio'],
+        readMachine: (_) {
           remotes.add(Completer());
           return remotes.last.future;
         },
+        now: () => clock,
       );
-      var clock = instant;
-      final menu = ModelsMenuController(usage: usage, now: () => clock);
       addTearDown(usage.dispose);
       addTearDown(menu.dispose);
       final old = menu.refresh();
@@ -313,12 +327,14 @@ void main() {
       expect(source.calls, 2);
 
       locals.last.complete(reading());
-      remotes.last.complete([
-        MachineUsage(
-          machineName: 'Studio',
-          readings: [reading(account: '99aa', email: 'b@example.com')],
+      remotes.last.complete(
+        _answered(
+          MachineUsage(
+            machineName: 'Studio',
+            readings: [reading(account: '99aa', email: 'b@example.com')],
+          ),
         ),
-      ]);
+      );
       await Future.wait([next, reopened]);
 
       final remote = menu.rows.where(remoteRow).single;
@@ -361,7 +377,7 @@ void main() {
         UsageProvider.claude,
         () async => reading(email: null),
       );
-      final usage = UsageController(sources: [source], autoStart: false);
+      final usage = UsageController(sources: [source]);
       final menu = ModelsMenuController(usage: usage, now: () => instant);
       addTearDown(usage.dispose);
       addTearDown(menu.dispose);
@@ -381,7 +397,7 @@ void main() {
       );
       var now = instant;
       final source = _Source(UsageProvider.claude, () async => value);
-      final usage = UsageController(sources: [source], autoStart: false);
+      final usage = UsageController(sources: [source]);
       final menu = ModelsMenuController(usage: usage, now: () => now);
       addTearDown(usage.dispose);
       addTearDown(menu.dispose);
@@ -407,7 +423,7 @@ void main() {
       var now = instant;
       var answer = Completer<ProviderUsage>();
       final source = _Source(UsageProvider.claude, () => answer.future);
-      final usage = UsageController(sources: [source], autoStart: false);
+      final usage = UsageController(sources: [source]);
       final menu = ModelsMenuController(usage: usage, now: () => now);
       addTearDown(usage.dispose);
       addTearDown(menu.dispose);
@@ -433,7 +449,7 @@ void main() {
     () async {
       var now = instant;
       final source = _Source(UsageProvider.claude, () async => reading());
-      final usage = UsageController(sources: [source], autoStart: false);
+      final usage = UsageController(sources: [source]);
       final menu = ModelsMenuController(usage: usage, now: () => now);
       addTearDown(usage.dispose);
       addTearDown(menu.dispose);
@@ -455,7 +471,7 @@ void main() {
             )
           : reading(),
     );
-    final usage = UsageController(sources: [source], autoStart: false);
+    final usage = UsageController(sources: [source]);
     final menu = ModelsMenuController(usage: usage, now: () => instant);
     addTearDown(usage.dispose);
     addTearDown(menu.dispose);
@@ -473,7 +489,7 @@ void main() {
         UsageProvider.claude,
         () async => reading(session: 99.6),
       );
-      final usage = UsageController(sources: [source], autoStart: false);
+      final usage = UsageController(sources: [source]);
       final menu = ModelsMenuController(usage: usage, now: () => instant);
       addTearDown(usage.dispose);
       addTearDown(menu.dispose);
@@ -487,7 +503,7 @@ void main() {
     () async {
       final answer = Completer<ProviderUsage>();
       final source = _Source(UsageProvider.codex, () => answer.future);
-      final usage = UsageController(sources: [source], autoStart: false);
+      final usage = UsageController(sources: [source]);
       final menu = ModelsMenuController(usage: usage, now: () => instant);
       addTearDown(usage.dispose);
       var notifications = 0;
@@ -519,8 +535,16 @@ void main() {
           status: UsageStatus.signedOut,
         ),
       );
-      final usage = UsageController(sources: [source], autoStart: false);
-      final menu = ModelsMenuController(usage: usage);
+      final usage = UsageController(sources: [source]);
+      final reads = <String, int>{};
+      final menu = ModelsMenuController(
+        usage: usage,
+        machines: () => const ['m1', 'm2'],
+        readMachine: (id) async {
+          reads[id] = (reads[id] ?? 0) + 1;
+          return const MachineUsageRead(MachineUsageOutcome.empty);
+        },
+      );
       final app = createApp();
       final original = app.activeSwarmId;
       final projects = SwarmProjectStore();
@@ -535,6 +559,7 @@ void main() {
         ),
       );
       expect(source.calls, 0);
+      expect(reads, isEmpty);
       final reply = Completer<void>();
       messenger.handlePlatformMessage(
         channel.name,
@@ -546,6 +571,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(reply.isCompleted, isTrue);
       expect(source.calls, 1);
+      expect(reads, {
+        'm1': 1,
+        'm2': 1,
+      }, reason: 'one read per listed machine on open');
       expect(app.activeSwarmId, original);
       expect(resourceScope(':'), findsOneWidget);
       expect(find.text('OpenAI'), findsWidgets);
@@ -557,6 +586,7 @@ void main() {
       expect(app.activeSwarmId, original);
       await tester.pumpWidget(const SizedBox());
       expect(source.calls, 1);
+      expect(reads, {'m1': 1, 'm2': 1});
       expect(messages.where((c) => c.method == 'modelsState'), isEmpty);
       menu.dispose();
       usage.dispose();

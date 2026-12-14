@@ -8,6 +8,7 @@ import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/usage/models_menu_controller.dart';
+import 'package:harness/usage/remote_usage.dart';
 import 'package:harness/usage/usage_accounts.dart';
 import 'package:harness/usage/usage_controller.dart';
 import 'package:harness/usage/usage_source.dart';
@@ -594,7 +595,12 @@ void main() {
         _Source(UsageProvider.codex, '1111111111111111'),
         _Source(UsageProvider.claude, '2222222222222222'),
       ],
-      remote: () async => [
+    );
+    final menu = ModelsMenuController(
+      usage: usage,
+      machines: () => const ['m2'],
+      readMachine: (_) async => MachineUsageRead(
+        MachineUsageOutcome.answered,
         MachineUsage(
           machineName: 'M2',
           readings: [
@@ -607,10 +613,8 @@ void main() {
             ),
           ],
         ),
-      ],
-      autoStart: false,
+      ),
     );
-    final menu = ModelsMenuController(usage: usage);
     addTearDown(menu.dispose);
     addTearDown(usage.dispose);
     await menu.refresh();

@@ -41,7 +41,7 @@ void main() {
   test(
     'default Desktop usage has no local credential-backed sources',
     () async {
-      final usage = UsageController(autoStart: false);
+      final usage = UsageController();
       addTearDown(usage.dispose);
       expect(usage.readings, isEmpty);
       await usage.refresh();

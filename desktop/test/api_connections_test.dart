@@ -13,6 +13,7 @@ import 'package:harness/models/model_manager_controller.dart';
 import 'package:harness/models/models_panel.dart';
 import 'package:harness/widgets/api_picker_form.dart';
 import 'package:harness/usage/models_menu_controller.dart';
+import 'package:harness/usage/remote_usage.dart';
 import 'package:harness/usage/usage_accounts.dart';
 import 'package:harness/usage/usage_window.dart';
 import 'package:harness/ws/ws_conn.dart';
@@ -456,7 +457,9 @@ void main() {
     final app = _ApiApp();
     final controller = ModelManagerController(app, poll: false);
     final subscriptions = ModelsMenuController(
-      remote: () async => [
+      machines: () => const ['m'],
+      readMachine: (_) async => MachineUsageRead(
+        MachineUsageOutcome.answered,
         MachineUsage(
           machineName: 'This computer',
           isLocal: true,
@@ -465,7 +468,7 @@ void main() {
               ProviderUsage.loading(provider),
           ],
         ),
-      ],
+      ),
     );
     await subscriptions.refresh();
     addTearDown(() {
@@ -980,7 +983,9 @@ void main() {
     app.allPresets = true;
     final controller = ModelManagerController(app, poll: false);
     final subscriptions = ModelsMenuController(
-      remote: () async => [
+      machines: () => const ['m'],
+      readMachine: (_) async => MachineUsageRead(
+        MachineUsageOutcome.answered,
         MachineUsage(
           machineName: 'This computer',
           isLocal: true,
@@ -989,7 +994,7 @@ void main() {
               ProviderUsage.loading(provider),
           ],
         ),
-      ],
+      ),
     );
     await subscriptions.refresh();
     addTearDown(() {
