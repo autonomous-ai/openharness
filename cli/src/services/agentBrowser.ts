@@ -865,6 +865,10 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       const before = browsers.settings(agentId)
       const next = parseSettings(payload.settings, before)
       await browsers.saveSettings(agentId, next)
+      // The frame carries the screen, and a browser in setup restarts on no save: its state does not change, so the
+      // screen goes out here. The core skips a part that did not change.
+      const session = live.get(agentId)
+      if (session) core.agents.publishFrame?.(session, browserPart(agentId, browsers.state(agentId)))
       if (next.proxy && JSON.stringify(next.proxy) !== JSON.stringify(before.proxy)) count('agent_browser_proxy_set')
       else if (!next.proxy && before.proxy) count('agent_browser_proxy_removed')
       return publicSettings(browsers.settings(agentId))
