@@ -157,6 +157,12 @@ const isSize = (value: unknown): value is number => typeof value === 'number' &&
  *  scale. */
 export function clampWindow(width: unknown, height: unknown, screen: string): { width: number; height: number } | null {
   if (!isSize(width) || !isSize(height)) return null
-  const [maxWidth, maxHeight] = screen.split('x').map(Number) as [number, number]
-  return { width: Math.min(maxWidth, Math.round(width)), height: Math.min(maxHeight, Math.round(height)) }
+  const max = screenSize(screen)
+  return { width: Math.min(max.width, Math.round(width)), height: Math.min(max.height, Math.round(height)) }
+}
+
+/** A screen setting ("1080x1920") as its width and height. */
+export function screenSize(screen: string): { width: number; height: number } {
+  const [width, height] = screen.split('x').map(Number) as [number, number]
+  return { width, height }
 }
