@@ -16,6 +16,7 @@ import { CABLE_MAX_FRAME, CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCabl
 import { DaemonCableHost } from './cableHost.js'
 import type { MachineFleet } from './machineFleet.js'
 import { CableSession, echoesCodeMoves, fitDrawer, SHOWN_ONLY_PREFIX, SWIPE_REST_MS, type CableAgent, type CableHost, type CableMachine, type CablePort, type CableSwarm, type DialAgent, type DialStatus, type ClarifyOutcome, type SendOutcome, type WindowRoute } from './cableSession.js'
+import { DeviceLine } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
 import type { NeedRow } from './needs.js'
@@ -2442,13 +2443,13 @@ describe('cable session', () => {
   })
 
   it('tags transcription errors with the recording id', async () => {
-    const host = makeHost({ transcribe: async () => { throw new Error('retry voice') } })
+    const host = makeHost({ transcribe: async () => { throw new DeviceLine('voice_unavailable') } })
     const { session, port } = await connect(host)
     try {
       port.say({ t: 'voice.begin', uploadId: 'failed' })
       for (const frame of heardClip()) port.pcm(frame)
       port.say({ t: 'voice.end' })
-      await vi.waitFor(() => expect(port.sent).toContainEqual({ t: 'voice.error', uploadId: 'failed', message: 'retry voice' }))
+      await vi.waitFor(() => expect(port.sent).toContainEqual({ t: 'voice.error', uploadId: 'failed', message: 'Voice service unavailable. Try again' }))
     } finally { await session.stop() }
   })
 
@@ -3019,7 +3020,8 @@ describe('cable session', () => {
     port.say({ t: 'voice.end' })
     await vi.waitFor(() => expect(port.types()).toContain('voice.error'))
 
-    expect(port.sent.at(-1)).toMatchObject({ t: 'voice.error', message: 'Voice needs CABLE_STT_API_KEY' })
+    // Not this daemon's own line, so its words stay off the glass (#5352).
+    expect(port.sent.at(-1)).toMatchObject({ t: 'voice.error', message: 'Voice failed. Try again.' })
     expect(host.sendTurn).not.toHaveBeenCalled()
     await session.stop()
   })
@@ -3139,6 +3141,37 @@ describe('cable session', () => {
     port.say({ t: 'agent.fork', agentId: 'a2' })
     await vi.waitFor(() => expect(port.sent.find((m) => m.t === 'toast')).toMatchObject({ text: 'Wait for it to finish, then fork.' }))
     await session.stop()
+  })
+
+  describe('the Fork toast shows only known lines (#5352)', () => {
+    const OUTSIDE = 'PROVIDER-WORDS-5352 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/stt/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+
+    it('a fork refused with no words of its own shows the fixed line, never its code (#5352)', async () => {
+      const forkAgent = vi.fn(async () => ({ ok: false as const, error: 'FORK_FAILED' }))
+      const { session, port } = await connect(makeHost({ forkAgent }))
+      try {
+        port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        port.say({ t: 'agent.fork', agentId: 'a1' })
+        await vi.waitFor(() => expect(port.sent.find((m) => m.t === 'toast')).toMatchObject({ text: 'Could not fork it. Try again.' }))
+        expect(JSON.stringify(port.sent)).not.toContain('FORK_FAILED')
+      } finally { await session.stop() }
+    })
+
+    it('a fork that throws shows the fixed line; the log keeps its kind (#5352)', async () => {
+      const lines: string[] = []
+      const forkAgent = vi.fn(async () => { throw new Error(OUTSIDE) })
+      const { session, port } = await connect(makeHost({ forkAgent, log: (line) => lines.push(line) }))
+      try {
+        port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        port.say({ t: 'agent.fork', agentId: 'a1' })
+        await vi.waitFor(() => expect(port.sent.find((m) => m.t === 'toast')).toMatchObject({ text: 'Could not fork it. Try again.' }))
+        expect(lines).toContain('cable: fork failed kind=Error')
+        expect(JSON.stringify(port.sent)).not.toContain('PROVIDER-WORDS-5352')
+        expect(lines.join('\n')).not.toContain('PROVIDER-WORDS-5352')
+      } finally { await session.stop() }
+    })
   })
 
   it('names the agent on every summary and question, for one the dial does not hold', async () => {
@@ -4594,7 +4627,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       const { host, sendReply, voiceEnded, transcribe } = desk()
       transcribe.mockRejectedValue(new Error('Voice is not available now.'))
       const { said } = await dial(host)
-      expect(await said()).toEqual(error('reply-1', 'Voice is not available now.'))
+      expect(await said()).toEqual(error('reply-1', 'Voice failed. Try again.'))
       expect(sendReply).not.toHaveBeenCalled()
       expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'transcribe_failed', agentId: 'o9' }]])
     })
@@ -15522,7 +15555,7 @@ describe('a long recording is transcribed while the person talks', () => {
   it('a long recording whose upload fails twice before Done says why at Done, and sends nothing more', async () => {
     const lines: string[] = []
     const { calls, transcribe } = transcriber(async n => {
-      if (n < 2) throw new Error('Voice service unavailable')
+      if (n < 2) throw new DeviceLine('voice_unavailable')
       return 'fix the login screen'
     })
     const { session, port, host } = await connect(makeHost({ transcribe, log: line => lines.push(line) }))
@@ -15533,7 +15566,7 @@ describe('a long recording is transcribed while the person talks', () => {
       expect(calls).toHaveLength(2)
       expect(port.sent.some(m => m.uploadId === 'failing')).toBe(false)
       port.say({ t: 'voice.end', uploadId: 'failing' })
-      expect(await answerTo(port, 'failing')).toMatchObject({ t: 'voice.error', message: 'Voice service unavailable' })
+      expect(await answerTo(port, 'failing')).toMatchObject({ t: 'voice.error', message: 'Voice service unavailable. Try again' })
       expect(calls).toHaveLength(2)
       expect(host.sendTurn).not.toHaveBeenCalled()
       expect(lines.filter(l => l.startsWith('cable: voice segments='))).toEqual([

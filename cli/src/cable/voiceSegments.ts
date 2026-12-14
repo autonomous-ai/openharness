@@ -1,3 +1,4 @@
+import { DeviceLine } from './deviceLine.js'
 import { decibels, FrameLevels, gainFor, raised, voiceOf } from './voiceGain.js'
 import { VoiceLevel } from './voiceLevel.js'
 
@@ -204,7 +205,8 @@ export class VoiceSegments {
     this.attempt = attempt
     attempt.timeout = this.timer.set(() => {
       controller.abort()
-      this.failed(attempt, segment, new Error('Voice upload timed out. Try again'))
+      // The daemon's own line, so the voice catch-all shows it rather than its generic one (#5352).
+      this.failed(attempt, segment, new DeviceLine('upload_timed_out'))
     }, ATTEMPT_TIMEOUT_MS)
     // The transcriber may ignore the signal (it awaits the access token before fetch): answered() and failed() drop
     // an answer to an attempt that timed out or was aborted, so it is never used. A throw in either (a transcript that
