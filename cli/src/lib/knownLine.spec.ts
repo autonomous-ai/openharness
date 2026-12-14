@@ -78,7 +78,7 @@ describe('the areas (#5366)', () => {
     const core = readFileSync(new URL('../architecture.coreFiles.txt', import.meta.url), 'utf8')
       .split('\n').map((line) => line.trim())
     expect(core).toContain('lib/log.ts')
-    for (const file of ['lib/knownLine.ts', 'lib/backendLine.ts', 'cable/deviceLine.ts']) {
+    for (const file of ['lib/knownLine.ts', 'lib/backendLine.ts', 'lib/accountLine.ts', 'cable/deviceLine.ts']) {
       expect(core).not.toContain(file)
     }
   })
