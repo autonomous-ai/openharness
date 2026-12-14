@@ -417,6 +417,28 @@ void main() {
       await answerOpen(rig, session);
       expect(session.acceptsInput, isTrue);
     });
+
+    test('the take leaves the person on the agent they moved to', () async {
+      final rig = await signedInWith({
+        'm': ['a', 'b'],
+      });
+      addTearDown(rig.app.dispose);
+      final session = await takenByDesktop(rig);
+      await openAgent(rig, 'm', 'b');
+      expect(rig.app.focusedPane?.agentId, 'b');
+
+      startWithFiles(rig);
+      await settle();
+
+      final takes = [
+        for (final open in opens(rig))
+          if (open['agentId'] == 'a') open,
+      ];
+      expect(takes.last.containsKey('takeover'), isFalse);
+      expect(session.status, TerminalSessionStatus.opening);
+      expect(rig.app.focusedPane?.agentId, 'b');
+      expect(rig.app.machineStates['m']?.activeAgentId, 'b');
+    });
   });
 
   test('a machine whose CLI cannot paste files cannot take attachments', () {
