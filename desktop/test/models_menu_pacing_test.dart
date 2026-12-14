@@ -293,6 +293,34 @@ void main() {
     });
   });
 
+  test('a late answer starts the failure retries over', () {
+    _run((async, daemons, menu, _) {
+      // A slow Codex between network failures: each failure follows a late answer.
+      daemons.script['m1'] = [
+        _failed,
+        _late,
+        _failed,
+        _late,
+        _failed,
+        _late,
+        _failed,
+        _answered,
+      ];
+      menu.start();
+      _at(async, _m(44, 59));
+      expect(daemons.readAt['m1'], [
+        _m(0),
+        _m(1),
+        _m(3),
+        _m(4),
+        _m(6),
+        _m(7),
+        _m(9),
+        _m(10),
+      ], reason: 'every failure after a late answer is retried at 1 minute');
+    });
+  });
+
   test(
     'a failed or empty read keeps the last figure until it is an hour old',
     () {
