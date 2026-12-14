@@ -4135,7 +4135,7 @@ class AppNotifier extends ChangeNotifier {
   int _paneResizeRequest = 0;
   int get paneResizeRequest => _paneResizeRequest;
   void beginPaneResize() {
-    // List draws one pane on the right: no divider to drag (#5144).
+    // List's one divider is dragged; this command stays off there (#5308).
     if (panes.length < 2 || zoomedPaneId != null || paneListShown) return;
     _paneResizeRequest++;
     notifyListeners();

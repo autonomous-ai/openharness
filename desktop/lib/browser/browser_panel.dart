@@ -213,8 +213,9 @@ const _stepLines = [
 /// What only the panel knows, after a stream it had ended: its line, and whether Retry opens another.
 typedef _Failure = ({String line, bool retry});
 
-/// Chrome's window is never narrower than this, or than its screen: the agent browses at a desktop width, so no site
-/// switches to its phone layout (#5308). A narrower tile draws the window scaled down to fit (viewer.js fitWindow).
+/// Chrome's window is at least this wide, or the screen's width when that is less; its height follows the panel's
+/// shape, at most the screen's. The agent browses at a desktop width, so no site switches to its phone layout (#5308).
+/// A narrower tile draws the window scaled down to fit (viewer.js fitWindow).
 const kBrowserWindowMinWidth = 1024;
 
 /// The window [_BrowserPanelState._fitWindow] asks for a screen area of [area] logical pixels on [screen]: the area
