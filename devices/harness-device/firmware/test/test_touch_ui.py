@@ -27,6 +27,13 @@ assert daemon_hosts and dial_hosts == {k: v for k, v in daemon_hosts.items() if 
 # turn still running between two reminders.
 devices_ts = (here / '../../../../cli/src/services/devices.ts').read_text()
 remind_ms = int(re.search(r'^const REMIND_MS = ([\d_]+)$', devices_ts, re.M)[1].replace('_', ''))
+# The daemon's lines for a Reply that a screen in its agent's pane held (cli/src/cable/paneDelivery.ts `HELD_LINES`): the
+# Needs page draws each whole, as it does its own (#5324).
+pane_delivery = (here / '../../../../cli/src/cable/paneDelivery.ts').read_text()
+# Pasted into the C below as string literals: plain printable ASCII with no quote, backslash or line break, or the run
+# stops here rather than compile what a line could make of the code around it.
+held_lines = re.findall(r"^  \w+: '([ !#-&(-\[\]-~]+)',$", pane_delivery.split('export const HELD_LINES = {', 1)[1].split('} as const', 1)[0], re.M)
+assert len(held_lines) == 4, held_lines
 assert remind_ms < int(re.search(r'^#define BUSY_FUSE_MS (\d+)u$', source, re.M)[1]), remind_ms
 
 code = r'''
@@ -1700,7 +1707,7 @@ static void needs_page_checks(const char *dir) {
     assert(!drawn_anywhere("Not sent") && drawn("fix login redirect")); lines_at(0,4);
     // Every fixed line of the copy is drawn whole; a route's own sentence that runs longer is cut.
     static const char *const fixed[]={"Not sent. Try again.","Answered elsewhere.","No answer. Check your computer.",
-        "Still sending.","Not sent. Its session changed."};
+        "Still sending.","Not sent. Its session changed.",DAEMON_HELD_LINES};
     for(unsigned i=0;i<sizeof fixed/sizeof fixed[0];i++) {
         assert(ht_measure(&ht_lv_inter_20.base,fixed[i])<=340);
         card=needs_card(); needs_show(&card,1,1); COPY(needs.line_id,card.id); COPY(needs.line,fixed[i]); needs_page_holds();
@@ -6340,6 +6347,8 @@ int main(int argc, char **argv) {
 '''
 assert code.count('UNSEEN_OFF_THE_FACE') == 1
 code = code.replace('UNSEEN_OFF_THE_FACE', unseen[1])
+assert code.count('DAEMON_HELD_LINES') == 1
+code = code.replace('DAEMON_HELD_LINES', ','.join('"' + line + '"' for line in held_lines))
 extra_sources = []
 extra_includes = ['-DDEVICE_HABITAT_ORANGE=1'] if os.environ.get('HABITAT_TEST_ORANGE') else []
 if os.environ.get('HABITAT_BRIDGE_TRACE'):

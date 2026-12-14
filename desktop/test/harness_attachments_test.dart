@@ -12,6 +12,7 @@ import 'package:harness/logging/log_stream_sinks.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/attached_task_delivery.dart';
 import 'package:harness/state/harness_attachments.dart';
+import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/terminal/terminal_session.dart';
 
 HarnessAttachment _file(String name, [int size = 4]) =>
@@ -49,15 +50,20 @@ const _codexHooksReview =
 
 /// Records what a harness's terminal was handed, in order.
 class _RecordingSession extends TerminalSession {
-  _RecordingSession({this.refuse = const {}})
-    : super(
-        machineId: 'box',
-        agentId: 'a1',
-        agentName: 'Weather',
-        engineId: 'claude',
-        send: (_, _) async => true,
-        sendBinary: (_) async => true,
-      ) {
+  _RecordingSession({
+    this.refuse = const {},
+    super.agentId = 'a1',
+    List<Map<String, dynamic>>? opens,
+  }) : super(
+         machineId: 'box',
+         agentName: 'Weather',
+         engineId: 'claude',
+         send: (type, payload) async {
+           if (type == 'terminal_open') opens?.add(payload);
+           return true;
+         },
+         sendBinary: (_) async => true,
+       ) {
     status = TerminalSessionStatus.controlling;
     streamId = 's1';
   }
@@ -89,6 +95,8 @@ class _RecordingSession extends TerminalSession {
   @override
   Future<void> reopen({bool force = false, bool redial = true}) async {
     calls.add('reopen:$force');
+    status = TerminalSessionStatus.controlling;
+    streamId ??= 's2';
     watching = false;
     notifyListeners();
   }
@@ -110,8 +118,16 @@ AppNotifier _app({
         )
         ..terminalPasteFileAvailable = canPasteFiles
         ..terminalPasteRawAvailable = true
+        ..terminalCapabilityAvailable = true
         ..agents = [
-          Agent(id: 'a1', name: 'Weather', launchState: launch, engine: engine),
+          Agent(
+            id: 'a1',
+            name: 'Weather',
+            launchState: launch,
+            engine: engine,
+            terminalAvailable: true,
+          ),
+          const Agent(id: 'a2', name: 'Tide', terminalAvailable: true),
         ];
   return app;
 }
@@ -517,6 +533,228 @@ void main() {
       ]);
     });
 
+    // Taken as Take control takes it (#5327, the phone's #5322): a pane another window took has
+    // no stream left, and was never asked for.
+    testWidgets('takes a pane another window took from this one', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final session = _RecordingSession()
+        ..status = TerminalSessionStatus.takenOver
+        ..streamId = null;
+      app.adoptSessionForTest(session);
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(problem, isNull);
+      expect(session.calls, [
+        'reopen:true',
+        'file:shot.png',
+        'paste: ',
+        'send:Look',
+      ]);
+    });
+
+    testWidgets('takes the terminal without moving focus', (tester) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final session = _RecordingSession()..watching = true;
+      app.adoptSessionForTest(session);
+      // The person has moved on to another harness by now.
+      final other = app.adoptSessionForTest(_RecordingSession(agentId: 'a2'));
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ),
+      );
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(session.calls.first, 'reopen:true');
+      expect(app.focusedPaneId, other.id);
+      expect(app.stateOf('box')!.activeAgentId, isNull);
+    });
+
+    testWidgets('takes a pane in another tab, and stays on this one', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final session = _RecordingSession()..watching = true;
+      app.adoptSessionForTest(session);
+      // The person opened another tab while the harness started.
+      app.newSwarm(name: 'Other');
+      final here = app.activeSwarmId;
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(problem, isNull);
+      expect(session.calls.first, 'reopen:true');
+      expect(app.activeSwarmId, here);
+    });
+
+    testWidgets('takes the pane once its machine can open it again', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      app.machineStates['box']!.nodeOnline = false;
+      final session = _RecordingSession()..watching = true;
+      app.adoptSessionForTest(session);
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(session.calls, isEmpty);
+      app.machineStates['box']!.nodeOnline = true;
+      app.notifyListeners();
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(problem, isNull);
+      expect(session.calls.first, 'reopen:true');
+    });
+
+    // A watcher whose stream died names a holder from before: a guest may have taken the terminal
+    // since. The take waits for the reconnect to say who holds it now.
+    testWidgets('takes a dead watcher only once its stream is live again', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final opens = <Map<String, dynamic>>[];
+      final session = _RecordingSession(opens: opens);
+      app.adoptSessionForTest(session);
+      // The daemon answers the latest open: watching, held by another of the
+      // person's apps.
+      Future<void> answerAsWatcher(String streamId) async {
+        await session.handleFrame('terminal_ready', {
+          'requestId': opens.last['requestId'],
+          'protocolVersion': TerminalSession.protocolVersion,
+          'streamId': streamId,
+          'agentId': 'a1',
+          'readOnly': true,
+          'heldBy': const {'kind': 'desktop', 'name': 'MacBook Pro'},
+        });
+        await session.handleBinary(
+          TerminalBinaryFrame(
+            kind: TerminalBinaryKind.keyframe,
+            streamId: streamId,
+            seq: 0,
+            bytes: Uint8List(0),
+            compressed: false,
+            cols: 80,
+            rows: 24,
+          ),
+        );
+      }
+
+      await session.open();
+      await answerAsWatcher('s2');
+      expect(session.watching, isTrue);
+      session.transportLost();
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(session.calls, isEmpty);
+      // The reconnect answers.
+      await session.open();
+      await answerAsWatcher('s3');
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(problem, isNull);
+      expect(session.calls.where((call) => call.startsWith('reopen')), [
+        'reopen:true',
+      ]);
+      await session.close();
+    });
+
+    // Only Take control on the page takes from a guest of a write-shared harness (#5035).
+    for (final (how, guestHolds) in <(String, void Function(TerminalSession))>[
+      (
+        'drives',
+        (session) => session
+          ..watching = true
+          ..heldBy = const TerminalClientDescriptor(kind: 'guest', name: 'Lan'),
+      ),
+      (
+        'took',
+        (session) => session
+          ..status = TerminalSessionStatus.takenOver
+          ..streamId = null
+          ..takenOverBy = const TerminalClientDescriptor(
+            kind: 'guest',
+            name: 'Lan',
+          ),
+      ),
+    ]) {
+      testWidgets(
+        'leaves a terminal a guest $how with the guest, and says so',
+        (tester) async {
+          final app = _app();
+          addTearDown(app.dispose);
+          final session = _RecordingSession();
+          guestHolds(session);
+          app.adoptSessionForTest(session);
+          String? problem;
+          unawaited(
+            deliverAttachedTask(
+              app,
+              machineId: 'box',
+              agentId: 'a1',
+              files: [_file('shot.png')],
+              task: 'Look',
+            ).then((value) => problem = value),
+          );
+          await tester.pump(
+            kAttachedTaskOpenTimeout + const Duration(seconds: 1),
+          );
+          await tester.pump();
+          expect(session.calls, isEmpty);
+          expect(
+            problem,
+            'A guest controls the harness. Attach the files in its pane.',
+          );
+        },
+      );
+    }
+
     testWidgets('gives up with a message when the harness never opens', (
       tester,
     ) async {
@@ -535,6 +773,32 @@ void main() {
       await tester.pump(kAttachedTaskOpenTimeout + const Duration(seconds: 1));
       await tester.pump();
       expect(problem, contains('did not open in time'));
+    });
+  });
+
+  group('deliverTask', () {
+    testWidgets('leaves a guest\'s terminal with the guest, and says so', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final session = _RecordingSession()
+        ..watching = true
+        ..heldBy = const TerminalClientDescriptor(kind: 'guest', name: 'Lan');
+      app.adoptSessionForTest(session);
+      String? problem;
+      unawaited(
+        deliverTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(kAttachedTaskOpenTimeout + const Duration(seconds: 1));
+      await tester.pump();
+      expect(session.calls, isEmpty);
+      expect(problem, 'A guest controls the harness. Nothing was sent.');
     });
   });
 

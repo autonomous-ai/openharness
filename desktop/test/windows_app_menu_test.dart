@@ -135,6 +135,19 @@ void main() {
     expect(find.byKey(const Key('app-menu-section-harness')), findsNothing);
   });
 
+  // Windows' only way into the inbox: its caption has no bell, and the Desktop
+  // no tray icon of its own (#5341).
+  testWidgets('View opens the notifications inbox', (tester) async {
+    final calls = <MethodCall>[];
+    swarmMenuBus.setHandler((call) async => calls.add(call));
+    addTearDown(() => swarmMenuBus.setHandler(null));
+    await pumpCompact(tester);
+    await tap(tester, 'app-menu-button');
+    await tap(tester, 'app-menu-section-view');
+    await tap(tester, 'menu-bar-notification-inbox');
+    expect(calls.map((call) => call.method), contains('notificationInbox'));
+  });
+
   testWidgets('the names run across one row, with no Window section', (
     tester,
   ) async {

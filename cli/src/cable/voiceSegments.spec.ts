@@ -481,6 +481,17 @@ describe('VoiceSegments', () => {
       expect(late.sent()).toHaveLength(1)
     })
 
+    // #5340: Diego's 5.8 s Reply, gain=0, came back empty, and the retry sent the same bytes with the same settings:
+    // the same answer again, 1.1 s and its voice seconds later.
+    it('sends nothing for a recording that went up as it came: it would be the same request', async () => {
+      const loud = setup({ transcribe: answering('', 'xin chào') })
+      loud.segments.push(hum(2, 6000))
+      await expect(loud.segments.finish()).resolves.toBe('')
+      expect(loud.segments.level().gain).toBe(0)
+      expect(loud.segments.again(5_000)).toBeUndefined()
+      expect(loud.transcribe).toHaveBeenCalledTimes(1)
+    })
+
     it('past its time is aborted, has no words and says it timed out; a late answer is ignored', async () => {
       const { segments, calls, timeouts, fire } = await missed()
       const again = segments.again(5_000)!

@@ -45,10 +45,11 @@ void main() {
     void Function()? onAsk,
   }) {
     final controller = ModelsMenuController(
-      remote: () async {
+      readMachine: (_) async {
         onAsk?.call();
-        return [MachineUsage(machineName: 'Studio', readings: answer())];
+        return MachineUsage(machineName: 'Studio', readings: answer());
       },
+      machineIds: () => const ['studio'],
       now: () => now,
     );
     addTearDown(controller.dispose);
@@ -196,13 +197,12 @@ void main() {
       var asked = 0;
       final gate = Completer<void>();
       final controller = ModelsMenuController(
-        remote: () async {
+        readMachine: (_) async {
           asked++;
           await gate.future;
-          return [
-            MachineUsage(machineName: 'Studio', readings: [reading()]),
-          ];
+          return MachineUsage(machineName: 'Studio', readings: [reading()]);
         },
+        machineIds: () => const ['studio'],
         now: () => now,
       );
       addTearDown(controller.dispose);
@@ -220,10 +220,11 @@ void main() {
     test('after the sheet closed, nothing is asked', () async {
       var asked = 0;
       final controller = ModelsMenuController(
-        remote: () async {
+        readMachine: (_) async {
           asked++;
-          return const <MachineUsage>[];
+          return null;
         },
+        machineIds: () => const ['studio'],
         now: () => now,
       );
       controller.dispose();
@@ -232,7 +233,7 @@ void main() {
     });
 
     test('a controller handed in is left for its owner to dispose', () async {
-      final usage = UsageController(autoStart: false);
+      final usage = UsageController();
       final controller = ModelsMenuController(usage: usage, now: () => now);
       controller.dispose();
       // Still usable: disposing it would throw on the listener below.
@@ -245,8 +246,6 @@ void main() {
 /// A usage source whose refresh throws something that must never reach the
 /// menu — an exception can carry authentication data.
 class _ThrowingUsage extends UsageController {
-  _ThrowingUsage() : super(autoStart: false);
-
   @override
   List<UsageAccount> get accounts => [
     UsageAccount(

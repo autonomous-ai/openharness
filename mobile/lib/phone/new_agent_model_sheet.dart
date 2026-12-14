@@ -80,7 +80,9 @@ class _ModelChooserState extends State<_ModelChooser> {
   late final _usage = ModelsMenuController(
     // An engine can use a different subscription on each computer. Only this
     // computer's default account belongs beside the subscription choice.
-    remote: () => widget.notifier.readRemoteUsage(machineId: widget.machineId),
+    readMachine: widget.notifier.readMachineUsage,
+    machineIds: () =>
+        widget.notifier.usageMachineIds.where((id) => id == widget.machineId),
   );
 
   @override

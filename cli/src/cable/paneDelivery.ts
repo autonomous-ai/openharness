@@ -8,6 +8,7 @@
 // check on top of the core's own delivery (#5173).
 
 import type { AgentView, CoreApi, TurnDelivery } from '../core/api.js'
+import { isMessageHold, type MessageHold } from '../lib/messageHolds.js'
 import type { SendOutcome } from './cableSession.js'
 
 /** Heard `queued` and nothing more this long: answered queued. The core says `queued` for a delivery it types at once as
@@ -45,12 +46,42 @@ interface Press {
   timers: Array<() => void>
 }
 
-const outcome = (end: End, name: string): SendOutcome => {
+const outcome = (end: End, name: string, reason?: string): SendOutcome => {
   if (end === 'reached') return { ok: true }
   // Ok: the core holds the words and types them once, so the card goes and a press again would send them twice.
   if (end === 'queued') return { ok: true, queued: true }
-  if (end === 'refused') return { ok: false, message: 'Not sent. Try again.' }
+  if (end === 'refused') return { ok: false, message: refusal(reason) }
   return { ok: false, message: `${name} did not answer.` }
+}
+
+/**
+ * The dial's line for words a screen in the agent's pane held, and where it is answered: the dial does not show such a
+ * screen (Claude Code's menu at a usage limit is drawn as its turn ends, after the core stops looking for one). Its card
+ * names the agent, so the line does not. Each is one line of the Pro's Needs page, 340 px of its 20 px Inter, which its
+ * firmware's test measures and draws whole (devices/harness-device/firmware/test/test_touch_ui.py reads them here).
+ */
+export const HELD_LINES = {
+  question: 'Not sent. Answer on the computer.',
+  permission: 'Not sent. Allow on the computer.',
+  screen: 'Not sent. Finish on the computer.',
+  withheld: 'Not sent. Words wait in its prompt.',
+} as const
+
+function refusal(reason?: string): string {
+  if (reason && isMessageHold(reason) && reason !== 'screen_unreadable') return heldBy(reason)
+  // Typed, its Enter withheld: a screen opened between the two, and the words wait in the prompt box (lib/sessionInput.ts).
+  // A press again cannot pass them: the core types into no box with words in it (core/input.ts `deliveryHold`).
+  if (reason === 'enter_withheld') return HELD_LINES.withheld
+  return 'Not sent. Try again.'
+}
+
+/** A screen in its pane that Enter would answer, which the core never types into (lib/messageHolds.ts): what waits there.
+ *  A press again cannot pass it, so "Try again" is never the answer, as it was to every Reply after Claude Code's menu at
+ *  a usage limit (#5324). A screen that could not be read is the one a press again can pass. */
+function heldBy(hold: MessageHold): string {
+  if (hold === 'question_open') return HELD_LINES.question
+  if (hold === 'permission_open') return HELD_LINES.permission
+  return HELD_LINES.screen
 }
 
 export class PaneDelivery {
@@ -97,15 +128,15 @@ export class PaneDelivery {
       if (press.timers.length === 1) press.timers.push(this.deps.after(PANE_QUEUED_MS, () => this.end(event.deliveryId, press, 'queued')))
     } else if (event.state === 'delivered' || event.state === 'started'
       || (event.state === 'unknown' && event.reason === TYPED_MID_TURN)) this.end(event.deliveryId, press, 'reached')
-    else if (event.state === 'rejected') this.end(event.deliveryId, press, 'refused')
+    else if (event.state === 'rejected') this.end(event.deliveryId, press, 'refused', event.reason)
     else this.end(event.deliveryId, press, 'unknown')
   }
 
   /** Answers [press] once: its id is forgotten, so a late event for it changes nothing. Fixed words in the log alone. */
-  private end(id: string, press: Press, end: End): void {
+  private end(id: string, press: Press, end: End, reason?: string): void {
     this.forget(id, press)
     this.deps.log(`[device] pane words · ${end}`)
-    press.answer(outcome(end, press.name))
+    press.answer(outcome(end, press.name, reason))
   }
 
   private forget(id: string, press: Press): void {

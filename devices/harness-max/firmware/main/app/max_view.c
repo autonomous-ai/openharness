@@ -27,9 +27,6 @@
 #define NEEDS_FILL 0x1D1D05
 #define DONE_FILL 0x06231A   // frame 07: the Done page's chip
 #define SEPARATOR 0x1D1E25
-#define OTHER_PAGE 0x3A3A44
-#define TILE_BORDER 0x2A2A32
-#define TILE_FILL 0x0B0B0E
 #define VOICE 0x00FF2F
 #define TALK_BOX_FILL 0x061A0B
 #define TALK_BOX_BORDER 0x0E4A1C
@@ -38,25 +35,23 @@
 #define REPLY_FILL 0x0B2410
 #define MID "\xc2\xb7"   // the chip's middle dot
 
-#define UNLINKED_TILE 120
 #define UNLINKED_GAP 40
+// The Overview (#5353's placement C): the app column left of its line at x 340, three cells to the glass's edge and no
+// right column; the bell, while a card waits, at the column's foot.
 #define APP_X 40
 #define APP_ICON_Y 104
 #define APP_ICON 104
 #define APP_NAME_Y 232
-#define APP_NAME_W 220
-#define COLUMN_LINE_X 272
-#define RIGHT_LINE_X 1744
+#define COLUMN_LINE_X 340
+#define APP_NAME_W (COLUMN_LINE_X - 56)   // the name alone on its line: every real app's name whole
 #define EMPTY_Y 200
 #define COUNT_Y 296
-#define APP_DOT_Y 356
-#define APP_DOT 16
-#define APP_DOT_STEP 26
-#define CELL_X0 280
-#define CELL_STEP 488
-#define CELL 480
+#define APP_DOT 16         // the Apps cards' dots
+#define CELL_X0 (COLUMN_LINE_X + 8)
+#define CELL_STEP 524
+#define CELL 516           // three end at x 1912
 #define RAIL_H 8
-#define SEPARATOR_DX 483   // from the cell's left, in the 8 px gap to the next
+#define SEPARATOR_DX (CELL + (CELL_STEP - CELL) / 2 - 1)   // from the cell's left, centred in the gap to the next
 #define SEPARATOR_Y 32
 #define SEPARATOR_H 416
 #define PET_SIDE 112       // at zoom8 16, a 224 px square
@@ -66,29 +61,23 @@
 #define MARK 72            // an engine with no pet: its logo, or the default mark
 #define NAME_Y 214
 #define NAME_INSET 24
-#define NAME_W 432
+#define NAME_W (CELL - 2 * NAME_INSET)
 #define DETAIL_Y 272
 #define DETAIL_STEP 38
 #define DETAIL_INSET 32
-#define DETAIL_W 416
+#define DETAIL_W (CELL - 2 * DETAIL_INSET)
 #define CHIP_Y 372
 #define CHIP_H 60
-#define CHIP_MAX 432
+#define CHIP_MAX (CELL - 48)
 #define CHIP_DISC 14
 #define CHIP_DISC_DX 26    // the border and the padding
 #define CHIP_TEXT_DX 52    // the disc and the 12 px gap after it
 #define CHIP_FRAME 104     // 2 + 24 + 14 + 12 before the text, 24 + 2 after
-#define PAGE_DOT_X 1822
-#define PAGE_DOT 18
-#define PAGE_DOT_STEP 36
-#define RING 32            // the wait ring's outer edge, radius 16; black inside it to radius 13
-#define RING_GAP 26
 
 // An agent's page (spec section 4).
 #define BACK_W 160         // the Back column, x 0..160
 #define BACK_ICON 44       // v5's backCol(): the app's 72 px icon, top-left at (44, 268)
 #define BACK_ICON_Y 268
-#define BACK_ICON_SIZE 72
 #define PAGE_X 160         // the rail and the page's hit, x 160..1744
 #define PAGE_W 1584
 #define PAGE_PET_X 340
@@ -195,20 +184,23 @@
 #define OPEN_H 300
 #define OPEN_ALL_W 1450
 #define OPEN_ALL_H 330
-// The bell column, while a card waits (v5's overview and empty-agents frames).
-#define BELL_DISC_X 1776   // the 112 px disc: a 2 px rim round the card
-#define BELL_DISC_Y 128
-#define BELL_DISC 112
-#define BELL_X 1806        // v5's 52 px bell, centred on the disc
-#define BELL_Y 158
+// The bell, while a card waits, on the Overview and No agents yet: at the app column's foot, level with the cells'
+// chips (#5353's placement C).
+#define BELL_DISC_X APP_X  // the 72 px disc: a 2 px rim round the card
+#define BELL_DISC_Y CHIP_Y
+#define BELL_DISC 72
+#define BELL_SIZE 48       // v5's bell, its 52-unit viewBox drawn 48 px wide, centred on the disc
+#define BELL_VIEW 52
+#define BELL_X (BELL_DISC_X + (BELL_DISC - BELL_SIZE) / 2)
+#define BELL_Y (BELL_DISC_Y + (BELL_DISC - BELL_SIZE) / 2)
 #define BELL_STEPS 8       // chords a curve of the bell
-#define BADGE_X 1852       // the count's 48 px disc, over the bell's top right
-#define BADGE_Y 112
-#define BADGE 48
-#define BELL_DOT_Y 352     // the page dots under the bell
-#define BELL_DOT_Y4 340    // four of them: the fourth's wait ring ends at y 473, on the glass (PM decision (a))
-#define BELL_DOTS 4        // decision 9: at most four, around the page shown
-#define BELL_HIT_H 320
+#define BADGE_W 40         // the count's pill over the disc's top right: 40 px wide for one digit, 52 for two
+#define BADGE_W2 52
+#define BADGE_H 40
+#define BADGE_Y (BELL_DISC_Y - 10)
+#define BELL_HIT_X 24      // the bell's touch box round the disc and the badge, wider than a fingertip
+#define BELL_HIT_Y 352
+#define BELL_HIT 112
 
 // The toast (v5's toast frame), over the Overview, No agents yet, an agent's page, Talk and Apps.
 #define TOAST_X 960
@@ -257,11 +249,11 @@
 #define UPDATE_BAR_Y 315
 #define UPDATE_BAR_H 16
 // The notices' pill (C4), over any linked screen in one place: centred on the middle cell, over the chips' row.
-#define NOTICE_CX 1008
+#define NOTICE_CX (CELL_X0 + CELL_STEP + CELL / 2)
 #define NOTICE_Y 368
 #define NOTICE_H 72
 #define NOTICE_PAD 36
-#define NOTICE_MIN_W 440   // wider than the widest chip, so no chip edge peeks out round it
+#define NOTICE_MIN_W (CHIP_MAX + 8)   // wider than the widest chip, so no chip edge peeks out round it
 #define NOTICE_RIM 2
 // The Apps page (frame 09).
 #define APPS_TITLE_X 40
@@ -294,6 +286,9 @@ _Static_assert(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 240 && HT_NEEDS_WINDOW
                "the Max's letter geometry");
 // max_feed_recap_drag scrolls the recap's box by the rows this view draws.
 _Static_assert(TEXT_STEP == MAX_RECAP_PITCH && TEXT_ROWS == MAX_RECAP_ROWS, "the Max's recap geometry");
+// The three cells fit the glass, and the bell's touch box stays in the app column: it never takes a cell's touch.
+_Static_assert(CELL_X0 + (MAX_PER_PAGE - 1) * CELL_STEP + CELL <= HT_WIDTH, "the Overview's cells");
+_Static_assert(BELL_HIT_X + BELL_HIT <= COLUMN_LINE_X, "the bell's hit");
 
 static const char NOT_CONNECTED[] = "Not connected", NO_AGENTS[] = "No agents yet", TAP_TO_TALK[] = "Tap to talk",
                   LISTENING[] = "Listening", SENDING[] = "Sending", TAP_TO_SEND[] = "Tap to send", REPLY[] = "Reply",
@@ -318,24 +313,13 @@ static void centred(ht_scene_t *s, int left, int width, int y, const ht_pro_font
     ht_pro_text(s, left + (width - (w < width ? w : width)) / 2, y, width, f, ht_rgb(ink), text);
 }
 
-// The Harness tile at side S: a rounded square in the border colour, its fill inset 2 px, and the "H" cell centred.
-// The Pro's one-pixel stroke run cannot draw v5's 2 px inset border, so it is two rects.
-static void harness_tile(ht_scene_t *s, int x, int y, int S, const ht_pro_font_t *h_face)
-{
-    const int radius = (24 * S + 50) / 100;   // v5's 24 % of the side, rounded
-    ht_pro_rect_aa(s, x, y, S, S, radius, ht_rgb(TILE_BORDER));
-    ht_pro_rect_aa(s, x + 2, y + 2, S - 4, S - 4, radius - 2, ht_rgb(TILE_FILL));
-    const int hw = ht_pro_width(h_face, "H");
-    ht_pro_text(s, x + (S - hw) / 2, y + (S - h_face->height) / 2, hw, h_face, ht_rgb(LAVENDER), "H");
-}
-
 // ---- strokes ------------------------------------------------------------------------------------------------------
 // The canvas has no lines, and pod_tri_inner refuses coordinates past 1023 px (pod_draw.c:647), which the Pro's 720 px
 // glass never reaches and the Max's next column does. So a stroke is an alpha image, baked on its first frame: each
 // pixel's coverage is its distance to the nearest segment across a one-pixel ramp centred on the edge (as pod_arc's),
-// which makes the ends and the joins round. The images are static (20,676 bytes for the two chevrons, Talk's ✕ and the
-// bell), drawn by the render task alone and never changed once baked, so an image run's pixels hold still for the
-// damage pass. Segments and widths are in sixteenths of a px: the bell's curves fall between pixels.
+// which makes the ends and the joins round. The images are static (20,280 bytes for the two chevrons, Talk's ✕, the
+// Inbox's ⌄ and the bell), drawn by the render task alone and never changed once baked, so an image run's pixels hold
+// still for the damage pass. Segments and widths are in sixteenths of a px: the bell's curves fall between pixels.
 #define P(v) ((v) * 16)
 typedef struct {
     const int16_t (*seg)[4];  // x0 y0 x1 y1 of each segment, on the glass
@@ -378,15 +362,19 @@ static uint16_t down_px[DOWN_W * DOWN_H];
 static uint8_t down_alpha[DOWN_W * DOWN_H];
 static const int16_t down_seg[][4] = {{P(2), P(2), P(8), P(8)}, {P(8), P(8), P(14), P(2)}};
 static stroke_t down_chevron = {down_seg, 2, P(3), 0x1F1A14, 0, 0, DOWN_W, DOWN_H, down_px, down_alpha, false};
-// The bell: v5's outline in 3.5 px ink, its curves BELL_STEPS chords each (bell_path), in a box from (1812, 162).
-#define BELL_W 40
-#define BELL_H 45
+// The bell: v5's outline, its 3.5-unit ink scaled with its viewBox to 3.25 px, its curves BELL_STEPS chords each
+// (bell_path), in a box from (58, 388), 6 and 4 px into the bell's square: the outline spans (60.3, 390.5)..(91.7,
+// 426.5), grown by half the width and the ramp. Tied to BELL_X and BELL_Y, so a moved disc moves the box with it.
+#define BELL_BOX_X (BELL_X + 6)
+#define BELL_BOX_Y (BELL_Y + 4)
+#define BELL_W 36
+#define BELL_H 41
 #define BELL_SEGS (3 * BELL_STEPS + 5)   // two cubics and the clapper's half circle; two sides, the lip and its ends
 static int16_t bell_seg[BELL_SEGS][4];
 static uint16_t bell_px[BELL_W * BELL_H];
 static uint8_t bell_alpha[BELL_W * BELL_H];
-static stroke_t bell = {(const int16_t (*)[4])bell_seg, 0, 56 /* 3.5 px */, INK,
-                        1812, 162, BELL_W, BELL_H, bell_px, bell_alpha, false};
+static stroke_t bell = {(const int16_t (*)[4])bell_seg, 0, (P(7) * BELL_SIZE + BELL_VIEW) / (2 * BELL_VIEW), INK,
+                        BELL_BOX_X, BELL_BOX_Y, BELL_W, BELL_H, bell_px, bell_alpha, false};
 
 // The distance, in sixteenths of a px, from (px, py) to segment g, all in sixteenths.
 static unsigned segment_distance(const int16_t g[4], int px, int py)
@@ -405,17 +393,24 @@ static unsigned segment_distance(const int16_t g[4], int px, int py)
     return ht_pro_isqrt((unsigned)d2);   // within a stroke's box, d2 is below 2^23
 }
 
-// A chord of the bell, from (x0, y0) to (x1, y1) in sixteenths of a px of v5's viewBox.
+// A viewBox coordinate in sixteenths of a unit (never negative: the path lies inside the viewBox) to sixteenths of a
+// px from the bell's corner, BELL_SIZE / BELL_VIEW of it, rounded.
+static int16_t bell_px_at(int corner, int v)
+{
+    return (int16_t)(P(corner) + (v * BELL_SIZE + BELL_VIEW / 2) / BELL_VIEW);
+}
+
+// A chord of the bell, from (x0, y0) to (x1, y1) in sixteenths of a unit of v5's viewBox.
 static void bell_line(int x0, int y0, int x1, int y1)
 {
     int16_t *g = bell_seg[bell.segs++];
-    g[0] = (int16_t)(P(BELL_X) + x0);
-    g[1] = (int16_t)(P(BELL_Y) + y0);
-    g[2] = (int16_t)(P(BELL_X) + x1);
-    g[3] = (int16_t)(P(BELL_Y) + y1);
+    g[0] = bell_px_at(BELL_X, x0);
+    g[1] = bell_px_at(BELL_Y, y0);
+    g[2] = bell_px_at(BELL_X, x1);
+    g[3] = bell_px_at(BELL_Y, y1);
 }
 
-// The cubic from p[0] by p[1] and p[2] to p[3] (viewBox px), in BELL_STEPS chords.
+// The cubic from p[0] by p[1] and p[2] to p[3] (viewBox units), in BELL_STEPS chords.
 static void bell_cubic(const int p[4][2])
 {
     int x = P(p[0][0]), y = P(p[0][1]);
@@ -604,48 +599,30 @@ void max_view_mic(ht_scene_t *s, int x, int y, uint16_t ink)
     ht_pro_rect(s, x + 14, y + 28, 3, 6, 0, ink);
 }
 
-static void unlinked(ht_scene_t *s)
+// An app's baked icon at (x, y), Harness's own as any other's. An app with no baked icon (NULL) draws nothing (PM
+// decision 6 on the plan): the screen names it.
+static void app_icon(ht_scene_t *s, int x, int y, const max_app_icon_t *icon)
 {
-    const int tw = ht_pro_width(&mx_sb_52, NOT_CONNECTED);
-    const int x0 = (HT_WIDTH - (UNLINKED_TILE + UNLINKED_GAP + tw)) / 2;
-    harness_tile(s, x0, (HT_HEIGHT - UNLINKED_TILE) / 2, UNLINKED_TILE, &mx_bd_50);
-    // The text cell, not its ink, is centred: as the mockup's flex row centres the line box.
-    ht_pro_text(s, x0 + UNLINKED_TILE + UNLINKED_GAP, (HT_HEIGHT - mx_sb_52.height) / 2, tw, &mx_sb_52, ht_rgb(DIM),
-                NOT_CONNECTED);
-}
-
-// The shown app's 104 px icon, or the Harness tile when no app is shown. An app with no baked icon draws nothing (PM
-// decision 6 on the plan): the Overview names it.
-static void app_icon(ht_scene_t *s, int x, int y, const char *app_id)
-{
-    if (app_id && !app_id[0]) {
-        harness_tile(s, x, y, APP_ICON, &mx_bd_44);
-        return;
-    }
-    const max_app_icon_t *icon = max_app_icon(app_id);
     if (icon) {
         const ht_pro_bitmap_t b = {icon->rgb565, icon->alpha, icon->size, icon->size, 0, NULL};
         ht_pro_image(s, x, y, &b);
     }
 }
 
-// Back's icon at 72 px, as app_icon draws the column's 104: the Harness tile for "", nothing for an app with no icon.
-static void back_icon(ht_scene_t *s, const char *app_id)
+static void unlinked(ht_scene_t *s)
 {
-    if (app_id && !app_id[0]) {
-        harness_tile(s, BACK_ICON, BACK_ICON_Y, BACK_ICON_SIZE, &mx_bd_30);
-        return;
-    }
-    const max_app_icon_t *icon = max_app_icon_72(app_id);
-    if (icon) {
-        const ht_pro_bitmap_t b = {icon->rgb565, icon->alpha, icon->size, icon->size, 0, NULL};
-        ht_pro_image(s, BACK_ICON, BACK_ICON_Y, &b);
-    }
+    const int tw = ht_pro_width(&mx_sb_52, NOT_CONNECTED);
+    const int x0 = (HT_WIDTH - (APP_ICON + UNLINKED_GAP + tw)) / 2;
+    app_icon(s, x0, (HT_HEIGHT - APP_ICON) / 2, max_app_icon(POD_APP_HARNESS));
+    // The text cell, not its ink, is centred: as the mockup's flex row centres the line box.
+    ht_pro_text(s, x0 + APP_ICON + UNLINKED_GAP, (HT_HEIGHT - mx_sb_52.height) / 2, tw, &mx_sb_52, ht_rgb(DIM),
+                NOT_CONNECTED);
 }
 
+// The shown app's 104 px icon and its whole name, alone on its line, and the column's line.
 static void app_column(ht_scene_t *s, const max_screen_t *screen)
 {
-    app_icon(s, APP_X, APP_ICON_Y, screen->app_id);
+    app_icon(s, APP_X, APP_ICON_Y, max_app_icon(screen->app_id));
     ht_pro_text(s, APP_X, APP_NAME_Y, APP_NAME_W, &mx_sb_46, ht_rgb(INK), screen->app_name);
     ht_pro_rect(s, COLUMN_LINE_X, 0, 2, HT_HEIGHT, 0, ht_rgb(LINE));
 }
@@ -953,7 +930,7 @@ static uint32_t agent_page(ht_scene_t *s, const max_screen_t *screen, uint32_t n
     const pod_agent_t *a = screen->cell[0];
     const max_state_t st = screen->cell_state[0];
     stroke(s, &back_chevron);
-    back_icon(s, screen->app_id);
+    app_icon(s, BACK_ICON, BACK_ICON_Y, max_app_icon_72(screen->app_id));
     ht_pro_rect(s, PAGE_X, 0, PAGE_W, RAIL_H, 0, ht_rgb(STATE_COLOUR[st]));
     uint32_t next = pet_at(s, a->engine, scene_of(a, st), PAGE_PET_X, PAGE_FEET, PAGE_PET_SIDE, PAGE_PET_ROOM,
                            PET_ZOOM8, now_ms);
@@ -1032,53 +1009,23 @@ static uint32_t talk(ht_scene_t *s, const max_talk_t *t, uint32_t now_ms, max_hi
     return next ? next : 1;
 }
 
-// Page p's dot with its top at y, ringed in wait when the page holds an agent that needs you.
-static void page_dot(ht_scene_t *s, const max_screen_t *screen, int p, int y)
+// The bell while a card waits, on the Overview and No agents yet: its disc at the app column's foot, v5's bell on it,
+// the badge with the count over the disc's top right, and the bell's hit. The count is at most 24 (8 rows and 16
+// entries): one or two digits.
+static void bell_at_foot(ht_scene_t *s, const max_screen_t *screen, max_hits_t *hits)
 {
-    if (screen->asking_pages & (1u << p)) {
-        ht_pro_rect_aa(s, PAGE_DOT_X - (RING - PAGE_DOT) / 2, y - (RING - PAGE_DOT) / 2, RING, RING, RING / 2,
-                       ht_rgb(WAIT));
-        ht_pro_rect_aa(s, PAGE_DOT_X - (RING_GAP - PAGE_DOT) / 2, y - (RING_GAP - PAGE_DOT) / 2, RING_GAP, RING_GAP,
-                       RING_GAP / 2, ht_rgb(GROUND));
-    }
-    ht_pro_rect_aa(s, PAGE_DOT_X, y, PAGE_DOT, PAGE_DOT, PAGE_DOT / 2, ht_rgb(p == screen->page ? INK : OTHER_PAGE));
-}
-
-// The right column: its line, and with two or more pages a dot per page.
-static void page_dots(ht_scene_t *s, const max_screen_t *screen)
-{
-    ht_pro_rect(s, RIGHT_LINE_X, 0, 2, HT_HEIGHT, 0, ht_rgb(LINE));
-    if (screen->pages < 2) return;
-    const int pages = screen->pages < MAX_PAGES_MAX ? screen->pages : MAX_PAGES_MAX;
-    const int top = HT_HEIGHT / 2 - (PAGE_DOT_STEP * (pages - 1) + PAGE_DOT) / 2;
-    for (int p = 0; p < pages; p++) page_dot(s, screen, p, top + p * PAGE_DOT_STEP);
-}
-
-// The bell column, in the right column's place while a card waits: its line, the bell on its disc, the badge with the
-// count, the page dots under it (decision 9: at most four, the page shown and its neighbours) and the bell's hit.
-static void bell_column(ht_scene_t *s, const max_screen_t *screen, max_hits_t *hits)
-{
-    ht_pro_rect(s, RIGHT_LINE_X, 0, 2, HT_HEIGHT, 0, ht_rgb(LINE));
     // The Pro's one-pixel stroke run cannot draw v5's 2 px rim, so it is two rects.
     ht_pro_rect_aa(s, BELL_DISC_X, BELL_DISC_Y, BELL_DISC, BELL_DISC, BELL_DISC / 2, ht_rgb(RIM));
     ht_pro_rect_aa(s, BELL_DISC_X + 2, BELL_DISC_Y + 2, BELL_DISC - 4, BELL_DISC - 4, BELL_DISC / 2 - 2, ht_rgb(CARD));
     if (!bell.baked) bell_path();
     stroke(s, &bell);
-    ht_pro_rect_aa(s, BADGE_X, BADGE_Y, BADGE, BADGE, BADGE / 2, ht_rgb(WAIT));
     char count[12];
     snprintf(count, sizeof count, "%d", screen->waiting);
-    centred(s, BADGE_X, BADGE, BADGE_Y + (BADGE - mx_bd_28.height) / 2, &mx_bd_28, GROUND, count);
-
-    const int pages = screen->pages < MAX_PAGES_MAX ? screen->pages : MAX_PAGES_MAX;
-    if (pages >= 2) {
-        int first = screen->page - 1;
-        if (first > pages - BELL_DOTS) first = pages - BELL_DOTS;
-        if (first < 0) first = 0;
-        const int top = pages - first >= BELL_DOTS ? BELL_DOT_Y4 : BELL_DOT_Y;
-        for (int p = first; p < pages && p < first + BELL_DOTS; p++)
-            page_dot(s, screen, p, top + (p - first) * PAGE_DOT_STEP);
-    }
-    add_hit(hits, MAX_HIT_BELL, RIGHT_LINE_X + 2, 0, HT_WIDTH - RIGHT_LINE_X - 2, BELL_HIT_H, "");
+    // The mockup sets the badge's left 0.6 of its width in from the disc's right edge, rounded.
+    const int w = count[1] ? BADGE_W2 : BADGE_W, x = BELL_DISC_X + BELL_DISC - (3 * w + 2) / 5;
+    ht_pro_rect_aa(s, x, BADGE_Y, w, BADGE_H, BADGE_H / 2, ht_rgb(WAIT));
+    centred(s, x, w, BADGE_Y + (BADGE_H - mx_bd_28.height) / 2, &mx_bd_28, GROUND, count);
+    add_hit(hits, MAX_HIT_BELL, BELL_HIT_X, BELL_HIT_Y, BELL_HIT, BELL_HIT, "");
 }
 
 // "1 agent" or "N agents": the app column's count and an Apps card's.
@@ -1088,19 +1035,16 @@ static void agents_text(int n, char *out, size_t cap)
     else snprintf(out, cap, "%d agents", n);
 }
 
-// The app column opens Apps (frames 01 and 11). Its hit follows the cells', so theirs keep their places; nothing
-// else lies over the column.
+// The app column opens Apps (frames 01 and 11). Its hit follows the cells' and the bell's: the cells keep their places,
+// and max_view_hit, which takes the first hit holding the touch, finds the bell in its box over the column.
 static void apps_hit(max_hits_t *hits) { add_hit(hits, MAX_HIT_APPS, 0, 0, COLUMN_LINE_X, HT_HEIGHT, ""); }
 
-// The app column's count and dots, the cells, the right column. Returns the ms until a cell next changes.
+// The app column's count, the cells and, while a card waits, the bell. Returns the ms until a cell next changes.
 static uint32_t overview(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits)
 {
     char count[24];
     agents_text(screen->agents, count, sizeof count);
     ht_pro_text(s, APP_X, COUNT_Y, APP_NAME_W, &mx_rg_30, ht_rgb(DIM), count);
-    for (int i = 0; i < screen->dots && i < MAX_DOTS_MAX; i++)
-        ht_pro_rect_aa(s, APP_X + i * APP_DOT_STEP, APP_DOT_Y, APP_DOT, APP_DOT, APP_DOT / 2,
-                       ht_rgb(STATE_COLOUR[screen->dot[i]]));
 
     uint32_t next = UINT32_MAX;
     const int cells = screen->cells < MAX_PER_PAGE ? screen->cells : MAX_PER_PAGE;
@@ -1109,9 +1053,8 @@ static uint32_t overview(ht_scene_t *s, const max_screen_t *screen, uint32_t now
                            ht_rgb(SEPARATOR));
         next = min_u32(next, draw_cell(s, screen, i, now_ms, hits));
     }
+    if (screen->waiting > 0) bell_at_foot(s, screen, hits);
     apps_hit(hits);
-    if (screen->waiting > 0) bell_column(s, screen, hits);
-    else page_dots(s, screen);
     return next ? next : 1;
 }
 
@@ -1143,13 +1086,13 @@ static void shown_pill(ht_scene_t *s, int x)
     ht_pro_text(s, left + 2 + SHOWN_PAD, SHOWN_Y + (SHOWN_H - mx_sb_28.height) / 2, tw, &mx_sb_28, ink, SHOWN);
 }
 
-// One card at x: its border (lavender on the shown app) round the ground, the 104 px icon (the harness row's is the
-// Harness tile, as the app column's), the name cut to the card, the count, the dots and Shown.
+// One card at x: its border (lavender on the shown app) round the ground, the 104 px icon, the name cut to the card,
+// the count, the dots and Shown.
 static void app_card(ht_scene_t *s, int x, const pod_app_t *a, bool shown)
 {
     ht_pro_rect_aa(s, x, APPS_CARD_Y, APPS_CARD_W, APPS_CARD_H, APPS_CARD_R, ht_rgb(shown ? LAVENDER : SEPARATOR));
     ht_pro_rect_aa(s, x + 2, APPS_CARD_Y + 2, APPS_CARD_W - 4, APPS_CARD_H - 4, APPS_CARD_R - 2, ht_rgb(GROUND));
-    app_icon(s, x + APPS_ICON_DX, APPS_ICON_Y, strcmp(a->id, POD_APP_HARNESS) ? a->id : "");   // "": the tile
+    app_icon(s, x + APPS_ICON_DX, APPS_ICON_Y, max_app_icon(a->id));
     centred(s, x + APPS_INSET, APPS_TEXT_W, APPS_NAME_Y, &mx_sb_36, INK, a->name);
     char count[24];
     agents_text(a->count, count, sizeof count);
@@ -1668,10 +1611,11 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
         break;
     case MAX_SCREEN_EMPTY: {
         app_column(s, screen);
-        const int tw = ht_pro_width(&mx_sb_48, NO_AGENTS), span = RIGHT_LINE_X - COLUMN_LINE_X;
+        // Centred on the cells' span, right of the column's line to the glass's edge.
+        const int tw = ht_pro_width(&mx_sb_48, NO_AGENTS), span = HT_WIDTH - COLUMN_LINE_X;
         ht_pro_text(s, COLUMN_LINE_X + (span - tw) / 2, EMPTY_Y, tw, &mx_sb_48, ht_rgb(DIM), NO_AGENTS);
+        if (screen->waiting > 0) bell_at_foot(s, screen, hits);
         apps_hit(hits);
-        if (screen->waiting > 0) bell_column(s, screen, hits);
         break;
     }
     case MAX_SCREEN_OVERVIEW:

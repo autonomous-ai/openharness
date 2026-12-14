@@ -328,6 +328,17 @@ void main() {
       },
     );
 
+    test(
+      'bytes the wire delivers are heard from the machine, not over the relay',
+      () async {
+        final (conn, _, wire) = await connected();
+        final heardOverRelay = conn.lastHeardOverRelayAt;
+        await wire.host.deliverBinary(encodeTerminalLocal(input('x'))!);
+        expect(conn.lastHeardFromMachineAt, isNotNull);
+        expect(conn.lastHeardOverRelayAt, heardOverRelay);
+      },
+    );
+
     test('the session it rides on, until the connection closes', () async {
       final (conn, _, wire) = await connected();
       expect(wire.host.codec.terminalP2pVersion, 1);

@@ -122,7 +122,7 @@ describe('cabled voice transcription', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(auth.accessToken).toHaveBeenCalledTimes(1)
     expect(auth.session?.autonomousEnv).toBe('prod')
-    expect(log.mock.calls[0]![0]).toContain(`code=${code}`)
+    expect(log.mock.calls.find(([line]) => String(line).startsWith('cable: stt HTTP'))![0]).toContain(`code=${code}`)
     expect(JSON.stringify(log.mock.calls)).not.toContain('private response detail')
   })
 
@@ -149,6 +149,50 @@ describe('cabled voice transcription', () => {
     const { host, fetchMock } = setup()
     fetchMock.mockResolvedValue(new Response(body, { status, headers: { 'content-type': 'application/json' } }))
     await expect(host.transcribe(pcm, 16000, 'en')).rejects.toThrow(message)
+  })
+
+  // #5340: a 12 s clip waited 12.4 s for its words, and the log held only the sum. One line per upload splits it: the
+  // sign-in, the wait for the answer, and the backend's own share (its Server-Timing), numbers only.
+  describe('says where an upload\'s time went', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['performance'] }) })
+    afterEach(() => { vi.useRealTimers() })
+    const timed = (serverTiming?: string) => new Response(JSON.stringify({ success: true, data: { transcript: 'a test sentence' } }), {
+      headers: { 'content-type': 'application/json', ...(serverTiming ? { 'server-timing': serverTiming } : {}) },
+    })
+    const after = <T>(ms: number, value: T) => async () => { vi.advanceTimersByTime(ms); return value }
+    const said = (log: ReturnType<typeof vi.fn>) => log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('cable: stt '))
+
+    it('the sign-in, the wait and the backend\'s parts; another service\'s entry is left out', async () => {
+      const { host, fetchMock, log } = setup()
+      auth.accessToken.mockImplementation(after(30, 'test-access-token'))
+      fetchMock.mockImplementation(after(12_000,
+        timed('cfL4;desc="?proto=TCP&rtt=175", read;dur=400, quota;dur=20, stt;dur=11000, total;dur=11500')))
+      await expect(host.transcribe(pcm, 16000, 'vi')).resolves.toBe('a test sentence')
+      expect(said(log)).toEqual(['cable: stt token=30ms wait=12000ms posts=1 · server read=400ms quota=20ms stt=11000ms total=11500ms'])
+    })
+
+    it('both posts of a refused sign-in in one wait', async () => {
+      const { host, fetchMock, log } = setup()
+      fetchMock.mockImplementationOnce(after(300, rejected(401, 'UNAUTHORIZED')))
+        .mockImplementationOnce(after(2_000, timed('read;dur=100, quota;dur=10, stt;dur=1500, total;dur=1700')))
+      await host.transcribe(pcm, 16000, 'vi')
+      expect(said(log)).toEqual(['cable: stt token=0ms wait=2300ms posts=2 · server read=100ms quota=10ms stt=1500ms total=1700ms'])
+    })
+
+    it('an older backend, a value that is not a number, and a post that failed', async () => {
+      const { host, fetchMock, log } = setup()
+      fetchMock.mockImplementationOnce(after(2_500, timed()))
+        .mockImplementationOnce(after(2_500, timed('stt;dur=test-access-token, read;dur=private words')))
+        .mockImplementationOnce(async () => { vi.advanceTimersByTime(10_500); throw new TypeError('fetch failed') })
+      await host.transcribe(pcm, 16000, 'vi')
+      await host.transcribe(pcm, 16000, 'vi')
+      await expect(host.transcribe(pcm, 16000, 'vi')).rejects.toThrow('fetch failed')
+      expect(said(log)).toEqual([
+        'cable: stt token=0ms wait=2500ms posts=1 · server none',
+        'cable: stt token=0ms wait=2500ms posts=1 · server none',
+        'cable: stt token=0ms wait=10500ms posts=1 · failed',
+      ])
+    })
   })
 
   it('does not start an upload while signed out', async () => {

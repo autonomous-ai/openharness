@@ -49,7 +49,7 @@ import 'voice_fakes.dart' show MemoryKeyValueStore;
 /// A machine's socket that answers each request type from [answers], and
 /// remembers everything it was asked and sent.
 class ScriptedConn extends PagerConn {
-  ScriptedConn({this.ready = true});
+  ScriptedConn({this.ready = true, super.clock});
 
   /// Whether the handshake is done — what `isReady` and `waitUntilReady` say.
   bool ready;
@@ -102,8 +102,10 @@ class ScriptedConn extends PagerConn {
     requests.add((type, payload));
     timeouts[type] = timeout;
     final answer = answers[type];
-    if (answer == null) return {};
-    return await answer(payload);
+    // A reply is a sealed frame the relay carried, so it is heard; a throw is not.
+    final reply = answer == null ? <String, dynamic>{} : await answer(payload);
+    heardOverRelay = clock();
+    return reply;
   }
 
   @override
@@ -164,6 +166,9 @@ class FakeApi extends ApiClient {
   /// What each read or save of the choice asked: null for a read, the setting for a save.
   final List<bool?> usageChoiceAsks = [];
 
+  /// Thrown by every report while set, after [usageReports] records it: a send that fails.
+  Object? usageReportFailure;
+
   @override
   Future<Map<String, dynamic>> productUsageSettings({bool? enabled}) async {
     usageChoiceAsks.add(enabled);
@@ -181,6 +186,7 @@ class FakeApi extends ApiClient {
     Map<String, dynamic> report,
   ) async {
     usageReports.add(jsonDecode(jsonEncode(report)) as Map<String, dynamic>);
+    if (usageReportFailure case final failure?) throw failure;
     return {'accepted': true};
   }
 
@@ -196,7 +202,13 @@ class FakeApi extends ApiClient {
   }
 
   @override
-  Future<Map<String, dynamic>?> desk() async => _deskDocument;
+  Future<Map<String, dynamic>?> desk() async {
+    deskReads++;
+    return _deskDocument;
+  }
+
+  /// Every `GET /api/desk` the phone made.
+  int deskReads = 0;
 
   /// The account's tabs; null answers as a backend with no desk at all.
   List<DeskTab>? deskTabs;
@@ -457,8 +469,11 @@ class ViewerRig {
   /// One socket per machine id, made the first time the app asks for it.
   final Map<String, ScriptedConn> conns;
 
-  ScriptedConn conn(String machineId) =>
-      conns.putIfAbsent(machineId, ScriptedConn.new);
+  /// Each stamps what it hears by the app's clock ([AppNotifier.syncClock]).
+  ScriptedConn conn(String machineId) => conns.putIfAbsent(
+    machineId,
+    () => ScriptedConn(clock: () => app.syncClock()),
+  );
 }
 
 /// A phone app — a VIEWER, with no CLI beside it — signed out, on an account
@@ -480,7 +495,8 @@ ViewerRig viewerApp({
   final signIn = FakeSignIn(signedIn: signedIn);
   final links = FakeLinks();
   final conns = <String, ScriptedConn>{};
-  final app = AppNotifier(
+  late final AppNotifier app;
+  app = AppNotifier(
     config: AppConfig.dev,
     authSession: session,
     configStore: null,
@@ -494,8 +510,10 @@ ViewerRig viewerApp({
         (storage == null ? null : MachineCache(store: MemorySnapshotStore())),
     turnActivityTimeout: turnActivityTimeout,
     productMeasurement: productMeasurement,
-    connectionForTest: (machineId) =>
-        conns.putIfAbsent(machineId, ScriptedConn.new),
+    connectionForTest: (machineId) => conns.putIfAbsent(
+      machineId,
+      () => ScriptedConn(clock: () => app.syncClock()),
+    ),
   );
   final api = FakeApi();
   app.api = api;

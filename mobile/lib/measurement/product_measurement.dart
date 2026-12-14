@@ -76,6 +76,37 @@ class ProductMeasurement extends ChangeNotifier {
     setupChoiceReady = _loadSetupChoice();
   }
 
+  /// Counters wait this long after the first enters an empty queue, then go
+  /// in one batch: a settings read, then report after report. An idle phone
+  /// read the settings every minute (#5311's census), as the Desktop did
+  /// before #5298.
+  static const batchDelay = Duration(minutes: 15);
+
+  /// Reports one batch sends, both channels together; the rest waits for
+  /// the next batch, or goes early when full. Every batch is bounded
+  /// (docs/feature-design-rules.md): 8 reports carry 256 counters, and the
+  /// batch on the way into a pocket stays a few requests.
+  static const maxReportsPerBatch = 8;
+
+  /// The server's limit of counters per report. A channel with more waiting
+  /// sends its batch at once, as does a counter at [earlyFlushCount], half
+  /// of its 1000 cap, so a batch never loses counts to the cap.
+  static const reportCounterLimit = 32;
+  static const earlyFlushCount = 500;
+
+  /// At most one early batch in this time; one inside it waits for its end.
+  static const earlyBatchSpacing = Duration(minutes: 1);
+
+  /// The waits after settings that failed to load, the last repeated. Quick
+  /// at first, so a blip at sign-in costs a minute of counts; then up to the
+  /// batch's own 15 minutes, so an outage asks no more often than batches do.
+  static const settingsRetryDelays = [
+    Duration(minutes: 1),
+    Duration(minutes: 2),
+    Duration(minutes: 5),
+    Duration(minutes: 15),
+  ];
+
   final String surface;
   final ProductReportRequest sendSetup;
   final bool automatic;
@@ -128,7 +159,15 @@ class ProductMeasurement extends ChangeNotifier {
   ProductChoiceRequest? _readChoice;
   ProductReportRequest? _sendAccount;
   Timer? _timer;
-  DateTime? _lastAttempt;
+  // When the batch is due: [_timer]'s time, or kept while in a pocket
+  // ([pause]); null with neither. [_dueEarly]: that batch is an early one.
+  DateTime? _due;
+  bool _dueEarly = false, _paused = false;
+  // When the last early batch went ([_early]).
+  DateTime? _earlyAt;
+  // Settings reads that failed in a row, and whether one answered since sign-in ([_schedule]).
+  int _settingsFailures = 0;
+  bool _settingsAnswered = false;
   final _active = <Object, String>{};
   Future<void>? _flushing;
   final _days = <String, Map<String, int>>{};
@@ -229,10 +268,18 @@ class ProductMeasurement extends ChangeNotifier {
     _account = scope;
     _enabled = null;
     _revision = -1;
+    _settingsFailures = 0;
+    _settingsAnswered = false;
     _readChoice = choice;
     _sendAccount = send;
     _clear('ui');
-    if (scope != null && automatic) unawaited(flush());
+    _disarm();
+    if (scope != null && automatic) {
+      // A batch still open belongs to the account before and reads nothing
+      // for this one, and nothing reads settings on a clock: read after it.
+      final open = _flushing;
+      unawaited(open == null ? flush() : open.whenComplete(flush));
+    }
     _schedule();
     _countFirstOpen();
   }
@@ -240,6 +287,9 @@ class ProductMeasurement extends ChangeNotifier {
   /// A saved switch applies immediately in this app, even while a report is in flight. [explicit]: the
   /// person set it just now (Settings ▸ Privacy), which also settles an opt-out still to carry.
   void savedChoice(Map<String, dynamic> value, {bool explicit = false}) {
+    // The server answered: a batch held by failed reads may go.
+    _settingsFailures = 0;
+    _settingsAnswered = true;
     final enabled = value['enabled'], revision = value['revision'];
     if (enabled is! bool || revision is! int || revision < 0) {
       _enabled = null;
@@ -350,7 +400,7 @@ class ProductMeasurement extends ChangeNotifier {
   /// suspends it within seconds and may end it unannounced, and every count still in RAM goes with it.
   /// On 2026-10-19 the phone's signed-out screen counted 17 sign-ins that went through and the
   /// accounts counted 9; counts lost this way are the likely gap, since a sign-in is often followed
-  /// by leaving for the computer to install Harness, before the minute's report. An account whose
+  /// by leaving for the computer to install Harness, before the batch's report. An account whose
   /// sharing choice is still unread is asked first, which also counts what waits on that answer
   /// (`OnboardingMeasurement`).
   Future<void> sendBeforeBackground({
@@ -371,8 +421,8 @@ class ProductMeasurement extends ChangeNotifier {
       } on TimeoutException {
         return;
       }
-      // A report a flush leaves pending was refused or lost: it waits for the next timer, which
-      // keeps retries to one a minute, rather than going again at once.
+      // A report a flush leaves pending was refused or lost: it waits for the next batch rather
+      // than going again at once.
       if (_pending.isNotEmpty) {
         return;
       }
@@ -507,45 +557,117 @@ class ProductMeasurement extends ChangeNotifier {
           today.difference(DateTime.parse(key.split(':')[1])).inDays > 1,
     );
     final counters = _days.putIfAbsent('$channel:$day', () => {});
-    counters[metric] = min(1000, (counters[metric] ?? 0) + 1);
+    final before = counters[metric];
+    counters[metric] = min(1000, (before ?? 0) + 1);
     // One collector day per app run and UTC day: the backend shows a release or platform split
     // only above a floor of these.
     if (channel == 'ui' && context != null && _coverageDay != day) {
       _coverageDay = day;
       counters['health_${surface}_collector_days'] = 1;
     }
+    // A full report, or a counter half way to its cap, goes early. Not in a pocket, nor behind a
+    // report a send kept: the batch would resend it and fail again.
+    if (automatic &&
+        !_paused &&
+        _pending[channel] == null &&
+        (counters[metric] == earlyFlushCount ||
+            (before == null && _counterCount(channel) > reportCounterLimit))) {
+      _early();
+    }
     _schedule();
   }
 
-  void _schedule() {
-    if (!automatic ||
-        _disposed ||
-        _timer != null ||
-        (_account == null && _days.isEmpty && _pending.isEmpty)) {
+  /// A batch at once, or at the end of [earlyBatchSpacing] after the last. One already open may
+  /// have built its reports before this counter: its end sends it early instead ([_schedule]).
+  void _early() {
+    if (_flushing != null) return;
+    final now = _now(), next = _earlyAt?.add(earlyBatchSpacing);
+    if (next != null && now.isBefore(next)) {
+      _arm(next.difference(now), early: true);
       return;
     }
-    final delay = _lastAttempt == null
-        ? const Duration(seconds: 2)
-        : Duration(
-            milliseconds: max(
-              1000,
-              60000 - _now().difference(_lastAttempt!).inMilliseconds,
-            ),
-          );
-    _timer = Timer(delay, () {
-      _timer = null;
-      unawaited(flush());
-    });
+    _earlyAt = now;
+    unawaited(flush());
   }
 
-  Future<void> flush() => _flushing ??= _flush().whenComplete(() {
-    _flushing = null;
-    _schedule();
-  });
+  /// The batch at [delay], unless one is due sooner. In a pocket only its time is kept, for
+  /// [resume].
+  void _arm(Duration delay, {bool early = false}) {
+    final due = _now().add(delay);
+    if (_due != null && !due.isBefore(_due!)) return;
+    _timer?.cancel();
+    _due = due;
+    _dueEarly = early;
+    _timer = _paused ? null : Timer(delay, _batchDue);
+  }
+
+  void _batchDue() {
+    _timer = null;
+    _due = null;
+    if (_dueEarly) _earlyAt = _now();
+    unawaited(flush());
+  }
+
+  void _disarm() {
+    _timer?.cancel();
+    _timer = null;
+    _due = null;
+  }
+
+  int _counterCount(String channel) => _days.entries
+      .where((day) => day.key.startsWith('$channel:'))
+      .fold(0, (sum, day) => sum + day.value.length);
+
+  /// A counter at or past [earlyFlushCount].
+  bool _full(String channel) => _days.entries.any(
+    (day) =>
+        day.key.startsWith('$channel:') &&
+        day.value.values.any((count) => count >= earlyFlushCount),
+  );
+
+  /// No timed settings read: a batch is armed only while counters wait. A failed settings read
+  /// backs off, and is retried also with nothing waiting while no read has answered since sign-in:
+  /// a blip then would otherwise stop counting for the whole session. A counter that passed
+  /// [earlyFlushCount] and a batch left behind (its reports were built before, or it carried its
+  /// 8) goes early, not 15 minutes later.
+  void _schedule() {
+    if (!automatic || _disposed || _flushing != null || _due != null) return;
+    final waiting = _queued('setup') || _queued('ui');
+    if (_settingsFailures > 0 && (waiting || !_settingsAnswered)) {
+      final retries = settingsRetryDelays.length;
+      _arm(settingsRetryDelays[min(_settingsFailures, retries) - 1]);
+      return;
+    }
+    if (!waiting) return;
+    final now = _now();
+    var delay = batchDelay;
+    var early = false;
+    for (final channel in const ['setup', 'ui']) {
+      if (_pending[channel] != null || !_full(channel)) continue;
+      final opens = _earlyAt?.add(earlyBatchSpacing);
+      final left = opens == null || !opens.isAfter(now)
+          ? Duration.zero
+          : opens.difference(now);
+      if (left < delay) {
+        delay = left;
+        early = true;
+      }
+    }
+    _arm(delay, early: early);
+  }
+
+  /// One batch; one already open is joined. The next is timed from its end.
+  // A microtask, so a count made while it starts joins it rather than starting a second one.
+  Future<void> flush() =>
+      _flushing ??= Future.microtask(_flush).whenComplete(() {
+        _flushing = null;
+        _disarm();
+        _schedule();
+      });
 
   Future<void> _flush() async {
     if (_disposed) return;
-    _lastAttempt = _now();
+    if (!_queued('setup') && !_queued('ui') && _enabled != null) return;
     final account = _account, read = _readChoice;
     final choiceEpoch = _accountEpoch;
     if (account != null && read != null) {
@@ -556,77 +678,130 @@ class ProductMeasurement extends ChangeNotifier {
         }
         savedChoice(choice);
       } catch (_) {
+        // A late failure belongs to the account before, as a late answer does.
+        if (_disposed || account != _account || choiceEpoch != _accountEpoch) {
+          return;
+        }
         _enabled = null;
+        _settingsFailures++;
         return;
       }
     }
-    for (final channel in ['setup', 'ui']) {
-      if (_disposed || (channel == 'setup' ? !_setupAllowed : !sharing)) {
-        continue;
-      }
+    var sent = 0;
+    for (final channel in const ['setup', 'ui']) {
       final epoch = channel == 'setup' ? _guestEpoch : _accountEpoch;
-      var report = _pending[channel];
-      if (report == null) {
-        final keys = _days.keys.where((k) => k.startsWith('$channel:')).toList()
-          ..sort();
-        if (keys.isEmpty) continue;
-        final key = keys.first, counts = _days[key]!;
-        final batch = Map<String, int>.fromEntries(counts.entries.take(32));
-        for (final metric in batch.keys) {
-          counts.remove(metric);
+      // Report after report until the queue is empty, a send fails or is refused, or the batch
+      // has sent its share.
+      while (sent < maxReportsPerBatch &&
+          !_disposed &&
+          (channel == 'setup'
+              ? _setupAllowed && epoch == _guestEpoch
+              : sharing && epoch == _accountEpoch)) {
+        var report = _pending[channel];
+        if (report == null) {
+          final keys =
+              _days.keys.where((k) => k.startsWith('$channel:')).toList()
+                ..sort();
+          if (keys.isEmpty) break;
+          final key = keys.first, counts = _days[key]!;
+          final batch = Map<String, int>.fromEntries(
+            counts.entries.take(reportCounterLimit),
+          );
+          for (final metric in batch.keys) {
+            counts.remove(metric);
+          }
+          if (counts.isEmpty) _days.remove(key);
+          report = {
+            'schemaVersion': 1,
+            'id': _receipt(),
+            'day': key.split(':')[1],
+            'counters': batch,
+            if (channel == 'setup' && _sharingByDefault)
+              'sharing': 'default'
+            else if (channel == 'setup')
+              'consent': true
+            else
+              'revision': _revision,
+            if (channel == 'ui' && context != null) 'context': context,
+          };
+          _pending[channel] = report;
         }
-        if (counts.isEmpty) _days.remove(key);
-        report = {
-          'schemaVersion': 1,
-          'id': _receipt(),
-          'day': key.split(':')[1],
-          'counters': batch,
-          if (channel == 'setup' && _sharingByDefault)
-            'sharing': 'default'
-          else if (channel == 'setup')
-            'consent': true
-          else
-            'revision': _revision,
-          if (channel == 'ui' && context != null) 'context': context,
-        };
-        _pending[channel] = report;
-      }
-      if (_now()
-              .toUtc()
-              .difference(DateTime.parse(report['day'] as String))
-              .inDays >
-          1) {
-        _pending.remove(channel);
-        continue;
-      }
-      try {
-        final result = await (channel == 'setup' ? sendSetup : _sendAccount!)(
-          report,
-        );
-        if (_disposed ||
-            (channel == 'setup'
-                ? epoch != _guestEpoch
-                : epoch != _accountEpoch)) {
+        if (_now()
+                .toUtc()
+                .difference(DateTime.parse(report['day'] as String))
+                .inDays >
+            1) {
+          _pending.remove(channel);
           continue;
         }
-        if (result['accepted'] == true || result['reason'] == 'EXPIRED') {
-          _pending.remove(channel);
+        sent++;
+        try {
+          final result = await (channel == 'setup' ? sendSetup : _sendAccount!)(
+            report,
+          );
+          if (_disposed ||
+              (channel == 'setup'
+                  ? epoch != _guestEpoch
+                  : epoch != _accountEpoch)) {
+            break;
+          }
+          if (result['accepted'] == true || result['reason'] == 'EXPIRED') {
+            _pending.remove(channel);
+          }
+          if (result['reason'] == 'CHOICE_CHANGED') {
+            // Unknown again: read them right after this batch, with the backoff of a sign-in's
+            // read if that fails ([_schedule]).
+            _enabled = null;
+            _settingsAnswered = false;
+            _clear('ui');
+            _clear('setup');
+            if (automatic) unawaited(_flushing?.whenComplete(flush));
+          }
+          if (result['accepted'] != true) break;
+        } catch (_) {
+          /* Same receipt in a later batch. No logs, aggressive retry, or product failure. */
+          break;
         }
-        if (result['reason'] == 'CHOICE_CHANGED') {
-          _enabled = null;
-          _clear('ui');
-          _clear('setup');
-        }
-      } catch (_) {
-        /* Same receipt on the next timer. No logs, aggressive retry, or product failure. */
       }
     }
   }
 
+  /// The app went into a pocket: no timer runs there and no early batch starts. The batch's due
+  /// time is kept for [resume]; an explicit [flush] still runs.
+  void pause() {
+    _paused = true;
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  /// Back from a pocket: the batch at the time it was due, at once if that passed there. Counts
+  /// made in the pocket started no early batch ([_count]): one they would have starts now, at once
+  /// or at the end of [earlyBatchSpacing].
+  void resume() {
+    if (!_paused) return;
+    _paused = false;
+    final due = _due;
+    if (_disposed || due == null) return;
+    final left = due.difference(_now());
+    if (left <= Duration.zero) {
+      _batchDue();
+      return;
+    }
+    _due = null;
+    _arm(left, early: _dueEarly);
+    if (const ['setup', 'ui'].any(_earlyWaiting)) _early();
+  }
+
+  /// [channel] has what starts an early batch ([_count]): more than [reportCounterLimit] counters
+  /// waiting or one at [earlyFlushCount], and no report a send kept.
+  bool _earlyWaiting(String channel) =>
+      _pending[channel] == null &&
+      (_full(channel) || _counterCount(channel) > reportCounterLimit);
+
   @override
   void dispose() {
     _disposed = true;
-    _timer?.cancel();
+    _disarm();
     _days.clear();
     _pending.clear();
     _setup.clear();

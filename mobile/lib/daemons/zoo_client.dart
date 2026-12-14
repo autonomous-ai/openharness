@@ -10,10 +10,11 @@
 /// it rides each machine's socket, as `desk_changed` does — so [noticeRevision]
 /// fetches only for a revision the phone has not seen.
 ///
-/// ⚠️ **No poll.** The desk polls in the foreground because a tab made on a
-/// computer has to show up while the phone sits on one screen. Nothing in the
-/// zoo is that urgent: an egg or a level-up can wait for the next push, the
-/// next time the app comes to the front, or the sheet opening.
+/// ⚠️ **No poll.** The desk keeps a 15-minute safety net in the foreground for
+/// a `desk_changed` push it missed, because a tab made on a computer has to show
+/// up while the phone sits on one screen. Nothing in the zoo is that urgent: an
+/// egg or a level-up can wait for the next push, the next time the app comes to
+/// the front, or the sheet opening.
 ///
 /// The server decides everything that is drawn or earned. The phone's own
 /// writes are a pair switch, a name given at the hatch, a habit it saw, the

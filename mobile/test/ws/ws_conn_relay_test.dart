@@ -304,6 +304,23 @@ void main() {
   });
 
   group('frames from the machine', () {
+    test('a sealed frame moves both heard times; a relay frame of its own moves neither', () async {
+      final (conn, link) = await connected();
+      final heard = conn.lastHeardFromMachineAt;
+      final heardOverRelay = conn.lastHeardOverRelayAt;
+      link.send({
+        'type': 'node_status',
+        'payload': {'online': true},
+      });
+      expect(await eventually(() => events.isNotEmpty), isTrue);
+      expect(conn.lastHeardFromMachineAt, heard);
+      expect(conn.lastHeardOverRelayAt, heardOverRelay);
+      link.send(link.machine!.target('agent_synced', {'id': 'a'}));
+      expect(await eventually(() => events.length >= 2), isTrue);
+      expect(conn.lastHeardOverRelayAt, isNotNull);
+      expect(conn.lastHeardOverRelayAt, conn.lastHeardFromMachineAt);
+    });
+
     test('a sealed event opens once; a replay of it is dropped', () async {
       final (_, link) = await connected();
       final frame = link.machine!.target('agent_synced', {'id': 'a'});

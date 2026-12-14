@@ -35,23 +35,25 @@ class PhoneDesk {
     required this.write,
     required this.onChanged,
     this.onRefused,
-    this.pollInterval = const Duration(seconds: 15),
+    this.pollInterval = safetyNetInterval,
     this.writeMaxBytes = deskWriteMaxBytes,
     this.now = DateTime.now,
   });
 
-  /// How often a phone in the FOREGROUND re-reads the desk on its own.
+  /// How often a phone in the FOREGROUND re-reads the desk on its own: a
+  /// safety net for a `desk_changed` push missed.
   ///
-  /// ⚠️ **Not belt-and-braces on a phone: it is the main wire.** A
-  /// `desk_changed` push reaches this app only over a machine's relay socket —
-  /// the backend has no per-phone socket to send it on — so a backend that
-  /// predates that forwarding, or a moment with no machine connected, delivers
-  /// nothing at all, and the tabs would sit at whatever they were when the app
-  /// last launched. 15s is the beat the desktop reads the desk on.
+  /// The desk follows the pushes. One reaches this app only over a machine's
+  /// relay socket — the backend has no per-phone socket to send it on — so the
+  /// app also reads the desk when a machine connects and when it comes back
+  /// from a pocket ([resume]), the two moments a push may have gone to nobody.
   ///
-  /// Stopped while the app is in the background ([pause]) and armed again by
-  /// the [refresh] a resume makes.
+  /// Stopped while the app is in a pocket ([pause]) and armed again by
+  /// [resume].
   final Duration pollInterval;
+
+  /// [pollInterval]'s default.
+  static const safetyNetInterval = Duration(minutes: 15);
 
   /// `GET /api/desk` — the document, or null where the backend has no desk to
   /// give (see `ApiClient.desk`).
@@ -95,6 +97,9 @@ class PhoneDesk {
   final DeskSyncState _state = DeskSyncState();
   Timer? _retry;
   Timer? _poll;
+
+  /// In a pocket ([pause]): reads still land, but nothing arms [_poll].
+  bool _paused = false;
   Future<void>? _joining;
   bool _disposed = false;
 
@@ -164,11 +169,10 @@ class PhoneDesk {
     }
   }
 
-  /// Read the desk again — a `desk_changed` push, or the app coming back to the
-  /// foreground after however long in somebody's pocket.
+  /// Read the desk again — a `desk_changed` push, or a machine's connect.
   ///
-  /// A resume comes through here, so this is also where the poll is armed again
-  /// after [pause].
+  /// In front of somebody this also arms the safety net; in a pocket it reads
+  /// and arms nothing, and [resume] arms it.
   Future<void> refresh() {
     if (!_state.enabled) {
       ensure();
@@ -178,16 +182,28 @@ class PhoneDesk {
     return _read(first: false);
   }
 
-  /// The app is no longer in front of anybody: stop reading the desk until it
-  /// is. iOS suspends the process anyway; Android does not always, and a phone
-  /// in a pocket has no tabs to show.
+  /// The app is no longer in front of anybody: no safety net until [resume].
+  /// iOS suspends the process anyway; Android does not always, and a phone in a
+  /// pocket has no tabs to show. A push that still arrives reads the desk.
   void pause() {
+    _paused = true;
+    _stopPolling();
+  }
+
+  /// Back from a pocket: every `desk_changed` sent meanwhile reached a socket
+  /// nobody was listening on, so the desk is read now and the net armed again.
+  Future<void> resume() {
+    _paused = false;
+    return refresh();
+  }
+
+  void _stopPolling() {
     _poll?.cancel();
     _poll = null;
   }
 
   void _startPolling() {
-    if (_poll != null || _disposed || !_state.enabled) return;
+    if (_poll != null || _disposed || _paused || !_state.enabled) return;
     _poll = Timer.periodic(pollInterval, (_) {
       // Nothing while a write of this phone's own is in the air: its answer is
       // the document, and a read underneath it would only race that.
@@ -603,7 +619,8 @@ class PhoneDesk {
     _generation++;
     _retry?.cancel();
     _retry = null;
-    pause();
+    // Not [pause]: a sign-out is not a pocket, and the next sign-in arms the net.
+    _stopPolling();
     _joining = null;
     _activeTabId = null;
     _newTabForNextAgent = false;
@@ -614,6 +631,6 @@ class PhoneDesk {
     _disposed = true;
     _retry?.cancel();
     _retry = null;
-    pause();
+    _stopPolling();
   }
 }

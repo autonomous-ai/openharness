@@ -8,17 +8,6 @@ below the circle and square fade to a faint line and the figure carries the icon
 Unlike the rounds before it this revision carries no clip path: its own rounded
 tile is the first element and nothing is drawn outside it.
 
-The macOS menu bar uses the team's updated September 30 portrait symbols from
-`team-symbols-2026-09-30/Symbol Harness_Lightmode.svg` and
-`team-symbols-2026-09-30/Symbol Harness_Darkmode.svg`, drawn at 17pt in a 28 × 22pt
-footprint. The light variant has an outlined tile and the dark variant has a
-filled tile; both preserve the supplied vector paths and transparent cutouts.
-Their shipping copies live in
-`desktop/macos/Runner/Assets.xcassets/HarnessStatusIcon.imageset/` as light and
-dark appearance variants. AppKit tints the template for the menu bar and
-composes the unread badge at runtime, overlapping the lower-right corner.
-The badge is absent at zero, and its footprint stays stable as the count changes.
-
 Four app icon proposals reuse the Departure Mono `hn`, with green, graphite,
 and light backgrounds. [Review them in Dock mockups](hn-dock-options/dock-options.png);
 the proposed icon is under the Harness label and the current app icon is at the

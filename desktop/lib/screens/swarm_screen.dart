@@ -29,7 +29,6 @@ import '../core/permission_modes.dart';
 import '../core/project_folder.dart';
 import '../core/launch_setup.dart';
 import '../core/test_run.dart';
-import '../core/windows_status_tray.dart';
 import '../logging/debug_surface.dart';
 import '../models/api_connections_controller.dart' show agentOnApiModel;
 import '../models/models_panel.dart';
@@ -63,7 +62,6 @@ import '../state/account_phones.dart';
 import '../state/app_state.dart';
 import '../state/harness_share_status.dart';
 import '../state/notification_inbox.dart';
-import '../state/status_menu.dart';
 import '../widgets/in_window_menu_bar.dart'
     show
         InWindowMenuBar,
@@ -201,7 +199,6 @@ class SwarmScreen extends StatefulWidget {
     this.daemonsPreview,
     this.experimentalFeatures,
     this.chrome,
-    this.statusTray,
     this.appMenuButton,
   });
   final AppNotifier notifier;
@@ -235,9 +232,6 @@ class SwarmScreen extends StatefulWidget {
   /// a widget test cannot make \`RuntimePlatform.isWindows\` true.
   final bool? appMenuButton;
 
-  /// The Windows tray (`harness/status_menu`): the macOS status menu's rows,
-  /// fed from the same payload. A test passes its own; null off Windows.
-  final WindowsStatusTray? statusTray;
   @override
   State<SwarmScreen> createState() => _SwarmScreenState();
 }
@@ -285,19 +279,13 @@ class _SwarmScreenState extends State<SwarmScreen> {
   late final bool _native =
       widget.nativeTabs ?? (RuntimePlatform.isMacOS && !kUnderTest);
 
-  /// The Windows tray. A test passes its own.
-  late final WindowsStatusTray? _statusTray =
-      widget.statusTray ??
-      (RuntimePlatform.isWindows && !kUnderTest ? windowsStatusTray : null);
-
   /// A menu bar is listening: AppKit's on macOS, the in-window bar on Linux
-  /// and Windows, the Windows tray. Not the same as [_native], which is
+  /// and Windows. Not the same as [_native], which is
   /// whether AppKit also draws the tab strip and the title-bar buttons. On
   /// Linux and Windows Flutter still draws those, so the strip stays and only
   /// the menu state and actions cross the bus.
   late final bool _menuHost =
       _native ||
-      _statusTray != null ||
       ((RuntimePlatform.isLinux || RuntimePlatform.isWindows) && !kUnderTest);
 
   /// On Linux the in-window menu bar is the title bar, and search,
@@ -881,9 +869,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
     if (_menuHost) {
       _menuBus.setHandler(_onNative);
-      // A row chosen in the tray follows the existing status-menu receipt path.
-      _statusTray?.onSelected = (receipt) =>
-          _onNative(MethodCall('openStatusHarness', receipt));
       app.addListener(_syncNative);
       app.agentMessages.addListener(_syncNative);
       app.sharedTabs.addListener(_syncNative);
@@ -1071,10 +1056,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
       app.shareStatus.removeListener(_syncNative);
       _menuBus.setHandler(null);
       unawaited(_menuBus.send('update', {'tabs': [], 'enabled': false}));
-    }
-    if (_statusTray case final tray?) {
-      tray.onSelected = null;
-      unawaited(tray.clear());
     }
     if (widget.projectStore == null) _projects.dispose();
     // Dismissing notifies app listeners. Detach our views and catalogs first so
@@ -2212,18 +2193,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
           },
       ],
       'attention': _attention,
-      if (_native)
-        'statusMenuEntries': statusMenuEntries(
-          app,
-          colorForActivity: activityInk,
-        ),
-      if (_native)
-        'statusMenuWorkingEntries': statusMenuWorkingEntries(
-          app,
-          colorForActivity: activityInk,
-        ),
-      // The fallback bell and the macOS menu use the same unread ledger.
-      'unread': _unread,
       'sessionsOpen': _harnessesVisible,
       'machinesOpen': _machinesVisible,
       'machineNotices': _toolbarNotices.machineCount,
@@ -2310,18 +2279,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
       // the active tab: only those it offers.
       'tabShareActions': sharedTabMenu(app, app.activeSwarmId).actions,
     };
-    if (_statusTray case final tray?) {
-      unawaited(
-        tray.update(
-          entries: statusMenuEntries(app, colorForActivity: activityInk),
-          workingEntries: statusMenuWorkingEntries(
-            app,
-            colorForActivity: activityInk,
-          ),
-          workspaceAvailable: true,
-        ),
-      );
-    }
     final encoded = jsonEncode(payload);
     if (encoded == _nativeState) return;
     _nativeState = encoded;
@@ -2455,11 +2412,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
       action = MethodCall(method, args['arguments']);
     }
     if (mounted && !_nativeReports.contains(action.method)) {
-      // A dropdown's titlebar button closes it again. Asked to `open` (the
-      // menu bar's "View all … notifications"), an open one just stays.
+      // A dropdown's titlebar button, or its menu row, closes it again.
       if (_titlebarDropdown?.$1 == action.method) {
-        final wanted = action.arguments is Map ? action.arguments as Map : {};
-        if (wanted['open'] != true) _closeTitlebarDropdown(action.method);
+        _closeTitlebarDropdown(action.method);
         return;
       }
       if (!_nativeKeys.contains(action.method)) dismissTransientMenus();
@@ -2835,12 +2790,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
         unawaited(_notifications());
       case 'notificationInbox':
         unawaited(_showNotificationInbox());
-      case 'openStatusHarness':
-        await _openStatusHarness(args);
-      case 'clearStatusNotifications':
-        if (args['receipts'] case final List receipts) {
-          clearStatusMenuNotifications(app, receipts);
-        }
       case 'settings':
         await _settings();
       case 'addPhone':
@@ -2868,7 +2817,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
           'commands',
           'notifications',
           'notificationInbox',
-          'openStatusHarness',
           'addAgent',
           'newAgent',
           'newTerminal',
@@ -6934,65 +6882,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _toggleSessions(filter: SessionFilter.needsInput);
   }
 
-  Future<void> _openStatusHarness(Map receipt) async {
-    if (!statusMenuReceiptIsCurrent(app, receipt)) return;
-    final machineId = receipt['machineId'] as String;
-    final agentId = receipt['agentId'] as String;
-    final working = receipt['unread'] == false;
-    final candidates = working
-        ? statusMenuWorkingEntries(app)
-        : statusMenuEntries(app);
-    final row = candidates
-        .where(
-          (row) => row['machineId'] == machineId && row['agentId'] == agentId,
-        )
-        .firstOrNull;
-    if (row == null || row['unavailable'] != null) return;
-    if (working && row['sessionId'] != receipt['sessionId']) return;
-    // Keep the tab shown in the menu even if the active tab changed while it
-    // was open. If that view moved or closed, resolve the session's new home.
-    final destination =
-        SwarmLocationCatalog()
-            .read(app, const [])
-            .where(
-              (item) =>
-                  item.swarmId == receipt['tabId'] &&
-                  item.machineId == machineId &&
-                  item.agentId == agentId,
-            )
-            .firstOrNull ??
-        swarmDestinations(app)
-            .where(
-              (item) => item.machineId == machineId && item.agentId == agentId,
-            )
-            .firstOrNull;
-    if (destination == null || _newHarness?.requestDismiss() == false) return;
-    _closeNewHarness(restoreFocus: false);
-    _closeSearch(restoreFocus: false);
-    _preparePaneFocus();
-    try {
-      final opened = await activateSwarmDestination(
-        app,
-        destination,
-        destinationSwarmId: app.activeSwarmId,
-      );
-      if (!mounted) return;
-      if (opened &&
-          receipt['unread'] == true &&
-          statusMenuReceiptIsCurrent(app, receipt)) {
-        app.readAgentNotification(
-          machineId,
-          agentId,
-          readToken: receipt['readToken'] as String?,
-        );
-      }
-    } on SwarmResumeFailure catch (failure) {
-      if (mounted) _showResumeFailure(failure, target: app.activeSwarmId);
-    } finally {
-      if (mounted) await revealWindow();
-    }
-  }
-
   /// The bell's inbox, a titlebar dropdown.
   Future<void> _showNotificationInbox() async {
     if (_closeTitlebarDropdown('notificationInbox')) return;
@@ -8947,10 +8836,11 @@ class _SwarmScreenState extends State<SwarmScreen> {
                   const Spacer(),
                   if (!_titleBarActions) ...[
                     // Windows' title row ends with search and the account against
-                    // the window's own buttons, and no bell: the sidebar's Activity
-                    // row is the way to notifications there, and a second way in
-                    // the caption was one icon too many (owner, 2026-11-03). Every
-                    // other host keeps the strip's own order, search first.
+                    // the window's own buttons, and no bell: the ☰ menu's View →
+                    // Notifications… is the way to notifications there (#5341),
+                    // and a way in the caption was one icon too many (owner,
+                    // 2026-11-03). Every other host keeps the strip's own order,
+                    // search first.
                     if (!_windowsCaption) ...[
                       _searchButton(theme),
                       _notificationsButton(theme),

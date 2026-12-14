@@ -153,7 +153,7 @@ final class SwarmTitlebarUpdateTests: XCTestCase {
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     window.contentView = NSView()
     let messenger = Messenger()
-    let titlebar = SwarmTitlebar(window: window, messenger: messenger, installStatusItem: false)
+    let titlebar = SwarmTitlebar(window: window, messenger: messenger)
     messenger.call("configure", [:])
     messenger.call("update", state)
     guard let strip = window.titlebarAccessoryViewControllers.first?.view else {
@@ -245,26 +245,5 @@ final class SwarmTitlebarUpdateTests: XCTestCase {
     XCTAssertEqual(resting, pressed, accuracy: 0.02)
     XCTAssertEqual(HarnessControlSymbols.closeInk, 1)
     withExtendedLifetime(row.titlebar) {}
-  }
-}
-
-/// The menu bar's Harness menu.
-final class HarnessStatusMenuTests: XCTestCase {
-  // "View all N notifications…" opens the inbox; only a titlebar button toggles it, so the row asks
-  // for `open`: an inbox already open stays.
-  func testViewAllOpensTheInbox() {
-    var sent: [(String, Any?)] = []
-    let status = HarnessStatusMenu(installStatusItem: false, showWindow: {}, emit: { sent.append(($0, $1)) })
-    let entries: [[String: Any]] = (0..<6).map {
-      ["machineId": "m", "agentId": "a\($0)", "sessionId": "s\($0)", "readToken": "r\($0)",
-       "unread": true, "title": "Harness \($0)"]
-    }
-    status.update(["enabled": true, "statusMenuEntries": entries])
-    status.menuNeedsUpdate(status.menu)
-    guard let viewAll = status.menu.items.first(where: { $0.title.hasPrefix("View all") }),
-          let action = viewAll.action else { return XCTFail("no View all row") }
-    NSApp.sendAction(action, to: viewAll.target, from: viewAll)
-    XCTAssertEqual(sent.last?.0, "notificationInbox")
-    XCTAssertEqual((sent.last?.1 as? [String: Any])?["open"] as? Bool, true)
   }
 }

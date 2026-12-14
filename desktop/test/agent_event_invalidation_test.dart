@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
-import 'package:harness/state/status_menu.dart';
 
+import 'activity_evidence_test.dart' show workingSessions;
 import 'swarm_state_test.dart' show createApp;
 
 const _snapshot = <String, dynamic>{
@@ -37,16 +37,16 @@ void main() {
           });
 
       await activity('turn_heartbeat', 'conversation');
-      expect(statusMenuWorkingEntries(app).single['agentId'], 'a0');
+      expect(workingSessions(app).single.agent.id, 'a0');
       await _sync(app, {..._snapshot, 'sessionId': 'replacement'});
-      expect(statusMenuWorkingEntries(app), isEmpty);
+      expect(workingSessions(app), isEmpty);
       await activity('turn_heartbeat', 'conversation');
       await activity('turn_started', 'conversation');
-      expect(statusMenuWorkingEntries(app), isEmpty);
+      expect(workingSessions(app), isEmpty);
 
       await activity('turn_started', 'replacement');
       await activity('turn_ended', 'conversation');
-      expect(statusMenuWorkingEntries(app).single['sessionId'], 'replacement');
+      expect(workingSessions(app).single.agent.sessionId, 'replacement');
       await _sync(app, {
         ..._snapshot,
         'sessionId': 'replacement',
@@ -55,7 +55,7 @@ void main() {
       expect(app.agentIsProcessing('m', 'a0'), isFalse);
       await activity('turn_heartbeat', 'replacement');
       expect(app.agentIsProcessing('m', 'a0'), isFalse);
-      expect(statusMenuWorkingEntries(app), isEmpty);
+      expect(workingSessions(app), isEmpty);
     },
   );
 
@@ -70,9 +70,9 @@ void main() {
         'type': 'turn_heartbeat',
         'payload': {'agentId': 'a0', 'sessionId': 'conversation'},
       });
-      expect(statusMenuWorkingEntries(app), hasLength(1));
+      expect(workingSessions(app), hasLength(1));
       await tester.pump(const Duration(seconds: 13));
-      expect(statusMenuWorkingEntries(app), isEmpty);
+      expect(workingSessions(app), isEmpty);
       expect(app.stateOf('m')!.agents.first.terminalAvailable, isTrue);
     },
   );

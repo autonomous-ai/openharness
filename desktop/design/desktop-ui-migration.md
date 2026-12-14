@@ -125,46 +125,6 @@ stable daemon geometry, hover, focus and existing actions. These are isolated
 production-view renders; the installed app and physical VoiceOver were not
 exercised for this refinement.
 
-## Notification overview refinement — 2026-10-01
-
-The earlier overview repeated a status caption and tab/machine context under
-nearly every title. It now pairs the harness name directly with the message,
-uses the existing tab/pane activity marks and colors, and keeps full context
-in tooltips and accessibility. The first section is Ready, which includes both
-completed replies and questions awaiting input. Working always shows all of its
-28-point rows, without a disclosure arrow or overflow submenu; the section
-disappears when empty. Clear is a quiet icon with a 32-point target.
-The menu keeps native actions, keyboard navigation and receipt validation.
-Status hues adapt to the menu's light or dark appearance independently of the
-terminal theme, so a bright yellow question mark remains legible on a light
-translucent menu. Monochrome status preferences remain monochrome.
-[Apple notification research](macos-design-research.md#notification-menu-refinement--2026-10-01)
-informed the hierarchy, not a claim of system Notification Center equivalence.
-
-Native captures use synthetic sessions and the production AppKit views:
-[light](images/notification-overview-light.png),
-[dark](images/notification-overview-dark.png), and
-[all seven working sessions](images/notification-overview-all-working.png).
-The six-session sample is 360×465 points, down from 360×597. The all-working
-sample is 360×423. Empty is 360×184; long
-names preserve the 360-point menu width. These are view renders on neutral
-surfaces; they do not simulate window-server blur. The fixture also covers
-long/truncated, highlighted and offline rows. Reproduce with
-`tool/check_swarm_titlebar.sh <flutter-sdk> --status-menu-preview`.
-
-Validation for this refinement: 39 targeted Flutter tests and 48 native menu
-checks; changed-file static analysis and the icon audit pass. Menu and tab bridge
-payloads match for glyph, label and source color. Tests cover receipt-bound
-previews, stale clicks, snapshot clearing, tab moves, existing-pane navigation,
-all working rows, shortcut hints, sign-out, menu contrast and the animation
-lifecycle. Activity from stopped or replaced conversations is rejected, and a
-working row expires when its heartbeats stop. This does not suppress a machine
-that continues to send heartbeats for its current conversation; that upstream
-case still requires investigation. The native glyph drawing is shared without
-changing tab geometry. Physical pointer/keyboard tracking
-and VoiceOver in the user's running app remain manual review items; these
-fixtures are not that evidence.
-
 ## AI review panel
 
 The user requested independent AI perspectives. These are design and engineering

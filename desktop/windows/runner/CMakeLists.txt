@@ -13,7 +13,6 @@ add_executable(${BINARY_NAME} WIN32
   "fonts.cpp"
   "main.cpp"
   "single_instance.cpp"
-  "tray.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
@@ -40,7 +39,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 # The single instance reads the user's SID (advapi32); the shell gives the
-# AUMID, the tray and CF_HDROP (shell32). Both are in MSVC's default set and
+# AUMID and CF_HDROP (shell32). Both are in MSVC's default set and
 # are named so the runner says what it uses.
 target_link_libraries(${BINARY_NAME} PRIVATE "advapi32.lib" "shell32.lib")
 # Toasts (notifications.cpp) through C++/WinRT. Its headers ship with the

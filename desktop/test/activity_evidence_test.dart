@@ -2,9 +2,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/agent_activity.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/harness_activity.dart';
-import 'package:harness/state/status_menu.dart';
+import 'package:harness/state/harness_sessions.dart';
 
 import 'swarm_state_test.dart' show createApp;
+
+/// The harnesses working now, as the tabs read them: a processing session
+/// whose live activity reads working.
+List<HarnessSession> workingSessions(AppNotifier app) => [
+  for (final session in harnessSessions(app))
+    if (session.working &&
+        harnessActivity(app, session.machineId, session.agent.id) ==
+            HarnessActivity.working)
+      session,
+];
 
 const row = {
   'id': 'a0',
@@ -57,17 +67,17 @@ void main() {
     app.rememberOpenedHarness('m', 'a0');
     final working = evidence('working', 1);
     await sync(app, working);
-    expect(statusMenuWorkingEntries(app), hasLength(1));
+    expect(workingSessions(app), hasLength(1));
     await tester.pump(const Duration(milliseconds: 600));
     await frame(app, 'turn_heartbeat', activity: working);
     await sync(app, working);
     await tester.pump(const Duration(milliseconds: 401));
-    expect(statusMenuWorkingEntries(app), isEmpty);
+    expect(workingSessions(app), isEmpty);
     expect(harnessActivity(app, 'm', 'a0'), HarnessActivity.unknown);
     expect(app.stateOf('m')!.agents.first.terminalAvailable, isTrue);
     expect(app.agentUnread.kindFor('m', 'a0'), isNull);
     await frame(app, 'agent_activity', activity: evidence('working', 2));
-    expect(statusMenuWorkingEntries(app), hasLength(1));
+    expect(workingSessions(app), hasLength(1));
     await tester.pump(const Duration(seconds: 2));
   });
   testWidgets(

@@ -144,6 +144,15 @@ void main() {
     },
   );
 
+  // Written by builds with a Windows tray (#5341), which no build reads now.
+  test('loading the config drops the tray\'s notice', () async {
+    final storage = HarnessFileStore(directory: dataDirectory);
+    await storage.write('app_tray_notice_shown', 'on');
+    await ConfigStore(storage: storage).load();
+    final reopened = HarnessFileStore(directory: dataDirectory);
+    expect(await reopened.read('app_tray_notice_shown'), isNull);
+  });
+
   test('auth and config share one persistent document', () async {
     final storage = HarnessFileStore(directory: dataDirectory);
     final auth = AuthSession(storage: storage);

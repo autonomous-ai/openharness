@@ -180,7 +180,33 @@ describe('PaneDelivery', () => {
     expect(r.timers.size).toBe(0)
   })
 
-  it.each(['queue_full', 'no_core'])('rejected for another reason (%s) is not sent', async (reason) => {
+  // A screen in its pane that Enter would answer holds the words (lib/messageHolds.ts), as Claude Code's menu after a
+  // turn that ended on a usage limit does (#5324): the dial says what waits and where it is answered, never a "Try
+  // again" that cannot succeed until it is.
+  it.each<[string, string]>([
+    ['question_open', 'Not sent. Answer on the computer.'],
+    ['permission_open', 'Not sent. Allow on the computer.'],
+    ...['menu_open', 'rewind_picker_open', 'transcript_open', 'search_open', 'trust_open', 'update_prompt_open',
+      'model_prompt_open', 'sign_in_open', 'popup_open', 'prompt_hidden']
+      .map((hold): [string, string] => [hold, 'Not sent. Finish on the computer.']),
+  ])('rejected for a screen open in its pane (%s) says what waits there', async (reason, message) => {
+    const r = rig()
+    const answer = r.pane.send('h', 'yes', 'docs')
+    r.tell(r.id(1), 'rejected', reason)
+    expect(await answered(answer)).toStrictEqual({ ok: false, message })
+    expect(r.logs).toStrictEqual(['[device] pane words · refused'])
+  })
+
+  // Typed, its Enter withheld: a screen opened between the two (lib/messageHolds.ts `messageWithheldText`), and the words
+  // wait in the agent's prompt box, which a press again cannot pass: the core types into no box with words in it (#5324).
+  it('rejected with its Enter withheld says the words wait in its prompt', async () => {
+    const r = rig()
+    const answer = r.pane.send('h', 'yes', 'docs')
+    r.tell(r.id(1), 'rejected', 'enter_withheld')
+    expect(await answered(answer)).toStrictEqual({ ok: false, message: 'Not sent. Words wait in its prompt.' })
+  })
+
+  it.each(['queue_full', 'no_core', 'screen_unreadable'])('rejected for another reason (%s) is not sent', async (reason) => {
     const r = rig()
     const answer = r.pane.send('h', 'yes', 'docs')
     r.tell(r.id(1), 'rejected', reason)

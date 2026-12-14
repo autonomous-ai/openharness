@@ -135,9 +135,8 @@ void main() {
     write: backend.write,
     onChanged: () => changes++,
     onRefused: () => refusedNotices++,
-    // Fifteen seconds is the shipped beat; a test that waited one out would be
-    // fifteen seconds long.
-    pollInterval: poll ?? const Duration(seconds: 15),
+    // The shipped net: a test that reads on the clock runs it in fake time.
+    pollInterval: poll ?? PhoneDesk.safetyNetInterval,
     writeMaxBytes: writeMaxBytes,
     now: now,
   );
@@ -632,6 +631,111 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 40));
     expect(backend.reads, reads);
     expect(desk.tabs, hasLength(3));
+  });
+
+  group('the safety net', () {
+    /// To [time] since the test began.
+    void at(FakeAsync async, Duration time) =>
+        async.elapse(time - async.elapsed);
+
+    Duration minutes(int m, [int s = 0]) => Duration(minutes: m, seconds: s);
+
+    test("the desk's own read is a 15-minute safety net", () {
+      fakeAsync((async) {
+        expect(PhoneDesk.safetyNetInterval, const Duration(minutes: 15));
+        final backend = _Backend(tabs: [_tab('t1', 'Desktop', [])]);
+        // The constructor's own default, not the fixture's.
+        final desk = PhoneDesk(
+          read: backend.read,
+          write: backend.write,
+          onChanged: () {},
+        );
+        desk.ensure();
+        async.flushMicrotasks();
+        expect(backend.reads, 1);
+
+        at(async, minutes(14, 59));
+        expect(backend.reads, 1);
+        at(async, minutes(15));
+        expect(backend.reads, 2);
+        at(async, minutes(30));
+        expect(backend.reads, 3);
+        desk.dispose();
+      });
+    });
+
+    test("a desk_changed reads a newer revision at once, between the safety "
+        "net's reads", () {
+      fakeAsync((async) {
+        final backend = _Backend(tabs: [_tab('t1', 'Desktop', [])]);
+        final desk = deskOver(backend);
+        desk.ensure();
+        async.flushMicrotasks();
+
+        at(async, minutes(1));
+        expect(backend.reads, 1);
+        backend.edit([
+          {'op': 'tab.create', 'id': 't2', 'name': 'Docker', 'index': 1},
+        ]);
+        desk.noticeRevision(backend._revision);
+        async.flushMicrotasks();
+        expect(backend.reads, 2);
+        expect(desk.tabs, hasLength(2));
+
+        // Another machine's socket carrying the same frame: nothing to fetch.
+        desk.noticeRevision(backend._revision);
+        async.flushMicrotasks();
+        expect(backend.reads, 2);
+        desk.dispose();
+      });
+    });
+
+    test('in a pocket a push reads the desk but arms nothing; the return '
+        'reads and arms the net', () {
+      fakeAsync((async) {
+        final backend = _Backend(tabs: [_tab('t1', 'Desktop', [])]);
+        final desk = deskOver(backend);
+        desk.ensure();
+        async.flushMicrotasks();
+        expect(backend.reads, 1);
+
+        desk.pause();
+        backend.edit([
+          {'op': 'tab.create', 'id': 't2', 'name': 'Docker', 'index': 1},
+        ]);
+        desk.noticeRevision(backend._revision);
+        async.flushMicrotasks();
+        expect(backend.reads, 2);
+
+        at(async, const Duration(hours: 1));
+        expect(backend.reads, 2);
+
+        unawaited(desk.resume());
+        async.flushMicrotasks();
+        expect(backend.reads, 3);
+        async.elapse(const Duration(minutes: 15));
+        expect(backend.reads, 4);
+        desk.dispose();
+      });
+    });
+
+    test('a sign-in after a sign-out arms the net again', () {
+      fakeAsync((async) {
+        final backend = _Backend(tabs: [_tab('t1', 'Desktop', [])]);
+        final desk = deskOver(backend);
+        desk.ensure();
+        async.flushMicrotasks();
+
+        desk.reset();
+        desk.ensure();
+        async.flushMicrotasks();
+        expect(backend.reads, 2);
+
+        async.elapse(const Duration(minutes: 15));
+        expect(backend.reads, 3);
+        desk.dispose();
+      });
+    });
   });
 
   test('a tab picked by hand is remembered', () async {
