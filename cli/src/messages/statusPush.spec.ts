@@ -105,6 +105,30 @@ describe('StatusPush', () => {
       .toEqual([['mA', ['first']], ['mB', [undefined]], ['mA', ['second']]])
   })
 
+  it('keeps what no way is known for yet for the next flush, a newer status of a recipient over it, with no timer of its own', async () => {
+    send.mockImplementationOnce(async () => 'later' as PushResult)
+    push.changed('mA', status('m1', 'queued'))
+    push.changed('mA', status('m2', 'queued'))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send).toHaveBeenCalledTimes(1)
+    // Not tried every second while no way is known: the directory may stay unread for good.
+    expect(vi.getTimerCount()).toBe(0)
+    push.changed('mA', status('m1', 'delivered'))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send.mock.calls[1]).toEqual(['mA', [expect.objectContaining({ messageId: 'm1', state: 'delivered' }), expect.objectContaining({ messageId: 'm2', state: 'queued' })]])
+  })
+
+  it('flushSoon() sends what was kept at the next flush, and arms nothing when nothing waits', async () => {
+    push.flushSoon()
+    expect(vi.getTimerCount()).toBe(0)
+    send.mockImplementationOnce(async () => 'later' as PushResult)
+    push.changed('mA', status('m1'))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    push.flushSoon()
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send.mock.calls).toEqual([['mA', [expect.objectContaining({ messageId: 'm1' })]], ['mA', [expect.objectContaining({ messageId: 'm1' })]]])
+  })
+
   it('stop() sends nothing after', async () => {
     push.changed('mA', status('m1'))
     push.stop()

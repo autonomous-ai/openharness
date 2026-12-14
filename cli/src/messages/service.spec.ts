@@ -1079,6 +1079,31 @@ describe('from the owner\'s other machines', () => {
     expect(told()).toBe(11)
   })
 
+  it('pushes what ended as it started once it knows the way, its directory read after the push\'s batch', async () => {
+    vi.useFakeTimers()
+    // m2's message for api, taken here by an earlier run of this service.
+    await setup().ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
+    const pushes: Array<Record<string, unknown>> = []
+    const t = setup({ rpc: async (_target, payload) => {
+      if (payload.action === 'status_changed') { pushes.push(payload); return { ok: true } }
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
+      return { statuses: [] }
+    } })
+    // The tabs' first read waits until the test says: the push's batch ends before it.
+    let readNow!: () => void
+    const readable = new Promise<void>((done) => { readNow = done })
+    const reads = t.backend.getMockImplementation()!
+    t.backend.mockImplementation(async (...args) => { await readable; return reads(...args) })
+    // 7 days on, the mailbox ends the delivery as it starts.
+    t.tick(LIMITS.expiry)
+    t.service.start()
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(pushes).toEqual([])
+    readNow()
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(pushes).toEqual([{ action: 'status_changed', statuses: [expect.objectContaining({ messageId: 'm00000aa', machineId: 'm1', agentId: 'api', state: 'failed', code: 'EXPIRED' })] }])
+  })
+
   it('says it pushes in its deliver and status answers', async () => {
     const t = setup()
     expect(await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP))
