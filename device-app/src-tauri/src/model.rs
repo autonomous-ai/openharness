@@ -2,8 +2,7 @@
 
 use crate::logs::reason;
 use crate::types::{
-    AppState, AppUpdate, CliState, Daemon, DialStatus, LogsExport, MenuAction, MenuItem, NotifyMode, Screen, ScreenMode,
-    VoiceLang,
+    AppState, AppUpdate, CliState, Daemon, DialStatus, LogsExport, MenuAction, MenuItem, NotifyMode, Screen, VoiceLang,
 };
 
 /// The row the app's own update shows; the firmware's reads `Updating device…` and the daemon's `Updating Harness`.
@@ -69,16 +68,6 @@ pub fn menu(state: &AppState) -> Vec<MenuItem> {
                 MenuItem::Check(MenuAction::NotifyFull, "All".into(), mode == NotifyMode::Full),
                 MenuItem::Check(MenuAction::NotifyYou, "Needs you".into(), mode == NotifyMode::You),
             ],
-        ));
-    }
-    // A Pro's alone; none checked when it holds a value outside the two: a click on one sets it.
-    if let Some(held) = settable(state).and_then(|dial| dial.screen) {
-        items.push(MenuItem::Submenu(
-            "Screen".into(),
-            ScreenMode::ALL
-                .into_iter()
-                .map(|mode| MenuItem::Check(MenuAction::Screen(mode), mode.name().into(), held == Some(mode)))
-                .collect(),
         ));
     }
     // None checked when the dial holds a code outside the seven: a click on one sets it.
@@ -153,8 +142,7 @@ pub fn menu_log(items: &[MenuItem]) -> String {
     labels.join(" | ")
 }
 
-/// An attached dial on a running Harness, not updating: when Sound, Notifications, Screen and Voice language can be
-/// changed.
+/// An attached dial on a running Harness, not updating: when Sound, Notifications and Voice language can be changed.
 fn settable(state: &AppState) -> Option<&DialStatus> {
     if state.cli != CliState::Found || state.daemon != Daemon::Up {
         return None;
@@ -167,7 +155,7 @@ mod tests {
     use super::*;
     use crate::types::{
         AppState, AppUpdate, CliState, Daemon, DialStatus, ExportFailure, LogsExport, MenuAction, MenuItem, NotifyMode,
-        Saved, Screen, ScreenMode, VoiceLang,
+        Saved, Screen, VoiceLang,
     };
     use MenuItem::{Action, Check, Separator, Submenu, Text};
 
@@ -182,7 +170,6 @@ mod tests {
             muted: None,
             notify: None,
             voice_lang: None,
-            screen: None,
         }
     }
 
@@ -206,22 +193,6 @@ mod tests {
                 .into_iter()
                 .map(|lang| Check(MenuAction::Voice(lang), lang.name().into(), held == Some(lang)))
                 .collect(),
-        )
-    }
-
-    /// A Pro: every setting, its screen `mode`.
-    fn pro(mode: Option<ScreenMode>) -> DialStatus {
-        DialStatus { screen: Some(mode), ..voicing(Some(Some(VoiceLang::En))) }
-    }
-
-    /// The submenu with `held` alone checked, or none.
-    fn screens(held: Option<ScreenMode>) -> MenuItem {
-        Submenu(
-            "Screen".into(),
-            vec![
-                Check(MenuAction::Screen(ScreenMode::Pets), "Pets".into(), held == Some(ScreenMode::Pets)),
-                Check(MenuAction::Screen(ScreenMode::Inbox), "Inbox".into(), held == Some(ScreenMode::Inbox)),
-            ],
         )
     }
 
@@ -271,22 +242,16 @@ mod tests {
                 act(MenuAction::Quit, "Quit"),
             ]
         );
-        assert_eq!(
-            menu_log(&menu(&AppState { dial: Some(pro(Some(ScreenMode::Pets))), ..state() })),
-            "Device ready | Signed in | Sound ✓ | Notifications: All | Screen: Pets | Voice language: English | \
-             Open Harness | Export logs | About | Quit"
-        );
     }
 
-    /// Every CliState × Daemon × dial (none, attached, with Sound and Notifications, with Voice language too, a Pro
-    /// with Screen too) × signed_in.
+    /// Every CliState × Daemon × dial (none, attached, with Sound and Notifications, with Voice language too) ×
+    /// signed_in.
     fn states() -> Vec<AppState> {
         let dials = [
             None,
             Some(dial(true, Some("0.0.95"))),
             Some(notifying(NotifyMode::Full)),
             Some(voicing(Some(Some(VoiceLang::Ja)))),
-            Some(pro(Some(ScreenMode::Inbox))),
         ];
         let mut states = Vec::new();
         for cli in [CliState::Found, CliState::Installing, CliState::InstallFailed, CliState::Removed] {
@@ -552,65 +517,18 @@ mod tests {
     }
 
     #[test]
-    fn the_screen_submenu() {
-        let with = |mode| menu(&AppState { dial: Some(pro(mode)), ..state() });
+    fn an_old_clis_screen_shows_no_screen_menu() {
+        // An old CLI's watch line still names a Pro's screen: it is a status, and the menu has no Screen.
+        let line = r#"{"attached":true,"fw":"0.1.2","muted":false,"notify":"full","voiceLang":"en","screen":"inbox"}"#;
+        let status = serde_json::from_str::<DialStatus>(line);
+        assert!(status.is_ok(), "{status:?}");
+        let items = menu(&AppState { dial: status.ok(), ..state() });
+        assert!(!items.iter().any(|item| matches!(item, Submenu(label, _) if label == "Screen")), "{items:?}");
         assert_eq!(
-            with(Some(ScreenMode::Inbox)),
-            vec![
-                text("Device ready"),
-                text("Signed in"),
-                Check(MenuAction::SoundOff, "Sound".into(), true),
-                notifications(true, false),
-                screens(Some(ScreenMode::Inbox)),
-                voices(Some(VoiceLang::En)),
-                Separator,
-                act(MenuAction::OpenHarness, "Open Harness"),
-                act(MenuAction::ExportLogs, "Export logs"),
-                act(MenuAction::About, "About"),
-                act(MenuAction::Quit, "Quit"),
-            ]
+            menu_log(&items),
+            "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: English | Open Harness | \
+             Export logs | About | Quit"
         );
-        assert_eq!(with(Some(ScreenMode::Pets))[4], screens(Some(ScreenMode::Pets)));
-        // A value outside the two: both, none checked, and a click sets one.
-        assert_eq!(with(None)[4], screens(None));
-        let alone = DialStatus { muted: None, notify: None, voice_lang: None, ..pro(Some(ScreenMode::Pets)) };
-        let alone = menu(&AppState { dial: Some(alone), ..state() });
-        assert_eq!(alone[2..4], [screens(Some(ScreenMode::Pets)), Separator]);
-    }
-
-    #[test]
-    fn the_screen_submenu_shows_for_a_max() {
-        // A Max that reports `screen` (#5320), read as the watch reads it: the same submenu as a Pro's.
-        let line = r#"{"attached":true,"fw":"0.1.2","board":"max","muted":false,"screen":"inbox"}"#;
-        let max: DialStatus = serde_json::from_str(line).unwrap();
-        assert_eq!(max.board.as_deref(), Some("max"));
-        let items = menu(&AppState { dial: Some(max), ..state() });
-        assert!(items.contains(&screens(Some(ScreenMode::Inbox))), "{items:?}");
-    }
-
-    #[test]
-    fn the_screen_submenu_is_absent_when_there_is_nothing_to_change() {
-        let pets = || Some(pro(Some(ScreenMode::Pets)));
-        let mut absent = vec![
-            AppState { dial: None, ..state() },
-            // No `screen` key: a round dial, an older CLI, Pro or Max.
-            AppState { dial: Some(voicing(Some(Some(VoiceLang::En)))), ..state() },
-            AppState { dial: Some(DialStatus { attached: false, ..pro(Some(ScreenMode::Pets)) }), ..state() },
-            AppState {
-                dial: Some(DialStatus { updating: Some("0.0.96".into()), ..pro(Some(ScreenMode::Pets)) }),
-                ..state()
-            },
-        ];
-        for daemon in [Daemon::Starting, Daemon::Stopped, Daemon::Updating] {
-            absent.push(AppState { daemon, dial: pets(), ..state() });
-        }
-        for cli in [CliState::Removed, CliState::Installing, CliState::InstallFailed] {
-            absent.push(AppState { cli, dial: pets(), ..state() });
-        }
-        for state in absent {
-            let screen = |item: &MenuItem| matches!(item, Submenu(label, _) if label == "Screen");
-            assert!(!menu(&state).iter().any(screen), "{state:?}");
-        }
     }
 
     #[test]
@@ -709,18 +627,6 @@ mod tests {
             voiced(Some(None)),
             "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language | Open Harness | Export logs | \
              About | Quit"
-        );
-        let shown = |mode| menu_log(&menu(&AppState { dial: Some(pro(mode)), ..state() }));
-        assert_eq!(
-            shown(Some(ScreenMode::Inbox)),
-            "Device ready | Signed in | Sound ✓ | Notifications: All | Screen: Inbox | Voice language: English | \
-             Open Harness | Export logs | About | Quit"
-        );
-        // Shown with none checked: its label alone.
-        assert_eq!(
-            shown(None),
-            "Device ready | Signed in | Sound ✓ | Notifications: All | Screen | Voice language: English | \
-             Open Harness | Export logs | About | Quit"
         );
     }
 
