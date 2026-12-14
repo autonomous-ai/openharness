@@ -19,7 +19,8 @@ String subscriptionSearchId(Map<String, Object?> row) =>
 /// machine is read when its turn ends, when it connects and when a usage view opens, so a figure is
 /// in hand before anyone looks; [safetyNet] catches usage spent outside Harness. A machine is asked
 /// at most once per [machineCap]: a trigger inside it arms one trailing read at its end, so a busy
-/// day's last turn is still read. A late answer is asked again after [lateFollowUp], and a failed
+/// day's last turn is still read, and a trigger's read of Codex's cached answer one [codexCached]
+/// settle read. A late answer is asked again after [lateFollowUp], and a failed
 /// one at [failureRetries]. A figure stays on screen for up to [maxAge]; after that it is too old
 /// to trust and the row says "Usage unavailable".
 class ModelsMenuController extends ChangeNotifier {
@@ -38,8 +39,15 @@ class ModelsMenuController extends ChangeNotifier {
     seen?.addListener(_seenChanged);
   }
 
-  /// At most one read of a machine starts within this.
+  /// At most one read of a machine starts within this. A minute keeps a busy hour to 60 reads a
+  /// machine while a turn's spend still shows within a minute of its end.
   static const machineCap = Duration(minutes: 1);
+
+  /// How long the daemon answers Codex from its last read (`CODEX_FRESH_MS`,
+  /// cli/src/services/usage.ts). A trigger's read that starts within this of the machine's previous
+  /// read may get that read's Codex figure, so one settle read goes this long after the previous
+  /// one, when the cache has gone: a burst's last turn shows in minutes, not at the [safetyNet].
+  static const codexCached = Duration(minutes: 3);
 
   /// Every machine is read this often once [start] ran: usage spent outside Harness pushes nothing,
   /// and this comes before [maxAge] blanks the figure.
@@ -64,15 +72,15 @@ class ModelsMenuController extends ChangeNotifier {
   /// return.
   final ValueListenable<bool>? _seen;
 
-  /// Each owed machine, and whether its owed read is a follow-up (every read it stands for was).
-  final Map<String, bool> _owed = {};
+  /// Each owed machine, and what its owed read stands for.
+  final Map<String, _Ask> _owed = {};
 
   void _seenChanged() {
     if (_seen?.value != true || _owed.isEmpty) return;
     final owed = {..._owed};
     _owed.clear();
-    for (final MapEntry(key: id, value: followUp) in owed.entries) {
-      unawaited(_ask(id, followUp: followUp));
+    for (final MapEntry(key: id, value: ask) in owed.entries) {
+      unawaited(_ask(id, ask));
     }
   }
 
@@ -125,8 +133,8 @@ class ModelsMenuController extends ChangeNotifier {
   /// this. Callers keep this out of tests: the net is a periodic timer.
   void start() {
     if (_disposed || _net != null) return;
-    _net = Timer.periodic(safetyNet, (_) => _askEvery());
-    _askEvery();
+    _net = Timer.periodic(safetyNet, (_) => _askEvery(_plain));
+    _askEvery(_plain);
   }
 
   /// A usage view opened: this computer's sources (at most once a minute) and every machine, each
@@ -135,7 +143,7 @@ class ModelsMenuController extends ChangeNotifier {
     if (_disposed) return Future.value();
     // Re-evaluate expired windows even if another request is already running.
     _changed();
-    final machines = _askEvery();
+    final machines = _askEvery(_trigger);
     final local = _refreshLocal();
     // Announce the read itself, so an expired row says "Checking usage…" while it runs rather than
     // "Usage unavailable" for a figure that is on its way.
@@ -145,12 +153,12 @@ class ModelsMenuController extends ChangeNotifier {
 
   /// [machineId] connected: its figure may have moved while it was away.
   void machineConnected(String machineId) {
-    if (_net != null) unawaited(_ask(machineId));
+    if (_net != null) unawaited(_ask(machineId, _trigger));
   }
 
   /// A turn ended on [machineId]: it spent some of its allowance.
   void turnEnded(String machineId) {
-    if (_net != null) unawaited(_ask(machineId));
+    if (_net != null) unawaited(_ask(machineId, _trigger));
   }
 
   /// [machineId] went offline or was removed: its row goes, its waiting reads with it, and a read
@@ -164,7 +172,7 @@ class ModelsMenuController extends ChangeNotifier {
       pace
         ..timer = null
         ..due = null
-        ..queued = false
+        ..queued = null
         ..failures = 0
         ..gone += 1;
     }
@@ -172,69 +180,58 @@ class ModelsMenuController extends ChangeNotifier {
     _usage.forgetMachine(machineId);
   }
 
-  List<Future<void>> _askEvery() => [
-    for (final id in [...?_machinesNow?.call()]) _ask(id),
+  List<Future<void>> _askEvery(_Ask ask) => [
+    for (final id in [...?_machinesNow?.call()]) _ask(id, ask),
   ];
 
   /// Reads [id] now, or at the end of its cap, or once the read under way lands. Completes when the
   /// read under way lands.
-  Future<void> _ask(String id, {bool followUp = false}) {
+  Future<void> _ask(String id, _Ask ask) {
     if (_disposed ||
         _readMachine == null ||
         !(_machinesNow?.call().contains(id) ?? false)) {
       return Future.value();
     }
     if (_seen?.value == false) {
-      _owed[id] = (_owed[id] ?? true) && followUp;
+      _owed[id] = _merged(_owed[id], ask);
       return Future.value();
     }
     final pace = _machines.putIfAbsent(id, _MachinePace.new);
     if (pace.reading case final reading?) {
       // Asked again when it lands, through the cap: a timer here would only find it still running.
-      pace
-        ..queuedFollowUp = (!pace.queued || pace.queuedFollowUp) && followUp
-        ..queued = true;
+      pace.queued = _merged(pace.queued, ask);
       return reading;
     }
     final opens = pace.lastStart?.add(machineCap);
     if (opens == null || !_now().isBefore(opens)) {
-      return _read(id, pace, followUp: followUp);
+      return _read(id, pace, ask);
     }
-    _arm(id, pace, opens, followUp: followUp);
+    _arm(id, pace, opens, ask);
     return Future.value();
   }
 
-  /// One waiting read per machine: the earliest asked wins, and it is a follow-up only when every
-  /// read it stands for was one.
-  void _arm(
-    String id,
-    _MachinePace pace,
-    DateTime at, {
-    required bool followUp,
-  }) {
+  /// One waiting read per machine: the earliest asked wins, and it stands for every read asked.
+  void _arm(String id, _MachinePace pace, DateTime at, _Ask ask) {
     final waiting = pace.due;
-    if (waiting != null && !at.isBefore(waiting)) {
-      pace.dueFollowUp = pace.dueFollowUp && followUp;
-      return;
-    }
+    pace.dueAsk = _merged(waiting == null ? null : pace.dueAsk, ask);
+    if (waiting != null && !at.isBefore(waiting)) return;
     pace.timer?.cancel();
-    pace.dueFollowUp = followUp && (waiting == null || pace.dueFollowUp);
     pace.due = at;
     pace.timer = Timer(at.difference(_now()), () {
-      final followUp = pace.dueFollowUp;
       pace
         ..timer = null
         ..due = null;
-      unawaited(_ask(id, followUp: followUp));
+      unawaited(_ask(id, pace.dueAsk));
     });
   }
 
-  Future<void> _read(String id, _MachinePace pace, {required bool followUp}) {
+  Future<void> _read(String id, _MachinePace pace, _Ask ask) {
     pace.timer?.cancel();
+    final previous = pace.lastStart, started = _now();
     pace
       ..timer = null
       ..due = null
-      ..lastStart = _now();
+      ..lastStart = started;
     final account = _account, gone = pace.gone;
     final reading = pace.reading = () async {
       MachineUsageRead read;
@@ -250,11 +247,21 @@ class ModelsMenuController extends ChangeNotifier {
       // A machine forgotten while it was on its way: its answer is dropped, a read asked since goes.
       if (gone == pace.gone) {
         _usage.applyMachine(id, read);
-        _landed(id, pace, read.outcome, followUp: followUp);
+        _landed(id, pace, read.outcome, ask);
+        // Codex's figure may be the daemon's cached one from the previous read.
+        if (ask.trigger &&
+            read.outcome == MachineUsageOutcome.answered &&
+            _hasCodexFigure(read) &&
+            previous != null &&
+            started.difference(previous) < codexCached) {
+          final cacheGone = previous.add(codexCached);
+          final opens = started.add(machineCap);
+          _arm(id, pace, cacheGone.isAfter(opens) ? cacheGone : opens, _plain);
+        }
       }
-      if (pace.queued) {
-        pace.queued = false;
-        unawaited(_ask(id, followUp: pace.queuedFollowUp));
+      if (pace.queued case final queued?) {
+        pace.queued = null;
+        unawaited(_ask(id, queued));
       }
       _changed();
     }();
@@ -265,9 +272,9 @@ class ModelsMenuController extends ChangeNotifier {
   void _landed(
     String id,
     _MachinePace pace,
-    MachineUsageOutcome outcome, {
-    required bool followUp,
-  }) {
+    MachineUsageOutcome outcome,
+    _Ask ask,
+  ) {
     switch (outcome) {
       case MachineUsageOutcome.answered:
       case MachineUsageOutcome.empty:
@@ -277,13 +284,13 @@ class ModelsMenuController extends ChangeNotifier {
         pace.failures = 0;
         // A follow-up that is late again waits for a trigger or the net: a machine whose Codex
         // never answers must not be asked every two minutes.
-        if (!followUp) {
-          _arm(id, pace, _now().add(lateFollowUp), followUp: true);
+        if (!ask.followUp) {
+          _arm(id, pace, _now().add(lateFollowUp), _followUp);
         }
       case MachineUsageOutcome.failed:
         final tried = pace.failures++;
         if (tried < failureRetries.length) {
-          _arm(id, pace, _now().add(failureRetries[tried]), followUp: false);
+          _arm(id, pace, _now().add(failureRetries[tried]), _plain);
         }
     }
   }
@@ -445,16 +452,14 @@ class _MachinePace {
   /// The read under way, if any.
   Future<void>? reading;
 
-  /// The one waiting read (trailing, follow-up or retry), when it goes, and whether it is a
-  /// follow-up, whose own late answer arms none.
+  /// The one waiting read (trailing, follow-up, retry or settle), when it goes, and what it stands
+  /// for.
   Timer? timer;
   DateTime? due;
-  bool dueFollowUp = false;
+  _Ask dueAsk = _plain;
 
-  /// A read was asked for while one was under way, and is asked again when it lands; a follow-up
-  /// only when every ask it stands for was one.
-  bool queued = false;
-  bool queuedFollowUp = false;
+  /// What was asked while a read was under way, asked again when it lands; null for nothing.
+  _Ask? queued;
 
   /// Failed reads in a row.
   int failures = 0;
@@ -463,3 +468,26 @@ class _MachinePace {
   /// last went lands nowhere.
   int gone = 0;
 }
+
+/// What a read stands for: a follow-up when every ask it stands for was one, whose own late answer
+/// arms none; a trigger when any was (a turn, a connect, a usage view), whose quick answer may need
+/// a [ModelsMenuController.codexCached] settle read.
+typedef _Ask = ({bool followUp, bool trigger});
+
+const _Ask _plain = (followUp: false, trigger: false);
+const _Ask _followUp = (followUp: true, trigger: false);
+const _Ask _trigger = (followUp: false, trigger: true);
+
+_Ask _merged(_Ask? held, _Ask ask) => held == null
+    ? ask
+    : (
+        followUp: held.followUp && ask.followUp,
+        trigger: held.trigger || ask.trigger,
+      );
+
+bool _hasCodexFigure(MachineUsageRead read) =>
+    read.usage?.readings.any(
+      (reading) =>
+          reading.provider == UsageProvider.codex && reading.hasFigures,
+    ) ??
+    false;
