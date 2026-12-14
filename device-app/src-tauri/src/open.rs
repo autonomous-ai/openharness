@@ -1,11 +1,13 @@
 //! Opening things: a page, a file in its folder. Windows and Linux have no single `open` program.
 
 use crate::types::Log;
+#[cfg(not(windows))]
 use std::env::consts::OS;
 use std::io;
 use std::path::Path;
 #[cfg(any(windows, test))]
 use std::path::PathBuf;
+#[cfg(not(windows))]
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
@@ -96,6 +98,7 @@ impl Opener for SystemOpener {
 
 /// Starts `command` and does not wait for it. With `log`, an exit that is not 0 is a log line without the arguments:
 /// a sign-in URL carries its state in its query.
+#[cfg(not(windows))]
 pub(crate) fn start(command: &mut Command, log: Option<&Arc<dyn Log>>) -> io::Result<()> {
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // Its own process group: a signal to the app's (a Ctrl-C where it was started from a shell) never reaches what it

@@ -1674,7 +1674,7 @@ mod tests {
     }
 
     #[test]
-    fn open_and_quit() {
+    fn quit_stops_the_watch() {
         let mut app = found();
         assert_eq!(app.handle(Event::Menu(MenuAction::Quit)), [Effect::StopWatch, Effect::Quit]);
     }
