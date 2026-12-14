@@ -47,8 +47,9 @@ export interface UsageDeps {
 // The login shell's variables over the daemon's, as every pane launches (lib/engineHomes.ts launchEnvironment). Read
 // here and not taken from that cache: this service may run in harnessd's edge process, where nothing else warms it.
 const DEPS: UsageDeps = { codex: readCodexRateLimits, now: Date.now, env: async () => ({ ...process.env, ...await warmLoginShellEnvironment() }) }
-/** How long one Codex read stands for its home: Desktop asks every 5 minutes while in sight, the account picker when it
- *  opens, and the phone's Usage page each minute. */
+/** How long one Codex read stands for its home. Desktop reads a machine after a turn ends there, when it connects or a
+ *  usage menu opens, again about 2 minutes after a late or busy reply, and every 45 minutes as a safety net; the
+ *  account picker reads when it opens, and the phone's Usage page each minute. */
 const CODEX_FRESH_MS = 3 * 60_000
 /** How long a late answer stands from when it came: past Desktop's next ask, or it would never be shown there. */
 const CODEX_LATE_MS = 6 * 60_000
