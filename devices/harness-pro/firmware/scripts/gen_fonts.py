@@ -75,8 +75,6 @@ MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # 
              ('mx_sb_30', 'Inter-SemiBold.ttf', 30, '', CONSOLE_EXTRA),       # chips (the spinner word is the daemon's)
              # counts, details, Reply's quoted line (its ↳)
              ('mx_rg_30', 'Inter-Regular.ttf', 30, '', CONSOLE_EXTRA + A3 + [0x21b3]),
-             ('mx_bd_50', 'Inter-Bold.ttf', 50, 'H', CONSOLE_EXTRA),          # the 120 px Harness tile
-             ('mx_bd_44', 'Inter-Bold.ttf', 44, 'H', CONSOLE_EXTRA),          # the 104 px Harness tile (app column)
              ('mx_sb_64', 'Inter-SemiBold.ttf', 64, '', CONSOLE_EXTRA),       # spinner words (the daemon's)
              ('mx_rg_36', 'Inter-Regular.ttf', 36, '', CONSOLE_EXTRA + A3),   # activity, recap, question
              ('mx_sb_112', 'Inter-SemiBold.ttf', 112, '0123456789:dhm+ ', CONSOLE_EXTRA),  # the working clock
@@ -89,8 +87,7 @@ MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # 
              # the toast's chip; the Inbox mode's list labels and its Needs you tab
              ('mx_sb_26', 'Inter-SemiBold.ttf', 26, '', CONSOLE_EXTRA),
              ('mx_rg_24', 'Inter-Regular.ttf', 24, '', CONSOLE_EXTRA),        # the Inbox mode's lists' second lines
-             ('mx_bd_28', 'Inter-Bold.ttf', 28, '0123456789', CONSOLE_EXTRA),             # the bell's count
-             ('mx_bd_30', 'Inter-Bold.ttf', 30, 'H', CONSOLE_EXTRA)]          # the 72 px Harness tile (the agent page's Back)
+             ('mx_bd_28', 'Inter-Bold.ttf', 28, '0123456789', CONSOLE_EXTRA)]             # the bell's count
 # The Harness Eye's faces: the big line; "Sent to …" and "Too dark"; the second line and the Verdict; the asker line,
 # the small line and the pill. Baked from --font, so the Eye's text is the Pro's.
 EYE_FACES = [('ey_30', 30), ('ey_24', 24), ('ey_17', 17), ('ey_14', 14)]
