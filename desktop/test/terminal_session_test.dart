@@ -1766,6 +1766,118 @@ void main() {
     });
   });
 
+  // A watcher is `opening` from its `terminal_ready` until its first screen,
+  // and stays a watcher while it resyncs. A take there raised the claim and
+  // sent nothing: Start with files waited out its timeout, and the claim rode
+  // the next open nobody asked for (#5358). The phone always sends it.
+  group('a take on a watcher (#5358)', () {
+    const desktop = {'kind': 'desktop', 'name': 'Mac mini'};
+
+    List<Map<String, dynamic>> opens() => [
+      for (final frame in sent)
+        if (frame.type == 'terminal_open') frame.payload,
+    ];
+
+    /// Answered as a watcher of [desktop], before its first screen.
+    Future<void> watcher() async {
+      session.takeover = false;
+      await session.open(initialCols: 100, initialRows: 30);
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+    }
+
+    test('is sent before its first screen', () async {
+      await watcher();
+      expect(session.status, TerminalSessionStatus.opening);
+      expect(session.watching, isTrue);
+
+      await session.reopen(force: true);
+
+      expect(opens(), hasLength(2));
+      expect(opens().last['takeover'], isTrue);
+    });
+
+    test('is sent while it resyncs', () async {
+      await watcher();
+      await session.handleBinary(
+        output(0, utf8.encode('screen'), keyframe: true, cols: 100, rows: 30),
+      );
+      await session.handleBinary(output(2, utf8.encode('gap')));
+      expect(session.status, TerminalSessionStatus.resyncing);
+      expect(session.watching, isTrue);
+
+      await session.reopen(force: true);
+
+      expect(opens(), hasLength(2));
+      expect(opens().last['takeover'], isTrue);
+    });
+
+    test('a reopen that sends nothing claims nothing', () async {
+      await ready();
+      await session.handleBinary(
+        output(0, utf8.encode('screen'), keyframe: true, cols: 100, rows: 30),
+      );
+      expect(session.status, TerminalSessionStatus.controlling);
+      expect(session.watching, isFalse);
+      expect(session.takeover, isFalse);
+
+      await session.reopen(force: true);
+      expect(opens(), hasLength(1));
+      expect(session.takeover, isFalse);
+
+      // The link drops and comes back; nobody pressed anything since.
+      session.transportLost();
+      await session.reopen();
+      expect(opens().last['takeover'], isFalse);
+    });
+
+    test("a Take control while an arrival's open is out leaves the arrival to "
+        'its answer', () async {
+      session.armArrival();
+      await session.open(initialCols: 100, initialRows: 30);
+      await session.reopen(force: true);
+      expect(opens(), hasLength(1));
+
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+
+      expect(opens(), hasLength(2));
+      expect(opens().last['takeover'], isTrue);
+    });
+
+    test("a Take control while an arrival's open is out leaves a guest the "
+        'terminal', () async {
+      session.armArrival();
+      await session.open(initialCols: 100, initialRows: 30);
+      await session.reopen(force: true);
+      expect(opens(), hasLength(1));
+
+      await readyAs({
+        'readOnly': true,
+        'heldBy': {'kind': 'guest', 'name': 'Dana'},
+      });
+
+      expect(opens(), hasLength(1));
+      expect(session.heldByGuest, isTrue);
+    });
+
+    test(
+      'a Take control while a polite open is out leaves its refusal refused',
+      () async {
+        session.takeover = false;
+        await session.open(initialCols: 100, initialRows: 30);
+        await session.reopen(force: true);
+        expect(opens(), hasLength(1));
+
+        await session.handleFrame('terminal_error', {
+          'requestId': opens().single['requestId'],
+          'code': 'CONTROL_LEASE_HELD',
+        });
+
+        expect(opens(), hasLength(1));
+        expect(session.status, TerminalSessionStatus.takenOver);
+      },
+    );
+  });
+
   test(
     'terminal_link_mode updates linkMode, ignoring a stale stream id',
     () async {

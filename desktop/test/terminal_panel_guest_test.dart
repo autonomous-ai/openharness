@@ -356,6 +356,38 @@ void main() {
     (tester) => guestTakesSharedPane(tester, () => click(tester)),
   );
 
+  // A watcher is `opening` from its `terminal_ready` until its first screen;
+  // the band is up all that time, and its button sends the take (#5358).
+  testWidgets('a guest\'s Take control on its pane before the first screen '
+      'takes it', (tester) async {
+    final guestSent = <({String type, Map<String, dynamic> payload})>[];
+    final guest = sessionFor(
+      'shared',
+      'agent',
+      onSend: (type, payload) => guestSent.add((type: type, payload: payload)),
+    )..streamId = 'stream-guest';
+    guest
+      ..watching = true
+      ..heldBy = const TerminalClientDescriptor(
+        kind: 'desktop',
+        name: 'MacBook Pro',
+      )
+      ..status = TerminalSessionStatus.opening;
+    List<Map<String, dynamic>> guestOpens() => [
+      for (final frame in guestSent)
+        if (frame.type == 'terminal_open') frame.payload,
+    ];
+
+    await pump(tester, target: guest, sharedGuest: true);
+    await tester.tap(takeControl);
+    await tester.pump();
+
+    expect(guestOpens(), hasLength(1));
+    expect(guestOpens().single['takeover'], isTrue);
+    await finish(tester);
+    guest.dispose();
+  });
+
   testWidgets('a Can view guest\'s click takes nothing', (tester) async {
     final viewSent = <String>[];
     final view = sessionFor(

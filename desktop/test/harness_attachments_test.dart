@@ -565,6 +565,55 @@ void main() {
       ]);
     });
 
+    // A watcher is `opening` from its `terminal_ready` until its first screen: the take sends its
+    // open then too, rather than spending itself on an open never sent (#5358).
+    testWidgets('takes a watcher before its first screen', (tester) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final opens = <Map<String, dynamic>>[];
+      final session = TerminalSession(
+        machineId: 'box',
+        agentId: 'a1',
+        agentName: 'Weather',
+        engineId: 'claude',
+        send: (type, payload) async {
+          if (type == 'terminal_open') opens.add(payload);
+          return true;
+        },
+        sendBinary: (_) async => true,
+      );
+      final pane = app.adoptSessionForTest(session);
+      session.takeover = false;
+      await session.open();
+      await session.handleFrame('terminal_ready', {
+        'requestId': opens.last['requestId'],
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': 's1',
+        'agentId': 'a1',
+        'readOnly': true,
+        'heldBy': const {'kind': 'desktop', 'name': 'MacBook Pro'},
+      });
+      expect(session.status, TerminalSessionStatus.opening);
+      expect(session.watching, isTrue);
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ),
+      );
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+
+      expect(opens, hasLength(2));
+      expect(opens.last['takeover'], isTrue);
+
+      // Nobody answers the take: closing the pane ends the wait.
+      await app.closePane(pane.id);
+      await tester.pump(kAttachedTaskOpenTimeout + const Duration(seconds: 1));
+    });
+
     testWidgets('takes the terminal without moving focus', (tester) async {
       final app = _app();
       addTearDown(app.dispose);
