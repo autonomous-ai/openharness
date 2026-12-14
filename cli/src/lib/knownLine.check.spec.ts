@@ -22,7 +22,7 @@ import type { PortFailure } from './sharedMachinesPort.js'
 /** One source file: its path relative to cli/src, `/`-separated, and its text. */
 interface Source { path: string; text: string }
 
-type Rule = 'table' | 'table-uninitialized' | 'table-assigned' | 'table-argument' | 'direct-known-line' | 'value-reference' | 'unlisted-subclass' | 'port-failure'
+type Rule = 'table' | 'table-uninitialized' | 'table-assigned' | 'table-argument' | 'direct-known-line' | 'value-reference' | 'known-line-class' | 'unlisted-subclass' | 'port-failure'
 
 /** A rule broken at `'<path>:<line>'`. */
 interface Finding { at: string; rule: Rule }
@@ -37,7 +37,8 @@ const WHY: Record<Rule, string> = {
   'table-argument': 'Pass a KnownLines table by its name (a const at a module\'s top, typed KnownLines), or to lineOf the function\'s own KnownLines parameter.',
   'direct-known-line': 'A line is always an area\'s: make it through a KnownLine subclass.',
   'value-reference': 'Use KnownLine, lineOf and a class #5378 has not folded only by name: new X(…), lineOf(…), extends X, instanceof X, an import or export, or a type. An alias, a cast, an argument or a property hides a line from this check.',
-  'unlisted-subclass': 'A subclass of a class #5378 has not folded: list it in NOT_FOLDED with its count.',
+  'known-line-class': 'Declare a known-line class by name at a module\'s top, so FOLDED can list it.',
+  'unlisted-subclass': 'A subclass of a class #5378 has not folded: declare it by name at a module\'s top and list it in NOT_FOLDED with its count.',
   'port-failure': 'PortFailure carries a status and a code, never words: its line is chosen by the code (services/sharedMachines.ts).',
 }
 
@@ -171,7 +172,7 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
 
   /** [origin] followed through the re-exports of the modules among [sources]. */
   const follow = (origin: Origin, seen = new Set<string>()): Origin => {
-    const key = `${origin.module}#${origin.name}`
+    const key = keyOf(origin)
     const file = files.get(origin.module)
     if (!file || seen.has(key)) return origin
     seen.add(key)
@@ -388,7 +389,7 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
   }
 
   // Pass 3: the known-line classes, each a class whose base is KnownLine or one found already, to a fixed point.
-  const knownKeys = new Set([`${KNOWN_LINE_MODULE}#KnownLine`])
+  const knownKeys = new Set([KNOWN_LINE])
   const knownClasses = new Set<ts.ClassLikeDeclaration>()
   const bases = classes.map(({ file, node }) => {
     const base = node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression
@@ -430,7 +431,7 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
   // arguments, which that base's own super turned into a table.
   const baseOf = new Map(bases.map(({ node, base }) => [node, base]))
   const extendsKnownLine = (node: ts.Node): boolean => {
-    for (let up = node.parent; up; up = up.parent) if (ts.isClassLike(up)) return baseOf.get(up) === `${KNOWN_LINE_MODULE}#KnownLine`
+    for (let up = node.parent; up; up = up.parent) if (ts.isClassLike(up)) return baseOf.get(up) === KNOWN_LINE
     return false
   }
   // [calls] holds each new KnownLine, each lineOf and each super.
@@ -438,12 +439,19 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
   for (const { file, node } of calls) {
     const isSuper = node.expression.kind === ts.SyntaxKind.SuperKeyword
     if (isSuper && !extendsKnownLine(node)) continue
+    // Counted, so a change to how the walk reads cannot quietly find nothing (the real tree's case).
     tableArguments++
     if (ts.isNewExpression(node)) findings.push({ at: lineAt(file, node), rule: 'direct-known-line' })
     if (!isTableArgument(file, node, !isSuper)) findings.push({ at: lineAt(file, node), rule: 'table-argument' })
   }
-  const knownLineClasses = [...knownClasses].map((node) => node.name?.text ?? '(anonymous)').sort()
-  return { findings, knownLineClasses, constructions, tables: tableSites.size, tableArguments }
+  // FOLDED lists a known-line class by its name, so one with none, or one inside a function, fails.
+  const knownLineClasses: string[] = []
+  for (const { file, node } of bases) {
+    if (!knownClasses.has(node)) continue
+    if (node.name && ts.isSourceFile(node.parent)) knownLineClasses.push(node.name.text)
+    else findings.push({ at: lineAt(file, node), rule: 'known-line-class' })
+  }
+  return { findings, knownLineClasses: knownLineClasses.sort(), constructions, tables: tableSites.size, tableArguments }
 }
 
 /**
@@ -501,10 +509,44 @@ function portFailureShape(path: string, text: string): Finding[] {
   return [{ at: `${path}:${line}`, rule: 'port-failure' }]
 }
 
+/** The names in [classes] whose prototype does not reach KnownLine. */
+function outsideKnownLine(classes: Readonly<Record<string, { prototype: unknown }>>): string[] {
+  return Object.entries(classes).filter(([, known]) => known !== KnownLine && !(known.prototype instanceof KnownLine)).map(([name]) => name)
+}
+
+/**
+ * The [sources] the walk must see, by their text alone: parsing the whole of cli/src was most of the real tree's time.
+ * Sound, as every chain the walk follows to what it checks names, in each file it passes through, one of: `KnownLine`
+ * (`KnownLines` too), `lineOf`, a class of [names] (FOLDED's and NOT_FOLDED's, which list every known-line class and
+ * every subclass of a class not folded yet: an unlisted one, found in a file naming its base, fails), `export *`, a
+ * name a kept file gives one of these in an import or export clause (`import { MessageError as ME }`, then
+ * `export { ME as Oops }`, then `import { Oops }`), or a kept module that exports a default (`import F from
+ * './model.js'`). The last two grow with the files kept, to a fixed point.
+ */
+function prefilter(sources: readonly Source[], names: readonly string[]): Source[] {
+  const words = new Set(['KnownLine', 'lineOf', ...names])
+  const modules = new Set<string>()
+  for (let size = -1; ;) {
+    const pattern = new RegExp([
+      'KnownLine', String.raw`export\s*\*`, String.raw`\b(?:${[...words].join('|')})\b`,
+      ...(modules.size ? [String.raw`\b(?:${[...modules].map((module) => module.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')).join('|')})\.js['"]`] : []),
+    ].join('|'))
+    const kept = sources.filter(({ text }) => pattern.test(text))
+    if (kept.length === size) return kept
+    size = kept.length
+    for (const { path, text } of kept) {
+      for (const [, clause] of text.matchAll(/\b(?:import|export)\b[^;{}]*\{([^}]*)\}/g))
+        for (const [, from, to] of (clause ?? '').matchAll(/\b(\w+)\s+as\s+(\w+)/g)) if (from && to && words.has(from)) words.add(to)
+      if (/\bexport\s+default\b|\bdefault\s*(?:\bas\b|[,}])/.test(text)) modules.add(posix.basename(path, '.ts'))
+    }
+  }
+}
+
 let walked: Walked | undefined
 /** The real tree's walk, made once for every case that reads it. */
 function realWalk(): Walked {
-  walked ??= walk(realTree(), Object.entries(NOT_FOLDED).map(([name, { module }]) => `${module}#${name}`))
+  walked ??= walk(prefilter(realTree(), [...Object.keys(FOLDED), ...Object.keys(NOT_FOLDED)]),
+    Object.entries(NOT_FOLDED).map(([name, { module }]) => `${module}#${name}`))
   return walked
 }
 
@@ -531,9 +573,28 @@ describe('the known-line check (#5378)', () => {
     expect(walk(sources, []).findings).toEqual([])
   })
 
-  it('the real tree passes the walk (#5378)', () => {
-    const { findings } = realWalk()
+  it('the real tree passes the walk, which finds its tables and their arguments (#5378)', () => {
+    const { findings, tables, tableArguments } = realWalk()
     expect(findings.map(({ at, rule }) => `${at}: ${WHY[rule]}`)).toEqual([])
+    // So a change to how it reads (a renamed lineOf, a moved knownLine.ts) cannot quietly find nothing.
+    expect(tables, 'the KnownLines tables the walk found').toBeGreaterThanOrEqual(11)
+    expect(tableArguments, 'the lineOf calls and KnownLine supers the walk checked').toBeGreaterThanOrEqual(14)
+  })
+
+  it('the text prefilter keeps every file a chain to a listed name passes through (#5378)', () => {
+    const sources: Source[] = [
+      { path: 'messages/model.ts', text: 'export class MessageError extends Error {}\nexport default MessageError' },
+      { path: 'messages/rpc.ts', text: "import { MessageError as ME } from './model.js'\nexport { ME }\nexport { ME as Oops }" },
+      { path: 'messages/a.ts', text: "import { ME } from './rpc.js'\nthrow new ME('A', 'one')" },
+      { path: 'messages/b.ts', text: "import { Oops } from './rpc.js'\nthrow new Oops('A', 'two')" },
+      { path: 'messages/c.ts', text: "import Model from './model.js'\nthrow new Model('A', 'three')" },
+      { path: 'messages/d.ts', text: "export { Oops as Twice } from './rpc.js'" },
+      { path: 'messages/e.ts', text: "import { Twice } from './d.js'\nthrow new Twice('A', 'four')" },
+      { path: 'area/lines.ts', text: "import type { KnownLines } from '../lib/knownLine.js'\nexport const T: KnownLines<'a'> = { a: 'A.' }" },
+      { path: 'area/star.ts', text: "export * from './lines.js'" },
+      { path: 'other/plain.ts', text: "import { join } from 'node:path'\nexport const at = join('a', 'b')\nswitch (at) { default: break }" },
+    ]
+    expect(prefilter(sources, ['MessageError']).map(({ path }) => path)).toEqual(sources.slice(0, -1).map(({ path }) => path))
   })
 })
 
@@ -662,8 +723,9 @@ describe('the known-line check: constructions and known-line classes (#5378)', (
   })
 
   it('every known-line class reaches KnownLine, and the walk finds none that FOLDED does not list (#5378)', () => {
-    for (const [name, known] of Object.entries(FOLDED)) expect(known === KnownLine || known.prototype instanceof KnownLine, name).toBe(true)
-    expect(realWalk().knownLineClasses).toEqual(Object.keys(FOLDED).filter((name) => name !== 'KnownLine').sort())
+    expect(outsideKnownLine(FOLDED), 'a class FOLDED lists does not reach KnownLine').toEqual([])
+    expect(outsideKnownLine({ KnownLine, DeviceLine, Plain: class Plain extends Error {} })).toEqual(['Plain'])
+    expect(realWalk().knownLineClasses, 'a new known-line class: add it to FOLDED').toEqual(Object.keys(FOLDED).filter((name) => name !== 'KnownLine').sort())
     // A subclass of a subclass is found too.
     const sources: Source[] = [
       { path: 'cable/deviceLine.ts', text: "import { KnownLine } from '../lib/knownLine.js'\nexport class DeviceLine extends KnownLine<'a'> {}" },
@@ -679,6 +741,14 @@ describe('the known-line check: constructions and known-line classes (#5378)', (
       { path: 'cable/tab.ts', text: "import { DeviceLine } from './deviceLine.js'\nexport class TabLine extends DeviceLine { constructor() { super('stt_http', 500) } }" },
     ]
     expect(walk(sources, []).findings).toEqual([])
+  })
+
+  it.each([
+    ['a class expression', "export const AreaLine = class extends KnownLine<'a'> { constructor() { super(T, 'a') } }"],
+    ['a class inside a function', "export function f() { class Inner extends KnownLine<'a'> { constructor() { super(T, 'a') } } return Inner }"],
+  ])('a known-line class is declared by name at a module\'s top, where FOLDED can list it: %s fails (#5378)', (_shape, line) => {
+    const walked = walk([LINES, { path: 'area/x.ts', text: KNOWN + line }], [])
+    expect(walked).toMatchObject({ findings: [{ at: 'area/x.ts:3', rule: 'known-line-class' }], knownLineClasses: [] })
   })
 })
 
