@@ -14,6 +14,8 @@ const control = vi.hoisted(() => ({
   frozen: new Map<string, import('node:fs').Stats | import('node:fs').BigIntStats | undefined>(),
   /** A listed path's every stat answers this file id, as NTFS gives one above 2^53 (#5007). */
   ids: new Map<string, bigint>(),
+  /** A listed path's every stat answers this size, so a store past the ceiling needs no such file (NTFS allocates one). */
+  sizes: new Map<string, bigint>(),
   result: undefined as undefined | import('../../lib/sqliteRead.js').SqliteReadResult,
   now: undefined as number | undefined,
   queries: [] as Array<{ path: string; options: import('../../lib/sqliteRead.js').SqliteReadOptions }>,
@@ -47,13 +49,13 @@ vi.mock('node:fs/promises', async original => {
       const path = String(args[0])
       const code = control.failures.get(`lstat:${path}`)
       if (code) throw Object.assign(new Error('controlled file inspection failure'), { code })
-      return withId(path, await fs.lstat(...args))
+      return withStat(path, await fs.lstat(...args))
     },
     stat: async (...args: Parameters<typeof fs.stat>) => {
       const path = String(args[0])
       const code = control.failures.get(`stat:${path}`)
       if (code) throw Object.assign(new Error('controlled inspection failure'), { code })
-      const answer = control.frozen.get(path) ?? withId(path, await fs.stat(...args))
+      const answer = control.frozen.get(path) ?? withStat(path, await fs.stat(...args))
       if (control.frozen.has(path)) control.frozen.set(path, answer)
       control.afterStat?.(path)
       return answer
@@ -71,7 +73,7 @@ vi.mock('node:fs', async original => {
     const path = String(args[0])
     const code = control.failures.get(`${name}:${path}`)
     if (code) throw Object.assign(new Error('controlled verification failure'), { code })
-    return control.frozen.get(path) ?? withId(path, fs[name](...args))
+    return control.frozen.get(path) ?? withStat(path, fs[name](...args))
   }
   return { ...fs, statSync: guarded('statSync'), lstatSync: guarded('lstatSync'), opendirSync: vi.fn(fs.opendirSync) }
 })
@@ -86,10 +88,13 @@ vi.mock('../../lib/sqliteRead.js', async original => {
   } }
 })
 
-/** [info], with the file id the test lists for [path]. */
-function withId<T extends import('node:fs').Stats | import('node:fs').BigIntStats | undefined>(path: string, info: T): T {
-  const ino = control.ids.get(path)
-  return ino === undefined || !info ? info : withIno(info, ino)
+/** [info], with the file id and size the test lists for [path]. */
+function withStat<T extends import('node:fs').Stats | import('node:fs').BigIntStats | undefined>(path: string, info: T): T {
+  if (!info) return info
+  const ino = control.ids.get(path), size = control.sizes.get(path)
+  const listed = ino === undefined ? info : withIno(info, ino)
+  return size === undefined ? listed
+    : Object.setPrototypeOf({ ...listed, size: typeof info.size === 'bigint' ? size : Number(size) }, Object.getPrototypeOf(info))
 }
 
 let root: string, home: string
@@ -142,7 +147,7 @@ afterEach(async () => {
   await fixtureRegistry?.flush({ exiting: true })
   ;(await import('../../lib/sqliteBuiltin.js')).closeSqliteHandles()
   control.failures.clear(); control.afterQuery = undefined; control.afterStat = undefined; control.frozen.clear()
-  control.ids.clear()
+  control.ids.clear(); control.sizes.clear()
   control.result = undefined; control.now = undefined; control.queries = []
   control.processes = []
   vi.clearAllMocks()
@@ -389,17 +394,40 @@ it('holds a failed final inspection even after a successful SQL query', async ()
   await held(find())
 })
 
-it.each(['main', 'wal', 'journal', 'aggregate'])('bounds %s database bytes before SQLite executes a query', async kind => {
+it('reads a pool past 64 MiB whose history is in another table', async () => {
+  const path = store(home)
+  update(path, `CREATE TABLE messages (body BLOB);
+    WITH RECURSIVE rows(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM rows WHERE n<65) INSERT INTO messages SELECT zeroblob(1048576) FROM rows`)
+  expect(await find()).toEqual({ sessionId: id, hermesHome: home })
+  expect(await read()).toHaveLength(1)
+})
+
+// Written out, not imported: a change to the ceiling fails here first (#5291).
+const POOL_LIMIT = 1024n * 1024n * 1024n
+
+it.each(['main', 'aggregate'])('bounds the pool\'s %s bytes before SQLite executes a query', async kind => {
+  const path = store(home)
+  if (kind === 'main') control.sizes.set(path, POOL_LIMIT + 1n)
+  else {
+    control.sizes.set(path, POOL_LIMIT / 2n)
+    control.sizes.set(store(join(home, 'profiles', 'second'), []), POOL_LIMIT / 2n + 1n)
+  }
+  await expect(find()).rejects.toThrow('the native store pool exceeds the 1024 MiB read limit')
+  expect(control.queries).toEqual([])
+})
+
+it.each(['wal', 'journal', 'aggregate'])('bounds %s journal bytes before SQLite executes a query', async kind => {
   const path = store(home)
   if (kind === 'aggregate') {
-    truncateSync(path, 33 * 1024 * 1024)
-    truncateSync(store(join(home, 'profiles', 'second'), []), 33 * 1024 * 1024)
+    for (const target of [path, store(join(home, 'profiles', 'second'), [])]) {
+      writeFileSync(`${target}-wal`, '')
+      truncateSync(`${target}-wal`, 33 * 1024 * 1024)
+    }
   } else {
-    const target = kind === 'main' ? path : `${path}-${kind}`
-    if (target !== path) writeFileSync(target, '')
-    truncateSync(target, 65 * 1024 * 1024)
+    writeFileSync(`${path}-${kind}`, '')
+    truncateSync(`${path}-${kind}`, 65 * 1024 * 1024)
   }
-  await expect(find()).rejects.toThrow('64 MiB read limit')
+  await expect(find()).rejects.toThrow('the native store journals exceed the 64 MiB read limit')
   expect(control.queries).toEqual([])
 })
 
