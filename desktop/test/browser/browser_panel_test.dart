@@ -1549,9 +1549,10 @@ void main() {
       ));
     });
 
-    test('a panel laid out at zero width or height asks as it is', () {
-      expect(browserWindowFor((0, 553), screen), (width: 0, height: 553));
-      expect(browserWindowFor((480, 0), screen), (width: 480, height: 0));
+    test('a panel laid out at zero width or height asks for nothing', () {
+      expect(browserWindowFor((0, 553), screen), isNull);
+      expect(browserWindowFor((480, 0), screen), isNull);
+      expect(browserWindowFor((1200, 0), screen), isNull);
     });
   });
 
