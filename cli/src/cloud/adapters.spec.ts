@@ -11,6 +11,9 @@ import { foAdapter, questionIn, readReply, wordsParam } from './fo.js'
 import { McpClient, replyTo } from './mcp.js'
 import { CloudError } from './types.js'
 
+/** Outside words, long and odd: none of them may reach a launch, an error or a log (#5352). */
+const OUTSIDE = 'PROVIDER-WORDS-5352 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/stt/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+
 const servers: Server[] = []
 afterEach(() => { for (const server of servers.splice(0)) { server.close(); server.closeAllConnections() } })
 
@@ -95,7 +98,6 @@ describe('the bridge', () => {
   })
 
   it('a maker\'s words never reach the launch: Cursor and Devin say the status alone (#5352)', async () => {
-    const OUTSIDE = 'PROVIDER-WORDS-5352 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/stt/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
     const start = { task: 't', repository: null, options: {} }
     for (const json of [{ detail: OUTSIDE }, { message: OUTSIDE }, { error: OUTSIDE }]) {
       const cursor = cursorAdapter(apiBridge([{ status: 500, json }]).bridge, async () => 'c').start(start)
@@ -346,7 +348,7 @@ describe('Fo', () => {
   it('retries while Fo says its conversation is busy, then says so', async () => {
     let busy = 2
     const call = vi.fn(async (tool: string) => {
-      if (tool === 'ask_fo' && busy-- > 0) throw new CloudError('CLOUD_FAILED', 'Fo: ask_fo: session busy with another run, retry')
+      if (tool === 'ask_fo' && busy-- > 0) throw new CloudError('BUSY', 'Fo did not answer. Try again.')
       return { status: 'done', reply: 'Blue it is.', conversationId: 'c1' }
     })
     const mcp = { tools: async () => [{ name: 'ask_fo', inputSchema: { properties: { message: { type: 'string' }, conversationId: { type: 'string' } } } }], call } as unknown as McpClient
@@ -356,9 +358,27 @@ describe('Fo', () => {
     expect(pauses).toEqual([3_000, 3_000])
     busy = 100
     await expect(adapter.send({ id: 'c1' }, 'Blue')).rejects.toMatchObject({ code: 'BUSY', message: 'Fo is still working. Send it again in a moment.' })
-    call.mockImplementationOnce(async () => { throw new CloudError('CLOUD_FAILED', 'Fo: bad args') })
+    call.mockImplementationOnce(async () => { throw new CloudError('CLOUD_FAILED', 'Fo did not answer. Try again.') })
     busy = 0
-    await expect(adapter.send({ id: 'c1' }, 'Blue')).rejects.toThrow('bad args')
+    pauses.length = 0
+    await expect(adapter.send({ id: 'c1' }, 'Blue')).rejects.toMatchObject({ code: 'CLOUD_FAILED', message: 'Fo did not answer. Try again.' })
+    expect(pauses).toEqual([])
+  })
+
+  it('Fo\'s busy answer over MCP is retried, then answered (#5352)', async () => {
+    let busy = 2
+    const base = await serve((_request, body) => {
+      const message = JSON.parse(body) as { id?: number; method: string }
+      const answer = (result: Record<string, unknown>) => ({ body: JSON.stringify({ jsonrpc: '2.0', id: message.id, result }) })
+      if (message.method === 'initialize' || !message.id) return answer({})
+      if (message.method === 'tools/list') return answer({ tools: [{ name: 'ask_fo', inputSchema: { properties: { message: { type: 'string' }, conversationId: { type: 'string' } } } }] })
+      if (busy-- > 0) return answer({ isError: true, content: [{ type: 'text', text: 'ask_fo: session busy with another run, retry' }] })
+      return answer({ content: [{ type: 'text', text: JSON.stringify({ status: 'done', reply: 'Blue', conversationId: 'c1' }) }] })
+    })
+    const pauses: number[] = []
+    const adapter = foAdapter(async () => new McpClient(base, 'Fo'), () => new Date(), async (ms) => { pauses.push(ms) })
+    expect(await adapter.send({ id: 'c1' }, 'Blue')).toEqual({ id: 'c1', run: undefined })
+    expect(pauses).toEqual([3_000, 3_000])
   })
 
   it('refuses an MCP server with no ask_fo', async () => {
@@ -384,8 +404,9 @@ describe('the MCP client', () => {
       if (mode === 'missing') return { status: 404, body: '{"error":{"message":"Fo is not connected."}}' }
       if (mode === 'broken') return { status: 500, body: '' }
       if (message.method === 'initialize' || !message.id) return { body: JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {} }) }
-      if (mode === 'error') return { body: JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { message: 'bad args' } }) }
-      if (mode === 'tool') return { body: JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { isError: true, content: [{ type: 'text', text: 'no such conversation' }] } }) }
+      if (mode === 'error') return { body: JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { message: OUTSIDE } }) }
+      if (mode === 'tool') return { body: JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { isError: true, content: [{ type: 'text', text: OUTSIDE }] } }) }
+      if (mode === 'stray') return { body: JSON.stringify({ jsonrpc: '2.0', id: message.id + 100, result: {} }) }
       if (mode === 'structured') return { body: JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { structuredContent: { reply: 'hi' }, content: [] } }) }
       return { body: JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: 'plain words' }] } }) }
     })
@@ -394,10 +415,19 @@ describe('the MCP client', () => {
     expect(await client.tools()).toEqual([])
     mode = 'structured'
     expect(await client.call('ask_fo', {})).toEqual({ reply: 'hi' })
-    mode = 'tool'
-    await expect(client.call('ask_fo', {})).rejects.toThrow('Fo: no such conversation')
-    mode = 'error'
-    await expect(client.call('ask_fo', {})).rejects.toThrow('Fo: bad args')
+    // The server's words are read only to tell busy apart: never shown, never logged (#5352).
+    const logged = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error')]
+    for (const given of ['tool', 'error', 'stray']) {
+      mode = given
+      const failed = await client.call('ask_fo', {}).then(() => null, (error: unknown) => error)
+      expect(failed).toBeInstanceOf(CloudError)
+      expect(failed).toMatchObject({ code: 'CLOUD_FAILED', message: 'Fo did not answer. Try again.' })
+      expect(`${(failed as Error).stack} ${JSON.stringify(failed)}`).not.toContain('PROVIDER-WORDS-5352')
+    }
+    for (const spy of logged) {
+      expect(JSON.stringify(spy.mock.calls)).not.toContain('PROVIDER-WORDS-5352')
+      spy.mockRestore()
+    }
     mode = 'broken'
     await expect(client.call('ask_fo', {})).rejects.toThrow('Fo answered 500.')
     for (const [given, said] of [['refused', 'connected again'], ['missing', 'not connected']]) {
@@ -405,5 +435,23 @@ describe('the MCP client', () => {
       await expect(new McpClient(base, 'Fo').tools()).rejects.toThrow(said)
     }
     await expect(new McpClient('http://127.0.0.1:1/', 'Fo').tools()).rejects.toThrow('could not be reached')
+  })
+
+  it('a busy answer is told by its code, whichever way the server says it (#5352)', async () => {
+    let mode = 'busy-tool'
+    const base = await serve((_request, body) => {
+      const message = JSON.parse(body) as { id?: number; method: string }
+      if (message.method === 'initialize' || !message.id) return { body: JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {} }) }
+      if (mode === 'busy-error') return { body: JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { message: 'busy with another run' } }) }
+      const text = mode === 'busy-tool' ? 'session busy with another run, retry' : 'no such conversation'
+      return { body: JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { isError: true, content: [{ type: 'text', text }] } }) }
+    })
+    const client = new McpClient(base, 'Fo')
+    for (const given of ['busy-tool', 'busy-error']) {
+      mode = given
+      await expect(client.call('ask_fo', {})).rejects.toMatchObject({ code: 'BUSY', message: 'Fo did not answer. Try again.' })
+    }
+    mode = 'quiet'
+    await expect(client.call('ask_fo', {})).rejects.toMatchObject({ code: 'CLOUD_FAILED', message: 'Fo did not answer. Try again.' })
   })
 })
