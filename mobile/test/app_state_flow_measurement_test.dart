@@ -6,17 +6,19 @@ import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/measurement/launch_measurement.dart';
 import 'package:harness_mobile/measurement/onboarding_measurement.dart';
 import 'package:harness_mobile/measurement/product_measurement.dart';
-import 'package:harness_mobile/state/app_state.dart';
 
+import 'app_lifecycle_fixture.dart';
 import 'viewer_app_fixture.dart';
 import 'voice_fakes.dart' show MemoryKeyValueStore;
 
 /// The flows the phone counts as the desktop does — its dials, a stopped harness resumed — as the
 /// app itself reports them, through the account's own sharing.
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late ProductMeasurement usage;
 
   setUp(() {
+    lifecycleTo(AppLifecycleState.resumed);
     usage = ProductMeasurement(
       surface: 'phone',
       automatic: false,
@@ -76,7 +78,7 @@ void main() {
 
   group('leaving the screen', () {
     // iOS suspends an app within seconds and may end it unannounced; counts still in RAM go with
-    // it. The once-a-minute report is not waited for.
+    // it. The 15-minute batch is not waited for.
 
     /// A sharing phone that counted a dial and has not reported it yet; [send] as given.
     Future<(ViewerRig, int)> dialled({required bool send}) async {
@@ -98,7 +100,7 @@ void main() {
       'sends the queued counts when the app goes to the background',
       () async {
         final (rig, before) = await dialled(send: true);
-        rig.app.handleAppPaused();
+        lifecycleTo(AppLifecycleState.paused);
         await pumpEventQueue();
         expect(sentSince(rig, before), contains('ui_phone_remote_connect_ok'));
       },
@@ -106,15 +108,15 @@ void main() {
 
     test('and when it loses the foreground (the app switcher)', () async {
       final (rig, before) = await dialled(send: true);
-      rig.app.handleAppInactive();
+      lifecycleTo(AppLifecycleState.inactive);
       await pumpEventQueue();
       expect(sentSince(rig, before), contains('ui_phone_remote_connect_ok'));
     });
 
     test('sends nothing when that is switched off', () async {
       final (rig, before) = await dialled(send: false);
-      rig.app.handleAppPaused();
-      rig.app.handleAppInactive();
+      lifecycleTo(AppLifecycleState.inactive);
+      lifecycleTo(AppLifecycleState.paused);
       await pumpEventQueue();
       expect(sentSince(rig, before), isEmpty);
     });
@@ -142,8 +144,7 @@ void main() {
       rig.app.sendMeasurementBeforeBackground = true;
       rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
 
-      rig.app.handleAppPaused();
-      rig.app.handleAppPaused();
+      lifecycleTo(AppLifecycleState.paused);
       await pumpEventQueue();
 
       // In the report the pause itself sent, not one of a later flush.
@@ -163,7 +164,7 @@ void main() {
       final rig = await sharing({'m': [], 'n': []});
       rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
       rig.app.connectionStatusForTest('n', ConnectionStatus.reconnecting);
-      rig.app.handleAppPaused();
+      lifecycleTo(AppLifecycleState.paused);
 
       rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
       rig.app.connectionStatusForTest('n', ConnectionStatus.disconnected);
@@ -178,7 +179,7 @@ void main() {
       rig.app.connectionStatusForTest('o', ConnectionStatus.connecting);
       rig.app.connectionStatusForTest('o', ConnectionStatus.connected);
 
-      rig.app.handleAppPaused();
+      lifecycleTo(AppLifecycleState.paused);
 
       expect(await dials(rig), {'started': 3, 'ok': 1, 'cancelled': 2});
     });
@@ -188,7 +189,7 @@ void main() {
       rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
       rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
 
-      rig.app.handleAppPaused();
+      lifecycleTo(AppLifecycleState.paused);
 
       expect(await dials(rig), {'started': 1, 'ok': 1});
     });
@@ -198,7 +199,7 @@ void main() {
       rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
       rig.app.connectionStatusForTest('m', ConnectionStatus.disconnected);
 
-      rig.app.handleAppPaused();
+      lifecycleTo(AppLifecycleState.paused);
 
       expect(await dials(rig), {'started': 1, 'failed': 1});
     });
@@ -208,8 +209,8 @@ void main() {
       () async {
         final rig = await sharing({'m': []});
         rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
-        rig.app.handleAppPaused();
-        rig.app.handleAppResumed();
+        lifecycleTo(AppLifecycleState.paused);
+        lifecycleTo(AppLifecycleState.resumed);
         await settle();
 
         rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
@@ -224,7 +225,7 @@ void main() {
       final rig = await sharing({'m': []});
       rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
 
-      rig.app.handleAppInactive();
+      lifecycleTo(AppLifecycleState.inactive);
       rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
 
       expect(await dials(rig), {'started': 1, 'ok': 1});
@@ -257,8 +258,7 @@ void main() {
         final rig = await sharing({'m': []});
         rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
 
-        rig.app.handleAppPaused();
-        rig.app.handleAppPaused();
+        lifecycleTo(AppLifecycleState.paused);
 
         expect(await outcomes(rig, 'connect_auto'), {
           'started': 1,
@@ -274,7 +274,7 @@ void main() {
         await settle();
         rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
 
-        rig.app.handleAppPaused();
+        lifecycleTo(AppLifecycleState.paused);
         rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
         await retry;
 
@@ -289,7 +289,7 @@ void main() {
         final rig = await sharing({'m': [], 'n': []});
         rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
         rig.app.connectionStatusForTest('n', ConnectionStatus.reconnecting);
-        rig.app.handleAppPaused();
+        lifecycleTo(AppLifecycleState.paused);
 
         rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
         rig.app.connectionStatusForTest('n', ConnectionStatus.disconnected);
@@ -307,7 +307,7 @@ void main() {
         rig.app.connectionStatusForTest('n', ConnectionStatus.connecting);
         rig.app.connectionStatusForTest('n', ConnectionStatus.disconnected);
 
-        rig.app.handleAppPaused();
+        lifecycleTo(AppLifecycleState.paused);
 
         expect(await outcomes(rig, 'connect_auto'), {
           'started': 2,
@@ -321,8 +321,8 @@ void main() {
         () async {
           final rig = await sharing({'m': []});
           rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
-          rig.app.handleAppPaused();
-          rig.app.handleAppResumed();
+          lifecycleTo(AppLifecycleState.paused);
+          lifecycleTo(AppLifecycleState.resumed);
           await settle();
 
           rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
@@ -340,7 +340,7 @@ void main() {
         final rig = await sharing({'m': []});
         rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
 
-        rig.app.handleAppInactive();
+        lifecycleTo(AppLifecycleState.inactive);
         rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
 
         expect(await outcomes(rig, 'connect_auto'), {'started': 1, 'ok': 1});
@@ -356,15 +356,14 @@ void main() {
       final rig = await launching(() async => [remoteMachine('m')]);
       expect(await outcomes(rig, 'app_start'), {'started': 1});
 
-      rig.app.handleAppPaused();
-      rig.app.handleAppPaused();
+      lifecycleTo(AppLifecycleState.paused);
 
       expect(await outcomes(rig, 'app_start'), {'started': 1, 'unknown': 1});
     });
 
     test('is no second outcome when a computer answers after all', () async {
       final rig = await launching(() async => [remoteMachine('m')]);
-      rig.app.handleAppPaused();
+      lifecycleTo(AppLifecycleState.paused);
 
       rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
       rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
@@ -377,7 +376,7 @@ void main() {
       rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
       rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
 
-      rig.app.handleAppPaused();
+      lifecycleTo(AppLifecycleState.paused);
 
       expect(await outcomes(rig, 'app_start'), {'started': 1, 'ok': 1});
     });
@@ -385,7 +384,7 @@ void main() {
     test('is not ended by losing the foreground for a moment', () async {
       final rig = await launching(() async => [remoteMachine('m')]);
 
-      rig.app.handleAppInactive();
+      lifecycleTo(AppLifecycleState.inactive);
       rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
       rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
 
@@ -398,35 +397,29 @@ void main() {
       rig.app.launchMeasurement!.foreground(false);
       expect(await outcomes(rig, 'app_start'), {'started': 1, 'unknown': 1});
 
-      rig.app.handleAppPaused();
+      lifecycleTo(AppLifecycleState.paused);
 
       expect(await outcomes(rig, 'app_start'), {'started': 1, 'unknown': 1});
     });
 
     test('in the shipped app, the lifecycle alone has ended the launch before the pause', () async {
-      final binding = TestWidgetsFlutterBinding.ensureInitialized();
-      // The launch listens to the app's lifecycle itself and the shell calls the notifier on
-      // `inactive` and `paused`; the framework passes through `hidden` between the two.
+      // The launch listens to the app's lifecycle itself, as product usage does, the signed-in
+      // shell beside them; the framework passes through `hidden` between `inactive` and `paused`.
       final rig = await launching(
         () async => [remoteMachine('m')],
         observeLifecycle: true,
       );
-      final shell = _ShellLifecycle(rig.app);
-      WidgetsBinding.instance.addObserver(shell);
-      addTearDown(() => WidgetsBinding.instance.removeObserver(shell));
-      addTearDown(
-        () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
-      );
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final shell = ShellLifecycle(rig.app);
+      addTearDown(shell.dispose);
       expect(await outcomes(rig, 'app_start'), {'started': 1});
 
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      lifecycleTo(AppLifecycleState.inactive);
       expect(await outcomes(rig, 'app_start'), {'started': 1});
 
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      lifecycleTo(AppLifecycleState.hidden);
       expect(await outcomes(rig, 'app_start'), {'started': 1, 'unknown': 1});
 
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      lifecycleTo(AppLifecycleState.paused);
       expect(await outcomes(rig, 'app_start'), {'started': 1, 'unknown': 1});
     });
   });
@@ -776,25 +769,4 @@ void main() {
       },
     );
   });
-}
-
-/// What `PhoneShell` does with the app's lifecycle (`lib/phone/phone_shell.dart`).
-class _ShellLifecycle with WidgetsBindingObserver {
-  _ShellLifecycle(this.app);
-  final AppNotifier app;
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    switch (state) {
-      case AppLifecycleState.inactive:
-        app.handleAppInactive();
-      case AppLifecycleState.paused:
-        app.handleAppPaused();
-      case AppLifecycleState.resumed:
-        app.handleAppResumed();
-      case AppLifecycleState.hidden:
-      case AppLifecycleState.detached:
-        break;
-    }
-  }
 }
