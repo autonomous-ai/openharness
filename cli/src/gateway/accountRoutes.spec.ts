@@ -222,6 +222,21 @@ describe('a backend refusal, said by its status (#5366)', () => {
     clean(answer, lines)
   })
 
+  // The daemon's own failures (gateway/accountHttp.ts): no answer is not an answer, and a call whose account changed
+  // keeps its own line. The words they carried named another program's error (a fetch cause), so only the code is read.
+  it.each([
+    ['BACKEND_UNREACHABLE', 502, 'Could not reach Harness. Check the connection and try again.'],
+    ['BACKEND_TIMEOUT', 504, 'Could not reach Harness. Check the connection and try again.'],
+    ['AUTH_UNAVAILABLE', 502, 'Could not reach Harness. Check the connection and try again.'],
+    ['ACCOUNT_CHANGED', 409, 'The account changed. Refresh and try again.'],
+  ])('says the daemon\'s own failure by its own line, not as an answer (#5366): %s', async (code, status, line) => {
+    const { routes, lines } = refusing(status, { success: false, error: { code, message: OUTSIDE } })
+    const answer = await routes('GET', '/api/desk')
+    expect(answer).toEqual({ status, body: { success: false, error: { code, message: line } } })
+    expect(lines).toEqual([`[gateway] GET refused: ${status} ${code}`])
+    clean(answer, lines)
+  })
+
   it('says a code it has no line for, and a name no table holds, by the status (#5366)', async () => {
     for (const code of ['NO_REVIEW', 'toString', '__proto__', 'constructor']) {
       const { routes, lines } = refusing(404, { success: false, error: { code, message: OUTSIDE } })
