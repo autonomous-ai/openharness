@@ -165,39 +165,47 @@ void main() {
     expect(payloads['a2']!.single['takeover'], isTrue);
   });
 
-  // A stream that ends forgets who held it (#5327, the phone's #5322): a guest may hold the terminal
-  // by now, and only the open a pick sends can tell. So a pick asks politely; Take control takes.
-  for (final (end, endStream) in <(String, void Function(TerminalSession))>[
-    (
-      'closed',
-      (s) => s.handleFrame('terminal_closed', {
-        'streamId': 's1',
-        'reason': 'agent exited',
-      }),
-    ),
-    (
-      'failed',
-      (s) => s.handleFrame('terminal_error', {
-        'streamId': 's1',
-        'code': 'TERMINAL_NOT_FOUND',
-      }),
-    ),
-    ('lost with its link', (s) => s.transportLost()),
-  ]) {
+  // A stream that closed forgets who held it (#5327, the phone's #5322): a guest may hold the
+  // terminal by now, and only the open a pick sends can tell. So a pick asks politely. One that
+  // failed or lost its link still names its guest, and a pick leaves it to the band.
+  for (final (end, endStream, opensAfterPick)
+      in <(String, void Function(TerminalSession), List<String>)>[
+        (
+          'closed',
+          (s) => s.handleFrame('terminal_closed', {
+            'streamId': 's1',
+            'reason': 'agent exited',
+          }),
+          ['terminal_open'],
+        ),
+        (
+          'failed',
+          (s) => s.handleFrame('terminal_error', {
+            'streamId': 's1',
+            'code': 'TERMINAL_NOT_FOUND',
+          }),
+          [],
+        ),
+        ('lost with its link', (s) => s.transportLost(), []),
+      ]) {
     test('picking a pane that watched a guest, its stream $end, does not take '
         'it', () async {
       const guest = TerminalClientDescriptor(kind: 'guest', name: 'Dana');
       final watcher = session('a1', status: TerminalSessionStatus.controlling)
         ..watching = true
         ..heldBy = guest
-        ..streamId = 's1';
+        ..streamId = 's1'
+        // Its terminal_ready, which made it a watcher, spent its first claim.
+        ..takeover = false;
       app.adoptSessionForTest(watcher);
       endStream(watcher);
       await pumpEventQueue();
 
       await app.selectAgent('m', 'a1');
-      expect(opens('a1'), ['terminal_open']);
-      expect(payloads['a1']!.last['takeover'], isFalse);
+      expect(opens('a1'), opensAfterPick);
+      for (final open in payloads['a1']!) {
+        expect(open['takeover'], isFalse);
+      }
     });
   }
 

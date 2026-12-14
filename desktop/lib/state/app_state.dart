@@ -18796,8 +18796,10 @@ class AppNotifier extends ChangeNotifier {
         terminal.status != TerminalSessionStatus.resyncing) {
       if (!_canAttachPane(existing)) return false;
       // Retry the dead stream in place so its output and view context remain
-      // available until the next keyframe. Healthy panes stay focus-only.
-      await terminal.reopen(force: true);
+      // available until the next keyframe. Healthy panes stay focus-only. A
+      // closed stream names no holder, and a guest may hold the terminal now
+      // (#5035): a pick asks politely, and only a person's take forces it.
+      await terminal.reopen(force: takeControl);
     } else {
       return false;
     }
