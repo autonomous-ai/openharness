@@ -419,7 +419,7 @@ class _ConnectorTile extends StatelessWidget {
                     ],
                     if (card.state == 'reconnect') ...[
                       const SizedBox(width: 8),
-                      badge('Reconnect', Colors.amber),
+                      Flexible(child: badge('Reconnect', Colors.amber)),
                     ],
                   ],
                 ),

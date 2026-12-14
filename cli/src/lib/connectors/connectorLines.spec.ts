@@ -22,12 +22,14 @@ describe('the connections lines (#5378)', () => {
   })
 
   it('says a grant that is gone, an unknown encoding and a held engine in fixed words (#5378)', () => {
-    const { grant_gone, unknown_encoding, claude_busy, codex_busy, claude_unrecorded, codex_unrecorded } = CONNECTOR_LINES
-    expect({ grant_gone, unknown_encoding, claude_busy, codex_busy, claude_unrecorded, codex_unrecorded }).toEqual({
+    const { grant_gone, unknown_encoding, claude_busy, codex_busy, claude_stuck, codex_stuck, claude_unrecorded, codex_unrecorded } = CONNECTOR_LINES
+    expect({ grant_gone, unknown_encoding, claude_busy, codex_busy, claude_stuck, codex_stuck, claude_unrecorded, codex_unrecorded }).toEqual({
       grant_gone: 'This account needs to be connected again in Connections.',
       unknown_encoding: 'This connection asked for an encoding this version of Harness does not know. Update Harness.',
       claude_busy: 'Claude Code is busy with a command. Try again in a minute.',
       codex_busy: 'Codex is busy with a command. Try again in a minute.',
+      claude_stuck: 'Claude Code is busy with a command. If it does not end, restart this computer.',
+      codex_stuck: 'Codex is busy with a command. If it does not end, restart this computer.',
       claude_unrecorded: 'Harness could not write its data folder, so it did not run Claude Code.',
       codex_unrecorded: 'Harness could not write its data folder, so it did not run Codex.',
     })

@@ -72,6 +72,15 @@ describe('signing in from this computer (MCP OAuth)', () => {
     expect(fake.registered).toHaveLength(1)
   })
 
+  it('a code the service refuses for invalid_grant while signing in says the sign-in did not finish, not Reconnect (#5378)', async () => {
+    const fake = await service()
+    fake.refusals = ['invalid_grant']
+    const refused = await signIn(fake).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(SignInError)
+    expect(refused).toMatchObject({ kind: 'sign_in_failed', code: 'HTTP_400', message: 'The sign-in did not finish. Try again.' })
+    expect(fake.tokenForms.map((form) => form.grant_type)).toEqual(['authorization_code'])
+  })
+
   it('signs in to a server that answers its handshake to anyone but says it is protected', async () => {
     const fake = await service()
     fake.openHandshake = true
@@ -257,6 +266,33 @@ describe('the bridge', () => {
       } finally { warn.mockRestore() }
       expect(vault.status('linear', 'Linear', vault.token('linear')).state).toBe('reconnect')
     } finally { fetched.mockRestore() }
+  })
+
+  it('a renewal the service refuses for invalid_grant is grant_gone, and marks the connection for Reconnect (#5378)', async () => {
+    vault.save('linear', { ...vault.token('linear')!, expires_at: Math.floor(Date.now() / 1000) + 60 })
+    fake.refusals = ['invalid_grant']
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await expect(refresh(vault, 'linear')).rejects.toMatchObject({ kind: 'grant_gone', code: undefined, message: GRANT_GONE })
+    } finally { warn.mockRestore() }
+    expect(fake.tokenForms.at(-1)).toMatchObject({ grant_type: 'refresh_token' })
+    expect(vault.token('linear')!.needs_reconnect).toBe(true)
+  })
+
+  it('a renewal refused for anything but invalid_grant is no_token, asked again without the resource, never Reconnect (#5378)', async () => {
+    vault.save('linear', { ...vault.token('linear')!, expires_at: Math.floor(Date.now() / 1000) + 60 })
+    const asked = fake.tokenForms.length
+    fake.refusals = ['invalid_target', 'invalid_target']
+    await expect(oauthRefresh(vault, vault.token('linear')!)).rejects.toMatchObject({ kind: 'no_token', code: 'HTTP_400' })
+    expect(fake.tokenForms.slice(asked).map((form) => form.resource)).toEqual([fake.base + '/mcp', undefined])
+    // Refused once, then answered: the bridge's request goes through on the renewed token.
+    fake.refusals = ['invalid_target']
+    const answer = await post(`/${key}/linear/mcp`)
+    expect(answer.status).toBe(200)
+    expect(fake.seen.at(-1)!.auth).toBe('Bearer access-2')
+    expect(fake.tokenForms.slice(asked + 2).map((form) => form.resource)).toEqual([fake.base + '/mcp', undefined])
+    expect(vault.token('linear')).toMatchObject({ access_token: 'access-2' })
+    expect(vault.token('linear')!.needs_reconnect).toBeUndefined()
   })
 
   it('a refresh this computer cannot ask for is grant_gone, by its own code (#5378)', async () => {

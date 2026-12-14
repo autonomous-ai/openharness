@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/connectors/connector_icons.dart';
 import 'package:harness/connectors/connectors_controller.dart';
@@ -533,8 +534,6 @@ void main() {
     app
       ..gridSignedIn = true
       ..reconnect.addAll({'linear', 'gmail'});
-    // The test font draws every letter 1 em wide: the Reconnect badge and button take a 1200-pixel window's card.
-    tester.view.physicalSize = const Size(1800, 900);
     await tester.tap(find.byTooltip(ConnectorsSection.syncTooltip));
     await tester.pumpAndSettle();
 
@@ -587,6 +586,34 @@ void main() {
       find.descendant(of: harness, matching: find.text('✓ Connected')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('at larger text, a card that needs Reconnect still fits', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final app = await pump(tester);
+    app
+      ..gridSignedIn = true
+      ..reconnect.add('linear');
+    await tester.tap(find.byTooltip(ConnectorsSection.syncTooltip));
+    await tester.pumpAndSettle();
+
+    // An overflow fails the test on its own; the action stays whole as the badge gives way, cut short with an ellipsis.
+    final linear = find.byKey(const ValueKey('connector-linear'));
+    expect(
+      find.descendant(
+        of: linear,
+        matching: find.widgetWithText(TextButton, 'Reconnect'),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    final badge = tester.renderObject<RenderParagraph>(
+      find.descendant(of: linear, matching: find.text('Reconnect')).first,
+    );
+    expect(badge.didExceedMaxLines, isTrue);
   });
 
   testWidgets('disconnect asks first', (tester) async {

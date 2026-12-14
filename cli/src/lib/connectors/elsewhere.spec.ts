@@ -418,10 +418,11 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
   })
 
   it.each(asks)('%s says its line at once when Codex\'s command is past its time, and starts nothing', async (_, ask) => {
-    // The line names no minutes: the status pages show how long a command has been working (#5378).
-    for (const minutes of [3, 12]) {
+    // The line names no minutes: the status pages show how long a command has been working. Past ten, its advice is
+    // a restart, not another try (#5378).
+    for (const [minutes, kind] of [[3, 'codex_busy'], [12, 'codex_stuck']] as const) {
       const takeBack = runs({ engine: 'codex', words: 'plugin marketplace add', minutes })
-      await expect(ask('gmail', 'codex', deps)).rejects.toEqual(refusal('codex_busy', 'BUSY'))
+      await expect(ask('gmail', 'codex', deps)).rejects.toEqual(refusal(kind, 'BUSY'))
       takeBack()
     }
     expect(turn.waited).toBe(0)

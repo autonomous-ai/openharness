@@ -186,7 +186,11 @@ async function register(vault: Store, meta: OAuthMeta, redirectUri: string): Pro
   return client
 }
 
-async function tokenRequest(client: Client, form: Record<string, string>): Promise<Record<string, unknown>> {
+/**
+ * [refused] is what an `invalid_grant` is told as: on a renewal the account's grant is gone (Reconnect); on a first
+ * sign-in it is only that code, expired or used, so the sign-in did not finish (#5378).
+ */
+async function tokenRequest(client: Client, form: Record<string, string>, refused: 'grant_gone' | 'sign_in_failed'): Promise<Record<string, unknown>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded' }
   const fields: Record<string, string> = { ...form, client_id: client.client_id }
   if (client.client_secret) {
@@ -198,7 +202,7 @@ async function tokenRequest(client: Client, form: Record<string, string>): Promi
   if (answer.status !== 200 || typeof data.access_token !== 'string') {
     // The status as the code a log reads (renew.ts): never the service's own words, which a log would carry off. A
     // refused grant is told by its kind (#5378).
-    throw new SignInError(data.error === 'invalid_grant' ? 'grant_gone' : 'no_token', { code: `HTTP_${answer.status}` })
+    throw new SignInError(data.error === 'invalid_grant' ? refused : 'no_token', { code: `HTTP_${answer.status}` })
   }
   return data
 }
@@ -282,7 +286,7 @@ export class LocalSignIn implements SignIn {
     if (!result.code) throw new SignInError(result.error === 'access_denied' ? 'sign_in_cancelled' : 'sign_in_incomplete')
     const form: Record<string, string> = { grant_type: 'authorization_code', code: result.code, redirect_uri: callback.redirectUri, code_verifier: this.verifier }
     if (this.meta.resource) form.resource = this.meta.resource
-    return tokenFrom(await tokenRequest(this.client!, form), this.mcpUrl, this.meta.issuer)
+    return tokenFrom(await tokenRequest(this.client!, form, 'sign_in_failed'), this.mcpUrl, this.meta.issuer)
   }
 }
 
@@ -294,11 +298,11 @@ export async function refresh(vault: Store, token: Token): Promise<Token> {
   const mcpUrl = token.mcp_entry.url
   const form: Record<string, string> = { grant_type: 'refresh_token', refresh_token: token.refresh_token, resource: mcpUrl }
   let data: Record<string, unknown>
-  try { data = await tokenRequest(client, form) } catch (error) {
+  try { data = await tokenRequest(client, form, 'grant_gone') } catch (error) {
     if (error instanceof ConnectorError && error.kind === 'grant_gone') throw error
     // A service may reject the resource parameter on refresh; ask once more without it.
     delete form.resource
-    data = await tokenRequest(client, form)
+    data = await tokenRequest(client, form, 'grant_gone')
   }
   return tokenFrom(data, mcpUrl, token.issuer!, token)
 }

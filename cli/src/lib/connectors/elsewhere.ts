@@ -11,6 +11,7 @@
 import { statSync } from 'node:fs'
 import { resolveBinaryOnPath } from '../binaryOnPath.js'
 import { engineRunner, notOver } from '../engineCommand.js'
+import { LONG_MS } from '../engineLines.js'
 import { loginShellEnvironment } from '../loginShellEnv.js'
 import { errorKind } from '../log.js'
 import { ConnectorError } from './store.js'
@@ -142,11 +143,12 @@ const run: Run = async (bin, args, timeoutMs, engine) => {
   const env = { ...process.env, ...loginShellEnvironment(), NO_COLOR: '1' }
   const answer = await engineRunner({ engine, bin, env, cwd: accountHome(), maxBytes: 4 << 20, log: console.warn })(args, timeoutMs)
   const held = notOver(engine, answer)
-  // A fixed line per engine and case, as the command's words and minutes are the status pages' (#5378). The code is
-  // the reason as errorKind logs it.
+  // A fixed line per engine and case, as the command's words and minutes are the status pages' (#5378). Past
+  // LONG_MS the advice is a restart, as engineLines.ts says it. The code is the reason as errorKind logs it.
   if (held) {
-    throw new ConnectorError(answer.unrecorded === undefined ? `${engine}_busy` : `${engine}_unrecorded`,
-      { code: held.reason.toUpperCase().replaceAll(' ', '_') })
+    const long = answer.running !== undefined && Date.now() - answer.running.began > LONG_MS
+    const kind = answer.unrecorded !== undefined ? `${engine}_unrecorded` as const : long ? `${engine}_stuck` as const : `${engine}_busy` as const
+    throw new ConnectorError(kind, { code: held.reason.toUpperCase().replaceAll(' ', '_') })
   }
   if (answer.code !== 0) throw new Error(`${engine} gave no answer`)
   return answer.stdout

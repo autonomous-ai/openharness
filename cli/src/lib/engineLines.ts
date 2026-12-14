@@ -4,7 +4,7 @@ const NAMES: Record<EngineName, string> = { claude: 'Claude Code', codex: 'Codex
 
 const MINUTE_MS = 60_000
 /** Past this, a line's advice is the way out, no longer trying again: the advice is all it changes. */
-const LONG_MS = 10 * MINUTE_MS
+export const LONG_MS = 10 * MINUTE_MS
 
 /** What a command may be called. These words are shown, logged and recorded, so none is ever made from an argument:
  * that could be a path or an account. */

@@ -20,7 +20,7 @@ export type ConnectorLineKind = BackendLineKind
   | 'service_unavailable' | 'sign_in_ended' | 'signs_in_itself' | 'wrong_redirect' | 'server_name_missing'
   | 'service_name_missing' | 'api_key_missing'
   // elsewhere.ts
-  | 'claude_busy' | 'codex_busy' | 'claude_unrecorded' | 'codex_unrecorded' | 'elsewhere_unsupported' | 'engine_unknown'
+  | 'claude_busy' | 'codex_busy' | 'claude_stuck' | 'codex_stuck' | 'claude_unrecorded' | 'codex_unrecorded' | 'elsewhere_unsupported' | 'engine_unknown'
   | 'codex_missing' | 'codex_install_failed' | 'claude_missing' | 'codex_remove_failed' | 'plugin_unknown'
   // rest.ts
   | 'unknown_encoding'
@@ -89,6 +89,8 @@ export const CONNECTOR_LINES: KnownLines<ConnectorLineKind> = {
   // elsewhere.ts: fixed per engine and case; the command's words and minutes are the status pages' (#5378)
   claude_busy: 'Claude Code is busy with a command. Try again in a minute.',
   codex_busy: 'Codex is busy with a command. Try again in a minute.',
+  claude_stuck: 'Claude Code is busy with a command. If it does not end, restart this computer.',
+  codex_stuck: 'Codex is busy with a command. If it does not end, restart this computer.',
   claude_unrecorded: 'Harness could not write its data folder, so it did not run Claude Code.',
   codex_unrecorded: 'Harness could not write its data folder, so it did not run Codex.',
   elsewhere_unsupported: 'Only Gmail, Google Calendar, Google Drive and Microsoft 365 connect through Claude or Codex.',
