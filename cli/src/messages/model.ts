@@ -112,8 +112,6 @@ export const LIMITS = {
   receivedBytes: 500 * MiB,
   /** How long a message waits before it fails: `EXPIRED`, a file's `FILE_EXPIRED`. */
   expiry: 7 * DAY,
-  /** How long a file waits for a machine that is away before it fails `FILE_EXPIRED`. */
-  fileExpiry: 7 * DAY,
   /** How long a received file is kept. */
   receivedAge: 7 * DAY,
   /** How long a `.part` file no transfer owns is left before the sweep deletes it. */

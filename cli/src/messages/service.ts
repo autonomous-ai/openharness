@@ -57,7 +57,7 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { accountTabsOf, type Directory, type DirectoryTab, HACHI_TAB, inAccount, keysTab, MessageDirectory, type Member, OUTSIDE_ANY_TAB } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, type FileHeader, fileLine, type FromTab, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
+import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
@@ -1731,6 +1731,17 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     }
   }
 
+  /** Fails a message's recipients on machineId that still wait, and no other: a push may have said one was delivered
+   *  while a lost `deliver` answer kept the message in the outbox, and a final state is never replaced by its sender's
+   *  guess (the plan's decision 5). */
+  function failQueued(entry: Entry, machineId: string, failure: Pick<DeliveryStatus, 'reason' | 'code'>): void {
+    for (const r of entry.message.to.filter((r) => r.machineId === machineId)) {
+      const prior = entry.statuses.find((s) => s.machineId === machineId && s.agentId === r.agentId)
+      if (prior && prior.state !== 'queued') continue
+      if (store.status({ messageId: entry.message.id, machineId, agentId: r.agentId, state: 'failed', ...failure, at: now() })) tellWindows(entry.message.id)
+    }
+  }
+
   /**
    * The shared tab's roster, as this computer holds it, when it still carries a hand-over to another account's machine,
    * which may then go now: its frame names only that roster's harnesses (`wireMessage`). One it no longer carries waits
@@ -1788,12 +1799,16 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     await Promise.all(looked.map(async (outgoing) => {
       const entry = store.entry(outgoing.messageId)
       if (!entry) { endHandOver(outgoing); changed = true; return }
-      // A file waits 7 days for a machine that is away, then fails with its copy deleted (call 8), whatever the route.
-      if (isFile(outgoing) && now() - entry.message.at >= LIMITS.fileExpiry) {
+      // A message waits 7 days for a machine that is away, then fails, whatever the route: this machine stops trying, so
+      // it can never be typed later (#5299). A file keeps its own code and words, and its copy is deleted (call 8).
+      if (now() - entry.message.at >= LIMITS.expiry) {
         endHandOver(outgoing)
-        setStatuses(entry, outgoing.machineId, { state: 'failed', code: 'FILE_EXPIRED', reason: FILE_REASONS.FILE_EXPIRED })
-        console.log(fileLog({ kind: 'handed over', bytes: outgoing.file.size, way: outgoing.sharedTabId ? 'tab' : 'relay', chunks: 0, resent: 0,
-          ms: now() - entry.message.at, code: 'FILE_EXPIRED' }))
+        failQueued(entry, outgoing.machineId, isFile(outgoing) ? { code: 'FILE_EXPIRED', reason: FILE_REASONS.FILE_EXPIRED }
+          : { code: 'EXPIRED', reason: expiredReason(outgoing.reason) })
+        if (isFile(outgoing)) {
+          console.log(fileLog({ kind: 'handed over', bytes: outgoing.file.size, way: outgoing.sharedTabId ? 'tab' : 'relay', chunks: 0, resent: 0,
+            ms: now() - entry.message.at, code: 'FILE_EXPIRED' }))
+        }
         changed = true
         return
       }

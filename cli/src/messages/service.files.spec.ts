@@ -1207,7 +1207,7 @@ describe('a file pushed to another machine of this account', () => {
     expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'queued', reason: 'that machine is away: it is handed over once it is back' })
     expect(fileOutbox(p)).toEqual([expect.objectContaining({ messageId: reply.id, tries: 1 })])
     expect(p.m1.outgoing()).toEqual([reply.id])
-    vi.setSystemTime(Date.now() + LIMITS.fileExpiry)
+    vi.setSystemTime(Date.now() + LIMITS.expiry)
     await vi.advanceTimersByTimeAsync(TICK_MS)
     expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'failed', code: 'FILE_EXPIRED', reason: FILE_REASONS.FILE_EXPIRED })
     expect(p.m1.outgoing()).toEqual([])
@@ -1348,7 +1348,7 @@ describe('a file pushed to another machine of this account', () => {
     it('fails the file once 7 days old, sending nothing more', async () => {
       const p = pair()
       const id = await downgraded(p, randomBytes(MiB))
-      vi.setSystemTime(Date.now() + LIMITS.fileExpiry)
+      vi.setSystemTime(Date.now() + LIMITS.expiry)
       p.m1.restart().start()
       await vi.advanceTimersByTimeAsync(TICK_MS)
       expect(await phoneStatus(p, id)).toMatchObject({ state: 'failed', code: 'FILE_EXPIRED', reason: FILE_REASONS.FILE_EXPIRED })
