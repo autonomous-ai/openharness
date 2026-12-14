@@ -14,7 +14,7 @@ import { RefusedError, type Rpc } from './rpc.js'
 import { HELD_OFF_REASON, HELD_OUTSIDE_MS, MESSAGES_OFF_TEXT, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
 import { REMOTE_SAFETY_MS, REMOTE_STATUS_MS } from './statusAsks.js'
 import { MessageStore } from './store.js'
-import { PUSH_BATCH_MS, PUSH_MAX, PUSH_REFUSED_MS } from './statusPush.js'
+import { PUSH_BATCH_MS, PUSH_LIMIT, PUSH_MAX, PUSH_REFUSED_MS } from './statusPush.js'
 import { Ledger, ledgerPath } from '../agentClient/ledger.js'
 import { agentSettingsPath } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
@@ -1298,6 +1298,29 @@ describe('asking other machines what became of this machine\'s messages', () => 
     await idle(t, TICK_MS)
     expect(m2.asks()).toHaveLength(2)
     expect(counted()).toEqual(['asks_wake', 'asks_safety'])
+  })
+
+  it('asks a machine whose push it did not read at its next look, within 15 s, not at the safety ask 15 minutes on', async () => {
+    vi.useFakeTimers()
+    const m2 = peer(true)
+    const t = setup({ rpc: m2.rpc })
+    t.service.start()
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    const status = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses[0]
+    await idle(t, TICK_MS)
+    const asked = m2.asks().length
+    // m2 pushes a burst: the first PUSH_LIMIT are read, and the one after, saying phone took it, is not.
+    const push = (status: Record<string, unknown>) => ({ action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', ...status }] })
+    for (let i = 0; i < PUSH_LIMIT; i++) expect(await t.ask(push({ state: 'queued', reason: `busy ${i}` }), OWNER_LAPTOP)).toEqual({ ok: true })
+    m2.answers((messageId) => ({ messageId, agentId: 'phone', state: 'delivered', via: 'prompt' }))
+    expect(await t.ask(push({ state: 'delivered', via: 'prompt' }), OWNER_LAPTOP)).toEqual({ ok: true })
+    expect(await status()).toMatchObject({ state: 'queued', reason: `busy ${PUSH_LIMIT - 1}` })
+    await idle(t, REMOTE_STATUS_MS)
+    expect(m2.asks()).toHaveLength(asked + 1)
+    expect(await status()).toMatchObject({ state: 'delivered', via: 'prompt' })
+    // Asked, it is a pushing machine again: the next ask is the safety ask's.
+    await idle(t, REMOTE_STATUS_MS)
+    expect(m2.asks()).toHaveLength(asked + 1)
   })
 
   it('an older receiver\'s message 7 days old is asked about every 15 minutes, saying the other machine must update', async () => {

@@ -109,6 +109,22 @@ describe('StatusAsks', () => {
     expect(asks.due('mB', [{ id: 'm2', at: now() }], false)).toBeNull()
   })
 
+  it('asks a machine told to be asked soon at the next look, once, even when an ask was out as it was told', () => {
+    const { asks, tick, now } = clocked()
+    const waiting = [{ id: 'm1', at: now() }]
+    asks.answered('mA', true)
+    tick(REMOTE_SAFETY_MS)
+    expect(asks.due('mA', waiting, false)).toEqual({ kind: 'safety', ids: ['m1'] })
+    // Told while that ask was out: its answer may not know what made it due.
+    tick(1_000)
+    asks.askSoon('mA')
+    asks.answered('mA', true)
+    tick(REMOTE_STATUS_MS)
+    expect(asks.due('mA', waiting, false)).toEqual({ kind: 'safety', ids: ['m1'] })
+    tick(REMOTE_STATUS_MS)
+    expect(asks.due('mA', waiting, false)).toBeNull()
+  })
+
   it('asks nothing of a machine with nothing waiting', () => {
     const { asks } = clocked()
     expect(asks.due('mA', [], true)).toBeNull()
