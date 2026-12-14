@@ -41,7 +41,7 @@ import { awakeTimeout, type AwakeTimeout } from './sleepAware.js'
 import { spawnTied } from './tied.js'
 import { windowsEngineArgv } from './windows/launch.js'
 import { notStoreAppAlias } from './windows/storeAppAlias.js'
-import { endProcessTree, processTreeKillDeps } from './windows/treeKill.js'
+import { endChildTree } from './windows/endChildTree.js'
 import { accountHome } from './accountHome.js'
 
 type Json = Record<string, unknown>
@@ -159,19 +159,11 @@ export interface EngineLogin {
 /** Ends [child], a login that runs. On Windows a kill is TerminateProcess of that one process, and the job Node starts it
  *  in holds it alone (docs/windows-rules.md): what it started, an engine's own program behind a wrapper (npm's codex.js
  *  runs codex.exe), with its login server on 127.0.0.1, ends with it only where that wrapper ties it so. So its whole
- *  tree is ended (lib/windows/treeKill.ts), as a launch's engine is (lib/ptyHostBackend.ts `signalProcess`), and as
- *  cable/hosts/orca.ts ends its watch: the root by its own handle, as Windows gives its pid to no other process until Node
- *  has seen it exit, and once it has, a table read is not used, as its pid and the parent pid of what it started can be
- *  another's by then (#5390). */
+ *  tree is ended (lib/windows/endChildTree.ts), as a launch's engine is (lib/ptyHostBackend.ts `signalProcess`) and as
+ *  cable/hosts/orca.ts ends its watch (#5390). */
 function endLogin(child: ChildProcess): void {
-  if (process.platform !== 'win32') { child.kill('SIGKILL'); return }
-  const running = (): boolean => child.exitCode === null && child.signalCode === null
-  const byPid = processTreeKillDeps(null)
-  if (child.pid !== undefined) void endProcessTree(child.pid, {
-    ...byPid,
-    rows: async () => { const rows = await byPid.rows(); return running() ? rows : null },
-    kill: (pid) => { if (pid === child.pid) child.kill('SIGKILL'); else byPid.kill(pid) },
-  })
+  if (process.platform !== 'win32') child.kill('SIGKILL')
+  else void endChildTree(child)
 }
 
 /** Who the person signs in to, for what is said to them. */
