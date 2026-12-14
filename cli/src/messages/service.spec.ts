@@ -937,8 +937,8 @@ describe('from the owner\'s other machines', () => {
     await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
     expect(t.delivered).toHaveLength(1)
     t.deliveryEvent({ deliveryId: t.delivered[0][2], sessionId: 'api', state: 'delivered' })
-    expect(await t.ask({ action: 'status', ids: ['m00000aa', 'unknown'] }, OWNER_LAPTOP)).toEqual({ statuses: [expect.objectContaining({ state: 'delivered', via: 'prompt' }),
-      unheld('unknown')], pushes: true })
+    expect(await t.ask({ action: 'status', ids: ['m00000aa', 'm0unknwn'] }, OWNER_LAPTOP)).toEqual({ statuses: [expect.objectContaining({ state: 'delivered', via: 'prompt' }),
+      unheld('m0unknwn')], pushes: true })
   })
 
   it('answers what became of a message only to the machine that sent it', async () => {

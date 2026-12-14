@@ -57,7 +57,7 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { accountTabsOf, type Directory, type DirectoryTab, HACHI_TAB, inAccount, keysTab, MessageDirectory, type Member, OUTSIDE_ANY_TAB } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
+import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
@@ -2646,11 +2646,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * them is answered `failed`, `EXPIRED`, with no recipient and no reason: its history let the message go, or it never
    * came, and the asker would otherwise wait on it for good. The answer is the same when the id is another sender's
    * message here, so it never tells one machine whether another's message exists, nor anything of it (#5299, the
-   * spec's section 4). An asker that names no machine is told of none. `pushes`: this machine pushes what changes
-   * (`pushTo`), as its `deliver` answers say too, so the asker may ask less often.
+   * spec's section 4). An asker that names no machine is told of none. Only ids of a message's shape are answered: any
+   * other string came back as asked, markup or as long as a frame holds (final review). `pushes`: this machine pushes
+   * what changes (`pushTo`), as its `deliver` answers say too, so the asker may ask less often.
    */
   function statusOf(payload: Record<string, unknown>, from: string | undefined): Record<string, unknown> {
-    const ids = from && Array.isArray(payload.ids) ? payload.ids.filter((id): id is string => typeof id === 'string').slice(0, 200) : []
+    const ids = from && Array.isArray(payload.ids) ? payload.ids.filter(isMessageId).slice(0, 200) : []
     return { statuses: ids.flatMap((id): Array<Omit<DeliveryStatus, 'agentId'>> => {
       const entry = store.entry(id)
       return entry && sentBy(entry, from) ? entry.statuses.filter((s) => s.machineId === self())
