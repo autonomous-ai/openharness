@@ -91,6 +91,7 @@ void main() {
     await goLive(session);
     expect(session.status, TerminalSessionStatus.controlling);
     expect(session.watching, heldBy != null);
+    expect(session.acceptsInput, heldBy == null);
     return session;
   }
 
@@ -245,6 +246,53 @@ void main() {
       everyElement(false),
     );
     expect(session.watching, isTrue);
+  });
+
+  // The same pick on a live stream, which then dies another way: nobody is at the phone when the
+  // automatic reopen is answered.
+  group('the reopen after a pick of a live stream takes nothing from a '
+      'desktop', () {
+    Future<void> expectOnePoliteOpen(TerminalSession session) async {
+      await answer(session, heldBy: {'kind': 'desktop', 'name': 'Studio'});
+      await pumpEventQueue();
+
+      expect(conn.opens, 1, reason: 'the desktop took it meanwhile');
+      expect(
+        conn.frames
+            .lastWhere((frame) => frame.$1 == 'terminal_open')
+            .$2['takeover'],
+        false,
+      );
+      expect(session.watching, isTrue);
+    }
+
+    test('its socket dropped', () async {
+      final session = await opened();
+      await app.selectAgent('m', 'a');
+      await pumpEventQueue();
+      conn.frames.clear();
+
+      session.transportLost();
+      await agentSynced('a');
+      await pumpEventQueue();
+
+      await expectOnePoliteOpen(session);
+    });
+
+    test('the daemon lost its stream', () async {
+      final session = await opened();
+      await app.selectAgent('m', 'a');
+      await pumpEventQueue();
+      conn.frames.clear();
+
+      await session.handleFrame('terminal_error', {
+        'streamId': session.streamId,
+        'code': 'TERMINAL_STREAM_NOT_FOUND',
+      });
+      await pumpEventQueue();
+
+      await expectOnePoliteOpen(session);
+    });
   });
 
   // An older CLI can only open a terminal by taking it, so nothing reopens one its lease closed
