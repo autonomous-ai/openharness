@@ -381,7 +381,6 @@ class ModelsMenuController extends ChangeNotifier {
       status = expired
           ? (refreshing ? 'Checking usage…' : 'Usage unavailable')
           : switch (reading.status) {
-              UsageStatus.loading => 'Checking usage…',
               UsageStatus.signedOut => 'Not signed in',
               _ => 'Usage unavailable',
             };

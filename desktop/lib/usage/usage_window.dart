@@ -41,7 +41,7 @@ enum UsageProvider {
 /// [signedOut] is deliberately kept apart from [failed]: signing in fixes the
 /// first and retrying fixes the second, and offering a Retry for a missing
 /// session fails identically forever.
-enum UsageStatus { loading, ok, signedOut, failed }
+enum UsageStatus { ok, signedOut, failed }
 
 /// One rate-limit window: how much of it is spent, and when it starts over.
 class UsageWindow {
@@ -94,15 +94,6 @@ class ProviderUsage {
     this.account,
     this.email,
   });
-
-  /// The state a provider is in before it has ever answered.
-  const ProviderUsage.loading(this.provider)
-    : status = UsageStatus.loading,
-      windows = const [],
-      message = null,
-      fetchedAt = null,
-      account = null,
-      email = null;
 
   final UsageProvider provider;
   final UsageStatus status;

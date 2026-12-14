@@ -465,7 +465,7 @@ void main() {
           isLocal: true,
           readings: [
             for (final provider in UsageProvider.values)
-              ProviderUsage.loading(provider),
+              ProviderUsage(provider: provider, status: UsageStatus.failed),
           ],
         ),
       ),
@@ -991,7 +991,7 @@ void main() {
           isLocal: true,
           readings: [
             for (final provider in UsageProvider.values)
-              ProviderUsage.loading(provider),
+              ProviderUsage(provider: provider, status: UsageStatus.failed),
           ],
         ),
       ),

@@ -1,7 +1,7 @@
 import 'claude_usage_report.dart';
 import 'codex_usage_report.dart';
 import 'usage_accounts.dart';
-import 'usage_source.dart';
+import 'usage_failure.dart';
 import 'usage_window.dart';
 
 /// One remote machine's `usage_read_result`, as readings the rail can draw.

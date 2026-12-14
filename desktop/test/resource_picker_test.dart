@@ -1,4 +1,5 @@
 import 'support/open_harness.dart';
+
 import 'package:harness/usage/remote_usage.dart';
 import 'package:harness/usage/usage_accounts.dart';
 import 'package:harness/usage/usage_window.dart';
@@ -76,7 +77,7 @@ class _ReportedModelApp extends ModelManagerTestApp {
           isLocal: true,
           readings: [
             for (final provider in UsageProvider.values)
-              ProviderUsage.loading(provider),
+              ProviderUsage(provider: provider, status: UsageStatus.failed),
           ],
         ),
       );
