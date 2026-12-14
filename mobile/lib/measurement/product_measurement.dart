@@ -774,7 +774,9 @@ class ProductMeasurement extends ChangeNotifier {
     _timer = null;
   }
 
-  /// Back from a pocket: the batch at the time it was due, at once if that passed there.
+  /// Back from a pocket: the batch at the time it was due, at once if that passed there. Counts
+  /// made in the pocket started no early batch ([_count]): one they would have starts now, at once
+  /// or at the end of [earlyBatchSpacing].
   void resume() {
     if (!_paused) return;
     _paused = false;
@@ -783,11 +785,18 @@ class ProductMeasurement extends ChangeNotifier {
     final left = due.difference(_now());
     if (left <= Duration.zero) {
       _batchDue();
-    } else {
-      _due = null;
-      _arm(left, early: _dueEarly);
+      return;
     }
+    _due = null;
+    _arm(left, early: _dueEarly);
+    if (const ['setup', 'ui'].any(_earlyWaiting)) _early();
   }
+
+  /// [channel] has what starts an early batch ([_count]): more than [reportCounterLimit] counters
+  /// waiting or one at [earlyFlushCount], and no report a send kept.
+  bool _earlyWaiting(String channel) =>
+      _pending[channel] == null &&
+      (_full(channel) || _counterCount(channel) > reportCounterLimit);
 
   @override
   void dispose() {
