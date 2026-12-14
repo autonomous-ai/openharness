@@ -2058,9 +2058,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return changed
   }
 
-  /** A message of this machine's waiting LIMITS.expiry on a machine that does not push, which will never end it. */
+  /** A message of this machine's waiting LIMITS.expiry on a machine that said it does not push, which will never end
+   *  it. One not heard from since this machine started is not taken for one (`asks.older`). */
   function waitsOnOlder(entry: Entry, machineId: string): boolean {
-    return now() - entry.message.at >= LIMITS.expiry && !asks.pushing(machineId)
+    return now() - entry.message.at >= LIMITS.expiry && asks.older(machineId)
   }
 
   /** What a message waiting on an older machine past LIMITS.expiry says: that machine must update for it to end. */
@@ -2683,6 +2684,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   function statusChanged(payload: Record<string, unknown>, machineId: string | undefined): Record<string, unknown> {
     if (!machineId) notYours()
+    // That machine pushes: what it says waits is its own word, never "too old" (`waitsOnOlder`).
+    asks.pushed(machineId)
     const statuses = Array.isArray(payload.statuses) ? payload.statuses.slice(0, PUSH_MAX) : []
     if (applyRemote(machineId, statuses)) saveQuietly()
     counts.count('pushes_received')

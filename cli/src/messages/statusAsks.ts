@@ -3,7 +3,8 @@
  * this release pushes each change (`status_changed`) and says so in its answers (`pushes`), so it is asked only at
  * wake and then every REMOTE_SAFETY_MS, for a push that was lost. An older receiver is asked every REMOTE_STATUS_MS,
  * as before, but about a message LIMITS.expiry old only every REMOTE_SAFETY_MS: it never ends one, and its 15 s ask
- * would go on for good. In memory only: after a restart, the wake ask learns again which machines push.
+ * would go on for good. In memory only: after a restart, the wake ask learns again which machines push, and a machine
+ * is older only once it answered without `pushes`: one merely away as this machine started is not.
  */
 import { LIMITS } from './model.js'
 
@@ -13,8 +14,9 @@ export const REMOTE_STATUS_MS = 15_000
 export const REMOTE_SAFETY_MS = 15 * 60_000
 export type AskKind = 'wake' | 'safety' | 'older'
 
-/** One machine's word and clocks: `askedAt` for its asks, `oldAskedAt` for those about messages LIMITS.expiry old. */
-type Clocks = { pushes: boolean; askedAt: number; oldAskedAt: number }
+/** One machine's word and clocks: `answered` once it answered or pushed, `pushes` as it last said; `askedAt` for its
+ *  asks, `oldAskedAt` for those about messages LIMITS.expiry old. */
+type Clocks = { answered: boolean; pushes: boolean; askedAt: number; oldAskedAt: number }
 
 export class StatusAsks {
   /** Bounded by the directory's machines (`keepOnly`). */
@@ -28,12 +30,22 @@ export class StatusAsks {
    *  messages is not restarted: a hand-over every few minutes to that machine would keep them from ever being asked. */
   answered(machineId: string, pushes: boolean): void {
     const clocks = this.clocks(machineId)
+    clocks.answered = true
     clocks.pushes = pushes
     if (!(this.now() - clocks.askedAt < REMOTE_STATUS_MS)) clocks.askedAt = this.now()
   }
 
-  pushing(machineId: string): boolean {
-    return this.machines.get(machineId)?.pushes === true
+  /** A push from machineId: it pushes, whatever it answered before. Its clocks go on: a push is no answer to an ask. */
+  pushed(machineId: string): void {
+    const clocks = this.clocks(machineId)
+    clocks.answered = clocks.pushes = true
+  }
+
+  /** Whether machineId runs a release from before the push: it answered, and its last answer lacked `pushes`. A machine
+   *  not heard from since this one started is not known to be (2026-12-14 final review). */
+  older(machineId: string): boolean {
+    const clocks = this.machines.get(machineId)
+    return clocks?.answered === true && !clocks.pushes
   }
 
   /** Which of the ids waiting on machineId to ask about now. Wake: all, 'wake'. A pushing machine: all, every
@@ -74,7 +86,7 @@ export class StatusAsks {
 
   private clocks(machineId: string): Clocks {
     let clocks = this.machines.get(machineId)
-    if (!clocks) this.machines.set(machineId, clocks = { pushes: false, askedAt: -Infinity, oldAskedAt: -Infinity })
+    if (!clocks) this.machines.set(machineId, clocks = { answered: false, pushes: false, askedAt: -Infinity, oldAskedAt: -Infinity })
     return clocks
   }
 }
