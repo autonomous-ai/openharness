@@ -27,8 +27,10 @@ const CODE_PAGE = 'https://claude.com/cai/oauth/authorize?code=true&redirect_uri
 const LOCAL_PAGE = 'https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A57823%2Fcallback&state=s'
 const OUTPUT = `Opening browser to sign in…\nIf the browser didn't open, visit: ${CODE_PAGE}\nPaste code here if prompted > `
 
-/** A `claude auth login` that hands BROWSER [local], prints its code page and waits. */
-function fakeLogin(local: string | null = LOCAL_PAGE) {
+/** A login that prints its page and waits. BROWSER's page is Claude Code's on Linux alone: [local] is the one it handed
+ *  BROWSER (null: none yet), and `false` gives a login with no BROWSER page, as Codex's everywhere and Claude Code's on
+ *  macOS and Windows (#5390). */
+function fakeLogin(local: string | null | false = LOCAL_PAGE) {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null as number | null,
     signalCode: null as NodeJS.Signals | null, kill: vi.fn(),
@@ -37,13 +39,13 @@ function fakeLogin(local: string | null = LOCAL_PAGE) {
   child.stdin.on('data', (d: Buffer) => typed.push(d.toString()))
   const close = (status: number) => { child.exitCode = status; child.emit('close', status) }
   const done = vi.fn()
-  return { login: { child: child as never, page: () => local, done }, child, typed, close, done }
+  return { login: { child: child as never, ...(local === false ? {} : { page: () => local }), done }, child, typed, close, done }
 }
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
 // Codex rust-v0.177.4's `codex login`: it prints its page on stderr on every platform (codex-rs/cli/src/login.rs:124-126),
-// which returns to localhost:1455, and asks for no code; it reads BROWSER on Linux alone, so its page is the printed one
-// (#5390). Its callback answers 302 to its own /success, and it ends once a browser opens that (the Dell, 2026-11-06).
+// which returns to localhost:1455, and asks for no code; BROWSER is set on Linux alone, and its page is the printed one
+// there too (#5390). Its callback answers 302 to its own /success, and it ends once a browser opens that (the Dell, 2026-11-06).
 const CODEX_PAGE = 'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_X'
   + '&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid%20profile%20email%20offline_access'
   + '&code_challenge=abc&code_challenge_method=S256&id_token_add_organizations=true&codex_cli_simplified_flow=true'
@@ -54,7 +56,7 @@ const CODEX_OUTPUT = codexOutputOf(CODEX_PAGE)
 
 describe('Codex signed in from Chat UI', () => {
   it('starts codex login when asked for Codex, answers the page it printed alone, and is done when it ends', async () => {
-    const f = fakeLogin(null)
+    const f = fakeLogin(false)
     const start = vi.fn(() => f.login)
     const replay = vi.fn(async () => 302)
     const signIns = signInsOf(start, replay)
@@ -82,7 +84,7 @@ describe('Codex signed in from Chat UI', () => {
   })
 
   it('says Codex refused in a fixed line', async () => {
-    const f = fakeLogin(null)
+    const f = fakeLogin(false)
     const signIns = signInsOf(() => f.login, vi.fn(async () => 302))
     await signIns.read({ operationId: 'op1', engine: 'codex' })
     f.child.stderr.write(CODEX_OUTPUT)
@@ -103,7 +105,7 @@ describe('Codex signed in from Chat UI', () => {
       'navigate to this URL to authenticate:\n\n\x1b[', `94m${CODEX_PAGE.slice(0, 40)}`, `${CODEX_PAGE.slice(40)}\x1b[0m\n\nOn a remote`]],
     ['with nothing after it yet', [`navigate to this URL to authenticate:\n\n${CODEX_PAGE}`, '\n']],
   ])('waits for the whole page it printed, then gives it: %s', async (_, chunks) => {
-    const f = fakeLogin(null)
+    const f = fakeLogin(false)
     const signIns = signInsOf(() => f.login, vi.fn())
     for (const chunk of chunks) {
       expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toMatchObject({ state: 'starting' })
@@ -132,7 +134,7 @@ describe('Codex signed in from Chat UI', () => {
     ['no redirect', 'https://auth.openai.com/oauth/authorize?state=s'],
   ])('a page it printed off Codex\'s own host opens nothing and says so: %s', async (_, printed) => {
     logged.length = 0
-    const f = fakeLogin(null)
+    const f = fakeLogin(false)
     const signIns = signInsOf(() => f.login, vi.fn())
     await signIns.read({ operationId: 'op1', engine: 'codex' })
     f.child.stderr.write(codexOutputOf(printed))
@@ -158,7 +160,7 @@ describe('Codex signed in from Chat UI', () => {
     const page = `https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A${port}%2Fauth%2Fcallback&state=s`
     try {
       for (const callback of [`http://localhost:${port}/auth/callback?code=c`, `http://localhost:${port}/auth/callback?code=away`]) {
-        const f = fakeLogin(null)
+        const f = fakeLogin(false)
         const signIns = signInsOf(() => f.login)
         await signIns.read({ operationId: 'op1', engine: 'codex' })
         f.child.stderr.write(codexOutputOf(page))
@@ -260,9 +262,8 @@ describe('Claude Code signed in from Chat UI', () => {
 
   // macOS and Windows: no BROWSER, so no localhost page is on its way, and the code page is not held back for one (#5390).
   it('answers the code page at once from a login with no BROWSER page', async () => {
-    const f = fakeLogin(null)
-    const { page: _, ...login } = f.login
-    const signIns = signInsOf(() => login, vi.fn(), () => 0)
+    const f = fakeLogin(false)
+    const signIns = signInsOf(() => f.login, vi.fn(), () => 0)
     await signIns.read({ operationId: 'op1', engine: 'claude' })
     f.child.stdout.write(OUTPUT)
     await tick()
@@ -470,7 +471,7 @@ describe('Claude Code signed in from Chat UI', () => {
     claude.child.stdout.write(`${OUTPUT}\n${OUTSIDE}`)
     await tick()
     claude.close(1)
-    const codex = fakeLogin(null)
+    const codex = fakeLogin(false)
     const codexSignIns = signInsOf(() => codex.login, vi.fn())
     await codexSignIns.read({ operationId: 'op1', engine: 'codex' })
     codex.child.stderr.write(OUTSIDE)
@@ -606,7 +607,7 @@ describe('a sign-in replaced by another', () => {
       const redirect = codex ? `http://127.0.0.1:${port}/auth/callback` : `http://localhost:${port}/callback`
       const url = `${codex ? 'https://auth.openai.com' : 'https://claude.com/cai'}/oauth/authorize?code=true&redirect_uri=${encodeURIComponent(redirect)}&state=s`
       const page = { ok: true, state: 'page', url, codeUrl: codex ? null : CODE_PAGE.replace('state=s', `state=${port}`) }
-      const login = { ...fakeLogin(codex ? null : url), id: begun, engine, redirect, page }
+      const login = { ...fakeLogin(codex ? false : url), id: begun, engine, redirect, page }
       logins.push(login)
       return login.login
     })

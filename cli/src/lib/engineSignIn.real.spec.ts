@@ -48,7 +48,7 @@ server.listen(0, '127.0.0.1', () => {
 `
 
 /** Codex rust-v0.177.4's `codex login` as it is on every platform: it prints its page on stderr, in Codex's own words
- *  (codex-rs/cli/src/login.rs:124-126), and never runs BROWSER, which it reads on Linux alone (#5390). It notes its page
+ *  (codex-rs/cli/src/login.rs:124-126), and never runs BROWSER, which Harness sets on Linux alone (#5390). It notes its page
  *  and what it was given, and ends as the fake above does. */
 const CODEX_FAKE = String.raw`
 const { appendFileSync, existsSync } = require('node:fs')
@@ -165,7 +165,7 @@ describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real
     expect(readdirSync(folder).sort()).toEqual(['browser', 'page'])
   })
 
-  // Codex prints its page on every platform, and reads BROWSER on Linux alone (#5390).
+  // Codex prints its page on every platform; BROWSER is set on Linux alone (#5390).
   it.each<NodeJS.Platform>(['darwin', 'linux', 'win32'])('Codex gives the page it printed, as on %s', async (platform) => {
     signIns = signInsOn(platform)
     let answer: Record<string, unknown> = {}
@@ -183,8 +183,8 @@ describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real
     await soon(async () => expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ ok: true, state: 'done' }))
   })
 
-  // macOS and Windows: neither engine reads BROWSER there (Claude Code opens a page with `open` or rundll32, Codex's
-  // webbrowser crate reads it on Linux alone), so none is written or set, and no localhost page is read (#5390).
+  // BROWSER is set on Linux alone. On macOS and Windows neither engine reads it (Claude Code opens a page with `open` or
+  // rundll32, Codex its default browser), so none is written or set, and no localhost page is read (#5390).
   it.each<[NodeJS.Platform, SignInEngine, boolean]>([
     ['darwin', 'claude', false], ['darwin', 'codex', false], ['win32', 'claude', false], ['win32', 'codex', false],
     ['linux', 'claude', true], ['linux', 'codex', true],
