@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 
+import '../agent_pager_fixture.dart' show goLive;
 import '../phone_edge/edge_fixture.dart';
 
 /// A terminal on a phone in a pocket (#5314). Android keeps the app running there, but it sends no
@@ -11,12 +12,27 @@ import '../phone_edge/edge_fixture.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  late EdgeConn conn;
   late AppNotifier app;
   late List<(String, Map<String, dynamic>)> sent;
 
+  Map<String, dynamic> agentJson(String agentId) => <String, dynamic>{
+    'id': agentId,
+    'name': agentId,
+    'engine': 'claude',
+    'status': 'active',
+    'project': <String, dynamic>{'name': 'web', 'cwd': '/code/web'},
+    'terminal': <String, dynamic>{'available': true},
+  };
+
   setUp(() {
-    app = edgeApp(conn: EdgeConn()..handshaken = true)
-      ..status = AppStatus.authenticated;
+    // The list the way back asks for still has the agent.
+    conn = EdgeConn({
+      'agents_list': {
+        'agents': [agentJson('a')],
+      },
+    })..handshaken = true;
+    app = edgeApp(conn: conn)..status = AppStatus.authenticated;
     // A CLI that opens a terminal without taking it: what an automatic attach needs.
     app.stateOf('m')!.terminalNoTakeoverAvailable = true;
     sent = [];
@@ -36,17 +52,26 @@ void main() {
       app.handleMachineEventForTest('m', {
         'type': 'agent_synced',
         'agentId': agentId,
-        'payload': <String, dynamic>{
-          'agent': <String, dynamic>{
-            'id': agentId,
-            'name': agentId,
-            'engine': 'claude',
-            'status': 'active',
-            'project': <String, dynamic>{'name': 'web', 'cwd': '/code/web'},
-            'terminal': <String, dynamic>{'available': true},
-          },
-        },
+        'payload': <String, dynamic>{'agent': agentJson(agentId)},
       });
+
+  /// A terminal the app opened itself, so it carries the app's own hooks, answered by the daemon.
+  Future<TerminalSession> opened() async {
+    await app.selectAgent('m', 'a');
+    final session = app.paneOfAgent('m', 'a')!.session!;
+    await pumpEventQueue();
+    await session.handleFrame('terminal_ready', {
+      'requestId': conn.frames
+          .lastWhere((f) => f.$1 == 'terminal_open')
+          .$2['requestId'],
+      'agentId': 'a',
+      'protocolVersion': TerminalSession.protocolVersion,
+      'streamId': 'stream-a',
+    });
+    await goLive(session);
+    expect(session.acceptsInput, isTrue, reason: 'the stream is live');
+    return session;
+  }
 
   test('a stream its lease closed in a pocket stays closed there, and '
       'reopens at once on the way back', () async {
@@ -77,5 +102,22 @@ void main() {
 
     expect(opens(), 0);
     expect(app.paneOfAgent('m', 'a'), isNull);
+  });
+
+  // A short pocket races the daemon's 5 s lease sweep, and Android's Doze can hold the close back:
+  // it lands after the way back, which reopened nothing, as the stream was still live then.
+  test('a lease close that lands after the way back reopens the stream at '
+      'once', () async {
+    final session = await opened();
+    app.handleAppPaused();
+    app.handleAppResumed();
+    await pumpEventQueue();
+    conn.frames.clear();
+
+    await leaseRunsOut(session);
+    await pumpEventQueue();
+
+    expect(conn.opens, 1);
+    expect(session.status, TerminalSessionStatus.opening);
   });
 }
