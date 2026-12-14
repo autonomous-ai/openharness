@@ -450,17 +450,26 @@ export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform
   // page is still the one it printed.
   const folder = mkdtempSync(join(tmpdir(), `harness-${engine}-sign-in-`))
   const page = join(folder, 'page'), browser = join(folder, 'browser')
-  // Written whole beside it and renamed in, so `page()` never reads a page cut short (#5385); `mv` by its path, as the
-  // engine may run it with a search path of its own.
-  writeFileSync(browser, '#!/bin/sh\nprintf \'%s\\n\' "$1" > "$HARNESS_SIGN_IN_PAGE.tmp" && /bin/mv -f "$HARNESS_SIGN_IN_PAGE.tmp" "$HARNESS_SIGN_IN_PAGE"\n',
-    { mode: 0o700 })
-  const child = spawn({ BROWSER: browser, HARNESS_SIGN_IN_PAGE: page })
+  // Never thrown: the timers that end a sign-in call it, and it would end the service, with the other sign-in (the tie).
+  const done = (): void => { try { rmSync(folder, { recursive: true, force: true }) } catch { /* it stays in the temporary folder */ } }
+  let child: ChildProcess
+  try {
+    // Written whole beside it and renamed in, so `page()` never reads a page cut short (#5385); `mv` by its path, as the
+    // engine may run it with a search path of its own.
+    writeFileSync(browser, '#!/bin/sh\nprintf \'%s\\n\' "$1" > "$HARNESS_SIGN_IN_PAGE.tmp" && /bin/mv -f "$HARNESS_SIGN_IN_PAGE.tmp" "$HARNESS_SIGN_IN_PAGE"\n',
+      { mode: 0o700 })
+    child = spawn({ BROWSER: browser, HARNESS_SIGN_IN_PAGE: page })
+  } catch (error) {
+    // Refused as it starts (its script not written, or a start `spawn` refuses at once): no login is left to remove its
+    // folder later (#5390).
+    done()
+    throw error
+  }
   return {
     child,
     end: () => endLogin(child),
     ...(engine === 'claude' ? { page: () => { try { return readFileSync(page, 'utf8').trim() || null } catch { return null } } } : {}),
-    // Never thrown: the timers that end a sign-in call it, and it would end the service, with the other sign-in (the tie).
-    done: () => { try { rmSync(folder, { recursive: true, force: true }) } catch { /* it stays in the temporary folder */ } },
+    done,
   }
 }
 
