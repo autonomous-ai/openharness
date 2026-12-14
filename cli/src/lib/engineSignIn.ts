@@ -8,9 +8,11 @@
  *
  * Brought back from the Swarm's sign-in (#3149, owner 2026-11-05 and 2026-11-06), deleted with it (#4303).
  *
- * The localhost page is the one the login hands BROWSER, so BROWSER here is a script that only writes it down. Claude
- * Code also prints a page for a browser elsewhere ("If the browser didn't open, visit: …"), whose end is Claude's code
- * page: kept as `codeUrl`, for a phone that cannot catch the redirect, whose code then goes into the login's input.
+ * Codex prints its localhost page ("navigate to this URL to authenticate: …") on every platform, and that printed page is
+ * the one read. Claude Code prints a page for a browser elsewhere ("If the browser didn't open, visit: …"), whose end is
+ * Claude's code page: kept as `codeUrl`, for a phone that cannot catch the redirect, whose code then goes into the
+ * login's input. On Linux its localhost page is also the one it hands BROWSER, so BROWSER there is a script that only
+ * writes it down; on macOS and Windows neither engine reads BROWSER, and Claude's code page is the page (#5390).
  *
  * One sign-in at a time, by the phone's operation id: asked again under it, the phone reads how it goes; a new id ends the
  * one before. Bounded in time and output.
@@ -54,12 +56,19 @@ const OPERATION_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 /** The engines the phone signs in here. */
 export type SignInEngine = 'claude' | 'codex'
 
-/** The page `claude auth login` prints for a browser elsewhere: the one whose end is Claude's code page. It ends at the
- *  first character that is not printable ASCII, and is read only once that character has come: the output is read
- *  chunk by chunk, and a chunk can end inside the page. [output] has its colour codes taken out already, each leaving a
- *  line break, which ends the page there (#5385). */
-export function claudeSignInPageOf(output: string): string | null {
-  return /visit:\s*(https:\/\/[\x21-\x7e]+)(?=[^\x21-\x7e])/i.exec(output)?.[1] ?? null
+/** Each engine's printed page, after its own words: `claude auth login`'s for a browser elsewhere, whose end is Claude's
+ *  code page, and `codex login`'s localhost page, which Codex rust-v0.177.4 prints on every platform
+ *  (codex-rs/cli/src/login.rs:124-126; #5390). */
+const PRINTED_PAGE: Record<SignInEngine, RegExp> = {
+  claude: /visit:\s*(https:\/\/[\x21-\x7e]+)(?=[^\x21-\x7e])/i,
+  codex: /navigate to this URL to authenticate:\s*(https:\/\/[\x21-\x7e]+)(?=[^\x21-\x7e])/i,
+}
+
+/** The page [engine]'s login printed. It ends at the first character that is not printable ASCII, and is read only once
+ *  that character has come: the output is read chunk by chunk, and a chunk can end inside the page. [output] has its
+ *  colour codes taken out already, each leaving a line break, which ends the page there (#5385). */
+export function printedSignInPageOf(engine: SignInEngine, output: string): string | null {
+  return PRINTED_PAGE[engine].exec(output)?.[1] ?? null
 }
 
 /** Each engine's own sign-in hosts. Claude: Anthropic's; Claude Code 2.1.346 prints claude.com's page for a subscription
@@ -72,9 +81,9 @@ const SIGN_IN_HOSTS: Record<SignInEngine, ReadonlySet<string>> = {
   codex: new Set(['auth.openai.com']),
 }
 
-/** [page] as the phone is sent it, when it is [engine]'s own sign-in page, else null. Claude's is read from the engine's
- *  mixed output, so another program's "visit:" line can be caught there, and Codex's is whatever BROWSER was handed; the
- *  phone opens either: only the engine's own hosts' sign-in page passes (#5366, #5385). The phone parses it again with
+/** [page] as the phone is sent it, when it is [engine]'s own sign-in page, else null. Each is read from the engine's
+ *  mixed output, so another program's line can be caught there, or, Claude's on Linux, is whatever BROWSER was handed;
+ *  the phone opens it: only the engine's own hosts' sign-in page passes (#5366, #5385, #5390). The phone parses it again with
  *  Dart's reader, so it is sent the page as checked here (WHATWG's `href`), never the engine's text, and only a page whose
  *  host a strict RFC 3986 reading gives too: printable ASCII, no backslash (`https://claude.com\@evil.example/` is
  *  claude.com here and evil.example to Dart), no userinfo, no port, and its authority as written is its host
@@ -109,12 +118,10 @@ function executable(path: string): boolean {
   try { accessSync(path, constants.X_OK); return true } catch { return false }
 }
 
-/** A login under way: its process, and the file its BROWSER writes the localhost page to. */
+/** A login under way: its process, and for Claude Code on Linux, the one place BROWSER is read, the localhost page its
+ *  BROWSER wrote (#5390). */
 export interface EngineLogin {
-  child: ChildProcess; page: () => string | null; done: () => void
-  /** False for a login that prints no code page of its own (Codex's prints the localhost page itself): its page is the one
-   *  BROWSER wrote, and nothing is typed into it. */
-  codePages?: boolean
+  child: ChildProcess; page?: () => string | null; done: () => void
 }
 
 /** Who the person signs in to, for what is said to them. */
@@ -152,7 +159,7 @@ const runs = ({ over, login: { child } }: Job): boolean => !over && child.exitCo
 /** A Claude Code whose sign-in is being taken: it stays so until its process ends. */
 const beingTaken = ({ engine, result }: Job): boolean => engine === 'claude' && result.state === 'checking'
 
-/** How long after its printed page the localhost one may still be on its way from BROWSER. */
+/** How long after its printed page Claude's localhost one may still be on its way from BROWSER. */
 const LOCAL_PAGE_WAIT_MS = 3_000
 
 export class EngineSignIns {
@@ -260,22 +267,13 @@ export class EngineSignIns {
     job.login.done()
   }
 
-  /** The page once both are known: the localhost one its BROWSER wrote, else (an older Claude Code that opens none)
-   *  the code page alone. A login with no code page (Codex) has the localhost page only, once BROWSER wrote it. */
+  /** Claude's page once both are known: the localhost one its BROWSER wrote, else (an older Claude Code that opens none,
+   *  or no BROWSER: macOS and Windows) the code page alone. Codex's is set as it is read ([begin]). */
   private look(job: Job): void {
-    if (job.result.state !== 'starting') return
-    if (job.login.codePages === false) {
-      const local = job.login.page()
-      if (!local) return
-      // Checked as Claude's is (#5385): the phone opens it, and BROWSER can be handed a page by whatever it was asked of.
-      const url = loopbackRedirectOf(local) ? signInPage('codex', local) : null
-      if (!url) return this.refuse(job)
-      job.result = { ok: true, state: 'page', url, codeUrl: null }
-      return
-    }
-    if (!job.codeUrl) return
-    const local = job.login.page()
-    if (!local && this.now() - job.codeAt < LOCAL_PAGE_WAIT_MS) return
+    if (job.result.state !== 'starting' || !job.codeUrl) return
+    const local = job.login.page?.() ?? null
+    // With no BROWSER, no localhost page is on its way, and the code page is not held back for one (#5390).
+    if (!local && job.login.page && this.now() - job.codeAt < LOCAL_PAGE_WAIT_MS) return
     // The phone opens the localhost page first, so it is checked and sent as the printed one is (#5366).
     const url = local && loopbackRedirectOf(local) ? signInPage('claude', local) : job.codeUrl
     if (!url) return this.refuse(job)
@@ -316,13 +314,18 @@ export class EngineSignIns {
     }
     const read = (chunk: Buffer): void => {
       if (job.output.length < MAX_OUTPUT) job.output += chunk.toString('utf8')
-      if (job.codeUrl || job.result.error || login.codePages === false) return
+      if (job.codeUrl || job.result.state !== 'starting') return
       // The whole output, not this chunk: a colour code split across two chunks is taken out too. Each code leaves a line
       // break where it was, so the text after one is not joined to the page (#5385).
-      const printed = claudeSignInPageOf(stripVTControlCharacters(job.output.replace(/\x1b/g, '\n\x1b')))
+      const printed = printedSignInPageOf(engine, stripVTControlCharacters(job.output.replace(/\x1b/g, '\n\x1b')))
       if (!printed) return
-      const page = signInPage('claude', printed)
-      if (!page) return this.refuse(job)
+      const page = signInPage(engine, printed)
+      // Codex's is its localhost page, its only one: it must return to this machine (#5390).
+      if (!page || (engine === 'codex' && !loopbackRedirectOf(page))) return this.refuse(job)
+      if (engine === 'codex') {
+        job.result = { ok: true, state: 'page', url: page, codeUrl: null }
+        return
+      }
       job.codeUrl = page
       job.codeAt = this.now()
     }
@@ -353,26 +356,31 @@ export class EngineSignIns {
   }
 }
 
-/** `claude auth login --claudeai`, or `codex login`, its pages for the phone: BROWSER writes the one it is handed into a
- *  file of its own, and opens nothing; no display either, so nothing opens on this computer's screen. Claude Code's input
- *  stays open for a code; Codex prints the localhost page itself and asks for none. */
-export function startEngineLogin(engine: SignInEngine): EngineLogin {
+/** `claude auth login --claudeai`, or `codex login`, run as on [platform], its pages for the phone: each prints its own,
+ *  and no display is passed, so nothing opens on this computer's screen. Claude Code's input stays open for a code; Codex
+ *  asks for none. */
+export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform = process.platform): EngineLogin {
+  const { WAYLAND_DISPLAY: _wayland, DISPLAY: _x11, ...env } = process.env
+  const args = engine === 'codex' ? ['login'] : ['auth', 'login', '--claudeai']
+  const spawn = (browsing: NodeJS.ProcessEnv = {}): ChildProcess =>
+    spawnTied(engineExecutable(engine), args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, ...browsing } })
+  // Neither engine reads BROWSER on macOS or Windows: Claude Code 2.1.347 opens a page with `open` or
+  // `rundll32 url.dll,OpenURL`, and Codex's webbrowser crate reads it on Linux and BSD alone (#5390).
+  if (platform !== 'linux') return { child: spawn(), done: () => {} }
+  // Linux reads it: Claude Code's localhost page comes through it (xdg-open honours BROWSER with no display; the phone
+  // caught that redirect on Harness OS, #4645). For Codex it only keeps a browser from opening on this computer; its
+  // page is still the one it printed.
   const folder = mkdtempSync(join(tmpdir(), `harness-${engine}-sign-in-`))
   const page = join(folder, 'page'), browser = join(folder, 'browser')
   // Written whole beside it and renamed in, so `page()` never reads a page cut short (#5385); `mv` by its path, as the
   // engine may run it with a search path of its own.
   writeFileSync(browser, '#!/bin/sh\nprintf \'%s\\n\' "$1" > "$HARNESS_SIGN_IN_PAGE.tmp" && /bin/mv -f "$HARNESS_SIGN_IN_PAGE.tmp" "$HARNESS_SIGN_IN_PAGE"\n',
     { mode: 0o700 })
-  const { WAYLAND_DISPLAY: _wayland, DISPLAY: _x11, ...env } = process.env
-  const args = engine === 'codex' ? ['login'] : ['auth', 'login', '--claudeai']
-  const child = spawnTied(engineExecutable(engine), args,
-    { stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, BROWSER: browser, HARNESS_SIGN_IN_PAGE: page } })
   return {
-    child,
-    page: () => { try { return readFileSync(page, 'utf8').trim() || null } catch { return null } },
+    child: spawn({ BROWSER: browser, HARNESS_SIGN_IN_PAGE: page }),
+    ...(engine === 'claude' ? { page: () => { try { return readFileSync(page, 'utf8').trim() || null } catch { return null } } } : {}),
     // Never thrown: the timers that end a sign-in call it, and it would end the service, with the other sign-in (the tie).
     done: () => { try { rmSync(folder, { recursive: true, force: true }) } catch { /* it stays in the temporary folder */ } },
-    ...(engine === 'codex' ? { codePages: false } : {}),
   }
 }
 
