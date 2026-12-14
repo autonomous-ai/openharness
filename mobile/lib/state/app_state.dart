@@ -10027,8 +10027,10 @@ class AppNotifier extends ChangeNotifier {
     await addAgentToSwarm(machineId, agentId, intent: intent);
   }
 
-  /// Take [agentId]'s terminal for this phone, from anyone, a guest too, and move nothing else:
-  /// the take [selectAgent] makes for [AttachIntent.takeControl], without its focus.
+  /// Take [agentId]'s terminal for this phone as a person arriving on its page does, and move
+  /// nothing else: the take [selectAgent] makes for [AttachIntent.person], without its focus.
+  /// A holder it can name who is not a guest is taken at once, one nobody named is asked first,
+  /// and a guest is never taken: only Take control on the page takes from one (#5035, #5358).
   ///
   /// For a gesture that is not a look at the pane, Start with files
   /// (`deliverAttachedTask`): its take can land after the person has moved to another agent, and
@@ -10038,12 +10040,15 @@ class AppNotifier extends ChangeNotifier {
     final pane = paneOfAgent(machineId, agentId);
     if (pane == null) return;
     _redialNow(machineId);
-    await _openPaneFor(pane, AttachIntent.takeControl);
+    await _openPaneFor(pane, AttachIntent.person);
   }
 
   /// Opens [pane]'s terminal for [intent] where it needs an open, and arms what that open claims:
   /// a watcher, a stream taken from it, one still opening, a dead one, or none yet. Moves no focus;
   /// [selectAgent] focuses first.
+  ///
+  /// A person ([AttachIntent.person]) takes at once only a holder it can name, or one it watches,
+  /// and no guest. A page taken by nobody named may be a guest's, so a person there asks first.
   Future<void> _openPaneFor(TerminalPane pane, AttachIntent intent) async {
     final person = intent != AttachIntent.automatic;
     final terminal = pane.session;
@@ -10060,19 +10065,27 @@ class AppNotifier extends ChangeNotifier {
     // armed is answered (see the `terminal_ready` branch of `TerminalSession`), so a claim
     // cannot outlive the arrival that made it and come back as a reconnect hours later. Each
     // open this arrival sends below raises it again. A holder already known, and no guest, is
-    // taken at once: there is nothing for a polite open to learn.
+    // taken at once: there is nothing for a polite open to learn. A watcher counts even with its
+    // holder unnamed: an arrival answered read only with no holder named takes too.
+    //
+    // ⚠️ **A page taken by nobody named is not known (#5358).** A polite open refused with
+    // `CONTROL_LEASE_HELD` names no holder, nor does a takeover that did not say who: a guest's
+    // looked like nobody's, and an arrival took the terminal from them. A person there asks
+    // politely, and the answer decides ([TerminalSession.armArrival]).
     //
     // ⚠️ **A claim rides only an open a person's gesture sent:** one sent below, or one still out
     // with no answer yet. Anywhere else no open follows — a stream already answered, or a pane
     // its machine cannot open now — and nothing is armed. An automatic open lowers the claim
     // ([_reattachPane], [TerminalSession.takeover]), so one whose open never answered cannot wait
     // for it and take the terminal off whoever held it by then, with nobody at the phone.
-    final heldElsewhere =
-        terminal.watching || terminal.status == TerminalSessionStatus.takenOver;
+    final takeAtOnce =
+        terminal.watching ||
+        (terminal.status == TerminalSessionStatus.takenOver &&
+            terminal.takenOverBy != null);
     void arm() => _armOpen(
       terminal,
       pane.machineId,
-      intent == AttachIntent.person && heldElsewhere
+      intent == AttachIntent.person && takeAtOnce
           ? AttachIntent.takeControl
           : intent,
     );
@@ -10087,7 +10100,8 @@ class AppNotifier extends ChangeNotifier {
       await terminal.reopen(force: true);
     } else if (terminal.status == TerminalSessionStatus.takenOver) {
       // Somebody else took it while this page held it. Arriving back on the page asks for it
-      // again — the same open the band's button makes.
+      // again: a taker it can name by the same open the band's button makes, one nobody named
+      // politely first.
       if (!_canAttachPane(pane)) return;
       arm();
       await terminal.reopen();
