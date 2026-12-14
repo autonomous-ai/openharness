@@ -4614,7 +4614,12 @@ class AppNotifier extends ChangeNotifier {
   /// At most one forced redial of a machine's link in this long (see [_forceRedial]).
   static const forcedRedialWindow = Duration(seconds: 30);
   static const localDaemonReconnectDelay = Duration(seconds: 1);
-  static const agentSyncInterval = Duration(seconds: 60);
+
+  /// How often each connected machine's agent list is read with nothing having asked for it.
+  /// The daemon PUSHES every agent change (`agent_created`, `agent_renamed`, `agent_deleted`,
+  /// `agent_synced`) and a reconnect reads the list once, so this only catches a missed push.
+  /// 5 minutes, not 1, since #5298: an idle window asked once a minute per machine for nothing.
+  static const agentSyncInterval = Duration(minutes: 5);
 
   /// How often the backend is read with nothing having asked for it: the desk, the machine list
   /// (with the shares when they are due) and the experimental settings. Each is PUSHED
