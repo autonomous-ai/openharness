@@ -1,9 +1,10 @@
 import { hostDisplayName } from './hosts/hostDetect.js'
 
 /** A toast's `{name}`: the agent's name, cut to this many characters and "…", so every line fits the Pro's notice (#5364):
- *  the largest cut at which every line, with this many W's and the "..." the Pro draws for "…", fits its 600 px (the widest,
- *  "Not sent: {name} did not answer.", is 583 px). The Pro's and the Max's width tests hold it to that. */
-export const TOAST_NAME_MAX = 12
+ *  the largest cut at which every line, with this many of the Pro's widest glyph ("@") and the "..." it draws for "…",
+ *  fits its 600 px (the widest, "Not sent: {name} did not answer.", is 582 px; the Max's pill holds 31). The Pro's and the
+ *  Max's width tests hold it to that, each with its own font's widest glyph. */
+export const TOAST_NAME_MAX = 11
 
 /** Every toast a device is sent, by kind: the one place a toast's words are written, for the dial, the Pro and the Max
  *  alike (#5364). `{app}` is filled only from hostDisplayName's fixed table, `{name}` only with the agent's name cut to
@@ -18,6 +19,7 @@ export const TOAST_LINES = {
   fork_after_turn: "Fork after {name}'s turn.",
   fork_gone: 'That agent is gone.',
   fork_failed: 'Could not fork. Try again.',
+  fork_never: "This agent can't be forked.",
   queued: 'Queued for {name}.',
   replaced: 'Replaced by your newer words.',
   gone: 'Not sent: {name} is gone.',

@@ -72,15 +72,16 @@ Warp did not open it.
 Claude did not open it.
 ChatGPT did not open it.
 opencode did not open it.
-Fork after WWWWWWWWWWWW…'s turn.
+Fork after WWWWWWWWWWW…'s turn.
 That agent is gone.
 Could not fork. Try again.
-Queued for WWWWWWWWWWWW….
+This agent can't be forked.
+Queued for WWWWWWWWWWW….
 Replaced by your newer words.
-Not sent: WWWWWWWWWWWW… is gone.
-Sent to WWWWWWWWWWWW….
-Not sent: WWWWWWWWWWWW… stayed busy.
-Not sent: WWWWWWWWWWWW… did not answer.
+Not sent: WWWWWWWWWWW… is gone.
+Sent to WWWWWWWWWWW….
+Not sent: WWWWWWWWWWW… stayed busy.
+Not sent: WWWWWWWWWWW… did not answer.
 Not sent: Harness refused it.
 Not sent: Orca refused it.
 Not sent: herdr refused it.

@@ -261,11 +261,11 @@ describe.each(FAMILIES)('%s: a busy agent\'s words', (family) => {
     expect(JSON.stringify([...r.said, r.lines])).not.toContain('ADAPTER-WORDS-5364')
   })
 
-  it('a long name is cut to 12 characters, an emoji at the cut kept whole (#5364)', () => {
+  it('a long name is cut to 11 characters, an emoji at the cut kept whole (#5364)', () => {
     const r = rig()
-    const s = fakeSource(family, { name: `${'n'.repeat(11)}😀😀 and more` })
+    const s = fakeSource(family, { name: `${'n'.repeat(10)}😀😀 and more` })
     r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
-    expect(r.said.get('d1')).toEqual([`Queued for ${'n'.repeat(11)}😀….`])
+    expect(r.said.get('d1')).toEqual([`Queued for ${'n'.repeat(10)}😀….`])
   })
 
   it('a send that throws is never tried again', async () => {

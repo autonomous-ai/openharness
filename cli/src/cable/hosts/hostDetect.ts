@@ -82,8 +82,9 @@ const PROGRAM_APPS: Readonly<Record<string, string>> = {
   rex: 'rex',
 }
 
+/** A host's name from its own table alone: an id such as `constructor` is an object's key, not a host (#5364). */
 export function hostDisplayName(id: string): string {
-  return NAMES[id] ?? 'Terminal'
+  return Object.hasOwn(NAMES, id) ? NAMES[id] : 'Terminal'
 }
 
 /** Where an agent is, by id: its host, or its app when the host is a terminal the daemon does not know. On Linux no

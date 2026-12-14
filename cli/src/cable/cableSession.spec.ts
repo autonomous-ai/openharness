@@ -3139,8 +3139,8 @@ describe('cable session', () => {
     expect(port.types().filter((t) => t === 'toast')).toEqual([])
 
     port.say({ t: 'agent.fork', agentId: 'a2' })
-    // a2's name has 21 characters: cut to 20 and "…" (#5364).
-    await vi.waitFor(() => expect(port.sent.find((m) => m.t === 'toast')).toMatchObject({ text: 'Fork after Device firmw…\'s turn.' }))
+    // a2's name has 21 characters: cut to 11 and "…" (#5364).
+    await vi.waitFor(() => expect(port.sent.find((m) => m.t === 'toast')).toMatchObject({ text: 'Fork after Device firm…\'s turn.' }))
     await session.stop()
   })
 
@@ -3149,9 +3149,20 @@ describe('cable session', () => {
 
     // The P1 table (#5364): a line by the refusal's code, never its detail; the log keeps the code alone.
     it.each([
-      ['AGENT_BUSY', 'Fork after Fix login sc…\'s turn.'],
+      ['AGENT_BUSY', 'Fork after Fix login s…\'s turn.'],
       ['AGENT_NOT_FOUND', 'That agent is gone.'],
-      ['CWD_NOT_FOUND', 'Could not fork. Try again.'],
+      // Refusals a second try cannot change: the engine, the grid or the computer cannot fork it, it has no session yet,
+      // or its folder or its dsh is gone.
+      ['FORK_UNSUPPORTED', 'This agent can\'t be forked.'],
+      ['FORK_NO_SESSION', 'This agent can\'t be forked.'],
+      ['FORK_ON_GRID_UNSUPPORTED', 'This agent can\'t be forked.'],
+      ['UNSUPPORTED', 'This agent can\'t be forked.'],
+      ['UNSUPPORTED_ON_REMOTE', 'This agent can\'t be forked.'],
+      ['CWD_NOT_FOUND', 'This agent can\'t be forked.'],
+      ['INVALID_DSH', 'This agent can\'t be forked.'],
+      // The rest may pass on a second try.
+      ['AGENT_CHANGED', 'Could not fork. Try again.'],
+      ['NATIVE_LAUNCH_HELD', 'Could not fork. Try again.'],
       ['FORK_FAILED', 'Could not fork. Try again.'],
     ])('a fork refused %s shows its fixed line, never the refusal\'s words (#5364)', async (code, line) => {
       const lines: string[] = []

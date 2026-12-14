@@ -22,6 +22,7 @@ describe('the toast lines (#5364)', () => {
       fork_after_turn: "Fork after {name}'s turn.",
       fork_gone: 'That agent is gone.',
       fork_failed: 'Could not fork. Try again.',
+      fork_never: 'This agent can\'t be forked.',
       queued: 'Queued for {name}.',
       replaced: 'Replaced by your newer words.',
       gone: 'Not sent: {name} is gone.',
@@ -39,24 +40,24 @@ describe('the toast lines (#5364)', () => {
     expect(toastText({ kind: 'model_in_app', app: OUTSIDE })).toBe('Change its model in Terminal.')
   })
 
-  // 12: the largest cut at which every line fits with 12 W's and the "..." the Pro draws for "…" (583 px of the Pro's
-  // 600; the Max's pill holds 32), measured by the Pro's and the Max's width tests on toast_lines.txt (#5364).
-  it('{name} is the agent\'s name, cut to 12 characters and "…"', () => {
-    expect(TOAST_NAME_MAX).toBe(12)
+  // 11: the largest cut at which every line fits with 11 of the Pro's widest glyph ("@") and the "..." it draws for "…"
+  // (582 px of the Pro's 600; the Max's pill holds 31 of its widest), measured by the Pro's and the Max's width tests on toast_lines.txt (#5364).
+  it('{name} is the agent\'s name, cut to 11 characters and "…"', () => {
+    expect(TOAST_NAME_MAX).toBe(11)
     expect(toastText({ kind: 'sent', name: 'api' })).toBe('Sent to api.')
-    expect(toastText({ kind: 'sent', name: 'a'.repeat(12) })).toBe(`Sent to ${'a'.repeat(12)}.`)
-    expect(toastText({ kind: 'sent', name: 'a'.repeat(13) })).toBe(`Sent to ${'a'.repeat(12)}….`)
-    expect(toastText({ kind: 'queued', name: OUTSIDE })).toBe(`Queued for ${OUTSIDE.slice(0, 12)}….`)
+    expect(toastText({ kind: 'sent', name: 'a'.repeat(11) })).toBe(`Sent to ${'a'.repeat(11)}.`)
+    expect(toastText({ kind: 'sent', name: 'a'.repeat(12) })).toBe(`Sent to ${'a'.repeat(11)}….`)
+    expect(toastText({ kind: 'queued', name: OUTSIDE })).toBe(`Queued for ${OUTSIDE.slice(0, 11)}….`)
   })
 
   it('the cut counts code points and never splits a surrogate pair', () => {
-    // 12 code points in 13 UTF-16 units: not cut.
-    expect(toastText({ kind: 'sent', name: `${'a'.repeat(11)}😀` })).toBe(`Sent to ${'a'.repeat(11)}😀.`)
-    // The emoji is the 12th code point: kept whole, and the rest cut.
-    expect(toastText({ kind: 'sent', name: `${'a'.repeat(11)}😀😀b` })).toBe(`Sent to ${'a'.repeat(11)}😀….`)
+    // 11 code points in 12 UTF-16 units: not cut.
+    expect(toastText({ kind: 'sent', name: `${'a'.repeat(10)}😀` })).toBe(`Sent to ${'a'.repeat(10)}😀.`)
+    // The emoji is the 11th code point: kept whole, and the rest cut.
+    expect(toastText({ kind: 'sent', name: `${'a'.repeat(10)}😀😀b` })).toBe(`Sent to ${'a'.repeat(10)}😀….`)
     // An emoji past the cut is dropped whole: no lone half of it is left.
-    const shown = toastText({ kind: 'sent', name: `${'a'.repeat(12)}😀` })
-    expect(shown).toBe(`Sent to ${'a'.repeat(12)}….`)
+    const shown = toastText({ kind: 'sent', name: `${'a'.repeat(11)}😀` })
+    expect(shown).toBe(`Sent to ${'a'.repeat(11)}….`)
     expect(shown).not.toMatch(/[\uD800-\uDFFF]/)
   })
 

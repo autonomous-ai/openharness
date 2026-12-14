@@ -61,6 +61,11 @@ export const NOTICE_KEY = 'notice'
 export const NEEDS_V1 = 'v1'
 /** Said of a press on a card that makes no sense. */
 const NOT_SENT = 'Not sent. Try again.'
+/** The fork refusals a second try cannot change (core/agents/fork.ts, lib/forkAgent.ts, services/fleetRouter.ts, the
+ *  core's agent_fork): the engine, the grid or the computer cannot fork it, it has no session yet, or its folder or dsh is
+ *  gone. Each shows "can't be forked" rather than "Try again" (#5364). */
+const NEVER_FORKS: ReadonlySet<string> = new Set(['FORK_UNSUPPORTED', 'FORK_NO_SESSION', 'FORK_ON_GRID_UNSUPPORTED',
+  'UNSUPPORTED', 'UNSUPPORTED_ON_REMOTE', 'CWD_NOT_FOUND', 'INVALID_DSH'])
 /** Said of a voice turn that failed with no words of this computer's own. */
 const VOICE_FAILED = 'Voice failed. Try again.'
 
@@ -4915,6 +4920,7 @@ export class CableSession {
   /** What a refused fork shows, by its code alone (#5364): a turn in progress names the agent when the host can. */
   private notForked(agentId: string, code: string): ToastLine {
     if (code === 'AGENT_NOT_FOUND') return { kind: 'fork_gone' }
+    if (NEVER_FORKS.has(code)) return { kind: 'fork_never' }
     const name = code === 'AGENT_BUSY' ? this.host.describe(agentId)?.name : undefined
     return name ? { kind: 'fork_after_turn', name } : { kind: 'fork_failed' }
   }

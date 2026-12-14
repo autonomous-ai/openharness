@@ -4257,15 +4257,15 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     })
   })
 
-  it('says nothing of a fork that was refused before anyone was asked, and says a refused one that was', async () => {
+  // The session logs every refusal once, asked or not (cableSession.ts `cable: fork refused code=`, #5364).
+  it('answers a refused fork, asked or not, with no log line of its own and nothing opened', async () => {
     const fleet = port({ forkAgent: vi.fn(async () => ({ result: { ok: false as const, error: 'AGENT_NOT_FOUND' }, machineId: '', asked: false })) })
     const w = wiring({ fleet: () => fleet, opened: vi.fn() })
     const host = new DaemonCableHost(w)
     expect(await host.forkAgent('ghost')).toEqual({ ok: false, error: 'AGENT_NOT_FOUND' })
-    expect(w.log).not.toHaveBeenCalled()
     fleet.forkAgent = vi.fn(async () => ({ result: { ok: false as const, error: 'FORK_FAILED' }, machineId: 'other', asked: true }))
     expect(await host.forkAgent('r1')).toEqual({ ok: false, error: 'FORK_FAILED' })
-    expect(w.log).toHaveBeenCalledWith('cable: fork other/r1 refused (FORK_FAILED)')
+    expect(w.log).not.toHaveBeenCalled()
     expect(w.opened).not.toHaveBeenCalled()
   })
 

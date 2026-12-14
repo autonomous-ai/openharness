@@ -1532,16 +1532,12 @@ export class DaemonCableHost implements CableHost {
    */
   forkAgent(agentId: string): Promise<ForkResult> {
     // On the agent's own machine, through the router, which notes the new agent there. A fork it
-    // actually asked for is said, and opened in the window.
+    // actually asked for is said, and opened in the window. A refusal, asked or not, is the session's to log, once.
     return this.viaFleet((r) => r.forkAgent(agentId)).then(({ result, machineId, asked }) => {
-      if (!asked) return result
-      if (result.ok) {
-        this.wiring.log(`cable: fork ${machineId}/${agentId} → ${result.agentId}`)
-        if (this.wiring.forked) this.wiring.forked(machineId, result.agentId, agentId)
-        else this.wiring.opened?.(machineId, result.agentId)
-      } else {
-        this.wiring.log(`cable: fork ${machineId}/${agentId} refused (${codeOrLength(result.error)})`)
-      }
+      if (!asked || !result.ok) return result
+      this.wiring.log(`cable: fork ${machineId}/${agentId} → ${result.agentId}`)
+      if (this.wiring.forked) this.wiring.forked(machineId, result.agentId, agentId)
+      else this.wiring.opened?.(machineId, result.agentId)
       return result
     })
   }
