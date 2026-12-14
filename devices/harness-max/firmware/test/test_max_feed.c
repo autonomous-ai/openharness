@@ -2930,6 +2930,139 @@ static void test_inbox_flag(void)
     CHECK(!s_feed.inbox && s_model.revision != rev);
 }
 
+// ---- the Inbox mode (#5320): the page while a row waits, calm while none, the sent check, Talk's lists ----------
+
+static void inbox_fresh(void)
+{
+    needs_fresh();
+    max_feed_inbox(&s_feed, true, 1000);
+}
+
+// A row that may not take the glass in Pets is the Inbox's root page all the same; the page has no toast and no bell
+// (D22a).
+static void test_inbox_page_when_waiting(void)
+{
+    inbox_fresh();
+    CHECK(screen().kind == MAX_SCREEN_CALM);
+    feed(1, (ht_need_t[]){C2}, T_TAKE);
+    tick(T_TAKE);
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_INBOX && !strcmp(page_id(), "c2"));
+    CHECK(sc.toast == NULL && sc.waiting == 0);
+}
+
+// Calm keeps the scene it drew at its begin; a page in between ends it, and the next calm draws again.
+static void test_inbox_calm_pick_kept(void)
+{
+    inbox_fresh();
+    pod_model_wall(&s_model, 1796812920u, 0, true, 1000);   // StandBy may be drawn
+    const pod_calm_t first = screen().calm;
+    for (int i = 0; i < 50; i++) CHECK(screen().kind == MAX_SCREEN_CALM && screen().calm == first);
+    CHECK(s_feed.calm_on);
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    tick(T_TAKE);
+    CHECK(screen().kind == MAX_SCREEN_INBOX && !s_feed.calm_on);
+    feed(0, NULL, T_TAKE + 10);
+    tick(T_TAKE + 10);
+    CHECK(screen().kind == MAX_SCREEN_CALM && s_feed.calm_on);
+}
+
+// D22c: unlinked, Not connected, never calm.
+static void test_inbox_unlinked(void)
+{
+    inbox_fresh();
+    max_feed_link(&s_feed, false);
+    CHECK(screen().kind == MAX_SCREEN_UNLINKED);
+}
+
+// A Reply that reached its agent: the sent check for POD_SENT_MS, no agent page under it; then calm, the row just
+// answered not reopened while the daemon still lists it.
+static void test_inbox_sent_then_calm(void)
+{
+    inbox_fresh();
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    tick(T_TAKE);
+    CHECK(screen().kind == MAX_SCREEN_INBOX);
+    CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
+    max_feed_talk_begun(&s_feed, true, T_REPLY + 10);
+    (void)max_feed_talk_tick(&s_feed, &V_OPEN, T_REPLY + 20);
+    CHECK(screen().kind == MAX_SCREEN_TALK);
+    CHECK(max_feed_talk_tap(&s_feed, false, false, T_REPLY + 1000) == MAX_TALK_DO_SEND);
+    const uint32_t at = T_REPLY + 1500;
+    max_feed_voice_result(&s_feed, true, true, "a2", at);
+    CHECK(screen().kind == MAX_SCREEN_SENT && !s_feed.page_open);
+    CHECK(max_feed_edge(&s_feed, at) <= POD_SENT_MS);
+    tick(at + POD_SENT_MS - 1);
+    CHECK(screen().kind == MAX_SCREEN_SENT);
+    CHECK(tick(at + POD_SENT_MS));
+    CHECK(screen().kind == MAX_SCREEN_CALM);
+}
+
+// Talk's lists: Talk, Harness's Tabs, a tab's agents; back one at a time, then the Inbox; home from any depth.
+static void test_inbox_talk_stack(void)
+{
+    inbox_fresh();
+    cable_swarm_t it[1] = {{"s1", "Build", 2, 2}};
+    static const char *const ids[2] = {"a1", "a2"};
+    const char *const *idv[1] = {ids};
+    uint8_t cnt[1] = {2};
+    pod_model_swarms(&s_model, it, idv, cnt, 1, "s1", NULL, 0);
+    max_talk_do_t todo = MAX_TALK_DO_NOTHING;
+    CHECK(max_feed_inbox_talk(&s_feed, 2000) && s_feed.talk_nav.depth == 1);
+    max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_TALK_LIST && sc.list == MAX_LIST_TALK);
+    CHECK(max_feed_list_pick(&s_feed, MAX_PICK_APP, POD_APP_HARNESS, 0, false, 2100, &todo) && s_feed.talk_nav.depth == 2);
+    CHECK(screen().list == MAX_LIST_TABS && todo == MAX_TALK_DO_NOTHING);
+    CHECK(max_feed_list_pick(&s_feed, MAX_PICK_TAB, "", 0, false, 2200, &todo) && s_feed.talk_nav.depth == 3);
+    sc = screen();
+    CHECK(sc.list == MAX_LIST_TAB_AGENTS && sc.list_tab == 0);
+    CHECK(!max_feed_list_pick(&s_feed, MAX_PICK_TAB, "", 0, false, 2250, &todo));   // no list deeper than agents
+    CHECK(max_feed_inbox_back(&s_feed, 2300) && s_feed.talk_nav.depth == 2);
+    CHECK(max_feed_inbox_back(&s_feed, 2400) && s_feed.talk_nav.depth == 1);
+    CHECK(max_feed_inbox_back(&s_feed, 2500) && s_feed.talk_nav.depth == 0 && screen().kind == MAX_SCREEN_CALM);
+    CHECK(!max_feed_inbox_back(&s_feed, 2600));
+    CHECK(max_feed_inbox_talk(&s_feed, 2700));
+    CHECK(max_feed_list_pick(&s_feed, MAX_PICK_APP, "orca", 0, false, 2800, &todo));
+    sc = screen();
+    CHECK(sc.list == MAX_LIST_APP_AGENTS && !strcmp(sc.list_app, "orca"));
+    CHECK(max_feed_inbox_home(&s_feed, 2900) && s_feed.talk_nav.depth == 0);
+    CHECK(!max_feed_inbox_home(&s_feed, 3000));   // already home: no change
+    max_feed_inbox(&s_feed, false, 3100);
+    CHECK(!max_feed_inbox_talk(&s_feed, 3200));   // Pets has no Talk lists
+}
+
+// A Recents row whose agent is offline starts nothing (D22b); an online one starts Talk to it over the list.
+static void test_inbox_recent_pick(void)
+{
+    inbox_fresh();
+    pod_talked_t r[2] = {0};
+    strcpy(r[0].id, "a1");
+    strcpy(r[1].id, "a2");
+    pod_model_talked(&s_model, r, 2);
+    ((pod_agent_t *)pod_model_find(&s_model, "a1"))->state = POD_OFFLINE;
+    max_talk_do_t todo = MAX_TALK_DO_NOTHING;
+    CHECK(max_feed_inbox_talk(&s_feed, 2000));
+    CHECK(!max_feed_list_pick(&s_feed, MAX_PICK_RECENT, "a1", 0, false, 2100, &todo) && todo == MAX_TALK_DO_NOTHING);
+    CHECK(s_feed.talk.phase == MAX_TALK_IDLE);
+    CHECK(!max_feed_list_pick(&s_feed, MAX_PICK_RECENT, "zz", 0, false, 2150, &todo));   // not on this computer's roster
+    CHECK(max_feed_list_pick(&s_feed, MAX_PICK_RECENT, "a2", 0, false, 2200, &todo) && todo == MAX_TALK_DO_BEGIN);
+    CHECK(screen().kind == MAX_SCREEN_TALK && s_feed.talk_nav.depth == 1);   // the list stays under Talk
+}
+
+// Pets picked while Talk listens from a list: the lists close, the talk goes on to its end on Pets' Talk screen.
+static void test_inbox_off_mid_talk(void)
+{
+    inbox_fresh();
+    max_talk_do_t todo = MAX_TALK_DO_NOTHING;
+    pod_talked_t r[1] = {0};
+    strcpy(r[0].id, "a2");
+    pod_model_talked(&s_model, r, 1);
+    CHECK(max_feed_inbox_talk(&s_feed, 2000));
+    CHECK(max_feed_list_pick(&s_feed, MAX_PICK_RECENT, "a2", 0, false, 2100, &todo) && todo == MAX_TALK_DO_BEGIN);
+    max_feed_inbox(&s_feed, false, 2200);
+    CHECK(s_feed.talk_nav.depth == 0 && screen().kind == MAX_SCREEN_TALK);
+}
+
 int main(void)
 {
     test_agents();
@@ -3072,6 +3205,13 @@ int main(void)
     test_apps_refused_under_the_update();
     test_apps_back_after_a_failed_update();
     test_inbox_flag();
+    test_inbox_page_when_waiting();
+    test_inbox_calm_pick_kept();
+    test_inbox_unlinked();
+    test_inbox_sent_then_calm();
+    test_inbox_talk_stack();
+    test_inbox_recent_pick();
+    test_inbox_off_mid_talk();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }

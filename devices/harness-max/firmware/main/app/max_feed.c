@@ -167,7 +167,7 @@ static void card_apply(max_feed_t *f, const pod_card_res_t *r)
 {
     if (r->drop) f->dropped = true;
     if (r->redraw) f->model->revision++;
-    if (r->face[0]) max_feed_open(f, r->face);
+    if (r->face[0] && !f->inbox) max_feed_open(f, r->face);   // the Inbox has no agent page (the Pro passes no face)
     if (f->card.up && !f->card.replying) {
         f->toast[0] = 0;
         f->apps_open = false;
@@ -413,13 +413,6 @@ static void reply_over(max_feed_t *f, const char *error, uint32_t now_ms);
 // A Reply not yet sent ends with them: its row is gone, so no tap may send it with that replyId. Talk goes down here,
 // and the voice it leaves is the next step's orphan (max_talk_tick), as pro_app.c's orphan rule ends a voice whose
 // Reply card is not up. A sent clip is on its way, as the Pro leaves it: its result ends the Reply.
-void max_feed_inbox(max_feed_t *f, bool on, uint32_t now_ms)
-{
-    (void)now_ms;
-    if (f->inbox == on) return;
-    f->inbox = on;
-    f->model->revision++;
-}
 
 void max_feed_needs_on(max_feed_t *f, bool needs, bool text)
 {
@@ -484,6 +477,8 @@ void max_feed_touch(max_feed_t *f, bool down, uint32_t now_ms)
 
 // pod_glue.c pod_ui_clock_tick's Clarify end, then pro_app.c's take after every lock.
 // The toast's 5 s and the update notice's 3 s end here too: max_feed_edge wakes the render task for them.
+static bool inbox_root(max_feed_t *f, uint32_t now_ms);
+
 bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms)
 {
     const bool unanswered = ht_needs_tick(&f->model->needs, now_ms);   // its row says so
@@ -501,12 +496,111 @@ bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms)
         u->notice_ms = now_ms;
         u->updated[0] = 0;
     }
-    if (unanswered || toast_over || notice_over || updated) f->model->revision++;
+    const bool sent_over = f->sent && since(now_ms, f->sent_ms) >= (int32_t)POD_SENT_MS;   // D18: the Inbox after it
+    if (sent_over) f->sent = false;
+    if (unanswered || toast_over || notice_over || updated || sent_over) f->model->revision++;
     const ht_needs_guard_t guard = card_guard(f, now_ms);
     pod_card_res_t r;
     const bool took = pod_card_take(f->model, &f->card, &guard, now_ms, &r);
     card_apply(f, &r);
-    return unanswered || toast_over || notice_over || updated || took;
+    if (took && f->inbox) f->talk_nav.depth = 0;   // the Inbox's pages are its root: a take leaves Talk's lists for it
+    const bool rooted = inbox_root(f, now_ms);
+    return unanswered || toast_over || notice_over || updated || took || sent_over || rooted;
+}
+
+void max_feed_inbox(max_feed_t *f, bool on, uint32_t now_ms)
+{
+    (void)now_ms;
+    if (f->inbox == on) return;
+    f->inbox = on;
+    // Each mode starts at its root (the Pro's pod_ui_screen): Pets at the Overview, the Inbox at its page or calm. A
+    // Talk under way goes on to its end on its own screen.
+    f->talk_nav.depth = 0;
+    f->sent = f->calm_on = false;
+    f->apps_open = false;
+    close_page(f);
+    f->model->revision++;
+}
+
+// The Inbox's root (pod_glue.c needs_root_page): with nothing over it, the first waiting row's page, never the row the
+// last Reply reached while the daemon still lists it.
+static bool inbox_root(max_feed_t *f, uint32_t now_ms)
+{
+    const ht_needs_t *n = &f->model->needs;
+    bool listed = false;
+    for (int i = 0; i < n->count && f->answered[0]; i++) listed = listed || !strcmp(n->row[i].id, f->answered);
+    if (!listed) f->answered[0] = 0;
+    if (!f->inbox || !f->model->linked || f->card.up || f->sent || f->talk_nav.depth || f->finger || f->update.on ||
+        voice_in_the_way(f))
+        return false;
+    for (int i = 0; i < n->count; i++) {
+        const ht_need_t *r = &n->row[i];
+        if (ht_need_proceeds(r) || r->state == HT_NEED_OPENED || !strcmp(r->id, f->answered)) continue;
+        pod_card_res_t res;
+        if (!pod_card_open(f->model, &f->card, r->id, now_ms, &res)) continue;
+        card_apply(f, &res);
+        return true;
+    }
+    return false;
+}
+
+static bool list_push(max_feed_t *f, max_list_t list, int tab, const char *app)
+{
+    if (f->talk_nav.depth >= MAX_LIST_DEPTH) return false;
+    const int k = f->talk_nav.depth++;
+    f->talk_nav.list[k] = list;
+    f->talk_nav.tab[k] = (int8_t)tab;
+    pod_copy_str(f->talk_nav.app[k], sizeof f->talk_nav.app[k], app);
+    f->model->revision++;
+    return true;
+}
+
+bool max_feed_inbox_talk(max_feed_t *f, uint32_t now_ms)
+{
+    (void)now_ms;
+    if (!f->inbox || !f->model->linked || f->talk_nav.depth || f->sent || voice_in_the_way(f)) return false;
+    return list_push(f, MAX_LIST_TALK, 0, "");
+}
+
+bool max_feed_inbox_back(max_feed_t *f, uint32_t now_ms)
+{
+    (void)now_ms;
+    if (!f->talk_nav.depth) return false;
+    f->talk_nav.depth--;
+    f->model->revision++;
+    return true;
+}
+
+bool max_feed_inbox_home(max_feed_t *f, uint32_t now_ms)
+{
+    (void)now_ms;
+    if (!f->talk_nav.depth) return false;
+    f->talk_nav.depth = 0;
+    f->model->revision++;
+    return true;
+}
+
+bool max_feed_list_pick(max_feed_t *f, max_pick_t kind, const char *id, int arg, bool voice_open, uint32_t now_ms,
+                        max_talk_do_t *todo)
+{
+    *todo = MAX_TALK_DO_NOTHING;
+    const pod_model_t *m = f->model;
+    if (!f->inbox || !f->talk_nav.depth || voice_in_the_way(f)) return false;
+    switch (kind) {
+    case MAX_PICK_RECENT:
+    case MAX_PICK_AGENT: {
+        const pod_agent_t *a = pod_model_find(m, id);
+        if (!a || pod_model_eff(m, a) == POD_OFFLINE) return false;
+        *todo = max_talk_start(&f->talk, a, voice_open, now_ms);
+        f->model->revision++;
+        return true;
+    }
+    case MAX_PICK_APP:
+        return list_push(f, !strcmp(id, POD_APP_HARNESS) ? MAX_LIST_TABS : MAX_LIST_APP_AGENTS, 0, id);
+    case MAX_PICK_TAB:
+        return arg >= 0 && arg < m->tab_count && list_push(f, MAX_LIST_TAB_AGENTS, arg, "");
+    }
+    return false;
 }
 
 int max_feed_text_asks(max_feed_t *f, uint32_t now_ms, char out[2][16])
@@ -521,6 +615,11 @@ uint32_t max_feed_edge(const max_feed_t *f, uint32_t now_ms)
     if (f->toast[0]) {
         const int32_t left = (int32_t)POD_TOAST_MS - since(now_ms, f->toast_ms);
         edge = left < 1 ? 1 : (uint32_t)left;
+    }
+    if (f->sent) {
+        const int32_t left = (int32_t)POD_SENT_MS - since(now_ms, f->sent_ms);
+        const uint32_t end = left < 1 ? 1 : (uint32_t)left;
+        if (end < edge) edge = end;
     }
     if (f->update.notice[0]) {
         const int32_t left = (int32_t)MAX_UPDATE_NOTICE_MS - since(now_ms, f->update.notice_ms);
@@ -651,7 +750,8 @@ bool max_feed_clarify(max_feed_t *f, const char *row, const char *agent, const c
 {
     if (!f->card.up) return false;
     pod_card_res_t r;
-    const bool sent = pod_card_clarify(f->model, &f->card, row, agent, request, now_ms, &r);
+    // The Inbox opens no agent page on the answer (the Pro passes no agent there).
+    const bool sent = pod_card_clarify(f->model, &f->card, row, f->inbox ? "" : agent, request, now_ms, &r);
     card_apply(f, &r);
     return sent;
 }
@@ -747,8 +847,16 @@ void max_feed_voice_result(max_feed_t *f, bool voice_was_open, bool ok, const ch
     if (!f->card.replying || f->talk.phase != MAX_TALK_IDLE) return;
     if (ok) {   // the words reached the agent `text` names: its page, the card closed over it
         pod_card_res_t r;
-        pod_card_reply_reached(f->model, &f->card, text ? text : "", now_ms, &r);
+        char row[sizeof f->answered];
+        pod_copy_str(row, sizeof row, f->card.reply_row);
+        pod_card_reply_reached(f->model, &f->card, f->inbox ? "" : text ? text : "", now_ms, &r);
         card_apply(f, &r);
+        if (f->inbox) {   // the Inbox: the sent check (D18), then its root without the row just answered
+            f->sent = true;
+            f->sent_ms = now_ms;
+            pod_copy_str(f->answered, sizeof f->answered, row);
+            f->model->revision++;
+        }
         return;
     }
     // Decision 10: a Reply's failure is the card's to say, not a Talk notice. "Didn't catch that" reads Again; other
@@ -951,6 +1059,27 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         }
     }
     out->page = clamp_page(&f->page, out->pages);
+    if (f->inbox && m->linked) {   // the Inbox mode: no Overview, page, Apps, toast or bell (D22a)
+        out->kind = f->sent                         ? MAX_SCREEN_SENT
+                    : f->talk.phase != MAX_TALK_IDLE ? MAX_SCREEN_TALK
+                    : f->talk_nav.depth              ? MAX_SCREEN_TALK_LIST
+                    : f->card.up && !f->card.replying ? MAX_SCREEN_INBOX
+                                                     : MAX_SCREEN_CALM;
+        if (out->kind != MAX_SCREEN_CALM) f->calm_on = false;
+        else if (!f->calm_on) {   // drawn each time calm begins, kept while it shows (D3)
+            f->calm = pod_model_calm_pick(m);
+            f->calm_on = true;
+        }
+        out->calm = f->calm;
+        if (f->talk_nav.depth) {
+            const int k = f->talk_nav.depth - 1;
+            out->list = f->talk_nav.list[k];
+            out->list_tab = f->talk_nav.tab[k];
+            out->list_app = f->talk_nav.app[k];
+            out->list_depth = f->talk_nav.depth;
+        }
+        return;
+    }
     // The toast over every linked screen but the card, while its row is held and its page has not been on the glass
     // (the tick ends its 5 s).
     if (m->linked && f->toast[0] && m->needs_on) {

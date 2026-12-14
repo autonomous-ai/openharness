@@ -1484,6 +1484,11 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
     case MAX_SCREEN_APPS:
         apps_page(s, screen, hits);
         break;
+    case MAX_SCREEN_INBOX:   // TEMP(#5320 task 4/5): drawn in the next commits of this branch
+    case MAX_SCREEN_CALM:
+    case MAX_SCREEN_SENT:
+    case MAX_SCREEN_TALK_LIST:
+        break;
     }
     if (toasting) next = min_u32(next, toast(s, screen, now_ms));
     // Drawn last, over a toast; the feed's tick ends it and bumps the revision.
