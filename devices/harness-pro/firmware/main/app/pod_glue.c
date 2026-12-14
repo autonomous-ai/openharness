@@ -51,6 +51,8 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
         ph_toast(&u->frame, &u->model, ban, pod_ui_banner_shown_ms(u), now_ms);
     }
     if (u->notice_on && (int32_t)(now_ms - u->notice_until) >= 0) u->notice_on = false;
+    // A toast never stands over a card or Talk that came up after it: it ends there (an update's notice stays).
+    if (u->notice_on && u->notice_toast && (u->nav.card.up || pod_ui_talking(u))) u->notice_on = false;
     if (u->notice_on && u->model.linked) {
         // Two runs: the pill and its line. Present or absent is a different state, each constant.
         const ht_pro_font_t *font = &ht_pro_24;
@@ -1196,7 +1198,7 @@ void pod_ui_notice(pod_ui_t *u, const char *text, uint32_t now_ms)
     pod_copy_str(u->notice, sizeof u->notice, text);
     u->notice_until = now_ms + 3000;
     u->notice_on = u->notice[0] != 0;
-    u->notice_bad = false;
+    u->notice_bad = u->notice_toast = false;
     u->dirty = true;
 }
 
@@ -1211,7 +1213,10 @@ static bool toast_due(pod_ui_t *u, uint32_t now_ms)
 {
     if (!u->toast_wait[0] || u->nav.card.up || pod_ui_talking(u)) return false;
     const bool fresh = (int32_t)(now_ms - u->toast_wait_ms) <= PRO_TOAST_WAIT_MS;
-    if (fresh) pod_ui_notice(u, u->toast_wait, now_ms);
+    if (fresh) {
+        pod_ui_notice(u, u->toast_wait, now_ms);
+        u->notice_toast = true;
+    }
     u->toast_wait[0] = 0;
     return fresh;
 }

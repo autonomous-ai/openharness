@@ -106,7 +106,7 @@ cc "${cflags[@]}" "${fwu_inc[@]}" -o "$out/test_fw_update" "$pro/test/test_fw_up
 # Not connected, No agents yet, the Overview, an agent's page and Talk on the Pro's compositor, with the Pro's pets. It
 # links without max_feed.c: the screens are built by hand. It also measures every line the daemon toasts in the notice's
 # pill, from the fixture the CLI's test writes.
-cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_view" \
+cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -I"$pro/test" -o "$out/test_max_view" \
    "$here/test_max_view.c" "$out/max_view.o" "$out/max_inbox_view.o" "$out/max_talk.o" \
    "$fw/main/app/max_app_icons.c" "$out/max_fonts.c" "$out/pro_fonts.c" "$pro/main/pod/pod_apps.c" \
    "$pro/main/display/terminal.c" "$pro/main/display/pro_canvas.c" "$pro/main/pod/pod_draw.c" \

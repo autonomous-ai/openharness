@@ -109,9 +109,10 @@ void pro_app_question_close(const char *id, const char *request);
 // The daemon's surface moved to this agent.
 void pro_app_focus(const char *id);
 
-// A `toast`: one line the daemon says to every device (#5364), non-empty, at most PRO_VERB_BYTES - 1 B. It never interrupts
-// the person: shown as the notice while no Needs you card or Talk is up, else it waits for them to close, in one slot (a
-// newer toast replaces it); one that waited longer than PRO_TOAST_WAIT_MS is stale and never shown.
+// A `toast`: one line the daemon says to every device (#5364), non-empty; the cable hands at most PRO_VERB_BYTES - 1 B, and
+// the notice and its waiting slot hold 79 B of it, cut on a codepoint. It never interrupts the person: shown as the
+// notice while no Needs you card or Talk is up, else it waits for them to close, in one slot (a newer toast replaces it);
+// one that waited longer than PRO_TOAST_WAIT_MS is stale and never shown. A card or Talk that comes up ends it.
 #define PRO_TOAST_WAIT_MS 10000
 void pro_app_toast(const char *text);
 

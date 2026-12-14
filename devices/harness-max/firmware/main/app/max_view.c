@@ -254,6 +254,7 @@
 #define NOTICE_H 72
 #define NOTICE_PAD 36
 #define NOTICE_MIN_W (CHIP_MAX + 8)   // wider than the widest chip, so no chip edge peeks out round it
+#define NOTICE_MAX_W (2 * (HT_WIDTH - NOTICE_CX))   // centred there, the widest pill ends at the glass's right edge
 #define NOTICE_RIM 2
 // The Apps page (frame 09).
 #define APPS_TITLE_X 40
@@ -1573,11 +1574,12 @@ static void update(ht_scene_t *s, const max_update_t *u)
 }
 
 // The notice over a linked screen: a CARD pill with a 2 px rim, FAIL rim and words for the update's failure, RIM rim
-// and INK words for "Updated to" and the daemon's toasts. It adds no hit: a tap on it lands on the screen under it.
+// and INK words for "Updated to" and the daemon's toasts. It adds no hit: a tap on it lands on the screen under it. A
+// line wider than the glass leaves (a name the font cannot draw is "[U+XXXX]" a character) is cut to fit with "...".
 static void notice(ht_scene_t *s, const char *text, bool bad)
 {
-    const int tw = ht_pro_width(&mx_sb_32, text), w = tw + 2 * NOTICE_PAD > NOTICE_MIN_W ? tw + 2 * NOTICE_PAD
-                                                                                          : NOTICE_MIN_W;
+    const int full = ht_pro_width(&mx_sb_32, text), cap = NOTICE_MAX_W - 2 * NOTICE_PAD;
+    const int tw = full < cap ? full : cap, w = tw + 2 * NOTICE_PAD > NOTICE_MIN_W ? tw + 2 * NOTICE_PAD : NOTICE_MIN_W;
     const int x = NOTICE_CX - w / 2;
     ht_pro_rect_aa(s, x, NOTICE_Y, w, NOTICE_H, NOTICE_H / 2, ht_rgb(bad ? FAIL : RIM));
     ht_pro_rect_aa(s, x + NOTICE_RIM, NOTICE_Y + NOTICE_RIM, w - 2 * NOTICE_RIM, NOTICE_H - 2 * NOTICE_RIM,

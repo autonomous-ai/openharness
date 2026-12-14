@@ -54,6 +54,7 @@ typedef struct {
     uint32_t notice_until;
     bool notice_on;
     bool notice_bad;             // the red pill (a failure), not the dark one
+    bool notice_toast;           // the notice is the daemon's toast: a card or Talk that comes up ends it
     // The daemon's toast (pod_ui_toast) waiting behind a Needs you card or Talk: its words ("" none) and when it came.
     char toast_wait[80];
     uint32_t toast_wait_ms;

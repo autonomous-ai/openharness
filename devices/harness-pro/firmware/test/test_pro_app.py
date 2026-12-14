@@ -50,6 +50,7 @@ code = r'''
 #include "home/ph.h"
 #include "pod/pod_card.h"
 #include "pod/pod_clock.h"
+#include "toast_lines.h"
 
 #include "esp_heap_caps.h"
 #include "esp_random.h"
@@ -3222,11 +3223,60 @@ static void toast_not_over_the_update_nor_after_a_drop(void) {
     CHECK(LOCK_DEPTH == 0 && !U.notice_on && !drawn("Sent to Bravo."));
 }
 
-// Every line the daemon toasts (test/toast_lines.txt, each at its worst case, written by the CLI's toast test) fits the
-// notice as the Pro draws it: held whole, drawn whole, and at most 600 px in ht_pro_24, the width the pill draws before
-// it clips. ht_pro_width measures the line after the atlas's fallbacks, as ht_pro_text draws it: ht_pro_24 has no "…",
-// so a cut name's "…" is measured and drawn as "...".
+// A toast already in the pill ends when a card or Talk takes the glass after it; an update's notice stays over them.
+static void toast_in_the_pill_ends_under_a_card_or_talk(void) {
+    notif_room();
+    pro_app_needs_on(true, true);
+    pro_app_toast("Queued for Alpha.");
+    render();
+    CHECK(drawn("Queued for Alpha."));
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(pod_ui_card_up(&U));
+    render();
+    CHECK(LOCK_DEPTH == 0 && !U.notice_on && !drawn("Queued for Alpha."));
+    notif_room();
+    pro_app_toast("Queued for Alpha.");
+    render();
+    CHECK(drawn("Queued for Alpha."));
+    tap_talk();
+    CHECK(pod_ui_talking(&U) && !U.notice_on && !drawn("Queued for Alpha."));
+    notif_room();
+    pro_app_needs_on(true, true);
+    fw_update_ui_failed();
+    pro_app_needs(&c1, 1, 1);
+    CHECK(pod_ui_card_up(&U));
+    render();
+    CHECK(U.notice_on && U.notice_bad && drawn("Update failed \xc2\xb7 trying again later"));
+}
+
+// A name ht_pro_24 cannot draw comes out as "[U+XXXX]" a character: the words stop at the notice's 600 px, cut with "...",
+// in the widest pill, centred.
+static void toast_clips_a_name_it_cannot_draw(void) {
+    static const char *const line = "Queued for \xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80"
+                                    "\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80"
+                                    "\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xe2\x80\xa6.";   // 12 emoji
+    notif_room();
+    CHECK(ht_pro_width(&ht_pro_24, line) > 600);
+    pro_app_toast(line);
+    render();
+    CHECK(U.notice_on && !strcmp(U.notice, line));
+    const ht_run_t *pill = &S.runs[S.count - 2], *words = &S.runs[S.count - 1];
+    const size_t n = strlen(words->text);
+    CHECK(words->pro_kind == K_TEXT && n > 3 && !strcmp(words->text + n - 3, "...") &&
+          !strncmp(words->text, "Queued for [U+1F600]", 20));
+    CHECK(pill->pro_kind == K_RECT && pill->x == 40 && pill->w == 640 && words->x == 60 && words->w <= 600);
+}
+
+// Every line the daemon toasts (test/toast_lines.txt, each at its worst case, written by the CLI's toast test), its cut
+// name made of the glyph ht_pro_24 draws widest (toast_lines.h), fits the notice as the Pro draws it: held whole, drawn
+// whole, and at most 600 px, the width the pill draws before it clips. ht_pro_width measures the line after the atlas's
+// fallbacks, as ht_pro_text draws it: ht_pro_24 has no "…", so a cut name's "…" is measured and drawn as "...".
 static void toast_lines_fit(void) {
+    char glyph[4];
+    int wide;
+    toast_widest_glyph(&ht_pro_24, glyph, &wide);
+    CHECK(wide >= ht_pro_width(&ht_pro_24, "WWWWWWWWWWWW"));
     const char *path = getenv("TOAST_LINES");
     FILE *in = path ? fopen(path, "r") : NULL;
     if (!in) {
@@ -3234,12 +3284,13 @@ static void toast_lines_fit(void) {
                 path ? path : "(TOAST_LINES unset)");
         exit(1);
     }
-    char line[512];
+    char raw[512], line[512];
     int n = 0, over = 0;   // every line that does not fit is named, not just the first
-    for (bool first = true; fgets(line, sizeof line, in); first = false) {
-        line[strcspn(line, "\r\n")] = 0;
-        if (!line[0] || (first && line[0] == '#')) continue;
+    for (bool first = true; fgets(raw, sizeof raw, in); first = false) {
+        raw[strcspn(raw, "\r\n")] = 0;
+        if (!raw[0] || (first && raw[0] == '#')) continue;
         n++;
+        toast_widest_name(raw, glyph, line, sizeof line);
         setup();
         pro_app_toast(line);
         render();
@@ -4036,6 +4087,8 @@ int main(int argc, char **argv) {
         {"toast_shows_as_the_notice", toast_shows_as_the_notice}, {"toast_waits_behind_a_card", toast_waits_behind_a_card},
         {"toast_waits_behind_talk", toast_waits_behind_talk}, {"toast_newest_waits_and_stale_goes", toast_newest_waits_and_stale_goes},
         {"toast_not_over_the_update_nor_after_a_drop", toast_not_over_the_update_nor_after_a_drop},
+        {"toast_in_the_pill_ends_under_a_card_or_talk", toast_in_the_pill_ends_under_a_card_or_talk},
+        {"toast_clips_a_name_it_cannot_draw", toast_clips_a_name_it_cannot_draw},
         {"clarify_perform", clarify_perform}, {"clarify_result_face", clarify_result_face},
         {"button_starts_quiet", button_starts_quiet}, {"clarify_fast_answer", clarify_fast_answer}, {"x_sends_ignore", x_sends_ignore},
         {"reply_reached_over_a_gap_tick", reply_reached_over_a_gap_tick},
@@ -4095,7 +4148,7 @@ cc = os.environ.get("CC", "cc")
 sanitize = "-fsanitize=" + os.environ.get("SANITIZERS", "undefined,bounds")
 recover = "-fno-sanitize-recover=all"   # a sanitizer report aborts the test; by default UBSan prints it and exits 0
 include = ["-I", str(APP), "-I", str(MAIN), "-I", str(DISP), "-I", str(HERE / "host_esp"),
-           "-I", str(POD)]
+           "-I", str(POD), "-I", str(HERE)]   # HERE: toast_lines.h
 failures = []
 with tempfile.TemporaryDirectory(prefix="harness-pro-app-") as directory:
     directory = Path(directory)

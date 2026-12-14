@@ -494,11 +494,14 @@ static void notice_show(max_feed_t *f, max_notice_kind_t kind, const char *text,
     f->model->revision++;
 }
 
+// The card or Talk (its voice, a Reply, the sent check) is up: a daemon's toast neither shows nor stays over them.
+static bool toast_held(const max_feed_t *f) { return f->card.up || f->talk.phase != MAX_TALK_IDLE || f->sent; }
+
 // The waiting toast in the pill once neither the card nor Talk holds it (pod_glue.c toast_due); taken either way, so a
 // stale one is gone, not shown.
 static bool toast_due(max_feed_t *f, uint32_t now_ms)
 {
-    if (!f->toast_wait[0] || f->card.up || f->talk.phase != MAX_TALK_IDLE || f->sent) return false;
+    if (!f->toast_wait[0] || toast_held(f)) return false;
     const bool fresh = since(now_ms, f->toast_wait_ms) <= PRO_TOAST_WAIT_MS;
     if (fresh) notice_show(f, MAX_NOTICE_TOAST, f->toast_wait, false, now_ms);
     f->toast_wait[0] = 0;
@@ -542,9 +545,15 @@ bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms)
     card_apply(f, &r);
     if (took && f->inbox) f->talk_nav.depth = 0;   // the Inbox's pages are its root: a take leaves Talk's lists for it
     const bool rooted = inbox_root(f, now_ms);
-    // Last: Talk's step has run (max_app.c), and a card that took the glass just now holds the toast instead.
+    // Last: Talk's step has run (max_app.c), and a card that took the glass just now holds the toast instead, and ends
+    // one already in the pill (an update's notice stays over it).
+    const bool covered = f->notice.text[0] && f->notice.kind == MAX_NOTICE_TOAST && toast_held(f);
+    if (covered) {
+        f->notice.text[0] = 0;
+        f->model->revision++;
+    }
     const bool toasted = toast_due(f, now_ms);
-    return unanswered || toast_over || notice_over || updated || took || sent_over || rooted || toasted;
+    return unanswered || toast_over || notice_over || updated || took || sent_over || rooted || covered || toasted;
 }
 
 // The page's card, unless a Reply's Talk holds it: what is under it shows, and the Inbox's root opens the first waiting

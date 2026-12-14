@@ -2594,6 +2594,27 @@ static void test_daemon_toast_newest_waits_stale_goes(void)
     CHECK(notice_shows(NULL));
 }
 
+// A toast already in the pill ends when the card or Talk takes the glass after it; an update's notice stays over them.
+static void test_daemon_toast_in_the_pill_ends_under_a_card_or_talk(void)
+{
+    needs_fresh();
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE - 100);
+    CHECK(notice_shows("Sent to a2."));
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && notice_shows(NULL));
+    fresh();
+    CHECK(max_feed_open(&s_feed, "a"));
+    max_feed_toast(&s_feed, "Queued for a.", 3000);
+    CHECK(notice_shows("Queued for a."));
+    listening("a", 3100);
+    tick(3200);
+    CHECK(screen().kind == MAX_SCREEN_TALK && notice_shows(NULL));
+    needs_fresh();
+    max_feed_update_failed(&s_feed, T_TAKE - 100);
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && notice_shows(MAX_UPDATE_FAILED));
+}
+
 // The update screen owns the glass: no pill over it. A drop forgets a toast, waiting or in the pill (the update's
 // notices stay for the relink, test_failed_while_unlinked).
 static void test_daemon_toast_not_over_the_update_nor_after_a_drop(void)
@@ -3447,6 +3468,7 @@ int main(void)
     test_daemon_toast_waits_behind_talk();
     test_daemon_toast_newest_waits_stale_goes();
     test_daemon_toast_not_over_the_update_nor_after_a_drop();
+    test_daemon_toast_in_the_pill_ends_under_a_card_or_talk();
     test_bell_counts_done_entries();
     test_bell_opens_a_done_entry();
     test_bell_rows_before_entries();

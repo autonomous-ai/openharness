@@ -74,8 +74,10 @@ image scripts serve the Max with `--board max`.
 
 The daemon's `toast` (#5364), the line it says to every device (`Queued for <name>.`, `Sent to <name>.`), shows for
 3 s in the same pill as the update's notices, over any linked screen. It never interrupts: while a Needs you card or
-Talk is up it waits, the newest one only, and shows once they close; one that waited over 10 s is dropped. It is not
-Talk's notice, so it counts as no voice failure.
+Talk is up it waits, the newest one only, and shows once they close; one that waited over 10 s is dropped, and one
+already in the pill ends when a card or Talk comes up. It is not Talk's notice, so it counts as no voice failure. The
+pill stops at the glass's right edge: a longer line (a name the font cannot draw is `[U+XXXX]` a character) is cut with
+`...`.
 
 ## Layout
 
@@ -128,7 +130,7 @@ the toast, the bell and its done entries, the chime's coalescing, Reply and Clar
 notices, the daemon's toasts, Apps and the recap's scroll, as `max_app.c` drives them. `test_max_view` also measures
 every line the daemon toasts (the Pro's `test/toast_lines.txt`, which the CLI's test writes) in the notice's pill. `test_fw_update` is the Pro's update test built with
 the Max's flags; its rows include the Max refusing a Pro image and the Pro a Max one. `golden.sh --check` prints
-`golden: 29 screens match`: unlinked, empty, page1 and page2 (the Overview), page-working, page-done and page-needs
+`golden: 49 screens match`, among them unlinked, empty, page1 and page2 (the Overview), page-working, page-done and page-needs
 (the agent page), recap and recap-scrolled (the Done recap), talk-listening and talk-sending, card, card-reply-alone,
 card-answer-in, card-kn, card-sending, card-again, card-not-sent and card-reply-talk (the card), toast, bell,
 update-0, update-42, update-restarting and update-failed (the update), apps, apps-page2 and apps-none (Apps),
