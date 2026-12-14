@@ -2709,8 +2709,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       told.delete(id)
       prompted.delete(id)
       endNotice(id)
-      // Gone as a deleted agent is: its failure's row on the round dial's drawer has nothing left to open.
+      // Gone as a deleted agent is: its failure's row on the round dial's drawer has nothing left to open, and its quota
+      // stop's row nobody left to answer (#5343).
       failureOpened(id)
+      if (needs.quotaClosed(id)) needsChanged()
     }
     for (const entry of entries) {
       const { agent } = entry
