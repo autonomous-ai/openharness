@@ -50,8 +50,16 @@ const outcome = (end: End, name: string, reason?: string): SendOutcome => {
   if (end === 'reached') return { ok: true }
   // Ok: the core holds the words and types them once, so the card goes and a press again would send them twice.
   if (end === 'queued') return { ok: true, queued: true }
-  if (end === 'refused') return { ok: false, message: reason && isMessageHold(reason) && reason !== 'screen_unreadable' ? heldBy(reason, name) : 'Not sent. Try again.' }
+  if (end === 'refused') return { ok: false, message: refusal(name, reason) }
   return { ok: false, message: `${name} did not answer.` }
+}
+
+function refusal(name: string, reason?: string): string {
+  if (reason && isMessageHold(reason) && reason !== 'screen_unreadable') return heldBy(reason, name)
+  // Typed, its Enter withheld: a screen opened between the two, and the words wait in the prompt box (lib/sessionInput.ts).
+  // A press again cannot pass them: the core types into no box with words in it (core/input.ts `deliveryHold`).
+  if (reason === 'enter_withheld') return `Not sent: your words wait in ${name}'s prompt. Send them on your computer.`
+  return 'Not sent. Try again.'
 }
 
 /** A screen in its pane that Enter would answer, which the core never types into (lib/messageHolds.ts): what waits there

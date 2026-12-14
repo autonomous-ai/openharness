@@ -197,6 +197,15 @@ describe('PaneDelivery', () => {
     expect(r.logs).toStrictEqual(['[device] pane words · refused'])
   })
 
+  // Typed, its Enter withheld: a screen opened between the two (lib/messageHolds.ts `messageWithheldText`), and the words
+  // wait in the agent's prompt box, which a press again cannot pass: the core types into no box with words in it (#5324).
+  it('rejected with its Enter withheld says the words wait in its prompt', async () => {
+    const r = rig()
+    const answer = r.pane.send('h', 'yes', 'docs')
+    r.tell(r.id(1), 'rejected', 'enter_withheld')
+    expect(await answered(answer)).toStrictEqual({ ok: false, message: 'Not sent: your words wait in docs\'s prompt. Send them on your computer.' })
+  })
+
   it.each(['queue_full', 'no_core', 'screen_unreadable'])('rejected for another reason (%s) is not sent', async (reason) => {
     const r = rig()
     const answer = r.pane.send('h', 'yes', 'docs')
