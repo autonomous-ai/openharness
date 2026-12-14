@@ -28,7 +28,6 @@ function fakeModels() {
     gridLaunch: vi.fn(async (request: GridLaunchRequest): Promise<GridLaunchAnswer> => ({ ok: true, launch: BUILT, override: request.override })),
     apiTarget: vi.fn(async (): Promise<{ target: typeof LAUNCH; apiBase: string } | { detail: string }> => ({ target: LAUNCH, apiBase: RELAY })),
     privateGridName: vi.fn(async () => 'mine'),
-    lists: vi.fn(async () => ({ plain: { gridName: 'mine' }, rowState: { gridName: 'mine', grids: [] } })),
     machines: vi.fn(),
     signedOut: vi.fn(),
   } satisfies ModelsPort
@@ -70,7 +69,7 @@ describe('models in its own process', () => {
   it('reaches the core as `models`, answering the apps\' requests and the core\'s port calls, and stops with its link', () => {
     const { models, options, handle, service } = setup()
     expect(options).toMatchObject({ name: 'models', socketPath: '/data/daemon-1.sock', machineId: 'm', token: 't' })
-    expect(Object.keys(options.requests).sort()).toEqual(['apiTarget', 'ensure', 'gridAssignments', 'gridLaunch', 'grid_models_list', 'launchTarget', 'lists', 'moveTarget', 'privateGridName'])
+    expect(Object.keys(options.requests).sort()).toEqual(['apiTarget', 'ensure', 'gridAssignments', 'gridLaunch', 'grid_models_list', 'launchTarget', 'moveTarget', 'privateGridName'])
     expect(options.requests.grid_models_list).toBe(models.requests.grid_models_list)
     handle.stop()
     expect(service.stop).toHaveBeenCalled()
@@ -95,7 +94,6 @@ describe('models in its own process', () => {
     expect(await options.requests.moveTarget!({}, asker)).toEqual({ detail: 'no grid' })
     expect(models.port.moveTarget.mock.calls).toEqual([[{ gridName: 'team', model: 'Shared' }], [{ gridName: null, model: '' }]])
     expect(await options.requests.privateGridName!({}, asker)).toEqual({ name: 'mine' })
-    expect(await options.requests.lists!({}, asker)).toEqual({ plain: { gridName: 'mine' }, rowState: { gridName: 'mine', grids: [] } })
   })
 
   it("builds the core's grid launches and API targets through the port, and refuses a launch it cannot read", async () => {
@@ -242,12 +240,11 @@ describe('the core API models runs on in its own process', () => {
     await expect(asking({}).api.agents.runtimeModels()).rejects.toThrow('no answer')
   })
 
-  it('tells the core the two pushes to the windows, a lost one lost quietly', async () => {
+  it('tells the core the grid\'s name, a lost one lost quietly', async () => {
     const { ask, api } = asking({ gridNamed: new Error('the core went away') })
     api.clients.gridNamed('mine')
-    api.clients.gridModelsChanged()
     await flush()
-    expect(ask.mock.calls).toEqual([['gridNamed', { name: 'mine' }], ['gridModelsChanged', {}]])
+    expect(ask.mock.calls).toEqual([['gridNamed', { name: 'mine' }]])
   })
 
   it('has no agents of its own and drives none: what models never asks answers as nothing', async () => {

@@ -23,10 +23,9 @@ it('sends dial_status to a tool that asked for the dial, each time it changes, a
     socket.sendLocal(attached)
     socket.sendLocal(gone)
     socket.sendLocal({ type: 'dial_scroll', payload: { phase: 'move', dy: 1, velocity: 0 } })
-    socket.sendLocal(() => attached) // a frame made per window is a window's
     expect(watcher).toEqual([attached, gone])
     expect(tool).toEqual([])
-    expect(window.map((frame) => frame.type)).toEqual(['dial_status', 'dial_status', 'dial_scroll', 'dial_status'])
+    expect(window.map((frame) => frame.type)).toEqual(['dial_status', 'dial_status', 'dial_scroll'])
     await socket.unregisterLocalClient('local:watcher')
     // The same connection id back as a tool that did not ask: what the watcher asked went with it.
     socket.registerLocalClient('local:watcher', into(watcher), { tool: true })

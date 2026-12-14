@@ -716,7 +716,6 @@ function serveModels(socket: BackendSocket, over: Parameters<typeof fakeCore>[0]
     dataDir: process.env.ADAPTER_DATA_DIR,
     ...over,
     account: { privateGridName: async () => socket.gridName(), machineName: () => socket.machineName(), ...over.account },
-    clients: { gridModelsChanged: () => { void socket.pushGridModels() }, ...over.clients },
   })
   host.start('models', startModels, core, MODELS_FALLBACKS, MODELS_REQUESTS)
   socket.serviceRouter = (type, payload, asker, reply) => host.route(type, payload, asker, reply)
@@ -3645,7 +3644,7 @@ describe('a move onto a grid model asks models where it goes', () => {
   function daemon(moveTarget: ModelsPort['moveTarget'] | null, apiTarget: ModelsPort['apiTarget'] = () => Promise.reject(new Error('no APIs'))) {
     const socket = relaySocket('token')
     const moved = vi.fn()
-    if (moveTarget) socket.models = () => ({ annotation: () => null, lists: () => Promise.reject(new Error('no lists')), moveTarget, moved, apiTarget })
+    if (moveTarget) socket.models = () => ({ annotation: () => null, moveTarget, moved, apiTarget })
     const retargeted = vi.fn(async (_request: { agentId: string; grid: unknown }) => ({ ok: true as const }))
     socket.onRetargetAgent = retargeted
     const frames: Array<Record<string, unknown>> = []
@@ -3742,32 +3741,7 @@ describe('a move onto a grid model asks models where it goes', () => {
   })
 })
 
-describe('the models lists pushed to the windows', () => {
-  it('pushes each window the list in the form it asked for, as models built it; nothing while models is off or failing', async () => {
-    const socket = relaySocket('token')
-    const rows: Array<Record<string, unknown>> = []
-    const plain: Array<Record<string, unknown>> = []
-    socket.registerLocalClient('local:rows', { sendFrame: (frame) => { rows.push(frame); return true }, sendBinary: () => true })
-    socket.registerLocalClient('local:plain', { sendFrame: (frame) => { plain.push(frame); return true }, sendBinary: () => true })
-    // A window that draws row state says so when it asks for the list.
-    socket.handleLocalFrame('local:rows', { type: 'grid_models_list', payload: { requestId: 'r1', rowState: true } })
-    await vi.waitFor(() => expect(rows.some((frame) => frame.type === 'grid_models_list_result')).toBe(true))
-    rows.length = 0
-    plain.length = 0
-
-    await socket.pushGridModels()
-    socket.models = () => ({ ...MODELS_OFF, lists: async () => ({ plain: { form: 'plain' }, rowState: { form: 'rows' } }) })
-    await socket.pushGridModels()
-    expect(rows).toEqual([{ type: 'grid_models_changed', payload: { form: 'rows' } }])
-    expect(plain).toEqual([{ type: 'grid_models_changed', payload: { form: 'plain' } }])
-    socket.models = () => MODELS_OFF
-    await socket.pushGridModels()
-    expect(rows).toHaveLength(1)
-    await socket.unregisterLocalClient('local:rows')
-    await socket.unregisterLocalClient('local:plain')
-    await socket.stop()
-  })
-
+describe('the agents\' frames and the grid commands\' handshake', () => {
   it('carries models\' note on the grid an agent is on in every frame it builds, and none while models is off', async () => {
     const socket = relaySocket('token')
     const grid = { baseUrl: 'https://fixture.invalid/g/n1/relay/v1', model: 'm' }

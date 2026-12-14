@@ -12020,8 +12020,7 @@ class AppNotifier extends ChangeNotifier {
   ///
   /// `rowState: true` on every ask this app makes: every surface here draws row state, so rows
   /// come back with `unavailable` beside a plain `node` rather than the old build's
-  /// `<computer> · seems offline` folded into it — and a loopback window that asked this way gets
-  /// its `grid_models_changed` pushes in the same form. An older daemon ignores the field.
+  /// `<computer> · seems offline` folded into it. An older daemon ignores the field.
   Future<GridModels> _askGridModels(
     String machineId,
     Map<String, dynamic> payload,
@@ -12046,9 +12045,9 @@ class AppNotifier extends ChangeNotifier {
   ///
   /// This is one of the acts that may wake a grid — nothing automatic ever calls it. The daemon
   /// answers at once with the section `waking`; the wake itself (one credentialed read, then
-  /// credential-less re-reads for up to 45 s) runs there. Its progress reaches a loopback window by
-  /// `grid_models_changed`, and every other window only by asking again — which [_followWake] does,
-  /// credential-less, for as long as the picture says something is waking.
+  /// credential-less re-reads for up to 45 s) runs there. Its progress reaches a window only by
+  /// asking again — which [_followWake] does, credential-less, for as long as the picture says
+  /// something is waking.
   ///
   /// Not joined with [refreshGridModels]' in-flight read: that ask carries no `wake`, and folding
   /// this one into it would drop the person's request. An answer that was out when this one landed
@@ -12082,10 +12081,8 @@ class AppNotifier extends ChangeNotifier {
 
   /// Re-read [machineId] until no section in its picture is waking, or [_wakeFollowFor] passes.
   ///
-  /// Harmless where pushes do arrive (this computer's own daemon): the read is the same
-  /// credential-less one every surface makes, joined with any other in flight, and a push that
-  /// already ended the wake ends this at its next tick. Skipped while the app is in the background,
-  /// like every other refresher.
+  /// The read is the same credential-less one every surface makes, joined with any other in flight.
+  /// Skipped while the app is in the background, like every other refresher.
   void _followWake(String machineId) {
     _wakeFollowers.remove(machineId)?.cancel();
     if (!_pictureWaking(machineId)) return;
@@ -12118,9 +12115,10 @@ class AppNotifier extends ChangeNotifier {
   /// One read feeds every surface. Reads for one machine that overlap are one request — the Model
   /// Manager, the menu and every pane's picker all refresh on the same return to the foreground, and
   /// that is one question to the daemon, not one per surface. An answer that was already on its way
-  /// when a `grid_models_changed` push landed is returned to its caller but not adopted: the push is
-  /// newer. An answer that is not one — the machine could not be asked — is returned but not adopted
-  /// either: one surface's timed-out read must not blank the list every other surface is showing.
+  /// when a wake's answer landed ([wakeGridModels]) is returned to its caller but not adopted: the
+  /// wake's is newer. An answer that is not one — the machine could not be asked — is returned but
+  /// not adopted either: one surface's timed-out read must not blank the list every other surface
+  /// is showing.
   ///
   /// [userAction] marks the read as a person opening a model list ([markModelsOpened]); joined with
   /// a read in flight, the mark is lost.
@@ -12147,9 +12145,9 @@ class AppNotifier extends ChangeNotifier {
     return _gridReads[machineId] = read;
   }
 
-  /// What a surface shows after a read: the app's picture — newer than the answer when a push landed
-  /// meanwhile, and the last good list when this read could not reach the machine — or the answer
-  /// itself when there has never been a picture.
+  /// What a surface shows after a read: the app's picture — newer than the answer when a wake's
+  /// answer landed meanwhile, and the last good list when this read could not reach the machine —
+  /// or the answer itself when there has never been a picture.
   Future<GridModels> readGridPicture(String machineId) async {
     final answer = await refreshGridModels(machineId);
     return gridPictures[machineId] ?? answer;
@@ -22105,12 +22103,6 @@ class AppNotifier extends ChangeNotifier {
             );
           }
         }
-        break;
-      case 'grid_models_changed':
-        // The daemon's picture of the account's grids changed — read without waking any of them,
-        // so this arrives for a grid going to sleep as well as for a model coming up. The payload
-        // is the whole `grid_models_list` document: adopted as it is, with no request.
-        gridPictures.adopt(machineId, GridModels.fromReply(payload));
         break;
       case 'machines_changed':
         // The account's machine list changed somewhere: a machine created,

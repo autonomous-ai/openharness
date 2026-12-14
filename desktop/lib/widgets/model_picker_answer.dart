@@ -1,7 +1,7 @@
 /// When a fresh model list is the one an open picker already draws.
 ///
-/// The picker redraws its open menu when a read or a push lands with a different list; a rebuild
-/// for an identical one would only flicker the hover. "Different" is what the menu SHOWS — rows,
+/// The picker redraws its open menu when a read lands with a different list; a rebuild for an
+/// identical one would only flicker the hover. "Different" is what the menu SHOWS — rows,
 /// their nodes and labels, and what each section says about itself — not every field under it:
 /// `lastKnownAge` moves on every read, and a subtitle that rounds to the same words is the same.
 library;

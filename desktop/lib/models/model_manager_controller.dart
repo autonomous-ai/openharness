@@ -314,8 +314,8 @@ class ModelManagerController extends ChangeNotifier {
     unawaited(refresh());
   }
 
-  /// Another surface's read, or the daemon's `grid_models_changed` push, changed the app's picture
-  /// of this machine's grids: take it, with no read of our own.
+  /// Another surface's read changed the app's picture of this machine's grids: take it, with no
+  /// read of our own.
   void _pictureChanged() {
     if (targetMachineId != null) return;
     final owner = machine;
@@ -576,7 +576,8 @@ class ModelManagerController extends ChangeNotifier {
           if (_current(owner)) {
             // The panel says so when ITS read could not reach the machine ("Shared models are
             // unavailable." with Try again) — that failure is kept out of the shared picture, so no
-            // other surface blanks. Answered, it shows the picture: a push that landed meanwhile is newer.
+            // other surface blanks. Answered, it shows the picture: a wake's answer that landed
+            // meanwhile is newer.
             models = answer.reachable
                 ? app.gridPictures[owner.machine.machineId] ?? answer
                 : answer;

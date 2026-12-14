@@ -128,7 +128,6 @@ describe('the core API services stand on', () => {
       viewerChanged: vi.fn(),
       viewerFrame: vi.fn(() => true),
       gridNamed: vi.fn(),
-      gridModelsChanged: vi.fn(),
       dshInstallStatus: vi.fn(),
       mintGridName: vi.fn(async () => 'grid-1'),
       accessToken: vi.fn(async () => 'token'),
@@ -299,7 +298,6 @@ describe('the core API services stand on', () => {
     expect(core.clients.dshInstallStatus).toBe(deps.dshInstallStatus)
     expect(core.agents.advertised().map((s) => s.agentId)).toEqual(['live'])
     expect(core.clients.gridNamed).toBe(deps.gridNamed)
-    expect(core.clients.gridModelsChanged).toBe(deps.gridModelsChanged)
     expect(core.account.mintGridName).toBe(deps.mintGridName)
     expect(core.account.accessToken).toBe(deps.accessToken)
     expect(core.account.lane).toBe(deps.lane)
@@ -611,7 +609,6 @@ describe('the core API services stand on', () => {
     await expect(MODELS_OFF.ensure()).rejects.toThrow('the models service is unavailable')
     await expect(MODELS_OFF.launchTarget({ model: 'm', grid: 'mine' })).rejects.toThrow('the models service is unavailable')
     await expect(MODELS_OFF.moveTarget({ gridName: null, model: 'm' })).rejects.toThrow('the models service is unavailable')
-    await expect(MODELS_OFF.lists()).rejects.toThrow('the models service is unavailable')
     await expect(MODELS_OFF.gridAssignments([])).rejects.toThrow('the models service is unavailable')
     // A launch on a grid or a saved API is refused while models is off (core/agents/launch.ts `gridLaunchThrough`).
     await expect(MODELS_OFF.gridLaunch({ engine: 'claude', override: launch, machine: { hermesSystemManaged: false } })).rejects.toThrow('the models service is unavailable')
@@ -623,7 +620,7 @@ describe('the core API services stand on', () => {
 
   it('waits longer only for answers that take longer, each a request or port call of its service', () => {
     for (const type of Object.keys(LONG_ANSWERS.models!)) {
-      expect([...MODELS_REQUESTS, 'ensure', 'moveTarget', 'launchTarget', 'privateGridName', 'lists']).toContain(type)
+      expect([...MODELS_REQUESTS, 'ensure', 'moveTarget', 'launchTarget', 'privateGridName']).toContain(type)
     }
     // A grid command may run half an hour, and is waited for longer than that.
     expect(LONG_ANSWERS.models!.grid_fleet_run).toBeGreaterThan(30 * 60_000)
