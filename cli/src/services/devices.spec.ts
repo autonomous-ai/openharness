@@ -16376,6 +16376,20 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(waits(await counted(port))).toEqual({ dial_wait_dial_under_30s: 2, dial_wait_elsewhere_under_30s: 2 })
       })
 
+      // A quota stop is no wait (docs/product-measurement.md): its row's tap answers nothing, not its agent's question.
+      it('a tap that names a quota stop\'s row is use, and answers no wait, not its agent\'s open question', async () => {
+        const { port, listener } = attached()
+        port.card(question())
+        listener.quota({ engine: 'claude', sessionId: 's-h1', kind: 'weekly' })
+        const quota = rows().find(({ id }) => QUOTA_ROW_ID.test(id))!
+        expect(quota.agentId).toBe('h1')
+        seen.host.tapped!('h1', quota.id)
+        port.card(closed())
+        const counts = await counted(port)
+        expect(counts).toMatchObject({ dial_used_installation_days: 1 })
+        expect(waits(counts)).toEqual({ dial_wait_elsewhere_under_30s: 1 })
+      })
+
       // The waits count the dial's rings (O18).
       it('a prompt of Clarify\'s turn is no wait, tapped too, and the next one is', async () => {
         const all = attached()

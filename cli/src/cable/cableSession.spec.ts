@@ -19,6 +19,7 @@ import { CableSession, echoesCodeMoves, fitDrawer, SHOWN_ONLY_PREFIX, SWIPE_REST
 import { DeviceLine } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
+import { quotaLine } from './quotaStop.js'
 import type { NeedRow } from './needs.js'
 import type { ReplyPin } from './notices.js'
 import { NO_ACCESS, NO_ACCESS_YET, PortAccessError } from './portAccess.js'
@@ -4409,6 +4410,61 @@ describe('plain voice that reached an agent', () => {
     expect(spoke).toHaveBeenCalledTimes(2)
     expect(lines.filter(line => line.startsWith('cable: cards not closed'))).toHaveLength(2)
     expect(lines.filter(line => line.includes('canary'))).toEqual([])
+  })
+})
+
+// The round dial opens a pane row by reading its agent's question, and a quota stop's row is a pane row with none open:
+// the read answers that row's line, which the dial shows where a read failed, never `No readable question` (#5343).
+describe('a question read of an agent stopped on its quota (#5343)', () => {
+  const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
+  const NEEDS = { ...ROUND, needs: 'v1' }
+  const LINE = 'Usage limit reached · Resets 15:40'
+  const NONE = 'No readable question. Check the terminal.'
+  const quota = (agentId: string, text = LINE, id = 'u0a1b2c3d'): NeedRow =>
+    ({ id, agentId, engine: 'claude', text, at: 1, kind: 'pane', act: '', where: 'harness', takes: true })
+
+  /** a1's read on a dial greeted with [hello], the desk holding [rows], after [before]. */
+  async function read(rows: NeedRow[], hello: Record<string, unknown> = NEEDS, before?: (session: CableSession) => Promise<void>) {
+    const { session, port } = await connect(makeHost({ needRows: () => rows }))
+    onTestFinished(() => session.stop())
+    port.say(hello)
+    await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+    await before?.(session)
+    port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+    await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+    return port.sent.find((m) => m.t === 'question.state')!
+  }
+
+  it('answers its agent\'s quota row\'s line', async () => {
+    expect(await read([quota('a2', 'Out of credits', 'u11111111'), quota('a1')]))
+      .toMatchObject({ agentId: 'a1', requestId: 'read-1', ok: false, error: LINE })
+  })
+
+  it('a question open beside it wins', async () => {
+    const state = await read([quota('a1')], NEEDS, (session) =>
+      session.question('a1', 'q1', [{ key: 'k', q: 'Ship it?', options: ['yes', 'no'] }]))
+    expect(state).toMatchObject({ ok: true, id: 'q1', questions: [{ q: 'Ship it?' }] })
+    expect(state).not.toHaveProperty('error')
+  })
+
+  it.each<[string, NeedRow[], Record<string, unknown>]>([
+    ['with no quota row of its agent', [quota('a2'), { ...quota('a1'), id: 'q0a1b2c3d' }], NEEDS],
+    ['on a dial that does not say needs, which has no such row', [quota('a1')], ROUND],
+  ])('%s, there is no readable question', async (_, rows, hello) => {
+    expect(await read(rows, hello)).toMatchObject({ ok: false, error: NONE })
+  })
+
+  // The round dial keeps 119 bytes of a read's error (`error[120]`, ui_habitat.c): the longest line, a model name of 32
+  // characters with a reset weeks ahead on a 12-hour clock, is whole there.
+  it.each<[string, number, boolean, string]>([
+    ['within a week, on a 24-hour clock', Date.UTC(2026, 11, 14, 0, 0), true, 'Resets Mon 00:00'],
+    ['weeks ahead, on a 12-hour clock', Date.UTC(2026, 11, 28, 12, 0), false, 'Resets Dec 28 12:00 PM'],
+  ])('the longest line, its reset %s, is read whole within the dial\'s 119 bytes', async (_, resets, h24, when) => {
+    const limit = `M${'x'.repeat(31)}`
+    const line = quotaLine({ kind: 'model', limit, resets }, Date.UTC(2026, 11, 8, 12, 0), { h24, offsetMin: () => 0 })
+    expect(line).toBe(`${limit} limit reached · ${when}`)
+    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(119)
+    expect(await read([quota('a1', line)])).toMatchObject({ ok: false, error: line })
   })
 })
 
