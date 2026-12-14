@@ -56,7 +56,8 @@ export type SignInEngine = 'claude' | 'codex'
 
 /** The page `claude auth login` prints for a browser elsewhere: the one whose end is Claude's code page. It ends at the
  *  first character that is not printable ASCII, and is read only once that character has come: the output is read
- *  chunk by chunk, and a chunk can end inside the page (#5385). */
+ *  chunk by chunk, and a chunk can end inside the page. [output] has its colour codes taken out already, each leaving a
+ *  line break, which ends the page there (#5385). */
 export function claudeSignInPageOf(output: string): string | null {
   return /visit:\s*(https:\/\/[\x21-\x7e]+)(?=[^\x21-\x7e])/i.exec(output)?.[1] ?? null
 }
@@ -316,8 +317,9 @@ export class EngineSignIns {
     const read = (chunk: Buffer): void => {
       if (job.output.length < MAX_OUTPUT) job.output += chunk.toString('utf8')
       if (job.codeUrl || job.result.error || login.codePages === false) return
-      // The whole output, not this chunk: a colour code split across two chunks is taken out too (#5385).
-      const printed = claudeSignInPageOf(stripVTControlCharacters(job.output))
+      // The whole output, not this chunk: a colour code split across two chunks is taken out too. Each code leaves a line
+      // break where it was, so the text after one is not joined to the page (#5385).
+      const printed = claudeSignInPageOf(stripVTControlCharacters(job.output.replace(/\x1b/g, '\n\x1b')))
       if (!printed) return
       const page = signInPage('claude', printed)
       if (!page) return this.refuse(job)
