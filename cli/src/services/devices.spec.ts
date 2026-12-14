@@ -13433,7 +13433,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         it.each<[string, TurnDelivery['state'], string | undefined, string]>([
           ['refused says it was not sent', 'rejected', 'queue_full', 'Not sent. Try again.'],
           // Claude Code's menu after a turn that ended on a usage limit holds it (#5324): the dial names what waits.
-          ['refused for an open question says what waits', 'rejected', 'question_open', 'Not sent. Answer its question first.'],
+          ['refused for an open question says what waits', 'rejected', 'question_open', 'Not sent. Answer on the computer.'],
           ['with no answer says its agent did not answer', 'unknown', undefined, 'web did not answer.'],
         ])('a delivery %s, and the card stays', async (_, state, reason, message) => {
           const { listener, tell } = paneRig()

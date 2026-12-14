@@ -55,14 +55,15 @@ const outcome = (end: End, name: string, reason?: string): SendOutcome => {
 }
 
 /**
- * The dial's line for words a screen in the agent's pane held. Its card names the agent, so the line does not: each is
- * one line of the Pro's Needs page, 340 px of its 20 px Inter, which its firmware's test measures and draws whole
- * (devices/harness-device/firmware/test/test_touch_ui.py reads them here).
+ * The dial's line for words a screen in the agent's pane held, and where it is answered: the dial does not show such a
+ * screen (Claude Code's menu at a usage limit is drawn as its turn ends, after the core stops looking for one). Its card
+ * names the agent, so the line does not. Each is one line of the Pro's Needs page, 340 px of its 20 px Inter, which its
+ * firmware's test measures and draws whole (devices/harness-device/firmware/test/test_touch_ui.py reads them here).
  */
 export const HELD_LINES = {
-  question: 'Not sent. Answer its question first.',
-  permission: 'Not sent. Allow or deny it first.',
-  screen: 'Not sent. Finish its screen first.',
+  question: 'Not sent. Answer on the computer.',
+  permission: 'Not sent. Allow on the computer.',
+  screen: 'Not sent. Finish on the computer.',
   withheld: 'Not sent. Words wait in its prompt.',
 } as const
 

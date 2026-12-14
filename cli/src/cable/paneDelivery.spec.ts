@@ -184,11 +184,11 @@ describe('PaneDelivery', () => {
   // turn that ended on a usage limit does (#5324): the dial says what waits and where it is answered, never a "Try
   // again" that cannot succeed until it is.
   it.each<[string, string]>([
-    ['question_open', 'Not sent. Answer its question first.'],
-    ['permission_open', 'Not sent. Allow or deny it first.'],
+    ['question_open', 'Not sent. Answer on the computer.'],
+    ['permission_open', 'Not sent. Allow on the computer.'],
     ...['menu_open', 'rewind_picker_open', 'transcript_open', 'search_open', 'trust_open', 'update_prompt_open',
       'model_prompt_open', 'sign_in_open', 'popup_open', 'prompt_hidden']
-      .map((hold): [string, string] => [hold, 'Not sent. Finish its screen first.']),
+      .map((hold): [string, string] => [hold, 'Not sent. Finish on the computer.']),
   ])('rejected for a screen open in its pane (%s) says what waits there', async (reason, message) => {
     const r = rig()
     const answer = r.pane.send('h', 'yes', 'docs')
