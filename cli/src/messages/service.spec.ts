@@ -1883,13 +1883,11 @@ describe('off costs nothing', () => {
 describe('a test\'s service', () => {
   // A service left running acts in the tests after it: its push timer, its delivery listener, its rpc (a later test
   // counting pushes saw one from an earlier test).
-  let earlier: ReturnType<typeof setup> | undefined
-  it('starts one and leaves it', () => {
-    earlier = setup()
-    expect(earlier.hearing()).toBe(1)
-  })
-
   it('stops when its test ends: it hears no delivery after', () => {
-    expect(earlier?.hearing()).toBe(0)
+    let t: ReturnType<typeof setup> | undefined
+    // The test's own end hooks run last first (vitest), so this one, made before setup's, looks after setup's stop.
+    onTestFinished(() => { expect(t?.hearing()).toBe(0) })
+    t = setup()
+    expect(t.hearing()).toBe(1)
   })
 })
