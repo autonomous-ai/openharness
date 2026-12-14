@@ -320,10 +320,9 @@ describe('the account\'s agent experiments, kept for this computer', () => {
     expect((await t.sync.experimentalWrite({ accountId: 'acct', feature: 'agent_messages', enabled: true })).status).toBe(200)
     expect(kept()).toEqual({ ...OFF, pullRequestLine: true, agentMessages: true })
     expect(t.want).toHaveBeenCalledOnce()
-    // A refusal is passed on as it is, and changes nothing here.
-    const refused = { status: 409, body: { success: false, error: { code: 'ACCOUNT_CHANGED', message: 'Your account changed.' } } }
-    answer(refused)
-    expect(await t.sync.experimentalWrite({})).toEqual(refused)
+    // A refusal says this daemon's own line, and changes nothing here.
+    answer({ status: 409, body: { success: false, error: { code: 'ACCOUNT_CHANGED', message: 'Your account changed.' } } })
+    expect(await t.sync.experimentalWrite({})).toEqual({ status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account to change this. Try again in a moment.' } } })
     expect(kept()).toEqual({ ...OFF, pullRequestLine: true, agentMessages: true })
   })
 
@@ -433,5 +432,35 @@ describe('the account\'s agent experiments, kept for this computer', () => {
       expect(text).not.toContain('xxxxxxxx')
     }
     expect(lines.join('\n')).toContain('EXPERIMENT_UNAVAILABLE')
+  })
+
+  it('an experiments read or write the account refused never carries its words; one it took comes back as it came', async () => {
+    // The windows' GET and PATCH handed the backend's whole answer on, its error's message too (#5366).
+    const outside = `<a href="https://evil.example">Sign in again</a> <script>alert(1)</script>\n    at handler (/srv/app/routes/experimentalSettings.ts:42:7)\n`
+    const words = outside.padEnd(2_000, 'x')
+    expect(words).toHaveLength(2_000)
+    const lines: string[] = []
+    const t = setup({ log: (line) => lines.push(line) })
+    const unavailable = { status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account to change this. Try again in a moment.' } } }
+    answer({ status: 503, body: { success: false, error: { code: 'EXPERIMENT_UNAVAILABLE', message: words } } })
+    const read = await t.sync.experimentalRead()
+    answer({ status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: words } } })
+    const written = await t.sync.experimentalWrite({ accountId: 'acct', feature: 'agent_messages', enabled: true })
+    for (const reply of [read, written]) expect(reply).toEqual(unavailable)
+    for (const text of [JSON.stringify(read), JSON.stringify(written), ...lines]) {
+      expect(text).not.toContain('evil.example')
+      expect(text).not.toContain('<script>')
+      expect(text).not.toContain('experimentalSettings.ts:42')
+      expect(text).not.toContain('xxxxxxxx')
+    }
+    expect(lines.join('\n')).toContain('EXPERIMENT_UNAVAILABLE')
+    expect(lines.join('\n')).toContain('FORBIDDEN')
+    expect(kept()).toEqual(OFF)
+    // A 2xx is the experiments' data, not error text: it comes back as it came.
+    answer(account({ agent_messages: true }))
+    expect(await t.sync.experimentalRead()).toEqual(account({ agent_messages: true }))
+    answer(account({ agent_messages: true, agents_start_agents: true }))
+    expect(await t.sync.experimentalWrite({ accountId: 'acct', feature: 'agents_start_agents', enabled: true }))
+      .toEqual(account({ agent_messages: true, agents_start_agents: true }))
   })
 })
