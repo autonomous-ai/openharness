@@ -636,6 +636,41 @@ void main() {
       expect(session.calls.first, 'reopen:true');
     });
 
+    // A watcher whose stream died names a holder from before: a guest may have taken the terminal
+    // since. The take waits for the reconnect to say who holds it now.
+    testWidgets('takes a dead watcher only once its stream is live again', (
+      tester,
+    ) async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final session = _RecordingSession()
+        ..watching = true
+        ..status = TerminalSessionStatus.error
+        ..streamId = null;
+      app.adoptSessionForTest(session);
+      String? problem = 'pending';
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ).then((value) => problem = value),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(session.calls, isEmpty);
+      // The reconnect answers: watching, held by another of the person's apps.
+      session
+        ..status = TerminalSessionStatus.controlling
+        ..streamId = 's3'
+        ..notifyListeners();
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(problem, isNull);
+      expect(session.calls.first, 'reopen:true');
+    });
+
     // Only Take control on the page takes from a guest of a write-shared harness (#5035).
     for (final (how, guestHolds) in <(String, void Function(TerminalSession))>[
       (

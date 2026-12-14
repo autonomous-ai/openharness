@@ -195,8 +195,9 @@ void main() {
         ..watching = true
         ..heldBy = guest
         ..streamId = 's1'
-        // Its terminal_ready, which made it a watcher, spent its first claim.
-        ..takeover = false;
+        // A claim an open left up with no answer (its link dropped first) is
+        // not carried into a pick.
+        ..takeover = true;
       app.adoptSessionForTest(watcher);
       endStream(watcher);
       await pumpEventQueue();
@@ -208,6 +209,26 @@ void main() {
       }
     });
   }
+
+  // Not a guest: the person's own other Mac or phone. Picking the pane takes it back, as on the
+  // phone (#5322); only a closed stream, which names no holder, is asked for politely.
+  test(
+    'picking a pane another of the person\'s apps took takes it back',
+    () async {
+      app.adoptSessionForTest(
+        session('a1')
+          ..takenOverBy = const TerminalClientDescriptor(
+            kind: 'desktop',
+            name: 'MacBook Pro',
+          )
+          // Its terminal_ready spent the claim of the open that first took it.
+          ..takeover = false,
+      );
+      await app.selectAgent('m', 'a1');
+      expect(opens('a1'), ['terminal_open']);
+      expect(payloads['a1']!.single['takeover'], isTrue);
+    },
+  );
 
   testWidgets('keeps an owner pane watching after a guest takes it', (
     tester,
