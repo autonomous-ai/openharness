@@ -4,6 +4,15 @@ import * as gateway from './gateway.js'
 import * as oauth from './oauth.js'
 import { errorKind, hashOf } from '../log.js'
 
+/**
+ * How a log line names a connection: a custom server's code is made from the name the person gave it (connect.ts customCode).
+ * Only a token known not to be one is named by its code: a renewal saves a custom server as `dcr` and keeps only its label
+ * (renewNow), and a connection removed meanwhile has no token left to tell (#5401).
+ */
+export function logCode(code: string, token: Token | null | undefined): string {
+  return token && token.source !== 'custom' && !token.label ? code : 'custom'
+}
+
 /** Serialises renewals in this process: the file lock (store.locked) is held only around each write. */
 const inFlight = new Map<string, Promise<Token>>()
 
@@ -31,9 +40,7 @@ async function renewNow(vault: Store, code: string, force: boolean): Promise<Tok
     if ((error as Error).message !== 'invalid_grant') throw error
     // Why a connection asks for Reconnect: without this, a grant the service dropped leaves no trace of when or why.
     const age = token.obtained_at ? `, issued ${new Date(token.obtained_at * 1000).toISOString()}` : ''
-    // A custom server's code is made from the name the person gave it (connect.ts customCode).
-    const who = token.source === 'custom' ? 'custom' : code
-    console.warn(`[connections] ${who}: ${token.issuer ? hashOf(token.issuer) : token.source || 'the service'} refused to renew it (${errorKind(error)}${age})`)
+    console.warn(`[connections] ${logCode(code, token)}: ${token.issuer ? hashOf(token.issuer) : token.source || 'the service'} refused to renew it (${errorKind(error)}${age})`)
     locked(vault.root, () => {
       // Another process may have renewed it with a rotated refresh token meanwhile: keep that one.
       const now = vault.token(code)
