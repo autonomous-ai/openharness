@@ -217,6 +217,14 @@ describe('Claude Code signed in from Chat UI', () => {
     'https://claude.com/cai/login',
     'https://claude.ai/',
     'https://platform.claude.com/oauth/authorized-elsewhere',
+    // Node reads host claude.com here, but the phone's Dart reads userinfo `claude.com\` and host evil.example.
+    'https://claude.com\\@evil.example/oauth/authorize',
+    'https://claude.com@evil.example/oauth/authorize',
+    'https://user@claude.com/oauth/authorize',
+    // A Cyrillic а: Node punycodes it to xn--…, never claude.com.
+    'https://cl\u0430ude.com/oauth/authorize',
+    // Node decodes it to claude.com; a strict reading does not.
+    'https://claude%2Ecom/oauth/authorize',
   ])('a sign-in page off Claude\'s own host opens nothing and says so (#5366): %s', async (page) => {
     logged.length = 0
     const f = fakeLogin()
@@ -232,6 +240,20 @@ describe('Claude Code signed in from Chat UI', () => {
     expect(f.done).toHaveBeenCalledTimes(1)
     expect(logged).toEqual(['[engine-sign-in] claude · page refused'])
     expect(JSON.stringify([answers, logged])).not.toContain(page)
+  })
+
+  // #5366: the phone parses again what it is sent, so it is sent the page as checked, never the engine's own text.
+  it('Claude\'s page is kept and sent as it was checked', async () => {
+    const page = 'HTTPS://Claude.com/x/../cai/oauth/authorize?code=true&state=s'
+    const href = 'https://claude.com/cai/oauth/authorize?code=true&state=s'
+    const f = fakeLogin(null)
+    let now = 0
+    const signIns = signInsOf(() => f.login, vi.fn(), () => now)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(`If the browser didn't open, visit: ${page}\n`)
+    await tick()
+    now = 5_000
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: href, codeUrl: href })
   })
 
   it('an http page, or one that does not parse, is not Claude\'s (#5366)', () => {
