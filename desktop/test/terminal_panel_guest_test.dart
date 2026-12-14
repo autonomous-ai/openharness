@@ -229,6 +229,42 @@ void main() {
     (tester) => ownerTakesGuestPane(tester, () => click(tester)),
   );
 
+  /// [gesture], aimed at a pane another client took without saying who, on a
+  /// machine that can open politely: a gesture elsewhere only asks for it, and
+  /// this one takes it at once (#5358). The app-wide retake that runs with it
+  /// leaves this pane to it, or its polite open would go out first.
+  Future<void> takesPaneNobodyNamed(
+    WidgetTester tester,
+    Future<void> Function() gesture,
+  ) async {
+    app.stateOf('m')!.terminalNoTakeoverAvailable = true;
+    await pump(tester);
+    await session.handleFrame('terminal_closed', {
+      'streamId': 'stream-a0',
+      'code': 'TERMINAL_TAKEN_OVER',
+    });
+    await tester.pump();
+    expect(session.status, TerminalSessionStatus.takenOver);
+    expect(session.takenOverBy, isNull);
+
+    await gesture();
+    await tester.pump();
+    expect(opens(), hasLength(1));
+    expect(opens().single['takeover'], isTrue);
+    expect(taking, findsOneWidget);
+    await finish(tester);
+  }
+
+  testWidgets(
+    'Take control on a pane nobody named took takes it',
+    (tester) => takesPaneNobodyNamed(tester, () => tester.tap(takeControl)),
+  );
+
+  testWidgets(
+    'a click in a pane nobody named took takes it',
+    (tester) => takesPaneNobodyNamed(tester, () => click(tester)),
+  );
+
   testWidgets('a click on a pane reopening to watch is Take control', (
     tester,
   ) async {

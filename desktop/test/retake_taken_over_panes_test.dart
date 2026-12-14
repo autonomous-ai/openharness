@@ -165,6 +165,27 @@ void main() {
     expect(payloads['a2']!.single['takeover'], isTrue);
   });
 
+  // A taker nobody named may be a guest: a click elsewhere asks for that pane,
+  // and the answer decides (#5358). One another Mac took is taken at once.
+  test(
+    'asks politely for a pane nobody named took, where the machine can',
+    () async {
+      app.stateOf('m')!.terminalNoTakeoverAvailable = true;
+      app.adoptSessionForTest(session('a0'));
+      app.adoptSessionForTest(
+        session('a1')
+          ..takenOverBy = const TerminalClientDescriptor(
+            kind: 'desktop',
+            name: 'MacBook Pro',
+          ),
+      );
+
+      await app.retakeTakenOverPanes();
+      expect(payloads['a0']!.single['takeover'], isFalse);
+      expect(payloads['a1']!.single['takeover'], isTrue);
+    },
+  );
+
   testWidgets('keeps an owner pane watching after a guest takes it', (
     tester,
   ) async {
