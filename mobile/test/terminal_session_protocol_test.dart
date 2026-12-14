@@ -606,24 +606,29 @@ void main() {
     );
 
     // Android keeps an app in a pocket running, and the beat went on there: a terminal nobody
-    // looked at kept its lease, a send every five seconds for as long as the phone stayed away.
-    test('a pocket sends no beat; back, one at once, then each 5s', () {
-      fakeAsync((async) {
-        final s = session(disposeAtEnd: false);
-        liveOn(async, s);
+    // looked at kept its lease, a send every five seconds for as long as the phone stayed away. A
+    // watched one beats as a driven one does (#5319), so it rests in a pocket the same way.
+    for (final (kind, readOnly) in [('driven', false), ('watched', true)]) {
+      test('a pocket sends no beat; back, one at once, then each 5s '
+          '($kind)', () {
+        fakeAsync((async) {
+          final s = session(disposeAtEnd: false);
+          liveOn(async, s, readOnly: readOnly);
+          expect(s.watching, readOnly);
 
-        s.pocket();
-        async.elapse(const Duration(seconds: 60));
-        expect(wire.of('terminal_alive'), isEmpty);
+          s.pocket();
+          async.elapse(const Duration(seconds: 60));
+          expect(wire.of('terminal_alive'), isEmpty);
 
-        s.backFromPocket();
-        async.flushMicrotasks();
-        expect(wire.of('terminal_alive'), hasLength(1));
-        async.elapse(const Duration(seconds: 10));
-        expect(wire.of('terminal_alive'), hasLength(3));
-        s.dispose();
+          s.backFromPocket();
+          async.flushMicrotasks();
+          expect(wire.of('terminal_alive'), hasLength(1));
+          async.elapse(const Duration(seconds: 10));
+          expect(wire.of('terminal_alive'), hasLength(3));
+          s.dispose();
+        });
       });
-    });
+    }
 
     test('an answer in a pocket arms no beat until the way back', () {
       fakeAsync((async) {
