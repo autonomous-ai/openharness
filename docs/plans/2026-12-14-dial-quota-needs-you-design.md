@@ -118,7 +118,8 @@ a person could start, run and end meanwhile. State: the time each agent's end wa
 end the row stands for (`quotaEnds`), at most 64 each; each dial's own record of the end it was told
 (`CableSession.endsTold`, 64), all cleared at the agent's next turn.
 
-- **The row first.** The card is marked `quota`, as Codex's card the row is read from (D3): one way for both engines. A
+- **The row first.** The card is marked `quota`, as Codex's card the row is read from (D3): one way for both engines. It is
+  read as it comes and again as it is told, as a pane's summary may wait behind its done's token read (2 s) past the row. A
   dial that says `needs` ends the turn with `turn.done` (a failure) or a `silent` summary (the tile alone); any other,
   which gets no row, is told the card as before.
 - **The card first.** The new row calls `CableSession.quotaReplaced` on every dial. One that says `needs` and was told

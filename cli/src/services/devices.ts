@@ -2076,7 +2076,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  so a new kind of card lands on both the day it lands on either. [notice]: its agent held a card as the card came
    *  (toDial), rung in this turn or left from an earlier one. [clarified]: it ends Clarify's turn, which rings nothing
    *  but a failure (Diego, 2026-12-01; Ken, 2026-12-07): its agent was asked to ask again in its own app. */
-  const dispatch = (event: DialEvent, notice: 'this turn' | 'earlier' | null, clarified: boolean): void | Promise<void> => {
+  const dispatch = (given: DialEvent, notice: 'this turn' | 'earlier' | null, clarified: boolean): void | Promise<void> => {
+    // Read again as it is told: a card that came before its row may wait behind its turn's done (TOKENS_WAIT_MS) until
+    // after the row was made, when quotaStopped found no end told to stand for.
+    const event = quotaMarked(given)
     if (event.kind !== 'processing') latestUpdate.delete(event.agentId)
     // A turn starting or ending says whether its agent's last one failed; a sub-agent's or a restored card is not its turn.
     if (event.kind !== 'done' && !event.subagent) {
@@ -2244,12 +2247,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     queued.set(agentId, tail)
     void tail.then(() => { if (queued.get(agentId) === tail) queued.delete(agentId) })
   }
+  /** A turn's end of an agent whose quota row was just made is that stop's: the row stands for its card, one entry and one
+   *  ring (#5343), as for the Codex card the row was read from (toCable). Claude Code's hooks run side by side, so the
+   *  plugin's report can come first; the card told first is quotaStopped's. Read as the card comes, since a turn start
+   *  before it is told ends the row, and again as it is told (dispatch). */
+  const quotaMarked = (event: DialEvent): DialEvent =>
+    (event.kind === 'error' || event.kind === 'summary') && !event.subagent && !event.quota && needs.quotaNew(event.agentId)
+      ? { ...event, quota: true } : event
   const toDial = (given: DialEvent): void => {
-    // A turn's end of an agent whose quota row was just made is that stop's: the row stands for its card, one entry and one
-    // ring (#5343), as for the Codex card the row was read from (toCable). Claude Code's hooks run side by side, so the
-    // plugin's report can come first; the card first is quotaStopped's.
-    const event = (given.kind === 'error' || given.kind === 'summary') && !given.subagent && !given.quota && needs.quotaNew(given.agentId)
-      ? { ...given, quota: true as const } : given
+    const event = quotaMarked(given)
     // The last streamed text goes out before the turn's end, in the same per-agent order.
     if (event.kind !== 'processing') endReplies(event.agentId, true)
     // Read as the card comes, not as its turn in the queue does: a summary can wait up to 2 s behind its turn's done
