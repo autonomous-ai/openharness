@@ -8,14 +8,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { discoverCodexProfiles, resetDiscoveryForTests, type DiscoveryFs } from './codexProfileDiscovery.js'
+import { profileLabel } from './codexProfiles.js'
 
 afterEach(() => resetDiscoveryForTests())
 
 const HOME = 'C:\\Users\\u'
 const NPM = 'C:\\Users\\u\\AppData\\Roaming\\npm'
 
-/** A file system of Windows paths: folders list their names, files hold their bytes. */
-function fixture(files: Record<string, string | Buffer>): DiscoveryFs {
+/** A file system of Windows paths: folders list their names, files hold their bytes. `calls` logs each call. */
+function fixture(files: Record<string, string | Buffer>, calls: string[] = []): DiscoveryFs {
   const tree = new Map<string, Set<string> | Buffer>()
   const folder = (path: string): Set<string> => {
     const node = tree.get(path)
@@ -38,11 +39,13 @@ function fixture(files: Record<string, string | Buffer>): DiscoveryFs {
   }
   return {
     readdir: async (path) => {
+      calls.push(`readdir ${path}`)
       const found = node(path)
       if (!(found instanceof Set)) throw Object.assign(new Error(`ENOTDIR: ${path}`), { code: 'ENOTDIR' })
       return [...found]
     },
     stat: async (path) => {
+      calls.push(`stat ${path}`)
       const found = node(path)
       return { isFile: () => Buffer.isBuffer(found), size: Buffer.isBuffer(found) ? found.length : 0, mode: Buffer.isBuffer(found) ? 0o100666 : 0o40666 }
     },
@@ -70,9 +73,12 @@ const ENVIRONMENT = {
   TERM: 'xterm',
 }
 
+async function scan(files: Record<string, string | Buffer>, environment: Record<string, string> = ENVIRONMENT, calls: string[] = []) {
+  return discoverCodexProfiles({ home: HOME, environment, platform: 'win32' }, { fs: fixture(files, calls) })
+}
+
 async function found(files: Record<string, string | Buffer>, environment: Record<string, string> = ENVIRONMENT) {
-  const result = await discoverCodexProfiles({ home: HOME, environment, platform: 'win32' }, { fs: fixture(files) })
-  return [...result.paths].sort()
+  return [...(await scan(files, environment)).paths].sort()
 }
 
 describe('codex profile discovery on Windows paths, on any OS', () => {
@@ -129,12 +135,75 @@ describe('codex profile discovery on Windows paths, on any OS', () => {
     })).toEqual([])
   })
 
+  it('takes after `=` only a quoted string or a lone $env: or $HOME, as PowerShell does', async () => {
+    expect(await found({
+      // A bare word after `=` is a command PowerShell runs, and `$env:X\y` does not parse: neither sets CODEX_HOME.
+      [`${NPM}\\bare.ps1`]: '$env:CODEX_HOME = C:\\Users\\u\\.codex-bare\r\n$env:CODEX_HOME = $env:USERPROFILE\\.codex-joined\r\n',
+      [`${NPM}\\lone.ps1`]: '$env:CODEX_HOME = $env:WORK_CODEX\r\n',
+    }, { ...ENVIRONMENT, WORK_CODEX: 'C:\\Users\\u\\.codex-work' })).toEqual([`${HOME}\\.codex-work`])
+  })
+
+  it('reads the user\'s own Path folders first, however many system folders come before them', async () => {
+    const system = Array.from({ length: 30 }, (_, i) => `C:\\Program Files\\tool${i}`).join(';')
+    expect(await found({ [`${NPM}\\codex-a.cmd`]: 'set "CODEX_HOME=C:\\Users\\u\\.codex-a"\r\n' }, { ...ENVIRONMENT, Path: `${system};${NPM}` }))
+      .toEqual([`${HOME}\\.codex-a`])
+  })
+
+  it('reads a folder PowerShell adds to Path with +=', async () => {
+    expect(await found({
+      [`${HOME}\\Documents\\PowerShell\\profile.ps1`]: '$env:Path += ";C:\\Users\\u\\tools"\r\n',
+      [`${HOME}\\tools\\codex-z.cmd`]: 'set "CODEX_HOME=C:\\Users\\u\\.codex-z"\r\n',
+    })).toEqual([`${HOME}\\.codex-z`])
+  })
+
+  it('reads the forms profiles write: a trailing comment, Env:\\, -Force, an ANSI file', async () => {
+    expect(await found({
+      [`${NPM}\\a.ps1`]: "[Environment]::SetEnvironmentVariable('CODEX_HOME', 'C:\\Users\\u\\.codex-a', 'User') # work\r\n",
+      [`${NPM}\\b.ps1`]: "Set-Item Env:\\CODEX_HOME 'C:\\Users\\u\\.codex-b' -Force\r\n",
+      [`${NPM}\\c.cmd`]: Buffer.from('set "CODEX_HOME=C:\\Users\\Jos\xe9\\.codex-c"\r\n', 'latin1'),
+    })).toEqual(['C:\\Users\\Jos\u00e9\\.codex-c', `${HOME}\\.codex-a`, `${HOME}\\.codex-b`])
+  })
+
+  it('takes no alternate data stream, no HOME cmd does not have, and no XDG_CONFIG_HOME that is not a local path', async () => {
+    const calls: string[] = []
+    const result = await scan({
+      [`${NPM}\\stream.cmd`]: 'set "CODEX_HOME=C:\\Users\\u\\.codex::$INDEX_ALLOCATION"\r\nset CODEX_HOME=%HOME%\\.codex-home\r\n',
+    }, { ...ENVIRONMENT, XDG_CONFIG_HOME: '\\\\server\\share\\config' }, calls)
+    expect([...result.paths]).toEqual([])
+    expect(calls.filter((call) => call.includes('server'))).toEqual([])
+  })
+
+  it('takes at most 64 profiles, marked incomplete past them', async () => {
+    const lines = Array.from({ length: 100 }, (_, i) => `set "CODEX_HOME=C:\\codex-${i}"`).join('\r\n')
+    const result = await scan({ [`${NPM}\\many.cmd`]: lines })
+    expect(result.paths.size).toBe(64)
+    expect(result.complete).toBe(false)
+  })
+
+  it('looks at a script a file names again and again once', async () => {
+    const calls: string[] = []
+    await scan({
+      [`${NPM}\\again.cmd`]: 'call "C:\\same.cmd"\r\n'.repeat(2000),
+      'C:\\same.cmd': 'rem nothing\r\n',
+    }, ENVIRONMENT, calls)
+    expect(calls.filter((call) => call === 'stat C:\\same.cmd')).toHaveLength(1)
+  })
+
   it('follows a wrapper no deeper than its bound', async () => {
     const files: Record<string, string> = { [`${NPM}\\codex-deep.cmd`]: 'call "C:\\deep\\1.cmd"\r\n' }
     for (let level = 1; level <= 6; level++) {
       files[`C:\\deep\\${level}.cmd`] = `set "CODEX_HOME=C:\\deep\\home-${level}"\r\ncall "C:\\deep\\${level + 1}.cmd"\r\n`
     }
     expect(await found(files)).toEqual(['C:\\deep\\home-1', 'C:\\deep\\home-2', 'C:\\deep\\home-3', 'C:\\deep\\home-4'])
+  })
+})
+
+describe('a profile\'s label', () => {
+  it('is its folder\'s name on Windows, as on a Mac', () => {
+    expect(profileLabel('C:\\Users\\u\\.codex-work', 'win32')).toBe('.codex-work')
+    expect(profileLabel('/Users/u/.codex-work', 'darwin')).toBe('.codex-work')
+    // A backslash is a character of a Mac's or Linux's file name, not a separator.
+    expect(profileLabel('/home/u/odd\\name', 'linux')).toBe('odd\\name')
   })
 })
 
