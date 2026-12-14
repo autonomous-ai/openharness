@@ -152,6 +152,27 @@ class PutOnceTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertEqual(self.calls("cp"), [])
 
+    def test_only_gclouds_not_found_reads_as_nothing_there(self):
+        # A status code inside the path is no answer: version 1.404.0, a 403 on it, must stop.
+        message = "HTTPError 403: caller lacks storage.objects.get on gs://fixture-bucket/harness/desktop/1.404.0/x"
+        result = self.put(FAKE_DESCRIBE_ERROR=message)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(message, result.stderr)
+        self.assertEqual(self.calls("cp"), [])
+
+    def test_the_hash_the_caller_wrote_down_must_still_be_the_files(self):
+        result = self.put("--sha256", "0" * 64)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no longer matches", result.stderr)
+        self.assertEqual(self.state()["calls"], [])
+        sha = hashlib.sha256(b"first build").hexdigest()
+        self.assertEqual(self.put("--sha256", sha).returncode, 0)
+
+    def test_a_source_that_reads_as_a_flag_is_refused_before_any_call(self):
+        helper = load_helper()
+        with self.assertRaises(ValueError):
+            helper.put_once("--recursive", DST, size=1, sha256="0" * 64, run=self.fail)
+
     def test_a_writer_that_wins_the_race_is_read_again(self):
         # The store is empty at the check; another writer creates the object before this create-only copy lands.
         result = self.put(FAKE_RACE=b"first build".hex())
