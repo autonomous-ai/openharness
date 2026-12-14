@@ -1,7 +1,7 @@
 /**
  * Agent Messages' deliveries to this machine's own agents (docs/design/2026-10-10-agent-messages.md,
- * "Delivery"). Each waits until it is delivered; none expires. Two routes race for it, decided by one rename
- * in the pane's inbox (inbox.ts):
+ * "Delivery"). Each waits until it is delivered or fails, at the latest at 7 days (`EXPIRED`), its inbox file taken
+ * so it is never typed later. Two routes race for it, decided by one rename in the pane's inbox (inbox.ts):
  * 1. the messages hook takes it at the agent's next tool call (engines/kit/messagesHook.ts), while it works;
  * 2. the core types it into the agent's pane: a team delivery (`team:` id), written only into an empty composer,
  *    never over a draft or a dialog (engines/kit/screen.ts `teamHold`), and never twice. Claude Code and Codex take
@@ -19,7 +19,7 @@ import type { TurnDelivery } from '../core/api.js'
 import { isMessageHold } from '../lib/messageHolds.js'
 import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import type { PaneInbox } from './inbox.js'
-import { paneNotice, type DeliveryStatus, type Message } from './model.js'
+import { expiredReason, LIMITS, paneNotice, type DeliveryStatus, type Message } from './model.js'
 import type { LocalDelivery, MessageStore } from './store.js'
 
 export const PUMP_MS = 2_000
@@ -122,6 +122,12 @@ export class Mailbox {
       if (forbidden) this.fail(delivery, forbidden)
     }
     this.takeBackAttempts()
+    // What waited 7 days while the service was stopped ends before anything goes back to a hook; no attempt is in
+    // flight now. One the hook took meanwhile was delivered: the first pump says so, never EXPIRED.
+    const taken = this.deps.inbox.claimedNames()
+    for (const delivery of this.local) {
+      if (delivery.state === 'queued' && !taken.has(this.deps.inbox.claimName(delivery.pane, delivery.key) ?? '')) this.expire(delivery)
+    }
     // Anything left taken back from a hook goes back to it, unless its delivery is over.
     for (const [pane, key] of this.deps.inbox.reclaimed()) {
       const delivery = this.local.find((d) => d.pane === pane && d.key === key)
@@ -244,6 +250,9 @@ export class Mailbox {
         if (!delivery.attempt.parked || !this.outside(delivery)) { this.watch(delivery); continue }
         delivery.attempt = undefined
       }
+      // After a typed attempt in flight, never under it: the core may be writing it now, and the agent would read a
+      // message its sender is told failed. An attempt that ends unwritten brings it back here.
+      if (this.expire(delivery)) continue
       if (!this.deps.ready()) continue
       const refused = this.deps.refused(delivery)
       if (refused) { this.fail(delivery, refused); continue }
@@ -368,13 +377,24 @@ export class Mailbox {
     this.save()
   }
 
-  private fail(delivery: LocalDelivery, reason: string): void {
+  private fail(delivery: LocalDelivery, reason: string, code?: string): void {
     delivery.state = 'failed'
     delivery.reason = reason
     delivery.at = this.now()
     if (delivery.pane) this.deps.inbox.withdraw(delivery.pane, delivery.key)
-    this.deps.changed(this.status(delivery), delivery)
+    this.deps.changed(this.status(delivery, code), delivery)
     this.save()
+  }
+
+  /**
+   * A delivery still waiting LIMITS.expiry after it was taken (its own time, this machine's clock) fails `EXPIRED`,
+   * saying why it waited: seven messages that never ended were asked about every 15 s all day (2026-12-13, #5293).
+   * Its inbox file goes with it (`fail`), so it is never typed later. True when it ended.
+   */
+  private expire(delivery: LocalDelivery): boolean {
+    if (this.now() - delivery.at < LIMITS.expiry) return false
+    this.fail(delivery, expiredReason(delivery.reason), 'EXPIRED')
+    return true
   }
 
   /** Say why a delivery waits, when that changed. */
@@ -384,9 +404,10 @@ export class Mailbox {
     this.deps.changed(this.status(delivery), delivery)
   }
 
-  private status(delivery: LocalDelivery): DeliveryStatus {
+  /** `code` is handed on, never stored with the delivery: what ended it lives on in the history's status. */
+  private status(delivery: LocalDelivery, code?: string): DeliveryStatus {
     return { messageId: delivery.messageId, machineId: '', agentId: delivery.agentId, state: delivery.state,
-      ...(delivery.via ? { via: delivery.via } : {}), ...(delivery.reason ? { reason: delivery.reason } : {}), at: this.now() }
+      ...(delivery.via ? { via: delivery.via } : {}), ...(delivery.reason ? { reason: delivery.reason } : {}), ...(code ? { code } : {}), at: this.now() }
   }
 
   private save(): void {

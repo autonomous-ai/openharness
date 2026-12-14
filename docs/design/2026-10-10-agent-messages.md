@@ -294,8 +294,9 @@ machine's daemon over the existing paired E2EE relay (`agent_messages` in the
 application-frame sets); the sender's daemon keeps it in an outbox until that machine takes it, and asks it later
 what became of it.
 
-A delivery waits in the recipient daemon's `agent-messages/` state until it is delivered. **It never
-expires** and is never dropped. Two routes race for it, and an atomic rename decides which one takes it:
+A delivery waits in the recipient daemon's `agent-messages/` state until it is delivered. **It fails at 7 days**
+(`EXPIRED`), saying why it waited, and is never dropped. Two routes race for it, and an atomic rename decides which
+one takes it:
 
 1. **The messages hook, while the agent works.** Claude Code 2.1.296 and Codex 0.162.1 both accept
    `hookSpecificOutput.additionalContext` from a PostToolUse hook and add it to the model's context before
@@ -326,8 +327,8 @@ and a pane number tmux gives out again is another's. A stopped harness's files a
 returns; a start sweeps old files nothing waits on.
 
 States: **queued**, **delivered** (claimed by the hook, or typed; "unconfirmed" when the core could not say),
-**failed** (the recipient left the tab, or Agent Messages were turned off on its computer), each with the time, the
-route and a reason.
+**failed** (the recipient left the tab, Agent Messages were turned off on its computer, or it waited 7 days), each
+with the time, the route and a reason.
 
 A delivery no tab carries any more (Agent Messages turned off on the recipient's computer, or the two no longer
 share a tab) is held for 5 minutes before it fails: out of the hook's reach and never typed, so off still means
@@ -355,6 +356,7 @@ Files (below; MB means MiB):
 | A receiver whose disk is full | — | `DISK_FULL` |
 | Files arriving on one machine | 30 from one harness, 500 in all | `RATE_LIMITED`, sent again later |
 | A shared tab's relay | 10 file frames per 1.1 s per tab, a computer's chunks and its replies together; 4 chunks in flight per tab | none: paced |
+| A message not delivered | 7 days | `EXPIRED`, with why it waited |
 | A file not delivered | 7 days | `FILE_EXPIRED`, the spool copy deleted |
 | A file damaged on the way | sent again once | `FILE_CORRUPT` |
 | A receiver without files | — | `FILE_UNSUPPORTED` ("update Harness on <machine name>"; another account's: "<owner>'s computer's Harness cannot take files") |

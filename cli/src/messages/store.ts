@@ -2,8 +2,8 @@
  * What Agent Messages keeps on disk (`<data>/agent-messages/state.json`), private and written atomically:
  * - the history this machine saw: messages its agents sent or received, each with what became of it per
  *   recipient and the tabs it is logged under (logTabs.ts; the windows' log reads it);
- * - the deliveries this machine owns, to its own agents, until each is delivered or failed: a message never
- *   expires, so a restart must not lose one;
+ * - the deliveries this machine owns, to its own agents, each waiting until it is delivered or fails, at the latest
+ *   `EXPIRED` at 7 days: a restart still must not lose one;
  * - the outbox: messages for another machine's agents not yet handed to that machine;
  * - which roster each local agent was last told (the note);
  * - the file hand-overs: the outbox of messages with a file, in a file of their own (`file-outbox.json`), each with its
