@@ -95,9 +95,15 @@ export async function answer(message, { call, window }) {
  * Chrome's window at 0,0 with this size, not maximized, through CDP rather than the window manager. Chrome keeps the
  * window inside the screen, so the answer is the size Chrome reports after, not the one asked for. `send(method,
  * params)` is the page's CDP session.
+ *
+ * A window that is not `normal` (maximized, minimized, full screen) is restored by a call of its own first: Chrome given
+ * `normal` and a size together on a maximized window only restores its old size and reports success (900x1000 asked,
+ * 508x590 taken, measured on the image, #5308). openbox draws a maximize button, so a person can maximize it from the
+ * stream. A state missing from the answer is `normal`, CDP's default.
  */
 export async function setWindow(send, { width, height }) {
-  const { windowId } = await send('Browser.getWindowForTarget')
+  const { windowId, bounds: before } = await send('Browser.getWindowForTarget')
+  if ((before.windowState ?? 'normal') !== 'normal') await send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } })
   await send('Browser.setWindowBounds', { windowId, bounds: { left: 0, top: 0, width, height, windowState: 'normal' } })
   const { bounds } = await send('Browser.getWindowBounds', { windowId })
   return { width: bounds.width, height: bounds.height }
