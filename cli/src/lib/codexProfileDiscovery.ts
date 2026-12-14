@@ -202,7 +202,8 @@ class CodexProfileDiscovery {
   /** Stopped at MAX_PATHS. */
   full = false
   private readonly visited = new Set<string>()
-  /** Every file asked for, as named: a file naming one script thousands of times costs one look. */
+  /** Every file asked for, as named and how (a command needs an execute bit, a sourced file does not): a file naming
+   *  one script thousands of times costs one look. */
   private readonly requested = new Set<string>()
   private readonly binDirectories = new Set<string>()
   private readonly deadline: number
@@ -376,8 +377,9 @@ class CodexProfileDiscovery {
   ): Promise<void> {
     if (this.timedOut() || depth > MAX_DEPTH || this.visited.size >= MAX_FILES) return
     // These are Codex data, never configuration scripts to inspect.
-    if (isDataFile(path) || this.requested.has(path)) return
-    this.requested.add(path)
+    const asked = `${kind}:${executable}:${path}`
+    if (isDataFile(path) || this.requested.has(asked)) return
+    this.requested.add(asked)
     let file: DiscoveryFile
     // Checked after each call, not only before: a call that returns past the bound may be one a stalled disk held, and the
     // next would stall too, keeping a threadpool thread and this scan's place under MAX_SCANS (#5388).
@@ -544,7 +546,7 @@ class CodexProfileDiscovery {
       if (env) {
         const name = env[1] ?? env[2]
         // After `=` a bare word is a command PowerShell runs: only a string, $env:NAME or $HOME is a value.
-        const value = words.length === 3 && /^(?:'[\s\S]*'|"[\s\S]*"|\$(?:env:\w+|\{env:\w+\}|HOME))$/i.test(words[2])
+        const value = words.length === 3 && /^(?:'(?:[^']|'')*'|"(?:[^"`]|""|`[\s\S])*"|\$(?:env:\w+|\{env:\w+\}|HOME))$/i.test(words[2])
           ? psLiteral(words[2], variables) : null
         if (words[1] === '=') this.take(name, value, variables)
         // `$env:Path += ";C:\tools"`, a profile's way to add a folder.
@@ -799,6 +801,14 @@ function* powershellStatements(source: string): Generator<PowerShellStatement> {
     if (c === '#' && word.length === 0) {
       textEnd ??= i
       while (i + 1 < source.length && source[i + 1] !== '\n') i++
+      continue
+    }
+    // `${env:NAME}` is one word: its braces are no block.
+    if (c === '$' && source[i + 1] === '{') {
+      const close = source.indexOf('}', i + 2)
+      if (close < 0) return
+      word += source.slice(i, close + 1)
+      i = close
       continue
     }
     if (c === '@' && (source[i + 1] === "'" || source[i + 1] === '"') && word.length === 0) {
