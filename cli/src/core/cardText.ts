@@ -8,19 +8,12 @@
  *
  * The core writes these into the cards it sends every device (core/turns/funnel.ts, core/input.ts), so
  * the text is the core's: a device, in its own process, draws what it is sent.
+ *
+ * A usage-quota stop is not rewritten here: the devices read it themselves (cable/quotaStop.ts), so the
+ * core keeps no rule for one engine's quota wording (#5343).
  */
 
 const AGENT_DID_NOT_ACCEPT = 'The agent did not accept the message. Please try again.'
-
-/**
- * Codex, when the account runs out. Verified against a real rollout (`task_complete.error.message`):
- *   "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more
- *    credits or try again at Aug 5th, 2026 11:09 AM."
- * Two facts survive — that it is a usage limit, and when it clears. The purchase link cannot be followed
- * from the device, so it goes.
- */
-const CODEX_USAGE_LIMIT = /you'?ve hit your usage limit/i
-const TRY_AGAIN_AT = /try again at\s+([^.]+(?:\.[^.\s]+)*?)\s*\.?\s*$/i
 
 /** Any http(s) link, together with the "Visit …" lead-in that introduces one. */
 const URL_CLAUSE = /\s*(?:visit|see|go to|open)?\s+https?:\/\/\S+/gi
@@ -28,10 +21,6 @@ const URL_CLAUSE = /\s*(?:visit|see|go to|open)?\s+https?:\/\/\S+/gi
 export function deviceErrorText(message: string, engine?: string | null): string {
   if (message === AGENT_DID_NOT_ACCEPT && engine === 'claude') {
     return "Couldn't confirm delivery to Claude. Check its pane."
-  }
-  if (CODEX_USAGE_LIMIT.test(message)) {
-    const when = TRY_AGAIN_AT.exec(message)?.[1]?.trim()
-    return when ? `Codex usage limit reached — try again ${when}.` : 'Codex usage limit reached.'
   }
   // Nothing engine-specific matched: still drop what the device can never act on.
   const stripped = message
