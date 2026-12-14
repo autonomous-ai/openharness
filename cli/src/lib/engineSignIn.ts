@@ -31,6 +31,7 @@ import { launchContract } from '../engines/launches.js'
 import { engineInstallPaths, engineInstallRecipe } from './engineInstall.js'
 import { launchHomeOf, launchPersonalHome } from './engineHomes.js'
 import { projectsRoot } from './projectFolder.js'
+import { lineOf, type KnownLines } from './knownLine.js'
 import { awakeTimeout, type AwakeTimeout } from './sleepAware.js'
 import { spawnTied } from './tied.js'
 import { accountHome } from './accountHome.js'
@@ -108,6 +109,14 @@ export interface EngineLogin {
 /** Who the person signs in to, for what is said to them. */
 const ACCOUNT: Record<SignInEngine, string> = { claude: 'Claude', codex: 'ChatGPT' }
 const NAME: Record<SignInEngine, string> = { claude: 'Claude Code', codex: 'Codex' }
+
+/** The engine sign-in's area: a refused page, and a login that ended unsigned, by its engine. Never the login's own
+ *  output, which mixes in other programs' words (#5366). */
+const ENGINE_SIGN_IN_LINES: KnownLines<'pageRefused' | SignInEngine> = {
+  pageRefused: 'That sign-in page isn\'t Claude\'s. Try again.',
+  claude: 'Claude did not take it. Try again.',
+  codex: 'Codex did not take it. Try again.',
+}
 
 interface Job {
   id: string; engine: SignInEngine; login: EngineLogin; output: string; result: Json; timer: NodeJS.Timeout
@@ -262,7 +271,7 @@ export class EngineSignIns {
    *  (#5366). */
   private refuse(job: Job): void {
     this.end(job)
-    job.result = { error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' }
+    job.result = { error: 'SIGN_IN_FAILED', detail: lineOf(ENGINE_SIGN_IN_LINES, 'pageRefused') }
     this.log('[engine-sign-in] claude · page refused')
   }
 
@@ -320,7 +329,7 @@ export class EngineSignIns {
       if (job.undelivered) { job.result = NOT_DELIVERED; return }
       // A fixed line, never its last line: the output mixes in other programs' words, which the phone would show as
       // the engine's (#5366). The exit code goes in the log.
-      job.result = { error: 'SIGN_IN_FAILED', detail: `${engine === 'codex' ? 'Codex' : 'Claude'} did not take it. Try again.` }
+      job.result = { error: 'SIGN_IN_FAILED', detail: lineOf(ENGINE_SIGN_IN_LINES, engine) }
       this.log(`[engine-sign-in] ${engine} did not take it · exit ${status}`)
     })
     return job
