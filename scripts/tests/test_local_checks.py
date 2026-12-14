@@ -365,7 +365,7 @@ class LocalGateTests(unittest.TestCase):
             planner.verify(p, needs([receipt()]), "a" * 40)
 
     def test_a_refused_body_says_how_to_make_the_receipts(self):
-        with self.assertRaisesRegex(ValueError, r"receipts: cli-core\. Run python3 scripts/local-checks\.py --run "):
+        with self.assertRaisesRegex(ValueError, r"receipts: cli-core \(missing\)\. Run python3 scripts/local-checks\.py --run "):
             planner.verify(plan(), needs(), "a" * 40)
 
     def test_unmapped_manual_and_merge_group_runs_keep_their_contract(self):
@@ -658,12 +658,17 @@ class LocalProcessTests(unittest.TestCase):
     def test_a_pr_answer_and_the_receipts_its_page_shows_are_read_by_one_path(self):
         answer = json.dumps(dict(number=7, body=RUN, body_html=RUN_PAGE)).encode()
         self.assertEqual(checks.body_receipts("a" * 40, ["cli-core"], *checks.pr_answer(answer)), [receipt()])
-        missing = str(checks.missing(["cli-core"]))
+        # A page that shows another receipt refuses it as not shown; a fence the page shows that is not as --run
+        # prints it, as malformed.
+        refusal = {why: str(checks.missing({"cli-core": why})) for why in ("malformed", "not shown")}
         for case, (live, shown, reason) in PAGE_CASES.items():
             with self.subTest(case=case):
                 with self.assertRaises(ValueError) as raised:
                     checks.body_receipts("a" * 40, ["cli-core"], live, shown)
-                self.assertEqual(str(raised.exception), f"{missing} {reason}" if reason else missing)
+                if reason:
+                    self.assertEqual(str(raised.exception), f"{refusal['not shown']} {reason}")
+                else:
+                    self.assertEqual(str(raised.exception), refusal["malformed"])
         for data, reason in ((b" " * checks.PR_BYTES + b"{}", "the answer is over 1 MiB"),
                              (b"not json", "the answer is not JSON"), (json.dumps([RUN]).encode(), "the answer has no body"),
                              (json.dumps(dict(body=12)).encode(), "the answer has no body"),
