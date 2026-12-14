@@ -37,7 +37,6 @@ import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { NeedsDial, type NeedRow } from './needs.js'
-import { recentsKey, type RecentItem } from './recents.js'
 import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
@@ -277,16 +276,6 @@ function jsonTokens(value: unknown): number {
  *  tokens whole. */
 function fitsFrame(m: unknown): boolean {
   return Buffer.byteLength(JSON.stringify(m), 'utf8') <= CABLE_MAX_PAYLOAD - 256 && jsonTokens(m) <= SWARM_TOKENS_MAX
-}
-
-/** The wire's bound on a `recents` frame, as written: its items are bounded, but a name of quotes doubles once escaped. */
-const RECENTS_BYTES_MAX = 2_048
-/** A `recents` frame goes at most once a second: a busy desk changes its states far more often. */
-const RECENTS_GAP_MS = 1_000
-
-/** Whether a `recents` frame, as written, fits the wire's bound and the firmware's JSON guard. */
-function fitsRecents(m: unknown): boolean {
-  return Buffer.byteLength(JSON.stringify(m), 'utf8') <= RECENTS_BYTES_MAX && jsonTokens(m) <= SWARM_TOKENS_MAX
 }
 
 /** An escaped backslash, matched so the text after it is not read as an escape, or half an emoji as JSON escapes it. */
@@ -675,8 +664,6 @@ export interface CableHost {
    *  `ignored`, and a wait or a pane question is hidden from every dial until its prompt is over. Nothing reaches its
    *  agent. True when this press cleared it, false when it was gone or cleared already. Absent: no dial is offered it. */
   needsIgnore?(id: string, kind: NeedRow['kind']): boolean
-  /** The Recents list, newest first, read for a dial that says `recents` alone. Absent: no dial is sent one. */
-  recents?(): RecentItem[]
   /** This computer's offset from UTC in minutes east, and whether it writes 24-hour time, read for a dial that says
    *  `clock` alone. Absent: no dial is sent one. */
   localClock?(): { offsetMin: number; h24: boolean }
@@ -880,9 +867,8 @@ const PET_RETRY_MS = 1500
 const PET_TRANSIENT = new Set(['timeout', 'unreadable', 'memory', 'busy'])
 
 /** Voice capture in flight: how many PCM bytes arrived, plus what `voice.begin` said about them. The audio itself goes to
- *  `voiceSegments`. `outsideRing`: a Pro or Max named an agent on none of its ring's tiles (a Recents pick), measured at
- *  its end. */
-type VoiceTurn = { agentId?: string; cmd?: string; lang: string; rate: number; bytes: number; outsideRing?: true;
+ *  `voiceSegments`. */
+type VoiceTurn = { agentId?: string; cmd?: string; lang: string; rate: number; bytes: number;
   selectionId?: string; selection?: Promise<SelectionResult>;
   carry?: CarryRead;
   reply?: { pin: ReplyPin; name: string };
@@ -990,11 +976,6 @@ export class CableSession {
    *  the count is how it notices). Per session: each welcome restarts it at 0. A round dial's frames stay as they were. */
   private seqOn = false
   private seq = 0
-  /** `hello.recents` is `v1` (a Pro): it is sent its Recents list at the greeting and on change. */
-  private recentsOn = false
-  /** The list it was last sent, its ages left out (recentsKey), and when, by performance.now(). */
-  private lastRecentsKey = ''
-  private recentsAt = -Infinity
   /** `hello.clock` is `v1` (a Pro, or a round dial since #5142): it is sent the computer's time at the greeting, every CLOCK_EVERY_MS, and when the
    *  offset changes. When it was last sent, by Date.now(), and the offset it carried. */
   private clockOn = false
@@ -1009,7 +990,7 @@ export class CableSession {
    *  to the last greeting's push (#5257). */
   private greeting = false
   /** The last hello was a keepalive. A Pro that rebooted with its port open greets so, and its ask for the list that
-   *  follows is what sends its Recents and the time; after a new greeting, the greeting has sent them. */
+   *  follows is what sends the time; after a new greeting, the greeting has sent them. */
   private keptAlive = false
   /** From a greeting anew to the start of its push: what a dial asks for meanwhile is that push's to send. A Pro that said
    *  its boot hello twice greeted the second time as a keepalive, and the first welcome's asks, after it, sent machines
@@ -1024,23 +1005,21 @@ export class CableSession {
    *  greets again inside the first wait, and that wait's end let the first greeting's list go before the new reads. */
   private attachReading = 0
   /** The one rule for that wait: no list, drawer or clock goes, as the greeting's push sends each whole after it. A tick
-   *  or a host's sync inside it sent the machines, swarms, library, Recents and drawer, and the push sent each again
+   *  or a host's sync inside it sent the machines, swarms, library and drawer, and the push sent each again
    *  (#5238). Checked as a send starts and again after any read it awaits: one under way as a dial greets anew on its
    *  port ends inside the wait. */
   private listsWait(): boolean { return this.attachReading > 0 }
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
-    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.recentsOn && 'recents', this.clockOn && 'clock']
+    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock']
       .filter(Boolean)
     return named.length ? ` caps ${named.join(',')}` : ''
   }
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.needs = this.recentsOn = this.clockOn = false
-    this.lastRecentsKey = ''
-    this.recentsAt = -Infinity
+    this.questionTier = this.appCards = this.needs = this.clockOn = false
     this.clockAt = -Infinity
     this.seqOn = false
     this.seq = 0
@@ -1288,8 +1267,7 @@ export class CableSession {
   /** A recording refused at `voice.begin` (its agent has no `v`, the card it answers is gone), said on `voice.end`: today's
    *  firmware drops a voice error that arrives before the person lets go. Any later turn, abort or close moves the
    *  generation on and drops it. `rows`: the desk did not pin its card, so the dial's rows are said first (rowsFirst). */
-  private voiceRefusal?: { generation: number; message: string; code: DialVoiceFailure; agentId?: string; rows?: boolean;
-    outsideRing?: true }
+  private voiceRefusal?: { generation: number; message: string; code: DialVoiceFailure; agentId?: string; rows?: boolean }
 
   constructor(
     private readonly host: CableHost,
@@ -1422,7 +1400,6 @@ export class CableSession {
       await this.syncAgents()
       await this.syncPlayerLibrary()
       await this.syncNeeds()
-      await this.syncRecents()
       await this.syncClock()
       void this.refreshFocusedActivity()
     }
@@ -1786,7 +1763,6 @@ export class CableSession {
         this.questionTier = str('questionTier') === 'v1'
         this.appCards = str('appCards') === 'v1'
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
-        this.recentsOn = str('recents') === 'v1' && this.host.recents !== undefined
         this.clockOn = str('clock') === 'v1' && this.host.localClock !== undefined
         this.seqOn = isP4Board(str('board'))
         this.seq = 0
@@ -1899,9 +1875,7 @@ export class CableSession {
             // drawer is yet to go, and its own end asks them, each once (#5257).
             if (this.greeting && !this.listsWait()) await this.resendQuestions()
           }
-          // It held its Recents in RAM, which went with what it drew.
-          await this.syncRecents(true)
-          // Its clock too: it shows no time until told one.
+          // It shows no time until told one.
           await this.syncClock('session')
           const focused = this.host.appFocus?.(this.asItself)
           if (focused) await this.followApp(focused.machineId, focused.agentId)
@@ -1923,9 +1897,9 @@ export class CableSession {
         // ring is re-asserted.
         this.lastRing = []
         this.splitAt = null
-        // Nor does it hold a row, its Recents or the time. One that rebooted with its port open greets as a keepalive, so
+        // Nor does it hold a row or the time. One that rebooted with its port open greets as a keepalive, so
         // this is what says them. Not while it greets: that push is yet to say them, and what came since the greeting must
-        // ring there. Its Recents and the time not after a new greeting either, which has said them. Nor its lists while it
+        // ring there. The time not after a new greeting either, which has said them. Nor its lists while it
         // greets: the greeting's push sends them all after the welcome this ask answers. A Pro asks as it greets (pro_cable.c
         // session_up), and with the attach reads held, this push's lists went ahead of the greeting's, which could not join
         // them: machines, swarms, agents and the library went twice (#5215). Unless it greeted again since: one that rebooted
@@ -1947,7 +1921,6 @@ export class CableSession {
           throw error
         }
         if (!this.keptAlive) return
-        await this.syncRecents(true)
         await this.syncClock('session')
         return
       }
@@ -2448,7 +2421,6 @@ export class CableSession {
         const plain = str('agentId') && !reply && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('selectionId' in msg)
         const focused = plain && !this.swarmMembers ? this.host.appFocus?.(this.asItself) : undefined
         const agentId = reply?.pin.agentId ?? focused?.agentId ?? str('agentId')
-        const outsideRing = plain && this.swarmMembers && !this.lastRing.some((a) => a.id === agentId) ? true : undefined
         // Words for an agent's terminal that the dial cannot type into (an agent outside Harness, or a Claude Code
         // session whose plugin or mod is not there yet): no audio is kept and nothing goes to the transcriber. A form,
         // a search, a draft or a question is not its terminal.
@@ -2460,13 +2432,12 @@ export class CableSession {
         const sentence = agentId && terminal && !waits ? this.host.voiceRefusal?.(agentId, this.asItself) : undefined
         if (agentId && terminal && (sentence || this.lacks(agentId, 'v'))) {
           this.voice = null
-          this.voiceRefusal = { generation: this.voiceGeneration, agentId, code: 'refused', outsideRing,
+          this.voiceRefusal = { generation: this.voiceGeneration, agentId, code: 'refused',
             message: sentence ?? `This agent is in ${this.hostName(agentId)}. Type your reply in ${this.hostName(agentId)}.` }
           return
         }
         this.voice = {
           agentId,
-          outsideRing,
           cmd: str('cmd'),
           lang: str('lang') ?? this.host.voiceLang(),
           // The DIAL's rate, never this side's guess. Describing 8 kHz audio as 16 kHz does not make the
@@ -3082,16 +3053,6 @@ export class CableSession {
     const end: VoiceEnd = turn && otherVoice(turn) ? { outcome: 'other' }
       : code ? { outcome: 'failed', code, agentId } : { outcome: 'cancelled', agentId }
     this.voiceEnded(end)
-    // A refusal was decided when the recording began, though no voice.end came to say it.
-    if (refused?.outsideRing) this.outsideRingEnded({ outcome: 'failed', code: refused.code })
-    else if (turn?.outsideRing) this.outsideRingEnded(end)
-  }
-
-  /** The measure of a voice a Pro or Max sent outside its ring: sent, or failed with its code (`refused` among them), as
-   *  the usage counts name it. No id, no name. */
-  private outsideRingEnded(end: VoiceEnd): void {
-    if (end.outcome === 'sent') this.log('cable: voice outside the ring · sent')
-    else if (end.outcome === 'failed') this.log(`cable: voice outside the ring · failed ${end.code}`)
   }
 
   private async finishVoice(review = false): Promise<void> {
@@ -3103,13 +3064,11 @@ export class CableSession {
     // A voice.end with no turn ends none: its recording's end was said already.
     let ended = !turn && !refused
     const other = review || (!!turn && otherVoice(turn))
-    const outsideRing = !other && (turn ?? refused)?.outsideRing
     // Said once, as soon as it is decided: the agent's turn the words start may come before the dial is answered.
     const end = (decided: VoiceEnd) => {
       if (ended) return
       ended = true
       this.voiceEnded(other ? { outcome: 'other' } : decided)
-      if (outsideRing) this.outsideRingEnded(decided)
     }
     try {
       await this.answerVoice(segments, review, end)
@@ -3873,13 +3832,13 @@ export class CableSession {
 
   /**
    * A push to a dial that holds none of what it says (a greeting's, an agents.list's) failed. The keys still name what was
-   * sent before, and the tick sends only what differs from them: cleared, it sends the lists, the apps and the Recents, and
-   * the time, which it would hold for its period or, first sent by the greeting, never send (#5236). Only on a failure: more
-   * bytes on purpose. Not the library, which goes again every ten seconds, nor the Needs you rows, which start over as the
+   * sent before, and the tick sends only what differs from them: cleared, it sends the lists, the apps and the time, which
+   * it would hold for its period or, first sent by the greeting, never send (#5236). Only on a failure: more bytes on
+   * purpose. Not the library, which goes again every ten seconds, nor the Needs you rows, which start over as the
    * dial greets or asks (needsDial.greeted).
    */
   private forgetSent(): void {
-    this.lastMachinesKey = this.lastSwarmsKey = this.lastAgentsKey = this.lastAppsKey = this.lastRecentsKey = ''
+    this.lastMachinesKey = this.lastSwarmsKey = this.lastAgentsKey = this.lastAppsKey = ''
     this.clockAt = 0
   }
 
@@ -4041,31 +4000,7 @@ export class CableSession {
     await this.syncAgents(true)
     await this.replaceNotifications()
     await this.syncNeeds(true)
-    await this.syncRecents(true)
     await this.syncClock('resync')
-  }
-
-  /**
-   * The Recents list, to a dial that says `recents`: when it changed but for its ages, at most once a second, or `force`.
-   * A change inside the second waits for the tick after it. In the push chain's turn, after the lists whose agents it
-   * names. The frame keeps the newest items that fit, measured as written, its seq included.
-   */
-  async syncRecents(force = false): Promise<void> {
-    if (!this.recentsOn) return
-    await this.listQueued('recents', force, async (forced) => {
-      if (!this.recentsOn || (!forced && performance.now() - this.recentsAt < RECENTS_GAP_MS)) return
-      const items = this.host.recents!()
-      const key = recentsKey(items)
-      if (!forced && key === this.lastRecentsKey) return
-      this.lastRecentsKey = key
-      this.recentsAt = performance.now()
-      // Nothing is awaited from here to send's own framing, so the seq measured is the one written.
-      const kept = [...items]
-      const written = () => ({ t: 'recents', items: kept, ...(this.seqOn ? { seq: this.seq } : {}) })
-      while (kept.length > 0 && !fitsRecents(written())) kept.pop()
-      const bytes = Buffer.byteLength(JSON.stringify(written()), 'utf8')
-      if (await this.send({ t: 'recents', items: kept })) this.log(`cable: recents · ${kept.length} items · ${bytes} B`)
-    })
   }
 
   /**

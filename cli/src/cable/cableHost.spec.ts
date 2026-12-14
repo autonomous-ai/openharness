@@ -19,7 +19,6 @@ import { observedAgentId } from './hosts/observed.js'
 import type { HostAgent, HostSource, PaneSwitch, SendKind, SendResult } from './hosts/types.js'
 import type { CableAgent, ClarifyOutcome, SendOutcome } from './cableSession.js'
 import type { NeedRow } from './needs.js'
-import type { RecentItem } from './recents.js'
 import type { PinAnswer, ReplyPin } from './notices.js'
 
 // The voice router as it runs, watched: what it weighs, and the ranking it asks of the backend, leave this computer.
@@ -5466,58 +5465,6 @@ describe('a plug-in whose first lane open fails', () => {
     expect(frames.find((frame) => frame.type === 'machine_select')?.payload?.machineId).toBe('mine')
     expect(link.status()).toBe('ready')
   }, 10_000)
-})
-
-describe('the recents of a Pro', () => {
-  it('are the devices\' at each read, and none where the devices give none', () => {
-    const item: RecentItem = { id: 'o1', name: 'scratch', engine: 'claude', host: 'iterm', state: 'working', ageS: 3 }
-    let items: RecentItem[] = []
-    const host = new DaemonCableHost(wiring({ recents: () => items }))
-    expect(host.recents()).toEqual([])
-    items = [item]
-    expect(host.recents()).toEqual([item])
-    expect(new DaemonCableHost(wiring()).recents()).toEqual([])
-  })
-
-  describe('this computer\'s Harness agents they list (D14)', () => {
-    const agent = (agentId: string, registeredAt: number, over: Partial<(typeof AGENTS)[number]> = {}) =>
-      ({ agentId, registeredAt, active: true, terminalAvailable: true, engine: 'claude', ...over })
-    beforeEach(() => { AGENTS.length = 0 })
-    afterEach(() => { AGENTS.length = 0 })
-
-    it('are the library\'s last read: no shell, no other machine\'s, aged by the activity read with them', async () => {
-      AGENTS.push(agent('term-1', 1, { engine: 'terminal' }), agent('a1', 2, { lastHookAt: 5000 }), agent('a2', 3))
-      const fleet = fleetOf([REMOTE])
-      fleet.listAgents = vi.fn(async () => [{ id: 'r1', name: 'api' }] as never)
-      const host = new DaemonCableHost(wiring(), fleet)
-      expect(host.harnessAgents()).toEqual([])
-      host.harness.noteCard('a2', 'question')
-      // The first read asks the other machine; the second reads its answer.
-      await host.playerLibrary()
-      await new Promise((r) => setTimeout(r, 0))
-      expect((await host.playerLibrary()).map((r) => r.id)).toEqual(['term-1', 'a1', 'a2', 'r1'])
-      expect(host.harnessAgents()).toEqual([
-        { id: 'a1', name: 'a1', engine: 'claude', host: 'harness', app: 'harness', state: 'idle', lastActivityAt: 5000, unseenDone: false },
-        { id: 'a2', name: 'a2', engine: 'claude', host: 'harness', app: 'harness', state: 'needs-you', lastActivityAt: 0, unseenDone: false },
-      ])
-    })
-
-    // With a window open the registry's Harness rows are the last machine list's: an agent renamed or busy since kept its
-    // old name and age in Recents.
-    it('are named and aged as the library last read them, with a window open', async () => {
-      AGENTS.push(agent('a1', 1, { lastHookAt: 1000 }))
-      const names = new Map([['a1', 'old']])
-      const host = new DaemonCableHost(wiring({ displayName: (s) => names.get(s.agentId) ?? s.agentId }), fleetOf([]))
-      host.setRegistry(new HostRegistry([host.harness]))
-      await host.listAgentSnapshot()
-      host.setSwarms({ active: 'w', swarms: [{ id: 'w', name: 'Work', agentIds: ['a1'], panes: 1 }], tiles: [] })
-      names.set('a1', 'new')
-      AGENTS[0]!.lastHookAt = 5000
-      await host.listAgentSnapshot()
-      await host.playerLibrary()
-      expect(host.harnessAgents()).toMatchObject([{ id: 'a1', name: 'new', lastActivityAt: 5000 }])
-    })
-  })
 })
 
 describe('the local clock', () => {
