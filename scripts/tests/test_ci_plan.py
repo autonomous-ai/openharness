@@ -321,6 +321,25 @@ def eye_build_reads(root):
                        [(eye / script, bases, seeds) for script in ("test/run.sh", "test/golden.sh", "test/eye_render.sh")])
 
 
+def includes(source, folders):
+    """The files a C source's includes reach: #include "x" beside the source (search_folders) and then in the include
+    folders its build names, #include <x> in those folders only, as a compiler's -I. A <x> in none of them is the
+    toolchain's (a system header); one in them is read, a board header that shadows a system one too (#5393). One
+    is_file per named folder for each include: nothing walks the repository."""
+    text = source.read_text()
+    quoted = re.findall(r'(?m)^\s*#\s*include\s+"([^"]+)"', text)
+    angled = re.findall(r"(?m)^\s*#\s*include\s+<([^>]+)>", text)
+    return ([as_named(folder / name) for name in quoted for folder in (*search_folders(source), *folders)
+             if (folder / name).is_file()]
+            + [as_named(folder / name) for name in angled for folder in folders if (folder / name).is_file()])
+
+
+def stale_reads(entries, reads):
+    """The entries under devices/ that cover none of a board's reads: PR_READS lines its builds no longer read."""
+    return [entry for entry in entries
+            if entry.startswith("devices/") and not any(planner.covers(entry, path) for path in reads)]
+
+
 def as_named(path):
     """A path with its folder resolved and its own name kept, so a symlink stays one: a build reads it where it points,
     but looks for what it names beside it as named."""
@@ -366,9 +385,7 @@ def build_reads(root, fw, bases, scripts):
             if fw not in source.resolve().parents:
                 read.add(source.resolve().relative_to(root.resolve()).as_posix())
             if source.suffix in (".c", ".h", ".inc"):
-                for name in re.findall(r'(?m)^\s*#\s*include\s+"([^"]+)"', source.read_text()):
-                    todo += [as_named(folder / name) for folder in (*search_folders(source), *folders)
-                             if (folder / name).is_file()]
+                todo += includes(source, folders)
     return read
 
 
@@ -396,9 +413,7 @@ def pro_sim_reads(root):
         seen.add(source)
         read.add(source.resolve().relative_to(root.resolve()).as_posix())
         if source.suffix in (".c", ".h", ".inc"):
-            for name in re.findall(r'(?m)^\s*#\s*include\s+"([^"]+)"', source.read_text()):
-                todo += [as_named(folder / name) for folder in (*search_folders(source), *folders)
-                         if (folder / name).is_file()]
+            todo += includes(source, folders)
         if source.suffix == ".py":
             for name in re.findall(r"""['"]([\w.-]+\.\w+)['"]""", source.read_text()):
                 todo += [as_named(folder / name) for folder in beside if (folder / name).is_file()]
@@ -556,6 +571,8 @@ class SelectionTests(unittest.TestCase):
         for path in sorted(read | unscanned):
             with self.subTest(path=path):
                 self.assertIn("max", planner.select([path])[0])
+        self.assertEqual(stale_reads(planner.PR_READS["max"], read | unscanned), [],
+                         "PR_READS['max'] lists Pro paths the Max's builds no longer read")
 
     def test_harness_max_adds_jobs_of_its_own_and_leaves_the_dial_and_pro_jobs_as_they_were(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
@@ -623,6 +640,8 @@ class SelectionTests(unittest.TestCase):
         for path in sorted(read):
             with self.subTest(path=path):
                 self.assertIn("eye", planner.select([path])[0])
+        self.assertEqual(stale_reads(planner.PR_READS["eye"], read), [],
+                         "PR_READS['eye'] lists Pro or dial paths the Eye's builds no longer read")
 
     def eye_tree(self, root, files):
         """A small Eye, Pro and dial in a git checkout at root: the base files, then `files` (a str is a file's text, a
