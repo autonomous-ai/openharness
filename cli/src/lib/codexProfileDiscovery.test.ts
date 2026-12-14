@@ -491,6 +491,31 @@ describe('discoverCodexProfiles — one scan at a time (#5388)', () => {
     expect(readsOf(seen, '/c')).toBe(2)
   })
 
+  // Stuck scans may turn away every ask for minutes: one line says so, not one an ask.
+  it('logs the first ask the cap turns away, then nothing more until a scan settles', async () => {
+    vi.useFakeTimers()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const stuckA = held()
+    const { fs } = fakeFs({}, {}, { '/a': stuckA.hold, '/b': new Promise(() => {}), '/e': new Promise(() => {}) })
+    const ask = (home: string) => discoverCodexProfiles({ home, environment: {} }, { fs })
+    const line = '[codex-profiles] 2 scans still running; answered from the last listing'
+
+    void ask('/a')
+    void ask('/b')
+    for (const home of ['/c', '/d', '/c']) void ask(home)
+    await vi.advanceTimersByTimeAsync(0)
+    void ask('/d')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(warn.mock.calls).toEqual([[line]])
+
+    stuckA.release()
+    await vi.advanceTimersByTimeAsync(0)
+    void ask('/e')
+    for (const home of ['/c', '/d']) void ask(home)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(warn.mock.calls).toEqual([[line], [line]])
+  })
+
   it('a scan from before a reset leaves the scans after it alone when it settles', async () => {
     vi.useFakeTimers()
     const before = held()
