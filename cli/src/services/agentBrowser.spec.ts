@@ -618,6 +618,19 @@ describe('the agent browser service', () => {
     await eventually(() => expect(port.published('a1')).toEqual({ state: 'ready', screen: { width: 1366, height: 768 } }))
   })
 
+  // A save while setup runs restarts nothing and changes no state: the frame takes the new screen at once all the same.
+  it('a screen saved while setup runs is in the frame at once', async () => {
+    const missing = createPodman({ resolve: async () => null, exists: () => false, platform: 'linux' })
+    const which = async (cmd: string) => (cmd === 'pkexec' || cmd === 'apt-get' ? `/usr/bin/${cmd}` : null)
+    const { port, requests } = start(fakeCore({ dataDir }), { podman: missing, setup: { which, run: () => new Promise(() => {}), interactive: () => true } })
+    port.running(session('a1'))
+    await eventually(() => expect(port.published('a1')).toMatchObject({ state: 'failed', error: 'needs_setup' }))
+    await requests.agent_browser_setup!({}, LOCAL)
+    await eventually(() => expect(port.published('a1')).toEqual({ state: 'setup', step: 'installing', screen: PORTRAIT }))
+    await requests.agent_browser_settings_save!({ agentId: 'a1', settings: { ...defaultSettings(HOST), screen: '1366x768' } }, LOCAL)
+    expect(port.published('a1')).toEqual({ state: 'setup', step: 'installing', screen: { width: 1366, height: 768 } })
+  })
+
   it('settings_save stores what it was given, keeps a password it was not sent, and answers it as read', async () => {
     const { port, requests } = start()
     port.running(session('a1'))
