@@ -39,6 +39,7 @@ import 'package:harness/terminal/terminal_typography.dart';
 import 'package:harness/widgets/copied_chip.dart';
 import 'package:harness/widgets/desk_sync_snack_bar.dart';
 import 'package:harness/widgets/desktop_workspace_tab.dart';
+import 'package:harness/widgets/engine_identity.dart' show kTerminalEngine;
 import 'package:harness/widgets/device_app_band.dart';
 import 'package:harness/widgets/layout_palette.dart';
 import 'package:harness/widgets/pane_grid.dart';
@@ -191,9 +192,24 @@ Future<Future<void> Function()> _show(
   ];
   final paneApp = createApp();
   addTearDown(paneApp.dispose);
-  paneApp.machineStates['m']!.nodeOnline = true;
+  // Plain shells: no host offers a shell a Browser, so their headers draw the
+  // same on every host. An agent's header has the globe on macOS and Linux
+  // only (`browserOffered`), and the gallery's images are compared on all three.
+  paneApp.machineStates['m']!
+    ..nodeOnline = true
+    ..agents = [
+      for (var i = 0; i < 4; i++)
+        Agent(
+          id: 'a$i',
+          name: 'Agent $i',
+          engine: kTerminalEngine,
+          terminalAvailable: true,
+        ),
+    ];
   for (var i = 0; i < 4; i++) {
-    paneApp.adoptSessionForTest(terminal('a$i', []));
+    paneApp.adoptSessionForTest(
+      terminal('a$i', [])..engineId = kTerminalEngine,
+    );
   }
   paneApp.setPreset(4, PanePreset.quad);
   // Sized by hand, so the area keeps its tiles' floor across as well as down.
