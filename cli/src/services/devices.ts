@@ -283,7 +283,7 @@ const SEND_REFUSALS: ReadonlySet<string> = new Set([NO_AGENT_LIST, FLEET_UNAVAIL
 const unrouted = (reason: string): RouteAnswer => ({ agentId: '', machineId: '', name: '', confidence: 0, reason, candidates: [], weighed: 0, machines: 0, via: '' })
 const sid = (id: string): string => id.slice(0, 8)
 /** A card for the dial, and the machine it came from when another machine sent it (services/fleet.ts). [quota]: a failed
- *  turn its agent's Needs you row stands for (#5343). */
+ *  turn its agent's Needs you row stands for on a dial that says `needs` (#5343). */
 type DialEvent = NonNullable<ReturnType<typeof cableEventFor>> & { machineId?: string; quota?: true }
 /** What a dial made of a local follow, by its cause, or the settle's that asked it as an attach: the outcome only, never
  *  the app or the agent. Only a thread report says the agent was already shown: each report gets one outcome line, which
@@ -481,13 +481,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // alone, so a turn that failed before the devices restarted is not kept; the oldest goes first past FAILED_KEPT. Each
   // with the words it failed in, cut as a drawer row holds them, for the round dial's drawer (failedRows), which leaves
   // out one the person `opened`: turn.error tells the round dial once, and a failure while it was unplugged never showed
-  // on it.
-  const failedLast = new Map<string, { text: string; opened: boolean }>()
-  const noteTurn = (agentId: string, failed: boolean, text: string): void => {
+  // on it. A failure on its account's quota is kept for a dial that does not say `needs` alone: the one that does has its
+  // agent's Needs you row in its place (#5343).
+  const failedLast = new Map<string, { text: string; opened: boolean; quota: boolean }>()
+  const noteTurn = (agentId: string, failed: boolean, text: string, quota: boolean): void => {
     failedLast.delete(agentId)
     if (!failed) return
-    failedLast.set(agentId, { text: noticeSummary(text), opened: false })
+    failedLast.set(agentId, { text: noticeSummary(text), opened: false, quota })
     if (failedLast.size > FAILED_KEPT) failedLast.delete(failedLast.keys().next().value!)
+  }
+  /** Whether that agent's last turn failed, as a dial that says `needs` or not is told it. */
+  const failedFor = (agentId: string, needs: boolean): boolean => {
+    const failure = failedLast.get(agentId)
+    return failure !== undefined && !(needs && failure.quota)
   }
   /** The person looked at the agent, in a window or by a tap on a dial, or it was deleted or left its list: its failure is
    *  told. Needs you still keeps it. */
@@ -1648,9 +1654,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       })
     },
     noticeFrom: (agentId) => notices.from(agentId),
-    newsKept: (agentId) => notifyMode.get() !== 'you' || failedLast.has(agentId),
+    newsKept: (agentId, needs) => notifyMode.get() !== 'you' || failedFor(agentId, needs),
     // Newest first, as the window's unread is.
-    failedRows: () => [...failedLast].reverse().filter(([, { opened }]) => !opened).map(([agentId, { text }]) => ({ agentId, text })),
+    failedRows: (needs) => [...failedLast].reverse().filter(([agentId, { opened }]) => !opened && failedFor(agentId, needs))
+      .map(([agentId, { text }]) => ({ agentId, text })),
     // A caller no list holds has no face on the dial to ask on, and with no session its next turn is never heard: kept,
     // its card would stay pinned until the devices restart. The tap is that card's end, as its leaving would be. Only a
     // card its notice found no list for (`who`): a router that has read no list yet, as while the fleet is unavailable,
@@ -2055,7 +2062,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (event.kind !== 'processing') latestUpdate.delete(event.agentId)
     // A turn starting or ending says whether its agent's last one failed; a sub-agent's or a restored card is not its turn.
     if (event.kind !== 'done' && !event.subagent) {
-      noteTurn(event.agentId, (event.kind === 'error' && !event.quota) || event.failed === true, event.kind === 'error' ? event.text : event.recap || event.text)
+      noteTurn(event.agentId, event.kind === 'error' || event.failed === true, event.kind === 'error' ? event.text : event.recap || event.text, event.quota === true)
     }
     if (event.kind === 'processing') {
       if (event.update) latestUpdate.set(event.agentId, event.update)
@@ -2150,12 +2157,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       began.delete(event.agentId); ended.delete(event.agentId)
       stats.take(event.agentId) // a failed turn's sums must not leak into the next turn
       starts.delete(event.agentId)
-      // Its agent's Needs you row is the turn's one entry on the dials (#5343): the turn ends there with no card, silent or
-      // not, and no failure the round dial's drawer keeps.
-      if (event.quota) { void cable.turnDone(event.agentId); return }
       tally('alert', 'rule:failed', 'turn.error', 0)
       count((usage) => usage.turnAnnounced(event.agentId))
-      void cable.turnError(event.agentId, event.text).then(() => cardBack(event.agentId, 'alert'))
+      // On a quota stop each dial that says `needs` has its agent's Needs you row as the turn's one entry and ends the turn
+      // with no card; every other is told the failed turn as before (#5343).
+      const told = event.quota ? cable.turnError(event.agentId, event.text, true) : cable.turnError(event.agentId, event.text)
+      void told.then(() => cardBack(event.agentId, 'alert'))
     }
   }
   /** A failed turn rings whatever card its agent holds (rule 8), and an alert end whatever card an earlier turn left

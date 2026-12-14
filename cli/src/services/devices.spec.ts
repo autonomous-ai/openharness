@@ -12636,9 +12636,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', text: line, ring: true })])
             // The row is the turn's one entry on the dial: its turn ends there with no card, silent or not.
             await eventually(() => expect(framed(needs, 'turn.done').map(({ agentId }) => agentId)).toEqual(['h1']))
-            expect([framed(needs, 'turn.error'), framed(needs, 'summary'), calls('turnError'), calls('summary')]).toEqual([[], [], [], []])
+            expect([framed(needs, 'turn.error'), framed(needs, 'summary'), calls('summary')]).toEqual([[], [], []])
             // Nor a failed turn the round dial's drawer would carry beside the row.
-            expect(host().failedRows()).toEqual([])
+            expect(host().failedRows({ needs: true })).toEqual([])
             // The core's frame, which every other client gets as it is, is as it came.
             expect(frame).toEqual(failed(c.text))
           }, ['turnError', 'turnDone', 'summary'])
@@ -15532,7 +15532,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
               expect(logs.filter((line) => line.startsWith('[cable] notify') && !line.includes(' · day ')))
                 .toEqual(['[cable] notify · alert · rule:failed · turn.error · 0ms'])
               // Needs you's list keeps it.
-              expect(seen.host.newsKept!(ID)).toBe(true)
+              expect(seen.host.newsKept!(ID, false)).toBe(true)
               // The next turn's failure rings.
               opens(hook('turn-start'))(all)
               opens(hook('turn-error'))(all)

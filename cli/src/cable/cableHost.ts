@@ -162,12 +162,13 @@ export interface CableHostWiring {
   needRows?: () => NeedRow[]
   /** ✕ on a Needs you row (CableHost.needsIgnore). */
   needsIgnore?: (id: string, kind: NeedRow['kind']) => boolean
-  /** Whether a window's finished-turn row of that agent stays in the drawer: Needs you keeps a failed turn's alone.
-   *  Absent, every row stays. */
-  newsKept?: (agentId: string) => boolean
+  /** Whether a window's finished-turn row of that agent stays in the drawer: Needs you keeps a failed turn's alone, but a
+   *  quota stop's on a dial that says `needs` ([needs]), which has its row (#5343). Absent, every row stays. */
+  newsKept?: (agentId: string, needs: boolean) => boolean
   /** The agents whose last turn failed and that the person has not opened since, newest first, with the error or the
-   *  failed recap: the round dial's drawer carries them. Absent, it carries none. */
-  failedRows?: () => Array<{ agentId: string; text: string }>
+   *  failed recap: the round dial's drawer carries them. Absent, it carries none. [needs]: for a dial that says it, which
+   *  has a quota stop's row in place of that failure (#5343). */
+  failedRows?: (needs: boolean) => Array<{ agentId: string; text: string }>
   /** Brings Harness Desktop forward, starting it when it is not running: a tap on one of this computer's agents with no
    *  window. False when it could not. Absent where a tap cannot start it (off macOS): its agents then take no tap. */
   launchDesktop?: () => Promise<boolean>
@@ -1086,7 +1087,7 @@ export class DaemonCableHost implements CableHost {
     const asked = opts.needs ? [] : this.wiring.noticeRows?.() ?? []
     const agents = new Set(asked.map((row) => row.agentId))
     const kept = this.wiring.newsKept
-    return [...asked, ...this.unread.filter((row) => !agents.has(row.agentId) && (row.question || !kept || kept(row.agentId)))]
+    return [...asked, ...this.unread.filter((row) => !agents.has(row.agentId) && (row.question || !kept || kept(row.agentId, opts.needs === true)))]
   }
 
   needRows(): NeedRow[] {
@@ -1105,8 +1106,8 @@ export class DaemonCableHost implements CableHost {
     return { offsetMin: localOffsetMin(Date.now()), h24: this.h24 }
   }
 
-  failedRows(): Array<{ agentId: string; text: string }> {
-    return this.wiring.failedRows?.() ?? []
+  failedRows(opts: { needs?: boolean } = {}): Array<{ agentId: string; text: string }> {
+    return this.wiring.failedRows?.(opts.needs === true) ?? []
   }
 
   readNotification(agentId: string, readToken: string): void {

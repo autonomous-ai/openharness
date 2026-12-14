@@ -67,8 +67,9 @@ Capabilities are per session: they reset on a new port and on close, like the br
 (docs/plans/2026-12-03-pro-notice-design.md): each row is a page of its own over the screen, with Reply and Clarify, and
 an `asks` row in Notices. The Pro has no bell, so `once` changes nothing on it. Every
 notice card, wait and pane question of this computer, a cloud agent's excepted, and each agent's stop on its usage quota
-(#5343: `Usage limit reached · Resets 15:40`, `kind: "pane"`, until its agent's next turn starts) is a row of its own in
-one frame, `needs`,
+(#5343: `Usage limit reached · Resets 15:40`, `kind: "pane"`, until its agent's next turn starts; that turn ends on this
+dial with `turn.done` in place of `turn.error`, which a dial that does not say `needs` is told as before) is a row of its
+own in one frame, `needs`,
 daemon to dial. It is the whole list, replaced on arrival: sent at attach after the drawer, as the answer to an
 `agents.list` ends, and when a row changes or rings (what no event tells is read each second); a change of `ageS` alone
 sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that

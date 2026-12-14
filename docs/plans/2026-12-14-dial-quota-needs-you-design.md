@@ -99,8 +99,10 @@ openai/codex#12299. No real account's quota.
 The Codex rule (`CODEX_USAGE_LIMIT`, `TRY_AGAIN_AT`) and its spec case leave `core/cardText.ts`; the core sends Codex's
 text with links and trace ids dropped, as for any engine. In `toCable`, an `error` card of this computer's agent (not a
 sub-agent's, not `cloud_`) is read by `quotaStop`: on a stop the agent gets its row, and that row is the turn's one
-entry on the cable dials (the leader's answer to the plan's question 1): the turn ends with `turn.done` alone, no
-failed-turn card, silent or not, and no failure kept for the round dial's drawer. The Wi-Fi device gets the core's
+entry on each cable dial that says `needs` (the leader's answer to the plan's question 1): the turn ends there with
+`turn.done` alone, no failed-turn card, silent or not, and no failure kept for its drawer. A dial without `needs`, which
+gets no row, is told the failed turn as before: `turn.error` with the core's text, which rings, its failed row in the
+round dial's drawer and Needs you's news (`CableSession.turnError`'s `quota`). The Wi-Fi device gets the core's
 text: the PR shows its card before and after (today the real `’` text already reaches it unrewritten).
 
 ### D4. Claude Code: the harness-device plugin's hook, through the devices' listener

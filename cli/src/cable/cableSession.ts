@@ -656,7 +656,7 @@ export interface CableHost {
   listUnread(opts?: { needs?: boolean }): UnreadNotification[]
   /** The agents whose last turn failed and that the person has not opened since, newest first, with the words it failed
    *  in. A round dial's drawer marks or adds their rows. Absent: none. */
-  failedRows?(): Array<{ agentId: string; text: string }>
+  failedRows?(opts?: { needs?: boolean }): Array<{ agentId: string; text: string }>
   /** The Needs you rows, oldest first, read for a dial that says `needs` alone. Absent: no dial is sent any. */
   needRows?(): NeedRow[]
   /** The person cleared that row from a dial (docs/plans/2026-12-11-pro-needs-ignore-design.md): a card goes as
@@ -4495,7 +4495,7 @@ export class CableSession {
     // Read after the history: a turn that started or a tap while it was read ended the failure, and a drawer read before
     // it brought the failure back after its turn.started.
     const round = this.greetedMac !== null && !this.swarmMembers
-    const failed = new Map((round ? this.host.failedRows?.() ?? [] : []).map(({ agentId, text }) => [agentId, text] as const))
+    const failed = new Map((round ? this.host.failedRows?.({ needs: this.needs }) ?? [] : []).map(({ agentId, text }) => [agentId, text] as const))
     // Reading clears the notice, not the underlying question. Versioned clears
     // cannot eat a newer turn whose history happened to take longer to load.
     const unseen = (row: { agentId: string; question: boolean; readToken?: string }): boolean =>
@@ -4557,7 +4557,11 @@ export class CableSession {
     this.notificationReplay?.seen.add(readToken ? `${agentId}\0${readToken}` : agentId)
     await this.send({ t: 'notif.seen', agentId, ...(readToken ? { readToken } : {}) })
   }
-  async turnError(agentId: string, message: string): Promise<void> {
+  /** A failed turn. [quota]: it failed on its account's quota (#5343). A dial that says `needs` has its agent's Needs you
+   *  row in the card's place, so the turn ends there with no card; any other, none of which gets the row, is told the
+   *  failure as before. */
+  async turnError(agentId: string, message: string, quota = false): Promise<void> {
+    if (quota && this.needs) return this.turnDone(agentId)
     this.endLive(agentId)
     this.activityReads.delete(agentId)
     this.activityEndedAt.set(agentId, Date.now())
