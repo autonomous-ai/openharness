@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -211,6 +212,28 @@ const _stepLines = [
 
 /// What only the panel knows, after a stream it had ended: its line, and whether Retry opens another.
 typedef _Failure = ({String line, bool retry});
+
+/// Chrome's window is never narrower than this, or than its screen: the agent browses at a desktop width, so no site
+/// switches to its phone layout (#5308). A narrower tile draws the window scaled down to fit (viewer.js fitWindow).
+const kBrowserWindowMinWidth = 1024;
+
+/// The window [_BrowserPanelState._fitWindow] asks for a screen area of [area] logical pixels on [screen]: the area
+/// itself from [kBrowserWindowMinWidth] up (the machine caps it at the screen), else that width at the area's shape,
+/// capped at the screen. An area laid out at no width or height (parked, mid-relayout) is asked as it is.
+({int width, int height}) browserWindowFor(
+  (int, int) area,
+  ({int width, int height}) screen,
+) {
+  final (width, height) = area;
+  final floor = math.min(kBrowserWindowMinWidth, screen.width);
+  if (width >= floor || width < 1 || height < 1) {
+    return (width: width, height: height);
+  }
+  return (
+    width: floor,
+    height: math.min(screen.height, (height * floor / width).round()),
+  );
+}
 
 /// An agent's own Chrome, in a tile beside its terminal (Mockups 3 and 4): off, a line and Start; while it is set up
 /// or starts, its progress; when it failed, why and what to press; when ready, its screen through noVNC, which the
@@ -445,10 +468,10 @@ class _BrowserPanelState extends State<BrowserPanel> {
     _settle = Timer(BrowserPanel.windowSettle, () => unawaited(_fitWindow()));
   }
 
-  /// Asks the machine to size Chrome's window to the screen area, and tells the page the size it set. A machine that
-  /// cannot leaves the page scaling the whole screen: the same size is asked again after each of
-  /// [BrowserPanel.windowRetries], and after that at the next settled size. A size that settles while an ask is out
-  /// is asked after its answer.
+  /// Asks the machine to size Chrome's window to the screen area, at least [kBrowserWindowMinWidth] wide, and tells
+  /// the page the size it set. A machine that cannot leaves the page scaling the whole screen: the same size is asked
+  /// again after each of [BrowserPanel.windowRetries], and after that at the next settled size. A size that settles
+  /// while an ask is out is asked after its answer.
   Future<void> _fitWindow() async {
     final bridge = _bridge;
     final screen = _screen;
@@ -461,12 +484,15 @@ class _BrowserPanelState extends State<BrowserPanel> {
     }
     _asked = screen;
     _fitting = true;
-    final (width, height) = screen;
+    final window = browserWindowFor(
+      screen,
+      _browser?.screen ?? AgentBrowser.defaultScreen,
+    );
     final set = await _app.agentBrowserWindow(
       widget.machineId,
       widget.agentId,
-      width,
-      height,
+      window.width,
+      window.height,
     );
     if (!mounted || _bridge != bridge) return;
     _fitting = false;
