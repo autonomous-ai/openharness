@@ -231,3 +231,133 @@ describe('discoverCodexProfiles — shell configuration', () => {
     expect(found).not.toContain('/Users/x/.codex-python')
   })
 })
+
+interface FakeFile { text: string; mode?: number; size?: number; bytesRead?: number; readFails?: boolean; closeFails?: boolean }
+
+/** An in-memory DiscoveryFs: folders list names, files hold text; a path can be held until a promise settles. */
+function fakeFs(folders: Record<string, string[]>, files: Record<string, FakeFile>, holds: Record<string, Promise<void>> = {}) {
+  const seen = { readdirs: [] as string[], opens: [] as string[], closes: [] as string[], inFlight: 0, maxInFlight: 0 }
+  const missing = () => Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+  const exists = (path: string) => path in folders || path in files
+  const call = async <T>(path: string, work: () => T): Promise<T> => {
+    seen.inFlight++
+    seen.maxInFlight = Math.max(seen.maxInFlight, seen.inFlight)
+    try {
+      if (holds[path]) await holds[path]
+      return work()
+    } finally {
+      seen.inFlight--
+    }
+  }
+  const fs = {
+    readdir: (path: string) => call(path, () => {
+      seen.readdirs.push(path)
+      if (!(path in folders)) throw missing()
+      return folders[path]
+    }),
+    stat: (path: string) => call(path, () => {
+      if (!exists(path)) throw missing()
+      const file = files[path]
+      return { isFile: () => file !== undefined, size: file ? file.size ?? Buffer.byteLength(file.text) : 0, mode: file?.mode ?? 0o644 }
+    }),
+    realpath: (path: string) => call(path, () => { if (!exists(path)) throw missing(); return path }),
+    access: (path: string) => call(path, () => { if (!exists(path)) throw missing() }),
+    open: (path: string, _flags: 'r') => call(path, () => {
+      const file = files[path]
+      if (!file) throw missing()
+      seen.opens.push(path)
+      return {
+        read: (buffer: Buffer, offset: number, length: number, position: number) => call(path, () => {
+          if (file.readFails) throw Object.assign(new Error('EIO'), { code: 'EIO' })
+          const copied = Buffer.from(file.text).copy(buffer, offset, position, position + length)
+          return { bytesRead: file.bytesRead ?? copied }
+        }),
+        close: () => call(path, () => {
+          seen.closes.push(path)
+          if (file.closeFails) throw Object.assign(new Error('EIO'), { code: 'EIO' })
+        }),
+      }
+    }),
+  }
+  return { fs, seen }
+}
+
+const H = '/h'
+
+describe('discoverCodexProfiles — off the daemon\'s thread (#5388)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('answers at its 3 s bound with what it found, marked incomplete, and says so in one line of counts', async () => {
+    vi.useFakeTimers()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { fs } = fakeFs({ [H]: ['.codex'], [join(H, '.codex')]: [] }, { [join(H, '.codex', 'config.toml')]: { text: '' } },
+      { [join(H, '.config')]: new Promise(() => {}) })
+    let answer: unknown = null
+    void discoverCodexProfiles({ home: H, environment: {} }, { fs }).then((found) => { answer = found })
+
+    await vi.advanceTimersByTimeAsync(2_999)
+    expect(answer).toBeNull()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(answer).toEqual({ paths: new Set([join(H, '.codex')]), complete: false, read: { folders: 2, files: 0 } })
+    expect(warn.mock.calls).toEqual([['[codex-profiles] discovery stopped at its 3 s bound after 2 folders and 0 files']])
+  })
+
+  // A stuck read holds one of libuv's 4 threadpool threads until it returns: one at a time, a stuck scan holds one.
+  it('keeps one read in flight at a time', async () => {
+    const folders: Record<string, string[]> = { [H]: [] }
+    const files: Record<string, FakeFile> = {}
+    for (let i = 0; i < 5; i++) {
+      folders[H].push(`.codex${i}`)
+      folders[join(H, `.codex${i}`)] = ['config.toml']
+      files[join(H, `.codex${i}`, 'config.toml')] = { text: '' }
+    }
+    files[join(H, '.zshrc')] = { text: 'export CODEX_HOME=/z\n' }
+    const { fs, seen } = fakeFs(folders, files)
+    const found = await discoverCodexProfiles({ home: H, environment: {} }, { fs })
+    expect(seen.maxInFlight).toBe(1)
+    expect(found.paths).toEqual(new Set([...folders[H].map((name) => join(H, name)), '/z']))
+  })
+
+  // Left armed, it would keep a short-lived command (harness connections sync) alive for up to 3 s.
+  it('a scan that ends before its bound leaves no timer behind', async () => {
+    vi.useFakeTimers()
+    const { fs } = fakeFs({ [H]: [] }, {})
+    await discoverCodexProfiles({ home: H, environment: {} }, { fs })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('skips a file that grew past the cap after its stat', async () => {
+    const { fs } = fakeFs({ [H]: [] }, {
+      [join(H, '.zshrc')]: { text: 'export CODEX_HOME=/x\n', size: 10, bytesRead: 65_537 },
+      [join(H, '.profile')]: { text: 'export CODEX_HOME=/y\n' },
+    })
+    const { paths } = await discoverCodexProfiles({ home: H, environment: {} }, { fs })
+    expect(paths).toContain('/y')
+    expect(paths).not.toContain('/x')
+  })
+
+  it('closes a file whose read fails', async () => {
+    const { fs, seen } = fakeFs({ [H]: [] }, {
+      [join(H, '.zshrc')]: { text: 'export CODEX_HOME=/x\n', readFails: true },
+      [join(H, '.profile')]: { text: 'export CODEX_HOME=/y\n' },
+    })
+    const found = await discoverCodexProfiles({ home: H, environment: {} }, { fs })
+    expect(seen.closes.filter((path) => path === join(H, '.zshrc'))).toHaveLength(1)
+    expect(found.paths).toEqual(new Set(['/y']))
+  })
+
+  it('a scan that throws answers what it found, marked incomplete, in one line naming the error\'s kind', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { fs } = fakeFs({ [H]: ['.codex'], [join(H, '.codex')]: [] }, {
+      [join(H, '.codex', 'config.toml')]: { text: '' },
+      [join(H, '.zshenv')]: { text: 'export CODEX_HOME=/x\n', closeFails: true },
+    })
+    const found = await discoverCodexProfiles({ home: H, environment: {} }, { fs })
+    expect(found.paths).toEqual(new Set([join(H, '.codex'), '/x']))
+    expect(found.complete).toBe(false)
+    expect(warn.mock.calls).toEqual([['[codex-profiles] discovery stopped: EIO']])
+  })
+})

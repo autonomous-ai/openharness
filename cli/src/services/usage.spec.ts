@@ -21,6 +21,21 @@ vi.mock('../lib/loginShellEnv.js', async (importOriginal) => ({
   warmLoginShellEnvironment: async () => shell.env,
 }))
 
+// Pass-through, so a test can hold discovery's reads (lib/codexProfileDiscovery.ts reads through node:fs/promises): each
+// call counts, waits while `hold` is set, then reads the disk.
+const fsGate = vi.hoisted(() => ({ hold: null as Promise<void> | null, calls: 0 }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  const gated = <A extends unknown[], R>(call: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
+    fsGate.calls++
+    if (fsGate.hold) await fsGate.hold
+    return call(...args)
+  }
+  const fs = { ...actual, readdir: gated(actual.readdir), stat: gated(actual.stat), realpath: gated(actual.realpath),
+    access: gated(actual.access), open: gated(actual.open) }
+  return { ...fs, default: fs }
+})
+
 const ASKER = { local: false, owner: true }
 const NOW = Date.parse('2026-11-07T01:00:00Z')
 const s = (iso: string) => Date.parse(iso) / 1000
@@ -34,8 +49,21 @@ const STALE_REPORT = 'Claude Code last reported its allowance on this machine mo
 const RESET_SINCE = 'Claude Code\'s allowance reset after its last report on this machine: it reports again after its next reply in a session Harness started.'
 
 let dataDir: string
-beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'usage-service-')); shell.env = {} })
-afterEach(() => { rmSync(dataDir, { recursive: true, force: true }); vi.unstubAllEnvs() })
+/** The home discovery looks through: an empty folder, with an empty PATH, so no case reads the runner's machine. */
+let emptyHome: string
+beforeEach(() => {
+  dataDir = mkdtempSync(join(tmpdir(), 'usage-service-'))
+  emptyHome = join(dataDir, 'home')
+  mkdirSync(emptyHome)
+  shell.env = {}
+})
+afterEach(() => {
+  vi.useRealTimers()
+  fsGate.hold = null
+  fsGate.calls = 0
+  rmSync(dataDir, { recursive: true, force: true })
+  vi.unstubAllEnvs()
+})
 
 /** What the status line (hook/statusline.mjs) writes for [configDir]. */
 function report(windows: Record<string, unknown>, configDir?: string, at = NOW - 60_000) {
@@ -44,7 +72,8 @@ function report(windows: Record<string, unknown>, configDir?: string, at = NOW -
 }
 
 function usage(over: Partial<UsageDeps> = {}) {
-  const deps: UsageDeps = { codex: vi.fn(async () => CODEX), now: () => NOW, env: async () => ({}), ...over }
+  const deps: UsageDeps = { codex: vi.fn(async () => CODEX), now: () => NOW, env: async () => ({}),
+    profiles: { home: emptyHome, environment: { PATH: '' } }, ...over }
   return { deps, requests: startUsage(fakeCore({ dataDir }), deps) }
 }
 
@@ -350,6 +379,26 @@ describe('the usage service', () => {
     expect(deps.codex).not.toHaveBeenCalled()
   })
 
+  // Discovery reads every PATH folder and shell file, and once ran on the daemon's thread: one read stalled 12 s held the
+  // answer 12,133 ms, and a 100 ms timer beside it fired at 12,012 ms (#5388).
+  it('usage_read for an unknown Codex id answers PROFILE_UNKNOWN at discovery\'s 3 s bound while a read never returns, and a timer due meanwhile fires on time (#5388)', async () => {
+    const { requests } = usage()
+    vi.useFakeTimers()
+    fsGate.hold = new Promise(() => {})
+    const tick = vi.fn()
+    setTimeout(tick, 100)
+    let said: unknown = 'pending'
+    void requests.usage_read!({ profile: { engine: 'codex', id: 'f'.repeat(16) } }, ASKER).then((reply) => { said = reply })
+
+    await vi.advanceTimersByTimeAsync(100)
+    expect(tick).toHaveBeenCalledTimes(1)
+    expect(said).toBe('pending')
+    expect(fsGate.calls).toBeGreaterThan(0)
+
+    await vi.advanceTimersByTimeAsync(2_900)
+    expect(said).toEqual({ error: 'PROFILE_UNKNOWN' })
+  })
+
   it('usage_read for a profile is the owner\'s alone', async () => {
     const { requests, deps } = usage()
     expect(await requests.usage_read!({ profile: { engine: 'codex', id: 'default' } }, { local: false, owner: false }))
@@ -360,7 +409,7 @@ describe('the usage service', () => {
   it('usage_read for a default profile reads that provider only, by either of its ids', async () => {
     const core = fakeCore({ dataDir })
     const codex = vi.fn(async () => CODEX)
-    const requests = startUsage(core, { codex, now: () => NOW, env: async () => ({}) })
+    const requests = startUsage(core, { codex, now: () => NOW, env: async () => ({}), profiles: { home: emptyHome, environment: { PATH: '' } } })
     const providers = async (engine: 'claude' | 'codex', id: string) =>
       ((await requests.usage_read!({ profile: { engine, id } }, ASKER)) as { providers: Array<{ provider: string }> }).providers.map(p => p.provider)
     expect(await providers('claude', 'default')).toEqual(['claude'])
