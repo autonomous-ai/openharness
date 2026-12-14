@@ -1244,6 +1244,72 @@ describe('asking other machines what became of this machine\'s messages', () => 
   })
 })
 
+describe('a text message waiting 7 days at its sender', () => {
+  /** m2 as a fake: it names phone, and answers each hand-over by `deliver`; every other ask, no status. */
+  function peer(deliver: (payload: Record<string, unknown>) => Record<string, unknown>) {
+    const calls: Array<Record<string, unknown>> = []
+    const rpc: Rpc = async (_target, payload) => {
+      calls.push(payload)
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
+      if (payload.action === 'deliver') return deliver(payload)
+      return { statuses: [] }
+    }
+    return { rpc, delivers: () => calls.filter((p) => p.action === 'deliver').length }
+  }
+  const away = (): never => { throw new MessageError('DAEMON_UNREACHABLE', 'Harness is not running.') }
+  async function oneTick(t: ReturnType<typeof setup>): Promise<void> {
+    t.tick(TICK_MS)
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+  }
+  const statusOf = async (t: ReturnType<typeof setup>, id: string) =>
+    ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses
+  const savedOutbox = () => new MessageStore(join(root, 'state')).state.outbox
+
+  it('a text message still in the outbox 7 days after it was sent fails EXPIRED and leaves it', async () => {
+    vi.useFakeTimers()
+    const m2 = peer(away)
+    const t = setup({ rpc: m2.rpc })
+    t.service.start()
+    const sent = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'when you are back' })
+    expect(sent.recipients).toEqual([{ name: 'phone-phon', state: 'queued', reason: 'that machine is away: it is handed over once it is back' }])
+    t.tick(LIMITS.expiry)
+    await oneTick(t)
+    expect(await statusOf(t, sent.id as string)).toEqual([expect.objectContaining({ machineId: 'm2', agentId: 'phone', state: 'failed', code: 'EXPIRED',
+      reason: 'Not delivered in 7 days: that machine is away' })])
+    expect(savedOutbox()).toEqual([])
+    const tried = m2.delivers()
+    t.tick(10 * 60_000)
+    await oneTick(t)
+    expect(m2.delivers()).toBe(tried)
+  })
+
+  it('a message delivered by a push while its hand-over still waits stays delivered at 7 days', async () => {
+    vi.useFakeTimers()
+    // Every hand-over throws, as one whose answer was lost does: the message stays in the outbox.
+    const m2 = peer(() => { throw new MessageError('DISCONNECTED', 'away') })
+    const t = setup({ rpc: m2.rpc })
+    t.service.start()
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    expect(await t.ask({ action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', state: 'delivered', via: 'prompt' }] }, OWNER_LAPTOP)).toEqual({ ok: true })
+    t.tick(LIMITS.expiry)
+    await oneTick(t)
+    expect(await statusOf(t, id)).toEqual([expect.objectContaining({ machineId: 'm2', agentId: 'phone', state: 'delivered', via: 'prompt' })])
+    expect(savedOutbox()).toEqual([])
+  })
+
+  it('a message handed over is never ended by its sender at 7 days', async () => {
+    vi.useFakeTimers()
+    const m2 = peer((payload) => ({ statuses: [{ messageId: (payload.message as { id: string }).id, agentId: 'phone', state: 'queued' }] }))
+    const t = setup({ rpc: m2.rpc })
+    t.service.start()
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    expect(savedOutbox()).toEqual([])
+    t.tick(LIMITS.expiry)
+    await oneTick(t)
+    expect(await statusOf(t, id)).toEqual([expect.objectContaining({ machineId: 'm2', agentId: 'phone', state: 'queued' })])
+  })
+})
+
 describe('the roster note and the directory', () => {
   it('puts the note in each agent\'s inbox once the tab has a teammate, and takes it back when Agent Messages are turned off', async () => {
     vi.useFakeTimers()
