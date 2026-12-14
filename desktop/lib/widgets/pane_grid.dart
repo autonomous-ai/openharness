@@ -733,6 +733,11 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
           canvas = list.size;
           if (row != null && list.resizable[row.id] == true) {
             dividers = _listDivider(list, row);
+          } else {
+            // Its divider gone (the last viewer closed, a window too narrow),
+            // a drag ends here and writes nothing; a group with no divider
+            // draws no dragged width, so this frame is already right.
+            _listDrag = null;
           }
           // Every pane of the tab keeps the size it is shown at, hidden here
           // or in a tab behind this one, so showing it resizes nothing. One
