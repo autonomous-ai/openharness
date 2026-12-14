@@ -237,7 +237,7 @@ void main() {
     });
   });
 
-  test('a held channel starts no early batch', () {
+  test('a held channel starts no early batch; a counter past 500 goes when the hold ends', () {
     fakeAsync((async) {
       // A busy answer (429) that asks for 10 minutes.
       final backend = _Backend()
@@ -271,15 +271,42 @@ void main() {
       for (var i = 0; i < 600; i++) {
         usage.health(ProductHealthMeasure.rssUnder256m);
       }
-      async.elapse(const Duration(minutes: 13, seconds: 59));
+      async.elapse(const Duration(minutes: 8, seconds: 59));
       expect(backend.asked, (2, 1));
-      // The next batch, 15 minutes after the refused one: one settings read.
+      // The next batch, as the hold ends: one settings read.
       async.elapse(const Duration(seconds: 1));
       expect(backend.settings, 3);
       expect(backend.reports[1]['id'], refused);
       expect(backend.totals()['health_desktop_rss_under_256m'], 601);
       async.elapse(const Duration(hours: 3));
       expect(backend.settings, 3);
+      usage.dispose();
+    });
+  });
+
+  test('a hold longer than the batch delay holds the batch until it ends', () {
+    fakeAsync((async) {
+      // A busy answer (429) that asks for 30 minutes.
+      final backend = _Backend()
+        ..answers.add(
+          const ProductReportFailure(
+            ProductHealthMeasure.reportFailureRateLimited,
+            backOff: true,
+            retryAfter: Duration(minutes: 30),
+          ),
+        );
+      final usage = _signIn(backend);
+      async.flushMicrotasks();
+      usage.health(ProductHealthMeasure.rssUnder256m);
+      async.elapse(_batchDelay);
+      expect(backend.asked, (2, 1));
+      final refused = backend.reports.single['id'];
+      // Held until 45:00: no batch reads settings to send nothing.
+      async.elapse(const Duration(minutes: 29, seconds: 59));
+      expect(backend.asked, (2, 1));
+      async.elapse(const Duration(seconds: 1));
+      expect(backend.asked, (3, 2));
+      expect(backend.reports.last['id'], refused);
       usage.dispose();
     });
   });
