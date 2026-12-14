@@ -17,6 +17,12 @@ class _ConnectorsApp extends ModelManagerTestApp {
   final requests = <Map<String, dynamic>>[];
   bool gridSignedIn = false;
   final connected = <String>{};
+
+  /// Services whose sign-in is gone (the token `needs_reconnect`): the listing gives them `state: 'reconnect'`.
+  final reconnect = <String>{};
+
+  /// The service the sign-in being followed is for.
+  String flowing = 'linear';
   final flowScript = <Object>[];
 
   /// The engines that computer has (`elsewhere`), or null for a daemon too old to say.
@@ -38,7 +44,11 @@ class _ConnectorsApp extends ModelManagerTestApp {
     'connector': code,
     'name': name,
     'description': '$name description',
-    'state': connected.contains(code) ? 'connected' : 'not_connected',
+    'state': connected.contains(code)
+        ? 'connected'
+        : reconnect.contains(code)
+        ? 'reconnect'
+        : 'not_connected',
     'auth': auth,
     'custom': false,
     'tools': true,
@@ -66,6 +76,7 @@ class _ConnectorsApp extends ModelManagerTestApp {
           ],
         };
       case 'connect':
+        flowing = payload['connector'] as String;
         return {
           'flow': 'flow-1',
           'authorize_url': 'https://linear.app/oauth/authorize?x=1',
@@ -77,9 +88,9 @@ class _ConnectorsApp extends ModelManagerTestApp {
           if (next is Exception) throw next;
           return next as Map<String, dynamic>;
         }
-        connected.add('linear');
+        connected.add(flowing);
         // As the daemon answers: never an `error` key, which WsConn reads as the request failing.
-        return {'connector': 'linear', 'state': 'connected'};
+        return {'connector': flowing, 'state': 'connected'};
       case 'disconnect':
         connected.remove(payload['connector']);
         return {'connector': payload['connector'], 'state': 'not_connected'};
@@ -513,6 +524,69 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Linear: The service said no.'), findsOneWidget);
     expect(find.text('CONNECTED  0'), findsOneWidget);
+  });
+
+  testWidgets('a sign-in that is gone says so, and Reconnect signs in again', (
+    tester,
+  ) async {
+    final app = await pump(tester, engines: {'claude'});
+    app
+      ..gridSignedIn = true
+      ..reconnect.addAll({'linear', 'gmail'});
+    // The test font draws every letter 1 em wide: the Reconnect badge and button take a 1200-pixel window's card.
+    tester.view.physicalSize = const Size(1800, 900);
+    await tester.tap(find.byTooltip(ConnectorsSection.syncTooltip));
+    await tester.pumpAndSettle();
+
+    // A service with one way in: Reconnect on its card, which signs in again.
+    final linear = find.byKey(const ValueKey('connector-linear'));
+    final again = find.descendant(
+      of: linear,
+      matching: find.widgetWithText(TextButton, 'Reconnect'),
+    );
+    expect(again, findsOneWidget);
+    await tester.tap(again);
+    await tester.pumpAndSettle();
+    expect(app.requests.where((r) => r['action'] == 'connect').single, {
+      'action': 'connect',
+      'connector': 'linear',
+    });
+    expect(opened.single.host, 'linear.app');
+    expect(
+      find.descendant(of: linear, matching: find.text('Signed in')),
+      findsOneWidget,
+    );
+
+    // Gmail, with more ways in: its Harness way needs sign-in again, and Reconnect signs in again.
+    await tester.tap(find.byKey(const ValueKey('connector-choose-gmail')));
+    await tester.pumpAndSettle();
+    final harness = find.byKey(const ValueKey('connector-way-row-harness'));
+    expect(
+      find.descendant(of: harness, matching: find.text('Needs sign-in again')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('connector-way-remove-harness')),
+      findsNothing,
+    );
+    final reconnect = find.byKey(
+      const ValueKey('connector-way-connect-harness'),
+    );
+    expect(
+      find.descendant(of: reconnect, matching: find.text('Reconnect')),
+      findsOneWidget,
+    );
+    await tester.tap(reconnect);
+    await tester.pumpAndSettle();
+    expect(app.requests.where((r) => r['action'] == 'connect').last, {
+      'action': 'connect',
+      'connector': 'gmail',
+    });
+    expect(opened, hasLength(2));
+    expect(
+      find.descendant(of: harness, matching: find.text('✓ Connected')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('disconnect asks first', (tester) async {
