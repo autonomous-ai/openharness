@@ -25,7 +25,7 @@ Commands run from `desktop/`:
 ```sh
 flutter test --no-pub test/daemons test/daemon_off_test.dart test/daemon_review_render_test.dart
 flutter test --no-pub test/daemon_review_render_test.dart --plain-name gallery
-bash tool/check_swarm_titlebar.sh /path/to/flutter --window-layout
+bash tool/check_native_window.sh /path/to/flutter --window-layout
 ```
 
 The illustrated art does not alter earning rules, ownership, hatch outcomes,

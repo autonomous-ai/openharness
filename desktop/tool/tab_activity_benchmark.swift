@@ -1,4 +1,4 @@
-// Appended to the actual native source by check_swarm_titlebar.sh.
+// Appended to the actual native source by check_native_window.sh.
 // No Flutter engine, window, timer, connection, or saved workspace is opened.
 // Measures eight tabs' geometry and offscreen activity drawing, not app energy.
 private extension SwarmTabButton {

@@ -1,4 +1,4 @@
-// Appended to the production AppKit source by check_swarm_titlebar.sh --window-zoom.
+// Appended to the production AppKit source by check_native_window.sh --window-zoom.
 // No Flutter engine, saved app state or visible windows are needed.
 private struct WindowZoomCheckFailure: Error {
   let message: String

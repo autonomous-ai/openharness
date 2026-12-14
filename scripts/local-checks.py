@@ -88,6 +88,11 @@ CHECKS = {
     "desktop-macos": dict(command="make desktop-test", cwd=".", platform="macos", resources=DESKTOP_RESOURCES,
                           paths=("desktop/macos/*", "desktop/lib/*/mac_*.dart", "desktop/lib/*/macos*.dart",
                                  "desktop/test/macos*.dart", "desktop/pubspec.yaml", "desktop/pubspec.lock")),
+    # The app's real AppKit window code, built with its native check files (desktop/tool/check_native_window.sh). No
+    # gate ran them, so they stopped compiling unseen (#5386).
+    "desktop-macos-native": dict(command="bash desktop/tool/check_native_window.sh", cwd=".", platform="macos",
+                                 paths=("desktop/macos/*", "desktop/tool/*.swift", "desktop/tool/check_native_window.sh",
+                                        "desktop/tool/check_keymap_native.sh")),
 }
 CLI_SHARED = ("cli/package.json", "cli/package-lock.json", "cli/vitest.config.ts", "cli/vitest.setup.ts",
               "cli/vitest.tmpdir.ts", "cli/src/__fixtures__/vitestRun.ts", "cli/tsconfig*.json", "cli/.node-version", "cli/.nvmrc")

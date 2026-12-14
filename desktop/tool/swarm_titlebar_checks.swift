@@ -1,5 +1,5 @@
 
-// Appended to SwarmTitlebar.swift by check_swarm_titlebar.sh. Same-file
+// Appended to SwarmTitlebar.swift by check_native_window.sh. Same-file
 // extensions can inspect private controls without exposing them in the app API.
 private struct TitlebarCheckFailure: Error {
   let message: String
@@ -3017,31 +3017,27 @@ do {
   try strip.checkDaemonArtwork()
   try strip.checkBundledDaemonArtwork()
   try checkTitlebar(titlebarCheckApp.windows.isEmpty, "Checks never open an application window")
-  if CommandLine.arguments.contains("--window-layout") {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 700),
-      styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    let content = TitlebarCheckContentController()
-    content.view = TitlebarCheckContentView(frame: NSRect(x: 0, y: 0, width: 1280, height: 700))
-    window.contentViewController = content
-    let messenger = TitlebarCheckMessenger()
-    let titlebar = SwarmTitlebar(window: window, messenger: messenger)
-    if let path = ProcessInfo.processInfo.environment["HARNESS_TITLEBAR_KEYMAP_FIXTURE"] {
-      let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: [String: Any]]
-      let before = titlebarCheckCount
-      try titlebar.checkViewerShortcutRuntime(HarnessNativeKeymap(fixture["defaults"]!)!, messenger: messenger)
-      print("Native Orchestrator viewer dispatch: \(titlebarCheckCount - before) checks passed with a focused WKWebView descendant; no window displayed.")
-    }
-    try titlebar.checkNativeContainer(messenger: messenger)
-    if let path = ProcessInfo.processInfo.environment["HARNESS_TITLEBAR_KEYMAP_FIXTURE"] {
-      let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: [String: Any]]
-      try titlebar.checkKeymapRuntime(fixture, messenger: messenger)
-    }
-    window.close()
-    print("AppKit Tab titlebar: \(titlebarCheckCount) checks passed, including native window layout; no windows displayed.")
-  } else {
-    print("AppKit Tab titlebar: \(titlebarCheckCount) checks passed; no windows opened.")
+  let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 700),
+    styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  let content = TitlebarCheckContentController()
+  content.view = TitlebarCheckContentView(frame: NSRect(x: 0, y: 0, width: 1280, height: 700))
+  window.contentViewController = content
+  let messenger = TitlebarCheckMessenger()
+  let titlebar = SwarmTitlebar(window: window, messenger: messenger)
+  if let path = ProcessInfo.processInfo.environment["HARNESS_TITLEBAR_KEYMAP_FIXTURE"] {
+    let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: [String: Any]]
+    let before = titlebarCheckCount
+    try titlebar.checkViewerShortcutRuntime(HarnessNativeKeymap(fixture["defaults"]!)!, messenger: messenger)
+    print("Native Orchestrator viewer dispatch passed \(titlebarCheckCount - before) of these checks with a focused WKWebView descendant; no window displayed.")
   }
+  try titlebar.checkNativeContainer(messenger: messenger)
+  if let path = ProcessInfo.processInfo.environment["HARNESS_TITLEBAR_KEYMAP_FIXTURE"] {
+    let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: [String: Any]]
+    try titlebar.checkKeymapRuntime(fixture, messenger: messenger)
+  }
+  window.close()
+  print("AppKit Tab titlebar: \(titlebarCheckCount) checks passed, including native window layout; no windows displayed.")
 } catch {
   let message = (error as? TitlebarCheckFailure)?.message ?? String(describing: error)
   FileHandle.standardError.write(Data("AppKit Tab titlebar failed: \(message)\n".utf8))

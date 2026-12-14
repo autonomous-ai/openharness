@@ -94,7 +94,7 @@ The previous capture below documents spacing; its whole-machine percentages have
 Validation covers harness count, no footer resource polling, tab reuse, full 70/30 Monitor recovery,
 and native/Flutter clicks. Run `harness_monitor_summary_test.dart`, `harness_monitor_test.dart` and
 `workspace_status_test.dart`; set `HARNESS_WORKSPACE_CONTROLS_CAPTURE_DIR` for Flutter captures.
-`tool/check_swarm_titlebar.sh` verifies AppKit layout and hidden legacy resource controls.
+`tool/check_native_window.sh` verifies AppKit layout and hidden legacy resource controls.
 
 The layout takes cues from [Stats' combined view](https://github.com/exelban/stats/blob/master/Stats/Views/CombinedView.swift)
 and [Mini widget](https://github.com/exelban/stats/blob/master/Kit/Widgets/Mini.swift): compact modules
@@ -607,6 +607,6 @@ bars receive the same validated label and URL. Checks live in
 To regenerate the synthetic native catalog image, set
 `HARNESS_NATIVE_STATUS_CAPTURE_DIR` to a temporary directory when running
 `flutter test test/workspace_status_test.dart`. With the same variable, run
-`bash tool/check_swarm_titlebar.sh /path/to/flutter --status-preview`;
+`bash tool/check_native_window.sh /path/to/flutter --status-preview`;
 `native-themes.png` is drawn by the production AppKit controls from the real
 Dart payloads. No live window, account data, or saved appearance is used.

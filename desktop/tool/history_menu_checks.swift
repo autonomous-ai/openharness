@@ -1,4 +1,4 @@
-// Appended to production native source by check_swarm_titlebar.sh.
+// Appended to production native source by check_native_window.sh.
 // Focused checks remain independent of unrelated menu fixtures.
 private struct HistoryCheckFailure: Error { let message: String }
 private var historyCheckCount = 0
@@ -170,7 +170,7 @@ do {
   } else {
     try historyCheckTitlebar.checkHistoryLifecycle(historyCheckMessenger)
     try checkHistory(!historyCheckWindow.isVisible, "Checks never display a window")
-    print("History menu checks passed: \(historyCheckCount)")
+    print("History menu: \(historyCheckCount) checks passed")
   }
   historyCheckWindow.close()
 } catch {
