@@ -31,12 +31,17 @@ type WindowResult = { width: number; height: number } | { error: 'WINDOW_FAILED'
 
 /** Commands that may wait behind the running one. The page is one shared thing, so they run one at a time. */
 export const MAX_WAITING = 8
-/** A window the tool server has not sized by then failed (its CDP call hangs); the panel tries again at its next resize. */
-export const WINDOW_MS = 5_000
 
 // The tool server's own limits (browser-tools.mjs), which it enforces 5 s late so Playwright's clearer message wins.
 // A call still running 10 s past its tool's limit is hung, and so is its tool server.
 const TOOL_MS = 20_000
+/**
+ * The tool server bounds its window at TOOL_MS and answers first, with the size or `window timed out`; 5 s past it,
+ * the lag it gives Playwright, only a tool server that says nothing is failed here. The Desktop's window request
+ * (30 s, `app_state.dart`) must stay above this, so the machine's WINDOW_FAILED reaches the panel, which tries again
+ * a few times, then at its next resize.
+ */
+export const WINDOW_MS = TOOL_MS + 5_000
 const OWN_MS: Record<string, number> = { browser_navigate: 60_000, browser_wait: 30_000 }
 const GRACE_MS = 10_000
 

@@ -24,7 +24,7 @@ import type { ServiceProcessOptions } from './process.js'
 import { defaultSettings, settingsHash, type BrowserSettings } from './agentBrowser/settings.js'
 import { Setup } from './agentBrowser/setup.js'
 import { StateFile } from './agentBrowser/stateFile.js'
-import { ToolServers } from './agentBrowser/toolServers.js'
+import { ToolServers, WINDOW_MS } from './agentBrowser/toolServers.js'
 import { resetAgentTmpSweep } from '../lib/agentTmp.js'
 import { Browsers } from './agentBrowser/browsers.js'
 import { Containers } from './agentBrowser/containers.js'
@@ -2550,13 +2550,17 @@ describe('the window', () => {
     expect(await held).toEqual({ width: 1366, height: 768 })
   })
 
-  it('a tool server that does not answer in 5 s is WINDOW_FAILED and logged window_failed', async () => {
+  it('a tool server that does not answer in 25 s is WINDOW_FAILED and logged window_failed', async () => {
     const c = await commands()
     const log = vi.spyOn(console, 'log')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const window = c.requests.agent_browser_window!({ agentId: 'a1', width: 1200, height: 800 }, LOCAL)
+    const window = Promise.resolve(c.requests.agent_browser_window!({ agentId: 'a1', width: 1200, height: 800 }, LOCAL))
+    let answered = false
+    void window.then(() => { answered = true })
     await c.line(1)
-    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(WINDOW_MS - 1)
+    expect(answered).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
     expect(await window).toEqual({ error: 'WINDOW_FAILED' })
     expect(log).toHaveBeenCalledWith('agent browser a1: window_failed')
     // Nothing is killed: a command may be running beside it.

@@ -849,7 +849,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       const size = clampWindow(payload.width, payload.height, browsers.settings(agentId).screen)
       if (!size) return INVALID_REQUEST
       const set = await toolServers.window(agentId, size.width, size.height)
-      // The panel keeps scaling the whole screen, and asks again at its next resize.
+      // The panel keeps scaling the whole screen, and asks again a few times, then at its next resize.
       if ('error' in set) log(`agent browser ${agentId}: window_failed`)
       return set
     },

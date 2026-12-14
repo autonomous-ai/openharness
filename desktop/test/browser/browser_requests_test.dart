@@ -19,7 +19,8 @@ class _Daemon extends WsConn {
         onEvent: (_) {},
         onStatus: (_) {},
       );
-  final requests = <({String type, Map<String, dynamic> payload})>[];
+  final requests =
+      <({String type, Map<String, dynamic> payload, Duration timeout})>[];
   Map<String, dynamic> reply = const {};
   Object? failure;
 
@@ -35,7 +36,7 @@ class _Daemon extends WsConn {
     if (!type.startsWith('agent_browser') && type != 'agent_create') {
       return const {};
     }
-    requests.add((type: type, payload: Map.of(payload)));
+    requests.add((type: type, payload: Map.of(payload), timeout: timeout));
     if (failure case final failure?) throw failure;
     return reply;
   }
@@ -178,6 +179,7 @@ void main() {
       'width': 1300,
       'height': 700,
     });
+    expect(daemon.requests.single.timeout, const Duration(seconds: 30));
     expect(set, (width: 1280, height: 720));
     for (final code in ['UNSUPPORTED', 'NOT_READY', 'WINDOW_FAILED']) {
       daemon.failure = WsRequestFailure(
@@ -196,6 +198,7 @@ void main() {
     final settings = await app.agentBrowserSettings('m', 'a1');
     expect(daemon.requests.single.type, 'agent_browser_settings');
     expect(daemon.requests.single.payload, {'agentId': 'a1'});
+    expect(daemon.requests.single.timeout, const Duration(seconds: 20));
     expect(settings.proxy!.host, 'proxy.example');
     expect(settings.proxy!.passwordSet, isTrue);
     expect(settings.timeZone, isNull);

@@ -760,6 +760,11 @@ List<String> _keptReasons(Object? kept) => kept is List
           .toList()
     : const [];
 
+/// How long [AppNotifier.agentBrowserWindow] waits: the machine's CLI waits 25 s for its tool server (`WINDOW_MS`
+/// in `toolServers.ts`), and 5 s more covers the hop through the core and the relay, so the machine's
+/// `WINDOW_FAILED` arrives before the Desktop gives up.
+const _agentBrowserWindowTimeout = Duration(seconds: 30);
+
 class AppNotifier extends ChangeNotifier {
   final AuthSession session;
 
@@ -2489,6 +2494,7 @@ class AppNotifier extends ChangeNotifier {
         machineId,
         'agent_browser_window',
         payload: {'agentId': agentId, 'width': width, 'height': height},
+        timeout: _agentBrowserWindowTimeout,
       );
       if (set case {'width': final int width, 'height': final int height}) {
         return (width: width, height: height);

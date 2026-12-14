@@ -95,10 +95,46 @@ export async function answer(message, { call, window }) {
  * Chrome's window at 0,0 with this size, not maximized, through CDP rather than the window manager. Chrome keeps the
  * window inside the screen, so the answer is the size Chrome reports after, not the one asked for. `send(method,
  * params)` is the page's CDP session.
+ *
+ * A window that is not `normal` (maximized, minimized, full screen) is restored by a call of its own first: Chrome given
+ * `normal` and a size together on a maximized window only restores its old size and reports success (900x1000 asked,
+ * 508x590 taken, measured on the image, #5308). openbox draws a maximize button, so a person can maximize it from the
+ * stream. A state missing from the answer is `normal`, CDP's default.
  */
 export async function setWindow(send, { width, height }) {
-  const { windowId } = await send('Browser.getWindowForTarget')
+  const { windowId, bounds: before } = await send('Browser.getWindowForTarget')
+  if ((before.windowState ?? 'normal') !== 'normal') await send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } })
   await send('Browser.setWindowBounds', { windowId, bounds: { left: 0, top: 0, width, height, windowState: 'normal' } })
   const { bounds } = await send('Browser.getWindowBounds', { windowId })
   return { width: bounds.width, height: bounds.height }
+}
+
+let windows = 0
+
+/**
+ * `setWindow` through the CDP session `open()` gives, which ends with the call; bounded at `ms` (`window timed out`).
+ * Work still running past it sends Chrome nothing more: the daemon has answered the window as not set, and the panel
+ * may have asked another size since (#5308). Opening alone can outlast it: connectWithRetry tries for up to 21.75 s.
+ * A newer window ends it too (`window asked again`): windows run side by side, and a stream that opens again or a
+ * panel built anew asks while the old ask is out, so only the newest size reaches Chrome.
+ */
+export async function windowWithin(open, size, ms) {
+  const ask = ++windows
+  let over = false
+  const refused = () => over ? 'window timed out' : ask !== windows ? 'window asked again' : null
+  try {
+    return await withTimeout((async () => {
+      const session = await open()
+      try {
+        return await setWindow((method, params) => {
+          const why = refused()
+          return why ? Promise.reject(new Error(why)) : session.send(method, params)
+        }, size)
+      } finally {
+        await session.detach().catch(() => {})
+      }
+    })(), ms, 'window')
+  } finally {
+    over = true
+  }
 }
