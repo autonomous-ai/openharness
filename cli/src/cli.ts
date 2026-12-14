@@ -117,7 +117,7 @@ import { MachinePeerStore } from './lib/e2ee/machinePeers.js'
 import { connectWithPassword, type PwConnectProgress } from './lib/e2ee/relayClient.js'
 import type { LinkedPeer } from './lib/e2ee/manager.js'
 import { DeviceLogStore } from './lib/e2ee/deviceLogStore.js'
-import type { DevLogErrorCode } from './lib/e2ee/deviceLog.js'
+import { DEVLOG_REFUSALS } from './lib/e2ee/deviceLog.js'
 import { StateFileUnreadable } from './lib/secureState.js'
 import { unreadableTrustLines } from './lib/trustFiles.js'
 import { TrustGroupStore } from './lib/e2ee/trustGroup.js'
@@ -2476,13 +2476,6 @@ async function groupCommand(sub: string | undefined, arg: string | undefined, js
   process.exit(1)
 }
 
-/** The codes the backend answers a device-log append with (backend lib/deviceKeyLog.ts and lib/adapterWs.ts): the only
- *  ones `harness devices remove` names. Any other is outside text, though shaped as a code (#5366). */
-const DEVLOG_REFUSALS: ReadonlySet<string> = new Set<DevLogErrorCode | 'WRONG_CHANNEL' | 'RATE_LIMITED' | 'UNAVAILABLE'>([
-  'BAD_ENTRY', 'WRONG_ACCOUNT', 'OUT_OF_ORDER', 'BROKEN_CHAIN', 'BAD_SIGNATURE', 'NOT_SELF_SIGNED', 'KEY_REMOVED',
-  'KIND_CHANGED', 'NO_CHANGE', 'MACHINE_TAKEN', 'TOO_MANY', 'SIGNER_NOT_ACTIVE', 'NOT_ACTIVE',
-  'WRONG_CHANNEL', 'RATE_LIMITED', 'UNAVAILABLE',
-])
 
 /** `harness devices list|show|remove|history|dismiss|rebaseline` — the account's device key log, as this machine verified it. */
 async function devicesCommand(sub: string | undefined, arg: string | undefined, flags: string[]): Promise<void> {

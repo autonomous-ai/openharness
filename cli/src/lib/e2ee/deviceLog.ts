@@ -91,6 +91,15 @@ export type DevLogErrorCode =
   | 'SIGNER_NOT_ACTIVE'
   | 'NOT_ACTIVE'
 
+/** The codes the backend refuses a device-log append with (backend lib/deviceKeyLog.ts's DevLogError codes and
+ *  lib/adapterWs.ts): the only ones the syncer passes on, and the Desktop and the CLI show. Any other is outside text,
+ *  though shaped as a code (#5366). */
+export const DEVLOG_REFUSALS: ReadonlySet<string> = new Set<DevLogErrorCode | 'WRONG_CHANNEL' | 'RATE_LIMITED' | 'UNAVAILABLE'>([
+  'BAD_ENTRY', 'WRONG_ACCOUNT', 'OUT_OF_ORDER', 'BROKEN_CHAIN', 'BAD_SIGNATURE', 'NOT_SELF_SIGNED', 'KEY_REMOVED',
+  'KIND_CHANGED', 'NO_CHANGE', 'MACHINE_TAKEN', 'TOO_MANY', 'SIGNER_NOT_ACTIVE', 'NOT_ACTIVE',
+  'WRONG_CHANNEL', 'RATE_LIMITED', 'UNAVAILABLE',
+])
+
 export class DevLogError extends Error {
   constructor(readonly code: DevLogErrorCode, readonly seq: number) {
     super(`device log entry ${seq}: ${code}`)

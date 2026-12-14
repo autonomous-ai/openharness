@@ -21,7 +21,7 @@
  *    confirms a new device once, on any of their devices, not on every one.
  */
 import {
-  applyDevLogEntries, compareDevLogHead, DevLogError, devLogHash, devLogMessage, emptyDevLogState, nextDevLogEntry,
+  applyDevLogEntries, compareDevLogHead, DEVLOG_REFUSALS, DevLogError, devLogHash, devLogMessage, emptyDevLogState, nextDevLogEntry,
   parseDevLogEntry, signDevLogEntry, type DevLogEntry, type DevLogHead, type DevLogMember, type DevLogState,
 } from './deviceLog.js'
 import { checkDevAck, DEVACK_VERSION, signDevAck, type DevAck } from './deviceAck.js'
@@ -32,7 +32,7 @@ import {
 import { devLogHistory, type DevLogHistoryRow } from './deviceHistory.js'
 import { b64d, fingerprint, verify } from './core.js'
 import { codeOrLength, errorKind } from '../log.js'
-import { codeOf } from '../knownLine.js'
+import { knownCode } from '../knownLine.js'
 import { StateFileUnreadable } from '../secureState.js'
 
 export interface DeviceLogFetched { acct: string; head: DevLogHead; entries: unknown[] }
@@ -300,8 +300,8 @@ export class DeviceLogSyncer {
         if (!answer) return
         if ('head' in answer && !('error' in answer)) { this.registerError = null; await this.refresh(); return }
         if (answer.error !== 'STALE_HEAD') {
-          // The Desktop shows registerError: a backend's code passes, its words become REFUSED (#5366).
-          this.registerError = codeOf(answer.error, 'REFUSED')
+          // The Desktop shows registerError: a code the device log lists passes, anything else becomes REFUSED (#5366).
+          this.registerError = knownCode(DEVLOG_REFUSALS, answer.error, 'REFUSED')
           this.deps.log?.(`[devlog] register refused: ${codeOrLength(answer.error)}`)
           this.deps.changed?.()
           return
@@ -941,9 +941,9 @@ export class DeviceLogSyncer {
       if (!answer) return { ok: false, error: 'UNAVAILABLE' }
       if (!('error' in answer)) { await this.refresh(); return { ok: true } }
       if (answer.error !== 'STALE_HEAD') {
-        // detail reaches the Desktop and `harness devices remove`: a backend's code passes, never its words (#5366).
+        // detail reaches the Desktop and `harness devices remove`: only a code the device log lists, else none (#5366).
         this.deps.log?.(`[devlog] remove refused: ${codeOrLength(answer.error)}`)
-        const code = codeOf(answer.error, '')
+        const code = knownCode(DEVLOG_REFUSALS, answer.error, '')
         return { ok: false, error: 'REFUSED', ...(code ? { detail: code } : {}) }
       }
       await this.refresh()
