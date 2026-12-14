@@ -87,20 +87,59 @@ const SIGN_IN_HOSTS: Record<SignInEngine, ReadonlySet<string>> = {
   codex: new Set(['auth.openai.com']),
 }
 
+/** Where an engine's page came from: the one its login printed, or the localhost one Claude Code handed BROWSER (Linux). */
+export type SignInPageFrom = 'printed' | 'browser'
+
+/** Where a page returns: exactly [url], or [path] on this machine (`localhost` or `127.0.0.1`) at one of [ports], at any
+ *  port when it names none. */
+type SignInReturn = { url: string } | { path: string; ports?: readonly number[] }
+interface SignInPin { client: string; returns: Partial<Record<SignInPageFrom, SignInReturn>> }
+
+/** Each engine's own login, which its page must be for: its OAuth `client`, and where each page it gives `returns`, by
+ *  where the page came from. Read from mixed output, or (Claude's on Linux) whatever BROWSER was handed, another program's
+ *  page on the engine's own host, for a client or a redirect of its own, would sign the person in to that program, or have
+ *  the phone's code replayed to the port where it waits (#5390, #5411). engineSignIn.spec.ts pins these values.
+ *
+ *  Claude Code's: from Claude Code 2.1.347 (same in 2.1.340–2.1.347), read as plain text in its executable's string table:
+ *  its OAuth `CLIENT_ID`, and its `MANUAL_REDIRECT_URL`, Claude's code page, where the page it prints for a browser
+ *  elsewhere returns. The page it hands BROWSER returns to its login on this machine, at a port it picks, on `/callback`
+ *  (the pages caught on Harness OS, #4645). A Claude Code set to another client or OAuth host (`CLAUDE_CODE_OAUTH_CLIENT_ID`,
+ *  `CLAUDE_CODE_CUSTOM_OAUTH_URL`) is refused, as a Codex set to another issuer is.
+ *  Codex's: from Codex's source at rust-v0.177.4, the release Harness installs: its client,
+ *  `codex-rs/login/src/auth/manager.rs` `CLIENT_ID`, and its login server on this machine,
+ *  `http://127.0.0.1:{port}/auth/callback` (`server.rs:197`), at `server.rs:79` `DEFAULT_PORT` or, that one taken, `:81`
+ *  `FALLBACK_PORT`, "the registered fallback port" (`bind_server`, :641-690). */
+export const SIGN_IN_PINS = {
+  claude: {
+    client: '9d1c250a-e61b-44d9-88ed-5944d1962f5e',
+    returns: { printed: { url: 'https://platform.claude.com/oauth/code/callback' }, browser: { path: '/callback' } },
+  },
+  codex: { client: 'app_EMoamEEZ73f0CkXaXp7hrann', returns: { printed: { path: '/auth/callback', ports: [1455, 1457] } } },
+} as const satisfies Record<SignInEngine, SignInPin>
+
 /** [page] as the phone is sent it, when it is [engine]'s own sign-in page, else null. Each is read from the engine's
  *  mixed output, so another program's line can be caught there, or, Claude's on Linux, is whatever BROWSER was handed;
- *  the phone opens it: only the engine's own hosts' sign-in page passes (#5366, #5385, #5390). The phone parses it again with
- *  Dart's reader, so it is sent the page as checked here (WHATWG's `href`), never the engine's text, and only a page whose
- *  host a strict RFC 3986 reading gives too: printable ASCII, no backslash (`https://claude.com\@evil.example/` is
- *  claude.com here and evil.example to Dart), no userinfo, no port, and its authority as written is its host
- *  (`claude%2Ecom` is decoded here). */
-export function signInPage(engine: SignInEngine, page: string): string | null {
+ *  the phone opens it: only the engine's own hosts' sign-in page passes, for the engine's own login as its page from
+ *  [from] is ([SIGN_IN_PINS]; [ports]: Codex's login server's in place of its pin's, set by a test alone) (#5366, #5385,
+ *  #5390, #5411). The phone parses it again with Dart's reader, so it is sent the page as checked here (WHATWG's `href`),
+ *  never the engine's text, and only a page whose host a strict RFC 3986 reading gives too: printable ASCII, no backslash
+ *  (`https://claude.com\@evil.example/` is claude.com here and evil.example to Dart), no userinfo, no port, and its
+ *  authority as written is its host (`claude%2Ecom` is decoded here). */
+export function signInPage(engine: SignInEngine, page: string, from: SignInPageFrom, ports?: readonly number[]): string | null {
   if (!/^[\x21-\x7e]+$/.test(page) || page.includes('\\')) return null
   let url: URL
   try { url = new URL(page) } catch { return null }
   const authority = /^https:\/\/([^/?#]*)/i.exec(page)?.[1]?.toLowerCase()
-  return url.protocol === 'https:' && authority === url.host && SIGN_IN_HOSTS[engine].has(url.hostname) && !url.username
-    && !url.password && !url.port && url.pathname.endsWith('/oauth/authorize') ? url.href : null
+  if (url.protocol !== 'https:' || authority !== url.host || !SIGN_IN_HOSTS[engine].has(url.hostname) || url.username
+    || url.password || url.port || !url.pathname.endsWith('/oauth/authorize')) return null
+  // Its client and its redirect are each given once, so no reader of the page takes a second one.
+  const pin: SignInPin = SIGN_IN_PINS[engine], returns = pin.returns[from]
+  const clients = url.searchParams.getAll('client_id'), redirects = url.searchParams.getAll('redirect_uri')
+  if (!returns || clients.length !== 1 || clients[0] !== pin.client || redirects.length !== 1) return null
+  if ('url' in returns) return redirects[0] === returns.url ? url.href : null
+  const loopback = loopbackRedirectOf(url.href)
+  return loopback && loopback.pathname === returns.path && (!returns.ports || (ports ?? returns.ports).includes(Number(loopback.port)))
+    ? url.href : null
 }
 
 /** Where [page] returns to on this machine: its `http://localhost:PORT/…` redirect, or null for any other page. */
@@ -112,24 +151,6 @@ export function loopbackRedirectOf(page: string): URL | null {
   } catch {
     return null
   }
-}
-
-/** Codex's own login, from Codex's source at rust-v0.177.4, the release Harness installs: its client,
- *  `codex-rs/login/src/auth/manager.rs` `CLIENT_ID`, and the ports its login server listens on, `server.rs:79`
- *  `DEFAULT_PORT` and, that one taken, `:81` `FALLBACK_PORT`, "the registered fallback port" (`bind_server`, :641-690). */
-const CODEX_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann'
-const CODEX_LOGIN_PORTS: readonly number[] = [1455, 1457]
-
-/** Whether [page], on OpenAI's own host already ([signInPage]), is Codex's own login: for Codex's client alone, returning
- *  to Codex's login server on this machine, `http://127.0.0.1:{port}/auth/callback` (`server.rs:197`) at one of [ports].
- *  Read from mixed output, another program's page there for a client and a port of its own would have the phone's code
- *  replayed to that port, where the program waits (#5390). Its client and its redirect are each given once, so no reader
- *  of the page takes a second one. */
-function codexLogin(page: string, ports: readonly number[]): boolean {
-  const query = new URL(page).searchParams
-  const redirect = loopbackRedirectOf(page), clients = query.getAll('client_id')
-  return !!redirect && query.getAll('redirect_uri').length === 1 && ports.includes(Number(redirect.port))
-    && redirect.pathname === '/auth/callback' && clients.length === 1 && clients[0] === CODEX_CLIENT_ID
 }
 
 /** [engine]'s executable here: where Harness installs it first (lib/engineInstall.ts), else the PATH's. On Windows each
@@ -230,9 +251,9 @@ export class EngineSignIns {
     /** The folder trust recorded for the harness's own folder, once it is signed in. */
     private readonly trust: (engine: SignInEngine, folder: string) => void = trustHarnessFolder,
     private readonly log: (line: string) => void = (line) => console.log(line),
-    /** Codex's login server's ports: set by a test alone, whose fake listens where nothing else on the computer does,
-     *  as another login may hold Codex's own two. */
-    private readonly codexPorts: readonly number[] = CODEX_LOGIN_PORTS,
+    /** Codex's login server's ports in place of its pin's ([SIGN_IN_PINS]): set by a test alone, whose fake listens where
+     *  nothing else on the computer does, as another login may hold Codex's own two. */
+    private readonly codexPorts?: readonly number[],
   ) {}
 
   /** `engine_sign_in` {operationId, engine, callback?, code?, folder?}: starts the sign-in of [engine] under a new id;
@@ -340,7 +361,7 @@ export class EngineSignIns {
     // With no BROWSER, no localhost page is on its way, and the code page is not held back for one (#5390).
     if (!local && job.login.page && this.now() - job.codeAt < LOCAL_PAGE_WAIT_MS) return
     // The phone opens the localhost page first, so it is checked and sent as the printed one is (#5366).
-    const url = local && loopbackRedirectOf(local) ? signInPage('claude', local) : job.codeUrl
+    const url = local && loopbackRedirectOf(local) ? signInPage('claude', local, 'browser') : job.codeUrl
     if (!url) return this.refuse(job)
     job.result = { ok: true, state: 'page', url, codeUrl: job.codeUrl }
   }
@@ -385,9 +406,9 @@ export class EngineSignIns {
       // joined to the page (#5385, #5390).
       const printed = printedSignInPageOf(engine, stripVTControlCharacters(job.output.replace(/[\x1b\x9b]/g, '\n$&')))
       if (!printed) return
-      const page = signInPage(engine, printed)
-      // Codex's is its localhost page, its only one: it must return to Codex's own login on this machine (#5390).
-      if (!page || (engine === 'codex' && !codexLogin(page, this.codexPorts))) return this.refuse(job)
+      const page = signInPage(engine, printed, 'printed', this.codexPorts)
+      if (!page) return this.refuse(job)
+      // Codex's is its localhost page, its only one (#5390).
       if (engine === 'codex') {
         job.result = { ok: true, state: 'page', url: page, codeUrl: null }
         return
