@@ -233,7 +233,8 @@ describe('connections on a cut-off Codex listing', () => {
 
 // Export logs sends the daemon log off the machine: a profile's folder holds the person's user name, and an error's words
 // can quote it. A profile is logged by its engine and a tag that is the same within a run, an error by its code (#5401).
-describe('a profile home whose config cannot be written', () => {
+// A read-only folder is one only where its mode is kept and its owner is not root.
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a profile home whose config cannot be written', () => {
   let person: string
   let folder: string
   let personEnv: NodeJS.ProcessEnv

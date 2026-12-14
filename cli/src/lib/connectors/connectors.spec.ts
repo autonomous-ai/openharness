@@ -479,7 +479,8 @@ describe('agent configs', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       connect('linear')
       const changed = await sync(vault, env)
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`claude:${locked}`))
+      // Logged by engine and tag: the folder holds the person's user name (#5401).
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[connections\] could not update claude profile [0-9a-f]{8}: EACCES$/))
       warn.mockRestore()
       expect(changed[`claude:${open}`]).toEqual(['linear'])
       expect(vault.file('projections.json')[`claude:${open}`]).toEqual(['linear'])
