@@ -710,7 +710,7 @@ class DesktopUpdater {
         await swap.relaunch(selfPid);
       } catch (error) {
         throw WindowsPartialUpdateException(
-          'The new Harness files were installed, but the launcher could not start: $error',
+          'The new Tim files were installed, but the launcher could not start: $error',
           launcherNeedsRepair: swap.launcherNeedsRepair,
         );
       }

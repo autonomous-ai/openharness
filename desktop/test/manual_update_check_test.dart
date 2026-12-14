@@ -293,7 +293,7 @@ void main() {
       manifest.answer(version: '1.0.0');
       await tester.pumpAndSettle();
       expect(find.text('You’re up to date'), findsOneWidget);
-      expect(find.text('Harness 1.0.0 is the latest version.'), findsOneWidget);
+      expect(find.text('Tim 1.0.0 is the latest version.'), findsOneWidget);
       expect(find.text('Up to date'), findsOneWidget);
       expect(app.isCheckingForUpdate, isFalse);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -510,7 +510,7 @@ void main() {
       await tester.tap(find.text('Update'));
       await tester.pump();
       // The dialog names the build going in, not the one that was reviewed.
-      expect(find.textContaining('Installing Harness 1.0.5'), findsOneWidget);
+      expect(find.textContaining('Installing Tim 1.0.5'), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 200));
       final stayedOpen = find.byType(Dialog).evaluate().length == 1;
@@ -568,8 +568,13 @@ void main() {
       ),
     );
     expect(await install, isFalse);
-    expect(app.updateError, contains('Harness.exe.old'));
-    expect(app.updateError, contains('Close'));
+    // The app is Tim; its launcher file keeps its name until the install moves.
+    expect(
+      app.updateError,
+      'Tim changed update files but could not finish. Close Tim, rename '
+      'Harness.exe.old to Harness.exe in the install folder, then open Tim '
+      'again.',
+    );
     expect(app.updateError, isNot(contains('retry')));
     await tester.binding.setSurfaceSize(const Size(360, 600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -720,7 +725,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsOneWidget, reason: 'it does not vanish');
     expect(find.textContaining('up to date'), findsWidgets);
-    expect(find.text('Harness 1.0.0 is the latest version.'), findsOneWidget);
+    expect(find.text('Tim 1.0.0 is the latest version.'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     await dialog;

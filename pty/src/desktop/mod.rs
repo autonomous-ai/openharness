@@ -1,4 +1,4 @@
-//! `Harness.exe`, the Harness desktop app's launcher on Windows (desktop spec section 3). It is the one program the
+//! `Harness.exe`, the launcher of the desktop app, Tim, on Windows (desktop spec section 3). It is the one program the
 //! Start Menu shortcut, the `harness://` key and the uninstall entry name, so an update, which swaps the app's
 //! version folder, never breaks any of them:
 //!
@@ -43,7 +43,12 @@ pub const APP_DIR: &str = "app";
 /// What the app writes in its version folder once its first frame is drawn (desktop/lib/update/started_marker.dart).
 pub const STARTED_MARKER: &str = ".started";
 pub const AUMID: &str = "Autonomous.Harness";
-pub const DISPLAY_NAME: &str = "Harness";
+/// The app's name where a person reads it: Settings ▸ Apps, the shortcut's description, the `harness://` key's
+/// name and the launcher's messages.
+pub const DISPLAY_NAME: &str = "Tim";
+/// The install folder under the user's programs. It keeps the old name: every installed copy, the updater and the
+/// CLI find the app there, and only a move of the install itself may change it.
+pub const INSTALL_FOLDER: &str = "Harness";
 pub const PUBLISHER: &str = "Autonomous";
 
 pub const INSTALL_ROOT_ENV: &str = "HARNESS_DESKTOP_INSTALL_ROOT";
@@ -188,7 +193,7 @@ impl Paths {
             Some(root) => PathBuf::from(root),
             None => known(KnownFolder::UserProgramFiles)
                 .ok_or("Windows did not say where your programs go")?
-                .join(DISPLAY_NAME),
+                .join(INSTALL_FOLDER),
         };
         let programs = match set(PROGRAMS_DIR_ENV) {
             Some(dir) => PathBuf::from(dir),
@@ -321,7 +326,7 @@ pub fn run(args: Vec<OsString>) -> i32 {
             let paths = match Paths::current() {
                 Ok(paths) => Some(paths),
                 Err(error) if explicit => {
-                    system::say(&format!("Harness could not start: {error}."));
+                    system::say(&format!("Tim could not start: {error}."));
                     return EXIT_FAILED;
                 }
                 Err(_) => None,
@@ -337,14 +342,14 @@ pub fn run(args: Vec<OsString>) -> i32 {
         Command::Install { wait_pid } => match Paths::current() {
             Ok(paths) => install::main(&paths, wait_pid, &mut system::Real::default()),
             Err(error) => {
-                system::say(&format!("Harness could not install itself: {error}."));
+                system::say(&format!("Tim could not install itself: {error}."));
                 EXIT_FAILED
             }
         },
         Command::Uninstall => match Paths::current() {
             Ok(paths) => uninstall::main(&paths, &mut system::Real::default()),
             Err(err) => {
-                system::say(&format!("Harness could not uninstall itself: {err}."));
+                system::say(&format!("Tim could not uninstall itself: {err}."));
                 EXIT_FAILED
             }
         },

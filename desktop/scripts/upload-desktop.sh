@@ -427,7 +427,7 @@ dmg_create() {
   local attempt output status=1
   for attempt in 1 2 3; do
     rm -f "$DMG"
-    if output="$(hdiutil create -srcfolder "$DMG_STAGE" -volname "Harness" -fs HFS+ -format UDZO "$DMG" 2>&1)"; then
+    if output="$(hdiutil create -srcfolder "$DMG_STAGE" -volname "Tim" -fs HFS+ -format UDZO "$DMG" 2>&1)"; then
       echo ">> dmg-create: try $attempt of 3 passed" >&2
       return 0
     else

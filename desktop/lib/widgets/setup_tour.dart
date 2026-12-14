@@ -56,26 +56,25 @@ bool get _onMac => defaultTargetPlatform == TargetPlatform.macOS;
 String get tourComputerNoun => _onMac ? 'Mac' : 'computer';
 
 /// The install line under the slides.
-String get setupTourInstallLine =>
-    'Setting up Harness on this $tourComputerNoun';
+String get setupTourInstallLine => 'Setting up Tim on this $tourComputerNoun';
 
-/// The install line once everything is in place and Harness opens next.
-const setupTourOpeningLine = 'Harness is ready. Opening…';
+/// The install line once everything is in place and the app opens next.
+const setupTourOpeningLine = 'Tim is ready. Opening…';
 
-/// The same, when the sign-in step comes next instead of Harness itself.
-const setupTourReadyLine = 'Harness is ready.';
+/// The same, when the sign-in step comes next instead of the app itself.
+const setupTourReadyLine = 'Tim is ready.';
 
 /// The five slides, in order of importance. Copy is the approved render's.
 List<TourSlide> tourSlides() {
   final computer = tourComputerNoun;
   return [
     TourSlide(
-      kicker: 'Welcome to Harness',
+      kicker: 'Welcome to Tim',
       title: 'All your machines,\none window.',
       copy:
           'Your laptop, the desktop under your desk, a box in the cloud. Run '
           'agents on any of them and switch between them like tabs.',
-      artLabel: 'Three machines connected to Harness on this $computer',
+      artLabel: 'Three machines connected to Tim on this $computer',
       art: (_) => TourMachinesArt(thisComputer: 'this $computer'),
     ),
     TourSlide(

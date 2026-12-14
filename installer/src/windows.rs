@@ -364,7 +364,7 @@ impl Report for Quiet {
 pub fn main(args: &[String]) -> i32 {
     // The mutex first: the log is the running install's until it ends.
     let Some(_copy) = OneCopy::take() else {
-        Log::append().line("Another Harness installer is already running.");
+        Log::append().line("Another Tim installer is already running.");
         if model::parse(args) == Ok(model::Mode::Quiet) {
             return model::EXIT_FAILED;
         }

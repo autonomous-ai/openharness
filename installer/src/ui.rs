@@ -36,7 +36,7 @@ use crate::windows::{Later, Log, Real, later_call, wide};
 const CLASS: &str = "HarnessInstallWindow";
 /// A static control's `&` is text, not an accelerator (WinUser.h; windows-sys keeps it in SystemServices).
 const SS_NOPREFIX: u32 = 0x80;
-const TITLE: &str = "Install Harness";
+const TITLE: &str = "Install Tim";
 const WM_STEP: u32 = WM_APP + 1;
 const WM_PROGRESS: u32 = WM_APP + 2;
 const WM_DONE: u32 = WM_APP + 3;
@@ -202,11 +202,11 @@ fn working(state: &State) {
 fn ended(state: &State, finished: &Finished) {
     let mut detail = Vec::new();
     let heading = match &finished.outcome {
-        Outcome::Installed { version } => format!("Harness {version} is installed, and it is opening now."),
+        Outcome::Installed { version } => format!("Tim {version} is installed, and it is opening now."),
         Outcome::Failed { step, message } => {
             detail.push(format!("The step that failed: {}.", step.name()));
             detail.push(message.clone());
-            "Harness could not be installed.".to_owned()
+            "Tim could not be installed.".to_owned()
         }
         Outcome::Cancelled => "The install was cancelled.".to_owned(),
     };
@@ -456,7 +456,7 @@ pub fn run(log: Log, manifest: Source, staging: bool) -> i32 {
         CreateWindowExW(0, class.as_ptr(), title.as_ptr(), style, x, y, width, height, null_mut(), null_mut(), instance, null())
     };
     if window.is_null() {
-        say("Harness could not open its installer window.");
+        say("Tim could not open its installer window.");
         return model::EXIT_FAILED;
     }
     // The monitor's DPI now, which is not the system's when its scale changed since sign-in.

@@ -108,7 +108,7 @@ impl HistoryGuard {
                     if left.is_zero() {
                         return Err(io::Error::new(
                             io::ErrorKind::TimedOut,
-                            "another Harness launch or install is still finishing. Try again",
+                            "another Tim launch or install is still finishing. Try again",
                         ));
                     }
                     std::thread::sleep(left.min(Duration::from_millis(50)));
@@ -242,7 +242,7 @@ pub(super) fn wait_for_replaced(
     system: &mut impl System,
 ) -> Result<(), String> {
     if let Some(pid) = wait_pid {
-        system.wait_for_exit(pid, WAIT_FOR_REPLACED).map_err(|error| format!("could not wait for previous Harness process {pid}: {error}. Close Harness and try again"))?;
+        system.wait_for_exit(pid, WAIT_FOR_REPLACED).map_err(|error| format!("could not wait for previous Tim process {pid}: {error}. Close Tim and try again"))?;
     }
     Ok(())
 }
@@ -256,7 +256,7 @@ pub(super) fn wait_before_launch(
         Ok(()) => true,
         Err(reason) => {
             log(root, &reason);
-            system.say(&format!("Harness could not start: {reason}."));
+            system.say(&format!("Tim could not start: {reason}."));
             false
         }
     }
@@ -279,7 +279,7 @@ pub(super) fn start_warning(exe: &Path, dir: &Path, warning: &str) {
 fn broken(root: &Path, reason: &str, system: &mut impl System) -> i32 {
     log(root, reason);
     system.say(&format!(
-        "Harness cannot start: {reason}. Download Harness again and open it to repair it."
+        "Tim cannot start: {reason}. Download Tim again and open it to repair it."
     ));
     EXIT_BROKEN
 }
@@ -318,7 +318,7 @@ pub(super) fn run_after_wait(
         Err(error) => {
             let reason = format!("could not coordinate this launch: {error}");
             log(root, &reason);
-            system.say(&format!("Harness could not start: {reason}."));
+            system.say(&format!("Tim could not start: {reason}."));
             return EXIT_FAILED;
         }
     };
@@ -367,7 +367,7 @@ pub(super) fn run_after_wait(
                     }
                     Err(error) => {
                         log(root, &format!("could not start {}: {error}", exe.display()));
-                        system.say(&format!("Harness could not start: {error}."));
+                        system.say(&format!("Tim could not start: {error}."));
                         EXIT_SPAWN
                     }
                 };
@@ -442,12 +442,12 @@ mod tests {
             );
             assert!(system.started.is_empty());
             assert_eq!(system.waited, vec![77]);
-            assert!(system.said[0].contains("Close Harness and try again"));
+            assert!(system.said[0].contains("Close Tim and try again"));
         }
         assert!(
             fs::read_to_string(dir.path().join(LOG))
                 .unwrap()
-                .contains("could not wait for previous Harness process 77")
+                .contains("could not wait for previous Tim process 77")
         );
     }
 
@@ -457,7 +457,7 @@ mod tests {
         let mut system = Fake::default();
         assert_eq!(run(dir.path(), None, &[], &mut system), EXIT_BROKEN);
         assert!(
-            system.said[0].contains("Download Harness again"),
+            system.said[0].contains("Download Tim again"),
             "{:?}",
             system.said
         );

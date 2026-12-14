@@ -111,19 +111,19 @@ class WindowsSelfInstall {
       // readable before asking the launcher to install it.
       if (readPointer(p.join(here, 'current')) == null) {
         return const SelfInstallOutcome.failed(
-          'This copy of Harness has no readable current version, so it cannot install itself. Download Harness again.',
+          'This copy of Tim has no readable current version, so it cannot install itself. Download Tim again.',
         );
       }
       final install = installRoot();
       if (install == null) {
         return const SelfInstallOutcome.failed(
-          'Harness could not find where Windows keeps your programs, so it is running from this folder.',
+          'Tim could not find where Windows keeps your programs, so it is running from this folder.',
         );
       }
       final launcher = p.join(here, WindowsUpdateSwap.launcherExe);
       if (!File(launcher).existsSync()) {
         return SelfInstallOutcome.failed(
-          'This copy of Harness has no ${WindowsUpdateSwap.launcherExe} beside its app folder, so it cannot install itself. Download Harness again.',
+          'This copy of Tim has no ${WindowsUpdateSwap.launcherExe} beside its app folder, so it cannot install itself. Download Tim again.',
         );
       }
       if (sameFolder(here, install)) {
@@ -143,12 +143,12 @@ class WindowsSelfInstall {
         return SelfInstallOutcome.relaunching;
       } catch (error) {
         return SelfInstallOutcome.failed(
-          'Harness could not start its installer ($error), so it is running from this folder.',
+          'Tim could not start its installer ($error), so it is running from this folder.',
         );
       }
     } catch (error) {
       return SelfInstallOutcome.failed(
-        'Harness could not check this copy for installation ($error), so it is running from this folder.',
+        'Tim could not check this copy for installation ($error), so it is running from this folder.',
       );
     }
   }

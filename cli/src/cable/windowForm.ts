@@ -16,6 +16,10 @@ export interface FormResult {
   position?: number; total?: number; busy?: boolean; enabled?: boolean
   canQuery?: boolean; query?: string; queryId?: string
 }
+/** The desktop app's refusals, word for word (desktop/lib/state/app_state.dart), as Tim and as the Harness it was. */
+const FOREGROUND_REQUIRED = ['Return to the Tim window first.', 'Return to the Harness window first.']
+const WORKSPACE_REQUIRED = ['Open the Tim workspace first.', 'Open the Harness workspace first.']
+
 interface Form { id: string; connId: string; machineId: string; surface: 'new' | 'find' }
 interface Pending { form: Form; requestId: string; command: FormCommand; resolve: (r: FormResult) => void; timer: ReturnType<typeof setTimeout> }
 
@@ -57,7 +61,7 @@ export class WindowForm {
     if (this.pending) return Promise.resolve(fail('Wait for the current choice.'))
     if (command.op === 'open' && this.form?.id !== command.formId) {
       const focus = this.wiring.focus()
-      if (!focus) return Promise.resolve(fail('Open Harness on this computer.'))
+      if (!focus) return Promise.resolve(fail('Open Tim on this computer.'))
       this.form = { id: command.formId, surface: command.surface ?? 'new', ...focus }
     }
     const form = this.form
@@ -69,13 +73,13 @@ export class WindowForm {
     return new Promise(resolve => {
       const timer = setTimeout(() => {
         if (this.pending?.requestId !== requestId) return
-        this.finish(fail('No reply. Check Harness on desktop.'))
+        this.finish(fail('No reply. Check Tim on desktop.'))
         // Keep the window identity for a read-only state request. Never replay
         // the action and never automatically dismiss an uncertain creation.
       }, timeout)
       this.pending = { form, requestId, command, resolve, timer }
       if (!this.wiring.send(form.connId, { ...command, requestId, expiresAt: Date.now() + timeout })) {
-        this.finish(fail('Open Harness on this computer.'))
+        this.finish(fail('Open Tim on this computer.'))
       }
     })
   }
@@ -110,8 +114,9 @@ export class WindowForm {
       r.queryId = payload.queryId as string
     }
     if (p.command.op !== 'state' || !r.ok) {
-      const reason = r.error === 'Return to the Harness window first.' ? 'foreground-required' :
-        r.error === 'Open the Harness workspace first.' ? 'workspace-required' :
+      // Both names: a desktop app from before #5407 still says Harness, and this CLI may serve it.
+      const reason = FOREGROUND_REQUIRED.includes(r.error ?? '') ? 'foreground-required' :
+        WORKSPACE_REQUIRED.includes(r.error ?? '') ? 'workspace-required' :
         r.error === 'Open harness search on desktop first.' ? 'finder-unavailable' : r.ok ? 'ready' : 'desktop-refused'
       this.wiring.log?.(`picker ${p.command.op} reply ok=${Number(r.ok)} active=${Number(r.active)} query=${Number(r.canQuery === true)} busy=${Number(r.busy === true)} reason=${reason}`)
     }
@@ -121,7 +126,7 @@ export class WindowForm {
   disconnected(connId: string): void {
     if (this.form?.connId !== connId) return
     this.form = undefined
-    this.finish({ ok: false, active: false, error: 'Harness disconnected. Open the picker again.' })
+    this.finish({ ok: false, active: false, error: 'Tim disconnected. Open the picker again.' })
   }
 
   clear(): void {

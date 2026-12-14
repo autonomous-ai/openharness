@@ -1,4 +1,5 @@
 import 'core/app_version.dart';
+import 'core/build_identity.dart';
 
 import 'dart:async';
 
@@ -161,7 +162,7 @@ class HarnessApp extends StatelessWidget {
     // the deferred shell) would set it, and a light palette must not flash dark.
     grid.AppTheme.brightness.value = prefs.palette.brightness;
     return MaterialApp(
-      title: 'Harness',
+      title: desktopAppName,
       // OAuth callback paths are consumed by the sign-in adapter during boot.
       initialRoute: '/',
       themeAnimationDuration: Duration.zero,
@@ -436,7 +437,7 @@ class _RootShellState extends ConsumerState<RootShell>
         await _menuDialog(
           () async => showAboutDialog(
             context: context,
-            applicationName: 'Harness',
+            applicationName: desktopAppName,
             applicationVersion: version,
           ),
         );

@@ -157,7 +157,7 @@ class NoSystemNotifier implements SystemNotifier {
 
   @override
   String get deniedAdvice =>
-      'Allow it in System Settings ▸ Notifications ▸ Harness.';
+      'Allow it in System Settings ▸ Notifications ▸ Tim.';
 
   @override
   Future<NotificationPermission> authorize() async =>
@@ -199,7 +199,7 @@ class MacSystemNotifier implements SystemNotifier {
 
   @override
   String get deniedAdvice =>
-      'Allow it in System Settings ▸ Notifications ▸ Harness.';
+      'Allow it in System Settings ▸ Notifications ▸ Tim.';
 
   @override
   Future<NotificationPermission> authorize() => _ask('authorize', null);
@@ -310,7 +310,7 @@ class WindowsSystemNotifier implements SystemNotifier {
 
   @override
   String get deniedAdvice =>
-      'Allow it in Windows Settings ▸ System ▸ Notifications ▸ Harness.';
+      'Allow it in Windows Settings ▸ System ▸ Notifications ▸ Tim.';
 
   @override
   Future<NotificationPermission> authorize() =>
@@ -394,7 +394,7 @@ class LinuxSystemNotifier implements SystemNotifier {
 
   @override
   String get deniedAdvice =>
-      'Allow it in System Settings ▸ Notifications ▸ Harness.';
+      'Allow it in System Settings ▸ Notifications ▸ Tim.';
 
   @override
   Future<NotificationPermission> authorize() async {
@@ -423,7 +423,7 @@ class LinuxSystemNotifier implements SystemNotifier {
     String body,
   ) async {
     List<String> args({required bool replace}) => [
-      '--app-name=Harness',
+      '--app-name=Tim',
       if (replace) '--print-id',
       if (replace && _ids[id] != null) '--replace-id=${_ids[id]}',
       // `--` so an agent called "-u critical" is a title and not a flag.

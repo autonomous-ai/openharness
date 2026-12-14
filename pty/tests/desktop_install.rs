@@ -363,11 +363,11 @@ mod windows {
         );
         assert_eq!(
             value(&world, r"Classes\harness", ""),
-            Some("URL:Harness".into())
+            Some("URL:Tim".into())
         );
         let key = r"Microsoft\Windows\CurrentVersion\Uninstall\Harness";
         for (name, want) in [
-            ("DisplayName", "Harness".into()),
+            ("DisplayName", "Tim".into()),
             ("DisplayVersion", "1.2.3".into()),
             ("Publisher", "Autonomous".into()),
             ("InstallLocation", world.install.to_str().unwrap().into()),
@@ -452,7 +452,7 @@ mod windows {
         let (output, app) = run(&world, &older.join("Harness.exe"), &["--install"], "older");
         assert!(
             String::from_utf8_lossy(&output.stderr)
-                .contains("version 1.0.0, older than the Harness 1.2.3")
+                .contains("version 1.0.0, older than the Tim 1.2.3")
         );
         assert_app(&world, &app, "1.2.3", &[]);
         assert!(!world.install.join("app").join("1.0.0").exists());

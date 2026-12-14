@@ -25,7 +25,8 @@ export const APP_BUNDLES: Readonly<Record<string, string>> = {
 }
 
 const NAMES: Record<string, string> = {
-  harness: 'Harness',
+  // The desktop app's name as a person reads it (#5407); its id stays `harness`.
+  harness: 'Tim',
   orca: 'Orca',
   herdr: 'herdr',
   rex: 'Rex',

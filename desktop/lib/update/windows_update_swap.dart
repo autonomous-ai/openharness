@@ -80,11 +80,11 @@ class WindowsUpdateSwap {
         !_ordinaryDirectory(p.join(_app, current)) ||
         !_ordinaryFile(p.join(_app, current, appExe)) ||
         !_ordinaryFile(p.join(installRoot, launcherExe))) {
-      return 'the current Harness install is not usable';
+      return 'the current Tim install is not usable';
     }
-    if (current == version) return 'Harness $version is already the one in use';
+    if (current == version) return 'Tim $version is already the one in use';
     if (!_windowsVersionGt(version, current)) {
-      return 'Harness $version is not newer than $current';
+      return 'Tim $version is not newer than $current';
     }
     if (_existsNoFollow(p.join(_app, version))) {
       return 'app/$version already exists';
@@ -200,7 +200,7 @@ class WindowsUpdateSwap {
       }
       for (final name in [launcherExe, icon]) {
         if (_existsNoFollow(p.join(installRoot, '$name.old'))) {
-          return '$name.old still exists; reopen Harness to clean up first';
+          return '$name.old still exists; reopen Tim to clean up first';
         }
         final live = p.join(installRoot, name);
         if (_existsNoFollow(live) && !_ordinaryFile(live)) {

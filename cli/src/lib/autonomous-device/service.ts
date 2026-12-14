@@ -295,7 +295,7 @@ export class AutonomousDeviceService {
     if (!this.options.stepFocus) fail('FOCUS_UNAVAILABLE', 'Stepping focus is not wired on this machine')
     const target = await this.options.stepFocus(direction, before.focus?.agentId)
     if (target === 'no_agents') fail('NO_AGENTS', 'No agent is on the desk to step to')
-    if (target === 'no_app') fail('FOCUS_UNAVAILABLE', 'Open Harness Desktop to select an agent')
+    if (target === 'no_app') fail('FOCUS_UNAVAILABLE', 'Open Tim to select an agent')
     // A desk of one: the only neighbour is the agent already in front — nothing to move, nothing to await.
     if (before.focus?.machineId === target.machineId && before.focus.agentId === target.agentId) return before
     return this.waitForAppFocus(Date.now() + APP_FOCUS_WAIT_MS, s => s.focusRevision !== before.focusRevision)
@@ -312,7 +312,7 @@ export class AutonomousDeviceService {
     if (!Number.isInteger(dy) || Math.abs(dy as number) > SCROLL_DY_MAX) fail('INVALID_REQUEST', `dy must be an integer within ±${SCROLL_DY_MAX}`)
     if (!Number.isInteger(velocity) || Math.abs(velocity as number) > SCROLL_VELOCITY_MAX) fail('INVALID_REQUEST', `velocity must be an integer within ±${SCROLL_VELOCITY_MAX}`)
     if (!this.options.scroll) fail('FOCUS_UNAVAILABLE', 'Scrolling is not wired on this machine')
-    if (!this.options.scroll(phase as 'down' | 'move' | 'up', dy as number, velocity as number)) fail('FOCUS_UNAVAILABLE', 'Open Harness Desktop to scroll a terminal')
+    if (!this.options.scroll(phase as 'down' | 'move' | 'up', dy as number, velocity as number)) fail('FOCUS_UNAVAILABLE', 'Open Tim to scroll a terminal')
   }
 
   /** Enable-time fallback only. The desktop must acknowledge its selected pane. */
@@ -324,7 +324,7 @@ export class AutonomousDeviceService {
     if (!first) fail('NO_AGENTS', 'No local agent is available')
     const expiresAt = Date.now() + APP_FOCUS_WAIT_MS
     if (!this.options.requestAppFocus?.(first.agentId, expiresAt, current.focusRevision)) {
-      fail('FOCUS_UNAVAILABLE', 'Open Harness Desktop to select an agent')
+      fail('FOCUS_UNAVAILABLE', 'Open Tim to select an agent')
     }
     this.ensuringFocus = this.waitForAppFocus(expiresAt, s => !!s.focus).finally(() => { this.ensuringFocus = undefined })
     return this.ensuringFocus
@@ -334,7 +334,7 @@ export class AutonomousDeviceService {
     for (;;) {
       const snapshot = this.focusSnapshot()
       if (done(snapshot)) return snapshot
-      if (Date.now() >= expiresAt) fail('FOCUS_UNAVAILABLE', 'Harness Desktop did not acknowledge focus')
+      if (Date.now() >= expiresAt) fail('FOCUS_UNAVAILABLE', 'Tim did not acknowledge focus')
       await new Promise(resolve => setTimeout(resolve, 20))
     }
   }

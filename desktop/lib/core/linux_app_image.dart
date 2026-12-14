@@ -65,7 +65,7 @@ Future<void> registerAppImageLauncher({
       utf8.encode(
         '[Desktop Entry]\n'
         'Type=Application\n'
-        'Name=Harness\n'
+        'Name=Tim\n'
         'Comment=Attach terminals to the agents running on your Harness machines\n'
         'Exec=${quoteLauncherExec(appImage)} %u\n'
         'MimeType=x-scheme-handler/harness;\n'

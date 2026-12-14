@@ -1,7 +1,7 @@
 //! Per-user desktop removal, retaining accepted physical paths before effects.
 //! CLI/daemon/agent data stays. The final script requires positive launcher absence.
 use super::system::System;
-use super::{DISPLAY_NAME, EXIT_FAILED, EXIT_OK, Paths, registry};
+use super::{EXIT_FAILED, EXIT_OK, INSTALL_FOLDER, Paths, registry};
 use crate::harness_home::harness_roots;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata, OpenOptions};
@@ -254,9 +254,9 @@ fn install_identity(install: &Path, profile: &Path) -> Result<(ResolvedPath, Pat
     if !install
         .file_name()
         .and_then(OsStr::to_str)
-        .is_some_and(|n| n.eq_ignore_ascii_case(DISPLAY_NAME))
+        .is_some_and(|n| n.eq_ignore_ascii_case(INSTALL_FOLDER))
     {
-        return Err("the install is not a folder named Harness".into());
+        return Err(format!("the install is not a folder named {INSTALL_FOLDER}"));
     }
     match fs::symlink_metadata(install) {
         Ok(meta) if link(&meta) => return Err("the install is a link to another folder".into()),
@@ -521,7 +521,7 @@ fn removal_script(
         lines.extend([
             format!(":{label}"),
             "set problem=1".into(),
-            format!(">{l} echo Harness left {} because {reason}.", echoed(&root)),
+            format!(">{l} echo Tim left {} because {reason}.", echoed(&root)),
             "goto done".into(),
         ]);
     }
@@ -651,7 +651,7 @@ fn run_steps(
     check_chain(&paths.install, !install_exists)?;
     system
         .quit_app(&paths.install, QUIT_WAIT)
-        .map_err(|e| format!("Harness could not quit the desktop app: {e}"))?;
+        .map_err(|e| format!("could not quit Tim: {e}"))?;
     let mut problems = Vec::new();
     let shortcut =
         check_chain(&paths.programs, true).and_then(|_| match fs::remove_file(paths.shortcut()) {
@@ -701,11 +701,11 @@ fn main_at(paths: &Paths, place: &ScriptPlace, system: &mut impl System) -> i32 
         Ok((prepared, mut problems)) => {
             let good = problems.is_empty();
             let text = if good {
-                "The Harness desktop app will finish uninstalling after this window closes."
+                "Tim will finish uninstalling after this window closes."
                     .to_owned()
             } else {
                 format!(
-                    "The Harness desktop app could not be fully removed: {}.",
+                    "Tim could not be fully removed: {}.",
                     problems.join("; ")
                 )
             };
@@ -715,7 +715,7 @@ fn main_at(paths: &Paths, place: &ScriptPlace, system: &mut impl System) -> i32 
             finish_removal(&prepared, system, &mut problems);
             if problems.len() > prior {
                 system.say(&format!(
-                    "The Harness desktop app could not be fully removed: {}.\n\n{FINAL_MESSAGE}",
+                    "Tim could not be fully removed: {}.\n\n{FINAL_MESSAGE}",
                     problems[prior..].join("; ")
                 ));
             }
@@ -1650,7 +1650,7 @@ mod tests {
         assert!(text.contains("if errorlevel 2 goto unknown\r\nif errorlevel 1 goto remove"));
         assert!(text.contains("if %tries% GEQ 120 goto waiting"));
         assert!(text.contains(r#"rmdir /s /q "C:\Users\Nguyễn Văn A' & 100%% !x (2)\AppData\Local\Programs\Harness" 2>nul"#));
-        assert!(text.contains(r#"echo Harness left C:\Users\Nguyễn Văn A' ^& 100%% !x ^(2^)\AppData\Local\Programs\Harness because"#));
+        assert!(text.contains(r#"echo Tim left C:\Users\Nguyễn Văn A' ^& 100%% !x ^(2^)\AppData\Local\Programs\Harness because"#));
         assert!(text.contains(r#"for %%A in ("C:\Users\Nguyễn Văn A' & 100%% !x (2)\AppData\Local\Programs\Harness") do set "attr=%%~aA""#));
         assert!(text.ends_with("(goto) 2>nul & del \"%~f0\"\r\n"));
         assert!(

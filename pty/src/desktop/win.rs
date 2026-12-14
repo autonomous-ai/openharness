@@ -294,7 +294,7 @@ pub fn wait_for_exit(pid: u32, wait: Duration) -> io::Result<()> {
         WAIT_OBJECT_0 => Ok(()),
         WAIT_TIMEOUT => Err(io::Error::new(
             io::ErrorKind::TimedOut,
-            "the previous Harness app is still running",
+            "the previous Tim is still running",
         )),
         // Capture GetLastError before CloseHandle can overwrite it.
         WAIT_FAILED => Err(io::Error::last_os_error()),
@@ -507,7 +507,7 @@ pub fn quit_app(root: &Path, wait: Duration) -> io::Result<usize> {
         }
         super::launch::log(
             root,
-            &format!("Harness (process {pid}) did not quit when asked; ending it"),
+            &format!("Tim (process {pid}) did not quit when asked; ending it"),
         );
         if unsafe { TerminateProcess(process.0, 1) } == 0 {
             let error = io::Error::last_os_error();
@@ -522,7 +522,7 @@ pub fn quit_app(root: &Path, wait: Duration) -> io::Result<usize> {
             WAIT_TIMEOUT => {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    "Harness did not exit after being stopped",
+                    "Tim did not exit after being stopped",
                 ));
             }
             WAIT_FAILED => return Err(io::Error::last_os_error()),

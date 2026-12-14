@@ -7866,7 +7866,7 @@ class AppNotifier extends ChangeNotifier {
       if (staged == null) {
         finish(ProductOutcome.failed);
         productRuntimeHealth?.cancelUpdate();
-        updateError = 'Could not download and verify Harness ${info.version}.';
+        updateError = 'Could not download and verify Tim ${info.version}.';
         return false;
       }
       // The next consented launch can confirm the version; never wait for reporting.
@@ -7876,8 +7876,7 @@ class AppNotifier extends ChangeNotifier {
       finishApply(applied ? ProductOutcome.ok : ProductOutcome.failed);
       if (!applied) {
         productRuntimeHealth?.cancelUpdate();
-        updateError =
-            'This copy of Harness cannot install updates automatically.';
+        updateError = 'This copy of Tim cannot install updates automatically.';
         return false;
       }
       flushAppLog(durable: true);
@@ -7889,16 +7888,16 @@ class AppNotifier extends ChangeNotifier {
       productRuntimeHealth?.cancelUpdate();
       windowsUpdatePartiallyPublished = true;
       updateError = error.launcherNeedsRepair
-          ? 'Harness changed update files but could not finish. Close Harness, rename Harness.exe.old to Harness.exe in the install folder, then open Harness again.'
+          ? 'Tim changed update files but could not finish. Close Tim, rename Harness.exe.old to Harness.exe in the install folder, then open Tim again.'
           : error.publicationIncomplete
-          ? 'Harness changed update files but could not finish. Close Harness and open it again. The update may not be installed.'
-          : 'Harness installed update files but could not open. Close Harness and open it again.';
+          ? 'Tim changed update files but could not finish. Close Tim and open it again. The update may not be installed.'
+          : 'Tim installed update files but could not open. Close Tim and open it again.';
       return false;
     } catch (error) {
       finish(ProductOutcome.failed);
       finishApply?.call(ProductOutcome.failed);
       productRuntimeHealth?.cancelUpdate();
-      updateError = 'Could not install Harness ${info.version}: $error';
+      updateError = 'Could not install Tim ${info.version}: $error';
       return false;
     } finally {
       finish(ProductOutcome.unknown);
@@ -21634,7 +21633,9 @@ class AppNotifier extends ChangeNotifier {
         ...reply,
         'ok': false,
         'active': false,
-        'error': 'Return to the Harness window first.',
+        // Word for word: the CLI names its log reason by this line, and still
+        // reads the Harness wording of an older app (cli/src/cable/windowForm.ts).
+        'error': 'Return to the Tim window first.',
       };
     }
     final result =
@@ -21642,7 +21643,7 @@ class AppNotifier extends ChangeNotifier {
         {
           'ok': false,
           'active': false,
-          'error': 'Open the Harness workspace first.',
+          'error': 'Open the Tim workspace first.',
         };
     return {...reply, ...result};
   }
@@ -21697,7 +21698,7 @@ class AppNotifier extends ChangeNotifier {
         expires is! int ||
         expires <= DateTime.now().millisecondsSinceEpoch ||
         stateOf(connectionMachineId)?.machine.isShared != false) {
-      return fail('Return to the Harness window first.');
+      return fail('Return to the Tim window first.');
     }
     if (deviceNavigationAllowed?.call() != true) {
       return fail('Close the picker and return to the terminal.');
@@ -21904,7 +21905,7 @@ class AppNotifier extends ChangeNotifier {
       ...?target.session?.selectPassage(command),
       if (target.session == null) ...{
         'ok': false,
-        'error': 'Select that terminal pane in Harness first.',
+        'error': 'Select that terminal pane in Tim first.',
       },
     };
   }
@@ -21926,7 +21927,7 @@ class AppNotifier extends ChangeNotifier {
         ...?result
       else ...{
         'ok': false,
-        'error': 'Select that terminal pane in Harness first.',
+        'error': 'Select that terminal pane in Tim first.',
       },
     };
   }

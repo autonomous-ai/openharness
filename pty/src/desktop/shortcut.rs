@@ -7,6 +7,8 @@
 //! tables are declared here, in the order ShObjIdl_core.h, ObjIdl.h and PropSys.h give them. Only the slots called
 //! have a type; the others are placeholders of the same size.
 
+/// Still the old name: only `--install` writes the shortcut and the updater never does, so a new name would leave
+/// every installed copy's `Harness.lnk` beside it and uninstall would remove only one. It moves with the install.
 pub const LINK_NAME: &str = "Harness.lnk";
 
 #[cfg(windows)]

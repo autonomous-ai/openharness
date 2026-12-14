@@ -112,7 +112,7 @@ mod tests {
         let launcher = PathBuf::from(format!("{PROFILE}/Programs/Harness/Harness.exe"));
         let keys = protocol_keys(SCHEME, &launcher);
         assert_eq!(value(&keys, r"Classes\harness", "URL Protocol"), &text(""));
-        assert_eq!(value(&keys, r"Classes\harness", ""), &text("URL:Harness"));
+        assert_eq!(value(&keys, r"Classes\harness", ""), &text("URL:Tim"));
         assert_eq!(
             value(&keys, r"Classes\harness\shell\open\command", ""),
             &text(format!("\"{PROFILE}/Programs/Harness/Harness.exe\" \"%1\""))
@@ -125,7 +125,8 @@ mod tests {
         let icon = install.join("Harness.ico");
         let keys = uninstall_keys(&install, "1.2.3", &icon);
         let at = |name| value(&keys, UNINSTALL_KEY, name);
-        assert_eq!(at("DisplayName"), &text("Harness"));
+        // Settings ▸ Apps shows the app's name; the folder and the key keep Harness until the install move.
+        assert_eq!(at("DisplayName"), &text("Tim"));
         assert_eq!(at("DisplayVersion"), &text("1.2.3"));
         assert_eq!(at("Publisher"), &text("Autonomous"));
         assert_eq!(

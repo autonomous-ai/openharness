@@ -756,7 +756,7 @@ void main() {
       final n = linux((_) => ProcessResult(0, 0, '${++next}\n', ''));
       expect(await post(n), NotificationPermission.granted);
       await post(n);
-      expect(ran[0], containsAll(['--app-name=Harness', '--print-id']));
+      expect(ran[0], containsAll(['--app-name=Tim', '--print-id']));
       expect(ran[0].any((a) => a.startsWith('--replace-id')), isFalse);
       expect(ran[1], contains('--replace-id=42'));
     });
@@ -934,6 +934,19 @@ void main() {
         findsOneWidget,
       );
       expect(MacSystemNotifier().deniedAdvice, contains('System Settings'));
+      // The app is named as the system lists it (#5407).
+      expect(
+        MacSystemNotifier().deniedAdvice,
+        'Allow it in System Settings ▸ Notifications ▸ Tim.',
+      );
+      expect(
+        WindowsSystemNotifier().deniedAdvice,
+        'Allow it in Windows Settings ▸ System ▸ Notifications ▸ Tim.',
+      );
+      expect(
+        LinuxSystemNotifier().deniedAdvice,
+        'Allow it in System Settings ▸ Notifications ▸ Tim.',
+      );
     });
 
     testWidgets('on-screen alerts are clicked on a computer', (tester) async {

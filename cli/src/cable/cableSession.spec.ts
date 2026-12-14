@@ -15194,9 +15194,9 @@ describe('the agent the dial shows (docs/specs/2026-11-16-orca-device-plugin.md)
     const { session, told } = await greeted()
     try {
       await session.focusAgent('h1')
-      expect(told()).toEqual([{ name: 'web', app: 'Harness' }])
+      expect(told()).toEqual([{ name: 'web', app: 'Tim' }])
       await session.followApp('mac-local', 't1')
-      expect(told()).toEqual([{ name: 'web', app: 'Harness' }, { name: 'docs', app: 'Other' }])
+      expect(told()).toEqual([{ name: 'web', app: 'Tim' }, { name: 'docs', app: 'Other' }])
     } finally { await session.stop() }
   })
 
@@ -15215,7 +15215,7 @@ describe('the agent the dial shows (docs/specs/2026-11-16-orca-device-plugin.md)
     const { session, port, told } = await greeted(host, { appFilter: 'v1' })
     try {
       port.say({ t: 'focus', agentId: 'a1' })
-      expect(told().at(-1)).toEqual({ name: 'Fix login screen', app: 'Harness' })
+      expect(told().at(-1)).toEqual({ name: 'Fix login screen', app: 'Tim' })
       state.appView = true
       await session.viewChanged()
       port.say({ t: 'focus', agentId: 'g2' })
@@ -15227,7 +15227,7 @@ describe('the agent the dial shows (docs/specs/2026-11-16-orca-device-plugin.md)
       state.focus = { machineId: 'mac-local', agentId: 'a2' }
       state.appView = false
       await session.viewChanged()
-      expect(told().at(-1)).toEqual({ name: 'Device firmware voice', app: 'Harness' })
+      expect(told().at(-1)).toEqual({ name: 'Device firmware voice', app: 'Tim' })
     } finally { await session.stop() }
   })
 
@@ -15236,7 +15236,7 @@ describe('the agent the dial shows (docs/specs/2026-11-16-orca-device-plugin.md)
     const { session, told } = await greeted({ listAgents: async () => ring })
     try {
       await session.focusAgent('h1')
-      expect(told().at(-1)).toEqual({ name: 'web', app: 'Harness' })
+      expect(told().at(-1)).toEqual({ name: 'web', app: 'Tim' })
       // As the dial's own page names it, never as Apple's Terminal.
       await session.focusAgent('t1')
       expect(told().at(-1)).toEqual({ name: 'docs', app: 'Other' })
@@ -15244,7 +15244,7 @@ describe('the agent the dial shows (docs/specs/2026-11-16-orca-device-plugin.md)
       for (const host of ['nope', 'constructor', '__proto__']) {
         ring = [{ id: 't1', name: host, host }]
         await session.syncAgents(true)
-        expect(told().at(-1)).toEqual({ name: host, app: 'Harness' })
+        expect(told().at(-1)).toEqual({ name: host, app: 'Tim' })
       }
     } finally { await session.stop() }
   })

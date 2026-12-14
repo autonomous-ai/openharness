@@ -5,7 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 Harness Desktop — a Flutter app that lists Harness machines and attaches xterm terminals to the
-agents running on them. **macOS and Linux (Ubuntu) are both real, released targets** — first-run
+agents running on them. People see it as **Tim** (`desktopAppName`, `lib/core/build_identity.dart`;
+`macos/Runner/en.lproj/InfoPlist.strings`); its files and ids keep the Harness name. **macOS and Linux (Ubuntu) are both real, released targets** — first-run
 provisioning (`lib/bootstrap/environment_provisioner.dart`), self-update
 (`lib/update/desktop_updater.dart`), and packaging (`scripts/upload-desktop.sh` /
 `scripts/package-desktop-linux.sh`, see RELEASE.md) all branch per-OS internally rather than being

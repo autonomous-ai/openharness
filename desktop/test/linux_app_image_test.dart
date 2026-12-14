@@ -58,6 +58,8 @@ void main() {
       text,
       contains('Exec=$home/Downloads/Harness-linux-x64.AppImage %u\n'),
     );
+    // The app list shows the app's name; its files and ids keep Harness.
+    expect(text, contains('\nName=Tim\n'));
     expect(text, contains('MimeType=x-scheme-handler/harness;\n'));
     expect(text, contains('StartupWMClass=com.autonomous.harness\n'));
     expect(text, contains('Icon=$home/.local/share/icons/harness.png\n'));

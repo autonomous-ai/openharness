@@ -78,9 +78,9 @@ impl Step {
         match self {
             Step::Check => "Checking this computer",
             Step::Manifest => "Reading the release manifest",
-            Step::Download => "Downloading Harness",
-            Step::Unpack => "Unpacking Harness",
-            Step::Install => "Installing Harness",
+            Step::Download => "Downloading Tim",
+            Step::Unpack => "Unpacking Tim",
+            Step::Install => "Installing Tim",
         }
     }
 
@@ -88,10 +88,10 @@ impl Step {
     pub fn status(self) -> &'static str {
         match self {
             Step::Check => "Checking this computer…",
-            Step::Manifest => "Checking for the latest Harness…",
-            Step::Download => "Downloading Harness…",
-            Step::Unpack => "Unpacking Harness…",
-            Step::Install => "Installing Harness…",
+            Step::Manifest => "Checking for the latest Tim…",
+            Step::Download => "Downloading Tim…",
+            Step::Unpack => "Unpacking Tim…",
+            Step::Install => "Installing Tim…",
         }
     }
 }
@@ -121,7 +121,7 @@ impl Machine {
 pub fn check_build(build: u32) -> Result<(), String> {
     if build < MIN_BUILD {
         return Err(format!(
-            "Harness needs Windows 10 version 1809 or later, and this computer runs build {build}. Update Windows, then run the installer again."
+            "Tim needs Windows 10 version 1809 or later, and this computer runs build {build}. Update Windows, then run the installer again."
         ));
     }
     Ok(())
@@ -188,7 +188,7 @@ fn entry(document: &serde_json::Map<String, Value>, key: &'static str) -> Option
 pub fn select_entry(document: &Value, machine: Machine) -> Result<Entry, String> {
     let none = || {
         format!(
-            "The desktop manifest has no Harness desktop app for this computer ({}) yet.",
+            "The desktop manifest has no Tim app for this computer ({}) yet.",
             machine.platform()
         )
     };
@@ -336,12 +336,12 @@ pub fn not_the_file(url: &str, status: Result<u32, &str>) -> String {
 }
 
 pub fn no_launcher() -> String {
-    "The download has no Harness.exe, so it is not a Harness desktop app.".to_owned()
+    "The download has no Harness.exe, so it is not the Tim app.".to_owned()
 }
 
 pub fn install_stopped(code: i32, local_app_data: &str) -> String {
     format!(
-        "Harness's installer stopped (exit code {code}). Its log is launch.log, in Programs\\Harness under {local_app_data}."
+        "Tim's installer stopped (exit code {code}). Its log is launch.log, in Programs\\Harness under {local_app_data}."
     )
 }
 
@@ -383,7 +383,7 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["Checking this computer", "Reading the release manifest", "Downloading Harness", "Unpacking Harness", "Installing Harness"]
+            ["Checking this computer", "Reading the release manifest", "Downloading Tim", "Unpacking Tim", "Installing Tim"]
         );
     }
 
@@ -400,7 +400,7 @@ mod tests {
         assert!(check_build(26200).is_ok());
         assert_eq!(
             check_build(17134).unwrap_err(),
-            "Harness needs Windows 10 version 1809 or later, and this computer runs build 17134. Update Windows, then run the installer again."
+            "Tim needs Windows 10 version 1809 or later, and this computer runs build 17134. Update Windows, then run the installer again."
         );
     }
 

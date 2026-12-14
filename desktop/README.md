@@ -1,7 +1,9 @@
 # Harness Desktop and Web
 
 Harness Desktop is the native Flutter client for browsing Harness machines and
-interacting with their terminal-backed agents. **macOS is the primary supported and tested
+interacting with their terminal-backed agents. People see it as **Tim**: window, menus,
+About and updates name the app Tim, while its files and ids (`Harness.app`, `Harness.exe`)
+keep the Harness name ([Naming System](../docs/naming-system.md)). **macOS is the primary supported and tested
 experience.** Linux builds exist, with feature parity still in progress.
 Windows 10 and 11 (x64 and arm64) run the full local app, as "this computer" with the CLI
 installed by `install.ps1 -Desktop`; the trusted pipe, native notifications, `harness://`

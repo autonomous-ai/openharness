@@ -156,8 +156,8 @@ jobs:
           $dll = "build\windows\${{ matrix.arch }}\runner\Release\harness_pipe_io.dll"
           if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw "$dll is missing" }
           $info = (Get-Item -LiteralPath $exe).VersionInfo
-          if ($info.FileDescription -ne 'Harness' -or $info.ProductName -ne 'Harness') {
-            throw "FileDescription '$($info.FileDescription)' and ProductName '$($info.ProductName)' must both be Harness"
+          if ($info.FileDescription -ne 'Tim' -or $info.ProductName -ne 'Tim') {
+            throw "FileDescription '$($info.FileDescription)' and ProductName '$($info.ProductName)' must both be Tim"
           }
           "OK $exe : $($info.FileDescription), $($info.ProductName) $($info.ProductVersion)"
       - name: Build the launcher for packaging proof

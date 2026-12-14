@@ -317,7 +317,7 @@ if [ -d "$DESKTOP_ENTRY_DIR" ]; then
   cat > "$DESKTOP_ENTRY_DIR/harness.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Harness
+Name=Tim
 Comment=Attach terminals to the agents running on your Harness machines
 Exec=$DESTINATION %u
 MimeType=x-scheme-handler/harness;

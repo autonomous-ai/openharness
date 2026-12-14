@@ -122,12 +122,12 @@ String _systemDetail({
   required NotificationPermission permission,
 }) {
   final base =
-      'Let the system tell you at the same two moments while Harness is not '
+      'Let the system tell you at the same two moments while Tim is not '
       'in front.${clickOpensAgent ? ' Click one to go to that harness.' : ''}';
   if (!on) return base;
   return switch (permission) {
     NotificationPermission.denied =>
-      'Harness is not allowed to post notifications. $deniedAdvice',
+      'Tim is not allowed to post notifications. $deniedAdvice',
     NotificationPermission.unavailable =>
       'Notifications cannot be posted from this build or this computer. The '
           'on-screen banner still works.',

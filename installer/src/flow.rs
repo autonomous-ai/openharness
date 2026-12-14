@@ -66,9 +66,9 @@ impl Finished {
     pub fn lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
         match &self.outcome {
-            Outcome::Installed { version } => lines.push(format!("Harness {version} is installed, and it is opening now.")),
+            Outcome::Installed { version } => lines.push(format!("Tim {version} is installed, and it is opening now.")),
             Outcome::Failed { step, message } => {
-                lines.push(format!("Harness could not be installed. The step that failed: {}.", step.name()));
+                lines.push(format!("Tim could not be installed. The step that failed: {}.", step.name()));
                 lines.push(message.clone());
             }
             Outcome::Cancelled => lines.push("The install was cancelled. Nothing was installed.".to_owned()),
@@ -76,7 +76,7 @@ impl Finished {
         if let Some((dir, why)) = &self.left {
             lines.push(format!("Temporary files remain at {}.", dir.display()));
             lines.push(match self.outcome {
-                Outcome::Installed { .. } => "Harness was installed and can be used.".to_owned(),
+                Outcome::Installed { .. } => "Tim was installed and can be used.".to_owned(),
                 _ => "The install failed for the reason above.".to_owned(),
             });
             lines.push(format!("Close anything using that folder, then remove it. {why}"));
@@ -202,7 +202,7 @@ fn steps(
         .map_err(|err| Stop::Failed(format!("The manifest {} is not valid JSON: {err}", manifest.display())))?;
     let entry = model::select_entry(&document, machine).map_err(Stop::Failed)?;
     report.log(&format!(
-        "Installing the Harness desktop app {} for {} ({})",
+        "Installing Tim {} for {} ({})",
         entry.version,
         machine.platform(),
         entry.key
@@ -461,8 +461,8 @@ mod tests {
         assert!(fake.installed[0].ends_with(Path::new("zip").join("Harness.exe")));
         assert!(fake.made.iter().all(|dir| !dir.exists()));
         assert_eq!(seen.progress.last(), Some(&(BODY.len() as u64, BODY.len() as u64)));
-        assert!(seen.log.contains(&"Installing the Harness desktop app 1.4.0 for win32-x64 (desktop-windows-x64)".to_owned()));
-        assert_eq!(seen.log.last().unwrap(), "Harness 1.4.0 is installed, and it is opening now.");
+        assert!(seen.log.contains(&"Installing Tim 1.4.0 for win32-x64 (desktop-windows-x64)".to_owned()));
+        assert_eq!(seen.log.last().unwrap(), "Tim 1.4.0 is installed, and it is opening now.");
     }
 
     #[test]
@@ -510,7 +510,7 @@ mod tests {
         let finished = go(&mut fake, &mut seen);
         assert_eq!(
             failed(&finished),
-            (Step::Manifest, "The desktop manifest has no Harness desktop app for this computer (win32-x64) yet.")
+            (Step::Manifest, "The desktop manifest has no Tim app for this computer (win32-x64) yet.")
         );
     }
 
@@ -629,7 +629,7 @@ mod tests {
         assert_eq!(failed(&finished), (Step::Install, model::install_stopped(1, "L").as_str()));
         assert_eq!(
             finished.lines()[..1],
-            ["Harness could not be installed. The step that failed: Installing Harness.".to_owned()]
+            ["Tim could not be installed. The step that failed: Installing Tim.".to_owned()]
         );
     }
 
@@ -644,7 +644,7 @@ mod tests {
         assert_eq!(why, "held by another program");
         let lines = finished.lines();
         assert_eq!(lines[1], format!("Temporary files remain at {}.", fake.made[0].display()));
-        assert_eq!(lines[2], "Harness was installed and can be used.");
+        assert_eq!(lines[2], "Tim was installed and can be used.");
         fs::remove_dir_all(&fake.root).unwrap();
     }
 }

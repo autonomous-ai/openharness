@@ -59,7 +59,7 @@ cp "$BUNDLE_DIR/harness.png" "$APPDIR/harness.png"
 cat > "$APPDIR/harness.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Harness
+Name=Tim
 Comment=Attach terminals to the agents running on your Harness machines
 Exec=harness %u
 MimeType=x-scheme-handler/harness;

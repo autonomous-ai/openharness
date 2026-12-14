@@ -47,16 +47,17 @@ enum MoveToApplications {
 
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
-    let quitsFirst = others.isEmpty ? "" : " The Harness that is open now quits first."
+    // The app's name is Tim; its bundle, and the lookup of an installed copy, stay Harness.app.
+    let quitsFirst = others.isEmpty ? "" : " The Tim that is open now quits first."
     if installed == nil {
-      alert.messageText = "Move Harness to Applications?"
-      alert.informativeText = "Harness is running from the disk image. In Applications it stays "
+      alert.messageText = "Move Tim to Applications?"
+      alert.informativeText = "Tim is running from the disk image. In Applications it stays "
         + "after you eject the disk image or restart, opens from Launchpad and Spotlight, and can "
         + "update itself." + quitsFirst
       alert.addButton(withTitle: "Move to Applications")
     } else {
-      alert.messageText = "Replace the Harness in Applications?"
-      alert.informativeText = "Applications has an older or different Harness. This one replaces "
+      alert.messageText = "Replace the Tim in Applications?"
+      alert.informativeText = "Applications has an older or different Tim. This one replaces "
         + "it, and the old one goes to the Trash." + quitsFirst
       alert.addButton(withTitle: "Replace")
     }
@@ -87,9 +88,9 @@ enum MoveToApplications {
     } catch {
       if let staging { try? FileManager.default.removeItem(at: staging) }
       let failed = NSAlert()
-      failed.messageText = "Harness could not be moved to Applications"
+      failed.messageText = "Tim could not be moved to Applications"
       failed.informativeText =
-        "\(error.localizedDescription)\n\nYou can drag Harness to Applications yourself. "
+        "\(error.localizedDescription)\n\nYou can drag Tim to Applications yourself. "
         + "It will keep running from here for now."
       failed.runModal()
       return
@@ -193,7 +194,7 @@ enum MoveToApplications {
     let deadline = Date().addingTimeInterval(10)
     while running() && Date() < deadline { usleep(100_000) }
     if running() {
-      throw failure("The Harness that is already open did not quit. Quit it, then open this one again.")
+      throw failure("The Tim that is already open did not quit. Quit it, then open this one again.")
     }
   }
 
@@ -285,7 +286,7 @@ enum MoveToApplications {
 
   /// Gatekeeper runs a quarantined app opened from a downloaded disk image from a randomized
   /// read-only path (App Translocation), a nullfs mount whose source is the original bundle:
-  /// `/Volumes/Harness/Harness.app on …/AppTranslocation/<id>`. That source is what tells the
+  /// `/Volumes/Tim/Harness.app on …/AppTranslocation/<id>`. That source is what tells the
   /// disk image apart.
   private static func originalURL(of url: URL) -> URL {
     guard url.path.contains("/AppTranslocation/") else { return url }

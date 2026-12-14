@@ -166,7 +166,7 @@ fn register(paths: &Paths, version: &str, system: &mut impl System) -> Result<()
     keys.extend(registry::uninstall_keys(&paths.install, version, &icon));
     system
         .write_keys(&paths.registry, &keys)
-        .map_err(|err| format!("could not register Harness with Windows: {err}"))
+        .map_err(|err| format!("could not register Tim with Windows: {err}"))
 }
 
 /// Steps 1 to 3.
@@ -234,7 +234,7 @@ fn source_version(paths: &Paths) -> Result<String, String> {
     ] {
         source_metadata(&needed, directory).map_err(|error| {
             format!(
-                "this copy of Harness has no ordinary source {}: {error}",
+                "this copy of Tim has no ordinary source {}: {error}",
                 needed.display()
             )
         })?;
@@ -264,7 +264,7 @@ pub fn run(
     {
         // First install is allowed to create its root, only after the quit precondition.
         system.quit_app(&paths.install, QUIT_WAIT).map_err(|err| {
-            format!("could not quit Harness before installing: {err}. Close Harness and try again")
+            format!("could not quit Tim before installing: {err}. Close Tim and try again")
         })?;
         fs::create_dir_all(&paths.install)
             .map_err(|err| format!("could not create the install folder: {err}"))?;
@@ -287,7 +287,7 @@ pub fn run(
         _ => {
             system.quit_app(&paths.install, QUIT_WAIT).map_err(|err| {
                 format!(
-                    "could not quit Harness before installing: {err}. Close Harness and try again"
+                    "could not quit Tim before installing: {err}. Close Tim and try again"
                 )
             })?;
             copy_in(paths, &version, installed.as_deref(), &guard)?;
@@ -315,7 +315,7 @@ pub fn main(paths: &Paths, wait_pid: Option<u32>, system: &mut impl System) -> i
                 &paths.own
             };
             launch::log(root, &format!("install failed: {err}"));
-            system.say(&format!("Harness could not install itself: {err}."));
+            system.say(&format!("Tim could not install itself: {err}."));
             return EXIT_FAILED;
         }
     };
@@ -323,7 +323,7 @@ pub fn main(paths: &Paths, wait_pid: Option<u32>, system: &mut impl System) -> i
         Outcome::Installed { version } => launch::log(&paths.install, &format!("installed {version}")),
         Outcome::AlreadyInstalled { .. } => {}
         Outcome::NewerInstalled { zip, installed } => system.say(&format!(
-            "This copy of Harness is version {zip}, older than the Harness {installed} already on this PC. The installed Harness opens instead."
+            "This copy of Tim is version {zip}, older than the Tim {installed} already on this PC. The installed Tim opens instead."
         )),
     }
     match system.start_app(&paths.launcher(), &paths.install, &[]) {
@@ -331,10 +331,10 @@ pub fn main(paths: &Paths, wait_pid: Option<u32>, system: &mut impl System) -> i
         Err(err) => {
             launch::log(
                 &paths.install,
-                &format!("Harness is installed, but did not start: {err}"),
+                &format!("Tim is installed, but did not start: {err}"),
             );
             system.say(&format!(
-                "Harness is installed, but did not start: {err}. Open it from the Start Menu."
+                "Tim is installed, but did not start: {err}. Open it from the Start Menu."
             ));
             EXIT_FAILED
         }
@@ -542,7 +542,7 @@ mod tests {
                 .said
                 .last()
                 .unwrap()
-                .contains("version 1.9.9, older than the Harness 2.0.0"),
+                .contains("version 1.9.9, older than the Tim 2.0.0"),
             "{:?}",
             system.said
         );
@@ -564,7 +564,7 @@ mod tests {
         };
         assert_eq!(main(&paths, None, &mut broken), EXIT_FAILED);
         assert!(broken.said[0].starts_with(
-            "Harness could not install itself: could not create the Start Menu shortcut"
+            "Tim could not install itself: could not create the Start Menu shortcut"
         ));
         assert!(text(&paths.install.join(launch::LOG)).contains("install failed"));
     }
@@ -628,7 +628,7 @@ mod tests {
             assert!(
                 run(&paths, Some(9), &mut system)
                     .unwrap_err()
-                    .contains("Close Harness and try again")
+                    .contains("Close Tim and try again")
             );
             assert!(!paths.install.exists());
             assert!(system.quit.is_empty() && system.shortcuts.is_empty());
@@ -649,7 +649,7 @@ mod tests {
         };
         assert_eq!(main(&paths, None, &mut system), EXIT_FAILED);
         assert!(system.started.is_empty());
-        assert!(system.said[0].contains("register Harness"));
+        assert!(system.said[0].contains("register Tim"));
         let mut system = Fake {
             fail_start: true,
             ..Fake::default()
@@ -700,7 +700,7 @@ mod tests {
         assert_eq!(text(&paths.launcher()), "launcher 1.2.3");
         assert!(system.shortcuts.is_empty() && system.started.is_empty());
         assert_eq!(system.writes, 0);
-        assert!(system.said[0].contains("quit Harness"));
+        assert!(system.said[0].contains("quit Tim"));
     }
     #[cfg(unix)]
     #[test]
