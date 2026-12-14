@@ -1459,6 +1459,21 @@ void main() {
       expect(app.windows, [old, resized, resized]);
     });
 
+    testWidgets('a size whose ask failed while the tile was another size is '
+        'asked again when the tile goes back to it', (tester) async {
+      final held = app.windowHeld = Completer();
+      await showOpen(tester);
+      final old = app.windows.single;
+      await show(tester, ready, size: const Size(640, 600));
+      held.complete();
+      await tester.pump();
+      await tester.pump();
+      await show(tester, ready);
+      await tester.pump(BrowserPanel.windowSettle);
+      await tester.pump();
+      expect(app.windows, [old, old]);
+    });
+
     testWidgets('one window ask at a time: a size that settles while one is '
         'out is asked after its answer, and the view ends at that size', (
       tester,

@@ -303,6 +303,9 @@ class _BrowserPanelState extends State<BrowserPanel> {
   (int, int)? _screen, _asked;
   Timer? _settle;
 
+  /// A window ask is out. One at a time, so the answers come in order and Chrome's last size is the last one asked.
+  bool _fitting = false;
+
   /// The fits of [_screen] that failed in a row, and the wait before it is asked again.
   int _windowFailures = 0;
   Timer? _windowRetry;
@@ -424,6 +427,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
     _open = false;
     _settle?.cancel();
     _asked = null;
+    _fitting = false;
     _windowRetry?.cancel();
     _windowFailures = 0;
   }
@@ -443,12 +447,20 @@ class _BrowserPanelState extends State<BrowserPanel> {
 
   /// Asks the machine to size Chrome's window to the screen area, and tells the page the size it set. A machine that
   /// cannot leaves the page scaling the whole screen: the same size is asked again after each of
-  /// [BrowserPanel.windowRetries], and after that at the next settled size.
+  /// [BrowserPanel.windowRetries], and after that at the next settled size. A size that settles while an ask is out
+  /// is asked after its answer.
   Future<void> _fitWindow() async {
     final bridge = _bridge;
     final screen = _screen;
-    if (!_open || bridge == null || screen == null || screen == _asked) return;
+    if (!_open ||
+        bridge == null ||
+        screen == null ||
+        screen == _asked ||
+        _fitting) {
+      return;
+    }
     _asked = screen;
+    _fitting = true;
     final (width, height) = screen;
     final set = await _app.agentBrowserWindow(
       widget.machineId,
@@ -457,29 +469,31 @@ class _BrowserPanelState extends State<BrowserPanel> {
       height,
     );
     if (!mounted || _bridge != bridge) return;
-    if (set == null) {
-      // A newer size asks for itself.
-      if (_asked != screen || _screen != screen) {
-        if (_asked == screen) _asked = null;
-        return;
-      }
+    _fitting = false;
+    if (set != null) {
+      _windowFailures = 0;
+      bridge.window(set.width, set.height);
+    } else {
       _asked = null;
-      if (_windowFailures == BrowserPanel.windowRetries.length) {
-        appLog.warn(
-          'browser',
-          'window not set after ${_windowFailures + 1} tries',
-        );
-        _windowFailures = 0;
-        return;
-      }
-      _windowRetry = Timer(
-        BrowserPanel.windowRetries[_windowFailures++],
-        () => unawaited(_fitWindow()),
-      );
+    }
+    if (_screen != screen) {
+      // The tile changed size meanwhile: asked now, or by its settle still to come.
+      if (!(_settle?.isActive ?? false)) unawaited(_fitWindow());
       return;
     }
-    _windowFailures = 0;
-    bridge.window(set.width, set.height);
+    if (set != null) return;
+    if (_windowFailures == BrowserPanel.windowRetries.length) {
+      appLog.warn(
+        'browser',
+        'window not set after ${_windowFailures + 1} tries',
+      );
+      _windowFailures = 0;
+      return;
+    }
+    _windowRetry = Timer(
+      BrowserPanel.windowRetries[_windowFailures++],
+      () => unawaited(_fitWindow()),
+    );
   }
 
   void _refusedOpen(String code) {
