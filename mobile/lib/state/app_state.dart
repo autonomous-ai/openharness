@@ -3312,7 +3312,8 @@ class AppNotifier extends ChangeNotifier {
   final Set<String> _staleProbing = {};
 
   /// Consecutive probe timeouts, per machine. Cleared by an answer, a frame heard after the probe
-  /// went, any other failure, a redial and the watch stopping; kept through a pocket.
+  /// went, a look that finds the relay heard, any other failure, a redial and the watch stopping;
+  /// kept through a pocket.
   final Map<String, int> _staleProbeTimeouts = {};
 
   /// One look at [machineId]'s silence, as its timer makes it.
@@ -3346,6 +3347,8 @@ class AppNotifier extends ChangeNotifier {
     if (heard != null &&
         !heard.isAfter(now) &&
         now.difference(heard) < silenceBeforeProbe) {
+      // Heard: a timeout counted before (one in a pocket, say) is not the first of the next two.
+      _staleProbeTimeouts.remove(machineId);
       return;
     }
     unawaited(_probeStaleSession(machine, connection));
