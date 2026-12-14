@@ -322,7 +322,7 @@ describe('the account\'s agent experiments, kept for this computer', () => {
     expect(t.want).toHaveBeenCalledOnce()
     // A refusal says this daemon's own line, and changes nothing here.
     answer({ status: 409, body: { success: false, error: { code: 'ACCOUNT_CHANGED', message: 'Your account changed.' } } })
-    expect(await t.sync.experimentalWrite({})).toEqual({ status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account to change this. Try again in a moment.' } } })
+    expect(await t.sync.experimentalWrite({})).toEqual({ status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account. Try again in a moment, or sign in again with harness login.' } } })
     expect(kept()).toEqual({ ...OFF, pullRequestLine: true, agentMessages: true })
   })
 
@@ -404,7 +404,7 @@ describe('the account\'s agent experiments, kept for this computer', () => {
     expect(await t.sync.settingsWrite({ agentMessages: true })).toEqual({ status: 409, body: { error: { code: 'SIGNED_OUT', message: AGENT_SETTINGS_SIGNED_OUT } } })
     expect(AGENT_SETTINGS_SIGNED_OUT).toBe('Sign in to Harness to change this: what agents may do is an experiment of your account (Settings ▸ Experimental).')
     session = { version: 1, accessToken: 't', autonomousEnv: 'prod', computerId: 'c', machineId: 'm1', updatedAt: 0 }
-    const unavailable = { status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account to change this. Try again in a moment.' } } }
+    const unavailable = { status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account. Try again in a moment, or sign in again with harness login.' } } }
     answer({ status: 503, body: { error: 'SERVICE_UNAVAILABLE' } })
     expect(await t.sync.settingsWrite({ agentMessages: true })).toEqual(unavailable)
     answer({ status: 401, body: { success: false, error: { code: 'UNAUTHORIZED', message: '' } } })
@@ -425,13 +425,21 @@ describe('the account\'s agent experiments, kept for this computer', () => {
     const t = setup({ log: (line) => lines.push(line) })
     answer({ status: 503, body: { success: false, error: { code: 'EXPERIMENT_UNAVAILABLE', message: words } } })
     const reply = await t.sync.settingsWrite({ agentMessages: true })
-    expect(reply).toEqual({ status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account to change this. Try again in a moment.' } } })
+    expect(reply).toEqual({ status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account. Try again in a moment, or sign in again with harness login.' } } })
     for (const text of [JSON.stringify(reply), ...lines]) {
       expect(text).not.toContain('evil.example')
       expect(text).not.toContain('experimentalSettings.ts:42')
       expect(text).not.toContain('xxxxxxxx')
     }
-    expect(lines.join('\n')).toContain('EXPERIMENT_UNAVAILABLE')
+    expect(lines).toEqual(['[experiments] the account answered no · EXPERIMENT_UNAVAILABLE'])
+  })
+
+  it('logs an answer with no account in it by its code\'s kind, never as a refused change', async () => {
+    const lines: string[] = []
+    const t = setup({ log: (line) => lines.push(line) })
+    answer({ status: 200, body: { success: true } })
+    expect(await t.sync.settingsWrite({ agentMessages: true })).toMatchObject({ status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE' } } })
+    expect(lines).toEqual(['[experiments] the account answered no · undefined'])
   })
 
   it('an experiments read or write the account refused never carries its words; one it took comes back as it came', async () => {
@@ -441,7 +449,7 @@ describe('the account\'s agent experiments, kept for this computer', () => {
     expect(words).toHaveLength(2_000)
     const lines: string[] = []
     const t = setup({ log: (line) => lines.push(line) })
-    const unavailable = { status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account to change this. Try again in a moment.' } } }
+    const unavailable = { status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: 'Harness could not reach your account. Try again in a moment, or sign in again with harness login.' } } }
     answer({ status: 503, body: { success: false, error: { code: 'EXPERIMENT_UNAVAILABLE', message: words } } })
     const read = await t.sync.experimentalRead()
     answer({ status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: words } } })

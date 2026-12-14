@@ -60,7 +60,7 @@ type Answer = { status: number; body: Record<string, unknown> }
 /** What `harness settings` and an older window's Settings ▸ Agents are told while this computer is signed out. */
 export const AGENT_SETTINGS_SIGNED_OUT = 'Sign in to Harness to change this: what agents may do is an experiment of your account (Settings ▸ Experimental).'
 const GRANTABLE: ReadonlySet<string> = new Set(Object.values(AGENT_SETTING_NAMES))
-const ACCOUNT_UNAVAILABLE = 'Harness could not reach your account to change this. Try again in a moment.'
+const ACCOUNT_UNAVAILABLE = 'Harness could not reach your account. Try again in a moment, or sign in again with harness login.'
 
 /**
  * The account's three agent experiments (lib/agentSettings.ts), kept for this computer: the copy in the data folder is
@@ -130,13 +130,15 @@ export function createAgentSettingsSync(deps: {
     return running
   }
 
-  /** The account's message is outside text, so the windows get this daemon's own line and the log only its code (#5366). */
+  /** The account's message is outside text, so the windows get this daemon's own line and the log only its code (#5366).
+   *  Reads come here too, and so does a 2xx with no account in it, so the line says only that the answer was no. */
   const failed = (answer: Answer): Answer => {
     const error = answer.body.error
-    log(`[experiments] the account did not take the change · ${codeOrLength(error && typeof error === 'object' ? (error as { code?: unknown }).code : error)}`)
+    log(`[experiments] the account answered no · ${codeOrLength(error && typeof error === 'object' ? (error as { code?: unknown }).code : error)}`)
     return { status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: ACCOUNT_UNAVAILABLE } } }
   }
-  /** A 2xx is the experiments' data and goes on as it came; any other answer is the account's refusal. */
+  /** A 2xx is the experiments' data and goes on as it came; any other answer is a failure, the account's refusal or a
+   *  gateway's (a 502, 503 or 504 means the account was never reached). */
   const passed = (answer: Answer): Answer => answer.status >= 200 && answer.status < 300 ? answer : failed(answer)
 
   return {
