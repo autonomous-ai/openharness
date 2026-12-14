@@ -96,6 +96,25 @@ void main() {
     });
   });
 
+  test('a cold launch through inactive to resumed sends nothing: it is not '
+      'leaving the front', () {
+    fakeAsync((async) {
+      // Launched: the binding has heard no lifecycle state yet.
+      TestWidgetsFlutterBinding.instance.resetInternalState();
+      final rig = rigged(async);
+      rig.app.productMeasurement.screenOpened(
+        PhoneScreen.find,
+        ScreenOpening.swipe,
+      );
+      final (reads, reports) = asked(rig);
+
+      lifecycleTo(AppLifecycleState.inactive);
+      lifecycleTo(AppLifecycleState.resumed);
+      async.flushMicrotasks();
+      expect(asked(rig), (reads, reports), reason: 'the launch sends nothing');
+    });
+  });
+
   test('counts made in a pocket start nothing until the return', () {
     fakeAsync((async) {
       final rig = rigged(async);
