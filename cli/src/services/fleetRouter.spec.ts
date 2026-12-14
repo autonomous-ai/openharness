@@ -648,14 +648,17 @@ describe('a fork, on the agent’s own machine', () => {
     expect(await router.forkAgent('r1')).toEqual({ result: { ok: false, error: 'UNSUPPORTED_ON_REMOTE' }, machineId: 'other', asked: false })
   })
 
-  it('forks a remote agent on its machine, and reports the far end’s refusal', async () => {
+  it('forks a remote agent on its machine, and reports the far end’s refusal by a code alone, never its words (#5352)', async () => {
+    const OUTSIDE = 'PROVIDER-WORDS-5352 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/stt/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
     const fleet = fleetOf([REMOTE], { other: [{ id: 'r1', name: 'api' }, { id: 'r2', name: 'busy' }] })
-    fleet.forkAgent = vi.fn(async (_m: string, id: string) => { if (id === 'r1') return 'r1-fork'; throw new Error('r2 is in the middle of a turn') })
+    fleet.forkAgent = vi.fn(async (_m: string, id: string) => { if (id === 'r1') return 'r1-fork'; throw new Error(OUTSIDE) })
     const router = new FleetRouter(localOf(), fleet)
     await settled(router)
     expect(await router.forkAgent('r1')).toEqual({ result: { ok: true, agentId: 'r1-fork' }, machineId: 'other', asked: true })
     expect(router.machineOf('r1-fork')).toBe('other')
-    expect((await router.forkAgent('r2')).result).toEqual({ ok: false, error: 'FORK_FAILED', detail: 'r2 is in the middle of a turn' })
+    const refused = await router.forkAgent('r2')
+    expect(refused.result).toEqual({ ok: false, error: 'FORK_FAILED' })
+    expect(JSON.stringify(refused)).not.toContain('PROVIDER-WORDS-5352')
   })
 })
 
