@@ -314,6 +314,17 @@ jobs:
         # Tests compile only what they import, so nothing checked desktop/tool/ (#5013).
         working-directory: desktop
         run: flutter analyze --no-fatal-infos
+      # The plan job's record of the PR's changed paths: this checkout has no history to diff.
+      - uses: actions/download-artifact@v4
+        if: matrix.shard == 1
+        with:
+          name: ci-plan
+          path: ${{ runner.temp }}/ci-plan
+      - name: Changed Desktop Dart files are formatted
+        if: matrix.shard == 1
+        env:
+          CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
+        run: python3 -I scripts/check-dart-format.py desktop
       - name: Run bounded Desktop VM shard
         env:
           DESKTOP_SHARD: ${{ matrix.shard }}
@@ -945,6 +956,15 @@ jobs:
           cache: true
       - run: flutter pub get
         working-directory: mobile
+      # The plan job's record of the PR's changed paths: this checkout has no history to diff.
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-plan
+          path: ${{ runner.temp }}/ci-plan
+      - name: Changed mobile Dart files are formatted
+        env:
+          CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
+        run: python3 -I scripts/check-dart-format.py mobile
       - run: flutter test --no-pub --concurrency 4 --reporter expanded
         working-directory: mobile
       # A report's day is a UTC date (#5334): the runner's zone is UTC, where reading it in local time
