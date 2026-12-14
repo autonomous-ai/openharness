@@ -1,3 +1,4 @@
+import contextlib
 import html
 import importlib.util
 import io
@@ -995,6 +996,64 @@ class LocalRunRuleTests(unittest.TestCase):
             with self.subTest(engines=engines):
                 with self.assertRaisesRegex(ValueError, "engines.node"):
                     checks.node_in_range("v24.22.2", engines)
+
+    def validated(self, names, receipts):
+        """validate_receipts' answer at a's head, and what it wrote to stderr."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            return checks.validate_receipts("a" * 40, names, receipts), err.getvalue()
+
+    def refusal(self, names, receipts):
+        """validate_receipts' refusal at a's head, and what it wrote to stderr."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(ValueError) as raised:
+            checks.validate_receipts("a" * 40, names, receipts)
+        return str(raised.exception), err.getvalue()
+
+    # A PR that adds a local check carries its receipt, and main's merge validates it before main knows the check
+    # (#5394): the receipt is ignored, in one line, and never fills a check main requires.
+    def test_a_receipt_for_a_check_main_does_not_know_is_ignored_in_one_line(self):
+        future = receipt("desktop-future", command="bash desktop/tool/check_future.sh", cwd=".")
+        self.assertEqual(self.validated(["cli-core"], [receipt(), future]),
+                         ([receipt()], "receipt for unknown check desktop-future ignored\n"))
+        self.assertEqual(self.validated(["cli-core"], [future, receipt()])[0], [receipt()])
+
+    def test_an_unknown_receipt_alone_still_fails_naming_the_required_check(self):
+        message, err = self.refusal(["cli-core"], [receipt("cli-future")])
+        self.assertTrue(message.startswith("Missing or invalid local check receipts: cli-core (missing). Run "), message)
+        self.assertEqual(err, "receipt for unknown check cli-future ignored\n")
+        # Named like a check main knows, but for another check, it still fills nothing.
+        message, _ = self.refusal(["cli-core", "cli-harnessd"], [receipt(), receipt("cli-harnessd-2")])
+        self.assertTrue(message.startswith("Missing or invalid local check receipts: cli-harnessd (missing). "), message)
+
+    def test_an_unknown_name_is_printed_only_when_it_is_plain(self):
+        for name in ("Desktop", "a b", "x" * 65, "cli-core\nok", "", "../x", "naïve"):
+            with self.subTest(name=name):
+                self.assertEqual(self.validated(["cli-core"], [receipt(), receipt(name)]),
+                                 ([receipt()], "receipt for an unknown check ignored\n"))
+
+    def test_a_refusal_names_each_checks_real_reason(self):
+        cases = {
+            "missing": [],
+            "for another head": [receipt(head="b" * 40)],
+            "malformed": [receipt(status="failed")],
+            "duplicate": [receipt(), receipt()],
+        }
+        for reason, receipts in cases.items():
+            with self.subTest(reason=reason):
+                message, _ = self.refusal(["cli-core"], receipts)
+                self.assertTrue(message.startswith(f"Missing or invalid local check receipts: cli-core ({reason}). Run "),
+                                message)
+        harnessd = receipt("cli-harnessd", command="npm run test:harnessd", head="b" * 40)
+        message, _ = self.refusal(["cli-core", "cli-harnessd", "cli-resume"], [receipt(), harnessd])
+        self.assertTrue(message.startswith("Missing or invalid local check receipts: cli-harnessd (for another head), "
+                                           "cli-resume (missing). Run "), message)
+        # What names no check at all refuses every required one.
+        for item in (None, "cli-core", dict(check=7), dict(receipt(), extra=1)):
+            with self.subTest(item=item):
+                message, _ = self.refusal(["cli-core"], [item])
+                self.assertTrue(message.startswith("Missing or invalid local check receipts: cli-core (malformed). "),
+                                message)
 
     def test_every_command_run_makes_a_receipt_validation_accepts(self):
         for name, contract in checks.CHECKS.items():
