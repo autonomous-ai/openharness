@@ -287,75 +287,75 @@ describe('cabled voice transcription', () => {
   })
 })
 
+/** A port whose two ends are both in this process: the dial speaks with `say`, and `sent` is what it was told. */
+class LoopbackPort implements CablePort {
+  readonly path = '/dev/loopback'
+  isOpen = true
+  readonly sent: Array<Record<string, unknown>> = []
+  private decoder = new CableDecoder()
+  constructor(private readonly onData: (chunk: Buffer) => void) {}
+  async write(bytes: Uint8Array): Promise<void> {
+    this.decoder.feed(Buffer.from(bytes), (frame) => {
+      if (frame.type === CableType.Json) this.sent.push(JSON.parse(Buffer.from(frame.payload).toString('utf8')))
+    })
+  }
+  async close(): Promise<void> { this.isOpen = false }
+  say(msg: Record<string, unknown>): void {
+    this.onData(Buffer.from(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(msg), 'utf8'))))
+  }
+  pcm(bytes: Buffer): void { this.onData(Buffer.from(encodeCableFrame(CableType.Pcm, bytes))) }
+  voice(): Array<Record<string, unknown>> { return this.sent.filter((m) => String(m.t).startsWith('voice.')) }
+}
+
+const agents: CableAgent[] = [{ id: 'a1', name: 'Fix login screen', engine: 'claude' },
+  { id: 'a2', name: 'Device firmware voice', engine: 'codex' }]
+
+async function talk(over: Partial<CableHost> = {}) {
+  const voiceEnded = vi.fn()
+  const host = {
+    localMachine: () => ({ id: 'mac-local', name: 'MacBook Pro' }),
+    listMachines: async () => ({ machines: [], source: 'backend' as const }),
+    selectedMachine: () => 'mac-local', selectMachine: async () => ({ ok: true as const }),
+    listSwarms: () => ({ selected: '', swarms: [], tiles: [] }), selectSwarm: vi.fn(), listUnread: () => [],
+    appName: () => 'harness', voiceLang: () => 'en', listAgents: async () => agents, agentTotal: () => agents.length,
+    activeSwarm: () => '', describe: () => undefined, sendTurn: vi.fn(), stopTurn: vi.fn(), scrolled: vi.fn(),
+    answer: vi.fn(), focus: vi.fn(), openAgent: vi.fn(), updateAgent: vi.fn(), listModels: async () => [],
+    recentSummaries: async () => [], log: () => {},
+    forkAgent: async () => ({ ok: false as const, error: 'no' }),
+    transcribe: async () => 'fix the login screen',
+    route: async () => ({ agentId: 'a1', confidence: 0.9, reason: 'matched' }),
+    voiceEnded,
+    ...over,
+  } as CableHost
+  let port!: LoopbackPort
+  let closed!: (why: string) => void
+  const session = new CableSession(host, new DialLog(mkdtempSync(join(tmpdir(), 'cable-voice-'))), async (onData, onClosed) => {
+    port = new LoopbackPort(onData)
+    closed = onClosed
+    return port
+  })
+  session.start()
+  onTestFinished(() => session.stop())
+  await vi.waitFor(() => expect(port).toBeDefined())
+  /** One recording, from the press to the release. */
+  const speak = (begin: Record<string, unknown> = {}, end: Record<string, unknown> = {}) => {
+    port.say({ t: 'voice.begin', uploadId: 'u1', ...begin })
+    for (const frame of heardClip()) port.pcm(frame)
+    port.say({ t: 'voice.end', ...end })
+  }
+  /** The dial's answer has come, and the turn's end has been reported. */
+  const answered = () => vi.waitFor(() => {
+    expect(port.voice()).toHaveLength(1)
+    expect(host.voiceEnded).toHaveBeenCalled()
+  })
+  /** The port closes under the session, as an unplugged dial's does. */
+  const unplug = () => closed('unplugged')
+  return { port, host, voiceEnded, speak, answered, unplug }
+}
+
 // The dial's usage counts (docs/plans/2026-11-23-dial-usage-counts-design.md): each voice turn reports one end, at the
 // exit that decides it, and a count never changes what the dial is told.
 describe('each voice turn reports one end', () => {
-  /** A port whose two ends are both in this process: the dial speaks with `say`, and `sent` is what it was told. */
-  class LoopbackPort implements CablePort {
-    readonly path = '/dev/loopback'
-    isOpen = true
-    readonly sent: Array<Record<string, unknown>> = []
-    private decoder = new CableDecoder()
-    constructor(private readonly onData: (chunk: Buffer) => void) {}
-    async write(bytes: Uint8Array): Promise<void> {
-      this.decoder.feed(Buffer.from(bytes), (frame) => {
-        if (frame.type === CableType.Json) this.sent.push(JSON.parse(Buffer.from(frame.payload).toString('utf8')))
-      })
-    }
-    async close(): Promise<void> { this.isOpen = false }
-    say(msg: Record<string, unknown>): void {
-      this.onData(Buffer.from(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(msg), 'utf8'))))
-    }
-    pcm(bytes: Buffer): void { this.onData(Buffer.from(encodeCableFrame(CableType.Pcm, bytes))) }
-    voice(): Array<Record<string, unknown>> { return this.sent.filter((m) => String(m.t).startsWith('voice.')) }
-  }
-
-  const agents: CableAgent[] = [{ id: 'a1', name: 'Fix login screen', engine: 'claude' },
-    { id: 'a2', name: 'Device firmware voice', engine: 'codex' }]
-
-  async function talk(over: Partial<CableHost> = {}) {
-    const voiceEnded = vi.fn()
-    const host = {
-      localMachine: () => ({ id: 'mac-local', name: 'MacBook Pro' }),
-      listMachines: async () => ({ machines: [], source: 'backend' as const }),
-      selectedMachine: () => 'mac-local', selectMachine: async () => ({ ok: true as const }),
-      listSwarms: () => ({ selected: '', swarms: [], tiles: [] }), selectSwarm: vi.fn(), listUnread: () => [],
-      appName: () => 'harness', voiceLang: () => 'en', listAgents: async () => agents, agentTotal: () => agents.length,
-      activeSwarm: () => '', describe: () => undefined, sendTurn: vi.fn(), stopTurn: vi.fn(), scrolled: vi.fn(),
-      answer: vi.fn(), focus: vi.fn(), openAgent: vi.fn(), updateAgent: vi.fn(), listModels: async () => [],
-      recentSummaries: async () => [], log: () => {},
-      forkAgent: async () => ({ ok: false as const, error: 'no' }),
-      transcribe: async () => 'fix the login screen',
-      route: async () => ({ agentId: 'a1', confidence: 0.9, reason: 'matched' }),
-      voiceEnded,
-      ...over,
-    } as CableHost
-    let port!: LoopbackPort
-    let closed!: (why: string) => void
-    const session = new CableSession(host, new DialLog(mkdtempSync(join(tmpdir(), 'cable-voice-'))), async (onData, onClosed) => {
-      port = new LoopbackPort(onData)
-      closed = onClosed
-      return port
-    })
-    session.start()
-    onTestFinished(() => session.stop())
-    await vi.waitFor(() => expect(port).toBeDefined())
-    /** One recording, from the press to the release. */
-    const speak = (begin: Record<string, unknown> = {}, end: Record<string, unknown> = {}) => {
-      port.say({ t: 'voice.begin', uploadId: 'u1', ...begin })
-      for (const frame of heardClip()) port.pcm(frame)
-      port.say({ t: 'voice.end', ...end })
-    }
-    /** The dial's answer has come, and the turn's end has been reported. */
-    const answered = () => vi.waitFor(() => {
-      expect(port.voice()).toHaveLength(1)
-      expect(host.voiceEnded).toHaveBeenCalled()
-    })
-    /** The port closes under the session, as an unplugged dial's does. */
-    const unplug = () => closed('unplugged')
-    return { port, host, voiceEnded, speak, answered, unplug }
-  }
-
   it('each voice turn reports one end: sent to the agent named', async () => {
     const { voiceEnded, speak, answered } = await talk()
     speak({ agentId: 'a2' }); await answered()
@@ -659,5 +659,83 @@ describe('each voice turn reports one end', () => {
     speak({ agentId: 'a1' }); await answered()
     expect(host.sendTurn).toHaveBeenCalledWith('a1', 'fix the login screen', undefined, expect.objectContaining({ device: expect.any(String) }))
     expect(port.voice()).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'a1' })])
+  })
+})
+
+// #5352: any error's message can hold another program's words (a provider's, a proxy's page), so the two voice
+// catch-alls show only a line this daemon wrote, a DeviceLine, and otherwise a fixed one; the log names only the kind.
+describe('a voice failure shows a known line, never outside words (#5352)', () => {
+  const FAILED = 'Voice failed. Try again.'
+  const seen = (lines: string[], port: LoopbackPort) => JSON.stringify([lines, port.sent])
+
+  it.each([
+    ['Error', () => new Error(OUTSIDE)],
+    ['TypeError', () => new TypeError('fetch failed')],
+  ] as const)('an unknown error behind the transcription shows the fixed line; the log keeps its kind: %s', async (kind, thrown) => {
+    const lines: string[] = []
+    const { port, speak, answered } = await talk({ transcribe: async () => { throw thrown() }, log: (line) => lines.push(line) })
+    speak({ agentId: 'a1' }); await answered()
+    expect(port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message: FAILED }])
+    expect(lines).toContain(`cable: voice stt failed kind=${kind}`)
+    expect(lines).toContain(`cable: voice → error "${FAILED}"`)
+    expect(seen(lines, port)).not.toContain(MARKER)
+  })
+
+  it('an unknown error behind the route shows the fixed line; the log keeps its kind', async () => {
+    const lines: string[] = []
+    const { port, speak, answered } = await talk({ route: async () => { throw new Error(OUTSIDE) }, log: (line) => lines.push(line) })
+    speak(); await answered()
+    expect(port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message: FAILED }])
+    expect(lines).toContain('cable: voice route failed kind=Error')
+    expect(lines).toContain(`cable: voice → error "${FAILED}"`)
+    expect(seen(lines, port)).not.toContain(MARKER)
+  })
+
+  it('a known line behind either catch shows its own words', async () => {
+    const lines: string[] = []
+    const stt = await talk({ transcribe: async () => { throw new DeviceLine('quota', 'Voice service busy. Try again shortly') },
+      log: (line) => lines.push(line) })
+    stt.speak({ agentId: 'a1' }); await stt.answered()
+    expect(stt.port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message: 'Voice service busy. Try again shortly' }])
+    expect(lines).toContain('cable: voice stt failed kind=quota')
+
+    const routed = await talk({ route: async () => { throw new DeviceLine('voice_unavailable', 'Voice service unavailable. Try again') },
+      log: (line) => lines.push(line) })
+    routed.speak(); await routed.answered()
+    expect(routed.port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message: 'Voice service unavailable. Try again' }])
+    expect(lines).toContain('cable: voice route failed kind=voice_unavailable')
+  })
+
+  // What must not break: every line transcribe() writes is the daemon's own, so it still reaches the glass.
+  it.each([
+    ['401 twice', (real: ReturnType<typeof setup>) => real.fetchMock.mockImplementation(async () => rejected(401, 'UNAUTHORIZED')),
+      'Sign in again on your computer to use voice'],
+    ['a 429', (real: ReturnType<typeof setup>) => real.fetchMock.mockImplementation(async () => rejected(429, 'X')),
+      'Voice service busy. Try again shortly'],
+    ['a sign-in the session refuses', () => auth.accessToken.mockRejectedValue(new AuthSessionError(OUTSIDE, 'MISSING')),
+      'Sign in again on your computer to use voice'],
+  ] as const)("the transcriber's own lines still reach the dial: %s", async (_name, answer, message) => {
+    const real = setup()
+    answer(real)
+    const { port, speak, answered } = await talk({ transcribe: (pcm, rate, lang, signal) => real.host.transcribe(pcm, rate, lang, signal) })
+    speak({ agentId: 'a1' }); await answered()
+    expect(port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message }])
+  })
+
+  // A captive portal or a proxy's page: res.json()'s SyntaxError quotes the page's first characters.
+  it('a 200 page that is not JSON shows the fixed line, never the page', async () => {
+    const real = setup()
+    real.fetchMock.mockImplementation(async () => new Response(`<html>${OUTSIDE}</html>`, {
+      status: 200, headers: { 'content-type': 'text/html' },
+    }))
+    const lines: string[] = []
+    const { port, speak, answered } = await talk({ transcribe: (pcm, rate, lang, signal) => real.host.transcribe(pcm, rate, lang, signal),
+      log: (line) => lines.push(line) })
+    speak({ agentId: 'a1' }); await answered()
+    expect(port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message: FAILED }])
+    expect(lines).toContain('cable: voice stt failed kind=SyntaxError')
+    const everything = JSON.stringify([lines, port.sent, real.log.mock.calls])
+    expect(everything).not.toContain('<html')
+    expect(everything).not.toContain(MARKER)
   })
 })
