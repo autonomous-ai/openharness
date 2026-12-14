@@ -927,6 +927,39 @@ describe('from the owner\'s other machines', () => {
     expect(await t.ask({ action: 'status', ids: ['m00000aa', 'unknown'] }, OWNER_LAPTOP)).toEqual({ statuses: [expect.objectContaining({ state: 'delivered', via: 'prompt' })] })
   })
 
+  it('answers what became of a message only to the machine that sent it', async () => {
+    const t = setup()
+    await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
+    const ask = { action: 'status', ids: ['m00000aa'] }
+    expect(await t.ask(ask, OWNER_LAPTOP)).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000aa', machineId: 'm1', agentId: 'api' })] })
+    // Another of the owner's machines, and a link whose pairing record names no machine: neither sent it.
+    expect(await t.ask(ask, { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } })).toEqual({ statuses: [] })
+    expect(await t.ask(ask, OWNER_REMOTE)).toEqual({ statuses: [] })
+  })
+
+  it('takes a machine\'s word only for a message this machine sent', async () => {
+    vi.useFakeTimers()
+    const t = setup({ rpc: async (_target, payload) => {
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
+      if (payload.action === 'deliver') return { statuses: [{ messageId: (payload.message as { id: string }).id, agentId: 'phone', state: 'queued' }] }
+      // m2 also answers for the message it sent here, naming its own recipient there: never this machine's to set.
+      return { statuses: [{ messageId: 'm00000aa', agentId: 'tablet', state: 'failed' },
+        ...(payload.ids as string[]).map((messageId) => ({ messageId, agentId: 'phone', state: 'delivered' }))] }
+    } })
+    t.service.start()
+    await t.ask({ action: 'deliver', message: { ...incoming(), to: [...incoming().to, { machineId: 'm2', agentId: 'tablet', name: 'tablet' }] } }, OWNER_LAPTOP)
+    const own = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })
+    const statusesOf = async (id: string) =>
+      ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses
+    const tablet = async () => (await statusesOf('m00000aa')).find((s) => s.agentId === 'tablet')
+    const before = await tablet()
+    t.tick(60_000)
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    expect(await statusesOf(own.id as string)).toEqual([expect.objectContaining({ machineId: 'm2', agentId: 'phone', state: 'delivered' })])
+    expect(await tablet()).toEqual(before)
+    t.service.stop()
+  })
+
   it('takes a hand-over only from another machine, never naming this one as the sender, and not while the directory is unknown', async () => {
     const t = setup()
     expect(await t.ask({ action: 'deliver', message: incoming() }, OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
