@@ -201,16 +201,16 @@ class WsConn {
   /// ⚠️ **Sealed frames only, never the relay's own.** `node_status`, `machines_status` and the
   /// handshake come from the backend, and keep coming while the session behind them is dead (the
   /// machine's Harness restarted and dropped it); counted, they would make a stale session look
-  /// like a slow one. Read by a terminal's open watchdog (`TerminalSession.lastHeardFromMachine`)
-  /// and by the stale-socket redial, which want to know the machine answers by either path.
+  /// like a slow one. Read by a terminal's open watchdog (`TerminalSession.lastHeardFromMachine`),
+  /// the stale-socket redial and the agent-list timeout, which want to know the machine answers by
+  /// either path.
   DateTime? get lastHeardFromMachineAt => _lastHeardFromMachineAt;
   DateTime? _lastHeardFromMachineAt;
 
   /// When this connection last opened a frame its machine sealed AND the relay carried — the relay
   /// session's own proof of life. A terminal on the P2P link moves [lastHeardFromMachineAt], never
   /// this: the relay session is what goes stale, and P2P bytes say nothing about it. Read by the
-  /// silence watch and the agent-list timeout, to tell a stale relay session from a quiet or slow
-  /// one.
+  /// silence watch and its probe, to tell a stale relay session from a quiet or slow one.
   DateTime? get lastHeardOverRelayAt => _lastHeardOverRelayAt;
   DateTime? _lastHeardOverRelayAt;
 

@@ -5614,20 +5614,17 @@ class AppNotifier extends ChangeNotifier {
     } catch (error) {
       if (!_machineWorkCurrent(machine, revision)) return;
       machine.agentsRefreshing = false;
-      final heard = connection.lastHeardOverRelayAt;
+      final heard = connection.lastHeardFromMachineAt;
       if (error is WsRequestTimeout &&
           listAskedAt != null &&
           heard != null &&
           heard.isAfter(listAskedAt)) {
-        // ⚠️ **Slow, not gone (owner, 2026-10-01).** The relay carried frames the machine sealed
+        // ⚠️ **Slow, not gone (owner, 2026-10-01).** The machine sealed frames to this connection
         // after the list was asked for, so its session is alive and the list is only behind the
         // rest of its traffic. Read as offline, this took the machine down — its agents off every
         // screen, the one on Home included — and redialled, which started the whole launch over
         // on a relay already behind. Nothing is reported; the list is asked again shortly, while
         // the cached one, if any, keeps standing in.
-        //
-        // Relay frames only: the list went over the relay, and a terminal streaming over the P2P
-        // link says nothing of that session, which is what goes stale (#5312).
         machine.agentsLoadError = null;
         if (!hadAgents) _askSlowMachineAgain(machine, revision);
       } else if (error is WsRequestTimeout) {
