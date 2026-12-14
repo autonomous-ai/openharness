@@ -19,6 +19,20 @@ import { engineExecutable, EngineSignIns, loopbackRedirectOf, startEngineLogin, 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
 
+/** Set, the next tied start throws, as `spawn` does for what it refuses at once (lib/tied.ts); every other one is real. */
+const refuseStart = vi.hoisted(() => ({ next: false }))
+vi.mock('./tied.js', async (original) => {
+  const real = await original<typeof import('./tied.js')>()
+  return {
+    ...real,
+    spawnTied: (...args: Parameters<typeof real.spawnTied>) => {
+      if (!refuseStart.next) return real.spawnTied(...args)
+      refuseStart.next = false
+      throw Object.assign(new TypeError('refused'), { code: 'ERR_INVALID_ARG_VALUE' })
+    },
+  }
+})
+
 const SECOND = 1_000
 const q = JSON.stringify
 const moduleOf = (name: string): string => q(new URL(name, import.meta.url).href)
@@ -226,6 +240,13 @@ describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real
     // Only Claude Code's localhost page is read from BROWSER, and only where BROWSER is read.
     expect(typeof login.page).toBe(set && engine === 'claude' ? 'function' : 'undefined')
     login.done()
+    expect(readdirSync(dir).filter((name) => name.startsWith('harness-'))).toEqual([])
+  })
+
+  // The folder BROWSER writes into is made before the login starts: a start refused at once takes it away too (#5390).
+  it.each<SignInEngine>(['claude', 'codex'])('a login of %s refused as it starts leaves no folder, as on Linux', (engine) => {
+    refuseStart.next = true
+    expect(() => startEngineLogin(engine, 'linux')).toThrow('refused')
     expect(readdirSync(dir).filter((name) => name.startsWith('harness-'))).toEqual([])
   })
 
