@@ -263,8 +263,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** Whether `machineId` sent the entry's message: the one test of which statuses a machine is told or may set (the
    *  `status` answer, the push, applyRemote). */
   const sentBy = (entry: Entry, machineId: string | undefined): boolean => !!machineId && entry.message.from.machineId === machineId
-  /** The status pushes and asks of each hour, by kind alone, in one line: what the push saves (#5299). `pushes_refused`:
-   *  this machine's, refused by an older release; `pushes_limited`: other machines', not read here past PUSH_LIMIT. */
+  /** The status pushes and asks of each hour, by kind alone, in one line: what the push saves (#5299).
+   *  `pushes_refused`: this machine's, refused by an older release; `pushes_limited`: other machines', not read here
+   *  past PUSH_LIMIT. */
   const counts = new HourlyCounts('[agent-messages] status hour',
     ['pushes_sent', 'pushes_received', 'pushes_refused', 'pushes_limited', 'asks_wake', 'asks_safety', 'asks_older'], now)
   /** What became of other machines' messages here, pushed to each sender in batches (`pushTo`). */
@@ -1843,12 +1844,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       changed = true
       handing.add(outgoing)
       try {
+        const heard = asks.pushesHeard(outgoing.machineId)
         const answer = roster
           ? await askTab(roster.sharedTabId, outgoing.machineId, { action: 'deliver', message: wireMessage(entry.message, roster) }, 10_000)
           : await rpc(at(outgoing.machineId), { action: 'deliver', message: entry.message }, 10_000)
         endHandOver(outgoing)
         asks.answered(outgoing.machineId, answer.pushes === true)
-        applyRemote(outgoing.machineId, answer.statuses)
+        applyRemote(outgoing.machineId, answer.statuses, heard)
       } catch (error) {
         // No try changes these, so they fail at once in this computer's words: a frame no relay carries, as `harness
         // send` refuses one now; and a machine's word that the relay names another computer than this one (the plan's
@@ -1991,13 +1993,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         }
         // Not paced: a message never waits behind a file's chunks. Its file not whole there after all (that daemon
         // restarted since its last chunk), it is begun again.
+        const heard = asks.pushesHeard(machineId)
         const answer = await ask({ action: 'deliver', message }).catch((error: unknown) => {
           if (error instanceof RefusedError && error.code === 'FILE_INCOMPLETE' && begins < PUSH_BEGINS) return null
           throw error
         })
         if (!answer) continue
         asks.answered(machineId, answer.pushes === true)
-        applyRemote(machineId, answer.statuses)
+        applyRemote(machineId, answer.statuses, heard)
         endHandOver(outgoing)
         console.log(fileLog({ kind: 'handed over', bytes: file.size, way: by, ...measure, ms: now() - started, code: null }))
         saveQuietly()
@@ -2035,9 +2038,18 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * The windows hear once of each message changed, however many of its statuses one answer or push carries: one
    * naming a recipient 200 times, its reason changing each time, sent 200 frames to every window (final review).
    * Past ANSWER_MAX, statuses are not read: another machine sized the list.
+   * `heard`, for an answer: the pushes heard from that machine as its ask or hand-over went (`asks.pushesHeard`). One
+   * heard since may be newer than the answer, which that machine made before it: such an answer's queued statuses are
+   * not taken, so an older reason never comes back over a newer one (fix review); its final ones are, a final state
+   * being final. That machine pushes every change, and is asked again at the next look (`asks.askSoon`): what was not
+   * taken is known within REMOTE_STATUS_MS even when its next push is lost. The receiver's own `at` is not compared:
+   * this machine stamps its own statuses for that recipient too (queued as it is sent, a hand-over's wait, an older
+   * machine's), an answer's `at` is when the status last changed there, days back maybe, and the two clocks differ.
    */
-  function applyRemote(machineId: string, statuses: unknown): boolean {
+  function applyRemote(machineId: string, statuses: unknown, heard?: number): boolean {
     const changed = new Set<string>()
+    const overtaken = heard !== undefined && asks.pushesHeard(machineId) !== heard
+    let skipped = false
     for (const s of Array.isArray(statuses) ? (statuses as Record<string, unknown>[]).slice(0, ANSWER_MAX) : []) {
       if (typeof s.messageId !== 'string' || !['queued', 'delivered', 'failed'].includes(String(s.state))) continue
       const entry = store.entry(s.messageId)
@@ -2048,6 +2060,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         continue
       }
       if (!entry.message.to.some((r) => r.machineId === machineId && r.agentId === s.agentId)) continue
+      if (overtaken && s.state === 'queued') {
+        skipped = true
+        continue
+      }
       let reason = cleanText(s.reason, 300), code = statusCode(s.code)
       // A machine of this account that has not said it knows the account's rules, failing a recipient that shares no tab
       // with its sender in the older release's own words, refused it by that release's tab rule: the person is told what
@@ -2065,6 +2081,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         ...(s.via === 'hook' || s.via === 'prompt' || s.via === 'read' ? { via: s.via } : {}), ...(reason ? { reason } : {}), ...(code ? { code } : {}), at: now() }
       if (store.status(status)) changed.add(status.messageId)
     }
+    if (skipped) asks.askSoon(machineId)
     for (const id of changed) tellWindows(id)
     return changed.size > 0
   }
@@ -2145,9 +2162,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         counts.count(`asks_${due.kind}`)
         const payload = { action: 'status', ids: asked }
         try {
+          const heard = asks.pushesHeard(machineId)
           const answer = tab ? await askTab(tab, machineId, payload, 10_000) : await rpc(at(machineId), payload, 10_000)
           asks.answered(machineId, answer.pushes === true)
-          if (applyRemote(machineId, answer.statuses)) changed = true
+          if (applyRemote(machineId, answer.statuses, heard)) changed = true
         } catch { /* asked again when due */ }
       })
     }))

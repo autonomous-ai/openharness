@@ -1408,7 +1408,8 @@ describe('a file pushed to another machine of this account', () => {
 
   it('a file hand-over\'s answer a newer push overtook keeps the push\'s words', async () => {
     const p = pair()
-    // m2 takes the message; then a dialog opens in phone's pane, and m2's push of it lands before the hand-over's answer.
+    // m2 takes the message; then a dialog opens in phone's pane, and m2's push of it lands before the hand-over's
+    // answer.
     p.around = async (payload, call) => {
       const answer = await call()
       if (payload.action === 'deliver') {

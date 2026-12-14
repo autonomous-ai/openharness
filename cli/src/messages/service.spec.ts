@@ -1112,8 +1112,8 @@ describe('from the owner\'s other machines', () => {
     const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
     const reason = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<{ reason?: string }> }>).find((m) => m.id === id)!.statuses[0].reason
     // m2 flushes each PUSH_BATCH_MS for 10 s, one push at a time: its first push 400 ms in transit and the others at
-    // once, 11 flushes land within 9.6 s. Its last carries LIMITS.waiting changes, every delivery waiting there, sent in
-    // pushes of PUSH_MAX one after another: 13 pushes in all.
+    // once, 11 flushes land within 9.6 s. Its last carries LIMITS.waiting changes, every delivery waiting there, sent
+    // in pushes of PUSH_MAX one after another: 13 pushes in all.
     const split = Math.ceil(LIMITS.waiting / PUSH_MAX)
     const landings = [400, ...Array.from({ length: 9 }, (_, i) => (i + 1) * PUSH_BATCH_MS), ...Array.from({ length: split }, () => 10 * PUSH_BATCH_MS)]
     let clock = 0
