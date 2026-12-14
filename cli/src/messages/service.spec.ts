@@ -1050,7 +1050,7 @@ describe('from the owner\'s other machines', () => {
     expect(history.map((m) => [m.id, m.statuses[0].state])).toEqual(ids.map((id, i) => [id, i < PUSH_MAX ? 'delivered' : 'queued']))
   })
 
-  it('reads at most 10 pushes in 10 s from one machine, and tells the windows once a message a push', async () => {
+  it('reads at most PUSH_LIMIT pushes in 10 s from one machine, and tells the windows once a message a push', async () => {
     const counted = vi.spyOn(HourlyCounts.prototype, 'count')
     onTestFinished(() => counted.mockRestore())
     const t = setup()
@@ -1063,20 +1063,21 @@ describe('from the owner\'s other machines', () => {
     expect(await t.ask(push(Array.from({ length: 20 }, (_, i) => `first ${i}`)), OWNER_LAPTOP)).toEqual({ ok: true })
     expect(told()).toBe(1)
     expect(await reason()).toBe('first 19')
-    // 50 more within a second, each changing the reason: 9 more fit in the 10 s, the rest are answered and not read.
+    // 50 more within a second, each changing the reason: PUSH_LIMIT - 1 more fit in the 10 s, the rest are answered and
+    // not read.
     for (let i = 0; i < 50; i++) {
       expect(await t.ask(push([`again ${i}`]), OWNER_LAPTOP)).toEqual({ ok: true })
       t.tick(20)
     }
-    expect(told()).toBe(10)
-    expect(await reason()).toBe('again 8')
+    expect(told()).toBe(PUSH_LIMIT)
+    expect(await reason()).toBe(`again ${PUSH_LIMIT - 2}`)
     const kinds = counted.mock.calls.map(([kind]) => String(kind))
-    expect([kinds.filter((k) => k === 'pushes_received').length, kinds.filter((k) => k === 'pushes_refused').length]).toEqual([10, 41])
+    expect([kinds.filter((k) => k === 'pushes_received').length, kinds.filter((k) => k === 'pushes_refused').length]).toEqual([PUSH_LIMIT, 51 - PUSH_LIMIT])
     // Its 10 s over, a push is read again.
     t.tick(10_000)
     expect(await t.ask(push(['back']), OWNER_LAPTOP)).toEqual({ ok: true })
     expect(await reason()).toBe('back')
-    expect(told()).toBe(11)
+    expect(told()).toBe(PUSH_LIMIT + 1)
   })
 
   it('reads every push of a receiver flushing each second, its transit uneven, its last flush split in pushes of 200', async () => {

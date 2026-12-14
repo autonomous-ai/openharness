@@ -342,7 +342,7 @@ it waited, or just "Not delivered in 7 days" when that is no words for a person 
 a message it handed over, which the receiver may still type. A receiver asked about an id it does not hold as a
 message from the asker (its history let it go, or it never came) answers `failed`, `EXPIRED`, with no recipient and
 no reason, the same whether it holds another sender's message by that id or none; the sender then ends its
-recipients there still queued, reading "Not delivered: <machine> no longer holds it". A daemon reads at most 10
+recipients there still queued, reading "Not delivered: <machine> no longer holds it". A daemon reads at most 20
 pushes in 10 s from one machine; past that a push is not read, and that machine is asked within 15 s for what it
 said.
 
