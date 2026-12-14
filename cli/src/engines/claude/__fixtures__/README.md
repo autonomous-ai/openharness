@@ -70,3 +70,10 @@ first option is cut. 2.1.339 names its free-text row `Type something else`; earl
 | multiline-draft-dialog-words-2.1.339-100x30.txt | 2.1.339 | 100 × 30 | a draft whose rows read as a dialog's words | #4820 |
 | tall-draft-bypass-2.1.337-60x12.txt | 2.1.337 | 60 × 12 | the visible rows of a draft taller than the pane, classic renderer, bypass mode: its footer wrapped, `◐ medium · /effort` on a row of its own (captured as the question dialogs above, its `❯` row left in the history) | #4872 |
 | renamed-session-2.1.317-120.txt, renamed-session-2.1.317-60.txt | 2.1.317 | 120, 60 columns | a renamed session's prompt box | #2786 |
+| usage-limit-menu-2.1.346-100x30.txt, usage-limit-menu-2.1.346-80x24.txt, usage-limit-menu-2.1.346-60x20.txt | 2.1.346 | 100 × 30, 80 × 24, 60 × 20 | the menu Claude Code draws as a turn ends on a weekly usage limit (`What do you want to do?`, Enter picks), classic renderer | #5324 |
+
+The usage-limit captures come from the same binary, `HOME` and private tmux server, signed in with a stub subscription
+token, against a stub that answers every message request `429` with a subscription's unified-limit headers: status
+`rejected`, representative claim `seven_day`, reset 80 hours ahead, `TZ=UTC`. A five-hour limit at that version arms an
+automatic continue instead, under a ready prompt box, and draws this menu only for `/rate-limit-options`. The banner's
+working folder is written `~/work`.
