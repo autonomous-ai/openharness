@@ -31,9 +31,13 @@ class _Backend {
   /// While set, a report waits for it before its answer.
   Future<void>? gate;
 
+  /// While set, a settings read waits for it before its answer.
+  Future<void>? readGate;
+
   Future<Map<String, dynamic>> read() async {
     settings++;
     readAt.add(async.elapsed);
+    if (readGate case final gate?) await gate;
     if (settingsFail) throw StateError('offline');
     return choice;
   }
@@ -297,6 +301,54 @@ void main() {
     });
   });
 
+  test('a storm of counts starts at most one early batch a minute', () {
+    fakeAsync((async) {
+      final backend = _Backend(async);
+      final usage = _signIn(async, backend);
+      async.flushMicrotasks();
+      // A screen opened on every frame: 500 counts every 8 seconds.
+      final storm = Timer.periodic(
+        const Duration(seconds: 8),
+        (_) => _repeat(usage, 500),
+      );
+      async.elapse(const Duration(seconds: 8));
+      expect(backend.asked, (2, 1));
+      // Inside the minute the next one waits for its end.
+      async.elapse(const Duration(seconds: 59));
+      expect(backend.asked, (2, 1));
+      async.elapse(const Duration(seconds: 1));
+      expect(backend.asked, (3, 2));
+      async.elapse(const Duration(minutes: 9));
+      expect(backend.asked, (12, 11));
+      storm.cancel();
+      async.elapse(const Duration(hours: 1));
+      expect(backend.totals()[_repeated], greaterThan(500 * 10));
+      usage.dispose();
+    });
+  });
+
+  test('a report stuck on a failure starts no early batch for new names', () {
+    fakeAsync((async) {
+      // Offline: a send that fails keeps its report.
+      final backend = _Backend(async)
+        ..answers.addAll(List.filled(10, StateError('offline')));
+      final usage = _signIn(async, backend);
+      async.flushMicrotasks();
+      _repeat(usage, 1);
+      async.elapse(_batchDelay);
+      expect(backend.asked, (2, 1));
+      final stuck = backend.reports.single['id'];
+      // 40 new names, past a full report.
+      _distinct(usage, 40);
+      async.elapse(const Duration(minutes: 14, seconds: 59));
+      expect(backend.asked, (2, 1));
+      async.elapse(const Duration(seconds: 1));
+      expect(backend.asked, (3, 2));
+      expect(backend.reports.last['id'], stuck);
+      usage.dispose();
+    });
+  });
+
   test('a flush with nothing waiting asks nothing once settings are known', () {
     fakeAsync((async) {
       final backend = _Backend(async);
@@ -326,6 +378,65 @@ void main() {
       async.elapse(_batchDelay);
       expect(backend.asked, (4, 2));
       expect(backend.totals(), {_repeated: 1});
+      usage.dispose();
+    });
+  });
+
+  test(
+    'a failed settings read after CHOICE_CHANGED retries with the backoff',
+    () {
+      fakeAsync((async) {
+        final answer = Completer<void>();
+        final backend = _Backend(async)
+          ..answers.add({'accepted': false, 'reason': 'CHOICE_CHANGED'})
+          ..gate = answer.future;
+        final usage = _signIn(async, backend);
+        async.flushMicrotasks();
+        _repeat(usage, 1);
+        async.elapse(_batchDelay);
+        expect(backend.asked, (2, 1));
+        // The read after the refusal fails.
+        backend
+          ..settingsFail = true
+          ..gate = null;
+        answer.complete();
+        async.flushMicrotasks();
+        expect(backend.asked, (3, 1));
+        async.elapse(const Duration(minutes: 1));
+        expect(backend.asked, (4, 1));
+        backend.settingsFail = false;
+        async.elapse(const Duration(minutes: 2));
+        expect(backend.asked, (5, 1));
+        expect(usage.sharing, isTrue);
+        async.elapse(const Duration(hours: 3));
+        expect(backend.asked, (5, 1));
+        usage.dispose();
+      });
+    },
+  );
+
+  test('a failed settings read of the account before does not count against the new one', () {
+    fakeAsync((async) {
+      final hold = Completer<void>();
+      final before = _Backend(async)
+        ..settingsFail = true
+        ..readGate = hold.future;
+      final usage = _signIn(async, before);
+      async.flushMicrotasks();
+      expect(before.settings, 1);
+      final after = _Backend(async)..settingsFail = true;
+      usage.account('other', choice: after.read, send: after.send);
+      // The read before fails after the sign-in.
+      hold.complete();
+      async.flushMicrotasks();
+      expect(after.settings, 1);
+      // The new account's first failure: its retries come at 1, then 2 minutes.
+      async.elapse(const Duration(minutes: 3));
+      expect(after.readAt, [
+        Duration.zero,
+        const Duration(minutes: 1),
+        const Duration(minutes: 3),
+      ]);
       usage.dispose();
     });
   });
