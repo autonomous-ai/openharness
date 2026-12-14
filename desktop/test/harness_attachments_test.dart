@@ -12,6 +12,7 @@ import 'package:harness/logging/log_stream_sinks.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/attached_task_delivery.dart';
 import 'package:harness/state/harness_attachments.dart';
+import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/terminal/terminal_session.dart';
 
 HarnessAttachment _file(String name, [int size = 4]) =>
@@ -49,14 +50,20 @@ const _codexHooksReview =
 
 /// Records what a harness's terminal was handed, in order.
 class _RecordingSession extends TerminalSession {
-  _RecordingSession({this.refuse = const {}, super.agentId = 'a1'})
-    : super(
-        machineId: 'box',
-        agentName: 'Weather',
-        engineId: 'claude',
-        send: (_, _) async => true,
-        sendBinary: (_) async => true,
-      ) {
+  _RecordingSession({
+    this.refuse = const {},
+    super.agentId = 'a1',
+    List<Map<String, dynamic>>? opens,
+  }) : super(
+         machineId: 'box',
+         agentName: 'Weather',
+         engineId: 'claude',
+         send: (type, payload) async {
+           if (type == 'terminal_open') opens?.add(payload);
+           return true;
+         },
+         sendBinary: (_) async => true,
+       ) {
     status = TerminalSessionStatus.controlling;
     streamId = 's1';
   }
@@ -643,11 +650,37 @@ void main() {
     ) async {
       final app = _app();
       addTearDown(app.dispose);
-      final session = _RecordingSession()
-        ..watching = true
-        ..status = TerminalSessionStatus.error
-        ..streamId = null;
+      final opens = <Map<String, dynamic>>[];
+      final session = _RecordingSession(opens: opens);
       app.adoptSessionForTest(session);
+      // The daemon answers the latest open: watching, held by another of the
+      // person's apps.
+      Future<void> answerAsWatcher(String streamId) async {
+        await session.handleFrame('terminal_ready', {
+          'requestId': opens.last['requestId'],
+          'protocolVersion': TerminalSession.protocolVersion,
+          'streamId': streamId,
+          'agentId': 'a1',
+          'readOnly': true,
+          'heldBy': const {'kind': 'desktop', 'name': 'MacBook Pro'},
+        });
+        await session.handleBinary(
+          TerminalBinaryFrame(
+            kind: TerminalBinaryKind.keyframe,
+            streamId: streamId,
+            seq: 0,
+            bytes: Uint8List(0),
+            compressed: false,
+            cols: 80,
+            rows: 24,
+          ),
+        );
+      }
+
+      await session.open();
+      await answerAsWatcher('s2');
+      expect(session.watching, isTrue);
+      session.transportLost();
       String? problem = 'pending';
       unawaited(
         deliverAttachedTask(
@@ -660,15 +693,16 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 5));
       expect(session.calls, isEmpty);
-      // The reconnect answers: watching, held by another of the person's apps.
-      session
-        ..status = TerminalSessionStatus.controlling
-        ..streamId = 's3'
-        ..notifyListeners();
+      // The reconnect answers.
+      await session.open();
+      await answerAsWatcher('s3');
       await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
       await tester.pump();
       expect(problem, isNull);
-      expect(session.calls.first, 'reopen:true');
+      expect(session.calls.where((call) => call.startsWith('reopen')), [
+        'reopen:true',
+      ]);
+      await session.close();
     });
 
     // Only Take control on the page takes from a guest of a write-shared harness (#5035).
