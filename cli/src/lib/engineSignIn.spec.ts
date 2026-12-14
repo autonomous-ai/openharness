@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computerSleeps } from '../testing/computerSleep.js'
-import { claudeSignInPage, claudeSignInPageOf, EngineSignIns, finishFirstRun, loopbackRedirectOf, trustHarnessFolder, type EngineLogin, type SignInEngine } from './engineSignIn.js'
+import { claudeSignInPageOf, EngineSignIns, finishFirstRun, loopbackRedirectOf, signInPage, trustHarnessFolder, type EngineLogin, type SignInEngine } from './engineSignIn.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
@@ -329,7 +329,7 @@ describe('Claude Code signed in from Chat UI', () => {
     now = 5_000
     expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: CODE_PAGE, codeUrl: CODE_PAGE })
     expect(claudeSignInPageOf(`visit: https://claude.com\x1b[0m@evil.example/oauth/authorize\n`)).toBe('https://claude.com')
-    expect(claudeSignInPage('https://claude.com')).toBeNull()
+    expect(signInPage('claude', 'https://claude.com')).toBeNull()
   })
 
   // Claude Code may print its prompt in colour: the page is read from the output with every colour code taken out, the
@@ -351,10 +351,10 @@ describe('Claude Code signed in from Chat UI', () => {
   })
 
   it('an http page, or one that does not parse, is not Claude\'s (#5366)', () => {
-    expect(claudeSignInPage('http://claude.com/cai/oauth/authorize')).toBeNull()
-    expect(claudeSignInPage('http://platform.claude.com/oauth/authorize')).toBeNull()
-    expect(claudeSignInPage('not a page')).toBeNull()
-    expect(claudeSignInPage('')).toBeNull()
+    expect(signInPage('claude', 'http://claude.com/cai/oauth/authorize')).toBeNull()
+    expect(signInPage('claude', 'http://platform.claude.com/oauth/authorize')).toBeNull()
+    expect(signInPage('claude', 'not a page')).toBeNull()
+    expect(signInPage('claude', '')).toBeNull()
   })
 
   // Claude Code 2.1.346 prints claude.com's page for a subscription and platform.claude.com's for a Console account;
@@ -367,7 +367,7 @@ describe('Claude Code signed in from Chat UI', () => {
     'https://claude.ai/oauth/authorize?code=true&state=s',
     'https://console.anthropic.com/oauth/authorize?code=true&state=s',
   ])('Claude\'s own page passes: %s', async (page) => {
-    expect(claudeSignInPage(page)).toBe(page)
+    expect(signInPage('claude', page)).toBe(page)
     const f = fakeLogin(null)
     let now = 0
     const signIns = signInsOf(() => f.login, vi.fn(), () => now)

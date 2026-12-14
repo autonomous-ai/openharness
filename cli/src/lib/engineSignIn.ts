@@ -25,6 +25,7 @@
 import type { ChildProcess } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { stripVTControlCharacters } from 'node:util'
 import { dirname, isAbsolute, join, normalize } from 'node:path'
 import { recordTrustIn, replaceConfigFile } from '../engines/kit/folderTrust.js'
 import { launchContract } from '../engines/launches.js'
@@ -59,22 +60,29 @@ export function claudeSignInPageOf(output: string): string | null {
   return /visit:\s*(https:\/\/[\x21-\x7e]+)/i.exec(output)?.[1] ?? null
 }
 
-/** Anthropic's own sign-in hosts: Claude Code 2.1.346 prints claude.com's page for a subscription and
- *  platform.claude.com's for a Console account; older builds printed claude.ai's and console.anthropic.com's. */
-const CLAUDE_SIGN_IN_HOSTS = new Set(['claude.com', 'claude.ai', 'platform.claude.com', 'console.anthropic.com'])
+/** Each engine's own sign-in hosts. Claude: Anthropic's; Claude Code 2.1.346 prints claude.com's page for a subscription
+ *  and platform.claude.com's for a Console account; older builds printed claude.ai's and console.anthropic.com's. Codex:
+ *  OpenAI's, from Codex's own source at rust-v0.177.4, the release Harness installs: `codex-rs/login/src/server.rs:78`
+ *  `DEFAULT_ISSUER: &str = "https://auth.openai.com"`, whose page is `format!("{issuer}/oauth/authorize")` (:609). That
+ *  issuer is only a default: a Codex set to another one is refused, as no host of another issuer is known here (#5385). */
+const SIGN_IN_HOSTS: Record<SignInEngine, ReadonlySet<string>> = {
+  claude: new Set(['claude.com', 'claude.ai', 'platform.claude.com', 'console.anthropic.com']),
+  codex: new Set(['auth.openai.com']),
+}
 
-/** [page] as the phone is sent it, when it is Claude's own sign-in page, else null. The page is read from the engine's
- *  mixed output, so another program's "visit:" line can be caught there, and the phone opens it: only Claude's own hosts'
- *  sign-in page passes (#5366). The phone parses it again with Dart's reader, so it is sent the page as checked here
- *  (WHATWG's `href`), never the engine's text, and only a page whose host a strict RFC 3986 reading gives too: printable
- *  ASCII, no backslash (`https://claude.com\@evil.example/` is claude.com here and evil.example to Dart), no userinfo,
- *  no port, and its authority as written is its host (`claude%2Ecom` is decoded here). */
-export function claudeSignInPage(page: string): string | null {
+/** [page] as the phone is sent it, when it is [engine]'s own sign-in page, else null. Claude's is read from the engine's
+ *  mixed output, so another program's "visit:" line can be caught there, and Codex's is whatever BROWSER was handed; the
+ *  phone opens either: only the engine's own hosts' sign-in page passes (#5366, #5385). The phone parses it again with
+ *  Dart's reader, so it is sent the page as checked here (WHATWG's `href`), never the engine's text, and only a page whose
+ *  host a strict RFC 3986 reading gives too: printable ASCII, no backslash (`https://claude.com\@evil.example/` is
+ *  claude.com here and evil.example to Dart), no userinfo, no port, and its authority as written is its host
+ *  (`claude%2Ecom` is decoded here). */
+export function signInPage(engine: SignInEngine, page: string): string | null {
   if (!/^[\x21-\x7e]+$/.test(page) || page.includes('\\')) return null
   let url: URL
   try { url = new URL(page) } catch { return null }
   const authority = /^https:\/\/([^/?#]*)/i.exec(page)?.[1]?.toLowerCase()
-  return url.protocol === 'https:' && authority === url.host && CLAUDE_SIGN_IN_HOSTS.has(url.hostname) && !url.username
+  return url.protocol === 'https:' && authority === url.host && SIGN_IN_HOSTS[engine].has(url.hostname) && !url.username
     && !url.password && !url.port && url.pathname.endsWith('/oauth/authorize') ? url.href : null
 }
 
@@ -113,8 +121,9 @@ const NAME: Record<SignInEngine, string> = { claude: 'Claude Code', codex: 'Code
 
 /** The engine sign-in's area: a refused page, and a login that ended unsigned, by its engine. Never the login's own
  *  output, which mixes in other programs' words (#5366). */
-const ENGINE_SIGN_IN_LINES: KnownLines<'pageRefused' | SignInEngine> = {
-  pageRefused: 'That sign-in page isn\'t Claude\'s. Try again.',
+const ENGINE_SIGN_IN_LINES: KnownLines<`${SignInEngine}PageRefused` | SignInEngine> = {
+  claudePageRefused: 'That sign-in page isn\'t Claude\'s. Try again.',
+  codexPageRefused: 'That sign-in page isn\'t Codex\'s. Try again.',
   claude: 'Claude did not take it. Try again.',
   codex: 'Codex did not take it. Try again.',
 }
@@ -255,25 +264,28 @@ export class EngineSignIns {
     if (job.result.state !== 'starting') return
     if (job.login.codePages === false) {
       const local = job.login.page()
-      if (local && loopbackRedirectOf(local)) job.result = { ok: true, state: 'page', url: local, codeUrl: null }
+      if (!local) return
+      // Checked as Claude's is (#5385): the phone opens it, and BROWSER can be handed a page by whatever it was asked of.
+      const url = loopbackRedirectOf(local) ? signInPage('codex', local) : null
+      if (!url) return this.refuse(job)
+      job.result = { ok: true, state: 'page', url, codeUrl: null }
       return
     }
     if (!job.codeUrl) return
     const local = job.login.page()
     if (!local && this.now() - job.codeAt < LOCAL_PAGE_WAIT_MS) return
-    // The phone opens the localhost page first, so it is checked and sent as the printed one is (#5366). Codex's is not:
-    // it is the page the login itself hands BROWSER, with no other program's output mixed in.
-    const url = local && loopbackRedirectOf(local) ? claudeSignInPage(local) : job.codeUrl
+    // The phone opens the localhost page first, so it is checked and sent as the printed one is (#5366).
+    const url = local && loopbackRedirectOf(local) ? signInPage('claude', local) : job.codeUrl
     if (!url) return this.refuse(job)
     job.result = { ok: true, state: 'page', url, codeUrl: job.codeUrl }
   }
 
-  /** Ends [job], whose page is not Claude's, with a fixed line: never the page itself, which is another program's words
-   *  (#5366). */
+  /** Ends [job], whose page is not its engine's, with a fixed line: never the page itself, which is another program's
+   *  words (#5366). The log names the engine alone. */
   private refuse(job: Job): void {
     this.end(job)
-    job.result = { error: 'SIGN_IN_FAILED', detail: lineOf(ENGINE_SIGN_IN_LINES, 'pageRefused') }
-    this.log('[engine-sign-in] claude · page refused')
+    job.result = { error: 'SIGN_IN_FAILED', detail: lineOf(ENGINE_SIGN_IN_LINES, `${job.engine}PageRefused`) }
+    this.log(`[engine-sign-in] ${job.engine} · page refused`)
   }
 
   private begin(id: string, engine: SignInEngine): Job {
@@ -303,9 +315,10 @@ export class EngineSignIns {
     const read = (chunk: Buffer): void => {
       if (job.output.length < MAX_OUTPUT) job.output += chunk.toString('utf8')
       if (job.codeUrl || job.result.error || login.codePages === false) return
-      const printed = claudeSignInPageOf(job.output)
+      // The whole output, not this chunk: a colour code split across two chunks is taken out too (#5385).
+      const printed = claudeSignInPageOf(stripVTControlCharacters(job.output))
       if (!printed) return
-      const page = claudeSignInPage(printed)
+      const page = signInPage('claude', printed)
       if (!page) return this.refuse(job)
       job.codeUrl = page
       job.codeAt = this.now()
