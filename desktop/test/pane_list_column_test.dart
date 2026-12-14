@@ -1,6 +1,7 @@
-// The List layout's column (#5144): a row per pane, its name, its mark and
-// one line `<state> · <how long> · <computer>`; ages moved by one shared
-// minute clock; a tap selects and only the handle drags.
+// The List layout's column (#5144): a row per pane, its engine mark (#5292),
+// its name and one line `<state> · <how long> · <computer>`, the state in the
+// activity colour; ages moved by one shared minute clock; a tap selects and
+// only the handle drags.
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
@@ -17,6 +18,8 @@ import 'package:harness/state/pending_question.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
+import 'package:harness/widgets/desktop_chrome.dart';
+import 'package:harness/widgets/engine_identity.dart';
 import 'package:harness/widgets/harness_activity_mark.dart';
 import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/widgets/pane_list.dart';
@@ -102,7 +105,44 @@ Finder _alert(TerminalPane pane) =>
 Finder _lineOf(TerminalPane pane) =>
     find.byKey(ValueKey('pane-list-line:${pane.id}'));
 String? _line(WidgetTester tester, TerminalPane pane) =>
-    tester.widget<Text>(_lineOf(pane)).data;
+    paneListLineInks(tester, pane).map((run) => run.$1).join();
+
+/// [pane]'s line as it is drawn: each run of its text and the colour it is in.
+List<(String, Color?)> paneListLineInks(
+  WidgetTester tester,
+  TerminalPane pane,
+) {
+  final text = tester.widget<Text>(
+    find.byKey(ValueKey('pane-list-line:${pane.id}')),
+  );
+  final runs = <(String, Color?)>[];
+  void visit(InlineSpan span, TextStyle? inherited) {
+    final style = inherited?.merge(span.style) ?? span.style;
+    if (span is! TextSpan) return;
+    if (span.text case final run? when run.isNotEmpty) {
+      runs.add((run, style?.color));
+    }
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      visit(child, style);
+    }
+  }
+
+  visit(text.textSpan ?? TextSpan(text: text.data), text.style);
+  return runs;
+}
+
+/// The colour [activity] is drawn in, as the pane header's mark has it.
+Color paneListActivityInk(HarnessActivity activity) => activityColor(
+  activity,
+  terminalThemeFor(grid.AppTheme.palette.value, terminalThemeStore.value),
+  color: appearancePrefsStore.value.prompt.color,
+);
+
+/// The engine mark in [row], if it has one.
+EngineMark? _engineMark(WidgetTester tester, Finder row) {
+  final mark = find.descendant(of: row, matching: find.byType(EngineMark));
+  return mark.evaluate().isEmpty ? null : tester.widget<EngineMark>(mark);
+}
 
 /// Drags from [from] by [dy] in small steps, a frame each, as a hand does.
 Future<void> _dragBy(WidgetTester tester, Offset from, double dy) async {
@@ -309,53 +349,197 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a row reads its name, its mark, and state · age · computer', (
-    tester,
-  ) async {
-    final now = DateTime(2026, 12, 11, 10);
-    final (app, p) = _listApp(
-      3,
-      lastActive: {'a2': now.subtract(const Duration(hours: 3))},
-    );
-    final machine = app.stateOf('m')!;
-    machine.processingAgentIds.add('a0');
-    machine.blockedAgents['a1'] = _question(
-      'a1',
-      now.subtract(const Duration(minutes: 2)),
-    );
-    await _mount(tester, app, clock: MinuteClock(now: () => now));
+  testWidgets(
+    'a row reads its engine mark, its name, and state · age · computer',
+    (tester) async {
+      final now = DateTime(2026, 12, 11, 10);
+      final (app, p) = _listApp(
+        3,
+        lastActive: {'a2': now.subtract(const Duration(hours: 3))},
+      );
+      final machine = app.stateOf('m')!;
+      machine.processingAgentIds.add('a0');
+      machine.blockedAgents['a1'] = _question(
+        'a1',
+        now.subtract(const Duration(minutes: 2)),
+      );
+      await _mount(tester, app, clock: MinuteClock(now: () => now));
 
-    expect(find.byKey(const ValueKey('pane-list')), findsOneWidget);
-    for (final (i, pane) in p.indexed) {
+      expect(find.byKey(const ValueKey('pane-list')), findsOneWidget);
+      for (final (i, pane) in p.indexed) {
+        expect(
+          find.descendant(of: _row(pane), matching: find.text('Session a$i')),
+          findsOneWidget,
+        );
+        // The engine's mark, 16 points, where the ring was: no ring.
+        final mark = _engineMark(tester, _row(pane));
+        expect(mark?.engine, 'codex', reason: 'row $i');
+        expect(mark?.size, 16, reason: 'row $i');
+        expect(
+          find.descendant(of: _row(pane), matching: find.byType(ActivityMark)),
+          findsNothing,
+          reason: 'row $i has no ring',
+        );
+      }
+      expect(_line(tester, p[0]), 'Working · Studio');
+      expect(_line(tester, p[1]), 'Needs your input · 2m · Studio');
+      expect(_line(tester, p[2]), 'Idle · 3h · Studio');
+
+      // The state word in the activity colour, the rest in metadata ink:
+      // idle shown too.
+      final ink = DesktopChrome.metadata().color;
+      expect(paneListLineInks(tester, p[0]), [
+        ('Working', paneListActivityInk(HarnessActivity.working)),
+        (' · Studio', ink),
+      ]);
+      expect(paneListLineInks(tester, p[1]), [
+        ('Needs your input', paneListActivityInk(HarnessActivity.needsInput)),
+        (' · 2m · Studio', ink),
+      ]);
+      expect(paneListLineInks(tester, p[2]), [
+        ('Idle', paneListActivityInk(HarnessActivity.idle)),
+        (' · 3h · Studio', ink),
+      ]);
+
+      // The alert is an icon in the needs-input colour, never an emoji.
+      final alert = tester.widget<Icon>(_alert(p[1]));
+      expect(alert.icon, AppIcons.circleAlert);
+      expect(alert.color, paneListActivityInk(HarnessActivity.needsInput));
       expect(
-        find.descendant(of: _row(pane), matching: find.text('Session a$i')),
+        find.descendant(of: _row(p[1]), matching: _alert(p[1])),
         findsOneWidget,
       );
-    }
-    expect(_line(tester, p[0]), 'Working · Studio');
-    expect(_line(tester, p[1]), 'Needs your input · 2m · Studio');
-    expect(_line(tester, p[2]), 'Idle · 3h · Studio');
+      expect(_alert(p[0]), findsNothing, reason: 'only where it is needed');
+      expect(_alert(p[2]), findsNothing, reason: 'only where it is needed');
+      expect(find.text('❗'), findsNothing);
+    },
+  );
 
-    ActivityMark mark(TerminalPane pane) => tester.widget<ActivityMark>(
-      find.descendant(of: _row(pane), matching: find.byType(ActivityMark)),
-    );
-    expect(mark(p[0]).activity, HarnessActivity.working);
-    expect(mark(p[1]).activity, HarnessActivity.needsInput);
-    expect(mark(p[2]).activity, HarnessActivity.idle);
-    expect(mark(p[2]).showIdle, isTrue, reason: 'a row shows idle too');
+  testWidgets(
+    'a row draws its pane header\'s identity in the ring\'s cell, and names '
+    'keep their place',
+    (tester) async {
+      final now = DateTime(2026, 12, 11, 10);
+      final (app, p) = _listApp(4);
+      final machine = app.stateOf('m')!;
+      machine.agents = [
+        for (final agent in machine.agents)
+          switch (agent.id) {
+            'a0' => Agent(
+              id: 'a0',
+              name: 'Agent 0',
+              engine: 'claude',
+              terminalAvailable: true,
+            ),
+            // A harness is drawn as itself, never as its coding agent.
+            'a2' => Agent(
+              id: 'a2',
+              name: 'Agent 2',
+              engine: 'claude',
+              dsh: 'autonomous/kicad',
+              dshName: 'KiCad',
+              terminalAvailable: true,
+            ),
+            'a3' => Agent(
+              id: 'a3',
+              name: 'Agent 3',
+              engine: 'terminal',
+              terminalAvailable: true,
+              lastActivityAt: now.subtract(const Duration(days: 3)),
+            ),
+            _ => agent,
+          },
+      ];
+      // An agent this machine does not list: its live session's engine.
+      final unlisted = app.adoptSessionForTest(terminal('gone', []));
+      // Nothing known: no agent listed and no session.
+      final unknown = TerminalPane(id: 900, machineId: 'm', agentId: 'zz');
+      final viewer = TerminalPane(
+        id: 9001,
+        machineId: 'm',
+        kind: PaneKind.finder,
+        finderRoot: '/work/repo',
+        ownerAgentId: 'a9',
+      );
+      app.activeSwarm.panes.addAll([unknown, viewer]);
+      app.setPreset(app.panes.length, PanePreset.list);
+      await _mount(tester, app, clock: MinuteClock(now: () => now));
 
-    // The alert is an icon in the needs-input colour, never an emoji.
-    final alert = tester.widget<Icon>(_alert(p[1]));
-    expect(alert.icon, AppIcons.circleAlert);
-    expect(alert.color, mark(p[1]).color);
-    expect(
-      find.descendant(of: _row(p[1]), matching: _alert(p[1])),
-      findsOneWidget,
-    );
-    expect(_alert(p[0]), findsNothing, reason: 'only where it is needed');
-    expect(_alert(p[2]), findsNothing, reason: 'only where it is needed');
-    expect(find.text('❗'), findsNothing);
-  });
+      expect(_engineMark(tester, _row(p[0]))?.engine, 'claude');
+      expect(
+        find.descendant(
+          of: _row(p[0]),
+          matching: find.byKey(const ValueKey('engine-icon-claude')),
+        ),
+        findsOneWidget,
+      );
+      expect(_engineMark(tester, _row(p[1]))?.engine, 'codex');
+      expect(_engineMark(tester, _row(p[2]))?.engine, 'autonomous/kicad');
+      expect(_engineMark(tester, _row(p[2]))?.displayName, 'KiCad');
+      expect(_engineMark(tester, _row(p[3]))?.engine, 'terminal');
+      expect(
+        find.descendant(
+          of: _row(p[3]),
+          matching: find.byKey(const ValueKey('engine-icon-terminal')),
+        ),
+        findsOneWidget,
+      );
+      // A shell has no state: its whole line is metadata ink.
+      expect(paneListLineInks(tester, p[3]), [
+        ('3d · Studio', DesktopChrome.metadata().color),
+      ]);
+      expect(_engineMark(tester, _row(unlisted))?.engine, 'codex');
+      expect(_engineMark(tester, _row(unknown)), isNull);
+      expect(_engineMark(tester, _row(viewer)), isNull);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('pane-list')),
+          matching: find.byType(ActivityMark),
+        ),
+        findsNothing,
+      );
+
+      // Every name starts at one x, mark or empty cell, and every mark is
+      // centred on one x before it.
+      final names = {
+        p[0]: 'Session a0',
+        p[1]: 'Session a1',
+        p[2]: 'Session a2',
+        p[3]: 'Session a3',
+        unlisted: 'Session gone',
+        unknown: 'zz',
+        viewer: 'repo',
+      };
+      final nameX = {
+        for (final MapEntry(key: pane, value: name) in names.entries)
+          tester
+              .getTopLeft(
+                find.descendant(of: _row(pane), matching: find.text(name)),
+              )
+              .dx,
+      };
+      expect(nameX, hasLength(1), reason: 'names line up: $nameX');
+      final markX = {
+        for (final pane in [p[0], p[1], p[2], p[3], unlisted])
+          tester
+              .getCenter(
+                find.descendant(
+                  of: _row(pane),
+                  matching: find.byType(EngineMark),
+                ),
+              )
+              .dx,
+      };
+      expect(markX, hasLength(1), reason: 'marks line up: $markX');
+      expect(markX.single, lessThan(nameX.single));
+      expect(
+        markX.single,
+        greaterThan(tester.getCenter(_handle(p[0])).dx),
+        reason: 'after the handle',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('a screen reader hears each row once: its name and its line', (
     tester,
@@ -410,7 +594,8 @@ void main() {
   });
 
   testWidgets(
-    'a mark takes its colour from the terminal theme and the colour setting',
+    'a state word takes its colour from the terminal theme and the colour '
+    'setting',
     (tester) async {
       final appearance = appearancePrefsStore.value;
       final scheme = terminalThemeStore.value;
@@ -426,19 +611,9 @@ void main() {
       app.stateOf('m')!.processingAgentIds.add('a0');
       await _mount(tester, app, clock: MinuteClock(now: DateTime.now));
 
-      Color shown() => tester
-          .widget<ActivityMark>(
-            find.descendant(
-              of: _row(p[0]),
-              matching: find.byType(ActivityMark),
-            ),
-          )
-          .color;
-      Color expected() => activityColor(
-        HarnessActivity.working,
-        terminalThemeFor(grid.AppTheme.palette.value, terminalThemeStore.value),
-        color: appearancePrefsStore.value.prompt.color,
-      );
+      (String, Color?) shown() => paneListLineInks(tester, p[0]).first;
+      (String, Color?) expected() =>
+          ('Working', paneListActivityInk(HarnessActivity.working));
       expect(shown(), expected());
 
       terminalThemeStore.value = TerminalThemeChoice.tango;
@@ -473,6 +648,7 @@ void main() {
         findsOneWidget,
       );
       expect(_lineOf(viewer), findsNothing);
+      expect(_engineMark(tester, _row(viewer)), isNull);
       expect(
         find.descendant(of: _row(viewer), matching: find.byType(ActivityMark)),
         findsNothing,

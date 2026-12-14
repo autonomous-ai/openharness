@@ -2,20 +2,27 @@
 // platform's own keys and a mouse: open the palette, choose List, click and
 // step through the rows both ways, move one by key and one by its handle,
 // see a question arrive without the list moving, and go back to a grid in
-// the same order.
+// the same order. And what a row shows (#5292): each pane's engine mark where
+// the ring was, and its state word in the activity colour as the state moves.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/models.dart';
+import 'package:harness/shared/theme/appearance_prefs_store.dart';
 import 'package:harness/shortcuts/app_shortcuts.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/harness_activity.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/terminal/terminal_theme_store.dart';
+import 'package:harness/widgets/desktop_chrome.dart';
+import 'package:harness/widgets/engine_identity.dart';
 import 'package:harness/widgets/harness_activity_mark.dart';
 import 'package:harness/widgets/terminal_composer.dart';
 
+import 'pane_list_column_test.dart' show paneListActivityInk, paneListLineInks;
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
 
@@ -249,17 +256,10 @@ void main() {
         },
       });
       await tester.pump();
-      expect(
-        tester
-            .widget<ActivityMark>(
-              find.descendant(
-                of: _row(asked),
-                matching: find.byType(ActivityMark),
-              ),
-            )
-            .activity,
-        HarnessActivity.needsInput,
-      );
+      expect(paneListLineInks(tester, asked).first, (
+        'Needs your input',
+        paneListActivityInk(HarnessActivity.needsInput),
+      ));
       expect(
         find.byKey(ValueKey('pane-list-alert:${asked.id}')),
         findsOneWidget,
@@ -291,6 +291,147 @@ void main() {
           return dy != 0 ? dy : ra.dx.compareTo(rb.dx);
         });
       expect(reading, order, reason: 'the grid reads the list\'s order');
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+      TargetPlatform.windows,
+    }),
+  );
+
+  testWidgets(
+    'List rows show each pane\'s engine mark, and the state word follows the '
+    'state in its colour',
+    (tester) async {
+      final appearance = appearancePrefsStore.value;
+      final scheme = terminalThemeStore.value;
+      addTearDown(() {
+        appearancePrefsStore.value = appearance;
+        terminalThemeStore.value = scheme;
+      });
+      // The colour setting on, so every state has its own colour.
+      appearancePrefsStore.value = appearance.copyWith(
+        prompt: appearance.prompt.copyWith(color: true),
+      );
+      terminalThemeStore.value = TerminalThemeChoice.fallback;
+
+      final app = createApp(connected: true);
+      final machine = app.stateOf('m')!;
+      machine.agents = [
+        for (final agent in machine.agents)
+          agent.id == 'a0'
+              ? const Agent(
+                  id: 'a0',
+                  name: 'Agent 0',
+                  engine: 'claude',
+                  terminalAvailable: true,
+                )
+              : agent,
+      ];
+      final claude = app.adoptSessionForTest(terminal('a0', []));
+      final codex = app.adoptSessionForTest(terminal('a1', []));
+      // A pane nothing is known of: its row keeps the empty cell.
+      final unknown = TerminalPane(id: 900, machineId: 'm', agentId: 'zz');
+      app.activeSwarm.panes.add(unknown);
+      await mount(tester, app);
+
+      // The Layout key, then List, as a person chooses it.
+      await _press(
+        tester,
+        _bound(ShortcutAction.showLayout, LogicalKeyboardKey.keyL),
+      );
+      await tester.pumpAndSettle();
+      final cards = PanePreset.paletteFor(3);
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ValueKey('layout-choice-${cards.length}')),
+          matching: find.text('List'),
+        ),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(_column, findsOneWidget);
+
+      // Each row its engine's mark, and no ring anywhere in the column.
+      Finder markIn(TerminalPane pane, String engine) => find.descendant(
+        of: _row(pane),
+        matching: find.byKey(ValueKey('engine-icon-$engine')),
+      );
+      expect(markIn(claude, 'claude'), findsOneWidget);
+      expect(markIn(codex, 'codex'), findsOneWidget);
+      expect(
+        find.descendant(of: _row(unknown), matching: find.byType(EngineMark)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: _column, matching: find.byType(ActivityMark)),
+        findsNothing,
+      );
+
+      // The names start at one x, mark or no mark.
+      double nameX(TerminalPane pane, String name) => tester
+          .getTopLeft(
+            find.descendant(of: _row(pane), matching: find.text(name)),
+          )
+          .dx;
+      expect(nameX(claude, 'Session a0'), nameX(unknown, 'zz'));
+      expect(nameX(codex, 'Session a1'), nameX(unknown, 'zz'));
+
+      // Idle, then working, then unavailable: the state word in its colour,
+      // the rest in metadata ink.
+      final ink = DesktopChrome.metadata().color;
+      expect(
+        paneListActivityInk(HarnessActivity.working),
+        isNot(paneListActivityInk(HarnessActivity.idle)),
+      );
+      expect(paneListLineInks(tester, codex), [
+        ('Idle', paneListActivityInk(HarnessActivity.idle)),
+        (' · Test host', ink),
+      ]);
+
+      await tester.tap(
+        find.descendant(of: _row(codex), matching: find.text('Session a1')),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await app.handleMachineEventForTest('m', {
+        'type': 'turn_started',
+        'payload': {'agentId': 'a1'},
+      });
+      await tester.pump();
+      final working = paneListLineInks(tester, codex);
+      expect(working.first, (
+        'Working',
+        paneListActivityInk(HarnessActivity.working),
+      ));
+      expect(working.skip(1).map((run) => run.$2), everyElement(ink));
+
+      await app.handleMachineEventForTest('m', {
+        'type': 'agent_activity',
+        'payload': {
+          'agentId': 'a1',
+          'activity': {
+            'state': 'unknown',
+            'epoch': 'daemon',
+            'revision': 1,
+            'validForMs': 0,
+          },
+        },
+      });
+      await tester.pump();
+      expect(paneListLineInks(tester, codex).first, (
+        'Status unavailable',
+        paneListActivityInk(HarnessActivity.unknown),
+      ));
+      // The Claude row did not move with it.
+      expect(paneListLineInks(tester, claude).first, (
+        'Idle',
+        paneListActivityInk(HarnessActivity.idle),
+      ));
 
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
