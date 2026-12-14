@@ -2922,6 +2922,19 @@ describe('another program\'s words (#5366)', () => {
     expect(await revoked(401, 'NOT_SIGNED_IN')).toEqual({ code: 'NOT_SIGNED_IN', message: 'Not signed in. Sign in again with harness login.' })
   })
 
+  // INVALID_TAB names a tab of the desk only on the roster PUT; the member, delete, move and invite routes name a shared
+  // tab with it, as the backend's own words do.
+  it('INVALID_TAB says a desk tab on the roster put, a shared tab elsewhere (#5366)', async () => {
+    const w = world()
+    expect(await told(new SharedTabs(refusing(w.alice.deps, '/roster', 400, 'INVALID_TAB')).share('tab-1', 'app')))
+      .toEqual({ code: 'INVALID_TAB', message: 'Choose a tab on your desk.' })
+    const id = await share(w)
+    expect(await told(new SharedTabs(refusing(w.alice.deps, '/members/u-bob', 400, 'INVALID_TAB')).removeMember(id, 'u-bob')))
+      .toEqual({ code: 'INVALID_TAB', message: 'Choose a shared tab.' })
+    expect(await told(new SharedTabs(refusing(w.alice.deps, `/shares/${id}`, 400, 'INVALID_TAB')).stop(id)))
+      .toEqual({ code: 'INVALID_TAB', message: 'Choose a shared tab.' })
+  })
+
   it('a roster refusal from another machine is noticed by a code alone (#5366)', async () => {
     const w = world()
     w.alice.panes.set('tab-1', Array.from({ length: ROSTER_LIMITS.harnesses - 1 }, (_, i) => ({ machineId: w.alice.id, agentId: `a${i}`, name: `a${i}`, engine: 'codex' })))
