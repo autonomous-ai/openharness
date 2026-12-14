@@ -207,16 +207,18 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
                    "desktop-release-candidate.py", "check-desktop-publication-gcs.py")
         workflows = {name: jobs((ROOT / ".github/workflows" / name).read_text())
                      for name in ("release-desktop.yml", "desktop-internal-build.yml")}
-        found = 0
+        found = set()
         for workflow, listed in workflows.items():
             for name, job in listed.items():
                 if "\n    steps:\n" not in job or not any(script in "".join(steps(job)) for script in reaches):
                     continue
-                found += 1
+                found.add(f"{workflow}:{name}")
                 with self.subTest(workflow=workflow, job=name):
-                    paths = checkout(job)
-                    self.assertTrue("scripts/gcs_put_once.py" in paths or "scripts/" in paths, sorted(paths))
-        self.assertGreaterEqual(found, 6)
+                    self.assertIn("scripts/gcs_put_once.py", checkout(job))
+        # The walk itself is checked: a renamed script would otherwise leave nothing to look at.
+        self.assertEqual(found, {f"release-desktop.yml:{name}" for name in (
+            "preflight", "build-macos", "upload-linux", "upload-windows", "cleanup", "candidate", "expire-candidates",
+            "publication-test")} | {"desktop-internal-build.yml:build-macos"})
 
 
 class ModulesTests(unittest.TestCase):

@@ -275,16 +275,37 @@ class MacOSUploadTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("nothing was uploaded", result.stderr)
         self.assertEqual(self.upload(options=["--no-upload"]).returncode, 0)
-        (self.output / "Harness-macos-1.2.3.zip").write_text("swapped after packaging")
+        for name in ("Harness-macos-1.2.3.zip", "Harness-macos-1.2.3.dmg"):
+            with self.subTest(name=name):
+                packaged = (self.output / name).read_bytes()
+                (self.output / name).write_text("swapped after packaging")
+                result = self.upload(options=["--upload-packaged"])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{name} changed since it was packaged", result.stderr)
+                self.assertFalse((self.root / "uploads").exists())
+                (self.output / name).write_bytes(packaged)
+
+    def test_upload_packaged_refuses_a_package_notarized_otherwise(self):
+        self.assertEqual(self.upload(notarize=False, options=["--no-upload"]).returncode, 0)
         result = self.upload(options=["--upload-packaged"])
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("changed since it was packaged", result.stderr)
+        self.assertIn("was packaged without notarization", result.stderr)
+        self.assertFalse((self.root / "uploads").exists())
+
+    def test_a_packaging_run_that_fails_early_leaves_no_earlier_package_to_upload(self):
+        self.assertEqual(self.upload(options=["--no-upload"]).returncode, 0)
+        # The bundle is gone: packaging stops before it reaches the files the earlier run left.
+        failed = self.upload(options=["--no-upload"], APP_BUNDLE=str(self.root / "missing.app"))
+        self.assertNotEqual(failed.returncode, 0)
+        result = self.upload(options=["--upload-packaged"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("was not packaged", result.stderr)
         self.assertFalse((self.root / "uploads").exists())
 
     def test_upload_modes_refuse_each_other_and_a_build(self):
-        for options in (["--no-upload", "--upload-packaged"],):
-            result = self.upload(options=options)
-            self.assertNotEqual(result.returncode, 0)
+        result = self.upload(options=["--no-upload", "--upload-packaged"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--no-upload and --upload-packaged contradict each other", result.stderr)
         result = subprocess.run(["bash", str(UPLOADER), "1.2.3", "--upload-packaged"], env=self.env,
                                 text=True, capture_output=True, timeout=12)
         self.assertNotEqual(result.returncode, 0)
