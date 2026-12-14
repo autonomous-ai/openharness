@@ -415,21 +415,30 @@ void main() {
       });
       // Known once: a later read that fails with nothing waiting arms nothing.
       fakeAsync((async) {
-        // The choice changed elsewhere: the queue is dropped and the settings
-        // are unknown again.
+        // The choice changed elsewhere: the queue is dropped, and the read
+        // right after answers with no usable choice, so the settings stay
+        // unknown.
+        final answer = Completer<void>();
         final backend = _Backend()
-          ..answers.add({'accepted': false, 'reason': 'CHOICE_CHANGED'});
+          ..answers.add({'accepted': false, 'reason': 'CHOICE_CHANGED'})
+          ..gate = answer.future;
         final usage = _signIn(backend);
         async.flushMicrotasks();
         usage.health(ProductHealthMeasure.rssUnder256m);
         async.elapse(_batchDelay);
         expect(backend.asked, (2, 1));
+        backend
+          ..choice = {'enabled': true}
+          ..gate = null;
+        answer.complete();
+        async.flushMicrotasks();
+        expect(backend.asked, (3, 1));
         backend.settingsFail = true;
         unawaited(usage.flush());
         async.flushMicrotasks();
-        expect(backend.asked, (3, 1));
+        expect(backend.asked, (4, 1));
         async.elapse(const Duration(hours: 3));
-        expect(backend.asked, (3, 1));
+        expect(backend.asked, (4, 1));
         usage.dispose();
       });
     },

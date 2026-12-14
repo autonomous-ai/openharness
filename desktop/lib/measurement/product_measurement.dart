@@ -1202,9 +1202,13 @@ class ProductMeasurement extends ChangeNotifier {
             health(ProductHealthMeasure.reportRejected);
           }
           if (result['reason'] == 'CHOICE_CHANGED') {
+            // Unknown again: read them right after this batch, with the
+            // backoff of a sign-in's read if that fails ([_schedule]).
             _enabled = null;
+            _settingsAnswered = false;
             _clear('ui');
             _clear('setup');
+            if (automatic) unawaited(_flushing?.whenComplete(flush));
           }
           if (result['accepted'] != true) break;
         } catch (error) {
