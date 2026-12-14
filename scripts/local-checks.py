@@ -481,11 +481,10 @@ def body_receipts(head, required, body, page):
             raise ValueError(f"{missing(dict.fromkeys(required, 'not shown'))} {NOT_SHOWN}: {TOP_LEVEL[shown[0][2]]}.")
     elif len(blocks) == 1 or (shown and not blocks):
         raise ValueError(f"{missing(dict.fromkeys(required, 'not shown'))} {NOT_SHOWN}.")
-    if len(blocks) != 1:
-        return validate_receipts(head, required, None)
-    receipts = as_printed(blocks[0])
-    if receipts is None:  # a receipt fence, but not JSON as --run prints it
-        raise missing(dict.fromkeys(sorted(set(required)), "malformed"))
+    # No fence is a missing receipt (None); a fence that is not JSON as --run prints it, a malformed one ({}).
+    receipts = as_printed(blocks[0]) if len(blocks) == 1 else None
+    if len(blocks) == 1 and receipts is None:
+        receipts = {}
     return validate_receipts(head, required, receipts)
 
 
