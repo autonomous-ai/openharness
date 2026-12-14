@@ -255,7 +255,11 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
     try {
       const screen = screenSize(browsers.settings(agentId).screen)
       return { browser: screen ? { ...shown, screen } : shown }
-    } catch { return { browser: shown } }
+    } catch (error) {
+      // Only the state file's own failure, which `state_unreadable` says: anything else is a bug, for the logs.
+      if (!(error instanceof PodmanError)) throw error
+      return { browser: shown }
+    }
   }
   /**
    * The viewers' streams of this machine's browsers (agentBrowser/streams.ts). Each is this service's own exec into a
