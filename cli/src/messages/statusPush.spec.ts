@@ -88,6 +88,23 @@ describe('StatusPush', () => {
     expect(send).toHaveBeenCalledTimes(2)
   })
 
+  it('sends a machine its next push only once the one under way ended, never another machine\'s behind it', async () => {
+    let answer!: (r: PushResult) => void
+    send.mockImplementationOnce(() => new Promise<PushResult>((done) => { answer = done }))
+    push.changed('mA', { ...status('m1', 'queued'), reason: 'first' })
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send).toHaveBeenCalledTimes(1)
+    // The first push stalls: what changed since waits for it, so it can never land before it.
+    push.changed('mA', { ...status('m1', 'queued'), reason: 'second' })
+    push.changed('mB', status('m2'))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS * 5)
+    expect(send.mock.calls.map(([machineId]) => machineId)).toEqual(['mA', 'mB'])
+    answer('failed')
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send.mock.calls.map(([machineId, statuses]) => [machineId, statuses.map((s) => s.reason)]))
+      .toEqual([['mA', ['first']], ['mB', [undefined]], ['mA', ['second']]])
+  })
+
   it('stop() sends nothing after', async () => {
     push.changed('mA', status('m1'))
     push.stop()
