@@ -6,9 +6,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resetDiscoveryForTests } from '../codexProfileDiscovery.js'
-import { resetProfileCache, sync } from './agents.js'
+import { resetProfileCache, sync, syncProfileHome } from './agents.js'
 import { MCP_SHIM_SOURCE } from './mcpShimSource.js'
-import { Store, writePrivate } from './store.js'
+import { locked, Store, writePrivate } from './store.js'
 
 // Pass-through, recording each path written to by name and each rename's target.
 const disk = vi.hoisted(() => ({ events: [] as string[] }))
@@ -36,6 +36,25 @@ vi.mock('../codexProfiles.js', async original => {
   }
 })
 
+// Pass-through, each discovery read held while [hold] is set: a stalled disk, without one in the test.
+const fsGate = vi.hoisted(() => ({ hold: null as Promise<void> | null }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  const gated = <A extends unknown[], R>(call: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
+    if (fsGate.hold) await fsGate.hold
+    return call(...args)
+  }
+  const fs = { ...actual, readdir: gated(actual.readdir), stat: gated(actual.stat), realpath: gated(actual.realpath),
+    access: gated(actual.access), open: gated(actual.open) }
+  return { ...fs, default: fs }
+})
+
+// Pass-through, so a test reads the lock wait each projection asked for.
+vi.mock('./store.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./store.js')>()
+  return { ...actual, locked: vi.fn(actual.locked) }
+})
+
 let home: string
 let env: NodeJS.ProcessEnv
 let vault: Store
@@ -57,7 +76,14 @@ beforeEach(() => {
   resetProfileCache()
   resetDiscoveryForTests()
 })
-afterEach(() => { rmSync(home, { recursive: true, force: true }) })
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  fsGate.hold = null
+  // A held read leaves its scan stuck: the next case must start its own.
+  resetDiscoveryForTests()
+  rmSync(home, { recursive: true, force: true })
+})
 
 describe('the MCP shim', () => {
   it('the save goes through a temporary file renamed onto the target', async () => {
@@ -138,5 +164,69 @@ describe('the Codex profile listing', () => {
     expect(listing.calls).toBe(0)
     file.mockRestore()
     expect(vault.file('projections.json')).toMatchObject(record)
+  })
+})
+
+// A listing cut off at discovery's 3 s bound is unknown, not empty: it takes nothing away, and a launch's listing and
+// lock wait together end inside the 5 s the core waits for it (#5388).
+describe('connections on a cut-off Codex listing', () => {
+  const NOT_LISTED = '[connections] profile home not listed in time; launched with what its config holds'
+  let profile: string
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    profile = join(home, 'codex-work')
+    mkdirSync(profile)
+    writeFileSync(join(profile, 'config.toml'), '')
+  })
+
+  it('an incomplete listing releases nothing: a recorded Codex home missing from it keeps its entries and its record', async () => {
+    const folder = join(home, 'once-a-profile'), config = join(folder, 'config.toml')
+    const text = 'model = "x"\n\n[mcp_servers.linear]\ncommand = "node"\n'
+    mkdirSync(folder)
+    writeFileSync(config, text)
+    writePrivate(join(vault.root, 'projections.json'), { [`codex:${folder}`]: ['linear'] })
+    fsGate.hold = new Promise(() => {})
+    const synced = sync(vault, env, undefined, 'darwin')
+    await vi.advanceTimersByTimeAsync(3_000)
+    await synced
+    expect(readFileSync(config, 'utf8')).toBe(text)
+    expect(vault.file('projections.json')).toMatchObject({ [`codex:${folder}`]: ['linear'] })
+  })
+
+  it('a launch on a Codex home a cut-off listing does not hold writes nothing and says so in one line', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    fsGate.hold = new Promise(() => {})
+    const launched = syncProfileHome(vault, 'codex', profile, env)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(await launched).toEqual([])
+    expect(readFileSync(join(profile, 'config.toml'), 'utf8')).toBe('')
+    expect(Object.keys(vault.file('projections.json'))).toEqual([])
+    expect(warn).toHaveBeenCalledWith(NOT_LISTED)
+    expect(warn.mock.calls.filter(([line]) => String(line).startsWith('[connections]'))).toEqual([[NOT_LISTED]])
+  })
+
+  it('a launch waits for the lock what is left of 4.5 s after its listing, at most 3 s', async () => {
+    let release!: () => void
+    fsGate.hold = new Promise(resolve => { release = resolve })
+    const launched = syncProfileHome(vault, 'codex', profile, env)
+    await vi.advanceTimersByTimeAsync(2_000)
+    release()
+    expect(await launched).toEqual(['linear'])
+    expect(vi.mocked(locked).mock.calls.at(-1)![2]).toBe(2_500)
+    await syncProfileHome(vault, 'claude', join(home, '.claude-work'), env)
+    expect(vi.mocked(locked).mock.calls.at(-1)![2]).toBe(3_000)
+  })
+
+  it('keeps only a complete listing for 30 s', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    fsGate.hold = new Promise(() => {})
+    const launched = syncProfileHome(vault, 'codex', profile, env)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(await launched).toEqual([])
+    // The stuck read is gone: the next launch may list afresh.
+    resetDiscoveryForTests()
+    fsGate.hold = null
+    expect(await syncProfileHome(vault, 'codex', profile, env)).toEqual(['linear'])
   })
 })
