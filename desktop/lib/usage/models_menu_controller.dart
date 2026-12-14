@@ -163,6 +163,7 @@ class ModelsMenuController extends ChangeNotifier {
         ..timer = null
         ..due = null
         ..queued = null
+        ..settleAt = null
         ..failures = 0
         ..gone += 1;
     }
@@ -222,6 +223,11 @@ class ModelsMenuController extends ChangeNotifier {
       ..timer = null
       ..due = null
       ..lastStart = started;
+    // A read at or after the settle time is the settle read; one before it may be served Codex's
+    // cache too, and re-arms the settle when it lands.
+    if (pace.settleAt case final settle? when !started.isBefore(settle)) {
+      pace.settleAt = null;
+    }
     final account = _account, gone = pace.gone;
     final reading = pace.reading = () async {
       MachineUsageRead read;
@@ -245,8 +251,14 @@ class ModelsMenuController extends ChangeNotifier {
             previous != null &&
             started.difference(previous) < codexCached) {
           final cacheGone = previous.add(codexCached);
+          final settle = pace.settleAt;
+          pace.settleAt = settle != null && settle.isAfter(cacheGone)
+              ? settle
+              : cacheGone;
+        }
+        if (pace.settleAt case final settle?) {
           final opens = started.add(machineCap);
-          _arm(id, pace, cacheGone.isAfter(opens) ? cacheGone : opens, _plain);
+          _arm(id, pace, settle.isAfter(opens) ? settle : opens, _plain);
         }
       }
       if (pace.queued case final queued?) {
@@ -419,6 +431,10 @@ class _MachinePace {
 
   /// What was asked while a read was under way, asked again when it lands; null for nothing.
   _Ask? queued;
+
+  /// When Codex's cached answer has gone, for a settle read owed: a read that starts before it is
+  /// served that cache too, so the settle read waits on past it.
+  DateTime? settleAt;
 
   /// Failed reads in a row.
   int failures = 0;
