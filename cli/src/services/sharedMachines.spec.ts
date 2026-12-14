@@ -164,22 +164,23 @@ describe('shared machines', () => {
       expect(await start(port)({ action: 'get' }, owner)).toMatchObject({ sameDomain: false, domain: null })
     })
 
-    // A refusal's words are the backend's (`failed.message`), and the core's answer puts a thrown error's message in
-    // the code slot (lib/sharedMachinesPort.ts): neither is shown, saved or logged; the code picks a fixed line.
+    // The port answers the backend's code, or UNAVAILABLE, never its words (lib/sharedMachinesPort.ts); the code picks
+    // a fixed line, and is shown, saved or logged only when it has a code's shape.
     describe.each(['get', 'set', 'add', 'remove'] as const)('a refusal to %s shows a fixed line by its code, never the backend\'s words (#5366)', (action) => {
       const request = { get: { action }, set: { action, emails: ['ann@gmail.com'], sameDomain: false },
         add: { action, machineId: M }, remove: { action, machineId: M } }[action]
       const method = { get: 'policy', set: 'publish', add: 'add', remove: 'remove' }[action]
       it.each([
-        [{ status: 400, code: 'PUBLIC_DOMAIN', message: OUTSIDE }, { error: 'PUBLIC_DOMAIN', message: 'Sharing with a public email domain isn\'t offered.' }, 'refused: 400 PUBLIC_DOMAIN'],
-        [{ status: 404, code: 'NOT_SHARED', message: OUTSIDE }, { error: 'NOT_SHARED', message: 'This machine is not shared with you.' }, 'refused: 404 NOT_SHARED'],
-        [{ status: 404, code: 'NOT_FOUND', message: OUTSIDE }, { error: 'NOT_FOUND', message: 'Machine not found.' }, 'refused: 404 NOT_FOUND'],
-        [{ status: 502, code: 'BACKEND_UNREACHABLE', message: OUTSIDE }, { error: 'BACKEND_UNREACHABLE', message: UNREACHABLE }, 'refused: 502 BACKEND_UNREACHABLE'],
-        [{ status: 409, code: 'SOMETHING_NEW', message: OUTSIDE }, { error: 'SOMETHING_NEW', message: 'Harness refused it (409). Try again in a moment.' }, 'refused: 409 SOMETHING_NEW'],
-        [{ status: 504, code: 'BACKEND_TIMEOUT', message: OUTSIDE }, { error: 'BACKEND_TIMEOUT', message: UNREACHABLE }, 'refused: 504 BACKEND_TIMEOUT'],
-        // A thrown error: the port answers 502 with its words in the code slot, which read as could not be reached.
-        [{ status: 502, code: OUTSIDE, message: OUTSIDE }, { error: 'UNAVAILABLE', message: UNREACHABLE }, 'refused: 502 text(2000)'],
-        [{ status: 409, code: OUTSIDE, message: OUTSIDE }, { error: 'REFUSED', message: 'Harness refused it (409). Try again in a moment.' }, 'refused: 409 text(2000)'],
+        [{ status: 400, code: 'PUBLIC_DOMAIN' }, { error: 'PUBLIC_DOMAIN', message: 'Sharing with a public email domain isn\'t offered.' }, 'refused: 400 PUBLIC_DOMAIN'],
+        [{ status: 404, code: 'NOT_SHARED' }, { error: 'NOT_SHARED', message: 'This machine is not shared with you.' }, 'refused: 404 NOT_SHARED'],
+        [{ status: 404, code: 'NOT_FOUND' }, { error: 'NOT_FOUND', message: 'Machine not found.' }, 'refused: 404 NOT_FOUND'],
+        [{ status: 502, code: 'BACKEND_UNREACHABLE' }, { error: 'BACKEND_UNREACHABLE', message: UNREACHABLE }, 'refused: 502 BACKEND_UNREACHABLE'],
+        [{ status: 409, code: 'SOMETHING_NEW' }, { error: 'SOMETHING_NEW', message: 'Harness refused it (409). Try again in a moment.' }, 'refused: 409 SOMETHING_NEW'],
+        [{ status: 504, code: 'BACKEND_TIMEOUT' }, { error: 'BACKEND_TIMEOUT', message: UNREACHABLE }, 'refused: 504 BACKEND_TIMEOUT'],
+        // The service's backstop: a code slot holding words, which the port no longer answers, still becomes
+        // UNAVAILABLE here, or REFUSED.
+        [{ status: 502, code: OUTSIDE }, { error: 'UNAVAILABLE', message: UNREACHABLE }, 'refused: 502 text(2000)'],
+        [{ status: 409, code: OUTSIDE }, { error: 'REFUSED', message: 'Harness refused it (409). Try again in a moment.' }, 'refused: 409 text(2000)'],
       ])('%#', async (failure, answer, line) => {
         writeFileSync(file, JSON.stringify({ emails: ['kim@acme.io'], sameDomain: false }))
         const port = fakePort({ [method]: vi.fn(async () => ({ failed: failure })) })
@@ -192,14 +193,15 @@ describe('shared machines', () => {
     })
   })
 
-  // The service's link to the core failing, or the core's op throwing, is answered `{ error: String(error) }`: the port
-  // makes it a 502 with those words as its code. It says the backend could not be reached, as it did before (#5366).
-  it('says a thrown port error could not be reached, never its words (#5366)', async () => {
+  // The service's link to the core failing, or the core's op throwing words, is answered `{ error: 'UNAVAILABLE' }`
+  // (services/sharedMachinesProcess.ts, lib/sharedMachinesPort.ts): through the real port it is a 502 that says the
+  // backend could not be reached, as it did before (#5366).
+  it('says a thrown port error could not be reached (#5366)', async () => {
     writeFileSync(file, JSON.stringify({ emails: [], sameDomain: false }))
-    const port = sharedMachinesPortOf(async () => ({ error: String(new Error(OUTSIDE)) }))
+    const port = sharedMachinesPortOf(async () => ({ error: 'UNAVAILABLE' }))
     const said = await start(port as unknown as ReturnType<typeof fakePort>)({ action: 'add', machineId: M }, owner)
     expect(said).toEqual({ error: 'UNAVAILABLE', message: UNREACHABLE })
-    expect(JSON.stringify([said, log.mock.calls])).not.toContain('OUTSIDE-WORDS-5366')
+    expect(log.mock.calls).toEqual([['refused: 502 UNAVAILABLE']])
   })
 
   describe('machines shared with this account', () => {
