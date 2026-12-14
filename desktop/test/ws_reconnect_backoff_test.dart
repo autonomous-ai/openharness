@@ -17,17 +17,22 @@ class _Socket implements WebSocketChannel {
   _Socket({
     required this.closeWith,
     required this.readyFirst,
+    this.closeReasonWith,
     this.upFor = _latency,
   });
 
   final int closeWith;
   final bool readyFirst;
 
-  /// How long a socket that came up stays up before the drop.
-  final Duration upFor;
+  /// The reason its close gives, as the daemon's relay names one (`MACHINE_OFFLINE`).
+  final String? closeReasonWith;
+
+  /// How long a socket that came up stays up before the drop. Null stays up until the test drops it.
+  final Duration? upFor;
   final _down = StreamController<dynamic>();
   late final _sink = _Sink(this);
   int? _closeCode;
+  String? _closeReason;
 
   @override
   Future<void> get ready => Future<void>.delayed(_latency);
@@ -38,7 +43,7 @@ class _Socket implements WebSocketChannel {
   @override
   int? get closeCode => _closeCode;
   @override
-  String? get closeReason => null;
+  String? get closeReason => _closeReason;
 
   void _selected(String machineId) {
     Timer(_latency, () {
@@ -50,13 +55,15 @@ class _Socket implements WebSocketChannel {
           }),
         );
       }
-      Timer(readyFirst ? upFor : _latency, () => _drop(closeWith));
+      final up = readyFirst ? upFor : _latency;
+      if (up != null) Timer(up, () => _drop(closeWith, closeReasonWith));
     });
   }
 
-  void _drop(int code) {
+  void _drop(int code, [String? reason]) {
     if (_down.isClosed) return;
     _closeCode = code;
+    _closeReason = reason;
     unawaited(_down.close());
   }
 
@@ -109,7 +116,7 @@ class _Rig {
       onEvent: (_) {},
       onStatus: statuses.add,
       random: random,
-      cloudSocket: (uri, protocols) {
+      openSocket: (uri, protocols) {
         dials.add(protocols?.single);
         dialedAt.add(now?.call() ?? Duration.zero);
         final hold = holdNextFor;
@@ -133,6 +140,50 @@ class _Rig {
   final statuses = <ConnectionStatus>[];
   var token = 'tok-0';
   var refreshes = 0;
+}
+
+/// A [WsConn] to this computer's daemon for a relayed machine, whose relay answers every select
+/// with [refuseReason] until the test sets [accept]: then the machine says `connected`, and the
+/// socket stays up until the test drops it.
+class _LocalRig {
+  _LocalRig(FakeAsync async) {
+    conn = WsConn(
+      wsBaseUrl: 'wss://unused.test',
+      autonomousEnv: 'prod',
+      machineId: 'm1',
+      accessTokenProvider: (_, _) async => 'unused',
+      onAuthFailure: (_) {},
+      onEvent: (_) {},
+      onStatus: (_) {},
+      transportKind: WsTransportKind.localPlaintext,
+      localWsUri: Uri.parse('ws://127.0.0.1:1/api/local-ws'),
+      allowLocalTcpFixture: true,
+      openSocket: (uri, protocols) {
+        dialedAt.add(async.elapsed);
+        final socket = accept
+            ? _Socket(closeWith: 1000, readyFirst: true, upFor: null)
+            : _Socket(
+                closeWith: 1011,
+                readyFirst: false,
+                closeReasonWith: refuseReason,
+              );
+        sockets.add(socket);
+        return socket;
+      },
+    );
+  }
+
+  late final WsConn conn;
+  final dialedAt = <Duration>[];
+  final sockets = <_Socket>[];
+  var accept = false;
+  var refuseReason = 'MACHINE_OFFLINE';
+
+  /// The gaps between consecutive dials from the [from]th on.
+  List<Duration> gapsFrom(int from) => [
+    for (var i = from + 1; i < dialedAt.length; i++)
+      dialedAt[i] - dialedAt[i - 1],
+  ];
 }
 
 void main() {
@@ -264,6 +315,129 @@ void main() {
       });
     },
   );
+
+  // #5297: a list read that lands while a wake's dial is in flight, before the relay answers, must
+  // still read the machine as parked, or it sets the machine online and its tiles flip once more.
+  test('a parked connection reads parked through its own dials until a socket connects', () {
+    fakeAsync((async) {
+      final rig = _LocalRig(async);
+      unawaited(rig.conn.connect());
+      async.elapse(const Duration(seconds: 1));
+      expect(rig.conn.isParked, isTrue);
+
+      rig.conn.listed(online: true);
+      async.flushMicrotasks();
+      expect(rig.dialedAt, hasLength(2));
+      async.elapse(const Duration(milliseconds: 10));
+      expect(rig.conn.isParked, isTrue, reason: 'the dial is in flight');
+      async.elapse(const Duration(seconds: 1));
+      expect(rig.conn.isParked, isTrue, reason: 'the relay parked it again');
+
+      rig.accept = true;
+      rig.conn.listed(online: true);
+      async.elapse(const Duration(seconds: 1));
+      expect(rig.conn.isParked, isFalse);
+      expect(rig.conn.isReady, isTrue);
+
+      final dials = rig.dialedAt.length;
+      rig.conn.listed(online: true);
+      async.elapse(const Duration(seconds: 1));
+      expect(rig.dialedAt, hasLength(dials), reason: 'it is up: no dial');
+      unawaited(rig.conn.close());
+      async.flushMicrotasks();
+    });
+  });
+
+  test('a close for another reason ends the park', () {
+    fakeAsync((async) {
+      final rig = _LocalRig(async);
+      unawaited(rig.conn.connect());
+      async.elapse(const Duration(seconds: 1));
+      expect(rig.conn.isParked, isTrue);
+
+      rig.refuseReason = 'rejected';
+      rig.conn.listed(online: true);
+      async.elapse(const Duration(seconds: 1));
+      expect(rig.conn.isParked, isFalse);
+      final dials = rig.dialedAt.length;
+      async.elapse(const Duration(seconds: 60));
+      expect(rig.dialedAt.length, greaterThan(dials), reason: 'its backoff');
+      unawaited(rig.conn.close());
+      async.flushMicrotasks();
+    });
+  });
+
+  // #5297: a machine that is really back must show online within 30 s while the list says so; a
+  // machine the list says is off goes back to the waits that double.
+  test('while the list says online a parked connection rechecks every 30 s, and once it says '
+      'offline the waits double again', () {
+    fakeAsync((async) {
+      final rig = _LocalRig(async);
+      unawaited(rig.conn.connect());
+      async.elapse(const Duration(seconds: 1));
+      rig.conn.listed(online: true);
+      async.flushMicrotasks();
+      final first = rig.dialedAt.length - 1;
+      expect(rig.dialedAt[first], const Duration(seconds: 1));
+      async.elapse(const Duration(seconds: 300));
+
+      final gaps = rig.gapsFrom(first);
+      expect([for (final gap in gaps) gap.inSeconds], everyElement(30));
+      expect(gaps, hasLength(greaterThanOrEqualTo(8)));
+      for (var i = first; i < rig.dialedAt.length; i++) {
+        final window = rig.dialedAt.where(
+          (at) =>
+              at >= rig.dialedAt[i] &&
+              at < rig.dialedAt[i] + const Duration(seconds: 60),
+        );
+        expect(window.length, lessThanOrEqualTo(2));
+      }
+
+      rig.conn.listed(online: false);
+      final offline = rig.dialedAt.length;
+      async.elapse(const Duration(minutes: 5));
+      expect(
+        [for (final gap in rig.gapsFrom(offline).take(2)) gap.inSeconds],
+        [60, 120],
+      );
+      unawaited(rig.conn.close());
+      async.flushMicrotasks();
+    });
+  });
+
+  test("a connect forgets the list's word", () {
+    fakeAsync((async) {
+      final rig = _LocalRig(async);
+      unawaited(rig.conn.connect());
+      async.elapse(const Duration(seconds: 1));
+      rig.conn.listed(online: true);
+      async.elapse(const Duration(seconds: 1));
+      expect(rig.conn.isReady, isFalse);
+
+      // The park's own recheck finds it back.
+      rig.accept = true;
+      async.elapse(const Duration(seconds: 31));
+      expect(rig.conn.isReady, isTrue);
+
+      rig.accept = false;
+      final dropAt = async.elapsed;
+      rig.sockets.last._drop(1011, 'MACHINE_OFFLINE');
+      final dropped = rig.dialedAt.length;
+      async.elapse(const Duration(minutes: 4));
+      final next = rig.dialedAt.sublist(dropped).take(3).toList();
+      expect(next, hasLength(3));
+      expect(
+        [
+          (next[0] - dropAt).inSeconds,
+          (next[1] - next[0]).inSeconds,
+          (next[2] - next[1]).inSeconds,
+        ],
+        [30, 60, 120],
+      );
+      unawaited(rig.conn.close());
+      async.flushMicrotasks();
+    });
+  });
 }
 
 class _Fixed implements Random {

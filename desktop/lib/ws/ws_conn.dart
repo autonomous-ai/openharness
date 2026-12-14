@@ -27,8 +27,8 @@ typedef AccessTokenProvider = Future<String> Function(
 
 enum WsTransportKind { cloudE2ee, localPlaintext }
 
-/// Opens a backend socket ([WsConn.cloudSocket]).
-typedef CloudSocketFactory = WebSocketChannel Function(
+/// Opens a socket, the backend's or the daemon's ([WsConn.openSocket]).
+typedef SocketFactory = WebSocketChannel Function(
   Uri uri,
   Iterable<String>? protocols,
 );
@@ -243,9 +243,9 @@ class WsConn {
   /// local transport, the dev fixture — means every frame rides the socket.
   final TerminalTransportPluginFactory? transportPlugins;
 
-  /// Opens the backend socket. Null dials a real one; tests pass a fake.
+  /// Opens the socket, the backend's or the daemon's. Null dials a real one; tests pass a fake.
   @visibleForTesting
-  final CloudSocketFactory? cloudSocket;
+  final SocketFactory? openSocket;
 
   /// [firstConnectWindow]; a test's own.
   final Duration firstConnectFor;
@@ -346,6 +346,11 @@ class WsConn {
     unawaited(connect());
   }
 
+  /// The newest machine list's word on this machine: online [wake]s it.
+  void listed({required bool online}) {
+    if (online) wake('listed online');
+  }
+
   /// Wait for this machine's handshake without queuing a request or changing
   /// its timeout. Callers can then start independent RPCs with their own budgets.
   Future<void> waitUntilReady({required Duration timeout}) {
@@ -416,7 +421,7 @@ class WsConn {
     this.fixedReconnectDelay,
     this.relayCodecs,
     this.transportPlugins,
-    this.cloudSocket,
+    this.openSocket,
     Random? random,
     @visibleForTesting this.firstConnectFor = firstConnectWindow,
   }) : _random = random ?? Random();
@@ -566,24 +571,28 @@ class WsConn {
           },
         );
       }
-      final pipe = isLocal ? localTransport?.trustedPipe : null;
+      // A test's socket stands in for the pipe, the Unix socket and the port alike.
+      final open = openSocket;
+      final pipe = isLocal && open == null ? localTransport?.trustedPipe : null;
       final overPipe = pipe == null
           ? null
           : await _connectTrustedPipe(uri, pipe);
       if (pipe != null && overPipe == null) {
         throw StateError('The local daemon pipe is unavailable');
       }
-      final socket = isLocal && overPipe == null ? _localSocket() : null;
-      final channel =
-          overPipe ??
-          (!isLocal
-              ? (cloudSocket ?? _connectCloud)(
-                  uri,
-                  token == null || token.isEmpty ? null : [token],
-                )
-              : socket != null
-              ? await _connectLocalSocket(uri, socket) ?? _connectLocalPort(uri)
-              : _connectLocalPort(uri));
+      final socket = isLocal && open == null && overPipe == null
+          ? _localSocket()
+          : null;
+      final protocols = token == null || token.isEmpty ? null : [token];
+      final channel = open != null
+          ? open(uri, protocols)
+          : overPipe ??
+                (!isLocal
+                    ? _connectCloud(uri, protocols)
+                    : socket != null
+                    ? await _connectLocalSocket(uri, socket) ??
+                          _connectLocalPort(uri)
+                    : _connectLocalPort(uri));
       _overPipe = overPipe != null;
       if (_closing) {
         await channel.sink.close();
