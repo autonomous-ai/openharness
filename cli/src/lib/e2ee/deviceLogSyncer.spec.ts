@@ -2729,11 +2729,22 @@ describe('DeviceLogSyncer — a log that cannot be read', () => {
 
   it('a removal is refused, not thrown at a caller that started it and walked away', async () => {
     const t = setup({ store: new DeviceLogStore(tornLog()) })
-    await expect(t.syncer.remove(box2.pub)).resolves.toEqual({
-      ok: false, error: 'UNAVAILABLE', detail: 'devlog.json cannot be read (not valid JSON). Move it aside to start over.',
-    })
+    // A code, never the error's sentence: the person's line is the device log's own (DEVLOG_LINES, #5366).
+    await expect(t.syncer.remove(box2.pub)).resolves.toEqual({ ok: false, error: 'UNAVAILABLE', detail: 'STATE_UNREADABLE' })
     expect(t.calls.drop).not.toHaveBeenCalled()
     expect(t.backend.append).not.toHaveBeenCalled()
+  })
+
+  it('a removal over an unreadable log passes on no word of the error: not in the answer, not in the log (#5366)', async () => {
+    const MARKER = 'OUTSIDE_MARKER_'.padEnd(2_000, 'x')
+    const store = new DeviceLogStore(tornLog())
+    vi.spyOn(store, 'read').mockImplementation(() => { throw new StateFileUnreadable('devlog.json', MARKER) })
+    const log = vi.fn()
+    const t = setup({ store, log })
+    const answer = await t.syncer.remove(box2.pub)
+    expect(answer).toEqual({ ok: false, error: 'UNAVAILABLE', detail: 'STATE_UNREADABLE' })
+    expect(log).toHaveBeenCalledWith('[devlog] remove failed: StateFileUnreadable')
+    expect(JSON.stringify([answer, log.mock.calls])).not.toContain('OUTSIDE_MARKER')
   })
 
   it('an archive that cannot be read stops a switch of accounts before the trust stores move', async () => {

@@ -299,14 +299,27 @@ describe('harness devices', () => {
     expect(daemon.removed).toEqual([])
   }, 30_000)
 
-  it('an unreadable device log prints the daemon\'s own advice, not REFUSED (#5366)', async () => {
+  it('an unreadable device log prints the device log\'s own advice, not REFUSED (#5366)', async () => {
     const daemon = await fakeDaemon()
     try {
-      // The syncer's own sentence (StateFileUnreadable), not the backend's: it says what to do.
-      removeRefusal = { error: 'UNAVAILABLE', detail: 'devlog.json cannot be read (not valid JSON). Move it aside to start over.' }
+      // The syncer answers a code; the advice is the device log's known line, in our words.
+      removeRefusal = { error: 'UNAVAILABLE', detail: 'STATE_UNREADABLE' }
       const out = await run(daemon.port, ['remove', 'aaaa'])
       expect(out.status).toBe(1)
-      expect(out.stderr).toContain('✗ Could not remove old-box: UNAVAILABLE (devlog.json cannot be read (not valid JSON). Move it aside to start over.)')
+      expect(out.stderr).toContain('✗ Could not remove old-box: UNAVAILABLE (devlog.json can\'t be read. Move it aside to start over.)')
+    } finally { removeRefusal = null }
+    expect(daemon.removed).toEqual([])
+  }, 30_000)
+
+  it('an unavailable removal prints no word the daemon sent but its code (#5366)', async () => {
+    const daemon = await fakeDaemon()
+    const MARKER = 'OUTSIDE_MARKER_'.padEnd(2_000, 'x')
+    try {
+      removeRefusal = { error: 'UNAVAILABLE', detail: `devlog.json cannot be read (${MARKER}). Move it aside to start over.` }
+      const out = await run(daemon.port, ['remove', 'aaaa'])
+      expect(out.status).toBe(1)
+      expect(out.stderr).toContain('✗ Could not remove old-box: UNAVAILABLE\n')
+      expect(out.stdout + out.stderr).not.toContain('OUTSIDE_MARKER')
     } finally { removeRefusal = null }
     expect(daemon.removed).toEqual([])
   }, 30_000)
