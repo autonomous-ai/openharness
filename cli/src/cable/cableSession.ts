@@ -47,6 +47,7 @@ import { semverGt } from '../lib/selfUpdate.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { partitionTexts } from '../lib/questionController.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
+import { shownLine } from './deviceLine.js'
 
 /** Bumped when the VOCABULARY changes. Separate from the frame version, which is the envelope. */
 export const CABLE_PROTO_VERSION = 3   // 3: + question.close (a question answered on another client)
@@ -59,6 +60,8 @@ export const NOTICE_KEY = 'notice'
 export const NEEDS_V1 = 'v1'
 /** Said of a press on a card that makes no sense. */
 const NOT_SENT = 'Not sent. Try again.'
+/** Said of a fork that failed with no words of this computer's own. */
+const NOT_FORKED = 'Could not fork it. Try again.'
 
 const PING_EVERY_MS = 5_000
 /** No bytes of any kind for this long → the handle is dead. Longer than the dial's own 15 s window, so a
@@ -2186,9 +2189,15 @@ export class CableSession {
         // to hear a refusal, as a toast, so a press that did nothing is not a press that was lost.
         const id = str('agentId')
         if (!id) return
+        // A refusal's code is no line for a person, and a thrown error's message can be another program's words: the
+        // dial shows the local core's own detail or a fixed line, and the log names only the error's kind (#5352).
         void this.host.forkAgent(id).then((result) => {
-          if (!result.ok) return this.toast(result.detail ?? result.error)
-        }).catch((err) => this.toast((err as Error).message))
+          if (!result.ok) return this.toast(result.detail ?? NOT_FORKED)
+        }).catch((err) => {
+          const { line, kind } = shownLine(err, NOT_FORKED)
+          this.log(`cable: fork failed kind=${kind}`)
+          this.toast(line)
+        })
         return
       }
       case 'scroll': {
