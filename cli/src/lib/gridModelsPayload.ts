@@ -1,7 +1,5 @@
 /**
- * What `grid_models_list` answers (the models service, services/models.ts) and `grid_models_changed`
- * pushes (the socket, to the windows on this computer) — one shape, so a window parses both with one
- * reader. A pure function of the sections, here so the two build it the same way.
+ * What `grid_models_list` answers (the models service, services/models.ts): a pure function of the sections.
  */
 import { gridCliPresence } from './gridExec.js'
 import { gridCapableEngines } from './gridLaunch.js'

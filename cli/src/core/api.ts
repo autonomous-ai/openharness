@@ -340,9 +340,6 @@ export interface CoreApi {
     browserBytes?(frame: Uint8Array): boolean
     /** The account's grid has a name: the models picker answers with it at once. */
     gridNamed(name: string): void
-    /** What the models picker lists may have changed (a local model started or stopped, grid set up):
-     *  the windows on this computer are pushed the list again (`grid_models_changed`). */
-    gridModelsChanged(): void
     /** A harness being installed or updated moved on (`dsh_install_status`): the apps show it in the
      *  create dialog. */
     dshInstallStatus(status: Record<string, unknown>): void
@@ -797,7 +794,7 @@ const MINUTE = 60_000
  * - Grid's set-up installs `grid` on first use (its installer is given ten minutes, `gridInstall.ts`),
  *   hands it this machine's sign-in and makes the account's grid: a Set up, a Get, a Use, `ensure` and
  *   a move onto a grid model (`moveTarget`) each wait for it.
- * - A launch target, the private grid's name and the lists each run a few `grid` calls of up to 30 s.
+ * - A launch target and the private grid's name each run a few `grid` calls of up to 30 s.
  * - The Store's install and update set up a harness's toolchain: minutes.
  *
  * A grid or saved-API launch (`gridLaunch`) is built from what models has in hand, and a saved API's target
@@ -813,7 +810,7 @@ export const LONG_ANSWERS: Readonly<Record<string, Readonly<Record<string, numbe
     grid_fleet_run: GRID_FLEET_MAX_TIMEOUT_MS + MINUTE,
     grid_fleet_models_list: 15 * MINUTE, grid_fleet_model_download: 15 * MINUTE, grid_fleet_model_start: 15 * MINUTE,
     ensure: 15 * MINUTE, moveTarget: 15 * MINUTE,
-    launchTarget: 3 * MINUTE, privateGridName: 2 * MINUTE, lists: 2 * MINUTE,
+    launchTarget: 3 * MINUTE, privateGridName: 2 * MINUTE,
   },
   store: { dsh_install: 30 * MINUTE, dsh_update: 30 * MINUTE, dshMaterialize: 6 * MINUTE },
   // A cloud agent's maker answers on its own time: Fo's reply waits 40 s, and a busy Fo is retried for half a
@@ -1237,9 +1234,6 @@ export interface ModelsPort {
   apiTarget(request: { connectionId: string; model: string }): Promise<{ target: GridLaunchOverride; apiBase: string } | { detail: string }>
   /** The account's private grid: the backend's word, else what this machine works out; null for none. */
   privateGridName(): Promise<string | null>
-  /** What `grid_models_changed` tells the windows: the list as a window that draws row state reads it,
-   *  and as one that does not. */
-  lists(): Promise<{ plain: Record<string, unknown>; rowState: Record<string, unknown> }>
   /** The machine list the core just read (null when signed out): which of the account's other computers
    *  seem offline, for the models only they serve. */
   machines(body: Record<string, unknown> | null, computerId: string): void
@@ -1250,12 +1244,12 @@ export interface ModelsPort {
 /**
  * What the core gets when models fails: grid set-up, every target and every grid or saved-API launch answered
  * with an error (a create on a grid model answers GRID_UNAVAILABLE, and so does a relaunch on one), frames with no
- * note and no prewarm, the private grid as the backend said it or none, and no push of the lists. A launch on the
- * engine's own login never asks models.
+ * note and no prewarm, and the private grid as the backend said it or none. A launch on the engine's own login
+ * never asks models.
  */
 export const MODELS_FALLBACKS: PortFallbacks<ModelsPort> = {
   ensure: later(FAIL), annotation: null, prewarm: undefined, launchTarget: later(FAIL), moveTarget: later(FAIL), moved: undefined,
-  gridAssignments: later(FAIL), gridLaunch: later(FAIL), apiTarget: later(FAIL), privateGridName: later(null), lists: later(FAIL), machines: undefined, signedOut: undefined,
+  gridAssignments: later(FAIL), gridLaunch: later(FAIL), apiTarget: later(FAIL), privateGridName: later(null), machines: undefined, signedOut: undefined,
 }
 
 /** What the core calls while `ports.models` is null (models is off): its fallbacks' answers. */
@@ -1270,7 +1264,6 @@ export const MODELS_OFF: ModelsPort = {
   gridLaunch: () => Promise.reject(new ServiceUnavailableError('models')),
   apiTarget: () => Promise.reject(new ServiceUnavailableError('models')),
   privateGridName: async () => null,
-  lists: () => Promise.reject(new ServiceUnavailableError('models')),
   machines: () => {},
   signedOut: () => {},
 }
@@ -2198,7 +2191,6 @@ export interface CoreApiDeps {
   browserFrame?: NonNullable<CoreApi['clients']['browserFrame']>
   browserBytes?: NonNullable<CoreApi['clients']['browserBytes']>
   gridNamed: CoreApi['clients']['gridNamed']
-  gridModelsChanged: CoreApi['clients']['gridModelsChanged']
   dshInstallStatus: CoreApi['clients']['dshInstallStatus']
   mintGridName: CoreApi['account']['mintGridName']
   accessToken: CoreApi['account']['accessToken']
@@ -2266,7 +2258,7 @@ export interface CoreApiDeps {
 
 export function createCoreApi({
   dataDir, registry, stoppedAgents, databaseHistory, syncSession, runtimeModels, viewerChanged,
-  gridNamed, gridModelsChanged, dshInstallStatus, mintGridName, accessToken, lane, observerKey, tabKey, tabRelay, connectorVault, observer, privateGridName, machineName, backend, onNotice,
+  gridNamed, dshInstallStatus, mintGridName, accessToken, lane, observerKey, tabKey, tabRelay, connectorVault, observer, privateGridName, machineName, backend, onNotice,
   runtimeProfile, setRuntime, fork, create, dsh, windows, daemon, turns, questions, terminals = TERMINALS_OFF, conversations = CONVERSATIONS_OFF, viewerFrame, browserFrame, browserBytes, machine, activityText, activitySnapshot, activity, summaries,
   closeAgent, activityAt, follow, panePid,
   signedIn, environment, machines, sendLocal, sendToWindow, hasWindow, devicesChanged, dialWatching, wifi, cloud, cloudRows, lastTurn, turnCard, turnSummary,
@@ -2345,7 +2337,7 @@ export function createCoreApi({
     account: { mintGridName, accessToken, lane, observerKey, tabKey, tabRelay, connectorVault, privateGridName, machineName, backend,
       identity: accountIdentity(backend), onNotice, signedIn, environment, machines },
     clients: {
-      viewerChanged, gridNamed, gridModelsChanged, dshInstallStatus, windows, observer, hasWindow, devicesChanged, dialWatching,
+      viewerChanged, gridNamed, dshInstallStatus, windows, observer, hasWindow, devicesChanged, dialWatching,
       // A viewers process speaks to the core as a service: what it may send a client is a viewer stream's
       // frame, decided here, never whatever it names.
       viewerFrame: (connId, type, payload) => VIEWER_UP_TYPES.has(type) && viewerFrame(connId, type, payload),

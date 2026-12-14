@@ -352,18 +352,6 @@ describe('the models service', () => {
       expect(await setup().port.privateGridName()).toBe('derived-1a2b3c4d')
     })
 
-    it('builds the lists the windows are pushed from the pictures as they stand, in both forms', async () => {
-      const sections = [section('mine', true, [{ id: 'Small-Q4', node: 'mac' }])]
-      vi.mocked(listAllGridModels).mockResolvedValueOnce(sections)
-      const { port } = setup([], { account: { privateGridName: vi.fn(async () => 'mine') } })
-      const lists = await port.lists()
-      expect(listAllGridModels).toHaveBeenCalledWith('mine', { refresh: false })
-      expect(lists.plain).toMatchObject({ gridName: 'mine', models: [{ id: 'Small-Q4', node: 'mac' }] })
-      expect(lists.rowState).toMatchObject({ gridName: 'mine', grids: sections })
-      expect(presentGridSections).toHaveBeenCalledWith(sections, { rowState: false })
-      expect(presentGridSections).toHaveBeenCalledWith(sections, { rowState: true })
-    })
-
     describe('where an agent on a grid model sends its inference', () => {
       const target = { networkId: 'g', networkName: 'my-grid', baseUrl: 'https://fixture.invalid/relay/v1', apiKey: 'fixture-key', model: 'Qwen-35B' }
 

@@ -15,7 +15,7 @@ import { gridAssignmentAnswersIn } from '../lib/gridAssignmentWire.js'
  *
  * Everything else is asked when it is needed (core/serviceLinks.ts `call`): grid's set-up, where an agent
  * on a grid model sends its inference, the launch that points an engine at a grid or a saved API (the core builds
- * none itself), the private grid's name, the lists the windows are pushed. An
+ * none itself), the private grid's name. An
  * answer that does not come (the process is down, or slower than its wait, core/api.ts `LONG_ANSWERS`) is
  * what the fallbacks give in the core's process (`MODELS_FALLBACKS`): an error for the one request that
  * asked, so a create on a grid model answers GRID_UNAVAILABLE, never a hang. What models is only told (a
@@ -25,7 +25,8 @@ import { gridAssignmentAnswersIn } from '../lib/gridAssignmentWire.js'
  *
  * Models asks the core what only the core holds (`answer`): the account's grid name and this machine's
  * name, a minted grid name, the access token grid's sign-in is handed (a service holds no credential: it
- * asks for it each time), each agent's Model/Effort choices, and the two pushes to the windows.
+ * asks for it each time), each agent's Model/Effort choices, and the account's grid's name once it has one
+ * (`gridNamed`).
  */
 import { annotate, glanceFor, type GridGlance } from '../lib/gridAnnotation.js'
 import type { GridAttachResult } from '../lib/gridAttach.js'
@@ -150,11 +151,6 @@ export function createModelsLink(core: Pick<CoreApi, 'agents' | 'account' | 'cli
       const answer = await call('privateGridName', {})
       return typeof answer.name === 'string' && answer.name ? answer.name : null
     },
-    lists: async () => {
-      const answer = await ask('lists', {})
-      if (!isRecord(answer.plain) || !isRecord(answer.rowState)) throw new ServiceUnavailableError('models')
-      return { plain: answer.plain, rowState: answer.rowState }
-    },
     machines: (body, computerId) => {
       machines = { body, computerId }
       tell({ kind: 'machines', body, computerId })
@@ -194,10 +190,6 @@ export function createModelsLink(core: Pick<CoreApi, 'agents' | 'account' | 'cli
       if (query === 'machines') return machines ? { ...machines } : {}
       if (query === 'gridNamed') {
         if (typeof payload.name === 'string' && payload.name) core.clients.gridNamed(payload.name)
-        return {}
-      }
-      if (query === 'gridModelsChanged') {
-        core.clients.gridModelsChanged()
         return {}
       }
       return { error: 'UNKNOWN_QUERY' }

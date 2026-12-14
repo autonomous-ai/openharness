@@ -64,8 +64,8 @@ export function gridLaunchRequestIn(payload: Record<string, unknown>): GridLaunc
 
 /**
  * The core API models runs on in its own process: the sign-in, the account's grid and this machine's name
- * asked of the core as they are needed, an agent's Model/Effort choices likewise, and the two pushes to
- * the windows told to it. This machine's name is what the core said with the account's grid, which the
+ * asked of the core as they are needed, an agent's Model/Effort choices likewise, and the account's grid's
+ * name told to it (`gridNamed`). This machine's name is what the core said with the account's grid, which the
  * Model Manager asks for before every list. What models never asks (turns, questions, search) answers as
  * nothing, and it has no agents to send frames for: the core sends those itself.
  */
@@ -132,7 +132,6 @@ export function modelsCoreApi(dataDir: string, ask: (query: string, payload?: Pa
       viewerChanged: () => {},
       viewerFrame: () => false,
       gridNamed: (name) => told('gridNamed', { name }),
-      gridModelsChanged: () => told('gridModelsChanged'),
       dshInstallStatus: () => {},
       windows: () => {}, observer: () => false,
       ...UNASKED.clients,
@@ -185,7 +184,6 @@ export function runModelsService(options: ModelsServiceOptions): ServiceProcess 
     },
     apiTarget: async (payload) => ({ ...await models.apiTarget({ connectionId: text(payload.connectionId), model: text(payload.model) }) }),
     privateGridName: async () => ({ name: await models.privateGridName() }),
-    lists: async () => ({ ...await models.lists() }),
   }
 
   const run = options.run ?? runServiceProcess

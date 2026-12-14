@@ -332,10 +332,6 @@ export class BackendSocket {
   /** How each agent's last turn ended, from the turn frames this socket sends: the monitor's activity
    *  once a turn is over (`agents_list`, core/agents/list.ts). */
   readonly monitorCompletions = new MonitorCompletions()
-  /** The windows on this computer that draw row state (`grid_models_list` with `rowState: true`) and so
-   *  are pushed labels as `unavailable` rather than in the node text. Kept here, by connection: the
-   *  models service answers the list, and a request reaches it without its connection. */
-  private readonly rowStateWindows = new Set<string>()
   /** Answers `terminal_info` through its last argument, once tmux has: what a harness's pane runs and
    *  where (cli.ts binds core/terminals/requests.ts). Null answers UNSUPPORTED. */
   terminalInfoProvider: ((payload: Record<string, unknown>, reply: (result: Record<string, unknown>) => void) => void) | null = null
@@ -542,12 +538,12 @@ export class BackendSocket {
   private harnessGridName: string | null = null
 
   /**
-   * What the socket asks of models (core/api.ts `ModelsPort`): an agent's grid note for its frame, the
-   * lists it pushes the windows, and where a move onto a grid model goes. Read on each use, since models
+   * What the socket asks of models (core/api.ts `ModelsPort`): an agent's grid note for its frame, and
+   * where a move onto a grid model goes. Read on each use, since models
    * can be switched off or run in a process of its own; set by core/main.ts. Unset (tests), it reads as
    * models being off.
    */
-  models: (() => Pick<ModelsPort, 'annotation' | 'lists' | 'moveTarget' | 'moved' | 'apiTarget'>) | null = null
+  models: (() => Pick<ModelsPort, 'annotation' | 'moveTarget' | 'moved' | 'apiTarget'>) | null = null
 
   /** Set the account's private grid name from the reconcile that just confirmed it, so the RPCs
    *  answer with it at once rather than waiting for the next `machine_meta` (`lib/gridAttach.ts`). */
@@ -559,20 +555,6 @@ export class BackendSocket {
 
   /** This machine's name as the Machines list shows it — what a model it serves is labelled with. */
   machineName(): string | null { return this.machineDisplayName }
-
-  /** `grid_models_changed` to the windows on this computer: the same payload `grid_models_list` answers,
-   *  as the models service builds it from its pictures as they stand, each window in the form it asked
-   *  for. On the models service's word: a read it did not wait for changed the list, a local model started
-   *  or stopped, grid was set up. */
-  async pushGridModels(): Promise<void> {
-    if (this.closed || this.localClients.size === 0 || !this.models) return
-    try {
-      const { plain, rowState } = await this.models().lists()
-      const forPlain: Frame = { type: 'grid_models_changed', payload: plain }
-      const forRowState: Frame = { type: 'grid_models_changed', payload: rowState }
-      this.sendLocal((connId) => this.rowStateWindows.has(connId) ? forRowState : forPlain)
-    } catch { /* the next ask answers the same thing */ }
-  }
 
   /** Dial the backend, through the gateway: this daemon is signed in. */
   connect(): void {
@@ -667,16 +649,13 @@ export class BackendSocket {
    *  dial is a physical object on one table, and a finger moving on its glass is meaningful to the window
    *  in front of it and to nothing else. `send()` fans out to the web audience as well, which would scroll
    *  a window on a computer the user is not sitting at. */
-  /** One frame to every window on this computer — or, given a function, each window its own. */
-  sendLocal(frame: Frame | ((connId: string) => Frame)): void {
+  sendLocal(frame: Frame): void {
+    if (logged(frame)) logFrame('→', 'local', frame)
     for (const [connId, sink] of this.localClients) {
       if (this.toolClients.has(connId)) continue
-      const sent = typeof frame === 'function' ? frame(connId) : frame
-      if (logged(sent)) logFrame('→', 'local', sent)
-      if (!sink.sendFrame(sent)) void this.unregisterLocalClient(connId)
+      if (!sink.sendFrame(frame)) void this.unregisterLocalClient(connId)
     }
-    // A question goes to the windows this way (core/questions.ts); a frame made per window is never a state event.
-    if (typeof frame === 'function') return
+    // A question goes to the windows this way (core/questions.ts).
     this.toolWatches.tell(frame)
     if (frame.type === 'dial_status') for (const connId of this.dialWatchers) this.sendLocalTo(connId, frame)
   }
@@ -832,7 +811,6 @@ export class BackendSocket {
     this.toolWatches.closed(connId)
     this.dialWatchers.delete(connId)
     this.tuiClients.delete(connId)
-    this.rowStateWindows.delete(connId)
     this.viewerStreams?.closed(connId); this.ownerCommands.closeConnection(connId); this.onConnectionClosed?.(connId)
     // The last one leaving before any link could hear it attach: nothing happened, as far as the backend
     // is concerned, and the gateway does not tell a later link otherwise.
@@ -1133,10 +1111,6 @@ export class BackendSocket {
     // SERVICE_UNAVAILABLE while it is off. Never waited on in line: the next frame is not held for it.
     // Who asked is established here, after the gates above, and the service trusts only that.
     const asker: Asker = { ...this.askerFor(connId, local, role), ...(typeof requestId === 'string' ? { requestId } : {}) }
-    // A window that draws row state asks for the models list with `rowState`, and the list's changes are
-    // pushed to it in that form (`pushGridModels`). Noted here, by connection: the models service answers
-    // the list, and a request reaches it without its connection.
-    if (type === 'grid_models_list' && payload.rowState === true && this.localClients.has(connId)) this.rowStateWindows.add(connId)
     if (this.serviceRouter?.(type, payload, asker, (result) => reply(type, requestId, result))) return
 
     try {

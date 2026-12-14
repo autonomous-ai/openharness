@@ -95,7 +95,6 @@ describe('the core API a light service runs on in its own process', () => {
     api.clients.viewerChanged('a1')
     expect(api.clients.viewerFrame('c1', 'viewer_data', {})).toBe(false)
     api.clients.gridNamed('grid')
-    api.clients.gridModelsChanged()
     api.clients.dshInstallStatus({ phase: 'clone' })
     // What only the devices ask (services/devices.ts): nothing, from every other service.
     expect([api.machine.id(), api.machine.computerId(), api.machine.name()]).toEqual(['', '', ''])

@@ -168,14 +168,6 @@ export function startModels(core: CoreApi, ports: CorePorts): ServiceRequests {
     gridLaunch: async (request) => answerGridLaunch(request, refreshApiFor(savedApis)),
     apiTarget: (request) => apiTargetAnswer(savedApis, request.connectionId, request.model),
     privateGridName,
-    // `grid_models_changed` to the windows: the same payload `grid_models_list` answers, built from the
-    // pictures as they stand — no read is started to build it, so a push never causes one. Each window
-    // gets it in the form it asked for (`gridModelsPayload`).
-    lists: async () => {
-      const gridName = await privateGridName()
-      const grids = await listAllGridModels(gridName, { refresh: false })
-      return { plain: gridModelsPayload(gridName, grids, false), rowState: gridModelsPayload(gridName, grids, true) }
-    },
     // Which of the owner's other computers have been reading offline — a label on the models only they
     // serve on a sleeping grid, never a removal (grid-reads-without-waking issue 03).
     machines: (body, computerId) => observeMachineList(body, computerId),

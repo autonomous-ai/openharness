@@ -97,7 +97,7 @@ export function viewersCoreApi(
       ...ACCOUNT_BACKEND_OFF,
       ...UNASKED.account,
     },
-    clients: { viewerChanged: tell, gridNamed: () => {}, gridModelsChanged: () => {}, dshInstallStatus: () => {}, windows: () => {}, observer: () => false, ...UNASKED.clients, viewerFrame },
+    clients: { viewerChanged: tell, gridNamed: () => {}, dshInstallStatus: () => {}, windows: () => {}, observer: () => false, ...UNASKED.clients, viewerFrame },
     daemon: DAEMON_UNKNOWN,
     wifi: UNASKED.wifi,
   }

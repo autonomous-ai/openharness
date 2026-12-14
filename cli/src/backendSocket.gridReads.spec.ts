@@ -136,8 +136,7 @@ beforeEach(async () => {
   previousData = env.ADAPTER_DATA_DIR
   env.ADAPTER_DATA_DIR = join(root, 'data')
   clock = Date.parse('2026-09-24T10:00:00Z')
-  // Before the socket and the models service, which subscribe to the service they find: the socket for its
-  // `grid_models_changed` push, models for the agents' frames.
+  // Before the models service, which subscribes to the service it finds, for the agents' frames.
   service = resetGridModels({
     now: () => clock, dataDir: () => join(root, 'data'), gridHome: () => gridHome, email: () => null,
     // An explicit wake's 3 s pauses move the clock instead of the test.
@@ -148,12 +147,11 @@ beforeEach(async () => {
   socket.setHarnessGridName(OWN)
   const ports = emptyPorts()
   const models = createServiceHost(ports, { log: () => {} })
-  // This test's socket, not the variable's: a change an earlier test's pictures say late must not push here.
+  // This test's socket, not the variable's, which the next test replaces.
   const here = socket
   models.start('models', startModels, fakeCore({
     dataDir: join(root, 'data'),
     account: { privateGridName: async () => here.gridName(), machineName: () => here.machineName() },
-    clients: { gridModelsChanged: () => { void here.pushGridModels() } },
   }), MODELS_FALLBACKS, MODELS_REQUESTS)
   socket.serviceRouter = (type, payload, asker, reply) => models.route(type, payload, asker, reply)
   socket.models = () => ports.models ?? MODELS_OFF
