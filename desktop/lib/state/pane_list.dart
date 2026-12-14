@@ -36,7 +36,8 @@ TerminalPane? paneListRowOf(List<TerminalPane> panes, int? paneId) {
 }
 
 /// What [row] draws on the right, left to right: itself, then the viewers it
-/// owns, its Browsers before the others, each in the tab's order.
+/// owns, its Browsers before the others, each in the tab's order; a viewer at
+/// a fixed width (a Finder rail) last, at the right edge.
 List<TerminalPane> paneListGroup(List<TerminalPane> panes, TerminalPane row) {
   final viewers = [
     for (final pane in panes)
@@ -45,7 +46,8 @@ List<TerminalPane> paneListGroup(List<TerminalPane> panes, TerminalPane row) {
   return [
     row,
     ...viewers.where((pane) => pane.isBrowser),
-    ...viewers.where((pane) => !pane.isBrowser),
+    ...viewers.where((pane) => !pane.isBrowser && pane.fixedWidth == null),
+    ...viewers.where((pane) => !pane.isBrowser && pane.fixedWidth != null),
   ];
 }
 
