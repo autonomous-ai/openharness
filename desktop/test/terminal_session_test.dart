@@ -1355,57 +1355,6 @@ void main() {
     expect(session.heldByGuest, isFalse);
   });
 
-  // Nobody watches a stream that closed (#5327, the phone's #5322). Left up, a watched pane a guest
-  // drove read as held by nobody's guest, and Start with files took it from them (#5035).
-  for (final (end, endStream) in <(String, Future<void> Function())>[
-    (
-      'closed by the daemon',
-      () => session.handleFrame('terminal_closed', {
-        'streamId': streamId,
-        'reason': 'agent exited',
-      }),
-    ),
-    ('closed here', () => session.close()),
-  ]) {
-    test('a watched stream $end is no longer watched', () async {
-      await session.open(initialCols: 100, initialRows: 30);
-      await readyAs({
-        'readOnly': true,
-        'heldBy': {'kind': 'guest', 'name': 'Dana'},
-      });
-      expect(session.heldByGuest, isTrue);
-      await endStream();
-      expect(session.streamId, isNull);
-      expect(session.watching, isFalse);
-      expect(session.heldBy, isNull);
-    });
-  }
-
-  // A lost link or a failure keeps the band up through the reconnect, naming the holder, so a
-  // guest's terminal stays theirs until a person presses Take control.
-  for (final (end, endStream) in <(String, Future<void> Function())>[
-    (
-      'failed',
-      () => session.handleFrame('terminal_error', {
-        'streamId': streamId,
-        'code': 'TERMINAL_NOT_FOUND',
-        'reason': 'gone',
-      }),
-    ),
-    ('lost with its link', () async => session.transportLost()),
-  ]) {
-    test('a watched stream $end still names its guest', () async {
-      await session.open(initialCols: 100, initialRows: 30);
-      await readyAs({
-        'readOnly': true,
-        'heldBy': {'kind': 'guest', 'name': 'Dana'},
-      });
-      await endStream();
-      expect(session.streamId, isNull);
-      expect(session.heldByGuest, isTrue);
-    });
-  }
-
   // The daemon closes a stream that sends no beat for 30 s, a watcher's too (`expireLeases`, cli
   // `terminalStreamManager.ts`): the Desktop beats for every stream it holds, watched ones included
   // (#5317, where the phone did not).

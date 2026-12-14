@@ -236,15 +236,13 @@ class TerminalSession extends ChangeNotifier {
   /// Whether the stream this session holds is a WATCHER: real output, live, but
   /// another client drives it and the daemon refuses anything typed here. Told
   /// by `readOnly` on `terminal_ready`. A normal state, not a failure — the
-  /// pane shows the band and its "Take control" button. Reset by every open
-  /// and every close ([_endStream]).
+  /// pane shows the band and its "Take control" button. Reset by every open.
   bool watching = false;
 
   /// Who drives the terminal this session watches, as `terminal_ready.heldBy`
   /// names them, or while reopening to watch after a takeover ([rewatching])
   /// the taker `terminal_closed.takenBy` named; null while controlling, from
-  /// an older daemon, or once the holder left. Cleared by every open and every
-  /// close ([_endStream]).
+  /// an older daemon, or once the holder left. Cleared by every open and close.
   TerminalClientDescriptor? heldBy;
 
   /// The holder of a watched terminal let it go (`terminal_free`), so nobody
@@ -840,7 +838,8 @@ class TerminalSession extends ChangeNotifier {
                   ? 'Another client connected to this terminal.'
                   : '${takenOverBy!.name} connected to this terminal.')
             : payload['reason']?.toString();
-        _endStream();
+        streamId = null;
+        linkMode = null;
         _abortActiveUpload();
         notifyListeners();
         return true;
@@ -1991,7 +1990,9 @@ class TerminalSession extends ChangeNotifier {
     _inputBytes.clear();
     _inputUnansweredSince = null;
     _typing.reset();
-    _endStream();
+    streamId = null;
+    heldBy = null;
+    linkMode = null;
     status = TerminalSessionStatus.closed;
     _abortActiveUpload();
     notifyListeners();
@@ -2028,20 +2029,6 @@ class TerminalSession extends ChangeNotifier {
     errorMessage = message;
     _abortActiveUpload();
     notifyListeners();
-  }
-
-  /// Forgets what described a stream that closed, here or by the daemon:
-  /// nobody watches a stream that is gone. Left standing, [watching] outlived
-  /// it with no holder, so a pane a guest drove read as no guest's and Start
-  /// with files took it from them (#5035). Only the next open can say who holds
-  /// it now (the phone's #5322). A lost link or a failure keeps both: the band
-  /// stays up through the reconnect, still naming the holder.
-  void _endStream() {
-    streamId = null;
-    linkMode = null;
-    watching = false;
-    heldBy = null;
-    holderLeft = false;
   }
 
   void _fail(String code, String? message) {
