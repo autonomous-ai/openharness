@@ -143,6 +143,7 @@ import '../ws/ws_pool.dart';
 import 'pane_preset.dart';
 import 'pane_arrangement.dart';
 import 'pane_list.dart';
+import 'pane_list_widths.dart';
 import 'pending_question.dart';
 import 'search_when.dart';
 import 'session_content_search.dart';
@@ -13583,6 +13584,11 @@ class AppNotifier extends ChangeNotifier {
     _closeTabsEmptiedByStop(affected);
     _dismissedViewers.remove(_viewerKey(machineId, agentId));
     finderRoots.forget(machineId, agentId);
+    // A Change agent stops its source before the new agent exists; the width
+    // moves to that agent once it does ([_changeAgent]).
+    if (_agentChanges[(machineId, agentId)]?.preservingViews != true) {
+      paneListWidths.forget(machineId, agentId);
+    }
     _browserTiles.forget(machineId, agentId);
     _persistLayout();
     _announceAppFocus();
@@ -17735,6 +17741,7 @@ class AppNotifier extends ChangeNotifier {
       if (allPanes.contains(pane)) pane.ownerAgentId = nextId;
     }
     finderRoots.move(machineId, source.id, nextId);
+    paneListWidths.move(machineId, source.id, nextId);
     _browserTiles.move(machineId, source.id, nextId);
     for (final swarm in swarms) {
       if (swarm.titleMachineId == machineId &&
@@ -18926,6 +18933,10 @@ class AppNotifier extends ChangeNotifier {
   /// Which folder each chat's Finder shows, kept so a Finder comes back
   /// beside its chat after a restart.
   late final finderRoots = FinderRoots(() => localStore);
+
+  /// How wide each agent's viewers are in List, kept on this computer once
+  /// the divider is dragged.
+  late final paneListWidths = PaneListWidths(() => localStore);
 
   /// Opens a Finder tile on [root] LEFT of [agentId]'s terminal, where a
   /// harness's viewer sits: New Harness's Finder is a folder with a chat
@@ -20941,8 +20952,10 @@ class AppNotifier extends ChangeNotifier {
     PaneLayoutStore store, {
     required bool claimOnAttach,
   }) async {
-    // Before any chat is restored: its Finder comes back with its agent.
+    // Before any chat is restored: its Finder comes back with its agent,
+    // and its List row at the width it was left at.
     await finderRoots.load();
+    await paneListWidths.load();
     final initialSwarm = activeSwarm;
     final revision = _layoutRevision;
     final authRevision = _authRevision;
