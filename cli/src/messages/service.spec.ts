@@ -112,6 +112,8 @@ function setup(over: Setup = {}) {
     },
     deliveryEvent: (event: TurnDelivery) => { for (const l of deliveryListeners) l(event) },
     notice: (notice: BackendNotice) => { for (const l of noticeListeners) l(notice) },
+    /** How many of the core's delivery events the service still hears: none once it stopped. */
+    hearing: () => deliveryListeners.size,
   }
 }
 
@@ -1525,5 +1527,19 @@ describe('off costs nothing', () => {
     for (let i = 0; i < 250 && !backend.mock.calls.length; i++) await new Promise((settle) => setTimeout(settle, 20))
     expect(backend).toHaveBeenCalled()
     real.stop()
+  })
+})
+
+describe('a test\'s service', () => {
+  // A service left running acts in the tests after it: its push timer, its delivery listener, its rpc (a later test
+  // counting pushes saw one from an earlier test).
+  let earlier: ReturnType<typeof setup> | undefined
+  it('starts one and leaves it', () => {
+    earlier = setup()
+    expect(earlier.hearing()).toBe(1)
+  })
+
+  it('stops when its test ends: it hears no delivery after', () => {
+    expect(earlier?.hearing()).toBe(0)
   })
 })
