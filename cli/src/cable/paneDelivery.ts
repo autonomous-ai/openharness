@@ -50,25 +50,37 @@ const outcome = (end: End, name: string, reason?: string): SendOutcome => {
   if (end === 'reached') return { ok: true }
   // Ok: the core holds the words and types them once, so the card goes and a press again would send them twice.
   if (end === 'queued') return { ok: true, queued: true }
-  if (end === 'refused') return { ok: false, message: refusal(name, reason) }
+  if (end === 'refused') return { ok: false, message: refusal(reason) }
   return { ok: false, message: `${name} did not answer.` }
 }
 
-function refusal(name: string, reason?: string): string {
-  if (reason && isMessageHold(reason) && reason !== 'screen_unreadable') return heldBy(reason, name)
+/**
+ * The dial's line for words a screen in the agent's pane held. Its card names the agent, so the line does not: each is
+ * one line of the Pro's Needs page, 340 px of its 20 px Inter, which its firmware's test measures and draws whole
+ * (devices/harness-device/firmware/test/test_touch_ui.py reads them here).
+ */
+export const HELD_LINES = {
+  question: 'Not sent. Answer its question first.',
+  permission: 'Not sent. Allow or deny it first.',
+  screen: 'Not sent. Finish its screen first.',
+  withheld: 'Not sent. Words wait in its prompt.',
+} as const
+
+function refusal(reason?: string): string {
+  if (reason && isMessageHold(reason) && reason !== 'screen_unreadable') return heldBy(reason)
   // Typed, its Enter withheld: a screen opened between the two, and the words wait in the prompt box (lib/sessionInput.ts).
   // A press again cannot pass them: the core types into no box with words in it (core/input.ts `deliveryHold`).
-  if (reason === 'enter_withheld') return `Not sent: your words wait in ${name}'s prompt. Send them on your computer.`
+  if (reason === 'enter_withheld') return HELD_LINES.withheld
   return 'Not sent. Try again.'
 }
 
-/** A screen in its pane that Enter would answer, which the core never types into (lib/messageHolds.ts): what waits there
- *  and where it is answered. A press again cannot pass it, so "Try again" is never the answer, as it was to every Reply
- *  after Claude Code's menu at a usage limit (#5324). A screen that could not be read is the one a press again can pass. */
-function heldBy(hold: MessageHold, name: string): string {
-  if (hold === 'question_open') return `Not sent: ${name} is asking a question. Answer it on your computer.`
-  if (hold === 'permission_open') return `Not sent: ${name} is asking for permission. Answer it on your computer.`
-  return `Not sent: ${name} has a screen open. Finish it on your computer.`
+/** A screen in its pane that Enter would answer, which the core never types into (lib/messageHolds.ts): what waits there.
+ *  A press again cannot pass it, so "Try again" is never the answer, as it was to every Reply after Claude Code's menu at
+ *  a usage limit (#5324). A screen that could not be read is the one a press again can pass. */
+function heldBy(hold: MessageHold): string {
+  if (hold === 'question_open') return HELD_LINES.question
+  if (hold === 'permission_open') return HELD_LINES.permission
+  return HELD_LINES.screen
 }
 
 export class PaneDelivery {

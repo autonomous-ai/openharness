@@ -184,11 +184,11 @@ describe('PaneDelivery', () => {
   // turn that ended on a usage limit does (#5324): the dial says what waits and where it is answered, never a "Try
   // again" that cannot succeed until it is.
   it.each<[string, string]>([
-    ['question_open', 'Not sent: docs is asking a question. Answer it on your computer.'],
-    ['permission_open', 'Not sent: docs is asking for permission. Answer it on your computer.'],
+    ['question_open', 'Not sent. Answer its question first.'],
+    ['permission_open', 'Not sent. Allow or deny it first.'],
     ...['menu_open', 'rewind_picker_open', 'transcript_open', 'search_open', 'trust_open', 'update_prompt_open',
       'model_prompt_open', 'sign_in_open', 'popup_open', 'prompt_hidden']
-      .map((hold): [string, string] => [hold, 'Not sent: docs has a screen open. Finish it on your computer.']),
+      .map((hold): [string, string] => [hold, 'Not sent. Finish its screen first.']),
   ])('rejected for a screen open in its pane (%s) says what waits there', async (reason, message) => {
     const r = rig()
     const answer = r.pane.send('h', 'yes', 'docs')
@@ -203,7 +203,7 @@ describe('PaneDelivery', () => {
     const r = rig()
     const answer = r.pane.send('h', 'yes', 'docs')
     r.tell(r.id(1), 'rejected', 'enter_withheld')
-    expect(await answered(answer)).toStrictEqual({ ok: false, message: 'Not sent: your words wait in docs\'s prompt. Send them on your computer.' })
+    expect(await answered(answer)).toStrictEqual({ ok: false, message: 'Not sent. Words wait in its prompt.' })
   })
 
   it.each(['queue_full', 'no_core', 'screen_unreadable'])('rejected for another reason (%s) is not sent', async (reason) => {
