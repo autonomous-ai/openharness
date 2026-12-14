@@ -966,6 +966,13 @@ describe('from the owner\'s other machines', () => {
     expect({ ...statuses[1], messageId: '' }).toEqual({ ...statuses[2], messageId: '' })
   })
 
+  it('answers only the asked ids that are message ids, never echoing another string', async () => {
+    const t = setup()
+    await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
+    expect(await t.ask({ action: 'status', ids: ['m00000aa', 'not an id', '<b>x</b>', `m${'0'.repeat(5000)}`, 'M00000AB', 'm00000zz'] }, OWNER_LAPTOP))
+      .toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000aa', agentId: 'api' }), unheld('m00000zz')], pushes: true })
+  })
+
   it('takes a machine\'s word only for a message this machine sent', async () => {
     vi.useFakeTimers()
     const t = setup({ rpc: async (_target, payload) => {
