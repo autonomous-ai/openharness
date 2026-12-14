@@ -18757,30 +18757,51 @@ class AppNotifier extends ChangeNotifier {
       selectedMachineId = machineId;
       machineStates[machineId]?.activeAgentId = agentId;
       focusPane(existing.id);
-      final terminal = existing.session;
-      if (terminal != null && terminal.heldByGuest && !takeControl) return;
-      if (terminal == null) {
-        // The pane wanted this agent before `_attachSession` could actually attach it (the agent's
-        // terminal wasn't verified yet, the machine was briefly offline, ...). Nothing else retries a
-        // null session on its own — see `_attachPendingPanes` — so a click here has to.
-        await _attachSession(existing);
-      } else if (terminal.watching) {
-        if (!_canAttachPane(existing)) return;
-        // A person landing on a pane this window is only WATCHING is the one
-        // thing that turns it into control — the band's button takes this same
-        // road. `force` arms the one takeover that asks for the terminal.
-        await terminal.reopen(force: true);
-      } else if (terminal.status != TerminalSessionStatus.opening &&
-          terminal.status != TerminalSessionStatus.controlling &&
-          terminal.status != TerminalSessionStatus.resyncing) {
-        if (!_canAttachPane(existing)) return;
-        // Retry the dead stream in place so its output and view context remain
-        // available until the next keyframe. Healthy panes stay focus-only.
-        await terminal.reopen(force: true);
-      }
+      await _openPaneFor(existing, takeControl: takeControl);
       return;
     }
     await addAgentToSwarm(machineId, agentId);
+  }
+
+  /// Takes [pane]'s terminal as Take control does, without moving focus or
+  /// tab: a person asked for it by another gesture (Start with files, ⌘B) and
+  /// may be elsewhere by now. It takes from a guest too, so a caller that must
+  /// not (#5035) checks [TerminalSession.heldByGuest] first. False when it sent
+  /// nothing, as while its machine cannot open the pane.
+  Future<bool> takeControlOf(TerminalPane pane) =>
+      _openPaneFor(pane, takeControl: true);
+
+  /// Opens [existing]'s terminal where a person's selection needs it: a watched
+  /// stream becomes control, a dead one is retried in place. See [selectAgent].
+  /// False when it sent nothing.
+  Future<bool> _openPaneFor(
+    TerminalPane existing, {
+    required bool takeControl,
+  }) async {
+    final terminal = existing.session;
+    if (terminal != null && terminal.heldByGuest && !takeControl) return false;
+    if (terminal == null) {
+      // The pane wanted this agent before `_attachSession` could actually attach it (the agent's
+      // terminal wasn't verified yet, the machine was briefly offline, ...). Nothing else retries a
+      // null session on its own — see `_attachPendingPanes` — so a click here has to.
+      await _attachSession(existing);
+    } else if (terminal.watching) {
+      if (!_canAttachPane(existing)) return false;
+      // A person landing on a pane this window is only WATCHING is the one
+      // thing that turns it into control — the band's button takes this same
+      // road. `force` arms the one takeover that asks for the terminal.
+      await terminal.reopen(force: true);
+    } else if (terminal.status != TerminalSessionStatus.opening &&
+        terminal.status != TerminalSessionStatus.controlling &&
+        terminal.status != TerminalSessionStatus.resyncing) {
+      if (!_canAttachPane(existing)) return false;
+      // Retry the dead stream in place so its output and view context remain
+      // available until the next keyframe. Healthy panes stay focus-only.
+      await terminal.reopen(force: true);
+    } else {
+      return false;
+    }
+    return true;
   }
 
   /// Show a MACHINE in the grid, for the states that belong to the machine
