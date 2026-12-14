@@ -228,8 +228,9 @@ describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real
     const login = startEngineLogin(engine, platform)
     logins.push(login)
     const pid = login.child.pid!
-    await soon(() => expect(noted({ pid }, 'env')).not.toBeNull())
-    const env = JSON.parse(noted({ pid }, 'env')!) as Record<string, string | null>
+    // Parsed until whole: the note's file is there before its bytes, and one read in between was empty (#5411).
+    let env: Record<string, string | null> = {}
+    await soon(() => { env = JSON.parse(noted({ pid }, 'env') ?? '') as Record<string, string | null> })
     const folders = readdirSync(dir).filter((name) => name.startsWith(`harness-${engine}-sign-in-`))
     if (set) {
       expect(folders.map((name) => readdirSync(join(dir, name)))).toEqual([['browser']])
