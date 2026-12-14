@@ -25,6 +25,8 @@ const control = vi.hoisted(() => ({
   statements: [] as string[],
   /** Lets the sqlite3 CLI run, for the test that reads without node:sqlite. */
   cli: false,
+  /** The reads the sqlite3 CLI ran. */
+  cliReads: 0,
   processes: [] as import('../../lib/processTable.js').ProcessRow[],
 }))
 vi.mock('../../lib/processTable.js', async original => ({ ...await original<object>(), processRows: async () => control.processes }))
@@ -41,6 +43,7 @@ vi.mock('node:child_process', async original => {
     execFile: (command: string, args: string[], options: import('node:child_process').ExecFileOptions, done: (error: Error | null, value: unknown) => void) => {
       // The sqlite3 CLI is the reader itself on a Node without node:sqlite: only the test that reads through it.
       if (command === 'sqlite3' && control.cli) {
+        control.cliReads++
         actual.execFile(command, args, options, (error, stdout, stderr) => done(error, { stdout, stderr }))
         return
       }
@@ -175,7 +178,7 @@ afterEach(async () => {
   control.failures.clear(); control.afterQuery = undefined; control.afterStat = undefined; control.frozen.clear()
   control.ids.clear(); control.sizes.clear()
   control.result = undefined; control.now = undefined; control.queries = []; control.statements = []; control.cli = false
-  control.processes = []
+  control.cliReads = 0; control.processes = []
   vi.clearAllMocks()
   vi.restoreAllMocks(); vi.unstubAllEnvs()
   rmSync(root, { recursive: true, force: true })
@@ -599,6 +602,8 @@ const hasSqlite3 = (() => { try { execFileSync('sqlite3', ['-version'], { stdio:
     maxBuffer: HERMES_SESSION_PANE.maxBuffer, columns: ['id'], pointKey: 'id' })
   expect(pane.row).toEqual({ id, client_env: '{"TMUX_PANE":"%1"}' })
   expect(control.statements.filter(sql => sql.includes('octet_length'))).toEqual([])
+  // Every read through the CLI: one that reached node:sqlite instead would pass all of the above (#5328).
+  expect(control.cliReads).toBe(control.statements.length)
 })
 
 it('requires an indexed point key for hook source lookups', async () => {
