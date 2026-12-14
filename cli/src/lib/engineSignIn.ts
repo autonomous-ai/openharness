@@ -30,13 +30,16 @@ import { tmpdir } from 'node:os'
 import { stripVTControlCharacters } from 'node:util'
 import { dirname, isAbsolute, join, normalize } from 'node:path'
 import { recordTrustIn, replaceConfigFile } from '../engines/kit/folderTrust.js'
+import { windowsPrograms } from '../engines/kit/launchExecutable.js'
 import { launchContract } from '../engines/launches.js'
 import { engineInstallPaths, engineInstallRecipe } from './engineInstall.js'
 import { launchHomeOf, launchPersonalHome } from './engineHomes.js'
 import { projectsRoot } from './projectFolder.js'
 import { lineOf, type KnownLines } from './knownLine.js'
+import { errorKind } from './log.js'
 import { awakeTimeout, type AwakeTimeout } from './sleepAware.js'
 import { spawnTied } from './tied.js'
+import { windowsEngineArgv } from './windows/launch.js'
 import { accountHome } from './accountHome.js'
 
 type Json = Record<string, unknown>
@@ -109,10 +112,12 @@ export function loopbackRedirectOf(page: string): URL | null {
   }
 }
 
-/** [engine]'s executable here: where Harness installs it first (lib/engineInstall.ts), else the PATH's. */
+/** [engine]'s executable here: where Harness installs it first (lib/engineInstall.ts), else the PATH's. On Windows each
+ *  path is looked for as a launch looks for it (kit/launchExecutable.ts): its `.exe`, or npm's `.cmd` shim, never the sh
+ *  script npm writes beside the shim, which nothing on Windows runs (#5390). */
 export function engineExecutable(engine: SignInEngine, exists: (path: string) => boolean = executable): string {
   const recipe = engineInstallRecipe(engine)
-  return (recipe ? engineInstallPaths(recipe, accountHome()) : []).find(exists) ?? engine
+  return (recipe ? engineInstallPaths(recipe, accountHome()).flatMap(windowsPrograms) : []).find(exists) ?? engine
 }
 
 function executable(path: string): boolean {
@@ -129,13 +134,15 @@ export interface EngineLogin {
 const ACCOUNT: Record<SignInEngine, string> = { claude: 'Claude', codex: 'ChatGPT' }
 const NAME: Record<SignInEngine, string> = { claude: 'Claude Code', codex: 'Codex' }
 
-/** The engine sign-in's area: a refused page, and a login that ended unsigned, by its engine. Never the login's own
- *  output, which mixes in other programs' words (#5366). */
-const ENGINE_SIGN_IN_LINES: KnownLines<`${SignInEngine}PageRefused` | SignInEngine> = {
+/** The engine sign-in's area: a refused page, a login that ended unsigned, and one that could not start, by its engine.
+ *  Never the login's own output, which mixes in other programs' words (#5366), nor an error's (#5390). */
+const ENGINE_SIGN_IN_LINES: KnownLines<`${SignInEngine}PageRefused` | `${SignInEngine}NotStarted` | SignInEngine> = {
   claudePageRefused: 'That sign-in page isn\'t Claude\'s. Try again.',
   codexPageRefused: 'That sign-in page isn\'t Codex\'s. Try again.',
   claude: 'Claude did not take it. Try again.',
   codex: 'Codex did not take it. Try again.',
+  claudeNotStarted: 'Harness can\'t start Claude Code on this computer.',
+  codexNotStarted: 'Harness can\'t start Codex on this computer.',
 }
 
 interface Job {
@@ -210,7 +217,12 @@ export class EngineSignIns {
         return { error: 'SIGN_IN_EXPIRED', detail: `The sign-in stopped on this computer. Open ${ACCOUNT[engine]}'s page again.` }
       }
       if (!this.replace()) return BUSY
-      job = this.job = this.begin(input.operationId, engine)
+      try { job = this.job = this.begin(input.operationId, engine) } catch (error) {
+        // A login Windows cannot start as asked (lib/windows/launch.ts), or a batch file `spawn` refuses at once (EINVAL):
+        // a fixed line, as the error's words name the program in the person's profile; the log names its kind (#5390).
+        this.log(`[engine-sign-in] ${engine} · not started · ${errorKind(error)}`)
+        return { error: 'ENGINE_LAUNCH_REFUSED', detail: lineOf(ENGINE_SIGN_IN_LINES, `${engine}NotStarted`) }
+      }
     }
     this.look(job)
     if (job.result.state !== 'page') return job.result
@@ -360,12 +372,18 @@ export class EngineSignIns {
 /** `claude auth login --claudeai`, or `codex login`, run as on [platform], its pages for the phone: each prints its own.
  *  On macOS and Windows each also opens its page in this computer's browser, as it does when run by hand; only on Linux,
  *  with no display passed and BROWSER set, does none open here. Claude Code's input stays open for a code; Codex asks for
- *  none. */
+ *  none. Throws for a login Windows cannot start: `WindowsLaunchRefused` (lib/windows/launch.ts), or `spawn`'s EINVAL for
+ *  a batch file. */
 export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform = process.platform): EngineLogin {
   const { WAYLAND_DISPLAY: _wayland, DISPLAY: _x11, ...env } = process.env
-  const args = engine === 'codex' ? ['login'] : ['auth', 'login', '--claudeai']
+  const login = engine === 'codex' ? ['login'] : ['auth', 'login', '--claudeai']
+  // Run as a launch of the engine runs it (lib/windows/launch.ts): on Windows npm's `.cmd` shim as its script under node,
+  // as `spawn` with no shell runs neither that shim nor the sh script beside it (#5390). Not by lib/engineProcess.ts
+  // `startEngine`, though a login may renew: what that starts is untied and never ended, where a sign-in stays tied and is
+  // ended on purpose (a refused page, a replaced sign-in, its time up; above).
+  const [file, ...args] = windowsEngineArgv(engine, [engineExecutable(engine), ...login])
   const spawn = (browsing: NodeJS.ProcessEnv = {}): ChildProcess =>
-    spawnTied(engineExecutable(engine), args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, ...browsing } })
+    spawnTied(file!, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, ...browsing } })
   // BROWSER is set on Linux alone. Neither engine reads it on macOS or Windows: Claude Code 2.1.347 opens a page with
   // `open` or `rundll32 url.dll,OpenURL`, and Codex its default browser. Other Unix (BSD), where Codex's webbrowser crate
   // reads it too, are not a Harness platform, and the printed page still works there (#5390).

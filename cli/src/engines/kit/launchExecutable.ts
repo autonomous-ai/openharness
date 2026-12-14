@@ -205,7 +205,7 @@ export async function captureLaunchExecutable(engine: AgentEngine, shell?: strin
  * with only the bare name looked for, every launch of it read as not installed (Windows 11 VM, 2026-10-15). A path
  * that names a program already, and every path elsewhere, is itself.
  */
-function windowsPrograms(path: string): string[] {
+export function windowsPrograms(path: string): string[] {
   if (process.platform !== 'win32' || /\.(?:exe|cmd|bat|com)$/i.test(path)) return [path]
   return ['.exe', '.cmd', '.bat', '.com'].map(extension => path + extension)
 }
