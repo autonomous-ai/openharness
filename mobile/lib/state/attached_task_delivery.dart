@@ -140,7 +140,11 @@ Future<TerminalSession?> _readySession(
     // here: take it, once, by the same road as Take control, which raises the claim the open
     // needs on a daemon that answers a polite open as a watcher. Without moving focus: the
     // person may be on another agent by now.
+    //
+    // Never from a guest of a write-shared harness: only Take control on the page takes from one
+    // (#5035). The files wait for the guest to let go, and the timeout tells the person.
     if (!claimed &&
+        !session.heldByGuest &&
         (session.watching ||
             session.status == TerminalSessionStatus.takenOver)) {
       claimed = true;
