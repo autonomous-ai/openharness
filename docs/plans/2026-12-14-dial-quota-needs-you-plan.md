@@ -45,6 +45,9 @@ Reply sends the person's words as they are, through the card route (`ReplySends`
 1. **A Codex quota stop rings twice in one tick.** Its failed-turn card already rings (alert, "A failed turn still
    rings"), and the new row rings too. Proceeding with both unless you say otherwise. The alternative is to send that
    error card silent for a quota stop, in the devices' dispatch only.
+   **Answer (leader, 2026-12-14):** a recognized quota stop is ONE entry on the cable dials. The Needs you row replaces
+   the failed-turn card for that turn: no second card, silent or not. Other clients (the app, the Wi-Fi device) keep the
+   core's error frame and card unchanged. Both sides are pinned in Task 7.
 2. **The Wi-Fi device's card after the rule goes:** it shows Codex's own text with links dropped. Today's rule matches
    only an ASCII apostrophe, and current Codex writes `You’ve`, so most real stops already reach it unrewritten.
    Proceeding as you decided: before and after go in the PR. Making `services/wifi.ts` use `quotaLine` too would be one
@@ -408,9 +411,12 @@ Commands run from `cli/`.
 
 **Files:**
 - Modify: `cli/src/services/devices.ts` (`toCable` ~:3984-4045; the `turn_started` branch ~:4012; `agent_deleted`
-  ~:4037; `port.observed`'s `if (caller)` block ~:4357; the listener's handlers ~:3928)
+  ~:4037; `port.observed`'s `if (caller)` block ~:4357; the listener's handlers ~:3928; `dispatch`'s error branch)
+- Modify: `cli/src/services/devicesListener.ts` (`QUOTA_MAX_BYTES` 256 → 512: a valid report with a 128-character
+  session id, which `NOTICE_SESSION` allows, a 32-character limit and a 13-digit reset is 258 bytes)
 - Test: `cli/src/services/devices.spec.ts` (a `describe('a quota stop (#5343)')` inside `the Needs you rows`, ~:12053;
-  the handlers list at ~:1115 gains `'quota'` after `'nudge'`)
+  the handlers list at ~:1115 gains `'quota'` after `'nudge'`), `cli/src/services/devicesListener.spec.ts` (its bounds),
+  `cli/src/services/wifi.spec.ts` (the other clients' side)
 
 **Interfaces:**
 - Consumes: Tasks 1, 3, 6.
@@ -422,18 +428,26 @@ Commands run from `cli/`.
 - [ ] **Step 1: Write the failing tests** (the spec's `devices`, `paned`, `plugged`, `NEEDS`, `rows`, `items`,
   `framed`, `eventually` helpers; times by `vi.setSystemTime(c.now)`; each expected line computed with `quotaLine` and
   `localOffsetMin`, since the test machine's zone is not fixed; Task 1 pins the texts):
-  - `each Codex yes-row of QUOTA_CASES is a ringing row of its pane agent, and the dial's error card says its line`:
-    `port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'error', text: c.text } })` gives one row
-    `{ agentId: 'h1', kind: 'pane', text: line, act: 'v' }` with `ring: true` on the `needs` frame, and the error card
-    the dial gets carries `line`.
-  - `each Codex no-row is none, and its error card is as before`.
+  - `each Codex yes-row of QUOTA_CASES is a ringing row of its pane agent, and no failed-turn card beside it`: the card's
+    text is `deviceErrorText(c.text, 'codex')`, the core's real output (it keeps a parenthesised link such as
+    `(https://chatgpt.com/explore/pro),`), and reads as `c.stop` at the fixture's offset. `port.card({ type:
+    'commander_event', agentId: 'h1', payload: { kind: 'error', text } })` gives one row `{ agentId: 'h1', kind: 'pane',
+    text: line, act: 'v' }` with `ring: true` on the `needs` frame. The dial gets `turn.done` and no `turn.error` or
+    `summary` (the leader's answer to question 1: one entry), and the core's frame is left as it came.
+  - `each Codex no-row is none, and its error card is as before`, and so is `rate limit exceeded: …`: Codex retries that
+    limit and fails a turn in it only once its retries are spent (codex-rs `core/src/responses_retry.rs`), with the
+    server's own words after the prefix, never the quota sentence Codex writes itself for `usage_limit_reached`.
+  - `wifi.spec.ts`: a Codex quota stop's failed-turn card reaches the Wi-Fi device as the core wrote it.
   - `each Claude yes-row reported on the listener is a row of the agent its session names`: the handler's
     `{ type: 'quota', engine: 'claude', sessionId: 's-h1', ...c.stop }` gives the row for `h1` (a Harness pane), and for
     an outside agent's session its row with its place.
   - `a session no list holds gets no row`, and logs `[device] quota · claude · <kind> · unlisted`.
   - `a sub-agent's and a cloud agent's error card give no row`.
-  - `the same stop told again rings once` (three `StopFailure` reports of one line: one `ring`).
-  - `two agents each get their row and their ring; a second stop of one within the minute is quiet`.
+  - `the same stop told again rings once` (three `StopFailure` reports of one line: one `ring`; log `rang`, `same`, `same`).
+  - `two agents each get their row and their ring; a second stop of one within the minute is quiet` (today's notify
+    limits, `Notices.sounds`: one row and one ring an agent).
+  - `devicesListener.spec.ts`: `its bounds` is 512, and the longest report it takes is handed on whole on a real
+    listener.
   - `the next turn start clears it, as an answered question`: `turn_started` for `h1` leaves `rows()` `[]` and the next
     `needs` frame without it.
   - `an outside agent's next turn-start or its session's end clears it` (`port.observed(hook('turn-start'))`).
@@ -445,8 +459,10 @@ Commands run from `cli/`.
   Run: `npx vitest run src/services/devices.spec.ts -t "quota"`
   Expected: FAIL: no `quota` handler, and no row after the Codex card.
 
-- [ ] **Step 3: Implement** the wiring in the places listed. A Codex card is read only for this computer's Harness
-  agent in a pane (`paneAgent(core.agents, agentId)`); its session is `listedAgent(agentId, own).session`. A listener
+- [ ] **Step 3: Implement** the wiring in the places listed. A Codex card is read only for this computer's Codex agent
+  in a pane (`paneAgent(core.agents, agentId)`, never a `cloud_` one or a sub-agent's card); its session is
+  `listedAgent(agentId, own).session`. On a stop the dial's event carries `quota: true`: `dispatch` ends the turn with
+  `turn.done` alone, notes no failure for the round dial's drawer, and rings nothing of its own. A listener
   report finds its agent by `noticeCaller`; one with `who` (no list holds it) is dropped. The session for a report is
   `<engine>:<sessionId>`. Each call into `notices` goes through `part.call('notices', …)`, as around it.
 

@@ -651,8 +651,9 @@ export function nudgeHandler(nudge: (ask: NudgeAsk) => NudgeAnswer): ListenerHan
 /** One a second on a connection: each hook opens its own and sends once, and the devices ring a stop once however often
  *  Claude Code repeats it. */
 export const QUOTA_PER_SECOND = 1
-/** A report with a Claude session id, a 32-letter model name and the largest reset is 170 bytes at most. */
-export const QUOTA_MAX_BYTES = 256
+/** The longest report taken, a session id as long as NOTICE_SESSION allows (128), a 32-letter model name and the largest
+ *  reset, is 261 bytes: twice that leaves room for a key renamed, never for the agent's text. */
+export const QUOTA_MAX_BYTES = 512
 
 /** An agent's stop on its usage quota, from the harness-device plugin's hook: the engine, the session and the stop handed
  *  on, answered nothing. Any other key is refused, so the agent's text never reaches the devices. It keeps nothing and
