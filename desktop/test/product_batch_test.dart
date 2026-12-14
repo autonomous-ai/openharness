@@ -207,6 +207,34 @@ void main() {
     });
   });
 
+  test('an error storm starts at most one early batch a minute', () {
+    fakeAsync((async) {
+      final backend = _Backend();
+      final usage = _signIn(backend);
+      async.flushMicrotasks();
+      // A framework error every frame: 500 counts every 8 seconds.
+      final storm = Timer.periodic(const Duration(seconds: 8), (_) {
+        for (var i = 0; i < 500; i++) {
+          usage.health(ProductHealthMeasure.frameworkError);
+        }
+      });
+      async.elapse(const Duration(seconds: 8));
+      expect(backend.asked, (2, 1));
+      // Inside the minute the next one waits for its end.
+      async.elapse(const Duration(seconds: 59));
+      expect(backend.asked, (2, 1));
+      async.elapse(const Duration(seconds: 1));
+      expect(backend.asked, (3, 2));
+      async.elapse(const Duration(minutes: 9));
+      expect(backend.asked, (12, 11));
+      storm.cancel();
+      async.elapse(const Duration(hours: 1));
+      final counted = backend.totals()['health_desktop_framework_error']!;
+      expect(counted, greaterThan(500 * 10));
+      usage.dispose();
+    });
+  });
+
   test('a held channel starts no early batch', () {
     fakeAsync((async) {
       // A busy answer (429) that asks for 10 minutes.
