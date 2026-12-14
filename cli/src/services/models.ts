@@ -126,12 +126,12 @@ export function startModels(core: CoreApi, ports: CorePorts): ServiceRequests {
 
   // An agent's frame says what its grid's picture says (`grid.state`, and a `grid.note` when its model
   // will not answer). The picture changes on reads nobody waited for, so the frames of the agents whose
-  // annotation moved are pushed again — only those, and only when it moved — and the windows are pushed
-  // the list. In a process of its own the core reads the notes from what it is told
-  // (services/modelsProcess.ts) and the core API there has no agents to push: the core does that itself.
+  // annotation moved are pushed again — only those, and only when it moved. The windows are told nothing:
+  // a window learns of a change on its next ask. In a process of its own the core reads the notes from
+  // what it is told (services/modelsProcess.ts) and the core API there has no agents to push: the core
+  // does that itself.
   const announcedGrid = new Map<string, string>()
   onGridModelsChanged(() => {
-    core.clients.gridModelsChanged()
     const onGrid = core.agents.advertised().filter((s) => s.grid)
     const present = new Set(onGrid.map((s) => s.agentId))
     for (const agentId of [...announcedGrid.keys()]) if (!present.has(agentId)) announcedGrid.delete(agentId)
@@ -245,13 +245,13 @@ type LocalModelRequest = 'grid_fleet_models_list' | 'grid_fleet_model_download' 
 function modelsRequests(core: CoreApi, grid: GridSetUp, privateGridName: () => Promise<string | null>): ServiceRequests {
   // The Model Manager reads the grid it runs on through the same credential-less reader as every picker
   // (never `grid engines`, which carries the grid credential and so wakes a sleeping grid on every tick),
-  // and a start or stop it finishes makes every list read again — pushed to the window when it changes.
+  // and a start or stop it finishes makes every list read again on its next ask.
   const localModels = new LocalModels({
     stateDir: join(core.dataDir, 'local-models'),
     machineName: () => core.account.machineName(),
     inventory: gridInventory,
     servingNodes: gridServingNodes,
-    onChanged: () => { forgetGridModels(); core.clients.gridModelsChanged() },
+    onChanged: () => forgetGridModels(),
     // Models Ollama, LM Studio and llama.cpp downloaded here, found by the Model Manager's own scan (the
     // bundled harness), so the picker and that harness agree on what is here and what starts it.
     appModels: () => scanAppModels({ node: baseNode(process.execPath), packageDir: installedDsh(MODEL_MANAGER_ID)?.realDir ?? null, env: process.env }),
@@ -278,7 +278,6 @@ function modelsRequests(core: CoreApi, grid: GridSetUp, privateGridName: () => P
       if (list) {
         const snapshot = await localModels.list(gridName, payload.refresh === true || setup)
         const needed = !grid.setUp()
-        if (setup && !unready) core.clients.gridModelsChanged()
         return { ...snapshot, ...(needed ? { gridSetupNeeded: true } : {}), ...(unready ? { gridSetupError: unready } : {}) }
       }
       if (unready) return { error: unready }
