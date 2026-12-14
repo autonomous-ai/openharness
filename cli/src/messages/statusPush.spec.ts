@@ -1,0 +1,109 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { DeliveryStatus } from './model.js'
+import { PUSH_BATCH_MS, PUSH_MAX, PUSH_REFUSED_MS, StatusPush, type PushResult } from './statusPush.js'
+
+function status(messageId: string, state: DeliveryStatus['state'] = 'delivered', agentId = 'a1'): DeliveryStatus {
+  return { messageId, machineId: 'mHere', agentId, state, at: Date.now() }
+}
+
+describe('StatusPush', () => {
+  let send: ReturnType<typeof vi.fn<(machineId: string, statuses: DeliveryStatus[]) => Promise<PushResult>>>
+  let push: StatusPush
+  beforeEach(() => {
+    vi.useFakeTimers()
+    send = vi.fn(async () => 'sent' as PushResult)
+    push = new StatusPush({ send, now: () => Date.now() })
+  })
+  afterEach(() => {
+    push.stop()
+    vi.useRealTimers()
+  })
+
+  it("pushes a machine's changes once a second, one push per machine", async () => {
+    push.changed('mA', status('m1'))
+    push.changed('mB', status('m2'))
+    await vi.advanceTimersByTimeAsync(500)
+    push.changed('mA', status('m3'))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS - 501)
+    expect(send).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenCalledWith('mA', [status('m1'), status('m3')].map((s) => ({ ...s, at: expect.any(Number) })))
+    expect(send).toHaveBeenCalledWith('mB', [{ ...status('m2'), at: expect.any(Number) }])
+  })
+
+  it('keeps only the last status of one recipient', async () => {
+    push.changed('mA', status('m1', 'queued'))
+    push.changed('mA', status('m1', 'delivered'))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0][1]).toEqual([expect.objectContaining({ messageId: 'm1', agentId: 'a1', state: 'delivered' })])
+  })
+
+  it('sends 250 changes as 200 then 50', async () => {
+    for (let i = 0; i < 250; i++) push.changed('mA', status(`m${i}`))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send.mock.calls.map(([machineId, statuses]) => [machineId, statuses.length])).toEqual([['mA', PUSH_MAX], ['mA', 50]])
+    expect(send.mock.calls[1][1][0].messageId).toBe('m200')
+  })
+
+  it('a refusal stops pushes to that machine for an hour', async () => {
+    send.mockImplementation(async (machineId) => machineId === 'mA' ? 'refused' : 'sent')
+    push.changed('mA', status('m1'))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send).toHaveBeenCalledTimes(1)
+    send.mockClear()
+    send.mockImplementation(async () => 'sent')
+
+    await vi.advanceTimersByTimeAsync(59 * 60_000 - PUSH_BATCH_MS)
+    push.changed('mA', status('m2'))
+    push.changed('mB', status('m3'))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send.mock.calls).toEqual([['mB', [expect.objectContaining({ messageId: 'm3' })]]])
+    send.mockClear()
+
+    await vi.advanceTimersByTimeAsync(PUSH_REFUSED_MS - 59 * 60_000)
+    push.changed('mA', status('m4'))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send.mock.calls).toEqual([['mA', [expect.objectContaining({ messageId: 'm4' })]]])
+  })
+
+  it('a refusal ends that flush for that machine', async () => {
+    send.mockImplementation(async () => 'refused')
+    for (let i = 0; i < 250; i++) push.changed('mA', status(`m${i}`))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('a failed push is not tried again', async () => {
+    send.mockImplementation(async () => 'failed')
+    push.changed('mA', status('m1'))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    expect(send).toHaveBeenCalledTimes(1)
+    // A failure is no refusal: the machine's next change is pushed.
+    push.changed('mA', status('m2'))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it('stop() sends nothing after', async () => {
+    push.changed('mA', status('m1'))
+    push.stop()
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS * 10)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('stop() during a push sends none of the rest', async () => {
+    let answer!: (r: PushResult) => void
+    send.mockImplementationOnce(() => new Promise<PushResult>((done) => { answer = done }))
+    for (let i = 0; i < 250; i++) push.changed('mA', status(`m${i}`))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send).toHaveBeenCalledTimes(1)
+    push.stop()
+    answer('sent')
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+})
