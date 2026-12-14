@@ -12876,6 +12876,26 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             }, ['turnError', 'turnDone', 'summary'])
           })
 
+        // The older dial keeps one drawer row an agent, so the stop's `turn.error` takes the row of a card its agent holds:
+        // the card's row goes back over it, as after any failed turn (cardBack), whether its turn's card came first or none.
+        it.each([['its card first', 1_000], ['no card of its turn', QUOTA_TURN_MS + 1]] as const)(
+          'the failed turn in the row\'s words, %s, gives back the row of the card its agent holds on a dial whose firmware is older than needs', async (_, after) => {
+            const { port, listener } = await both()
+            await plugged([OLDER], async ([older]) => {
+              PANE.start(port)
+              listener.notice({ text: 'Proceeding · Ship it · Doing: the tests', engine: 'claude', sessionId: PANE.sessionId })
+              await vi.advanceTimersByTimeAsync(1_000)
+              PANE.end(port)
+              await vi.advanceTimersByTimeAsync(after)
+              listener.quota({ engine: 'claude', sessionId: PANE.sessionId, kind: 'weekly' })
+              await eventually(() => expect(framed(older, 'turn.error')).toEqual([{ t: 'turn.error', agentId: 'h1', message: 'Usage limit reached' }]))
+              await vi.advanceTimersByTimeAsync(0)
+              const last = (t: string) => older.heard.findLastIndex((message) => message.t === t)
+              expect(last('notif.replace')).toBeGreaterThan(last('turn.error'))
+              expect(items(framed(older, 'notif.replace').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', question: true })])
+            }, ['turnError', 'turnDone', 'summary'])
+          })
+
         it.each([['an outside', OUTSIDE], ['a Harness pane\'s', PANE]] as const)(
           '%s Claude Code\'s: the row first, its card is the turn\'s end alone where the row is, and the failed turn in the row\'s words on a dial whose firmware is older than needs', async (_, agent) => {
             const { port, listener } = await both()
