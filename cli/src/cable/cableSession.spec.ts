@@ -3151,16 +3151,17 @@ describe('cable session', () => {
     it.each([
       ['AGENT_BUSY', 'Fork after Fix login s…\'s turn.'],
       ['AGENT_NOT_FOUND', 'That agent is gone.'],
-      // Refusals a second try cannot change: the engine, the grid or the computer cannot fork it, it has no session yet,
-      // or its folder or its dsh is gone.
+      // Refusals a second try cannot change: the engine, the grid or the computer cannot fork it, a guest's harness is
+      // never forked, or its dsh is gone.
       ['FORK_UNSUPPORTED', 'This agent can\'t be forked.'],
-      ['FORK_NO_SESSION', 'This agent can\'t be forked.'],
       ['FORK_ON_GRID_UNSUPPORTED', 'This agent can\'t be forked.'],
       ['UNSUPPORTED', 'This agent can\'t be forked.'],
       ['UNSUPPORTED_ON_REMOTE', 'This agent can\'t be forked.'],
-      ['CWD_NOT_FOUND', 'This agent can\'t be forked.'],
+      ['GUEST_HARNESS', 'This agent can\'t be forked.'],
       ['INVALID_DSH', 'This agent can\'t be forked.'],
-      // The rest may pass on a second try.
+      // The rest may pass on a second try: no session until it answers once, a folder whose computer is not answering.
+      ['FORK_NO_SESSION', 'Could not fork. Try again.'],
+      ['CWD_NOT_FOUND', 'Could not fork. Try again.'],
       ['AGENT_CHANGED', 'Could not fork. Try again.'],
       ['NATIVE_LAUNCH_HELD', 'Could not fork. Try again.'],
       ['FORK_FAILED', 'Could not fork. Try again.'],
