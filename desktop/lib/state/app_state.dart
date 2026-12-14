@@ -1073,7 +1073,11 @@ class AppNotifier extends ChangeNotifier {
         state == null ||
         state == AppLifecycleState.resumed ||
         state == AppLifecycleState.inactive;
-    if (wasInSight && !inSight.value) _pauseBackgroundRereads();
+    if (wasInSight && !inSight.value) {
+      _pauseBackgroundRereads();
+      // The waiting product batch goes now: a hidden app may be quit or killed before its 15 minutes.
+      unawaited(productMeasurement.flush());
+    }
     if (!wasInSight && inSight.value) _resumeBackgroundRereads();
     // Every transition, not only the three the listener has callbacks for: hidden -> inactive fires
     // onShow, and a window shown again without focus must not keep telling the daemon it shows nothing.
