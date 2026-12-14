@@ -12621,8 +12621,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           vi.setSystemTime(c.now)
           // The core keeps a link in parentheses ("(https://chatgpt.com/explore/pro),"): its text still reads as the table's stop.
           expect(quotaStop(deviceErrorText(c.text, 'codex'), c.now, () => c.offsetMin)).toEqual(c.stop)
-          const line = lineOf(readOf(c.text, c.now), c.now)
           const { port } = devices({ core: codexPane() })
+          // Read once the devices made their host: its clock is the line's.
+          const line = lineOf(readOf(c.text, c.now), c.now)
           port.swarms(null)
           await host().listAgentSnapshot()
           await plugged([NEEDS], async ([needs]) => {
