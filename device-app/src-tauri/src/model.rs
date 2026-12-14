@@ -98,9 +98,6 @@ pub fn menu(state: &AppState) -> Vec<MenuItem> {
         AppUpdate::None => {}
     }
     items.push(MenuItem::Separator);
-    if state.desktop_installed {
-        items.push(MenuItem::Action(MenuAction::OpenHarness, "Open Harness".into()));
-    }
     // The export runs the CLI; its answer is heard, and kept, whatever became of the CLI since.
     if state.cli == CliState::Found {
         items.push(match state.logs {
@@ -241,7 +238,6 @@ mod tests {
             daemon: Daemon::Up,
             dial: Some(dial(true, Some("0.0.95"))),
             signed_in: Some(true),
-            desktop_installed: true,
             saved: Saved { version: 1, cli_seen: true, asked_sign_in: true, login_item: true },
             app_update: AppUpdate::None,
             cli_version: None,
@@ -609,23 +605,8 @@ mod tests {
     }
 
     #[test]
-    fn open_harness_needs_the_desktop_app() {
-        let items = menu(&AppState { desktop_installed: false, ..state() });
-        assert_eq!(
-            items[items.len() - 4..],
-            [
-                Separator,
-                act(MenuAction::ExportLogs, "Export logs"),
-                act(MenuAction::About, "About"),
-                act(MenuAction::Quit, "Quit")
-            ]
-        );
-        assert!(!items.contains(&act(MenuAction::OpenHarness, "Open Harness")));
-    }
-
-    #[test]
     fn without_a_cli_the_menu_says_only_what_it_knows() {
-        let removed = AppState { cli: CliState::Removed, signed_in: None, desktop_installed: false, ..state() };
+        let removed = AppState { cli: CliState::Removed, signed_in: None, ..state() };
         assert_eq!(
             menu(&removed),
             vec![

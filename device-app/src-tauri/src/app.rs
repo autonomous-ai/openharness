@@ -78,20 +78,13 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(
-        saved: Saved,
-        cli_found: bool,
-        desktop_installed: bool,
-        now: u64,
-        install_exits_app: bool,
-    ) -> (App, Vec<Effect>) {
+    pub fn new(saved: Saved, cli_found: bool, now: u64, install_exits_app: bool) -> (App, Vec<Effect>) {
         let keep = KeepAlive::new();
         let state = AppState {
             cli: CliState::Removed,
             daemon: keep.daemon(),
             dial: None,
             signed_in: None,
-            desktop_installed,
             saved,
             app_update: AppUpdate::None,
             cli_version: None,
@@ -198,9 +191,8 @@ impl App {
                     effects.push(Effect::CheckUpdate);
                 }
             }
-            Event::MenuOpened { now, desktop_installed } => {
+            Event::MenuOpened { now } => {
                 self.now = now;
-                self.state.desktop_installed = desktop_installed;
                 // abs_diff: a clock set back reads again too.
                 if self.state.cli == CliState::Found && now.abs_diff(self.last_read) >= READ_EVERY_SECS {
                     self.read(effects);
@@ -319,7 +311,6 @@ impl App {
                     effects.push(Effect::Menu(self.menu.clone()));
                 }
                 MenuAction::Update => effects.push(Effect::OpenUrl(DEVICE_PAGE.into())),
-                MenuAction::OpenHarness => effects.push(Effect::OpenDesktop),
                 MenuAction::About => effects.push(Effect::ShowAbout(about_credits(&self.state))),
                 MenuAction::Quit => {
                     self.stop_watch(effects);
@@ -708,16 +699,16 @@ mod tests {
 
     /// Found, where installing the app's update ends the app (`true`) or not.
     fn found_where(install_exits_app: bool) -> App {
-        App::new(SEEN, true, false, B, install_exits_app).0
+        App::new(SEEN, true, B, install_exits_app).0
     }
 
     /// No CLI, never seen.
     fn fresh() -> App {
-        App::new(Saved { login_item: true, ..Saved::default() }, false, false, B, false).0
+        App::new(Saved { login_item: true, ..Saved::default() }, false, B, false).0
     }
 
     fn removed() -> App {
-        App::new(SEEN, false, false, B, false).0
+        App::new(SEEN, false, B, false).0
     }
 
     fn has(effects: &[Effect], effect: &Effect) -> bool {
@@ -815,7 +806,7 @@ mod tests {
 
     #[test]
     fn a_found_cli_is_watched_and_read() {
-        let (app, effects) = App::new(Saved::default(), true, false, B, false);
+        let (app, effects) = App::new(Saved::default(), true, B, false);
         let seen = Saved { cli_seen: true, ..Saved::default() };
         let asked =
             [Effect::SpawnWatch, Effect::ReadAuth, Effect::ReadVersion, Effect::Save(seen), Effect::RegisterLoginItem];
@@ -826,13 +817,13 @@ mod tests {
         assert!(shows(&effects).is_empty());
         assert_eq!(app.view(), None);
 
-        let (_, effects) = App::new(SEEN, true, false, B, false);
+        let (_, effects) = App::new(SEEN, true, B, false);
         assert!(!effects.iter().any(|effect| matches!(effect, Effect::Save(_))));
     }
 
     #[test]
     fn no_cli_ever_seen_installs_on_its_own() {
-        let (app, effects) = App::new(Saved::default(), false, false, B, false);
+        let (app, effects) = App::new(Saved::default(), false, B, false);
         assert!(has(&effects, &Effect::RunInstall));
         assert!(!has(&effects, &Effect::SpawnWatch));
         assert_eq!(shows(&effects), [shown(Screen::Install, Phase::Working, &[GETTING_READY])]);
@@ -842,7 +833,7 @@ mod tests {
 
     #[test]
     fn a_cli_that_was_seen_and_is_gone_is_never_reinstalled() {
-        let (app, effects) = App::new(SEEN, false, false, B, false);
+        let (app, effects) = App::new(SEEN, false, B, false);
         assert!(effects.iter().all(|effect| matches!(effect, Effect::Menu(_) | Effect::Log(_))), "{effects:?}");
         assert_eq!(rows(&effects), ["Harness removed", "Install", "About", "Quit"]);
         assert_eq!(app.view(), None);
@@ -880,15 +871,15 @@ mod tests {
     #[test]
     fn the_login_item_is_registered_once() {
         let saved = Saved { cli_seen: true, ..Saved::default() };
-        let (mut app, effects) = App::new(saved, true, false, B, false);
+        let (mut app, effects) = App::new(saved, true, B, false);
         assert!(has(&effects, &Effect::RegisterLoginItem));
         let registered = Saved { login_item: true, ..saved };
         assert_eq!(app.handle(Event::LoginItem(true)), [Effect::Save(registered)]);
 
-        let (_, effects) = App::new(registered, true, false, B, false);
+        let (_, effects) = App::new(registered, true, B, false);
         assert!(!has(&effects, &Effect::RegisterLoginItem));
 
-        let (mut app, _) = App::new(saved, true, false, B, false);
+        let (mut app, _) = App::new(saved, true, B, false);
         assert!(app.handle(Event::LoginItem(false)).is_empty());
     }
 
@@ -936,7 +927,7 @@ mod tests {
     #[test]
     fn the_install_screen_shows_its_step() {
         let at = |step: &str| shown(Screen::Install, Phase::Working, &[step]);
-        let (mut app, effects) = App::new(Saved::default(), false, false, B, false);
+        let (mut app, effects) = App::new(Saved::default(), false, B, false);
         assert_eq!(shows(&effects), [at(GETTING_READY)]);
         assert_eq!(shows(&app.handle(Event::InstallStep(INSTALLING_TMUX))), [at(INSTALLING_TMUX)]);
         assert!(shows(&app.handle(Event::InstallStep(INSTALLING_TMUX))).is_empty());
@@ -982,7 +973,7 @@ mod tests {
         assert_eq!(shows(&app.handle(Event::Auth(Some(true)))), [None]);
 
         let asked = Saved { asked_sign_in: true, ..SEEN };
-        let mut app = App::new(asked, true, false, B, false).0;
+        let mut app = App::new(asked, true, B, false).0;
         assert!(shows(&answer(&mut app, false)).is_empty());
         assert_eq!(app.view(), None);
     }
@@ -1072,24 +1063,19 @@ mod tests {
         assert!(has(&effects, &Effect::Save(later)));
         assert_eq!(shows(&effects), [None]);
 
-        let mut app = App::new(later, true, false, B, false).0;
+        let mut app = App::new(later, true, B, false).0;
         assert!(shows(&answer(&mut app, false)).is_empty());
     }
 
     #[test]
     fn the_menu_reads_again_at_most_once_a_minute() {
         let reads = |effects: &[Effect]| [Effect::ReadAuth, Effect::ReadVersion].map(|read| has(effects, &read));
-        let opened = |now: u64, desktop_installed: bool| Event::MenuOpened { now, desktop_installed };
+        let opened = |now: u64| Event::MenuOpened { now };
         let mut app = found();
-        assert_eq!(reads(&app.handle(opened(B + 10, false))), [false; 2]);
-        assert_eq!(reads(&app.handle(opened(B + 60, false))), [true; 2]);
-        assert_eq!(reads(&app.handle(opened(B + 70, false))), [false; 2]);
-
-        let effects = app.handle(opened(B + 80, true));
-        assert_eq!(rows(&effects), ["Starting Harness", "Open Harness", "Export logs", "About", "Quit"]);
-        assert_eq!(rows(&app.handle(opened(B + 90, false))), ["Starting Harness", "Export logs", "About", "Quit"]);
-
-        assert_eq!(reads(&removed().handle(opened(B + 120, false))), [false; 2]);
+        assert_eq!(reads(&app.handle(opened(B + 10))), [false; 2]);
+        assert_eq!(reads(&app.handle(opened(B + 60))), [true; 2]);
+        assert_eq!(reads(&app.handle(opened(B + 70))), [false; 2]);
+        assert_eq!(reads(&removed().handle(opened(B + 120))), [false; 2]);
     }
 
     /// Whether the menu offers Sign in.
@@ -1134,7 +1120,7 @@ mod tests {
         assert!(!offers_sign_in(&app));
 
         // A later read starts its own four, and its answer still offers sign-in.
-        assert!(has(&app.handle(Event::MenuOpened { now: B + 60, desktop_installed: false }), &Effect::ReadAuth));
+        assert!(has(&app.handle(Event::MenuOpened { now: B + 60 }), &Effect::ReadAuth));
         assert_eq!(logs(&app.handle(Event::Auth(None))), ["account: no answer; asking again (2 of 4)"]);
         assert!(has(&app.handle(tick(B + 65)), &Effect::ReadAuth));
         assert_eq!(shows(&answer(&mut app, false)), [shown(Screen::SignIn, Phase::Offer, &[])]);
@@ -1156,7 +1142,7 @@ mod tests {
     fn a_known_account_is_not_asked_again_early() {
         let mut app = found();
         answer(&mut app, false);
-        assert!(has(&app.handle(Event::MenuOpened { now: B + 60, desktop_installed: false }), &Effect::ReadAuth));
+        assert!(has(&app.handle(Event::MenuOpened { now: B + 60 }), &Effect::ReadAuth));
         let effects = app.handle(Event::Auth(None));
         assert!(logs(&effects).is_empty(), "{effects:?}");
         for now in [B + 65, B + 70] {
@@ -1192,7 +1178,7 @@ mod tests {
             assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
         }
         // The menu's read runs beside the first: the first's empty answer waits for it.
-        assert!(has(&app.handle(Event::MenuOpened { now: B + 60, desktop_installed: false }), &Effect::ReadAuth));
+        assert!(has(&app.handle(Event::MenuOpened { now: B + 60 }), &Effect::ReadAuth));
         assert!(logs(&app.handle(Event::Auth(None))).is_empty());
         for now in [B + 65, B + 70] {
             assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
@@ -1208,16 +1194,16 @@ mod tests {
 
     #[test]
     fn the_menu_opening_runs_nothing_of_orca() {
-        let (mut app, mut effects) = App::new(SEEN, true, false, B, false);
+        let (mut app, mut effects) = App::new(SEEN, true, B, false);
         effects.extend(answer(&mut app, true));
         // Past five minutes, when the menu once asked Orca again.
-        effects.extend(app.handle(Event::MenuOpened { now: B + 300, desktop_installed: false }));
+        effects.extend(app.handle(Event::MenuOpened { now: B + 300 }));
         assert!(!of_orca(&effects), "{effects:?}");
     }
 
     #[test]
     fn a_new_cli_version_runs_nothing_of_orca() {
-        let (mut app, mut effects) = App::new(SEEN, true, false, B, false);
+        let (mut app, mut effects) = App::new(SEEN, true, B, false);
         effects.extend(answer(&mut app, true));
         effects.extend(app.handle(Event::CliVersion(Some("0.6.66".into()))));
         effects.extend(app.handle(Event::CliVersion(Some("0.6.67".into()))));
@@ -1690,7 +1676,6 @@ mod tests {
     #[test]
     fn open_and_quit() {
         let mut app = found();
-        assert_eq!(app.handle(Event::Menu(MenuAction::OpenHarness)), [Effect::OpenDesktop]);
         assert_eq!(app.handle(Event::Menu(MenuAction::Quit)), [Effect::StopWatch, Effect::Quit]);
     }
 
@@ -1793,7 +1778,7 @@ mod tests {
 
     /// The app the relaunch starts, from what this one saved.
     fn relaunched(app: &App) -> App {
-        App::new(app.state.saved, true, false, B, false).0
+        App::new(app.state.saved, true, B, false).0
     }
 
     #[test]
@@ -1810,7 +1795,7 @@ mod tests {
     fn sign_in_opened_from_the_menu_and_open_at_the_relaunch_is_offered_again_by_the_new_process() {
         // Later at the first launch, then Sign in from the menu, left open.
         let later = Saved { asked_sign_in: true, ..SEEN };
-        let mut app = App::new(later, true, false, B, false).0;
+        let mut app = App::new(later, true, B, false).0;
         answer(&mut app, false);
         app.handle(Event::Menu(MenuAction::SignIn));
         installed(&mut app);
@@ -1818,7 +1803,7 @@ mod tests {
         assert_eq!(shows(&answer(&mut relaunched(&app), false)), [shown(Screen::SignIn, Phase::Offer, &[])]);
 
         // Where installing ends the app, the install ends it too.
-        let mut app = App::new(later, true, false, B, true).0;
+        let mut app = App::new(later, true, B, true).0;
         answer(&mut app, false);
         app.handle(Event::Menu(MenuAction::SignIn));
         assert!(has(&app.handle(tick(B + 5)), &Effect::CheckUpdate));
@@ -1828,7 +1813,7 @@ mod tests {
         starts_the_held_install(&effects[1..]);
 
         // Signed in elsewhere, as with `harness login`, while it shows: the Later stays saved.
-        let mut app = App::new(later, true, false, B, false).0;
+        let mut app = App::new(later, true, B, false).0;
         answer(&mut app, false);
         app.handle(Event::Menu(MenuAction::SignIn));
         app.handle(Event::Auth(Some(true)));
@@ -1898,7 +1883,7 @@ mod tests {
         starts_the_held_install(&app.handle(tick(B + 20)));
 
         // The CLI installing, from the menu after it was removed, its window closed.
-        let mut app = App::new(SEEN, false, false, B, true).0;
+        let mut app = App::new(SEEN, false, B, true).0;
         assert!(has(&app.handle(tick(B + 5)), &Effect::CheckUpdate));
         app.handle(Event::Menu(MenuAction::Install));
         app.handle(Event::WindowClosed);
@@ -1973,7 +1958,7 @@ mod tests {
         ];
         for (kind, word) in kinds {
             // Kept from the start, so the last menu in it is the one shown.
-            let (mut app, mut sent) = App::new(SEEN, true, false, B, false);
+            let (mut app, mut sent) = App::new(SEEN, true, B, false);
             sent.extend(app.handle(tick(B + 5)));
             // A check fails on its own; the others fail installing what it found.
             if kind != UpdateFailure::Check {
@@ -2151,7 +2136,7 @@ mod tests {
         app.handle(Event::Menu(MenuAction::ExportLogs));
         app.handle(Event::LogsExported(Ok(exported())));
         app.handle(tick(B + 5));
-        app.handle(Event::MenuOpened { now: B + 10, desktop_installed: false });
+        app.handle(Event::MenuOpened { now: B + 10 });
         assert_eq!(rows_now(&app), ["Starting Harness", "Export logs", SAVED_LINE, "About", "Quit"]);
 
         // A CLI that goes away takes the row, not the line.
