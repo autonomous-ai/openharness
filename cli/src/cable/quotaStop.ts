@@ -38,6 +38,7 @@ const AP = `['’]`
 /** Claude's model families, as Claude Code 2.1.346's own matcher of its usage-credits texts names them. A bare
  *  `<name> limit reached` is also the context window's and the wrap-up line's, so only these names make it a stop. */
 const FAMILY = '(?:Fable|Haiku|Mythos|Opus|Sonnet)(?: \\d+(?:\\.\\d+)*)?'
+const CLAUDE_FAMILY = new RegExp(`^${FAMILY}$`)
 
 const CODEX_USAGE = new RegExp(`^You${AP}ve hit your usage limit(?: for (.{1,64}?))?\\.(?:\\s|$)`)
 const CODEX_TRY_AT = /\btry again at ([^.]*?\d{1,2}:\d{2} ?[AP]M)/i
@@ -89,14 +90,18 @@ function claudeStop(said: string): { stop: QuotaStop; length: number } | null {
   return stop && { stop, length: hit[0].length }
 }
 
+/** A model's limit only for one of Claude's families, as `<Model> limit reached`. Any other name is no stop: fast
+ *  mode's limit falls back to standard speed and the agent goes on (docs/en/fast-mode), and a name Claude Code is not
+ *  known to write may be no quota at all. */
 function claudeNamed(name: string | undefined): QuotaStop | null {
+  if (name !== undefined && CLAUDE_FAMILY.test(name)) return { kind: 'model', limit: name }
   switch (name?.toLowerCase()) {
     case undefined: case 'usage': return { kind: 'usage' }
     case 'session': case '5-hour': return { kind: 'session' }
     case 'weekly': return { kind: 'weekly' }
-    // Fast mode's limit falls back to standard speed: the agent goes on (docs/en/fast-mode).
-    case 'fast': return null
-    default: return QUOTA_LIMIT.test(name!) ? { kind: 'model', limit: name } : { kind: 'usage' }
+    case 'monthly': return { kind: 'monthly' }
+    case 'spend': return { kind: 'spend-limit' }
+    default: return null
   }
 }
 

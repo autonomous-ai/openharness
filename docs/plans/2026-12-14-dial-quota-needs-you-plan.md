@@ -82,7 +82,7 @@ Commands run from `cli/`.
 - Consumes: `localOffsetMin` from `cable/dialClock.ts`.
 - Produces (`quotaStop.ts`, imports nothing else):
   ```ts
-  export type QuotaKind = 'session' | 'weekly' | 'model' | 'credits' | 'usage'
+  export type QuotaKind = 'session' | 'weekly' | 'model' | 'usage' | 'credits' | 'spend' | 'monthly' | 'spend-limit' | 'team'
   export interface QuotaStop { kind: QuotaKind; limit?: string; resets?: number }   // resets: epoch ms
   export interface QuotaReport extends QuotaStop { type: 'quota'; engine: 'claude'; sessionId: string }
   export const QUOTA_TEXT_MAX = 400
