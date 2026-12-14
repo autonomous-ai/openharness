@@ -296,7 +296,11 @@ describe('the fleet\'s lane, sealed by the gateway', () => {
   it('a refusal in the clear reaches the caller as a code, never its words (#5352)', async () => {
     const { server, link, lines } = await lane()
     await link.online()
-    const cases: Array<[string, string]> = [[OUTSIDE, 'REFUSED'], ['AGENT_BUSY', 'AGENT_BUSY'], ['A'.repeat(65), 'REFUSED'], ['not_found', 'REFUSED'], ['E2EE_REQUIRED', 'REFUSED']]
+    // A code is what the log keeps as one (lib/log.ts codeOrLength): one rule for both.
+    const cases: Array<[string, string]> = [
+      [OUTSIDE, 'REFUSED'], ['AGENT_BUSY', 'AGENT_BUSY'], ['E2EE_REQUIRED', 'E2EE_REQUIRED'],
+      ['A'.repeat(41), 'REFUSED'], ['A'.repeat(65), 'REFUSED'], ['not_found', 'REFUSED'],
+    ]
     for (const [nth, [error, expected]] of cases.entries()) {
       const answer = link.rpc('agent_fork', { agentId: 'c1' }, CLOUD)
       await until('the request', () => server.received.filter((frame) => frame.type === 'agent_fork').length > nth)
