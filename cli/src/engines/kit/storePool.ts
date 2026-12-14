@@ -14,8 +14,12 @@ interface Evidence {
 }
 interface Store { home: string; aliases: string[]; path: string; files: Evidence[] }
 export interface StorePoolRow { home: string; aliases: readonly string[]; row: SqliteRow }
-/** DB + WAL + journal bytes of the distinct stores. Provisional: T7 sets it from the bench's measurement (#5291). */
-const MAX_POOL_BYTES = 1024 * 1024 * 1024
+/**
+ * DB + WAL + journal bytes of the distinct stores. Set by memory: a seek loads the key it compares whole, so the
+ * bench's case (d) peaked at 613 MiB at 512 MiB and 1,057 MiB at 1 GiB, against 1 GiB per read, and two read threads
+ * can hold two. Time is bounded by MAX_SCAN_BYTES, not the file size (#5291).
+ */
+const MAX_POOL_BYTES = 512 * 1024 * 1024
 /** WAL + rollback journal bytes of the distinct stores: opening a store reads its WAL (#5291). */
 const MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 /**
