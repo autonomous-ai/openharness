@@ -18,7 +18,7 @@ import { BACKEND_IDLE_DEADLINE_MS, watchSocketLiveness, type LivenessWatch } fro
 import type { Frame, LocalClientSink } from '../backendSocket.js'
 import type { AuthSessionManager } from './authRefresh.js'
 import { b64d, type Identity } from './e2ee/core.js'
-import { errorKind, sid } from './log.js'
+import { codeOrLength, errorKind, sid } from './log.js'
 import { DAEMON_LOCAL_ONLY_TYPES, RelayConnectError } from './relayFrames.js'
 import { knownCode } from './knownLine.js'
 
@@ -756,7 +756,9 @@ export class RemoteRelayPool {
             if (frame.type === 'machine_select_error' && payload?.machineId === machineId) {
               if (!settled) {
                 settled = true; clearTimeout(timeout)
-                // A listed code, else the token: the refusal becomes the window's close reason (#5366).
+                // A listed code, else the token: the refusal becomes the window's close reason. The log keeps an
+                // unlisted one (MACHINE_START_FAILED, MACHINE_START_TIMEOUT) by its code, never words (#5366).
+                console.log(`[relay] select refused: ${codeOrLength(payload.error)}`)
                 const code = knownCode(SELECT_REFUSALS, payload.error, 'machine_select_error')
                 const { retryAfterMs, reason } = payload as { retryAfterMs?: unknown; reason?: unknown }
                 // Offline closes the window's socket as the node_status answer below does (1013, try again later).
