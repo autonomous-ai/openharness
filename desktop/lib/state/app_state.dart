@@ -143,6 +143,7 @@ import '../ws/ws_pool.dart';
 import 'pane_preset.dart';
 import 'pane_arrangement.dart';
 import 'pane_list.dart';
+import 'pane_list_widths.dart';
 import 'pending_question.dart';
 import 'search_when.dart';
 import 'session_content_search.dart';
@@ -328,6 +329,10 @@ class _AgentChange {
   /// the switch.
   bool handoffPrepared = false;
   String? handoff;
+
+  /// The source's List width, read before its stop drops it with the agent;
+  /// the new agent takes it once the switch is done.
+  double? listWidth;
 
   /// The handoff ran and left the new agent without a first prompt: say so once the switch is done.
   bool handoffEmpty = false;
@@ -4136,7 +4141,7 @@ class AppNotifier extends ChangeNotifier {
   int _paneResizeRequest = 0;
   int get paneResizeRequest => _paneResizeRequest;
   void beginPaneResize() {
-    // List draws one pane on the right: no divider to drag (#5144).
+    // List's one divider is dragged; this command stays off there (#5308).
     if (panes.length < 2 || zoomedPaneId != null || paneListShown) return;
     _paneResizeRequest++;
     notifyListeners();
@@ -13612,6 +13617,7 @@ class AppNotifier extends ChangeNotifier {
     _closeTabsEmptiedByStop(affected);
     _dismissedViewers.remove(_viewerKey(machineId, agentId));
     finderRoots.forget(machineId, agentId);
+    paneListWidths.forget(machineId, agentId);
     _browserTiles.forget(machineId, agentId);
     _persistLayout();
     _announceAppFocus();
@@ -17629,6 +17635,7 @@ class AppNotifier extends ChangeNotifier {
       latest,
       changeId: change.handoffPrepared ? change.creation._id : null,
     );
+    change.listWidth ??= paneListWidths.of(machineId, source.id);
     change.preservingViews = true;
     if (!latest.isStopped) {
       final saved = await close('now');
@@ -17764,6 +17771,10 @@ class AppNotifier extends ChangeNotifier {
       if (allPanes.contains(pane)) pane.ownerAgentId = nextId;
     }
     finderRoots.move(machineId, source.id, nextId);
+    paneListWidths.forget(machineId, source.id);
+    if (change.listWidth case final width?) {
+      paneListWidths.set(machineId, nextId, width);
+    }
     _browserTiles.move(machineId, source.id, nextId);
     for (final swarm in swarms) {
       if (swarm.titleMachineId == machineId &&
@@ -18966,6 +18977,10 @@ class AppNotifier extends ChangeNotifier {
   /// beside its chat after a restart.
   late final finderRoots = FinderRoots(() => localStore);
 
+  /// How wide each agent's viewers are in List, kept on this computer once
+  /// the divider is dragged.
+  late final paneListWidths = PaneListWidths(() => localStore);
+
   /// Opens a Finder tile on [root] LEFT of [agentId]'s terminal, where a
   /// harness's viewer sits: New Harness's Finder is a folder with a chat
   /// beside it, never a folder alone. It is that chat's viewer from then on
@@ -19727,8 +19742,8 @@ class AppNotifier extends ChangeNotifier {
     reorderPane(id, panes[to].id, reveal: true);
   }
 
-  /// ⌘← / ⌘→ in List: through the shown row's group as drawn (its viewers,
-  /// then the pane), then the rail, and back into the same group.
+  /// ⌘← / ⌘→ in List: through the shown row's group as drawn (the pane,
+  /// then its viewers), then the rail, and back into the same group.
   void _focusInListGroup(int delta) {
     final group = paneListGroup(panes, paneListSelected!);
     final edge = delta < 0 ? group.last : group.first;
@@ -20980,8 +20995,10 @@ class AppNotifier extends ChangeNotifier {
     PaneLayoutStore store, {
     required bool claimOnAttach,
   }) async {
-    // Before any chat is restored: its Finder comes back with its agent.
+    // Before any chat is restored: its Finder comes back with its agent,
+    // and its List row at the width it was left at.
     await finderRoots.load();
+    await paneListWidths.load();
     final initialSwarm = activeSwarm;
     final revision = _layoutRevision;
     final authRevision = _authRevision;

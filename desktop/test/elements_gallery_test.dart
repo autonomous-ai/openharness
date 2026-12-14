@@ -234,9 +234,13 @@ Future<Future<void> Function()> _show(
       'limited': {'machineId': 'm', 'agentId': 'ops'},
     });
   final (listApp, listClock) = await _listApp();
+  final listBrowserApps = [
+    _listBrowserApp(null),
+    _listBrowserApp((width: 1920, height: 1080)),
+  ];
   tester.view.devicePixelRatio = 1;
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 7600);
+  tester.view.physicalSize = const Size(760, 8400);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -253,6 +257,7 @@ Future<Future<void> Function()> _show(
           paneMarks: paneMarks,
           listApp: listApp,
           listClock: listClock,
+          listBrowserApps: listBrowserApps,
         ),
       ),
     ),
@@ -325,6 +330,9 @@ Future<Future<void> Function()> _show(
     });
     // After the turn's end, whose preview repaint it cancels.
     listApp.dispose();
+    for (final app in listBrowserApps) {
+      app.dispose();
+    }
   };
 }
 
@@ -394,6 +402,50 @@ Future<(AppNotifier, MinuteClock)> _listApp() async {
       since: now.subtract(const Duration(minutes: 2)),
     );
   return (app, MinuteClock(now: () => now));
+}
+
+/// A List tab of two harnesses on Studio, a0 selected with its Browser
+/// starting beside it: on [screen], or on none, which reads as the default
+/// portrait 1080x1920. The tile is put in as the app puts it, with no frame
+/// after it, so a computer that offers no Browser draws it too.
+AppNotifier _listBrowserApp(({int width, int height})? screen) {
+  const studio = Machine(
+    machineId: 'm',
+    authMode: MachineAuthMode.remote,
+    name: 'Studio',
+  );
+  final app = createApp(connected: true);
+  app.machines = [studio];
+  app.machineStates['m'] = MachineState(studio)
+    ..nodeOnline = true
+    ..connectionStatus = ConnectionStatus.connected
+    ..agentLoadStatus = AgentLoadStatus.loaded
+    ..agents = [
+      for (var i = 0; i < 2; i++)
+        Agent(
+          id: 'a$i',
+          name: 'Agent $i',
+          engine: 'codex',
+          terminalAvailable: true,
+          browser: i == 0
+              ? AgentBrowser(state: 'starting', screen: screen)
+              : null,
+        ),
+    ];
+  final panes = [
+    for (var i = 0; i < 2; i++) app.adoptSessionForTest(terminal('a$i', [])),
+  ];
+  app.setPreset(panes.length, PanePreset.list);
+  app.activeSwarm.panes.add(
+    TerminalPane(
+      id: 9002,
+      machineId: 'm',
+      kind: PaneKind.browser,
+      ownerAgentId: 'a0',
+    ),
+  );
+  app.focusPane(panes.first.id);
+  return app;
 }
 
 /// Share's answers for the gallery: Lan may control and has held control
@@ -521,6 +573,7 @@ class _Gallery extends StatelessWidget {
     required this.paneMarks,
     required this.listApp,
     required this.listClock,
+    required this.listBrowserApps,
   });
 
   /// Where Browser settings reads Faye's.
@@ -546,6 +599,10 @@ class _Gallery extends StatelessWidget {
 
   /// The moment its rows' ages are read at.
   final MinuteClock listClock;
+
+  /// List tabs whose selected agent has its Browser beside it: on a portrait
+  /// screen, then a landscape one.
+  final List<AppNotifier> listBrowserApps;
 
   /// Each section's boundary is keyed this prefix and its id, the name of its images.
   static const sectionPrefix = 'elements/';
@@ -857,7 +914,9 @@ class _Gallery extends StatelessWidget {
             'pane-list',
             'List: its column, a row working and selected (Claude), asking, '
                 'idle, working since a time unknown, and a viewer; the Layout '
-                'palette with List last and the cursor on it; List current',
+                'palette with List last and the cursor on it; List current; '
+                'an agent and its Browser on a portrait screen (narrow), then '
+                'on a landscape one (70%), drawn at half size',
             [
               SizedBox(
                 width: kPaneListWidth,
@@ -901,6 +960,23 @@ class _Gallery extends StatelessWidget {
                   onTap: () {},
                 ),
               ),
+              // Wide enough for the agent's minimum beside a Browser at 70%,
+              // and tall enough that a landscape screen's shape passes 70%:
+              // drawn at half size to fit the page.
+              for (final app in listBrowserApps) ...[
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: 700,
+                  height: 320,
+                  child: FittedBox(
+                    child: SizedBox(
+                      width: 1400,
+                      height: 640,
+                      child: PaneGrid(notifier: app, swarmMode: true),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           section(

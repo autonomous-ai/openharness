@@ -64,7 +64,7 @@ import { download, run, sha256 } from './agentBrowser/hostTools.js'
 import { ensureImage } from './agentBrowser/image.js'
 import { Notices } from './agentBrowser/notices.js'
 import { createPodman, PodmanError, type Podman } from './agentBrowser/podman.js'
-import { clampWindow, humanMode, parseSettings, publicSettings, type BrowserHost } from './agentBrowser/settings.js'
+import { clampWindow, humanMode, parseSettings, publicSettings, screenSize, type BrowserHost } from './agentBrowser/settings.js'
 import { canAskForPassword, Setup } from './agentBrowser/setup.js'
 import { StateFile } from './agentBrowser/stateFile.js'
 import { BROWSER_PACING_BYTES_PER_SECOND, BROWSER_WINDOW, BrowserStreamManager } from './agentBrowser/streams.js'
@@ -246,6 +246,21 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
   }
   // Built after setup, which tells it each step.
   let browsers: Browsers
+  /** The frame's `browser` part: its state and the screen's size, which the Desktop's List draws the browser in. The
+   *  screen stays out of BrowserState, whose fields are compared one by one. A state file that cannot be read, or a
+   *  saved screen that is none of the settings', must not stop the frame: the part goes out without the screen, and the
+   *  Desktop draws the default. */
+  const browserPart = (agentId: string, shown: BrowserState | undefined) => {
+    if (!shown) return {}
+    try {
+      const screen = screenSize(browsers.settings(agentId).screen)
+      return { browser: screen ? { ...shown, screen } : shown }
+    } catch (error) {
+      // Only the state file's own failure, which `state_unreadable` says: anything else is a bug, for the logs.
+      if (!(error instanceof PodmanError)) throw error
+      return { browser: shown }
+    }
+  }
   /**
    * The viewers' streams of this machine's browsers (agentBrowser/streams.ts). Each is this service's own exec into a
    * ready browser's container; its answers and the screen's bytes go to the core, which holds each to the connection
@@ -294,7 +309,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       if (shown?.state !== 'ready') toolServers.end(agentId, 'ENDED')
       if (shown?.state === 'ready') notices.ready(agentId)
       const session = live.get(agentId)
-      if (session) core.agents.publishFrame?.(session, shown ? { browser: shown } : {})
+      if (session) core.agents.publishFrame?.(session, browserPart(agentId, shown))
     },
     closeViewers: agentId => streams.closeAgent(agentId),
     measure: count,
@@ -454,7 +469,7 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       }
       live.set(event.session.agentId, event.session)
       const shown = browsers.state(event.session.agentId)
-      core.agents.publishFrame?.(event.session, shown ? { browser: shown } : {})
+      core.agents.publishFrame?.(event.session, browserPart(event.session.agentId, shown))
       adopt(event.session)
       startFor(event.session)
     } else if (event.kind === 'ended') {
@@ -858,6 +873,10 @@ export function startAgentBrowser(core: CoreApi, ports: Pick<CorePorts, 'agentBr
       const before = browsers.settings(agentId)
       const next = parseSettings(payload.settings, before)
       await browsers.saveSettings(agentId, next)
+      // The frame carries the screen, and a browser in setup restarts on no save: its state does not change, so the
+      // screen goes out here. The core skips a part that did not change.
+      const session = live.get(agentId)
+      if (session) core.agents.publishFrame?.(session, browserPart(agentId, browsers.state(agentId)))
       if (next.proxy && JSON.stringify(next.proxy) !== JSON.stringify(before.proxy)) count('agent_browser_proxy_set')
       else if (!next.proxy && before.proxy) count('agent_browser_proxy_removed')
       return publicSettings(browsers.settings(agentId))

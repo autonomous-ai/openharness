@@ -90,8 +90,12 @@ export function startViewer(RFB, win) {
   // its own clip and scale after every resize of the page or of the screen,
   // each ending in _updateScale. After it, the page clips the Display to the
   // window and scales that rectangle to fit, unless it already fits at 1:1.
-  // _updateScale and _display are noVNC's internals: package.json pins the
-  // version exactly, and build.mjs fails on one that renames either.
+  // Measuring the page lays it out with the window still at 1:1, and WebKit
+  // keeps the scroll bars a wider window gets while the window scaled to fit
+  // fills the page exactly: the page drops them, as noVNC does after each of
+  // its own rescales. _updateScale, _display and _fixScrollbars are noVNC's
+  // internals: package.json pins the version exactly, and build.mjs fails on
+  // one that renames any.
   function fitWindow(current) {
     if (!chromeWindow) return;
     const display = current._display;
@@ -102,6 +106,7 @@ export function startViewer(RFB, win) {
     } else {
       display.autoscale(page.width, page.height);
     }
+    current._fixScrollbars();
   }
 
   function showWindow(current) {
