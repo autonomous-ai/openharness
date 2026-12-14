@@ -45,17 +45,26 @@ def read_sha256(uri, timeout=900):
     digest = hashlib.sha256()
     with tempfile.TemporaryFile() as stderr:
         with subprocess.Popen(["gcloud", "storage", "cat", uri], stdout=subprocess.PIPE, stderr=stderr) as process:
-            # A read that stalls mid-object would block forever: the timer kills gcloud, which ends the read.
-            timer = threading.Timer(timeout, process.kill)
+            # A read that stalls mid-object would block forever: the timer kills gcloud, which ends the read. It marks
+            # the expiry before the kill, so the reason is never lost to a thread still finishing.
+            expired = threading.Event()
+
+            def expire():
+                expired.set()
+                process.kill()
+
+            timer = threading.Timer(timeout, expire)
             timer.start()
             try:
                 for chunk in iter(lambda: process.stdout.read(1 << 20), b""):
                     digest.update(chunk)
                 process.wait()
             finally:
-                expired = not timer.is_alive()
                 timer.cancel()
-        if process.returncode and expired:
+                # Whatever stopped the read, gcloud does not outlive it: Popen's exit would wait on it unbounded.
+                if process.poll() is None:
+                    process.kill()
+        if process.returncode and expired.is_set():
             raise RuntimeError(f"reading {uri} back timed out after {timeout} s")
         if process.returncode:
             stderr.seek(0)
