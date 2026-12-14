@@ -136,6 +136,8 @@ export function createAgentSettingsSync(deps: {
     log(`[experiments] the account did not take the change · ${codeOrLength(error && typeof error === 'object' ? (error as { code?: unknown }).code : error)}`)
     return { status: 502, body: { error: { code: 'ACCOUNT_UNAVAILABLE', message: ACCOUNT_UNAVAILABLE } } }
   }
+  /** A 2xx is the experiments' data and goes on as it came; any other answer is the account's refusal. */
+  const passed = (answer: Answer): Answer => answer.status >= 200 && answer.status < 300 ? answer : failed(answer)
 
   return {
     start(): void {
@@ -156,15 +158,16 @@ export function createAgentSettingsSync(deps: {
     },
     /** Reads the account's experiments now; resolves once read (or not). */
     sync: request,
-    /** GET /api/experimental-settings for the windows, through this daemon: the answer is kept too. */
+    /** GET /api/experimental-settings for the windows, through this daemon: the answer is kept too, and a refusal
+     *  says this daemon's own line (`failed`): the windows read any failure alike, by none of its status or words. */
     async experimentalRead(): Promise<Answer> {
       const asked = deps.session()
-      return heard(await deps.backend('GET', EXPERIMENTAL_SETTINGS), asked)
+      return passed(heard(await deps.backend('GET', EXPERIMENTAL_SETTINGS), asked))
     },
     /** PATCH /api/experimental-settings from the windows: the account's answer is kept, so it holds here at once. */
     async experimentalWrite(body: unknown): Promise<Answer> {
       const asked = deps.session()
-      return heard(await deps.backend('PATCH', EXPERIMENTAL_SETTINGS, body), asked)
+      return passed(heard(await deps.backend('PATCH', EXPERIMENTAL_SETTINGS, body), asked))
     },
     /** GET /api/agent-settings: the settings as this computer reads them, and whether it is signed in. */
     async settingsRead(): Promise<Answer> {
