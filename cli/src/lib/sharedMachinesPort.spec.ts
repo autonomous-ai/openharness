@@ -44,10 +44,12 @@ describe('answerSharedMachinesOp', () => {
     expect(await answerSharedMachinesOp(a, { op: 'shared' })).toEqual({ error: 'UNAVAILABLE' })
   })
 
-  it('answers a thrown error by its code alone, never its words', async () => {
+  it('answers a thrown error by its code when it is one, and UNAVAILABLE for words', async () => {
     const a = account()
+    a.trust.mockRejectedValueOnce(new Error('GATEWAY_REFUSED'))
+    expect(await answerSharedMachinesOp(a, { op: 'trust' })).toEqual({ error: 'GATEWAY_REFUSED' })
     a.backend.mockRejectedValueOnce(new Error('ann@example.com could not be reached at /Users/ann'))
-    expect(JSON.stringify(await answerSharedMachinesOp(a, { op: 'shared' }))).not.toMatch(/ann|reached/)
+    expect(await answerSharedMachinesOp(a, { op: 'shared' })).toEqual({ error: 'UNAVAILABLE' })
   })
 })
 

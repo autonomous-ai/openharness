@@ -45,9 +45,10 @@ export async function answerSharedMachinesOp(account: SharedMachinesAccount, pay
       }) }
       default: return { error: 'UNKNOWN_OP' }
     }
-  } catch {
-    // What was thrown may carry anyone's words; the service is told only that it failed.
-    return { error: 'UNAVAILABLE' }
+  } catch (error) {
+    // What was thrown may carry anyone's words: the service is told its code (the gateway's, from sharedTrust), or
+    // only that it failed.
+    return { error: error instanceof Error && codeOrLength(error.message) === error.message ? error.message : 'UNAVAILABLE' }
   }
 }
 
