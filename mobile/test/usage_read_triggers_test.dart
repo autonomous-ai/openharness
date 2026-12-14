@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/usage_page.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 
@@ -93,6 +94,37 @@ void main() {
     await tester.pump();
 
     expect(reads(rig, 'm'), 2);
+    expect(reads(rig, 'n'), 1);
+    await close(tester, rig);
+  });
+
+  testWidgets('a machine that redials while the page is open keeps its card, '
+      'and its trailing read lands once it is back', (tester) async {
+    final rig = await phone(tester);
+    await open(tester, rig);
+    expect(find.text('Machine m'), findsOneWidget);
+
+    // m's turn ends inside its minute: one trailing read, due at the minute's end.
+    await rig.app.handleEventForTest('m', {
+      'type': 'turn_ended',
+      'payload': {'agentId': 'a'},
+    });
+    await tester.pump();
+    expect(reads(rig, 'm'), 1);
+
+    // Its socket drops and redials across that moment, as a return from a pocket redials a
+    // quiet one.
+    rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+    await tester.pump(const Duration(seconds: 30));
+    rig.app.connectionStatusForTest('m', ConnectionStatus.connecting);
+    await tester.pump(const Duration(seconds: 40));
+    expect(find.text('Machine m'), findsOneWidget, reason: 'kept, redialling');
+    expect(reads(rig, 'm'), 1, reason: 'nobody to ask yet');
+
+    rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+    await tester.pump(const Duration(seconds: 1));
+    expect(reads(rig, 'm'), 2, reason: 'the trailing read, once it is back');
+    expect(find.text('Machine m'), findsOneWidget);
     expect(reads(rig, 'n'), 1);
     await close(tester, rig);
   });
