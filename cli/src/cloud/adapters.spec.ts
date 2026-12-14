@@ -86,12 +86,25 @@ describe('the bridge', () => {
   })
 
   it('says a maker\'s refusal as a person reads it', () => {
-    expect(refusal('Devin Cloud', 401, {}).code).toBe('NOT_CONNECTED')
-    expect(refusal('Devin Cloud', 409, {}).message).toContain('still working')
-    expect(refusal('Devin Cloud', 429, {}).code).toBe('RATE_LIMITED')
-    expect(refusal('Devin Cloud', 400, { detail: 'bad repo' }).message).toBe('Devin Cloud answered 400: bad repo')
-    expect(refusal('Devin Cloud', 500, { error: { message: 'boom' } }).message).toBe('Devin Cloud answered 500: boom')
-    expect(refusal('Devin Cloud', 500, {}).message).toBe('Devin Cloud answered 500.')
+    expect(refusal('Devin Cloud', 401)).toMatchObject({ code: 'NOT_CONNECTED', message: 'Devin Cloud refused the key. Connect it again in Connections.' })
+    expect(refusal('Devin Cloud', 403)).toMatchObject({ code: 'NOT_CONNECTED', message: 'Devin Cloud refused the key. Connect it again in Connections.' })
+    expect(refusal('Devin Cloud', 409)).toMatchObject({ code: 'BUSY', message: 'Devin Cloud is still working. Send it again once it stops.' })
+    expect(refusal('Devin Cloud', 429)).toMatchObject({ code: 'RATE_LIMITED', message: 'Devin Cloud is busy. Try again in a minute.' })
+    expect(refusal('Devin Cloud', 400)).toMatchObject({ code: 'CLOUD_FAILED', message: 'Devin Cloud answered 400.' })
+    expect(refusal('Devin Cloud', 500)).toMatchObject({ code: 'CLOUD_FAILED', message: 'Devin Cloud answered 500.' })
+  })
+
+  it('a maker\'s words never reach the launch: Cursor and Devin say the status alone (#5352)', async () => {
+    const OUTSIDE = 'PROVIDER-WORDS-5352 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/stt/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+    const start = { task: 't', repository: null, options: {} }
+    for (const json of [{ detail: OUTSIDE }, { message: OUTSIDE }, { error: OUTSIDE }]) {
+      const cursor = cursorAdapter(apiBridge([{ status: 500, json }]).bridge, async () => 'c').start(start)
+      await expect(cursor).rejects.toMatchObject({ code: 'CLOUD_FAILED', message: 'Cursor Cloud answered 500.' })
+    }
+    const devin = devinAdapter(apiBridge([{ status: 500, json: { error: { message: OUTSIDE } } }]).bridge, async () => 'd').start(start)
+    await expect(devin).rejects.toMatchObject({ code: 'CLOUD_FAILED', message: 'Devin Cloud answered 500.' })
+    const later = devinAdapter(apiBridge([{ json: { org_id: 'o' } }, { status: 400, json: { detail: OUTSIDE } }]).bridge, async () => 'd').start(start)
+    await expect(later).rejects.toMatchObject({ code: 'CLOUD_FAILED', message: 'Devin Cloud answered 400.' })
   })
 })
 
