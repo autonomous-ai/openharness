@@ -1148,6 +1148,103 @@ describe('from the owner\'s other machines', () => {
   })
 })
 
+describe('asking other machines what became of this machine\'s messages', () => {
+  /** How long a pushing machine is not asked: REMOTE_SAFETY_MS. */
+  const SAFETY_MS = 15 * 60_000
+  /** m2 as a fake: it takes each hand-over and answers each ask queued, by `answer`; `pushes`, a release that pushes. */
+  function peer(pushes: boolean) {
+    const calls: Array<Record<string, unknown>> = []
+    let answer = (messageId: string): Record<string, unknown> => ({ messageId, agentId: 'phone', state: 'queued', reason: 'its harness is stopped' })
+    const said = pushes ? { pushes: true } : {}
+    const rpc: Rpc = async (_target, payload) => {
+      calls.push(payload)
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
+      if (payload.action === 'deliver') return { statuses: [answer((payload.message as { id: string }).id)], ...said }
+      if (payload.action === 'status') return { statuses: (payload.ids as string[]).map((id) => answer(id)), ...said }
+      return { statuses: [], ...said }
+    }
+    return { rpc, asks: () => calls.filter((p) => p.action === 'status'), answers: (next: typeof answer) => { answer = next } }
+  }
+  /** Time going by with the service's tick, as it does on an idle computer. */
+  async function idle(t: ReturnType<typeof setup>, ms: number): Promise<void> {
+    for (let gone = 0; gone < ms; gone += TICK_MS) {
+      t.tick(TICK_MS)
+      await vi.advanceTimersByTimeAsync(TICK_MS)
+    }
+  }
+  function asksCounted() {
+    const counted = vi.spyOn(HourlyCounts.prototype, 'count')
+    onTestFinished(() => counted.mockRestore())
+    return () => counted.mock.calls.map(([kind]) => String(kind)).filter((kind) => kind.startsWith('asks_'))
+  }
+
+  it('an idle hour with a message waiting on a pushing peer makes 4 asks, not 240', async () => {
+    vi.useFakeTimers()
+    const counted = asksCounted()
+    const m2 = peer(true)
+    const t = setup({ rpc: m2.rpc })
+    t.service.start()
+    await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })
+    // Before the push (#5299) this machine asked every 15 s, 240 an hour, and its relay copied each answer to every
+    // window on it: about 240 agent_messages_result frames an idle hour on the Desktop (the Numbers' before).
+    await idle(t, HOUR_MS)
+    expect(m2.asks()).toHaveLength(4)
+    expect(counted()).toEqual(['asks_wake', 'asks_safety', 'asks_safety', 'asks_safety'])
+  })
+
+  it('a peer whose answers lack pushes is asked every 15 s, as before', async () => {
+    vi.useFakeTimers()
+    const counted = asksCounted()
+    const m2 = peer(false)
+    const t = setup({ rpc: m2.rpc })
+    t.service.start()
+    await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })
+    await idle(t, 60_000)
+    expect(m2.asks()).toHaveLength(4)
+    expect(counted()).toEqual(['asks_wake', 'asks_older', 'asks_older', 'asks_older'])
+  })
+
+  it('asks every machine once as it wakes, then a pushing one every 15 minutes', async () => {
+    vi.useFakeTimers()
+    const m2 = peer(true)
+    // What an earlier run of this service left: a message handed over to m2, still waiting there.
+    const { id } = await setup({ rpc: m2.rpc }).ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    const counted = asksCounted()
+    const t = setup({ rpc: m2.rpc })
+    t.service.start()
+    await idle(t, TICK_MS)
+    expect(m2.asks()).toEqual([{ action: 'status', ids: [id] }])
+    await idle(t, SAFETY_MS - TICK_MS)
+    expect(m2.asks()).toHaveLength(1)
+    await idle(t, TICK_MS)
+    expect(m2.asks()).toHaveLength(2)
+    expect(counted()).toEqual(['asks_wake', 'asks_safety'])
+  })
+
+  it('an older receiver\'s message 7 days old is asked about every 15 minutes, saying the other machine must update', async () => {
+    vi.useFakeTimers()
+    const m2 = peer(false)
+    const t = setup({ rpc: m2.rpc })
+    t.service.start()
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    const status = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses[0]
+    await idle(t, TICK_MS)
+    expect(await status()).toMatchObject({ state: 'queued', reason: 'its harness is stopped' })
+    t.tick(LIMITS.expiry)
+    const asked = m2.asks().length
+    await idle(t, TICK_MS)
+    // Asked, and answered queued in m2's words: the person still reads what ends it.
+    expect(m2.asks()).toHaveLength(asked + 1)
+    expect(await status()).toMatchObject({ state: 'queued', reason: 'Waiting on laptop; its Harness is too old to end this message. Update it.' })
+    await idle(t, SAFETY_MS - TICK_MS)
+    expect(m2.asks()).toHaveLength(asked + 1)
+    m2.answers((messageId) => ({ messageId, agentId: 'phone', state: 'delivered', via: 'prompt' }))
+    await idle(t, TICK_MS)
+    expect(m2.asks()).toHaveLength(asked + 2)
+    expect(await status()).toMatchObject({ state: 'delivered', via: 'prompt' })
+  })
+})
+
 describe('the roster note and the directory', () => {
   it('puts the note in each agent\'s inbox once the tab has a teammate, and takes it back when Agent Messages are turned off', async () => {
     vi.useFakeTimers()
