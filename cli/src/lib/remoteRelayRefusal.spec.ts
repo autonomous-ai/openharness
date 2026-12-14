@@ -168,6 +168,18 @@ describe('a refusal in outside words', () => {
     expect(deleted).toMatchObject({ message: 'NOT_YOUR_MACHINE', reason: 'deleted' })
   })
 
+  // An unlisted code (MACHINE_START_FAILED, MACHINE_START_TIMEOUT) reaches the window as the token: the log keeps it.
+  it('a select refusal is logged by its code, never its words (#5366)', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    cleanups.push(async () => { log.mockRestore() })
+    for (const error of ['MACHINE_START_FAILED', 'MACHINE_START_TIMEOUT', OUTSIDE]) {
+      expect(await (await refusingBackend({ error })).window().catch((e: unknown) => e)).toMatchObject({ message: 'machine_select_error' })
+    }
+    const lines = log.mock.calls.map((call) => String(call[0])).filter((line) => line.startsWith('[relay] select refused'))
+    expect(lines).toEqual(['[relay] select refused: MACHINE_START_FAILED', '[relay] select refused: MACHINE_START_TIMEOUT', '[relay] select refused: text(2000)'])
+    expect(JSON.stringify(log.mock.calls)).not.toContain(MARKER)
+  })
+
   it('a close before the session is ready, or a token that fails, says no outside words (#5366)', async () => {
     const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
     await new Promise<void>(resolve => wss.once('listening', resolve))
