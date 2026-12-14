@@ -109,6 +109,9 @@ void last_words_boot(void)
     }
     // Read once: a later clean reset must not replay this one's record.
     REG_WRITE(LP_SYSTEM_REG_LP_STORE15_REG, 0);
+    // The bus timeout bits are sticky and a panic's reset keeps them (it resets the cores, not HP_SYSTEM): cleared here,
+    // a later panic's record names only its own timeouts.
+    REG_WRITE(HP_SYSTEM_CORE_TIMEOUT_INT_CLR_REG, 0x3Fu);
     // Arm each core's PC recorder (wdt_pc.h): IDF's P4 bootloader leaves it off and the hardware stack guard's init,
     // which ran before app_main, resets the block. It also gives the panic hook below the other core's live PC.
     REG_WRITE(ASSIST_DEBUG_CORE_0_RCD_EN_REG, ASSIST_DEBUG_CORE_0_RCD_RECORDEN | ASSIST_DEBUG_CORE_0_RCD_PDEBUGEN);
@@ -162,7 +165,7 @@ void IRAM_ATTR esp_fp_generated_step(uint32_t pc, uint32_t sp)
 // The panic's start (#4851). IDF's panic handler arms the LP watchdog and then prints; in #4851's hangs it printed
 // nothing before that watchdog reset the chip. So each core's trap cause, PC and trap value go into RTC memory first,
 // from IRAM, with no lock and no print; the other core's live PC (assist_debug) and the bus timeouts (HP_SYSTEM) are
-// read last, the only accesses outside RTC memory and the frame. Then IDF's own handler runs as before, but for a
+// the only accesses outside RTC memory and the frame. Then IDF's own handler runs as before, but for a
 // fault in the USB-Serial-JTAG block, which resets at once. The frame is RISC-V's RvExcFrame.
 void __real_panicHandler(void *frame);
 void __real_xt_unhandled_exception(void *frame);
@@ -177,17 +180,13 @@ _Static_assert(HP_SYSTEM_CORE0_AHB_TIMEOUT_INT_RAW == BIT(0) && HP_SYSTEM_CORE1_
 static IRAM_ATTR void panic_began(const RvExcFrame *frame, uint32_t irq)
 {
     const uint32_t core = esp_cpu_get_core_id() ? 1 : 0;
-    if (s_rec.magic != CR_MAGIC || s_rec.began[core]) return;   // a second panic inside the first keeps the first
-    s_rec.cause[core] = irq | (uint32_t)frame->mcause;
-    s_rec.at[core] = (uint32_t)frame->mepc;
-    s_rec.addr[core] = (uint32_t)frame->mtval;
-    s_rec.began[core] = 1;
-    s_rec.seen[core] = REG_READ(core ? ASSIST_DEBUG_CORE_0_RCD_PDEBUGPC_REG : ASSIST_DEBUG_CORE_1_RCD_PDEBUGPC_REG);
-    s_rec.bus |= REG_READ(HP_SYSTEM_CORE_TIMEOUT_INT_RAW_REG);   // sticky raw bits: either core's read keeps them
-    // A fault inside the USB-Serial-JTAG block: IDF's handler would print through that block, stall on it and hang
-    // until the LP watchdog, a frozen Pro for seconds (#4851). Reset now, as IDF's own panic reboot does but without
-    // the print; the record above is in RTC memory and the hint makes the next boot report a panic and speak it.
-    if (cr_usj_fault(s_rec.cause[core], s_rec.addr[core])) {
+    const uint32_t seen = REG_READ(core ? ASSIST_DEBUG_CORE_0_RCD_PDEBUGPC_REG : ASSIST_DEBUG_CORE_1_RCD_PDEBUGPC_REG);
+    // A fault inside the USB-Serial-JTAG block, even one inside an earlier panic's print: IDF's handler would print
+    // through that block, stall on it and hang until the LP watchdog, a frozen Pro for seconds (#4851). Reset now, as
+    // IDF's own panic reboot does but without the print; the record is in RTC memory and the hint makes the next boot
+    // report a panic and speak it.
+    if (cr_panic_began(&s_rec, core, irq | (uint32_t)frame->mcause, (uint32_t)frame->mepc, (uint32_t)frame->mtval,
+                       seen, REG_READ(HP_SYSTEM_CORE_TIMEOUT_INT_RAW_REG))) {
         esp_reset_reason_set_hint(ESP_RST_PANIC);
         esp_restart_noos();
     }

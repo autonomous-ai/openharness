@@ -112,6 +112,20 @@ int main(void)
     cr_format(&p, out, sizeof out);
     assert(strstr(out, "USB-Serial-JTAG block: reset at once") && !strstr(out, "stopped before"));
 
+    // The panic hook's step (cr_panic_began): the first panic per core is kept, and whether to reset at once is the
+    // current trap's own call, never the record's. A task-watchdog panic whose print then faults on the block resets
+    // too, else the same hang comes back; and so does a fault before the boot set the record up.
+    cr_init(&p);
+    assert(!cr_panic_began(&p, 0, CR_CAUSE_IRQ | 24u, 0x40000100u, 0, 0x4ff00010u, 0));
+    assert(p.began[0] && p.cause[0] == (CR_CAUSE_IRQ | 24u) && p.seen[0] == 0x4ff00010u && !p.began[1]);
+    assert(cr_panic_began(&p, 0, 5, 0x480075d6u, 0x500d2000u, 0, 1u << 4));      // the nested fault on the block
+    assert(p.cause[0] == (CR_CAUSE_IRQ | 24u) && p.at[0] == 0x40000100u && p.bus == (1u << 4));   // first kept, bus kept
+    assert(!cr_panic_began(&p, 1, 2, 0x40000200u, 0, 0, 1u << 1));
+    assert(p.began[1] && p.cause[1] == 2 && p.bus == ((1u << 4) | (1u << 1)));
+    memset(&p, 0, sizeof p);                                                     // no record yet: nothing written
+    assert(cr_panic_began(&p, 0, 7, 0x48000000u, 0x500d2004u, 0, 1u));
+    assert(!p.began[0] && !p.bus);
+
     r.npc = CR_PCS + 1;
     assert(!cr_valid(&r));
 

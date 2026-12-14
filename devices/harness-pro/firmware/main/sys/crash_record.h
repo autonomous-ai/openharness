@@ -44,11 +44,28 @@ typedef struct {
 #define CR_USJ_END  0x500D3000u
 
 // A load or store access fault inside the USB-Serial-JTAG block (#4851). IDF's panic prints through that same block,
-// stalls on it and never reaches its reboot, so the panic hook resets at once instead. Inline: it runs in the panic
-// hook, from IRAM, possibly with the flash cache off.
-static inline bool cr_usj_fault(uint32_t cause, uint32_t addr)
+// stalls on it and never reaches its reboot, so the panic hook resets at once instead. Always inlined: it runs in the
+// panic hook, from IRAM, possibly with the flash cache off.
+static inline __attribute__((always_inline)) bool cr_usj_fault(uint32_t cause, uint32_t addr)
 {
     return (cause == 5 || cause == 7) && addr >= CR_USJ_BASE && addr < CR_USJ_END;
+}
+
+// The panic hook's step on `core` (0 or 1): the first panic per core goes into the record (a valid one; before the
+// boot sets it up there is none), the bus bits add up, and the answer is whether to reset at once. That answer is the
+// current trap's own: a second fault inside the first panic, its print faulting on the block, must reset too.
+static inline __attribute__((always_inline)) bool cr_panic_began(crash_record_t *r, unsigned core, uint32_t cause,
+                                                                 uint32_t at, uint32_t addr, uint32_t seen, uint32_t bus)
+{
+    if (r->magic == CR_MAGIC && !r->began[core]) {
+        r->cause[core] = cause;
+        r->at[core] = at;
+        r->addr[core] = addr;
+        r->seen[core] = seen;
+        r->began[core] = 1;
+    }
+    if (r->magic == CR_MAGIC) r->bus |= bus;
+    return cr_usj_fault(cause, addr);
 }
 
 void cr_init(crash_record_t *r);
