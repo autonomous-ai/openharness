@@ -634,7 +634,10 @@ own pane frame: `AppPalette.windowBg`, the pane radius and rim.
   there is room and the Finder takes the rest of the 70% block. A Finder alone
   takes the 70% block. The pane and the viewers each keep at least the minimum
   tile; a right side too narrow for both draws the 70% block shared evenly,
-  with no divider. A folded Finder keeps its own width, with no divider.
+  with no divider. A Finder with a width of its own (folded, or showing only
+  its files) keeps it at the right edge: with only such viewers the block is
+  pinned, with no divider; beside a Browser, the Browser takes the rest of the
+  block and the divider moves it.
 - The divider between the pane and its viewers is the grid's
   `PaneResizeHandle`, its tooltip `Drag to resize panes · Double-click to
   reset`. A drag reflows the pane as it moves; a double-click returns to the
