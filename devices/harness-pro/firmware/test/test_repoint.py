@@ -220,6 +220,7 @@ class Repoint(unittest.TestCase):
         manifest = self.manifest()
         manifest['harness-pro'] = {**self.entry('pro', '0.1.37'), 'withdrawn': ['0.1.36']}
         self.put(META, (json.dumps(manifest, indent=2) + '\n').encode())
+        self.log.write_text('')   # the first repoint's write is not this refusal's
         self.refused('pro', '0.1.36 was withdrawn by a repoint', '--repoint', '0.1.36')
 
     def test_refuses_a_manifest_with_nan(self):

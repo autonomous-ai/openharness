@@ -115,7 +115,9 @@ src,dst,key,version,url,sha,size=sys.argv[1:8]
 try: data=json.load(open(src))
 except (OSError,ValueError) as e: sys.exit("abort: manifest is not valid JSON: %s" % e)
 if not isinstance(data,dict): sys.exit("abort: manifest is not a JSON object")
+old=data.get(key); w=old.get("withdrawn") if isinstance(old,dict) else None
 data[key]={"version":version,"url":url,"sha256":sha,"size":int(size)}
+if w: data[key]["withdrawn"]=w   # the versions repoints withdrew (#5361) outlive the release
 json.dump(data,open(dst,"w"),indent=2); open(dst,"a").write("\n")'
 CHECK_PY='import json,sys
 src,dst,key=sys.argv[1:4]
@@ -143,11 +145,11 @@ if e is not None and not m: sys.exit("abort: manifest %s version %r is not X.Y.Z
 NEXT_PY="$READ_PY"'print("0.1.0" if cur is None else "%s.%s.%d" % (m[1], m[2], int(m[3]) + 1))'
 # KEY_PY KEY < manifest: the key's version, "" when the key is absent.
 KEY_PY="$READ_PY"'print(cur or "")'
-# WITHDRAWN_PY KEY < manifest: the version a repoint stepped back from (#5361), "" when there is none.
-WITHDRAWN_PY="$READ_PY"'w = (e or {}).get("withdrawn")
-if w is not None and not (isinstance(w, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", w)):
-    sys.exit("abort: manifest %s withdrawn %r is not X.Y.Z" % (key, w))
-print(w or "")'
+# WITHDRAWN_PY KEY < manifest: the highest version repoints withdrew (#5361), "" when there is none.
+WITHDRAWN_PY="$READ_PY"'w = (e or {}).get("withdrawn") or []
+if not isinstance(w, list) or not all(isinstance(v, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v) for v in w):
+    sys.exit("abort: manifest %s withdrawn %r is not a list of X.Y.Z" % (key, w))
+print(max(w, key=lambda v: tuple(map(int, v.split(".")))) if w else "")'
 NOCACHE='--cache-control=no-cache, no-store, must-revalidate'
 
 # gcs_generation gs://obj -> prints the generation, or 0 when the object does not exist; any other failure aborts.

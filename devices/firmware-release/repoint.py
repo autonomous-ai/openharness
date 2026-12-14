@@ -8,9 +8,10 @@ after a repoint skips the bad version, which stays published and is never overwr
     repoint.py next-base BOARD [--no-list] [X.Y.Z ...]
         prints the highest of the versions given and, without --no-list, of the images in BOARD's bin/
 
-A repoint stops more devices from taking the bad version; one already on it does not go back. It records the version it
-stepped back from as the entry's `withdrawn` (the daemon and the flashers read only version, url, sha256 and size), and
-both tools bump past it, built or --no-build, until a release replaces the entry. Only `gcloud storage` touches the
+A repoint stops more devices from taking the bad version; one already on it does not go back. It adds the version it
+stepped back from to the entry's `withdrawn` list (the daemon and the flashers read only version, url, sha256 and
+size), which both tools' release merges carry forward: no release takes a withdrawn version, built or --no-build, and
+no repoint goes back to one. Only `gcloud storage` touches the
 bucket (GCS_BUCKET, GCS_PUBLIC_BASE_URL as the tools read them). A refusal writes nothing; once the write has landed,
 a failure says so.
 """
@@ -146,13 +147,16 @@ def repoint(board, version, dry_run, sha256):
         refuse(f'{meta_url} does not exist')
     manifest = parse(read(meta_url, meta_gen), refuse)
     entry = manifest_entry(manifest, key)
-    withdrawn = entry.get('withdrawn')
-    if withdrawn is not None and not (isinstance(withdrawn, str) and PLAIN.fullmatch(withdrawn)):
-        refuse(f'the manifest {key} withdrawn {withdrawn!r} is not X.Y.Z')
-    # The url is the published entry's base and this path: a GCS_PUBLIC_BASE_URL left over from another bucket or host
-    # would point devices elsewhere.
-    if not isinstance(entry.get('url'), str) or not entry['url'].startswith(f'{base}/'):
-        refuse(f"GCS_PUBLIC_BASE_URL {base} is not the base of the published {key} url {entry.get('url')!r}")
+    withdrawn = entry.get('withdrawn') or []
+    if not isinstance(withdrawn, list) or len(withdrawn) > 64 or not all(
+            isinstance(v, str) and PLAIN.fullmatch(v) for v in withdrawn):
+        refuse(f'the manifest {key} withdrawn {withdrawn!r} is not a list of X.Y.Z')
+    # The published url is exactly this base, the board's folder and its version: a GCS_PUBLIC_BASE_URL left over from
+    # another bucket or host, or only a prefix of the right one, would point devices elsewhere.
+    if entry.get('url') != f"{base}/{folder}/{entry['version']}.bin":
+        refuse(f"GCS_PUBLIC_BASE_URL {base} does not build the published {key} url {entry.get('url')!r}")
+    if version in withdrawn:
+        refuse(f'{version} was withdrawn by a repoint: pick an earlier image that was good')
 
     path = f'{folder}/{version}.bin'
     image_url = f'gs://{name}/{path}'
@@ -179,7 +183,8 @@ def repoint(board, version, dry_run, sha256):
         return
     if order(version) >= order(entry['version']):
         refuse(f"{version} is not below the published {entry['version']}: a repoint only goes back to an earlier image")
-    change = f'{key}: {describe_entry(entry)} -> {describe_entry(target)}'
+    now_withdrawn = sorted(set(withdrawn + [entry['version']]), key=order)[-64:]
+    change = f'{key}: {describe_entry(entry)} -> {describe_entry(target)}, withdrawn {", ".join(now_withdrawn)}'
     if dry_run:
         print('>> DRY RUN: nothing written. Would set ' + change)
         print(f'gcloud storage cp --if-generation-match={meta_gen} --content-type=application/json '
@@ -187,7 +192,7 @@ def repoint(board, version, dry_run, sha256):
         return
 
     updated = dict(manifest)
-    updated[key] = {**target, 'withdrawn': max([entry['version']] + ([withdrawn] if withdrawn else []), key=order)}
+    updated[key] = {**target, 'withdrawn': now_withdrawn}
     # The image must still be the one checked: a generation that moved means someone wrote it since.
     if describe(image_url)[0] != image_gen:
         refuse(f'{image_url} changed since it was read; nothing written')
@@ -199,7 +204,7 @@ def repoint(board, version, dry_run, sha256):
         r = gcloud('cp', f'--if-generation-match={meta_gen}', '--content-type=application/json', NOCACHE, dst, meta_url)
         if r.returncode != 0:
             refuse(f'the manifest changed since it was read (generation {meta_gen}), or the write failed: '
-                   f'{r.stderr.strip()}. Nothing was written; run it again.')
+                   f'{r.stderr.strip()}. Most likely nothing was written; run it again: a repeat run says what holds.')
     # Read back: this key as written, and the image it names still the one checked. Another board's key may have moved
     # since: that is its release, not ours. Every stop from here on says the write landed.
     def written(why):

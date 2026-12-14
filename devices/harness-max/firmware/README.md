@@ -166,8 +166,8 @@ whose hello carries no `ota` is never offered a later one and needs a USB reflas
 3. Vet any image by hand: `make upload-max ARGS="--check-only BIN"`.
 4. A bad release, first of all (#5361): `make upload-max ARGS="--repoint X.Y.Z"` (preview with `--dry-run` added) points
    the `harness-max` entry back at an image this board published earlier, checked and read back, as the Pro's runbook
-   says. Boards already on the bad version stay on it; the entry records it as `withdrawn`, and no release, built or
-   `--no-build`, takes it again.
+   says. Boards already on the bad version stay on it; the entry adds it to its `withdrawn` list, which releases keep,
+   and no release, built or `--no-build`, and no later repoint takes it again.
 
 An image is refused unless it is chip esp32p4, minimum revision v3.0, project `harness_max`, and a plain `X.Y.Z`
 version, so a Pro image never publishes as the Max's, nor the reverse. Test:

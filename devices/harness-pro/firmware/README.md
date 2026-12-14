@@ -22,9 +22,9 @@ Maintainer only; needs ESP-IDF 5.5.4 at `~/esp/esp-idf-5.5.4` and an authenticat
    `harness_pro` 0.1.35. `--sha256 HEX` also pins the sha256 that release printed. It writes only that key, through the
    same generation-checked write, reads the manifest back, and prints the change: version, sha256 and size, old and
    new. A run that finds the entry already there changes nothing. Boards already on the bad version stay on it: it only
-   stops more from taking it. The entry records the bad version as `withdrawn` (the daemon reads only version, url,
-   sha256 and size), so no run takes it again: a `--no-build` run with the bad image still in `build-release/`
-   stops at the version check. Then fix the code and release as usual. The next version is one above the highest
+   stops more from taking it. The entry adds the bad version to its `withdrawn` list (the daemon reads only version,
+   url, sha256 and size), which every release keeps: no run publishes it again (a `--no-build` run with the bad image
+   still in `build-release/` stops at the version check), and no later repoint goes back to it. Then fix the code and release as usual. The next version is one above the highest
    image in `harness/esp32-pro/bin/`, so the bad version is never rebuilt (bad 0.1.36: the fix ships as 0.1.37).
    The helper, `devices/firmware-release/repoint.py`, is the dial's and the Max's too. Test: `test/test_repoint.py`.
 

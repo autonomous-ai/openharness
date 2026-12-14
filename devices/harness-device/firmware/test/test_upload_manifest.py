@@ -537,6 +537,13 @@ class UploadCircle(unittest.TestCase):
         self.assertIn('accepted', self.out)
         self.assertEqual(self.manifest()['commander']['version'], VER)
 
+    # The versions repoints withdrew outlive the release (#5361): no later repoint goes back to one.
+    def test_a_release_keeps_the_withdrawn_versions(self):
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2', 'withdrawn': ['1.2.1']}})
+        self.assertEqual(self.run_upload(), 0, self.out)
+        self.assertEqual(self.manifest()['commander']['withdrawn'], ['1.2.1'])
+        self.assertEqual(self.manifest()['commander']['version'], VER)
+
     def test_image_uploaded_by_someone_else_after_the_check_stops(self):
         # --no-clobber would skip silently here, and the manifest would then name their bytes with our sha256.
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})

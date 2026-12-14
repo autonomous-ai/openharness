@@ -195,9 +195,9 @@ fi
 CUR="$(printf '%s' "$MANIFEST" | python3 -I -c "$CUR_PY" "$OTA_KEY" "$META_URL")" || exit 1
 # The version a repoint stepped back from (#5361), "" when there is none: no release takes it again.
 WITHDRAWN="$(printf '%s' "$MANIFEST" | python3 -I -c 'import json,re,sys
-e=(json.load(sys.stdin).get(sys.argv[1]) or {}); w=e.get("withdrawn")
-if w is not None and not (isinstance(w,str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",w)): sys.exit("abort: %s withdrawn %r is not X.Y.Z" % (sys.argv[1], w))
-print(w or "")' "$OTA_KEY")" || exit 1
+e=(json.load(sys.stdin).get(sys.argv[1]) or {}); w=e.get("withdrawn") or []
+if not isinstance(w,list) or not all(isinstance(v,str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",v) for v in w): sys.exit("abort: %s withdrawn %r is not a list of X.Y.Z" % (sys.argv[1], w))
+print(max(w, key=lambda v: tuple(map(int, v.split(".")))) if w else "")' "$OTA_KEY")" || exit 1
 PREV="$CUR"   # the published entry's version, empty when absent: step 3 checks the bucket still says it
 if [ -n "$CUR" ]; then
   echo ">> current published version (from metadata.json): $CUR"
@@ -354,7 +354,9 @@ src,dst,key,version,url,sha,size=sys.argv[1:8]
 try: data=json.load(open(src))
 except (OSError,ValueError) as e: sys.exit("abort: manifest is not valid JSON: %s" % e)
 if not isinstance(data,dict): sys.exit("abort: manifest is not a JSON object")
+old=data.get(key); w=old.get("withdrawn") if isinstance(old,dict) else None
 data[key]={"version":version,"url":url,"sha256":sha,"size":int(size)}
+if w: data[key]["withdrawn"]=w   # the versions repoints withdrew (#5361) outlive the release
 json.dump(data,open(dst,"w"),indent=2); open(dst,"a").write("\n")'
 CHECK_PY='import json,sys
 src,dst,key=sys.argv[1:4]
