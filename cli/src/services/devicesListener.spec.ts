@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { Agent, request } from 'node:http'
 import { connect, type Socket } from 'node:net'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -3002,14 +3002,18 @@ describe('quota', () => {
     expect(report).not.toHaveBeenCalled()
   })
 
-  it('its bounds: the hook\'s longest report with a Claude session id fits', () => {
+  // The longest report the handler takes: a session id as long as NOTICE_SESSION allows, the longest model name and the
+  // largest reset. At 256 bytes a 128-letter id with a 32-letter name and a 13-digit reset (258 bytes) was dropped.
+  const LONGEST = quota({ sessionId: 'a'.repeat(128), kind: 'model', limit: 'A'.repeat(32), resets: Number.MAX_SAFE_INTEGER })
+
+  it('its bounds: the longest report it takes fits', () => {
     const handler = quotaHandler(() => {})
     expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
     expect(handler).toMatchObject({ maxBytes: QUOTA_MAX_BYTES, perSecond: QUOTA_PER_SECOND })
-    expect([QUOTA_MAX_BYTES, QUOTA_PER_SECOND]).toEqual([256, 1])
-    const longest = quota({ sessionId: randomUUID(), kind: 'model', limit: 'A'.repeat(32), resets: Number.MAX_SAFE_INTEGER })
-    expect(handler.handle(longest, gone)).toBeUndefined()
-    expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(QUOTA_MAX_BYTES)
+    expect([QUOTA_MAX_BYTES, QUOTA_PER_SECOND]).toEqual([512, 1])
+    expect(handler.handle(LONGEST, gone)).toBeUndefined()
+    expect(Buffer.byteLength(JSON.stringify(LONGEST))).toBeLessThanOrEqual(QUOTA_MAX_BYTES)
+    expect(Buffer.byteLength(JSON.stringify(quota({ sessionId: 'a'.repeat(128), kind: 'model', limit: 'A'.repeat(32), resets: 1797237900000 })))).toBe(258)
   })
 
   describe.skipIf(process.platform === 'win32')('on a real listener', () => {
@@ -3019,6 +3023,15 @@ describe('quota', () => {
       await open({ quota: quotaHandler(report) }, { path: devicesListenerPath(dir)! })
       await askDevices(dir, { type: 'quota', engine: 'claude', sessionId: 's-1', kind: 'weekly', resets: 1797522600000 })
       expect(report).toHaveBeenCalledExactlyOnceWith({ engine: 'claude', sessionId: 's-1' }, { kind: 'weekly', resets: 1797522600000 })
+    })
+
+    it('the longest report it takes is handed on whole', async () => {
+      const dir = shortDir()
+      const report = vi.fn()
+      await open({ quota: quotaHandler(report) }, { path: devicesListenerPath(dir)! })
+      await askDevices(dir, LONGEST as { type: 'quota' })
+      expect(report).toHaveBeenCalledExactlyOnceWith({ engine: 'claude', sessionId: 'a'.repeat(128) },
+        { kind: 'model', limit: 'A'.repeat(32), resets: Number.MAX_SAFE_INTEGER })
     })
   })
 })

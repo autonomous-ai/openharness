@@ -12,7 +12,9 @@ import type { CableHostWiring, DaemonCableHost } from '../cable/cableHost.js'
 import { EYE_ASK_STREAMS } from '../cable/eye/eyeWire.js'
 import { EYE_INTERFACE, EYE_PRODUCT_ID, EYE_VENDOR_ID, type DialPort } from '../cable/serial.js'
 import { heardClip } from '../cable/__fixtures__/heardClip.js'
+import { AT_C, QUOTA_CASES } from '../cable/__fixtures__/quotaStops.js'
 import { CableSession } from '../cable/cableSession.js'
+import { localOffsetMin } from '../cable/dialClock.js'
 import { DialLog } from '../cable/dialLog.js'
 import type { VoiceEnd } from '../cable/dialUsage.js'
 import { DIAL_USAGE_WRITE_MS, DialUsageFile } from '../cable/dialUsageFile.js'
@@ -46,13 +48,16 @@ import { settleMs } from '../cable/hosts/twoStep.js'
 import type { SendKind } from '../cable/hosts/types.js'
 import { NOTICE_RULES } from '../cable/noticeRules.js'
 import { REMIND_EVERY_MS } from '../cable/noticeReminder.js'
+import { QUOTA_ROW_ID } from '../cable/needs.js'
 import { NOTICE_OPEN_MAX, Notices, NOTICES_PENDING_MAX, type ReplyPin } from '../cable/notices.js'
+import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
 import { routeVoiceTask } from '../lib/voiceRouter.js'
 import { DIAL_FILE_METRICS, DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
 import { NOTICE_AGENT_MS } from '../lib/dialNotice.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type AgentView, type CoreApi, type CorePorts, type DevicesPort, type TurnDelivery } from '../core/api.js'
+import { deviceErrorText } from '../core/cardText.js'
 import { createDeviceHookCalls } from '../core/deviceHookCalls.js'
 import type { ObservedAsked, ObservedHookEvent } from '../core/observedHook.js'
 import { createServiceHost } from '../core/serviceHost.js'
@@ -93,7 +98,7 @@ import { RECORDED_WEZTERM } from '../testing/recordedWezterm.js'
 import type { Fleet, FleetDeps } from './fleet.js'
 import type { DevicesDeps } from './devices.js'
 import {
-  ATTACH_MAX_BYTES, ATTACH_PER_SECOND, FRONT_MAX_BYTES, FRONT_PER_SECOND, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES, NOTICE_PER_SECOND, NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, TABS_MAX_BYTES, TABS_PER_SECOND, THREAD_MAX_BYTES, THREAD_PER_SECOND,
+  ATTACH_MAX_BYTES, ATTACH_PER_SECOND, FRONT_MAX_BYTES, FRONT_PER_SECOND, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES, NOTICE_PER_SECOND, NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, TABS_MAX_BYTES, TABS_PER_SECOND, THREAD_MAX_BYTES, THREAD_PER_SECOND,
   WROTE_MAX_BYTES, WROTE_PER_SECOND, type DevicesListener, type ListenerHandler, type ListenerStreamHandler,
 } from './devicesListener.js'
 
@@ -946,7 +951,8 @@ const pinned = (id: string, agentId: string): ReplyPin => {
 /** The listener the devices process opens (devicesProcess.ts), stood in for: what it was handed, its close, a front
  *  through its handler as `harness hardware watch` sends one, an attach as the harness-device mod sends one, the
  *  Notifications setting as a watch sends it, an agent's notice, the list of its cards and the close of one or all as
- *  `harness device notify` sends them, a Stop hook's report as `harness device claude stop` sends one, the tabs stream a
+ *  `harness device notify` sends them, a Stop hook's report as `harness device claude stop` sends one, a quota stop as the
+ *  harness-device plugin's hook reports it, the tabs stream a
  *  watch holds open, the dial stream Orca's Harness Device plugin holds open, the terminals and the workspace id of the
  *  worktree on Orca's screen as that plugin sends them (no workspace from an older plugin), and a VS Code window's stream
  *  and state as Harness's own extension sends them. */
@@ -963,6 +969,7 @@ function fakeListener() {
   const notify = (mode: unknown): unknown => (given[0].handlers.notify as ListenerHandler).handle({ type: 'notify', mode }, new AbortController().signal)
   const notice = (ask: Record<string, unknown>): unknown => (given[0].handlers.notice as ListenerHandler).handle({ type: 'notice', ...ask }, new AbortController().signal)
   const nudge = (ask: Record<string, unknown>): unknown => (given[0].handlers.nudge as ListenerHandler).handle({ type: 'nudge', ...ask }, new AbortController().signal)
+  const quota = (report: Record<string, unknown>): unknown => (given[0].handlers.quota as ListenerHandler).handle({ type: 'quota', ...report }, new AbortController().signal)
   const noticeList = (who: Record<string, unknown>): unknown => (given[0].handlers.noticeList as ListenerHandler).handle({ type: 'noticeList', ...who }, new AbortController().signal)
   const noticeDone = (who: Record<string, unknown>, id: string): unknown => (given[0].handlers.noticeDone as ListenerHandler).handle({ type: 'noticeDone', ...who, id }, new AbortController().signal)
   const orcaFront = (terminals: unknown, workspace?: unknown): unknown => (given[0].handlers.orcaFront as ListenerHandler).handle({ type: 'orcaFront', terminals, workspace }, new AbortController().signal)
@@ -1026,7 +1033,7 @@ function fakeListener() {
    *  otherwise. */
   const vscodeState = (window: string, terminals: number[], active = terminals[0] ?? null, focused = true): unknown => (given[0].handlers['vscode-state'] as ListenerHandler)
     .handle({ type: 'vscode-state', window, terminals, active, focused }, new AbortController().signal)
-  return { given, close, listen, front, attach, notify, notice, noticeList, noticeDone, nudge, orcaFront, tabs, dial, vscode, vscodeState }
+  return { given, close, listen, front, attach, notify, notice, noticeList, noticeDone, nudge, quota, orcaFront, tabs, dial, vscode, vscodeState }
 }
 
 it('waits on the fake clock: vi.waitFor only inside eventually, whose bound is not real time, and no vi.waitUntil', () => {
@@ -1102,12 +1109,12 @@ describe('the devices, as the core starts them', () => {
 })
 
 describe('the devices\' own listener (services/devicesListener.ts)', () => {
-  it('the devices open their listener once, with front, attach, the tab handler, the ChatGPT thread, the tabs stream and what was written on it, the dial stream, the worktree on Orca\'s screen, the Notifications setting, an agent\'s list and close of its cards, the notice, the Stop hook\'s report, `harness eye` and VS Code\'s windows', () => {
+  it('the devices open their listener once, with front, attach, the tab handler, the ChatGPT thread, the tabs stream and what was written on it, the dial stream, the worktree on Orca\'s screen, the Notifications setting, an agent\'s list and close of its cards, the notice, the Stop hook\'s report, a quota stop\'s, `harness eye` and VS Code\'s windows', () => {
     const listener = fakeListener()
     start({ listen: listener.listen })
     expect(listener.listen).toHaveBeenCalledTimes(1)
     const [{ handlers, log }] = listener.given
-    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
+    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'quota', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
     // The eye module's own (cable/eye/eye.ts): one stream more than its line holds, so the module refuses the 6th itself.
     expect(handlers.eyeAsk).toMatchObject({ maxBytes: 1024, perSecond: 2, keyed: { limit: EYE_ASK_STREAMS } })
     expect(EYE_ASK_STREAMS).toBe(6)
@@ -1117,6 +1124,7 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     expect(handlers.noticeDone).toMatchObject({ maxBytes: NOTICE_CARDS_MAX_BYTES, perSecond: NOTICE_CARDS_PER_SECOND })
     expect(handlers.notice).toMatchObject({ maxBytes: NOTICE_MAX_BYTES, perSecond: NOTICE_PER_SECOND })
     expect(handlers.nudge).toMatchObject({ maxBytes: NUDGE_MAX_BYTES, perSecond: NUDGE_PER_SECOND })
+    expect(handlers.quota).toMatchObject({ maxBytes: QUOTA_MAX_BYTES, perSecond: QUOTA_PER_SECOND })
     expect(handlers.front).toMatchObject({ maxBytes: FRONT_MAX_BYTES, perSecond: FRONT_PER_SECOND })
     expect([FRONT_MAX_BYTES, FRONT_PER_SECOND]).toEqual([64, 10])
     expect(handlers.attach).toMatchObject({ maxBytes: ATTACH_MAX_BYTES, perSecond: ATTACH_PER_SECOND })
@@ -12584,6 +12592,177 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         const quiet = ring(listener, ASK, 'sess-21')
         await eventually(() => expect(rang(needs)).toContain(`${last} take`))
         expect(rang(needs)).not.toContain(`${quiet} take`)
+      })
+    })
+
+    // An agent stopped on its account's quota needs the person: one row of its own, rung under the notify limits, until its
+    // next turn starts. A Codex pane's comes from the core's failed-turn card, a Claude Code's from the harness-device
+    // plugin's hook (#5343).
+    describe('a quota stop (#5343)', () => {
+      const CODEX = QUOTA_CASES.filter((c) => c.engine === 'codex')
+      const CLAUDE = QUOTA_CASES.filter((c) => c.engine === 'claude' && c.stop !== null)
+      /** A core with h1, a Codex agent in a pane, bound to t-h1, and [also]. */
+      const codexPane = (also: RegisteredSession[] = []) =>
+        paned(() => [{ agentId: 'h1', registeredAt: 1, engine: 'codex', sessionId: 't-h1' } as RegisteredSession, ...also])
+      /** That agent's turn failed in [text]: the card as the core writes it (core/cardText.ts), links dropped. */
+      const failed = (text: string, agentId = 'h1', more: Record<string, unknown> = {}) =>
+        ({ type: 'commander_event', agentId, payload: { kind: 'error', text: deviceErrorText(text, 'codex'), ...more } })
+      /** The dial's line for that stop, on this computer's clock: the spec's machine is in no fixed zone. */
+      const lineOf = (stop: QuotaStop, now: number) => quotaLine(stop, now, { h24: host().localClock().h24, offsetMin: localOffsetMin })
+      /** What the devices read in that card, on this computer's clock. */
+      const readOf = (text: string, now: number) => quotaStop(deviceErrorText(text, 'codex'), now)!
+      const turnStarted = () => ({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      const quotaLines = () => logs.filter((line) => line.startsWith('[device] quota'))
+      const WEEKLY: QuotaStop = { kind: 'weekly' }
+      const AT_TIME = 'You’ve hit your usage limit. Try again at 1:36 PM.'
+
+      it.each(CODEX.filter((c) => c.stop !== null).map((c) => [c.text, c] as const))(
+        'a Codex pane\'s turn that failed on it is a ringing row of its agent, and no failed-turn card beside it: %s', async (_, c) => {
+          vi.setSystemTime(c.now)
+          // The core keeps a link in parentheses ("(https://chatgpt.com/explore/pro),"): its text still reads as the table's stop.
+          expect(quotaStop(deviceErrorText(c.text, 'codex'), c.now, () => c.offsetMin)).toEqual(c.stop)
+          const line = lineOf(readOf(c.text, c.now), c.now)
+          const { port } = devices({ core: codexPane() })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await plugged([NEEDS], async ([needs]) => {
+            port.card(processing())
+            const frame = failed(c.text)
+            port.card(frame)
+            await vi.advanceTimersByTimeAsync(0)
+            expect(rows()).toEqual([expect.objectContaining({ id: expect.stringMatching(QUOTA_ROW_ID), agentId: 'h1', engine: 'codex',
+              text: line, kind: 'pane', act: 'v', where: 'Harness' })])
+            expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', text: line, ring: true })])
+            // The row is the turn's one entry on the dial: its turn ends there with no card, silent or not.
+            await eventually(() => expect(framed(needs, 'turn.done').map(({ agentId }) => agentId)).toEqual(['h1']))
+            expect([framed(needs, 'turn.error'), framed(needs, 'summary'), calls('turnError'), calls('summary')]).toEqual([[], [], [], []])
+            // The core's frame, which every other client gets as it is, is as it came.
+            expect(frame).toEqual(failed(c.text))
+          }, ['turnError', 'turnDone', 'summary'])
+          expect(quotaLines()).toEqual([`[device] quota · codex · ${c.stop!.kind} · rang`])
+        })
+
+      // `rate limit exceeded: …` is a limit Codex retries, and its turn fails in it only once its retries are spent
+      // (codex-rs core/src/responses_retry.rs): the server's own words follow, never a quota sentence Codex writes itself.
+      it.each([...CODEX.filter((c) => c.stop === null).map((c) => c.text), 'rate limit exceeded: You’ve hit your usage limit. Try again later.'])(
+        'a Codex pane\'s turn that failed on anything else has no row, and its failed-turn card is as before: %s', async (text) => {
+          const { port } = withNeeds({ core: codexPane() })
+          port.card(failed(text))
+          expect(rows()).toEqual([])
+          await eventually(() => expect(calls('turnError')).toEqual([['h1', deviceErrorText(text, 'codex')]]))
+          expect(quotaLines()).toEqual([])
+        })
+
+      it.each<[string, () => CoreApi, Record<string, unknown>, string]>([
+        ['a sub-agent\'s', () => codexPane(), { subagent: true }, 'h1'],
+        ['a cloud agent\'s', () => codexPane([{ agentId: 'cloud_1', registeredAt: 1, engine: 'codex', sessionId: 'cloud_1' } as RegisteredSession]), {}, 'cloud_1'],
+        ['a Claude Code pane\'s', () => bound(), {}, 'h1'],
+        ['a Codex agent\'s in no pane', () => fakeCore({ dataDir, agents: { advertised: vi.fn(() => [{ agentId: 'h1', registeredAt: 1, engine: 'codex', sessionId: 't-h1' }] as RegisteredSession[]) } }), {}, 'h1'],
+      ])('%s failed turn in Codex\'s quota words has no row', (_, core, more, agentId) => {
+        vi.setSystemTime(AT_C)
+        const { port } = withNeeds({ core: core() })
+        port.card(failed(AT_TIME, agentId, more))
+        expect(rows()).toEqual([])
+      })
+
+      it.each(CLAUDE.map((c) => [c.text, c] as const))('a Claude Code stop the plugin reports is a row of the agent its session names: %s', async (_, c) => {
+        vi.setSystemTime(c.now)
+        const { port, listener } = withNeeds()
+        port.observed(hook('turn-start'))
+        port.swarms(null)
+        await host().listAgentSnapshot()
+        expect(listener.quota({ engine: 'claude', sessionId: 's-h1', ...c.stop })).toBeUndefined()
+        expect(listener.quota({ engine: 'claude', sessionId: 'sess-1', ...c.stop })).toBeUndefined()
+        const line = lineOf(c.stop!, c.now)
+        expect(rows().map(({ agentId, kind, text, where }) => [agentId, kind, text, where])).toEqual([['h1', 'pane', line, 'Harness'], [ID, 'pane', line, 'Orca']])
+      })
+
+      it('a stop of a session no list holds has no row, and its log line says so', () => {
+        const { listener } = withNeeds()
+        listener.quota({ engine: 'claude', sessionId: 's-9', ...WEEKLY })
+        expect(rows()).toEqual([])
+        expect(quotaLines()).toEqual(['[device] quota · claude · weekly · unlisted'])
+      })
+
+      // Claude Code fires StopFailure up to 14 times a minute for one limit (anthropics/claude-code#91419).
+      it('the same stop told again and again is one row and one ring', async () => {
+        const { port, listener } = devices({ core: bound() })
+        port.swarms(null)
+        await plugged([NEEDS], async ([needs]) => {
+          const resets = Date.now() + 3_600_000
+          for (let n = 0; n < 3; n++) {
+            listener.quota({ engine: 'claude', sessionId: 's-h1', kind: 'session', resets })
+            await vi.advanceTimersByTimeAsync(4_000)
+          }
+          expect(rows().map(({ id }) => id)).toEqual([expect.stringMatching(QUOTA_ROW_ID)])
+          expect(rang(needs).map((item) => item.split(' ')[0])).toEqual([rows()[0].id])
+        })
+        expect(quotaLines()).toEqual(['rang', 'same', 'same'].map((said) => `[device] quota · claude · session · ${said}`))
+      })
+
+      it('two agents each have their row and their ring; another stop of one within its minute is quiet', async () => {
+        const { port, listener } = devices({ core: bound() })
+        port.swarms(null)
+        port.observed(hook('turn-start'))
+        await plugged([NEEDS], async ([needs]) => {
+          listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
+          listener.quota({ engine: 'claude', sessionId: 'sess-1', ...WEEKLY })
+          await vi.advanceTimersByTimeAsync(0)
+          const first = rows().map(({ id }) => id)
+          expect(rows().map(({ agentId }) => agentId)).toEqual(['h1', ID])
+          await eventually(() => expect(rang(needs).map((item) => item.split(' ')[0])).toEqual(first))
+          await vi.advanceTimersByTimeAsync(10_000)
+          listener.quota({ engine: 'claude', sessionId: 's-h1', kind: 'credits' })
+          await vi.advanceTimersByTimeAsync(0)
+          // Another line is a new row in its place, shown and not rung.
+          expect(rows().map(({ agentId, text }) => [agentId, text])).toEqual([[ID, 'Usage limit reached'], ['h1', 'Out of credits']])
+          expect(rows()[1].id).not.toBe(first[0])
+          expect(rang(needs).map((item) => item.split(' ')[0])).toEqual(first)
+        })
+        expect(quotaLines()).toEqual(['weekly · rang', 'weekly · rang', 'credits · quiet'].map((said) => `[device] quota · claude · ${said}`))
+      })
+
+      it.each<[string, (port: DevicesPort) => void]>([
+        ['its next turn starts, as an answered question\'s', (port) => port.card(turnStarted())],
+        ['its agent is deleted', (port) => port.card(deleted())],
+      ])('a Harness agent\'s row goes as %s, on every dial', async (_, run) => {
+        vi.setSystemTime(AT_C)
+        const { port } = devices({ core: codexPane() })
+        port.swarms(null)
+        await plugged([NEEDS], async ([needs]) => {
+          port.card(failed(AT_TIME))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(items(framed(needs, 'needs').at(-1))).toHaveLength(1)
+          run(port)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([])
+        })
+      })
+
+      it.each<ObservedHookEvent['event']>(['turn-start', 'session-end'])('an outside agent\'s row goes at its %s, on every dial', async (event) => {
+        const { port, listener } = devices()
+        port.swarms(null)
+        port.observed(hook('turn-start'))
+        await plugged([NEEDS], async ([needs]) => {
+          listener.quota({ engine: 'claude', sessionId: 'sess-1', ...WEEKLY })
+          await vi.advanceTimersByTimeAsync(0)
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: ID, text: 'Usage limit reached' })])
+          port.observed(hook(event))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([])
+        })
+      })
+
+      it('no log line holds its words, a session id or an agent id', () => {
+        vi.setSystemTime(AT_C)
+        const { port, listener } = withNeeds({ core: codexPane() })
+        port.observed(hook('turn-start'))
+        port.card(failed(AT_TIME))
+        listener.quota({ engine: 'claude', sessionId: 'sess-1', ...WEEKLY })
+        listener.quota({ engine: 'claude', sessionId: 's-9', ...WEEKLY })
+        expect(quotaLines()).toEqual(['codex · usage · quiet', 'claude · weekly · quiet', 'claude · weekly · unlisted'].map((said) => `[device] quota · ${said}`))
       })
     })
 
