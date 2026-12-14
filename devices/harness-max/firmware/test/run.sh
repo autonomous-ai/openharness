@@ -104,7 +104,8 @@ cc "${cflags[@]}" "${fwu_inc[@]}" -o "$out/test_fw_update" "$pro/test/test_fw_up
 "$out/test_fw_update"
 
 # Not connected, No agents yet, the Overview, an agent's page and Talk on the Pro's compositor, with the Pro's pets. It
-# links without max_feed.c: the screens are built by hand.
+# links without max_feed.c: the screens are built by hand. It also measures every line the daemon toasts in the notice's
+# pill, from the fixture the CLI's test writes.
 cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_view" \
    "$here/test_max_view.c" "$out/max_view.o" "$out/max_inbox_view.o" "$out/max_talk.o" \
    "$fw/main/app/max_app_icons.c" "$out/max_fonts.c" "$out/pro_fonts.c" "$pro/main/pod/pod_apps.c" \
@@ -114,7 +115,7 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/m
    "$pro/main/pod/engine_logos.c" "$pro/main/pod/pod_shared.c" "$pro/main/pod/pod_time.c" \
    "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c" "$pro/main/pod/pod_calm.c" "$pro/main/pod/pod_clock.c" \
    "$pro/main/pod/home/ph_ink.c"
-"$out/test_max_view"
+"$out/test_max_view" "$pro/test/toast_lines.txt"
 
 # The Max's faces from the Pro's baker, and its committed 104, 44 and 72 px app icons (gen_app_icons.py --max --check).
 python3 "$here/test_max_fonts.py"

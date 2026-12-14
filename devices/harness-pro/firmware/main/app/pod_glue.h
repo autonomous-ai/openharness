@@ -54,6 +54,9 @@ typedef struct {
     uint32_t notice_until;
     bool notice_on;
     bool notice_bad;             // the red pill (a failure), not the dark one
+    // The daemon's toast (pod_ui_toast) waiting behind a Needs you card or Talk: its words ("" none) and when it came.
+    char toast_wait[80];
+    uint32_t toast_wait_ms;
     // The notice toast (ph_toast, POD_TOAST_MS) (see pod_ui_notify): which entry (by agent), until when, and a contact that began on it.
     char ban_agent[ID_MAX];
     uint32_t ban_until;
@@ -200,6 +203,10 @@ pod_out_t pod_ui_library_rows(pod_ui_t *, const pod_library_row_t *rows, int cou
 #define POD_SEE_IT_MS 2000
 void pod_ui_notice(pod_ui_t *, const char *text, uint32_t now_ms);
 void pod_ui_notice_bad(pod_ui_t *, const char *text, uint32_t now_ms);   // the same, in red (#b3261e): "Update failed"
+// The daemon's toast (pro_app_toast): the notice at once, unless a Needs you card or Talk (pod_ui_talking) is up. Then it
+// waits in one slot, a newer toast replacing it, and pod_ui_clock_tick shows it once neither is; one that waited longer
+// than PRO_TOAST_WAIT_MS is dropped. A link drop forgets it. True when it shows now.
+bool pod_ui_toast(pod_ui_t *, const char *text, uint32_t now_ms);
 
 // The software update screen (owner, 2026-10-11): ph_view_ota is drawn instead of the stack, touches do nothing, no banner.
 // pct 0..100 is the progress; `restarting` the last screen before the reboot. pct < 0 ends the screen and the stack
@@ -300,6 +307,7 @@ bool pod_ui_pet_on_screen(const pod_ui_t *);
 // The next clock edge: the pet's step while one is on screen, 66 ms while Home's equaliser moves, else the next second.
 uint32_t pod_ui_wake_ms(const pod_ui_t *, uint32_t now_ms);
 // True when the clock has crossed an edge since the last call: the caller redraws. A Clarify's 80 s end here, and the
-// Inbox mode's sent check after POD_SENT_MS (D18): its root, with the next waiting page.
+// Inbox mode's sent check after POD_SENT_MS (D18): its root, with the next waiting page; then a toast that waited for a
+// card or Talk shows (pod_ui_toast).
 bool pod_ui_clock_tick(pod_ui_t *, uint32_t now_ms);
 

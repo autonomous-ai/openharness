@@ -16,7 +16,8 @@
 //     overview-bell-done: page1 with flaky-e2e's turn filed POD_TIER_LIST, the bell counting its entry;
 //     the Inbox mode (inbox()): inbox-1, inbox-kn, inbox-long, inbox-clarify, inbox-sent, calm-orbit,
 //     calm-orbit-asleep, calm-clock, calm-clock-idle; Talk's lists (talk_lists()): talk-lists, talk-lists-norecents,
-//     talk-tabs, talk-agents, talk-lists-needs
+//     talk-tabs, talk-agents, talk-lists-needs;
+//     notice-queued: page 1 with the daemon's toast in the notice's pill (toasted())
 #include <stdio.h>
 #include <string.h>
 
@@ -330,6 +331,15 @@ static const char *updating(const char *name)
     return screen.kind == MAX_SCREEN_UPDATE ? NULL : "the update is not on the glass";
 }
 
+// notice-queued: the daemon's toast over the Overview's page 1, in the notice's pill, as max_app.c hands it to the feed
+// (#5364). NULL, or why the fixture did not reach its screen.
+static const char *toasted(void)
+{
+    max_feed_toast(&f, "Queued for fix-login.", NOW);
+    max_feed_screen(&f, &screen);
+    return screen.kind == MAX_SCREEN_OVERVIEW && screen.notice && !screen.notice_bad ? NULL : "no toast in the pill";
+}
+
 // The Apps page opened from page 1, as the app column's tap opens it: frame 09's rows in the daemon's order with Orca
 // shown (Cursor has no agents, so six cards); apps-page2 adds three rows and turns to the second page; apps-none has no
 // rows. NULL, or why the fixture did not reach its screen.
@@ -379,7 +389,7 @@ int main(int argc, char **argv)
         {"inbox-1", NULL}, {"inbox-kn", NULL}, {"inbox-long", NULL}, {"inbox-clarify", NULL}, {"inbox-sent", NULL},
         {"calm-orbit", NULL}, {"calm-orbit-asleep", NULL}, {"calm-clock", NULL}, {"calm-clock-idle", NULL},
         {"talk-lists", NULL}, {"talk-lists-norecents", NULL}, {"talk-tabs", NULL}, {"talk-agents", NULL},
-        {"talk-lists-needs", NULL},
+        {"talk-lists-needs", NULL}, {"notice-queued", NULL},
     };
     if (argc != 3) {
         fprintf(stderr, "usage: max_render <screen> <out.ppm>\n");
@@ -449,6 +459,7 @@ int main(int argc, char **argv)
     const bool needing = !strncmp(name, "card", 4) || !strcmp(name, "toast") || !strncmp(name, "bell-", 5);
     const char *why = needing                        ? needs(name)
                       : !strncmp(name, "update-", 7) ? updating(name)
+                      : !strcmp(name, "notice-queued") ? toasted()
                       : !strncmp(name, "apps", 4)    ? apps_page(name)
                       : !strncmp(name, "inbox", 5) || !strncmp(name, "calm", 4) ? inbox(name)
                       : !strncmp(name, "talk-lists", 10) || !strcmp(name, "talk-tabs") || !strcmp(name, "talk-agents")

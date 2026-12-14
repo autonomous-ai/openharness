@@ -72,6 +72,11 @@ when the screen comes up reaches nothing. A failed update puts the screen under 
 daemon offers a Max the `harness-max` manifest key, and nothing while that key is absent. The Pro's upload and factory
 image scripts serve the Max with `--board max`.
 
+The daemon's `toast` (#5364), the line it says to every device (`Queued for <name>.`, `Sent to <name>.`), shows for
+3 s in the same pill as the update's notices, over any linked screen. It never interrupts: while a Needs you card or
+Talk is up it waits, the newest one only, and shows once they close; one that waited over 10 s is dropped. It is not
+Talk's notice, so it counts as no voice failure.
+
 ## Layout
 
 - `main/app/max_app.c`: the cable's callbacks, the render and touch tasks, brightness, Talk's and Reply's voice calls,
@@ -103,7 +108,8 @@ image scripts serve the Max with `--board max`.
 
 The Pro's cable, compositor, Pod model, pets, Needs you card (`pod_card.c`), app list (`pod_apps.c`), settings and
 update (`fw_update.c`), and its voice (`pro_voice.c`, `pro_recorder.c`, `voice_buffer.c`), are compiled where they
-are, unchanged (`main/CMakeLists.txt`). `max_feed.c` holds the update's gate, screen and notices; `max_view.c` draws them;
+are, unchanged (`main/CMakeLists.txt`). `max_feed.c` holds the update's gate, screen and the notice (the update's and the
+daemon's toasts); `max_view.c` draws them;
 `max_app.c` forwards `fw_update.c`'s hooks to the feed.
 
 ## Host tests
@@ -119,13 +125,15 @@ bash test/golden.sh --check
 `test_max_talk` checks its rules alone, and `test_max_talk_voice` replays them, and the update's gate, over the Pro's
 real `pro_voice.c`, with the recorder, the cable and the clock as host fakes. `test_max_feed` runs the Needs you card,
 the toast, the bell and its done entries, the chime's coalescing, Reply and Clarify, the update's hold, screen and
-notices, Apps and the recap's scroll, as `max_app.c` drives them. `test_fw_update` is the Pro's update test built with
+notices, the daemon's toasts, Apps and the recap's scroll, as `max_app.c` drives them. `test_max_view` also measures
+every line the daemon toasts (the Pro's `test/toast_lines.txt`, which the CLI's test writes) in the notice's pill. `test_fw_update` is the Pro's update test built with
 the Max's flags; its rows include the Max refusing a Pro image and the Pro a Max one. `golden.sh --check` prints
 `golden: 29 screens match`: unlinked, empty, page1 and page2 (the Overview), page-working, page-done and page-needs
 (the agent page), recap and recap-scrolled (the Done recap), talk-listening and talk-sending, card, card-reply-alone,
 card-answer-in, card-kn, card-sending, card-again, card-not-sent and card-reply-talk (the card), toast, bell,
-update-0, update-42, update-restarting and update-failed (the update), apps, apps-page2 and apps-none (Apps), and
-overview-bell-done (the bell counting a done entry). `--record` rewrites `test/golden.txt`.
+update-0, update-42, update-restarting and update-failed (the update), apps, apps-page2 and apps-none (Apps),
+overview-bell-done (the bell counting a done entry), and notice-queued (the daemon's toast in the pill). `--record`
+rewrites `test/golden.txt`.
 
 ## Build and flash
 

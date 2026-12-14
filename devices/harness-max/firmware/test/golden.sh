@@ -17,7 +17,8 @@
 # the card (inbox-clarify), the sent check (inbox-sent), and calm: Orbit and the Clock with three working (calm-orbit,
 # calm-clock) and with nobody (calm-orbit-asleep, calm-clock-idle); Talk's lists: Recents and Apps (talk-lists), Apps
 # alone (talk-lists-norecents), Harness's tabs (talk-tabs), a tab's agents (talk-agents), and Talk's list under the
-# Needs you tab (talk-lists-needs).
+# Needs you tab (talk-lists-needs). Page 1 with the daemon's toast "Queued for fix-login." in the notice's pill
+# (notice-queued, #5364).
 #   test/golden.sh --record   writes the baseline, test/golden.txt
 #   test/golden.sh --check    compares a fresh render with it: exit 0 match, 1 differs, 2 no baseline
 # Builds test/max_render.c with the Max's feed, Talk and view, and the Pro's compositor, Pod model and pets, into
@@ -60,7 +61,7 @@ for s in unlinked empty page1 page2 page-working page-done page-needs recap reca
          bell-2 bell-12 overview-1 overview-3 overview-7 overview-ghostty \
          update-0 update-42 update-restarting update-failed apps apps-page2 apps-none overview-bell-done \
          inbox-1 inbox-kn inbox-long inbox-clarify inbox-sent calm-orbit calm-orbit-asleep calm-clock calm-clock-idle \
-         talk-lists talk-lists-norecents talk-tabs talk-agents talk-lists-needs; do
+         talk-lists talk-lists-norecents talk-tabs talk-agents talk-lists-needs notice-queued; do
     "$out/max_render" "$s" "$out/$s.ppm" >/dev/null
     echo "$(shasum -a 256 < "$out/$s.ppm" | cut -d' ' -f1)  $s"
 done | LC_ALL=C sort > "$out/now.txt"

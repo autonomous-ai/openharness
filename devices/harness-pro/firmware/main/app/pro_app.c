@@ -823,6 +823,14 @@ void pro_app_notice(const char *text)
     pro_app_unlock();
 }
 
+// The daemon's toast: the notice now, or held by the glue behind a card or Talk until the render task's tick shows it.
+void pro_app_toast(const char *text)
+{
+    pro_app_lock();
+    if (pod_ui_toast(&s_pod, text, ms())) change();
+    pro_app_unlock();
+}
+
 void pro_app_talk_over(void)
 {
     pro_app_lock();

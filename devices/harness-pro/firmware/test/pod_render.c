@@ -3,7 +3,7 @@
 //   screens: tabs[:<tab>[+<more tabs>] | :mock | :9 | :seven | :single | :long | :notices | :linkdown | :banner] (Home),
 //   agent:<id>, recap:<id>, talk:<id> (ids: fw ota be cli web desk docs vault site cur notes2 kilo; suffixes :long :offline :unread :viet ...;
 //   recap:<id>:long:mid|long:end the long recap scrolled 115 px or to its end, recap:<id>:scroll a recap over 16 rows at its end),
-//   talk:listen|send, inbox[:viet|:quiet|:failed], ota:<pct>|ota:restart (the update screen), notice:updated|notice:failed (the Home screen with that pill),
+//   talk:listen|send, inbox[:viet|:quiet|:failed], ota:<pct>|ota:restart (the update screen), notice:updated|notice:failed|notice:queued (the Home screen with that pill; queued: the daemon's toast),
 //   <room>:toast[@<ms after it showed>] (the notice toast), ":bell" / ":banner" on a screen (unread entries; banner adds the toast), and the other
 //   apps' screens: tabs:switch, tabs:notices:switch, apps, apps:harness, apps:noicon, apps:nowindow, agent:chatgpt:seeit (apps_fixture), and the Needs you
 //   rows (needs_fixture): need:short|long|long:mid|long:end|one|answerin|pane|proceed|line|offline|again|sending|reply (the card over fw),
@@ -818,10 +818,12 @@ int main(int argc, char **argv)
         }
     } else if (!strncmp(screen, "ota:", 4)) {
         ota_pct = !strcmp(screen + 4, "restart") ? -2 : atoi(screen + 4);
-    } else if (!strncmp(screen, "notice:", 7)) {   // the Tabs screen with the glue's pill: notice:updated | notice:failed
+    } else if (!strncmp(screen, "notice:", 7)) {   // the Tabs screen with the glue's pill: notice:updated | notice:failed | notice:queued
         notice = true;
         notice_bad = !strcmp(screen + 7, "failed");
-        notice_text = !strcmp(screen + 7, "updated") ? "Updated to 0.1.3" : "Update failed \xc2\xb7 trying again later";
+        notice_text = !strcmp(screen + 7, "updated")  ? "Updated to 0.1.3"
+                      : !strcmp(screen + 7, "queued") ? "Queued for firmware-pro."   // the daemon's toast (#5364)
+                                                      : "Update failed \xc2\xb7 trying again later";
     } else {
         fprintf(stderr, "unknown screen: %s\n", screen);
         return 2;

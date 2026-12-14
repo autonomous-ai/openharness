@@ -1572,8 +1572,8 @@ static void update(ht_scene_t *s, const max_update_t *u)
         ht_pro_rect_aa(s, UPDATE_X0, UPDATE_BAR_Y, fill, UPDATE_BAR_H, min_u32(UPDATE_BAR_H / 2, fill / 2), ht_rgb(INK));
 }
 
-// The update's notice over a linked screen: a CARD pill with a 2 px rim, FAIL rim and words for the failure, RIM rim
-// and INK words for "Updated to". It adds no hit: a tap on it lands on the screen under it.
+// The notice over a linked screen: a CARD pill with a 2 px rim, FAIL rim and words for the update's failure, RIM rim
+// and INK words for "Updated to" and the daemon's toasts. It adds no hit: a tap on it lands on the screen under it.
 static void notice(ht_scene_t *s, const char *text, bool bad)
 {
     const int tw = ht_pro_width(&mx_sb_32, text), w = tw + 2 * NOTICE_PAD > NOTICE_MIN_W ? tw + 2 * NOTICE_PAD

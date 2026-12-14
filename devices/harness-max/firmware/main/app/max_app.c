@@ -344,6 +344,15 @@ void pro_app_notice(const char *text)
     xTaskNotifyGive(s_render);
 }
 
+// The daemon's toast, on the cable_link task: the notice's pill now, or held by the feed behind the card or Talk until
+// the render task's max_feed_card_tick shows it. Never max_talk_notice: a toast is no voice failure.
+void pro_app_toast(const char *text)
+{
+    const uint32_t revision = lock_feed();
+    max_feed_toast(&s_feed, text, now_ms());
+    unlock_redraw(revision);
+}
+
 // ---- the Pro's other hooks -------------------------------------------------------------------------------------
 
 // The hello's hw (pro_cable.c reads only the name).

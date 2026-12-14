@@ -1021,6 +1021,7 @@ static void *cable_task(void *arg) {
     pro_app_clarify_result(CN[0].id, CN_REQUEST, true, NULL);
     CHECK(!pod_ui_card_up(&U) && !strcmp(U.nav.stack[U.nav.depth - 1].agent, "a2"));
     pro_app_focus("a4");
+    pro_app_toast("Queued for Alpha.");
     pro_app_turn("a1", "done", "", 0);
     pro_app_swarms(NULL, 0, NULL, NULL, NULL, 0);
     (void)pro_app_voice_block_reason("a1");
@@ -3126,6 +3127,141 @@ static void button_sets_aside(void) {
     CHECK(LOCK_DEPTH == 0 && top() == POD_V_TABS && U.nav.depth == 1);
 }
 
+// ---- the daemon's toast (cable `toast`, #5364): the notice pill, never over a Needs you card or Talk -------------------
+static void toast_shows_as_the_notice(void) {
+    notif_room();
+    pro_app_toast("Queued for Alpha.");
+    CHECK(LOCK_DEPTH == 0 && pro_app_test_take_dirty());
+    render();
+    CHECK(U.notice_on && !U.notice_bad && drawn("Queued for Alpha."));
+    const uint32_t shown = now;
+    now = shown + 2999; render();
+    CHECK(drawn("Queued for Alpha."));
+    now = shown + 3000; render();
+    CHECK(!U.notice_on && !drawn("Queued for Alpha."));
+}
+
+// A card up holds it, drawn nowhere; the render task's tick after the card closes shows it for its 3 s.
+static void toast_waits_behind_a_card(void) {
+    card_c1();
+    const uint32_t came = now;
+    pro_app_toast("Sent to Bravo.");
+    CHECK(LOCK_DEPTH == 0);
+    pro_app_tick(); render();
+    CHECK(!U.notice_on && !drawn("Sent to Bravo."));
+    now = came + HT_NEEDS_DEAD_MS;
+    pro_app_button_press();   // the card set aside
+    CHECK(!pod_ui_card_up(&U));
+    (void)pro_app_test_take_dirty();
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && pro_app_test_take_dirty());
+    render();
+    CHECK(U.notice_on && drawn("Sent to Bravo.") && U.notice_until == now + 3000);
+}
+
+// Talk holds it the same way, until Talk is over.
+static void toast_waits_behind_talk(void) {
+    notif_room();
+    tap_talk();
+    CHECK(pod_ui_talking(&U) && V.open);
+    pro_app_toast("Queued for Alpha.");
+    pro_app_tick(); render();
+    CHECK(!U.notice_on && !drawn("Queued for Alpha."));
+    pro_app_button_press();   // Talk ends
+    CHECK(!pod_ui_talking(&U));
+    pro_app_tick(); render();
+    CHECK(LOCK_DEPTH == 0 && U.notice_on && drawn("Queued for Alpha."));
+}
+
+// One slot: a newer toast replaces the one waiting, which never shows. One that waited past 10 s is dropped.
+static void toast_newest_waits_and_stale_goes(void) {
+    card_c1();
+    uint32_t came = now;
+    pro_app_toast("Queued for Alpha.");
+    pro_app_toast("Sent to Alpha.");
+    now = came + HT_NEEDS_DEAD_MS;
+    pro_app_button_press();
+    pro_app_tick(); render();
+    CHECK(drawn("Sent to Alpha.") && !drawn("Queued for Alpha."));
+    now += 3000;
+    pro_app_tick(); render();
+    CHECK(!U.notice_on && !drawn("Queued for Alpha."));
+    card_c1();
+    came = now;
+    pro_app_toast("Sent to Bravo.");
+    now = came + 10000;   // ten seconds waiting: still shown
+    pro_app_button_press();
+    pro_app_tick(); render();
+    CHECK(U.notice_on && drawn("Sent to Bravo."));
+    card_c1();
+    came = now;
+    pro_app_toast("Sent to Bravo.");
+    now = came + 10001;   // past it: dropped
+    pro_app_button_press();
+    CHECK(!pod_ui_card_up(&U));
+    pro_app_tick(); render();
+    CHECK(LOCK_DEPTH == 0 && !U.notice_on && !drawn("Sent to Bravo."));
+    now += 1000;
+    pro_app_tick(); render();
+    CHECK(!U.notice_on);
+}
+
+// The update screen owns the glass: no pill over it. A link drop forgets a toast still waiting, as it ends the pill.
+static void toast_not_over_the_update_nor_after_a_drop(void) {
+    notif_room();
+    fw_update_ui_begin("0.1.2", "0.1.3");
+    pro_app_toast("Queued for Alpha.");
+    pro_app_tick(); render();
+    CHECK(pod_ui_updating(&U) && !drawn("Queued for Alpha."));
+    card_c1();
+    pro_app_toast("Sent to Bravo.");
+    pro_app_link(false, NULL);
+    pro_app_link(true, "mac");
+    CHECK(!pod_ui_card_up(&U));
+    pro_app_tick(); render();
+    CHECK(LOCK_DEPTH == 0 && !U.notice_on && !drawn("Sent to Bravo."));
+}
+
+// Every line the daemon toasts (test/toast_lines.txt, each at its worst case, written by the CLI's toast test) fits the
+// notice as the Pro draws it: held whole, drawn whole, and at most 600 px in ht_pro_24, the width the pill draws before
+// it clips. ht_pro_width measures the line after the atlas's fallbacks, as ht_pro_text draws it: ht_pro_24 has no "…",
+// so a cut name's "…" is measured and drawn as "...".
+static void toast_lines_fit(void) {
+    const char *path = getenv("TOAST_LINES");
+    FILE *in = path ? fopen(path, "r") : NULL;
+    if (!in) {
+        fprintf(stderr, "toast_lines_fit: the fixture %s is missing (the daemon's toast lines, written by cli's test, #5364)\n",
+                path ? path : "(TOAST_LINES unset)");
+        exit(1);
+    }
+    char line[512];
+    int n = 0, over = 0;   // every line that does not fit is named, not just the first
+    for (bool first = true; fgets(line, sizeof line, in); first = false) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!line[0] || (first && line[0] == '#')) continue;
+        n++;
+        setup();
+        pro_app_toast(line);
+        render();
+        if (!U.notice_on || strcmp(U.notice, line)) {
+            fprintf(stderr, "toast_lines_fit: \"%s\" (%zu B) is not held whole by the notice (%zu B)\n", line, strlen(line), sizeof U.notice);
+            over++;
+            continue;
+        }
+        const int w = ht_pro_width(&ht_pro_24, line);
+        if (w > 600) {
+            fprintf(stderr, "toast_lines_fit: \"%s\" is %d px in ht_pro_24, over the notice's 600\n", line, w);
+            over++;
+            continue;
+        }
+        char shown[HT_TEXT_BYTES * 4];   // the line as the atlas draws it ("…" as "...", say), uncut
+        (void)ht_display_text_ex(shown, sizeof shown, line, &ht_pro_24);
+        CHECK(drawn(shown));
+    }
+    fclose(in);
+    CHECK(n > 0 && over == 0);
+}
+
 // The side button is a touch, as on the round: after it sets a card aside, the next page waits out the 2 s quiet as after ✕.
 static void button_starts_quiet(void) {
     card_c1();
@@ -3897,6 +4033,9 @@ int main(int argc, char **argv) {
         {"rows_ring_beep_wake", rows_ring_beep_wake}, {"rows_resent_after_relink_are_quiet", rows_resent_after_relink_are_quiet}, {"take_wakes_asleep", take_wakes_asleep}, {"text_asks_sent", text_asks_sent},
         {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"needs_turn_forgets_the_request", needs_turn_forgets_the_request}, {"gate_reads_rows", gate_reads_rows},
         {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
+        {"toast_shows_as_the_notice", toast_shows_as_the_notice}, {"toast_waits_behind_a_card", toast_waits_behind_a_card},
+        {"toast_waits_behind_talk", toast_waits_behind_talk}, {"toast_newest_waits_and_stale_goes", toast_newest_waits_and_stale_goes},
+        {"toast_not_over_the_update_nor_after_a_drop", toast_not_over_the_update_nor_after_a_drop},
         {"clarify_perform", clarify_perform}, {"clarify_result_face", clarify_result_face},
         {"button_starts_quiet", button_starts_quiet}, {"clarify_fast_answer", clarify_fast_answer}, {"x_sends_ignore", x_sends_ignore},
         {"reply_reached_over_a_gap_tick", reply_reached_over_a_gap_tick},
@@ -3921,6 +4060,7 @@ int main(int argc, char **argv) {
         {"screen_switch_after_reply_skips_its_page", screen_switch_after_reply_skips_its_page},
         {"wall_runs_on_while_asleep", wall_runs_on_while_asleep},
         {"boot_starts_in_stored_mode", boot_starts_in_stored_mode},
+        {"toast_lines_fit", toast_lines_fit},   // last: it reads the CLI's fixture, so every replay above runs without it
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
         int failed = 0;
@@ -3981,7 +4121,9 @@ with tempfile.TemporaryDirectory(prefix="harness-pro-app-") as directory:
                    *extra, *include, str(source), *map(str, modules), "-lpthread", "-o", str(executable)]
         subprocess.run(command, check=True)
         only = [os.environ["PRO_APP_TEST"]] if os.environ.get("PRO_APP_TEST") else []   # one replay by name, for debugging
-        result = subprocess.run([str(executable), *only], text=True, capture_output=True)
+        # toast_lines_fit reads the daemon's toast lines from the fixture the CLI's test writes (#5364).
+        env = {**os.environ, "TOAST_LINES": str(HERE / "toast_lines.txt")}
+        result = subprocess.run([str(executable), *only], text=True, capture_output=True, env=env)
         print(f"[{label}]")
         print(result.stdout.strip())
         if result.returncode:

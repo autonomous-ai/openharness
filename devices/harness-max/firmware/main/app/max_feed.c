@@ -214,6 +214,10 @@ void max_feed_link(max_feed_t *f, bool up)
         pod_card_link_down(m, &f->card, m->clock_ms, &r);
         card_apply(f, &r);
         f->toast[0] = 0;   // the resync's rows come back quiet: nothing announces them again
+        // The daemon's toast, waiting or in the pill, was that session's words, as the Pro's drop ends its pill; an
+        // update's notice stays for the relink.
+        f->toast_wait[0] = 0;
+        if (f->notice.kind == MAX_NOTICE_TOAST) f->notice.text[0] = 0;
         // A drop forgets every agent and need (spec "Failures"); the daemon says them again on the next link. The hint
         // is the cable's, not the daemon's. The revision goes on rather than back to 0, so max_app.c, which wakes the
         // render task only when the revision moves, always sees a drop move it.
@@ -479,8 +483,37 @@ void max_feed_touch(max_feed_t *f, bool down, uint32_t now_ms)
     f->dropped = f->update.on || (f->card.up && ht_needs_dead(&f->model->needs, now_ms, now_ms));
 }
 
+// The pill's words from now for MAX_NOTICE_MS, in place of any before them; the revision moves so the render task draws
+// them.
+static void notice_show(max_feed_t *f, max_notice_kind_t kind, const char *text, bool bad, uint32_t now_ms)
+{
+    f->notice.kind = kind;
+    pod_copy_str(f->notice.text, sizeof f->notice.text, text);
+    f->notice.bad = bad;
+    f->notice.ms = now_ms;
+    f->model->revision++;
+}
+
+// The waiting toast in the pill once neither the card nor Talk holds it (pod_glue.c toast_due); taken either way, so a
+// stale one is gone, not shown.
+static bool toast_due(max_feed_t *f, uint32_t now_ms)
+{
+    if (!f->toast_wait[0] || f->card.up || f->talk.phase != MAX_TALK_IDLE || f->sent) return false;
+    const bool fresh = since(now_ms, f->toast_wait_ms) <= PRO_TOAST_WAIT_MS;
+    if (fresh) notice_show(f, MAX_NOTICE_TOAST, f->toast_wait, false, now_ms);
+    f->toast_wait[0] = 0;
+    return fresh;
+}
+
+void max_feed_toast(max_feed_t *f, const char *text, uint32_t now_ms)
+{
+    pod_copy_str(f->toast_wait, sizeof f->toast_wait, text);
+    f->toast_wait_ms = now_ms;
+    (void)toast_due(f, now_ms);
+}
+
 // pod_glue.c pod_ui_clock_tick's Clarify end, then pro_app.c's take after every lock.
-// The toast's 5 s and the update notice's 3 s end here too: max_feed_edge wakes the render task for them.
+// The toast's 5 s and the notice's 3 s end here too: max_feed_edge wakes the render task for them.
 static bool inbox_root(max_feed_t *f, uint32_t now_ms);
 
 bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms)
@@ -489,15 +522,15 @@ bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms)
     const bool toast_over = f->toast[0] && since(now_ms, f->toast_ms) >= (int32_t)POD_TOAST_MS;
     if (toast_over) f->toast[0] = 0;
     max_update_t *u = &f->update;
-    const bool notice_over = u->notice[0] && since(now_ms, u->notice_ms) >= (int32_t)MAX_UPDATE_NOTICE_MS;
-    if (notice_over) u->notice[0] = 0;
+    const bool notice_over = f->notice.text[0] && since(now_ms, f->notice.ms) >= (int32_t)MAX_NOTICE_MS;
+    if (notice_over) f->notice.text[0] = 0;
     // pro_app.c show_updated: the first linked screen after a confirmed update says so, once, never over the update
     // screen. After the end above, so a notice that ends here leaves its place to it.
     const bool updated = u->updated[0] && f->model->linked && !u->on;
     if (updated) {
-        snprintf(u->notice, sizeof u->notice, MAX_UPDATED_FMT, u->updated);
-        u->notice_bad = false;
-        u->notice_ms = now_ms;
+        char text[sizeof MAX_UPDATED_FMT + sizeof u->updated];
+        snprintf(text, sizeof text, MAX_UPDATED_FMT, u->updated);
+        notice_show(f, MAX_NOTICE_UPDATE, text, false, now_ms);
         u->updated[0] = 0;
     }
     const bool sent_over = f->sent && since(now_ms, f->sent_ms) >= (int32_t)POD_SENT_MS;   // D18: the Inbox after it
@@ -509,7 +542,9 @@ bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms)
     card_apply(f, &r);
     if (took && f->inbox) f->talk_nav.depth = 0;   // the Inbox's pages are its root: a take leaves Talk's lists for it
     const bool rooted = inbox_root(f, now_ms);
-    return unanswered || toast_over || notice_over || updated || took || sent_over || rooted;
+    // Last: Talk's step has run (max_app.c), and a card that took the glass just now holds the toast instead.
+    const bool toasted = toast_due(f, now_ms);
+    return unanswered || toast_over || notice_over || updated || took || sent_over || rooted || toasted;
 }
 
 // The page's card, unless a Reply's Talk holds it: what is under it shows, and the Inbox's root opens the first waiting
@@ -683,8 +718,8 @@ uint32_t max_feed_edge(const max_feed_t *f, uint32_t now_ms)
         const uint32_t end = left < 1 ? 1 : (uint32_t)left;
         if (end < edge) edge = end;
     }
-    if (f->update.notice[0]) {
-        const int32_t left = (int32_t)MAX_UPDATE_NOTICE_MS - since(now_ms, f->update.notice_ms);
+    if (f->notice.text[0]) {
+        const int32_t left = (int32_t)MAX_NOTICE_MS - since(now_ms, f->notice.ms);
         const uint32_t end = left < 1 ? 1 : (uint32_t)left;
         if (end < edge) edge = end;
     }
@@ -980,12 +1015,8 @@ void max_feed_update_restarting(max_feed_t *f, const char *to)
 // The screen under it comes back exactly as it was, voice is free, and the failure says so while linked.
 void max_feed_update_failed(max_feed_t *f, uint32_t now_ms)
 {
-    max_update_t *u = &f->update;
-    u->on = u->held = false;
-    pod_copy_str(u->notice, sizeof u->notice, MAX_UPDATE_FAILED);
-    u->notice_bad = true;
-    u->notice_ms = now_ms;
-    f->model->revision++;
+    f->update.on = f->update.held = false;
+    notice_show(f, MAX_NOTICE_UPDATE, MAX_UPDATE_FAILED, true, now_ms);
 }
 
 // Kept for the first linked tick (max_feed_card_tick). The revision moves so an already linked render task runs that
@@ -1106,9 +1137,9 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         return;
     }
     // Every screen below UNLINKED is linked: the notice goes over each of them until the tick ends it.
-    if (m->linked && f->update.notice[0]) {
-        out->notice = f->update.notice;
-        out->notice_bad = f->update.notice_bad;
+    if (m->linked && f->notice.text[0]) {
+        out->notice = f->notice.text;
+        out->notice_bad = f->notice.bad;
     }
     // The shown app only while the daemon sends its ring; the window's tab, or a shown app the rows do not hold, is
     // Harness's own.
