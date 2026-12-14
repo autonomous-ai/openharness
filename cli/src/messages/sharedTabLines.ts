@@ -18,7 +18,9 @@ export const SHARED_TAB_LINES: KnownLines<SharedTabCode> = {
   ALREADY_MEMBER: 'They are already in this tab.',
   NOT_FOUND: 'This invitation is no longer available.',
   EXPIRED: 'This invitation expired.',
-  INVALID_TAB: 'Choose a shared tab.',
+  // The roster PUT's words, the route that shares a tab of the desk; the backend's invite, member, move and delete
+  // routes say "Choose a shared tab." for the same code.
+  INVALID_TAB: 'Choose a tab on your desk.',
   BACKEND_REFUSED: 'Harness refused it. Try again in a moment.',
 }
 
