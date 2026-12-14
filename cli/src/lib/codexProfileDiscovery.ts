@@ -27,6 +27,7 @@ import { hostPlatform } from '../engines/kit/windowsFiles.js'
 import { errorKind } from './log.js'
 
 const MAX_FILE_BYTES = 64 * 1024
+// Files opened, each one counted: a file read again (sourced after a refusal as a command) counts again.
 const MAX_FILES = 256
 const MAX_ENTRIES = 512
 const MAX_DEPTH = 4
@@ -280,7 +281,7 @@ class CodexProfileDiscovery {
     }
     for (const folder of folders.slice(0, 24)) {
       for (const entry of await this.entries(folder)) {
-        if (this.visited.size >= MAX_FILES) break
+        if (this.read.files >= MAX_FILES) break
         // A Mac or Linux runs a shell script by its execute bit and shebang; Windows runs a wrapper by its name.
         const kind = this.windows ? scriptKind(entry) : 'shell'
         if (kind) await this.readFile(entry, { ...variables }, 0, kind, true)
@@ -375,12 +376,13 @@ class CodexProfileDiscovery {
     kind: Kind,
     executable = false,
   ): Promise<void> {
-    if (this.timedOut() || depth > MAX_DEPTH || this.visited.size >= MAX_FILES) return
+    if (this.timedOut() || depth > MAX_DEPTH || this.read.files >= MAX_FILES) return
     // These are Codex data, never configuration scripts to inspect.
     const asked = `${kind}:${executable}:${path}`
     if (isDataFile(path) || this.requested.has(asked)) return
     this.requested.add(asked)
     let file: DiscoveryFile
+    let resolved: string
     // Checked after each call, not only before: a call that returns past the bound may be one a stalled disk held, and the
     // next would stall too, keeping a threadpool thread and this scan's place under MAX_SCANS (#5388).
     try {
@@ -388,7 +390,7 @@ class CodexProfileDiscovery {
       if (this.timedOut()) return
       if (!st.isFile() || st.size > MAX_FILE_BYTES) return
       if (executable && kind === 'shell' && (st.mode & ANY_EXEC_MODE) === 0) return
-      const resolved = await this.fs.realpath(path)
+      resolved = await this.fs.realpath(path)
       if (isDataFile(resolved)) return
       if (this.visited.has(resolved)) return
       this.visited.add(resolved)
@@ -408,7 +410,11 @@ class CodexProfileDiscovery {
       const content = text(buffer.subarray(0, bytesRead), kind !== 'shell')
       if (content == null) return // An executable binary is not configuration.
       if (kind === 'shell') {
-        if (executable && !SHEBANG_RE.test(content)) return
+        // Not a script to run: still a file a line may source, as its exec-bit refusal leaves it.
+        if (executable && !SHEBANG_RE.test(content)) {
+          this.visited.delete(resolved)
+          return
+        }
         await this.readCommands(content, variables, depth)
       } else if (kind === 'cmd') {
         await this.readCmd(content, variables, depth)
