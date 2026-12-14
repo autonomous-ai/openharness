@@ -15,8 +15,7 @@ alpha8 array, a table and pod_app_style(). --check writes nothing and fails when
 --max writes the Harness Max's set instead: a 104 px, a 44 px and a 72 px icon per app, the same crop, resize and
 alpha rule, no card colours, into devices/harness-max/firmware/main/app/max_app_icons.{c,h} with max_app_icon(),
 max_app_icon_44() and max_app_icon_72().
-Harness's own icon (INBOX_ONLY) is baked at the Pro's Inbox mode's sizes only: no 72 px icon (NULL) and no card
-colours (0). On the Max it is baked at every size, as any app's.
+Harness's own icon (MAX_ONLY) is baked for the Max alone, at every Max size as any app's; the Pro's set never has it.
 The daemon's `terminal` (an app it cannot name) has no icon to vendor, so --max draws v5's `>_` tile for it
 (terminal_tile, from the committed Inter Bold) at every Max size, and the Pro's set never has it.
 """
@@ -29,10 +28,9 @@ from PIL import Image, ImageDraw, ImageFont
 # cli/src/cable/hosts/hostDetect.ts NAMES order; "harness" and "terminal" get no card. codex is ChatGPT.
 APPS = ("harness orca herdr rex zellij tmux kitty wezterm iterm terminal-app ghostty cmux vscode cursor warp claude codex "
         "opencode").split()
-SIZES = (72, 44, 60, 26, 24)   # the Pets cards draw 72 and 44, the Inbox mode's rows 60, 26 and 24
-# Harness's own icon shows on the Pro only in the Inbox mode (D25): the Talk list's 60, the Tabs title's 44, the rows'
-# 26 and 24. Never at 72, so no Pets card changes.
-INBOX_ONLY = {"harness": (44, 60, 26, 24)}
+SIZES = (72,)                   # the Pets cards draw 72
+# Harness's own icon: the Max's Pets draws it wherever it draws the app (#5353); the Pro draws none.
+MAX_ONLY = {"harness"}
 MAX_SIZES = (104, 44, 72)       # the Max's app column and Apps cards, the Needs you card, then the agent page's 72 px
                                 # Back. Every app at each, Harness too: the Max draws its real icon wherever it draws it.
 # The daemon's `terminal`, drawn here, not vendored, at every Max size (the leader, 2026-12-10: its Apps card, a terminal
@@ -144,28 +142,25 @@ def render(src: Path, max_: bool = False) -> tuple:
         path = src / f"{app}.png"
         if not path.exists():
             continue
+        if app in MAX_ONLY and not max_:
+            continue
         im = Image.open(path).convert("RGBA")
         cid = app.replace("-", "_")
         if max_:
             max_row(app, lambda s: im)
             continue
-        sizes = INBOX_ONLY.get(app, SIZES)
-        if app in INBOX_ONLY:
-            top = bottom = 0
-            c.append(f"// {app}: the Inbox mode's sizes only, no card")
-        else:
-            measured = measure(im)
-            top, bottom = card_colours(measured)
-            hexc = lambda rgb: "#%02X%02X%02X" % rgb
-            c.append(f"// {app}: measured {hexc(measured)}, "
-                     f"top {hexc(decode565(top))} {contrast_white(decode565(top)):.2f}:1, "
-                     f"bottom {hexc(decode565(bottom))} {contrast_white(decode565(bottom)):.2f}:1")
-        for s in sizes:
+        measured = measure(im)
+        top, bottom = card_colours(measured)
+        hexc = lambda rgb: "#%02X%02X%02X" % rgb
+        c.append(f"// {app}: measured {hexc(measured)}, "
+                 f"top {hexc(decode565(top))} {contrast_white(decode565(top)):.2f}:1, "
+                 f"bottom {hexc(decode565(bottom))} {contrast_white(decode565(bottom)):.2f}:1")
+        for s in SIZES:
             px, alpha = icon(im, s)
             c.append(f"static const uint16_t a_{cid}_{s}_px[{s * s}] = {{{','.join(map(str, px))}}};")
             c.append(f"static const uint8_t a_{cid}_{s}_a[{s * s}] = {{{','.join(map(str, alpha))}}};")
             c.append(f"static const pod_app_icon_t a_{cid}_{s} = {{a_{cid}_{s}_px, a_{cid}_{s}_a, {s}}};")
-        icons = "".join(f"&a_{cid}_{s}, " if s in sizes else "NULL, " for s in SIZES)
+        icons = "".join(f"&a_{cid}_{s}, " for s in SIZES)
         rows.append(f'    {{"{app}", {{{icons}0x{top:04X}, 0x{bottom:04X}}}}},')
     if max_:
         c.append("// terminal: v5's '>_' tile, drawn by the script in Inter Bold")
@@ -207,10 +202,10 @@ def main(argv: list, src: Path = SRC, dest: Path = None) -> int:
         return 1
     for p, text in out.items():
         p.write_text(text)
-    baked = [app for app in APPS if (src / f"{app}.png").exists()]
-    sizes = lambda app: MAX_SIZES if args.max else INBOX_ONLY.get(app, SIZES)
-    drawn = ["terminal"] if args.max else []
-    print("app icon bytes (px + alpha):", sum(s * s * 3 for app in baked + drawn for s in sizes(app)))
+    baked = sum(1 for app in APPS if (src / f"{app}.png").exists() and (args.max or app not in MAX_ONLY))
+    baked += 1 if args.max else 0   # --max draws terminal
+    sizes = MAX_SIZES if args.max else SIZES
+    print("app icon bytes (px + alpha):", baked * sum(s * s * 3 for s in sizes))
     return 0
 
 
