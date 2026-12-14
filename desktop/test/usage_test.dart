@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/usage/claude_usage_report.dart';
 import 'package:harness/usage/codex_usage_report.dart';
@@ -167,7 +170,22 @@ void main() {
   });
 
   group('controller', () {
-    test('a controller nobody started is not loading', () {
+    test('a usage controller reads only when asked', () {
+      fakeAsync((async) {
+        final source = _CountingSource();
+        final controller = UsageController(sources: [source]);
+        async.elapse(const Duration(hours: 3));
+        expect(source.reads, 0, reason: 'it has no clock of its own');
+        unawaited(controller.refresh());
+        async.flushMicrotasks();
+        expect(source.reads, 1);
+        async.elapse(const Duration(hours: 3));
+        expect(source.reads, 1);
+        controller.dispose();
+      });
+    });
+
+    test('a controller nobody has asked is not loading', () {
       // A rail that drew a skeleton for it would promise an answer that was
       // never coming.
       final controller = UsageController(sources: const [], autoStart: false);
@@ -193,6 +211,24 @@ void main() {
       controller.dispose();
     });
   });
+}
+
+/// A source that counts how often it is read.
+class _CountingSource implements UsageSource {
+  int reads = 0;
+
+  @override
+  UsageProvider get provider => UsageProvider.claude;
+
+  @override
+  Future<ProviderUsage> read() async {
+    reads++;
+    return const ProviderUsage(
+      provider: UsageProvider.claude,
+      status: UsageStatus.ok,
+      windows: [UsageWindow(label: 'Session', usedPercent: 2)],
+    );
+  }
 }
 
 /// A source that answers, and then stops answering.
