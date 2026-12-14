@@ -68,6 +68,19 @@ describe('StatusPush', () => {
     expect(send.mock.calls).toEqual([['mA', [expect.objectContaining({ messageId: 'm4' })]]])
   })
 
+  it('forgets a refusal whose hour is over at the next flush, whichever machine it pushes to', async () => {
+    send.mockImplementation(async (machineId) => machineId === 'mA' ? 'refused' : 'sent')
+    push.changed('mA', status('m1'))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    // Memory alone shows it: a machine that refused and is never pushed to again was kept for good.
+    const refusals = () => [...(push as unknown as { refusedAt: Map<string, number> }).refusedAt.keys()]
+    expect(refusals()).toEqual(['mA'])
+    await vi.advanceTimersByTimeAsync(PUSH_REFUSED_MS)
+    push.changed('mB', status('m2'))
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    expect(refusals()).toEqual([])
+  })
+
   it('a refusal ends that flush for that machine', async () => {
     send.mockImplementation(async () => 'refused')
     for (let i = 0; i < 250; i++) push.changed('mA', status(`m${i}`))
