@@ -366,9 +366,10 @@ export class EngineSignIns {
     const read = (chunk: Buffer): void => {
       if (job.output.length < MAX_OUTPUT) job.output += chunk.toString('utf8')
       if (job.codeUrl || job.result.state !== 'starting') return
-      // The whole output, not this chunk: a colour code split across two chunks is taken out too. Each code leaves a line
-      // break where it was, so the text after one is not joined to the page (#5385).
-      const printed = printedSignInPageOf(engine, stripVTControlCharacters(job.output.replace(/\x1b/g, '\n\x1b')))
+      // The whole output, not this chunk: a colour code split across two chunks is taken out too. Each code, from ESC or
+      // C1's one-byte CSI, which are taken out alike, leaves a line break where it was, so the text after one is not
+      // joined to the page (#5385, #5390).
+      const printed = printedSignInPageOf(engine, stripVTControlCharacters(job.output.replace(/[\x1b\x9b]/g, '\n$&')))
       if (!printed) return
       const page = signInPage(engine, printed)
       // Codex's is its localhost page, its only one: it must return to Codex's own login on this machine (#5390).
