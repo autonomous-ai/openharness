@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error — the tool server's helpers are plain ESM, run by Node inside the browser's container.
-import { answer, connectWithRetry, roleSnapshot, setWindow, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
+import { answer, connectWithRetry, roleSnapshot, setWindow, windowWithin, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
 
 describe('roleSnapshot', () => {
   it('gives each interactive line a ref', () => {
@@ -168,5 +168,52 @@ describe('setWindow', () => {
       return { windowId: 7, bounds: {} }
     }
     await expect(setWindow(send, { width: 1280, height: 800 })).rejects.toThrow('Browser window not found')
+  })
+})
+
+describe('windowWithin', () => {
+  const size = { width: 900, height: 1000 }
+
+  /** A normal window's CDP session: what it was sent, whether it was detached, and an answer to the window held by `gate`. */
+  function session(gate: Promise<void> = Promise.resolve()) {
+    const sent: string[] = []
+    let detach!: () => void
+    const detached = new Promise<void>((done) => { detach = done })
+    const send = async (method: string) => {
+      sent.push(method)
+      if (method === 'Browser.getWindowForTarget') {
+        await gate
+        return { windowId: 7, bounds: { windowState: 'normal' } }
+      }
+      if (method === 'Browser.getWindowBounds') return { bounds: { ...size, windowState: 'normal' } }
+      return {}
+    }
+    return { sent, detached, send, detach: async () => detach() }
+  }
+
+  it('sizes the window through the session it opens, and detaches it', async () => {
+    const cdp = session()
+    await expect(windowWithin(async () => cdp, size, 1_000)).resolves.toEqual(size)
+    await cdp.detached
+    expect(cdp.sent).toEqual(['Browser.getWindowForTarget', 'Browser.setWindowBounds', 'Browser.getWindowBounds'])
+  })
+
+  // The daemon has answered it as failed, and the panel may already have asked another size (#5308).
+  it('a session that opens after its time sends Chrome nothing, and is detached', async () => {
+    const cdp = session()
+    let open!: (opened: typeof cdp) => void
+    await expect(windowWithin(() => new Promise((done) => { open = done }), size, 5)).rejects.toThrow('window timed out')
+    open(cdp)
+    await cdp.detached
+    expect(cdp.sent).toEqual([])
+  })
+
+  it('a CDP answer that comes after its time sets no size', async () => {
+    let answer!: () => void
+    const cdp = session(new Promise((done) => { answer = done }))
+    await expect(windowWithin(async () => cdp, size, 5)).rejects.toThrow('window timed out')
+    answer()
+    await cdp.detached
+    expect(cdp.sent).toEqual(['Browser.getWindowForTarget'])
   })
 })

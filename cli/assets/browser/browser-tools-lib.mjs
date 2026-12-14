@@ -108,3 +108,17 @@ export async function setWindow(send, { width, height }) {
   const { bounds } = await send('Browser.getWindowBounds', { windowId })
   return { width: bounds.width, height: bounds.height }
 }
+
+/**
+ * `setWindow` through the CDP session `open()` gives, which ends with the call; bounded at `ms` (`window timed out`).
+ */
+export async function windowWithin(open, size, ms) {
+  return withTimeout((async () => {
+    const session = await open()
+    try {
+      return await setWindow((method, params) => session.send(method, params), size)
+    } finally {
+      await session.detach().catch(() => {})
+    }
+  })(), ms, 'window')
+}
