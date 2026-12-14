@@ -86,7 +86,7 @@ import { ActivityIn, ActivityOut, type ActivityNow, type ActivityState } from '.
 import { cleanSummary } from '../lib/activitySummary.js'
 import { VERSION } from '../version.js'
 import { createTaskReader, type TaskReader, type TaskResult } from './tasks.js'
-import { PUSH_MAX, type PushResult, StatusPush } from './statusPush.js'
+import { PUSH_LIMIT, PUSH_LIMIT_MS, PUSH_MAX, type PushResult, StatusPush } from './statusPush.js'
 import { REMOTE_STATUS_MS, StatusAsks } from './statusAsks.js'
 import { type FileOutgoing, MessageStore, type Entry, type LocalDelivery, type Outgoing } from './store.js'
 import { PTY_HOST_INSTANCE_SOURCE } from '../lib/ptyHost/instance.js'
@@ -266,6 +266,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const statusPush = new StatusPush({ send: pushTo, now })
   /** Which machines push, and when each is asked next (`remoteStatus`). */
   const asks = new StatusAsks(now)
+  /** The pushes taken from each machine, for PUSH_LIMIT (`statusChanged`); bounded by the directory's machines
+   *  (`forgetLeft`), as `asks` is. */
+  const pushesTaken = new RateCounter()
   const at = (machineId: string) => ({ port: core.daemon.port, machineId, dataDir: options.dataDir ?? core.dataDir })
   const stateDir = options.stateDir ?? join(core.dataDir, 'agent-messages')
   const store = new MessageStore(stateDir)
@@ -925,6 +928,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     for (const machineId of answeredOnce) if (!machines.has(machineId)) { answeredOnce.delete(machineId); asked.delete(machineId) }
     for (const machineId of lastTold.keys()) if (!directory.ownMachine(machineId)) lastTold.delete(machineId)
     asks.keepOnly(machines)
+    pushesTaken.keepOnly(machines)
   }
 
   /** The machines the directory lists: the account's, and every one a tab has a harness on. None while it is not read. */
@@ -1733,16 +1737,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /** Fails a message's recipients on machineId that still wait, and no other: a push may have said one was delivered
    *  while a lost `deliver` answer kept the message in the outbox, and a final state is never replaced by its sender's
-   *  guess (the plan's decision 5). True when one changed. */
+   *  guess (the plan's decision 5). True when one changed: the caller tells the windows, once for the message. */
   function failQueued(entry: Entry, machineId: string, failure: Pick<DeliveryStatus, 'reason' | 'code'>): boolean {
     let changed = false
     for (const r of entry.message.to.filter((r) => r.machineId === machineId)) {
       const prior = entry.statuses.find((s) => s.machineId === machineId && s.agentId === r.agentId)
       if (prior && prior.state !== 'queued') continue
-      if (store.status({ messageId: entry.message.id, machineId, agentId: r.agentId, state: 'failed', ...failure, at: now() })) {
-        tellWindows(entry.message.id)
-        changed = true
-      }
+      if (store.status({ messageId: entry.message.id, machineId, agentId: r.agentId, state: 'failed', ...failure, at: now() })) changed = true
     }
     return changed
   }
@@ -1808,8 +1809,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       // it can never be typed later (#5299). A file keeps its own code and words, and its copy is deleted (call 8).
       if (now() - entry.message.at >= LIMITS.expiry) {
         endHandOver(outgoing)
-        failQueued(entry, outgoing.machineId, isFile(outgoing) ? { code: 'FILE_EXPIRED', reason: FILE_REASONS.FILE_EXPIRED }
-          : { code: 'EXPIRED', reason: expiredReason(outgoing.reason) })
+        if (failQueued(entry, outgoing.machineId, isFile(outgoing) ? { code: 'FILE_EXPIRED', reason: FILE_REASONS.FILE_EXPIRED }
+          : { code: 'EXPIRED', reason: expiredReason(outgoing.reason) })) tellWindows(entry.message.id)
         if (isFile(outgoing)) {
           console.log(fileLog({ kind: 'handed over', bytes: outgoing.file.size, way: outgoing.sharedTabId ? 'tab' : 'relay', chunks: 0, resent: 0,
             ms: now() - entry.message.at, code: 'FILE_EXPIRED' }))
@@ -2025,16 +2026,18 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * message here from another sender that names one of its agents, its own among them (#5299).
    * A status that names no recipient is that machine's word that it does not hold the message (`statusOf`): taken only
    * as `failed`, `EXPIRED`, for this machine's recipients there that still wait, in this machine's words.
+   * The windows hear once of each message changed, however many of its statuses one answer or push carries: one
+   * naming a recipient 200 times, its reason changing each time, sent 200 frames to every window (final review).
    */
   function applyRemote(machineId: string, statuses: unknown): boolean {
-    let changed = false
+    const changed = new Set<string>()
     for (const s of Array.isArray(statuses) ? statuses as Record<string, unknown>[] : []) {
       if (typeof s.messageId !== 'string' || !['queued', 'delivered', 'failed'].includes(String(s.state))) continue
       const entry = store.entry(s.messageId)
       if (!entry || !sentBy(entry, self())) continue
       if (typeof s.agentId !== 'string') {
         if (s.state === 'failed' && s.code === 'EXPIRED'
-          && failQueued(entry, machineId, { code: 'EXPIRED', reason: `Not delivered: ${machineCalled(machineId)} no longer holds it` })) changed = true
+          && failQueued(entry, machineId, { code: 'EXPIRED', reason: `Not delivered: ${machineCalled(machineId)} no longer holds it` })) changed.add(entry.message.id)
         continue
       }
       if (!entry.message.to.some((r) => r.machineId === machineId && r.agentId === s.agentId)) continue
@@ -2053,9 +2056,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (s.state === 'queued' && waitsOnOlder(entry, machineId)) reason = olderReason(machineId)
       const status: DeliveryStatus = { messageId: s.messageId, machineId, agentId: s.agentId, state: s.state as DeliveryStatus['state'],
         ...(s.via === 'hook' || s.via === 'prompt' || s.via === 'read' ? { via: s.via } : {}), ...(reason ? { reason } : {}), ...(code ? { code } : {}), at: now() }
-      if (store.status(status)) { tellWindows(status.messageId); changed = true }
+      if (store.status(status)) changed.add(status.messageId)
     }
-    return changed
+    for (const id of changed) tellWindows(id)
+    return changed.size > 0
   }
 
   /** A message of this machine's waiting LIMITS.expiry on a machine that said it does not push, which will never end
@@ -2682,12 +2686,19 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * payload's word: applyRemote then takes a status only for a message this machine sent and a recipient on that
    * machine. An asker that names no machine is refused, as `fromAsker` refuses one. Past PUSH_MAX, a push's statuses
    * are not read: a receiver sends no more in one, and a longer one would have this machine walk a list another
-   * machine sized.
+   * machine sized. Past PUSH_LIMIT pushes in PUSH_LIMIT_MS from that machine, a push is answered as taken and not read,
+   * counted refused: before the push, statuses came only as answers to this machine's own asks, and another account's
+   * machine could otherwise make this one write its state and tell every window as often as it liked (final review).
+   * The safety ask brings what such a push said.
    */
   function statusChanged(payload: Record<string, unknown>, machineId: string | undefined): Record<string, unknown> {
     if (!machineId) notYours()
     // That machine pushes: what it says waits is its own word, never "too old" (`waitsOnOlder`).
     asks.pushed(machineId)
+    if (!pushesTaken.take(machineId, PUSH_LIMIT, PUSH_LIMIT_MS, now())) {
+      counts.count('pushes_refused')
+      return { ok: true }
+    }
     const statuses = Array.isArray(payload.statuses) ? payload.statuses.slice(0, PUSH_MAX) : []
     if (applyRemote(machineId, statuses)) saveQuietly()
     counts.count('pushes_received')
