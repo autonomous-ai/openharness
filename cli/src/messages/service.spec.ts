@@ -34,7 +34,10 @@ const OWNER_REMOTE = { local: false, owner: true }
 const OWNER_LAPTOP: Asker = { local: false, owner: true, machine: { machineId: 'm2', label: 'laptop' } }
 /** The spec's not-yours line (section 10), copied here to check the words the person reads. */
 const NOT_FROM_ASKER = { error: 'NOT_YOURS', detail: 'That request did not come from the computer it names.' }
-const session = (agentId: string, pane: string, engine = 'claude', cwd = `/work/${agentId}`) =>
+/** This machine's (m1's) answer to a `status` ask about an id it does not hold from the asker: the same whether it holds
+ *  another sender's message by that id or none, with no recipient and no reason. */
+const unheld = (messageId: string) => ({ messageId, machineId: 'm1', state: 'failed', code: 'EXPIRED', at: expect.any(Number) })
+const session =(agentId: string, pane: string, engine = 'claude', cwd = `/work/${agentId}`) =>
   ({ agentId, sessionId: `s-${agentId}`, engine, cwd, tmuxPane: pane, runtimes: [{ backend: 'tmux', paneId: pane }], active: true, title: agentId }) as unknown as RegisteredSession
 /** A harness in a pty host pane: its `tmuxPane` is that pane's id, which a tmux pane may also have. */
 const ptySession = (agentId: string, pane: string, engine = 'claude', instance = 'p1') =>
@@ -934,7 +937,8 @@ describe('from the owner\'s other machines', () => {
     await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
     expect(t.delivered).toHaveLength(1)
     t.deliveryEvent({ deliveryId: t.delivered[0][2], sessionId: 'api', state: 'delivered' })
-    expect(await t.ask({ action: 'status', ids: ['m00000aa', 'unknown'] }, OWNER_LAPTOP)).toEqual({ statuses: [expect.objectContaining({ state: 'delivered', via: 'prompt' })], pushes: true })
+    expect(await t.ask({ action: 'status', ids: ['m00000aa', 'unknown'] }, OWNER_LAPTOP)).toEqual({ statuses: [expect.objectContaining({ state: 'delivered', via: 'prompt' }),
+      unheld('unknown')], pushes: true })
   })
 
   it('answers what became of a message only to the machine that sent it', async () => {
@@ -942,9 +946,24 @@ describe('from the owner\'s other machines', () => {
     await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
     const ask = { action: 'status', ids: ['m00000aa'] }
     expect(await t.ask(ask, OWNER_LAPTOP)).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000aa', machineId: 'm1', agentId: 'api' })], pushes: true })
-    // Another of the owner's machines, and a link whose pairing record names no machine: neither sent it.
-    expect(await t.ask(ask, { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } })).toEqual({ statuses: [], pushes: true })
+    // Another of the owner's machines, which did not send it, is answered as for an id never held here: nothing of m2's
+    // message. A link whose pairing record names no machine is told of none.
+    expect(await t.ask(ask, { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } })).toEqual({ statuses: [unheld('m00000aa')], pushes: true })
     expect(await t.ask(ask, OWNER_REMOTE)).toEqual({ statuses: [], pushes: true })
+  })
+
+  it('answers an id it does not hold from the asker EXPIRED, the same whether another sender\'s or none', async () => {
+    // m3's message for api, held here.
+    const seeded = new MessageStore(join(root, 'state'))
+    seeded.state.history.push({ message: { ...incoming(), id: 'm00000cc', from: { machineId: 'm3', agentId: 'desk', name: 'desk', engine: 'claude', machine: 'desk' } },
+      statuses: [{ messageId: 'm00000cc', machineId: 'm1', agentId: 'api', state: 'queued', at: 5 }] })
+    seeded.save()
+    const t = setup()
+    await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
+    const { statuses } = await t.ask({ action: 'status', ids: ['m00000aa', 'm00000zz', 'm00000cc'] }, OWNER_LAPTOP) as { statuses: Array<Record<string, unknown>> }
+    expect(statuses).toEqual([expect.objectContaining({ messageId: 'm00000aa', machineId: 'm1', agentId: 'api', state: 'queued' }), unheld('m00000zz'), unheld('m00000cc')])
+    // Equal but for the id: nothing in the answer tells which of the two is held here.
+    expect({ ...statuses[1], messageId: '' }).toEqual({ ...statuses[2], messageId: '' })
   })
 
   it('takes a machine\'s word only for a message this machine sent', async () => {
@@ -1062,7 +1081,7 @@ describe('from the owner\'s other machines', () => {
     expect(await t.ask({ action: 'status', ids: ['m00000aa', 'm00000ab'] }, OWNER_LAPTOP)).toEqual({ statuses: [
       expect.objectContaining({ messageId: 'm00000aa', state: 'delivered' }), expect.objectContaining({ messageId: 'm00000ab', state: 'delivered' })], pushes: true })
     expect(await t.ask({ action: 'status', ids: ['m00000aa', 'm00000ab'] }, { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } }))
-      .toEqual({ statuses: [], pushes: true })
+      .toEqual({ statuses: [unheld('m00000aa'), unheld('m00000ab')], pushes: true })
     t.tick(60_000)
     await taken('m00000ac')
     expect(pushes).toHaveLength(2)
@@ -1241,6 +1260,47 @@ describe('asking other machines what became of this machine\'s messages', () => 
     await idle(t, TICK_MS)
     expect(m2.asks()).toHaveLength(asked + 2)
     expect(await status()).toMatchObject({ state: 'delivered', via: 'prompt' })
+  })
+
+  it('ends its recipients a receiver no longer holds, and only those still waiting', async () => {
+    vi.useFakeTimers()
+    const asks: Array<Record<string, unknown>> = []
+    let answer = (_ids: string[]): Array<Record<string, unknown>> => []
+    const t = setup({
+      tabs: [{ id: 'app', name: 'app', panes: [{ machineId: 'm1', agentId: 'lead' }, { machineId: 'm1', agentId: 'api' }, { machineId: 'm2', agentId: 'phone' }, { machineId: 'm2', agentId: 'tablet' }] }],
+      rpc: async (_target, payload) => {
+        if (payload.action === 'who') return { agents: ['phone', 'tablet'].map((agentId) => ({ agentId, name: agentId, engine: 'claude' })) }
+        // tablet takes it at once; phone's harness is stopped.
+        if (payload.action === 'deliver') {
+          const messageId = (payload.message as { id: string }).id
+          return { statuses: [{ messageId, agentId: 'phone', state: 'queued' }, { messageId, agentId: 'tablet', state: 'delivered', via: 'prompt' }] }
+        }
+        if (payload.action !== 'status') return { statuses: [] }
+        asks.push(payload)
+        return { statuses: answer(payload.ids as string[]) }
+      } })
+    t.service.start()
+    // m2's own message here, for api and for its tablet: never this machine's to end.
+    await t.ask({ action: 'deliver', message: { id: 'm00000aa', tabId: 'app', text: 'from the phone', at: 5, from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' },
+      to: [{ machineId: 'm1', agentId: 'api', name: 'api' }, { machineId: 'm2', agentId: 'tablet', name: 'tablet' }] } }, OWNER_LAPTOP)
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: ['phone', 'tablet'], text: 'ping' }) as { id: string }
+    const statusesOf = async (messageId: string) =>
+      ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === messageId)!.statuses
+    const before = await statusesOf(id)
+    // No recipient named, and not failed EXPIRED, or not this machine's message: none of it is taken.
+    answer = (ids) => [...ids.flatMap((messageId) => [{ messageId, machineId: 'm2', state: 'delivered', code: 'EXPIRED' }, { messageId, machineId: 'm2', state: 'failed', code: 'TOO_OLD' }]),
+      { messageId: 'm00000aa', machineId: 'm2', state: 'failed', code: 'EXPIRED' }]
+    await idle(t, TICK_MS)
+    expect(asks).toHaveLength(1)
+    expect(await statusesOf(id)).toEqual(before)
+    expect((await statusesOf('m00000aa')).filter((s) => s.machineId === 'm2')).toEqual([])
+    answer = (ids) => ids.map((messageId) => ({ messageId, machineId: 'm2', state: 'failed', code: 'EXPIRED', at: 1 }))
+    await idle(t, REMOTE_STATUS_MS)
+    expect(asks).toHaveLength(2)
+    const ended = [{ messageId: id, machineId: 'm2', agentId: 'phone', state: 'failed', code: 'EXPIRED', reason: 'Not delivered: laptop no longer holds it', at: expect.any(Number) },
+      expect.objectContaining({ agentId: 'tablet', state: 'delivered', via: 'prompt' })]
+    expect(await statusesOf(id)).toEqual(ended)
+    expect(new MessageStore(join(root, 'state')).entry(id)!.statuses).toEqual(ended)
   })
 })
 

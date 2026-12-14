@@ -1390,7 +1390,9 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     await bob.ask(fromBob('m00000b2'))
     await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ours' })
     const ours = (await historyOf(t)).find((m) => m.tabId === 'app')!.id
-    expect(await bob.ask({ action: 'status', ids: ['m00000b2', ours, 7] })).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b2', agentId: 'lead' })], pushes: true })
+    // This machine's own message is answered as an id never held here would be: nothing of it.
+    expect(await bob.ask({ action: 'status', ids: ['m00000b2', ours, 7] })).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b2', agentId: 'lead' }),
+      { messageId: ours, machineId: 'm1', state: 'failed', code: 'EXPIRED', at: expect.any(Number) }], pushes: true })
     expect(await bob.ask({ action: 'who', agentIds: ['lead', 'private', 'gone'] })).toEqual({ agents: [{ agentId: 'lead', name: 'lead', engine: 'claude', project: 'app' }] })
     expect(await bob.ask({ action: 'send', pane: '%1' })).toEqual({ error: 'UNKNOWN_ACTION', detail: expect.any(String) })
     t.service.stop()
@@ -1598,6 +1600,25 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
         { messageId: id, agentId: 'lead', state: 'delivered' }, { messageId: 'm0000zzz', agentId: 'b0b00001', state: 'delivered' }] }
     })
     await vi.waitFor(async () => expect(await statusesOf(t)).toEqual([{ messageId: id, machineId: 'mb', agentId: 'b0b00001', state: 'failed', reason: 'it left[2J the tab', at: expect.any(Number) }]))
+    t.service.stop()
+  }))
+
+  it('Bob is answered EXPIRED for an id this machine does not hold from him; his answer EXPIRED ends this machine\'s message to him', () => ticking(async (tick) => {
+    const t = memberOfTheirs()
+    t.service.start()
+    await t.settle()
+    const bob = await bobConnects(t)
+    const sending = t.ask({ action: 'send', pane: '%1', to: 'api', text: 'tell me when' })
+    await bob.answer('deliver', (r) => ({ statuses: [{ messageId: (r.message as { id: string }).id, agentId: 'b0b00001', state: 'queued' }] }))
+    const { id } = await sending as { id: string }
+    // This machine's own message and an id it never held: the very same answer, naming no harness, machine or reason.
+    const unheld = (messageId: string) => ({ messageId, machineId: 'm1', state: 'failed', code: 'EXPIRED', at: expect.any(Number) })
+    expect(await bob.ask({ action: 'status', ids: [id, 'm00000zz'] })).toEqual({ statuses: [unheld(id), unheld('m00000zz')], pushes: true })
+    await tick()
+    await bob.answer('status', (r) => ({ statuses: (r.ids as string[]).map((messageId) => ({ messageId, machineId: 'mb', state: 'failed', code: 'EXPIRED', at: 1 })), pushes: true }))
+    // In this machine's own words: Bob's computer named as its owner's, never by a name it gave itself.
+    await vi.waitFor(async () => expect(await statusesOf(t)).toEqual([{ messageId: id, machineId: 'mb', agentId: 'b0b00001', state: 'failed', code: 'EXPIRED',
+      reason: 'Not delivered: Bob\'s computer no longer holds it', at: expect.any(Number) }]))
     t.service.stop()
   }))
 
