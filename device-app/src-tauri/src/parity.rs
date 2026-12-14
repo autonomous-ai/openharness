@@ -62,8 +62,8 @@ fn ticked(now: u64, desktop_running: bool) -> Event {
 
 /// The app where installing its update ends it (`true`, Windows) and where it does not.
 fn both(saved: Saved, cli_found: bool) -> (App, App) {
-    let (apart, first_apart) = App::new(saved, cli_found, B, true);
-    let (app, first) = App::new(saved, cli_found, B, false);
+    let (apart, first_apart) = App::new(saved, cli_found, false, B, true);
+    let (app, first) = App::new(saved, cli_found, false, B, false);
     assert_eq!(first_apart, first);
     (apart, app)
 }
@@ -85,7 +85,7 @@ fn the_one_os_property_of_the_rules_is_install_exits_app() {
         Event::Login(LoginEvent::Waiting("Waiting".into())),
         Event::Login(LoginEvent::Done(Ok(()))),
         Event::Auth(Some(true)),
-        menu_opened(B + 70),
+        menu_opened(B + 70, true),
         Event::Menu(MenuAction::SoundOff),
         status(true),
         Event::Menu(MenuAction::NotifyYou),
@@ -101,6 +101,7 @@ fn the_one_os_property_of_the_rules_is_install_exits_app() {
         Event::Cli(false),
         ticked(B + 85, false),
         Event::Cli(true),
+        Event::Menu(MenuAction::OpenHarness),
         Event::WindowClosed,
         Event::Menu(MenuAction::Quit),
     ];
@@ -155,7 +156,7 @@ fn shows_the_row(effects: &[Effect]) -> bool {
 #[test]
 fn a_first_run_shows_nothing_after_sign_in_on_any_os() {
     let seen = Saved { cli_seen: true, login_item: true, ..Saved::default() };
-    let (mut app, mut effects) = App::new(seen, true, B, false);
+    let (mut app, mut effects) = App::new(seen, true, false, B, false);
     for event in [Event::StartDone { ok: true }, Event::Auth(Some(false))] {
         effects.extend(app.handle(event));
     }

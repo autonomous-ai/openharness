@@ -179,7 +179,10 @@ if [[ -z "$update" ]]; then
   printf '%s\n' '{"attached":false}' '@record' >"$fake/hardware_watch_--json"
   printf '%s\n' '{"loggedIn":false}' >"$fake/auth_status_--json"
   printf '%s\n' '0.6.99' >"$fake/--version"
-  menu="menu: Plug in your device | Sign in… | Export logs | About | Quit"
+  # The desktop app's row follows what AppKit says of it on this Mac, as the app reads it.
+  desktop="$(osascript -l JavaScript -e 'ObjC.import("AppKit");
+    $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier("ai.autonomous.harness").isNil() ? "" : "y"')"
+  menu="menu: Plug in your device | Sign in… | ${desktop:+Open Harness | }Export logs | About | Quit"
 
   launch HARNESS_DEVICE_CLI="$fake_cli" FAKE_HARNESS="$fake"
   waits logged "$menu" || fail "the menu reads ${menu#menu: }"
