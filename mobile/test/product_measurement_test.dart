@@ -562,6 +562,14 @@ void main() {
   // lived a day too long; east of UTC it starts before, and a report a send kept expired a day
   // early. Run under TZ=America/Los_Angeles and TZ=Asia/Ho_Chi_Minh in CI.
   group('the report day is UTC\'s, whatever the phone\'s zone', () {
+    // A runner that drops TZ, or its zone data, falls back to UTC, where these tests cannot fail:
+    // the zone CI names must be the one they run in.
+    test('runs in the zone TZ names', () {
+      final zone = Platform.environment['TZ'];
+      if (zone == null || zone == 'UTC') return;
+      expect(DateTime(2026, 12, 15).timeZoneOffset, isNot(Duration.zero));
+    });
+
     test(
       'a count at 17:00 in Los Angeles goes on the UTC day it was made',
       () async {
