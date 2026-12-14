@@ -206,8 +206,15 @@ class UsageController extends ChangeNotifier {
       return Future.value();
     }
     final now = _now();
-    final opens = pace.lastStart?.add(machineCap);
-    if (opens == null || !now.isBefore(opens)) return _read(id, pace, now);
+    final last = pace.lastStart;
+    // A clock set back puts now before the last start: the cap counts as open, or the wait would
+    // be the hour it lost and swallow every trigger inside it.
+    if (last == null ||
+        now.isBefore(last) ||
+        !now.isBefore(last.add(machineCap))) {
+      return _read(id, pace, now);
+    }
+    final opens = last.add(machineCap);
     // One trailing read stands for every trigger inside the minute.
     pace.trailing ??= Timer(opens.difference(now), () {
       pace.trailing = null;
