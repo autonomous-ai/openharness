@@ -332,6 +332,7 @@ void main() {
       usage.turnEnded('m1');
 
       usage.dispose();
+      expect(async.pendingTimers, isEmpty, reason: "m1's trailing read went");
       // Notifying a disposed ChangeNotifier throws; landing quietly is the pass.
       out.complete(_figure('m2'));
       async.elapse(const Duration(minutes: 2));

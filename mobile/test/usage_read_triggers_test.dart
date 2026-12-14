@@ -118,7 +118,8 @@ void main() {
     final rig = await phone(tester);
     await open(tester, rig);
     navigator.currentState!.pop();
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(rig.app.onTurnEnded, isNull);
     final before = reads(rig, 'm');
 
     await tester.pump(const Duration(minutes: 2));
