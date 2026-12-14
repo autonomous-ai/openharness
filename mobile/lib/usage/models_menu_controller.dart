@@ -17,13 +17,21 @@ import 'usage_window.dart';
 /// picker — one shape, so a percentage read on the phone and the one read on
 /// the laptop cannot disagree. The seam under it differs by device and not
 /// here: [UsageController] on a phone reads no local credentials at all, only
-/// `usage_read` over the relay, and the reason is written on that class.
+/// `usage_read` over the relay, one machine at a time, and the reason is
+/// written on that class.
 class ModelsMenuController extends ChangeNotifier {
   ModelsMenuController({
     UsageController? usage,
-    Future<List<MachineUsage>> Function()? remote,
+    Future<MachineUsage?> Function(String machineId)? readMachine,
+    Iterable<String> Function()? machineIds,
     DateTime Function()? now,
-  }) : _usage = usage ?? UsageController(remote: remote, autoStart: false),
+  }) : _usage =
+           usage ??
+           UsageController(
+             readMachine: readMachine,
+             machineIds: machineIds,
+             now: now,
+           ),
        _ownsUsage = usage == null,
        _now = now ?? DateTime.now {
     _usage.addListener(_changed);

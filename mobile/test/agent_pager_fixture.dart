@@ -19,7 +19,7 @@ import 'voice_fakes.dart';
 
 /// A machine that accepts every terminal frame and remembers what it was sent.
 class PagerConn extends WsConn {
-  PagerConn()
+  PagerConn({this.clock = DateTime.now})
     : super(
         wsBaseUrl: 'ws://fixture.invalid',
         autonomousEnv: 'test',
@@ -29,6 +29,17 @@ class PagerConn extends WsConn {
         onEvent: (_) {},
         onStatus: (_) {},
       );
+
+  /// The clock a frame heard is stamped by: the app's own under a fake clock, so the silence watch
+  /// compares like with like.
+  final DateTime Function() clock;
+
+  /// When the relay last carried a sealed frame from the machine ([WsConn.lastHeardOverRelayAt]).
+  /// A test sets it for a push; null until something is heard.
+  DateTime? heardOverRelay;
+
+  @override
+  DateTime? get lastHeardOverRelayAt => heardOverRelay;
 
   final List<(String, Map<String, dynamic>)> frames = [];
 

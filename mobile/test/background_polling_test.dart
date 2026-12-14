@@ -326,18 +326,19 @@ void main() {
 
   group('the pages', () {
     testWidgets(
-      'usage: paused — no request for 3 intervals; resumed — one read',
+      'usage: paused — no request for 3 minutes; resumed — one read',
       (tester) async {
         final app = _UsageApp();
         addTearDown(app.dispose);
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(brightness: Brightness.dark),
-            home: UsagePage(notifier: app),
+            home: UsagePage(notifier: app, now: tester.binding.clock.now),
           ),
         );
         await tester.pump();
         final before = app.reads;
+        expect(before, 1, reason: 'the open read');
 
         _toBackground(tester);
         await tester.pump(const Duration(seconds: 60) * 3);
@@ -441,7 +442,7 @@ void _toFront(WidgetTester tester) {
   }
 }
 
-/// A phone whose linked machines are asked what their accounts spent, counted.
+/// A phone whose one linked machine, `m`, is asked what its accounts spent, counted.
 class _UsageApp extends AppNotifier {
   _UsageApp()
     : super(
@@ -453,8 +454,11 @@ class _UsageApp extends AppNotifier {
   int reads = 0;
 
   @override
-  Future<List<MachineUsage>> readRemoteUsage({String? machineId}) async {
+  Iterable<String> get usageMachineIds => const ['m'];
+
+  @override
+  Future<MachineUsage?> readMachineUsage(String machineId) async {
     reads++;
-    return const [];
+    return null;
   }
 }
