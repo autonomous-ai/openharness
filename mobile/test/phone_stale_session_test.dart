@@ -309,6 +309,42 @@ void main() {
       });
     });
 
+    test('a pocket\'s timeout is forgotten once the relay is heard again; a '
+        'later silence needs two timeouts of its own', () {
+      fakeAsync((async) {
+        final rig = phone(async);
+        final conn = rig.conn('m');
+        final before = conn.payloadsOf('terminal_capabilities').length;
+        int probes() =>
+            conn.payloadsOf('terminal_capabilities').length - before;
+        final outcomes = [_Probe.timesOut, _Probe.timesOut, _Probe.answered];
+        probesGo(conn, outcomes);
+
+        // The first probe times out in a pocket: one counted.
+        at(async, minutes(2));
+        expect(probes(), 1);
+        at(async, minutes(2, 5));
+        rig.app.handleAppPaused();
+        at(async, minutes(10));
+        rig.app.handleAppResumed();
+
+        // Back in front, a push: the watch finds the relay heard.
+        at(async, minutes(10, 30));
+        pushFrom(rig);
+        at(async, minutes(12, 59));
+        expect(probes(), 1);
+
+        // The relay goes quiet; one slow probe is one timeout, not the second of two.
+        at(async, minutes(13, 10));
+        expect(probes(), 3, reason: 'the timeout sends a second probe');
+        expect(outcomes, isEmpty);
+        expect(conn.redials, 0);
+        expect(rig.app.stateOf('m')!.nodeOnline, isTrue);
+
+        rig.app.dispose();
+      });
+    });
+
     test('a heard time after now counts as silence', () {
       fakeAsync((async) {
         final rig = phone(async);
