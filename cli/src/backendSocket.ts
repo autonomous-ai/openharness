@@ -539,9 +539,8 @@ export class BackendSocket {
 
   /**
    * What the socket asks of models (core/api.ts `ModelsPort`): an agent's grid note for its frame, and
-   * where a move onto a grid model goes. Read on each use, since models
-   * can be switched off or run in a process of its own; set by core/main.ts. Unset (tests), it reads as
-   * models being off.
+   * where a move onto a grid model goes. Read on each use, since models can be switched off or run in a
+   * process of its own; set by core/main.ts. Unset (tests), it reads as models being off.
    */
   models: (() => Pick<ModelsPort, 'annotation' | 'moveTarget' | 'moved' | 'apiTarget'>) | null = null
 

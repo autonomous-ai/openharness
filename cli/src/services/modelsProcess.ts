@@ -12,8 +12,8 @@ import { gridAssignmentProcessesIn } from '../lib/gridAssignmentWire.js'
  * this process connects (`service_query glances`, core/modelsLink.ts). What the core asks of models
  * through its port arrives as requests under the port's member names, which only the core sends; what it
  * only tells models arrives as events. What models needs of the core — the sign-in it holds, the
- * account's grid name, this machine's name, an agent's Model/Effort choices, the pushes to the windows —
- * it asks for (`service_query`), each time it needs it: a service keeps no credential.
+ * account's grid name, this machine's name, an agent's Model/Effort choices — it asks for (`service_query`),
+ * each time it needs it: a service keeps no credential.
  */
 import type { CoreApi, ServiceRequests } from '../core/api.js'
 import { ACCOUNT_BACKEND_OFF, CONVERSATIONS_OFF, AGENT_ACTIONS_OFF, DAEMON_UNKNOWN, DELIVERIES_OFF, emptyPorts, LANE_OFF, TERMINALS_OFF } from '../core/api.js'

@@ -15,18 +15,17 @@ import { gridAssignmentAnswersIn } from '../lib/gridAssignmentWire.js'
  *
  * Everything else is asked when it is needed (core/serviceLinks.ts `call`): grid's set-up, where an agent
  * on a grid model sends its inference, the launch that points an engine at a grid or a saved API (the core builds
- * none itself), the private grid's name. An
- * answer that does not come (the process is down, or slower than its wait, core/api.ts `LONG_ANSWERS`) is
- * what the fallbacks give in the core's process (`MODELS_FALLBACKS`): an error for the one request that
- * asked, so a create on a grid model answers GRID_UNAVAILABLE, never a hang. What models is only told (a
- * move onto a grid model, the machine list, the end of the sign-in) is not held for it while it is down:
- * a restarted process asks for the machine list as it connects, starts with no sign-in cache to drop, and
- * a missed prewarm is one boot the first message waits for.
+ * none itself), the private grid's name. An answer that does not come (the process is down, or slower than its
+ * wait, core/api.ts `LONG_ANSWERS`) is what the fallbacks give in the core's process (`MODELS_FALLBACKS`): an
+ * error for the one request that asked, so a create on a grid model answers GRID_UNAVAILABLE, never a hang. What
+ * models is only told (a move onto a grid model, the machine list, the end of the sign-in) is not held for it
+ * while it is down: a restarted process asks for the machine list as it connects, starts with no sign-in cache
+ * to drop, and a missed prewarm is one boot the first message waits for.
  *
  * Models asks the core what only the core holds (`answer`): the account's grid name and this machine's
  * name, a minted grid name, the access token grid's sign-in is handed (a service holds no credential: it
- * asks for it each time), each agent's Model/Effort choices, and the account's grid's name once it has one
- * (`gridNamed`).
+ * asks for it each time) and each agent's Model/Effort choices. It tells the core the account's grid's name
+ * once it has one (`gridNamed`).
  */
 import { annotate, glanceFor, type GridGlance } from '../lib/gridAnnotation.js'
 import type { GridAttachResult } from '../lib/gridAttach.js'

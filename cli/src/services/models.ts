@@ -301,10 +301,9 @@ function modelsRequests(core: CoreApi, grid: GridSetUp, privateGridName: () => P
       // on every connect) would spawn another `grid ls` for the same answer. Later askers share the one
       // in flight; each grid's reads are single-flight in `gridModels.ts`.
       //
-      // `rowState: true` — a window that draws row state gets offline labels as `unavailable` (and the
-      // socket pushes it the list's changes in that form); `wake: [name]` — a person pressed "Show
-      // models" / "Wake now", and the answer (with those sections "waking") comes back at once while the
-      // wake runs behind it (grid-reads-without-waking issue 03). A wake never joins a listing already
+      // `rowState: true` — a window that draws row state gets offline labels as `unavailable`;
+      // `wake: [name]` — a person pressed "Show models" / "Wake now", and the answer (with those sections
+      // "waking") comes back at once while the wake runs behind it (grid-reads-without-waking issue 03). A wake never joins a listing already
       // out: that one was built before the wake began, and would not say "waking".
       const rowState = payload.rowState === true
       const wake = Array.isArray(payload.wake)

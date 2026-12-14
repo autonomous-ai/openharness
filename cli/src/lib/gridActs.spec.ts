@@ -532,9 +532,9 @@ describe('a credentialed read\'s answer', () => {
 })
 
 describe('what goes stale with no read to say so', () => {
-  it('a wake\'s outcome running out, and the machine list going stale, are pushed', async () => {
-    const pushed: number[] = []
-    service.onChange(() => pushed.push(clock))
+  it('a wake\'s outcome running out, and the machine list going stale, are each a change', async () => {
+    const changes: number[] = []
+    service.onChange(() => changes.push(clock))
     await look()
     await look({ wake: [TEAM] })
     const outcome = later_.find((entry) => entry.ms >= 10 * 60_000)
@@ -543,13 +543,13 @@ describe('what goes stale with no read to say so', () => {
     const stale = later_.find((entry) => entry.ms >= 3 * 60_000 && entry.ms < 10 * 60_000)
     expect(stale).toBeDefined()
 
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(0))
-    pushed.length = 0
+    await vi.waitFor(() => expect(changes.length).toBeGreaterThan(0))
+    changes.length = 0
     later(601)
     outcome!.run()
-    await vi.waitFor(() => expect(pushed.length).toBe(1))
+    await vi.waitFor(() => expect(changes.length).toBe(1))
     expect(section(await service.sections(OWN, { refresh: false }), TEAM)).not.toHaveProperty('wakeOutcome')
     stale!.run()
-    await vi.waitFor(() => expect(pushed.length).toBe(2))
+    await vi.waitFor(() => expect(changes.length).toBe(2))
   })
 })

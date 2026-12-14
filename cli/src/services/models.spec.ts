@@ -458,7 +458,7 @@ describe('the models service', () => {
     })
 
     describe('grid_models_list', () => {
-      it("answers every grid in sections, the account's own first, in the shape the push has", async () => {
+      it("answers every grid in sections, the account's own first", async () => {
         const sections = [section('mine', true, [{ id: 'Small-Q4', node: 'mac' }]), section('team', false, [{ id: 'Big', node: 'studio' }])]
         vi.mocked(listAllGridModels).mockResolvedValueOnce(sections)
         const { core, ask } = setup([], { account: { privateGridName: vi.fn(async () => 'mine') } })
