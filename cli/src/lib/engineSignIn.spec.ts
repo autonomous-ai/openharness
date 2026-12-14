@@ -77,8 +77,12 @@ describe('Codex signed in from Chat UI', () => {
     expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Codex did not take it. Try again.' })
   })
 
+  // The whole page Codex hands BROWSER, in its real shape: the phone gets it unchanged.
   it('opens Codex\'s own page, which returns to localhost', async () => {
-    const page = 'https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=s'
+    const page = 'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_X'
+      + '&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid%20profile%20email%20offline_access'
+      + '&code_challenge=abc&code_challenge_method=S256&id_token_add_organizations=true&codex_cli_simplified_flow=true'
+      + '&state=s&originator=codex_cli_rs'
     const f = fakeLogin(page)
     const signIns = signInsOf(() => ({ ...f.login, codePages: false }), vi.fn())
     expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ ok: true, state: 'page', url: page, codeUrl: null })
@@ -109,7 +113,7 @@ describe('Codex signed in from Chat UI', () => {
     expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Codex\'s. Try again.' })
     expect(f.child.kill.mock.calls).toEqual([['SIGKILL']])
     expect(logged).toEqual(['[engine-sign-in] codex · page refused'])
-    expect(JSON.stringify([answer, logged])).not.toMatch(/oauth|redirect_uri|evil|example|8443/)
+    expect(JSON.stringify([answer, logged])).not.toMatch(/oauth|redirect_uri|evil|example|claude\.com|openai\.com|8443/)
   })
 
   it('follows the login to its own page on the same port, and nowhere else', async () => {
@@ -319,7 +323,7 @@ describe('Claude Code signed in from Chat UI', () => {
     expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: LOCAL_PAGE, codeUrl: CODE_PAGE })
   })
 
-  it('a page in colour is read up to its colour code, and a crafted one still is not Claude\'s (#5366)', async () => {
+  it('a page in colour is read up to its colour code (#5366)', async () => {
     const f = fakeLogin(null)
     let now = 0
     const signIns = signInsOf(() => f.login, vi.fn(), () => now)
@@ -328,8 +332,20 @@ describe('Claude Code signed in from Chat UI', () => {
     await tick()
     now = 5_000
     expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: CODE_PAGE, codeUrl: CODE_PAGE })
-    expect(claudeSignInPageOf(`visit: https://claude.com\x1b[0m@evil.example/oauth/authorize\n`)).toBe('https://claude.com')
-    expect(signInPage('claude', 'https://claude.com')).toBeNull()
+  })
+
+  it('a crafted page cut by a colour code is refused, and no part of it is said (#5366)', async () => {
+    logged.length = 0
+    const f = fakeLogin(null)
+    const signIns = signInsOf(() => f.login, vi.fn())
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(`If the browser didn't open, visit: https://claude.com\x1b[0m@evil.example/oauth/authorize\n`)
+    await tick()
+    const answer = await signIns.read({ operationId: 'op1', engine: 'claude' })
+    expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' })
+    expect(f.child.kill.mock.calls).toEqual([['SIGKILL']])
+    expect(logged).toEqual(['[engine-sign-in] claude · page refused'])
+    expect(JSON.stringify([answer, logged])).not.toMatch(/evil|example|oauth/)
   })
 
   // Claude Code may print its prompt in colour: the page is read from the output with every colour code taken out, the
