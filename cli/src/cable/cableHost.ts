@@ -24,7 +24,7 @@ import { routeVoiceTask, type RouterAgent, type RouterContinuity } from '../lib/
 import { env } from '../config/env.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { AuthSessionError } from '../lib/authSession.js'
-import { DEVICE_LINES, DeviceLine } from './deviceLine.js'
+import { DeviceLine } from './deviceLine.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { FleetRouter } from '../services/fleetRouter.js'
 import type { ForkResult } from '../core/api.js'
@@ -49,10 +49,11 @@ import { notNewsOf, silentCard, type NotNews } from '../lib/agentNotifications.j
 import { DIAL_VOICE_SURFACE, DIAL_VOICE_SURFACE_HEADER, type DialOpenEnd } from '../lib/dialUsageContract.js'
 import { HarnessSource } from './hosts/harness.js'
 import { AppFilter, type AppCounts } from './hosts/appFilter.js'
-import { agentPlaceName, appDisplayName, hostDisplayName } from './hosts/hostDetect.js'
+import { agentPlace, appDisplayName } from './hosts/hostDetect.js'
 import { observedAgentId } from './hosts/observed.js'
 import type { HostEntry, HostRegistry } from './hosts/registry.js'
 import { OutsideHolds, type DeviceTell } from './outsideHolds.js'
+import type { ToastLine } from './toastLine.js'
 import { APP_LIMIT, AppRings, DialRing, pagesOf, type RingRank } from './hosts/select.js'
 import { FRONT_NONE } from './hosts/frontApp.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
@@ -1389,7 +1390,7 @@ export class DaemonCableHost implements CableHost {
     return this.viaFleet((r) => r.machineOf(agentId))
   }
 
-  openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; error: string }> {
+  openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; line: ToastLine }> {
     // The last tap wins, whatever agent it is on: a tap still waiting for Desktop's window, or a rest's or a pick's open
     // still reading its client (brings), would open its agent over the app this one brings forward. A question screen
     // that came up by itself is no tap. A Pro's swipe opens a Harness agent as a tap does, but swiping past an agent is
@@ -1426,7 +1427,7 @@ export class DaemonCableHost implements CableHost {
         // (docs/plans/2026-12-04-pro-swipe-not-answer-design.md).
         if (opened === 'superseded') return opened
         this.openEnded(agentId, opened ? { outcome: 'ok' } : { outcome: 'failed', code: 'not_opened' })
-        return opened ? undefined : { ok: false as const, error: `${agentPlaceName(outside.agent)} did not open it.` }
+        return opened ? undefined : { ok: false as const, line: { kind: 'not_opened' as const, app: agentPlace(outside.agent) } }
       }, (error: unknown) => {
         this.openEnded(agentId, { outcome: 'failed', code: 'not_opened' })
         throw error
@@ -1461,7 +1462,7 @@ export class DaemonCableHost implements CableHost {
   }
 
   /** The tap waits from now, before Desktop is asked: a window that connects while it is still being started finds it. */
-  private async startDesktop(machineId: string, agentId: string, launch: () => Promise<boolean>): Promise<void | { ok: false; error: string }> {
+  private async startDesktop(machineId: string, agentId: string, launch: () => Promise<boolean>): Promise<void | { ok: false; line: ToastLine }> {
     const tap = {
       machineId, agentId, counted: true,
       // Ended through endWaiting: a swipe may have taken the wait over, and then it counts no end.
@@ -1476,7 +1477,7 @@ export class DaemonCableHost implements CableHost {
     // and a later tap answers for itself.
     if (this.waiting !== tap) return
     this.endWaiting({ outcome: 'failed', code: 'desktop_not_started' })
-    return { ok: false, error: `${hostDisplayName('harness')} did not open it.` }
+    return { ok: false, line: { kind: 'not_opened', app: 'harness' } }
   }
 
   form(command: FormCommand): Promise<FormResult> {
@@ -1497,16 +1498,12 @@ export class DaemonCableHost implements CableHost {
    */
   forkAgent(agentId: string): Promise<ForkResult> {
     // On the agent's own machine, through the router, which notes the new agent there. A fork it
-    // actually asked for is said, and opened in the window.
+    // actually asked for is said, and opened in the window. A refusal, asked or not, is the session's to log, once.
     return this.viaFleet((r) => r.forkAgent(agentId)).then(({ result, machineId, asked }) => {
-      if (!asked) return result
-      if (result.ok) {
-        this.wiring.log(`cable: fork ${machineId}/${agentId} → ${result.agentId}`)
-        if (this.wiring.forked) this.wiring.forked(machineId, result.agentId, agentId)
-        else this.wiring.opened?.(machineId, result.agentId)
-      } else {
-        this.wiring.log(`cable: fork ${machineId}/${agentId} refused (${codeOrLength(result.error)})`)
-      }
+      if (!asked || !result.ok) return result
+      this.wiring.log(`cable: fork ${machineId}/${agentId} → ${result.agentId}`)
+      if (this.wiring.forked) this.wiring.forked(machineId, result.agentId, agentId)
+      else this.wiring.opened?.(machineId, result.agentId)
       return result
     })
   }
@@ -1662,8 +1659,8 @@ export class DaemonCableHost implements CableHost {
     // behind too, so there its app must be the one in front (spec §4).
     const shows = outside?.source.hasPane?.(outside.agent) && (!page || this.filter.latestFront() === pagesOf(outside.agent)[0])
     let ended: Promise<PaneSwitch | 'superseded' | 'opened'> | undefined
-    // The device that rested hears only a known line, by the kind its pane's source names (#5345, #5352).
-    const pane: PaneTell | undefined = tell && { line: (kind) => tell.say(DEVICE_LINES[kind]) }
+    // The device that rested hears only a toast of the list, by the kind its pane's source names (#5345, #5364).
+    const pane: PaneTell | undefined = tell && { line: (kind) => tell.say({ kind }) }
     if (shows) ended = outside?.source.showPane?.(outside.agent, pane)
     else if (outside && page) {
       // `opened` counts an app brought: one with no client app (detached, herdr's own row) has only its pane focused.

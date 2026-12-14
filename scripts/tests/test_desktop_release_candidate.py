@@ -496,20 +496,35 @@ class CandidatePromotionTests(unittest.TestCase):
         objects.update({uri.split('#')[0]: b'changed after verification' for uri in list(objects)})
         calls = []
         def gcloud(*args):
+            if args[:3] == ('storage', 'objects', 'describe'):
+                if args[3] not in objects:
+                    raise RuntimeError(f'ERROR: (gcloud.storage.objects.describe) {args[3]} not found: 404.')
+                return json.dumps(dict(generation='1', size=len(objects[args[3]])))
             self.assertEqual(args[:2], ('storage', 'cp'))
             source, destination = args[2:4]
             self.assertIn('--if-generation-match=0', args)
             if destination in objects:
-                raise RuntimeError('412: destination exists')
+                raise RuntimeError('HTTPError 412: At least one of the pre-conditions you specified did not hold.')
             objects[destination] = objects[source] if source.startswith('gs://') else Path(source).read_bytes()
             calls.append(args)
             return ''
-        with patch.object(candidate.publisher, 'gcloud', side_effect=gcloud):
+        def read_sha256(uri):
+            self.assertTrue(uri.endswith('#1'), uri)
+            return hashlib.sha256(objects[uri[:-2]]).hexdigest()
+        with patch.object(candidate.publisher, 'gcloud', side_effect=gcloud), \
+                patch.object(candidate.put, 'read_sha256', side_effect=read_sha256):
             candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1')
-            before = copy.deepcopy(objects)
-            with self.assertRaisesRegex(RuntimeError, 'destination exists'):
+            before, copied = copy.deepcopy(objects), len(calls)
+            # A rerun finds every file and part already there with the same bytes: it copies nothing and succeeds.
+            candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1')
+            self.assertEqual((before, copied), (objects, len(calls)))
+            # Different bytes at a release path fail loudly and stay.
+            zip_path = f'gs://{BUCKET}/harness/desktop/{VERSION}/{candidate.FILES["desktop-macos"]}'
+            objects[zip_path] = b'other bytes'
+            with self.assertRaisesRegex(RuntimeError, f'{re.escape(zip_path)} already holds different bytes'):
                 candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1')
-            self.assertEqual(before, objects)
+            self.assertEqual(objects[zip_path], b'other bytes')
+            objects[zip_path] = before[zip_path]
         for key, filename in candidate.FILES.items():
             self.assertEqual(objects[f'gs://{BUCKET}/harness/desktop/{VERSION}/{filename}'], key.encode())
         with tempfile.TemporaryDirectory() as folder:

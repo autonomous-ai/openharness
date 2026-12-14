@@ -39,9 +39,17 @@ describe('answerSharedMachinesOp', () => {
     expect(await answerSharedMachinesOp(a, { op: 'trust', keys: [] })).toEqual({ pins: 1, keys: 2 })
     expect(a.trust).toHaveBeenLastCalledWith({ keys: [] })
     a.trust.mockRejectedValueOnce(new Error('the gateway is not running'))
-    expect(await answerSharedMachinesOp(a, { op: 'trust' })).toEqual({ error: 'the gateway is not running' })
+    expect(await answerSharedMachinesOp(a, { op: 'trust' })).toEqual({ error: 'UNAVAILABLE' })
     a.backend.mockRejectedValueOnce('odd')
-    expect(await answerSharedMachinesOp(a, { op: 'shared' })).toEqual({ error: 'odd' })
+    expect(await answerSharedMachinesOp(a, { op: 'shared' })).toEqual({ error: 'UNAVAILABLE' })
+  })
+
+  it('answers a thrown error by its code when it is one, and UNAVAILABLE for words', async () => {
+    const a = account()
+    a.trust.mockRejectedValueOnce(new Error('GATEWAY_REFUSED'))
+    expect(await answerSharedMachinesOp(a, { op: 'trust' })).toEqual({ error: 'GATEWAY_REFUSED' })
+    a.backend.mockRejectedValueOnce(new Error('ann@example.com could not be reached at /Users/ann'))
+    expect(await answerSharedMachinesOp(a, { op: 'shared' })).toEqual({ error: 'UNAVAILABLE' })
   })
 })
 
@@ -90,15 +98,17 @@ describe('sharedMachinesPortOf', () => {
     expect(call).toHaveBeenLastCalledWith('trust', { pins: [] })
   })
 
-  it('says why, in words an app can show, whenever there is no answer', async () => {
+  it('says why by code alone, never the backend’s words, whenever there is no answer', async () => {
     const call = vi.fn()
     const port = sharedMachinesPortOf(call)
-    call.mockResolvedValueOnce({ status: 400, body: { success: false, error: { code: 'PUBLIC_DOMAIN', message: 'It is a public email domain.' } } })
-    expect(await port.publish([], true)).toEqual({ failed: { status: 400, code: 'PUBLIC_DOMAIN', message: 'It is a public email domain.' } })
+    call.mockResolvedValueOnce({ status: 400, body: { success: false, error: { code: 'PUBLIC_DOMAIN', message: 'ann@example.com: it is a public email domain.' } } })
+    expect(await port.publish([], true)).toEqual({ failed: { status: 400, code: 'PUBLIC_DOMAIN' } })
     call.mockResolvedValueOnce({ status: 401, body: { error: 'NOT_SIGNED_IN' } })
-    expect(await port.policy()).toEqual({ failed: { status: 401, code: 'NOT_SIGNED_IN', message: expect.stringContaining('could not be reached') } })
+    expect(await port.policy()).toEqual({ failed: { status: 401, code: 'NOT_SIGNED_IN' } })
     call.mockResolvedValueOnce({ error: 'not connected to the core' })
-    expect(await port.add(M)).toEqual({ failed: { status: 502, code: 'not connected to the core', message: expect.any(String) } })
+    expect(await port.add(M)).toEqual({ failed: { status: 502, code: 'UNAVAILABLE' } })
+    call.mockResolvedValueOnce({ status: 400, body: { success: false, error: { code: 'ann@example.com is not allowed' } } })
+    expect(await port.publish([], false)).toEqual({ failed: { status: 400, code: 'UNAVAILABLE' } })
     call.mockResolvedValueOnce({ status: 404, body: { success: false, error: { code: 'NOT_SHARED' } } })
     expect(await port.remove(M)).toMatchObject({ failed: { code: 'NOT_SHARED' } })
     call.mockResolvedValueOnce({ status: 200, body: { success: true } })

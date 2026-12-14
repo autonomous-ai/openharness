@@ -47,6 +47,7 @@ import { maskSecrets } from '../lib/secretMask.js'
 import { partitionTexts } from '../lib/questionController.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { shownLine } from './deviceLine.js'
+import { toastText, type ToastLine } from './toastLine.js'
 
 /** Bumped when the VOCABULARY changes. Separate from the frame version, which is the envelope. */
 export const CABLE_PROTO_VERSION = 3   // 3: + question.close (a question answered on another client)
@@ -59,8 +60,12 @@ export const NOTICE_KEY = 'notice'
 export const NEEDS_V1 = 'v1'
 /** Said of a press on a card that makes no sense. */
 const NOT_SENT = 'Not sent. Try again.'
-/** Said of a fork that failed with no words of this computer's own. */
-const NOT_FORKED = 'Could not fork it. Try again.'
+/** The fork refusals a second try cannot change (core/agents/fork.ts, lib/forkAgent.ts, services/fleetRouter.ts, the
+ *  core's agent_fork, core/guestPolicy.ts): the engine, the grid or the computer cannot fork it, a guest's harness is never
+ *  forked, or its dsh is gone. Each shows "can't be forked" rather than "Try again" (#5364). Not FORK_NO_SESSION, which
+ *  passes once the agent has answered, nor CWD_NOT_FOUND, which also says a folder's computer is not answering now. */
+const NEVER_FORKS: ReadonlySet<string> = new Set(['FORK_UNSUPPORTED', 'FORK_ON_GRID_UNSUPPORTED', 'UNSUPPORTED',
+  'UNSUPPORTED_ON_REMOTE', 'GUEST_HARNESS', 'INVALID_DSH'])
 /** Said of a voice turn that failed with no words of this computer's own. */
 const VOICE_FAILED = 'Voice failed. Try again.'
 
@@ -614,7 +619,7 @@ export interface CableHost {
    * is counted as no tap, and with no window starts no Desktop, and opens another app's not at all (the session rests
    * on it, as on the round dial's focus); never with a reason or a row.
    */
-  openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; error: string }>
+  openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; line: ToastLine }>
   readNotification?(agentId: string, readToken: string): void
   /** The dial asked for a fork of this agent — a second one with its history, opened in the window. */
   forkAgent(agentId: string): Promise<{ ok: true; agentId: string } | { ok: false; error: string; detail?: string }>
@@ -964,7 +969,7 @@ export class CableSession {
    *  for its share of them (outsideHolds.ts). Awaited by no one: a toast that fails is said, never an unhandled rejection. */
   private readonly tell: DeviceTell = {
     device: `dial-${++sessions}`,
-    say: (text) => { void this.toast(text).catch((error) => this.log(`cable: toast → failed · ${errorKind(error)}`)) },
+    say: (line) => { void this.toast(line).catch((error) => this.log(`cable: toast → failed · ${errorKind(error)}`)) },
   }
   private playerOffset = 0
   private playerRequest = 0
@@ -1970,7 +1975,7 @@ export class CableSession {
         const agentId = str('agentId') ?? ''
         let items: string[] = []
         if (this.outsideHarness(agentId)) {
-          await this.toast(`This agent is in ${this.hostName(agentId)}. Changing its model from the device comes in an update.`)
+          await this.toast({ kind: 'model_in_app', app: this.hostId(agentId) })
         } else {
           try {
             items = await this.host.listModels(agentId)
@@ -2147,7 +2152,7 @@ export class CableSession {
         void Promise.resolve(opening).then((result) => {
           // A later tap or Pro swipe replaced this one before it acted: that one toasts or moves the face for itself.
           if (result === 'superseded') return
-          if (result && !result.ok) return this.toast(result.error)
+          if (result && !result.ok) return this.toast(result.line)
           // Another app moves no window, so no window focus will bring the dial to this agent's face: the tap's own
           // open says it. The dial does not answer a focus with one, and its echo of a swipe only marks the agent seen.
           // An open that ends after the Pro's next swipe would take the record back.
@@ -2160,15 +2165,17 @@ export class CableSession {
         // to hear a refusal, as a toast, so a press that did nothing is not a press that was lost.
         const id = str('agentId')
         if (!id) return
-        // A refusal's code is no line for a person, and a thrown error's message can be another program's words: the
-        // dial shows the local core's own detail or a fixed line, and the log names only the error's kind (#5352).
-        void this.host.forkAgent(id).then((result) => {
-          if (!result.ok) return this.toast(result.detail ?? NOT_FORKED)
-        }).catch((err) => {
-          const { line, kind } = shownLine(err, NOT_FORKED)
-          this.log(`cable: fork failed kind=${kind}`)
-          this.toast(line)
-        })
+        // A refusal's detail and a thrown error's message can be another program's words: the dial shows a listed line by
+        // the refusal's code, and the log names only the code or the error's kind (#5352, #5364).
+        void this.host.forkAgent(id).then((result): ToastLine | undefined => {
+          if (result.ok) return undefined
+          this.log(`cable: fork refused code=${codeOrLength(result.error)}`)
+          return this.notForked(id, result.error)
+        }, (err): ToastLine => {
+          this.log(`cable: fork failed kind=${errorKind(err)}`)
+          return { kind: 'fork_failed' }
+        }).then((line) => line && this.toast(line))
+          .catch((error) => this.log(`cable: toast → failed · ${errorKind(error)}`))
         return
       }
       case 'scroll': {
@@ -2255,7 +2262,7 @@ export class CableSession {
         const agentId = str('agentId')
         if (!agentId) return
         if (this.outsideHarness(agentId)) {
-          await this.toast(`This agent is in ${this.hostName(agentId)}. Stopping it from the device comes in an update.`)
+          await this.toast({ kind: 'stop_in_app', app: this.hostId(agentId) })
           return
         }
         this.host.stopTurn(agentId)
@@ -2308,15 +2315,14 @@ export class CableSession {
             if (typeof v === 'string') flat[k] = v
           }
           if (this.lacks(agentId, 'a')) {
-            // A shown question is answered in its app for good, as the reviewed path says: no update changes that.
-            await this.toast(requestId.startsWith(SHOWN_ONLY_PREFIX) ? `Answer it in ${this.hostName(agentId)}.`
-              : `This agent is in ${this.hostName(agentId)}. Answering it from the device comes in an update.`)
+            // A shown question and one its app does not let the device answer say the same: answer it there (#5364).
+            await this.toast({ kind: 'answer_in_app', app: this.hostId(agentId) })
             return
           }
           // Its agent may have gone from the list since: the id alone says nothing here answers it.
           if (requestId.startsWith(SHOWN_ONLY_PREFIX)) return
           const asked = asAsked(this.questionInbox.asked(agentId, requestId), flat)
-          if (!asked) { await this.toast('Use the terminal to answer this question.'); return }
+          if (!asked) { await this.toast({ kind: 'answer_here' }); return }
           this.host.answer(agentId, requestId, asked)
         }
         return
@@ -4784,8 +4790,9 @@ export class CableSession {
     if (focused) await this.followApp(focused.machineId, focused.agentId)
   }
 
-  async toast(text: string): Promise<void> {
-    await this.send({ t: 'toast', text })
+  /** A listed line, never text: the dial, the Pro and the Max show the same words (toastLine.ts, #5364). */
+  async toast(line: ToastLine): Promise<void> {
+    await this.send({ t: 'toast', text: toastText(line) })
   }
 
   /** A hand turned the dial to `agentId`: a turn still resting on another agent ends there, and this one rests if a rest
@@ -4830,6 +4837,19 @@ export class CableSession {
   }
 
   private hostName(agentId: string): string {
-    return hostDisplayName(this.host.hostOf?.(agentId, this.asItself) ?? '')
+    return hostDisplayName(this.hostId(agentId))
+  }
+
+  /** What a refused fork shows, by its code alone (#5364): a turn in progress names the agent when the host can. */
+  private notForked(agentId: string, code: string): ToastLine {
+    if (code === 'AGENT_NOT_FOUND') return { kind: 'fork_gone' }
+    if (NEVER_FORKS.has(code)) return { kind: 'fork_never' }
+    const name = code === 'AGENT_BUSY' ? this.host.describe(agentId)?.name : undefined
+    return name ? { kind: 'fork_after_turn', name } : { kind: 'fork_failed' }
+  }
+
+  /** The app an agent runs in, by id: '' for a host that names none. */
+  private hostId(agentId: string): string {
+    return this.host.hostOf?.(agentId, this.asItself) ?? ''
   }
 }

@@ -1,3 +1,4 @@
+import contextlib
 import html
 import importlib.util
 import io
@@ -364,7 +365,7 @@ class LocalGateTests(unittest.TestCase):
             planner.verify(p, needs([receipt()]), "a" * 40)
 
     def test_a_refused_body_says_how_to_make_the_receipts(self):
-        with self.assertRaisesRegex(ValueError, r"receipts: cli-core\. Run python3 scripts/local-checks\.py --run "):
+        with self.assertRaisesRegex(ValueError, r"receipts: cli-core \(missing\)\. Run python3 scripts/local-checks\.py --run "):
             planner.verify(plan(), needs(), "a" * 40)
 
     def test_unmapped_manual_and_merge_group_runs_keep_their_contract(self):
@@ -657,12 +658,17 @@ class LocalProcessTests(unittest.TestCase):
     def test_a_pr_answer_and_the_receipts_its_page_shows_are_read_by_one_path(self):
         answer = json.dumps(dict(number=7, body=RUN, body_html=RUN_PAGE)).encode()
         self.assertEqual(checks.body_receipts("a" * 40, ["cli-core"], *checks.pr_answer(answer)), [receipt()])
-        missing = str(checks.missing(["cli-core"]))
+        # A page that shows another receipt refuses it as not shown; a fence the page shows that is not as --run
+        # prints it, as malformed.
+        refusal = {why: str(checks.missing({"cli-core": why})) for why in ("malformed", "not shown")}
         for case, (live, shown, reason) in PAGE_CASES.items():
             with self.subTest(case=case):
                 with self.assertRaises(ValueError) as raised:
                     checks.body_receipts("a" * 40, ["cli-core"], live, shown)
-                self.assertEqual(str(raised.exception), f"{missing} {reason}" if reason else missing)
+                if reason:
+                    self.assertEqual(str(raised.exception), f"{refusal['not shown']} {reason}")
+                else:
+                    self.assertEqual(str(raised.exception), refusal["malformed"])
         for data, reason in ((b" " * checks.PR_BYTES + b"{}", "the answer is over 1 MiB"),
                              (b"not json", "the answer is not JSON"), (json.dumps([RUN]).encode(), "the answer has no body"),
                              (json.dumps(dict(body=12)).encode(), "the answer has no body"),
@@ -718,6 +724,13 @@ class LocalProcessTests(unittest.TestCase):
         result, output = self.run_check(self.body([receipt()]))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(output.removeprefix("local_receipts=")), [receipt()])
+
+    def test_a_body_with_only_an_unknown_receipt_fails_naming_the_required_check(self):
+        result, output = self.run_check(self.body([receipt("cli-future")]))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("receipt for unknown check cli-future ignored\n", result.stderr)
+        self.assertIn("Missing or invalid local check receipts: cli-core (missing). ", result.stderr)
+        self.assertEqual(output, "")
 
     def test_receipt_text_is_data_never_a_command_or_error_payload(self):
         marker = self.root / "must-not-exist"
@@ -995,6 +1008,87 @@ class LocalRunRuleTests(unittest.TestCase):
             with self.subTest(engines=engines):
                 with self.assertRaisesRegex(ValueError, "engines.node"):
                     checks.node_in_range("v24.22.2", engines)
+
+    def validated(self, names, receipts):
+        """validate_receipts' answer at a's head, and what it wrote to stderr."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            return checks.validate_receipts("a" * 40, names, receipts), err.getvalue()
+
+    def refusal(self, names, receipts):
+        """validate_receipts' refusal at a's head, and what it wrote to stderr."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(ValueError) as raised:
+            checks.validate_receipts("a" * 40, names, receipts)
+        return str(raised.exception), err.getvalue()
+
+    # A PR that adds a local check carries its receipt, and main's merge validates it before main knows the check
+    # (#5394): the receipt is ignored, in one line, and never fills a check main requires.
+    def test_a_receipt_for_a_check_main_does_not_know_is_ignored_in_one_line(self):
+        future = receipt("desktop-future", command="bash desktop/tool/check_future.sh", cwd=".")
+        self.assertEqual(self.validated(["cli-core"], [receipt(), future]),
+                         ([receipt()], "receipt for unknown check desktop-future ignored\n"))
+        self.assertEqual(self.validated(["cli-core"], [future, receipt()])[0], [receipt()])
+
+    def test_an_unknown_receipt_alone_still_fails_naming_the_required_check(self):
+        message, err = self.refusal(["cli-core"], [receipt("cli-future")])
+        self.assertTrue(message.startswith("Missing or invalid local check receipts: cli-core (missing). Run "), message)
+        self.assertEqual(err, "receipt for unknown check cli-future ignored\n")
+        # Named like a check main knows, but for another check, it still fills nothing.
+        message, _ = self.refusal(["cli-core", "cli-harnessd"], [receipt(), receipt("cli-harnessd-2")])
+        self.assertTrue(message.startswith("Missing or invalid local check receipts: cli-harnessd (missing). "), message)
+
+    def test_an_unknown_name_is_printed_only_when_it_is_plain(self):
+        for name in ("Desktop", "a b", "x" * 65, "cli-core\nok", "", "../x", "naïve"):
+            with self.subTest(name=name):
+                self.assertEqual(self.validated(["cli-core"], [receipt(), receipt(name)]),
+                                 ([receipt()], "receipt for an unknown check ignored\n"))
+
+    def test_a_refusal_names_each_checks_real_reason(self):
+        cases = {
+            "missing": [],
+            "for another head": [receipt(head="b" * 40)],
+            "malformed": [receipt(status="failed")],
+            "duplicate": [receipt(), receipt()],
+        }
+        for reason, receipts in cases.items():
+            with self.subTest(reason=reason):
+                message, _ = self.refusal(["cli-core"], receipts)
+                self.assertTrue(message.startswith(f"Missing or invalid local check receipts: cli-core ({reason}). Run "),
+                                message)
+        harnessd = receipt("cli-harnessd", command="npm run test:harnessd", head="b" * 40)
+        message, _ = self.refusal(["cli-core", "cli-harnessd", "cli-resume"], [receipt(), harnessd])
+        self.assertTrue(message.startswith("Missing or invalid local check receipts: cli-harnessd (for another head), "
+                                           "cli-resume (missing). Run "), message)
+        # What names no check at all refuses every required one; a receipt for cli-core with an extra key is cli-core's.
+        for item in (None, "cli-core", dict(check=7), dict(receipt(), extra=1)):
+            with self.subTest(item=item):
+                message, _ = self.refusal(["cli-core"], [item])
+                self.assertTrue(message.startswith("Missing or invalid local check receipts: cli-core (malformed). "),
+                                message)
+
+    # A refused receipt stays refused: a valid one after it for the same check is a duplicate, never its fill.
+    def test_a_valid_receipt_after_a_refused_one_is_a_duplicate(self):
+        for first in (receipt(head="b" * 40), receipt(status="failed")):
+            with self.subTest(first=first):
+                message, _ = self.refusal(["cli-core"], [first, receipt()])
+                self.assertTrue(message.startswith("Missing or invalid local check receipts: cli-core (duplicate). "),
+                                message)
+
+    # Every receipt for a check main knows must be valid, required or not, as before #5394.
+    def test_a_bad_receipt_for_a_known_check_that_is_not_required_still_refuses(self):
+        other = receipt("desktop-macos", command="make desktop-test", cwd=".")
+        for bad, reason in ((dict(other, head="b" * 40), "for another head"), (dict(other, passed=0), "malformed")):
+            with self.subTest(reason=reason):
+                message, _ = self.refusal(["cli-core"], [receipt(), bad])
+                self.assertTrue(message.startswith(f"Missing or invalid local check receipts: desktop-macos ({reason}). "),
+                                message)
+
+    # Unknown receipts count toward the cap, so a body holds at most 32 lines' worth of them.
+    def test_unknown_receipts_count_toward_the_receipt_cap(self):
+        message, err = self.refusal(["cli-core"], [receipt()] + [receipt(f"future-{n}") for n in range(32)])
+        self.assertTrue(message.startswith("Missing or invalid local check receipts: cli-core (malformed). "), message)
+        self.assertEqual(err, "")
 
     def test_every_command_run_makes_a_receipt_validation_accepts(self):
         for name, contract in checks.CHECKS.items():

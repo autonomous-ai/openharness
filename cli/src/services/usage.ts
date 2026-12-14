@@ -42,11 +42,15 @@ export interface UsageDeps {
   now: () => number
   /** The environment a session launches with: its CLAUDE_CONFIG_DIR and CODEX_HOME are the default accounts' folders. */
   env: () => Promise<NodeJS.ProcessEnv>
+  /** Where a profile id is looked for: this machine's home and environment ({}), or a spec's empty ones. */
+  profiles: { home?: string; environment?: NodeJS.ProcessEnv }
 }
 
 // The login shell's variables over the daemon's, as every pane launches (lib/engineHomes.ts launchEnvironment). Read
 // here and not taken from that cache: this service may run in harnessd's edge process, where nothing else warms it.
-const DEPS: UsageDeps = { codex: readCodexRateLimits, now: Date.now, env: async () => ({ ...process.env, ...await warmLoginShellEnvironment() }) }
+const DEPS: UsageDeps = {
+  codex: readCodexRateLimits, now: Date.now, env: async () => ({ ...process.env, ...await warmLoginShellEnvironment() }), profiles: {},
+}
 /** How long one Codex read stands for its home. Desktop reads a machine after a turn ends there, when it connects or a
  *  usage menu opens, at most once a minute, again about 2 minutes after a late or busy reply, and every 45 minutes as a
  *  safety net. A read after a turn that came within this of the one before may get this cached answer, so the Desktop
@@ -74,10 +78,11 @@ const BUSY_LONG_MS = 10 * 60_000
 type Wanted = { engine?: UsageProviderId; home?: string }
 
 /** One profile the machine knows (by the shared id rule, lib/claudeProfiles.ts profileHome): its engine, and its folder
- *  unless it is the default account. Null for none. */
-function readerOf(core: CoreApi, engine: unknown, id: unknown): Wanted | null {
+ *  unless it is the default account. Null for none. Awaited: a Codex id is looked for by discovery, which reads shell
+ *  files and once blocked the daemon's thread for as long as one read stalled (#5388). */
+async function readerOf(core: CoreApi, engine: unknown, id: unknown, profiles: UsageDeps['profiles']): Promise<Wanted | null> {
   if (typeof id !== 'string' || (engine !== 'claude' && engine !== 'codex')) return null
-  const home = profileHome(engine, id, core.daemon.machineId())
+  const home = await profileHome(engine, id, core.daemon.machineId(), profiles)
   if (home === null) return null
   return home === 'default' ? { engine } : { engine, home }
 }
@@ -105,12 +110,12 @@ export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceReques
     // when it comes. Never in the connection's line: it is asked on connect beside the requests the terminal needs.
     // With a profile it answers for that one account only, and only to the machine's owner. A guest never asks: its
     // policy refuses usage_read (core/guestPolicy.ts).
-    usage_read: internalOnThrow('usage_read', (payload, asker) => {
+    usage_read: internalOnThrow('usage_read', async (payload, asker) => {
       const wanted = (payload as { profile?: { engine?: unknown; id?: unknown } } | undefined)?.profile
       let only: Wanted = {}
       if (wanted) {
         if (!asker.owner) return { error: 'OWNER_REQUIRED' }
-        const found = readerOf(core, wanted.engine, wanted.id)
+        const found = await readerOf(core, wanted.engine, wanted.id, deps.profiles)
         if (!found) return { error: 'PROFILE_UNKNOWN' }
         only = found
       }

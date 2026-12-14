@@ -30,7 +30,10 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   open PR rerun the failed jobs of its head's run (`gh run rerun <run-id> --failed`: `process-checks` and
   `ci/required`): no close and reopen, no new push. A receipt counts only for the head it names, and only when it
   matches the one the rendered PR page shows: its only receipt block, at the top level of the body (not
-  inside `<details>`). `make merge-pr` reads it there again before the merge, so keep it in the body. `test:core`
+  inside `<details>`). `make merge-pr` reads it there again before the merge, so keep it in the body. A refusal
+  names each check and why: missing, for another head, malformed, duplicate or not shown. A receipt for a check
+  the validator does not know yet (a PR that adds one, checked by `main`'s code) is ignored in one line and never
+  stands in for a required check. `test:core`
   (`cli-core`, macOS only) covers every file the
   core loads (`cli/src/architecture.coreFiles.txt`) and runs the specs in `cli/src/architecture.coreSpecs.txt`
   (regenerate: `npx tsx scripts/gen-core-specs.ts` in `cli/`); each file is at 100% or at most at its uncovered counts

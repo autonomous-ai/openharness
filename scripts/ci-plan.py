@@ -631,7 +631,9 @@ PR_READS = {
         "test/host_esp/esp_err.h", "test/host_esp/esp_log.h", "test/host_esp/esp_ota_ops.h",
         "test/host_esp/esp_partition.h", "test/host_esp/esp_random.h", "test/host_esp/esp_system.h",
         "test/host_esp/esp_timer.h", "test/host_esp/freertos/FreeRTOS.h", "test/host_esp/freertos/task.h",
-        "test/host_esp/hal/efuse_hal.h", "test/host_esp/mbedtls/sha256.h", "test/test_fw_update.c")),
+        "test/host_esp/hal/efuse_hal.h", "test/host_esp/mbedtls/sha256.h", "test/test_fw_update.c",
+        # The toast width test (#5364): test_max_view.c includes toast_lines.h and measures every line of the list.
+        "test/toast_lines.h", "test/toast_lines.txt")),
     # The Pro and dial files the Eye's builds compile, include or bake fonts with (main/CMakeLists.txt, test/run.sh,
     # test/golden.sh and test/eye_render.sh, over every source under its main/ and test/: they compile them by a glob).
     # On the host they build over the Pro's host_esp stubs, and run.sh checks the dial's cable vectors and frame test.

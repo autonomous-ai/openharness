@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 // release-desktop.yml's upload-windows job (installer spec §2.2): the three Windows files, create-only, and the two
-// scratch parts publish-desktop-manifest.py merges. gcloud is a shim that records each call.
+// scratch parts publish-desktop-manifest.py merges, each through scripts/gcs_put_once.py (#5382). gcloud is a shim
+// bucket that records each call and keeps each object as uploaded-<its name>.
 const script = join(process.cwd(), '..', 'desktop', 'scripts', 'upload-desktop-windows.sh')
 const dirs: string[] = []
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
@@ -39,11 +40,22 @@ function release(over: { installer?: string } = {}) {
   mkdirSync(shim)
   writeFileSync(join(shim, 'gcloud'), `#!/bin/sh
 printf '%s\\n' "$*" >> "$SHIM_ROOT/gcloud.log"
-[ "$1 $2" = "storage cp" ] || exit 91
-shift 2
-while [ "$#" -gt 2 ]; do shift; done
-if [ "$SHIM_MODE" = exists ]; then echo 'precondition failed' >&2; exit 1; fi
-cp "$1" "$SHIM_ROOT/uploaded-$(basename "$2")"
+case "$1 $2 $3" in
+  "storage objects describe")
+    stored="$SHIM_ROOT/uploaded-$(basename "$4")"
+    # SHIM_MODE=exists: another build's bytes are already at every path.
+    if [ "$SHIM_MODE" = exists ]; then echo '{"generation": "7", "size": 3}'; exit 0; fi
+    [ -f "$stored" ] || { echo "ERROR: (gcloud.storage.objects.describe) $4 not found: 404." >&2; exit 1; }
+    echo "{\\"generation\\": \\"1\\", \\"size\\": $(wc -c < "$stored" | tr -d ' ')}" ;;
+  "storage cat "*)
+    cat "$SHIM_ROOT/uploaded-$(basename "\${3%#*}")" ;;
+  "storage cp "*)
+    shift 2
+    source="$1" target="$2"
+    [ ! -f "$SHIM_ROOT/uploaded-$(basename "$target")" ] || { echo 'HTTPError 412: At least one of the pre-conditions you specified did not hold.' >&2; exit 1; }
+    cp "$source" "$SHIM_ROOT/uploaded-$(basename "$target")" ;;
+  *) exit 91 ;;
+esac
 `, { mode: 0o755 })
   return { root, out, shim }
 }
@@ -59,6 +71,7 @@ function run(world: ReturnType<typeof release>, args: string[], env: Record<stri
 }
 
 const calls = (root: string) => existsSync(join(root, 'gcloud.log')) ? readFileSync(join(root, 'gcloud.log'), 'utf8').trim().split('\n') : []
+const copies = (root: string) => calls(root).filter(call => call.startsWith('storage cp '))
 
 describe.skipIf(process.platform === 'win32')('upload-desktop-windows.sh', () => {
   it('refuses a bad version, a malformed call, or a destination the version job never makes', () => {
@@ -90,7 +103,7 @@ describe.skipIf(process.platform === 'win32')('upload-desktop-windows.sh', () =>
     const w = release()
     const result = run(w, [VERSION, w.out])
     expect(result.status, result.stderr).toBe(0)
-    const log = calls(w.root)
+    const log = copies(w.root)
     expect(log).toHaveLength(5)
     for (const [index, name] of ['Harness-windows-x64.zip', 'Harness-windows-arm64.zip', 'harness-install.exe'].entries()) {
       expect(log[index]).toContain('--cache-control=public, max-age=31536000, immutable')
@@ -123,11 +136,21 @@ describe.skipIf(process.platform === 'win32')('upload-desktop-windows.sh', () =>
     expect(x64['desktop-windows-x64'].url).toBe(`https://storage.googleapis.com/s3-autonomous-upgrade-3/${prefix}/Harness-windows-x64.zip`)
   })
 
-  it('stops at the first file that already exists, before any part is written', () => {
+  it('stops at the first path that holds other bytes, before any part is written, and overwrites nothing', () => {
     const w = release()
     const result = run(w, [VERSION, w.out], { SHIM_MODE: 'exists' })
     expect(result.status).toBe(1)
+    expect(result.stderr).toContain(`gs://s3-autonomous-upgrade-3/harness/desktop/${VERSION}/Harness-windows-x64.zip already holds different bytes`)
     expect(calls(w.root)).toHaveLength(1)
-    expect(existsSync(join(w.root, 'uploaded-windows-x64.json'))).toBe(false)
+    expect(copies(w.root)).toEqual([])
+  })
+
+  it('a rerun that finds its own files already there skips each one and succeeds', () => {
+    const w = release()
+    expect(run(w, [VERSION, w.out]).status).toBe(0)
+    const result = run(w, [VERSION, w.out])
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout.split('>> already uploaded: gs://s3-autonomous-upgrade-3/')).toHaveLength(6)
+    expect(copies(w.root)).toHaveLength(5)
   })
 })

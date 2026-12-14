@@ -2424,7 +2424,7 @@ static void test_update_failed_brings_back(void)
     const max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_AGENT && sc.cell[0] == agent("a1") && !sc.update);
     CHECK(notice_shows(MAX_UPDATE_FAILED) && sc.notice_bad && !s_feed.update.held && !s_feed.update.on);
-    CHECK(max_feed_edge(&s_feed, t) <= MAX_UPDATE_NOTICE_MS && max_feed_edge(&s_feed, t + 2000) <= 1000);
+    CHECK(max_feed_edge(&s_feed, t) <= MAX_NOTICE_MS && max_feed_edge(&s_feed, t + 2000) <= 1000);
     tick(t + 2999);
     CHECK(notice_shows(MAX_UPDATE_FAILED));
     const uint32_t rev = s_model.revision;
@@ -2464,7 +2464,7 @@ static void test_updated_notice_once(void)
     max_feed_link(&s_feed, false);
     max_feed_update_confirmed(&s_feed, "0.1.0");
     tick(30000);
-    CHECK(notice_shows(NULL) && !s_feed.update.notice[0]);
+    CHECK(notice_shows(NULL) && !s_feed.notice.text[0]);
     max_feed_link(&s_feed, true);
     CHECK(tick(40000));
     CHECK(notice_shows("Updated to 0.1.0") && !screen().notice_bad);
@@ -2516,6 +2516,128 @@ static void test_talk_backed_out(void)
     CHECK(screen().kind == MAX_SCREEN_CARD && !s_feed.card.replying && s_feed.talk.phase == MAX_TALK_IDLE);
     const char *line = max_feed_card_line(&s_model.needs, ht_needs_page(&s_model.needs), &s_feed.talk, T_REPLY + 10);
     CHECK(line && !strcmp(line, "Updating"));
+}
+
+// ---- the daemon's toast (cable `toast`, #5364): the notice's pill over any linked screen, never over the card or Talk --
+
+// It takes the pill for its 3 s on the Overview and an agent's page, and is never Talk's notice nor a voice failure.
+static void test_daemon_toast_shows_in_the_notice(void)
+{
+    fresh();
+    uint32_t rev = s_model.revision;
+    max_feed_toast(&s_feed, "Queued for a.", 2000);
+    CHECK(s_model.revision != rev && notice_shows("Queued for a.") && !screen().notice_bad);
+    CHECK(s_feed.talk.vfail == 0 && !s_feed.talk.notice_on);
+    CHECK(max_feed_edge(&s_feed, 2000) <= MAX_NOTICE_MS);
+    CHECK(max_feed_open(&s_feed, "a") && screen().kind == MAX_SCREEN_AGENT && notice_shows("Queued for a."));
+    tick(4999);
+    CHECK(notice_shows("Queued for a."));
+    rev = s_model.revision;
+    CHECK(tick(5000) && notice_shows(NULL) && s_model.revision != rev);
+    CHECK(s_feed.talk.vfail == 0);
+}
+
+// A card up holds it, in no pill; the tick after the card closes shows it for its 3 s.
+static void test_daemon_toast_waits_behind_the_card(void)
+{
+    card_short();
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE + 100);
+    tick(T_TAKE + 200);
+    CHECK(card_up() && notice_shows(NULL));
+    CHECK(act(POD_A_NEED_ASIDE, "c1", T_TAKE + 700) && !s_feed.card.up);
+    const uint32_t rev = s_model.revision;
+    CHECK(tick(T_TAKE + 800) && notice_shows("Sent to a2.") && s_model.revision != rev);
+    tick(T_TAKE + 3799);
+    CHECK(notice_shows("Sent to a2."));
+    tick(T_TAKE + 3800);
+    CHECK(notice_shows(NULL));
+}
+
+// Talk holds it the same way, until Talk is over; a cancel moves no voice failure.
+static void test_daemon_toast_waits_behind_talk(void)
+{
+    fresh();
+    CHECK(max_feed_open(&s_feed, "a"));
+    listening("a", 3000);
+    max_feed_toast(&s_feed, "Queued for a.", 3100);
+    tick(3200);
+    CHECK(screen().kind == MAX_SCREEN_TALK && notice_shows(NULL));
+    const uint32_t vfail = s_feed.talk.vfail;
+    CHECK(max_feed_talk_tap(&s_feed, true, false, 3300) == MAX_TALK_DO_CANCEL);
+    CHECK(tick(3400) && notice_shows("Queued for a.") && s_feed.talk.vfail == vfail);
+}
+
+// One slot: a newer toast replaces the one waiting, which never shows. One that waited past 10 s is dropped.
+static void test_daemon_toast_newest_waits_stale_goes(void)
+{
+    card_short();
+    max_feed_toast(&s_feed, "Queued for a2.", T_TAKE + 100);
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE + 200);
+    CHECK(act(POD_A_NEED_ASIDE, "c1", T_TAKE + 700));
+    tick(T_TAKE + 700);
+    CHECK(notice_shows("Sent to a2."));
+    tick(T_TAKE + 3700);
+    CHECK(notice_shows(NULL));
+    tick(T_TAKE + 3800);
+    CHECK(notice_shows(NULL));
+    card_short();
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE);
+    CHECK(act(POD_A_NEED_ASIDE, "c1", T_TAKE + 10000));   // ten seconds waiting: still shown
+    tick(T_TAKE + 10000);
+    CHECK(notice_shows("Sent to a2."));
+    card_short();
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE);
+    CHECK(act(POD_A_NEED_ASIDE, "c1", T_TAKE + 10001));   // past it: dropped
+    tick(T_TAKE + 10001);
+    CHECK(notice_shows(NULL));
+    tick(T_TAKE + 11000);
+    CHECK(notice_shows(NULL));
+}
+
+// A toast already in the pill ends when the card or Talk takes the glass after it; an update's notice stays over them.
+static void test_daemon_toast_in_the_pill_ends_under_a_card_or_talk(void)
+{
+    needs_fresh();
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE - 100);
+    CHECK(notice_shows("Sent to a2."));
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && notice_shows(NULL));
+    fresh();
+    CHECK(max_feed_open(&s_feed, "a"));
+    max_feed_toast(&s_feed, "Queued for a.", 3000);
+    CHECK(notice_shows("Queued for a."));
+    listening("a", 3100);
+    tick(3200);
+    CHECK(screen().kind == MAX_SCREEN_TALK && notice_shows(NULL));
+    needs_fresh();
+    max_feed_update_failed(&s_feed, T_TAKE - 100);
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && notice_shows(MAX_UPDATE_FAILED));
+}
+
+// The update screen owns the glass: no pill over it. A drop forgets a toast, waiting or in the pill (the update's
+// notices stay for the relink, test_failed_while_unlinked).
+static void test_daemon_toast_not_over_the_update_nor_after_a_drop(void)
+{
+    fresh();
+    max_feed_update_begin(&s_feed, "0.1.4");
+    max_feed_toast(&s_feed, "Queued for a.", 2000);
+    tick(2100);
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_UPDATE && !sc.notice);
+    card_short();
+    max_feed_toast(&s_feed, "Sent to a2.", T_TAKE + 100);
+    max_feed_link(&s_feed, false);
+    max_feed_link(&s_feed, true);
+    tick(T_TAKE + 200);
+    CHECK(screen().kind == MAX_SCREEN_EMPTY && notice_shows(NULL));
+    fresh();
+    max_feed_toast(&s_feed, "Queued for a.", 2000);
+    CHECK(notice_shows("Queued for a."));
+    max_feed_link(&s_feed, false);
+    max_feed_link(&s_feed, true);
+    tick(2100);
+    CHECK(notice_shows(NULL));
 }
 
 // ---- M4: the bell's done entries (decisions 7 and 8) ------------------------------------------------------
@@ -3028,6 +3150,12 @@ int main(void)
     test_updated_notice_once();
     test_updated_notice_not_over_the_update();
     test_talk_backed_out();
+    test_daemon_toast_shows_in_the_notice();
+    test_daemon_toast_waits_behind_the_card();
+    test_daemon_toast_waits_behind_talk();
+    test_daemon_toast_newest_waits_stale_goes();
+    test_daemon_toast_not_over_the_update_nor_after_a_drop();
+    test_daemon_toast_in_the_pill_ends_under_a_card_or_talk();
     test_bell_counts_done_entries();
     test_bell_opens_a_done_entry();
     test_bell_rows_before_entries();

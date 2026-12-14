@@ -129,7 +129,7 @@ Handled by SRC `cable_client.c` and not needed by Pod. `pro_cable` leaves them t
 - `selection.state`, `carry.state`, `form.state`, `visit.state` (selection, carry, forms, visits, workspaces).
 - `metrics.state` (and the `metrics.get` request), `player.overview`.
 - `machine`, `machines.begin/end`, `machine.updated` are used only as the list for the library's machine name (see below); `machine.selected` and `machine.error` (machine switching) are not needed.
-- `toast` and the `turn.error` toast.
+- The `turn.error` toast. (`toast` itself is handled since #5364: `pro_app_toast`, the notice pill.)
 - Beep and notification parts of `summary` (`silent`, `quiet`, `name`, `machine`): the field set is read but only `text,recap,full,restore` matter.
 - Voice quota, `perf`/bench hooks (`DEVICE_TRANSPORT_BENCH`, `DEVICE_PERF_BENCH`, `DEVICE_RENDER_*`), `last_words` reports, and the OTA image path stay in the shared transport, not in `pro_cable` messages.
 

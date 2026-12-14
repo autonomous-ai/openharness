@@ -60,13 +60,13 @@ function namesDefaultAccount(
  * The folder a reported profile id stands for: 'default' for the engine's default account (the literal 'default', which an
  * older backend sends, or its reported id), a path for a profile this machine still has, null for an unknown or gone one.
  */
-export function profileHome(
+export async function profileHome(
   engine: string, id: string, machineId: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {},
-): string | 'default' | null {
+): Promise<string | 'default' | null> {
   if (engine !== 'claude' && engine !== 'codex') return null
   if (namesDefaultAccount(engine, id, machineId, options)) return 'default'
   if (engine === 'claude') return listClaudeProfiles([], { ...options, machineId }).find((p) => p.id === id)?.path ?? null
   const discovery = options.home ? { home: options.home, environment: (options.environment ?? {}) as Record<string, string> } : undefined
-  return listCodexProfiles([], discovery).find((p) => profileId(machineId, 'codex', p.path) === id)?.path ?? null
+  return (await listCodexProfiles([], discovery)).profiles.find((p) => profileId(machineId, 'codex', p.path) === id)?.path ?? null
 }
 

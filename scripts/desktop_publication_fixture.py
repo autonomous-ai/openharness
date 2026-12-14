@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -85,9 +86,12 @@ def _tauri_form(*lines):
 
 
 def artifact_upload_script(script_name, variable):
-    """Exercise the actual helper AND upload invocation, without building an app."""
+    """Exercise the actual upload invocation and the check it runs (scripts/gcs_put_once.py), without building an app."""
     source = (ROOT / "desktop/scripts" / script_name).read_text()
-    function = "gcs_cp() {" + source.split("gcs_cp() {", 1)[1].split("\n}", 1)[0] + "\n}\n"
     # Linux and Windows upload their files in a loop, so their calls are indented; the line runs the same alone.
-    invocation = next(line.strip() for line in source.splitlines() if line.strip().startswith(f'gcs_cp "${variable}" '))
-    return function + invocation + "\n"
+    invocation = next(line.strip() for line in source.splitlines()
+                      if line.strip().startswith(f'python3 -I "$PUT_ONCE" "${variable}" '))
+    # The macOS lines pass the hash the manifest names (--sha256 "$SHA"): here, the payload's own.
+    digest = f'"$(python3 -I -c \'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())\' "${variable}")"'
+    return (f"PUT_ONCE={shlex.quote(str(ROOT / 'scripts/gcs_put_once.py'))}\nSHA={digest}\nDMG_SHA=$SHA\n"
+            + invocation + "\n")

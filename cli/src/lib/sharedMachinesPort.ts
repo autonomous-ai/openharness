@@ -5,6 +5,8 @@
  * with `answerSharedMachinesOp`, signed in with its own session, and the service, in its process or in the
  * core's, reads the answers through `sharedMachinesPortOf`. It reaches no other path of the backend.
  */
+import { codeOrLength } from './log.js'
+
 type Payload = Record<string, unknown>
 type Answer = { status: number; body: Record<string, unknown> }
 
@@ -44,7 +46,9 @@ export async function answerSharedMachinesOp(account: SharedMachinesAccount, pay
       default: return { error: 'UNKNOWN_OP' }
     }
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) }
+    // What was thrown may carry anyone's words: the service is told its code (the gateway's, from sharedTrust), or
+    // only that it failed.
+    return { error: error instanceof Error && codeOrLength(error.message) === error.message ? error.message : 'UNAVAILABLE' }
   }
 }
 
@@ -73,8 +77,8 @@ export interface SharedMachine {
   share: { ownerName: string; ownerEmail: string; via: 'email' | 'domain'; added: boolean }
 }
 
-/** What went wrong, in words an app can show; `code` is the backend's. */
-export interface PortFailure { failed: { status: number; code: string; message: string } }
+/** What went wrong: the backend's code, never its words. */
+export interface PortFailure { failed: { status: number; code: string } }
 
 export interface SharedMachinesPort {
   policy(): Promise<SharePolicy | PortFailure>
@@ -93,9 +97,8 @@ const list = (value: unknown): unknown[] => Array.isArray(value) ? value : []
 function failure(answer: Payload): PortFailure {
   const body = (answer.body ?? {}) as Payload
   const error = (body.error ?? answer.error) as Payload | string | undefined
-  const code = typeof error === 'string' ? error : text(error?.code) || 'UNAVAILABLE'
-  const message = typeof error === 'object' && text(error?.message) ? text(error.message) : 'The Harness backend could not be reached. Try again in a moment.'
-  return { failed: { status: typeof answer.status === 'number' ? answer.status : 502, code, message } }
+  const said = typeof error === 'string' ? error : text(error?.code)
+  return { failed: { status: typeof answer.status === 'number' ? answer.status : 502, code: codeOrLength(said) === said ? said : 'UNAVAILABLE' } }
 }
 
 /** The backend's `data`, or why there is none. */

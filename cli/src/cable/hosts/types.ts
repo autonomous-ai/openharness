@@ -107,17 +107,26 @@ export function isTabsReason(word: unknown): word is TabsReason {
   return (TABS_REASONS as readonly unknown[]).includes(word)
 }
 
+/** The fixed sentences an adapter may refuse with (TypeResult's `refused`): the device shows them as they are, so the list
+ *  is the only way an adapter's words reach it, and an app's or a hook's never do (#5352's typed lines, #5364). */
+export const ADAPTER_REFUSALS = ['Turn on Automation mode in cmux.', 'Bring it to the front of its terminal.'] as const
+export type AdapterRefusal = typeof ADAPTER_REFUSALS[number]
+
+export function isAdapterRefusal(words: unknown): words is AdapterRefusal {
+  return (ADAPTER_REFUSALS as readonly unknown[]).includes(words)
+}
+
 /** What an adapter's `type` answers: sent (`true`), not sent (`false`), the agent is in a turn (`'busy'`) or waits on
  *  the person (`'waiting'`) as its app says now, a fixed sentence of the adapter's own for the dial (`refused`), or
  *  not sent for a reason of the list (`notSent`): never a value from a hook or an app. */
-export type TypeResult = boolean | 'busy' | 'waiting' | { refused: string } | { notSent: TabsReason }
+export type TypeResult = boolean | 'busy' | 'waiting' | { refused: AdapterRefusal } | { notSent: TabsReason }
 
 /** What showing an agent's pane did: `busy` when words are still being typed into its terminal, or a Claude app link is
  *  still running for that agent, and then nothing ran. */
 export type PaneSwitch = 'ok' | 'failed' | 'busy'
 
 /** The lines a pane's app may have the device show, by kind: a setting only the person can change (#5345). The words are
- *  cable/deviceLine.ts's DEVICE_LINES, never a host's (#5352). */
+ *  a toast's of cable/toastLine.ts's TOAST_LINES, never a host's (#5352, #5364). */
 export type PaneLineKind = 'rex_remote_control'
 /** The device a rest came from (cableHost.swipeEnded makes one of the session's DeviceTell): a host names a kind, and the
  *  device shows that kind's fixed line. The hosts import nothing from cable/. */

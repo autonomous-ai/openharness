@@ -162,7 +162,7 @@ describe("opencode's sessions on the dial, from a fake opencode service", () => 
     expect(await speak(dial, relay, web.id, 'not now', 'spoken-2')).toMatchObject({ t: 'voice.transcript', text: 'not now', agentId: web.id })
     await said(d, '[device] voice · busy')
     await said(d, `cable: outside hold · held ${String(web.id)} · 7 chars · queued`)
-    await until('the queued toast', () => toasts().includes('Queued. Sent when web is done.'), 30_000, 50)
+    await until('the queued toast', () => toasts().includes('Queued for web.'), 30_000, 50)
     expect(posts()).toEqual(['/api/session/ses_api/prompt'])
     opencode.end('ses_web', 'succeeded')
     expect((await opencode.got('POST /api/session/ses_web/prompt')).body)
@@ -170,7 +170,7 @@ describe("opencode's sessions on the dial, from a fake opencode service", () => 
     await said(d, `cable: outside hold · sent ${String(web.id)} · 7 chars · ok`)
     await until('the sent toast', () => toasts().includes('Sent to web.'), 30_000, 50)
     expect(posts()).toEqual(['/api/session/ses_api/prompt', '/api/session/ses_web/prompt'])
-    expect(toasts()).toEqual(['Queued. Sent when web is done.', 'Sent to web.'])
+    expect(toasts()).toEqual(['Queued for web.', 'Sent to web.'])
 
     // 5. No session id, folder, url, password or words in the log.
     const log = d.log()

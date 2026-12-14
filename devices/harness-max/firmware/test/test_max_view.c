@@ -14,6 +14,7 @@
 #include "pod_view.h"
 #include "pod_view_shared.h"   // pod_wrap: a letter with no word too long for a line wraps as M2's text
 #include "pro_canvas.h"
+#include "toast_lines.h"   // the Pro's test/: the toast lines' widest names
 
 static int checks;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); abort(); } checks++; } while (0)
@@ -3591,6 +3592,77 @@ static void test_updated_notice_over_the_overview(void)
     CHECK(text_run(&mx_sb_32, "Updated to 0.1.4")->fg != ht_rgb(FAIL));
 }
 
+// Every line the daemon toasts (the Pro's test/toast_lines.txt, each at its worst case, written by the CLI's toast test,
+// #5364), its cut name made of the Max's widest glyph, fits the notice as the Max draws it: held whole by the feed's
+// notice, drawn whole (not cut by the pill's cap), and its pill inside the glass with its padding and rim.
+static void test_toast_lines_fit_the_pill(const char *path)
+{
+    char glyph[4];
+    int wide;
+    toast_widest_glyph(&mx_sb_32, glyph, &wide);
+    CHECK(wide >= ht_pro_width(&mx_sb_32, "WWWWWWWWWWWW"));
+    FILE *in = path ? fopen(path, "r") : NULL;
+    if (!in) {
+        fprintf(stderr, "FAIL test_toast_lines_fit_the_pill: the fixture %s is missing (the daemon's toast lines, written "
+                        "by cli's test, #5364)\n", path ? path : "(no path given)");
+        abort();
+    }
+    char raw[512], line[512];
+    int n = 0, over = 0;   // every line that does not fit is named, not just the first
+    for (bool first = true; fgets(raw, sizeof raw, in); first = false) {
+        raw[strcspn(raw, "\r\n")] = 0;
+        if (!raw[0] || (first && raw[0] == '#')) continue;
+        n++;
+        toast_widest_name(raw, glyph, line, sizeof line);
+        if (strlen(line) >= sizeof ((max_notice_t){0}).text) {
+            fprintf(stderr, "FAIL toast line \"%s\" (%zu B) is not held whole by the notice\n", line, strlen(line));
+            over++;
+            continue;
+        }
+        three_cells();
+        sc.notice = line;
+        sc.notice_bad = false;
+        draw_overview();
+        // As drawn: the pill is sized by ht_pro_width, which measures the line after the atlas's fallbacks (a mark
+        // mx_sb_32 lacks, "…" say, as "..."), and its words are that line whole.
+        const ht_run_t *rim = &s.runs[s.count - 3], *words = &s.runs[s.count - 1];
+        char shown[HT_TEXT_BYTES * 4];
+        (void)ht_display_text_ex(shown, sizeof shown, line, &mx_sb_32);
+        if (words->pro_font != &mx_sb_32 || strcmp(words->text, shown)) {
+            fprintf(stderr, "FAIL toast line \"%s\" is drawn cut: \"%s\"\n", line, words->text);
+            over++;
+        } else if (rim->x < 0 || rim->x + rim->w > HT_WIDTH) {
+            fprintf(stderr, "FAIL toast line \"%s\": its pill spans x %d..%d, off the %d px glass\n", line, rim->x,
+                    rim->x + rim->w, HT_WIDTH);
+            over++;
+        }
+    }
+    fclose(in);
+    CHECK(n > 0 && over == 0);
+}
+
+// A name mx_sb_32 cannot draw comes out as "[U+XXXX]" a character: the pill stops at the glass's right edge, its padding
+// kept, and the words are cut to fit with "...", as ht_pro_text cuts every line on the Max.
+static void test_notice_pill_capped_to_the_glass(void)
+{
+    static const char *const line = "Queued for \xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80"
+                                    "\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80"
+                                    "\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xf0\x9f\x98\x80\xe2\x80\xa6.";   // 12 emoji
+    CHECK(ht_pro_width(&mx_sb_32, line) > HT_WIDTH);
+    three_cells();
+    sc.notice = line;
+    sc.notice_bad = false;
+    draw_overview();
+    const ht_run_t *rim = &s.runs[s.count - 3], *fill = &s.runs[s.count - 2], *words = &s.runs[s.count - 1];
+    const int cx = CELL_X[1] + CELL_W / 2;
+    CHECK(rim->x + rim->w == HT_WIDTH && rim->x == cx - (HT_WIDTH - cx) && rim->y == 368 && rim->pro_height == 72);
+    CHECK(fill->x == rim->x + 2 && fill->w == rim->w - 4);
+    const size_t n = strlen(words->text);
+    CHECK(words->pro_font == &mx_sb_32 && n > 3 && !strcmp(words->text + n - 3, "..."));
+    CHECK(!strncmp(words->text, "Queued for [U+1F600]", 20));
+    CHECK(words->x >= rim->x + 36 && words->x + words->w <= rim->x + rim->w - 36);   // the padding kept
+}
+
 static void six_apps(void);   // the Apps page's fixture, below
 
 static void test_notice_over_each_linked_screen(void)
@@ -3928,7 +4000,8 @@ static void test_apps_touch(void)
     CHECK(t.hit != NULL && t.hit->kind == MAX_HIT_BACK && !t.drag_ok);
 }
 
-int main(void)
+// argv[1]: the daemon's toast lines (run.sh passes the Pro's test/toast_lines.txt).
+int main(int argc, char **argv)
 {
     test_unlinked();
     test_empty_with_an_icon();
@@ -4014,6 +4087,8 @@ int main(void)
     test_failed_notice_over_the_overview();
     test_updated_notice_over_the_overview();
     test_notice_over_each_linked_screen();
+    test_notice_pill_capped_to_the_glass();
+    test_toast_lines_fit_the_pill(argc > 1 ? argv[1] : NULL);
     test_app_column_opens_apps();
     test_apps_page();
     test_apps_dots_clamp();

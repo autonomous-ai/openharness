@@ -19,15 +19,13 @@ describe('the known lines (#5352)', () => {
     ['stt_http', 'Transcription failed (HTTP 418)', new DeviceLine('stt_http', 418)],
     ['stt_failed', 'Transcription failed. Try again', new DeviceLine('stt_failed')],
     ['upload_timed_out', 'Voice upload timed out. Try again', new DeviceLine('upload_timed_out')],
-    // A pane's app with a setting only the person can change (#5345): a host names the kind, never the words.
-    ['rex_remote_control', 'Rex: turn on Remote Control', new DeviceLine('rex_remote_control')],
   ])('%s', (kind, line, known) => {
     expect(known.kind).toBe(kind)
     expect(known.message).toBe(line)
   })
 
   it('the table names every kind, and nothing else', () => {
-    expect(Object.keys(DEVICE_LINES).sort()).toEqual(['quota', 'rex_remote_control', 'sign_in', 'signed_out', 'stt_failed',
+    expect(Object.keys(DEVICE_LINES).sort()).toEqual(['quota', 'sign_in', 'signed_out', 'stt_failed',
       'stt_http', 'upload_refused', 'upload_timed_out', 'voice_unavailable'])
   })
 })

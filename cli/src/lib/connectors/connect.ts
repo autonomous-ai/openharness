@@ -16,16 +16,16 @@ export function signInFor(vault: Store, code: string, items: Record<string, Cata
   return item.auth === 'app' ? new gateway.GatewaySignIn(code) : new LocalSignIn(vault, item.mcp_url!)
 }
 
-export function finish(vault: Store, code: string, token: Token, label?: string, env: NodeJS.ProcessEnv = process.env): void {
+export async function finish(vault: Store, code: string, token: Token, label?: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
   if (label) { token.label = label; token.source = 'custom' }
   vault.save(code, token)
-  try { sync(vault, env) } catch { /* An agent config that cannot be written leaves the connection saved. */ }
+  try { await sync(vault, env) } catch { /* An agent config that cannot be written leaves the connection saved. */ }
 }
 
 export async function disconnect(vault: Store, code: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
   if (vault.token(code)?.source === 'gateway') await gateway.disconnect(code)
   vault.disconnect(code)
-  try { sync(vault, env) } catch { /* As above. */ }
+  try { await sync(vault, env) } catch { /* As above. */ }
 }
 
 export function customCode(name: string, taken: Set<string>): string {
@@ -49,8 +49,8 @@ export class Flows {
     // One sign-in per service: a newer one replaces a forgotten tab.
     for (const other of this.items.values()) if (other.connector === code && other.state === 'pending') other.cancel = true
     this.items.set(flow, record)
-    signIn.wait(() => record.cancel).then(token => {
-      finish(this.vault, code, token, label, this.env)
+    signIn.wait(() => record.cancel).then(async token => {
+      await finish(this.vault, code, token, label, this.env)
       record.state = 'connected'
     }, (error: Error) => {
       record.state = 'failed'
@@ -106,7 +106,7 @@ export async function addCustom(vault: Store, flows: Flows, data: Record<string,
   const taken = new Set([...Object.keys(vault.tokens()), ...Object.keys(services())])
   const code = customCode(name, taken)
   if (Object.keys(headers).length) {
-    finish(vault, code, { mcp_entry: { url, headers }, obtained_at: Math.floor(Date.now() / 1000) }, name, env)
+    await finish(vault, code, { mcp_entry: { url, headers }, obtained_at: Math.floor(Date.now() / 1000) }, name, env)
     return { connector: code, state: 'connected' }
   }
   return { connector: code, ...(await flows.start(code, new LocalSignIn(vault, url), name)) }
@@ -117,14 +117,14 @@ export async function addCustom(vault: Store, flows: Flows, data: Record<string,
  * (`/<key>/<code>/api/…`, bridge.ts). Kept from every agent's MCP configuration (`transport: none`): the key is
  * for the cloud agent the service starts, not a tool for the agents on this computer.
  */
-export function addApiKey(vault: Store, data: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): Record<string, unknown> {
+export async function addApiKey(vault: Store, data: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): Promise<Record<string, unknown>> {
   const name = text(data.name, 64).trim()
   const origin = new URL(cleanUrl(typeof data.url === 'string' ? data.url.trim() : data.url)).origin
   const key = text(data.key, 4096).trim()
   if (!name) throw new ConnectorError('Give the service a name.')
   if (!key) throw new ConnectorError('Paste the API key.')
   const code = customCode(name, new Set([...Object.keys(vault.tokens()), ...Object.keys(services())]))
-  finish(vault, code, { access_token: key, token_type: 'Bearer', api_entry: { origin }, transport: 'none', obtained_at: Math.floor(Date.now() / 1000) }, name, env)
+  await finish(vault, code, { access_token: key, token_type: 'Bearer', api_entry: { origin }, transport: 'none', obtained_at: Math.floor(Date.now() / 1000) }, name, env)
   return { connector: code, state: 'connected' }
 }
 

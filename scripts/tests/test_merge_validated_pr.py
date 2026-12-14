@@ -1163,7 +1163,7 @@ class MergeTests(unittest.TestCase):
     def test_main_moved_and_the_final_mains_local_checks_need_a_receipt_the_pr_page_lacks_gets_no_clear(self):
         # The run's receipt holds one: the PR's code's word, never read (#5281).
         self.assert_the_final_mains_planner_needs_more(
-            self.needs_cli_core, "Missing or invalid local check receipts: cli-core. Run python3 scripts/local-checks.py "
+            self.needs_cli_core, "Missing or invalid local check receipts: cli-core (missing). Run python3 scripts/local-checks.py "
                                  "--run on the tested commit and paste its output into the PR body. Main's local checks "
                                  "need them for this PR's diff", local=self.core_receipts)
 
