@@ -533,7 +533,7 @@ describe('Agent Messages between two accounts, each daemon\'s whole service over
     // Named as Bob's daemon lists her lead (test 1), from its roster and the lead's agent id: never the name Alice's
     // daemon wrote, `lead-lead` (the leader's decision 4, one name in every place).
     expect(typedOf(bob2, sent.id)).toEqual([['api', expect.stringContaining(`[${sent.id} from alice/lead-lead · alice's account · Codex · alice-ma]\nthe build is green`), expect.any(String)]])
-    // Alice's next look asks Bob's daemon, through the tab, what became of it.
+    // Bob's daemon pushes Alice's what became of it, through the tab.
     await tick()
     await until(async () => expect(await statusOf(alice2, sent.id)).toMatchObject({ machineId: bob2.id, agentId: 'api', state: 'delivered', via: 'prompt' }))
   })
@@ -543,7 +543,7 @@ describe('Agent Messages between two accounts, each daemon\'s whole service over
     expect(typedOf(alice2, sent.id)).toEqual([['lead', expect.stringContaining(`[${sent.id} from bob/api-api · bob's account · Claude Code · bob-mini]\nthanks, rebasing`), expect.any(String)]])
     expect((await history(alice2)).find((m) => m.id === sent.id)!.tabId).toBe('tab-1')
     expect((await history(bob2)).find((m) => m.id === sent.id)!.tabId).toBe(tab)
-    // Bob's daemon asks at its next look that is REMOTE_STATUS_MS after its last.
+    // Alice's daemon pushes Bob's what became of it, through the tab.
     await until(async () => { await tick(); expect(await statusOf(bob2, sent.id)).toMatchObject({ machineId: alice2.id, agentId: 'lead', state: 'delivered' }) })
   })
 

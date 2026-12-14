@@ -28,8 +28,9 @@
  *   from the owner's other machines, only while it is awake; `tab_keychange`, this machine's signature over another's
  *   key for a tab it shares, which that machine is taking (`share_move`), from the owner's other machines only.
  * Deliveries to this machine's agents are the mailbox's (mailbox.ts); a message for another machine's agent is
- * handed to that machine's daemon, which owns its delivery and is asked what became of it: a machine of this account
- * over the paired relay, another account's through the shared tab they are in (`route`).
+ * handed to that machine's daemon, which owns its delivery, pushes what became of it to the sender's (`pushTo`), and is
+ * asked too: a machine of this account over the paired relay, another account's through the shared tab they are in
+ * (`route`).
  *
  * Off costs nothing. It runs in the edge host on every computer, and only while this computer is signed in and has
  * Agent Messages on does it read the account's tabs (every 15 s), look at its deliveries (every 2 s) and at its notes,
@@ -85,7 +86,7 @@ import { ActivityIn, ActivityOut, type ActivityNow, type ActivityState } from '.
 import { cleanSummary } from '../lib/activitySummary.js'
 import { VERSION } from '../version.js'
 import { createTaskReader, type TaskReader, type TaskResult } from './tasks.js'
-import { PUSH_MAX } from './statusPush.js'
+import { PUSH_MAX, type PushResult, StatusPush } from './statusPush.js'
 import { type FileOutgoing, MessageStore, type Entry, type LocalDelivery, type Outgoing } from './store.js'
 import { PTY_HOST_INSTANCE_SOURCE } from '../lib/ptyHost/instance.js'
 
@@ -262,6 +263,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const sentBy = (entry: Entry, machineId: string | undefined): boolean => !!machineId && entry.message.from.machineId === machineId
   /** The status pushes and asks of each hour, by kind alone, in one line: what the push saves (#5299). */
   const counts = new HourlyCounts('[agent-messages] status hour', ['pushes_sent', 'pushes_received', 'pushes_refused', 'asks_wake', 'asks_safety', 'asks_older'], now)
+  /** What became of other machines' messages here, pushed to each sender in batches (`pushTo`). */
+  const statusPush = new StatusPush({ send: pushTo, now })
   const at = (machineId: string) => ({ port: core.daemon.port, machineId, dataDir: options.dataDir ?? core.dataDir })
   const stateDir = options.stateDir ?? join(core.dataDir, 'agent-messages')
   const store = new MessageStore(stateDir)
@@ -632,7 +635,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       // The note rode with this message: the agent has it. A note held rode with none (`noteHeld`).
       if (roster && !noteHeld(delivery.agentId)) { store.state.noted[delivery.agentId] = roster.signature; withdrawNote(delivery.agentId) }
     }
-    if (store.status(full)) tellWindows(full.messageId)
+    if (store.status(full)) {
+      tellWindows(full.messageId)
+      // Another machine's message: its sender hears of the change now, where it asked every 15 s (#5299).
+      const entry = store.entry(full.messageId)
+      if (entry && !sentBy(entry, self())) statusPush.changed(entry.message.from.machineId, full)
+    }
     options.changed?.()
   }
 
@@ -2446,7 +2454,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (!roster) throw new MessageError('NOT_SHARED', 'This computer holds no such shared tab.')
     const me = await signedInAs()
     switch (payload.action) {
-      case 'deliver': return deliverFromTab(ctx, roster, me.accountId, payload)
+      // Saying this machine pushes what becomes of it, as `statusOf` does.
+      case 'deliver': return { ...await deliverFromTab(ctx, roster, me.accountId, payload), pushes: true }
       // A file with its message: its frames are no messages, never counted toward the tab's limits (call 6).
       case 'file_begin': return answerFile(ctx.sharedTabId, () => receiveTabFile(ctx, roster, me.accountId, payload))
       case 'file_chunk': return answerFile(ctx.sharedTabId, () => receiveChunk(payload, { stamped: ctx.from.machineId }))
@@ -2548,14 +2557,37 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /**
    * What became of messages here, for the machine that asks, `from` as the relay's pairing record or the tab's sealed
    * sender names it, never the request: only the messages that machine sent. What became of another machine's message
-   * is not its to know, and an asker that names no machine is told of none.
+   * is not its to know, and an asker that names no machine is told of none. `pushes`: this machine pushes what changes
+   * (`pushTo`), as its `deliver` answers say too, so the asker may ask less often.
    */
   function statusOf(payload: Record<string, unknown>, from: string | undefined): Record<string, unknown> {
     const ids = Array.isArray(payload.ids) ? payload.ids.filter((id): id is string => typeof id === 'string').slice(0, 200) : []
     return { statuses: ids.flatMap((id) => {
       const entry = store.entry(id)
       return entry && sentBy(entry, from) ? entry.statuses.filter((s) => s.machineId === self()) : []
-    }) }
+    }), pushes: true }
+  }
+
+  /**
+   * One push of what became of messages `machineId` sent, to that machine by the way their hand-over came (`route`): one
+   * of this account's over the paired relay, another account's through a shared tab that lists it, whichever of its
+   * messages. None while no way is known (the tabs not read, no tab listing it): that machine's asks bring the statuses.
+   * One that answers UNKNOWN_ACTION is a release from before the push, which StatusPush then leaves alone for an hour.
+   */
+  async function pushTo(machineId: string, statuses: DeliveryStatus[]): Promise<PushResult> {
+    const message = statuses.map((s) => store.entry(s.messageId)?.message).find((m) => m !== undefined)
+    const way = message && route(machineId, message)
+    if (!way || (way !== 'relay' && !way.tab)) return 'failed'
+    const payload = { action: 'status_changed', statuses }
+    try {
+      await (way === 'relay' ? rpc(at(machineId), payload, 10_000) : askTab(way.tab!, machineId, payload, 10_000))
+    } catch (error) {
+      if (!(error instanceof RefusedError && error.code === 'UNKNOWN_ACTION')) return 'failed'
+      counts.count('pushes_refused')
+      return 'refused'
+    }
+    counts.count('pushes_sent')
+    return 'sent'
   }
 
   /**
@@ -3022,7 +3054,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           case 'keys': return keySend(payload)
           // `harness show <Name-xxxx>`: which harness of the account that is, and on which computer.
           case 'resolve': return resolve(payload)
-          case 'deliver': return deliver(payload, asker)
+          // Saying this machine pushes what becomes of it, as `statusOf` does.
+          case 'deliver': return { ...await deliver(payload, asker), pushes: true }
           case 'press_keys': return press(payload, asker)
           case 'status': return statusOf(payload, asker.machine?.machineId)
           case 'status_changed': return statusChanged(payload, asker.machine?.machineId)
@@ -3099,6 +3132,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       stopTick()
       stopHearing()
       stopNotices()
+      statusPush.stop()
       sharedDown()
       mailbox.stop()
       directory.stop()
