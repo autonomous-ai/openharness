@@ -65,6 +65,8 @@ const NOT_FORKED = 'Could not fork it. Try again.'
 const VOICE_FAILED = 'Voice failed. Try again.'
 
 const PING_EVERY_MS = 5_000
+/** The agents whose last turn's end a session keeps (endsTold), as the devices keep failures (FAILED_KEPT). */
+const ENDS_KEPT = 64
 /** No bytes of any kind for this long → the handle is dead. Longer than the dial's own 15 s window, so a
  *  single late message cannot trip both sides at once and have each conclude the other left. */
 const SILENCE_MS = 20_000
@@ -946,6 +948,10 @@ export class CableSession {
    *  drawer row (isRow). Off with a host that has no rows: the dial then draws what it always did. */
   private needs = false
   private readonly needsDial = new NeedsDial()
+  /** Each agent whose last turn's end this dial was told as news (turn.error, or a summary not silent), and whether it
+   *  rang it, until its next turn starts: a quota stop's row told after it takes its place (quotaReplaced, #5343). The Max
+   *  chimes no turn's end (max_feed.c). One an agent, the oldest out past ENDS_KEPT. */
+  private readonly endsTold = new Map<string, boolean>()
   /** When the `needs.text` asks not dropped were taken, by performance.now(), oldest first: the last four. */
   private readonly needsTextAsks: number[] = []
   /** The same for the `needs.ignore` presses. */
@@ -4250,6 +4256,7 @@ export class CableSession {
    */
   async turnStarted(agentId: string, text = '', update?: string): Promise<void> {
     this.activityEndedAt.delete(agentId)
+    this.endsTold.delete(agentId)
     this.markLive(agentId)
     const read = {}
     this.activityReads.set(agentId, read)
@@ -4379,9 +4386,13 @@ export class CableSession {
    * `tier` is how loudly to tell (lib/notifyTier.ts): `alert` beeps and wakes; `list` is a drawer entry only (`quiet`);
    * `silent` draws the tile only (`silent`). `quiet`/`silent` ride along as well as
    * `tier`, so firmware that predates `tier` still behaves. `subagent`: a sub-agent's end is not its main agent's.
+   * `quota`: its turn ended on its account's quota (#5343).
    */
-  async summary(agentId: string, recap: string, text: string, tier: Tier = 'alert', fullText?: string, subagent = false): Promise<void> {
+  async summary(agentId: string, recap: string, text: string, tier: Tier = 'alert', fullText?: string, subagent = false, quota = false): Promise<void> {
+    // Its agent's quota row stands for it on a dial that says `needs` (#5343): the tile alone, as for turnError's.
+    if (quota && this.needs) tier = 'silent'
     if (!subagent) this.endLive(agentId)   // a sub-agent's end is not its main agent's
+    if (!subagent && tier !== 'silent') this.endTold(agentId, tier === 'alert')
     this.activityReads.delete(agentId)
     this.activityEndedAt.set(agentId, Date.now())
     recap = extendShortRecap(recap, text)
@@ -4565,8 +4576,28 @@ export class CableSession {
     this.endLive(agentId)
     this.activityReads.delete(agentId)
     this.activityEndedAt.set(agentId, Date.now())
+    this.endTold(agentId, true)
     await this.send({ t: 'turn.error', agentId, message })
     await this.reholdNotice(agentId)
+  }
+  /** That agent's turn's end was told as news: [alert], whether it sounds where a dial sounds one. */
+  private endTold(agentId: string, alert: boolean): void {
+    this.endsTold.delete(agentId)
+    this.endsTold.set(agentId, alert && this.greetedBoard !== 'max')
+    if (this.endsTold.size > ENDS_KEPT) this.endsTold.delete(this.endsTold.keys().next().value!)
+  }
+  /**
+   * That agent's quota row ([row], made now) stands for the end of its turn this dial was just told (#5343): one entry and
+   * one ring a stop. On a dial that says `needs`, the card's news row goes, as a window's look takes it (`notif.seen`:
+   * the round dial's drawer row, the Pro's Notices entry; the Max takes none and keeps its bell's), and where the card
+   * rang the row rings no second time. Marked before the first wait, so the rows' frame the devices send next reads it.
+   */
+  async quotaReplaced(agentId: string, row: { id: string; newAt?: number }): Promise<void> {
+    const rang = this.endsTold.get(agentId)
+    this.endsTold.delete(agentId)
+    if (!this.needs || rang === undefined) return
+    if (rang && row.newAt !== undefined) this.needsDial.rang(row.id, row.newAt)
+    await this.agentSeen(agentId)
   }
   /**
    * An agent stopped to ask.

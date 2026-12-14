@@ -62,6 +62,13 @@ export const QUOTA_ROW_ID = /^u[0-9a-f]{8}$/
  *  it may sound now (Notices.sounds), which counts it, so it is asked only for a new entry with a dial attached. */
 export interface QuotaAsk { line: string; host: string; session?: string; rings(): boolean }
 
+/** How far apart a Claude Code quota stop's two reports are one stop's (#5343): Harness's own hook (its turn's failure, or a
+ *  Harness pane's ordinary end) and the harness-device plugin's StopFailure report run side by side at that stop, the
+ *  plugin's within its 300 ms (NUDGE_ANSWER_MS), and a pane's summary follows its done within the turn's token read (2 s)
+ *  and its recap. 30 s is many times that, and shorter than any turn a person could start, run and end meanwhile; a turn
+ *  start parts them sooner, as it ends the row and the card's mark. */
+export const QUOTA_TURN_MS = 30_000
+
 const ROUTE_KEEP_MS = 1_000
 /** Past the core's poll of the panes (1.5 s) and a start of both: what a dial's plug has told again is heard by then. */
 const PANE_SETTLE_MS = 5_000
@@ -86,7 +93,8 @@ interface Wait extends Asked { prompt: number }
 /** The mark goes with the entry: another request is another entry. */
 interface Pane extends Asked { request: string }
 /** A dial's ✕ removes it rather than hiding it: nothing waits where it was asked, so the agent's next stop is a row again. */
-interface Quota extends Asked { host: string; session?: string }
+/** [made]: when it was made (deps.now), which bounds the card of its turn it stands for (QUOTA_TURN_MS). */
+interface Quota extends Asked { host: string; session?: string; made: number }
 
 export class Needs {
   /** What each outside agent's hook says it waits on, its row kept through a window's tab that covers it. */
@@ -150,12 +158,19 @@ export class Needs {
    *  the notify limits ([rings]); past them it is shown quiet. */
   quota(agentId: string, ask: QuotaAsk): 'rang' | 'quiet' | 'same' {
     if (this.quotas.get(agentId)?.text === ask.line) return 'same'
-    const newAt = this.attachedAt !== undefined && ask.rings() ? this.deps.now() : undefined
+    const now = this.deps.now()
+    const newAt = this.attachedAt !== undefined && ask.rings() ? now : undefined
     this.quotas.set(agentId, {
-      id: `u${this.deps.uuid().slice(0, 8)}`, text: ask.line, at: this.deps.clock(), newAt, host: ask.host,
+      id: `u${this.deps.uuid().slice(0, 8)}`, text: ask.line, at: this.deps.clock(), newAt, host: ask.host, made: now,
       ...(ask.session !== undefined && { session: ask.session }),
     })
     return newAt === undefined ? 'quiet' : 'rang'
+  }
+
+  /** That agent's quota row made within QUOTA_TURN_MS: its id, and when it rang if it did. */
+  quotaNew(agentId: string): { id: string; newAt?: number } | undefined {
+    const quota = this.quotas.get(agentId)
+    return quota && this.deps.now() - quota.made <= QUOTA_TURN_MS ? { id: quota.id, newAt: quota.newAt } : undefined
   }
 
   /** That agent's quota row goes, or with [id], only while it is that row: a stale close leaves a newer stop's. Whether a
@@ -302,6 +317,14 @@ export class NeedsDial {
     return this.texts.get(id)
   }
 
+  /** That row became new at [newAt] standing for a card this dial rang already (#5343): it is told as rung, so no frame
+   *  rings it again, and may still take the screen. */
+  rang(id: string, newAt: number): void {
+    this.told.delete(id)
+    this.told.set(id, { rang: newAt })
+    this.trim()
+  }
+
   /** The kind of a row of the last frame sent, for `needs.ignore`. */
   kind(id: string): NeedRow['kind'] | undefined {
     return this.kinds.get(id)
@@ -385,6 +408,11 @@ export class NeedsDial {
     if (this.newHere(row)) told.rang = row.newAt
     this.told.delete(row.id)
     this.told.set(row.id, told)
+    this.trim()
+  }
+
+  /** The oldest told of go past TOLD_MAX. */
+  private trim(): void {
     for (const id of this.told.keys()) {
       if (this.told.size <= TOLD_MAX) break
       this.told.delete(id)

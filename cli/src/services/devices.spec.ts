@@ -170,6 +170,7 @@ vi.mock('../cable/cableFleet.js', async (real) => {
     turnStats = recorder('turnStats')
     summary = recorder('summary')
     turnError = recorder('turnError')
+    quotaReplaced = recorder('quotaReplaced')
     petsChanged = recorder('petsChanged')
     viewChanged = recorder('viewChanged')
     wants = true
@@ -11972,7 +11973,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     ) => {
       const sessions: CableSession[] = []
       const ends: Array<() => Promise<void>> = []
-      for (const name of ['question', 'questionClose', 'hold', 'replaceNotifications', 'syncNeeds', ...also] as const) {
+      for (const name of ['question', 'questionClose', 'hold', 'replaceNotifications', 'syncNeeds', 'quotaReplaced', ...also] as const) {
         const fake = seen.cable as unknown as Record<string, (...args: unknown[]) => Promise<void>>
         const record = fake[name].bind(fake)
         fake[name] = async (...args) => {
@@ -12908,6 +12909,20 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             else OUTSIDE.end(port)
             await eventually(() => expect(toldOf(needs, ID)).toEqual({ card: ['turn.error'], rang: 1, seen: 0 }))
           }, ['turnError', 'turnDone', 'summary'])
+        })
+
+        it('the 65th agent whose end its row stands for pushes out the first: that one\'s news is kept again', async () => {
+          const sessions = Array.from({ length: 65 }, (_, n) => ({ agentId: `h${n}`, registeredAt: 1, engine: 'claude', sessionId: `s-h${n}` }) as RegisteredSession)
+          const { port, listener } = devices({ core: paned(() => sessions) })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          for (const { agentId, sessionId } of sessions) {
+            listener.quota({ engine: 'claude', sessionId, kind: 'weekly' })
+            port.card({ type: 'commander_event', agentId, payload: { kind: 'summary', text: 'done', recap: 'Built.', tier: 'alert' } })
+          }
+          await vi.advanceTimersByTimeAsync(0)
+          expect(['h0', 'h1', 'h64'].map((id) => seen.host.newsKept!(id, true))).toEqual([true, false, false])
+          expect(seen.host.newsKept!('h1', false)).toBe(true)
         })
 
         // Its next turn's start ends both: a card of that turn is its own, and a row after it its own stop's.

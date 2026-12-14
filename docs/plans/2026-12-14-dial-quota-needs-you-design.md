@@ -105,6 +105,32 @@ gets no row, is told the failed turn as before: `turn.error` with the core's tex
 round dial's drawer and Needs you's news (`CableSession.turnError`'s `quota`). The Wi-Fi device gets the core's
 text: the PR shows its card before and after (today the real `’` text already reaches it unrewritten).
 
+### D3b. The row in place of its turn's card, in either order (review finding 1)
+
+Claude Code runs the plugin's `StopFailure` hook beside Harness's own: an outside agent's turn fails as Harness's hook
+tells it (`turn.error`, "The turn failed") and a Harness pane's ends as an ordinary turn (`done`, `summary`), while the
+plugin reports the quota, in either order. The row replaces that turn's card: one entry and one ring a stop on each dial.
+No card is held or delayed. One bounded match, in `services/devices.ts`: the same agent, its turn's end (an `error` or a
+`summary`, not a sub-agent's), within `QUOTA_TURN_MS` (30 s, `cable/needs.ts`) of the row's making, and no turn start
+between them, which ends both the row and the card's mark. Both reports come from hooks of one stop, the plugin's within
+its 300 ms, and a pane's summary within its token read (2 s) and recap: 30 s is many times that and shorter than any turn
+a person could start, run and end meanwhile. State: the time each agent's end was told (`endedAt`) and the agents whose
+end the row stands for (`quotaEnds`), at most 64 each; each dial's own record of the end it was told
+(`CableSession.endsTold`, 64), all cleared at the agent's next turn.
+
+- **The row first.** The card is marked `quota`, as Codex's card the row is read from (D3): one way for both engines. A
+  dial that says `needs` ends the turn with `turn.done` (a failure) or a `silent` summary (the tile alone); any other,
+  which gets no row, is told the card as before.
+- **The card first.** The new row calls `CableSession.quotaReplaced` on every dial. One that says `needs` and was told
+  that end as news sends `notif.seen` for the agent, which takes the card's news row off the round dial's drawer and the
+  Pro's Notices, and where that card rang it marks the row rung (`NeedsDial.rang`), so its frame rings it no second time.
+  The Max chimes no turn's end, so the row rings there.
+- **The drawer.** A dial that says `needs` keeps neither that turn's failure (`failedRows`) nor its news (`newsKept`)
+  while the row stands for it (`quotaEnds`); a dial without `needs` keeps both.
+- **Where two entries stay:** the Max, card first, after a summary not silent: it takes no `notif.seen` or
+  `notif.replace` (max_app.c), so its bell keeps the summary's entry beside the row, which rings once. A Max told a
+  `turn.error` first has one entry, as it files none for a failure.
+
 ### D4. Claude Code: the harness-device plugin's hook, through the devices' listener
 
 - `plugins/harness-device/hooks/hooks.json` gets a `StopFailure` entry running the same `hooks/stop` script and
