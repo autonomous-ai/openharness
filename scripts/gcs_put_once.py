@@ -18,6 +18,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 
 IMMUTABLE = "public, max-age=31536000, immutable"
 OBJECT = re.compile(r"gs://[a-z0-9][a-z0-9._-]*[a-z0-9]/[A-Za-z0-9._/-]*[A-Za-z0-9._-]")
@@ -42,18 +43,23 @@ def gcloud(*args, timeout=900):
 def read_sha256(uri, timeout=900):
     """The sha-256 of an object, uri pinned as gs://…#generation, streamed: a release file is never held whole."""
     digest = hashlib.sha256()
-    with tempfile.TemporaryFile() as errors:
-        with subprocess.Popen(["gcloud", "storage", "cat", uri], stdout=subprocess.PIPE, stderr=errors) as process:
+    with tempfile.TemporaryFile() as stderr:
+        with subprocess.Popen(["gcloud", "storage", "cat", uri], stdout=subprocess.PIPE, stderr=stderr) as process:
+            # A read that stalls mid-object would block forever: the timer kills gcloud, which ends the read.
+            timer = threading.Timer(timeout, process.kill)
+            timer.start()
             try:
                 for chunk in iter(lambda: process.stdout.read(1 << 20), b""):
                     digest.update(chunk)
-                process.wait(timeout=timeout)
-            except BaseException:
-                process.kill()
-                raise
+                process.wait()
+            finally:
+                expired = not timer.is_alive()
+                timer.cancel()
+        if process.returncode and expired:
+            raise RuntimeError(f"reading {uri} back timed out after {timeout} s")
         if process.returncode:
-            errors.seek(0)
-            raise RuntimeError(errors.read().decode(errors="replace").strip() or "gcloud storage cat failed")
+            stderr.seek(0)
+            raise RuntimeError(stderr.read().decode(errors="replace").strip() or "gcloud storage cat failed")
     return digest.hexdigest()
 
 
