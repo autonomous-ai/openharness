@@ -100,3 +100,4 @@ Not sent: Warp refused it.
 Not sent: Claude refused it.
 Not sent: ChatGPT refused it.
 Not sent: opencode refused it.
+Rex: turn on Remote Control

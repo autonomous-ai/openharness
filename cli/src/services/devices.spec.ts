@@ -27937,7 +27937,7 @@ describe('Rex\'s ring goes as Rex\'s sidebar, and the dial follows the block foc
         focus.now = new Map([[SESSION, B(1)]])
         await settle('rex')
         const said: string[] = []
-        const tell = { device: 'dial-9', say: (text: string) => { said.push(text) } }
+        const tell = { device: 'dial-9', say: (line: Parameters<typeof toastText>[0]) => { said.push(toastText(line)) } }
         for (const n of [2, 1, 2]) {
           host().swipeEnded(agent(n), 'rest', { apps: true }, tell)
           await settled()

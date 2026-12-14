@@ -1,9 +1,8 @@
 import { errorKind } from '../lib/log.js'
-import type { PaneLineKind } from './hosts/types.js'
 
 /** The fixed token a known line is logged by. */
 export type DeviceLineKind = 'signed_out' | 'sign_in' | 'upload_refused' | 'quota' | 'voice_unavailable'
-  | 'stt_http' | 'stt_failed' | 'upload_timed_out' | PaneLineKind
+  | 'stt_http' | 'stt_failed' | 'upload_timed_out'
 
 /** Every known line, by kind: the one place a device line's words are written (code over prompts, #5352). */
 export const DEVICE_LINES: Readonly<Record<DeviceLineKind, string>> = {
@@ -15,7 +14,6 @@ export const DEVICE_LINES: Readonly<Record<DeviceLineKind, string>> = {
   stt_http: 'Transcription failed',
   stt_failed: 'Transcription failed. Try again',
   upload_timed_out: 'Voice upload timed out. Try again',
-  rex_remote_control: 'Rex: turn on Remote Control',
 }
 
 /** A line this daemon's own code wrote for a device: its kind's fixed words (with an HTTP status number at most), never

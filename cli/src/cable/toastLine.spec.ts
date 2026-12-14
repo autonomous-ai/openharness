@@ -30,6 +30,7 @@ describe('the toast lines (#5364)', () => {
       stayed_busy: 'Not sent: {name} stayed busy.',
       no_answer: 'Not sent: {name} did not answer.',
       refused: 'Not sent: {app} refused it.',
+      rex_remote_control: 'Rex: turn on Remote Control',
     })
   })
 
@@ -59,6 +60,12 @@ describe('the toast lines (#5364)', () => {
     const shown = toastText({ kind: 'sent', name: `${'a'.repeat(11)}😀` })
     expect(shown).toBe(`Sent to ${'a'.repeat(11)}….`)
     expect(shown).not.toMatch(/[\uD800-\uDFFF]/)
+  })
+
+  // A pane's app with a setting only the person can change (#5345) is told by a toast like every other: its kind is a host's
+  // PaneLineKind, its words are here (#5364).
+  it('a pane\'s line is a toast of the list', () => {
+    expect(toastText({ kind: 'rex_remote_control' })).toBe('Rex: turn on Remote Control')
   })
 
   it('a name\'s own "$" patterns stay as they are', () => {

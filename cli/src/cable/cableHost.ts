@@ -24,7 +24,7 @@ import { routeVoiceTask, type RouterAgent, type RouterContinuity } from '../lib/
 import { env } from '../config/env.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { AuthSessionError } from '../lib/authSession.js'
-import { DEVICE_LINES, DeviceLine } from './deviceLine.js'
+import { DeviceLine } from './deviceLine.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { FleetRouter } from '../services/fleetRouter.js'
 import type { ForkResult } from '../core/api.js'
@@ -1693,8 +1693,8 @@ export class DaemonCableHost implements CableHost {
     // behind too, so there its app must be the one in front (spec §4).
     const shows = outside?.source.hasPane?.(outside.agent) && (!page || this.filter.latestFront() === pagesOf(outside.agent)[0])
     let ended: Promise<PaneSwitch | 'superseded' | 'opened'> | undefined
-    // The device that rested hears only a known line, by the kind its pane's source names (#5345, #5352).
-    const pane: PaneTell | undefined = tell && { line: (kind) => tell.say(DEVICE_LINES[kind]) }
+    // The device that rested hears only a toast of the list, by the kind its pane's source names (#5345, #5364).
+    const pane: PaneTell | undefined = tell && { line: (kind) => tell.say({ kind }) }
     if (shows) ended = outside?.source.showPane?.(outside.agent, pane)
     else if (outside && page) {
       // `opened` counts an app brought: one with no client app (detached, herdr's own row) has only its pane focused.

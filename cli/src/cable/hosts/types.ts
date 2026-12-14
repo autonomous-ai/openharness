@@ -126,7 +126,7 @@ export type TypeResult = boolean | 'busy' | 'waiting' | { refused: AdapterRefusa
 export type PaneSwitch = 'ok' | 'failed' | 'busy'
 
 /** The lines a pane's app may have the device show, by kind: a setting only the person can change (#5345). The words are
- *  cable/deviceLine.ts's DEVICE_LINES, never a host's (#5352). */
+ *  a toast's of cable/toastLine.ts's TOAST_LINES, never a host's (#5352, #5364). */
 export type PaneLineKind = 'rex_remote_control'
 /** The device a rest came from (cableHost.swipeEnded makes one of the session's DeviceTell): a host names a kind, and the
  *  device shows that kind's fixed line. The hosts import nothing from cable/. */
