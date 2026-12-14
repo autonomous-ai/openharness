@@ -691,7 +691,34 @@ void main() {
       },
     );
 
-    test('a connected machine\'s list is re-read every minute, and not once it goes', () {
+    test('the agent list is read every 5 minutes, not every 2', () {
+      fakeAsync((async) {
+        final epoch = DateTime.utc(2026, 12, 14, 12);
+        final rig = viewerApp();
+        rig.app.syncClock = () => async.getClock(epoch).now();
+        rig.api.onMachines = () async => [remoteMachine('m')];
+        rig.app.bootstrap();
+        async.flushMicrotasks();
+        rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+        async.flushMicrotasks();
+        final lists = rig.conn('m').payloadsOf('agents_list').length;
+        int since() => rig.conn('m').payloadsOf('agents_list').length - lists;
+
+        expect(AppNotifier.agentSyncInterval, const Duration(minutes: 5));
+        async.elapse(const Duration(minutes: 2));
+        expect(since(), 0);
+        async.elapse(const Duration(minutes: 2, seconds: 59));
+        expect(since(), 0);
+        async.elapse(const Duration(seconds: 1));
+        expect(since(), 1);
+        async.elapse(const Duration(minutes: 5));
+        expect(since(), 2);
+
+        rig.app.dispose();
+      });
+    });
+
+    test('a connected machine\'s list is re-read on every agent sync, and not once it goes', () {
       fakeAsync((async) {
         final rig = viewerApp();
         rig.api.onMachines = () async => [remoteMachine('m')];

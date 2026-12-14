@@ -49,7 +49,7 @@ import 'voice_fakes.dart' show MemoryKeyValueStore;
 /// A machine's socket that answers each request type from [answers], and
 /// remembers everything it was asked and sent.
 class ScriptedConn extends PagerConn {
-  ScriptedConn({this.ready = true});
+  ScriptedConn({this.ready = true, super.clock});
 
   /// Whether the handshake is done — what `isReady` and `waitUntilReady` say.
   bool ready;
@@ -102,8 +102,10 @@ class ScriptedConn extends PagerConn {
     requests.add((type, payload));
     timeouts[type] = timeout;
     final answer = answers[type];
-    if (answer == null) return {};
-    return await answer(payload);
+    // A reply is a sealed frame the relay carried, so it is heard; a throw is not.
+    final reply = answer == null ? <String, dynamic>{} : await answer(payload);
+    heardOverRelay = clock();
+    return reply;
   }
 
   @override
@@ -457,8 +459,11 @@ class ViewerRig {
   /// One socket per machine id, made the first time the app asks for it.
   final Map<String, ScriptedConn> conns;
 
-  ScriptedConn conn(String machineId) =>
-      conns.putIfAbsent(machineId, ScriptedConn.new);
+  /// Each stamps what it hears by the app's clock ([AppNotifier.syncClock]).
+  ScriptedConn conn(String machineId) => conns.putIfAbsent(
+    machineId,
+    () => ScriptedConn(clock: () => app.syncClock()),
+  );
 }
 
 /// A phone app — a VIEWER, with no CLI beside it — signed out, on an account
@@ -480,7 +485,8 @@ ViewerRig viewerApp({
   final signIn = FakeSignIn(signedIn: signedIn);
   final links = FakeLinks();
   final conns = <String, ScriptedConn>{};
-  final app = AppNotifier(
+  late final AppNotifier app;
+  app = AppNotifier(
     config: AppConfig.dev,
     authSession: session,
     configStore: null,
@@ -494,8 +500,10 @@ ViewerRig viewerApp({
         (storage == null ? null : MachineCache(store: MemorySnapshotStore())),
     turnActivityTimeout: turnActivityTimeout,
     productMeasurement: productMeasurement,
-    connectionForTest: (machineId) =>
-        conns.putIfAbsent(machineId, ScriptedConn.new),
+    connectionForTest: (machineId) => conns.putIfAbsent(
+      machineId,
+      () => ScriptedConn(clock: () => app.syncClock()),
+    ),
   );
   final api = FakeApi();
   app.api = api;
