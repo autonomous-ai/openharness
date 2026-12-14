@@ -2815,6 +2815,10 @@ class AppNotifier extends ChangeNotifier {
       // instead of leaving the user stuck on the empty "select a machine" placeholder.
       unawaited(_applyNodeStatus(machine, true));
       unawaited(_loadMachineData(machine, force: true));
+      // `desk_changed` reaches the phone only over a machine's relay socket, so
+      // one sent while this one was down may have reached nobody. In a pocket
+      // the return reads it ([handleAppResumed]).
+      if (_pausedAt == null) unawaited(_desk.refresh());
       _startAgentSyncTimer(machineId);
       // A session came up: the moment to compare trust groups with this machine.
       unawaited(_syncGroup(machineId));
@@ -11456,8 +11460,8 @@ class AppNotifier extends ChangeNotifier {
     // phone runs no code, so every `desk_changed` sent while it was away
     // reached a socket nobody was listening on: without this the tabs would be
     // whatever they were when the phone went into a pocket, until something
-    // else happened to change them.
-    unawaited(_desk.refresh());
+    // else happened to change them. And the safety net is armed again.
+    unawaited(_desk.resume());
     if (status == AppStatus.authenticated) {
       // The device key log too: a `device_keys_changed` sent while the phone was away reached nobody
       // — and this phone's key goes into it if the boot could not put it there.
