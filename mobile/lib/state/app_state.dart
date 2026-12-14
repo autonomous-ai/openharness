@@ -11709,8 +11709,8 @@ class AppNotifier extends ChangeNotifier {
   @visibleForTesting
   bool sendMeasurementBeforeBackground = !kUnderTest;
 
-  /// Counts kept in RAM are lost when iOS ends a suspended app; the minute's report may never come.
-  /// Never awaited: leaving the screen waits for nothing.
+  /// Counts kept in RAM are lost when iOS ends a suspended app; their 15-minute batch may never
+  /// come. Never awaited: leaving the screen waits for nothing.
   void _sendMeasurementBeforeBackground() {
     if (!sendMeasurementBeforeBackground) return;
     unawaited(productMeasurement.sendBeforeBackground());
