@@ -43,6 +43,8 @@ export function createSessionSync(deps: SessionSyncDeps) {
 export interface ReconcilePassDeps {
   /** The sessions the apps are told of (registry.advertised), read before and after the pass reads. */
   sessions(): readonly RegisteredSession[]
+  /** An agent's frame, as its sync sends it. */
+  project(session: RegisteredSession): Promise<AgentFrame>
   /** What the pass drains that no push carried: config files, transcripts to EOF, pane footers, titles. */
   read(): Promise<void>
   /** Read once the reads are done: whether a (re)connect asked, while or before this pass ran, for every agent. */
@@ -52,12 +54,25 @@ export interface ReconcilePassDeps {
   sync(session: RegisteredSession): void
 }
 
-/** The daemon's safety pass (core/main.ts `fullReconcile`): read what no push carried, then publish. */
+/**
+ * The daemon's safety pass (core/main.ts `fullReconcile`): read what no push carried, then send each agent whose
+ * frame those reads changed, or that arrived while they ran. A frame is compared with the one this pass projected
+ * before its reads, never with one kept: the core holds no record of what it sent (#5300). One that cannot be
+ * projected counts as changed, so its sync says why. After a (re)connect, every agent is announced.
+ */
 export async function reconcilePass(deps: ReconcilePassDeps): Promise<void> {
+  const frameOf = (session: RegisteredSession): Promise<string | null> =>
+    deps.project(session).then((frame) => JSON.stringify(frame), () => null)
+  const before = new Map(await Promise.all(deps.sessions().map(async (session) => [session.agentId, await frameOf(session)] as const)))
   await deps.read()
-  const all = deps.announceAll()
-  for (const session of deps.sessions()) {
-    if (all) deps.announce(session)
-    else deps.sync(session)
+  const sessions = deps.sessions()
+  if (deps.announceAll()) {
+    for (const session of sessions) deps.announce(session)
+    return
   }
+  const after = await Promise.all(sessions.map(frameOf))
+  sessions.forEach((session, i) => {
+    const was = before.get(session.agentId)
+    if (was == null || after[i] == null || was !== after[i]) deps.sync(session)
+  })
 }

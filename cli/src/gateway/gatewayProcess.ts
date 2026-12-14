@@ -178,8 +178,10 @@ export function runGatewayService(options: GatewayServiceOptions): ServiceProces
       case 'open': port.openRequests(); return
       case 'broadcast': {
         // A guest's harness's event goes to the group (which cannot open it) and sealed to that guest's sessions.
-        const guest = text(payload.guest)
-        if (guest) port.broadcast(record(payload.frame), guest)
+        // One app's alone, when the core names it (core/questions.ts re-announces to an app that joins).
+        const guest = text(payload.guest), only = text(payload.only)
+        if (only) port.broadcast(record(payload.frame), guest || undefined, only)
+        else if (guest) port.broadcast(record(payload.frame), guest)
         else port.broadcast(record(payload.frame))
         return
       }

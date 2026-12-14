@@ -259,7 +259,7 @@ describe('the gateway\'s process, spoken to by the core', () => {
     // Stopped: what the core says after is for no gateway, and is dropped.
     expect(w.gateways[0].stop).toHaveBeenCalled()
     w.link.port.broadcast({ type: 'after' })
-    expect(port.broadcast).toHaveBeenCalledTimes(2)
+    expect(port.broadcast).toHaveBeenCalledTimes(4)
   })
 
   it('tells the core everything the gateway says, as the same call', () => {

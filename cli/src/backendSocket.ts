@@ -146,7 +146,7 @@ export class BackendSocket {
   onCommanderPresenceChanged: ((connected: boolean) => void) | null = null
   /** An app away from this desk (the phone, a browser) gained an E2EE session: it is told again what is still
    *  being asked (core/questions.ts), as a window on this computer is when it attaches (localWsServer.ts). */
-  onRemoteAppJoined: (() => void) | null = null
+  onRemoteAppJoined: ((connId: string) => void) | null = null
   /** Cancels an agent's turn, for the orchestrator (cli.ts binds core/turns/cancel.ts). */
   onCancel: ((sessionId: string) => void) | null = null
   /** Takes a `cancel` frame, a turn interrupted with C-c (cli.ts binds core/turns/cancel.ts). */
@@ -447,7 +447,7 @@ export class BackendSocket {
         this.remoteClients.set(connId, client)
         // The client is registered whatever its replay does: a re-announce that throws costs only itself.
         if (joined) {
-          try { this.onRemoteAppJoined?.() } catch (error) {
+          try { this.onRemoteAppJoined?.(connId) } catch (error) {
             console.warn(`[backend] re-announcing to a remote app failed: ${errorKind(error)}`)
           }
         }
@@ -635,18 +635,26 @@ export class BackendSocket {
   /** An up-frame for the owner's apps away from this desk alone — the relay's web audience, sealed by the
    *  gateway when it carries content — and never the windows here, which are told through `sendLocal`. An
    *  agent's question goes both ways (core/questions.ts): `send` would add the tool connections too. */
-  sendRemote(frame: Frame): void {
+  sendRemote(frame: Frame, connId?: string): void {
     if (logged(frame)) logFrame('→', 'web', frame)
-    this.toRemoteApps(frame)
+    this.toRemoteApps(frame, connId)
   }
 
   /** Apps away from this desk get transcript events slim (lib/slimForRelay.ts), cut before the frame crosses to the
    *  gateway's process: no tool output, thinking text or image goes up the relay. The windows here got the whole event. */
-  private toRemoteApps(given: Frame): void {
+  private toRemoteApps(given: Frame, only?: string): void {
     if (this.thisComputerOnly) return
     const frame = slimForRelay(given)
     const guest = this.frameGuest(frame)
-    this.toGateway('web', (gateway) => gateway.broadcast(frame, guest ?? undefined))
+    if (only === undefined) {
+      this.toGateway('web', (gateway) => gateway.broadcast(frame, guest ?? undefined))
+      return
+    }
+    // One app's alone, the audience the relay's copy has: the owner's apps read every harness's frames, a guest's
+    // only its own harnesses' (gateway.ts `broadcast`).
+    const client = this.remoteClients.get(only)
+    if (!client || (client.guest !== undefined && client.guest !== guest)) return
+    this.toGateway('web', (gateway) => gateway.broadcast(frame, guest ?? undefined, only))
   }
 
   /** The guest whose harness a frame is about (registry `guest`, through `agentGuest`), or null for the
