@@ -47,7 +47,7 @@ void main() {
   const creature = ExperimentalFeature.focusBarCreature;
   const share = ExperimentalFeature.shareButton;
   Future<ExperimentalFeaturesStore> open(AccountSettings server) async {
-    final store = ExperimentalFeaturesStore(retryDelays: const []);
+    final store = ExperimentalFeaturesStore(pollInterval: Duration.zero);
     addTearDown(store.dispose);
     store.bind(server.accountId, transport: server);
     await store.refresh();
@@ -142,9 +142,7 @@ void main() {
     final server = AccountSettings('a');
     final store = await open(server);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: ExperimentalSection(store: store)),
-      ),
+      MaterialApp(home: Scaffold(body: ExperimentalSection(store: store))),
     );
     await tester.pumpAndSettle();
     expect(find.text('Hachi'), findsOneWidget);
@@ -166,9 +164,7 @@ void main() {
     final server = AccountSettings('a');
     final store = await open(server);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: ExperimentalSection(store: store)),
-      ),
+      MaterialApp(home: Scaffold(body: ExperimentalSection(store: store))),
     );
     await tester.pumpAndSettle();
     expect(find.text('Agent Messages'), findsOneWidget);
@@ -296,99 +292,97 @@ void main() {
     expect(server.writes, isEmpty);
   });
 
-  testWidgets('with no push the store reads nothing on its own clock', (
-    tester,
-  ) async {
-    // Every write is pushed (`desk_changed`), and the app's 15-minute tick
-    // (AppNotifier.machineListSafetyNetInterval) catches a missed one, so a
-    // clock of the store's own would be one more read from every open app.
-    final server = AccountSettings('a');
-    final store = ExperimentalFeaturesStore();
-    store.bind('a', transport: server);
-    await tester.pump();
-    expect(server.reads, 1);
-    await tester.pump(const Duration(hours: 3));
-    expect(server.reads, 1);
-    store.dispose();
-  });
-
   testWidgets(
-    'a failed read retries at 30 s, 1, 2 and 5 minutes, then waits for the tick',
+    'with no push the account is read every five minutes, and a failed read again after 30 s',
     (tester) async {
-      final server = AccountSettings('a')
-        ..readOverride = () => Future.error(StateError('offline'));
+      // Every write is pushed (`desk_changed`), so the 30 s poll was a read
+      // from every open app that almost always found nothing new.
+      final server = AccountSettings('a');
       final store = ExperimentalFeaturesStore();
       store.bind('a', transport: server);
       await tester.pump();
-      expect(server.reads, 1);
-      expect(store.error, isNotNull);
-      await tester.pump(const Duration(seconds: 29));
-      expect(server.reads, 1);
-      await tester.pump(const Duration(seconds: 1));
-      expect(server.reads, 2, reason: 'at 0:30');
-      await tester.pump(const Duration(minutes: 1));
-      expect(server.reads, 3, reason: 'at 1:30');
-      await tester.pump(const Duration(minutes: 2));
-      expect(server.reads, 4, reason: 'at 3:30');
-      await tester.pump(const Duration(minutes: 5));
-      expect(server.reads, 5, reason: 'at 8:30');
-      await tester.pump(const Duration(hours: 2));
-      expect(server.reads, 5, reason: 'then the tick reads, not the store');
-
-      // A good read starts the retries over.
-      server.readOverride = null;
+      final first = server.reads;
+      await tester.pump(const Duration(seconds: 30));
+      expect(server.reads, first);
+      await tester.pump(const Duration(minutes: 4, seconds: 29));
+      expect(server.reads, first);
+      await tester.pump(const Duration(seconds: 31));
+      expect(server.reads, first + 1);
+      // A read the push asked for holds the safety net off again.
+      await tester.pump(const Duration(minutes: 4));
       await store.refresh();
-      expect((server.reads, store.error), (6, null));
+      await tester.pump(const Duration(minutes: 1));
+      expect(server.reads, first + 2);
       server.readOverride = () => Future.error(StateError('offline'));
       await store.refresh();
-      expect(server.reads, 7);
-      await tester.pump(const Duration(seconds: 29));
-      expect(server.reads, 7);
-      await tester.pump(const Duration(seconds: 1));
-      expect(server.reads, 8, reason: '30 s again');
-      // The retry's timer must not outlive the test (fake async checks it).
+      expect(server.reads, first + 3);
+      expect(store.error, isNotNull);
+      server.readOverride = null;
+      await tester.pump(const Duration(seconds: 30));
+      expect(server.reads, first + 4);
+      expect(store.error, isNull);
       store.dispose();
     },
   );
 
-  test('a read notifies only when what it shows changes', () async {
+  testWidgets('missed push notifications reconcile through the account poll', (
+    tester,
+  ) async {
+    final server = AccountSettings('a');
+    final store = ExperimentalFeaturesStore();
+    store.bind('a', transport: server);
+    await tester.pump();
+    server.features[share.id] = true;
+    server.revision++;
+    await tester.pump(ExperimentalFeaturesStore.safetyNet);
+    expect(store.enabled(share), isTrue);
+    store.dispose();
+    final reads = server.reads;
+    await tester.pump(ExperimentalFeaturesStore.safetyNet);
+    expect(server.reads, reads);
+  });
+
+  testWidgets('the safety-net read notifies only when what it shows changes', (
+    tester,
+  ) async {
     // Every read used to notify, rebuilding each pane header and the
     // workspace twice a minute while nothing had changed.
     final server = AccountSettings('a');
-    final store = ExperimentalFeaturesStore(retryDelays: const []);
-    addTearDown(store.dispose);
+    final store = ExperimentalFeaturesStore();
     store.bind('a', transport: server);
-    await store.refresh();
+    await tester.pump();
     var notified = 0;
     store.addListener(() => notified++);
     for (var i = 0; i < 3; i++) {
-      await store.refresh();
+      await tester.pump(ExperimentalFeaturesStore.safetyNet);
     }
     // A newer revision that changes no choice is nothing new either.
     server.revision++;
-    await store.refresh();
+    await tester.pump(ExperimentalFeaturesStore.safetyNet);
     expect(server.reads, 5);
     expect(notified, 0);
     server.features[share.id] = true;
     server.revision++;
-    await store.refresh();
+    await tester.pump(ExperimentalFeaturesStore.safetyNet);
     expect((notified, store.enabled(share)), (1, true));
     // An older backend that no longer names one: unavailable is news.
     server.features.remove(ExperimentalFeature.agentMessages.id);
-    await store.refresh();
+    await tester.pump(ExperimentalFeaturesStore.safetyNet);
     expect(notified, 2);
     expect(store.isAvailable(ExperimentalFeature.agentMessages), isFalse);
     server.readOverride = () => Future.error(StateError('offline'));
-    await store.refresh();
+    await tester.pump(ExperimentalFeaturesStore.safetyNet);
     expect(notified, 3);
     expect(store.error, isNotNull);
     // The same failure again shows nothing new.
-    await store.refresh();
+    await tester.pump(ExperimentalFeaturesStore.safetyNet);
     expect(notified, 3);
     server.readOverride = null;
-    await store.refresh();
+    await tester.pump(ExperimentalFeaturesStore.safetyNet);
     expect(notified, 4);
     expect(store.error, isNull);
+    // The poll's timer must not outlive the test (fake async checks it).
+    store.dispose();
   });
 
   testWidgets(

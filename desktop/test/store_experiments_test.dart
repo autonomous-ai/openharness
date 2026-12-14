@@ -128,7 +128,7 @@ void main() {
   test(
     'Devices is always listed; each confirmed flag controls its own listing',
     () async {
-      final features = ExperimentalFeaturesStore(retryDelays: const []);
+      final features = ExperimentalFeaturesStore(pollInterval: Duration.zero);
       addTearDown(features.dispose);
       List<DshEntry> visible() =>
           storeVisibleHarnesses(_advertised, features).toList();
@@ -176,7 +176,7 @@ void main() {
   test(
     'unavailable experiments and failed saves cannot reveal a listing',
     () async {
-      final features = ExperimentalFeaturesStore(retryDelays: const []);
+      final features = ExperimentalFeaturesStore(pollInterval: Duration.zero);
       addTearDown(features.dispose);
       final server = await _bind(features);
       const devices = ExperimentalStoreHarness.devices;

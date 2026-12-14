@@ -1614,9 +1614,9 @@ class AppNotifier extends ChangeNotifier {
 
   late final experimentalFeatures =
       ExperimentalFeaturesStore(
-          retryDelays: kUnderTest
-              ? const []
-              : ExperimentalFeaturesStore.failureRetries,
+          pollInterval: kUnderTest
+              ? Duration.zero
+              : ExperimentalFeaturesStore.safetyNet,
           seen: inSight,
         )
         ..onTurned = _experimentTurned
@@ -4621,14 +4621,13 @@ class AppNotifier extends ChangeNotifier {
   /// 5 minutes, not 1, since #5298: an idle window asked once a minute per machine for nothing.
   static const agentSyncInterval = Duration(minutes: 5);
 
-  /// How often the backend is read with nothing having asked for it: the desk, the machine list
-  /// (with the shares when they are due) and the experimental settings. Each is PUSHED
-  /// (`machines_changed` and `desk_changed`, backend → daemon → this window); this tick only
-  /// catches a push that was missed. Minutes, never seconds: each is an authenticated backend
-  /// request from every open app, and at 15s the machine list alone — not people — was most of
-  /// the backend's traffic. 15 minutes, not 5, since #5298: an idle window asked on the old tick
-  /// for nothing new.
-  static const machineListSafetyNetInterval = Duration(minutes: 15);
+  /// How often the machine list is re-read with nothing having asked for it.
+  /// The list is PUSHED (`machines_changed`, backend → daemon → this window);
+  /// this only catches a push that was missed. Minutes, never seconds: a re-read
+  /// is two authenticated backend requests (`/api/machines` +
+  /// `/api/harness-shares`) from every open app, and at 15s that — not people —
+  /// was most of the backend's traffic.
+  static const machineListSafetyNetInterval = Duration(minutes: 5);
 
   /// How long a `machines_changed` push waits for the same push from the other machines. The backend
   /// tells every daemon socket of the account, and each relays it, so it reaches a window once per
@@ -4639,7 +4638,7 @@ class AppNotifier extends ChangeNotifier {
   /// (`machines_changed`, `device_keys_changed`) reaches a browser over the web socket of a machine
   /// it is connected to; with none connected — the person signed in on the web first and is now
   /// running `harness login` on their computer — nothing tells it that computer has joined, and the
-  /// safety net above would leave the person staring at an empty list for 15 minutes. Only while
+  /// safety net above would leave the person staring at an empty list for five minutes. Only while
   /// it is deaf, so the traffic note above holds for every window that has a machine.
   ///
   /// Every 20 s, except under the browser's connect page and asleep band: there it backs off, soon
@@ -9986,10 +9985,6 @@ class AppNotifier extends ChangeNotifier {
         !agentMessages.loaded) {
       unawaited(agentMessages.refresh());
     }
-    // The experimental settings have no clock of their own: a missed `desk_changed` is caught here.
-    if (!_disposed && status == AppStatus.authenticated) {
-      unawaited(experimentalFeatures.refresh());
-    }
     unawaited(_rereadMachinesInBackground(pushed: false));
   }
 
@@ -10106,7 +10101,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// Whether the deaf watch's next tick reads: a viewer that hears nothing, in sight — a tab left
   /// open behind others, its machines all off, would otherwise ask for as long as the browser runs;
-  /// the 15-minute safety net ([machineListSafetyNetInterval]) is the one read it still makes —
+  /// the 5-minute safety net ([machineListSafetyNetInterval]) is the one read it still makes —
   /// and not while recovery is the one asking (a failed or stale list, see
   /// [_scheduleMachineRecovery]) or a reload is open, so two never read side by side.
   bool get _deafReadWanted =>

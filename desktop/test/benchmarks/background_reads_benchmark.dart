@@ -1,9 +1,7 @@
 // Run explicitly: flutter test test/benchmarks/background_reads_benchmark.dart --reporter expanded
 // The reads an idle signed-in window makes on its own (WebSocket roadmap, Phase 2 item 4): ten simulated minutes of
-// the experimental settings store and of an offline machine's poll while an agent waits on it, counted, and the cost of
-// one experiments read in this process. The store has no clock of its own since #5298: its reads ride the app's
-// 15-minute tick (AppNotifier.machineListSafetyNetInterval), so here it reads once, on bind. Headless: no network, no
-// display, no app CPU. Run it on two builds and compare.
+// the experimental settings poll and of an offline machine's poll while an agent waits on it, counted, and the cost of
+// one experiments read in this process. Headless: no network, no display, no app CPU. Run it on two builds and compare.
 import 'dart:convert';
 
 import 'package:fake_async/fake_async.dart';
@@ -58,7 +56,7 @@ void main() {
     final settings = _Settings();
     final api = _Api();
     fakeAsync((async) {
-      // As the app makes it, outside tests: its default retries, and no clock of its own.
+      // As the app makes it, outside tests: its own default timer.
       final store = ExperimentalFeaturesStore()..bind('a', transport: settings);
       final app = AppNotifier(config: AppConfig.dev, authSession: AuthSession())
         ..status = AppStatus.authenticated
@@ -78,9 +76,9 @@ void main() {
       async.flushMicrotasks();
     });
 
-    // One experiments read through the store, as the tick makes it, timed for real.
+    // One experiments read through the store, as the timer makes it, timed for real.
     final timed = <int>[];
-    final store = ExperimentalFeaturesStore(retryDelays: const [])
+    final store = ExperimentalFeaturesStore(pollInterval: Duration.zero)
       ..bind('a', transport: _Settings());
     return () async {
       for (var i = 0; i < 200; i++) {

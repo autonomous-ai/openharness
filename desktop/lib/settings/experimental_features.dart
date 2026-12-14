@@ -119,21 +119,17 @@ class ApiExperimentalSettingsTransport
 
 /// Account opt-ins. No installation-wide cache can enable another account's experiments.
 /// Changes are displayed only after acknowledgement; reads never write or migrate local choices.
-///
-/// It reads when asked and has no clock of its own: every write is pushed (`desk_changed`, backend
-/// routes/experimentalSettings.ts), and the app's 15-minute tick
-/// (`AppNotifier.machineListSafetyNetInterval`) catches a missed push (#5298). Its own 5-minute
-/// read, and the 30 s poll before it, came from every open app and almost always found nothing new.
 class ExperimentalFeaturesStore extends ChangeNotifier {
   ExperimentalFeaturesStore({
-    this.retryDelays = failureRetries,
+    this.pollInterval = safetyNet,
+    this.retryInterval = const Duration(seconds: 30),
     ValueListenable<bool>? seen,
   }) : _seen = seen {
     seen?.addListener(_seenChanged);
   }
 
-  /// Whether the window is in sight (`AppNotifier.inSight`); null is always. Out of sight a retry
-  /// reads nothing (task #2953): one that comes due waits for the return.
+  /// Whether the window is in sight (`AppNotifier.inSight`); null is always. Out of sight the
+  /// safety net reads nothing (task #2953): a read that comes due waits for the return.
   final ValueListenable<bool>? _seen;
   bool _owed = false;
 
@@ -143,21 +139,18 @@ class ExperimentalFeaturesStore extends ChangeNotifier {
     unawaited(refresh());
   }
 
-  /// How long after a failed read the next is tried, one after another. Past the last, the
-  /// tick reads: a backend away for longer than these is not worth a read every few minutes.
-  static const failureRetries = [
-    Duration(seconds: 30),
-    Duration(minutes: 1),
-    Duration(minutes: 2),
-    Duration(minutes: 5),
-  ];
+  /// The read with no push: a missed one. Every write is pushed
+  /// (`desk_changed`, backend routes/experimentalSettings.ts), so the 30 s poll
+  /// this was read from every open app and almost always found nothing new
+  /// (WebSocket roadmap, Phase 2 item 4). The CLI's copy waits as long.
+  static const safetyNet = Duration(minutes: 5);
 
-  /// The waits after each failed read in a row; empty retries nothing.
-  final List<Duration> retryDelays;
+  /// How long the safety net waits after a good read, by it or by a push.
+  final Duration pollInterval;
 
-  /// Failed reads since the last good one: which of [retryDelays] the next retry waits.
-  int _failures = 0;
-  Timer? _retry;
+  /// How soon a read that failed is tried again, as the old poll did.
+  final Duration retryInterval;
+  int _quietLooks = 0;
   final _choices = <ExperimentalFeature, bool>{};
   final _available = <ExperimentalFeature, bool>{};
   ExperimentalSettingsTransport? _transport;
@@ -167,6 +160,7 @@ class ExperimentalFeaturesStore extends ChangeNotifier {
   String? error;
   ExperimentalFeature? savingFeature, errorFeature;
   Future<void>? _reading;
+  Timer? _poll;
 
   /// A switch the person turned here, once the server took it: what a switch's measures count.
   void Function(ExperimentalFeature feature, bool on)? onTurned;
@@ -190,32 +184,31 @@ class ExperimentalFeaturesStore extends ChangeNotifier {
     _choices.clear();
     _available.clear();
     _reading = null;
-    _cancelRetry();
+    _poll?.cancel();
+    _poll = null;
     _notify();
-    if (account != null && transport != null) unawaited(refresh());
-  }
-
-  void _cancelRetry() {
-    _retry?.cancel();
-    _retry = null;
-    _failures = 0;
-    _owed = false;
-  }
-
-  /// A failed read tries again after the next of [retryDelays]; past the last, it waits for the
-  /// tick. Out of sight the retry is owed and read on return.
-  void _armRetry() {
-    _retry?.cancel();
-    _retry = null;
-    if (_failures >= retryDelays.length) return;
-    _retry = Timer(retryDelays[_failures++], () {
-      _retry = null;
-      if (_seen?.value == false) {
-        _owed = true;
-        return;
-      }
+    if (account != null && transport != null) {
       unawaited(refresh());
-    });
+      if (pollInterval > Duration.zero) {
+        final every = pollInterval < retryInterval
+            ? pollInterval
+            : retryInterval;
+        _poll = Timer.periodic(every, (_) => _look(every));
+      }
+    }
+  }
+
+  /// Counted in looks, not by the clock: a good read holds the next one off
+  /// for [pollInterval]; a failed one, or none yet, is tried at the next look.
+  void _look(Duration every) {
+    final quiet =
+        loaded && error == null && every * ++_quietLooks < pollInterval;
+    if (quiet) return;
+    if (_seen?.value == false) {
+      _owed = true;
+      return;
+    }
+    unawaited(refresh());
   }
 
   void _notify() {
@@ -249,15 +242,14 @@ class ExperimentalFeaturesStore extends ChangeNotifier {
       _apply(result);
       error = null;
       errorFeature = null;
-      _cancelRetry();
+      _quietLooks = 0;
     } catch (_) {
       error = 'Couldn’t read your account settings. Refresh to try again.';
-      _armRetry();
     }
-    // A read almost always finds nothing new. Every pane header, the
-    // workspace screen (a setState and a native menu sync) and search listen
-    // here, so notifying on each read of the old 30 s poll rebuilt them twice
-    // a minute for every account, on the UI thread whose long frames
+    // The fallback poll reads every 30 s and almost always finds nothing new.
+    // Every pane header, the workspace screen (a setState and a native menu
+    // sync) and search listen here, so notifying on each read rebuilt them
+    // twice a minute for every account, on the UI thread whose long frames
     // production samples (Oct 17: 6.7% of Linux samples over 250 ms, macOS
     // 0.25%). Only a read that changes what is shown notifies.
     if (!listEquals(before, _shown())) _notify();
@@ -341,7 +333,7 @@ class ExperimentalFeaturesStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _retry?.cancel();
+    _poll?.cancel();
     _seen?.removeListener(_seenChanged);
     super.dispose();
   }

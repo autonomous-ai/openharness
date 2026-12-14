@@ -120,7 +120,7 @@ void main() {
   );
 
   test('a server still sending the retired devices_tab flag keeps experiments working', () async {
-    final store = ExperimentalFeaturesStore(retryDelays: const []);
+    final store = ExperimentalFeaturesStore(pollInterval: Duration.zero);
     store.bind('u1', transport: _OldServer());
     await store.refresh();
     expect(store.loaded, isTrue);
