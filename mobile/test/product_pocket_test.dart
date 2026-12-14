@@ -43,6 +43,9 @@ void main() {
       ..asleepMachineListInterval = const Duration(days: 1)
       ..asleepMachinesListInterval = const Duration(days: 1)
       ..noMachineListInterval = const Duration(days: 1);
+    // Before the shell's, so the shell lets go of the app first; and as a tear-down, so a failed
+    // expectation does not leave the app's lifecycle watch on the binding for the next test.
+    addTearDown(rig.app.dispose);
     final shell = ShellLifecycle(rig.app);
     addTearDown(shell.dispose);
     if (!signedIn) {
@@ -90,7 +93,6 @@ void main() {
         rig.api.usageReports.last['counters'],
         containsPair('ui_phone_screen_find_swipe', 1),
       );
-      rig.app.dispose();
     });
   });
 
@@ -112,7 +114,6 @@ void main() {
       lifecycleTo(AppLifecycleState.resumed);
       async.flushMicrotasks();
       expect(asked(rig), (reads + 1, reports + 2));
-      rig.app.dispose();
     });
   });
 
@@ -141,7 +142,6 @@ void main() {
         expect(asked(rig), (reads, reports));
         async.elapse(const Duration(seconds: 1));
         expect(asked(rig), (reads + 1, reports + 1));
-        rig.app.dispose();
       });
     },
   );
@@ -180,7 +180,6 @@ void main() {
       async.flushMicrotasks();
       expect(setup, hasLength(2));
       expect(setup.last['id'], setup.first['id']);
-      rig.app.dispose();
     });
   });
 
@@ -211,7 +210,6 @@ void main() {
         reads + 1,
         reports + 1,
       ), reason: 'its batch, 15 minutes on');
-      rig.app.dispose();
     });
   });
 }

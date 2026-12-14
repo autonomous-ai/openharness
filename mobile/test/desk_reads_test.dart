@@ -16,6 +16,7 @@ void main() {
   /// timer runs.
   ViewerRig phone(FakeAsync async, {List<String> machines = const ['m']}) {
     final rig = viewerApp();
+    addTearDown(rig.app.dispose);
     rig.app.syncClock = () => async.getClock(epoch).now();
     rig.api.onMachines = () async => [
       for (final machineId in machines) remoteMachine(machineId),
@@ -50,8 +51,6 @@ void main() {
 
       connect(async, rig);
       expect(rig.api.deskReads, 2);
-
-      rig.app.dispose();
     });
   });
 
@@ -63,8 +62,6 @@ void main() {
       connect(async, rig, 'm');
       connect(async, rig, 'n');
       expect(rig.api.deskReads, 2);
-
-      rig.app.dispose();
     });
   });
 
@@ -81,8 +78,6 @@ void main() {
       rig.app.handleAppResumed();
       async.flushMicrotasks();
       expect(rig.api.deskReads, 2);
-
-      rig.app.dispose();
     });
   });
 
@@ -95,8 +90,6 @@ void main() {
 
       async.elapse(const Duration(hours: 1));
       expect(rig.api.deskReads - before, 4);
-
-      rig.app.dispose();
     });
   });
 }

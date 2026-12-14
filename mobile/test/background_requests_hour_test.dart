@@ -169,7 +169,9 @@ void main() {
   test('an hour counting a screen every minute sends one batch per 15 '
       'minutes', () {
     final counts = hour('counting', counting: true);
-    expect(counts['product settings'], lessThanOrEqualTo(4));
-    expect(counts['product report'], lessThanOrEqualTo(4));
+    // Each batch goes 15 minutes after the first screen it carries, which counts a minute after
+    // the batch before: three in the hour, the fourth past its end. Each reads the settings first.
+    expect(counts['product settings'], 3);
+    expect(counts['product report'], 3);
   });
 }
