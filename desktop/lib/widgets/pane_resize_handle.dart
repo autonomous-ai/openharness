@@ -18,6 +18,7 @@ class PaneResizeHandle extends StatefulWidget {
     required this.onLeave,
     this.focusNode,
     this.onReset,
+    this.hold,
   });
   final PaneArrangement arrangement;
   final PaneDivider divider;
@@ -29,6 +30,11 @@ class PaneResizeHandle extends StatefulWidget {
   /// Set, a double-click calls it instead of balancing the divider; null keeps
   /// the grid's balance.
   final VoidCallback? onReset;
+
+  /// Set, every arrangement this divider moves to, the steps it announces
+  /// included, is held by it too: limits [minimum] cannot say, as List's
+  /// viewers' own minimums (#5308).
+  final PaneArrangement Function(PaneArrangement arrangement)? hold;
 
   @override
   State<PaneResizeHandle> createState() => _PaneResizeHandleState();
@@ -44,10 +50,15 @@ class _PaneResizeHandleState extends State<PaneResizeHandle> {
   bool get _horizontal => widget.divider.axis == PaneResizeAxis.x;
   FocusNode get _focus => widget.focusNode ?? _ownFocus;
 
-  PaneArrangement _resized(double delta) => widget.arrangement.resize(
-    widget.divider,
-    widget.divider.position + delta,
-    minimum: widget.minimum,
+  PaneArrangement _held(PaneArrangement arrangement) =>
+      widget.hold?.call(arrangement) ?? arrangement;
+
+  PaneArrangement _resized(double delta) => _held(
+    widget.arrangement.resize(
+      widget.divider,
+      widget.divider.position + delta,
+      minimum: widget.minimum,
+    ),
   );
 
   String _value(PaneArrangement arrangement) {
@@ -90,10 +101,12 @@ class _PaneResizeHandleState extends State<PaneResizeHandle> {
     final position = _horizontal
         ? details.globalPosition.dx
         : details.globalPosition.dy;
-    _last = start.resize(
-      divider,
-      divider.position + (position - _startPosition) / extent,
-      minimum: widget.minimum,
+    _last = _held(
+      start.resize(
+        divider,
+        divider.position + (position - _startPosition) / extent,
+        minimum: widget.minimum,
+      ),
     );
     widget.onChanged(_last!, false);
   }

@@ -973,11 +973,11 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       list.side.width + kPaneGap,
       list.side.height + kPaneGap,
     );
-    final cut = (pane.width + kPaneGap) / extent.width;
-    final arrangement = PaneArrangement([
+    PaneArrangement cutAt(double cut) => PaneArrangement([
       Rect.fromLTRB(0, 0, cut, 1),
       Rect.fromLTRB(cut, 0, 1, 1),
     ]);
+    final arrangement = cutAt((pane.width + kPaneGap) / extent.width);
     final reach = math.max(kPaneGap, _kDividerReach);
     final floor = _MinTile.of(context);
     final drawn = list.block(row);
@@ -1002,12 +1002,14 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
               (floor.width + kPaneGap) / extent.width,
               (floor.height + kPaneGap) / extent.height,
             ),
+            // Both sides keep their minimum, each viewer its own.
+            hold: (next) => cutAt(1 - list.clamp(row, 1 - next.tiles[1].left)),
             onChanged: (next, persist) {
               final before = _listDrag?.before ?? drawn;
               _listDrag = null;
               // Another row came up mid-drag: this one keeps what it had.
               if (!shown()) return;
-              final block = list.clamp(row, 1 - next.tiles[1].left);
+              final block = 1 - next.tiles[1].left;
               if (!persist) {
                 _listDrag = (
                   machineId: machineId,
