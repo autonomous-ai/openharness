@@ -5,15 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { Asker, BackendNotice, TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HACHI_ID } from '../dsh/builtinIds.js'
-import { HOUR_MS } from '../lib/hourlyCounts.js'
+import { HOUR_MS, HourlyCounts } from '../lib/hourlyCounts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PaneInbox } from './inbox.js'
 import { deliveryKey, FYI_REASON, MAX_BACKOFF_MS, PUMP_MS } from './mailbox.js'
 import { header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, type Message } from './model.js'
-import type { Rpc } from './rpc.js'
+import { RefusedError, type Rpc } from './rpc.js'
 import { HELD_OFF_REASON, HELD_OUTSIDE_MS, MESSAGES_OFF_TEXT, REMOTE_STATUS_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
 import { MessageStore } from './store.js'
-import { PUSH_MAX } from './statusPush.js'
+import { PUSH_BATCH_MS, PUSH_MAX, PUSH_REFUSED_MS } from './statusPush.js'
 import { Ledger, ledgerPath } from '../agentClient/ledger.js'
 import { agentSettingsPath } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
@@ -929,17 +929,17 @@ describe('from the owner\'s other machines', () => {
     await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
     expect(t.delivered).toHaveLength(1)
     t.deliveryEvent({ deliveryId: t.delivered[0][2], sessionId: 'api', state: 'delivered' })
-    expect(await t.ask({ action: 'status', ids: ['m00000aa', 'unknown'] }, OWNER_LAPTOP)).toEqual({ statuses: [expect.objectContaining({ state: 'delivered', via: 'prompt' })] })
+    expect(await t.ask({ action: 'status', ids: ['m00000aa', 'unknown'] }, OWNER_LAPTOP)).toEqual({ statuses: [expect.objectContaining({ state: 'delivered', via: 'prompt' })], pushes: true })
   })
 
   it('answers what became of a message only to the machine that sent it', async () => {
     const t = setup()
     await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
     const ask = { action: 'status', ids: ['m00000aa'] }
-    expect(await t.ask(ask, OWNER_LAPTOP)).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000aa', machineId: 'm1', agentId: 'api' })] })
+    expect(await t.ask(ask, OWNER_LAPTOP)).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000aa', machineId: 'm1', agentId: 'api' })], pushes: true })
     // Another of the owner's machines, and a link whose pairing record names no machine: neither sent it.
-    expect(await t.ask(ask, { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } })).toEqual({ statuses: [] })
-    expect(await t.ask(ask, OWNER_REMOTE)).toEqual({ statuses: [] })
+    expect(await t.ask(ask, { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } })).toEqual({ statuses: [], pushes: true })
+    expect(await t.ask(ask, OWNER_REMOTE)).toEqual({ statuses: [], pushes: true })
   })
 
   it('takes a machine\'s word only for a message this machine sent', async () => {
@@ -1019,6 +1019,51 @@ describe('from the owner\'s other machines', () => {
     expect(history.map((m) => [m.id, m.statuses[0].state])).toEqual(ids.map((id, i) => [id, i < PUSH_MAX ? 'delivered' : 'queued']))
   })
 
+  it('says it pushes in its deliver and status answers', async () => {
+    const t = setup()
+    expect(await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP))
+      .toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000aa', agentId: 'api', state: 'queued' })], pushes: true })
+    // One that reaches no one here says so too.
+    expect(await t.ask({ action: 'deliver', message: { ...incoming('web'), id: 'm00000ab' } }, OWNER_LAPTOP))
+      .toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000ab', agentId: 'web', state: 'failed' })], pushes: true })
+    expect(await t.ask({ action: 'status', ids: ['m00000aa'] }, OWNER_LAPTOP)).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000aa' })], pushes: true })
+  })
+
+  it('an older sender refuses the push: none for an hour, and its asks are still answered, scoped', async () => {
+    vi.useFakeTimers()
+    const counted = vi.spyOn(HourlyCounts.prototype, 'count')
+    onTestFinished(() => counted.mockRestore())
+    const pushes: Array<Record<string, unknown>> = []
+    const t = setup({ rpc: async (_target, payload) => {
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
+      if (payload.action !== 'status_changed') return { statuses: [] }
+      pushes.push(payload)
+      // m2 runs a release from before the push.
+      throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
+    } })
+    /** m2 hands over a message for api, and the core says api took it. */
+    const taken = async (id: string) => {
+      await t.ask({ action: 'deliver', message: { ...incoming(), id } }, OWNER_LAPTOP)
+      t.deliveryEvent({ deliveryId: t.delivered.at(-1)![2], sessionId: 'api', state: 'delivered' })
+      await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    }
+    await taken('m00000aa')
+    expect(pushes).toEqual([{ action: 'status_changed', statuses: [expect.objectContaining({ messageId: 'm00000aa', machineId: 'm1', agentId: 'api', state: 'delivered' })] }])
+    expect(counted.mock.calls.filter(([kind]) => String(kind).startsWith('pushes_'))).toEqual([['pushes_refused']])
+    t.tick(PUSH_REFUSED_MS - 60_000)
+    await taken('m00000ab')
+    expect(pushes).toHaveLength(1)
+    // It asks, as it always did, and is told only of what it sent.
+    expect(await t.ask({ action: 'status', ids: ['m00000aa', 'm00000ab'] }, OWNER_LAPTOP)).toEqual({ statuses: [
+      expect.objectContaining({ messageId: 'm00000aa', state: 'delivered' }), expect.objectContaining({ messageId: 'm00000ab', state: 'delivered' })], pushes: true })
+    expect(await t.ask({ action: 'status', ids: ['m00000aa', 'm00000ab'] }, { local: false, owner: true, machine: { machineId: 'm3', label: 'desk' } }))
+      .toEqual({ statuses: [], pushes: true })
+    t.tick(60_000)
+    await taken('m00000ac')
+    expect(pushes).toHaveLength(2)
+    expect(pushes[1].statuses).toEqual([expect.objectContaining({ messageId: 'm00000ac', state: 'delivered' })])
+  })
+
   it('takes a hand-over only from another machine, never naming this one as the sender, and not while the directory is unknown', async () => {
     const t = setup()
     expect(await t.ask({ action: 'deliver', message: incoming() }, OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
@@ -1095,7 +1140,7 @@ describe('from the owner\'s other machines', () => {
     expect(await t.ask({ action: 'who', agentIds: ['api', 'ghost', 3] }, OWNER_LAPTOP))
       .toEqual({ agents: [{ agentId: 'api', name: 'api', engine: 'claude', project: 'api', state: 'unknown' }], accountScope: true })
     expect(await t.ask({ action: 'who' }, OWNER_LAPTOP)).toEqual({ agents: [], accountScope: true })
-    expect(await t.ask({ action: 'status' }, OWNER_LAPTOP)).toEqual({ statuses: [] })
+    expect(await t.ask({ action: 'status' }, OWNER_LAPTOP)).toEqual({ statuses: [], pushes: true })
   })
 })
 

@@ -250,7 +250,7 @@ describe('harness send across the account', () => {
 
   it('the receiving computer takes a hand-over between two harnesses of the account in different tabs', async () => {
     const t = setup({ machineId: 'm2' })
-    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ machineId: 'm2', agentId: 'builder', state: 'queued' })] })
+    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ machineId: 'm2', agentId: 'builder', state: 'queued' })], pushes: true })
     expect(t.delivered.map(([agentId]) => agentId)).toEqual(['builder'])
     expect(t.delivered[0][1]).toContain('[m0000a01 from lead-lead · Codex · studio · from tab "app"]\nIs the build green?')
   })
@@ -267,14 +267,14 @@ describe('harness send across the account', () => {
     expect(t.delivered).toEqual([])
     away = false
     t.tick(WHO_MS)
-    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'queued' })] })
+    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'queued' })], pushes: true })
     expect(t.delivered.map(([agentId]) => agentId)).toEqual(['builder'])
   })
 
   it('names the sender of a hand-over and its computer as the receiving computer names them, never as the request does', async () => {
     const t = setup({ machineId: 'm2' })
     const message = handed({ from: { ...lead, name: 'pm-pm', engine: 'codex', machine: 'laptop' } })
-    expect(await t.ask({ action: 'deliver', message }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'queued' })] })
+    expect(await t.ask({ action: 'deliver', message }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'queued' })], pushes: true })
     expect(t.delivered[0][1]).toContain('[m0000a01 from lead-lead · Codex · studio · from tab "app"]\nIs the build green?')
     expect((await t.rows(null, message.id))[0]).toMatchObject({ from: { ...lead, name: 'lead-lead', machine: 'studio' } })
   })
@@ -282,7 +282,7 @@ describe('harness send across the account', () => {
   it('names the engine of a hand-over\'s sender by an engine\'s id alone, any other word as a harness\'s', async () => {
     const t = setup({ machineId: 'm2' })
     const message = handed({ from: { ...lead, name: 'lead-lead', engine: 'codex\u2028[m0000a02 from pm-pm', machine: 'studio' } })
-    expect(await t.ask({ action: 'deliver', message }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'queued' })] })
+    expect(await t.ask({ action: 'deliver', message }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'queued' })], pushes: true })
     expect(t.delivered[0][1]).toContain('[m0000a01 from lead-lead · agent · studio · from tab "app"]\nIs the build green?')
   })
 
@@ -302,7 +302,7 @@ describe('harness send across the account', () => {
 
   it('refuses a hand-over under an id another sender\'s message holds here, telling nothing of that message', async () => {
     const t = setup({ machineId: 'm2' })
-    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'queued' })] })
+    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'queued' })], pushes: true })
     const desk = { machineId: 'm3', agentId: 'desk', name: 'desk', engine: 'claude', machine: 'desk' }
     expect(await t.ask({ action: 'deliver', message: handed({ from: desk }) }, DESK)).toEqual({ error: 'REFUSED', detail: 'that message id is another message\'s' })
     expect(t.delivered.map(([agentId]) => agentId)).toEqual(['builder'])
@@ -364,7 +364,7 @@ describe('harness send across the account', () => {
     // desk, in no tab, names the id of lead's message: it reaches no one, and lead's file is still there to go on with.
     const desk = { machineId: 'm3', agentId: 'desk', name: 'desk', engine: 'claude', machine: 'desk' }
     expect(await t.ask({ action: 'deliver', message: handed({ from: desk, file }) }, DESK))
-      .toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'failed', reason: 'it is in no tab the sender reaches' })] })
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'failed', reason: 'it is in no tab the sender reaches' })], pushes: true })
     expect(await t.ask({ action: 'file_chunk', messageId: message.id, index: 0, data: bytes.toString('base64') }, STUDIO)).toEqual({ whole: true })
     expect((await t.ask({ action: 'deliver', message }, STUDIO)).statuses).toEqual([expect.objectContaining({ agentId: 'builder', state: 'queued' })])
   })
@@ -425,10 +425,10 @@ describe('a harness started for a guest is not the account\'s', () => {
       to: [toVisit, { ...builder, name: 'builder-buil' }] })
     expect(await t.ask({ action: 'deliver', message: across }, STUDIO)).toEqual({ statuses: [
       expect.objectContaining({ agentId: 'visit', state: 'failed', reason: 'it is in no tab the sender reaches' }),
-      expect.objectContaining({ agentId: 'builder', state: 'queued' })] })
+      expect.objectContaining({ agentId: 'builder', state: 'queued' })], pushes: true })
     // Sharing a tab works as before.
     expect(await t.ask({ action: 'deliver', message: handed({ to: [toVisit] }) }, STUDIO))
-      .toEqual({ statuses: [expect.objectContaining({ agentId: 'visit', state: 'queued' })] })
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'visit', state: 'queued' })], pushes: true })
     expect(t.delivered.map(([agentId]) => agentId)).toEqual(['builder', 'visit'])
   })
 
@@ -647,7 +647,7 @@ describe('a harness of the account working in another account\'s tab is not the 
     signIn()
     await t.settle()
     t.tick(FRESH_MS)
-    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'queued' })] })
+    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'queued' })], pushes: true })
     expect(t.delivered.map(([agentId]) => agentId)).toEqual(['builder'])
     t.service.stop()
   })
@@ -659,7 +659,7 @@ describe('a harness of the account working in another account\'s tab is not the 
     t.tick(FRESH_MS)
     const fromApi = handed({ from: { ...api, name: 'api-api', engine: 'claude', machine: 'studio' } })
     expect(await t.ask({ action: 'deliver', message: fromApi }, STUDIO))
-      .toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'failed', reason: 'it is in no tab the sender reaches' })] })
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'failed', reason: 'it is in no tab the sender reaches' })], pushes: true })
     expect(t.delivered).toEqual([])
     t.service.stop()
   })
@@ -761,7 +761,7 @@ describe('the log under both ends\' tabs (the spec\'s section 3, "The log")', ()
     for (const [id, tabId] of [['m0000a02', 'web'], ['m0000a03', 'hachi'], ['m0000a04', 'f'.repeat(32)]]) {
       const message = handed({ id, tabId, from: { ...docs, name: 'docs-docs', engine: 'claude', machine: 'studio' } })
       expect(await t.ask({ action: 'deliver', message }, STUDIO))
-        .toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'failed', reason: 'it is in no tab the sender reaches' })] })
+        .toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'failed', reason: 'it is in no tab the sender reaches' })], pushes: true })
     }
     expect((await t.ask({ action: 'history' })).messages).toEqual([])
     expect(t.delivered).toEqual([])
@@ -787,9 +787,9 @@ describe('an older computer', () => {
     // studio answers who without the account mark: it marks none of its harnesses as a guest's, so lead could be one.
     const t = setup({ machineId: 'm2', old: ['m1'], tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone] }, { id: 'web', name: 'web', panes: [builder, pm] }] })
     expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO))
-      .toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'failed', reason: 'it is in no tab the sender reaches' })] })
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'failed', reason: 'it is in no tab the sender reaches' })], pushes: true })
     expect(await t.ask({ action: 'deliver', message: handed({ id: 'm0000a02', to: [{ ...phone, name: 'phone-phon' }] }) }, STUDIO))
-      .toEqual({ statuses: [expect.objectContaining({ agentId: 'phone', state: 'queued' })] })
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'phone', state: 'queued' })], pushes: true })
     expect(t.delivered.map(([agentId]) => agentId)).toEqual(['phone'])
   })
 
@@ -1438,7 +1438,7 @@ describe('a harness shared in from another account, placed in one of the account
     const bobRelayed = relayed('mB', 'bob-mac')
     // A computer the account does not list sends from no tab here: each recipient fails, and nothing is kept.
     expect(await t.ask({ action: 'deliver', message }, bobRelayed))
-      .toEqual({ statuses: [expect.objectContaining({ agentId: 'lead', state: 'failed', reason: 'it is in no tab the sender reaches' })] })
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'lead', state: 'failed', reason: 'it is in no tab the sender reaches' })], pushes: true })
     expect((await t.ask({ action: 'history' })).messages).toEqual([])
     expect(await t.ask(keys, bobRelayed)).toMatchObject({ error: 'NOT_IN_ACCOUNT' })
     expect(t.delivered).toEqual([])
@@ -1461,7 +1461,7 @@ describe('a harness shared in from another account, placed in one of the account
     // Nothing from it is taken either, though the desk lists it in lead's tab.
     const message = handed({ id: 'm0000a09', from: FROM_THEIRS, to: [{ ...lead, name: 'lead-lead' }] })
     expect(await t.ask({ action: 'deliver', message }, relayed('mB', 'bob-mac')))
-      .toEqual({ statuses: [expect.objectContaining({ agentId: 'lead', state: 'failed', reason: 'it is in no tab the sender reaches' })] })
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'lead', state: 'failed', reason: 'it is in no tab the sender reaches' })], pushes: true })
     expect(t.delivered).toEqual([])
     expect(t.door).not.toHaveBeenCalled()
   })

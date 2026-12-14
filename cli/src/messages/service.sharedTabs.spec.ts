@@ -2,10 +2,11 @@ import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BackendNotice, TabFrame } from '../core/api.js'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import type { BackendNotice, TabFrame, TurnDelivery } from '../core/api.js'
 import { TabSessions } from '../gateway/tabKey.js'
 import { b64d, b64e, fingerprint, newIdentity, verify } from '../lib/e2ee/core.js'
+import { HourlyCounts } from '../lib/hourlyCounts.js'
 import { SHARED_TAB_FRAME_MAX } from '../lib/e2ee/tabSession.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
@@ -16,6 +17,7 @@ import { keyChangeBytes, parseRoster, type SignedRoster } from './roster.js'
 import { RosterStore } from './rosterStore.js'
 import { RefusedError, type Rpc } from './rpc.js'
 import { resign, shareIdOf } from './sharedTabsFixtures.js'
+import { PUSH_BATCH_MS } from './statusPush.js'
 import type { TaskReader, TaskResult } from './tasks.js'
 import { ACTIVITY_IDLE_KEEP_MS, ACTIVITY_LEASE_MS, ACTIVITY_REFUSED_MS } from './tabActivity.js'
 import { VERSION } from '../version.js'
@@ -120,9 +122,12 @@ function setup(over: { me?: { accountId: string; email: string } | null; stateDi
   const agents = [{ agentId: 'lead', sessionId: 's-lead', engine: 'claude', cwd: '/work/app', tmuxPane: '%1', runtimes: [{ backend: 'tmux', paneId: '%1' }], active: true, title: over.title ?? 'lead' },
     ...(over.more ?? []).map((agentId, i) => ({ agentId, sessionId: `s-${agentId}`, engine: 'claude', cwd: `/work/${agentId}`, tmuxPane: `%${i + 2}`, runtimes: [{ backend: 'tmux', paneId: `%${i + 2}` }], active: true, title: agentId }))] as unknown as RegisteredSession[]
   const delivered: Array<[string, string]> = []
+  /** Each typed attempt's id, in the order of `delivered`, for the core's word on it (`deliveryEvent`). */
+  const deliveryIds: string[] = []
+  const heard = new Set<(event: TurnDelivery) => void>()
   const core = fakeCore({
     dataDir: root,
-    turns: { deliver: (agentId, text) => { delivered.push([agentId, text]) } },
+    turns: { deliver: (agentId, text, id) => { delivered.push([agentId, text]); deliveryIds.push(id) }, onDelivery: (l) => { heard.add(l); return () => heard.delete(l) } },
     daemon: { machineId: () => 'm1', port: 18473 },
     agents: { live: () => agents, activity: vi.fn(async (ids: string[]) => Object.fromEntries(Object.entries(over.activity?.() ?? {}).filter(([id]) => ids.includes(id)))),
       summaries: vi.fn(async (ids: string[]) => Object.fromEntries(Object.entries(over.summaries?.() ?? {}).filter(([id]) => ids.includes(id)))), displayName: (s) => (s as unknown as { title: string }).title, terminalAvailable: () => true },
@@ -136,7 +141,8 @@ function setup(over: { me?: { accountId: string; email: string } | null; stateDi
     tasks: over.tasks ?? (async () => { throw new MessageError('GH_MISSING', 'No gh runs in a test that does not say how.') }), ...(over.now ? { now: over.now } : {}), ...(over.observers ? { observers: over.observers } : {}) })
   const ask = (payload: Record<string, unknown>, asker = OWNER_LOCAL) => Promise.resolve(service.requests.agent_messages(payload, asker))
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
-  return { service, ask, relay, sentAt, receivedDir, backend, calls, shares, listeners, notices, rpcCalls, identity, phone, settle, delivered, windows: core.clients.windows, activity: core.agents.activity as ReturnType<typeof vi.fn>, summaries: core.agents.summaries as ReturnType<typeof vi.fn> }
+  return { service, ask, relay, sentAt, receivedDir, backend, calls, shares, listeners, notices, rpcCalls, identity, phone, settle, delivered, deliveryIds,
+    deliveryEvent: (event: TurnDelivery) => { for (const l of heard) l(event) }, windows: core.clients.windows, activity: core.agents.activity as ReturnType<typeof vi.fn>, summaries: core.agents.summaries as ReturnType<typeof vi.fn> }
 }
 
 describe('Agent Messages\' shared tabs', () => {
@@ -1337,10 +1343,10 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     const bob = await bobConnects(t)
     // Bob's harness names itself as this computer's lead: headed `bob/api-b0b0`, as `harness send` lists it here.
     const answer = await bob.ask(fromBob('m00000b1', { accountId: 'u-carol', account: 'Carol', name: 'lead-m1' }))
-    expect(answer).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b1', machineId: 'm1', agentId: 'lead' })] })
+    expect(answer).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b1', machineId: 'm1', agentId: 'lead' })], pushes: true })
     expect(t.delivered).toEqual([['lead', expect.stringContaining('[m00000b1 from bob/api-b0b0 · Bob\'s account · Claude Code · mb]\nhello')]])
     // Handed over again after a lost reply: the same delivery, not a second, and not counted twice toward a limit.
-    expect(await bob.ask(fromBob('m00000b1'))).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b1' })] })
+    expect(await bob.ask(fromBob('m00000b1'))).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b1' })], pushes: true })
     expect(t.delivered).toHaveLength(1)
     // An id this computer already holds for another sender's message is not Bob's to ask about.
     await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ours' })
@@ -1355,7 +1361,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     await t.settle()
     const bob = await bobConnects(t)
     expect(await bob.ask(fromBob('m00000b3', {}, [{ machineId: 'm1', agentId: 'lead', name: 'phone-phon' }])))
-      .toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b3', agentId: 'lead' })] })
+      .toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b3', agentId: 'lead' })], pushes: true })
     expect((await t.ask({ action: 'history' })).messages).toEqual([expect.objectContaining({ id: 'm00000b3', to: [{ machineId: 'm1', agentId: 'lead', name: 'lead-lead' }] })])
     t.service.stop()
   })
@@ -1368,7 +1374,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     t.service.start()
     await t.settle()
     const bob = await bobConnects(t)
-    expect(await bob.ask(fromBob('m00000b9'))).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b9', agentId: 'lead', state: 'queued' })] })
+    expect(await bob.ask(fromBob('m00000b9'))).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b9', agentId: 'lead', state: 'queued' })], pushes: true })
     const saved = JSON.parse(readFileSync(join(t.stateDir, 'state.json'), 'utf8')) as { history: Array<{ message: { id: string } }> }
     expect(parseMessage(saved.history.find((e) => e.message.id === 'm00000b9')?.message)?.from.name).toBe(`bob/${'a'.repeat(200 - 1 - 8 - 4)}-b0b0`)
     t.service.stop()
@@ -1382,7 +1388,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     await bob.ask(fromBob('m00000b2'))
     await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ours' })
     const ours = (await historyOf(t)).find((m) => m.tabId === 'app')!.id
-    expect(await bob.ask({ action: 'status', ids: ['m00000b2', ours, 7] })).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b2', agentId: 'lead' })] })
+    expect(await bob.ask({ action: 'status', ids: ['m00000b2', ours, 7] })).toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000b2', agentId: 'lead' })], pushes: true })
     expect(await bob.ask({ action: 'who', agentIds: ['lead', 'private', 'gone'] })).toEqual({ agents: [{ agentId: 'lead', name: 'lead', engine: 'claude', project: 'app' }] })
     expect(await bob.ask({ action: 'send', pane: '%1' })).toEqual({ error: 'UNKNOWN_ACTION', detail: expect.any(String) })
     t.service.stop()
@@ -1398,9 +1404,9 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     const bob = await bobConnects(t)
     // A message to it fails NOT_IN_TAB, final, and nothing of it is kept or typed; one to the lead is taken.
     expect(await bob.ask(fromBob('m00000s1', {}, [{ machineId: 'm1', agentId: 'side', name: 'side' }])))
-      .toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000s1', agentId: 'side', state: 'failed', code: 'NOT_IN_TAB' })] })
+      .toEqual({ statuses: [expect.objectContaining({ messageId: 'm00000s1', agentId: 'side', state: 'failed', code: 'NOT_IN_TAB' })], pushes: true })
     expect(await historyOf(t)).toEqual([])
-    expect(await bob.ask(fromBob('m00000s2'))).toEqual({ statuses: [expect.objectContaining({ agentId: 'lead', state: 'queued' })] })
+    expect(await bob.ask(fromBob('m00000s2'))).toEqual({ statuses: [expect.objectContaining({ agentId: 'lead', state: 'queued' })], pushes: true })
     expect(t.delivered.map(([agentId]) => agentId)).toEqual(['lead'])
     // Bob's computer is told of the lead only, and of nothing of `side`.
     expect(await bob.ask({ action: 'who', agentIds: ['lead', 'side'] })).toEqual({ agents: [expect.objectContaining({ agentId: 'lead' })] })
@@ -1414,12 +1420,12 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     expect(String((await t.ask({ action: 'send', pane: '%2' })).roster)).toContain('shared with other people')
     expect(await bob.ask({ action: 'who', agentIds: ['side'] })).toEqual({ agents: [expect.objectContaining({ agentId: 'side' })] })
     expect(await bob.ask(fromBob('m00000s3', {}, [{ machineId: 'm1', agentId: 'side', name: 'side' }])))
-      .toEqual({ statuses: [expect.objectContaining({ agentId: 'side', state: 'queued' })] })
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'side', state: 'queued' })], pushes: true })
     // Taken out again here: out at once, whatever Carol's roster says until her computer applies it.
     expect(await t.ask({ action: 'share_remove', sharedTabId: THEIRS, machineId: 'm1', agentId: 'side' })).toEqual({ ok: true })
     expect(await bob.ask({ action: 'who', agentIds: ['side'] })).toEqual({ agents: [] })
     expect(await bob.ask(fromBob('m00000s4', {}, [{ machineId: 'm1', agentId: 'side', name: 'side' }])))
-      .toEqual({ statuses: [expect.objectContaining({ agentId: 'side', state: 'failed', code: 'NOT_IN_TAB' })] })
+      .toEqual({ statuses: [expect.objectContaining({ agentId: 'side', state: 'failed', code: 'NOT_IN_TAB' })], pushes: true })
     expect(await t.ask({ action: 'send', pane: '%2' })).not.toHaveProperty('roster', expect.stringContaining('shared with other people'))
     t.service.stop()
   })
@@ -1601,6 +1607,53 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       // This machine's own harness, and a message this machine does not hold: neither is Bob's to say.
       { messageId: id, agentId: 'lead', state: 'delivered' }, { messageId: 'm0000zzz', agentId: 'b0b00001', state: 'delivered' }] })).toEqual({ ok: true })
     expect(await statusesOf(t)).toEqual([{ messageId: id, machineId: 'mb', agentId: 'b0b00001', state: 'failed', reason: 'it left[2J the tab', at: expect.any(Number) }])
+    t.service.stop()
+  })
+
+  /** Bob hands over m00000b2 for this machine's lead, and the core says lead took it, with setTimeout faked from then on:
+   *  its push waits PUSH_BATCH_MS. The pushes this computer then sent Bob, and lead's status as this machine's history
+   *  shows it. */
+  async function takenFromBob() {
+    const counted = vi.spyOn(HourlyCounts.prototype, 'count')
+    onTestFinished(() => counted.mockRestore())
+    const t = memberOfTheirs()
+    t.service.start()
+    await t.settle()
+    const bob = await bobConnects(t)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    await bob.ask(fromBob('m00000b2'))
+    expect(t.delivered.map(([agentId]) => agentId)).toEqual(['lead'])
+    t.deliveryEvent({ deliveryId: t.deliveryIds[0], sessionId: 's-lead', state: 'started' })
+    const lead = async () => (await historyOf(t)).find((m) => m.id === 'm00000b2')!.statuses.find((s) => s.agentId === 'lead')
+    expect(await lead()).toMatchObject({ state: 'delivered', via: 'prompt' })
+    const pushes = () => bob.frames.filter((f) => f.kind === 'agent_messages' && f.action === 'status_changed')
+    const sentCounts = () => counted.mock.calls.filter(([kind]) => kind === 'pushes_sent' || kind === 'pushes_refused')
+    return { t, bob, lead, pushes, sentCounts }
+  }
+
+  it('pushes Bob the status of his message to this machine\'s harness, through the tab', async () => {
+    const { t, bob, lead, sentCounts } = await takenFromBob()
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    const pushed = await bob.answer('status_changed', () => ({ ok: true }))
+    expect(pushed.statuses).toEqual([await lead()])
+    await vi.waitFor(() => expect(sentCounts()).toEqual([['pushes_sent']]))
+    t.service.stop()
+  })
+
+  it('a push Bob never answers fails once, nothing thrown, and his next ask brings it', async () => {
+    // The plan's Review Focus 4: his computer dropped off mid-push.
+    const { t, bob, lead, pushes, sentCounts } = await takenFromBob()
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    await vi.waitFor(async () => { await bob.opened(); expect(pushes()).toHaveLength(1) })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(sentCounts()).toEqual([])
+    // Not tried again: the sender's asks bring it.
+    await vi.advanceTimersByTimeAsync(60_000)
+    await bob.opened()
+    expect(pushes()).toHaveLength(1)
+    expect(await bob.ask({ action: 'status', ids: ['m00000b2'] })).toEqual({ statuses: [await lead()], pushes: true })
+    expect(sentCounts()).toEqual([])
     t.service.stop()
   })
 
@@ -2555,7 +2608,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       const path = join(t.receivedDir, message.id, 'build.zip')
       expect(readFileSync(path).equals(bytes)).toBe(true)
       // Bob's harness may send 30 messages in 10 minutes here: his file's chunks were none of them.
-      expect(await bob.ask({ action: 'deliver', message })).toEqual({ statuses: [expect.objectContaining({ messageId: message.id, agentId: 'lead', state: 'queued' })] })
+      expect(await bob.ask({ action: 'deliver', message })).toEqual({ statuses: [expect.objectContaining({ messageId: message.id, agentId: 'lead', state: 'queued' })], pushes: true })
       expect(t.delivered).toEqual([['lead', expect.stringContaining(`[${message.id} from bob/api-b0b0 · Bob's account · Claude Code · mb]\nhello\nFile: ${path} (2.0 MB)`)]])
       expect(t.delivered[0][1].endsWith(`\nFile: ${path} (2.0 MB)`)).toBe(true)
       expect(logged.filter((line) => line.startsWith('[agent-files] received')))
@@ -2580,11 +2633,11 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       expect(await bobAsk(t, bob, deliver({ ...message, file: { ...message.file, name: 'other.zip' } }))).toMatchObject({ error: 'FILE_INCOMPLETE' })
       expect(t.delivered).toEqual([])
       expect(await historyOf(t)).toEqual([])
-      expect(await bobAsk(t, bob, deliver(message))).toEqual({ statuses: [expect.objectContaining({ messageId: message.id, agentId: 'lead', state: 'queued' })] })
+      expect(await bobAsk(t, bob, deliver(message))).toEqual({ statuses: [expect.objectContaining({ messageId: message.id, agentId: 'lead', state: 'queued' })], pushes: true })
       const path = join(t.receivedDir, message.id, 'build.zip')
       expect(t.delivered).toEqual([['lead', expect.stringContaining(`\nhello\nFile: ${path} (10 B)`)]])
       // Handed over again after a lost reply: the same delivery, not a second.
-      expect(await bobAsk(t, bob, deliver(message))).toEqual({ statuses: [expect.objectContaining({ messageId: message.id, state: 'queued' })] })
+      expect(await bobAsk(t, bob, deliver(message))).toEqual({ statuses: [expect.objectContaining({ messageId: message.id, state: 'queued' })], pushes: true })
       expect(t.delivered).toHaveLength(1)
       t.service.stop()
     })
@@ -2691,7 +2744,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       await vi.advanceTimersByTimeAsync(10 * 60_000 + 1_000)
       expect(await bobAsk(t, bob, { action: 'file_begin', message })).toEqual({ have: -1 })
       expect(await bobAsk(t, bob, { action: 'file_chunk', messageId: message.id, index: 0, data: bytes.toString('base64') })).toEqual({ whole: true })
-      expect(await bob.ask({ action: 'deliver', message })).toEqual({ statuses: [expect.objectContaining({ messageId: message.id, agentId: 'lead', state: 'queued' })] })
+      expect(await bob.ask({ action: 'deliver', message })).toEqual({ statuses: [expect.objectContaining({ messageId: message.id, agentId: 'lead', state: 'queued' })], pushes: true })
       expect(t.delivered).toEqual([['lead', expect.stringContaining(`\nFile: ${join(t.receivedDir, message.id, 'build.zip')} (10 B)`)]])
       expect(readdirSync(t.receivedDir)).toHaveLength(25)
       t.service.stop()
