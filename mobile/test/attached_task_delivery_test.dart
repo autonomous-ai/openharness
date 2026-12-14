@@ -336,8 +336,9 @@ void main() {
 
   // A real session on a machine that answers a polite open as a watcher (`noTakeover`): the take
   // is the open the daemon gets, not a fake's word for it.
-  group('Start with files on a terminal a desktop holds', () {
+  group('Start with files on a terminal another app holds', () {
     const desktop = {'kind': 'desktop', 'name': 'Studio'};
+    const guest = {'kind': 'guest', 'name': 'Dana'};
 
     List<Map<String, dynamic>> opens(ViewerRig rig) => rig.conn('m').opens;
 
@@ -438,6 +439,40 @@ void main() {
       expect(session.status, TerminalSessionStatus.opening);
       expect(rig.app.focusedPane?.agentId, 'b');
       expect(rig.app.machineStates['m']?.activeAgentId, 'b');
+    });
+
+    // A guest of a write-shared harness is taken from only by Take control (#5035): the files
+    // wait, and the timeout tells the person.
+    test('a guest keeps the terminal', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      final opening = rig.app.selectAgent(
+        'm',
+        'a',
+        intent: AttachIntent.automatic,
+      );
+      await settle();
+      final session = rig.app.paneOfAgent('m', 'a')!.session!;
+      session.reportViewport(80, 24);
+      await opening;
+      await push(rig, 'm', 'terminal_ready', {
+        'requestId': opens(rig).last['requestId'],
+        'agentId': 'a',
+        'protocolVersion': TerminalSession.protocolVersion,
+        'streamId': newStreamId(),
+        'readOnly': true,
+        'heldBy': guest,
+      });
+      expect(session.heldByGuest, isTrue);
+      final before = opens(rig).length;
+
+      startWithFiles(rig);
+      await settle();
+
+      expect(opens(rig), hasLength(before));
+      expect(session.heldByGuest, isTrue);
     });
   });
 
