@@ -321,8 +321,8 @@ class _BrowserPanelState extends State<BrowserPanel> {
   String? _copied;
   Timer? _copiedEnds;
 
-  /// The screen area's size, in logical pixels, rounded; the last one Chrome's window was asked to take; and the wait
-  /// for the size to hold still.
+  /// The screen area's size, in logical pixels, rounded; the last area Chrome's window was fitted to; and the wait for
+  /// the size to hold still.
   (int, int)? _screen, _asked;
   Timer? _settle;
 
