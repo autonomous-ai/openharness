@@ -1565,6 +1565,135 @@ void main() {
     }
   });
 
+  // A person's open of a pane whose holder is unknown asks first, and takes
+  // only once the answer names a holder who is not a guest (#5348, the phone's
+  // #5329).
+  group('an arrival', () {
+    const desktop = {'kind': 'desktop', 'name': 'Mac mini'};
+
+    List<Map<String, dynamic>> opens() => [
+      for (final frame in sent)
+        if (frame.type == 'terminal_open') frame.payload,
+    ];
+
+    Future<void> arrive() async {
+      session.armArrival();
+      await session.open(initialCols: 100, initialRows: 30);
+      expect(opens().single['takeover'], isFalse);
+    }
+
+    test('takes once a desktop is named, and says so', () async {
+      final log = _RecordingLog();
+      final previous = appLog;
+      appLog = log;
+      addTearDown(() => appLog = previous);
+      await arrive();
+
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+
+      expect(opens(), hasLength(2));
+      expect(opens().last['takeover'], isTrue);
+      expect(session.status, TerminalSessionStatus.opening);
+      expect(session.watching, isFalse);
+      expect(
+        log.lines,
+        contains(
+          'terminal arrival takes machine=machine-1 agent=agent-1 '
+          'holder=desktop',
+        ),
+      );
+      expect(log.lines.join('\n'), isNot(contains('Mac mini')));
+    });
+
+    test('leaves a guest the terminal', () async {
+      await arrive();
+
+      await readyAs({
+        'readOnly': true,
+        'heldBy': {'kind': 'guest', 'name': 'Dana'},
+      });
+
+      expect(opens(), hasLength(1));
+      expect(session.watching, isTrue);
+      expect(session.heldByGuest, isTrue);
+      expect(session.takeover, isFalse);
+    });
+
+    test('is spent on a read-write answer', () async {
+      await arrive();
+      await readyAs({});
+
+      session.transportLost();
+      await session.reopen();
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+
+      expect(opens(), hasLength(2));
+      expect(opens().map((open) => open['takeover']), everyElement(isFalse));
+    });
+
+    test('a take that loses the race watches, once', () async {
+      await arrive();
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+      expect(opens().last['takeover'], isTrue);
+
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+
+      expect(opens(), hasLength(2));
+      expect(session.watching, isTrue);
+      expect(session.heldBy?.name, 'Mac mini');
+    });
+
+    test('an automatic write of the claim drops it', () async {
+      session.armArrival();
+      session.takeover = false;
+      await session.open(initialCols: 100, initialRows: 30);
+      expect(opens().single['takeover'], isFalse);
+
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+
+      expect(opens(), hasLength(1));
+      expect(session.watching, isTrue);
+    });
+
+    test('a polite refusal spends it', () async {
+      await arrive();
+      await session.handleFrame('terminal_error', {
+        'requestId': opens().single['requestId'],
+        'code': 'CONTROL_LEASE_HELD',
+      });
+      expect(session.status, TerminalSessionStatus.takenOver);
+
+      await session.reopen();
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+
+      expect(opens(), hasLength(2));
+      expect(opens().map((open) => open['takeover']), everyElement(isFalse));
+    });
+
+    test('a recovery reopen drops it', () async {
+      await arrive();
+      await session.handleFrame('terminal_error', {
+        'requestId': opens().single['requestId'],
+        'code': 'TERMINAL_STREAM_NOT_FOUND',
+      });
+      expect(opens(), hasLength(2));
+
+      await readyAs({'readOnly': true, 'heldBy': desktop});
+
+      expect(opens(), hasLength(2));
+      expect(opens().map((open) => open['takeover']), everyElement(isFalse));
+    });
+
+    test('a read-only answer naming nobody takes', () async {
+      await arrive();
+
+      await readyAs({'readOnly': true});
+
+      expect(opens(), hasLength(2));
+      expect(opens().last['takeover'], isTrue);
+    });
+  });
+
   test(
     'terminal_link_mode updates linkMode, ignoring a stale stream id',
     () async {
