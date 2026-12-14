@@ -1,6 +1,6 @@
 /** How long Hermes's native store pool takes to read, and how much memory one read takes (#5291). The pool's ceiling
  * is set by memory: a key the seek compares is loaded whole (case d). Its time is set by the walk budget: the repair
- * scan reads at most 48 MiB of session rows, whatever the file's size (case e). Each lookup goes through the core's
+ * scan reads at most 32 MiB of session rows, whatever the file's size (case e). Each lookup goes through the core's
  * own callers, on a read thread as in the core, against synthetic stores in a temporary folder: never a real Hermes
  * home, never the daemon.
  * Adapted from #5216's `large-hermes-identity-bench.ts` (Tonbaumeister).
@@ -19,10 +19,10 @@
  * Cases, each filled to the size given less 1 MiB:
  *   a  one session row beside a history table of large blobs: the pages the repair scan never walks.
  *   b  8,193 session rows, each selected column behind a large value: the repair scan's worst walk, held at its row
- *      limit after reading every row. Where its rows pass 48 MiB, the pool refuses the scan before the walk.
+ *      limit after reading every row. Where its rows pass 32 MiB, the pool refuses the scan before the walk.
  *   c  the default home and five profiles in the (b) shape, 8,190 rows in all: the walk spread over six stores.
  *   d  the hook's source lookup, where the seek compares (and so loads) one key of nearly the whole store.
- *   e  (b) with the walk at the budget: 8,193 session rows of 48 MiB less one byte in all, the rest a history table
+ *   e  (b) with the walk at the budget: 8,193 session rows of 32 MiB less one byte in all, the rest a history table
  *      as in (a).
  */
 import { spawnSync } from 'node:child_process'
@@ -46,9 +46,9 @@ const MAX_KEY = 999_000_000
 // The repair scan's row limit (sessionRepair.ts, 8,192) and one more: the pool refuses the scan at that row.
 const SCAN_ROWS = 8193
 // storePool.ts `MAX_SCAN_BYTES`: the repair scan's walk budget, the session rows' summed bytes.
-const WALK_BYTES = 48 * MIB
+const WALK_BYTES = 32 * MIB
 // Case (e)'s pads: its rows' selected bytes, `started_at` aside (REAL, which the pool does not count), sum to one byte
-// under the budget. 48 MiB does not divide by 8,193 rows, so WALK_WIDER rows take one byte more.
+// under the budget. 32 MiB does not divide by 8,193 rows, so WALK_WIDER rows take one byte more.
 const WALK_ROW = Math.floor((WALK_BYTES - 1) / SCAN_ROWS)
 const WALK_PAD = WALK_ROW - (LOOKED_UP.length + 'cli'.length + ELSEWHERE.length)
 const WALK_WIDER = WALK_BYTES - 1 - WALK_ROW * SCAN_ROWS

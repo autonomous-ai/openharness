@@ -26,11 +26,12 @@ const MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 /**
  * Stored bytes of the rows one lookup's scans may walk, summed across the pool's stores, since one lookup reads them
  * one after another. Hermes's schema 17 stores system_prompt before started_at and cwd, so the repair scan walks
- * every prompt. On the Windows Dell a walk of 64 MiB took 340 to 390 ms (about 5.5 to 6 ms per MiB), plus about
- * 150 ms fixed per lookup: the worst lookup took 491 to 548 ms, past the 500 ms rule, so 48 MiB keeps it under
- * (#5291). Point reads walk only what their key finds, and have none.
+ * every prompt. On the Windows Dell the worst lookup at 48 MiB took 394 to 561 ms quiet and 588 to 620 ms under
+ * background load (Windows Search indexing, a running daemon): load adds about 150 ms or more. 32 MiB (about 190 ms
+ * of walk plus about 150 ms fixed, near 340 ms quiet) keeps the worst under the 500 ms rule with room for that load;
+ * repair of a lost binding then holds from about 1,000 sessions with 30 KB prompts (#5291). Point reads walk only what their key finds, and have none.
  */
-const MAX_SCAN_BYTES = 48 * 1024 * 1024
+const MAX_SCAN_BYTES = 32 * 1024 * 1024
 const MAX_POOL_ROWS = 8192
 
 // Bigint stats: NTFS gives file ids above 2^53, which a Number stat rounds, so two stores read as one (#5007).
