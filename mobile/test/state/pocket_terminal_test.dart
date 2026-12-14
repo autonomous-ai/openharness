@@ -383,6 +383,35 @@ void main() {
     return session;
   }
 
+  /// A pick on a dead terminal: an arrival, its polite open out.
+  Future<TerminalSession> pickedWhileOut() async {
+    final session = await opened();
+    session.transportLost();
+    conn.frames.clear();
+    await app.selectAgent('m', 'a');
+    await pumpEventQueue();
+    expect(conn.opens, 1, reason: 'the claim rides the open still out');
+    return session;
+  }
+
+  // An automatic select sends no open of its own, so it leaves the claim on the person's open out:
+  // the recovery after a dropped socket selects the agent the person just picked.
+  test('an automatic select keeps the arrival on a pick whose open is '
+      'out', () async {
+    final session = await pickedWhileOut();
+    await app.selectAgent('m', 'a', intent: AttachIntent.automatic);
+    await pumpEventQueue();
+
+    await answer(session, heldBy: {'kind': 'desktop', 'name': 'Studio'});
+    await pumpEventQueue();
+
+    expect(conn.opens, 2);
+    expect(lastOpen().containsKey('takeover'), isFalse);
+    await answer(session);
+    await goLive(session);
+    expect(session.acceptsInput, isTrue);
+  });
+
   // A take raised while a polite open is out rides no open: it is honoured when that open is
   // answered read-only, or the next automatic reopen spends it with nobody at the phone.
   group('a take while a polite open is out', () {
@@ -442,17 +471,6 @@ void main() {
   group('a claim whose open is never answered takes nothing from a '
       'desktop', () {
     final desktop = <String, dynamic>{'kind': 'desktop', 'name': 'Studio'};
-
-    /// A pick on a dead terminal: an arrival, its polite open out.
-    Future<TerminalSession> pickedWhileOut() async {
-      final session = await opened();
-      session.transportLost();
-      conn.frames.clear();
-      await app.selectAgent('m', 'a');
-      await pumpEventQueue();
-      expect(conn.opens, 1, reason: 'the claim rides the open still out');
-      return session;
-    }
 
     Future<void> socketDrops(TerminalSession session) async {
       session.transportLost();
