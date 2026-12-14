@@ -80,7 +80,7 @@ class _App extends AppNotifier {
   /// The outcome of each next window ask: true sets the size asked; with none left, the ask fails.
   final windowSets = <bool>[];
 
-  /// Holds every window ask until it completes.
+  /// Holds each window ask made while it is set, until it completes.
   Completer<void>? windowHeld;
   final streams = <({BrowserStream stream, List<(String, Map)> frames})>[];
   var availability = const BrowserAvailability(BrowserAvailability.needsSetup);
@@ -1440,20 +1440,51 @@ void main() {
     });
 
     testWidgets('a failure that arrives after a resize starts no retry for '
-        'the old size', (tester) async {
+        'the old size, and the new size is asked then', (tester) async {
       final held = app.windowHeld = Completer();
       await showOpen(tester);
       final old = app.windows.single;
       await show(tester, ready, size: const Size(640, 600));
       await tester.pump(BrowserPanel.windowSettle);
       await tester.pump();
-      final resized = app.windows.last;
-      expect(app.windows, [old, resized]);
+      expect(app.windows, [old]);
       held.complete();
       await tester.pump();
+      await tester.pump();
+      final resized = app.windows.last;
+      expect(resized, isNot(old));
+      expect(app.windows, [old, resized]);
       await tester.pump(BrowserPanel.windowRetries.first);
       await tester.pump();
       expect(app.windows, [old, resized, resized]);
+    });
+
+    testWidgets('one window ask at a time: a size that settles while one is '
+        'out is asked after its answer, and the view ends at that size', (
+      tester,
+    ) async {
+      final first = app.windowHeld = Completer();
+      app.windowSets.addAll([true, true]);
+      await showOpen(tester);
+      final old = app.windows.single;
+      final later = app.windowHeld = Completer();
+      await show(tester, ready, size: const Size(640, 600));
+      await tester.pump(BrowserPanel.windowSettle);
+      await tester.pump();
+      // A busy machine can answer a later ask first.
+      later.complete();
+      await tester.pump();
+      first.complete();
+      await tester.pump();
+      await tester.pump();
+      final resized = app.windows.last;
+      expect(resized, isNot(old));
+      expect(app.windows, [old, resized]);
+      expect(windowPosts().last, {
+        't': 'window',
+        'width': resized.$1,
+        'height': resized.$2,
+      });
     });
 
     testWidgets('a stream that ends while a retry waits asks nothing more, '
