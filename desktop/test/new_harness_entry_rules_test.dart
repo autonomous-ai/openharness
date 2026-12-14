@@ -61,7 +61,7 @@ class _Connection extends WsConn {
   final listFailures = <String, Object>{};
 
   /// Every folder fs_list_dir was asked about, in order.
-  final listed = <Object?>[];
+  final listedFolders = <Object?>[];
 
   @override
   Future<Map<String, dynamic>> request(
@@ -79,7 +79,7 @@ class _Connection extends WsConn {
     }
     if (type == 'dsh_list') return {'dsh': _products};
     if (type == 'fs_list_dir') {
-      listed.add(payload['path']);
+      listedFolders.add(payload['path']);
       if (listFailures[payload['path']] case final failure?) throw failure;
       return {'path': payload['path'] ?? '/home/$machineId', 'entries': []};
     }
@@ -450,7 +450,9 @@ void main() {
       expect(box(tester).error, gone);
       // Asked again on each open, not a draft's answer carried over.
       expect(
-        connections['studio']!.listed.where((p) => p == '/work/gone-tree'),
+        connections['studio']!.listedFolders.where(
+          (p) => p == '/work/gone-tree',
+        ),
         hasLength(open + 1),
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);

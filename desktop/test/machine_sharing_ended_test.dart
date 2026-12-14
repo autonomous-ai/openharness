@@ -39,7 +39,7 @@ class _Discovery extends LocalCliDiscovery {
 }
 
 class _Connection extends WsConn {
-  _Connection(String machineId, {this.onWake})
+  _Connection(String machineId, {this.onWake, this.parked = false})
     : super(
         wsBaseUrl: 'ws://fixture.invalid',
         autonomousEnv: 'test',
@@ -50,6 +50,10 @@ class _Connection extends WsConn {
         onStatus: (_) {},
       );
   final void Function(String machineId)? onWake;
+  // Whether it waits parked, as a relayed machine that was off does: only then does the list's word wake it.
+  final bool parked;
+  @override
+  bool get isParked => parked;
   @override
   void wake(String reason) => onWake?.call(machineId);
   @override
@@ -64,13 +68,14 @@ class _Connection extends WsConn {
 
 /// Signed in, with this computer's daemon and its machine connections faked.
 class _App extends AppNotifier {
-  _App(_Api api, {void Function(String machineId)? onWake})
+  _App(_Api api, {void Function(String machineId)? onWake, bool parked = false})
     : super(
         config: AppConfig.dev,
         authSession: AuthSession(),
         configStore: null,
         localCliDiscovery: _Discovery(),
-        connectionForTest: (id) => _Connection(id, onWake: onWake),
+        connectionForTest: (id) =>
+            _Connection(id, onWake: onWake, parked: parked),
       ) {
     this.api = api;
   }
@@ -239,19 +244,23 @@ void main() {
 
   // A relayed machine that was off waits parked (WsConn.isParked) until it is reported back: the
   // machine list's refresh saying it is online is that word.
-  test('a machine the list reports online wakes its parked connection', () async {
-    const studio = Machine(
-      machineId: 'studio',
-      authMode: MachineAuthMode.remote,
-      name: 'Studio',
-      status: 'online',
-    );
-    final api = _Api()..listed = const [studio];
-    final woken = <String>[];
-    app = _App(api, onWake: woken.add)..status = AppStatus.authenticated;
-    await app.refreshMachines();
-    expect(woken, contains('studio'));
-  });
+  test(
+    'a machine the list reports online wakes its parked connection',
+    () async {
+      const studio = Machine(
+        machineId: 'studio',
+        authMode: MachineAuthMode.remote,
+        name: 'Studio',
+        status: 'online',
+      );
+      final api = _Api()..listed = const [studio];
+      final woken = <String>[];
+      app = _App(api, onWake: woken.add, parked: true)
+        ..status = AppStatus.authenticated;
+      await app.refreshMachines();
+      expect(woken, contains('studio'));
+    },
+  );
 
   // The list's word alone, for a row that already reads online: no node-status change runs, so only the list's own
   // wake can reach the parked connection (review of #2027).
@@ -264,7 +273,8 @@ void main() {
     );
     final api = _Api()..listed = const [studio];
     final woken = <String>[];
-    app = _App(api, onWake: woken.add)..status = AppStatus.authenticated;
+    app = _App(api, onWake: woken.add, parked: true)
+      ..status = AppStatus.authenticated;
     app.machines = [studio];
     app.machineStates['studio'] = MachineState(studio)..nodeOnline = true;
     await app.refreshMachines();
