@@ -476,6 +476,57 @@ void main() {
     },
   );
 
+  test('a follow-up owed while out of sight comes back as a follow-up', () {
+    _run((async, daemons, menu, seen) {
+      daemons.script['m1'] = [_late];
+      menu.start();
+      _at(async, _m(1));
+      seen.value = false;
+      _at(async, _m(3));
+      seen.value = true;
+      async.flushMicrotasks();
+      _at(async, _m(44, 59));
+      expect(
+        daemons.readAt['m1'],
+        [_m(0), _m(3)],
+        reason: 'its late answer arms no further follow-up',
+      );
+    });
+  });
+
+  test('a read that comes due while one is under way goes once, when it '
+      'lands', () {
+    _run((async, daemons, menu, _) {
+      menu.start();
+      async.flushMicrotasks();
+      _at(async, _m(2));
+      daemons.held['m1'] = Completer();
+      menu.turnEnded('m1');
+      async.flushMicrotasks();
+      expect(daemons.reads('m1'), 2);
+      _at(async, _m(2, 30));
+      menu.turnEnded('m1');
+      _at(async, _m(3, 30));
+      menu.turnEnded('m1');
+      expect(
+        async.pendingTimers.where((timer) => timer.duration == Duration.zero),
+        isEmpty,
+        reason: 'a read under way arms no timer that fires at once',
+      );
+      _at(async, _m(4));
+      expect(daemons.reads('m1'), 2, reason: 'held past its minute');
+      daemons.held.remove('m1')!.complete(_answered('m1'));
+      async.flushMicrotasks();
+      expect(daemons.readAt['m1'], [_m(0), _m(2), _m(4)]);
+      expect(
+        async.pendingTimers.where((timer) => timer.duration == Duration.zero),
+        isEmpty,
+      );
+      _at(async, _m(4, 59));
+      expect(daemons.reads('m1'), 3, reason: 'exactly one read after it');
+    });
+  });
+
   test('opening a usage view reads every machine, each through its cap', () {
     _run((async, daemons, menu, _) {
       unawaited(menu.refresh());
