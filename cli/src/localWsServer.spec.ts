@@ -689,11 +689,12 @@ describe('local CLI WebSocket', () => {
   )
 
   // Watching a shared harness goes through the gateway's Share relay (gateway/share.ts): the window is told
-  // what the Share relay said, with the close it set (4403 the share ended, 1013 out of reach).
+  // the close it set (4403 the share ended, 1013 out of reach), and its code, never its words.
   it.each([
-    ['a share that ended', new RelayConnectError('Sharing ended or invitation expired', 4403), [4403, 'Sharing ended or invitation expired']],
-    ['one out of reach', new RelayConnectError('The owner’s machine is offline.', 1013), [1013, 'The owner’s machine is offline.']],
-    ['one failing without a close', new Error('boom'), [1013, 'boom']],
+    ['a share that ended', new RelayConnectError('Sharing ended for ann@example.com', 4403), [4403, 'Sharing unavailable']],
+    ['one out of reach', new RelayConnectError('The owner’s machine is offline.', 1013), [1013, 'Sharing unavailable']],
+    ['one ended by code', new RelayConnectError('SHARING_ENDED', 4403), [4403, 'SHARING_ENDED']],
+    ['one failing without a close', new Error('boom'), [1013, 'Sharing unavailable']],
     ['one failing with no words', 'down', [1013, 'Sharing unavailable']],
   ] as const)('closes a window watching %s with the close the Share relay gave', async (_name, error, expected) => {
     const backend = new FakeBackend()
@@ -704,6 +705,27 @@ describe('local CLI WebSocket', () => {
     await onceOpen(ws)
     const closed = new Promise<[number, string]>((resolve) => ws.once('close', (code, reason) => resolve([code, reason.toString()])))
     ws.send(JSON.stringify({ type: 'machine_select', payload: { machineId: 'owner', localProtocolVersion: 1, shareId: 'share' } }))
+    expect(await closed).toEqual(expected)
+  })
+
+  // A relayed machine the pool could not select: the window is told the close and the code, never the words
+  // (`relay closed before session ready: <the relay's own reason>`).
+  it.each([
+    ['no link', new RelayConnectError('NO_PEER_LINK'), [4404, 'NO_PEER_LINK']],
+    ['off', new RelayConnectError('MACHINE_OFFLINE', 1013), [1013, 'MACHINE_OFFLINE']],
+    ['refused for good', new RelayConnectError('NOT_YOUR_MACHINE', 4403), [4403, 'NOT_YOUR_MACHINE']],
+    ['closed with words', new RelayConnectError('relay closed before session ready: ann@example.com left', 4000), [4000, 'relay failed']],
+    ['thrown with words', new Error('ann@example.com is not here'), [1011, 'relay failed']],
+    ['thrown with none', 'down', [1011, 'relay failed']],
+  ] as const)('closes a window whose relayed machine is %s with its code alone', async (_name, error, expected) => {
+    const backend = new FakeBackend()
+    const ws = new WebSocket(await start(backend, {
+      autonomousEnv: 'test',
+      relayPool: { acquire: vi.fn(async () => { throw error }), invalidate: vi.fn() } as unknown as LocalWsServerOptions['relayPool'],
+    }))
+    await onceOpen(ws)
+    const closed = new Promise<[number, string]>((resolve) => ws.once('close', (code, reason) => resolve([code, reason.toString()])))
+    ws.send(JSON.stringify({ type: 'machine_select', payload: { machineId: 'remote', localProtocolVersion: 1 } }))
     expect(await closed).toEqual(expected)
   })
 

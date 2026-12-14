@@ -34,7 +34,7 @@ export function runSharedMachinesService(options: SharedMachinesServiceOptions):
     onNotice: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
   })
   // A refusal or no core reads as the backend unreachable: the next round tries again.
-  const port = sharedMachinesPortOf((op, payload = {}) => ask('shared_machines', { ...payload, op }).catch((error: unknown) => ({ error: String(error) })))
+  const port = sharedMachinesPortOf((op, payload = {}) => ask('shared_machines', { ...payload, op }).catch(() => ({ error: 'UNAVAILABLE' })))
   const ports = emptyPorts()
   const requests = (options.start ?? startSharedMachines)(api, { port, ports })
   const guests = ports.sharedMachines
