@@ -213,6 +213,10 @@ elif mode == "mark":
 elif mode == "fail":
     print("      Tests  1 failed | 2 passed (3)")
     sys.exit(1)
+elif mode == "bound":
+    import os
+    pathlib.Path(sys.argv[2]).write_text(os.environ.get("HARNESS_TEST_WORKERS", "unset"))
+    summary(1)
 elif mode == "nocount":
     print("ok")
 elif mode == "skipped":
@@ -1283,6 +1287,19 @@ class LocalRunTests(GitFixture, FakeNode, unittest.TestCase):
         self.assertEqual([t for t in threading.enumerate() if isinstance(t, threading.Timer)], [])
         self.assertEqual(len(held), 1)
         self.assertAllDead(held)
+
+    # A shared machine's bound (docs/joining.md, Limits) reaches every check --run starts, as its PATH does: the suites
+    # read it where they choose their workers (cli/src/testing/suiteWorkers.ts, scripts/test-desktop.py), and the
+    # receipt keeps the check's own command, the bound changing only how many workers run it.
+    def test_run_hands_every_check_the_shared_machines_bound(self):
+        self.change("a", "b")
+        a, b = self.marker.with_name("a"), self.marker.with_name("b")
+        table = {"fake-a": fake(f'bound "{a}"', area="a"), "fake-b": fake(f'bound "{b}"', area="b")}
+        with mock.patch.dict(os.environ, {"HARNESS_TEST_WORKERS": "4"}):
+            code, out, _ = self.run_checks(table)
+        self.assertEqual((code, a.read_text(), b.read_text()), (0, "4", "4"))
+        self.assertEqual([r["command"] for r in json.loads(checks.fence_blocks(out)[0])],
+                         [table["fake-a"]["command"], table["fake-b"]["command"]])
 
     def test_the_count_survives_a_long_report_after_the_summary(self):
         self.change("a")

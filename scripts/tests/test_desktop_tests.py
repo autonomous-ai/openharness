@@ -45,7 +45,18 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 class WorkerCountTests(unittest.TestCase):
     def test_large_host_capacity_keeps_small_host_limits_and_an_upper_bound(self):
         for cpus, expected in ((None, 1), (1, 1), (2, 1), (8, 4), (15, 7), (16, 12), (64, 12)):
-            with self.subTest(cpus=cpus), mock.patch.object(driver.os, "cpu_count", return_value=cpus):
+            # Without the shared machine's own bound, if this run has one.
+            with self.subTest(cpus=cpus), mock.patch.object(driver.os, "cpu_count", return_value=cpus), \
+                    mock.patch.dict(driver.os.environ, {"HARNESS_TEST_WORKERS": ""}):
+                self.assertEqual(driver.default_workers(), expected)
+
+    # A machine several agents share keeps every run to one bound (docs/joining.md, Limits): it lowers the count, never
+    # raises it, and anything but a whole number of workers leaves the host's own count.
+    def test_a_shared_machines_bound_lowers_the_count_and_never_raises_it(self):
+        for cpus, bound, expected in ((64, "4", 4), (8, "4", 4), (4, "4", 2), (64, "1", 1), (64, "", 12), (64, "0", 12),
+                                      (64, "-2", 12), (64, "x", 12), (64, "2.5", 12), (64, " 4", 12), (64, "\u0664", 12)):
+            with self.subTest(cpus=cpus, bound=bound), mock.patch.object(driver.os, "cpu_count", return_value=cpus), \
+                    mock.patch.dict(driver.os.environ, {"HARNESS_TEST_WORKERS": bound}):
                 self.assertEqual(driver.default_workers(), expected)
 
     def test_shards_cover_every_file_once_and_reject_invalid_or_empty_assignments(self):
