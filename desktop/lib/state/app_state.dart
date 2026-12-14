@@ -5187,7 +5187,15 @@ class AppNotifier extends ChangeNotifier {
     // not only the local one — a successful select IS the machine being reachable again, and
     // this is what lets a pending agent (captured below on disconnect) reattach automatically
     // instead of leaving the user stuck on the empty "select a machine" placeholder.
-    unawaited(_applyNodeStatus(machine, true, why: 'socket connected'));
+    unawaited(
+      _applyNodeStatus(
+        machine,
+        true,
+        why: 'socket connected',
+        // Read once, below, with every connect.
+        readUsage: false,
+      ),
+    );
     unawaited(_loadMachineData(machine, force: true));
     // An install this socket was carrying when it dropped went on without it
     // (the daemon never heard the socket go); its outcome is in the list, so
@@ -18277,10 +18285,12 @@ class AppNotifier extends ChangeNotifier {
     await _applyNodeStatus(machine, online, why: 'machine inventory');
   }
 
+  /// [readUsage]: a machine back online is read, as its going offline forgot its usage row.
   Future<void> _applyNodeStatus(
     MachineState machine,
     bool online, {
     String why = 'unspecified',
+    bool readUsage = true,
   }) async {
     if (_disposed) return;
     final machineId = machine.machine.machineId;
@@ -18312,6 +18322,7 @@ class AppNotifier extends ChangeNotifier {
           machine,
           'Harness reconnected; restoring terminal…',
         );
+        if (readUsage) _modelsMenu?.machineConnected(machineId);
       }
       final pending = machine.pendingOfflineAgentId;
       if (pending != null) {
