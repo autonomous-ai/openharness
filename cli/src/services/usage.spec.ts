@@ -8,6 +8,7 @@ import { emptyPorts } from '../core/api.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { profileId } from '../lib/claudeHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
+import { resetDiscoveryForTests } from '../lib/codexProfileDiscovery.js'
 import { usageTarget } from '../lib/agentUsageWire.js'
 import { accountKey, claudeReportPath } from '../lib/quotaReports.js'
 import type { CodexRateLimits } from '../lib/codexRateLimits.js'
@@ -61,6 +62,8 @@ afterEach(() => {
   vi.useRealTimers()
   fsGate.hold = null
   fsGate.calls = 0
+  // The stalled-read case leaves its scan stuck: the next case must start its own.
+  resetDiscoveryForTests()
   rmSync(dataDir, { recursive: true, force: true })
   vi.unstubAllEnvs()
 })

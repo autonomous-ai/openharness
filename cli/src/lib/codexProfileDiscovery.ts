@@ -10,7 +10,9 @@
  * Every read is async and the 3 s bound is a timer, because the scan runs in daemon processes, the
  * core's among them: read synchronously, one `readSync` stalled 12 s held an answer 12,133 ms, and
  * a 100 ms timer beside it fired at 12,012 ms, every agent's terminal blocked with it (#5388). Reads
- * go one at a time, so a scan stuck on one holds one of libuv's 4 threadpool threads, never more.
+ * go one at a time, so a scan stuck on one holds one of libuv's 4 threadpool threads, never more. So asks share the
+ * scan under way for their key, a scan cut off at its bound is not restarted until it settles, and at most
+ * [MAX_SCANS] are in flight: stuck scans never take the whole pool, and every ask answers within 3 s of its arrival.
  */
 
 import { access, open, readdir, realpath, stat } from 'node:fs/promises'
@@ -23,6 +25,10 @@ const MAX_FILES = 256
 const MAX_ENTRIES = 512
 const MAX_DEPTH = 4
 const TIMEOUT_MS = 3_000
+// A stuck read holds one of libuv's 4 threadpool threads until it returns; a scan past its bound still counts until then.
+const MAX_SCANS = 2
+// Keys whose newest listing is kept, for an ask over MAX_SCANS: the oldest is dropped.
+const NEWEST_KEYS = 8
 // Any execute bit (owner/group/other) — same test as Dart's `stat.mode & 0x49`.
 const ANY_EXEC_MODE = 0o111
 const DATA_FILE_RE = /\.(?:jsonl?|toml|sqlite3?|db)$/i
@@ -60,14 +66,63 @@ export interface DiscoveredProfiles {
 
 const NODE_FS: DiscoveryFs = { readdir: (path) => readdir(path), stat, realpath: (path) => realpath(path), access, open }
 
+interface Scan {
+  discovery: CodexProfileDiscovery
+  answer: Promise<DiscoveredProfiles>
+}
+
+/** The unsettled scans, by key: one past its bound stays here until its stuck read returns. */
+const scans = new Map<string, Scan>()
+/** The newest listing of at most NEWEST_KEYS keys, oldest first. */
+const newest = new Map<string, DiscoveredProfiles>()
+/** Bumped by resetDiscoveryForTests: a scan from before it changes nothing when it settles. */
+let generation = 0
+
 /**
- * Discover candidate `CODEX_HOME`-shaped folders on this machine, answering within [TIMEOUT_MS] of the start with
- * what was found by then, even when a read never returns. Never rejects.
+ * Discover candidate `CODEX_HOME`-shaped folders on this machine, answering within [TIMEOUT_MS] of the ask with what
+ * was found by then, even when a read never returns. Never rejects.
+ *
+ * Asks with the same key (what discovery reads, by value) share one scan, and an ask that joins a scan under way gets
+ * that scan's answer, whatever `deps` it passed. Once the scan is past its bound, an ask gets what it has found so far,
+ * marked incomplete. An ask that would start a scan beyond [MAX_SCANS] starts none: it gets its key's newest listing, or
+ * an empty one, marked incomplete.
  */
 export async function discoverCodexProfiles(
   options: CodexProfileDiscoveryOptions, deps: DiscoveryDeps = { fs: NODE_FS },
 ): Promise<DiscoveredProfiles> {
+  const key = scanKey(options)
+  const running = scans.get(key)
+  // Stopped means past its bound: its answer is out, and only a stuck read keeps it unsettled.
+  if (running) return running.discovery.stopped ? listing(running.discovery, false) : running.answer
+  if (scans.size >= MAX_SCANS) return { paths: new Set(newest.get(key)?.paths), complete: false, read: { folders: 0, files: 0 } }
+  return start(key, options, deps)
+}
+
+/** Test seam: forget the scans under way and the newest listings. */
+export function resetDiscoveryForTests(): void {
+  scans.clear()
+  newest.clear()
+  generation++
+}
+
+/**
+ * Only what discovery reads: the home, PATH, CODEX_HOME (which may be a drive-letter path), XDG_CONFIG_HOME, and every
+ * absolute-path value, which a shell file may reference. Anything else (TERM, a missing or empty PATH) shares the scan.
+ */
+function scanKey({ home, environment }: CodexProfileDiscoveryOptions): string {
+  const paths = Object.keys(environment).sort()
+    .filter((name) => environment[name].startsWith('/'))
+    .map((name) => [name, environment[name]])
+  return JSON.stringify([home, environment.PATH ?? '', environment.CODEX_HOME ?? '', environment.XDG_CONFIG_HOME ?? '', ...paths])
+}
+
+function listing(discovery: CodexProfileDiscovery, complete: boolean): DiscoveredProfiles {
+  return { paths: new Set(discovery.paths), complete, read: { ...discovery.read } }
+}
+
+function start(key: string, options: CodexProfileDiscoveryOptions, deps: DiscoveryDeps): Promise<DiscoveredProfiles> {
   const discovery = new CodexProfileDiscovery(options.home, options.environment, deps.fs)
+  const at = generation
   let timer: ReturnType<typeof setTimeout> | undefined
   const bound = new Promise<'bound'>((resolve) => {
     timer = setTimeout(() => {
@@ -81,17 +136,29 @@ export async function discoverCodexProfiles(
     failure = error
     return 'failed' as const
   })
-  const outcome = await Promise.race([scanned, bound])
-  clearTimeout(timer)
-  const found: DiscoveredProfiles = {
-    paths: new Set(discovery.paths), complete: outcome === 'scanned' && !discovery.stopped, read: { ...discovery.read },
-  }
-  // Best-effort: whatever was found before the failure is still useful, and incomplete so nothing is taken away on it.
-  if (outcome === 'failed') console.warn(`[codex-profiles] discovery stopped: ${errorKind(failure)}`)
-  else if (!found.complete) {
-    console.warn(`[codex-profiles] discovery stopped at its 3 s bound after ${found.read.folders} folders and ${found.read.files} files`)
-  }
-  return found
+  // Settled, its read returned: the key may scan again, and what it found is its key's newest listing.
+  void scanned.then(() => {
+    if (generation !== at) return
+    scans.delete(key)
+    newest.delete(key)
+    newest.set(key, listing(discovery, false))
+    for (const oldest of newest.keys()) {
+      if (newest.size <= NEWEST_KEYS) break
+      newest.delete(oldest)
+    }
+  })
+  const answer = Promise.race([scanned, bound]).then((outcome) => {
+    clearTimeout(timer)
+    const found = listing(discovery, outcome === 'scanned' && !discovery.stopped)
+    // Best-effort: whatever was found before the failure is still useful, and incomplete so nothing is taken away on it.
+    if (outcome === 'failed') console.warn(`[codex-profiles] discovery stopped: ${errorKind(failure)}`)
+    else if (!found.complete) {
+      console.warn(`[codex-profiles] discovery stopped at its 3 s bound after ${found.read.folders} folders and ${found.read.files} files`)
+    }
+    return found
+  })
+  scans.set(key, { discovery, answer })
+  return answer
 }
 
 function isDataFile(path: string): boolean {

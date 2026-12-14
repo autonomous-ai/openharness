@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hashOf } from '../log.js'
 import { managedNodePath } from '../nodeRuntime.js'
+import { resetDiscoveryForTests } from '../codexProfileDiscovery.js'
 import { FakeGateway, FakeService } from '../../testing/connectorServers.js'
 import { bridgeKey, harnessKey, resetProfileCache, sync, syncProfileHome } from './agents.js'
 import { createBridge } from './bridge.js'
@@ -382,7 +383,10 @@ describe('agent configs', () => {
 
   describe('under a profile home', () => {
     const shim = (code: string) => [join(vault.root, 'mcp-shim.mjs'), '--socket', join(vault.root, 'bridge.sock'), code]
-    beforeEach(() => resetProfileCache())
+    beforeEach(() => {
+      resetProfileCache()
+      resetDiscoveryForTests()
+    })
     const connect = (...codes: string[]) => { for (const code of codes) vault.save(code, { access_token: 'secret-' + code, source: 'dcr', mcp_entry: { url: `https://mcp.${code}.example/mcp`, headers: {} } }) }
 
     it('gives an agent on a Claude profile the shim in the profile\'s .claude.json, and the default home as it was', async () => {

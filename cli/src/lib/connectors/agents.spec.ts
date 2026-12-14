@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { resetDiscoveryForTests } from '../codexProfileDiscovery.js'
 import { resetProfileCache, sync } from './agents.js'
 import { MCP_SHIM_SOURCE } from './mcpShimSource.js'
 import { Store, writePrivate } from './store.js'
@@ -54,6 +55,7 @@ beforeEach(() => {
   listing.underLock = []
   listing.root = vault.root
   resetProfileCache()
+  resetDiscoveryForTests()
 })
 afterEach(() => { rmSync(home, { recursive: true, force: true }) })
 

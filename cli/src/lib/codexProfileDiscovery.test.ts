@@ -2,7 +2,7 @@ import { describe, expect, it, afterEach, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { discoverCodexProfiles } from './codexProfileDiscovery.js'
+import { discoverCodexProfiles, resetDiscoveryForTests } from './codexProfileDiscovery.js'
 
 const host = vi.hoisted(() => ({ win32: false }))
 vi.mock('../engines/kit/windowsFiles.js', async original => {
@@ -20,6 +20,8 @@ function tempHome(): string {
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  // Module state: a scan a case left stuck must not hold the next case's key, nor count against its cap.
+  resetDiscoveryForTests()
 })
 
 function write(path: string, content: string, { executable = false } = {}): void {
@@ -462,6 +464,22 @@ describe('discoverCodexProfiles — one scan at a time (#5388)', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect((await ask('/c')).complete).toBe(true)
     expect(readsOf(seen, '/c')).toBe(2)
+  })
+
+  it('a scan from before a reset leaves the scans after it alone when it settles', async () => {
+    vi.useFakeTimers()
+    const before = held()
+    const { fs: old } = fakeFs({}, {}, { [H]: before.hold })
+    void discoverCodexProfiles({ home: H, environment: {} }, { fs: old })
+    resetDiscoveryForTests()
+    const { fs, seen } = fakeFs({}, {}, { [H]: new Promise(() => {}) })
+    void discoverCodexProfiles({ home: H, environment: {} }, { fs })
+
+    before.release()
+    await vi.advanceTimersByTimeAsync(0)
+    void discoverCodexProfiles({ home: H, environment: {} }, { fs })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(readsOf(seen, H)).toBe(1)
   })
 
   it('keeps the newest listing of at most 8 homes', async () => {
