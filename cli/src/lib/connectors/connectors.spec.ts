@@ -105,17 +105,17 @@ describe('a sign-in whose save throws (#5402)', () => {
   /** A sign-in the service has already finished: its token is ready at once. */
   const finished = (): SignIn => ({ prepare: async () => 'https://service.example/authorize', wait: async () => ({ access_token: 'tok-5402' }) })
   const savesThrow = (error: Error) => { vault.save = () => { throw error } }
-  const PATH_ERROR = Object.assign(new Error(`EACCES: permission denied, open '${'/private/secret-5402/tokens.json'}'`), { code: 'EACCES' })
+  const PATH_ERROR = Object.assign(new Error("EACCES: permission denied, open '/private/secret-5402/tokens.json'"), { code: 'EACCES' })
 
-  async function ends(saveError: Error): Promise<{ state: string, error: string, said: string[], unhandled: unknown[] }> {
+  async function ends(saveError: Error | null, signIn: SignIn = finished()): Promise<{ state: string, error: string, said: string[], unhandled: unknown[] }> {
     const unhandled: unknown[] = []
     const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
     process.on('unhandledRejection', onUnhandled)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      savesThrow(saveError)
+      if (saveError) savesThrow(saveError)
       const flows = new Flows(vault, env)
-      const { flow } = await flows.start('linear', finished())
+      const { flow } = await flows.start('linear', signIn)
       await vi.waitFor(() => expect(flows.get(flow).state).not.toBe('pending'))
       // Node reports an unhandled rejection after the microtasks drain: let two turns pass.
       for (let n = 0; n < 2; n++) await new Promise(resolve => setImmediate(resolve))
@@ -137,6 +137,14 @@ describe('a sign-in whose save throws (#5402)', () => {
     const ended = await ends(new ConnectorError('The connections folder is locked. Try again.'))
     expect(ended).toMatchObject({ state: 'failed', error: 'The connections folder is locked. Try again.' })
     expect(ended.said).toEqual(['[connections] a sign-in could not be saved: ConnectorError'])
+    expect(ended.unhandled).toEqual([])
+  })
+
+  it('a sign-in whose wait throws at once ends failed with its own line, and logs nothing', async () => {
+    const throwsAtOnce: SignIn = { prepare: async () => 'https://service.example/authorize', wait: () => { throw new ConnectorError('The sign-in was cancelled.') } }
+    const ended = await ends(null, throwsAtOnce)
+    expect(ended).toMatchObject({ state: 'failed', error: 'The sign-in was cancelled.' })
+    expect(ended.said).toEqual([])
     expect(ended.unhandled).toEqual([])
   })
 
