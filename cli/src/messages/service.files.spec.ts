@@ -1406,6 +1406,23 @@ describe('a file pushed to another machine of this account', () => {
     expect(asked(p, 'status_changed')[0].payload.statuses).toEqual([{ messageId: sent.id, machineId: 'm2', agentId: 'phone', state: 'delivered', via: 'read', at: expect.any(Number) }])
   })
 
+  it('a file hand-over\'s answer a newer push overtook keeps the push\'s words', async () => {
+    const p = pair()
+    // m2 takes the message; then a dialog opens in phone's pane, and m2's push of it lands before the hand-over's answer.
+    p.around = async (payload, call) => {
+      const answer = await call()
+      if (payload.action === 'deliver') {
+        const statuses = [{ messageId: (payload.message as Message).id, agentId: 'phone', state: 'queued', reason: 'a dialog is open in its pane' }]
+        await p.m1.service.requests.agent_messages!({ action: 'status_changed', statuses }, relayed('m2'))
+      }
+      return answer
+    }
+    const reply = await sendFile(p.m1, '%1', 'phone', randomBytes(MiB))
+    await settle()
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'queued', reason: 'a dialog is open in its pane' })
+  })
+
   it('pushes a delivery the mailbox ends at 7 days, EXPIRED, with why it waited', async () => {
     const p = pair()
     // phone's harness stops as its message reaches m2: it waits there, saying why.

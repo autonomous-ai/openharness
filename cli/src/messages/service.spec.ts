@@ -1370,6 +1370,55 @@ describe('asking other machines what became of this machine\'s messages', () => 
     expect(m2.asks()).toHaveLength(asked + 1)
   })
 
+  /** m2's push saying a dialog opened in phone's pane, for each of `ids`. */
+  const dialogPush = (ids: string[]) => ({ action: 'status_changed', statuses: ids.map((messageId) => ({ messageId, agentId: 'phone', state: 'queued', reason: 'a dialog is open in its pane' })) })
+
+  it('an ask\'s answer a newer push overtook keeps the push\'s words, and the next look asks again', async () => {
+    vi.useFakeTimers()
+    const m2 = peer(true)
+    let overtaken = false
+    const t = setup({ rpc: async (target, payload) => {
+      const answer = await m2.rpc(target, payload)
+      if (payload.action === 'status' && !overtaken) {
+        // m2 answered "its harness is stopped"; then a dialog opened in phone's pane, and m2's push of it lands first.
+        overtaken = true
+        m2.answers((messageId) => ({ messageId, agentId: 'phone', state: 'queued', reason: 'a dialog is open in its pane' }))
+        await t.ask(dialogPush(payload.ids as string[]), OWNER_LAPTOP)
+      }
+      return answer
+    } })
+    t.service.start()
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    const status = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses[0]
+    await idle(t, TICK_MS)
+    expect(overtaken).toBe(true)
+    expect(await status()).toMatchObject({ state: 'queued', reason: 'a dialog is open in its pane' })
+    // What it did not take, it asks again at the next look: that answer is m2's word now.
+    const asked = m2.asks().length
+    await idle(t, REMOTE_STATUS_MS)
+    expect(m2.asks()).toHaveLength(asked + 1)
+    expect(await status()).toMatchObject({ state: 'queued', reason: 'a dialog is open in its pane' })
+  })
+
+  it('a hand-over\'s answer a newer push overtook keeps the push\'s words, and takes a final state', async () => {
+    const m2 = peer(true)
+    let final = false
+    const t = setup({ rpc: async (target, payload) => {
+      if (payload.action !== 'deliver') return m2.rpc(target, payload)
+      const messageId = (payload.message as { id: string }).id
+      // m2 takes it, its harness stopped; then a dialog opens in phone's pane, and m2's push of it lands first.
+      const answer = await m2.rpc(target, payload)
+      await t.ask(dialogPush([messageId]), OWNER_LAPTOP)
+      return final ? { statuses: [{ messageId, agentId: 'phone', state: 'delivered', via: 'prompt' }], pushes: true } : answer
+    } })
+    const sent = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })
+    expect(sent.recipients).toEqual([expect.objectContaining({ state: 'queued', reason: 'a dialog is open in its pane' })])
+    // A final state is taken whatever came before it: a final state is final.
+    final = true
+    const again = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'pong' })
+    expect(again.recipients).toEqual([expect.objectContaining({ state: 'delivered', via: 'prompt' })])
+  })
+
   it('an older receiver\'s message 7 days old is asked about every 15 minutes, saying the other machine must update', async () => {
     vi.useFakeTimers()
     const m2 = peer(false)
