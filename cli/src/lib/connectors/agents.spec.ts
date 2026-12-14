@@ -2,7 +2,7 @@
  * The MCP shim agents run, written into the vault's private folder: in a throwaway home, never ~/.claude or ~/.codex.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resetDiscoveryForTests } from '../codexProfileDiscovery.js'
@@ -228,5 +228,44 @@ describe('connections on a cut-off Codex listing', () => {
     resetDiscoveryForTests()
     fsGate.hold = null
     expect(await syncProfileHome(vault, 'codex', profile, env)).toEqual(['linear'])
+  })
+})
+
+// Export logs sends the daemon log off the machine: a profile's folder holds the person's user name, and an error's words
+// can quote it. A profile is logged by its engine and a tag that is the same within a run, an error by its code (#5401).
+describe('a profile home whose config cannot be written', () => {
+  let person: string
+  let folder: string
+  let personEnv: NodeJS.ProcessEnv
+
+  beforeEach(() => {
+    person = join(home, 'Users', 'someone')
+    folder = join(person, '.codex-work')
+    personEnv = { ...env, HOME: person, CODEX_HOME: join(person, '.codex') }
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'config.toml'), '')
+    chmodSync(folder, 0o555)
+  })
+  afterEach(() => { chmodSync(folder, 0o755) })
+
+  const lines = (warn: { mock: { calls: unknown[][] } }) =>
+    warn.mock.calls.map(([line]) => String(line)).filter(line => line.startsWith('[connections] could not update'))
+
+  it('is logged by its engine, a tag and the error\'s code: no part of its path', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(await syncProfileHome(vault, 'codex', folder, personEnv)).toEqual([])
+    const [line, ...more] = lines(warn)
+    expect(more).toEqual([])
+    expect(line).toMatch(/^\[connections\] could not update codex profile [0-9a-f]{8}: [A-Z][A-Z0-9_]+$/)
+    for (const part of ['someone', '.codex-work', 'Users', home, tmpdir()]) expect(line).not.toContain(part)
+  })
+
+  it('logs the same profile with the same tag within a run', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await syncProfileHome(vault, 'codex', folder, personEnv)
+    await syncProfileHome(vault, 'codex', folder, personEnv)
+    const [first, second] = lines(warn)
+    expect(first).toMatch(/codex profile [0-9a-f]{8}:/)
+    expect(second).toBe(first)
   })
 })
