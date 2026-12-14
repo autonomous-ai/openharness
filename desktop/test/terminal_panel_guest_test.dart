@@ -91,6 +91,7 @@ void main() {
     bool sharedGuest = false,
     bool readOnly = false,
     int focusRequest = 0,
+    bool visible = true,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -103,6 +104,7 @@ void main() {
                 notifier: app,
                 session: target ?? session,
                 focused: true,
+                visible: visible,
                 focusRequest: focusRequest,
                 sharedGuest: sharedGuest,
                 readOnly: readOnly,
@@ -229,6 +231,22 @@ void main() {
     (tester) => ownerTakesGuestPane(tester, () => click(tester)),
   );
 
+  /// Another client takes [session] on a machine that can open politely:
+  /// [takenBy], or without it a client that did not say who.
+  Future<void> takeOver(
+    WidgetTester tester, {
+    Map<String, String>? takenBy,
+  }) async {
+    app.stateOf('m')!.terminalNoTakeoverAvailable = true;
+    await session.handleFrame('terminal_closed', {
+      'streamId': 'stream-a0',
+      'code': 'TERMINAL_TAKEN_OVER',
+      'takenBy': ?takenBy,
+    });
+    await tester.pump();
+    expect(session.status, TerminalSessionStatus.takenOver);
+  }
+
   /// [gesture], aimed at a pane another client took without saying who, on a
   /// machine that can open politely: a gesture elsewhere only asks for it, and
   /// this one takes it at once (#5358). The app-wide retake that runs with it
@@ -237,14 +255,8 @@ void main() {
     WidgetTester tester,
     Future<void> Function() gesture,
   ) async {
-    app.stateOf('m')!.terminalNoTakeoverAvailable = true;
     await pump(tester);
-    await session.handleFrame('terminal_closed', {
-      'streamId': 'stream-a0',
-      'code': 'TERMINAL_TAKEN_OVER',
-    });
-    await tester.pump();
-    expect(session.status, TerminalSessionStatus.takenOver);
+    await takeOver(tester);
     expect(session.takenOverBy, isNull);
 
     await gesture();
@@ -264,6 +276,47 @@ void main() {
     'a click in a pane nobody named took takes it',
     (tester) => takesPaneNobodyNamed(tester, () => click(tester)),
   );
+
+  // Focus that is not a click (⌘1–9, ⌘], a tab switched to) is a pick, not
+  // aimed at the pane: one taken by nobody named may be a guest's (#5358).
+  testWidgets('focus by key on a pane nobody named took asks politely', (
+    tester,
+  ) async {
+    await pump(tester);
+    await takeOver(tester);
+    takeOverOther();
+
+    await pump(tester, focusRequest: 1);
+    expect(opens(), hasLength(1));
+    expect(opens().single['takeover'], isFalse);
+    expect(taking, findsOneWidget, reason: 'the band waits on the answer');
+    expect(opensOther(), hasLength(1), reason: 'one gesture, the whole app');
+    await finish(tester);
+  });
+
+  testWidgets('a pane nobody named took, shown again, asks politely', (
+    tester,
+  ) async {
+    await pump(tester, visible: false);
+    await takeOver(tester);
+
+    await pump(tester, visible: true);
+    expect(opens(), hasLength(1));
+    expect(opens().single['takeover'], isFalse);
+    await finish(tester);
+  });
+
+  testWidgets('focus by key on a pane another desktop took takes it', (
+    tester,
+  ) async {
+    await pump(tester);
+    await takeOver(tester, takenBy: {'kind': 'desktop', 'name': 'MacBook Pro'});
+
+    await pump(tester, focusRequest: 1);
+    expect(opens(), hasLength(1));
+    expect(opens().single['takeover'], isTrue);
+    await finish(tester);
+  });
 
   testWidgets('a click on a pane reopening to watch is Take control', (
     tester,
