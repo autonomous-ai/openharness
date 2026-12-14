@@ -252,6 +252,14 @@ class BrowserPanel extends StatefulWidget {
   /// How long the panel's size holds still before Chrome's window is asked to take it: a drag sends one request.
   static const windowSettle = Duration(milliseconds: 300);
 
+  /// The waits before a window fit that failed is asked again at the same size: 4 tries in all, ending within about
+  /// 15 s when each fails fast. After them, the next settled size asks again.
+  static const windowRetries = [
+    Duration(seconds: 2),
+    Duration(seconds: 4),
+    Duration(seconds: 8),
+  ];
+
   @override
   State<BrowserPanel> createState() => _BrowserPanelState();
 }
