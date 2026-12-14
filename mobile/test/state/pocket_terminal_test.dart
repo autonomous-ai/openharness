@@ -332,32 +332,54 @@ void main() {
 
       await expectOnePoliteOpen(session);
     });
+
+    // A take on a watched terminal whose machine is away sends no open either.
+    test('taken while its machine is away', () async {
+      final session = await opened(
+        intent: AttachIntent.automatic,
+        heldBy: {'kind': 'desktop', 'name': 'Studio'},
+      );
+      app.stateOf('m')!.nodeOnline = false;
+      await app.selectAgent('m', 'a', intent: AttachIntent.takeControl);
+      await pumpEventQueue();
+      expect(conn.opens, 1, reason: 'no open while the machine is away');
+      conn.frames.clear();
+
+      session.transportLost();
+      app.stateOf('m')!.nodeOnline = true;
+      await agentSynced('a');
+      await pumpEventQueue();
+
+      await expectOnePoliteOpen(session);
+    });
   });
+
+  Map<String, dynamic> lastOpen() =>
+      conn.frames.lastWhere((frame) => frame.$1 == 'terminal_open').$2;
+
+  /// A polite open sent and still out: the open an automatic attach makes.
+  Future<TerminalSession> politeOpenOut() async {
+    final selecting = app.selectAgent('m', 'a', intent: AttachIntent.automatic);
+    final session = app.paneOfAgent('m', 'a')!.session!;
+    session.reportViewport(80, 24);
+    await selecting;
+    await pumpEventQueue();
+    expect(lastOpen()['takeover'], false);
+    return session;
+  }
+
+  /// A polite open sent, then the person takes control before its answer.
+  Future<TerminalSession> takenWhileOut() async {
+    final session = await politeOpenOut();
+    await app.selectAgent('m', 'a', intent: AttachIntent.takeControl);
+    await pumpEventQueue();
+    expect(conn.opens, 1, reason: 'the claim rides the open still out');
+    return session;
+  }
 
   // A take raised while a polite open is out rides no open: it is honoured when that open is
   // answered read-only, or the next automatic reopen spends it with nobody at the phone.
   group('a take while a polite open is out', () {
-    Map<String, dynamic> lastOpen() =>
-        conn.frames.lastWhere((frame) => frame.$1 == 'terminal_open').$2;
-
-    /// A polite open sent, then the person takes control before its answer.
-    Future<TerminalSession> takenWhileOut() async {
-      final selecting = app.selectAgent(
-        'm',
-        'a',
-        intent: AttachIntent.automatic,
-      );
-      final session = app.paneOfAgent('m', 'a')!.session!;
-      session.reportViewport(80, 24);
-      await selecting;
-      await pumpEventQueue();
-      expect(lastOpen()['takeover'], false);
-      await app.selectAgent('m', 'a', intent: AttachIntent.takeControl);
-      await pumpEventQueue();
-      expect(conn.opens, 1, reason: 'the claim rides the open still out');
-      return session;
-    }
-
     for (final (label, heldBy) in [
       ('a desktop', <String, dynamic>{'kind': 'desktop', 'name': 'Studio'}),
       // A person's own take is the one gesture that takes from a guest (#5035).
@@ -389,6 +411,94 @@ void main() {
 
       expect(conn.opens, 2);
       expect(session.watching, isTrue);
+    });
+  });
+
+  // A person's pick while a polite open is out is an arrival whatever the machine's capability
+  // reads: that open's answer decides, and an arrival leaves a guest the terminal (#5035).
+  test('a pick while a polite open is out leaves a guest the '
+      'terminal', () async {
+    final session = await politeOpenOut();
+    // The capability read failed meanwhile, which reads as a CLI without polite opens.
+    app.stateOf('m')!.terminalNoTakeoverAvailable = false;
+    await app.selectAgent('m', 'a');
+    await pumpEventQueue();
+
+    await answer(session, heldBy: {'kind': 'guest', 'name': 'Dana'});
+    await pumpEventQueue();
+
+    expect(conn.opens, 1);
+    expect(session.watching, isTrue);
+  });
+
+  // A claim rides only the open a person's gesture sent. One whose open never answers is lowered
+  // by the automatic reopen after it, which nobody at the phone asked for.
+  group('a claim whose open is never answered takes nothing from a '
+      'desktop', () {
+    final desktop = <String, dynamic>{'kind': 'desktop', 'name': 'Studio'};
+
+    /// A pick on a dead terminal: an arrival, its polite open out.
+    Future<TerminalSession> pickedWhileOut() async {
+      final session = await opened();
+      session.transportLost();
+      conn.frames.clear();
+      await app.selectAgent('m', 'a');
+      await pumpEventQueue();
+      expect(conn.opens, 1, reason: 'the claim rides the open still out');
+      return session;
+    }
+
+    Future<void> socketDrops(TerminalSession session) async {
+      session.transportLost();
+    }
+
+    Future<void> openFails(TerminalSession session) => session.handleFrame(
+      'terminal_error',
+      {'requestId': lastOpen()['requestId'], 'code': 'TERMINAL_OPEN_FAILED'},
+    );
+
+    for (final (claim, raise) in [
+      ('a take', takenWhileOut),
+      ('a pick', pickedWhileOut),
+    ]) {
+      for (final (loss, lose) in [
+        ('its socket dropped', socketDrops),
+        ('its open failed', openFails),
+      ]) {
+        test('$claim, $loss', () async {
+          final session = await raise();
+
+          await lose(session);
+          expect(session.status, TerminalSessionStatus.error);
+          await agentSynced('a');
+          await pumpEventQueue();
+          await answer(session, heldBy: desktop);
+          await pumpEventQueue();
+
+          expect(conn.opens, 2);
+          expect(lastOpen()['takeover'], false);
+          expect(session.watching, isTrue);
+        });
+      }
+    }
+
+    // The session's own recovery is no gesture either. A take the daemon answered read only
+    // keeps its claim up, so the reopen after a lost stream lowers it.
+    test('a take answered read only, its stream lost', () async {
+      final session = await opened(
+        intent: AttachIntent.takeControl,
+        heldBy: desktop,
+      );
+      conn.frames.clear();
+
+      await session.handleFrame('terminal_error', {
+        'streamId': session.streamId,
+        'code': 'TERMINAL_STREAM_NOT_FOUND',
+      });
+      await pumpEventQueue();
+
+      expect(conn.opens, 1);
+      expect(lastOpen()['takeover'], false);
     });
   });
 
