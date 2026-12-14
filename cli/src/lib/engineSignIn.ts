@@ -112,6 +112,23 @@ export function loopbackRedirectOf(page: string): URL | null {
   }
 }
 
+/** Codex's own login, from Codex's source at rust-v0.177.4, the release Harness installs: its client,
+ *  `codex-rs/login/src/auth/manager.rs` `CLIENT_ID`, and the ports its login server listens on, `server.rs:79`
+ *  `DEFAULT_PORT` and, that one taken, `:81` `FALLBACK_PORT`, "the registered fallback port" (`bind_server`, :641-690). */
+const CODEX_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann'
+const CODEX_LOGIN_PORTS: readonly number[] = [1455, 1457]
+
+/** Whether [page], on OpenAI's own host already ([signInPage]), is Codex's own login: for Codex's client alone, returning
+ *  to Codex's login server on this machine, `http://127.0.0.1:{port}/auth/callback` (`server.rs:197`) at one of [ports].
+ *  Read from mixed output, another program's page there for a client and a port of its own would have the phone's code
+ *  replayed to that port, where the program waits (#5390). Each is given once, so no reader takes another one. */
+function codexLogin(page: string, ports: readonly number[]): boolean {
+  const query = new URL(page).searchParams
+  const redirect = loopbackRedirectOf(page), clients = query.getAll('client_id')
+  return !!redirect && query.getAll('redirect_uri').length === 1 && ports.includes(Number(redirect.port))
+    && redirect.pathname === '/auth/callback' && clients.length === 1 && clients[0] === CODEX_CLIENT_ID
+}
+
 /** [engine]'s executable here: where Harness installs it first (lib/engineInstall.ts), else the PATH's. On Windows each
  *  path is looked for as a launch looks for it (kit/launchExecutable.ts): its `.exe`, or npm's `.cmd` shim, never the sh
  *  script npm writes beside the shim, which nothing on Windows runs (#5390). */
@@ -183,6 +200,9 @@ export class EngineSignIns {
     /** The folder trust recorded for the harness's own folder, once it is signed in. */
     private readonly trust: (engine: SignInEngine, folder: string) => void = trustHarnessFolder,
     private readonly log: (line: string) => void = (line) => console.log(line),
+    /** Codex's login server's ports: set by a test alone, whose fake listens where nothing else on the computer does,
+     *  as another login may hold Codex's own two. */
+    private readonly codexPorts: readonly number[] = CODEX_LOGIN_PORTS,
   ) {}
 
   /** `engine_sign_in` {operationId, engine, callback?, code?, folder?}: starts the sign-in of [engine] under a new id;
@@ -333,8 +353,8 @@ export class EngineSignIns {
       const printed = printedSignInPageOf(engine, stripVTControlCharacters(job.output.replace(/\x1b/g, '\n\x1b')))
       if (!printed) return
       const page = signInPage(engine, printed)
-      // Codex's is its localhost page, its only one: it must return to this machine (#5390).
-      if (!page || (engine === 'codex' && !loopbackRedirectOf(page))) return this.refuse(job)
+      // Codex's is its localhost page, its only one: it must return to Codex's own login on this machine (#5390).
+      if (!page || (engine === 'codex' && !codexLogin(page, this.codexPorts))) return this.refuse(job)
       if (engine === 'codex') {
         job.result = { ok: true, state: 'page', url: page, codeUrl: null }
         return
