@@ -1009,12 +1009,14 @@ class ProductMeasurement extends ChangeNotifier {
     counters[metric] = min(1000, (before ?? 0) + 1);
     // A full report, or a counter half way to its cap, goes early. Not from
     // a held channel, nor for names the proxy cannot carry: their batch would
-    // send nothing, and they would start one on every count.
+    // send nothing, and they would start one on every count. Nor behind a
+    // report a send kept: the batch would resend it and fail again.
     if (automatic &&
         (counters[metric] == earlyFlushCount ||
             (before == null && _readyCount(channel) > reportCounterLimit)) &&
         _ready(metric) &&
-        !_held(channel)) {
+        !_held(channel) &&
+        _pending[channel] == null) {
       _early();
     }
     _schedule();
