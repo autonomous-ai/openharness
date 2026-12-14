@@ -342,6 +342,20 @@ void main() {
 
     List<Map<String, dynamic>> opens(ViewerRig rig) => rig.conn('m').opens;
 
+    List<Map<String, dynamic>> framesOf(ViewerRig rig, String type) => [
+      for (final (sent, payload) in rig.conn('m').frames)
+        if (sent == type) payload,
+    ];
+
+    /// Real time passing until [done], in small steps: the delivery waits out its settle
+    /// ([kAttachedTaskSettle]) on a real timer before it hands anything over.
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 500 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(done(), isTrue, reason: 'never got there');
+    }
+
     /// The phone's live terminal, taken by the desktop.
     Future<TerminalSession> takenByDesktop(ViewerRig rig) async {
       final session = await openAgent(rig, 'm', 'a');
@@ -398,8 +412,38 @@ void main() {
 
       expect(opens(rig), hasLength(before + 1));
       expect(opens(rig).last.containsKey('takeover'), isFalse);
-      await answerOpen(rig, session);
+      final streamId = await answerOpen(rig, session);
       expect(session.acceptsInput, isTrue);
+
+      // The machine takes the file, then the task.
+      await until(
+        () => framesOf(rig, 'terminal_chunked_upload_begin').isNotEmpty,
+      );
+      expect(framesOf(rig, 'terminal_chunked_upload_begin').single, {
+        'streamId': streamId,
+        'uploadKind': 'file',
+        'totalBytes': 4,
+        'filename': 'shot.png',
+      });
+      await push(rig, 'm', 'terminal_chunked_upload_begin_result', {
+        'streamId': streamId,
+        'accepted': true,
+      });
+      await until(() => rig.conn('m').binaries.isNotEmpty);
+      await push(rig, 'm', 'terminal_chunked_upload_progress', {
+        'streamId': streamId,
+        'bytesWritten': 4,
+        'totalBytes': 4,
+      });
+      await push(rig, 'm', 'terminal_paste_file_result', {
+        'streamId': streamId,
+      });
+      await until(() => framesOf(rig, 'message').isNotEmpty);
+      expect(framesOf(rig, 'message').single, {
+        'content': 'Look',
+        'agentId': 'a',
+        'mode': 'auto',
+      });
     });
 
     test('a terminal taken from the phone is asked for again', () async {
