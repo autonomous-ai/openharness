@@ -34,6 +34,8 @@ describe('quotaStop', () => {
     expect(quotaLine({ kind: 'monthly', resets }, AT_A, h24)).toBe('Monthly limit reached · Resets 15:45')
     expect(quotaLine({ kind: 'team', resets }, AT_A, h24)).toBe('Team budget reached · Resets 15:45')
     expect(quotaLine({ kind: 'credits', resets }, AT_A, h24)).toBe('Out of credits')
+    // A model stop that lost its name still says what stopped it.
+    expect(quotaLine({ kind: 'model' }, AT_A, h24)).toBe('Usage limit reached')
   })
 
   it('a time alone that has passed today is tomorrow for Claude Code', () => {
@@ -55,6 +57,9 @@ describe('quotaStop', () => {
     const now = Date.UTC(2026, 2, 29, 0, 30)
     expect(quotaStop("You've hit your session limit · resets 3pm (Europe/Paris)", now, at7))
       .toEqual({ kind: 'session', resets: Date.UTC(2026, 2, 29, 13, 0) })
+    // West of UTC: 3pm in New York in December is 20:00Z.
+    expect(quotaStop("You've hit your session limit · resets 3pm (America/New_York)", AT_A, at7))
+      .toEqual({ kind: 'session', resets: Date.UTC(2026, 11, 14, 20, 0) })
   })
 
   it('the computer\'s own offset by default', () => {
@@ -88,7 +93,8 @@ describe('quotaStop', () => {
   })
 
   it('a text over QUOTA_TEXT_MAX is none', () => {
-    const text = "You've hit your session limit · resets 3:45pm"
+    // The padding is a part of its own after the reset, as the text's other parts are.
+    const text = "You've hit your session limit · resets 3:45pm ·"
     expect(quotaStop(text.padEnd(QUOTA_TEXT_MAX + 1, ' x'), AT_A, at7)).toBeNull()
     expect(quotaStop(text.padEnd(QUOTA_TEXT_MAX, ' x'), AT_A, at7)).toEqual({ kind: 'session', resets: 1797237900000 })
   })
