@@ -1622,4 +1622,25 @@ void main() {
     final window = browserWindowFor(area, AgentBrowser.defaultScreen)!;
     expect(app.windows, [app.windows.first, (window.width, window.height)]);
   });
+
+  testWidgets('a screen area laid out at no height asks nothing, and the next '
+      'size is asked', (tester) async {
+    app.windowSets.addAll([true, true]);
+    await showOpen(tester);
+    expect(app.windows, hasLength(1));
+    final (_, height) = screenArea(tester);
+    await show(tester, ready, size: Size(480, 600.0 - height));
+    expect(screenArea(tester).$2, 0);
+    await tester.pump(BrowserPanel.windowSettle);
+    await tester.pump();
+    expect(app.windows, hasLength(1));
+    await show(tester, ready, size: const Size(520, 600));
+    await tester.pump(BrowserPanel.windowSettle);
+    await tester.pump();
+    final window = browserWindowFor(
+      screenArea(tester),
+      AgentBrowser.defaultScreen,
+    )!;
+    expect(app.windows, [app.windows.first, (window.width, window.height)]);
+  });
 }
