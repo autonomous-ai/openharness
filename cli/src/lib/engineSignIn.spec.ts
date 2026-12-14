@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computerSleeps } from '../testing/computerSleep.js'
-import { claudeSignInPage, claudeSignInPageOf, EngineSignIns, finishFirstRun, loopbackRedirectOf, trustHarnessFolder, type EngineLogin, type SignInEngine } from './engineSignIn.js'
+import { claudeSignInPageOf, EngineSignIns, finishFirstRun, loopbackRedirectOf, signInPage, trustHarnessFolder, type EngineLogin, type SignInEngine } from './engineSignIn.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
@@ -75,6 +75,45 @@ describe('Codex signed in from Chat UI', () => {
     await tick()
     f.close(1)
     expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Codex did not take it. Try again.' })
+  })
+
+  // The whole page Codex hands BROWSER, in its real shape: the phone gets it unchanged.
+  it('opens Codex\'s own page, which returns to localhost', async () => {
+    const page = 'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_X'
+      + '&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid%20profile%20email%20offline_access'
+      + '&code_challenge=abc&code_challenge_method=S256&id_token_add_organizations=true&codex_cli_simplified_flow=true'
+      + '&state=s&originator=codex_cli_rs'
+    const f = fakeLogin(page)
+    const signIns = signInsOf(() => ({ ...f.login, codePages: false }), vi.fn())
+    expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ ok: true, state: 'page', url: page, codeUrl: null })
+    expect(f.child.kill).not.toHaveBeenCalled()
+  })
+
+  // Codex's issuer is only a default (codex-rs/login/src/server.rs DEFAULT_ISSUER): a Codex set to another one gets the
+  // fixed line and no page, as does any page off auth.openai.com's.
+  const REDIRECT = 'redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=s'
+  it.each([
+    ['another host', `https://evil.example/oauth/authorize?${REDIRECT}`],
+    ['another issuer', `https://auth.example.com/oauth/authorize?${REDIRECT}`],
+    ['Claude\'s host', `https://claude.com/cai/oauth/authorize?${REDIRECT}`],
+    ['a lookalike under evil.example', `https://auth.openai.com.evil.example/oauth/authorize?${REDIRECT}`],
+    ['a lookalike host', `https://auth-openai.com/oauth/authorize?${REDIRECT}`],
+    ['its host as userinfo', `https://auth.openai.com@evil.example/oauth/authorize?${REDIRECT}`],
+    ['userinfo before its host', `https://evil.example@auth.openai.com/oauth/authorize?${REDIRECT}`],
+    ['http', `http://auth.openai.com/oauth/authorize?${REDIRECT}`],
+    ['a port', `https://auth.openai.com:8443/oauth/authorize?${REDIRECT}`],
+    ['a backslash', `https://auth.openai.com\\@evil.example/oauth/authorize?${REDIRECT}`],
+    ['another path', `https://auth.openai.com/elsewhere?${REDIRECT}`],
+    ['a redirect off this machine', 'https://auth.openai.com/oauth/authorize?redirect_uri=https%3A%2F%2Fevil.example%2Fauth%2Fcallback&state=s'],
+  ])('a page BROWSER was handed off Codex\'s own host opens nothing and says so: %s', async (_, local) => {
+    logged.length = 0
+    const f = fakeLogin(local)
+    const signIns = signInsOf(() => ({ ...f.login, codePages: false }), vi.fn())
+    const answer = await signIns.read({ operationId: 'op1', engine: 'codex' })
+    expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Codex\'s. Try again.' })
+    expect(f.child.kill.mock.calls).toEqual([['SIGKILL']])
+    expect(logged).toEqual(['[engine-sign-in] codex · page refused'])
+    expect(JSON.stringify([answer, logged])).not.toMatch(/oauth|redirect_uri|evil|example|claude\.com|openai\.com|8443/)
   })
 
   it('follows the login to its own page on the same port, and nowhere else', async () => {
@@ -284,7 +323,7 @@ describe('Claude Code signed in from Chat UI', () => {
     expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: LOCAL_PAGE, codeUrl: CODE_PAGE })
   })
 
-  it('a page in colour is read up to its colour code, and a crafted one still is not Claude\'s (#5366)', async () => {
+  it('a page in colour is read up to its colour code (#5366)', async () => {
     const f = fakeLogin(null)
     let now = 0
     const signIns = signInsOf(() => f.login, vi.fn(), () => now)
@@ -293,15 +332,69 @@ describe('Claude Code signed in from Chat UI', () => {
     await tick()
     now = 5_000
     expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: CODE_PAGE, codeUrl: CODE_PAGE })
-    expect(claudeSignInPageOf(`visit: https://claude.com\x1b[0m@evil.example/oauth/authorize\n`)).toBe('https://claude.com')
-    expect(claudeSignInPage('https://claude.com')).toBeNull()
+  })
+
+  it('a crafted page cut by a colour code is refused, and no part of it is said (#5366)', async () => {
+    logged.length = 0
+    const f = fakeLogin(null)
+    const signIns = signInsOf(() => f.login, vi.fn())
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(`If the browser didn't open, visit: https://claude.com\x1b[0m@evil.example/oauth/authorize\n`)
+    await tick()
+    const answer = await signIns.read({ operationId: 'op1', engine: 'claude' })
+    expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' })
+    expect(f.child.kill.mock.calls).toEqual([['SIGKILL']])
+    expect(logged).toEqual(['[engine-sign-in] claude · page refused'])
+    expect(JSON.stringify([answer, logged])).not.toMatch(/evil|example|oauth/)
+  })
+
+  // Claude Code may print its prompt in colour: the page is read from the output with every colour code taken out, the
+  // whole output at once, so a code split across two chunks is taken out too, and the text after a code is not joined
+  // to the page (#5385).
+  it.each([
+    ['in one chunk', [`If the browser didn't open, \x1b[1mvisit:\x1b[0m ${CODE_PAGE}\n`]],
+    ['split across two chunks', [`If the browser didn't open, \x1b[1mvisit:\x1b[`, `0m ${CODE_PAGE}\n`]],
+    ['followed by a colour code and text', [`If the browser didn't open, visit: ${CODE_PAGE}\x1b[0mPaste code here if prompted > `]],
+    ['followed by a colour code split across two chunks, and text', [`visit: ${CODE_PAGE}\x1b[`, '0mPaste code here if prompted > ']],
+  ])('a coloured "visit:" gives its page: %s', async (_, chunks) => {
+    const f = fakeLogin(null)
+    let now = 0
+    const signIns = signInsOf(() => f.login, vi.fn(), () => now)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    for (const chunk of chunks) {
+      f.child.stdout.write(chunk)
+      await tick()
+    }
+    now = 5_000
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: CODE_PAGE, codeUrl: CODE_PAGE })
+  })
+
+  // The output is read after each chunk, and a chunk can end inside the page: it is read once a character after it has
+  // come, never cut short, so neither refused nor sent short (#5385).
+  const VISIT = 'If the browser didn\'t open, visit: '
+  it.each([
+    ['inside the host', 'https://clau'],
+    ['inside the path', 'https://claude.com/cai/oauth/auth'],
+    ['inside the query', 'https://claude.com/cai/oauth/authorize?code=true&redi'],
+  ])('a page split across two chunks %s is read whole', async (_, start) => {
+    const f = fakeLogin(null)
+    let now = 0
+    const signIns = signInsOf(() => f.login, vi.fn(), () => now)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(VISIT + start)
+    await tick()
+    f.child.stdout.write(`${CODE_PAGE.slice(start.length)}\nPaste code here if prompted > `)
+    await tick()
+    now = 5_000
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: CODE_PAGE, codeUrl: CODE_PAGE })
+    expect(f.child.kill).not.toHaveBeenCalled()
   })
 
   it('an http page, or one that does not parse, is not Claude\'s (#5366)', () => {
-    expect(claudeSignInPage('http://claude.com/cai/oauth/authorize')).toBeNull()
-    expect(claudeSignInPage('http://platform.claude.com/oauth/authorize')).toBeNull()
-    expect(claudeSignInPage('not a page')).toBeNull()
-    expect(claudeSignInPage('')).toBeNull()
+    expect(signInPage('claude', 'http://claude.com/cai/oauth/authorize')).toBeNull()
+    expect(signInPage('claude', 'http://platform.claude.com/oauth/authorize')).toBeNull()
+    expect(signInPage('claude', 'not a page')).toBeNull()
+    expect(signInPage('claude', '')).toBeNull()
   })
 
   // Claude Code 2.1.346 prints claude.com's page for a subscription and platform.claude.com's for a Console account;
@@ -314,7 +407,7 @@ describe('Claude Code signed in from Chat UI', () => {
     'https://claude.ai/oauth/authorize?code=true&state=s',
     'https://console.anthropic.com/oauth/authorize?code=true&state=s',
   ])('Claude\'s own page passes: %s', async (page) => {
-    expect(claudeSignInPage(page)).toBe(page)
+    expect(signInPage('claude', page)).toBe(page)
     const f = fakeLogin(null)
     let now = 0
     const signIns = signInsOf(() => f.login, vi.fn(), () => now)
@@ -467,7 +560,7 @@ describe('a sign-in replaced by another', () => {
     start = vi.fn((engine: SignInEngine) => {
       const port = 57_001 + logins.length, codex = engine === 'codex'
       const redirect = codex ? `http://127.0.0.1:${port}/auth/callback` : `http://localhost:${port}/callback`
-      const url = `https://claude.com/cai/oauth/authorize?code=true&redirect_uri=${encodeURIComponent(redirect)}&state=s`
+      const url = `${codex ? 'https://auth.openai.com' : 'https://claude.com/cai'}/oauth/authorize?code=true&redirect_uri=${encodeURIComponent(redirect)}&state=s`
       const page = { ok: true, state: 'page', url, codeUrl: codex ? null : CODE_PAGE.replace('state=s', `state=${port}`) }
       const login = { ...fakeLogin(url), id: begun, engine, redirect, page }
       logins.push(login)

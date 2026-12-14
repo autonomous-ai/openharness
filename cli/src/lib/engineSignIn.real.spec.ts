@@ -3,7 +3,7 @@
  * never run: a fake is a Node script in a throwaway folder, that folder the whole search path and the home, which notes what
  * it is given and ends by itself. engineSignIn.spec.ts has the rest, on the clock.
  */
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -25,7 +25,7 @@ const realTimeout = setTimeout, realNow = performance.now.bind(performance)
 /** Each notes in files of its own, named by its pid, and ends with 0 once its own `go` is there, by itself after 60 s. */
 const FAKE = String.raw`
 const { spawnSync } = require('node:child_process')
-const { appendFileSync, existsSync } = require('node:fs')
+const { appendFileSync, existsSync, linkSync, writeFileSync } = require('node:fs')
 const { createServer } = require('node:http')
 const at = (name) => DIR + '/' + process.pid + '.' + name
 const pageTo = (redirect) => 'https://claude.com/cai/oauth/authorize?code=true&redirect_uri=' + encodeURIComponent(redirect) + '&state=' + process.pid
@@ -37,6 +37,9 @@ const server = createServer((request, response) => {
 })
 server.listen(0, '127.0.0.1', () => {
   appendFileSync(at('page'), process.env.HARNESS_SIGN_IN_PAGE)
+  // A page file there already, kept under a second name: BROWSER writing into it in place shows there too.
+  writeFileSync(process.env.HARNESS_SIGN_IN_PAGE, '')
+  linkSync(process.env.HARNESS_SIGN_IN_PAGE, at('before'))
   spawnSync(process.env.BROWSER, [pageTo('http://localhost:' + server.address().port + '/callback')])
   console.log("If the browser didn't open, visit: " + pageTo('https://platform.claude.com/oauth/code/callback'))
   setInterval(() => { if (existsSync(at('go'))) process.exit(0) }, 20)
@@ -118,6 +121,15 @@ describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real
     await goes(first)
     expect([alive(second.pid), existsSync(second.folder)]).toEqual([true, true])
     await goes(second)
+  })
+
+  // The page is read while BROWSER may still be writing it: a page cut short would be refused, or one cut in its
+  // redirect's port sent. BROWSER writes it whole under another name and renames it in (#5385).
+  it('BROWSER puts its page in whole, never writing into the page file', async () => {
+    const { folder, pid } = await begins('op1')
+    expect(noted({ pid }, 'before')).toBe('')
+    expect(readFileSync(join(folder, 'page'), 'utf8')).toMatch(/^https:\/\/claude\.com\/cai\/oauth\/authorize\?[^\n]*&state=\d+\n$/)
+    expect(readdirSync(folder).sort()).toEqual(['browser', 'page'])
   })
 
   it('the first is ended at 60 s', async () => {
