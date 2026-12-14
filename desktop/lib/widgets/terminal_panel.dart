@@ -979,8 +979,11 @@ class _TerminalPanelState extends State<TerminalPanel>
   ///
   /// Every caller is a person acting on this app (⏎, the band's button, the
   /// header chip, [_autoTakeControl]), so every other tile the same client
-  /// took comes back with this one — one gesture, the whole app. A guest's
-  /// shared pane is not one of the app's tiles: it takes its own stream only.
+  /// took comes back with this one — one gesture, the whole app. This tile is
+  /// left to its own `selectAgent`, which takes it: the app-wide retake only
+  /// asks for a tile nobody named, and its open would go out first (#5358).
+  /// A guest's shared pane is not one of the app's tiles: it takes its own
+  /// stream only.
   Future<void> _takeControl() async {
     final session = widget.session;
     if (_inputBlocked && !_retakingControl) {
@@ -989,7 +992,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     if (widget.sharedGuest) {
       await session.reopen(force: true);
     } else {
-      unawaited(widget.notifier.retakeTakenOverPanes());
+      unawaited(widget.notifier.retakeTakenOverPanes(except: session));
       // `takeControl`: the one way a pane a guest holds is taken back.
       await widget.notifier.selectAgent(
         session.machineId,

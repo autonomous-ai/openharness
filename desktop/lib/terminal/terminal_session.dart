@@ -318,6 +318,13 @@ class TerminalSession extends ChangeNotifier {
           takenOverBy?.kind == 'guest') ||
       (watching && heldBy?.kind == 'guest');
 
+  /// Taken, with no taker named: a polite open refused (`CONTROL_LEASE_HELD`
+  /// names no holder), an older daemon's takeover, or a taker that did not
+  /// introduce itself. Whoever holds the terminal is unknown here, possibly a
+  /// guest, so only a gesture aimed at this pane forces it (#5358).
+  bool get takenByUnknown =>
+      status == TerminalSessionStatus.takenOver && takenOverBy == null;
+
   TerminalSession({
     required this.machineId,
     required this.agentId,
