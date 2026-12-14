@@ -393,8 +393,13 @@ export class Notices {
     }
     const { engine, session, line, full, at } = needCard(card)
     if (!engine || !session) return { ok: false, why: 'gone' }
-    if (this.claims.has(id)) return { ok: false, why: 'sending' }
+    if (this.claimed(id)) return { ok: false, why: 'sending' }
     return { ok: true, pin: { id, agentId, engine, session, line, ...(full !== undefined && { full }), at } }
+  }
+
+  /** Whether an answer to that card, or to a quota stop's row (Needs.quotaPin, #5343), is on its way. */
+  claimed(id: string): boolean {
+    return this.claims.has(id)
   }
 
   /** One send answers that card, until it lets go: its release, or none while another's is on its way. By the id alone: a

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { NOTICE_FULL_MAX_BYTES } from '../lib/dialNotice.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { clarifies, type NoticeRules } from './noticeRules.js'
-import { REPLY_SESSION, type NeedCard, type ReplyPin } from './notices.js'
+import { REPLY_SESSION, type NeedCard, type PinAnswer, type ReplyPin } from './notices.js'
 import { roundDrawable } from './roundGlyphs.js'
 
 export interface NeedRow {
@@ -45,6 +45,9 @@ export interface NeedsDeps {
   /** The name of where that agent is: [host]'s when no list says ('' for a wait's). */
   place(agentId: string, host: string): string
   engineOf(agentId: string): string
+  /** Whether an answer to that row is on its way (Notices.claimed): one send a row at a time, from whichever dial, as a
+   *  card's. */
+  claimed(id: string): boolean
   now(): number                    // monotonic ms
   clock(): number                  // wall-clock ms: a card's age is told by it
   uuid(): string
@@ -163,13 +166,16 @@ export class Needs {
     return this.quotas.delete(agentId)
   }
 
-  /** What a press on that quota row answers, fixed as it begins, as a card's: none for another row, or one whose stop named
-   *  no session. */
-  quotaPin(id: string, agentId: string): ReplyPin | undefined {
+  /** What a press on that quota row answers, fixed as it begins, as a card's (Notices.pin): gone for another row, or one
+   *  whose stop named no session, and sending while an answer to it is on its way, so a second press is told so before
+   *  its words are taken down. */
+  quotaPin(id: string, agentId: string): PinAnswer {
     const quota = this.quotas.get(agentId)
-    if (quota?.id !== id || quota.session === undefined) return undefined
-    const engine = REPLY_SESSION.exec(quota.session)?.[1] as ReplyPin['engine'] | undefined
-    return engine && { id, agentId, engine, session: quota.session, line: quota.text, at: quota.at, quota: true }
+    const engine = quota?.id === id && quota.session !== undefined
+      ? REPLY_SESSION.exec(quota.session)?.[1] as ReplyPin['engine'] | undefined : undefined
+    if (!quota?.session || !engine) return { ok: false, why: 'gone' }
+    if (this.deps.claimed(id)) return { ok: false, why: 'sending' }
+    return { ok: true, pin: { id, agentId, engine, session: quota.session, line: quota.text, at: quota.at, quota: true } }
   }
 
   /** The person cleared that wait's or pane question's row from a dial: it is hidden from every dial until its prompt

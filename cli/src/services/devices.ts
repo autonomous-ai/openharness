@@ -93,7 +93,7 @@ import { createZellijAdapter, createZellijOuter, zellijFinder } from '../cable/h
 import { createEngineTally } from '../cable/engineTally.js'
 import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
 import { noticeSummary } from '../cable/dialText.js'
-import { Needs, type NeedRow } from '../cable/needs.js'
+import { Needs, QUOTA_ROW_ID, type NeedRow } from '../cable/needs.js'
 import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
@@ -1798,7 +1798,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const entry = outsideEntries().find(({ agent }) => agent.id === agentId)
       notices.prompted({ agentId, keys: entry ? noticeKeys(entry.agent) : [] }, 'dial')
     }),
-    replyPin: (id, agentId) => notices.pin(id, agentId),
+    // A quota stop's row is the desk's own, its claim the cards' (#5343).
+    replyPin: (id, agentId) => QUOTA_ROW_ID.test(id) ? needs.quotaPin(id, agentId) : notices.pin(id, agentId),
     sendReply: (pin, words, tell) => replySends.voice(pin, words, tell),
     clarify: (id, tell) => replySends.clarify(id, tell),
     openEnded: (agentId, end) => count((usage) => usage.opened(agentId, end)),
@@ -2395,6 +2396,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return entry ? agentPlaceName(entry.agent) : hostDisplayName(host)
     },
     engineOf: (agentId) => (rowEntries.get(agentId)?.agent ?? cableHost.describe(agentId))?.engine ?? '',
+    claimed: (id) => notices.claimed(id),
     now: monotonic,
     clock: Date.now,
     uuid: randomUUID,
