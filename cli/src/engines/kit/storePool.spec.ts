@@ -439,7 +439,7 @@ it('reads a pool past 64 MiB whose history is in another table', async () => {
 })
 
 // Written out, not imported: a change to the ceiling fails here first (#5291).
-const POOL_LIMIT = 1024n * 1024n * 1024n
+const POOL_LIMIT = 512n * 1024n * 1024n
 
 it.each(['main', 'aggregate'])('bounds the pool\'s %s bytes before SQLite executes a query', async kind => {
   const path = store(home)
@@ -448,7 +448,7 @@ it.each(['main', 'aggregate'])('bounds the pool\'s %s bytes before SQLite execut
     control.sizes.set(path, POOL_LIMIT / 2n)
     control.sizes.set(store(join(home, 'profiles', 'second'), []), POOL_LIMIT / 2n + 1n)
   }
-  await expect(find()).rejects.toThrow('the native store pool exceeds the 1024 MiB read limit')
+  await expect(find()).rejects.toThrow('the native store pool exceeds the 512 MiB read limit')
   expect(control.queries).toEqual([])
 })
 
