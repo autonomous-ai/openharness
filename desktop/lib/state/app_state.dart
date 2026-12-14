@@ -18752,9 +18752,9 @@ class AppNotifier extends ChangeNotifier {
   /// or a click in the pane (#5082). Only that takes a terminal a guest of a
   /// shared harness holds; selecting the agent any other way (the rail, a
   /// session brought forward) focuses its tile and leaves the guest typing
-  /// (#5035). A closed or failed pane is asked for politely first, with or
-  /// without [takeControl]: nobody here can see who holds it, so the answer
-  /// decides, and a guest keeps it (#5348, [_armOpen]).
+  /// (#5035). A closed or failed pane, or one not attached yet, is asked for
+  /// politely first, with or without [takeControl]: nobody here can see who
+  /// holds it, so the answer decides, and a guest keeps it (#5348, [_armOpen]).
   Future<void> selectAgent(
     String machineId,
     String agentId, {
@@ -18775,14 +18775,17 @@ class AppNotifier extends ChangeNotifier {
   /// tab: a person asked for it by another gesture (Start with files, ⌘B) and
   /// may be elsewhere by now. It takes from a guest too, so a caller that must
   /// not (#5035) checks [TerminalSession.heldByGuest] first. A closed or failed
-  /// pane is asked for politely first, as [selectAgent] says. False when it
-  /// sent nothing, as while its machine cannot open the pane.
+  /// pane, or one not attached yet, is asked for politely first, as
+  /// [selectAgent] says. False when it sent nothing, as while its machine
+  /// cannot open the pane.
   Future<bool> takeControlOf(TerminalPane pane) =>
       _openPaneFor(pane, takeControl: true);
 
   /// Opens [existing]'s terminal where a person's selection needs it: a watched
-  /// or taken-over stream becomes control, a closed or failed one is asked for
-  /// politely in place. See [selectAgent]. False when it sent nothing.
+  /// or taken-over stream becomes control; a closed or failed one is asked for
+  /// politely in place, and a pane not attached yet is attached the same way
+  /// ([_attachSession] as a person). See [selectAgent]. False when it sent
+  /// nothing.
   Future<bool> _openPaneFor(
     TerminalPane existing, {
     required bool takeControl,
@@ -21441,8 +21444,8 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// A dead stream on a machine that is up and can open terminals politely. Offline machines are left
-  /// to the offline/online path, and `takenOver` panes to a person. A dead watcher is included, unlike
-  /// in [_paneNeedsAttach]: the reopen is polite, so it comes back as a watcher and takes nothing.
+  /// to the offline/online path, and `takenOver` panes to a person. A stream that died while it was
+  /// watching is one too: the reopen is polite, so it comes back as a watcher and takes nothing.
   bool _paneRetryWanted(TerminalPane pane, {Set<TerminalPane>? all}) {
     final session = pane.session;
     final machine = machineStates[pane.machineId];
