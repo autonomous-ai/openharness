@@ -81,7 +81,7 @@ static int page_text(pod_model_t *m, const ht_need_t *row, const char **text, co
     return ph_need_layout(row->text, laid, HT_NEEDS_TEXT_LINES);
 }
 
-void ph_need_body(pod_out_frame_t *f, pod_model_t *m, bool full)
+void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
 {
     ht_scene_t *s = f->scene;
     const ht_needs_t *n = &m->needs;
@@ -95,7 +95,7 @@ void ph_need_body(pod_out_frame_t *f, pod_model_t *m, bool full)
     const ht_need_line_t *lines;
     const int count = page_text(m, row, &text, &lines);
     m->needs_lines = (uint8_t)count;
-    const int h = ph_need_letter(s, top, window, text, lines, count, row->scroll, !m->linked, full);
+    const int h = ph_need_letter(s, top, window, text, lines, count, row->scroll, !m->linked);
     pod_hit_add_id(f, LETTER_X, top, LETTER_W, h, POD_A_NEED_OPEN, n->index, row->id);
     if (said) {
         char line[sizeof n->line + 4];
@@ -144,7 +144,7 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
         ph_text(s, x + LOGO + LOGO_GAP, NAME_Y + NAME_H / 2, nw + 2, &ph_sb_32, PH_ROOM_INK, name);
         pod_hit_add_id(f, NAME_X, NAME_Y, NAME_W, NAME_H, POD_A_NEED_OPEN, n->index, row->id);
     }
-    ph_need_body(f, m, false);
+    ph_need_body(f, m);
     // Last: hits are scanned last to first, so ✕ always wins. Drawn for the page's row: a frame that moved the page
     // before the lift makes it stale, and it clears nothing.
     if (row) pod_hit_add_id(f, X_X, NAME_Y, X_W, X_H, POD_A_NEED_IGNORE, n->index, row->id);

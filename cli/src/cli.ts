@@ -34,6 +34,8 @@ import { backendHttpBase } from './lib/backendHttpBase.js'
 import { GRID_MINT_TIMEOUT_MS, requestJson, postJson, controlPlaneAuth } from './lib/controlPlane.js'
 import { LEGACY_LOG_FILE, MACHINE_NAME_FILE, tildify, computerId, thisDeviceLabel, DAEMON_LOG_FILE, HARNESSD_STATUS_FILE, daemonPort, failForegroundStart, isAlive, readPid } from './lib/daemonState.js'
 import { onError } from './lib/commandFailure.js'
+import { BACKEND_LINES } from './lib/backendLine.js'
+import { knownCode, lineOf, shownLine } from './lib/knownLine.js'
 import { LocalPathRefused, refusedPath } from './config/localPath.js'
 import { ComputerIdUnreadable } from './lib/computerIdentity.js'
 import { START_READ_MS, daemonCame, notWorkingLines, startExitCode } from './lib/startReport.js'
@@ -58,7 +60,7 @@ import { infoBlockFooter } from './lib/infoBlockFooter.js'
 import { readMoveRecord } from './homeMove/record.js'
 import { moveStatusLine } from './homeMove/statusLine.js'
 import { flashCommand } from './lib/flash.js'
-import { awaitLoginCallback, extractCallbackParams, LOGIN_TIMEOUT_MESSAGE, type LoginCallbackParams } from './lib/loginCallback.js'
+import { awaitLoginCallback, extractCallbackParams, LOGIN_LINES, LoginLine, ssoRefusal, type LoginCallbackParams } from './lib/loginCallback.js'
 import { ancestorsOnce, removeSignIn, SIGN_OUT_BUTTON_FLAG, signOutAsked, type Asker, type SignOutAsked } from './lib/signOut.js'
 import { AUTH_DIR, AuthSessionError, knownSsoClientId, recordMachineId, newSignInEpoch, readAuthSession, readSignedOut, ssoClientIdFor, updateAuthSession, writeSignIn, type AuthSession } from './lib/authSession.js'
 import { AuthSessionManager, harnessSessionRequest } from './lib/authRefresh.js'
@@ -115,6 +117,7 @@ import { MachinePeerStore } from './lib/e2ee/machinePeers.js'
 import { connectWithPassword, type PwConnectProgress } from './lib/e2ee/relayClient.js'
 import type { LinkedPeer } from './lib/e2ee/manager.js'
 import { DeviceLogStore } from './lib/e2ee/deviceLogStore.js'
+import { DEVLOG_LINES, DEVLOG_REFUSALS, type DevLogLineKind } from './lib/e2ee/deviceLog.js'
 import { StateFileUnreadable } from './lib/secureState.js'
 import { unreadableTrustLines } from './lib/trustFiles.js'
 import { TrustGroupStore } from './lib/e2ee/trustGroup.js'
@@ -621,12 +624,9 @@ async function loginCommand(
         // An `AuthSessionError` is passed on rather than coded here: it is not the backend failing, it
         // is THIS computer's harness session, and only the caller knows which of the two sign-ins the
         // person should be sent to. `harness login` is unaffected — it never caught this before either.
-        if (json && !(err instanceof AuthSessionError)) {
-          emit({ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: (err as Error).message })
-          process.exitCode = 1
-          return { signedIn: false }
-        }
-        throw err
+        if (err instanceof AuthSessionError) throw err
+        // The backend's own message is another program's words: the person reads a fixed line (#5366).
+        return signInFailure(json, emit)('BACKEND_ERROR', shownLine(err, BACKEND_LINES.unreachable).line)
       }
       stuck = true
     }
@@ -839,16 +839,17 @@ async function saveSignIn(
   try {
     await resolveComputerMachine()
   } catch (err) {
-    return await unresolved((err as Error).message)
+    // A fixed line, never the backend's words (#5366).
+    return await unresolved(shownLine(err, BACKEND_LINES.unreachable).line)
   }
   return await succeed(tokens.email)
 }
 
 /**
  * The browser half of a sign-in: a loopback callback server, the SSO page, the code exchange, and
- * the new session — machine id included — on disk. Under --json every failure is a result line and
- * an exit code (`emit`); on the human path it is thrown. `succeed` finishes the job once the
- * session is on disk. `provider` is the account the page opens on (Google, Apple); without one it
+ * the new session — machine id included — on disk. Every refusal is a fixed line (#5366) and an exit
+ * code: a result line under --json, a line on stderr otherwise (`signInFailure`). `succeed` finishes
+ * the job once the session is on disk. `provider` is the account the page opens on (Google, Apple); without one it
  * is the page's own chooser. The sign-in is made as [entryPoint]'s own auth-service client
  * (`ssoClientIdFor`), and the session keeps the client the backend says the tokens were issued to.
  */
@@ -859,6 +860,7 @@ async function browserSignIn(
   { entryPoint, provider }: { entryPoint: string; provider?: SignInProvider },
   hooks: Pick<SignInHooks, 'onCommitted'> = {},
 ): Promise<SignInOutcome> {
+  const fail = signInFailure(json, emit)
   const callback = createServer()
   await new Promise<void>((resolve, reject) => {
     callback.once('error', reject)
@@ -881,8 +883,8 @@ async function browserSignIn(
       })
       if (!start.authorizeUrl || !start.tx) throw new Error('Backend did not return an SSO authorize URL')
     } catch (err) {
-      if (json) { emit({ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: (err as Error).message }); process.exitCode = 1; return { signedIn: false } }
-      throw err
+      // In both modes, a fixed line: the backend's message, or SSO's, is another program's words (#5366).
+      return fail('BACKEND_ERROR', shownLine(err, BACKEND_LINES.unreachable).line)
     }
     const authorizeUrl = withSignInProvider(start.authorizeUrl, provider)
     if (json) {
@@ -901,9 +903,8 @@ async function browserSignIn(
     try {
       callbackResult = await awaitLoginCallback({ server: callback, redirectUri, manual: manual?.promise ?? null, timeoutMs: 5 * 60_000, entryPoint })
     } catch (err) {
-      const timedOut = (err as Error).message === LOGIN_TIMEOUT_MESSAGE
-      if (json) { emit({ type: 'result', status: 'error', code: timedOut ? 'TIMEOUT' : 'CALLBACK_ERROR', message: (err as Error).message }); process.exitCode = 1; return { signedIn: false } }
-      throw err
+      const timedOut = err instanceof LoginLine && err.kind === 'timed_out'
+      return fail(timedOut ? 'TIMEOUT' : 'CALLBACK_ERROR', shownLine(err, LOGIN_LINES.failed).line)
     } finally {
       manual?.cancel()
     }
@@ -922,8 +923,7 @@ async function browserSignIn(
       })
       if (!exchanged.token) throw new Error('SSO exchange returned no access token')
     } catch (err) {
-      if (json) { emit({ type: 'result', status: 'error', code: 'EXCHANGE_FAILED', message: (err as Error).message }); process.exitCode = 1; return { signedIn: false } }
-      throw err
+      return fail('EXCHANGE_FAILED', shownLine(err, BACKEND_LINES.unreachable).line)
     }
     const id = computerId()
     const signInEpoch = newSignInEpoch()
@@ -945,8 +945,7 @@ async function browserSignIn(
     try {
       await resolveComputerMachine()
     } catch (err) {
-      if (json) { emit({ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: (err as Error).message }); process.exitCode = 1; return { signedIn: false } }
-      throw err
+      return fail('BACKEND_ERROR', shownLine(err, BACKEND_LINES.unreachable).line)
     }
     return await succeed()
   } finally {
@@ -1099,7 +1098,8 @@ function promptForCallbackUrl(redirectUri: string): {
           const trimmed = answer.trim()
           if (!trimmed) { ask(); return }
           const { code, state, error, attribution } = extractCallbackParams(trimmed, redirectUri)
-          if (error) { reject(new Error(`SSO login failed: ${error}`)); return }
+          // A pasted `?error=` is anyone's words: it only picks a fixed line (#5366).
+          if (error) { reject(ssoRefusal(error)); return }
           if (!code || !state) {
             console.log('  No login code found in that — paste the full callback URL or its code=...&state=... part.')
             ask()
@@ -2476,6 +2476,7 @@ async function groupCommand(sub: string | undefined, arg: string | undefined, js
   process.exit(1)
 }
 
+
 /** `harness devices list|show|remove|history|dismiss|rebaseline` — the account's device key log, as this machine verified it. */
 async function devicesCommand(sub: string | undefined, arg: string | undefined, flags: string[]): Promise<void> {
   const json = flags.includes('--json')
@@ -2566,7 +2567,12 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
       if (!confirmsRemoval(answer)) { console.log('\n  Cancelled — nothing removed.\n'); process.exit(0) }
     }
     const { status, json: out } = await call('POST', '/api/devices/remove', { pub: target.pub })
-    if (status !== 200) { console.error(`\n  ✗ Could not remove ${target.label}: ${String(out.error ?? status)}${out.detail ? ` (${String(out.detail)})` : ''}\n`); process.exit(1) }
+    // REFUSED's detail is the backend's code, shown only when the device log lists it; any other detail is the daemon's
+    // code for one of the device log's own lines (an unreadable devlog.json, and what to do about it). No word the
+    // daemon sent is shown (#5366).
+    const detail = out.error === 'REFUSED' ? knownCode(DEVLOG_REFUSALS, out.detail, 'REFUSED')
+      : typeof out.detail === 'string' && Object.hasOwn(DEVLOG_LINES, out.detail) ? lineOf(DEVLOG_LINES, out.detail as DevLogLineKind) : ''
+    if (status !== 200) { console.error(`\n  ✗ Could not remove ${target.label}: ${String(out.error ?? status)}${out.detail && detail ? ` (${detail})` : ''}\n`); process.exit(1) }
     console.log(`\n  ✓ Removed ${target.label}. Every device stops trusting it; it is signed out.\n`)
     process.exit(0)
   }

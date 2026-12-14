@@ -2213,9 +2213,44 @@ describe('DeviceLogSyncer — register refusals', () => {
     const t = setup({ log: (line) => lines.push(line) })
     t.backend.append.mockImplementationOnce(async () => ({ error: 'peer said /Users/sentinel/x' }))
     await t.syncer.register()
-    expect(t.syncer.list().registerError).toBe('peer said /Users/sentinel/x')
+    // The Desktop shows registerError (deviceDisplay.ts): a backend's words become REFUSED (#5366).
+    expect(t.syncer.list().registerError).toBe('REFUSED')
     expect(lines.join('\n')).not.toContain('sentinel')
     expect(lines).toContain('[devlog] register refused: text(27)')
+  })
+
+  it('a removal the backend refuses says its code, or none, never its words (#5366)', async () => {
+    const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+    const lines: string[] = []
+    const t = setup({ log: (line) => lines.push(line) })
+    t.backend.add(phone, 'viewer', '', 'phone')
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    t.backend.append.mockImplementationOnce(async () => ({ error: OUTSIDE }))
+    const words = await t.syncer.remove(phone.pub)
+    expect(words).toEqual({ ok: false, error: 'REFUSED' })
+    expect(lines).toContain('[devlog] remove refused: text(2000)')
+    t.backend.append.mockImplementationOnce(async () => ({ error: 'TOO_MANY' }))
+    const coded = await t.syncer.remove(box2.pub)
+    expect(coded).toEqual({ ok: false, error: 'REFUSED', detail: 'TOO_MANY' })
+    expect(lines).toContain('[devlog] remove refused: TOO_MANY')
+    expect(JSON.stringify([words, coded, t.syncer.list(), lines])).not.toContain('OUTSIDE-WORDS-5366')
+  })
+
+  // A code-shaped word is still the backend's words: only a code the device log lists reaches the Desktop (#5366).
+  it('a code-shaped refusal the device log does not list is REFUSED; a listed one passes (#5366)', async () => {
+    const t = setup()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    t.backend.append.mockImplementationOnce(async () => ({ error: 'CALL_18005550100_TO_UNLOCK' }))
+    await t.syncer.register()
+    expect(t.syncer.list().registerError).toBe('REFUSED')
+    t.backend.append.mockImplementationOnce(async () => ({ error: 'KEY_REMOVED' }))
+    await t.syncer.register()
+    expect(t.syncer.list().registerError).toBe('KEY_REMOVED')
+    await t.syncer.register()
+    t.backend.append.mockImplementationOnce(async () => ({ error: 'CALL_18005550100_TO_UNLOCK' }))
+    expect(await t.syncer.remove(phone.pub)).toEqual({ ok: false, error: 'REFUSED' })
+    expect(JSON.stringify(t.syncer.list())).not.toContain('CALL_18005550100')
   })
 
   it('a race (STALE_HEAD) is not a refusal', async () => {
@@ -2694,11 +2729,22 @@ describe('DeviceLogSyncer — a log that cannot be read', () => {
 
   it('a removal is refused, not thrown at a caller that started it and walked away', async () => {
     const t = setup({ store: new DeviceLogStore(tornLog()) })
-    await expect(t.syncer.remove(box2.pub)).resolves.toEqual({
-      ok: false, error: 'UNAVAILABLE', detail: 'devlog.json cannot be read (not valid JSON). Move it aside to start over.',
-    })
+    // A code, never the error's sentence: the person's line is the device log's own (DEVLOG_LINES, #5366).
+    await expect(t.syncer.remove(box2.pub)).resolves.toEqual({ ok: false, error: 'UNAVAILABLE', detail: 'STATE_UNREADABLE' })
     expect(t.calls.drop).not.toHaveBeenCalled()
     expect(t.backend.append).not.toHaveBeenCalled()
+  })
+
+  it('a removal over an unreadable log passes on no word of the error: not in the answer, not in the log (#5366)', async () => {
+    const MARKER = 'OUTSIDE_MARKER_'.padEnd(2_000, 'x')
+    const store = new DeviceLogStore(tornLog())
+    vi.spyOn(store, 'read').mockImplementation(() => { throw new StateFileUnreadable('devlog.json', MARKER) })
+    const log = vi.fn()
+    const t = setup({ store, log })
+    const answer = await t.syncer.remove(box2.pub)
+    expect(answer).toEqual({ ok: false, error: 'UNAVAILABLE', detail: 'STATE_UNREADABLE' })
+    expect(log).toHaveBeenCalledWith('[devlog] remove failed: StateFileUnreadable')
+    expect(JSON.stringify([answer, log.mock.calls])).not.toContain('OUTSIDE_MARKER')
   })
 
   it('an archive that cannot be read stops a switch of accounts before the trust stores move', async () => {

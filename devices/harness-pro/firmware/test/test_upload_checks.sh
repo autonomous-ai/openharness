@@ -245,7 +245,7 @@ for args in "--board maxx --check-only" "--check-only" "--board max --check-only
             "--verify-test $T/ok.json" "--verify-test" "--version-test" "--plan-test 0.1.0" "--plan-test"; do
     # shellcheck disable=SC2086 # the cases are word lists
     out="$(bash "$S" $args 2>&1)"; rc=$?
-    if [ "$rc" -eq 64 ] && [ "$out" = "usage: $S [--board pro|max] [--no-build] [--dry-run | --check-only BIN]" ]
+    if [ "$rc" -eq 64 ] && [ "$out" = "usage: $S [--board pro|max] [--no-build] [--dry-run | --check-only BIN] | [--board pro|max] --repoint X.Y.Z [--dry-run] [--sha256 HEX]" ]
     then pass "usage for: $args"
     else flunk "usage for: $args" "rc=$rc: $out"; fi
 done
@@ -358,6 +358,9 @@ fresh() {
     mkdir -p "$W/devices/harness-pro/firmware/scripts" "$W/devices/harness-max/firmware/main" "$W/bucket" "$W/scratch" \
         "$W/website/src/app/flash-circle.sh"
     cp "$S" "$W/devices/harness-pro/firmware/scripts/upload-firmware.sh"
+    # The helper both boards' tools share for the highest version in bin/ (#5361), where the tool finds it.
+    mkdir -p "$W/devices/firmware-release"
+    cp "$(dirname "$S")/../../../firmware-release/repoint.py" "$W/devices/firmware-release/repoint.py"
     cp ../../../website/src/app/flash-circle.sh/flash-circle.sh "$W/website/src/app/flash-circle.sh/"
     echo 'target_compile_definitions(${COMPONENT_LIB} PRIVATE CABLE_HELLO_OTA=1)' > "$W/devices/harness-max/firmware/main/CMakeLists.txt"
     echo '{"counter": 100, "gens": {}, "headers": {}}' > "$W/state.json"
@@ -428,9 +431,11 @@ for board in pro max; do
     verdict "$board: a new image is published and only $KEY changes"
 
     # 13b (d). An existing image with the same size and sha256 is accepted: nothing uploaded, the manifest updated.
+    # With --no-build: a build bumps past a version already in bin/ (13c2), so only a --no-build run meets one.
     fresh; board_row "$board"; seed "$META" "$T/manifest.json"
     app "$T/same.bin" "$PROJ" "$NEXT" 7; seed "$OBJ" "$T/same.bin"; g="$(gen "$OBJ")"
-    FAKE_BUILD_TIME=7 pub --board "$board"
+    mkdir -p "$(dirname "$BUILT")"; cp "$T/same.bin" "$BUILT"
+    pub --board "$board" --no-build
     need "exit 0" [ "$rc" -eq 0 ]
     need "accepted" has "already exists with the same size and sha256: accepted, nothing uploaded"
     need "no image write" not writes "$OBJ"
@@ -441,7 +446,8 @@ for board in pro max; do
     # 13c (e). An existing image with other bytes stops the upload, naming both sizes and sha256s; nothing is written.
     fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
     app "$T/other.bin" "$PROJ" "$NEXT" 8; printf 'x' >> "$T/other.bin"; seed "$OBJ" "$T/other.bin"; g="$(gen "$OBJ")"
-    pub --board "$board"
+    mkdir -p "$(dirname "$BUILT")"; app "$BUILT" "$PROJ" "$NEXT" 7
+    pub --board "$board" --no-build
     need "exit 1" [ "$rc" -eq 1 ]
     need "abort names the object" has "abort: gs://test-bucket/$OBJ already exists with different bytes"
     need "bucket's size and sha256" has "bucket: 257 bytes, sha256=$(sha "$T/other.bin")"
@@ -450,6 +456,18 @@ for board in pro max; do
     need "image generation unchanged" [ "$(gen "$OBJ")" = "$g" ]
     untouched "$mg"
     verdict "$board (e): an existing image with other bytes stops, naming both"
+
+    # 13c2. A build bumps past a version already in bin/ (#5361): after a repoint the manifest names an older image
+    # and the bad one stays there, so the release builds and publishes the version above it; the bad image is kept.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    app "$T/bad.bin" "$PROJ" "$NEXT" 9; seed "$OBJ" "$T/bad.bin"; g="$(gen "$OBJ")"
+    pub --board "$board"
+    after="$(python3 -I -c 'import sys; a,b,c=sys.argv[1].split("."); print("%s.%s.%d" % (a,b,int(c)+1))' "$NEXT")"
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "builds the version above it" has ">> next version: $after"
+    need "the bad image is kept" [ "$(gen "$OBJ")" = "$g" ]
+    need "publishes it" has ">> published $KEY $after"
+    verdict "$board: a build bumps past a version already in bin/"
 
     # 13d. An image someone uploads after our check stops ours (generation 0, never --no-clobber, which would skip it
     # and let the manifest name their bytes with our sha256); the manifest is unchanged.

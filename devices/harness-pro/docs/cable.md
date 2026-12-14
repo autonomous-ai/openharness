@@ -35,19 +35,13 @@ Full key list, in the order the Pro sends it:
 | `questionTier` | `"v1"` | capability |
 | `appCards` | `"v1"` | capability |
 | `mac` | `aa:bb:...` | existing |
-| `settings` | object | existing: brightness, character, face, voiceLang, muted, quiet, straightTitle, focusFace, scrollReversed, round; and `screen` on a Pro or a Max (below) |
+| `settings` | object | existing: brightness, character, face, voiceLang, muted, quiet, straightTitle, focusFace, scrollReversed, round |
 | `needs` | `"v1"` | capability |
-| `clock` | `"v1"` | capability: the Pro and the Max (the Inbox mode, #4962, #5320), and the round dial since #5142, which takes only the date, for its seasonal look |
-| `recents` | `"v1"` | capability: the Pro and the Max (the Inbox mode, #4962, #5320) |
+| `clock` | `"v1"` | capability: the Pro, for Pets' holiday look (#5141); the round dial since #5142, which takes only the date, for its seasonal look; the Max takes it and ignores it |
 
 Dropped from the branch's hello: `speech` (`pcm16-v1`). The Pro does not take speech output.
 
-A Harness Max builds the same hello, with `board: "max"`: it has `clock`, `recents` and `settings.screen` as the Pro does (#5320).
-
-**`settings.screen`** (the Pro and the Max): `"pets"` or `"inbox"`, the mode stored in the device's NVS (key `screen`). A device with
-no stored key reports `"pets"`. It rides in the hello's `settings` and in every `settings.state`. A `settings.set` may
-carry `screen: "pets" | "inbox"`; the Pro saves it, then switches; any other value is ignored, and the rest of the set is
-still taken. A device that does not report `screen` (an older Pro or Max, the round dial) is never sent one.
+A Harness Max builds the same hello, with `board: "max"`: it has `clock` as the Pro does.
 
 The daemon answers `appFilter`, `questionTier` and `appCards` (section 2). The Pro firmware that sends them is
 item B of the parity split (`docs/plans/2026-11-20-pro-parity-split.md`); until it lands, the Pro sends none of the three.
@@ -68,7 +62,6 @@ Capabilities are per session: they reset on a new port and on close, like the br
 | `appCards: "v1"` | `working` on each `apps` row; on the window's tab, a `harness` row first | `working`: integer **0..count**, the app's agents mid-turn. On the window's tab the rows start with `{id:"harness", name:"Harness", count, waiting, working}`: the window's agents, every tab's once each, any machine's, `waiting` and `working` by their last cards; no such row when the window lists no agent; the other apps after it, at most 15. A change of `working` alone pushes `apps`: at most once a second while the list is an app's ring (the machine list's gap), at once on the window's tab. No welcome feature: an older daemon sends no `working`, which reads as 0. A device that does not say `appCards` gets today's `apps` frame byte for byte. |
 | `needs: "v1"` | the `needs` frame, `agent.open.id`; feature `needs` in `welcome.features` | Below. |
 | `clock: "v1"` | the `clock` frame | `{t:"clock", epochS, offsetMin, h24}`. Below. No welcome feature. |
-| `recents: "v1"` | the `recents` frame | `{t:"recents", items:[{id, name, engine, host, state, ageS}]}`. Below. No welcome feature. |
 
 **`needs: "v1"`** (docs/plans/2026-11-30-notice-reply-design.md; no dial on sale says it yet). The Pro says it too
 (docs/plans/2026-12-03-pro-notice-design.md): each row is a page of its own over the screen, with Reply and Clarify, and
@@ -96,7 +89,6 @@ among them), depending on the host, under the 16 its firmware reads.
 | `.kind` | `"card"`, `"wait"`, `"pane"` | | |
 | `.act` | `""`, `"v"`, `"vc"` | | `v`: Voice answers it; `c`: Clarify too (below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words |
 | `.where` | string | 23 B | the app it is answered in; `""` on a proceeding card |
-| `.app` | string | 15 B | only to a P4 board (the daemon's `seqOn`: the Pro and the Max; the Max ignores it). The agent's app id as the `apps` frame names it (`pagesOf(agent)[0]`), `""` when the agent is unknown. The Pro reads one absent or too long as `""` and keeps the row. The round dial's frames carry none (#4962) |
 | `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new. |
 | `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, and its agent not going on without the person. A waiting or plain card takes it whoever is with its agent (D1), a proceeding card never; a wait or a pane question only while the person is not with its agent. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
 | `.once` | integer or absent | 0..999999999999 | a waiting or plain card a Harness pane holds, where only `--done` closes a waiting one today. 0: never new; else the stamp of its last newness (the daemon's monotonic ms of it, whole, + 1), on every frame of the row, so a lost `ring` loses nothing; the dial reads any other value as none. The dial counts it on its bell until a person saw its page, and again once the stamp differs from the one it kept then; it stays on the list. Absent on every other row. A dial that does not know it ignores it |
@@ -209,47 +201,28 @@ What the daemon does with it on:
   subagent's start, a further Stop, a failure or a yes says that the turn went on. A notice sent while it waits on a
   prompt rings as that closes. Another agent, and a session a Harness pane holds, ring as ever.
 
-**`clock: "v1"`: the computer's wall clock** (the Pro's Inbox mode, #4962). The daemon sends it to a device whose hello
-says `clock`: at session up, every 600 s, and when the offset changes. StandBy shows the time; the Pro runs it between
-frames and picks no StandBy before the first.
+**`clock: "v1"`: the computer's wall clock** (#4962). The daemon sends it to a device whose hello says `clock`: at
+session up, every 600 s, and when the offset changes. The Pro's Pets read the date for their holiday look (#5141,
+`pod_xmas_on`): none before the first frame. The round dial reads the date alone (#5142). The Max takes it and
+ignores it.
 
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
 | `t` | `"clock"` | | |
 | `epochS` | int | 0..4294967295 | UTC seconds |
 | `offsetMin` | int | -720..840 | minutes east of UTC, `-new Date().getTimezoneOffset()`; local time is `epochS + offsetMin × 60` |
-| `h24` | bool | | the computer shows 24-hour time |
+| `h24` | bool | | the computer shows 24-hour time; the Pro checks it and keeps none, as no Pro shows the time |
 
 The Pro takes the frame whole or not at all: a field missing, of another type, not whole or out of its range drops it,
 and the last clock stays. The info line names the first field that failed: `clock dropped: <epochS|offsetMin|h24>`.
 
-**`recents: "v1"`: Talk's Recents** (the Pro's Inbox mode, #4962). The agents the person last talked to, newest first,
-the whole list replaced. The daemon sends it to a device whose hello says `recents`: at session up and on a change, at
-most once a second. An older daemon sends none, and the Pro hides Recents.
-
-| Field | Type | Limit | Meaning |
-|---|---|---|---|
-| `t` | `"recents"` | | |
-| `items` | array | 10 | newest first; the Pro keeps up to 10, the daemon sends up to 10 (`RECENTS_MAX`, the Pro's `POD_TALKED_MAX`, #5122); the frame stays within 480 JSON tokens (the Pro's guard refuses past 512) and 2,048 B |
-| `.id` | string | 1..47 B | an agent with a longer id is left out of the frame |
-| `.name` | string | 39 B | `dialText(name, 39)` |
-| `.engine` | string | 11 B | |
-| `.host` | string | 15 B | the agent's app id as the `apps` frame names it (`pagesOf(agent)[0]`) |
-| `.state` | `"needs"`, `"working"`, `"done"`, `"idle"` | | `done` for a done or failed turn |
-| `.ageS` | int | 0..86400 | the Pro reads none: v7's Recents row shows no age |
-
-The Pro drops an item with no id, or one too long to keep whole, and keeps the rest; it cuts a name or an engine too
-long on a character, reads a host too long as `""`, and reads an unknown `state` as `idle`. An `items` that is not an
-array keeps the last list, and the info line says `recents dropped: items`. A frame that drops items says how many, never
-which: `recents: <kept> kept · <dropped> dropped`, past 10 among them. A `clock` or `recents` frame the guard or the
-parser refuses keeps the last values too; the warning says
-`frame refused by the guard: <recents|clock|other> · <reason> · <n> B` or `frame did not parse: <recents|clock|other> · <n> B`,
-with no name, id or text. A link loss keeps both until the next session: its welcome empties Recents (the daemon sends
-its own, an older one none) and keeps the clock. A reboot clears both.
+A `clock` frame the guard or the parser refuses keeps the last clock too; the warning says
+`frame refused by the guard: <clock|other> · <reason> · <n> B` or `frame did not parse: <clock|other> · <n> B`, with no
+name, id or text. A link loss keeps the clock; a reboot clears it.
 
 **Voice to the agent the board names.** For a device whose hello says `swarms: "members-v1"` (the Pro and the Max), the
-daemon never swaps a `voice.begin`'s `agentId` for the window's focused agent, in either Pro mode: the board sends the
-agent it shows, a Recents agent outside the ring among them. The round dial, which follows the window, keeps the swap.
+daemon never swaps a `voice.begin`'s `agentId` for the window's focused agent: the board sends the agent it shows. The
+round dial, which follows the window, keeps the swap.
 `voice.begin` keeps its shape.
 
 **`swarms` on an app's ring.** A device that says `swarms: "members-v1"` keeps getting the window's `swarms`

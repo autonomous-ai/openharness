@@ -97,7 +97,8 @@ describe('remote daemon restart recovery', () => {
     // The backend WebSocket survives. Only the remote daemon, which owns the session keys, restarts.
     f.status(false)
     f.restart()
-    await vi.waitFor(() => expect(closed).toHaveBeenCalledWith(1012, 'remote machine disconnected'))
+    // 1012, try again: the window reads the code; a close's words never pass on, this daemon's own included (#5366).
+    await vi.waitFor(() => expect(closed).toHaveBeenCalledWith(1012, 'RELAY_CLOSED'))
     expect(f.peers.get(machineId)?.pub).toBe(f.peerPub)
     first.detach()
     const second = await acquire()

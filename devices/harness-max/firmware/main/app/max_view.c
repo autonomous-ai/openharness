@@ -6,8 +6,6 @@
 
 #include "max_app_icons.h"
 #include "max_fonts.h"
-#include "pod_calm.h"
-#include "pod_card.h"   // pod_card_where
 #include "pod_pet.h"
 #include "pod_view_shared.h"   // pod_wrap; through pod_view.h, pod_agent_secs, pod_agent_timer_ms and pod_fmt_age
 #include "pro_canvas.h"
@@ -317,9 +315,9 @@ static void centred(ht_scene_t *s, int left, int width, int y, const ht_pro_font
 // The canvas has no lines, and pod_tri_inner refuses coordinates past 1023 px (pod_draw.c:647), which the Pro's 720 px
 // glass never reaches and the Max's next column does. So a stroke is an alpha image, baked on its first frame: each
 // pixel's coverage is its distance to the nearest segment across a one-pixel ramp centred on the edge (as pod_arc's),
-// which makes the ends and the joins round. The images are static (20,280 bytes for the two chevrons, Talk's ✕, the
-// Inbox's ⌄ and the bell), drawn by the render task alone and never changed once baked, so an image run's pixels hold
-// still for the damage pass. Segments and widths are in sixteenths of a px: the bell's curves fall between pixels.
+// which makes the ends and the joins round. The images are static (19,704 bytes for the two chevrons, Talk's ✕ and the
+// bell), drawn by the render task alone and never changed once baked, so an image run's pixels hold still for the
+// damage pass. Segments and widths are in sixteenths of a px: the bell's curves fall between pixels.
 #define P(v) ((v) * 16)
 typedef struct {
     const int16_t (*seg)[4];  // x0 y0 x1 y1 of each segment, on the glass
@@ -354,14 +352,6 @@ static uint8_t cross_alpha[CLOSE_CROSS * CLOSE_CROSS];
 static const int16_t cross_seg[][4] = {{P(1838), P(62), P(1858), P(82)}, {P(1858), P(62), P(1838), P(82)}};
 static stroke_t close_cross = {cross_seg, 2, P(4), INK,
                                1835, 59, CLOSE_CROSS, CLOSE_CROSS, cross_px, cross_alpha, false};
-// The Inbox mode's Needs you tab's ⌄ (the Pro's band's path, M2 2 l6 6 6-6 in a 16 x 10 box, 3 px), baked at the
-// origin and drawn where its count ends (max_view_chevron_down): pod_tri reaches no further than x 1023.
-#define DOWN_W 16
-#define DOWN_H 12
-static uint16_t down_px[DOWN_W * DOWN_H];
-static uint8_t down_alpha[DOWN_W * DOWN_H];
-static const int16_t down_seg[][4] = {{P(2), P(2), P(8), P(8)}, {P(8), P(8), P(14), P(2)}};
-static stroke_t down_chevron = {down_seg, 2, P(3), 0x1F1A14, 0, 0, DOWN_W, DOWN_H, down_px, down_alpha, false};
 // The bell: v5's outline, its 3.5-unit ink scaled with its viewBox to 3.25 px, its curves BELL_STEPS chords each
 // (bell_path), in a box from (58, 388), 6 and 4 px into the bell's square: the outline spans (60.3, 390.5)..(91.7,
 // 426.5), grown by half the width and the ramp. Tied to BELL_X and BELL_Y, so a moved disc moves the box with it.
@@ -472,7 +462,6 @@ static void stroke_at(ht_scene_t *s, stroke_t *k, int dx, int dy)
 }
 
 static void stroke(ht_scene_t *s, stroke_t *k) { stroke_at(s, k, 0, 0); }
-void max_view_chevron_down(ht_scene_t *s, int x, int y) { stroke_at(s, &down_chevron, x, y); }
 
 // ---- shared parts -------------------------------------------------------------------------------------------------
 
@@ -578,21 +567,16 @@ static bool next_row(const char **text, const ht_pro_font_t *f, int width, char 
     return true;
 }
 
-void max_view_add_hit(max_hits_t *hits, max_hit_kind_t kind, int x, int y, int w, int h_px, const char *id, int arg)
+static void add_hit(max_hits_t *hits, max_hit_kind_t kind, int x, int y, int w, int h_px, const char *id)
 {
     if (hits->n >= MAX_VIEW_HITS) return;
     max_hit_t *h = &hits->hit[hits->n++];
-    *h = (max_hit_t){.kind = kind, .x = (int16_t)x, .y = (int16_t)y, .w = (int16_t)w, .h = (int16_t)h_px,
-                     .arg = (int16_t)arg};
+    *h = (max_hit_t){.kind = kind, .x = (int16_t)x, .y = (int16_t)y, .w = (int16_t)w, .h = (int16_t)h_px};
     pod_copy_str(h->agent, sizeof h->agent, id);
-}
-static void add_hit(max_hits_t *hits, max_hit_kind_t kind, int x, int y, int w, int h_px, const char *id)
-{
-    max_view_add_hit(hits, kind, x, y, w, h_px, id, 0);
 }
 
 // M2's mic glyph, MIC_W x MIC_H from (x, y): a capsule, the lower half of a ring under it and a stand.
-void max_view_mic(ht_scene_t *s, int x, int y, uint16_t ink)
+static void mic(ht_scene_t *s, int x, int y, uint16_t ink)
 {
     ht_pro_rect_aa(s, x + 9, y + 2, 12, 20, 6, ink);
     pod_arc(s, (x + 15) * 16, (y + 17) * 16, 11 * 16, 3 * 16, 270, 90, ink);
@@ -902,7 +886,7 @@ static uint32_t hint_row(ht_scene_t *s, const max_screen_t *screen, uint32_t now
         return UINT32_MAX;
     }
     // The mic, centred on the text's line.
-    max_view_mic(s, TEXT_X, HINT_Y + (mx_sb_32.height - MIC_H) / 2, ht_rgb(DIM));
+    mic(s, TEXT_X, HINT_Y + (mx_sb_32.height - MIC_H) / 2, ht_rgb(DIM));
     ht_pro_text(s, HINT_TEXT_X, HINT_Y, HINT_TEXT_W, &mx_sb_32, ht_rgb(DIM), TAP_TO_TALK);
     return UINT32_MAX;
 }
@@ -1157,7 +1141,7 @@ static uint32_t toast(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms
 
 // ---- the Needs you card -------------------------------------------------------------------------------------------
 
-// a's channels pct % of the way from b to a (ph_chrome.c's ph_mix).
+// a's channels pct % of the way from b to a (ph_ink.c's ph_mix).
 static unsigned mix(unsigned a, unsigned b, unsigned pct)
 {
     unsigned r = 0;
@@ -1182,7 +1166,7 @@ static void button(ht_scene_t *s, int y, const button_t *b, const char *label, b
         return;
     }
     const int tw = ht_pro_width(&mx_sb_34, label), x = BUTTON_X + (BUTTON_W - (MIC_W + MIC_GAP + tw)) / 2;
-    max_view_mic(s, x, y + (BUTTON_H - MIC_H) / 2, ht_rgb(ink));
+    mic(s, x, y + (BUTTON_H - MIC_H) / 2, ht_rgb(ink));
     ht_pro_text(s, x + MIC_W + MIC_GAP, ty, tw, &mx_sb_34, ht_rgb(ink), label);
 }
 
@@ -1201,7 +1185,7 @@ static int line_width(const char *t, size_t len)
 // them it is cut): a word at a time while the line stays within LETTER_W and a run's 127 B, and a word too wide or too
 // long for a line broken by width a whole letter at a time, so no byte is lost. Unlike it, a newline ends a line, as it
 // ends M2's rows. The Max does not build ph_need_text.c, whose face and width are the Pro's. Returns the lines.
-static int lay_out(const char *t, int width, ht_need_line_t *out)
+static int lay_out(const char *t, ht_need_line_t *out)
 {
     int n = 0;
     size_t pos = 0;
@@ -1211,7 +1195,7 @@ static int lay_out(const char *t, int width, ht_need_line_t *out)
         size_t fit = pos, q = pos;
         for (;;) {   // grow the line a word at a time
             q += strcspn(t + q, " \n");
-            if (q - pos >= HT_TEXT_BYTES || line_width(t + pos, q - pos) > width) break;
+            if (q - pos >= HT_TEXT_BYTES || line_width(t + pos, q - pos) > LETTER_W) break;
             fit = q;
             q += strspn(t + q, " ");
             if (!t[q] || t[q] == '\n') break;
@@ -1220,7 +1204,7 @@ static int lay_out(const char *t, int width, ht_need_line_t *out)
             for (size_t e = pos; e < q;) {
                 size_t next = e + 1;
                 while (continuation(t[next])) next++;
-                if (next - pos >= HT_TEXT_BYTES || (e > pos && line_width(t + pos, next - pos) > width)) break;
+                if (next - pos >= HT_TEXT_BYTES || (e > pos && line_width(t + pos, next - pos) > LETTER_W)) break;
                 fit = e = next;
             }
         }
@@ -1235,46 +1219,26 @@ static int lay_out(const char *t, int width, ht_need_line_t *out)
 }
 
 // The page's whole text when its slot holds it, else the row's, into `text` and its lines. Returns the lines.
-static int letter_layout(const pod_model_t *m, const ht_need_t *row, int width, const char **text,
-                         ht_need_line_t *lines)
+static int letter_layout(const pod_model_t *m, const ht_need_t *row, const char **text, ht_need_line_t *lines)
 {
     for (size_t i = 0; i < sizeof m->texts.slot / sizeof m->texts.slot[0]; i++) {
         const ht_need_text_t *t = &m->texts.slot[i];
         if (!t->held || strcmp(t->id, row->id)) continue;
-        const int n = lay_out(t->text, width, lines);
+        const int n = lay_out(t->text, lines);
         if (n) {
             *text = t->text;
             return n;
         }
     }
     *text = row->text;
-    return lay_out(row->text, width, lines);
+    return lay_out(row->text, lines);
 }
 
 // The n lines of text in their window from `top`, `window` px tall, `scroll` px down (held to the end). A line is drawn
 // once LETTER_SHOW px of it are in the window. The scene has no clip: a letter that overflows paints the ground a pitch
 // past each edge of the window, over what of a line falls there, and fades an edge with more beyond it
 // (ph_need_text.c). Draw it before what sits within a pitch of its window.
-// Where a letter draws: its column, its ink, and the card it sits on (rows card_y0..card_y1 in `fill`; the ground
-// round it). Pets' letter sits on the ground itself.
-typedef struct { int x, w; unsigned ink, fill; int card_y0, card_y1; } letter_box_t;
-static const letter_box_t PETS_LETTER = {LETTER_X, LETTER_W, WORDS, GROUND, -HT_HEIGHT, 2 * HT_HEIGHT};
-
-// Paints rows y0..y1 of the letter's column as what lies under them: the card's fill on the card, the ground off it.
-static void letter_cover(ht_scene_t *s, const letter_box_t *b, int y0, int y1)
-{
-    const int a = y0 > b->card_y0 ? y0 : b->card_y0, z = y1 < b->card_y1 ? y1 : b->card_y1;
-    if (a >= z) {
-        ht_pro_rect(s, b->x, y0, b->w, y1 - y0, 0, ht_rgb(GROUND));
-        return;
-    }
-    if (y0 < a) ht_pro_rect(s, b->x, y0, b->w, a - y0, 0, ht_rgb(GROUND));
-    ht_pro_rect(s, b->x, a, b->w, z - a, 0, ht_rgb(b->fill));
-    if (z < y1) ht_pro_rect(s, b->x, z, b->w, y1 - z, 0, ht_rgb(GROUND));
-}
-
-static void letter(ht_scene_t *s, const letter_box_t *b, int top, int window, const char *text,
-                   const ht_need_line_t *lines, int n, int scroll)
+static void letter(ht_scene_t *s, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll)
 {
     const int end = ht_needs_scroll_end(n, window);
     const int bottom = top + (n * HT_NEEDS_PITCH < window ? n * HT_NEEDS_PITCH : window);
@@ -1287,14 +1251,14 @@ static void letter(ht_scene_t *s, const letter_box_t *b, int top, int window, co
         char row[HT_TEXT_BYTES];
         memcpy(row, text + lines[i].at, lines[i].len);
         row[lines[i].len] = 0;
-        ht_pro_text(s, b->x, y + lead, b->w, &mx_rg_36, ht_rgb(b->ink), row);
+        ht_pro_text(s, LETTER_X, y + lead, LETTER_W, &mx_rg_36, ht_rgb(WORDS), row);
     }
     if (!end) return;   // every line in the window: nothing to cover or fade
-    letter_cover(s, b, top - HT_NEEDS_PITCH, top);
-    letter_cover(s, b, bottom, bottom + HT_NEEDS_PITCH);
-    const uint16_t fill = ht_rgb(b->fill);
-    if (scroll > 1) pod_fade(s, b->x, top, b->w, LETTER_FADE, true, fill);
-    if (end - scroll > 1) pod_fade(s, b->x, bottom - LETTER_FADE, b->w, LETTER_FADE, false, fill);
+    const uint16_t ground = ht_rgb(GROUND);
+    ht_pro_rect(s, LETTER_X, top - HT_NEEDS_PITCH, LETTER_W, HT_NEEDS_PITCH, 0, ground);
+    ht_pro_rect(s, LETTER_X, bottom, LETTER_W, HT_NEEDS_PITCH, 0, ground);
+    if (scroll > 1) pod_fade(s, LETTER_X, top, LETTER_W, LETTER_FADE, true, ground);
+    if (end - scroll > 1) pod_fade(s, LETTER_X, bottom - LETTER_FADE, LETTER_W, LETTER_FADE, false, ground);
 }
 
 // The card on its page's row, as ph_need.c decides it: the pet, name and app; the card's line (max_feed_card_line: the
@@ -1317,10 +1281,10 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
     if (screen->talk && line == screen->talk->notice) next = screen->talk->notice_until - now_ms;
     const char *text;
     ht_need_line_t laid[HT_NEEDS_TEXT_LINES];
-    const int lines = letter_layout(m, row, LETTER_W, &text, laid);
+    const int lines = letter_layout(m, row, &text, laid);
     hits->letter_lines = (int16_t)lines;
-    letter(s, &PETS_LETTER, line ? LETTER_TOP + HT_NEEDS_PITCH : LETTER_TOP,
-           line ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW, text, laid, lines, row->scroll);
+    letter(s, line ? LETTER_TOP + HT_NEEDS_PITCH : LETTER_TOP, line ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW, text, laid,
+           lines, row->scroll);
     if (line) ht_pro_text(s, LETTER_X, LETTER_TOP, LETTER_W, &mx_sb_32, ht_rgb(INK), line);
 
     const char *who, *engine;
@@ -1369,179 +1333,6 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
         add_hit(hits, MAX_HIT_NEED_OPEN, OPEN_X, OPEN_Y, OPEN_ALL_W, OPEN_ALL_H, row->id);
     }
     return next ? next : 1;
-}
-
-// ---- the Inbox mode (#5320, v3's layout C) ------------------------------------------------------------------------
-
-// v3's page: the header (a 72 px pet in its orange rim, the name, "app · place · age" after a 28 px icon), the card
-// (its line over it in Clarify's ink) and Reply and Clarify as pills right of it, k/N under them.
-#define IN_AV_X 40
-#define IN_AV_Y 18
-#define IN_AV 72
-#define IN_RIM 3
-#define IN_NAME_X 134
-#define IN_NAME_CY 40
-#define IN_WHERE_CY 86
-#define IN_ICON 28
-#define IN_ICON_GAP 10
-#define IN_HEAD_END 1420
-#define IN_CARD_X 40
-#define IN_CARD_Y 104
-#define IN_CARD_LINE_Y 156  // under the card's line
-#define IN_CARD_W 1380
-#define IN_CARD_END 464
-#define IN_CARD_R 30
-#define IN_TEXT_X 70        // the card's 30 px inset, its corners' radius: a cover between them leaves the corners round
-#define IN_TEXT_W 1320
-#define IN_TEXT_INSET 20
-#define IN_LINE_CY 126
-#define IN_PILL_X 1460
-#define IN_PILL_W 420
-#define IN_PILL_H 120
-#define IN_REPLY_Y 120
-#define IN_REPLY_ALONE_Y 192
-#define IN_CLARIFY_Y 264
-#define IN_KN_CY 426
-#define IN_BAND_X1 1440     // a sideways swipe on the card or its gap turns k/N; the pills are taps
-#define IN_SENT 160         // the sent check: a white disc on the glass's centre, v7's 90 px tick
-#define IN_CHECK 90
-#define IN_ORBIT_DX 600     // v3 centres the Pro's calm scenes on the wide glass
-#define IN_ORBIT_DY (-120)
-#define IN_CLOCK_DX 600
-#define IN_CLOCK_DY (-100)
-// v3's tokens (the Pro's Inbox page): the letter, the pet's circle, the rim, the second line, the pills and k/N.
-#define IN_LETTER 0xF4EEE3
-#define IN_LETTER_INK 0x1F1A14
-#define IN_PET_FILL 0x2C2C2E
-#define IN_ORANGE 0xFF7A2F
-#define IN_GREY 0x8E8E93
-#define IN_REPLY 0x3EE05B
-#define IN_REPLY_FILL 0x1D3320
-#define IN_CLAR_FILL 0x2C2826
-#define IN_CLAR_RIM 0x47413C
-#define IN_CLAR 0xEFE7DE
-#define IN_PAGER 0x8F8790
-
-// Text centred on y cy.
-static void text_cy(ht_scene_t *s, int x, int cy, int w, const ht_pro_font_t *f, unsigned ink, const char *text)
-{
-    ht_pro_text(s, x, cy - f->height / 2, w, f, ht_rgb(ink), text);
-}
-
-// A pill at (IN_PILL_X, y): its rim round its fill and its label in it; off, 40 % over the ground, as the card's.
-static void pill(ht_scene_t *s, int y, unsigned rim, unsigned fill, unsigned ink, int edge, const char *label, bool on)
-{
-    const unsigned pct = on ? 100 : DIM_PCT, r = IN_PILL_H / 2;
-    ht_pro_rect_aa(s, IN_PILL_X, y, IN_PILL_W, IN_PILL_H, r, ht_rgb(mix(rim, GROUND, pct)));
-    ht_pro_rect_aa(s, IN_PILL_X + edge, y + edge, IN_PILL_W - 2 * edge, IN_PILL_H - 2 * edge, r - edge,
-                   ht_rgb(mix(fill, GROUND, pct)));
-    centred(s, IN_PILL_X, IN_PILL_W, y + (IN_PILL_H - mx_sb_36.height) / 2, &mx_sb_36, mix(ink, GROUND, pct), label);
-}
-
-// The pet asking in its circle, the rim drawn over it (ph_needs_page.c's avatar); no pet: the engine's logo, else ">_".
-static uint32_t avatar(ht_scene_t *s, const char *engine, uint32_t now_ms)
-{
-    const int cx = IN_AV_X + IN_AV / 2, cy = IN_AV_Y + IN_AV / 2;
-    uint32_t next = UINT32_MAX;
-    ht_pro_rect_aa(s, IN_AV_X - 1, IN_AV_Y - 1, IN_AV + 2, IN_AV + 2, IN_AV / 2 + 1, ht_rgb(IN_PET_FILL));
-    if (pod_pet_for(engine)) {
-        pod_pet_draw_flat(s, IN_AV_X, IN_AV_Y, IN_AV, engine, POD_SCENE_ASK, now_ms, 0, IN_PET_FILL, 8);
-        next = pod_pet_next_beat_ms(engine, POD_SCENE_ASK, now_ms, 0);
-    } else if (!pod_logo_draw(s, cx - 22, cy - 22, 44, engine)) {
-        const int w = ht_pro_width(&mx_sb_28, ">_");
-        text_cy(s, cx - w / 2, cy, w + 2, &mx_sb_28, INK, ">_");
-    }
-    pod_arc(s, cx * 16, cy * 16, (IN_AV + IN_RIM) * 8, IN_RIM * 16, 90, 180, ht_rgb(IN_ORANGE));
-    return next;
-}
-
-// The Inbox page on ht_needs_page's row: the card's body as card() decides it (its line, letter, buttons or where to
-// answer, k/N) in v3's places. The letter goes first: its covers paint the ground above the card, under the header.
-// Its hits: the pills that take a tap, then the card (the agent's app), or with no buttons the card and the column.
-static uint32_t inbox_page(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits)
-{
-    const pod_model_t *m = screen->model;
-    const ht_needs_t *n = &m->needs;
-    const ht_need_t *row = ht_needs_page(n);
-    hits->band_x0 = 0;
-    hits->band_x1 = IN_BAND_X1;
-    if (!row) return UINT32_MAX;   // no page: the feed shows calm at its next look
-
-    uint32_t next = UINT32_MAX;
-    const char *line = max_feed_card_line(n, row, screen->talk, now_ms);
-    if (screen->talk && line == screen->talk->notice) next = screen->talk->notice_until - now_ms;
-    const int card_y = line ? IN_CARD_LINE_Y : IN_CARD_Y;
-    ht_pro_rect_aa(s, IN_CARD_X, card_y, IN_CARD_W, IN_CARD_END - card_y, IN_CARD_R, ht_rgb(IN_LETTER));
-    const char *text;
-    ht_need_line_t laid[HT_NEEDS_TEXT_LINES];
-    const int lines = letter_layout(m, row, IN_TEXT_W, &text, laid);
-    hits->letter_lines = (int16_t)lines;
-    const letter_box_t box = {IN_TEXT_X, IN_TEXT_W, IN_LETTER_INK, IN_LETTER, card_y, IN_CARD_END};
-    letter(s, &box, card_y + IN_TEXT_INSET, line ? MAX_INBOX_WINDOW_LINE : MAX_INBOX_WINDOW, text, laid, lines,
-           row->scroll);
-    if (line) text_cy(s, IN_CARD_X, IN_LINE_CY, IN_CARD_W, &mx_sb_28, IN_CLAR, line);
-
-    const char *who, *engine;
-    pod_model_need_who(m, row, &who, &engine);
-    next = min_u32(next, avatar(s, engine, now_ms));
-    text_cy(s, IN_NAME_X, IN_NAME_CY, IN_HEAD_END - IN_NAME_X, &mx_sb_44, 0xFFFFFF, who);
-    char where[sizeof row->where + 64];
-    const max_app_icon_t *icon = pod_card_where(where, sizeof where, m, row, now_ms) ? max_app_icon_28(row->app) : NULL;
-    int x = IN_NAME_X;
-    if (icon) {
-        const ht_pro_bitmap_t b = {icon->rgb565, icon->alpha, icon->size, icon->size, 0, NULL};
-        ht_pro_image(s, x, IN_WHERE_CY - IN_ICON / 2, &b);
-        x += IN_ICON + IN_ICON_GAP;
-    }
-    if (where[0]) text_cy(s, x, IN_WHERE_CY, IN_HEAD_END - x, &mx_rg_30, IN_GREY, where);
-
-    // Off with no link, or while a send of any page is on its way.
-    const bool on = m->linked && !n->sending[0], voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
-    const int reply_y = clarify ? IN_REPLY_Y : IN_REPLY_ALONE_Y;
-    if (voice) pill(s, reply_y, IN_REPLY, IN_REPLY_FILL, IN_REPLY, 3, strcmp(n->again, row->id) ? REPLY : AGAIN, on);
-    if (clarify) {
-        const bool sending = n->sending_kind == HT_NEED_CLARIFY && !strcmp(n->sending, row->id);
-        pill(s, IN_CLARIFY_Y, IN_CLAR_RIM, IN_CLAR_FILL, IN_CLAR, 2, sending ? SENDING : CLARIFY, on);
-    }
-    if (!row->act && (row->kind == HT_NEED_PANE || row->where[0])) {   // a proceeding card has nowhere to answer
-        if (row->kind != HT_NEED_PANE) {
-            char answer[sizeof row->where + 16];
-            snprintf(answer, sizeof answer, "Answer in %s", row->where);
-            centred(s, IN_PILL_X, IN_PILL_W, ANSWER_Y, &mx_sb_34, INK, answer);
-        }
-        centred(s, IN_PILL_X, IN_PILL_W, TAP_Y, &mx_rg_30, REST, TAP_TO_OPEN);
-    }
-    if (n->total >= 2) {
-        char kn[24];
-        snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
-        centred(s, IN_PILL_X, IN_PILL_W, IN_KN_CY - mx_sb_28.height / 2, &mx_sb_28, IN_PAGER, kn);
-    }
-
-    if (row->act) {
-        if (voice && on) add_hit(hits, MAX_HIT_NEED_REPLY, IN_PILL_X, reply_y, IN_PILL_W, IN_PILL_H, row->id);
-        if (clarify && on) add_hit(hits, MAX_HIT_NEED_CLARIFY, IN_PILL_X, IN_CLARIFY_Y, IN_PILL_W, IN_PILL_H, row->id);
-        add_hit(hits, MAX_HIT_NEED_OPEN, IN_CARD_X, card_y, IN_CARD_W, IN_CARD_END - card_y, row->id);
-    } else {
-        add_hit(hits, MAX_HIT_NEED_OPEN, IN_CARD_X, card_y, HT_WIDTH - IN_CARD_X, IN_CARD_END - card_y, row->id);
-    }
-    return next ? next : 1;
-}
-
-// Calm: the Pro's Orbit or StandBy (pod_calm.c), centred on the wide glass as v3 places them. No hits.
-static uint32_t inbox_calm(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms)
-{
-    const bool orbit = screen->calm == POD_CALM_ORBIT;
-    pod_calm_draw(s, screen->calm, screen->model, now_ms, orbit ? IN_ORBIT_DX : IN_CLOCK_DX,
-                  orbit ? IN_ORBIT_DY : IN_CLOCK_DY, NULL);
-    return pod_calm_next_ms(screen->calm, screen->model, now_ms);
-}
-
-// The sent check (D18): the white disc and its black tick on the glass's centre. The feed ends it.
-static void inbox_sent(ht_scene_t *s)
-{
-    ht_pro_rect_aa(s, (HT_WIDTH - IN_SENT) / 2, (HT_HEIGHT - IN_SENT) / 2, IN_SENT, IN_SENT, IN_SENT / 2,
-                   ht_rgb(0xFFFFFF));
-    pod_check(s, HT_WIDTH / 2, HT_HEIGHT / 2, IN_CHECK, 0x000000);
 }
 
 // ---- the update ---------------------------------------------------------------------------------------------------
@@ -1637,31 +1428,10 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
     case MAX_SCREEN_APPS:
         apps_page(s, screen, hits);
         break;
-    case MAX_SCREEN_INBOX:
-        next = inbox_page(s, screen, now_ms, hits);
-        break;
-    case MAX_SCREEN_CALM:   // no hits, no band
-        next = inbox_calm(s, screen, now_ms);
-        break;
-    case MAX_SCREEN_SENT:
-        inbox_sent(s);
-        break;
-    case MAX_SCREEN_TALK_LIST:
-        next = max_view_talk_list(s, screen, now_ms, hits);
-        break;
     }
     if (toasting) next = min_u32(next, toast(s, screen, now_ms));
-    // Drawn last, over a toast; the feed's tick ends it and bumps the revision. Talk's lists draw why a row cannot talk
-    // in the same pill for its 3 s (max_feed_list_pick); the update's notice comes first, and a Reply's notice is its
-    // card's (decision 10).
-    const char *talk_notice = screen->kind == MAX_SCREEN_TALK_LIST && screen->talk && !screen->talk->reply[0]
-                                  ? max_talk_notice_now(screen->talk, now_ms) : NULL;
-    if (screen->notice && linked_screen) {
-        notice(s, screen->notice, screen->notice_bad);
-    } else if (talk_notice) {
-        notice(s, talk_notice, false);
-        next = min_u32(next, screen->talk->notice_until - now_ms);
-    }
+    // Drawn last, over a toast; the feed's tick ends it and bumps the revision.
+    if (screen->notice && linked_screen) notice(s, screen->notice, screen->notice_bad);
     return next ? next : 1;
 }
 
@@ -1676,13 +1446,11 @@ const max_hit_t *max_view_hit(const max_hits_t *hits, int x, int y)
 
 max_touch_t max_view_touch(const max_hits_t *hits, int x, int y)
 {
-    max_touch_t t = {max_view_hit(hits, x, y), 0, 0, false, false};
+    max_touch_t t = {max_view_hit(hits, x, y), 0, 0, false};
     if (t.hit && t.hit->kind == MAX_HIT_TOAST) return t;
     t.band_x0 = hits->band_x0;
     t.band_x1 = hits->band_x1;
-    t.drag_ok = (hits->kind == MAX_SCREEN_CARD || hits->kind == MAX_SCREEN_INBOX) && t.hit &&
-                t.hit->kind == MAX_HIT_NEED_OPEN;
-    t.edges = hits->kind == MAX_SCREEN_INBOX || hits->kind == MAX_SCREEN_CALM || hits->kind == MAX_SCREEN_TALK_LIST;
+    t.drag_ok = hits->kind == MAX_SCREEN_CARD && t.hit && t.hit->kind == MAX_HIT_NEED_OPEN;
     // A Done recap longer than its box scrolls by a drag on the box.
     if (hits->kind == MAX_SCREEN_AGENT && hits->recap_rows > TEXT_ROWS && x >= TEXT_X && x < TEXT_X + WIDE_W &&
         y >= TEXT_TOP && y < TEXT_TOP + TEXT_ROWS * TEXT_STEP)

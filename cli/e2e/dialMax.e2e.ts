@@ -2,7 +2,7 @@
  * A Harness Max on the real daemon (docs/plans/2026-12-07-harness-max-m1-design.md, section 1). The Max runs the Pro's
  * cable on the same ESP32-P4 USB-Serial-JTAG, whose losses host to device are silent, so the daemon must treat it as the
  * Pro there. A fake dial (harness/fakeDial.ts) greets with the Max's hello: the Pro's keys, `board: 'max'` and
- * `ota: 'v1'`, and no `clock` or `recents`.
+ * `ota: 'v1'`, with `clock`, as the Pro's.
  * - The welcome names `resync`, and the daemon logs the greeting with `board max`.
  * - Every frame from the welcome on carries `seq`, 0 at each welcome and one more for each frame after it.
  * - The Max's `agent.open` reaches the window as `dial_open` for that agent.
@@ -16,10 +16,10 @@ import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { FakeDial } from './harness/fakeDial.js'
 
-/** What the Harness Max says in its greeting: the Pro's hello keys, with no `clock` or `recents`. */
+/** What the Harness Max says in its greeting: the Pro's hello keys, with `clock`, as the Pro's. */
 const MAX = {
   hw: 'harness-max', board: 'max', swarms: 'members-v1', recap: 'long-v1', activity: 'steps-v1', stats: 'turn-v1',
-  player: 'library-v1', ota: 'v1', appFilter: 'v1', questionTier: 'v1', appCards: 'v1', needs: 'v1',
+  player: 'library-v1', ota: 'v1', appFilter: 'v1', questionTier: 'v1', appCards: 'v1', needs: 'v1', clock: 'v1',
 }
 
 describe('a Harness Max on the cable', () => {

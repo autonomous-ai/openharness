@@ -39,7 +39,6 @@ void pod_model_reset(pod_model_t *m) { memset(m, 0, sizeof *m); }
 
 static uint32_t (*s_random)(void);
 void pod_model_random(uint32_t (*rnd)(void)) { s_random = rnd; }
-uint32_t pod_model_rand(void) { return s_random ? s_random() : 0; }
 
 // The model's own idea of "now": the newest now_ms any feed or the renderer has shown it. It only moves forward
 // (by signed difference, so it survives the uint32 wrap), and lets every reader apply the same stale rule.
@@ -1101,65 +1100,11 @@ int pod_model_take_reads(pod_model_t *m, pod_read_out_t out[], int max) {
     return n;
 }
 
-// ── the Needs mode ───────────────────────────────────────────────────────────────────────────────────
+// ── the wall clock ───────────────────────────────────────────────────────────────────────────────────
 
-bool pod_model_mode(pod_model_t *m, pod_mode_t mode) {
-    if (m->mode == mode) return false;
-    m->mode = mode;
+void pod_model_wall(pod_model_t *m, uint32_t epoch_s, int offset_min, uint32_t now_ms) {
+    m->wall = (pod_wall_t){.set = true, .epoch_s = epoch_s, .at_ms = now_ms, .offset_min = (int16_t)offset_min};
     m->revision++;
-    return true;
-}
-
-void pod_model_wall(pod_model_t *m, uint32_t epoch_s, int offset_min, bool h24, uint32_t now_ms) {
-    m->wall = (pod_wall_t){.set = true, .h24 = h24, .epoch_s = epoch_s, .at_ms = now_ms, .offset_min = (int16_t)offset_min};
-    m->revision++;
-}
-
-// A name or an engine that may hold no NUL, into a zeroed field of its size: cut there on a whole character.
-static void talked_text(char *dst, const char *src, size_t size) {
-    memcpy(dst, src, strnlen(src, size - 1));
-    pod_utf8_trim(dst);
-}
-
-void pod_model_talked(pod_model_t *m, const pod_talked_t *rows, int n) {
-    if (!rows || n < 0) n = 0;
-    if (n > POD_TALKED_MAX) n = POD_TALKED_MAX;
-    bool changed = !m->talked_known;
-    int from = 0, kept = 0;
-    // One row at a time: the whole list is over the cable task's 1 KB frame cap.
-    for (int i = 0; i < POD_TALKED_MAX; i++) {
-        pod_talked_t r;
-        memset(&r, 0, sizeof r);
-        // An id or an app is never cut (a cut one names another agent or app): an id with no NUL drops its row.
-        while (from < n && !memchr(rows[from].id, 0, sizeof rows[from].id)) from++;
-        if (from < n) {
-            const pod_talked_t *s = &rows[from++];
-            memcpy(r.id, s->id, strlen(s->id));
-            talked_text(r.name, s->name, sizeof r.name);
-            talked_text(r.engine, s->engine, sizeof r.engine);
-            if (memchr(s->app, 0, sizeof s->app)) memcpy(r.app, s->app, strlen(s->app));
-            r.state = s->state <= POD_TALKED_IDLE ? s->state : POD_TALKED_IDLE;
-            kept++;
-        }
-        if (memcmp(&r, &m->talked[i], sizeof r)) { m->talked[i] = r; changed = true; }
-    }
-    changed = changed || m->talked_count != kept;
-    m->talked_count = (uint8_t)kept;
-    m->talked_known = true;
-    if (changed) m->revision++;
-}
-
-pod_calm_t pod_model_calm_pick(const pod_model_t *m) {
-    // StandBy is the clock: without the wall clock (D8) it has nothing to show.
-    if (!m->wall.set) return POD_CALM_ORBIT;
-    return pod_model_rand() % 2 ? POD_CALM_ORBIT : POD_CALM_STANDBY;
-}
-
-const char *pod_model_app_name(const pod_model_t *m, const char *app_id) {
-    if (!app_id || !app_id[0]) return NULL;
-    for (int i = 0; i < m->app_count; i++)
-        if (!strcmp(m->apps[i].id, app_id)) return m->apps[i].name;
-    return NULL;
 }
 
 int pod_home_working(const pod_model_t *m)
@@ -1179,18 +1124,4 @@ int pod_model_tab_agents(const pod_model_t *m, int tab, const pod_agent_t *out[]
         if (a >= 0 && a < m->agent_count) out[n++] = &m->agents[a];
     }
     return n;
-}
-
-// A Recents row whose agent the roster holds as offline (pod_nav's talk_to ignores a pick of it); one outside the ring is not known to be.
-bool pod_model_talked_off(const pod_model_t *m, const pod_talked_t *r)
-{
-    const pod_agent_t *a = pod_model_find(m, r->id);
-    return a && pod_model_eff(m, a) == POD_OFFLINE;
-}
-
-bool pod_model_tab_waits(const pod_model_t *m, const pod_tab_t *t)
-{
-    for (int k = 0; k < t->count && k < POD_PANES_MAX; k++)
-        if (t->agent[k] >= 0 && t->agent[k] < m->agent_count && pod_model_eff(m, &m->agents[t->agent[k]]) == POD_ASKING) return true;
-    return false;
 }

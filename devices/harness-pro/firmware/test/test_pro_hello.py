@@ -2,10 +2,10 @@
 
 send_hello is lifted out of main/cable/pro_cable.c and compiled against stubs that record each key and value, so this
 checks the real builder. The capability keys (swarms, recap, activity, stats, player, ota, appFilter, questionTier,
-appCards, needs, clock, recents) are what make the daemon send the Pro extra fields; the round dial's carry, draft, form, visit, workspace, selection and metrics, and speech, must not appear.
+appCards, needs, clock) are what make the daemon send the Pro extra fields; the round dial's carry, draft, form, visit, workspace, selection and metrics, and speech, must not appear.
 
 A Harness Max compiles the same file with CABLE_BOARD="max" and CABLE_HELLO_OTA=1: its hello names its board, offers
-the update path, and has the Inbox mode's clock, recents and screen as the Pro's (#5320)."""
+the update path, and is otherwise the Pro's, the clock included (#5339)."""
 from pathlib import Path
 import re
 import subprocess
@@ -51,7 +51,6 @@ static cJSON *cJSON_AddStringToObject(cJSON *o, const char *k, const char *v) { 
 static uint8_t config_load_brightness(void) { return 220; }
 static bool config_load_muted(void) { return true; }
 static void config_load_voicelang(char *o, size_t n) { snprintf(o, n, "en"); }
-static uint8_t config_load_screen(void) { return 0; }
 #define CFG_VLANG_MAX 8
 #define CABLE_PRODUCT "harness"
 #define CABLE_PROTO_VERSION 3
@@ -75,7 +74,7 @@ def hello_pairs(defines, face):
     sett = {l[2:].split("=", 1)[0]: l.split("=", 1)[1] for l in lines if l.startswith("S.")}
     want = {"brightness": "num:86", "character": "num:0", "face": f"num:{face}", "voiceLang": "str:en", "muted": "bool:1",
             "quiet": "bool:0", "straightTitle": "bool:0", "focusFace": "bool:0", "scrollReversed": "bool:0",
-            "round": "bool:0", "screen": "str:pets"}   # screen: no key stored is Pets
+            "round": "bool:0"}
     assert sett == want, sett
     lines = [l for l in lines if not l.startswith("S.")]
 
@@ -103,10 +102,9 @@ assert pairs == [
     ("settings", "{"),
     ("needs", "v1"),
     ("clock", "v1"),
-    ("recents", "v1"),
 ], pairs
-# A Harness Max build: its own board, the update offer (the daemon offers it the harness-max manifest key), and the
-# Inbox mode as the Pro's.
+# A Harness Max build: its own board and the update offer (the daemon offers it the harness-max manifest key); the rest,
+# the clock included, as the Pro's.
 max_pairs = hello_pairs(['-DCABLE_BOARD="max"', "-DCABLE_HELLO_OTA=1", "-DHT_WIDTH=1920", "-DHT_HEIGHT=480"], 1920)
 assert max_pairs == [("board", "max") if p == ("board", "pro") else p for p in pairs], max_pairs
 keys = {k for k, _ in pairs}
@@ -114,4 +112,4 @@ for round_only in ("carry", "draft", "speech", "form", "visit", "workspace", "se
     assert round_only not in keys and round_only not in body, f"hello mentions {round_only}"
 # The real hello is not conditional on a board define: nothing in it may be compiled out.
 assert "#if" not in body and "DEVICE_" not in body
-print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac settings needs clock recents, and no round-dial keys; Max hello: the same with board=max")
+print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac settings needs clock, and no round-dial keys; Max hello: the same with board=max")

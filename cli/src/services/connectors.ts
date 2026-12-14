@@ -295,6 +295,8 @@ export function startConnectors(core: CoreApi, ports: CorePorts, overrides: Conn
     connectors: async (payload, asker) => {
       if (!asker.owner) return { error: 'OWNER_REQUIRED' }
       try { return await answer(payload) } catch (error) {
+        // By its kind and code alone: the answer's detail is a fixed line, and an error's words never reach the log (#5366).
+        console.warn(`[connections] refused: ${errorKind(error)}`)
         return { error: 'CONNECTORS_FAILED', detail: error instanceof ConnectorError ? error.message : 'Connections are unavailable. Try again.' }
       }
     },

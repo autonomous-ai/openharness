@@ -8,6 +8,10 @@
 #   bash scripts/upload-firmware.sh 0.2.0        # release an explicit version, higher than the published one
 #   bash scripts/upload-firmware.sh --no-build   # skip the build, upload build-prod/'s image
 #   bash scripts/upload-firmware.sh --no-commit  # deprecated no-op (version is no longer git-tracked)
+#   bash scripts/upload-firmware.sh --repoint X.Y.Z [--dry-run] [--sha256 HEX]
+#       # for a bad release: point the commander entry back at an image this dial published earlier, checked and read
+#       # back (devices/firmware-release/repoint.py, the Pro's tool's too). It stops more dials from taking the bad
+#       # version; one already on it stays. The next release then bumps from the highest image in harness/esp32/bin/.
 #   GCS_BUCKET=other-bucket bash scripts/upload-firmware.sh   # env overrides (see below)
 #
 # The CURRENT version is read from the remote metadata.json on GCS (single source of truth) and the
@@ -76,14 +80,39 @@ next_firmware_version() {
 NEW_VER=""
 DO_BUILD=1
 DO_COMMIT=1
-for arg in "$@"; do
-  case "$arg" in
+REPOINT=""; REPOINT_ARGS=(); NEXT_TEST=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --no-build)  DO_BUILD=0 ;;
     --no-commit) DO_COMMIT=0 ;;   # deprecated no-op: version.txt is no longer committed
-    -*)          echo "error: unknown flag '$arg'" >&2; exit 1 ;;
-    *)           NEW_VER="$arg" ;;
+    --repoint)   [ -n "${2:-}" ] && [ -z "$REPOINT" ] || { echo "error: --repoint takes one X.Y.Z" >&2; exit 1; }
+                 REPOINT="$2"; shift ;;
+    --dry-run)   REPOINT_ARGS+=(--dry-run) ;;
+    --sha256)    [ -n "${2:-}" ] && ! printf '%s\n' ${REPOINT_ARGS[@]+"${REPOINT_ARGS[@]}"} | grep -qx -- --sha256 \
+                   || { echo "error: --sha256 takes one sha256" >&2; exit 1; }
+                 REPOINT_ARGS+=(--sha256 "$2"); shift ;;
+    --next-test) [ -n "${2:-}" ] || exit 1; NEXT_TEST="$2"; shift ;;   # hidden, offline tests: the next version
+    -*)          echo "error: unknown flag '$1'" >&2; exit 1 ;;
+    *)           NEW_VER="$1" ;;
   esac
+  shift
 done
+# The one helper both boards' tools share for the repoint and for the highest version published in a board's bin/.
+REPOINT_PY="$HERE/../../firmware-release/repoint.py"
+if [ -z "$REPOINT" ] && [ ${#REPOINT_ARGS[@]} -gt 0 ]; then
+  echo "error: --dry-run and --sha256 go with --repoint" >&2; exit 1
+fi
+if [ -n "$REPOINT" ] && { [ -n "$NEW_VER$NEXT_TEST" ] || [ "$DO_BUILD" -eq 0 ]; }; then
+  echo "error: --repoint takes only --dry-run and --sha256" >&2; exit 1
+fi
+# The helper writes the one manifest and key, and lists the one folder, of its own table: never a staging copy named
+# by an override, so a repoint with one set stops rather than rewrite production.
+if [ -n "$REPOINT" ]; then
+  [ "${METADATA_PATH:-harness/esp32/ota/metadata.json}" = harness/esp32/ota/metadata.json ] \
+    || { echo "error: --repoint ignores METADATA_PATH: unset it" >&2; exit 1; }
+  [ "${OTA_KEY:-commander}" = commander ] || { echo "error: --repoint ignores OTA_KEY: unset it" >&2; exit 1; }
+  [ -z "${GCS_PATH:-}" ] || { echo "error: --repoint ignores GCS_PATH: unset it" >&2; exit 1; }
+fi
 
 # --- GCS client: `gcloud storage`, and only `gcloud storage` ---
 # gsutil was retired from this repo on 2026-09-17. It is a standalone Python tool that only
@@ -93,6 +122,11 @@ done
 # performed the token exchange. Do not reintroduce it.
 command -v gcloud >/dev/null 2>&1 || { echo "error: gcloud not found — install/authenticate the gcloud SDK" >&2; exit 1; }
 gcloud storage --help >/dev/null 2>&1 || { echo "error: this gcloud is too old for 'gcloud storage' — update the gcloud SDK" >&2; exit 1; }
+
+# A repoint builds, writes and uploads no image, and never reads version.txt: the helper does all of it.
+if [ -n "$REPOINT" ]; then
+  exec python3 -I "$REPOINT_PY" repoint circle "$REPOINT" ${REPOINT_ARGS[@]+"${REPOINT_ARGS[@]}"}
+fi
 
 # Restore version.txt (if we bumped it) and clean temp files when the release doesn't finish — so a
 # failed or interrupted run (e.g. build error, Ctrl-C) doesn't leave version.txt advanced with nothing published.
@@ -153,9 +187,17 @@ print(cur)'
 # Cache-Control: no-cache, as devices/harness-pro's script reads it: a cached copy names an older version, and
 # step 3's generation check guards only the manifest write, not the version bumped from here.
 META_URL="${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}"
-MANIFEST="$(curl -q -fsSL -H 'Cache-Control: no-cache' "$META_URL")" \
-  || { echo "abort: cannot read $META_URL: curl failed (its error is above)" >&2; exit 1; }
+if [ -n "$NEXT_TEST" ]; then MANIFEST="$(cat "$NEXT_TEST")"
+else
+  MANIFEST="$(curl -q -fsSL -H 'Cache-Control: no-cache' "$META_URL")" \
+    || { echo "abort: cannot read $META_URL: curl failed (its error is above)" >&2; exit 1; }
+fi
 CUR="$(printf '%s' "$MANIFEST" | python3 -I -c "$CUR_PY" "$OTA_KEY" "$META_URL")" || exit 1
+# The version a repoint stepped back from (#5361), "" when there is none: no release takes it again.
+WITHDRAWN="$(printf '%s' "$MANIFEST" | python3 -I -c 'import json,re,sys
+e=(json.load(sys.stdin).get(sys.argv[1]) or {}); w=e.get("withdrawn", [])
+if not isinstance(w,list) or not all(isinstance(v,str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",v) for v in w): sys.exit("abort: %s withdrawn %r is not a list of X.Y.Z" % (sys.argv[1], w))
+print(max(w, key=lambda v: tuple(map(int, v.split(".")))) if w else "")' "$OTA_KEY")" || exit 1
 PREV="$CUR"   # the published entry's version, empty when absent: step 3 checks the bucket still says it
 if [ -n "$CUR" ]; then
   echo ">> current published version (from metadata.json): $CUR"
@@ -166,7 +208,13 @@ fi
 if [ -n "$NEW_VER" ]; then
   VER="$NEW_VER"                                   # explicit version wins
 else
-  VER="$(next_firmware_version "$CUR")"
+  # Bumped from the highest of CUR and the version a repoint withdrew (#5361), so a build folder still holding the bad
+  # image never publishes it again; a build also counts the highest image in the bucket's bin/, where the bad version
+  # stays published and is never built or overwritten again. A --no-build run does not list bin/: it publishes the image
+  # a lost manifest race left there, under its own version (#5051).
+  LIST=(--no-list); [ "$DO_BUILD" -eq 0 ] || LIST=()
+  BASE="$(python3 -I "$REPOINT_PY" next-base circle ${LIST[@]+"${LIST[@]}"} "$CUR" "$WITHDRAWN")" || exit 1
+  VER="$(next_firmware_version "$BASE")"
 fi
 
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: version '$VER' must look like X.Y.Z" >&2; exit 1; }
@@ -178,6 +226,11 @@ if [ -n "$PREV" ] && ! python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.s
   echo "abort: version $VER is not higher than the published $PREV; to roll back, publish the older code under a higher version" >&2
   exit 1
 fi
+if [ -n "$WITHDRAWN" ] && ! python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); sys.exit(v(sys.argv[1]) <= v(sys.argv[2]))' "$VER" "$WITHDRAWN"; then
+  echo "abort: $VER is not above $WITHDRAWN, and $WITHDRAWN was withdrawn by a repoint: release a higher version" >&2
+  exit 1
+fi
+if [ -n "$NEXT_TEST" ]; then echo ">> next version: $VER"; exit 0; fi
 if [ "$VER" != "$CUR" ]; then
   echo ">> version: $CUR -> $VER"
   # Snapshot before the write, so there is no moment with version.txt changed and nothing to restore it from.
@@ -301,7 +354,9 @@ src,dst,key,version,url,sha,size=sys.argv[1:8]
 try: data=json.load(open(src))
 except (OSError,ValueError) as e: sys.exit("abort: manifest is not valid JSON: %s" % e)
 if not isinstance(data,dict): sys.exit("abort: manifest is not a JSON object")
+old=data.get(key); w=old.get("withdrawn") if isinstance(old,dict) else None
 data[key]={"version":version,"url":url,"sha256":sha,"size":int(size)}
+if w: data[key]["withdrawn"]=w   # the versions repoints withdrew (#5361) outlive the release
 json.dump(data,open(dst,"w"),indent=2); open(dst,"a").write("\n")'
 CHECK_PY='import json,sys
 src,dst,key=sys.argv[1:4]

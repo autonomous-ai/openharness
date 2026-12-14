@@ -313,11 +313,6 @@ impl App {
                     // As Sound's: the check moves when the watch's next line says the language was saved.
                     effects.push(Effect::Menu(self.menu.clone()));
                 }
-                MenuAction::Screen(mode) => {
-                    effects.push(Effect::SetScreen(mode));
-                    // As Sound's: the check moves when the watch's next line says the mode was saved.
-                    effects.push(Effect::Menu(self.menu.clone()));
-                }
                 MenuAction::Update => effects.push(Effect::OpenUrl(DEVICE_PAGE.into())),
                 MenuAction::OpenHarness => effects.push(Effect::OpenDesktop),
                 MenuAction::About => effects.push(Effect::ShowAbout(about_credits(&self.state))),
@@ -689,7 +684,7 @@ mod tests {
     use crate::model::UPDATING_APP;
     use crate::types::{
         Action, DialStatus, Effect, Event, ExportFailure, Exported, LoginEvent, MenuAction, MenuItem, NotifyMode,
-        Phase, Saved, Screen, ScreenMode, UpdateFailure, View, VoiceLang,
+        Phase, Saved, Screen, UpdateFailure, View, VoiceLang,
     };
     use std::path::PathBuf;
 
@@ -1238,7 +1233,6 @@ mod tests {
                 muted: None,
                 notify: None,
                 voice_lang: None,
-                screen: None,
             })
         };
 
@@ -1275,7 +1269,6 @@ mod tests {
             muted: None,
             notify: None,
             voice_lang: None,
-            screen: None,
         };
         let menu = menu_of(&app.handle(Event::WatchLine(line)));
         // Twice over: a click remembers nothing, so the same click gives the same effects.
@@ -1299,7 +1292,6 @@ mod tests {
             muted: None,
             notify: None,
             voice_lang: None,
-            screen: None,
         };
         let menu = menu_of(&app.handle(Event::WatchLine(line)));
         // Twice over: a click remembers nothing, so the same click gives the same effects.
@@ -1308,33 +1300,6 @@ mod tests {
                 assert_eq!(
                     app.handle(Event::Menu(MenuAction::Voice(lang))),
                     [Effect::SetVoice(lang), Effect::Menu(menu.clone())]
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn a_screen_click_asks_the_pro_and_draws_the_menu_again() {
-        let mut app = found();
-        let line = DialStatus {
-            attached: true,
-            fw: Some("0.0.95".into()),
-            hw: None,
-            board: None,
-            updating: None,
-            problem: None,
-            muted: None,
-            notify: None,
-            voice_lang: None,
-            screen: Some(Some(ScreenMode::Pets)),
-        };
-        let menu = menu_of(&app.handle(Event::WatchLine(line)));
-        // Twice over: a click remembers nothing, so the same click gives the same effects.
-        for _ in 0..2 {
-            for mode in [ScreenMode::Inbox, ScreenMode::Pets] {
-                assert_eq!(
-                    app.handle(Event::Menu(MenuAction::Screen(mode))),
-                    [Effect::SetScreen(mode), Effect::Menu(menu.clone())]
                 );
             }
         }
@@ -1354,7 +1319,6 @@ mod tests {
                 muted: Some(muted),
                 notify: None,
                 voice_lang: None,
-                screen: None,
             })
         };
         let checks = |effects: &[Effect]| -> Vec<MenuItem> {
@@ -1393,7 +1357,6 @@ mod tests {
                 muted: None,
                 notify: None,
                 voice_lang,
-                screen: None,
             })
         };
         let submenus = |effects: &[Effect]| -> Vec<MenuItem> {
@@ -1448,7 +1411,6 @@ mod tests {
             muted: None,
             notify: Some(mode),
             voice_lang: None,
-            screen: None,
         })
     }
 
@@ -1516,7 +1478,6 @@ mod tests {
             muted: None,
             notify: None,
             voice_lang: None,
-            screen: None,
         };
         let effects = app.handle(Event::WatchLine(line.clone()));
         assert_eq!(rows(&effects)[0], "Device ready");

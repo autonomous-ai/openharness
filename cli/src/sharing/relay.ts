@@ -22,6 +22,13 @@ export interface SharedMachineReference {
 
 export class SharingEndedError extends Error {}
 
+/** The codes a shared harness's window is closed or refused with. The reason a socket closed with, or an owner's
+ *  `observer_closed` gave, is another program's words: it is read only to tell which code it is, never sent on. The
+ *  Desktop's shared-harness panel shows its own line for each code (#5366). */
+export const SHARE_CODES: ReadonlySet<string> = new Set(['SHARING_ENDED', 'ACCESS_REMOVED', 'OWNER_OFFLINE'])
+/** The owner's own words when it removed this account's access (owner.ts `close(id, 'Access removed')`). */
+const OWNER_ACCESS_REMOVED = 'Access removed'
+
 /** How long the account's list of shares answers which windows may open before it is read again. Every window opened
  *  on a shared harness read the whole list first (WebSocket roadmap Phase 1 item 5). A share the list does not hold,
  *  or holds expired, is read again at once, and so is the list after any window failed to open: a new invitation
@@ -138,10 +145,11 @@ export class HarnessShareRelay {
           clearTimeout(timeout); heartbeat?.stop(); this.sessions.delete(detach)
           // Not opened, or no longer shared: whatever the list said of this share is in doubt.
           if (!settled || code === 4403) failed()
-          if (!settled) reject(new Error(reason.toString() || 'The owner’s machine is offline.'))
-          if (!detached) onClosed(code === 4403 ? 4403 : 1012, reason.toString() || 'Owner disconnected')
+          const ended = code === 4403
+          if (!settled) reject(new Error(ended ? 'SHARING_ENDED' : 'OWNER_OFFLINE'))
+          if (!detached) onClosed(ended ? 4403 : 1012, ended ? 'SHARING_ENDED' : 'OWNER_OFFLINE')
         })
-        // Without onIdle this closed the shared harness as a bare `1012 Owner disconnected` with
+        // Without onIdle this closed the shared harness as a bare `1012 OWNER_OFFLINE` with
         // nothing in the log to say the watcher was the one that gave up.
         ws.on('open', () => { heartbeat = watchSocketLiveness(ws, {
           onIdle: (idleMs) => console.log(`[sharing] ${machineId.slice(0, 8)} no traffic for ${Math.round(idleMs / 1000)}s — terminating`),
@@ -166,8 +174,12 @@ export class HarnessShareRelay {
               for (const requestId of taking) viewOnly(requestId)
             } else if (frame.type === 'observer_closed') {
               failed()
-              onClosed(frame.payload?.retry === true ? 1012 : 4403, String(frame.payload?.reason || 'Sharing ended'))
-              if (!settled) { clearTimeout(timeout); reject(new Error('Sharing ended')) }
+              // A retry is the owner's machine away for now, before admission as after it; one code for the
+              // rejection and the window (#5366).
+              const retry = frame.payload?.retry === true
+              const code = retry ? 'OWNER_OFFLINE' : frame.payload?.reason === OWNER_ACCESS_REMOVED ? 'ACCESS_REMOVED' : 'SHARING_ENDED'
+              onClosed(retry ? 1012 : 4403, code)
+              if (!settled) { clearTimeout(timeout); reject(new Error(code)) }
               detach()
             } else if (frame.type === 'observer_frame' && cipher) {
               const clear = cipher.open(frame.payload)

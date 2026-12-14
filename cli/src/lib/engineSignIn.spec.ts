@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computerSleeps } from '../testing/computerSleep.js'
-import { claudeSignInPageOf, EngineSignIns, finishFirstRun, loopbackRedirectOf, trustHarnessFolder, type EngineLogin, type SignInEngine } from './engineSignIn.js'
+import { claudeSignInPage, claudeSignInPageOf, EngineSignIns, finishFirstRun, loopbackRedirectOf, trustHarnessFolder, type EngineLogin, type SignInEngine } from './engineSignIn.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
@@ -14,8 +14,14 @@ vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH
 const firstRuns: SignInEngine[] = []
 /** The folders a finished sign-in trusted: never in the person's own settings. */
 const trusted: string[] = []
+/** What the sign-ins logged: never the person's own log. */
+const logged: string[] = []
 const signInsOf = (start: (engine: SignInEngine) => EngineLogin, replay?: (url: string) => Promise<number>, now?: () => number) =>
-  new EngineSignIns(start, replay, now, (engine) => { firstRuns.push(engine) }, (engine, folder) => { trusted.push(`${engine} ${folder}`) })
+  new EngineSignIns(start, replay, now, (engine) => { firstRuns.push(engine) }, (engine, folder) => { trusted.push(`${engine} ${folder}`) },
+    (line) => { logged.push(line) })
+
+/** Another program's words, as any outside text in #5366's tests. */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
 
 const CODE_PAGE = 'https://claude.com/cai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=s'
 const LOCAL_PAGE = 'https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A57823%2Fcallback&state=s'
@@ -58,7 +64,7 @@ describe('Codex signed in from Chat UI', () => {
     expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ ok: true, state: 'done' })
   })
 
-  it('waits for BROWSER\'s page, and says Codex when it refuses', async () => {
+  it('waits for BROWSER\'s page, and says Codex refused in a fixed line', async () => {
     let page: string | null = null
     const f = fakeLogin()
     const signIns = signInsOf(() => ({ ...f.login, page: () => page, codePages: false }), vi.fn(async () => 302))
@@ -68,7 +74,7 @@ describe('Codex signed in from Chat UI', () => {
     f.child.stdout.write('Error logging in: bad\n')
     await tick()
     f.close(1)
-    expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Codex did not take it: Error logging in: bad' })
+    expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Codex did not take it. Try again.' })
   })
 
   it('follows the login to its own page on the same port, and nowhere else', async () => {
@@ -183,7 +189,7 @@ describe('Claude Code signed in from Chat UI', () => {
     expect(f.typed.join('')).toBe('abc#def\n')
   })
 
-  it('says why Claude refused, without a page; a new id stops the sign-in before it', async () => {
+  it('says Claude refused in a fixed line; a new id stops the sign-in before it', async () => {
     const first = fakeLogin(), second = fakeLogin()
     const start = vi.fn().mockReturnValueOnce(first.login).mockReturnValueOnce(second.login)
     const signIns = signInsOf(start, vi.fn())
@@ -191,10 +197,156 @@ describe('Claude Code signed in from Chat UI', () => {
     first.child.stdout.write(`${OUTPUT}\nInvalid code`)
     await tick()
     first.close(1)
-    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Claude did not take it: Invalid code' })
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Claude did not take it. Try again.' })
     await signIns.read({ operationId: 'op2', engine: 'claude' })
     expect(start).toHaveBeenCalledTimes(2)
     expect(await signIns.read({})).toEqual({ error: 'INVALID_REQUEST' })
+  })
+
+  // #5366: the page is read from the engine's mixed output, so another program's "visit:" line can be caught there; the
+  // phone opens it, so a page off Claude's own sign-in hosts opens nothing.
+  it.each([
+    'https://evil.example/cai/oauth/authorize',
+    'https://claude.com.evil.example/cai/oauth/authorize?x=1',
+    'https://evilclaude.com/cai/oauth/authorize',
+    'https://claude.ai@evil.example/oauth/authorize',
+    'https://evil.example/?next=claude.com/oauth/authorize',
+    'https://user@claude.com/cai/oauth/authorize',
+    'https://claude.com:8443/cai/oauth/authorize',
+    'https://www.claude.ai/oauth/authorize',
+    'https://claude.com/cai/login',
+    'https://claude.ai/',
+    'https://platform.claude.com/oauth/authorized-elsewhere',
+    // Node reads host claude.com here, but the phone's Dart reads userinfo `claude.com\` and host evil.example.
+    'https://claude.com\\@evil.example/oauth/authorize',
+    'https://claude.com@evil.example/oauth/authorize',
+    'https://user@claude.com/oauth/authorize',
+    // A Cyrillic а: Node punycodes it to xn--…, never claude.com.
+    'https://cl\u0430ude.com/oauth/authorize',
+    // Node decodes it to claude.com; a strict reading does not.
+    'https://claude%2Ecom/oauth/authorize',
+  ])('a sign-in page off Claude\'s own host opens nothing and says so (#5366): %s', async (page) => {
+    logged.length = 0
+    const f = fakeLogin()
+    const signIns = signInsOf(() => f.login, vi.fn())
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(`Opening browser to sign in…\nIf the browser didn't open, visit: ${page}\n`)
+    await tick()
+    const answers = [await signIns.read({ operationId: 'op1', engine: 'claude' }), await signIns.read({ operationId: 'op1', engine: 'claude' })]
+    for (const answer of answers) {
+      expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' })
+    }
+    expect(f.child.kill.mock.calls).toEqual([['SIGKILL']])
+    expect(f.done).toHaveBeenCalledTimes(1)
+    expect(logged).toEqual(['[engine-sign-in] claude · page refused'])
+    expect(JSON.stringify([answers, logged])).not.toContain(page)
+  })
+
+  // #5366: the phone parses again what it is sent, so it is sent the page as checked, never the engine's own text.
+  it('Claude\'s page is kept and sent as it was checked', async () => {
+    const page = 'HTTPS://Claude.com/x/../cai/oauth/authorize?code=true&state=s'
+    const href = 'https://claude.com/cai/oauth/authorize?code=true&state=s'
+    const f = fakeLogin(null)
+    let now = 0
+    const signIns = signInsOf(() => f.login, vi.fn(), () => now)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(`If the browser didn't open, visit: ${page}\n`)
+    await tick()
+    now = 5_000
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: href, codeUrl: href })
+  })
+
+  // #5366: the phone opens the page BROWSER was handed when it returns here, so it is checked as the printed one is.
+  it.each([
+    'https://evil.example/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A57823%2Fcallback&state=s',
+    'https://claude.com\\@evil.example/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A57823%2Fcallback&state=s',
+    'https://user@claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A57823%2Fcallback&state=s',
+  ])('a page BROWSER was handed off Claude\'s own host opens nothing and says so: %s', async (local) => {
+    logged.length = 0
+    const f = fakeLogin(local)
+    const signIns = signInsOf(() => f.login, vi.fn())
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(OUTPUT)
+    await tick()
+    const answer = await signIns.read({ operationId: 'op1', engine: 'claude' })
+    expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' })
+    expect(f.child.kill.mock.calls).toEqual([['SIGKILL']])
+    expect(logged).toEqual(['[engine-sign-in] claude · page refused'])
+    expect(JSON.stringify([answer, logged])).not.toContain('evil.example')
+  })
+
+  it('a page BROWSER was handed on Claude\'s own host is sent as it was checked', async () => {
+    const f = fakeLogin(LOCAL_PAGE.replace('https://claude.com', 'https://Claude.com'))
+    const signIns = signInsOf(() => f.login, vi.fn())
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(OUTPUT)
+    await tick()
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: LOCAL_PAGE, codeUrl: CODE_PAGE })
+  })
+
+  it('a page in colour is read up to its colour code, and a crafted one still is not Claude\'s (#5366)', async () => {
+    const f = fakeLogin(null)
+    let now = 0
+    const signIns = signInsOf(() => f.login, vi.fn(), () => now)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(`If the browser didn't open, visit: ${CODE_PAGE}\x1b[0m\nPaste code here if prompted > `)
+    await tick()
+    now = 5_000
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: CODE_PAGE, codeUrl: CODE_PAGE })
+    expect(claudeSignInPageOf(`visit: https://claude.com\x1b[0m@evil.example/oauth/authorize\n`)).toBe('https://claude.com')
+    expect(claudeSignInPage('https://claude.com')).toBeNull()
+  })
+
+  it('an http page, or one that does not parse, is not Claude\'s (#5366)', () => {
+    expect(claudeSignInPage('http://claude.com/cai/oauth/authorize')).toBeNull()
+    expect(claudeSignInPage('http://platform.claude.com/oauth/authorize')).toBeNull()
+    expect(claudeSignInPage('not a page')).toBeNull()
+    expect(claudeSignInPage('')).toBeNull()
+  })
+
+  // Claude Code 2.1.346 prints claude.com's page for a subscription and platform.claude.com's for a Console account;
+  // older builds printed claude.ai's and console.anthropic.com's.
+  it.each([
+    CODE_PAGE,
+    LOCAL_PAGE,
+    'https://claude.com/cai/oauth/authorize?code=true&state=s',
+    'https://platform.claude.com/oauth/authorize?code=true&state=s',
+    'https://claude.ai/oauth/authorize?code=true&state=s',
+    'https://console.anthropic.com/oauth/authorize?code=true&state=s',
+  ])('Claude\'s own page passes: %s', async (page) => {
+    expect(claudeSignInPage(page)).toBe(page)
+    const f = fakeLogin(null)
+    let now = 0
+    const signIns = signInsOf(() => f.login, vi.fn(), () => now)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(`If the browser didn't open, visit: ${page}\n`)
+    await tick()
+    now = 5_000
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: page, codeUrl: page })
+    expect(f.child.kill).not.toHaveBeenCalled()
+  })
+
+  it('a sign-in the engine refuses says a fixed line; the log keeps its exit code (#5366)', async () => {
+    logged.length = 0
+    const claude = fakeLogin()
+    const claudeSignIns = signInsOf(() => claude.login, vi.fn())
+    await claudeSignIns.read({ operationId: 'op1', engine: 'claude' })
+    claude.child.stdout.write(`${OUTPUT}\n${OUTSIDE}`)
+    await tick()
+    claude.close(1)
+    const codex = fakeLogin(CODEX_PAGE)
+    const codexSignIns = signInsOf(() => ({ ...codex.login, codePages: false }), vi.fn())
+    await codexSignIns.read({ operationId: 'op1', engine: 'codex' })
+    codex.child.stderr.write(OUTSIDE)
+    await tick()
+    codex.close(1)
+    const answers = [await claudeSignIns.read({ operationId: 'op1', engine: 'claude' }), await codexSignIns.read({ operationId: 'op1', engine: 'codex' })]
+    expect(answers).toEqual([
+      { error: 'SIGN_IN_FAILED', detail: 'Claude did not take it. Try again.' },
+      { error: 'SIGN_IN_FAILED', detail: 'Codex did not take it. Try again.' },
+    ])
+    expect(logged).toEqual(['[engine-sign-in] claude did not take it · exit 1', '[engine-sign-in] codex did not take it · exit 1'])
+    expect(JSON.stringify([answers, logged])).not.toContain('OUTSIDE-WORDS-5366')
   })
 
   it('names the engine it signs in, and only Claude Code or Codex', async () => {
@@ -419,7 +571,7 @@ describe('a sign-in replaced by another', () => {
       notEnded(second)
     })
 
-    it('with 1: says why in its own words for 5 minutes', async () => {
+    it('with 1: says it was refused, in a fixed line, for 5 minutes', async () => {
       const first = await begins('op1')
       await advance(10 * SECOND)
       const second = await begins('op2')
@@ -428,7 +580,7 @@ describe('a sign-in replaced by another', () => {
       await tick()
       first.close(1)
       await advance(5 * MINUTE - 1)
-      expect(await read(first)).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Claude did not take it: Invalid code' })
+      expect(await read(first)).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Claude did not take it. Try again.' })
       await advance(1)
       expect(await read(first, { callback: callbackOf(first) })).toEqual(STOPPED)
       expect(start).toHaveBeenCalledTimes(2)

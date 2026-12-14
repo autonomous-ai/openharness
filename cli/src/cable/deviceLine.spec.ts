@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { KnownLine } from '../lib/knownLine.js'
 import { DEVICE_LINES, DeviceLine, shownLine } from './deviceLine.js'
 
 // One long, odd outside message: a provider's words with markup and a stack trace (#5352).
@@ -35,6 +36,7 @@ describe('the line a device catch-all shows (#5352)', () => {
   it('a known line shows its own words and kind', () => {
     const known = new DeviceLine('quota')
     expect(known).toBeInstanceOf(Error)
+    expect(known).toBeInstanceOf(KnownLine)
     expect(known.name).toBe('DeviceLine')
     expect(shownLine(known, FALLBACK)).toEqual({ line: 'Voice service busy. Try again shortly', kind: 'quota' })
   })

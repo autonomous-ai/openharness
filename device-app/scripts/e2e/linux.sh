@@ -639,29 +639,19 @@ chmod 755 "$applications"
   || fail "a GTK program xdg-open or the desktop app starts runs in the environment the AppImage hands it: ${broken[*]}"
 ok "a GTK program xdg-open or the desktop app starts runs in the environment the AppImage hands it"
 
-# --- A Pro's Screen, from the tray's submenu, with the desktop app still installed
+# --- An old CLI's screen: no Screen menu, with the desktop app still installed
 
-# A Pro whose settings can be changed: attached and not updating, from the fake CLI with a status line, so a running
-# Harness. Asked and registered, so no window opens and the deleted entry stays deleted.
-script 'hardware_watch_--json' '{"attached":true,"muted":false,"notify":"full","voiceLang":"en","screen":"pets"}' \
+# An old CLI's status line still names a Pro's screen. A dial whose settings can be changed: attached and not updating,
+# from the fake CLI with a status line, so a running Harness. Asked and registered, so no window opens and the deleted
+# entry stays deleted.
+script 'hardware_watch_--json' '{"attached":true,"muted":false,"notify":"full","voiceLang":"en","screen":"inbox"}' \
   '@record'
 save_state true true
 launch XDG_SESSION_TYPE=x11
-waits logged "menu: Device ready | Sign in… | Sound ✓ | Notifications: All | Screen: Pets | Voice language: English \
-| Open Harness | Export logs | About | Quit" || fail "a Pro's menu has Screen: Pets, after Notifications"
-ok "a Pro's menu has Screen: Pets, after Notifications"
-click "Inbox"
-waits grep -Fxqs '{"screen":"inbox"}' "$fake/stdin.log" || fail 'Screen ▸ Inbox writes {"screen":"inbox"} to the watch'
-ok 'Screen ▸ Inbox writes {"screen":"inbox"} to the watch'
-stop_app
-
-# The same dial with no `screen`: a round dial, a Max, an older CLI or Pro.
-script 'hardware_watch_--json' '{"attached":true,"muted":false,"notify":"full","voiceLang":"en"}' '@record'
-launch XDG_SESSION_TYPE=x11
-waits logged "menu: Device ready | Sign in… | Sound ✓ | Notifications: All | Voice language: English | Open Harness \
-| Export logs | About | Quit" || fail "a dial that reports no screen has the rest of the menu"
-run_log | grep -q '^menu: .*| Screen' && fail "a dial that reports no screen has no Screen in the menu"
-ok "a dial that reports no screen has no Screen in the menu"
+waits logged "menu: Device ready | Sign in… | Sound ✓ | Notifications: All | Voice language: English \
+| Open Harness | Export logs | About | Quit" || fail "a status with screen has the rest of the menu"
+run_log | grep -q '^menu: .*| Screen' && fail "a status with screen has no Screen in the menu"
+ok "a status with screen has no Screen in the menu"
 stop_app
 script 'hardware_watch_--json' '{"attached":false}' '@record'
 
