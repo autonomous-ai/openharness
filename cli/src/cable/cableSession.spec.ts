@@ -3141,6 +3141,37 @@ describe('cable session', () => {
     await session.stop()
   })
 
+  describe('the Fork toast shows only known lines (#5352)', () => {
+    const OUTSIDE = 'PROVIDER-WORDS-5352 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/stt/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
+
+    it('a fork refused with no words of its own shows the fixed line, never its code (#5352)', async () => {
+      const forkAgent = vi.fn(async () => ({ ok: false as const, error: 'FORK_FAILED' }))
+      const { session, port } = await connect(makeHost({ forkAgent }))
+      try {
+        port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        port.say({ t: 'agent.fork', agentId: 'a1' })
+        await vi.waitFor(() => expect(port.sent.find((m) => m.t === 'toast')).toMatchObject({ text: 'Could not fork it. Try again.' }))
+        expect(JSON.stringify(port.sent)).not.toContain('FORK_FAILED')
+      } finally { await session.stop() }
+    })
+
+    it('a fork that throws shows the fixed line; the log keeps its kind (#5352)', async () => {
+      const lines: string[] = []
+      const forkAgent = vi.fn(async () => { throw new Error(OUTSIDE) })
+      const { session, port } = await connect(makeHost({ forkAgent, log: (line) => lines.push(line) }))
+      try {
+        port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+        await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+        port.say({ t: 'agent.fork', agentId: 'a1' })
+        await vi.waitFor(() => expect(port.sent.find((m) => m.t === 'toast')).toMatchObject({ text: 'Could not fork it. Try again.' }))
+        expect(lines).toContain('cable: fork failed kind=Error')
+        expect(JSON.stringify(port.sent)).not.toContain('PROVIDER-WORDS-5352')
+        expect(lines.join('\n')).not.toContain('PROVIDER-WORDS-5352')
+      } finally { await session.stop() }
+    })
+  })
+
   it('names the agent on every summary and question, for one the dial does not hold', async () => {
     const { session, port } = await connect(makeHost({}))
     port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
