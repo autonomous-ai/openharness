@@ -9,7 +9,7 @@
  * 4. An agent may have a pane in more than one adapter: the source keeps them all, and each verb uses the first whose
  *    adapter can do it. So `paneOf` answers from its own app's values alone, never from another app's being absent.
  */
-import type { PaneSwitch, TypeResult } from './types.js'
+import type { PaneSwitch, PaneTell, TypeResult } from './types.js'
 
 /** The terminal app holding a multiplexer's client, that client's tab and its process: the place the person sees the
  *  agent in. The agent's own process is under the multiplexer's server, which owns no window: the client's is the one in
@@ -107,7 +107,8 @@ export interface HostAdapter {
   windowPid?(pane: Pane): number | undefined
   /** Whether a rest can show the pane inside its app now (the app in front, a watch open): asked at each look. */
   canShow?(pane: Pane): boolean
-  show?(pane: Pane, agentId: string): Promise<PaneSwitch>
+  /** [tell] is the device that rested, for a word to the person only the app can explain (Rex's Remote Control). */
+  show?(pane: Pane, agentId: string, tell?: PaneTell): Promise<PaneSwitch>
   /** Types a line at the agent's prompt and submits it; `engine` is the agent's, for an app that checks who holds the
    *  pane. The source decides that the prompt is free from the hooks; an app that knows better says `'busy'` or
    *  `'waiting'`, or refuses in a fixed sentence of its own, which the dial shows as it is. Only `true` was sent.

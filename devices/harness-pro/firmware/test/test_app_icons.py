@@ -234,6 +234,12 @@ class CommittedTests(unittest.TestCase):
             for n in sizes:
                 self.assertIn(f"a_{app}_{n}_px[{n * n}]", self.c, (app, n))
 
+    def test_rex_is_baked(self):
+        # Rex's own app icon, from its bundle (#5345): the Apps screen showed its name only.
+        self.assertIn("rex", self.art)
+        self.assertIn("rex", self.rows)
+        self.assertNotIn("rex", self.left_out)
+
     def test_art_is_clean(self):
         # Square RGBA, 512 px or the vendor's largest down to 128, and no ancillary PNG chunk (ICC profile, text, EXIF,
         # time): nothing sips or a vendor wrote besides the pixels reaches the repo.
@@ -289,8 +295,10 @@ class CommittedTests(unittest.TestCase):
         total = sum(int(n) * 3 for n in re.findall(r"static const uint16_t a_\w+_px\[(\d+)\]", self.c))
         print("app icon bytes (px + alpha):", total)
         # Raised 400 → 600 KB in #4962 for v7's 60, 26 and 24 px icons in the Inbox mode: 16 apps at five sizes and Harness
-        # at the Inbox's four come to about 595 KB, the 60, 26 and 24 px icons about 247 KB of it. Later growth asks again.
-        self.assertLessEqual(total, 600_000)
+        # at the Inbox's four come to about 595 KB, the 60, 26 and 24 px icons about 247 KB of it. Raised 600 → 640 KB in
+        # #5345 for Rex's icon at the five sizes (about 631 KB; the app partition stays about 40% free, the leader's OK).
+        # Later growth asks again.
+        self.assertLessEqual(total, 640_000)
 
     def test_lookup(self):
         self.assertIn("vscode", self.rows)

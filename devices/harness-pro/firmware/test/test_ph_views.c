@@ -2983,15 +2983,16 @@ int main(void) {
         CHECK(images_in(480, 600) == 0 && dots_in(480, 600) == 0);
         CHECK(pick_hit(2, "vscode") && !text_run("Harness"));
 
-        // an app with no style: the Pro's own dark, no icon, the name at the full width
-        static const pod_app_t plain[3] = {{"harness", "Harness", 4, 1, 1}, {"rex", "Rex mmmmmmmmmmmmmmmmmmm", 1, 0, 0}, {"vscode", "VS Code", 3, 1, 0}};
-        CHECK(!pod_app_style("rex"));
+        // an app with no style (the daemon's `terminal`, an app it cannot name): the Pro's own dark, no icon, the name at the
+        // full width. Rex has its icon since #5345.
+        static const pod_app_t plain[3] = {{"harness", "Harness", 4, 1, 1}, {"terminal", "Terminal mmmmmmmmmmmmmm", 1, 0, 0}, {"vscode", "VS Code", 3, 1, 0}};
+        CHECK(!pod_app_style("terminal") && pod_app_style("rex"));
         pod_model_apps(&M, plain, 3, "codex");
         N.stack[0].scroll = POD_HOME_APP0;
         fresh(); ph_view_home(&F, &N, &M, now);
         CHECK(card_grad(ht_rgb(PH_RAISED), ht_rgb(PH_GROUND)) && images_in(0, 720) == 0);
         nm = app_name();
-        CHECK(nm && !strncmp(nm->text, "Rex m", 5) && ht_pro_width(nm->pro_font, nm->text) > 364 && nm->w <= 452 && pick_hit(1, "rex"));   // past where an icon would start
+        CHECK(nm && !strncmp(nm->text, "Terminal m", 10) && ht_pro_width(nm->pro_font, nm->text) > 364 && nm->w <= 452 && pick_hit(1, "terminal"));   // past where an icon would start
         CHECK(!text_prefix("\xe2\x9c\x93"));   // 0 working, 0 asking, and still no "All done" on an app card
         CHECK(!ph_home_moves(&N, &M));   // 0 working, 0 asking: still
         N.stack[0].scroll = POD_HOME_APP0 + 1;

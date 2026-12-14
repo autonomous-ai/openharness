@@ -9,7 +9,7 @@ import { createRexAdapter, createRexReads, REX_BIN, REX_PAGE_KEYS_MS, REX_SCROLL
   type RexDeps, type RexFinderDeps } from './rex.js'
 import { ptyMaker } from './scannedApp.js'
 
-const { env, process: processAnswer, clientList, performed, missingBlock, blockInspect } = RECORDED_REX
+const { env, process: processAnswer, clientList, performed, refused, missingBlock, blockInspect } = RECORDED_REX
 const FAKE_REX = '/Users/u/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex'
 const FOUND = async (): Promise<TmuxPathOutcome> => ({ state: 'adopted', path: FAKE_REX, from: 'standard install location' })
 const ABSENT = async (): Promise<TmuxPathOutcome> => ({ state: 'absent', reason: 'rex was not found' })
@@ -21,9 +21,10 @@ interface Call { file: string; args: readonly string[]; timeoutMs: number }
 
 /** A runner that answers as the recorded server did, for the recorded session and block only: any other is missing.
  *  [fail] names a verb (`focus`, `send`, `send-key`, `process`, `client.perform`, `session.view`) that exits 1 instead;
- *  [foreground] is the pid `process` names, by call; [view] what `session.view` prints. */
+ *  [foreground] is the pid `process` names, by call; [view] what `session.view` prints; [refuse] answers the app's actions
+ *  as Rex.app with Remote Control off does. */
 function recorder(over: Partial<RexDeps> = {},
-  opts: { fail?: string; foreground?: (call: number) => number; clients?: string; view?: string } = {}) {
+  opts: { fail?: string; foreground?: (call: number) => number; clients?: string; view?: string; refuse?: boolean } = {}) {
   const calls: Call[] = []
   const lines: string[] = []
   const waits: number[] = []
@@ -36,6 +37,7 @@ function recorder(over: Partial<RexDeps> = {},
       if (verb === opts.fail) return { code: 1, stdout: '' }
       if (args[0] === 'client') return { code: 0, stdout: opts.clients ?? clientList.stdout }
       if (verb === 'session.view') return { code: 0, stdout: opts.view ?? '' }
+      if (args[0] === 'api' && opts.refuse) return { ...refused }
       if (args[0] === 'api') return { code: performed.code, stdout: performed.stdout }
       const session = args[args.indexOf('-s') + 1]
       const block = args.includes('-b') ? args[args.indexOf('-b') + 1] : args[4]
@@ -171,6 +173,29 @@ describe('the Rex adapter', () => {
       expect(adapter.canShow(OWN)).toBe(false)
       front = undefined
       expect(adapter.canShow(HELD)).toBe(false)
+    })
+
+    // Rex.app with Remote Control off, its default, refuses to change its tab (#5345): the server's focus moves, the app
+    // stays. The person is told once per Rex launch (its app client), on the device that rested, never on every rest.
+    it('refused by Remote Control off, tells the resting device once per Rex launch, with one line', async () => {
+      // A kind, never words: the cable side shows that kind's fixed line (deviceLine.ts, #5352).
+      const said: string[] = []
+      const tell = { line: (kind: 'rex_remote_control') => { said.push(kind) } }
+      const off = recorder({}, { refuse: true })
+      expect(await off.adapter.show(OWN, 'a1', tell)).toBe('ok')
+      expect(await off.adapter.show(OWN, 'a1', tell)).toBe('ok')
+      expect(said).toEqual(['rex_remote_control'])
+      expect(off.lines).toEqual(['[device] show · rex · remote control off · told'])
+      // Rex launched again: a new app client, told again.
+      const relaunched = clientList.stdout.replaceAll(clientList.appClient, 'client:01a2ffff-0000-7000-8000-000000000001')
+      const again = recorder({}, { refuse: true, clients: relaunched })
+      expect(await again.adapter.show(OWN, 'a1', tell)).toBe('ok')
+      expect(said).toHaveLength(2)
+      // Remote Control on, or no device to tell: nothing said.
+      const on = recorder()
+      expect(await on.adapter.show(OWN, 'a1', tell)).toBe('ok')
+      expect(await recorder({}, { refuse: true }).adapter.show(OWN, 'a1')).toBe('ok')
+      expect(said).toHaveLength(2)
     })
   })
 

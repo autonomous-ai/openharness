@@ -82,6 +82,7 @@ import { TYPED_MID_TURN } from '../lib/sessionInput.js'
 import { claudeAppFixture } from '../testing/claudeAppFixture.js'
 import { codexAppFixture } from '../testing/codexAppFixture.js'
 import { cmuxEventLine, fakeCmux, fakeCmuxLog, touchStore } from '../testing/fakeCmux.js'
+import { RECORDED_REX } from '../testing/recordedRex.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { FakeEye } from '../testing/fakeEye.js'
 import { fakePid } from '../testing/fakePid.js'
@@ -27605,8 +27606,11 @@ describe('Rex\'s ring goes as Rex\'s sidebar, and the dial follows the block foc
   /** `rex` where the Rex app puts it: what the adapter's runs name. */
   const REX = '/fake/Rex Server.app/Contents/MacOS/rex'
   /** The devices' runs, recorded: block n's foreground is its caller (4241 + n), and this user's Rex app is connected. */
+  /** Rex.app with Remote Control off, its default: its actions refused as the Mac Studio's were (#5345). */
+  let rexRefuses = false
   const rexRun = async (file: string, args: string[], timeoutMs: number) => {
     orcaRuns.push([file, args, timeoutMs])
+    if (file === REX && args[0] === 'api' && args[2] === 'client.perform' && rexRefuses) return { ...RECORDED_REX.refused }
     if (file === REX && args[0] === 'block' && args[1] === 'call' && args[6] === 'process') {
       return { code: 0, stdout: JSON.stringify({ foreground: { pid: 4241 + Number(args[5].slice(-12)) } }) }
     }
@@ -27919,6 +27923,25 @@ describe('Rex\'s ring goes as Rex\'s sidebar, and the dial follows the block foc
       await next()
       expect(asked()).toEqual([[agent(1), 'pane']])
       expect(logs).toContain('[device] pane · skipped · echo')
+    })
+
+    it('a rest that Rex.app refuses, its Remote Control off, tells the device that rested once (#5345)', async () => {
+      rexRefuses = true
+      try {
+        const { settle } = await dialWith([hook(1), hook(2)])
+        focus.now = new Map([[SESSION, B(1)]])
+        await settle('rex')
+        const said: string[] = []
+        const tell = { device: 'dial-9', say: (text: string) => { said.push(text) } }
+        for (const n of [2, 1, 2]) {
+          host().swipeEnded(agent(n), 'rest', { apps: true }, tell)
+          await settled()
+          await settled()
+        }
+        expect(rexRuns().filter((args) => args[0] === 'block' && args[1] === 'focus')).toHaveLength(3)
+        expect(said).toEqual(['Rex: turn on Remote Control'])
+        expect(logs.filter((line) => line.includes('remote control off'))).toEqual(['[device] show · rex · remote control off · told'])
+      } finally { rexRefuses = false }
     })
   })
 })

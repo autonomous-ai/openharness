@@ -31,7 +31,7 @@ import type { SessionRecord } from './record.js'
 import { parentChain, type ProcessName, scanLearnsApps } from './scannedApp.js'
 import { isTabApp, type TabTty } from './tabs.js'
 import { type Caps, type HostAgent, type HostAgentState, type HostSource, isTabsReason, type Nest, type PaneSwitch, type SendKind,
-  type SendResult, type TabsReason, type TypeResult } from './types.js'
+  type PaneTell, type SendResult, type TabsReason, type TypeResult } from './types.js'
 
 export { detectHost, hostDisplayName } from './hostDetect.js'
 
@@ -1246,7 +1246,7 @@ export class ObservedSource implements HostSource {
 
   /** Each pane a rest shows, in turn: a tab first, as the pane inside it is seen only once its tab is. Busy if one was
    *  busy, failed only if every one failed. */
-  async showPane(agent: HostAgent): Promise<PaneSwitch | 'superseded'> {
+  async showPane(agent: HostAgent, tell?: PaneTell): Promise<PaneSwitch | 'superseded'> {
     const mine = ++this.acted
     const e = this.entries.get(agent.id)
     const waiting = e && this.live(e) ? this.waitFresh(e) : undefined
@@ -1255,7 +1255,7 @@ export class ObservedSource implements HostSource {
       if (this.acted !== mine) return 'superseded'
     }
     const said: PaneSwitch[] = []
-    for (const { adapter, pane } of this.shown(agent)) said.push(await adapter.show!(pane, agent.id))
+    for (const { adapter, pane } of this.shown(agent)) said.push(await adapter.show!(pane, agent.id, tell))
     return said.includes('busy') ? 'busy' : said.includes('ok') ? 'ok' : 'failed'
   }
 

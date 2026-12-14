@@ -67,6 +67,12 @@ export const RECORDED_REX = {
   /** `rex api call client.perform '{"client_id":…,"action":"session.select","args":{"session_id":…}}'` with the app's
    *  Remote Control on: exit 0. */
   performed: { code: 0, stdout: '{"performed_by":"client:01a1f852-4611-76f5-8a9a-d89cf963e3a7"}\n' },
+  /** The same with the app's Remote Control off, Rex's default (the Mac Studio, 2026-12-14, #5345): refused, exit 1. */
+  refused: {
+    code: 1,
+    stdout: '',
+    stderr: 'Error: stream response "control-1" failed: Rex.app is not accepting actions. Turn on Remote Control in its Settings under General. (status=403 code=refused)\n',
+  },
   /** `rex ls --json`, two sessions in `session.list` order ("New sessions go at the end"). */
   sessions: {
     code: 0,

@@ -24,7 +24,7 @@ import { routeVoiceTask, type RouterAgent, type RouterContinuity } from '../lib/
 import { env } from '../config/env.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { AuthSessionError } from '../lib/authSession.js'
-import { DeviceLine } from './deviceLine.js'
+import { DEVICE_LINES, DeviceLine } from './deviceLine.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { FleetRouter } from '../services/fleetRouter.js'
 import type { ForkResult } from '../core/api.js'
@@ -57,7 +57,7 @@ import { OutsideHolds, type DeviceTell } from './outsideHolds.js'
 import { APP_LIMIT, AppRings, DialRing, pagesOf, type RingRank } from './hosts/select.js'
 import { FRONT_NONE } from './hosts/frontApp.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
-import { capsLetters, type AppEntry, type AppList, type AppPick, type DialView, type HostAgent, type HostAgentState, type PaneSwitch, type SendKind, type SwitchCause, type ViewCause } from './hosts/types.js'
+import { capsLetters, type AppEntry, type AppList, type AppPick, type DialView, type HostAgent, type HostAgentState, type PaneSwitch, type PaneTell, type SendKind, type SwitchCause, type ViewCause } from './hosts/types.js'
 
 /** Which of an app's agents its ring lists while that app is shown and settled in front (Orca's worktree on screen), on
  *  every dial that says `appFilter`: the Pro reads the scope as the round does (O19, #4862). */
@@ -1685,7 +1685,7 @@ export class DaemonCableHost implements CableHost {
 
   /** A swipe that rested shows the agent's pane, and its app stays where it is; on tmux's or herdr's page with its app
    *  behind, it brings that app (spec §4). One superseded runs nothing. */
-  swipeEnded(agentId: string, how: 'rest' | 'superseded', opts: { apps?: boolean } = {}): void {
+  swipeEnded(agentId: string, how: 'rest' | 'superseded', opts: { apps?: boolean } = {}, tell?: DeviceTell): void {
     if (how === 'superseded') { this.wiring.swiped?.('superseded'); return }
     const mine = ++this.brings
     // The agent may have gone, or left its pane, and the dial its page, since the dial turned to it: asked again here, so
@@ -1696,7 +1696,9 @@ export class DaemonCableHost implements CableHost {
     // behind too, so there its app must be the one in front (spec §4).
     const shows = outside?.source.hasPane?.(outside.agent) && (!page || this.filter.latestFront() === pagesOf(outside.agent)[0])
     let ended: Promise<PaneSwitch | 'superseded' | 'opened'> | undefined
-    if (shows) ended = outside?.source.showPane?.(outside.agent)
+    // The device that rested hears only a known line, by the kind its pane's source names (#5345, #5352).
+    const pane: PaneTell | undefined = tell && { line: (kind) => tell.say(DEVICE_LINES[kind]) }
+    if (shows) ended = outside?.source.showPane?.(outside.agent, pane)
     else if (outside && page) {
       // `opened` counts an app brought: one with no client app (detached, herdr's own row) has only its pane focused.
       const brings = this.clientApp(outside, page)
