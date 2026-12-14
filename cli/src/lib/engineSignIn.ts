@@ -382,8 +382,11 @@ export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform
   // `startEngine`, though a login may renew: what that starts is untied and never ended, where a sign-in stays tied and is
   // ended on purpose (a refused page, a replaced sign-in, its time up; above).
   const [file, ...args] = windowsEngineArgv(engine, [engineExecutable(engine), ...login])
+  // Hidden, as a launch starts its engine (lib/engineProcess.ts): the daemon has no console, so on Windows the login
+  // would get one of its own, flashing up as the phone starts a sign-in (docs/windows-rules.md, rule 1). Node reads
+  // windowsHide on Windows alone.
   const spawn = (browsing: NodeJS.ProcessEnv = {}): ChildProcess =>
-    spawnTied(file!, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, ...browsing } })
+    spawnTied(file!, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, ...browsing }, windowsHide: true })
   // BROWSER is set on Linux alone. Neither engine reads it on macOS or Windows: Claude Code 2.1.347 opens a page with
   // `open` or `rundll32 url.dll,OpenURL`, and Codex its default browser. Other Unix (BSD), where Codex's webbrowser crate
   // reads it too, are not a Harness platform, and the printed page still works there (#5390).
