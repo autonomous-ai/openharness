@@ -1043,6 +1043,35 @@ describe('from the owner\'s other machines', () => {
     expect(history.map((m) => [m.id, m.statuses[0].state])).toEqual(ids.map((id, i) => [id, i < PUSH_MAX ? 'delivered' : 'queued']))
   })
 
+  it('reads at most 10 pushes in 10 s from one machine, and tells the windows once a message a push', async () => {
+    const counted = vi.spyOn(HourlyCounts.prototype, 'count')
+    onTestFinished(() => counted.mockRestore())
+    const t = setup()
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    const before = t.windows.length
+    const told = () => t.windows.slice(before).filter((frame) => frame.type === 'messages_changed').length
+    const reason = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<{ reason?: string }> }>).find((m) => m.id === id)!.statuses[0].reason
+    const push = (reasons: string[]) => ({ action: 'status_changed', statuses: reasons.map((r) => ({ messageId: id, agentId: 'phone', state: 'queued', reason: r })) })
+    // One push naming the recipient 20 times, its reason changing each time: the windows hear of the message once.
+    expect(await t.ask(push(Array.from({ length: 20 }, (_, i) => `first ${i}`)), OWNER_LAPTOP)).toEqual({ ok: true })
+    expect(told()).toBe(1)
+    expect(await reason()).toBe('first 19')
+    // 50 more within a second, each changing the reason: 9 more fit in the 10 s, the rest are answered and not read.
+    for (let i = 0; i < 50; i++) {
+      expect(await t.ask(push([`again ${i}`]), OWNER_LAPTOP)).toEqual({ ok: true })
+      t.tick(20)
+    }
+    expect(told()).toBe(10)
+    expect(await reason()).toBe('again 8')
+    const kinds = counted.mock.calls.map(([kind]) => String(kind))
+    expect([kinds.filter((k) => k === 'pushes_received').length, kinds.filter((k) => k === 'pushes_refused').length]).toEqual([10, 41])
+    // Its 10 s over, a push is read again.
+    t.tick(10_000)
+    expect(await t.ask(push(['back']), OWNER_LAPTOP)).toEqual({ ok: true })
+    expect(await reason()).toBe('back')
+    expect(told()).toBe(11)
+  })
+
   it('says it pushes in its deliver and status answers', async () => {
     const t = setup()
     expect(await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP))

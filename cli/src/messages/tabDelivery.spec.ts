@@ -184,4 +184,12 @@ describe('RateCounter', () => {
     expect(c.take('tab', 3, 1000, 1000)).toBe(false)
     expect(c.room('tab', 3, 1000, 5000)).toBe(true)
   })
+
+  it('forgets every key it is not told to keep', () => {
+    const c = new RateCounter()
+    for (let i = 0; i < 3; i++) for (const key of ['gone', 'kept']) c.take(key, 3, 1000, i)
+    c.keepOnly(new Set(['kept']))
+    expect(c.room('gone', 3, 1000, 10)).toBe(true)
+    expect(c.room('kept', 3, 1000, 10)).toBe(false)
+  })
 })
