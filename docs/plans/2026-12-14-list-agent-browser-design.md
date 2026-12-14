@@ -173,10 +173,13 @@ Chrome driven by the CLI's own `browser-tools-lib.mjs` and the Restore click sen
 ### Requirements
 
 - **Desktop:** a failed fit is asked again a bounded number of times with growing delays, without waiting for the tile
-  to change size. A size change or a success ends the retries. Tests use a fake clock and no fixed sleep.
+  to change size. A size change or a success ends the retries. Tests use a fake clock and no fixed sleep. One window
+  ask is out at a time: a size that settles meanwhile is asked after its answer, so an older answer never lands last
+  (added in review: the longer waits below let an older answer come up to 30 s late).
 - **CLI, timing:** a window request gets the tool server's full time, so a failure means Chrome was not resized. The
   CLI's total wait stays under the Desktop's request timeout (20 s, `app_state.dart` ~2415), or that timeout moves
-  with it. A failure is still logged as `window_failed`.
+  with it. A failure is still logged as `window_failed`. A window past the tool server's own 20 s sends Chrome nothing
+  more (added in review: its work went on, and `connectWithRetry` alone can take 21.75 s).
 - **CLI, maximized:** `setWindow` (`cli/assets/browser/browser-tools-lib.mjs`) reads the window's state first. When
   the window is not `normal`, it restores it with `{windowState: 'normal'}` alone, then sets the size, and returns the
   size asked for (capped as today).

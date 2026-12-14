@@ -394,7 +394,10 @@ removes the container, the volume, the network, the secret and the settings.
 - **The window.** Chrome's window sits at 0,0 and takes the panel's size in screen pixels, at most
   the screen, with no floor: a person drags a real Chrome narrow too, and Chrome keeps its own minimum (about 500
   wide), answering the size it set. It is not maximized. Its size changes through the tool server's CDP connection
-  (`Browser.getWindowForTarget`, then `Browser.setWindowBounds`), not through the window manager.
+  (`Browser.getWindowForTarget`, then `Browser.setWindowBounds`), not through the window manager. (Changed on
+  2026-12-14 by B of [the #5308 design](../../plans/2026-12-14-list-agent-browser-design.md): a window that is not
+  `normal` is restored by a call of its own first, since Chrome given `normal` and a size on a maximized window drops
+  the size.)
 - **The request.** `agent_browser_window {agentId, width, height}` from Desktop, sealed beside `agent_browser_start`,
   allowed for `mayOpenBrowser`, answered only while the browser is ready. The machine clamps the size; it is not
   stored (Chrome keeps the window's last size in the profile). Any other asker, or a browser that is not ready: refused
@@ -408,7 +411,10 @@ removes the container, the volume, the network, the secret and the settings.
   window's size from the request's answer.
 - **The agent** is not told: its pages reflow as on any resize. A screenshot is of the page, at its new size.
 - **Failures.** A request that fails (`window_failed`: the CDP call did not answer in 5 s) is logged by name; the panel
-  keeps scaling the whole screen, as today, and tries again at the next resize.
+  keeps scaling the whole screen, as today, and tries again at the next resize. (Replaced on 2026-12-14 by B of
+  [the #5308 design](../../plans/2026-12-14-list-agent-browser-design.md): the machine waits the tool server's 20 s,
+  and 5 s more for one that says nothing; a window past its 20 s sends Chrome nothing more. The panel asks the same
+  size again after 2, 4 and 8 s, then at the next resize, with one request out at a time.)
 - **Cost.** One request per settled resize. The stream does not change: the rest of the screen is Chrome's backdrop and
   sends almost nothing.
 

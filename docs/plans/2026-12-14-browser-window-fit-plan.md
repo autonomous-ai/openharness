@@ -323,10 +323,13 @@ Verification covers it.
    still resize Chrome a little later. With Task 2, a CLI failure means "not resized" except in that case. The
    Desktop's retry asks again for the same size, so the late resize lands on the size asked. Should B also make
    `window()` skip `setWindowBounds` once its own time has run out, or is that only noted? The plan only notes it.
+   **Fixed in review:** `windowWithin` (browser-tools-lib.mjs) refuses the session's sends once its time ran out.
 
 ## Noted, not in this PR
 
 - **An older answer posted after a newer size (existing behavior).** `_fitWindow` posts whatever answer comes back
   while the same stream is open, even one for an older size. Two requests in flight at once can leave the view
   cropping to a size Chrome no longer has. B's retries never overlap a newer size, so B does not make this worse.
+  **Fixed in review:** B's longer waits let an older answer come up to 30 s late, so the panel now has one ask out at
+  a time.
 - **`--hide-crash-restore-bubble`:** a spec non-goal, kept for the final report.
