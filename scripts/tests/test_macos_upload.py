@@ -18,6 +18,8 @@ tool = Path(sys.argv[0]).name
 args = sys.argv[1:]
 mode = os.environ.get("UPLOAD_FAILURE", "")
 notarize = os.environ.get("UPLOAD_NOTARIZE", "1") == "1"
+with (root / "tools.log").open("a") as log:
+    log.write(" ".join([tool, *args[:2]]) + "\n")
 def mark(name):
     (root / name).touch()
 def wait_for(name):
@@ -51,14 +53,24 @@ elif tool == "ditto":
         mark('zip-finished')
         if mode == 'zip':
             sys.exit(9)
-        target.write_text('stapled final zip' if notarize else 'signed zip')
+        rebuilt = ' (rebuilt)' if os.environ.get('UPLOAD_REBUILT') else ''
+        target.write_text(('stapled final zip' if notarize else 'signed zip') + rebuilt)
 elif tool == "hdiutil":
     stage = Path(args[args.index('-srcfolder') + 1])
     if notarize:
         assert (stage / 'Harness.app/ticket').exists()
-    if mode == 'dmg-create':
+    assert '-quiet' not in args, 'hdiutil -quiet closes its own error output'
+    image = Path(args[-1])
+    calls = root / 'hdiutil-calls'
+    calls.write_text(calls.read_text() + 'x' if calls.exists() else 'x')
+    assert not image.exists(), 'the image a failed try left was not removed'
+    if mode == 'dmg-create' or (mode == 'dmg-create-once' and len(calls.read_text()) == 1):
+        image.write_text('half an image')
+        print('hdiutil: create failed - Resource busy', file=sys.stderr)
         sys.exit(8)
-    Path(args[-1]).write_text('stapled app in dmg' if notarize else 'signed app in dmg')
+    image.write_text('stapled app in dmg' if notarize else 'signed app in dmg')
+elif tool == "sleep":
+    pass
 elif tool == "xcrun":
     if args[:2] == ['notarytool', 'submit']:
         dmg = args[2].endswith('.dmg')
@@ -88,19 +100,37 @@ elif tool == "spctl":
             sys.exit(6)
         mark('app-approved')
 elif tool == "gcloud":
-    if args[:2] == ['storage', 'ls']:
-        sys.exit(1)
-    if args[:2] == ['storage', 'cp']:
-        source, target = args[-2:]
-        if source.startswith('gs://'):
+    # A bucket in uploads/, by file name. An object, once written, is generation 1.
+    uploads = root / 'uploads'
+    def stored(uri):
+        return uploads / uri.split('#')[0].rsplit('/', 1)[-1]
+    if args == ['storage', '--help']:
+        sys.exit(0)
+    if args[:3] == ['storage', 'objects', 'describe']:
+        if not stored(args[3]).exists():
+            print(f'ERROR: (gcloud.storage.objects.describe) {args[3]} not found: 404.', file=sys.stderr)
             sys.exit(1)
+        print(json.dumps({'generation': '1', 'size': stored(args[3]).stat().st_size}))
+    elif args[:2] == ['storage', 'cat']:
+        assert args[2].endswith('#1'), args
+        sys.stdout.buffer.write(stored(args[2]).read_bytes())
+    elif args[:2] == ['storage', 'cp']:
+        source, target = [arg for arg in args[2:] if not arg.startswith('--')]
+        if source.startswith('gs://'):
+            if not stored(source).exists():
+                sys.exit(1)
+            shutil.copyfile(stored(source), target)
+            sys.exit(0)
         assert (root / 'zip-finished').exists(), 'uploaded before compression finished'
         if notarize:
             assert (root / 'dmg-approved').exists(), 'uploaded before DMG verification'
-        uploads = root / 'uploads'
+        if '--if-generation-match=0' in args and stored(target).exists():
+            print('HTTPError 412: At least one of the pre-conditions you specified did not hold.', file=sys.stderr)
+            sys.exit(1)
         uploads.mkdir(exist_ok=True)
-        destination = uploads / target.rsplit('/', 1)[-1]
-        shutil.copyfile(source, destination)
+        shutil.copyfile(source, stored(target))
+    else:
+        raise AssertionError('unexpected gcloud call: ' + repr(args))
 elif tool not in ('flutter', 'codesign'):
     raise AssertionError('unexpected tool: ' + tool)
 '''
@@ -114,7 +144,7 @@ class MacOSUploadTests(unittest.TestCase):
         self.root.mkdir()
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for name in ("curl", "plutil", "ditto", "hdiutil", "xcrun", "spctl", "gcloud", "flutter", "codesign"):
+        for name in ("curl", "plutil", "ditto", "hdiutil", "xcrun", "spctl", "gcloud", "flutter", "codesign", "sleep"):
             path = self.bin / name
             path.write_text(f"#!{sys.executable} -I\n" + TOOL)
             path.chmod(0o755)
@@ -127,10 +157,10 @@ class MacOSUploadTests(unittest.TestCase):
                         GCS_PATH="fixture/Harness.zip", DMG_GCS_PATH="fixture/Harness.dmg",
                         METADATA_PATH="fixture/metadata.json")
 
-    def upload(self, failure="", notarize=True):
-        options = [] if notarize else ["--no-notarize"]
+    def upload(self, failure="", notarize=True, options=(), **env):
+        options = [*options] + ([] if notarize else ["--no-notarize"])
         result = subprocess.run(["bash", str(UPLOADER), "--no-build", "1.2.3", *options],
-                                env=dict(self.env, UPLOAD_FAILURE=failure, UPLOAD_NOTARIZE=str(int(notarize))),
+                                env=dict(self.env, UPLOAD_FAILURE=failure, UPLOAD_NOTARIZE=str(int(notarize)), **env),
                                 text=True, capture_output=True, timeout=12)
         stage = self.root / "stage-path"
         if stage.exists():
@@ -181,6 +211,82 @@ class MacOSUploadTests(unittest.TestCase):
                     self.assertFalse((case.root / "uploads").exists())
                 finally:
                     case.doCleanups()
+
+    def tools(self):
+        return (self.root / "tools.log").read_text().splitlines()
+
+    def test_dmg_create_shows_hdiutils_error_and_retries_without_signing_or_notarizing_again(self):
+        result = self.upload("dmg-create-once")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "hdiutil-calls").read_text(), "xx")
+        self.assertIn(">> dmg-create: try 1 of 3 failed (status 8)", result.stderr)
+        self.assertIn("hdiutil: create failed - Resource busy", result.stderr)
+        self.assertIn(">> dmg-create: try 2 of 3 passed", result.stderr)
+        tools = self.tools()
+        self.assertEqual(sum(line.startswith("codesign") for line in tools), 1)
+        self.assertEqual(sum(line == "xcrun notarytool submit" for line in tools), 2)
+        self.assertEqual((self.root / "uploads/Harness.dmg").read_text(), "stapled app in dmg and dmg ticket")
+
+    def test_dmg_create_gives_up_after_three_tries_with_each_status_and_error(self):
+        result = self.upload("dmg-create")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.root / "hdiutil-calls").read_text(), "xxx")
+        for attempt in (1, 2, 3):
+            self.assertIn(f">> dmg-create: try {attempt} of 3 failed (status 8)", result.stderr)
+        self.assertEqual(result.stderr.count("hdiutil: create failed - Resource busy"), 3)
+        self.assertIn("packaging timing: dmg-create ", result.stderr)
+        self.assertFalse(any(line.startswith("codesign") for line in self.tools()))
+        self.assertFalse((self.root / "uploads").exists())
+
+    def test_a_rerun_with_the_same_bytes_skips_each_upload_and_still_writes_the_manifest(self):
+        self.assertEqual(self.upload().returncode, 0)
+        result = self.upload()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for path in ("fixture/Harness.zip", "fixture/Harness.dmg"):
+            self.assertIn(f">> already uploaded: gs://fixture-bucket/{path} (sha256=", result.stdout)
+        self.assertEqual((self.root / "uploads/Harness.zip").read_text(), "stapled final zip")
+        self.assertEqual(set(json.loads((self.root / "uploads/metadata.json").read_text())),
+                         {"desktop-macos", "desktop-macos-dmg"})
+
+    def test_a_rerun_with_rebuilt_bytes_fails_naming_the_path_and_overwrites_nothing(self):
+        self.assertEqual(self.upload().returncode, 0)
+        result = self.upload(UPLOAD_REBUILT="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("error: gs://fixture-bucket/fixture/Harness.zip already holds different bytes", result.stderr)
+        self.assertEqual((self.root / "uploads/Harness.zip").read_text(), "stapled final zip")
+
+    def test_package_first_then_upload_what_was_packaged_without_packaging_again(self):
+        result = self.upload(options=["--no-upload"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.root / "uploads").exists())
+        self.assertFalse(any(line.startswith("gcloud") for line in self.tools()))
+        self.assertTrue((self.output / "Harness-macos-1.2.3.zip").exists())
+        (self.root / "tools.log").unlink()
+        result = self.upload(options=["--upload-packaged"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "uploads/Harness.zip").read_text(), "stapled final zip")
+        self.assertEqual((self.root / "uploads/Harness.dmg").read_text(), "stapled app in dmg and dmg ticket")
+        self.assertEqual({line.split()[0] for line in self.tools()}, {"gcloud", "curl"})
+
+    def test_upload_packaged_refuses_files_not_packaged_or_changed_since(self):
+        result = self.upload(options=["--upload-packaged"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("nothing was uploaded", result.stderr)
+        self.assertEqual(self.upload(options=["--no-upload"]).returncode, 0)
+        (self.output / "Harness-macos-1.2.3.zip").write_text("swapped after packaging")
+        result = self.upload(options=["--upload-packaged"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("changed since it was packaged", result.stderr)
+        self.assertFalse((self.root / "uploads").exists())
+
+    def test_upload_modes_refuse_each_other_and_a_build(self):
+        for options in (["--no-upload", "--upload-packaged"],):
+            result = self.upload(options=options)
+            self.assertNotEqual(result.returncode, 0)
+        result = subprocess.run(["bash", str(UPLOADER), "1.2.3", "--upload-packaged"], env=self.env,
+                                text=True, capture_output=True, timeout=12)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--upload-packaged requires --no-build", result.stderr)
 
     def test_explicit_no_notarize_keeps_its_existing_artifacts(self):
         result = self.upload(notarize=False)

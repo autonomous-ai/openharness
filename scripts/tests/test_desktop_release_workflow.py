@@ -200,6 +200,25 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(sorted(needed - checkout(job)), [])
 
 
+    def test_every_job_that_reaches_a_versioned_upload_checks_out_the_one_check_before_it(self):
+        # Each uploader runs scripts/gcs_put_once.py before every versioned upload (#5382): a job without it fails
+        # its first upload with "can't open file".
+        reaches = ("upload-desktop-linux.sh", "upload-desktop-windows.sh", "build-macos-variants.py",
+                   "desktop-release-candidate.py", "check-desktop-publication-gcs.py")
+        workflows = {name: jobs((ROOT / ".github/workflows" / name).read_text())
+                     for name in ("release-desktop.yml", "desktop-internal-build.yml")}
+        found = 0
+        for workflow, listed in workflows.items():
+            for name, job in listed.items():
+                if "\n    steps:\n" not in job or not any(script in "".join(steps(job)) for script in reaches):
+                    continue
+                found += 1
+                with self.subTest(workflow=workflow, job=name):
+                    paths = checkout(job)
+                    self.assertTrue("scripts/gcs_put_once.py" in paths or "scripts/" in paths, sorted(paths))
+        self.assertGreaterEqual(found, 6)
+
+
 class ModulesTests(unittest.TestCase):
     def test_modules_follows_each_name_of_one_import(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -19,13 +19,28 @@ SCRATCH = "harness/desktop/.ci/77-1"
 CDN = "https://cdn.example.test"
 ARCHES = ("x64", "arm64")
 
-# Records each call, and keeps a copy of what each `storage cp` copied under the destination's name.
-FAKE_GCLOUD = """#!/bin/sh
-printf '%s\\n' "$*" >> "$FAKE_ROOT/gcloud.log"
-[ "$1 $2" = "storage cp" ] || exit 91
-shift 2
-while [ "$#" -gt 2 ]; do shift; done
-cp "$1" "$FAKE_ROOT/uploaded-$(basename "$2")"
+# A bucket: records each call, and keeps each object as uploaded-<its name>, generation 1 once written.
+FAKE_GCLOUD = f"#!{sys.executable} -I\n" + r"""import json, os, shutil, sys
+from pathlib import Path
+root = Path(os.environ["FAKE_ROOT"])
+args = sys.argv[1:]
+with (root / "gcloud.log").open("a") as log:
+    log.write(" ".join(args) + "\n")
+def stored(uri):
+    return root / ("uploaded-" + uri.split("#")[0].rsplit("/", 1)[-1])
+if args[:3] == ["storage", "objects", "describe"]:
+    if not stored(args[3]).exists():
+        sys.exit(f"ERROR: (gcloud.storage.objects.describe) {args[3]} not found: 404.")
+    print(json.dumps({"generation": "1", "size": stored(args[3]).stat().st_size}))
+elif args[:2] == ["storage", "cat"]:
+    sys.stdout.buffer.write(stored(args[2]).read_bytes())
+elif args[:2] == ["storage", "cp"]:
+    source, target = [arg for arg in args[2:] if not arg.startswith("--")]
+    if "--if-generation-match=0" in args and stored(target).exists():
+        sys.exit("HTTPError 412: At least one of the pre-conditions you specified did not hold.")
+    shutil.copyfile(source, stored(target))
+else:
+    sys.exit(91)
 """
 
 
@@ -63,6 +78,9 @@ class UploadTest(unittest.TestCase):
         log = self.root / "gcloud.log"
         return log.read_text().splitlines() if log.exists() else []
 
+    def copies(self):
+        return [call for call in self.calls() if call.startswith("storage cp ")]
+
     def assert_refused(self, result, reason):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(reason, result.stderr)
@@ -72,7 +90,7 @@ class UploadTest(unittest.TestCase):
     def test_uploads_both_appimages_create_only_and_writes_each_part_with_its_signature(self):
         result = self.run_upload()
         self.assertEqual(result.returncode, 0, result.stderr)
-        calls = self.calls()
+        calls = self.copies()
         self.assertEqual(len(calls), 4)
         for call in calls:
             self.assertIn("--if-generation-match=0", call)
@@ -95,6 +113,25 @@ class UploadTest(unittest.TestCase):
             }})
         # The parts follow the files, so a failed upload leaves no part naming bytes that are not there.
         self.assertTrue(all(call.endswith(".AppImage") for call in calls[:2]), calls)
+
+    def test_a_rerun_with_the_same_files_skips_every_upload(self):
+        self.assertEqual(self.run_upload().returncode, 0)
+        result = self.run_upload()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count(">> already uploaded: gs://fixture-bucket/"), 4, result.stdout)
+        self.assertEqual(len(self.copies()), 4)
+
+    def test_a_rerun_with_a_changed_appimage_fails_naming_it_and_overwrites_nothing(self):
+        self.assertEqual(self.run_upload().returncode, 0)
+        name = "Harness-linux-x64.AppImage"
+        data = b"AppImage bytes for x64, built again\n"
+        (self.release / name).write_bytes(data)
+        (self.release / f"{name}.sha256").write_text(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
+        result = self.run_upload()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"error: gs://fixture-bucket/harness/desktop/{VERSION}/{name} already holds different bytes",
+                      result.stderr)
+        self.assertEqual((self.root / f"uploaded-{name}").read_bytes(), b"AppImage bytes for x64\n")
 
     def test_an_appimage_whose_sums_do_not_match_uploads_nothing(self):
         name = "Harness-linux-arm64.AppImage"
