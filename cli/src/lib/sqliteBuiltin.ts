@@ -9,6 +9,8 @@ export interface DatabaseLike {
   prepare(sql: string): StatementLike
   exec(sql: string): void
   close(): void
+  /** The connection's limits; absent on a binding older than the shipped Node's. */
+  limits?: { length: number }
 }
 export interface DatabaseConstructor { new (path: string | URL, options: { readOnly: boolean }): DatabaseLike }
 
@@ -135,9 +137,20 @@ function open(dbPath, busyTimeoutMs) {
   handles.set(dbPath, { db, dev, ino, immutable, stamp, busyTimeoutMs: timeout })
   return db
 }
-function read(dbPath, sql, params, busyTimeoutMs) {
+// SQLite's default for the longest string or blob (SQLITE_MAX_LENGTH); a build with a lower bound keeps its own.
+const DEFAULT_VALUE_LIMIT = 1000000000
+function read(dbPath, sql, params, busyTimeoutMs, maxValueBytes) {
   try {
-    return { ok: true, rows: open(dbPath, busyTimeoutMs).prepare(sql).all(...params) }
+    const db = open(dbPath, busyTimeoutMs)
+    // A read's value limit (#5291) is the handle's, and the handle is cached and shared with every read of the store:
+    // each read sets its own, SQLite's default when it asks none. The statement is prepared at the default, since a
+    // fresh handle parses the store's schema there, and a CREATE longer than the limit fails that parse (a 51 KB one
+    // under 20,000, measured). A binding without limits reads as before.
+    const limits = db.limits
+    if (limits) limits.length = DEFAULT_VALUE_LIMIT
+    const statement = db.prepare(sql)
+    if (limits && typeof maxValueBytes === 'number') limits.length = maxValueBytes
+    return { ok: true, rows: statement.all(...params) }
   } catch (error) {
     // Locked, mid-checkpoint, the file replaced underneath the handle, not a database at all: every one of these is
     // "try again later" for a poller, and a handle that failed is not trusted again: the next call reopens from the path.
@@ -150,7 +163,7 @@ return { read, closeAll, idleWalStore }
 `
 
 interface NativeReader {
-  read(dbPath: string, sql: string, params: SqliteParam[], busyTimeoutMs: number): { ok: true; rows: SqliteRow[] } | { ok: false; error: unknown }
+  read(dbPath: string, sql: string, params: SqliteParam[], busyTimeoutMs: number, maxValueBytes?: number): { ok: true; rows: SqliteRow[] } | { ok: false; error: unknown }
   closeAll(): void
   idleWalStore(dbPath: string): boolean
 }
@@ -175,10 +188,11 @@ export function readBuiltin(
   sql: string,
   params: SqliteParam[],
   busyTimeoutMs: number,
+  maxValueBytes?: number,
 ): SqliteReadResult {
   let reader = readers.get(Database)
   if (!reader) readers.set(Database, reader = nativeReader(Database))
-  const result = reader.read(dbPath, sql, params, busyTimeoutMs)
+  const result = reader.read(dbPath, sql, params, busyTimeoutMs, maxValueBytes)
   if (result.ok) return { ok: true, rows: result.rows, via: 'builtin' }
   const error = result.error
   return { ok: false, reason: 'transient', error: error instanceof Error ? error : new Error(String(error)) }
