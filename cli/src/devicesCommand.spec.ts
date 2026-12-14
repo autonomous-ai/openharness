@@ -299,6 +299,18 @@ describe('harness devices', () => {
     expect(daemon.removed).toEqual([])
   }, 30_000)
 
+  it('an unreadable device log prints the daemon\'s own advice, not REFUSED (#5366)', async () => {
+    const daemon = await fakeDaemon()
+    try {
+      // The syncer's own sentence (StateFileUnreadable), not the backend's: it says what to do.
+      removeRefusal = { error: 'UNAVAILABLE', detail: 'devlog.json cannot be read (not valid JSON). Move it aside to start over.' }
+      const out = await run(daemon.port, ['remove', 'aaaa'])
+      expect(out.status).toBe(1)
+      expect(out.stderr).toContain('✗ Could not remove old-box: UNAVAILABLE (devlog.json cannot be read (not valid JSON). Move it aside to start over.)')
+    } finally { removeRefusal = null }
+    expect(daemon.removed).toEqual([])
+  }, 30_000)
+
   it('a key-code start of 4 or more characters still removes without --yes', async () => {
     const daemon = await fakeDaemon()
     const removed = await run(daemon.port, ['remove', 'aaaa'])
