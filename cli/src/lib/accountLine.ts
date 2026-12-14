@@ -2,10 +2,12 @@ import { BackendLine } from './backendLine.js'
 import { KnownLine, type KnownLines } from './knownLine.js'
 
 /** The account area's lines: the Harness backend's refusals that tell a person what to do, by the backend's code, and
- *  the daemon's own refusal of a call whose account changed meanwhile (gateway/accountHttp.ts). */
+ *  the daemon's own refusals (gateway/accountHttp.ts): no sign-in, an answer it could not read, a call whose account
+ *  changed meanwhile. */
 export type AccountLineKind = 'INVALID_NAME' | 'NAME_RESERVED' | 'NEEDS_AUTONOMOUS_SIGN_IN' | 'QR_INVALID' | 'QR_ANSWERED'
   | 'QR_EXPIRED' | 'SPOKEN_CODE_LIMITED' | 'RATE_LIMITED' | 'HANDOFF_NOT_ALLOWED' | 'NEW_MACHINE_RATE_LIMITED'
-  | 'AUTONOMOUS_ENV_MISMATCH' | 'AUTONOMOUS_ENV_NOT_ALLOWED' | 'ACCOUNT_CHANGED'
+  | 'AUTONOMOUS_ENV_MISMATCH' | 'AUTONOMOUS_ENV_NOT_ALLOWED' | 'INVALID_TAB' | 'ACCOUNT_CHANGED' | 'NOT_SIGNED_IN'
+  | 'BACKEND_BAD_RESPONSE'
 
 /**
  * Each in our own words, which are the backend's of today (backend/src, named beside each), one line a code where the
@@ -32,8 +34,13 @@ export const ACCOUNT_LINES: KnownLines<AccountLineKind> = {
   // lib/ssoAuth.ts, the sign-in's exchange.
   AUTONOMOUS_ENV_MISMATCH: 'Sign in through the configured Autonomous environment.',
   AUTONOMOUS_ENV_NOT_ALLOWED: 'Staging access is not enabled for this account.',
-  // The daemon's own (gateway/accountHttp.ts): a sign-out or sign-in came while the call waited for its token.
+  // routes/agentMessages.ts, the tab switch (gateway/accountRoutes.ts): it names a tab on the account's desk.
+  INVALID_TAB: 'Choose a tab on your desk.',
+  // The daemon's own (gateway/accountHttp.ts), so the words are ours: a sign-out or sign-in came while the call waited
+  // for its token; no sign-in to call with; the backend's answer did not parse.
   ACCOUNT_CHANGED: 'The account changed. Refresh and try again.',
+  NOT_SIGNED_IN: 'Not signed in. Sign in again with harness login.',
+  BACKEND_BAD_RESPONSE: 'Harness sent an answer it could not read. Try again shortly.',
 }
 
 /** The daemon's own codes for a call the backend never answered (gateway/accountHttp.ts): the sign-in not renewed, no
