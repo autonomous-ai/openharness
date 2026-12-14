@@ -39,7 +39,7 @@ const touching = (file: string) => disk.events.filter((event) => event.includes(
 const owner: Asker = { local: true, owner: true }
 const key = (n: number) => Buffer.alloc(32, n).toString('base64')
 const M = 'ab'.repeat(16)
-const down: PortFailure = { failed: { status: 502, code: 'BACKEND_UNREACHABLE', message: 'Could not reach the Harness backend.' } }
+const down: PortFailure = { failed: { status: 502, code: 'BACKEND_UNREACHABLE' } }
 /** Another program's words, long and odd, with markup and a stack line: they must reach no answer, file or log (#5366). */
 const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
 const UNREACHABLE = 'The Harness backend could not be reached. Try again in a moment.'
@@ -132,7 +132,7 @@ describe('shared machines', () => {
     })
 
     it('refuses what is not a list of addresses, and says why the backend did', async () => {
-      const port = fakePort({ publish: vi.fn(async () => ({ failed: { status: 400, code: 'PUBLIC_DOMAIN', message: 'It is a public email domain.' } })) })
+      const port = fakePort({ publish: vi.fn(async () => ({ failed: { status: 400, code: 'PUBLIC_DOMAIN' } })) })
       const handle = start(port)
       // An address the backend would refuse is named, never sent: a whole save once failed on `name@!gmail.com`.
       expect(await handle({ action: 'set', emails: ['ann@gmail.com', 'bitcoinbuilder.ai@!gmail.com'], sameDomain: false }, owner))
@@ -217,7 +217,7 @@ describe('shared machines', () => {
     })
 
     it('takes one back out, and says why it could not', async () => {
-      const port = fakePort({ remove: vi.fn(async () => ({ failed: { status: 404, code: 'NOT_SHARED', message: 'This machine is not shared with you.' } })) })
+      const port = fakePort({ remove: vi.fn(async () => ({ failed: { status: 404, code: 'NOT_SHARED' } })) })
       const handle = start(port)
       expect(await handle({ action: 'remove', machineId: M }, owner)).toEqual({ error: 'NOT_SHARED', message: 'This machine is not shared with you.' })
       expect(await handle({ action: 'remove' }, owner)).toEqual({ error: 'BAD_REQUEST' })
