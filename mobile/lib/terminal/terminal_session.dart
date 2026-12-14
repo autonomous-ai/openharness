@@ -216,9 +216,10 @@ class TerminalSession extends ChangeNotifier {
   /// them back, screens kept, once the new socket is up.
   final bool Function()? onTransportSilent;
 
-  /// The daemon closed this stream because no heartbeat kept its lease ([leaseLapsedReason]), as it
-  /// does to a phone in a pocket ([pocket]). The caller opens it again, politely: a close that lands
-  /// after the way back comes after the return's reattach, and nothing else would.
+  /// The daemon closed this stream, which this session drove (not [watching]), because no
+  /// heartbeat kept its lease ([leaseLapsedReason]), as it does to a phone in a pocket ([pocket]).
+  /// The caller opens it again, politely: a close that lands after the way back comes after the
+  /// return's reattach, and nothing else would at once.
   final void Function()? onLeaseLapsed;
 
   /// The daemon's `terminal_closed` reason for a lease nobody renewed (CLI `terminalStreamManager`
@@ -1073,7 +1074,12 @@ class TerminalSession extends ChangeNotifier {
           unawaited(reopen());
         } else if (takenOver && _takenBySelf(takenOverBy)) {
           _reopenAfterOwnTakeover();
-        } else if (!takenOver && payload['reason'] == leaseLapsedReason) {
+        } else if (!takenOver &&
+            !watching &&
+            payload['reason'] == leaseLapsedReason) {
+          // Only a stream this session drove. A watcher sends no heartbeat ([_sendHeartbeat]), so
+          // the daemon closes it on the lease in front too (#5317): reopened here, a watched pane
+          // opened again every 30 s. It stays closed until the next push or a tap, as before.
           onLeaseLapsed?.call();
         }
         return true;
