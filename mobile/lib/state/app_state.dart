@@ -1408,9 +1408,15 @@ class AppNotifier extends ChangeNotifier {
       // The install's first launch, once: the step between a store's download and a sign-in.
       unawaited(this.productMeasurement.noteFirstOpen());
     }
-    // From the state the app is in now: a launch into the background starts in a pocket.
+    // From the state the app is in now: a launch into the background starts in a pocket. A launch
+    // in front, or not yet there (`inactive`), is only noted: it is not a change.
     final lifecycle = _productLifecycle.attach();
-    if (lifecycle != null) _productLifecycleChanged(lifecycle);
+    if (lifecycle == AppLifecycleState.paused ||
+        lifecycle == AppLifecycleState.hidden) {
+      _productLifecycleChanged(lifecycle!);
+    } else {
+      _productLifecycleState = lifecycle;
+    }
     addListener(_syncProductMeasurement);
     unawaited(_measurementContext());
     _initDeviceLog();
@@ -1506,8 +1512,9 @@ class AppNotifier extends ChangeNotifier {
   /// Product usage's own watch on the app's lifecycle, the whole run ([_productLifecycleChanged]).
   late final _productLifecycle = _LifecycleWatch(_productLifecycleChanged);
 
-  /// Where the app was when product usage last heard: in front, as a launch starts.
-  AppLifecycleState _productLifecycleState = AppLifecycleState.resumed;
+  /// Where the app was when product usage last heard; null until it first hears. A cold launch may
+  /// report `inactive` before its first `resumed`, which is not leaving the front.
+  AppLifecycleState? _productLifecycleState;
 
   /// The app's lifecycle as product usage takes it, signed in or out: signed out, no screen passes
   /// it on, and `PhoneShell`, which calls [handleAppPaused] and its pair, is up only signed in.
@@ -1515,7 +1522,8 @@ class AppNotifier extends ChangeNotifier {
   /// - **`inactive` from the front**, the app switcher or a system sheet: the queued counts go
   ///   ([_sendMeasurementBeforeBackground]). The switcher is where an app is closed, and closing it
   ///   there need not pass through `paused` first. Not on the way back from a pocket, which Flutter
-  ///   reports as `hidden`, `inactive`, `resumed`: the return keeps the batch's time.
+  ///   reports as `hidden`, `inactive`, `resumed`: the return keeps the batch's time. Nor at a
+  ///   launch, with no `resumed` before it.
   /// - **`paused`**, a pocket: what the phone was still waiting on ends, before the counts are sent
   ///   ([_endOpenMeasurementsForBackground]): an app the OS suspends in its first seconds away
   ///   never hears the socket's answer, and the dial or launch would stay without an outcome. From
