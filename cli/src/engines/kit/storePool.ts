@@ -166,7 +166,8 @@ export async function readStorePool(
     const read = async (sql: string, params: SqliteParam[], maxBuffer: number): Promise<SqliteRow[]> => {
       const budget = remaining()
       verify(store.files)
-      // A value past the reply cap could never be answered, so SQLite refuses it instead of loading it (#5291).
+      // A value past the reply cap could never be answered, so SQLite refuses it instead of loading it (#5291). Where no
+      // read can refuse one (Node 22's binding, the sqlite3 CLI), the 64 MiB ceiling bounds it instead (#5328).
       const result = await sqliteReadAll(store.path, sql, params, {
         busyTimeoutMs: Math.min(250, budget), timeoutMs: budget, maxBuffer, maxValueBytes: maxBuffer,
       })

@@ -11,7 +11,7 @@
  *     loop for the length of the query — so the busy timeout is kept short: a contended read returns
  *     `transient` and the caller polls again next tick, exactly as a locked CLI read did before. The core
  *     runs it on its read threads instead (`sqliteThread.ts`, #1906), never on its own.
- *  2. The `sqlite3` CLI — for a daemon on a Node without the binding (`engines.node >= 20`). Same
+ *  2. The `sqlite3` CLI — for a daemon on a Node without the binding. Same
  *     invocation the readers always used, plus a hard timeout: a CLI that never answers used to hold
  *     the caller (and, at boot, the whole daemon) forever.
  *

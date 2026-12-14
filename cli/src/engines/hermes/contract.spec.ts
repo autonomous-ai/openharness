@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { closeSqliteHandles, overrideBuiltinSqlite } from '../../lib/sqliteBuiltin.js'
 import { utf8Bytes } from '../../lib/sqlitePage.js'
-import { sqliteReadAll } from '../../lib/sqliteRead.js'
+import { sqliteReadAll, sqliteValueLimit } from '../../lib/sqliteRead.js'
 import {
   HERMES_INTERFACE, HERMES_RECORD_SINCE, HERMES_SANDBOX_HOLD, HERMES_TERMINAL_RECORD, HERMES_TERMINAL_SAID, HERMES_VERSION,
   hermesCreatedSourceSql, hermesIdSql, hermesSourceSql, hermesTextSql,
@@ -13,6 +13,8 @@ import {
 
 const hasSqlite3 = (() => { try { execFileSync('sqlite3', ['-version'], { stdio: 'ignore' }); return true } catch { return false } })()
 const READERS = hasSqlite3 ? ['builtin', 'cli'] as const : ['builtin'] as const
+// Node 22's node:sqlite has no limits: the binding's case tests a value limit only a binding with limits enforces (#5328).
+const valueLimit = sqliteValueLimit()
 
 describe('Hermes contract', () => {
   it('reads the three numbers of a Hermes version, and none of an unknown one', () => {
@@ -41,10 +43,13 @@ describe('Hermes contract', () => {
     expect(HERMES_TERMINAL_SAID.ignored('malformed')).toBe('hermes terminal record ignored · malformed')
   })
 
-  // The pool reads under a value limit (#5291): a guard that loaded the value to measure it would fail the read.
-  // The sqlite3 CLI may be older than octet_length (3.43): there each guard sizes a value by loading it, as before
-  // #5291. Skipped where there is no sqlite3 CLI (Windows), as sqlitePage's CLI case is.
-  it.each(READERS)('reads a value past its guard as NULL, under a value limit it never loads, through %s', async (via) => {
+  // The pool reads under a value limit (#5291): through the binding, a guard that loaded the value to measure it would
+  // fail the read. The sqlite3 CLI takes no value limit and may be older than octet_length (3.43): there each guard
+  // sizes a value by loading it, as before #5291. Skipped where there is no sqlite3 CLI (Windows), as sqlitePage's CLI
+  // case is.
+  it.for(READERS.map(via => [via, via === 'builtin' ? ' (needs node:sqlite limits, Node 24)' : ''] as const))(
+    'reads a value past its guard as NULL through %s%s', async ([via], { skip }) => {
+    if (via === 'builtin' && !valueLimit) skip()
     const dir = mkdtempSync(join(tmpdir(), 'hermes-guards-'))
     onTestFinished(() => { overrideBuiltinSqlite(undefined); closeSqliteHandles(); rmSync(dir, { recursive: true, force: true }) })
     const path = join(dir, 'state.db')
