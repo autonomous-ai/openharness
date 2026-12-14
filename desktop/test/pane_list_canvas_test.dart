@@ -2,6 +2,7 @@
 // only the selected row's pane on the right, the others mounted offstage at
 // the size they are shown at, in the same canvas as the grid.
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -176,6 +177,78 @@ Rect _right(WidgetTester tester) {
     area.bottom,
   );
 }
+
+/// What Browser does not run on: Windows Desktop offers none (spec § Desktop).
+final _windows = Platform.isWindows ? 'Browser does not run on Windows' : null;
+
+/// [agentId]'s frame, as its machine sends it: its browser starting, on a
+/// [screen] when given.
+Future<void> _browserFrame(
+  AppNotifier app,
+  String agentId, {
+  ({int width, int height})? screen,
+}) => app.handleEventForTest('m', {
+  'type': 'agent_synced',
+  'payload': {
+    'agent': {
+      'id': agentId,
+      'name': 'Agent $agentId',
+      'engine': 'codex',
+      'status': 'active',
+      'terminal': {
+        'available': true,
+        'runtimes': [
+          {'backend': 'tmux', 'paneId': '%1'},
+        ],
+      },
+      'browser': {
+        'state': 'starting',
+        if (screen != null)
+          'screen': {'width': screen.width, 'height': screen.height},
+      },
+    },
+  },
+});
+
+/// [owner]'s Browser opened beside it, as its header's button opens it, and
+/// its browser starting on [screen].
+Future<TerminalPane> _openBrowser(
+  WidgetTester tester,
+  AppNotifier app,
+  TerminalPane owner, {
+  ({int width, int height})? screen,
+}) async {
+  await app.toggleBrowserPane('m', owner.agentId!);
+  await _browserFrame(app, owner.agentId!, screen: screen);
+  await _settle(tester);
+  return app.panes.singleWhere(
+    (pane) => pane.isBrowser && pane.viewsAgent('m', owner.agentId!),
+  );
+}
+
+/// The Browser on screen: its panel's area under its header's rule, where
+/// Chrome's screen is drawn.
+Rect _screenArea(WidgetTester tester) {
+  final panel = find.byKey(const ValueKey('swarm-browser-panel'));
+  final rule = tester.getRect(
+    find.descendant(of: panel, matching: find.byType(Divider)).first,
+  );
+  final rect = tester.getRect(panel);
+  return Rect.fromLTRB(rect.left, rule.bottom, rect.right, rect.bottom);
+}
+
+/// [area] has the shape of a [screen], within a point.
+void _expectShape(Rect area, ({int width, int height}) screen) => expect(
+  area.width,
+  moreOrLessEquals(area.height * screen.width / screen.height, epsilon: 1),
+);
+
+/// A window wide enough that the agent keeps its 40 columns beside a 70%
+/// block, and tall enough that a portrait Browser is wider than its minimum.
+const _wide = Size(2400, 1400);
+
+const _portrait = (width: 1080, height: 1920);
+const _landscape = (width: 1920, height: 1080);
 
 void _expectRect(Rect actual, Rect expected) {
   expect(actual.left, moreOrLessEquals(expected.left));
@@ -495,7 +568,8 @@ void main() {
   );
 
   testWidgets(
-    'a row with a viewer draws it on the left at 70/30, and the viewer has no row',
+    'a row with a viewer draws the agent on the left and the viewer on the '
+    'right at 70%, and the viewer has no row',
     (tester) async {
       final app = _listApp(3);
       final owner = app.panes[1];
@@ -508,31 +582,170 @@ void main() {
       );
       app.panes.insert(1, viewer);
       app.focusPane(owner.id);
-      await _mount(tester, app);
+      await _mount(tester, app, size: _wide);
 
       expect(_keyed('pane-list-row:'), findsNWidgets(3));
       expect(_row(viewer), findsNothing);
       expect(_keyed('pane-frame:'), findsNWidgets(2));
       final right = _right(tester);
-      final split = right.left + .7 * (right.width + kPaneGap);
-      final left = tester.getRect(_frame(viewer));
+      final split = right.left + .3 * (right.width + kPaneGap);
       final terminal = tester.getRect(_frame(owner));
-      expect(left.left, right.left);
-      expect(left.right, moreOrLessEquals(split - kPaneGap));
-      expect(terminal.left, moreOrLessEquals(split));
-      expect(terminal.right, right.right);
-      expect(terminal.height, right.height);
+      final shown = tester.getRect(_frame(viewer));
+      expect(terminal.left, right.left);
+      expect(terminal.right, moreOrLessEquals(split - kPaneGap));
+      expect(shown.left, moreOrLessEquals(split));
+      expect(shown.right, right.right);
+      expect(shown.height, right.height);
 
       // Another row selected: the viewer and its terminal wait offstage at
       // the sizes they are shown at.
       await tester.tap(_row(app.panes.last));
       await tester.pump();
       expect(_keyed('pane-frame:'), findsOneWidget);
-      expect(tester.getSize(_frame(viewer, offstage: true)), left.size);
+      expect(tester.getSize(_frame(viewer, offstage: true)), shown.size);
       expect(tester.getSize(_frame(owner, offstage: true)), terminal.size);
       await _unmount(tester, app);
     },
   );
+
+  testWidgets('a Browser is drawn right of its agent at its screen\'s shape', (
+    tester,
+  ) async {
+    final app = _listApp(3);
+    final owner = app.panes[0];
+    app.focusPane(owner.id);
+    await _mount(tester, app, size: _wide);
+    final browser = await _openBrowser(tester, app, owner);
+
+    final right = _right(tester);
+    final agent = tester.getRect(_frame(owner));
+    final tile = tester.getRect(_frame(browser));
+    expect(agent.left, right.left);
+    expect(tile.left, moreOrLessEquals(agent.right + kPaneGap));
+    expect(tile.right, right.right);
+    _expectShape(_screenArea(tester), _portrait);
+
+    await _browserFrame(app, 'a0', screen: (width: 1200, height: 1920));
+    await _settle(tester);
+    _expectShape(_screenArea(tester), (width: 1200, height: 1920));
+    expect(tester.takeException(), isNull);
+    await _unmount(tester, app);
+  }, skip: _windows != null);
+
+  testWidgets(
+    'a landscape Browser stops at 70%, and the agent keeps its minimum',
+    (tester) async {
+      final resizes = <String>[];
+      final app = _sizedListApp(3, resizes);
+      final owner = app.panes[0];
+      app.focusPane(owner.id);
+      await _mount(tester, app, size: const Size(2400, 1000));
+      final browser = await _openBrowser(
+        tester,
+        app,
+        owner,
+        screen: _landscape,
+      );
+
+      var right = _right(tester);
+      final split = right.left + .3 * (right.width + kPaneGap);
+      expect(
+        tester.getRect(_frame(owner)).right,
+        moreOrLessEquals(split - kPaneGap),
+      );
+      expect(tester.getRect(_frame(browser)).left, moreOrLessEquals(split));
+
+      // At 30% the agent would fall below its 40 columns: it keeps them.
+      tester.view.physicalSize = const Size(1400, 1000);
+      await _settle(tester);
+      right = _right(tester);
+      expect(owner.session!.cols, 40);
+      expect(
+        tester.getRect(_frame(owner)).width,
+        greaterThan(.3 * (right.width + kPaneGap) - kPaneGap),
+      );
+      expect(tester.getRect(_frame(browser)).right, right.right);
+      expect(tester.takeException(), isNull);
+      await _unmount(tester, app);
+    },
+    skip: _windows != null,
+  );
+
+  testWidgets('a new screen moves the default, and a stored width stays', (
+    tester,
+  ) async {
+    final app = _listApp(3);
+    final owner = app.panes[0];
+    app.focusPane(owner.id);
+    await _mount(tester, app, size: _wide);
+    final browser = await _openBrowser(tester, app, owner);
+    final portrait = tester.getRect(_frame(browser)).width;
+    await _browserFrame(app, 'a0', screen: _landscape);
+    await _settle(tester);
+    expect(tester.getRect(_frame(browser)).width, greaterThan(portrait + 1));
+
+    // Dragged once: a new screen no longer moves it.
+    app.paneListWidths.set('m', 'a0', .5);
+    await _browserFrame(app, 'a0', screen: _portrait);
+    await _settle(tester);
+    final stored = tester.getRect(_frame(browser)).width;
+    final right = _right(tester);
+    expect(stored, moreOrLessEquals(.5 * (right.width + kPaneGap) - kPaneGap));
+    await _browserFrame(app, 'a0', screen: _landscape);
+    await _settle(tester);
+    expect(tester.getRect(_frame(browser)).width, stored);
+    await _unmount(tester, app);
+  }, skip: _windows != null);
+
+  testWidgets('a stored width is drawn clamped and kept as stored', (
+    tester,
+  ) async {
+    final resizes = <String>[];
+    final app = _sizedListApp(3, resizes);
+    final owner = app.panes[0];
+    app.focusPane(owner.id);
+    app.paneListWidths.set('m', 'a0', .95);
+    await _mount(tester, app, size: const Size(2400, 1000));
+    final browser = await _openBrowser(tester, app, owner);
+    expect(owner.session!.cols, 40, reason: 'the agent at its minimum');
+    final minimum = tester.getRect(_frame(owner)).width;
+
+    tester.view.physicalSize = const Size(1600, 1000);
+    await _settle(tester);
+    expect(owner.session!.cols, 40);
+    expect(tester.getRect(_frame(owner)).width, moreOrLessEquals(minimum));
+    expect(tester.getRect(_frame(browser)).right, _right(tester).right);
+    expect(app.paneListWidths.of('m', 'a0'), .95);
+    await _unmount(tester, app);
+  }, skip: _windows != null);
+
+  testWidgets('a row switch with a Browser group sends no terminal_resize', (
+    tester,
+  ) async {
+    final resizes = <String>[];
+    final app = _sizedListApp(20, resizes);
+    final (first, next) = (app.panes[0], app.panes[7]);
+    app.focusPane(first.id);
+    await _mount(tester, app);
+    // The shown row's Browser and the next row's, each on its own screen.
+    await _openBrowser(tester, app, first);
+    await _openBrowser(tester, app, next, screen: _landscape);
+    await _settle(tester);
+
+    await _expectSwitchResizesNothing(
+      tester,
+      app,
+      resizes,
+      row: app.panes.indexOf(next),
+    );
+    await _expectSwitchResizesNothing(
+      tester,
+      app,
+      resizes,
+      row: app.panes.indexOf(first),
+    );
+    await _unmount(tester, app);
+  }, skip: _windows != null);
 
   testWidgets(
     'one row draws its pane full; zoom draws the zoomed pane full; both come back to List',

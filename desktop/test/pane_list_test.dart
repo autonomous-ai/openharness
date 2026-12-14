@@ -131,11 +131,21 @@ void main() {
     expect(paneListRowOf(panes, 99), isNull);
   });
 
-  test('a group is its viewers, then its pane', () {
-    expect(paneListGroup(panes, a1), [web, a1]);
+  test('a group is its pane, then its viewers, Browsers first', () {
+    expect(paneListGroup(panes, a1), [a1, web]);
     expect(paneListGroup(panes, a2), [a2]);
     // Where the viewer sits in the tab's order does not change what is drawn.
-    expect(paneListGroup([a1, a2, web], a1), [web, a1]);
+    expect(paneListGroup([a1, a2, web], a1), [a1, web]);
+    // Its Browsers, then its other viewers, each in the tab's order.
+    final files = _finder(20, 'a1');
+    final first = _browser(21, 'a1'), second = _browser(22, 'a1');
+    expect(paneListGroup([files, web, first, a1, a2, second], a1), [
+      a1,
+      first,
+      second,
+      files,
+      web,
+    ]);
   });
 
   test('a move removes and inserts, never swaps, and keeps groups whole', () {
@@ -163,19 +173,6 @@ void main() {
     // Before a row whose viewer is right in front of it: before the viewer.
     expect(paneListMoved([a2, web, a1, a3], a3, 1), [a2, a3, web, a1]);
   });
-
-  test(
-    'group tiles: the viewers share the left 70%, the pane the right 30%',
-    () {
-      expect(paneListGroupTiles(0), [const Rect.fromLTRB(0, 0, 1, 1)]);
-      expect(paneListGroupTiles(1), PaneArrangement.viewerBesideTerminal.tiles);
-      expect(paneListGroupTiles(2), [
-        const Rect.fromLTRB(0, 0, .35, 1),
-        const Rect.fromLTRB(.35, 0, .7, 1),
-        const Rect.fromLTRB(.7, 0, 1, 1),
-      ]);
-    },
-  );
 
   test('List shows from two rows', () {
     final alone = _listTab([web, a1]);
