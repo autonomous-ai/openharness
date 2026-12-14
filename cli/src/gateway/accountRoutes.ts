@@ -5,11 +5,12 @@
  * machine's rename and delete, and the Harness Store's ratings and reviews. They were the door's own (hookServer.ts) until the core audit of
  * 2026-11-12 (section 2) moved them, as they were: the core's door checks the caller and that a write carries the local
  * header (core/serviceRoutes.ts), and hands each on as it came; what each takes is checked here, what it forwards is
- * only what it took. A 2xx is the backend's answer as it gave it; a refusal is said by its status, with the backend's
+ * only what it took. A 2xx is the backend's answer as it gave it; a refusal is said in our own words, the account
+ * area's line for a code that tells the person what to do (lib/accountLine.ts) or else its status, with the backend's
  * code when it has a code's shape, never the backend's words: they are another program's text, and reached the window
- * as they came (#5366). Each answers byte for byte as it did in the door, its own words for a body that is not JSON
- * included (e2e/accountRoutes.e2e.ts), but one: a Store write without the local header to a path the Store refuses is
- * the door's 403 now, which was a 400 BAD_PATH (the door asks before the path).
+ * as they came (#5366). Every other answer is as the door gave it, its own words for a body that is not JSON included
+ * (e2e/accountRoutes.e2e.ts), but one: a Store write without the local header to a path the Store refuses is the door's
+ * 403 now, which was a 400 BAD_PATH (the door asks before the path).
  */
 import type { HttpAnswer, ServiceRequest } from '../core/api.js'
 import { appProductUsageReport } from '../lib/appProductUsageReport.js'
