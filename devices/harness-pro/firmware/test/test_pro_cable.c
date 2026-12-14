@@ -165,9 +165,9 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 {
     ev_t *e = add(EV_CLARIFY, id); put(e->a, request); put(e->b, message); e->n1 = ok;
 }
-void pro_app_wall(uint32_t epoch_s, int offset_min, bool h24)
+void pro_app_wall(uint32_t epoch_s, int offset_min)
 {
-    ev_t *e = add(EV_WALL, NULL); e->n1 = epoch_s; e->n2 = offset_min; e->n3 = h24;
+    ev_t *e = add(EV_WALL, NULL); e->n1 = epoch_s; e->n2 = offset_min;
 }
 
 // ---- the hello task on a script (hello_run), on the kernel's own delay (1 ms ticks): a wake comes on the tick `t`
@@ -2417,39 +2417,22 @@ static void needs_worst_case(void)
         const ht_need_t *r = &rec_needs[i];
         CHECK(strlen(r->id) == 15 && strlen(r->agent) == 47 && strlen(r->name) == 39 && strlen(r->engine) == 11);
         CHECK(strlen(r->text) == 239 && strlen(r->where) == 23 && utf8_ok(r->text) && r->ring && r->take);
-        CHECK(strlen(r->app) == 15 && r->age_s == 86400);
     }
 }
 
-// A row keeps the daemon's `ageS` and when it came, so the screen counts the age on from there (B3).
-static void needs_row_keeps_age_and_receipt(void)
+// An old daemon's row may carry `app` (the Inbox mode read it, #5339): the row lands as the same row without it, and an
+// `ageS` past 86400 still drops it whole.
+static void needs_row_ignores_app(void)
 {
     feed(NEEDS_WELCOME);
-    char *a = need_row(NEED_AGE, "0"), *b = need_row(NEED_AGE, "86400"), *c = need_row(NEED_AGE, "42");
-    now_us += 1234567;   // forward only: the clock never runs back
-    const uint32_t at_ms = (uint32_t)(now_us / 1000);
+    char *with = need_row(NEED_APP, "\"orca\""), *without = need_row(-1, NULL), *old = need_row(NEED_AGE, "86401");
+    char *old_app = NULL;
+    CHECK(asprintf(&old_app, "%.*s,\"app\":\"orca\"}", (int)strlen(old) - 1, old) > 0);
     reset();
-    feedf("{\"t\":\"needs\",\"total\":3,\"items\":[%s,%s,%s]}", a, b, c);
-    CHECK(nev == 1 && evs[0].n1 == 3);
-    CHECK(rec_needs[0].age_s == 0 && rec_needs[1].age_s == 86400 && rec_needs[2].age_s == 42);
-    for (int i = 0; i < 3; i++) CHECK(at_ms > 0 && rec_needs[i].got_ms == at_ms);
-    free(a); free(b); free(c);
-}
-
-// `app` is optional (D15): a row keeps it; without it, not a string or 16 B and more, the row is kept with "".
-static void needs_row_app_optional(void)
-{
-    feed(NEEDS_WELCOME);
-    char *app16 = quoted("p", 16), *app15 = quoted("p", 15);
-    char *with = need_row(NEED_APP, "\"github\""), *without = need_row(-1, NULL), *num = need_row(NEED_APP, "7");
-    char *longer = need_row(NEED_APP, app16), *limit = need_row(NEED_APP, app15);
-    reset();
-    feedf("{\"t\":\"needs\",\"total\":5,\"items\":[%s,%s,%s,%s,%s]}", with, without, num, longer, limit);
-    CHECK(nev == 1 && evs[0].n1 == 5);
-    CHECK(!strcmp(rec_needs[0].app, "github") && !strcmp(rec_needs[1].app, "") && !strcmp(rec_needs[2].app, ""));
-    CHECK(!strcmp(rec_needs[3].app, "") && strlen(rec_needs[4].app) == 15);
-    for (int i = 0; i < 5; i++) CHECK(!strcmp(rec_needs[i].id, "ok"));
-    free(app16); free(app15); free(with); free(without); free(num); free(longer); free(limit);
+    feedf("{\"t\":\"needs\",\"total\":3,\"items\":[%s,%s,%s]}", with, without, old_app);
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 2 && evs[0].n2 == 3);
+    CHECK(!strcmp(rec_needs[0].id, "ok") && !memcmp(&rec_needs[0], &rec_needs[1], sizeof rec_needs[0]));
+    free(with); free(without); free(old); free(old_app);
 }
 
 // The guard's refusal line (`W: frame refused by the guard: <clock|other> · <reason> · <n> B`) since log_clear:
@@ -2577,17 +2560,18 @@ static void settings_set_ignores_screen(void)
     panel_level = 0;
 }
 
-// `clock` {epochS, offsetMin, h24} reaches pro_app whole; a frame with any field out of its range or type is dropped whole.
+// `clock` {epochS, offsetMin, h24} reaches pro_app whole, less h24 (read by nothing); a frame with any field out of its range or
+// type is dropped whole.
 static void clock_frame_reaches_the_model(void)
 {
     welcome();
     reset();
     feed("{\"t\":\"clock\",\"epochS\":1796812920,\"offsetMin\":420,\"h24\":false}");
-    CHECK(nev == 1 && evs[0].kind == EV_WALL && evs[0].n1 == 1796812920 && evs[0].n2 == 420 && evs[0].n3 == 0);
+    CHECK(nev == 1 && evs[0].kind == EV_WALL && evs[0].n1 == 1796812920 && evs[0].n2 == 420);
     reset();   // the range's ends are in it
     feed("{\"t\":\"clock\",\"epochS\":0,\"offsetMin\":-720,\"h24\":true}");
     feed("{\"t\":\"clock\",\"epochS\":4294967295,\"offsetMin\":840,\"h24\":true}");
-    CHECK(nev == 2 && evs[0].n1 == 0 && evs[0].n2 == -720 && evs[0].n3 == 1);
+    CHECK(nev == 2 && evs[0].n1 == 0 && evs[0].n2 == -720);
     CHECK(evs[1].n1 == 4294967295L && evs[1].n2 == 840);
     static const char *const bad[] = {
         "\"epochS\":1796812920,\"offsetMin\":-721,\"h24\":true",
@@ -2926,8 +2910,7 @@ int main(void)
     welcome_needs_on();
     needs_rows();
     needs_worst_case();
-    needs_row_keeps_age_and_receipt();
-    needs_row_app_optional();
+    needs_row_ignores_app();
     guard_refusal_names_clock_and_tokens();
     parse_failure_names_the_type();
     hello_says_clock_not_recents();

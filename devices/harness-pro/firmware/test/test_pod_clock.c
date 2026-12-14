@@ -13,7 +13,7 @@ static pod_model_t M;
 
 static pod_local_t local_at(uint32_t epoch_s, int offset_min, uint32_t at_ms, uint32_t now_ms) {
     pod_model_reset(&M);
-    pod_model_wall(&M, epoch_s, offset_min, true, at_ms);
+    pod_model_wall(&M, epoch_s, offset_min, at_ms);
     pod_local_t l;
     memset(&l, 0xAA, sizeof l);
     CHECK(pod_clock_local(&M.wall, now_ms, &l));
@@ -58,7 +58,7 @@ static void wall_survives_ms_wrap(void) {
 // past the 49.7 days after which the device's ms since the frame no longer fit 32 bits.
 static void wall_runs_past_49_days(void) {
     pod_model_reset(&M);
-    pod_model_wall(&M, 1796812920u, 0, true, 5000);
+    pod_model_wall(&M, 1796812920u, 0, 5000);
     uint32_t now = 5000;
     for (int h = 0; h < 60 * 24; h++) {
         now += 3600000u;
@@ -81,7 +81,7 @@ static void wall_year_and_month_edges(void) {
 // The holiday look's window (#5141): 1 to 25 December by the device's local date, at the first and last second of its edges.
 static bool xmas_at(uint32_t epoch_s, int offset_min) {
     pod_model_reset(&M);
-    pod_model_wall(&M, epoch_s, offset_min, true, 7000);
+    pod_model_wall(&M, epoch_s, offset_min, 7000);
     return pod_xmas_on(&M.wall, 7000);
 }
 static void xmas_window(void) {
@@ -98,7 +98,7 @@ static void xmas_window(void) {
     pod_model_reset(&M);
     CHECK(!pod_xmas_on(&M.wall, 7000));
     // It runs on between `clock` frames: 30 Nov 23:59:59 becomes 1 Dec a second later.
-    pod_model_wall(&M, 1796083199u, 0, true, 7000);
+    pod_model_wall(&M, 1796083199u, 0, 7000);
     CHECK(!pod_xmas_on(&M.wall, 7999) && pod_xmas_on(&M.wall, 8000));
 }
 

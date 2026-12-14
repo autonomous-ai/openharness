@@ -125,7 +125,7 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 
 // ---- the wall clock (`clock` in the hello: cable.md section 2) ----
 // A `clock` frame, checked whole: epoch_s is UTC seconds, offset_min is -720..840 minutes east of UTC.
-void pro_app_wall(uint32_t epoch_s, int offset_min, bool h24);
+void pro_app_wall(uint32_t epoch_s, int offset_min);
 
 // ---- voice ----
 enum { PRO_VOICE_OK = 0, PRO_VOICE_ERROR = 1 };

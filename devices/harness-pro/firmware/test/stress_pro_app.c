@@ -285,8 +285,8 @@ static void tap_drawn(void)
     pro_app_touch(true, x, y); now += 40; pro_app_touch(false, x, y);
 }
 
-// A swipe in a few moves: up from the bottom zone (the Inbox mode's Talk, Pets' Home from a room), down from the top edge (back to
-// the Inbox, Notices), or sideways (pages and panes).
+// A swipe in a few moves: up from the bottom zone (Home from a room), down from the top edge (Notices), or sideways (pages and
+// panes).
 static void swipe(void)
 {
     static const int path[4][4] = {{360, 680, 360, 480}, {360, 20, 360, 200}, {560, 360, 200, 365}, {160, 360, 520, 355}};
@@ -353,7 +353,7 @@ int main(int argc, char **argv)
         case 10: send_needs_text(); break;
         case 11: answer_clarify(); break;
         case 12: tap_drawn(); break;
-        case 15: pro_app_wall(1796812920u + rnd() % 86400, (int)(rnd() % 1561) - 720, rnd() % 2); break;
+        case 15: pro_app_wall(1796812920u + rnd() % 86400, (int)(rnd() % 1561) - 720); break;
         case 17: answer_voice(); break;
         case 18: swipe(); break;
         case 19: pro_app_button_press(); break;

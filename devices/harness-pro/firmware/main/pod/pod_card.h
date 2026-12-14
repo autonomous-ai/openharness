@@ -75,6 +75,3 @@ void pod_card_clarify_unsent(pod_model_t *, pod_card_t *, const char *row, const
 void pod_card_clarify_result(pod_model_t *, pod_card_t *, const char *id, const char *request, bool ok,
                              const char *message, uint32_t now_ms, pod_card_res_t *);
 // reply_reached and clarify_result: res->face is the agent whose screen to show (the Pro: pod_nav_follow, no effect).
-
-// How long the sent check holds after a Reply (D18).
-#define POD_SENT_MS 900u

@@ -3253,7 +3253,7 @@ static void reply_error_over_a_gap_tick(void) {
 // on the true time and date. The render task's tick runs all along, as it does while the glass sleeps.
 static void wall_runs_on_while_asleep(void) {
     setup();
-    pro_app_wall(1796812920u, 0, true);   // Wed 9 Dec 2026, 10:42 UTC
+    pro_app_wall(1796812920u, 0);   // Wed 9 Dec 2026, 10:42 UTC
     pro_app_link(false, NULL);
     pro_app_sleep();
     for (int h = 0; h < 60 * 24; h++) {

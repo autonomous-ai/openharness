@@ -42,13 +42,11 @@ enum { PH_NAME_CY = 46, PH_NAME_CY_BAND = 66, PH_BAND_X = 235, PH_BAND_W = 250, 
 // The bottom of the Agent and Recap header (#4844) while the band shows: the glue's POD_BAR_H (72) moved down with the name, by
 // PH_NAME_CY_BAND - PH_NAME_CY (pod_glue's head_y, which asserts this sum). Taps above it open the app, so the recap starts below.
 enum { PH_HEAD_END_BAND = 92 };
-// A title centred on x 360 and on y cy (ph_sb_26, PH_ROOM_INK), control characters as spaces, cut with an ellipsis at max_w px: the room's
-// name, PH_TITLE_W wide.
-enum { PH_TITLE_W = 640 };
-void ph_title(ht_scene_t *, const char *, int cy, int max_w);
+// A title centred on x 360 and on y cy (ph_sb_26, PH_ROOM_INK), control characters as spaces, cut with an ellipsis at 640 px: the room's name.
+void ph_title(ht_scene_t *, const char *, int cy);
 // N, the Needs you rows that wait (ht_needs_waiting), when the band shows on this frame, else 0; `first` (may be NULL) the first such row,
-// -1 when none. It shows with needs on, the card down, no sent check up, and the top frame Home (none, TABS or TAB), AGENT or RECAP (#4933;
-// an AGENT frame may draw the recap until the nav flips it). Talk and Notices have none.
+// -1 when none. It shows with needs on, the card down, and the top frame Home (none, TABS or TAB), AGENT or RECAP (#4933; an AGENT frame
+// may draw the recap until the nav flips it). Talk and Notices have none.
 int ph_band_count(const pod_nav_t *, const pod_model_t *, int *first);
 // The band, when ph_band_count > 0: PH_LETTER_BADGE, its bottom corners rounded 22 px and its top ones square, `Needs you · N` in ph_sb_22 and
 // PH_LETTER_INK with a 16 x 10 down chevron 8 px after it (pod_tri), the two centred on x 360 and y 22. One POD_A_NEED_BAND hit over it,
@@ -221,7 +219,7 @@ pod_scene_t ph_work_scene(const pod_agent_t *);
 // The agent's pet in `scene`, 2x, its feet on `foot`, centred on cx (an engine with no pet: its 72 px logo or the ">_" outline). Returns the top of what is drawn.
 int ph_room_pet(ht_scene_t *, const pod_model_t *, const pod_agent_t *, pod_scene_t scene, int cx, int foot, uint32_t now_ms, uint32_t started_ms);
 // The room's frame: the scene ground (PH_AGENT_BG), no glow (a flat block bands and shows its edge), the agent's name centred on x 360 (ph_title:
-// ph_sb_26, cut with an ellipsis at PH_TITLE_W) on y PH_NAME_CY, PH_NAME_CY_BAND while the band shows (ph_band_count). No dots.
+// ph_sb_26, cut with an ellipsis at 640 px) on y PH_NAME_CY, PH_NAME_CY_BAND while the band shows (ph_band_count). No dots.
 void ph_room_chrome(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, const pod_agent_t *);
 // The room itself (the Agent screen): chrome, the pet (2x, feet on y = foot) and the state's bubble and line.
 void ph_room(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);

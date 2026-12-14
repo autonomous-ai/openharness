@@ -759,10 +759,10 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 
 // ---- the wall clock ---------------------------------------------------------------------------------
 
-void pro_app_wall(uint32_t epoch_s, int offset_min, bool h24)
+void pro_app_wall(uint32_t epoch_s, int offset_min)
 {
     pro_app_lock();
-    pod_model_wall(&s_pod.model, epoch_s, offset_min, h24, ms());
+    pod_model_wall(&s_pod.model, epoch_s, offset_min, ms());
     settle((pod_out_t){0});
     leave();
 }

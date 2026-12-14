@@ -250,7 +250,7 @@ void pro_app_context(const char *id, const char *machine, const char *project, c
 void pro_app_notif_replace(const pro_notif_row_t *rows, int n) { (void)rows; (void)n; }
 void pro_app_notif_seen(const char *id, const char *token) { (void)id; (void)token; }
 void pro_app_focus(const char *id) { (void)id; }
-void pro_app_wall(uint32_t epoch_s, int offset_min, bool h24) { (void)epoch_s; (void)offset_min; (void)h24; }
+void pro_app_wall(uint32_t epoch_s, int offset_min) { (void)epoch_s; (void)offset_min; }
 void pro_app_machines(const cable_machine_t *rows, int count, const char *selected)
 {
     (void)rows; (void)count; (void)selected;

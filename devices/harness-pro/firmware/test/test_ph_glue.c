@@ -7,7 +7,6 @@
 
 #include "app/pod_glue.h"
 #include "pod/home/ph.h"
-#include "pod/pod_card.h"   // POD_SENT_MS
 #include "pro_canvas.h"
 
 
@@ -4146,7 +4145,7 @@ static void xmas_by_the_wall(void) {
     render(2000);
     const uint32_t today = pod_view_next_ms(&U.nav, &U.model, 2000);
     CHECK(crisp_runs() == 0 && flakes() == 0);
-    pod_model_wall(&U.model, 1797163200u, 0, true, 2000);   // 13 Dec
+    pod_model_wall(&U.model, 1797163200u, 0, 2000);   // 13 Dec
     render(2000);
     CHECK(crisp_runs() == 1 && flakes() == POD_SNOW_FLAKES);
     // The snow steps every 3 beats: where no pet step is due before it, the room wakes for the snow's next step, not the next beat,
@@ -4172,16 +4171,16 @@ static void xmas_by_the_wall(void) {
     CHECK(top()->view == POD_V_TALK && crisp_runs() == 1 && flakes() == POD_SNOW_FLAKES);
     pod_nav_init(&U.nav);
     to_agent(0, 1);
-    pod_model_wall(&U.model, 1796083199u, 0, true, 2000);   // 30 Nov 23:59:59
+    pod_model_wall(&U.model, 1796083199u, 0, 2000);   // 30 Nov 23:59:59
     render(2000);
     CHECK(crisp_runs() == 0 && flakes() == 0 && pod_view_next_ms(&U.nav, &U.model, 2000) == today);
     render(3000);   // a second on, it is 1 December
     CHECK(crisp_runs() == 1);
-    pod_model_wall(&U.model, 1798243200u, 0, true, 3000);   // 26 Dec
+    pod_model_wall(&U.model, 1798243200u, 0, 3000);   // 26 Dec
     render(3000);
     CHECK(crisp_runs() == 0 && flakes() == 0);
     // The cards draw the hat but no snow: Home's Working card (a1, Claude, works).
-    pod_model_wall(&U.model, 1797163200u, 0, true, 3000);
+    pod_model_wall(&U.model, 1797163200u, 0, 3000);
     pod_nav_init(&U.nav);
     act(POD_A_SCROLL, POD_HOME_WORKING);
     render(3000);
@@ -4221,7 +4220,7 @@ static void thought_clears_the_hat(const char *id, int idx, bool alt) {
     to_agent(0, idx);
     render(2000);
     CHECK(thought_h() == 132);   // out of season: two rows, as today
-    pod_model_wall(&U.model, 1797163200u, 0, true, 2000);   // 13 Dec
+    pod_model_wall(&U.model, 1797163200u, 0, 2000);   // 13 Dec
     for (uint32_t t = 2000; t < 6000; t += 100) {
         render(t);
         CHECK(thought_h() == 88);
@@ -4259,7 +4258,7 @@ static void xmas_not_muse(void) {
         pod_model_swarms(&U.model, it, tabs, cnt, 1, "s1", NULL, 0);
         U.model.linked = true;
         to_agent(0, 0);
-        pod_model_wall(&U.model, x ? 1797163200u : 1798761600u, 0, true, 2000);   // 13 Dec 2026, or 1 Jan 2027
+        pod_model_wall(&U.model, x ? 1797163200u : 1798761600u, 0, 2000);   // 13 Dec 2026, or 1 Jan 2027
         for (int k = 0; k < 40; k++) {
             const uint32_t t = 2000 + (uint32_t)k * 97;
             if (k == 20) act(POD_A_TALK, 0);   // Muse's Talk

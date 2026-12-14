@@ -884,14 +884,13 @@ static void handle_needs(const cJSON *p)
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *it = NULL;
     if (!supports(CABLE_FEATURE_NEEDS) || !cJSON_IsArray(items)) return;
     static ht_need_t rows[HT_NEEDS_MAX];   // static: too much for the cable_link task's 1 KB frame
-    const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
     int n = 0;
     cJSON_ArrayForEach(it, items) {
         if (n >= HT_NEEDS_MAX) break;
         ht_need_t *row = &rows[n];
         memset(row, 0, sizeof *row);
-        // Nothing shows the machine, but a row whose `ageS` is not 0..86400 or whose `machine` does not fit is malformed
-        // and dropped whole, as the round's.
+        // Nothing shows the age or the machine, but a row whose `ageS` is not 0..86400 or whose `machine` does not fit
+        // is malformed and dropped whole, as the round's.
         const cJSON *age = cJSON_GetObjectItemCaseSensitive(it, "ageS");
         const char *kind = str_of(it, "kind");
         if (!need_text(it, "id", row->id, sizeof row->id, true) ||
@@ -913,11 +912,6 @@ static void handle_needs(const cJSON *p)
         }
         row->ring = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "ring"));
         row->take = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "take"));
-        row->age_s = (uint32_t)age->valuedouble;
-        row->got_ms = now_ms;
-        // `app` is optional (an old daemon sends none); one that does not fit is "", never cut: a cut id names another app.
-        const char *app = str_of(it, "app");
-        if (app && strlen(app) < sizeof row->app) strcpy(row->app, app);
         n++;
     }
     // As the round's: a whole number 0..999; absent, negative, NaN or not a number is 0.
@@ -1027,8 +1021,9 @@ static void handle_context(const cJSON *p)
 // ── the wall clock (cable.md section 2: `clock`) ─────────────────────────────────────────────────
 
 // `clock` {epochS, offsetMin, h24}: the computer's wall clock, taken whole or not at all. Pets' holiday look reads it
-// (pod_xmas_on): a wrong date would be shown as true, so none keeps the last one (or no holiday look before the first). A
-// drop names the first field that failed.
+// (pod_xmas_on): a wrong date would be shown as true, so none keeps the last one (or no holiday look before the first). h24
+// is checked though the Pro shows no time, as on the round: a frame wrong anywhere is not believed. A drop names the first
+// field that failed.
 static void handle_clock(const cJSON *p)
 {
     double epoch = 0, offset = 0;
@@ -1038,7 +1033,7 @@ static void handle_clock(const cJSON *p)
                       : !cJSON_IsBool(h24)                                 ? "h24"
                                                                            : NULL;
     if (bad) { ESP_LOGI(TAG, "clock dropped: %s", bad); return; }
-    pro_app_wall((uint32_t)epoch, (int)offset, cJSON_IsTrue(h24));
+    pro_app_wall((uint32_t)epoch, (int)offset);
 }
 
 // ── voice replies ───────────────────────────────────────────────────────────────────────────────────
