@@ -408,6 +408,44 @@ void main() {
     });
   });
 
+  test('a machine that goes and comes back keeps its cap', () {
+    _run((async, daemons, menu, _) {
+      menu.start();
+      async.flushMicrotasks();
+      _at(async, _m(0, 10));
+      menu.forgetMachine('m1');
+      _at(async, _m(0, 20));
+      menu.machineConnected('m1');
+      async.flushMicrotasks();
+      expect(daemons.reads('m1'), 1, reason: 'read 20 seconds ago');
+      _at(async, _m(1));
+      expect(daemons.readAt['m1'], [_m(0), _m(1)]);
+    });
+  });
+
+  test('a machine that comes back while its read is on its way waits for '
+      'it', () {
+    _run((async, daemons, menu, _) {
+      menu.start();
+      _at(async, _m(2));
+      daemons.held['m1'] = Completer();
+      menu.turnEnded('m1');
+      async.flushMicrotasks();
+      expect(daemons.reads('m1'), 2);
+      _at(async, _m(2, 10));
+      menu.forgetMachine('m1');
+      _at(async, _m(3, 30));
+      menu.machineConnected('m1');
+      async.flushMicrotasks();
+      expect(daemons.reads('m1'), 2, reason: 'its read is still on its way');
+      _at(async, _m(4));
+      daemons.held.remove('m1')!.complete(_answered('m1'));
+      async.flushMicrotasks();
+      expect(daemons.readAt['m1'], [_m(0), _m(2), _m(4)]);
+      expect(_row(menu, 'm1'), isNotNull);
+    });
+  });
+
   test('a machine no longer listed is not read when its trailing read comes '
       'due', () {
     _run((async, daemons, menu, _) {
