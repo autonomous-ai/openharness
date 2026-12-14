@@ -116,6 +116,36 @@ void main() {
     });
   });
 
+  test(
+    'the way back from a pocket sends nothing: the batch goes when it is due',
+    () {
+      fakeAsync((async) {
+        final rig = rigged(async);
+        lifecycleTo(AppLifecycleState.paused);
+        async.flushMicrotasks();
+        final (reads, reports) = asked(rig);
+        // Counted a minute into the pocket: its batch is due at 16 minutes.
+        async.elapse(const Duration(minutes: 1));
+        rig.app.productMeasurement.screenOpened(
+          PhoneScreen.find,
+          ScreenOpening.swipe,
+        );
+
+        // Back at 5 minutes, through `hidden` and `inactive` as Flutter reports it.
+        async.elapse(const Duration(minutes: 4));
+        lifecycleTo(AppLifecycleState.resumed);
+        async.flushMicrotasks();
+        expect(asked(rig), (reads, reports), reason: 'nothing on the way back');
+
+        async.elapse(const Duration(minutes: 10, seconds: 59));
+        expect(asked(rig), (reads, reports));
+        async.elapse(const Duration(seconds: 1));
+        expect(asked(rig), (reads + 1, reports + 1));
+        rig.app.dispose();
+      });
+    },
+  );
+
   test('signed out, the pocket sends the setup counts, and nothing of product usage runs there', () {
     fakeAsync((async) {
       final setup = <Map<String, dynamic>>[];
