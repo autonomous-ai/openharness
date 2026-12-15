@@ -309,6 +309,16 @@ describe('the e2e files kept off Linux', () => {
       .toEqual(['e2e-macos: e2e/a.e2e.ts -t'])
   })
 
+  it('a step whose if: may skip it while the job runs on does not count', () => {
+    const step = (condition: string, run: string) => ['      - if: ' + condition, '        run: ' + run]
+    const workflow = (condition: string) => ['jobs:', '  e2e-macos:', '    steps:',
+      ...step(condition, 'npx vitest run --config vitest.e2e.macos.config.ts')].join('\n')
+    for (const condition of ['${{ !cancelled() }}', 'always()', 'success()']) expect(workflowMisses(workflow(condition), {}), condition).toEqual([])
+    for (const condition of ['false', '${{ false }}', "${{ github.event_name == 'schedule' }}", 'failure()']) {
+      expect(workflowMisses(workflow(condition), {}), condition).toEqual(['e2e-macos: --config vitest.e2e.macos.config.ts'])
+    }
+  })
+
   describe('in this tree', () => {
     const files = new Map(readdirSync(join(CLI, 'e2e')).filter((name) => name.endsWith('.e2e.ts')).sort()
       .map((name) => [`e2e/${name}`, readFileSync(join(CLI, 'e2e', name), 'utf8')]))
