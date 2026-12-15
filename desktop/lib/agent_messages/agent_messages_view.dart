@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -451,12 +452,12 @@ const _months = [
 
 /// `14:02` today, `Oct 9 14:02` before.
 String agentMessageTime(DateTime at, {DateTime? now}) {
-  final today = now ?? DateTime.now();
+  final today = now ?? clock.now();
   String two(int n) => n.toString().padLeft(2, '0');
-  final clock = '${two(at.hour)}:${two(at.minute)}';
+  final time = '${two(at.hour)}:${two(at.minute)}';
   return at.year == today.year && at.month == today.month && at.day == today.day
-      ? clock
-      : '${_months[at.month - 1]} ${at.day} $clock';
+      ? time
+      : '${_months[at.month - 1]} ${at.day} $time';
 }
 
 /// The row's state: one word when every recipient is in it, else each
