@@ -246,6 +246,19 @@ describe('the e2e files kept off Linux', () => {
     expect(offLinuxPlatforms(gate, harness("export const appBinary = process.platform === 'win32' ? null : dialHost('app', onPath('app'))"))).toEqual(new Set())
   })
 
+  it('a function called at once is read only as what it returns, with its own names its own', () => {
+    // An async function's value is a promise and a generator's an iterator: truthy on every platform.
+    for (const callee of ['async () =>', 'async function ()', 'function* ()']) {
+      expect(offLinuxPlatforms(`const ON = (${callee} {\n  if (process.platform !== 'darwin') return null\n  return 1\n})()\ndescribe.skipIf(!ON)('x', () => {})`), callee)
+        .toEqual(new Set())
+    }
+    // A parameter or a destructured constant is not the file's constant of the same name.
+    for (const callee of ['(MAC) => { return MAC }', "() => {\n  const { MAC } = process.env\n  return MAC\n}"]) {
+      expect(offLinuxPlatforms(`const MAC = process.platform === 'darwin'\nconst ON = (${callee})()\ndescribe.skipIf(!ON)('x', () => {})`), callee)
+        .toEqual(new Set())
+    }
+  })
+
   it('reads a gate with another condition and a chained each', () => {
     expect(offLinuxPlatforms("it.skipIf(process.platform !== 'darwin' || !existsSync(X)).each([1])('x', () => {})")).toEqual(new Set(['darwin']))
   })
