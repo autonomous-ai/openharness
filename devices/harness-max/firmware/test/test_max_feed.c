@@ -1108,6 +1108,34 @@ static void test_card_row_gone_closes(void)
     CHECK(sc.kind == MAX_SCREEN_AGENT && sc.cell[0] == agent("a2"));
 }
 
+// #5508: a needs row and a whole text keep the daemon's cut "…", as the Pro's card does (#5498), not the recap line's
+// " +"; and a whole text at its 959 B of three-byte letters keeps every letter whole.
+static size_t ends_with(const char *s, const char *tail)
+{
+    const size_t n = strlen(s), m = strlen(tail);
+    return n >= m && !strcmp(s + n - m, tail);
+}
+static void test_card_keeps_the_cut_ellipsis(void)
+{
+    needs_fresh();
+    ht_need_t row = C1;
+    // "Chọn cách nào · Gợi ý: giữ…", the daemon's line cut at a whole letter
+    snprintf(row.text, sizeof row.text, "%s", "Ch\xe1\xbb\x8dn c\xc3\xa1" "ch n\xc3\xa0o \xc2\xb7 G\xe1\xbb\xa3i \xc3\xbd: gi\xe1\xbb\xaf\xe2\x80\xa6");
+    feed(1, &row, 1000);
+    CHECK(ends_with(s_model.needs.row[0].text, "gi\xe1\xbb\xaf\xe2\x80\xa6") && !strstr(s_model.needs.row[0].text, " +"));
+    CHECK(tick(3000) && asks(3000) >= 1);
+    static char whole[HT_NEEDS_TEXT_BYTES];
+    memcpy(whole, "\xc3\xa1", 2);   // "á", then "ữ" to the cap: 2 + 318 x 3 + the "…" = 959 B
+    size_t len = 2;
+    for (int i = 0; i < 318; i++, len += 3) memcpy(whole + len, "\xe1\xbb\xaf", 3);
+    memcpy(whole + len, "\xe2\x80\xa6", 3);
+    whole[len + 3] = 0;
+    CHECK(strlen(whole) == 959);
+    max_feed_needs_text(&s_feed, "c1", whole);
+    const char *held = held_text("c1");
+    CHECK(held && !strcmp(held, whole));   // every letter whole, and its "…"
+}
+
 // needs_off, welcome_without_needs: the card, the rows and the texts go, and a late frame brings none back.
 static void test_card_needs_off(void)
 {
@@ -3054,6 +3082,7 @@ int main(void)
     test_recap_drag();
     test_recap_scroll_resets();
     test_card_letter_geometry();
+    test_card_keeps_the_cut_ellipsis();
     test_card_take_and_guards();
     test_card_ring_returns_true();
     test_card_row_gone_closes();

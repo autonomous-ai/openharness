@@ -167,7 +167,17 @@ static const char *needs(const char *name)
         max_feed_screen(&f, &screen);
         return screen.kind == MAX_SCREEN_OVERVIEW && screen.toast ? NULL : "no toast over the Overview";
     }
-    if (!strcmp(name, "card-reply-alone")) max_feed_needs(&f, &rate, 1, 1, T_TAKE);
+    // A Vietnamese question the daemon cut at a whole letter, its "…" kept on the card (#5508).
+    const ht_need_t viet = need("n4", "fix-login", "claude", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, "",
+                                "\xc4\x90" "ang ch\xe1\xbb\x9d \xc2\xb7 Gi\xe1\xbb\xaf b\xe1\xba\xa3n d\xe1\xbb\xb1 ph\xc3\xb2ng "
+                                "cookie Safari 15 hay xo\xc3\xa1 n\xc3\xb3? iPad c\xc5\xa9 v\xe1\xba\xabn g\xe1\xbb\xadi "
+                                "n\xc3\xb3: kho\xe1\xba\xa3ng 2% l\xc6\xb0\xe1\xbb\xa3t \xc4\x91\xc4\x83ng nh\xe1\xba\xadp "
+                                "tu\xe1\xba\xa7n tr\xc6\xb0\xe1\xbb\x9b" "c \xc2\xb7 G\xe1\xbb\xa3i \xc3\xbd: gi\xe1\xbb\xaf "
+                                "l\xe1\xba\xa1i v\xc3\xa0 b\xc3\xa1o l\xe1\xba\xa1i sau khi \xc4\x91o "
+                                "\xc4\x91\xc6\xb0\xe1\xbb\xa3" "c th\xc3\xaam m\xe1\xbb\x99t tu\xe1\xba\xa7n "
+                                "n\xe1\xbb\xaf\xe2\x80\xa6");
+    if (!strcmp(name, "card-viet")) max_feed_needs(&f, &viet, 1, 1, T_TAKE);
+    else if (!strcmp(name, "card-reply-alone")) max_feed_needs(&f, &rate, 1, 1, T_TAKE);
     else if (!strcmp(name, "card-answer-in")) max_feed_needs(&f, &perm, 1, 1, T_TAKE);
     else if (!strcmp(name, "card-kn")) max_feed_needs(&f, (ht_need_t[]){fix, rate, perm}, 3, 3, T_TAKE);
     else max_feed_needs(&f, &fix, 1, 1, T_TAKE);
@@ -265,7 +275,7 @@ int main(int argc, char **argv)
         {"recap", "flaky-e2e"}, {"recap-scrolled", "flaky-e2e"},
         {"talk-listening", "auth-refactor"}, {"talk-sending", "auth-refactor"},
         {"card", NULL}, {"card-reply-alone", NULL}, {"card-answer-in", NULL}, {"card-kn", NULL},
-        {"card-sending", NULL}, {"card-again", NULL}, {"card-not-sent", NULL}, {"card-reply-talk", NULL},
+        {"card-sending", NULL}, {"card-again", NULL}, {"card-not-sent", NULL}, {"card-reply-talk", NULL}, {"card-viet", NULL},
         {"toast", NULL}, {"bell-2", NULL}, {"bell-12", NULL},
         {"overview-1", NULL}, {"overview-3", NULL}, {"overview-7", NULL}, {"overview-ghostty", NULL},
         {"overview-99", NULL}, {"overview-long-name", NULL},
