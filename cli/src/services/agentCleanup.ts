@@ -19,8 +19,6 @@
  * - **Never the person's.** Neither touches a harness the person typed or pasted into from a window or the phone: it is
  *   theirs from then on, and kept so in `<data>/agent-cleanup.json` across restarts. A harness the person started is
  *   never one this may close: the core refuses (`CoreApi.agents.closeStarted`).
- * - **Never what Hachi started.** However the Hachi harness closes, what it started is handed to the person instead of
- *   closed, and is never closed for sitting idle after (services/hachiHandOver.ts).
  *
  * A close keeps the conversation, as `harness close` does: the person can resume it, and `harness show` still reads its
  * answer. One that had not started a conversation has none to keep, and its line says so. One line in the log for each
@@ -35,8 +33,6 @@ import type { AgentCloseResult } from '../lib/closeAgentService.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { atomicWriteFile, jsonObject, readState } from '../lib/secureState.js'
-import { createMessagesRpc } from '../messages/rpc.js'
-import { createHachiHandOver } from './hachiHandOver.js'
 import { removeSwarmLeftovers } from './swarmLeftovers.js'
 
 /** How long a harness another agent started may sit idle after its last answer before it is closed. */
@@ -74,9 +70,6 @@ export interface AgentCleanupDeps {
   wait?: (ms: number) => Promise<void>
   /** How long a delete's erase waits for the ledger's lock (`FORGET_LOCK_WAIT_MS`). */
   forgetLockWaitMs?: number
-  /** Asks another of the owner's machines' messages service (messages/service.ts), as `harness tell` does: a hand-over
-   *  of what Hachi started there. By default over this daemon's own socket. */
-  tell?: (machineId: string, payload: Record<string, unknown>) => Promise<unknown>
 }
 
 
@@ -117,15 +110,6 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   const seen = new Map<string, number>()
   /** The starters whose harnesses are being closed: two stops of one harness tell this twice. */
   const cascading = new Set<string>()
-  const rpc = deps.tell ? null : createMessagesRpc()
-  const ledger = new Ledger(ledgerPath(core.dataDir))
-  const hachi = createHachiHandOver({
-    ledger,
-    self: () => core.daemon.machineId(),
-    tell: deps.tell ?? ((machineId, payload) => rpc!({ port: core.daemon.port, dataDir: core.dataDir, machineId }, payload)),
-    now, log,
-    count: (metric) => core.count?.(metric),
-  })
   let looking = false
   let stopped = false
 
@@ -166,10 +150,7 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       const live = core.agents.live()
       // Its starter is back (resumed while this notice was held, or between tries): its harnesses are its again.
       if (live.some((s) => s.agentId === parentId)) return
-      // The Hachi harness: what it started is the person's now, never closed with it.
-      await hachi.over(parentId)
-      const orphans = live.filter((s) => s.parentAgentId === parentId && s.startedBy === 'agent' && !joined.has(s.agentId)
-        && !hachi.handed(s.agentId))
+      const orphans = live.filter((s) => s.parentAgentId === parentId && s.startedBy === 'agent' && !joined.has(s.agentId))
       const left: Array<[RegisteredSession, AgentCloseResult]> = []
       // One at a time: each close saves a screen and stops a process, and a starter may have several.
       for (const s of orphans) {
@@ -199,13 +180,9 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       const runs = new Set(live.map(incarnation))
       for (const run of seen.keys()) if (!runs.has(run)) seen.delete(run)
       for (const s of live) if (!seen.has(incarnation(s))) seen.set(incarnation(s), now())
-      // A Hachi harness gone without a stop hands what it started to the person, as a stopped one does.
-      const handing = hachi.look(live)
-      if (handing) await handing
       for (const s of live) {
         if (stopped) return
-        if (s.startedBy !== 'agent' || joined.has(s.agentId) || (askAgainAt.get(s.agentId) ?? 0) > now()
-          || hachi.handed(s.agentId)) continue
+        if (s.startedBy !== 'agent' || joined.has(s.agentId) || (askAgainAt.get(s.agentId) ?? 0) > now()) continue
         // Not before this run of it has been here that long; then by when its conversation last moved, its last answer
         // or later. Not known (an engine that keeps no dated transcript), it is left alone.
         const since = seen.get(incarnation(s))!
