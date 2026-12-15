@@ -1,24 +1,65 @@
+import { shownText } from './cleanText.js'
 import { codeOrLength, errorKind } from './log.js'
 
-/** One area's fixed lines, by kind: the one place its words are written. A line may name `{status}` once. */
+/** One area's fixed lines, by kind: the one place its words are written. A line may name any slot of `Fill`, any
+ *  number of times. */
 export type KnownLines<K extends string> = Readonly<Record<K, string>>
 
-/** [lines][kind], its `{status}` filled with [status] when that is an integer, else with `?`: a number is all a line
- *  takes in, so no caller can put another program's words into it (#5366). */
-export function lineOf<K extends string>(lines: KnownLines<K>, kind: K, status?: number): string {
-  return lines[kind].replace('{status}', Number.isInteger(status) ? String(status) : '?')
+declare const SHOWN: unique symbol
+/** Text a line may show: made only by `shownPart`, so a slot never takes a string no one cleaned and capped (#5378). */
+export type Shown = string & { readonly [SHOWN]: true }
+
+/** The most a `{name}` shows: `NAME_MAX` (messages/model.ts), the most a harness's name is wherever it is read, so a
+ *  real name is never cut and a longer one is someone's text. */
+export const SHOWN_NAME_MAX = 200
+/** The most a `{path}`, `{folder}` or `{names}` shows: macOS's PATH_MAX, so a longer one is cut where its start still
+ *  names it. */
+export const SHOWN_LONG_MAX = 1024
+
+/** [value] as a line may show it: a string without what could redraw a terminal or pass one name for another
+ *  (`shownText`), and past [max] characters its first `max - 1` and `…`. Counted by code point, so a cut never leaves
+ *  half an emoji. Anything but a string is empty. The one maker of `Shown` (#5378). */
+export function shownPart(value: unknown, max: number = SHOWN_NAME_MAX): Shown {
+  const text = typeof value === 'string' ? shownText(value) : ''
+  const chars = [...text]
+  return (chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text) as Shown
+}
+
+/** What a line is filled with: numbers, and text only as `Shown`, so no caller can put another program's words or an
+ *  uncleaned name into it (#5366, #5378). */
+export type Fill = {
+  status?: number
+  count?: number
+  wait?: number
+  name?: Shown
+  names?: Shown
+  path?: Shown
+  folder?: Shown
+}
+
+const SLOT = /\{(status|count|wait|name|names|path|folder)\}/g
+
+/** [lines][kind], each slot filled from its own field of [fill]: a number when it is an integer, a `Shown` when it is
+ *  a string, else `?`. One pass, so a part's own text is never read as a slot (#5366, #5378). */
+export function lineOf<K extends string>(lines: KnownLines<K>, kind: K, fill: Fill = {}): string {
+  return lines[kind].replace(SLOT, (_, slot: keyof Fill) => {
+    const value = fill[slot]
+    if (slot === 'status' || slot === 'count' || slot === 'wait') return Number.isInteger(value) ? String(value) : '?'
+    return typeof value === 'string' ? value : '?'
+  })
 }
 
 /**
- * A line this daemon's own code wrote: an area's words, a status number at most, never text another program sent.
+ * A line this daemon's own code wrote: an area's words, filled with numbers and `Shown` parts at most, never text
+ * another program sent.
  * Outside text (a backend's, a relay's, a provider's or an engine's message) is data, not a message: it reached the
  * dial, the Pro, the Desktop and the CLI as it came (#5352, #5366). So the only error whose words a catch-all shows is
  * this one. The core never imports it (src/architecture.coreFiles.txt does not list it); an area's subclass sets its
  * own name.
  */
 export class KnownLine<K extends string = string> extends Error {
-  constructor(lines: KnownLines<K>, readonly kind: K, status?: number) {
-    super(lineOf(lines, kind, status))
+  constructor(lines: KnownLines<K>, readonly kind: K, fill: Fill = {}) {
+    super(lineOf(lines, kind, fill))
     // The table's line is the message for good: an assignment, an Object.assign or a subclass's `message` field after
     // super would put other words under a known line, past the known-line check, which reads only the table (#5378).
     Object.defineProperty(this, 'message', { value: this.message, writable: false, configurable: false, enumerable: false })

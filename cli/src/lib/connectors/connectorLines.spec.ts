@@ -18,7 +18,7 @@ describe('the connections lines (#5378)', () => {
   it('names {status} only where a status is given: the backend\'s answer and a server\'s (#5378)', () => {
     const kinds = Object.keys(CONNECTOR_LINES) as ConnectorLineKind[]
     expect(kinds.filter((kind) => CONNECTOR_LINES[kind].includes('{status}')).sort()).toEqual(['answered', 'server_answered'])
-    expect(lineOf(CONNECTOR_LINES, 'server_answered', 418)).toBe('The server answered 418. Check the address.')
+    expect(lineOf(CONNECTOR_LINES, 'server_answered', { status: 418 })).toBe('The server answered 418. Check the address.')
   })
 
   it('says a grant that is gone, an unknown encoding and a held engine in fixed words (#5378)', () => {
