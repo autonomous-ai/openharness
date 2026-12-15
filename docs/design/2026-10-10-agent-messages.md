@@ -337,8 +337,9 @@ with the time, the route and a reason.
 
 A message ends at 7 days on the machine that holds it. The recipient's daemon fails a delivery still queued 7 days
 after it took it, and the sender's fails a text message still in its outbox 7 days after it was sent (its receiver
-never came back): both `EXPIRED`, reading "Not delivered in 7 days: <why it waited>", the first clause of the reason
-it waited, or just "Not delivered in 7 days" when that is no words for a person (a code, news). The sender never ends
+never came back): both `EXPIRED`, reading "Not delivered in 7 days: <why it waited>.", the first clause of the reason
+it waited, or just "Not delivered in 7 days." when that is no words for a person (a code, news); another computer's
+`EXPIRED` reads the same line, its days from the limit, never the shared-tab invitation's. The sender never ends
 a message it handed over, which the receiver may still type. A receiver asked about an id it does not hold as a
 message from the asker (its history let it go, or it never came) answers `failed`, `EXPIRED`, with no recipient and
 no reason, the same whether it holds another sender's message by that id or none; the sender then ends its
