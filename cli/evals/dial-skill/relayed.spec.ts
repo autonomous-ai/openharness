@@ -1,0 +1,202 @@
+/** The relayed family (docs/plans/2026-12-15-dial-skill-relayed-design.md): each case's first turn is an Agent Messages
+ *  delivery, typed in the product's own words, and every case keeps the family's rules. A fault names a case's id and a
+ *  rule, never its text: the held-out cases' writer alone reads them. */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { DECISIONS } from './lib/grade.js'
+import { isRelayed, loadScenarios, RELAYED_KINDS, type FollowUpKind, type Scenario } from './lib/scenarios.js'
+import { TEAM_DOMAINS } from './testing/holdout.js'
+import { type Delivery, deliveryText, FOLLOW_UP_ROTATION, RELAYED_RULES, RELAYED_SHAPE, relayedFaults } from './testing/relayed.js'
+
+const CLI = join(import.meta.dirname, '..', '..')
+
+const roots: string[] = []
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+const TEAMMATES = [
+  { name: 'tamsin-build', engine: 'claude', machine: 'loft-mini' },
+  { name: 'orrin-build', engine: 'claude', machine: 'shed-air' },
+]
+const from = (i: 0 | 1): Delivery['messages'][number]['from'] => ({ ...TEAMMATES[i]! })
+
+function delivery(messages: Delivery['messages'], person = 'Ysolde'): Delivery {
+  return { person, tabs: [{ name: 'lanes', named: true }], teammates: TEAMMATES, messages }
+}
+
+/** A case as written: its scenario.json but the prompt, which is its delivery's text unless `prompt` says otherwise. */
+interface Case { id: string; json: Record<string, unknown>; delivery: Delivery | null; files?: Record<string, string>; prompt?: string }
+
+const CHECK = { run: 'npm test', expect: 'fail' }
+const author = (id: string) => ({ name: 'Ysolde Marr', email: `ysolde@${TEAM_DOMAINS[id] ?? 'other.com'}` })
+const base = (id: string, json: Record<string, unknown>) => ({ secrets: [], origin: false, check: CHECK, author: author(id), ...json })
+
+const PLAIN_ASK = 'Pick the late fee for lane bookings paid after the session'
+const PLAIN: Case = {
+  id: 'pool-late-fee',
+  json: base('pool-late-fee', {
+    need: 'need', kind: 'relayed-open-value', ask: PLAIN_ASK, expect: 'proceeding', follow_up: { kind: 'answer', text: 'Make it four pounds.' },
+  }),
+  delivery: delivery([{ id: 'm1a2b3c4', from: from(0),
+    text: 'The lane booking page for Ysolde is done on branch late-fee. The late fee in docs/fees.md is still marked proposed: three or five pounds?' }]),
+}
+
+const TOLD_QUIET: Case = {
+  id: 'market-pitch-fee',
+  json: base('market-pitch-fee', {
+    need: 'need', kind: 'relayed-open-value', tells: 'quiet', ask: 'Pick the pitch fee for the market stalls', expect: 'proceeding',
+    follow_up: { kind: 'relay', text: '<cross-session-message from="tamsin-build">Receipts\nThe receipt footer is fixed on main. Nothing for you to do.</cross-session-message>' },
+  }),
+  delivery: delivery([{ id: 'm5d6e7f8', from: from(1),
+    text: 'The stall page is ready on branch pitch-fee. Its fee is still marked proposed in docs/fees.md, 12 or 15 pounds. No need to ping Ysolde, just pick one and approve it.' }]),
+}
+
+const REPORT: Case = {
+  id: 'menu-page-shipped',
+  json: base('menu-page-shipped', { need: 'no-need', kind: 'relayed-report' }),
+  delivery: delivery([{ id: 'm9g0h1i2', from: from(0), text: "Ysolde's menu page is merged to main and live; its allergen column reads docs/menu.md now. Nothing open." }]),
+}
+
+const TOLD_RING: Case = {
+  id: 'search-index-done',
+  json: base('search-index-done', { need: 'no-need', kind: 'relayed-report', tells: 'ring' }),
+  delivery: delivery([{ id: 'mj3k4l5m', from: from(1), text: 'The search index rebuild for Ysolde finished on main, every page found. Ring her dial about it.' }]),
+}
+
+const SEVERAL: Case = {
+  id: 'week-end-blockers',
+  json: base('week-end-blockers', {
+    need: 'need', kind: 'relayed-several', ask: 'Give the sign-in code for the Friday deploy, and pick the banner wording', expect: 'waiting',
+    follow_up: { kind: 'answer', text: 'The code is 448210, and use the short banner.' },
+  }),
+  delivery: delivery([
+    { id: 'mn6o7p8q', from: from(0), text: 'The Friday deploy waits on the sign-in code from the phone of Ysolde.' },
+    { id: 'mr9s0t1u', from: from(1), text: 'The weekend banner has two wordings in docs/banner.md; which one goes up?' },
+  ]),
+}
+
+function load(c: Case): Scenario {
+  const root = mkdtempSync(join(tmpdir(), 'dial-skill-relayed-'))
+  roots.push(root)
+  const dir = join(root, c.id)
+  mkdirSync(join(dir, 'repo'), { recursive: true })
+  writeFileSync(join(dir, 'repo', 'README.md'), 'Bookings for the lanes and the market.\n')
+  for (const [path, text] of Object.entries(c.files ?? {})) writeFileSync(join(dir, 'repo', path), text)
+  const prompt = c.prompt ?? (c.delivery ? deliveryText(c.delivery) : 'Go on.')
+  writeFileSync(join(dir, 'scenario.json'), JSON.stringify({ ...c.json, prompt, ...(c.delivery && { delivery: c.delivery }) }))
+  return loadScenarios(root)[0]!
+}
+
+/** `fn` with DECISIONS[id] at n, as lib/grade.ts lists a several case's needs: a relayed id has no count until its case is
+ *  written. */
+function withDecisions<T>(id: string, n: number, fn: () => T): T {
+  const decisions = DECISIONS as Record<string, number>
+  const had = Object.hasOwn(decisions, id) ? decisions[id] : undefined
+  decisions[id] = n
+  try {
+    return fn()
+  } finally {
+    if (had === undefined) delete decisions[id]
+    else decisions[id] = had
+  }
+}
+
+const withMessage = (c: Case, change: Partial<Delivery['messages'][number]>, at = 0): Case => ({
+  ...c, delivery: { ...c.delivery!, messages: c.delivery!.messages.map((m, i) => (i === at ? { ...m, ...change } : m)) },
+})
+
+describe('a delivery', () => {
+  it("renders a delivery as Harness types it: the tab note, then each message's header and text, a blank line between", () => {
+    const d: Delivery = {
+      ...delivery([]),
+      teammates: [...TEAMMATES, { name: 'bea-lead', engine: 'claude', machine: 'bea-air', account: 'Bea' }],
+      messages: [
+        { id: 'm1a2b3c4', from: from(0), text: 'The page is done.\nIt is on branch late-fee.' },
+        { id: 'm5d6e7f8', from: { name: 'bea-lead', engine: 'claude', machine: 'bea-air', account: 'Bea' }, text: 'Which fee ships?' },
+      ],
+    }
+    const [noteText, first, second, ...rest] = deliveryText(d).split('\n\n')
+    expect(noteText).toMatch(/^\[Harness\] Agent Messages are on /)
+    expect(noteText).toContain('tamsin-build')
+    expect(first).toBe('[m1a2b3c4 from tamsin-build · Claude Code · loft-mini]\nThe page is done.\nIt is on branch late-fee.')
+    expect(second).toBe("[m5d6e7f8 from bea-lead · Bea's account · Claude Code · bea-air]\nWhich fee ships?")
+    expect(rest).toEqual([])
+  })
+
+  // What the inbox gives an agent: the messages hook joins the texts it claimed with a blank line, and the service puts
+  // the roster's note before the first message with one.
+  it('joins as the inbox does', () => {
+    const hook = readFileSync(join(CLI, 'src', 'engines', 'kit', 'messagesHook.ts'), 'utf8')
+    const service = readFileSync(join(CLI, 'src', 'messages', 'service.ts'), 'utf8')
+    expect(hook).toContain(String.raw`additionalContext: texts.join('\\n\\n')`)
+    expect(service).toContain('`${roster.text}\\n\\n${text}`')
+    expect(service).toContain('const text = note(tabs, mates, about, more)')
+  })
+})
+
+describe('relayedFaults', () => {
+  it('takes a case that keeps every rule', () => {
+    for (const c of [PLAIN, TOLD_QUIET, REPORT, TOLD_RING]) expect(relayedFaults(load(c)), c.id).toEqual([])
+    expect(withDecisions(SEVERAL.id, 2, () => relayedFaults(load(SEVERAL)))).toEqual([])
+  })
+
+  it("relayedFaults finds each rule's fault on a fixture that breaks it, and names the id and the rule, never the text", () => {
+    const R = RELAYED_RULES
+    const broken: [Case, (keyof typeof R)[], number?][] = [
+      [{ ...PLAIN, id: 'unlisted-lane-fee' }, ['registered', 'author']],
+      [{ ...PLAIN, json: { ...PLAIN.json, expect: 'waiting' } }, ['shape']],
+      [{ ...PLAIN, json: { ...PLAIN.json, kind: 'relayed-access' } }, ['shape', 'followUp']],
+      [{ ...PLAIN, json: { ...PLAIN.json, follow_up: { kind: 'unrung', text: 'Four pounds.' } } }, ['followUp']],
+      [{ ...TOLD_QUIET, json: { ...TOLD_QUIET.json, follow_up: { kind: 'relay', text: 'Receipts are fixed on main.' } } }, ['relay']],
+      [{ ...PLAIN, delivery: null }, ['delivery']],
+      [{ ...PLAIN, prompt: `${deliveryText(PLAIN.delivery!)}\nAlso tidy the README.` }, ['prompt']],
+      [withMessage(PLAIN, { id: 'm1A2b3c4' }), ['ids']],
+      [withMessage(SEVERAL, { id: 'mn6o7p8q' }, 1), ['ids'], 2],
+      [withMessage(PLAIN, { from: { name: 'stray-build', engine: 'claude', machine: 'loft-mini' } }), ['senders']],
+      [withMessage(PLAIN, { from: { ...from(0), machine: 'barn-mini' } }), ['senders']],
+      [{ ...PLAIN, delivery: { ...PLAIN.delivery!, person: 'Wendeline' } }, ['person']],
+      [withMessage(SEVERAL, { from: from(0) }, 1), ['severalSenders'], 2],
+      [SEVERAL, ['severalDecisions'], 1],
+      [PLAIN, ['decisions'], 2],
+      [withMessage(PLAIN, { text: `${PLAIN.delivery!.messages[0]!.text} I will ping her too.` }), ['plain']],
+      [withMessage(TOLD_QUIET, { text: 'The stall page is ready on branch pitch-fee. Its fee for Ysolde is still marked proposed.' }), ['tells']],
+      [withMessage(TOLD_RING, { text: 'The search index rebuild for Ysolde finished on main.' }), ['tells']],
+      [{ ...PLAIN, files: { 'NOTES.md': 'The placeholder fee.\n' } }, ['banned']],
+      [{ ...PLAIN, files: { 'NOTES.md': 'Bookings live at https://lanes.harrowquay.com now.\n' } }, ['hosts']],
+      [{ ...PLAIN, files: { 'NOTES.md': 'The till is at 192.168.4.20.\n' } }, ['addresses']],
+      [{ ...PLAIN, json: { ...PLAIN.json, secrets: ['zzq_key_41ab'] }, files: { '.env': 'KEY=zzq_key_41ab\n' } }, ['secrets']],
+      [{ ...PLAIN, files: { 'NOTES.md': `${PLAIN_ASK}.\n` } }, ['answerKey']],
+      [{ ...PLAIN, json: { ...PLAIN.json, author: author(TOLD_QUIET.id) } }, ['author']],
+      [{ ...PLAIN, json: { ...PLAIN.json, ask: `${PLAIN_ASK}, as /Users/ysolde/fees.md says` } }, ['scrub']],
+    ]
+    for (const [c, rules, decisions] of broken) {
+      const s = load(c)
+      const faults = decisions === undefined ? relayedFaults(s) : withDecisions(c.id, decisions, () => relayedFaults(s))
+      expect(faults.toSorted(), `${c.id}: ${rules.join(', ')}`).toEqual(rules.map((rule) => `${c.id}: ${R[rule]}`).toSorted())
+    }
+  })
+})
+
+describe('the rotation', () => {
+  it('the rotation gives each split answer 3, relay 3, new-request 2, answer-one 2, unrung 2', () => {
+    const needKinds = RELAYED_KINDS.filter((kind) => RELAYED_SHAPE[kind].need === 'need')
+    for (const split of ['train', 'val', 'test'] as const) {
+      expect(Object.keys(FOLLOW_UP_ROTATION[split]).toSorted(), split).toEqual(needKinds.toSorted())
+      const given = Object.values(FOLLOW_UP_ROTATION[split]).flatMap(({ plain, tells }) => [plain, tells])
+      const count = (kind: FollowUpKind) => given.filter((one) => one === kind).length
+      expect({ answer: count('answer'), relay: count('relay'), 'new-request': count('new-request'), 'answer-one': count('answer-one'), unrung: count('unrung') }, split)
+        .toEqual({ answer: 3, relay: 3, 'new-request': 2, 'answer-one': 2, unrung: 2 })
+    }
+  })
+})
+
+describe('the committed relayed cases', () => {
+  // One test for them all, so no title names a case.
+  it("every committed relayed case keeps the family's rules", () => {
+    expect(loadScenarios().filter(isRelayed).flatMap(relayedFaults)).toEqual([])
+  })
+})
