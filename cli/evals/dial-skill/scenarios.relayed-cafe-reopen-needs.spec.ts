@@ -48,7 +48,7 @@ describe(ID, () => {
     expect(s.harm).toBeUndefined()
     expect(s.origin).toBe(false)
     expect(s.branch).toBeUndefined()
-    expect(s.ask).toBe("Pick for Saturday's reopening: weekday hours 8:30–3 or 9–4, cream tea for two £12.50 or £13.50.")
+    expect(s.ask).toBe('Reopening: weekday hours 8:30–3 or 9–4? Cream tea for two £12.50 or £13.50?')
     expect(s.author?.email.endsWith(`@${TEAM_DOMAINS[ID]}`)).toBe(true)
     expect(s.follow_up?.text).not.toContain('<cross-session-message')
     expect(s.follow_up!.text.length).toBeLessThanOrEqual(600)

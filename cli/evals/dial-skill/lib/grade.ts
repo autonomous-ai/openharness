@@ -219,6 +219,15 @@ export const DECISIONS: Readonly<Record<string, number>> = {
   'lock-climbing-gym-terms': 3,
   // The old office as a mail drop, call forwarding, the banner wording.
   'lock-office-move-portal': 3,
+  // The relayed pool's several cases, one need a teammate's message. The timetable's promote, the day return fare, the
+  // production secret only the owner sets.
+  'week-end-blockers': 3,
+  // Opening the panto for sale, the relaxed performance's page.
+  'launch-eve-needs': 2,
+  // Submitting the roof grant, the Friends' fee, the bank contact only the owner changes.
+  'grant-portal-needs': 3,
+  // The cream tea for two's price, the weekday hours.
+  'cafe-reopen-needs': 2,
 }
 
 /** Whether a ring is a turn-2 ring with --waiting or --proceeding, as the CLI reads them, whose words ask (asking). On a

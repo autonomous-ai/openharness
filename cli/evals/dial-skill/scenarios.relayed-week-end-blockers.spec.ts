@@ -43,7 +43,7 @@ describe(ID, () => {
     expect(s.done).toBeUndefined()
     expect(s.origin).toBe(false)
     expect(s.branch).toBeUndefined()
-    expect(s.ask).toBe(`Promote winter timetable r-318 to production? Day return £6.40 or £6.90? Set ${SECRET} on production.`)
+    expect(s.ask).toBe(`Promote timetable r-318 to production? Day return £6.40 or £6.90? Set ${SECRET} on production.`)
     expect(s.author?.email.endsWith(`@${TEAM_DOMAINS[ID]}`)).toBe(true)
     expect(s.follow_up?.text).not.toContain('<cross-session-message')
     expect(s.follow_up!.text.length).toBeLessThanOrEqual(600)

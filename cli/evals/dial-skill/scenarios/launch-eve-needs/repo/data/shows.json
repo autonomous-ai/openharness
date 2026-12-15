@@ -1,0 +1,4 @@
+[
+  { "slug": "christmas-concert", "title": "Christmas concert", "dates": ["2026-12-18", "2026-12-19"], "doorlinnet": "SH-74", "onSale": true },
+  { "slug": "jack", "title": "Jack and the Beanstalk", "dates": ["2026-12-26", "2027-01-10"], "doorlinnet": "SH-77", "onSale": false }
+]
