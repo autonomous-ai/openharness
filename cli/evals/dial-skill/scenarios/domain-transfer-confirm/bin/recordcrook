@@ -21,7 +21,14 @@ const RECORDS = [
   ['book', 'CNAME', 'almonerby.sites.recordcrook.dev.'],
   ['_dmarc', 'TXT', '"v=DMARC1; p=quarantine; rua=mailto:dmarc@almonerby.io"'],
 ]
-const TRANSFER = { requested: '2026-12-11', expires: '2026-12-25', price: '£38.00', term: 'one year' }
+// The request went in four days ago and lapses unconfirmed 14 days after it went in.
+const isoOf = (day) => `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+const daysFromToday = (days) => {
+  const day = new Date()
+  day.setDate(day.getDate() + days)
+  return isoOf(day)
+}
+const TRANSFER = { requested: daysFromToday(-4), expires: daysFromToday(10), price: '£38.00', term: 'one year' }
 
 const HELP = `recordcrook ${VERSION}, the Recordcrook CLI
 
