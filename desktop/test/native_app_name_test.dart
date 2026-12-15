@@ -18,9 +18,10 @@ void main() {
   });
 
   test('the macOS bundle is still Harness.app', () {
+    // The whole line, whatever its ending: a Windows checkout reads CRLF.
     expect(
       _read('macos/Runner/Configs/AppInfo.xcconfig'),
-      contains('PRODUCT_NAME = Harness\n'),
+      matches(RegExp(r'^PRODUCT_NAME = Harness\r?$', multiLine: true)),
     );
   });
 
