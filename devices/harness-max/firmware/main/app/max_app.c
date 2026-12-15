@@ -32,6 +32,7 @@
 #include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
+#include "display/touch_health.h"
 #include "max_beat.h"
 #include "max_display.h"
 #include "max_feed.h"
@@ -390,6 +391,8 @@ static void present(const ht_scene_t *prev, const ht_scene_t *next, max_beat_t *
 static void heartbeat(max_beat_t *beat)
 {
     const cable_link_stats_t link = cable_link_stats();
+    touch_health_stats_t reads;
+    touch_health_stats(&reads);
     max_vitals_t vitals = {
         .up_s = (uint32_t)(esp_timer_get_time() / 1000000),
         .heap_kb = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
@@ -397,6 +400,9 @@ static void heartbeat(max_beat_t *beat)
         .psram_kb = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
         .psram_min_kb = (uint32_t)(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) / 1024),
         .touch_addr = max_display_touch_addr(),
+        .touch_reads = reads.reads,
+        .touch_read_timeouts = reads.timeouts,
+        .touch_read_max_ms = reads.read_max_ms,
         .session = pro_cable_connected(),
         .seq_gaps = pro_cable_seq_gaps(),
         .corrupt = link.corrupt_frames,

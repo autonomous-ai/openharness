@@ -24,12 +24,15 @@
 #include <inttypes.h>
 #include <stdlib.h>
 
+#include "gt911.h"
+#include "max_i2c.h"
 #include "max_land.h"
 #include "max_panel.h"
 #include "max_touch.h"
 #include "max_turn.h"
 #include "max_turn_ppa.h"
 #include "pins_max.h"
+#include "touch_health.h"
 
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -50,8 +53,6 @@ _Static_assert(MAX_GLASS_W == MAX_LCD_V_RES && MAX_GLASS_H == MAX_LCD_H_RES, "th
 #define COPIED_MS 250
 #define TOUCH_RETRY_US 5000000
 #define TOUCH_REOPEN_US 100000
-// After this many failed reads in a row the controller is closed and reopened: a wedged one does not recover by itself.
-#define TOUCH_ERRORS_MAX 8
 
 static esp_lcd_panel_handle_t s_panel;
 static uint16_t              *s_fb;
@@ -65,9 +66,9 @@ static SemaphoreHandle_t      s_pending;   // the in-flight strip's semaphore, N
 static max_rect_t             s_flight;    // the in-flight PPA turn's glass rectangle and strip, for a lost turn
 static const uint16_t        *s_flight_buf;
 
-static esp_lcd_panel_io_handle_t s_touch_io;
-static esp_lcd_touch_handle_t    s_touch;
-static int                       s_touch_addr = -1;
+static i2c_master_dev_handle_t s_touch;
+static gt911_points_t          s_touch_points;
+static int                     s_touch_addr = -1;
 static int64_t                   s_touch_retry_at;
 
 // on_color_trans_done, not on_refresh_done: it reports that the pixels asked for by draw_bitmap are in the framebuffer.
@@ -95,17 +96,16 @@ static void up_or_abort(const char *part, esp_err_t err)
 static bool touch_open(void)
 {
     uint8_t addr;
-    if (!max_touch_open(&s_touch_io, &s_touch, &addr)) return false;
+    if (!max_touch_open(&s_touch, &addr)) return false;
     s_touch_addr = addr;
+    s_touch_points.count = 0;
     return true;
 }
 
 static void touch_close(void)
 {
-    esp_lcd_touch_del(s_touch);
+    i2c_master_bus_rm_device(s_touch);
     s_touch = NULL;
-    esp_lcd_panel_io_del(s_touch_io);
-    s_touch_io = NULL;
     s_touch_addr = -1;
 }
 
@@ -232,16 +232,24 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y)
         const pro_touch_sample_t closed = reopened ? PRO_TOUCH_ERROR : PRO_TOUCH_NONE;
         if (esp_timer_get_time() < s_touch_retry_at) return closed;
         s_touch_retry_at = esp_timer_get_time() + TOUCH_RETRY_US;
+        // Closed for failed reads: the bus is cleared first (IDF's nine-clock clear, which frees a device holding SDA,
+        // #5471). The GT9271's reset never reaches the P4, so this is all there is to free it. It takes no bus lock and
+        // may cut a codec's transfer in flight, which that driver answers as a failed one; it runs only once the bus
+        // already fails, at the reopen's cadence.
+        if (reopened) i2c_master_bus_reset(max_i2c_bus());
         if (!touch_open()) return closed;
         errors = 0;
     }
-    if (esp_lcd_touch_read_data(s_touch) != ESP_OK) {
-        if (++errors >= TOUCH_ERRORS_MAX) {
-            ESP_LOGW(TAG, "touch failed %d reads in a row: reopening", TOUCH_ERRORS_MAX);
+    const int64_t start = esp_timer_get_time();
+    const esp_err_t err = gt911_read(s_touch, &s_touch_points);
+    const int64_t end = esp_timer_get_time();
+    // A stuck bus is told once, by touch_health, not at each reopen.
+    touch_health_read(err, (uint32_t)((end - start) / 1000), (uint32_t)(end / 1000));
+    if (err != ESP_OK) {
+        if (++errors >= TOUCH_STUCK_AFTER) {
             touch_close();
-            // A controller that answers the probe but fails every read would otherwise be reopened ten times a second,
-            // and the driver logs every failed read: at 115200 baud that log stalls this task. One quick reopen, then
-            // one every 5 s until a read works.
+            // A controller that answers the probe but fails every read would otherwise be reopened ten times a second:
+            // one quick reopen, then one every 5 s until a read works.
             s_touch_retry_at = esp_timer_get_time() + (reopened ? TOUCH_RETRY_US : TOUCH_REOPEN_US);
             reopened = true;
             errors = 0;
@@ -250,12 +258,10 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y)
     }
     errors = 0;
     reopened = false;
-    esp_lcd_touch_point_data_t data[CONFIG_ESP_LCD_TOUCH_MAX_POINTS] = {0};
-    uint8_t count = 0;
     // Read every contact but accept only a single finger: extra fingers must cancel, never be truncated into a tap.
-    // Known limit: the GT911 driver drops a report of more than 5 points, so 6 or more fingers read as a lift.
-    if (esp_lcd_touch_get_data(s_touch, data, &count, CONFIG_ESP_LCD_TOUCH_MAX_POINTS) != ESP_OK)
-        return PRO_TOUCH_ERROR;
+    // Known limit: gt911_read drops a report of more than 5 points, as the vendor driver did, so 6 or more fingers read
+    // as a lift.
+    const uint8_t count = s_touch_points.count;
     static bool off_logged;   // this contact's point off the panel is in the log already
     if (count == 0) {
         off_logged = false;
@@ -263,9 +269,10 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y)
     }
     if (count != 1) return PRO_TOUCH_BAD;
     int gx, gy;
-    if (!max_turn_touch(data[0].x, data[0].y, &gx, &gy)) {
+    if (!max_turn_touch(s_touch_points.x[0], s_touch_points.y[0], &gx, &gy)) {
         // The bench's sign of a wrong x_max/y_max or a controller in another frame: once per contact, not per poll.
-        if (!off_logged) ESP_LOGW(TAG, "touch off the panel at %u,%u", (unsigned)data[0].x, (unsigned)data[0].y);
+        if (!off_logged) ESP_LOGW(TAG, "touch off the panel at %u,%u", (unsigned)s_touch_points.x[0],
+                                  (unsigned)s_touch_points.y[0]);
         off_logged = true;
         return PRO_TOUCH_BAD;
     }

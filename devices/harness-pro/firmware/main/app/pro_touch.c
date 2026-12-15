@@ -4,6 +4,7 @@
 #include <stdatomic.h>
 
 #include "app/pro_app.h"
+#include "display/touch_health.h"
 #include "task_stacks.h"
 
 #include "esp_timer.h"
@@ -59,6 +60,7 @@ static void touch_task(void *arg)
     (void)arg;
     pro_touch_t t = {0};
     for (;;) {
+        touch_health_pass((uint32_t)(esp_timer_get_time() / 1000));
         int x = 0, y = 0;
         const pro_touch_sample_t s = pro_touch_poll(&x, &y);
         pro_touch_feed(&t, s, x, y);

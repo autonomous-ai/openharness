@@ -21,6 +21,7 @@
 #include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
+#include "display/touch_health.h"
 #include "pod/pod_wake.h"
 #include "pro_app_api.h"
 #include "pro_display.h"
@@ -1265,14 +1266,18 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
     last = now;
     pro_touch_stats_t touch;
     pro_touch_stats(&touch);
+    touch_health_watch(now);
+    touch_health_stats_t reads;
+    touch_health_stats(&reads);
     const cable_link_stats_t link = cable_link_stats();
     uint32_t bad = 0, unknown = 0;
     pro_cable_counters(&bad, &unknown);
     // The host watches this line while the renderer is alive, including while asleep.
-    ESP_LOGI(TAG, "alive up=%lus heap=%u/%u psram=%u touches=%lu read_fails=%lu frames=%lu raster_max_us=%lu frame_max_us=%lu stack_free=%u muted=%d isr_rx=%lu ring_drop=%lu seq_gaps=%lu link_rx=%lu link_frames=%lu link_corrupt=%lu link_discarded=%lu link_dropped_logs=%lu link_expired=%lu link_expired_late=%lu link_tx_shed=%lu link_tx_dropped=%lu link_away_max_ms=%lu msg_bad=%lu msg_unknown=%lu%s%s",
+    ESP_LOGI(TAG, "alive up=%lus heap=%u/%u psram=%u touches=%lu read_fails=%lu touch_reads=%lu touch_read_timeouts=%lu touch_read_max_ms=%lu frames=%lu raster_max_us=%lu frame_max_us=%lu stack_free=%u muted=%d isr_rx=%lu ring_drop=%lu seq_gaps=%lu link_rx=%lu link_frames=%lu link_corrupt=%lu link_discarded=%lu link_dropped_logs=%lu link_expired=%lu link_expired_late=%lu link_tx_shed=%lu link_tx_dropped=%lu link_away_max_ms=%lu msg_bad=%lu msg_unknown=%lu%s%s",
              (unsigned long)(now / 1000), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-             (unsigned long)touch.presses, (unsigned long)touch.read_failures, (unsigned long)frames,
+             (unsigned long)touch.presses, (unsigned long)touch.read_failures, (unsigned long)reads.reads,
+             (unsigned long)reads.timeouts, (unsigned long)reads.read_max_ms, (unsigned long)frames,
              (unsigned long)raster_max_us, (unsigned long)frame_max_us,
              (unsigned)uxTaskGetStackHighWaterMark(NULL), (int)pro_settings_muted(),
              (unsigned long)link.isr_rx, (unsigned long)link.ring_drop, (unsigned long)pro_cable_seq_gaps(),

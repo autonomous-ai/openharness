@@ -48,13 +48,14 @@ static void test_line(void)
     char line[MAX_BEAT_LINE];
     const max_vitals_t v = {
         .up_s = 13, .heap_kb = 312, .heap_min_kb = 300, .psram_kb = 31000, .psram_min_kb = 30900,
-        .touch_addr = 0x14, .session = true,
+        .touch_addr = 0x14, .touch_reads = 90210, .touch_read_timeouts = 3, .touch_read_max_ms = 5, .session = true,
         .seq_gaps = 0, .corrupt = 2, .discarded = 17, .isr_rx = 123456, .ring_drop = 0,
         .talk = 3, .sent = 2, .cancel = 1, .silent = 1, .vfail = 4, .ppa = true, .ppa_cpu = 5,
     };
     CHECK(max_beat_line(&b, &v, line, sizeof line));
     CHECK(strcmp(line, "alive up=13 frames=3 raster_max_us=7600 frame_max_us=9100 heap=312 heap_min=300 psram=31000 "
-                       "psram_min=30900 touch=0x14 session=1 seq_gaps=0 corrupt=2 discarded=17 isr_rx=123456 "
+                       "psram_min=30900 touch=0x14 touch_reads=90210 touch_read_timeouts=3 touch_read_max_ms=5 "
+                       "session=1 seq_gaps=0 corrupt=2 discarded=17 isr_rx=123456 "
                        "ring_drop=0 talk=3 sent=2 cancel=1 silent=1 vfail=4 ppa=1 ppa_cpu=5") == 0);
 
     // Frames count from boot, the maxima from the last line; no touch controller, no session, and the CPU turns.
@@ -64,7 +65,8 @@ static void test_line(void)
     none.ppa = false;
     CHECK(max_beat_line(&b, &none, line, sizeof line));
     CHECK(strcmp(line, "alive up=13 frames=3 raster_max_us=0 frame_max_us=0 heap=312 heap_min=300 psram=31000 "
-                       "psram_min=30900 touch=none session=0 seq_gaps=0 corrupt=2 discarded=17 isr_rx=123456 "
+                       "psram_min=30900 touch=none touch_reads=90210 touch_read_timeouts=3 touch_read_max_ms=5 "
+                       "session=0 seq_gaps=0 corrupt=2 discarded=17 isr_rx=123456 "
                        "ring_drop=0 talk=3 sent=2 cancel=1 silent=1 vfail=4 ppa=0 ppa_cpu=5") == 0);
 
     // The die temperature (#5473), after the rest when the sensor read; none without a reading.
@@ -98,14 +100,16 @@ static void test_longest(void)
     max_beat_t b = {.frames = UINT32_MAX, .raster_max_us = UINT32_MAX, .frame_max_us = UINT32_MAX};
     const max_vitals_t v = {
         .up_s = UINT32_MAX, .heap_kb = UINT32_MAX, .heap_min_kb = UINT32_MAX, .psram_kb = UINT32_MAX,
-        .psram_min_kb = UINT32_MAX, .touch_addr = 0x5D, .session = true, .seq_gaps = UINT32_MAX,
+        .psram_min_kb = UINT32_MAX, .touch_addr = 0x5D, .touch_reads = UINT32_MAX, .touch_read_timeouts = UINT32_MAX,
+        .touch_read_max_ms = UINT32_MAX, .session = true, .seq_gaps = UINT32_MAX,
         .corrupt = UINT32_MAX, .discarded = UINT32_MAX, .isr_rx = UINT32_MAX, .ring_drop = UINT32_MAX,
         .talk = UINT32_MAX, .sent = UINT32_MAX, .cancel = UINT32_MAX, .silent = UINT32_MAX, .vfail = UINT32_MAX,
         .ppa = true, .ppa_cpu = UINT32_MAX, .die_ok = true, .die_tenths = INT32_MIN,
     };
     char line[MAX_BEAT_LINE];
     CHECK(max_beat_line(&b, &v, line, sizeof line));
-    CHECK(strstr(line, " touch=0x5D session=1 seq_gaps=4294967295 ") != NULL);
+    CHECK(strstr(line, " touch=0x5D touch_reads=4294967295 touch_read_timeouts=4294967295 touch_read_max_ms=4294967295"
+                       " session=1 seq_gaps=4294967295 ") != NULL);
     CHECK(strstr(line, " ring_drop=4294967295 ") != NULL);
     CHECK(strstr(line, " vfail=4294967295 ppa=1 ppa_cpu=4294967295 die=-99.9") != NULL);   // the die clamped
     CHECK(strlen(line) < MAX_BEAT_LINE);
