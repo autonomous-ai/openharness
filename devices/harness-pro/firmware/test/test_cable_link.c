@@ -407,6 +407,22 @@ int main(void)
     reader_loop_away();
     away_measure();
 
+    // The minute's longest send by a task that waits on it (not the reader, whose sends the TX task writes), from asking
+    // for the TX lock to the write done, then 0 for the next (#5478).
+    s_running = true;
+    current = &other_handle;
+    const uint8_t hello[] = "{}";
+    (void)cable_link_send_max_take();   // a fresh minute: the checks above sent too
+    CHECK(cable_link_send_max_take() == 0);
+    write_stall_us = 40000;
+    CHECK(cable_link_send(CABLE_TYPE_JSON, hello, 2));
+    write_stall_us = 5000;
+    CHECK(cable_link_send_nowait(CABLE_TYPE_JSON, hello, 2));
+    CHECK(cable_link_send_max_take() == 40000);
+    CHECK(cable_link_send_max_take() == 0);
+    write_stall_us = 0;
+    s_running = false;
+
     printf("test_cable_link: %d checks passed\n", checks);
     return 0;
 }
