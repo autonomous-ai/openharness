@@ -1,5 +1,5 @@
 /**
- * Another of the owner's machines following harnesses here, by push (docs/design/2026-11-12-hachi.md, "Across machines").
+ * Another of the owner's machines following harnesses here, by push, not poll.
  *
  * Without it a harness's changes do not leave this machine while no app views it: the gateway holds `agent_activity` and
  * `turn_ended` off the relay (`UI_GATED_EVENTS`), so a daemon elsewhere waiting on one asked for the whole agent list

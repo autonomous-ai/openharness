@@ -1,5 +1,5 @@
 /**
- * A harness on another of the person's machines, followed by push (docs/design/2026-11-12-hachi.md, "Across machines"):
+ * A harness on another of the person's machines, followed by push, not poll:
  * two real daemons on one account, A linked to B, signed in to a fake backend that counts apps and offers the viewer gate
  * as the real one does (backend lib/hub.ts), and that hears a tool's relay as a background relay, never an app
  * (`relayIsolation`, backend lib/registry.ts). Nobody views B. A tool on A asks B for `harness_watch` over that relay; B
