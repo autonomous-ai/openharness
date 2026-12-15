@@ -156,7 +156,7 @@ describe('the own-modes marker', () => {
     marker = join(directory, 'registry-own-modes')
   })
 
-  it('a refused write with no registry.json leaves load quiet and the registry writable', async () => {
+  it('a refused write with no registry.json never throws from load and leaves the registry writable', async () => {
     const fresh = await freshRegistry()
     rmSync(join(directory, 'registry.json'))
     rmSync(marker, { force: true })
