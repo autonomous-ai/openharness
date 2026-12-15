@@ -464,6 +464,13 @@ it('takes the dial skill\'s names', async () => {
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })
+// docs/plans/2026-12-15-dialog-needs-you-design.md, "Measure": written out from it, not from the contract's lists.
+it('takes the dialog rings\' names (#5479)', async () => {
+  const counters = Object.fromEntries(['dial_needs_dialog_account', 'dial_needs_dialog_trust', 'dial_needs_dialog_sign_in',
+    'dial_needs_dialog_update', 'dial_needs_dialog_model'].map((name) => [name, 1]))
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
 // docs/plans/2026-12-01-waiting-answered-counts-design.md, "Names": written out from it, not from the contract's lists.
 it('takes the waiting cards\' names', async () => {
   const every = ['installation_days', 'shown', 'answered_under_30s', 'answered_30s_to_2m', 'answered_2m_to_10m',

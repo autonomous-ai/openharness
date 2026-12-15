@@ -162,9 +162,23 @@ describe('the dial usage vocabulary', () => {
   // docs/plans/2026-12-11-pro-needs-ignore-design.md, "Measures": written out from it, not from the contract's lists.
   it('names the Needs you rows a dial cleared: three counts by kind, no flag', () => {
     const three = ['dial_needs_ignored_card', 'dial_needs_ignored_wait', 'dial_needs_ignored_pane']
-    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_needs_/.test(m)).sort()).toEqual([...three].sort())
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_needs_ignored_/.test(m)).sort()).toEqual([...three].sort())
     const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
     for (const name of three) {
+      expect(usage.has(name), name).toBe(true)
+      expect(flags.has(name), name).toBe(false)
+      expect(name.length, name).toBeLessThanOrEqual(64)
+      expect(name, name).toMatch(/^dial_[a-z0-9_]+$/)
+    }
+  })
+
+  // docs/plans/2026-12-15-dialog-needs-you-design.md, "Measure": written out from it, not from the contract's lists.
+  it('names the dialog rings: five counts by kind, no flag (#5479)', () => {
+    const five = ['dial_needs_dialog_account', 'dial_needs_dialog_trust', 'dial_needs_dialog_sign_in',
+      'dial_needs_dialog_update', 'dial_needs_dialog_model']
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_needs_dialog_/.test(m)).sort()).toEqual([...five].sort())
+    const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
+    for (const name of five) {
       expect(usage.has(name), name).toBe(true)
       expect(flags.has(name), name).toBe(false)
       expect(name.length, name).toBeLessThanOrEqual(64)
