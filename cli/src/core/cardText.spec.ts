@@ -14,17 +14,16 @@ describe('deviceErrorText', () => {
       .toBe('This agent process is no longer running.')
   })
 
-  it('reduces the Codex usage limit to what the device can act on', () => {
-    // Verbatim from a real rollout: a purchase link the device cannot follow, and a reset time that is
-    // the only thing the reader can do something about.
+  it('leaves a Codex usage limit to the devices, its links dropped as any engine error', () => {
+    // Verbatim from a real rollout. The devices read the stop themselves (cable/quotaStop.ts), so the
+    // core only drops the link it drops from every error.
     expect(deviceErrorText(
       "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more"
       + ' credits or try again at Aug 5th, 2026 11:09 AM.',
       'codex',
-    )).toBe('Codex usage limit reached — try again Aug 5th, 2026 11:09 AM.')
+    )).toBe("You've hit your usage limit. to purchase more credits or try again at Aug 5th, 2026 11:09 AM.")
 
-    // Same limit, no reset time offered.
-    expect(deviceErrorText("You've hit your usage limit.", 'codex')).toBe('Codex usage limit reached.')
+    expect(deviceErrorText("You've hit your usage limit.", 'codex')).toBe("You've hit your usage limit.")
   })
 
   it('drops links and trace ids from any other engine error', () => {

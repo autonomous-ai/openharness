@@ -4,6 +4,8 @@
 # hook prints as its decision, so only the line the launcher shapes passes on: an older or foreign launcher's usage,
 # an older launcher's block (which Claude Code shows the person as a problem), another hook's JSON or anything on
 # stderr is dropped, and the exit is always 0.
+# It runs for StopFailure too, a turn ended by an API error: the launcher reports a quota stop's kind and reset to the
+# devices, never the message, and prints nothing; Claude Code ignores a StopFailure hook's output anyway.
 # ~/.local/bin first: the installer puts the launcher there, and an app started from the Dock may not have it on PATH.
 # Windows' installer puts it in %USERPROFILE%\.harness\bin.
 #

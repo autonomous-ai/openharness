@@ -5,10 +5,11 @@
  * Device wrote a person's words to a tab (`wrote`), the harness-device mod the session the Claude app shows (`attach`),
  * `harness device notify` an agent's one line for the dial (`notice`), its open cards (`noticeList`) and the close of
  * one or all of them (`noticeDone`), an agent's Stop hook whether its answer asks the person something (`nudge`),
- * answered with whether it gets a second look and the open cards to remind it of, and `harness eye` an agent's look or
- * listen, a stream keyed by the command's own id that waits its turn in the Eye's line and ends with its answer, the
- * file's path or why there is none (`eyeAsk`), and its line on the Eye's screen (`eyeShow`), both answered by the Eye's
- * module (cable/eye/eye.ts);
+ * answered with whether it gets a second look and the open cards to remind it of, the harness-device plugin's Stop and
+ * StopFailure hook an agent's stop on its usage quota, its kind and reset alone (`quota`), and `harness eye` an agent's
+ * look or listen, a stream keyed by the command's own id that waits its turn in the Eye's line and ends with its answer,
+ * the file's path or why there is none (`eyeAsk`), and its line on the Eye's screen (`eyeShow`), both answered by the
+ * Eye's module (cable/eye/eye.ts);
  * later device routes register a handler of their own beside these, each with its own body and rate limit.
  *
  * Who may connect is the core's own answer (lib/localSocket.ts): a 0600 socket in a folder that is this account's
@@ -54,6 +55,7 @@ import {
   type NoticeCard, type NoticeResult,
 } from '../lib/dialNotice.js'
 import type { ReminderCard } from '../lib/dialReminder.js'
+import { isQuotaStop, type QuotaStop } from '../cable/quotaStop.js'
 
 /** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
  *  across them is what this many could send at its rate on one, so a sender that opens one per message is held to that
@@ -642,6 +644,29 @@ export function nudgeHandler(nudge: (ask: NudgeAsk) => NudgeAnswer): ListenerHan
       if (typeof sessionId !== 'string' || !NOTICE_SESSION.test(sessionId)) return REFUSED
       if (typeof ask !== 'boolean' || (again !== undefined && typeof again !== 'boolean')) return REFUSED
       return nudge({ engine: engine as NudgeAsk['engine'], sessionId, ask, again })
+    },
+  }
+}
+
+/** One a second on a connection: each hook opens its own and sends once, and the devices ring a stop once however often
+ *  Claude Code repeats it. */
+export const QUOTA_PER_SECOND = 1
+/** The longest report taken, a session id as long as NOTICE_SESSION allows (128), a 32-letter model name and the largest
+ *  reset, is 261 bytes: twice that leaves room for a key renamed, never for the agent's text. */
+export const QUOTA_MAX_BYTES = 512
+
+/** An agent's stop on its usage quota, from the harness-device plugin's hook: the engine, the session and the stop handed
+ *  on, answered nothing. Any other key is refused, so the agent's text never reaches the devices. It keeps nothing and
+ *  logs nothing: a refusal is counted in the listener's line, and the id names a person's session. */
+export function quotaHandler(report: (who: { engine: 'claude' | 'codex'; sessionId: string }, stop: QuotaStop) => void): ListenerHandler {
+  return {
+    maxBytes: QUOTA_MAX_BYTES,
+    perSecond: QUOTA_PER_SECOND,
+    handle: ({ type: _type, engine, sessionId, ...stop }) => {
+      if (!NOTICE_ENGINES.has(engine)) return REFUSED
+      if (typeof sessionId !== 'string' || !NOTICE_SESSION.test(sessionId)) return REFUSED
+      if (!isQuotaStop(stop)) return REFUSED
+      report({ engine: engine as 'claude' | 'codex', sessionId }, stop)
     },
   }
 }

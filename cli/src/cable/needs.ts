@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { NOTICE_FULL_MAX_BYTES } from '../lib/dialNotice.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { clarifies, type NoticeRules } from './noticeRules.js'
-import type { NeedCard } from './notices.js'
+import { REPLY_SESSION, type NeedCard, type PinAnswer, type ReplyPin } from './notices.js'
 import { roundDrawable } from './roundGlyphs.js'
 
 export interface NeedRow {
@@ -45,11 +45,33 @@ export interface NeedsDeps {
   /** The name of where that agent is: [host]'s when no list says ('' for a wait's). */
   place(agentId: string, host: string): string
   engineOf(agentId: string): string
+  /** Whether an answer to that row is on its way (Notices.claimed): one send a row at a time, from whichever dial, as a
+   *  card's. */
+  claimed(id: string): boolean
   now(): number                    // monotonic ms
   clock(): number                  // wall-clock ms: a card's age is told by it
   uuid(): string
   rules: NoticeRules
 }
+
+/** A quota stop's row id (#5343): `u` and 8 hex, apart from a card's, a wait's (`w`) and a pane question's (`q`). */
+export const QUOTA_ROW_ID = /^u[0-9a-f]{8}$/
+
+/** An agent stopped on its usage quota, as the devices tell it (#5343). [line]: the row's text (quotaLine). [host]: where
+ *  it is when no list says. [session]: `<engine>:<sessionId>`, when the stop named one: Reply needs it. [rings]: whether
+ *  it may sound now (Notices.sounds), which counts it, so it is asked only for a new entry with a dial attached. */
+export interface QuotaAsk { line: string; host: string; session?: string; rings(): boolean }
+
+/** How far apart a Claude Code quota stop's two reports are one stop's (#5343): Harness's own hook (its turn's failure, or a
+ *  Harness pane's ordinary end) and the harness-device plugin's StopFailure report run side by side at that stop, the
+ *  plugin's within its 300 ms (NUDGE_ANSWER_MS), and a pane's summary follows its done within the turn's token read (2 s)
+ *  and its recap. 30 s is many times that, and shorter than any turn a person could start, run and end meanwhile; a turn
+ *  start parts them sooner, as it ends the row and the card's mark. */
+export const QUOTA_TURN_MS = 30_000
+
+/** A quota stop's row just made (Needs.quotaNew): its id, when it rang if it did, and its line, which a dial whose firmware
+ *  is older than `needs` is told as its failed turn's words. */
+export interface QuotaNew { id: string; newAt?: number; line: string }
 
 const ROUTE_KEEP_MS = 1_000
 /** Past the core's poll of the panes (1.5 s) and a start of both: what a dial's plug has told again is heard by then. */
@@ -74,6 +96,9 @@ interface Asked { id: string; text: string; at: number; newAt?: number; hidden?:
 interface Wait extends Asked { prompt: number }
 /** The mark goes with the entry: another request is another entry. */
 interface Pane extends Asked { request: string }
+/** A dial's ✕ removes it rather than hiding it: nothing waits where it was asked, so the agent's next stop is a row again. */
+/** [made]: when it was made (deps.now), which bounds the card of its turn it stands for (QUOTA_TURN_MS). */
+interface Quota extends Asked { host: string; session?: string; made: number }
 
 export class Needs {
   /** What each outside agent's hook says it waits on, its row kept through a window's tab that covers it. */
@@ -81,6 +106,9 @@ export class Needs {
   private shown = false
   /** Each agent's newest pane question: this computer's alone, as another's takes no row (P22). */
   private readonly panes = new Map<string, Pane>()
+  /** Each agent's quota stop, by the devices' agent id. Not in [panes]: a pane question's close and its agent's next
+   *  question replace that map's entry, and a quota stop stays beside them until its agent's next turn (#5343). */
+  private readonly quotas = new Map<string, Quota>()
   private readonly voices: Routes = new Map()
   private readonly clarifies: Routes = new Map()
   /** When the first dial came, of any kind. None: no dial is there. */
@@ -128,10 +156,55 @@ export class Needs {
     if (requestId === undefined || this.panes.get(agentId)?.request === requestId) this.panes.delete(agentId)
   }
 
+  /** That agent stopped on its usage quota. The same line again is the row already open: no ring, as Claude Code fires
+   *  its StopFailure many times a minute for one limit (anthropics/claude-code#91419). Another line is a new entry under a
+   *  new id in its place, as a new card for an agent replaces its old one. It rings only with a dial attached and within
+   *  the notify limits ([rings]); past them it is shown quiet. */
+  quota(agentId: string, ask: QuotaAsk): 'rang' | 'quiet' | 'same' {
+    if (this.quotas.get(agentId)?.text === ask.line) return 'same'
+    const now = this.deps.now()
+    const newAt = this.attachedAt !== undefined && ask.rings() ? now : undefined
+    this.quotas.set(agentId, {
+      id: `u${this.deps.uuid().slice(0, 8)}`, text: ask.line, at: this.deps.clock(), newAt, host: ask.host, made: now,
+      ...(ask.session !== undefined && { session: ask.session }),
+    })
+    return newAt === undefined ? 'quiet' : 'rang'
+  }
+
+  /** That agent's quota row made within QUOTA_TURN_MS: its id, when it rang if it did, and its line. */
+  quotaNew(agentId: string): QuotaNew | undefined {
+    const quota = this.quotas.get(agentId)
+    return quota && this.deps.now() - quota.made <= QUOTA_TURN_MS ? { id: quota.id, newAt: quota.newAt, line: quota.text } : undefined
+  }
+
+  /** That agent's quota row goes, or with [id], only while it is that row: a stale close leaves a newer stop's. Whether a
+   *  row went. */
+  quotaClosed(agentId: string, id?: string): boolean {
+    const quota = this.quotas.get(agentId)
+    if (!quota || (id !== undefined && quota.id !== id)) return false
+    return this.quotas.delete(agentId)
+  }
+
+  /** What a press on that quota row answers, fixed as it begins, as a card's (Notices.pin): gone for another row, or one
+   *  whose stop named no session, and sending while an answer to it is on its way, so a second press is told so before
+   *  its words are taken down. */
+  quotaPin(id: string, agentId: string): PinAnswer {
+    const quota = this.quotas.get(agentId)
+    const engine = quota?.id === id && quota.session !== undefined
+      ? REPLY_SESSION.exec(quota.session)?.[1] as ReplyPin['engine'] | undefined : undefined
+    if (!quota?.session || !engine) return { ok: false, why: 'gone' }
+    if (this.deps.claimed(id)) return { ok: false, why: 'sending' }
+    return { ok: true, pin: { id, agentId, engine, session: quota.session, line: quota.text, at: quota.at, quota: true } }
+  }
+
   /** The person cleared that wait's or pane question's row from a dial: it is hidden from every dial until its prompt
    *  is over, and its prompt stays live where it is asked. Looked for among [kind]'s alone, the kind of the row the dial
    *  was sent. Whether it was hidden now: not when no such entry is open or it is hidden already, so once only. */
   ignore(id: string, kind: 'wait' | 'pane'): boolean {
+    // A quota row goes for good: nothing is left open where it was asked, and the agent's next stop is a row again.
+    if (kind === 'pane') {
+      for (const [agentId, quota] of this.quotas) if (quota.id === id) return this.quotas.delete(agentId)
+    }
     for (const entry of (kind === 'wait' ? this.open : this.panes).values()) {
       if (entry.id !== id || entry.hidden) continue
       entry.hidden = true
@@ -174,13 +247,18 @@ export class Needs {
   }
 
   private paneRows(): NeedRow[] {
-    return [...this.panes].filter(([, { hidden }]) => !hidden).map(([agentId, pane]) => this.prompt('pane', agentId, 'harness', pane))
+    const panes = [...this.panes].filter(([, { hidden }]) => !hidden).map(([agentId, pane]) => this.prompt('pane', agentId, 'harness', pane))
+    // A quota row has Reply where a card's words reach its agent, by the same route (#5343): never Clarify, as nothing
+    // was asked.
+    const quotas = [...this.quotas].map(([agentId, quota]) => this.prompt('pane', agentId, quota.host, quota,
+      quota.session !== undefined && this.takes(this.voices, agentId, (id) => this.deps.voice(id)) ? 'v' : ''))
+    return [...panes, ...quotas]
   }
 
-  /** A row with no button: it is answered where it is asked (P19). */
-  private prompt(kind: 'wait' | 'pane', agentId: string, host: string, { id, text, at, newAt }: Asked): NeedRow {
+  /** A row with no button but a quota row's: it is answered where it is asked (P19). */
+  private prompt(kind: 'wait' | 'pane', agentId: string, host: string, { id, text, at, newAt }: Asked, act: NeedRow['act'] = ''): NeedRow {
     return {
-      id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(text), at, kind, act: '',
+      id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(text), at, kind, act,
       where: this.where(agentId, host), newAt, takes: !this.deps.present(agentId),
     }
   }
@@ -241,6 +319,14 @@ export class NeedsDial {
   /** The answer to `needs.text`: a card of the last frame sent, its whole text else its line. */
   text(id: string): string | undefined {
     return this.texts.get(id)
+  }
+
+  /** That row became new at [newAt] standing for a card this dial rang already (#5343): it is told as rung, so no frame
+   *  rings it again, and may still take the screen. */
+  rang(id: string, newAt: number): void {
+    this.told.delete(id)
+    this.told.set(id, { rang: newAt })
+    this.trim()
   }
 
   /** The kind of a row of the last frame sent, for `needs.ignore`. */
@@ -326,6 +412,11 @@ export class NeedsDial {
     if (this.newHere(row)) told.rang = row.newAt
     this.told.delete(row.id)
     this.told.set(row.id, told)
+    this.trim()
+  }
+
+  /** The oldest told of go past TOLD_MAX. */
+  private trim(): void {
     for (const id of this.told.keys()) {
       if (this.told.size <= TOLD_MAX) break
       this.told.delete(id)
