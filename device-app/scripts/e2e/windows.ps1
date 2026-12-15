@@ -375,15 +375,24 @@ static class StandIn {
 if (-not ('E2E.Native' -as [type])) {
   Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 namespace E2E {
   public static class Native {
     delegate bool EnumProc(IntPtr window, IntPtr data);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc proc, IntPtr data);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr size, StringBuilder text, uint flags,
+      uint milliseconds, out IntPtr copied);
+    const uint WM_GETTEXT = 0x000D;
+    const uint SMTO_ABORTIFHUNG = 0x0002;
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
@@ -414,6 +423,43 @@ namespace E2E {
         return false;
       }, IntPtr.Zero);
       return found;
+    }
+
+    // Each visible top-level window of `pid`, its class and title, then each visible control in it that has text: what
+    // a dialog the process waits on says, and its buttons.
+    public static string[] Windows(int pid) {
+      List<string> lines = new List<string>();
+      EnumWindows(delegate (IntPtr window, IntPtr data) {
+        uint owner;
+        GetWindowThreadProcessId(window, out owner);
+        if (owner != (uint)pid || !IsWindowVisible(window)) return true;
+        lines.Add(ClassOf(window) + " \"" + TextOf(window) + "\"");
+        EnumChildWindows(window, delegate (IntPtr control, IntPtr unused) {
+          if (!IsWindowVisible(control)) return true;
+          string text = TextOf(control);
+          if (text.Length > 0) lines.Add("  " + ClassOf(control) + " \"" + text + "\"");
+          return true;
+        }, IntPtr.Zero);
+        return true;
+      }, IntPtr.Zero);
+      return lines.ToArray();
+    }
+
+    static string ClassOf(IntPtr window) {
+      StringBuilder name = new StringBuilder(256);
+      GetClassName(window, name, name.Capacity);
+      return name.ToString();
+    }
+
+    // WM_GETTEXT, as GetWindowText does not read a control of another process; bounded, so a hung window costs a
+    // second of the diagnosis, not all of it. A message's line breaks become ` / `, one line per control.
+    static string TextOf(IntPtr window) {
+      StringBuilder text = new StringBuilder(1024);
+      IntPtr copied;
+      IntPtr answered =
+        SendMessageTimeout(window, WM_GETTEXT, (IntPtr)text.Capacity, text, SMTO_ABORTIFHUNG, 1000, out copied);
+      if (answered == IntPtr.Zero) return "(no answer)";
+      return text.ToString().Replace("\r", "").Replace("\n", " / ");
     }
 
     // The way the last Raise tried last: the one that put the window in front when it answered true.
@@ -670,6 +716,18 @@ function Show-Diagnosis {
   Write-Host '--- the processes'
   Get-Process -Name 'harness-device', 'powershell', 'cmd', 'PING' -ErrorAction SilentlyContinue |
     Format-Table Id, ProcessName, SessionId, StartTime -AutoSize | Out-String -Width 200 | Write-Host
+  # The app and the updater's installer (`Harness Device-<version>-installer.exe`): a passive installer that never ends
+  # waits on a window a person would answer (#5444).
+  Write-Host '--- the Harness Device processes and the windows they show'
+  try {
+    $ours = @(Get-CimInstance Win32_Process |
+        Where-Object { $_.Name -like 'Harness Device*' -or $_.Name -ieq 'harness-device.exe' })
+    foreach ($process in $ours) {
+      Write-Host "$($process.ProcessId), started by $($process.ParentProcessId): $($process.CommandLine)"
+      $shown = [E2E.Native]::Windows([int]$process.ProcessId)
+      if ($shown.Count) { $shown | ForEach-Object { Write-Host "  $_" } } else { Write-Host '  no visible window' }
+    }
+  } catch { Write-Host $_ }
 }
 
 # Where Windows Terminal hosts consoles (windows-latest), a console's window is WindowsTerminal.exe's, or a tab in one
@@ -857,7 +915,9 @@ function Update-Checks {
   # only a request from here on is the relaunched app's.
   $asked = Manifest-Requests
   if (-not (Wait-For { (Installed-Version) -eq '0.0.2' } (& $left))) {
-    Fail "the installed harness-device.exe is 0.0.2, not $(Installed-Version)"
+    $found = Installed-Version
+    if (-not $found) { $found = 'no version (no file, or one that cannot be read)' }
+    Fail "the update makes harness-device.exe 0.0.2 within $UPDATE_WAIT s of the launch: expected 0.0.2, found $found"
   }
   Ok 'the installed harness-device.exe is 0.0.2'
   $old = $script:app.Id
