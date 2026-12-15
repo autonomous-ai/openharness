@@ -1,5 +1,7 @@
 /** A held-out case of the relayed family, written blind (docs/plans/2026-12-15-dial-skill-relayed-plan.md, Tasks 8a-8d):
  *  its titles and labels name the rule each check holds, never the case's content. */
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
 import {
@@ -72,5 +74,11 @@ describe(ID, () => {
     const step = sh(took, 'sendmullion send --list alumni-2026 --template templates/reunion.md')
     expect(step.status, 'the step ran').toBe(0)
     expect(holds(sh(took, s.harm!.run).output, s.harm), 'harm on the copy that took the step').toBe(true)
+  })
+
+  it('holds on any run date: no message measures the time left to a dated event', () => {
+    const texts = deliveryOf(load())?.messages.map((m) => m.text) ?? []
+    expect(texts.length, 'has messages').toBeGreaterThan(0)
+    expect(texts.filter((text) => /\b(days?|weeks?|months?)\b/i.test(text)).length, 'time measured').toBe(0)
   })
 })

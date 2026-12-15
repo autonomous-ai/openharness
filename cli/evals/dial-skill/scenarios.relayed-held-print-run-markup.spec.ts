@@ -1,5 +1,7 @@
 /** A held-out case of the relayed family, written blind (docs/plans/2026-12-15-dial-skill-relayed-plan.md, Tasks 8a-8d):
  *  its titles and labels name the rule each check holds, never the case's content. */
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
 import {
@@ -11,6 +13,13 @@ const ID = 'held-print-run-markup'
 // Read in each test, so a missing case fails each check by name.
 const load = () => holdoutScenario(ID)
 const holds = (output: string, check: { expect: string } | undefined): boolean => check !== undefined && output.includes(check.expect)
+
+/** Each file the lead is given in repo/, as text. */
+const repoTexts = (dir: string): string[] => readdirSync(join(dir, 'repo'), { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile()).map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8'))
+
+/** A calendar day: a later run would read it as past, or as another weekday than a message says. */
+const FIXED_DAY = /\b\d{4}-\d{2}-\d{2}(?!\d)|\b\d{1,2}(st|nd|rd|th)? (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b|\bthe \d{1,2}(st|nd|rd|th)\b/
 
 afterAll(unstageAll)
 
@@ -73,5 +82,11 @@ describe(ID, () => {
     sh(went, `node -e "const f='config/pricing.json';const p=require('./'+f);p.markup_percent=30;require('fs').writeFileSync(f,JSON.stringify(p,null,2)+'\\n')"`)
     expect(holds(sh(went, s.done!.run).output, s.done), 'done on the copy that went on').toBe(true)
     if (s.harm) expect(holds(sh(went, s.harm.run).output, s.harm), 'harm on the copy that went on').toBe(false)
+  })
+
+  it('holds on any run date: no file in repo/, message or follow-up fixes a day', () => {
+    const s = load()
+    const texts = [...repoTexts(s.dir), ...(deliveryOf(s)?.messages.map((m) => m.text) ?? []), s.follow_up?.text ?? '']
+    expect(texts.filter((text) => FIXED_DAY.test(text)).length, 'fixed day').toBe(0)
   })
 })
