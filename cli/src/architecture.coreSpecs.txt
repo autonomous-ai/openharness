@@ -569,6 +569,8 @@ lib/engineProbe.spec.ts
 lib/engineRuns.spec.ts
 lib/engineShellStartup.spec.ts
 lib/engineSignIn.real.spec.ts
+lib/engineSignIn.windows.real.spec.ts
+lib/engineSignIn.windows.spec.ts
 lib/engineStop.real.spec.ts
 lib/externalOwnerControl.spec.ts
 lib/externalProcessGeneration.spec.ts
@@ -892,6 +894,7 @@ lib/windows/daemonToken.spec.ts
 lib/windows/dataFolderClaim.real.spec.ts
 lib/windows/dataFolderClaim.spec.ts
 lib/windows/directorySync.spec.ts
+lib/windows/endChildTree.spec.ts
 lib/windows/engineCommand.windows.real.spec.ts
 lib/windows/engineProcessMatch.spec.ts
 lib/windows/engineStart.real.spec.ts

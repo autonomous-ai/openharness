@@ -309,6 +309,21 @@ describe('the bridge', () => {
       .rejects.toMatchObject({ kind: 'grant_gone', code: 'NO_CLIENT_OR_REFRESH_TOKEN' })
   })
 
+  // A renewal saves the service's answer as a `dcr` token and keeps only the label (#5401).
+  it('still logs a custom server as custom once a renewal has saved it as dcr', async () => {
+    vault.save('sentinel-server', { ...vault.token('linear')!, source: 'custom', label: 'Sentinel server', expires_at: Math.floor(Date.now() / 1000) + 60 })
+    await refresh(vault, 'sentinel-server')
+    expect(vault.token('sentinel-server')).toMatchObject({ source: 'dcr', label: 'Sentinel server' })
+    fake.revoked = true
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await expect(refresh(vault, 'sentinel-server', true)).rejects.toThrow('connected again')
+      const said = warn.mock.calls.map(([line]) => String(line)).find(line => line.includes('refused to renew'))
+      expect(said).toMatch(/^\[connections\] custom: [0-9a-f]{8} refused to renew it/)
+      expect(said).not.toMatch(/sentinel/i)
+    } finally { warn.mockRestore() }
+  })
+
   it('keeps a self-signed-in connection alive when it has gone unrenewed for a day, used or not', async () => {
     const now = Math.floor(Date.now() / 1000)
     vault.save('linear', { ...vault.token('linear')!, obtained_at: now - 3600, expires_at: now + 3600 })
@@ -548,7 +563,8 @@ describe('agent configs', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       connect('linear')
       const changed = await sync(vault, env)
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`claude:${locked}`))
+      // Logged by engine and tag: the folder holds the person's user name (#5401).
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[connections\] could not update claude profile [0-9a-f]{8}: EACCES$/))
       warn.mockRestore()
       expect(changed[`claude:${open}`]).toEqual(['linear'])
       expect(vault.file('projections.json')[`claude:${open}`]).toEqual(['linear'])

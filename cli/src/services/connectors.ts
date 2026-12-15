@@ -19,14 +19,14 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { CoreApi, CorePorts, ServiceRequests } from '../core/api.js'
 import { bridgePort, bridgeSocketPath, retireBridgeKey, rotateHarnessKey, saveBridgePort, sync, syncProfileHome } from '../lib/connectors/agents.js'
-import { errorKind } from '../lib/log.js'
+import { codeOrLength, errorKind } from '../lib/log.js'
 import { portHolderIsThisAccount } from '../lib/peerAccount.js'
 import { createBridge, serveBridgePipe, serveBridgeSocket } from '../lib/connectors/bridge.js'
 import { services, type GatewayRow } from '../lib/connectors/catalog.js'
 import { addApiKey, addCustom, cards, disconnect, Flows, signInFor } from '../lib/connectors/connect.js'
 import * as gateway from '../lib/connectors/gateway.js'
 import { connectVia, disconnectVia, elsewhere, type ElsewhereDeps } from '../lib/connectors/elsewhere.js'
-import { keepAlive, KEEP_ALIVE_S } from '../lib/connectors/renew.js'
+import { keepAlive, KEEP_ALIVE_S, logCode } from '../lib/connectors/renew.js'
 import { ConnectorError, Store, validateCode } from '../lib/connectors/store.js'
 import { answerVaultOp } from '../lib/connectors/vaultOps.js'
 import { VaultSync, vaultPortOf, type VaultPort } from '../lib/connectors/vaultSync.js'
@@ -239,7 +239,8 @@ export function startConnectors(core: CoreApi, ports: CorePorts, overrides: Conn
   const keepAliveAfter = overrides.keepAliveAfter ?? KEEP_ALIVE_S + Math.floor(Math.random() * KEEP_ALIVE_SPREAD_S)
   const keepRound = (): void => {
     void keepAlive(vault, keepAliveAfter).then((failed) => {
-      for (const [code, why] of Object.entries(failed)) console.warn(`[connections] could not keep ${code} signed in: ${why}`)
+      // An error's words can quote a path or a server's answer: its code or its length only (#5401).
+      for (const [code, why] of Object.entries(failed)) console.warn(`[connections] could not keep ${logCode(code, vault.token(code))} signed in: ${codeOrLength(why)}`)
     }, (error: unknown) => console.warn(`[connections] keeping connections signed in failed: ${errorKind(error)}`))
   }
   setTimeout(keepRound, KEEP_ALIVE_FIRST_MS).unref()

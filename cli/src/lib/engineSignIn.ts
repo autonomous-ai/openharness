@@ -8,9 +8,11 @@
  *
  * Brought back from the Swarm's sign-in (#3149, owner 2026-11-05 and 2026-11-06), deleted with it (#4303).
  *
- * The localhost page is the one the login hands BROWSER, so BROWSER here is a script that only writes it down. Claude
- * Code also prints a page for a browser elsewhere ("If the browser didn't open, visit: …"), whose end is Claude's code
- * page: kept as `codeUrl`, for a phone that cannot catch the redirect, whose code then goes into the login's input.
+ * Codex prints its localhost page ("navigate to this URL to authenticate: …") on every platform, and that printed page is
+ * the one read. Claude Code prints a page for a browser elsewhere ("If the browser didn't open, visit: …"), whose end is
+ * Claude's code page: kept as `codeUrl`, for a phone that cannot catch the redirect, whose code then goes into the
+ * login's input. On Linux its localhost page is also the one it hands BROWSER, so BROWSER there is a script that only
+ * writes it down; on macOS and Windows neither engine reads BROWSER, and Claude's code page is the page (#5390).
  *
  * One sign-in at a time, by the phone's operation id: asked again under it, the phone reads how it goes; a new id ends the
  * one before. Bounded in time and output.
@@ -28,13 +30,18 @@ import { tmpdir } from 'node:os'
 import { stripVTControlCharacters } from 'node:util'
 import { dirname, isAbsolute, join, normalize } from 'node:path'
 import { recordTrustIn, replaceConfigFile } from '../engines/kit/folderTrust.js'
+import { windowsPrograms } from '../engines/kit/launchExecutable.js'
 import { launchContract } from '../engines/launches.js'
 import { engineInstallPaths, engineInstallRecipe } from './engineInstall.js'
 import { launchHomeOf, launchPersonalHome } from './engineHomes.js'
 import { projectsRoot } from './projectFolder.js'
-import { lineOf, type KnownLines } from './knownLine.js'
+import { windowsLaunchCandidates } from './binaryOnPath.js'
+import { KnownLine, lineOf, shownLine, type KnownLines } from './knownLine.js'
 import { awakeTimeout, type AwakeTimeout } from './sleepAware.js'
 import { spawnTied } from './tied.js'
+import { windowsEngineArgv } from './windows/launch.js'
+import { notStoreAppAlias } from './windows/storeAppAlias.js'
+import { endChildTree } from './windows/endChildTree.js'
 import { accountHome } from './accountHome.js'
 
 type Json = Record<string, unknown>
@@ -54,12 +61,20 @@ const OPERATION_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 /** The engines the phone signs in here. */
 export type SignInEngine = 'claude' | 'codex'
 
-/** The page `claude auth login` prints for a browser elsewhere: the one whose end is Claude's code page. It ends at the
- *  first character that is not printable ASCII, and is read only once that character has come: the output is read
- *  chunk by chunk, and a chunk can end inside the page. [output] has its colour codes taken out already, each leaving a
- *  line break, which ends the page there (#5385). */
-export function claudeSignInPageOf(output: string): string | null {
-  return /visit:\s*(https:\/\/[\x21-\x7e]+)(?=[^\x21-\x7e])/i.exec(output)?.[1] ?? null
+/** Each engine's printed page, after its own words: `claude auth login`'s for a browser elsewhere, whose end is Claude's
+ *  code page, and `codex login`'s localhost page, which Codex rust-v0.177.4 prints on every platform
+ *  (codex-rs/cli/src/login.rs:124-126; #5390). An http page is read too, so that [signInPage] refuses it at once: left
+ *  unread, the sign-in would stay starting until its time is up (#5390). */
+const PRINTED_PAGE: Record<SignInEngine, RegExp> = {
+  claude: /visit:\s*(https?:\/\/[\x21-\x7e]+)(?=[^\x21-\x7e])/i,
+  codex: /navigate to this URL to authenticate:\s*(https?:\/\/[\x21-\x7e]+)(?=[^\x21-\x7e])/i,
+}
+
+/** The page [engine]'s login printed. It ends at the first character that is not printable ASCII, and is read only once
+ *  that character has come: the output is read chunk by chunk, and a chunk can end inside the page. [output] has its
+ *  colour codes taken out already, each leaving a line break, which ends the page there (#5385). */
+export function printedSignInPageOf(engine: SignInEngine, output: string): string | null {
+  return PRINTED_PAGE[engine].exec(output)?.[1] ?? null
 }
 
 /** Each engine's own sign-in hosts. Claude: Anthropic's; Claude Code 2.1.346 prints claude.com's page for a subscription
@@ -72,9 +87,9 @@ const SIGN_IN_HOSTS: Record<SignInEngine, ReadonlySet<string>> = {
   codex: new Set(['auth.openai.com']),
 }
 
-/** [page] as the phone is sent it, when it is [engine]'s own sign-in page, else null. Claude's is read from the engine's
- *  mixed output, so another program's "visit:" line can be caught there, and Codex's is whatever BROWSER was handed; the
- *  phone opens either: only the engine's own hosts' sign-in page passes (#5366, #5385). The phone parses it again with
+/** [page] as the phone is sent it, when it is [engine]'s own sign-in page, else null. Each is read from the engine's
+ *  mixed output, so another program's line can be caught there, or, Claude's on Linux, is whatever BROWSER was handed;
+ *  the phone opens it: only the engine's own hosts' sign-in page passes (#5366, #5385, #5390). The phone parses it again with
  *  Dart's reader, so it is sent the page as checked here (WHATWG's `href`), never the engine's text, and only a page whose
  *  host a strict RFC 3986 reading gives too: printable ASCII, no backslash (`https://claude.com\@evil.example/` is
  *  claude.com here and evil.example to Dart), no userinfo, no port, and its authority as written is its host
@@ -99,35 +114,82 @@ export function loopbackRedirectOf(page: string): URL | null {
   }
 }
 
-/** [engine]'s executable here: where Harness installs it first (lib/engineInstall.ts), else the PATH's. */
+/** Codex's own login, from Codex's source at rust-v0.177.4, the release Harness installs: its client,
+ *  `codex-rs/login/src/auth/manager.rs` `CLIENT_ID`, and the ports its login server listens on, `server.rs:79`
+ *  `DEFAULT_PORT` and, that one taken, `:81` `FALLBACK_PORT`, "the registered fallback port" (`bind_server`, :641-690). */
+const CODEX_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann'
+const CODEX_LOGIN_PORTS: readonly number[] = [1455, 1457]
+
+/** Whether [page], on OpenAI's own host already ([signInPage]), is Codex's own login: for Codex's client alone, returning
+ *  to Codex's login server on this machine, `http://127.0.0.1:{port}/auth/callback` (`server.rs:197`) at one of [ports].
+ *  Read from mixed output, another program's page there for a client and a port of its own would have the phone's code
+ *  replayed to that port, where the program waits (#5390). Its client and its redirect are each given once, so no reader
+ *  of the page takes a second one. */
+function codexLogin(page: string, ports: readonly number[]): boolean {
+  const query = new URL(page).searchParams
+  const redirect = loopbackRedirectOf(page), clients = query.getAll('client_id')
+  return !!redirect && query.getAll('redirect_uri').length === 1 && ports.includes(Number(redirect.port))
+    && redirect.pathname === '/auth/callback' && clients.length === 1 && clients[0] === CODEX_CLIENT_ID
+}
+
+/** [engine]'s executable here: where Harness installs it first (lib/engineInstall.ts), else the PATH's. On Windows each
+ *  path is looked for as a launch looks for it (kit/launchExecutable.ts): its `.exe`, or npm's `.cmd` shim, never the sh
+ *  script npm writes beside the shim, which nothing on Windows runs; and past a Store app's alias, which is no engine
+ *  (lib/windows/storeAppAlias.ts). There an engine found nowhere is not installed: never its bare name, which `spawn`
+ *  looks for in the working folder before the PATH (docs/windows-rules.md; #5390). */
 export function engineExecutable(engine: SignInEngine, exists: (path: string) => boolean = executable): string {
   const recipe = engineInstallRecipe(engine)
-  return (recipe ? engineInstallPaths(recipe, accountHome()) : []).find(exists) ?? engine
+  const installed = recipe ? engineInstallPaths(recipe, accountHome()).flatMap(windowsPrograms) : []
+  if (process.platform !== 'win32') return installed.find(exists) ?? engine
+  const found = [...installed, ...windowsLaunchCandidates(engine)].find((path) => exists(path) && notStoreAppAlias(path))
+  if (!found) throw new EngineSignInLine(`${engine}NotInstalled`)
+  return found
 }
 
 function executable(path: string): boolean {
   try { accessSync(path, constants.X_OK); return true } catch { return false }
 }
 
-/** A login under way: its process, and the file its BROWSER writes the localhost page to. */
+/** A login under way: its process, how it is ended ([endLogin]), and for Claude Code on Linux, the one place BROWSER is
+ *  read, the localhost page its BROWSER wrote (#5390). */
 export interface EngineLogin {
-  child: ChildProcess; page: () => string | null; done: () => void
-  /** False for a login that prints no code page of its own (Codex's prints the localhost page itself): its page is the one
-   *  BROWSER wrote, and nothing is typed into it. */
-  codePages?: boolean
+  child: ChildProcess; end: () => void; page?: () => string | null; done: () => void
+}
+
+/** Ends [child], a login that runs. On Windows a kill is TerminateProcess of that one process, and the job Node starts it
+ *  in holds it alone (docs/windows-rules.md): what it started, an engine's own program behind a wrapper (npm's codex.js
+ *  runs codex.exe), with its login server on 127.0.0.1, ends with it only where that wrapper ties it so. So its whole
+ *  tree is ended (lib/windows/endChildTree.ts), as a launch's engine is (lib/ptyHostBackend.ts `signalProcess`) and as
+ *  cable/hosts/orca.ts ends its watch (#5390). */
+function endLogin(child: ChildProcess): void {
+  if (process.platform !== 'win32') child.kill('SIGKILL')
+  else void endChildTree(child)
 }
 
 /** Who the person signs in to, for what is said to them. */
 const ACCOUNT: Record<SignInEngine, string> = { claude: 'Claude', codex: 'ChatGPT' }
-const NAME: Record<SignInEngine, string> = { claude: 'Claude Code', codex: 'Codex' }
 
-/** The engine sign-in's area: a refused page, and a login that ended unsigned, by its engine. Never the login's own
- *  output, which mixes in other programs' words (#5366). */
-const ENGINE_SIGN_IN_LINES: KnownLines<`${SignInEngine}PageRefused` | SignInEngine> = {
+/** The engine sign-in's area: a refused page, a login that ended unsigned, one that could not start, and an engine not
+ *  here, by its engine. Never the login's own output, which mixes in other programs' words (#5366), nor an error's
+ *  (#5390). */
+type EngineSignInLineKind = `${SignInEngine}${'PageRefused' | 'NotStarted' | 'NotInstalled'}` | SignInEngine
+const ENGINE_SIGN_IN_LINES: KnownLines<EngineSignInLineKind> = {
   claudePageRefused: 'That sign-in page isn\'t Claude\'s. Try again.',
   codexPageRefused: 'That sign-in page isn\'t Codex\'s. Try again.',
   claude: 'Claude did not take it. Try again.',
   codex: 'Codex did not take it. Try again.',
+  claudeNotStarted: 'Harness can\'t start Claude Code on this computer.',
+  codexNotStarted: 'Harness can\'t start Codex on this computer.',
+  claudeNotInstalled: 'Claude Code isn\'t installed on this computer.',
+  codexNotInstalled: 'Codex isn\'t installed on this computer.',
+}
+
+/** A line of the engine sign-in's own, thrown: its words are only ever the area's table's (#5378). */
+export class EngineSignInLine extends KnownLine<EngineSignInLineKind> {
+  constructor(kind: EngineSignInLineKind) {
+    super(ENGINE_SIGN_IN_LINES, kind)
+    this.name = 'EngineSignInLine'
+  }
 }
 
 interface Job {
@@ -152,7 +214,7 @@ const runs = ({ over, login: { child } }: Job): boolean => !over && child.exitCo
 /** A Claude Code whose sign-in is being taken: it stays so until its process ends. */
 const beingTaken = ({ engine, result }: Job): boolean => engine === 'claude' && result.state === 'checking'
 
-/** How long after its printed page the localhost one may still be on its way from BROWSER. */
+/** How long after its printed page Claude's localhost one may still be on its way from BROWSER. */
 const LOCAL_PAGE_WAIT_MS = 3_000
 
 export class EngineSignIns {
@@ -168,6 +230,9 @@ export class EngineSignIns {
     /** The folder trust recorded for the harness's own folder, once it is signed in. */
     private readonly trust: (engine: SignInEngine, folder: string) => void = trustHarnessFolder,
     private readonly log: (line: string) => void = (line) => console.log(line),
+    /** Codex's login server's ports: set by a test alone, whose fake listens where nothing else on the computer does,
+     *  as another login may hold Codex's own two. */
+    private readonly codexPorts: readonly number[] = CODEX_LOGIN_PORTS,
   ) {}
 
   /** `engine_sign_in` {operationId, engine, callback?, code?, folder?}: starts the sign-in of [engine] under a new id;
@@ -202,7 +267,14 @@ export class EngineSignIns {
         return { error: 'SIGN_IN_EXPIRED', detail: `The sign-in stopped on this computer. Open ${ACCOUNT[engine]}'s page again.` }
       }
       if (!this.replace()) return BUSY
-      job = this.job = this.begin(input.operationId, engine)
+      try { job = this.job = this.begin(input.operationId, engine) } catch (error) {
+        // An engine found nowhere on Windows, its own line ([engineExecutable]); else a login Windows cannot start as
+        // asked (lib/windows/launch.ts), or a batch file `spawn` refuses at once (EINVAL): a fixed line, as the error's
+        // words name the program in the person's profile. The log names its kind (#5390).
+        const { line, kind } = shownLine(error, lineOf(ENGINE_SIGN_IN_LINES, `${engine}NotStarted`))
+        this.log(`[engine-sign-in] ${engine} · not started · ${kind}`)
+        return { error: error instanceof KnownLine ? 'ENGINE_UNAVAILABLE' : 'ENGINE_LAUNCH_REFUSED', detail: line }
+      }
     }
     this.look(job)
     if (job.result.state !== 'page') return job.result
@@ -255,27 +327,18 @@ export class EngineSignIns {
     job.rest?.cancel()
     this.beside.delete(job.id)
     if (job.over) return
-    if (runs(job)) job.login.child.kill('SIGKILL')
+    if (runs(job)) job.login.end()
     job.over = true
     job.login.done()
   }
 
-  /** The page once both are known: the localhost one its BROWSER wrote, else (an older Claude Code that opens none)
-   *  the code page alone. A login with no code page (Codex) has the localhost page only, once BROWSER wrote it. */
+  /** Claude's page once both are known: the localhost one its BROWSER wrote, else (an older Claude Code that opens none,
+   *  or no BROWSER: macOS and Windows) the code page alone. Codex's is set as it is read ([begin]). */
   private look(job: Job): void {
-    if (job.result.state !== 'starting') return
-    if (job.login.codePages === false) {
-      const local = job.login.page()
-      if (!local) return
-      // Checked as Claude's is (#5385): the phone opens it, and BROWSER can be handed a page by whatever it was asked of.
-      const url = loopbackRedirectOf(local) ? signInPage('codex', local) : null
-      if (!url) return this.refuse(job)
-      job.result = { ok: true, state: 'page', url, codeUrl: null }
-      return
-    }
-    if (!job.codeUrl) return
-    const local = job.login.page()
-    if (!local && this.now() - job.codeAt < LOCAL_PAGE_WAIT_MS) return
+    if (job.result.state !== 'starting' || !job.codeUrl) return
+    const local = job.login.page?.() ?? null
+    // With no BROWSER, no localhost page is on its way, and the code page is not held back for one (#5390).
+    if (!local && job.login.page && this.now() - job.codeAt < LOCAL_PAGE_WAIT_MS) return
     // The phone opens the localhost page first, so it is checked and sent as the printed one is (#5366).
     const url = local && loopbackRedirectOf(local) ? signInPage('claude', local) : job.codeUrl
     if (!url) return this.refuse(job)
@@ -316,13 +379,19 @@ export class EngineSignIns {
     }
     const read = (chunk: Buffer): void => {
       if (job.output.length < MAX_OUTPUT) job.output += chunk.toString('utf8')
-      if (job.codeUrl || job.result.error || login.codePages === false) return
-      // The whole output, not this chunk: a colour code split across two chunks is taken out too. Each code leaves a line
-      // break where it was, so the text after one is not joined to the page (#5385).
-      const printed = claudeSignInPageOf(stripVTControlCharacters(job.output.replace(/\x1b/g, '\n\x1b')))
+      if (job.codeUrl || job.result.state !== 'starting') return
+      // The whole output, not this chunk: a colour code split across two chunks is taken out too. Each code, from ESC or
+      // C1's one-byte CSI, which are taken out alike, leaves a line break where it was, so the text after one is not
+      // joined to the page (#5385, #5390).
+      const printed = printedSignInPageOf(engine, stripVTControlCharacters(job.output.replace(/[\x1b\x9b]/g, '\n$&')))
       if (!printed) return
-      const page = signInPage('claude', printed)
-      if (!page) return this.refuse(job)
+      const page = signInPage(engine, printed)
+      // Codex's is its localhost page, its only one: it must return to Codex's own login on this machine (#5390).
+      if (!page || (engine === 'codex' && !codexLogin(page, this.codexPorts))) return this.refuse(job)
+      if (engine === 'codex') {
+        job.result = { ok: true, state: 'page', url: page, codeUrl: null }
+        return
+      }
       job.codeUrl = page
       job.codeAt = this.now()
     }
@@ -331,7 +400,7 @@ export class EngineSignIns {
     child.stdin?.on('error', () => { /* it exited before reading the code */ })
     child.on('error', () => {
       ended()
-      job.result = { error: 'ENGINE_UNAVAILABLE', detail: `${NAME[engine]} is not installed on this computer.` }
+      job.result = { error: 'ENGINE_UNAVAILABLE', detail: lineOf(ENGINE_SIGN_IN_LINES, `${engine}NotInstalled`) }
     })
     child.on('close', (status) => {
       ended()
@@ -353,26 +422,56 @@ export class EngineSignIns {
   }
 }
 
-/** `claude auth login --claudeai`, or `codex login`, its pages for the phone: BROWSER writes the one it is handed into a
- *  file of its own, and opens nothing; no display either, so nothing opens on this computer's screen. Claude Code's input
- *  stays open for a code; Codex prints the localhost page itself and asks for none. */
-export function startEngineLogin(engine: SignInEngine): EngineLogin {
+/** `claude auth login --claudeai`, or `codex login`, run as on [platform], its pages for the phone: each prints its own.
+ *  On macOS and Windows each also opens its page in this computer's browser, as it does when run by hand; only on Linux,
+ *  with no display passed and BROWSER set, does none open here. Claude Code's input stays open for a code; Codex asks for
+ *  none. Throws for a login Windows cannot start: the engine found nowhere there, its own line ([engineExecutable]),
+ *  `WindowsLaunchRefused` (lib/windows/launch.ts), or `spawn`'s EINVAL for a batch file. */
+export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform = process.platform): EngineLogin {
+  const { WAYLAND_DISPLAY: _wayland, DISPLAY: _x11, ...env } = process.env
+  const login = engine === 'codex' ? ['login'] : ['auth', 'login', '--claudeai']
+  // Run as a launch of the engine runs it (lib/windows/launch.ts): on Windows npm's `.cmd` shim as its script under node,
+  // as `spawn` with no shell runs neither that shim nor the sh script beside it (#5390). Not by lib/engineProcess.ts
+  // `startEngine`, though a login may renew: what that starts is untied and never ended, where a sign-in stays tied and is
+  // ended on purpose (a refused page, a replaced sign-in, its time up; above).
+  const [file, ...args] = windowsEngineArgv(engine, [engineExecutable(engine), ...login])
+  // Hidden, as a launch starts its engine (lib/engineProcess.ts): the daemon has no console, so on Windows the login
+  // would get one of its own, flashing up as the phone starts a sign-in (docs/windows-rules.md, rule 1). Node reads
+  // windowsHide on Windows alone.
+  const spawn = (browsing: NodeJS.ProcessEnv = {}): ChildProcess =>
+    spawnTied(file!, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, ...browsing }, windowsHide: true })
+  // BROWSER is set on Linux alone. Neither engine reads it on macOS or Windows: Claude Code 2.1.347 opens a page with
+  // `open` or `rundll32 url.dll,OpenURL`, and Codex its default browser. Other Unix (BSD), where Codex's webbrowser crate
+  // reads it too, are not a Harness platform, and the printed page still works there (#5390).
+  if (platform !== 'linux') {
+    const child = spawn()
+    return { child, end: () => endLogin(child), done: () => {} }
+  }
+  // Linux reads it: Claude Code's localhost page comes through it (xdg-open honours BROWSER with no display; the phone
+  // caught that redirect on Harness OS, #4645). For Codex it only keeps a browser from opening on this computer; its
+  // page is still the one it printed.
   const folder = mkdtempSync(join(tmpdir(), `harness-${engine}-sign-in-`))
   const page = join(folder, 'page'), browser = join(folder, 'browser')
-  // Written whole beside it and renamed in, so `page()` never reads a page cut short (#5385); `mv` by its path, as the
-  // engine may run it with a search path of its own.
-  writeFileSync(browser, '#!/bin/sh\nprintf \'%s\\n\' "$1" > "$HARNESS_SIGN_IN_PAGE.tmp" && /bin/mv -f "$HARNESS_SIGN_IN_PAGE.tmp" "$HARNESS_SIGN_IN_PAGE"\n',
-    { mode: 0o700 })
-  const { WAYLAND_DISPLAY: _wayland, DISPLAY: _x11, ...env } = process.env
-  const args = engine === 'codex' ? ['login'] : ['auth', 'login', '--claudeai']
-  const child = spawnTied(engineExecutable(engine), args,
-    { stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, BROWSER: browser, HARNESS_SIGN_IN_PAGE: page } })
+  // Never thrown: the timers that end a sign-in call it, and it would end the service, with the other sign-in (the tie).
+  const done = (): void => { try { rmSync(folder, { recursive: true, force: true }) } catch { /* it stays in the temporary folder */ } }
+  let child: ChildProcess
+  try {
+    // Written whole beside it and renamed in, so `page()` never reads a page cut short (#5385); `mv` by its path, as the
+    // engine may run it with a search path of its own.
+    writeFileSync(browser, '#!/bin/sh\nprintf \'%s\\n\' "$1" > "$HARNESS_SIGN_IN_PAGE.tmp" && /bin/mv -f "$HARNESS_SIGN_IN_PAGE.tmp" "$HARNESS_SIGN_IN_PAGE"\n',
+      { mode: 0o700 })
+    child = spawn({ BROWSER: browser, HARNESS_SIGN_IN_PAGE: page })
+  } catch (error) {
+    // Refused as it starts (its script not written, or a start `spawn` refuses at once): no login is left to remove its
+    // folder later (#5390).
+    done()
+    throw error
+  }
   return {
     child,
-    page: () => { try { return readFileSync(page, 'utf8').trim() || null } catch { return null } },
-    // Never thrown: the timers that end a sign-in call it, and it would end the service, with the other sign-in (the tie).
-    done: () => { try { rmSync(folder, { recursive: true, force: true }) } catch { /* it stays in the temporary folder */ } },
-    ...(engine === 'codex' ? { codePages: false } : {}),
+    end: () => endLogin(child),
+    ...(engine === 'claude' ? { page: () => { try { return readFileSync(page, 'utf8').trim() || null } catch { return null } } } : {}),
+    done,
   }
 }
 

@@ -18,6 +18,7 @@ import { BackendLine } from './backendLine.js'
 import { GatewayError } from './connectors/gateway.js'
 import { SignInError } from './connectors/oauth.js'
 import { ConnectorError } from './connectors/store.js'
+import { EngineSignInLine } from './engineSignIn.js'
 import { KnownLine } from './knownLine.js'
 import { LoginLine } from './loginCallback.js'
 import type { PortFailure } from './sharedMachinesPort.js'
@@ -47,7 +48,7 @@ const WHY: Record<Rule, string> = {
 }
 
 /** Every known-line class: its prototype reaches KnownLine, and the walk finds no other. */
-const FOLDED = { KnownLine, DeviceLine, BackendLine, AccountLine, LoginLine, ConnectorError, GatewayError, SignInError }
+const FOLDED = { KnownLine, DeviceLine, BackendLine, AccountLine, LoginLine, EngineSignInLine, ConnectorError, GatewayError, SignInError }
 
 /**
  * Classes #5378 has not folded yet: their free-text constructions, counted, may only go down. Each is named by where
