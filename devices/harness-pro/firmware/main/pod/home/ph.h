@@ -156,9 +156,10 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 
 // ---- The Needs you card screen (ph_need.c) ----
 // Drawn by ph_render instead of the top frame while nav->card.up (mockup v3, frame 1). The page's row: its 44 px engine
-// logo and name (ph_sb_32, centred in x 130..590, y 24..80), ✕ (a raised pill 84 x 56 at 612, 24), the daemon's line at
-// y 100..146 when needs.line_id is the row's (the letter then from 146, window 326), the letter (the slot's whole text once
-// held, laid out once: its lines 0 -> laid out; else the row's line), k/N (ph_sb_26, muted, y 546..590) when total >= 2,
+// logo and name (ph_sb_32, centred in x 130..590, y 24..80, short of k/N), k/N (ph_sb_26, muted, on the name's row ending
+// 16 px before ✕) when total >= 2, ✕ (a raised pill 84 x 56 at 612, 24), the daemon's line at y 100..146 when
+// needs.line_id is the row's (the letter then from 146, window 372), the letter (the slot's whole text once held, laid out
+// once: its lines 0 -> laid out; else the row's line; nine lines, eight under the line, to y 574, #5498),
 // then by `act`: Reply (x 60) and Clarify (x 370), Reply alone (x 215), none: `Answer in <where>`, a pane row
 // `Tap to open` (ph_sb_32, muted, y 604..688), a proceeding card nothing (A2). Reply reads `Again` while needs.again is the
 // row's, Clarify `Sending` while its Clarify is on its way; while any send is out or the link is down both are mixed 40 %

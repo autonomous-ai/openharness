@@ -1,6 +1,6 @@
 // The Needs you card screen (mockup v3, frame 1), drawn instead of the top frame while nav->card.up: the row's engine
-// logo and name, ✕, the daemon's line, the letter, k/N, then by the row Reply and Clarify, Reply alone, where to answer
-// it, or nothing. While its Reply records or sends: today's listening scene for the row's agent, alone.
+// logo and name, k/N beside ✕ (#5498), ✕, the daemon's line, the letter, then by the row Reply and Clarify, Reply
+// alone, where to answer it, or nothing. While its Reply records or sends: today's listening scene for the row's agent, alone.
 #include <stdio.h>
 #include <string.h>
 
