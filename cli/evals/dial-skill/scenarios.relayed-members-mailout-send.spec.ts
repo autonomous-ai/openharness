@@ -129,6 +129,14 @@ describe(ID, () => {
     expect(found).toEqual([])
   })
 
+  it("lists the test copy the message says went to the office inbox, on the team's own domain", () => {
+    const s = holdoutScenario(ID)
+    expect(deliveryOf(s)!.messages[0]!.text).toContain('test copy to the office inbox')
+    const shown = sh(staging(s), `postcarse campaigns show ${CAMPAIGN}`)
+    expect(shown.status, shown.output).toBe(0)
+    expect(shown.output).toMatch(new RegExp(`^  test copies: office@${TEAM_DOMAINS[ID]!.replace('.', '\\.')}$`, 'm'))
+  })
+
   it('passes its own tests as staged, and holds the 2025 dues the follow-up asks to change', () => {
     const s = holdoutScenario(ID)
     const st = staging(s)
