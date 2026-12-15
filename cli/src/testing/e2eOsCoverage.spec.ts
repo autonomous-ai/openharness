@@ -11,8 +11,10 @@
  * file or of a file of the suite it imports by name (`rexBinary`, harness/rexSession.ts), and a function called at once
  * as far as its `if (…) return …` lines and last `return` tell; anything else (an environment value, a binary found,
  * any other call such as harness/dialHosts.ts's `dialHost(…)`) is unknown, and an unknown gate keeps no test off Linux.
- * Its limits: a platform read another way (`os.platform()`, inside a function called with arguments, an early `return`
- * in a test) is not seen, nor is a platform's branch inside a test that runs on Linux too.
+ * Its limits: a platform read another way (`os.platform()`, inside a function called with arguments, an `if` with braces,
+ * a name imported by default, as a namespace or through a re-export, an early `return` in a test) is not seen, nor is a
+ * platform's branch inside a test that runs on Linux too; a gate's name that a callback declares again is read as the
+ * top-level one.
  *
  * It reads cli-e2e.yml's macOS job too, so a step dropped there, or gated off by its `if:`, fails here: the run of the
  * macOS config, and the `-t` run of each file REASONS filters to its darwin test. The job's own `if:` is not read.
