@@ -10,10 +10,10 @@ on:
 permissions:
   contents: read
 
-# A called workflow cannot read its caller's env. The managed runtime the CLI ships on; keep in sync with cli-e2e.yml's,
-# ci.yml's and release.yml's pins.
+# A called workflow cannot read its caller's env. The managed runtime the CLI ships on: a copy of the root .node-version
+# for the composite setup's node-version, which test_node_pin.py holds to it.
 env:
-  CLI_NODE_VERSION: 24.22.2
+  CLI_NODE_VERSION: 24.22.3
 
 jobs:
   dial-hosts:

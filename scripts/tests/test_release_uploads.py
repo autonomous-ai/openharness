@@ -80,6 +80,17 @@ else:
     raise AssertionError("unexpected gcloud call: " + repr(args))
 '''
 
+# A gpgv that passes only for the fake keyring's bytes, the detached signature and then the signed list (#5422).
+GPGV = r'''
+import sys
+from pathlib import Path
+args = sys.argv[1:]
+if len(args) != 4 or args[0] != "--keyring" or Path(args[1]).read_bytes() != b"keyring" \
+        or not args[2].endswith("/SHASUMS256.txt.sig") or not args[3].endswith("/SHASUMS256.txt"):
+    sys.exit(f"unexpected gpgv call: {args!r}")
+sys.exit(1 if b"BAD" in Path(args[2]).read_bytes() else 0)
+'''
+
 
 class FakeStore:
     def setUp(self):
@@ -435,10 +446,18 @@ class ManagedNodeRuntimeTests(ManagedRuntimeCases, FakeStore, unittest.TestCase)
 
     def setUp(self):
         super().setUp()
-        self.copy("desktop/scripts/publish-managed-node-runtime.sh", "cli/scripts/lib/gcs.sh", "scripts/gcs_put_once.py")
+        self.copy("desktop/scripts/publish-managed-node-runtime.sh", "cli/scripts/lib/gcs.sh",
+                  "cli/scripts/lib/verify-node-shasums.sh", "scripts/gcs_put_once.py")
         self.dist = self.root / "dist" / "v24.0.1"
         self.dist.mkdir(parents=True)
         self.build(b"")
+        # The signed list (#5422): a fake keyring, its pin, and a gpgv that checks what it is handed and fails a
+        # signature that says BAD, as gpgv does for a list someone changed.
+        (self.root / "pubring.kbx").write_bytes(b"keyring")
+        (self.dist / "SHASUMS256.txt.sig").write_bytes(b"signature")
+        self.tool("gpgv", GPGV)
+        self.env.update(NODE_RELEASE_KEYRING_URL=(self.root / "pubring.kbx").as_uri(),
+                        NODE_RELEASE_KEYRING_SHA256=hashlib.sha256(b"keyring").hexdigest())
 
     def build(self, mark):
         sums = []
@@ -452,6 +471,20 @@ class ManagedNodeRuntimeTests(ManagedRuntimeCases, FakeStore, unittest.TestCase)
         return subprocess.run(["bash", str(self.tree / "desktop/scripts/publish-managed-node-runtime.sh"), "24.0.1"],
                               env=dict(self.env, NODE_DIST_BASE=(self.root / "dist").as_uri(), **env),
                               capture_output=True, text=True, timeout=60)
+
+    def test_a_list_whose_signature_does_not_verify_uploads_nothing(self):
+        (self.dist / "SHASUMS256.txt.sig").write_bytes(b"BAD signature")
+        result = self.publish()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("error: SHASUMS256.txt does not carry a valid signature from a Node release key", result.stderr)
+        self.assertFalse(any(self.stored(path).exists() for path in (*self.FILES, self.MANIFEST)))
+        self.assertNotIn(" cp ", (self.store / "gcloud.log").read_text())
+
+    def test_a_keyring_that_is_not_the_pinned_one_uploads_nothing(self):
+        result = self.publish(NODE_RELEASE_KEYRING_SHA256="b" * 64)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("does not match its pinned sha256", result.stderr)
+        self.assertFalse(any(self.stored(path).exists() for path in (*self.FILES, self.MANIFEST)))
 
 
 class ManagedTmuxRuntimeTests(ManagedRuntimeCases, FakeStore, unittest.TestCase):

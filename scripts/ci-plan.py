@@ -808,8 +808,9 @@ def windows_only(path):
         # The host's crate, the terminal it builds on (term/, and the vendored one in tui/vendor/), the serial bridge.
         path.startswith(("pty/", "term/", "tui/vendor/", "serial/", "cli/src/lib/ptyHost", "cli/scripts/windows-ci/"))
         or PurePosixPath(path).name == "install.ps1"
+        # The runtime pin: windows.yml's jobs set up Node from it, and fetch the Windows Node the install ships by it.
         or path in {".github/workflows/windows.yml", "cli/vitest.e2e.windows.config.ts",
-                    "cli/scripts/windows-install-manifest.mjs"}
+                    "cli/scripts/windows-install-manifest.mjs", ".node-version"}
         # The Store's pipe script: check-install.ps1 runs it against the installed daemon.
         or path.startswith("store/tools/windows-ci/")
         # A file's own name, not a folder's (cli/src/lib/windows/ runs x64 alone), in the code its specs and the dial's
@@ -953,7 +954,9 @@ CI_WORKFLOW = ".github/workflows/ci.yml"
 # exactly, and a runner's file system may not, some by simple upper case (a dotless i uppercases to I).
 # The root's Git files: they change what every job's checkout holds (line endings, submodules) or counts as untracked. A
 # .gitattributes at any depth changes the line endings of its folder's files, which any job may check out.
-EVERY_SUITE_FILES = frozenset({"makefile", "gnumakefile", ".gitattributes", ".gitignore", ".gitmodules"})
+# .node-version is the Node every Node job sets up (test_node_pin.py): a new one is every suite's to pass.
+EVERY_SUITE_FILES = frozenset({
+    "makefile", "gnumakefile", ".gitattributes", ".gitignore", ".gitmodules", ".node-version"})
 # A run that changes these defines its own jobs; make merge-pr refuses such a PR by the same list.
 WORKFLOW_FOLDERS = (".github/workflows/", ".github/actions/")
 EVERY_SUITE_FOLDERS = ("scripts/", *WORKFLOW_FOLDERS)
@@ -966,9 +969,9 @@ def folded(path):
 
 def runs_every_suite(path):
     """Whether a change to the path runs every suite: anything under scripts/, .github/workflows/ or .github/actions/,
-    and the root's make and Git files, in any letter case, but the planner's own scripts and scripts/tests/, exactly so
-    named, which keep their own selection (scripts/tests/ runs in process checks; ALSO selects the job that runs one of
-    its files). A .gitattributes at any depth, in any letter case, runs every suite too."""
+    and the root's make and Git files and its Node pin, in any letter case, but the planner's own scripts and
+    scripts/tests/, exactly so named, which keep their own selection (scripts/tests/ runs in process checks; ALSO selects
+    the job that runs one of its files). A .gitattributes at any depth, in any letter case, runs every suite too."""
     if path in PLANNER_FILES or path.startswith("scripts/tests/"):
         return False
     return any(name in EVERY_SUITE_FILES or name.startswith(EVERY_SUITE_FOLDERS)

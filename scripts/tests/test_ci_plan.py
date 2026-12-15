@@ -979,7 +979,7 @@ class SelectionTests(unittest.TestCase):
                      "cli/src/engines/kit/windowsHooks.ts", "cli/e2e/dialWindows.e2e.ts", "cli/e2e/harness/windowsDaemon.ts",
                      "cli/vitest.e2e.windows.config.ts", "cli/scripts/windows-ci/check-install.ps1",
                      "cli/scripts/windows-ci/opencode.mts", "cli/scripts/windows-install-manifest.mjs",
-                     ".github/workflows/windows.yml"):
+                     ".github/workflows/windows.yml", ".node-version"):
             with self.subTest(path=path):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertTrue(planner.windows_only(path))
@@ -2587,6 +2587,15 @@ class GitPlanTests(unittest.TestCase):
         plan = self.ci_file_plan("cli/.gitignore")
         self.assertEqual((set(plan["suites"]), plan["reasons"]), planner.select(["cli/.gitignore"]))
         self.assertNotEqual(set(plan["suites"]), planner.SUITES)
+
+    def test_a_change_to_the_node_pin_runs_every_suite(self):
+        # .node-version is the Node every Node job sets up (test_node_pin.py): a new Node is every suite's to pass, and
+        # windows.yml fetches the Windows Node the install ships by it, on both legs.
+        self.ci_files_base()
+        plan = self.ci_file_plan(".node-version")
+        self.assertEqual(set(plan["suites"]), planner.SUITES)
+        self.assertEqual(plan["reasons"][".node-version"], sorted(planner.SUITES))
+        self.assertTrue(plan["e2e"]["windows_arm64"])
 
     def test_a_mode_change_under_scripts_runs_every_suite(self):
         self.ci_files_base()

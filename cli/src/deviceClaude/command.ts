@@ -196,7 +196,9 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
       return runStart({ stdin: deps.stdin, engine: 'claude', dataDir: deps.dataDir, acts: () => claudeSkillOn(deps.dataDir), out: deps.out })
     case 'stop':
       return runStop({
-        stdin: deps.stdin, dataDir: deps.dataDir, engine: 'claude', out: deps.out, ask: nudge(deps),
+        stdin: deps.stdin, dataDir: deps.dataDir, engine: 'claude', out: deps.out, ask: nudge(deps), now: Date.now,
+        // Spread, as an interface's type has no index signature for the listener's message.
+        report: (message) => nudge(deps)({ ...message }),
         // `sdk-cli` under `claude -p`, `cli` in the TUI (Part 5's spike, F1).
         headless: () => /^sdk-/.test(deps.env.CLAUDE_CODE_ENTRYPOINT ?? ''),
         acts: () => claudeSkillOn(deps.dataDir),
@@ -391,8 +393,9 @@ async function heldLine(engine: DialEngine, deps: DeviceDeps): Promise<string | 
   return hold ? notOver(engine, heldAs(hold))?.line : undefined
 }
 
-/** The Stop hook's report to the devices' listener, with no answer in NUDGE_ANSWER_MS read as none. */
-function nudge(deps: DeviceDeps): StopDeps['ask'] {
+/** The Stop hook's reports to the devices' listener, its nudge and a quota stop, with no answer in NUDGE_ANSWER_MS read
+ *  as none. */
+function nudge(deps: DeviceDeps): (message: { type: string } & Record<string, unknown>) => ReturnType<StopDeps['ask']> {
   return deps.ask ?? ((message) => askDevices(deps.dataDir, message, { timeoutMs: NUDGE_ANSWER_MS }))
 }
 

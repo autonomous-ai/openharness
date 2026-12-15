@@ -125,7 +125,8 @@ function rfc2822(fields: Record<string, unknown>): string {
 export function encode(name: string, fields: Record<string, unknown>): string {
   if (name === 'rfc2822_base64url') return base64Url(rfc2822(fields))
   if (name === 'base64url') return base64Url(typeof fields.value === 'string' ? fields.value : '')
-  throw new ConnectorError(`This connection asked for an encoding this version of Harness does not know ("${name}"). Update Harness.`)
+  // Not the name it asked for: that is the server's (#5378).
+  throw new ConnectorError('unknown_encoding')
 }
 
 /** A body template filled in: strings substituted, a map naming `$encode` handed to that encoder. */

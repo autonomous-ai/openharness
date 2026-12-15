@@ -8,7 +8,8 @@
 # after a Reply heard nothing (card-again), Not sent. Try again. after a Clarify (card-not-sent), a Reply's Talk 7 s in
 # with the card quoted (card-reply-talk), the toast over the Overview (toast), and the bell at the app column's foot
 # with two and twelve waiting (bell-2, bell-12). The Overview of 1, 3 and 7 agents under Tim's icon with
-# nothing waiting (overview-1, overview-3, overview-7), and page 1 under Ghostty (overview-ghostty). The
+# nothing waiting (overview-1, overview-3, overview-7), its count drawn as 99 (overview-99), page 1 under Ghostty
+# (overview-ghostty) and under a name wider than the column (overview-long-name). The
 # update to 0.1.4 over page 1: at its begin (update-0), at 42 % (update-42), restarting (update-restarting), and the
 # Overview back with the failure notice (update-failed). The Apps page of frame 09 from page 1: six cards with Orca shown
 # (apps), the second page of nine apps (apps-page2), and its header and Back alone with no app (apps-none). Page 1 with
@@ -51,7 +52,7 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -DHT_WIDTH=1920 -DHT_
 
 for s in unlinked empty page1 page2 page-working page-done page-needs recap recap-scrolled talk-listening talk-sending \
          card card-reply-alone card-answer-in card-kn card-sending card-again card-not-sent card-reply-talk toast \
-         bell-2 bell-12 overview-1 overview-3 overview-7 overview-ghostty \
+         bell-2 bell-12 overview-1 overview-3 overview-7 overview-ghostty overview-99 overview-long-name \
          update-0 update-42 update-restarting update-failed apps apps-page2 apps-none overview-bell-done notice-queued; do
     "$out/max_render" "$s" "$out/$s.ppm" >/dev/null
     echo "$(shasum -a 256 < "$out/$s.ppm" | cut -d' ' -f1)  $s"

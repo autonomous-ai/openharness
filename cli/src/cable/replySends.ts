@@ -27,6 +27,8 @@ export interface ReplySendsDeps {
   rules: NoticeRules
   /** A press of Clarify is use of the dial; a Voice's is counted by its own end. */
   used(): void
+  /** A Voice's words reached the agent of quota row [id] (Needs.quotaPin, #5343): that row goes, so a press again finds none. */
+  quotaReplied(agentId: string, id: string): void
 }
 
 const refused = (message: string): SendOutcome => ({ ok: false, message })
@@ -35,14 +37,19 @@ const NOT_SENT = 'Not sent. Try again.'
 export class ReplySends {
   constructor(private readonly deps: ReplySendsDeps) {}
 
-  /** The person's [words] to the agent that rang the card [pin] names, with its line quoted. The card goes when the route
-   *  says they reached it, and on nothing less: a throw may have sent them, so it keeps the card and is the caller's. */
+  /** The person's [words] to the agent that rang the card [pin] names, with its line quoted; a quota stop's row asked
+   *  nothing, so its words go as they are (#5343). The card or row goes when the route says they reached it, and on nothing
+   *  less: a throw may have sent them, so it keeps them and is the caller's. */
   async voice(pin: ReplyPin, words: string, tell?: DeviceTell): Promise<SendOutcome> {
     // The quote alone would be a turn the person said nothing in.
     if (!words.trim()) return refused("Didn't catch that")
     return this.claimed(pin.id, async () => {
-      const outcome = await this.route(pin, replyText(words, pin, this.deps.clock()), 'card', tell)
-      if (outcome.ok) this.deps.notices.replied(pin.id)
+      const text = pin.quota ? words : replyText(words, pin, this.deps.clock())
+      const outcome = await this.route(pin, text, 'card', tell)
+      if (outcome.ok) {
+        if (pin.quota) this.deps.quotaReplied(pin.agentId, pin.id)
+        else this.deps.notices.replied(pin.id)
+      }
       return outcome
     })
   }

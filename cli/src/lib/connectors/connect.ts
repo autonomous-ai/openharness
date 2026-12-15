@@ -13,7 +13,7 @@ import { errorKind } from '../log.js'
 /** The sign-in that connects CODE: the gateway's or this computer's own. */
 export function signInFor(vault: Store, code: string, items: Record<string, CatalogItem>): SignIn {
   const item = items[code]
-  if (!item) throw new ConnectorError('This service is not available. Run harness login to see every service.')
+  if (!item) throw new ConnectorError('service_unavailable')
   return item.auth === 'app' ? new gateway.GatewaySignIn(code) : new LocalSignIn(vault, item.mcp_url!)
 }
 
@@ -76,16 +76,16 @@ export class Flows {
 
   get(flow: string): { connector: string, state: string, error: string } {
     const record = this.items.get(flow)
-    if (!record) throw new ConnectorError('This sign-in has ended. Try again.')
+    if (!record) throw new ConnectorError('sign_in_ended')
     return { connector: record.connector, state: record.state, error: record.error }
   }
 
   /** A browser redirect caught on another device (the phone), for this computer's own sign-in. */
   deliver(flow: string, url: string): { connector: string, state: string } {
     const record = this.items.get(flow)
-    if (!record || record.state !== 'pending' || record.cancel) throw new ConnectorError('This sign-in has ended. Try again.')
-    if (!record.signIn.deliver) throw new ConnectorError('This service finishes its sign-in on its own.')
-    try { record.signIn.deliver(url) } catch { throw new ConnectorError('This is not the sign-in address. Try again.') }
+    if (!record || record.state !== 'pending' || record.cancel) throw new ConnectorError('sign_in_ended')
+    if (!record.signIn.deliver) throw new ConnectorError('signs_in_itself')
+    try { record.signIn.deliver(url) } catch { throw new ConnectorError('wrong_redirect') }
     return { connector: record.connector, state: record.state }
   }
 
@@ -117,7 +117,7 @@ export async function addCustom(vault: Store, flows: Flows, data: Record<string,
   const name = text(data.name, 64).trim()
   const url = cleanUrl(typeof data.url === 'string' ? data.url.trim() : data.url)
   const headers = cleanHeaders(data.headers)
-  if (!name) throw new ConnectorError('Give the server a name.')
+  if (!name) throw new ConnectorError('server_name_missing')
   const taken = new Set([...Object.keys(vault.tokens()), ...Object.keys(services())])
   const code = customCode(name, taken)
   if (Object.keys(headers).length) {
@@ -136,8 +136,8 @@ export async function addApiKey(vault: Store, data: Record<string, unknown>, env
   const name = text(data.name, 64).trim()
   const origin = new URL(cleanUrl(typeof data.url === 'string' ? data.url.trim() : data.url)).origin
   const key = text(data.key, 4096).trim()
-  if (!name) throw new ConnectorError('Give the service a name.')
-  if (!key) throw new ConnectorError('Paste the API key.')
+  if (!name) throw new ConnectorError('service_name_missing')
+  if (!key) throw new ConnectorError('api_key_missing')
   const code = customCode(name, new Set([...Object.keys(vault.tokens()), ...Object.keys(services())]))
   await finish(vault, code, { access_token: key, token_type: 'Bearer', api_entry: { origin }, transport: 'none', obtained_at: Math.floor(Date.now() / 1000) }, name, env)
   return { connector: code, state: 'connected' }

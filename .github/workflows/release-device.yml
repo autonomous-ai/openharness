@@ -111,7 +111,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.2
+          node-version: 24.22.3
 
       - name: Install the build tools
         run: bash device-app/scripts/release-setup.sh
@@ -282,7 +282,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.2
+          node-version: 24.22.3
 
       - name: Install the build tools
         run: bash device-app/scripts/release-setup.sh
@@ -501,7 +501,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.2
+          node-version: 24.22.3
 
       - name: Install the build tools
         run: bash device-app/scripts/release-setup.sh

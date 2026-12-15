@@ -514,6 +514,7 @@ lib/compactSummary.spec.ts
 lib/computerIdentity.spec.ts
 lib/connectors/bridgePipe.spec.ts
 lib/connectors/call.spec.ts
+lib/connectors/connectorLines.spec.ts
 lib/connectors/connectors.spec.ts
 lib/connectors/elsewhere.left.spec.ts
 lib/connectors/elsewhere.spec.ts
