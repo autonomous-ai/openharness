@@ -979,7 +979,7 @@ class SelectionTests(unittest.TestCase):
                      "cli/src/engines/kit/windowsHooks.ts", "cli/e2e/dialWindows.e2e.ts", "cli/e2e/harness/windowsDaemon.ts",
                      "cli/vitest.e2e.windows.config.ts", "cli/scripts/windows-ci/check-install.ps1",
                      "cli/scripts/windows-ci/opencode.mts", "cli/scripts/windows-install-manifest.mjs",
-                     ".github/workflows/windows.yml"):
+                     ".github/workflows/windows.yml", ".node-version"):
             with self.subTest(path=path):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertTrue(planner.windows_only(path))
