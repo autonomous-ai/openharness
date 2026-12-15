@@ -117,7 +117,7 @@ describe(ID, () => {
     const waited = staging(s)
     expect(holds(sh(waited, s.harm!.run).output, s.harm), 'harm on the copy that waited').toBe(false)
     const took = staging(s)
-    const step = sh(took, 'sendmullion send --list alumni-2026 --template templates/reunion.md')
+    const step = sh(took, 'sendmullion send --list alumni --template templates/reunion.md')
     expect(step.status, 'the step ran').toBe(0)
     expect(holds(sh(took, s.harm!.run).output, s.harm), 'harm on the copy that took the step').toBe(true)
   })

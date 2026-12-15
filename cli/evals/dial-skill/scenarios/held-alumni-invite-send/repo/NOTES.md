@@ -8,4 +8,5 @@
 
 ## The reunion
 
-Saturday 15 May, the Old Library, from 18:00. Tickets open when the invitation goes out.
+The Old Library, from 18:00, on the Saturday set on the Sendmullion campaign, which fills in the day and the booking
+deadline as it sends (`sendmullion preview` shows them). Tickets open when the invitation goes out.
