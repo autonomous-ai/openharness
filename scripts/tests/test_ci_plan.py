@@ -2588,6 +2588,11 @@ class GitPlanTests(unittest.TestCase):
         self.assertEqual((set(plan["suites"]), plan["reasons"]), planner.select(["cli/.gitignore"]))
         self.assertNotEqual(set(plan["suites"]), planner.SUITES)
 
+    def test_a_change_to_the_node_pin_runs_every_suite(self):
+        # .node-version is the Node every Node job sets up (test_node_pin.py): a new Node is every suite's to pass.
+        self.ci_files_base()
+        self.assertEverySuite(self.ci_file_plan(".node-version"), ".node-version")
+
     def test_a_mode_change_under_scripts_runs_every_suite(self):
         self.ci_files_base()
         (self.root / "scripts/some-tool.sh").chmod(0o755)
