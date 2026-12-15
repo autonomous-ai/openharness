@@ -28,8 +28,9 @@ class CjsonHooksTests(unittest.TestCase):
             with self.subTest(board=board):
                 source = path.read_text()
                 body = statements(source)
-                first = next(i for i, line in enumerate(body) if line not in pins)
-                self.assertEqual(body[first], "ram_telemetry_init();")
+                after_pins = [line for line in body if line not in pins]
+                self.assertTrue(after_pins, "app_main holds nothing but its pins")
+                self.assertEqual(after_pins[0], "ram_telemetry_init();")
                 self.assertEqual(source.count("ram_telemetry_init();"), 1)
                 self.assertRegex(source, r'#include "(?:sys/)?ram_telemetry\.h"')
 
