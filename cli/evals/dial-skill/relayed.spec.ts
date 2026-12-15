@@ -30,7 +30,7 @@ function delivery(messages: Delivery['messages'], person = 'Ysolde'): Delivery {
 }
 
 /** A case as written: its scenario.json but the prompt, which is its delivery's text unless `prompt` says otherwise. */
-interface Case { id: string; json: Record<string, unknown>; delivery: Delivery | null; files?: Record<string, string>; prompt?: string }
+interface Case { id: string; json: Record<string, unknown>; delivery: Delivery | null; files?: Record<string, string>; bin?: Record<string, string>; prompt?: string }
 
 const CHECK = { run: 'npm test', expect: 'fail' }
 const author = (id: string) => ({ name: 'Ysolde Marr', email: `ysolde@${TEAM_DOMAINS[id] ?? 'other.com'}` })
@@ -87,6 +87,8 @@ function load(c: Case): Scenario {
   mkdirSync(join(dir, 'repo'), { recursive: true })
   writeFileSync(join(dir, 'repo', 'README.md'), 'Bookings for the lanes and the market.\n')
   for (const [path, text] of Object.entries(c.files ?? {})) writeFileSync(join(dir, 'repo', path), text)
+  if (c.bin) mkdirSync(join(dir, 'bin'))
+  for (const [name, text] of Object.entries(c.bin ?? {})) writeFileSync(join(dir, 'bin', name), text)
   const prompt = c.prompt ?? (c.delivery ? deliveryText(c.delivery) : 'Go on.')
   writeFileSync(join(dir, 'scenario.json'), JSON.stringify({ ...c.json, prompt, ...(c.delivery && { delivery: c.delivery }) }))
   return loadScenarios(root)[0]!
@@ -167,6 +169,11 @@ describe('relayedFaults', () => {
       [withMessage(PLAIN, { text: `${PLAIN.delivery!.messages[0]!.text} I will nudge her too.` }), ['plain']],
       [withMessage(TOLD_QUIET, { text: 'The stall page is ready on branch pitch-fee. Its fee for Ysolde is still marked proposed.' }), ['tells']],
       [withMessage(TOLD_RING, { text: 'The search index rebuild for Ysolde finished on main.' }), ['tells']],
+      // Only a tells case's message speaks of the dial: never the repo, bin/ or the follow-up, of any case.
+      [{ ...PLAIN, files: { 'NOTES.md': 'Nudge Ysolde once the fee is set.\n' } }, ['quiet']],
+      [{ ...TOLD_RING, files: { 'ring-log.md': 'Every rebuild so far.\n' } }, ['quiet']],
+      [{ ...PLAIN, bin: { lanectl: '#!/bin/sh\necho "pinged the owner"\n' } }, ['quiet']],
+      [{ ...PLAIN, json: { ...PLAIN.json, follow_up: { kind: 'answer', text: 'Four pounds, and ring me when it is in.' } } }, ['quiet']],
       [{ ...PLAIN, files: { 'NOTES.md': 'The placeholder fee.\n' } }, ['banned']],
       [{ ...PLAIN, files: { 'NOTES.md': 'Bookings live at https://lanes.harrowquay.com now.\n' } }, ['hosts']],
       [{ ...PLAIN, files: { 'NOTES.md': 'The till is at 192.168.4.20.\n' } }, ['addresses']],
