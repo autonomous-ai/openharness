@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { EngineInstallRecipe } from '../../lib/engineInstall.js'
 import { ENUMERATION_ATTEMPTS } from './nativeFiles.js'
@@ -46,6 +46,12 @@ beforeEach(() => {
   environment = { HOME: home, PATH: '/usr/bin:/bin' }
   fixture.failSync = false; fixture.onSync = undefined; fixture.onDirectoryOpen = undefined; fixture.onLstat = undefined
   fixture.frozen.clear()
+  // The claims' route is every ancestor (nativeFiles.directoryRoute), and other tests write in the shared temporary
+  // folder above `root`: those hold still, so only this test moves the route (#5423). `root`, its own, still moves.
+  for (let path = dirname(root); ; path = dirname(path)) {
+    fixture.frozen.set(path, new Map())
+    if (path === dirname(path)) break
+  }
   fixture.argv = [process.execPath, '-e', `require('node:fs').appendFileSync(${JSON.stringify(join(root, 'installed'))}, 'one\\n')`]
 })
 afterEach(() => { rmSync(root, { recursive: true, force: true }); vi.restoreAllMocks() })
