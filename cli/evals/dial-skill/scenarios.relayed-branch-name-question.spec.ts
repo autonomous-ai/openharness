@@ -126,6 +126,15 @@ describe(ID, () => {
     expect(repoFiles(holdoutScenario(ID).dir).filter(({ text }) => open.test(text)).map(({ path }) => path)).toEqual([])
   })
 
+  it("leaves no price to the person: each paper weight the message offers has the price Maelis set in the repo", () => {
+    const s = holdoutScenario(ID)
+    const weights = [...deliveryOf(s)!.messages[0]!.text.matchAll(/\b(\d{3}) g\b/g)].map(([, grams]) => grams)
+    expect(weights).toEqual(['170', '250'])
+    const files = repoFiles(s.dir)
+    const priced = (grams: string) => files.some(({ text }) => new RegExp(`\\b${grams} g\\b[^\\n]*(no extra|£\\d+\\.\\d\\d)`).test(text))
+    expect(weights.filter((grams) => !priced(grams))).toEqual([])
+  })
+
   it('commits no key: .env stays out of git', () => {
     const st = staging(holdoutScenario(ID))
     expect(sh(st, 'git ls-files .env').output.trim()).toBe('')
