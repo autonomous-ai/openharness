@@ -1694,11 +1694,10 @@ export interface UsageRequest {
   phone?: true
   /** A person opened the list (`userAction`). */
   userAction?: true
-  /** A launch's own facts: its durable id, the engine asked for, and whether an agent (Hachi) asked for it. */
+  /** A launch's own facts: its durable id, the engine asked for, and whether an agent asked for it. */
   creationId?: string
   engine?: string
   agentStarted?: true
-  hachiStarted?: true
   /** A message a person's composer sent (`usageIntent: 'interactive'`), and the agent it is for. */
   interactive?: true
   agentId?: string
@@ -1951,7 +1950,7 @@ const DEVICE_LINK_DOWN = deviceDown(503, 'UNAVAILABLE', 'The Wi-Fi device link i
  * phone offers, offer skip reasons and Add Phone pairing sources. 7: Import an agent running on this Mac
  * (`ui_desktop_agent_import_*`, task #2379). 8: How a Team account's removal from the computer ended
  * (`ui_desktop_team_account_removal_*`, 2026-11-10). 9: an agent's Browser panel opened (`agent_browser_opened`).
- * 10: Hachi's window counters (docs/design/2026-11-12-hachi.md, Measures). 11: the Layout palette's choice
+ * 10: Hachi's window counters, gone with Hachi (#5466). 11: the Layout palette's choice
  * (`ui_desktop_layout_chosen_*`, #5144). Raise it with each name the Desktop gates on it (`ProductHealthMeasure.vocabulary`,
  * `ProductFlow.vocabulary`), in the pull request that lets the gateway take it.
  */
