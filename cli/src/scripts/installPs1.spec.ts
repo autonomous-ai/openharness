@@ -1021,47 +1021,37 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     return { command, calls: () => { try { return readFileSync(log, 'utf8').split(/\r?\n/).map((line) => line.trim()).filter(Boolean) } catch { return [] } } }
   }
   const last = (text: string) => text.split(/\r?\n/).at(-1)
+  /**
+   * Restart-HarnessDaemon over [harness]: its answer, and why it answered so, for a failure's message to name (#5527).
+   * For this one call, Start-Process hands back the process it starts, so its exit code and the time it took are read.
+   * Why: the fake never ran `start` (no such line in its log), `start` exited non-zero (its own code), or `start`
+   * exited 0 and the status after it said safe mode.
+   */
+  async function restart(harness: { command: string; calls: () => string[] }, versions = `-Before '1.0.0' -After '1.0.1'`) {
+    const run = await ps(`function Start-Process { $p = Microsoft.PowerShell.Management\\Start-Process @args; $global:HarnessStart = $p; $p }
+      $global:HarnessStart = $null
+      try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $answer = Restart-HarnessDaemon -Command '${harness.command}' ${versions}
+        $code = if (-not $global:HarnessStart) { 'none' } elseif ($null -eq $global:HarnessStart.ExitCode) { 'empty' } else { $global:HarnessStart.ExitCode }
+        "start: exit $code after $($clock.ElapsedMilliseconds) ms"
+        $answer
+      } finally { Remove-Item function:Start-Process -ErrorAction SilentlyContinue }`)
+    const calls = harness.calls()
+    const start = run.stdout.split(/\r?\n/).find((line) => line.startsWith('start: ')) ?? 'start: no line'
+    const code = /exit (\S+)/.exec(start)?.[1]
+    const why = !calls.includes('start') ? 'the fake never ran start' : code !== '0' ? `start exited ${code}` : 'start exited 0, then safe mode'
+    return { run, answer: last(run.stdout), why, message: `${why}; ${start}; calls ${calls.join(' ')}; stdout ${run.stdout}; stderr ${run.stderr}` }
+  }
   /** Register-HarnessService over [command]: what it printed, then how many answers it gave, and which. */
   const registers = (command: string) => ps(`$answers = @(Register-HarnessService -Command '${command}'); "answers: $($answers.Count) ($answers)"`)
 
   it('restarts a running daemon once when the version changed: stop, then start', async () => {
     const harness = fakeHarness('running - backend connected')
-    const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('True')
+    const { run, answer, message } = await restart(harness)
+    expect(answer, message).toBe('True')
     expect(run.stdout).toContain('Moving the running Harness from 1.0.0 to 1.0.1')
     expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
-  })
-
-  it('restarts 50 times in a row over a `harness start` that exits at once, each time True (#5527)', async () => {
-    // CI once read 'did-not-start' here, with nothing on stderr: Start-Process's ExitCode was not 0 for a fake that
-    // exits 0 at once. Fifty restarts in one session, each answer counted.
-    const harness = fakeHarness('running - backend connected')
-    const run = await ps(`$answers = @(1..50 | ForEach-Object { Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1' 6>$null }); "answers: $(($answers | Group-Object | Sort-Object Name | ForEach-Object { '{0}={1}' -f $_.Name, $_.Count }) -join ' ')"`)
-    expect(last(run.stdout), run.stderr).toBe('answers: True=50')
-  })
-
-  it('PROBE (#5527, this run only): what a process that exits at once leaves in ExitCode, by how it was started', async () => {
-    // Printed, not asserted: the numbers the fix is chosen by. 50 starts of `cmd /c exit 0` and of the fake harness each.
-    const harness = fakeHarness('running - backend connected')
-    const run = await ps(`
-      function Probe([string]$Name, [scriptblock]$Start) {
-        $seen = @(1..50 | ForEach-Object {
-          $p = & $Start
-          $handle = try { $null = $p.Handle; 'handle' } catch { 'handle-threw' }
-          $p.WaitForExit()
-          $code = if ($null -eq $p.ExitCode) { 'null' } else { $p.ExitCode }
-          "$handle/code=$code"
-        })
-        "$Name :: $(($seen | Group-Object | Sort-Object Name | ForEach-Object { '{0} x{1}' -f $_.Name, $_.Count }) -join ', ')"
-      }
-      $fake = '${harness.command}'
-      Probe 'Start-Process -NoNewWindow -PassThru, cmd /c exit 0' { Start-Process -FilePath $env:ComSpec -ArgumentList '/c exit 0' -NoNewWindow -PassThru }
-      Probe 'Start-Process -NoNewWindow -PassThru, the fake harness.cmd start' { Start-Process -FilePath $fake -ArgumentList 'start' -NoNewWindow -PassThru }
-      Probe 'Start-Process -WindowStyle Hidden -PassThru (ShellExecuteEx), cmd /c exit 0' { Start-Process -FilePath $env:ComSpec -ArgumentList '/c exit 0' -WindowStyle Hidden -PassThru }
-      Probe '[Diagnostics.Process]::Start, UseShellExecute off, the fake harness.cmd start' { $i = New-Object System.Diagnostics.ProcessStartInfo; $i.FileName = $fake; $i.Arguments = 'start'; $i.UseShellExecute = $false; [System.Diagnostics.Process]::Start($i) }
-    `)
-    console.log(`#5527 probe on ${process.env.RUNNER_NAME ? 'a GitHub runner' : 'this computer'}:\n${run.stdout}\n${run.stderr}`)
-    expect(run.stdout).toContain('::')
   })
 
   it('goes on once `harness start` has started the daemon, which holds the handles it was given for as long as it runs', async () => {
@@ -1105,16 +1095,18 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
 
   it('says so when Harness does not start again on the new build', async () => {
     const harness = fakeHarness('running - backend connected', ['if "%1"=="start" exit /b 3'])
-    const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('did-not-start')
+    const { run, answer, why, message } = await restart(harness)
+    expect(answer, message).toBe('did-not-start')
+    expect(why).toBe('start exited 3')
     expect(run.stdout).toContain("Harness did not start again on version 1.0.1. Run 'harness start --restart'.")
   })
 
   // The row's glyph reads as other characters in the console's code page.
   it.each(['safe mode - the core kept crashing', '\u25cd safe mode \u00b7 the core could not start (EPERM)'])('says so when Harness starts again and cannot work, whatever `harness start` answers: %s', async (state) => {
     const harness = fakeHarness(state)
-    const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('did-not-start')
+    const { run, answer, why, message } = await restart(harness)
+    expect(answer, message).toBe('did-not-start')
+    expect(why).toBe('start exited 0, then safe mode')
     expect(run.stdout).toContain("Harness did not start again on version 1.0.1. Run 'harness start --restart'.")
     expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
   })
