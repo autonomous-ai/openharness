@@ -166,7 +166,8 @@ second. An older daemon names no `needsIgnore`, and the Pro's ✕ sets aside, as
 
 **`needs.pick`: Send on Claude Code's usage-limit menu** (#5326). Claude Code draws "What do you want to do?" as a turn
 ends on a usage limit. Its row is a pane row with `act: "m"`, the quota stop's line as its `text`, and three `opts`.
-While it is up, the agent has no quota stop's row: the menu's is its one card.
+While it is up, the agent has no quota stop's row: the menu's is its one card. A menu that takes the place of a quota
+stop's row is that stop: it has no `ring` on a dial that rang the row, and rings once on any other.
 
 | | |
 |---|---|

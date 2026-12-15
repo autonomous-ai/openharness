@@ -24,6 +24,9 @@ export interface NeedRow {
   act: '' | 'v' | 'vc' | 'm'
   /** The menu's choices, on an `m` row alone. */
   opts?: readonly MenuOpt[]
+  /** The id of the quota row it took the place of, as the same need: a dial that rang that row does not ring this one
+   *  (#5326, one beep a need as #5494). No frame carries it. */
+  replaces?: string
   where: string
   /** The monotonic time it last became new. None: it neither rings nor takes the screen. */
   newAt?: number
@@ -108,7 +111,7 @@ interface Asked { id: string; text: string; at: number; newAt?: number; hidden?:
 interface Wait extends Asked { prompt: number }
 /** The mark goes with the entry: another request is another entry. [picked]: a pick of stop or wait is on its way, or came
  *  back: the pane types once, so the row takes none after it. */
-interface Pane extends Asked { request: string; menu?: PaneMenu; picked?: 'sending' | 'done' }
+interface Pane extends Asked { request: string; menu?: PaneMenu; picked?: 'sending' | 'done'; replaces?: string }
 /** A dial's ✕ removes it rather than hiding it: nothing waits where it was asked, so the agent's next stop is a row again. */
 /** [made]: when it was made (deps.now), which bounds the card of its turn it stands for (QUOTA_TURN_MS). */
 interface Quota extends Asked { host: string; session?: string; made: number }
@@ -156,13 +159,17 @@ export class Needs {
   /** That agent asks in its pane. The same request again changes nothing; another takes its place. First heard with no dial
    *  or within PANE_SETTLE_MS of the first, it is none that just came: the core tells a dial that comes what is still
    *  asked, which the person may have set aside before a restart, and it must not open again (Diego, 2026-11-30). With
-   *  [menu], it is Claude Code's usage-limit menu, and [text] its card's line (#5326). */
+   *  [menu], it is Claude Code's usage-limit menu, and [text] its card's line (#5326). A menu that comes while its agent's
+   *  quota row is open is that stop's need, drawn as Claude Code asks it: it is new when that row was, rung or quiet, and
+   *  names it, so a dial that rang it rings no more (one beep a need, #5494). The caller closes that row. */
   pane(agentId: string, requestId: string, text: string, menu?: PaneMenu): void {
     if (this.panes.get(agentId)?.request === requestId) return
     const id = `q${createHash('sha256').update(requestId).digest('hex').slice(0, 8)}`
     const now = this.deps.now()
-    const newAt = this.attachedAt !== undefined && now - this.attachedAt >= PANE_SETTLE_MS ? now : undefined
-    this.panes.set(agentId, { request: requestId, id, text, at: this.deps.clock(), newAt, ...(menu && { menu }) })
+    const quota = menu && this.quotas.get(agentId)
+    const newAt = quota ? quota.newAt : this.attachedAt !== undefined && now - this.attachedAt >= PANE_SETTLE_MS ? now : undefined
+    this.panes.set(agentId, { request: requestId, id, text, at: this.deps.clock(), newAt, ...(menu && { menu }),
+      ...(quota && { replaces: quota.id }) })
   }
 
   /** A pick on that menu row (needs.pick): none for another row, a key it does not have, or while a pick of stop or wait
@@ -292,7 +299,7 @@ export class Needs {
   private paneRows(): NeedRow[] {
     const panes = [...this.panes].filter(([, { hidden }]) => !hidden).map(([agentId, pane]) => {
       const row = this.prompt('pane', agentId, 'harness', pane, pane.menu ? 'm' : '')
-      return pane.menu ? { ...row, opts: pane.menu.opts } : row
+      return pane.menu ? { ...row, opts: pane.menu.opts, ...(pane.replaces !== undefined && { replaces: pane.replaces }) } : row
     })
     // A quota row has Reply where a card's words reach its agent, by the same route (#5343): never Clarify, as nothing
     // was asked.
@@ -388,7 +395,13 @@ export class NeedsDial {
   frame(rows: readonly NeedRow[], who: (id: string) => { name: string; machine: string }, now: number, clock: number,
     always = false): { t: 'needs'; total: number; items: object[] } | undefined {
     const kept = rows.filter(({ id, agentId, text }) => keeps(id, ID_MAX) && keeps(agentId, AGENT_MAX) && text)
-    const newest = ({ at, newAt }: NeedRow): number => newAt === undefined ? at : Math.max(at, clock - (now - newAt))
+    // A row that took another's place as the same need (a usage-limit menu, a quota row's, #5326) was told as that one
+    // was: rung there, it rings no more here.
+    for (const { id, replaces } of kept) {
+      const was = replaces === undefined || this.told.has(id) ? undefined : this.told.get(replaces)
+      if (was) this.told.set(id, { rang: was.rang })
+    }
+    const newest =({ at, newAt }: NeedRow): number => newAt === undefined ? at : Math.max(at, clock - (now - newAt))
     const held = this.hold(kept, newest)
     const shown = kept.filter((row) => held.has(row)).reverse()
     const items = shown.map((row) => {

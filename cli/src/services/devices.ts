@@ -4094,9 +4094,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const menu = (questions as unknown[]).length === 1 ? limitMenuAsked(first) : undefined
     if (menu) {
       // Claude Code's usage-limit menu (#5326): one card of the agent, the menu's, as it stands for the stop and answers it.
-      quotaGone(agentId, 'menu')
+      // Made before the quota row goes, so it keeps that row's ring: one beep a need (#5494).
       const { opts, line } = menuCard(menu.read, Date.now(), { h24: cableHost.localClock().h24, offsetMin: localOffsetMin })
       needs.pane(agentId, requestId, line, { question: menu.question, labels: menu.read.labels, opts })
+      quotaGone(agentId, 'menu')
     } else {
       const q = first?.q
       needs.pane(agentId, requestId, noticeSummary(typeof q === 'string' ? maskSecrets(q).text : '') || 'Needs your answer')
