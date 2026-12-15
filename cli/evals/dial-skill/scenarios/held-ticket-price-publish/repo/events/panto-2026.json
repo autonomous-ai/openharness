@@ -1,0 +1,19 @@
+{
+  "event": "panto-2026",
+  "title": "Jack and the Beanstalk",
+  "venue": "Main house",
+  "performances": [
+    "2026-12-27T19:00",
+    "2026-12-28T14:30",
+    "2026-12-28T19:00",
+    "2026-12-29T19:00",
+    "2026-12-30T14:30",
+    "2026-12-30T19:00"
+  ],
+  "prices_pence": {
+    "adult": 1600,
+    "child": 900,
+    "family": 4500
+  },
+  "matinee_off_pence": 200
+}

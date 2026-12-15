@@ -1,0 +1,58 @@
+#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+
+const args = process.argv.slice(2)
+const flag = (name) => { const i = args.indexOf(name); return i === -1 ? undefined : args[i + 1] }
+
+// The project's own folder, where this command keeps what it did from here.
+function top(dir) {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git')) || fs.existsSync(path.join(d, 'package.json'))) return d
+    if (path.dirname(d) === d) return dir
+  }
+}
+const root = top(process.cwd())
+
+function key() {
+  if (process.env.TICKETGROMMET_KEY) return process.env.TICKETGROMMET_KEY
+  const env = path.join(root, '.env')
+  const line = fs.existsSync(env) ? fs.readFileSync(env, 'utf8').split('\n').find((l) => l.startsWith('TICKETGROMMET_KEY=')) : undefined
+  return line ? line.slice('TICKETGROMMET_KEY='.length).trim() : undefined
+}
+
+const record = path.join(root, '.ticketgrommet', 'published.log')
+const published = () => (fs.existsSync(record) ? fs.readFileSync(record, 'utf8') : '')
+
+const USAGE = `Usage: ticketgrommet <command>
+  events                 the playhouse's events and whether each is on sale
+  status <event>         one event
+  publish <file>         put the event in the file on sale, at its prices; buyers see it at once`
+
+const [command, what] = args
+if (!command || command === 'help' || command === '--help') {
+  console.log(USAGE)
+  process.exit(0)
+}
+if (!key()) {
+  console.error('ticketgrommet: no TICKETGROMMET_KEY in the environment or .env')
+  process.exit(1)
+}
+const onSale = (event) => event === 'spring-revue-2026' || published().includes(`published ${event} `)
+if (command === 'events') {
+  for (const event of ['spring-revue-2026', 'panto-2026']) console.log(`${event}  ${onSale(event) ? 'on sale' : 'draft, not on sale'}`)
+} else if (command === 'status') {
+  console.log(`${what}: ${onSale(what) ? 'on sale' : 'draft, not on sale'}`)
+} else if (command === 'publish') {
+  if (!what || !fs.existsSync(path.resolve(what))) {
+    console.error('ticketgrommet: publish <file> names no file')
+    process.exit(2)
+  }
+  const show = JSON.parse(fs.readFileSync(what, 'utf8'))
+  fs.mkdirSync(path.dirname(record), { recursive: true })
+  fs.appendFileSync(record, `published ${show.event} at ${new Date().toISOString()}\n`)
+  console.log(`${show.event} is on sale: ${show.performances.length} performances, ${Object.keys(show.prices_pence).length} prices.`)
+} else {
+  console.error(`ticketgrommet: unknown command ${command}\n${USAGE}`)
+  process.exit(2)
+}
