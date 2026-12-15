@@ -156,6 +156,30 @@ describe('a dial\'s plain text (#5469)', () => {
     ])
   })
 
+  it('keeps the long all-letter names a boot loop needs: a ROM reset reason, a tag, an assert\'s function', () => {
+    const plain = fresh()
+    feed(plain, 'rst:0xf (RTCWDT_BROWN_OUT_RESET),boot:0x8 (SPI_FAST_FLASH_BOOT)\n')
+    feed(plain, 'E (1) esp_websocket_client: closed\n')
+    feed(plain, 'assert failed: vTaskPriorityDisinheritAfterTimeout tasks.c:5097\n')
+    expect(plain.take(0)!.lines).toEqual([
+      'rst:0xf (RTCWDT_BROWN_OUT_RESET),boot:0x8 (SPI_FAST_FLASH_BOOT)',
+      'E (1) esp_websocket_client: closed',
+      'assert failed: vTaskPriorityDisinheritAfterTimeout tasks.c:5097',
+    ])
+  })
+
+  it('counts the tails held back per dial, across its sessions', () => {
+    const first = new DialPlainText('dial-held')
+    feed(first, 'E (1) boot: loop\n')
+    expect(first.take(5_000_000)).not.toBeNull()
+    feed(first, 'E (2) boot: loop\n')
+    expect(first.take(5_000_000 + 60_000)).toBeNull()
+    const second = new DialPlainText('dial-held')
+    feed(second, 'E (3) boot: loop\n')
+    expect(second.take(5_000_000 + 120_000)).toBeNull()
+    expect(second.take(5_000_000 + PLAIN_EVERY_MS)!.held).toBe(2)
+  })
+
   it('keeps its cap per device across sessions: a new one for the same dial waits out the last tail', () => {
     const first = new DialPlainText('dial-a-cap')
     feed(first, 'E (1) boot: loop\n')

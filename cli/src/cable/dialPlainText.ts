@@ -41,12 +41,14 @@ const REDACTIONS: [RegExp, string][] = [
   // A relative path: a segment with a letter in it, then one or more more. `heap=360671/270336` has none.
   [/(?<![\w.\/])(?=[\w.-]*[A-Za-z])[\w.-]+(?:\/[\w.-]+)+/g, '<path>'],
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<id>'],
-  [/[A-Za-z0-9+=_]{20,}/g, '<token>'],
+  // A token has letters and digits; a name the device prints (RTCWDT_BROWN_OUT_RESET, a tag, a function) has no digit.
+  [/(?=[A-Za-z0-9+=_]*\d)(?=[A-Za-z0-9+=_]*[A-Za-z])[A-Za-z0-9+=_]{20,}/g, '<token>'],
 ]
 /** The image's own hash, which names the build a boot loop ran: no secret, and the line it is on says so. */
 const IMAGE_HASH = /^ELF file SHA256: [0-9a-f]{64}$/
-/** The hour's tails given, per dial, across its sessions; a dial not heard from in an hour is let go. */
-const GIVEN = new Map<string, number[]>()
+/** The hour's tails given and the ones held back since the last, per dial, across its sessions; a dial not heard from
+ *  in an hour is let go. */
+const GIVEN = new Map<string, { at: number[]; held: number }>()
 /** The dials that greeted in this process: a boot-looping dial of ours sends no frame, and the fleet makes a new session
  *  for it at each try, so whether it is ours is the dial's, not the session's. One entry a dial, as its log's folder. */
 const GREETED = new Set<string>()
@@ -62,7 +64,6 @@ export class DialPlainText {
   private lines: string[] = []
   private bytes = 0
   private kept = 0
-  private held = 0
 
   /** [dial]: the dial's own name (its log's folder), so its tails share one cap across its sessions. */
   constructor(private readonly dial = '') {}
@@ -107,19 +108,20 @@ export class DialPlainText {
    *  which is counted. */
   take(now: number): PlainTail | null {
     if (!this.lines.length) return null
-    for (const [dial, at] of GIVEN) if (now - at[at.length - 1] >= HOUR_MS) GIVEN.delete(dial)
-    const given = (GIVEN.get(this.dial) ?? []).filter((at) => now - at < HOUR_MS)
-    const last = given[given.length - 1]
-    if ((last !== undefined && now - last < PLAIN_EVERY_MS) || given.length >= PLAIN_PER_HOUR) {
-      this.held++
+    for (const [dial, { at }] of GIVEN) if (at.length && now - at[at.length - 1] >= HOUR_MS) GIVEN.delete(dial)
+    const state = GIVEN.get(this.dial) ?? { at: [], held: 0 }
+    state.at = state.at.filter((at) => now - at < HOUR_MS)
+    GIVEN.set(this.dial, state)
+    const last = state.at[state.at.length - 1]
+    if ((last !== undefined && now - last < PLAIN_EVERY_MS) || state.at.length >= PLAIN_PER_HOUR) {
+      state.held++
       return null
     }
-    const tail = { lines: this.lines, held: this.held }
-    given.push(now)
-    GIVEN.set(this.dial, given)
+    const tail = { lines: this.lines, held: state.held }
+    state.at.push(now)
+    state.held = 0
     this.lines = []
     this.bytes = 0
-    this.held = 0
     return tail
   }
 
