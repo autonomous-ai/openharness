@@ -174,6 +174,7 @@ export DISPLAY
 base+=(DISPLAY="$DISPLAY")
 env -i "${base[@]}" openbox --sm-disable >"$work/openbox.out" 2>&1 &
 started
+openbox_pid=$!
 # Only a window manager that follows EWMH sets the desktops' count, as it sets the active window.
 waits xdotool get_num_desktops >/dev/null 2>&1 || fail "openbox starts"
 
@@ -430,6 +431,35 @@ cmp -s "$work/extract/squashfs-root/$icon_member" "$icon" || fail "the first run
 cmp -s -n 8 <(printf '\x89PNG\r\n\x1a\n') "$icon" || fail "the first run lists the app: its icon is a PNG"
 ok "the first run lists the app: harness-device.desktop is the vectors' entry for this AppImage, its icon a PNG"
 
+# A window has its title (WM_NAME) before openbox adopts it, and xdotool's raise reads its _NET_WM_DESKTOP, which only
+# openbox sets, as it adopts it: a raise in between fails, as on arm64 in run 49422604646 (#5420). So a raise waits for
+# that property, bounded by WAIT.
+managed() { xprop -id "$1" _NET_WM_DESKTOP 2>/dev/null | grep -q ' = '; }
+activate() {
+  waits managed "$1" || fail "openbox adopts window $1 (sets its _NET_WM_DESKTOP) before it is brought to the front"
+  timeout 10 xdotool windowactivate --sync "$1" || fail "xdotool brings a window to the front"
+}
+# On demand: with openbox held still a new window keeps its title unadopted, its raise fails with that error, and once
+# openbox goes on the raise waits for the window and brings it to the front.
+raise_after_adoption() {
+  local window
+  kill -STOP "$openbox_pid"
+  env -i "${base[@]}" xterm -T "$1" -e sleep 600 >>"$work/xterm.out" 2>&1 &
+  started
+  if ! waits xdotool search --name "^$1\$" >/dev/null; then kill -CONT "$openbox_pid"; fail "an xterm opens while openbox is held"; fi
+  window="$(xdotool search --name "^$1\$" | head -n 1)"
+  if managed "$window" || timeout 10 xdotool windowactivate --sync "$window" 2>"$work/unadopted.err"; then
+    kill -CONT "$openbox_pid"
+    fail "a window openbox has not adopted has no _NET_WM_DESKTOP and is not brought to the front"
+  fi
+  kill -CONT "$openbox_pid"
+  grep -qF 'XGetWindowProperty[_NET_WM_DESKTOP] failed' "$work/unadopted.err" \
+    || fail "a raise before openbox adopts the window fails as in run 49422604646, not: $(cat "$work/unadopted.err")"
+  activate "$window"
+}
+raise_after_adoption e2e-unadopted
+ok "a window not yet adopted cannot be raised (XGetWindowProperty[_NET_WM_DESKTOP]); the raise waits for openbox to adopt it"
+
 cp "$(command -v xterm)" "$work/procs/code"
 env -i "${base[@]}" xterm -T e2e-xterm -e sleep 600 >>"$work/xterm.out" 2>&1 &
 started
@@ -439,7 +469,6 @@ waits xdotool search --name '^e2e-xterm$' >/dev/null || fail "an xterm opens"
 waits xdotool search --name '^e2e-code$' >/dev/null || fail "an xterm copied as code opens"
 xterm_window="$(xdotool search --name '^e2e-xterm$' | head -n 1)"
 code_window="$(xdotool search --name '^e2e-code$' | head -n 1)"
-activate() { timeout 10 xdotool windowactivate --sync "$1" || fail "xdotool brings a window to the front"; }
 # openbox brings each window to the front as it maps, so the watch may know both already: the moves count from code.
 activate "$code_window"
 waits told_since 0 code || fail "X11: the watch is told code, in front"
@@ -619,7 +648,7 @@ ok "StartupWMClass is the window's WM_CLASS"
 sign_in() {
   local window
   window="$(xdotool search --onlyvisible --name '^Harness Device$' | head -n 1)" || return 1
-  [[ -n "$window" ]] && timeout 10 xdotool windowactivate --sync "$window" key Return \
+  [[ -n "$window" ]] && managed "$window" && timeout 10 xdotool windowactivate --sync "$window" key Return \
     && WAIT=3 waits grep -Fxqs 'login --json' "$fake/calls.log"
 }
 waits sign_in || fail "the Sign in window's Return starts harness login --json"
