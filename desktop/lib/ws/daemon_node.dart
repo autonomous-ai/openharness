@@ -1,4 +1,5 @@
-/// The Node the local daemon runs on, as `/api/status.node` reports it, and why it is not on Node 24.
+/// The Node the local daemon runs on, as `/api/status.node` reports it, and why
+/// it is not on the Node the updater pins.
 /// The copy matches `harness status`.
 class DaemonNode {
   const DaemonNode(this.version, [this.migration]);
@@ -9,13 +10,13 @@ class DaemonNode {
   final String? migration;
 
   static const _why = {
-    'no-manifest-entry': 'no Node 24 for this computer yet',
+    'no-manifest-entry': 'no newer Node for this computer yet',
     'manifest-unreachable': 'could not reach the update server',
     'download-failed': 'the download failed',
-    'does-not-run': 'Node 24 did not start here',
+    'does-not-run': 'the new Node did not start here',
     'unmanaged':
         'this Harness runs on a Node it does not manage; install Node 24',
-    'rolled-back': 'Node 24 did not come up; back on 22',
+    'rolled-back': 'the new Node did not come up; back on the one before',
     'cannot-switch': 'this Harness cannot switch Node here yet',
   };
 

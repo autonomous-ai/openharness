@@ -136,7 +136,6 @@
   "lib/nativeProcessControl.ts": {"statements": 14, "branches": 13, "functions": 0, "lines": 3},
   "lib/nativeProcessImages.ts": {"statements": 4, "branches": 7, "functions": 1, "lines": 1},
   "lib/nodeRuntime.ts": {"statements": 1, "branches": 1, "functions": 0, "lines": 0},
-  "lib/nodeStatus.ts": {"statements": 0, "branches": 1, "functions": 0, "lines": 0},
   "lib/offThreadExec.ts": {"statements": 4, "branches": 3, "functions": 1, "lines": 0},
   "lib/openTabProtection.ts": {"statements": 1, "branches": 1, "functions": 0, "lines": 0},
   "lib/openclawStore.ts": {"statements": 5, "branches": 5, "functions": 0, "lines": 2},

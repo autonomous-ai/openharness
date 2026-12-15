@@ -164,8 +164,8 @@ describe('the core\'s start-up order (core/main.ts)', () => {
   })
 
   it('settles the installed copy\'s Node record, and leaves the launcher and the service to the master', () => {
-    // A core on Node 24 has nothing left holding it back (lib/nodeMigration.ts `settleNodeMigration`). Pointing the
-    // launcher and the service definition at the Node it runs on is the master's, once this core is up
+    // A core on the pinned Node has nothing left holding it back (lib/nodeMigration.ts `settleNodeMigration`).
+    // Pointing the launcher and the service definition at the Node it runs on is the master's, once this core is up
     // (masterProcess.ts `coreUp`, lib/nodeReferences.ts): the core loaded the platform's launchd, systemd and Task
     // Scheduler code for it, 1,100 lines it ran once a start (the audit of 2026-11-12).
     const source = code(SOURCE)
