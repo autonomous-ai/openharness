@@ -26,7 +26,7 @@ import { SpawnLockBusyError, describeSpawnLockOwner } from './daemonSpawnLock.js
 import { errorKind } from './log.js'
 import { MINIMUM_NODE_MAJOR, managedNodePath, nodeMajorOf } from './nodeRuntime.js'
 import { atomicWriteFile, jsonArray, readState, requireState } from './secureState.js'
-import { failedNode, recordNodeMigration, type NodeMigration } from './nodeMigration.js'
+import { failedNode, recordNodeMigration, recordNodePin, type NodeMigration } from './nodeMigration.js'
 import type { NodeMigrationReason } from './runtimeInstall.js'
 import { patientDeadline } from './patientExec.js'
 import { removeQuietly } from './removePath.js'
@@ -780,7 +780,8 @@ export function startSelfUpdater(opts: {
    * harness-launch.exe reads it), and a rollback puts it back (`restore`). A build that is not staged leaves the next
    * start on the Node the daemon runs on. A build that runs on that Node and not on the new one is staged without the
    * switch, which is recorded as 'does-not-run'; a Node that did not hold up here before is not moved to again
-   * (`failedNode`). Why the Node stays is recorded (`nodeMigration`), and the build is staged either way.
+   * (`failedNode`). Why the Node stays is recorded (`nodeMigration`), and the build is staged either way. The pin it
+   * saw is recorded for every outcome (`nodePin`).
    * `running`: the Node this daemon runs on, which the pending note names for a rollback to go back to.
    * Left out, the Node is left as it is.
    */
@@ -815,6 +816,8 @@ export function startSelfUpdater(opts: {
   /** The Node [version] moves the daemon to, or null to stay: one at the minimum that has not failed here before. */
   const nodeToMoveTo = async (ensure: NonNullable<typeof opts.node>['ensure'], version: string): Promise<string | null> => {
     const ensured = await ensure()
+    // Whatever comes of it: what `harness status` and the counts compare the daemon's Node with.
+    if (ensured.pin !== null) recordNodePin(opts.dir, ensured.pin)
     const failed = failedNode(opts.dir)
     if (ensured.node !== null && ensured.node === failed) {
       // The record stands, reason and all, until the manifest offers another Node.
