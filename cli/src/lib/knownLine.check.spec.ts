@@ -581,7 +581,8 @@ const MESSAGE_MODULES = new Set(['messages/model.ts', 'messages/rpc.ts', 'messag
 /**
  * The log rule over [sources] (#5378): a messages line's parts (a harness's name, the person's path) are for the
  * person's screen, never a log line, which keeps the code. In the messages area (a file under messages/, or one
- * importing messages/model.ts, rpc.ts or messageLines.ts), a log call (`console.<any>(…)`, `log(…)`, `<x>.log(…)`)
+ * importing messages/model.ts, rpc.ts or messageLines.ts), a log call (`console.<any>(…)`, `log(…)`, `<x>.log(…)`,
+ * `log.<any>(…)`, `logger.<any>(…)`, `process.stderr.write(…)`)
  * holds none of: a `.message` or `.detail` that ends its chain (`entry.message.id` reads a field of it); a `.fill`; a
  * call of `lineOf` or `shownLine`; the enclosing catch clause's own error as a value, but to read a field of it or as
  * the argument of `errorKind` or `codeOrLength`. Area-wide, not tree-wide: 30 CLI screen lines print a `.message` to the
@@ -604,10 +605,22 @@ function loggedLines(sources: readonly Source[]): Finding[] {
       const imported = parsed.imports.get(inner.text)
       return imported && !('namespace' in imported) ? imported.name : inner.text
     }
+    /** Whether [node] names a logger: `log` or `logger`, bare or as a field (`deps.log`, `this.logger`). */
+    const isLogger = (node: ts.Expression): boolean => {
+      const inner = bare(node)
+      const name = ts.isIdentifier(inner) ? inner.text : ts.isPropertyAccessExpression(inner) ? inner.name.text : ''
+      return name === 'log' || name === 'logger'
+    }
     const isLog = (callee: ts.Expression): boolean => {
       const inner = bare(callee)
-      return ts.isIdentifier(inner) ? inner.text === 'log' : ts.isPropertyAccessExpression(inner)
-        && (inner.name.text === 'log' || (ts.isIdentifier(inner.expression) && inner.expression.text === 'console'))
+      if (ts.isIdentifier(inner)) return inner.text === 'log'
+      if (!ts.isPropertyAccessExpression(inner)) return false
+      const on = bare(inner.expression)
+      // `console.*`, `x.log(…)`, a logger's every level (`log.warn`, `logger.info`), and the error stream written
+      // straight (`process.stderr.write`), which a daemon's log file takes as it takes console.error.
+      return inner.name.text === 'log' || (ts.isIdentifier(on) && on.text === 'console') || isLogger(on)
+        || (inner.name.text === 'write' && ts.isPropertyAccessExpression(on) && on.name.text === 'stderr'
+          && ts.isIdentifier(bare(on.expression)) && (bare(on.expression) as ts.Identifier).text === 'process')
     }
     /** The property [node] reads by name, `x.name` or `x['name']`. */
     const reads = (node: ts.Node): string | undefined => ts.isPropertyAccessExpression(node) ? node.name.text
@@ -1035,6 +1048,9 @@ describe('the known-line check: Shown, and a line\'s parts never logged (#5378)'
     ['a shown line', "console.log(shownLine(error, 'x').line)"], ['the error', 'catch (error) { console.error(error) }'],
     ['the error in a template', 'catch (error) { console.log(`${error}`) }'], ['the error as a string', 'catch (error) { this.log(String(error)) }'],
     ['a destructured error', 'catch ({ message }) { console.log(message) }'],
+    ['a message warned', 'log.warn(error.message)'], ['a detail as an error', 'log.error(`x ${answer.detail}`)'],
+    ['a line as info', "log.info(lineOf(MESSAGE_LINES, 'NOT_SHARED'))"], ['a logger\'s', 'logger.debug(error.message)'],
+    ['a logger\'s fill', 'this.logger.warn(error.fill)'], ['stderr', 'process.stderr.write(`${error.message}\\n`)'],
   ])('a messages line never reaches a log: %s fails (#5378)', (_shape, line) => {
     const file = { path: 'messages/x.ts', text: `import { lineOf, shownLine } from '../lib/knownLine.js'\nimport { MESSAGE_LINES } from './messageLines.js'\nfunction f(deps: any, answer: any, error: any, log: any) { try {} ${line.startsWith('catch') ? line : `finally { ${line} }`} }` }
     expect(loggedLines([file])).toEqual([{ at: 'messages/x.ts:3', rule: 'logged-line' }])
@@ -1043,7 +1059,8 @@ describe('the known-line check: Shown, and a line\'s parts never logged (#5378)'
   it('a log of a code, a kind, a number or a field of the error passes; outside the area any log passes (#5378)', () => {
     const ok = "import { errorKind, codeOrLength } from '../lib/log.js'\nfunction f(answer: any, entry: any) {\n"
       + "  try {} catch (error) { console.log(`[x] ${answer.error} · ${errorKind(error)} · ${codeOrLength((error as any)?.code)} · ${String((error as any)?.code ?? 'E')}`) }\n"
-      + "  console.log(fileLog({ kind: 'refused', code: answer.error }), entry.message.id, entry.message.length) }"
+      + "  console.log(fileLog({ kind: 'refused', code: answer.error }), entry.message.id, entry.message.length)\n"
+      + "  log.warn(`[x] ${answer.error}`); logger.info(errorKind(entry)); process.stderr.write(`[x] ${answer.error}\\n`); process.stdout.write(entry.message.id) }"
     expect(loggedLines([{ path: 'messages/x.ts', text: ok }])).toEqual([])
     expect(loggedLines([{ path: 'cli.ts', text: 'try {} catch (error) { console.error((error as Error).message) }' }])).toEqual([])
     expect(loggedLines([{ path: 'lib/y.ts', text: "import { MessageError } from '../messages/model.js'\ntry {} catch (e) { console.log(e) }" }]))

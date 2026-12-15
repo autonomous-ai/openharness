@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 import { BackendLine } from './backendLine.js'
-import { codeOf, KnownLine, knownCode, lineOf, SHOWN_LONG_MAX, SHOWN_NAME_MAX, shownLine, shownPart } from './knownLine.js'
+import { codeOf, fillOf, KnownLine, knownCode, lineOf, SHOWN_LONG_MAX, SHOWN_NAME_MAX, shownLine, shownPart } from './knownLine.js'
 
 // One long, odd outside message: a backend's words with markup and a stack trace (#5366).
 const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'
@@ -105,6 +105,20 @@ describe('a line\'s parts (#5378)', () => {
     expect(lineOf(L, 'none', { count: 3 })).toBe('No slot.')
     // A part's own text is never read as a slot: a name that says {path} stays those words.
     expect(lineOf({ n: '{name} {path}' }, 'n', { name: shownPart('{path}'), path: shownPart('/p') })).toBe('{path} /p')
+  })
+
+  it('a number slot takes only a whole number from 0 to the largest safe one, else ? (#5378)', () => {
+    const L = { n: '{status} {count} {wait}' }
+    expect(lineOf(L, 'n', { status: 0, count: Number.MAX_SAFE_INTEGER, wait: 1 })).toBe(`0 ${Number.MAX_SAFE_INTEGER} 1`)
+    expect(lineOf(L, 'n', { status: -1, count: 2 ** 53, wait: -0.5 })).toBe('? ? ?')
+    expect(fillOf({ status: -1, count: 2 ** 53, wait: 1e21 })).toEqual({})
+    expect(fillOf({ status: 0, count: Number.MAX_SAFE_INTEGER, wait: 3 })).toEqual({ status: 0, count: Number.MAX_SAFE_INTEGER, wait: 3 })
+  })
+
+  it('a text slot is cleaned again as the line is filled: a value forced past the type brings no control or bidi character (#5378)', () => {
+    // As a caller with an `any` would pass it: never made by shownPart.
+    const forced = { name: 'ev‮il\x1b[2J', names: 'a⁦b', path: '/tmp/x y', folder: '/t​mp' } as any
+    expect(lineOf({ n: '{name} {names} {path} {folder}' }, 'n', forced)).toBe('evil[2J ab /tmp/xy /tmp')
   })
 })
 

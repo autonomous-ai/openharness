@@ -37,14 +37,18 @@ export type Fill = {
   folder?: Shown
 }
 
-/** The parts another process of ours sent, made again here: a number slot kept only when it is an integer, a name by
+/** A number a slot shows: a whole one from 0 up to the largest a double holds exactly. A negative, a fraction or a
+ *  number past that is no count, status or wait a line can mean (#5378). */
+const isSlotNumber = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
+
+/** The parts another process of ours sent, made again here: a number slot kept only when it is `isSlotNumber`, a name by
  *  `shownPart` at the name's cap, the longer ones at `SHOWN_LONG_MAX`, anything else dropped. Its parts went through
  *  JSON, so nothing about them is taken on trust (#5378). */
 export function fillOf(value: unknown): Fill {
   const fill: Fill = {}
   if (typeof value !== 'object' || value === null) return fill
   const said = value as Record<string, unknown>
-  for (const slot of ['status', 'count', 'wait'] as const) if (Number.isInteger(said[slot])) fill[slot] = said[slot] as number
+  for (const slot of ['status', 'count', 'wait'] as const) { const n = said[slot]; if (isSlotNumber(n)) fill[slot] = n }
   if (typeof said.name === 'string') fill.name = shownPart(said.name, SHOWN_NAME_MAX)
   for (const slot of ['names', 'path', 'folder'] as const) if (typeof said[slot] === 'string') fill[slot] = shownPart(said[slot], SHOWN_LONG_MAX)
   return fill
@@ -52,13 +56,15 @@ export function fillOf(value: unknown): Fill {
 
 const SLOT = /\{(status|count|wait|name|names|path|folder)\}/g
 
-/** [lines][kind], each slot filled from its own field of [fill]: a number when it is an integer, a `Shown` when it is
- *  a string, else `?`. One pass, so a part's own text is never read as a slot (#5366, #5378). */
+/** [lines][kind], each slot filled from its own field of [fill]: a number when it is `isSlotNumber`, a string when it
+ *  is one, else `?`. A string is cleaned again here (`shownText`, one pass over a capped part): the type keeps a caller
+ *  to `Shown`, but a value typed `any` passes the type, and no control or bidi character may reach a line through it.
+ *  One pass, so a part's own text is never read as a slot (#5366, #5378). */
 export function lineOf<K extends string>(lines: KnownLines<K>, kind: K, fill: Fill = {}): string {
   return lines[kind].replace(SLOT, (_, slot: keyof Fill) => {
-    const value = fill[slot]
-    if (slot === 'status' || slot === 'count' || slot === 'wait') return Number.isInteger(value) ? String(value) : '?'
-    return typeof value === 'string' ? value : '?'
+    const value: unknown = fill[slot]
+    if (slot === 'status' || slot === 'count' || slot === 'wait') return isSlotNumber(value) ? String(value) : '?'
+    return typeof value === 'string' ? shownText(value) : '?'
   })
 }
 
