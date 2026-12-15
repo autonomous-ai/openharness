@@ -78,6 +78,14 @@ fn the_windows_installer_hooks_write_out_the_apps_own_names() {
     }
 }
 
+/// Tauri's template adds the folder of its own plugin, nsis_tauri_utils, only after it includes the hooks, so
+/// .onInstFailed, compiled at the include, cannot call it and makensis fails (#5444). NSIS's own plugins, as System,
+/// are in the default folder and can be called anywhere.
+#[test]
+fn the_windows_installer_hooks_call_no_plugin_of_tauris() {
+    assert!(!file("windows/installer-hooks.nsh").contains("nsis_tauri_utils::"));
+}
+
 #[test]
 fn linux_is_an_appimage() {
     let linux = &config("tauri.linux.conf.json")["bundle"];

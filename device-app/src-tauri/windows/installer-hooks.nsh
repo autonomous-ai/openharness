@@ -309,11 +309,13 @@ Var HarnessHeldArgument
 ; HARNESS_MOVE_MAIN_BINARY_ASIDE set, so the app, which checks for updates as it starts, tries again once its wait for
 ; this version is over. Not while Harness Device still runs from the file: a second one leaves the one still running
 ; (instance.rs). Uses $0. Also inserted in .onInstFailed, a function compiled where this file is included, so it reads
-; no define of the template's, such as VERSION.
+; no define of the template's, such as VERSION, and calls no nsis_tauri_utils, whose folder the template adds only
+; later: NSIS's own Exec starts it. The install is per user (installMode currentUser), never elevated, so the app
+; runs as the person without the plugin's RunAsUser.
 !macro HARNESS_START_HELD
   !insertmacro HARNESS_OUR_APPS 0
   ${If} $0 = 0
-    nsis_tauri_utils::RunAsUser "$INSTDIR\${HARNESS_EXE}" "$HarnessHeldArgument"
+    Exec '"$INSTDIR\${HARNESS_EXE}" $HarnessHeldArgument'
   ${EndIf}
 !macroend
 
