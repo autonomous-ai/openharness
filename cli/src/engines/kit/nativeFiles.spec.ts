@@ -16,8 +16,9 @@ vi.mock('node:fs', async original => {
 const actual = await vi.importActual<typeof fs>('node:fs')
 let parent = '', dir = '', file = ''
 /** A folder's listing counts only while its whole route holds still (`directoryRoute`, every ancestor's stamp), and
- *  other tests write in the shared temporary folder above (#5423). So each test's folder has a parent of its own, and
- *  every lstat of an ancestor above it gets its first answer, per `bigint` option: only this test moves its route. */
+ *  the folders above a worker's own temporary folder are shared: the run's folder, where every worker makes its own
+ *  (vitest.tmpdir.ts), and /tmp (#5423). So each test's folder has a parent of its own, and every lstat of an ancestor
+ *  above that parent gets its first answer, per `bigint` option: only this test moves its route. */
 const held = new Map<string, ReturnType<typeof actual.lstatSync>>()
 function lstat(target: fs.PathLike, options?: fs.StatSyncOptions): ReturnType<typeof actual.lstatSync> {
   const path = String(target)
@@ -128,12 +129,15 @@ describe('a folder whose stamp cannot move', () => {
     expect(new NativeFiles().entries(dir)).toHaveLength(4000)
   })
 
-  // #5423: under cli-core's 4 workers another test's file in the shared temporary folder moved this folder's route
-  // (every ancestor's stamp, nativeFiles.directoryRoute) during the listing, and entries rightly looked again.
-  it('lists a folder older than the racy window once while other tests write in the shared temporary folder', () => {
+  // #5423: under cli-core's 4 workers a folder above this one changed during the listing (another worker's folder made
+  // in the run's), which moved its route (every ancestor's stamp, nativeFiles.directoryRoute), and entries rightly
+  // looked again. Here a file made in this worker's temporary folder, dated back first so the write moves its time
+  // even on Linux's coarse folder times, stands in for it.
+  it('lists a folder older than the racy window once while a folder above its own parent changes', () => {
     const past = new Date(Date.now() - 60_000)
     utimesSync(dir, past, past)
-    const busy = join(realpathSync(tmpdir()), `native-files-busy-${process.pid}`)
+    const above = realpathSync(tmpdir()), busy = join(above, `native-files-busy-${process.pid}`)
+    utimesSync(above, past, past)
     vi.mocked(fs.opendirSync).mockImplementationOnce((path, options) => {
       writeFileSync(busy, '')
       return actual.opendirSync(path, options)
@@ -152,6 +156,7 @@ describe('a folder whose stamp cannot move', () => {
   it('lists a folder again when its own parent moves during the listing, and verify lists it no more', () => {
     const past = new Date(Date.now() - 60_000)
     utimesSync(dir, past, past)
+    utimesSync(parent, past, past) // so the write moves its time even on Linux's coarse folder times
     vi.mocked(fs.opendirSync).mockImplementationOnce((path, options) => {
       writeFileSync(join(parent, 'busy'), '')
       return actual.opendirSync(path, options)
