@@ -18,7 +18,7 @@ import tempfile
 import time
 import unittest
 
-from test_upload_manifest import BIN_OBJ, FAKE_IDF, IMAGE, META, VER, UploadTree, destination
+from test_upload_manifest import BIN_OBJ, FAKE_IDF, IMAGE, META, VER, UploadTree, destination, fake_idf
 
 
 class DryRunGate(UploadTree):
@@ -185,9 +185,22 @@ class DryRunGate(UploadTree):
         missing = self.tmp / 'no-idf'
         for args in (('--dry-run', VER), (VER,)):
             with self.subTest(args=args):
-                self.assert_publish_refused(f'error: no ESP-IDF 5.5.4 at {missing}: {missing}/export.sh is missing. '
-                                            'Install it there (or set IDF_DIR), or pass --no-build', args=args,
+                self.assert_publish_refused(f'refused: no ESP-IDF 5.5.4 at {missing}: {missing}/export.sh is missing. '
+                                            'Install it there (or set IDF_DIR), or pass --no-build.', args=args,
                                             IDF_DIR=str(missing))
+                self.assertEqual(self.idf_log.read_text(), '')
+                self.assertFalse(self.record.exists())
+
+    # And by its version (its tools/cmake/version.cmake): another release at IDF_DIR never builds a release either.
+    def test_a_build_with_another_esp_idf_at_idf_dir_is_refused(self):
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        other = self.tmp / 'idf-5.5.3'
+        fake_idf(other, '5.5.3')
+        for args in (('--dry-run', VER), (VER,)):
+            with self.subTest(args=args):
+                self.assert_publish_refused(f'refused: the ESP-IDF at {other} is 5.5.3, not 5.5.4. One commit builds '
+                                            'one image only with one toolchain: install 5.5.4 there (or set IDF_DIR), '
+                                            'or pass --no-build.', args=args, IDF_DIR=str(other))
                 self.assertEqual(self.idf_log.read_text(), '')
                 self.assertFalse(self.record.exists())
 

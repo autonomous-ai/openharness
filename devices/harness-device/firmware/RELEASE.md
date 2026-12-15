@@ -68,7 +68,7 @@ whatever the arguments: a stale `version.txt` could otherwise publish below the 
 published one (compared as numbers: 1.2.10 is higher than 1.2.9) stops the upload before the build, and no flag
 skips that check: to roll back, publish the older code under a higher version. You can call the script directly
 too. It builds only with ESP-IDF 5.5.4 from `~/esp/esp-idf-5.5.4` (`IDF_DIR`), as the Pro's script does: with no
-`export.sh` there it refuses.
+`export.sh` there, or another version in its `tools/cmake/version.cmake`, it refuses.
 
 **Publish prerequisites:** `gcloud storage` must be installed and authenticated (`gcloud auth login` /
 service account) with write access to the bucket, and the bucket/objects must be **public-read** so

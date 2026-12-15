@@ -213,6 +213,15 @@ def git(repo, *args, **env):
                           env={**os.environ, **GIT_ENV, **env}).stdout.strip()
 
 
+def fake_idf(path, version):
+    """A fake ESP-IDF VERSION (X.Y.Z) at PATH: an export.sh that does nothing, and the tools/cmake/version.cmake the
+    tool reads the version from, as IDF's own says it."""
+    (path / 'tools/cmake').mkdir(parents=True)
+    (path / 'export.sh').write_text(f'# a fake ESP-IDF {version}\n')
+    (path / 'tools/cmake/version.cmake').write_text(''.join(
+        f'set(IDF_VERSION_{part} {n})\n' for part, n in zip(('MAJOR', 'MINOR', 'PATCH'), version.split('.'))))
+
+
 class UploadTree(unittest.TestCase):
     """The fixture: a committed temp tree, a fake bucket, gcloud, idf.py and ESP-IDF. No tests of its own: this file's
     UploadCircle and test_upload_dry_run.py's DryRunGate are its tests."""
@@ -279,10 +288,9 @@ class UploadTree(unittest.TestCase):
         self.env = {k: v for k, v in os.environ.items()
                     if k not in ('GCS_PATH', 'METADATA_PATH', 'OTA_KEY', 'BUILD_DIR', 'GCS_BUCKET', 'GCS_PUBLIC_BASE_URL')}
         # The dry run records and the release lock under a temp XDG_STATE_HOME. The ESP-IDF the tool requires is a
-        # fake one: its export.sh does nothing, as the fake idf.py is already on PATH.
+        # fake 5.5.4: its export.sh does nothing, as the fake idf.py is already on PATH.
         self.state_home = self.tmp / 'xdg-state'
-        (self.tmp / 'idf').mkdir()
-        (self.tmp / 'idf/export.sh').write_text('# a fake ESP-IDF 5.5.4\n')
+        fake_idf(self.tmp / 'idf', '5.5.4')
         self.record = self.state_home / 'harness/firmware-dryrun/circle.json'
         self.env.update(PATH=f'{bindir}{os.pathsep}{os.environ["PATH"]}', GCS_BUCKET='fake',
                         GCS_PUBLIC_BASE_URL=self.root.as_uri(), BUILD_DIR=str(self.build), FAKE_SCRATCH=str(self.scratch),

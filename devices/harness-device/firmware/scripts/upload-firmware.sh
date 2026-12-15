@@ -287,13 +287,9 @@ if [ "$DRY" -eq 1 ] && [ "$DO_BUILD" -eq 1 ]; then
   rm -rf "$BUILD_DIR"
 fi
 if [ "$DO_BUILD" -eq 1 ]; then
-  # ESP-IDF 5.5.4 (IDF_DIR) only, as the Pro's script: one commit builds one image only with one toolchain, so an
-  # idf.py that happens to be on PATH never builds a release.
-  [ -f "$IDF_DIR/export.sh" ] || {
-    echo "error: no ESP-IDF 5.5.4 at $IDF_DIR: $IDF_DIR/export.sh is missing. Install it there (or set IDF_DIR), or" \
-         "pass --no-build" >&2
-    exit 1
-  }
+  # ESP-IDF 5.5.4 (IDF_DIR) only, by its own version file, as the Pro's script: one commit builds one image only with
+  # one toolchain, so an idf.py that happens to be on PATH, or another release at IDF_DIR, never builds a release.
+  python3 -I "$RECORD_PY" idf "$IDF_DIR" || exit 1
   export_log="$(mktemp)"
   # shellcheck disable=SC1091
   set +u
