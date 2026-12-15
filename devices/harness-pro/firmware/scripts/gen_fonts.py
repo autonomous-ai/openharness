@@ -63,7 +63,7 @@ FACE_EXTRA = {'ph_rg_36': A3, 'ph_sb_34': A3, 'ph_sb_32': A3}
 # The Harness Max's faces: (symbol, font file, size, cut, extras). A cut face draws a fixed word and keeps only its
 # letters, as CONSOLE_CUT; '' is full coverage. mx_rg_30, mx_rg_36 and mx_sb_32 draw a card's text (the detail line,
 # the activity, the daemon's hint), so they bake A3.
-MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # page names (the daemon's), Not connected
+MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # page names, clock and long spinner words, Not connected
              ('mx_sb_48', 'Inter-SemiBold.ttf', 48, 'No agents yet', CONSOLE_EXTRA),
              ('mx_sb_46', 'Inter-SemiBold.ttf', 46, '', CONSOLE_EXTRA),       # app names
              ('mx_sb_44', 'Inter-SemiBold.ttf', 44, '', CONSOLE_EXTRA),       # agent names
@@ -72,13 +72,13 @@ MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # 
              ('mx_rg_30', 'Inter-Regular.ttf', 30, '', CONSOLE_EXTRA + A3 + [0x21b3]),
              ('mx_sb_64', 'Inter-SemiBold.ttf', 64, '', CONSOLE_EXTRA),       # spinner words (the daemon's)
              ('mx_rg_36', 'Inter-Regular.ttf', 36, '', CONSOLE_EXTRA + A3),   # activity, recap, question
-             ('mx_sb_112', 'Inter-SemiBold.ttf', 112, '0123456789:dhm+ ', CONSOLE_EXTRA),  # the working clock
+             ('mx_sb_112', 'Inter-SemiBold.ttf', 112, '0123456789', CONSOLE_EXTRA),  # the update's percent
              ('mx_sb_80', 'Inter-SemiBold.ttf', 80, '0123456789:', CONSOLE_EXTRA),        # the talk clock
              ('mx_sb_36', 'Inter-SemiBold.ttf', 36, '', CONSOLE_EXTRA),       # Talk's state word, the Apps card's name
              # Talk, the card's buttons, Answer in <app>, the toast's name
              ('mx_sb_34', 'Inter-SemiBold.ttf', 34, '', CONSOLE_EXTRA),
              ('mx_sb_32', 'Inter-SemiBold.ttf', 32, '', CONSOLE_EXTRA + A3),  # the hint row (the daemon's words)
-             ('mx_sb_28', 'Inter-SemiBold.ttf', 28, '', CONSOLE_EXTRA),       # the next agent's name
+             ('mx_sb_28', 'Inter-SemiBold.ttf', 28, '', CONSOLE_EXTRA),       # the agent page's app name
              ('mx_sb_26', 'Inter-SemiBold.ttf', 26, 'Needs you', CONSOLE_EXTRA),          # the toast's chip
              ('mx_bd_28', 'Inter-Bold.ttf', 28, '0123456789', CONSOLE_EXTRA)]             # the bell's count
 # The Harness Eye's faces: the big line; "Sent to …" and "Too dark"; the second line and the Verdict; the asker line,

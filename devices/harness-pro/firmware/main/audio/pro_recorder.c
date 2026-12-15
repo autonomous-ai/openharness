@@ -30,6 +30,7 @@ static uint8_t *s_storage;
 static voice_buffer_t s_buffer;
 static atomic_bool s_active, s_recording, s_stop, s_abort, s_quiet, s_capture_done, s_mic_tried, s_heard;
 static atomic_uint s_level;
+static atomic_uint s_envelope;   // the meter's, beside its 0..4 level: one read, both published
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_agent[ID_MAX], s_upload[24], s_reply[16], s_lang[CFG_VLANG_MAX];   // s_reply: a Needs you row's id
 // Where s_upload stands with the daemon, under s_mux, so a cancel and the sender's end-or-abort decision cannot both
@@ -71,6 +72,7 @@ static void capture(void *unused)
                 if (atomic_load(&s_abort)) break;
                 voice_gate_feed(&gate, pcm, (size_t)n / 2, AUDIO_SAMPLE_RATE);
                 atomic_store_explicit(&s_level, voice_level_feed(&meter, pcm, (size_t)n / 2), memory_order_relaxed);
+                atomic_store_explicit(&s_envelope, meter.envelope, memory_order_relaxed);
                 atomic_store(&s_heard, gate.heard);
                 if (!voice_buffer_write(&s_buffer, (uint8_t *)pcm, (size_t)n)) {
                     ESP_LOGE(TAG, "cable stalled beyond the PCM buffer; discarding utterance");
@@ -85,6 +87,7 @@ static void capture(void *unused)
             audio_capture_stop();
         }
         atomic_store_explicit(&s_level, 0, memory_order_relaxed);
+        atomic_store_explicit(&s_envelope, 0, memory_order_relaxed);
         atomic_store(&s_recording, false);
         atomic_store_explicit(&s_capture_done, true, memory_order_release);
         xTaskNotifyGive(s_sender_task);
@@ -209,6 +212,7 @@ bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id
     voice_buffer_init(&s_buffer, s_storage, BUFFER_BYTES);
     atomic_store(&s_heard, false);
     atomic_store(&s_level, 0);
+    atomic_store(&s_envelope, 0);
     atomic_store(&s_stop, false);
     atomic_store(&s_abort, false);
     atomic_store(&s_quiet, false);
@@ -257,3 +261,4 @@ bool pro_rec_recording(void) { return atomic_load(&s_recording); }
 bool pro_rec_mic_tried(void) { return atomic_load(&s_mic_tried); }
 bool pro_rec_heard(void) { return atomic_load(&s_heard); }
 unsigned pro_rec_level(void) { return atomic_load_explicit(&s_level, memory_order_relaxed); }
+uint32_t pro_rec_envelope(void) { return atomic_load_explicit(&s_envelope, memory_order_relaxed); }

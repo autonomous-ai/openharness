@@ -417,15 +417,12 @@ jobs:
             const fs = require("node:fs")
             const cli = JSON.parse(fs.readFileSync("released.json", "utf8")).cli
             if (!cli || cli.version !== process.env.VERSION) throw new Error(`the released manifest is not ${process.env.VERSION}`)
-            fs.writeFileSync("cli-entry.json", JSON.stringify(cli))
+            fs.writeFileSync("cli-entry.json", JSON.stringify({ cli }))
           JS
-          # The existing staging manifest, or {} only when it is confirmed absent: any other failure aborts, so the
-          # merge never drops the keys of a manifest it could not read (cli/scripts/lib/gcs.sh).
-          source cli/scripts/lib/gcs.sh
-          fetch_manifest "gs://${GCS_BUCKET}/${STAGING_PREFIX}/cli/metadata.json" staging.json "${STAGING_PREFIX}/cli/metadata.json"
-          node cli/scripts/lib/runtimeManifest.mjs key staging.json staging.next.json cli cli-entry.json
-          gcloud storage cp --cache-control="no-cache, no-store, must-revalidate" --content-type=application/json \
-            staging.next.json "gs://${GCS_BUCKET}/${STAGING_PREFIX}/cli/metadata.json"
+          # The one manifest write (#5421): read at a generation ({} only when gcloud says it is not there), the cli
+          # entry merged, every other key kept, and written over that generation; another publish in between is read
+          # and merged again.
+          python3 -I scripts/gcs_manifest.py "gs://${GCS_BUCKET}/${STAGING_PREFIX}/cli/metadata.json" keys cli-entry.json
       - name: Publish install.ps1 to staging
         run: bash cli/scripts/upload-install-ps1.sh
       - name: Read staging back the way install.ps1 will

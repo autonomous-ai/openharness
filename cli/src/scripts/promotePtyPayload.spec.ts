@@ -33,16 +33,34 @@ function world(version = '1.2.3', over: { stagingVersion?: string; corrupt?: boo
   }
   put(bucket, 'harness/staging/pty/metadata.json', JSON.stringify({ pty, other: { keep: true } }))
   if (over.production) put(bucket, 'harness/pty/metadata.json', JSON.stringify(over.production))
-  // gcloud storage ls <gs://b/o> | cp <gs://b/o> <file> | cp [flags] <file> <gs://b/o>
+  // gcloud storage ls <gs://b/o> | objects describe <gs://b/o> --format=value(generation) | cp <gs://b/o[#g]> <file> |
+  // cp <file> <gs://b/o> [--if-generation-match=g] [flags]. An object keeps its generation in <o>.gen, 1 or more. RACE
+  // names a key another publisher writes into the object between a read and a conditional write, once (#5421).
   writeFileSync(join(shim, 'gcloud'), `#!/bin/bash
 echo "gcloud $*" >> '${log}'
 [ "$1" = storage ] || exit 9
-obj() { echo "$1" | sed -E 's#^gs://[^/]+/##'; }
+obj() { echo "$1" | sed -E 's#^gs://[^/]+/##; s/#[0-9]+$//'; }
+gen() { local f='${bucket}'/"$(obj "$1")"; [ -f "$f.gen" ] && cat "$f.gen" && return; [ -f "$f" ] && echo 1 || echo 0; }
 if [ "$2" = ls ]; then [ -f '${bucket}'/"$(obj "$3")" ] && exit 0; echo "One or more URLs matched no objects." >&2; exit 1; fi
+if [ "$2" = objects ] && [ "$3" = describe ]; then
+  [ "$(gen "$4")" = 0 ] && { echo "ERROR: $4 not found: 404." >&2; exit 1; }
+  gen "$4"; exit 0
+fi
 if [ "$2" = cp ]; then
-  src="\${@: -2:1}"; dst="\${@: -1}"
+  args=(); match=
+  for a in "\${@:3}"; do case "$a" in --if-generation-match=*) match="\${a#*=}";; --*) ;; *) args+=("$a");; esac; done
+  src="\${args[0]}"; dst="\${args[1]}"
   case "$src" in gs://*) cp '${bucket}'/"$(obj "$src")" "$dst"; exit $?;; esac
-  mkdir -p "$(dirname '${bucket}'/"$(obj "$dst")")"; cp "$src" '${bucket}'/"$(obj "$dst")"; exit $?
+  f='${bucket}'/"$(obj "$dst")"
+  if [ -n "$match" ] && [ -n "\${RACE:-}" ] && [ ! -e '${root}'/raced ]; then
+    touch '${root}'/raced; next=$(( $(gen "$dst") + 1 ))
+    mkdir -p "$(dirname "$f")"; [ -f "$f" ] || echo '{}' > "$f"
+    node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync(process.argv[1]));d[process.argv[2]]={raced:true};fs.writeFileSync(process.argv[1],JSON.stringify(d))' "$f" "$RACE"
+    echo "$next" > "$f.gen"
+  fi
+  if [ -n "$match" ] && [ "$match" != "$(gen "$dst")" ]; then echo "HTTPError 412: At least one of the pre-conditions you specified did not hold." >&2; exit 1; fi
+  next=$(( $(gen "$dst") + 1 ))
+  mkdir -p "$(dirname "$f")"; cp "$src" "$f" && echo "$next" > "$f.gen"; exit $?
 fi
 exit 9
 `)
@@ -74,10 +92,19 @@ describe.skipIf(process.platform === 'win32')('promote-pty-payload.sh', () => {
     expect(result.status, result.stderr).toBe(0)
     expect(w.production()).toEqual({ pty: { ...w.pty, 'linux-x64': { keep: 1 } }, extra: 1 })
     // The manifest is the one thing written, and each zip was fetched to be checked.
-    expect(uploads(w.calls())).toEqual([expect.stringMatching(/ gs:\/\/test-bucket\/harness\/pty\/metadata\.json$/)])
+    expect(uploads(w.calls())).toEqual([expect.stringMatching(/ gs:\/\/test-bucket\/harness\/pty\/metadata\.json --if-generation-match=1 /)])
     expect(w.calls()).toMatch(/curl .*harness-pty-1\.2\.3-win32-x64\.zip/)
     expect(w.calls()).toMatch(/curl .*harness-pty-1\.2\.3-win32-arm64\.zip/)
     expect(result.stdout).toContain('promoted the pty payload 1.2.3')
+  })
+
+  // Another publish writing the production manifest between the read and the write keeps its entry (#5421).
+  it('reads, merges and writes again when another publish wrote the manifest meanwhile', () => {
+    const w = world('1.2.3', { production: { extra: 1 } })
+    const result = w.run(['1.2.3'], { RACE: 'node' })
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('changed since it was read (generation 1): reading it again, try 2 of 3')
+    expect(w.production()).toEqual({ pty: w.pty, extra: 1, node: { raced: true } })
   })
 
   it('makes the production manifest when there is none yet', () => {

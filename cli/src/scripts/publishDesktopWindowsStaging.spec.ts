@@ -66,6 +66,7 @@ case "$2" in
     case "$4" in
       *metadata.json)
         if [ "$SHIM_MODE" = generation-error ]; then echo 'ERROR: generation unavailable' >&2; exit 1; fi
+        if [ "$SHIM_MODE" = missing-metadata ]; then echo "ERROR: $4 not found: 404." >&2; exit 1; fi
         printf '17\\n'; exit 0 ;;
     esac
     # gcs_put_once.py's look before each versioned upload: generation 1 once stored, gcloud's 404 before.
@@ -86,7 +87,7 @@ case "$2" in
       gs://*)
         case "$dst" in
           *arm64.zip) if [ "$SHIM_MODE" = fail-arm ]; then echo 'precondition failed' >&2; exit 1; fi ;;
-          *metadata.json) if [ "$SHIM_MODE" = race ]; then echo 'precondition failed' >&2; exit 1; fi ;;
+          *metadata.json) if [ "$SHIM_MODE" = race ]; then echo 'HTTPError 412: At least one of the pre-conditions you specified did not hold.' >&2; exit 1; fi ;;
         esac
         cp "$src" "$SHIM_ROOT/uploaded-$(basename "$dst")"
         case "$dst" in
@@ -209,12 +210,15 @@ describe.skipIf(process.platform === 'win32')('publish-desktop-windows-staging.s
     expect(readFileSync(join(root, 'gcloud.log'), 'utf8')).not.toMatch(/storage cp/)
   })
 
-  it('aborts before upload if the existing manifest generation cannot be observed', () => {
+  // The generation is read where the manifest is written (scripts/gcs_manifest.py, #5421): a generation that cannot be
+  // read writes no manifest, and the uploaded files stay for a rerun to keep.
+  it('writes no manifest when its generation cannot be read', () => {
     const root = scratch(), x64 = zip(root, '1.2.90', 'x64'), arm64 = zip(root, '1.2.90', 'arm64'), exe = installer(root)
     const result = run(['1.2.90', x64, arm64, exe], { SHIM_ROOT: root, SHIM_MODE: 'generation-error', PATH: `${shim(root)}:${process.env.PATH}` })
     expect(result.status).toBe(1)
-    expect(result.stderr).toContain('could not observe the generation')
-    expect(readFileSync(join(root, 'gcloud.log'), 'utf8')).not.toMatch(/storage cp/)
+    expect(result.stderr).toContain('generation unavailable')
+    expect(result.stderr).toContain('the manifest was not written')
+    expect(existsSync(join(root, 'uploaded-metadata.json'))).toBe(false)
   })
 
   it('uploads three create-only files, verifies their bytes, then merges the observed manifest generation', () => {
@@ -248,12 +252,14 @@ describe.skipIf(process.platform === 'win32')('publish-desktop-windows-staging.s
     expect(Object.keys(JSON.parse(readFileSync(join(root, 'uploaded-metadata.json'), 'utf8'))).sort()).toEqual(['tim-windows-arm64', 'tim-windows-installer', 'tim-windows-x64'])
   })
 
-  it('leaves verified objects announced by no manifest when a concurrent metadata writer wins', () => {
+  // A writer that wins every one of the three tries (gcs_manifest.py) leaves the verified files announced by no
+  // manifest; a rerun keeps them. One writer in between is retried: test_release_uploads.py's concurrent-writer case.
+  it('leaves verified objects announced by no manifest when a concurrent metadata writer wins every try', () => {
     const root = scratch(), x64 = zip(root, '1.2.90', 'x64'), arm64 = zip(root, '1.2.90', 'arm64'), exe = installer(root)
     const result = run(['1.2.90', x64, arm64, exe], { SHIM_ROOT: root, SHIM_MODE: 'race', PATH: `${shim(root)}:${process.env.PATH}` })
     expect(result.status).toBe(1)
-    expect(result.stderr).toContain('metadata changed')
-    expect(result.stderr).toContain('new version')
+    expect(result.stderr).toContain('changed while it was written 3 times')
+    expect(result.stderr).toContain('A rerun with the same files keeps them')
     expect(existsSync(join(root, 'uploaded-metadata.json'))).toBe(false)
     expect(existsSync(join(root, 'uploaded-harness-desktop-1.2.90-windows-x64.zip'))).toBe(true)
     expect(existsSync(join(root, 'uploaded-harness-desktop-1.2.90-windows-arm64.zip'))).toBe(true)

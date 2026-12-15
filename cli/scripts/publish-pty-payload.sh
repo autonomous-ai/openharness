@@ -106,19 +106,19 @@ if [ "$DRY_RUN" != 1 ]; then
     echo ">> uploading $zip ($size bytes)"
     python3 -I "$ROOT/../scripts/gcs_put_once.py" "$WORK/$zip" "gs://${GCS_BUCKET}/${object}" --sha256 "$sha"
   done
-else
-  printf '{}' > "$WORK/metadata.json"
 fi
-node "$ROOT/scripts/lib/runtimeManifest.mjs" platforms "$WORK/metadata.json" "$WORK/metadata.next.json" pty "$WORK/entries.json"
+MANIFEST="$ROOT/../scripts/gcs_manifest.py"
 
 if [ "$DRY_RUN" = 1 ]; then
   out="${DRY_RUN_OUT:?DRY_RUN=1 needs DRY_RUN_OUT, a folder for the zips and the manifest}"
   mkdir -p "$out"
   cp "$WORK"/harness-pty-*.zip "$out/"
-  cp "$WORK/metadata.next.json" "$out/metadata.json"
+  python3 -I "$MANIFEST" --local /dev/null "$out/metadata.json" fields pty "$WORK/entries.json"
   echo ">> dry run: zips and manifest in $out"
   exit 0
 fi
-gcloud storage cp --content-type=application/json --cache-control='no-cache, no-store, must-revalidate' \
-  "$WORK/metadata.next.json" "gs://${GCS_BUCKET}/${METADATA_PATH}"
+# Written over the generation it was read at, read and merged again when another publish got there first, and never over
+# a newer payload published meanwhile (#5421).
+python3 -I "$MANIFEST" "gs://${GCS_BUCKET}/${METADATA_PATH}" fields pty "$WORK/entries.json" \
+  --not-older "$PTY_VERSION" pty.win32-x64 pty.win32-arm64
 echo ">> published the pty payload $VERSION to https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}"

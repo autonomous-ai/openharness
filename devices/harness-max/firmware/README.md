@@ -7,13 +7,15 @@ app, three to a page, with their pets and states; a tap opens the agent on the c
 page. With no session it shows Not connected; with a session and no agents, No agents yet. The Wi-Fi coprocessor stays
 in reset.
 
-M2 adds the agent page and Talk. A tap on a cell opens the agent on the computer, as in M1, and shows its page: Back,
-the state rail, the pet, the name, the state word or chip, the activity and the last three steps (working), or the
-recap or the question (settled), the turn's clock, `Tap to talk` and the next agent's column. When the agent cannot
-talk, the page says why in place of `Tap to talk`, and a tap on it does nothing. A sideways swipe, or a tap on the
-next column, moves to the next agent (finger left) or the previous one (finger right), in the Overview's order frozen
-when the page opened, wrapping. It opens that agent as a swipe, so its app is not brought forward. Back returns to the
-Overview, on the page holding that agent; the page also returns by itself when its agent leaves.
+M2 adds the agent page and Talk. A tap on a cell opens the agent on the computer, as in M1, and shows its page (#5442):
+the app's icon and name centred in the left column, the state rail, the pet with the state word under it (the spinner
+word while working), the name with the turn's clock (working) or its age (done, failed) at the end of its row, the
+activity and the last three steps (working) or the recap or the question (settled) under it, and `Tap to talk` beside
+the pet. When the agent cannot talk, the page says why in place of `Tap to talk`, and a tap on it does nothing. A
+sideways swipe anywhere right of the app column moves to the next agent (finger left) or the previous one (finger
+right), in the Overview's order frozen when the page opened, wrapping. It opens that agent as a swipe, so its app is not
+brought forward. A tap on the app column returns to the Overview, on the page holding that agent; the page also returns
+by itself when its agent leaves.
 
 A tap on the page opens Talk: `Listening`, the clock, the level wave, `Tap to send` and ✕. A tap anywhere but ✕ sends;
 ✕ cancels. After a send it says `Sending` until the daemon replies: reached, the page; refused, the page with the
@@ -54,8 +56,8 @@ Apps: the card of Tim (the Desktop app) first, then the other apps in the daemon
 cards to a page, and a sideways swipe turns the page. Each card shows the app's 104 px icon (Terminal, the daemon's
 `terminal`, a drawn `>_` tile), its name, its agent count and dots, and `Shown` on the app the Overview shows. A tap on a card brings that app forward on the computer and shows
 the Overview's first page, which the app's agents then fill. Back returns to the Overview as it was; a link drop, an
-agent's page or a Needs you card taking the glass closes Apps too. On the agent page, Back is the app's 72 px icon.
-A done agent's page carries its own chip, `Done · now` for the first minute and then `Done · <age> ago`, and its recap
+agent's page or a Needs you card taking the glass closes Apps too. On the agent page, Back is the app's 72 px icon and
+name. A done agent's page reads `now` at the end of the name's row for the first minute and then `<age> ago`, and its recap
 in a box of four rows; a longer recap scrolls a row at a time with a vertical drag on the box, and a tap still opens
 Talk. A turn that asked to be told files a bell entry: it counts on the bell, with no toast and no chime, and is read
 at once when its page is on the glass. With no question waiting, a tap on the bell opens the newest such entry's page,
@@ -84,12 +86,12 @@ pill stops at the glass's right edge: a longer line (a name the font cannot draw
 - `main/app/max_app.c`: the cable's callbacks, the render and touch tasks, brightness, Talk's and Reply's voice calls,
   the Clarify and `needs.text` sends, the chime and the log lines.
 - `main/app/max_feed.c`: the cable's callbacks into the Pod model, the order by need, the pages, the library sweep,
-  the agent page (its frozen order, next, Back, who can talk and the recap's scroll), Apps over the Pro's
+  the agent page (its frozen order, the swipe's steps, Back, who can talk and the recap's scroll), Apps over the Pro's
   `pod_apps.c` (open, pages, pick, Back), and the Needs you card over the Pro's `pod_card.c`: the take, the toast, the
   bell and its done entries, the chime's coalescing, Reply and Clarify.
 - `main/app/max_talk.c`: Talk's rules: start, a card's Reply, the mic opening, silence, send, cancel, the reply and
   orphans.
-- `main/app/max_view.c`: Not connected, No agents yet, the Overview, the agent page (with the Done chip and recap
+- `main/app/max_view.c`: Not connected, No agents yet, the Overview, the agent page (with the Done page's age and recap
   box), Apps, Talk, the card, the toast and the bell, and where each tap zone was drawn.
 - `main/app/max_gesture.c`: one finger to a tap, a swipe or a drag.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
@@ -130,8 +132,8 @@ the toast, the bell and its done entries, the chime's coalescing, Reply and Clar
 notices, the daemon's toasts, Apps and the recap's scroll, as `max_app.c` drives them. `test_max_view` also measures
 every line the daemon toasts (the Pro's `test/toast_lines.txt`, which the CLI's test writes) in the notice's pill. `test_fw_update` is the Pro's update test built with
 the Max's flags; its rows include the Max refusing a Pro image and the Pro a Max one. `golden.sh --check` prints
-`golden: 35 screens match`, among them unlinked, empty, page1 and page2 (the Overview), page-working, page-done and page-needs
-(the agent page), recap and recap-scrolled (the Done recap), talk-listening and talk-sending, card, card-reply-alone,
+`golden: 39 screens match`, among them unlinked, empty, page1 and page2 (the Overview), page-working, page-done,
+page-needs, page-failed and page-resting (the agent page), recap and recap-scrolled (the Done recap), talk-listening and talk-sending, card, card-reply-alone,
 card-answer-in, card-kn, card-sending, card-again, card-not-sent and card-reply-talk (the card), toast, bell,
 update-0, update-42, update-restarting and update-failed (the update), apps, apps-page2 and apps-none (Apps),
 overview-bell-done (the bell counting a done entry), and notice-queued (the daemon's toast in the pill). `--record`
@@ -381,10 +383,13 @@ cancelled or closed by silence.
 - The page: a tap on the working agent's cell logs `max: open sent`, the agent comes to the front on the Mac, and the
   glass shows its page with the clock ticking. A done agent shows its recap; the asking agent shows its question and
   `Answer its question first.`, and a tap there does nothing.
-- Next agent: a left swipe shows the next agent and logs `max: swipe sent`, a right swipe the previous one; the order
-  wraps, and a tap on the next column moves as a left swipe does.
-- Back: the Overview on the page holding that agent; an agent closed on the computer takes its page back by itself.
-- Talk: `Listening`, the clock and the wave moving with the voice; ✕ cancels and nothing reaches the agent.
+- Next agent: a left swipe shows the next agent and logs `max: swipe sent`, a right swipe the previous one, from anywhere
+  right of the app column, the right edge too; the order wraps.
+- Back: a tap on the app's icon or name, or anywhere in its column, shows the Overview on the page holding that agent;
+  an agent closed on the computer takes its page back by itself.
+- Talk: `Listening`, the clock and the wave moving with the voice; ✕ cancels and nothing reaches the agent. Each
+  session whose mic was open 100 ms or more then logs one `max: talk levels n=<samples> min=<e> med=<e> max=<e>`, the mic's envelope
+  (peak to peak of 16-bit PCM): a quiet room, speech and loud speech give the numbers that tune the wave's scale.
 - Silence: 10 s of silence closes the mic with no words on the glass; the next `alive` shows `silent=1`.
 - Ten talks, then ✕: `talk=10`, `cancel=` as counted and `vfail=0`; the first and last `isr_rx` and `ring_drop`, with
   no growth; `rx_overruns=0` on every clip and no `DMA dropped samples`; no brown-out reset.

@@ -38,7 +38,7 @@ SOURCE_INPUTS = {
     # test_node_pin.py holds every copy of the Node pin to the root .node-version (#5422). The macOS/Linux Node publisher's
     # fake-store test runs the signed-list check both Node publishers share, lib/verify-node-shasums.sh (#5422).
     "process": (".github/", "scripts/", "desktop/scripts/", "cli/scripts/release-cli.sh", "backend/scripts/release-be.sh",
-                "cli/scripts/upload-cli.sh", "cli/scripts/publish-cli-staging.sh", "cli/scripts/publish-pty-payload.sh", "cli/scripts/merge-manifest.mjs", "cli/scripts/lib/gcs.sh", "cli/scripts/lib/runtimeManifest.mjs",
+                "cli/scripts/upload-cli.sh", "cli/scripts/publish-cli-staging.sh", "cli/scripts/publish-pty-payload.sh", "cli/scripts/cli-entry.mjs", "cli/scripts/lib/gcs.sh", "cli/scripts/lib/runtimeManifest.mjs",
                 "cli/scripts/lib/verify-node-shasums.sh", ".node-version", "cli/scripts/publish-node-runtime-windows.sh", "cli/scripts/windows-cli-e2e/fake-cdn.sh",
                 "cli/scripts/windows-install-manifest.mjs", "desktop/RELEASE.md", "desktop/README.md", "desktop/CLAUDE.md",
                 "cli/src/architecture.coreFiles.txt", "cli/src/architecture.coreSpecs.txt",

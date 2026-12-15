@@ -122,7 +122,8 @@ if seed.get('fail') and args[1] in ('ls', 'objects'):
 if args[:3] == ['storage', 'objects', 'describe']:
     url = args[3]
     if url not in store: done(1, 'ERROR: (gcloud.storage.objects.describe) %s not found: 404.' % url)
-    print(json.dumps({'generation': str(store[url][0]), 'size': len(store[url][1].encode())}))
+    if '--format=value(generation)' in flags: print(store[url][0])
+    else: print(json.dumps({'generation': str(store[url][0]), 'size': len(store[url][1].encode())}))
     done()
 if args[:2] == ['storage', 'ls']:
     if pos[0] not in store: done(1, 'ERROR: (gcloud.storage.ls) One or more URLs matched no objects.')
@@ -137,6 +138,10 @@ if args[:2] == ['storage', 'cp']:
     race = seed.get('race')
     if race and dst == race[0] and dst not in store:
         store[dst] = [5, race[1]]
+    rewrite = seed.get('rewrite')
+    if rewrite and dst == rewrite[0] and not store.get('rewritten'):
+        store['rewritten'] = [0, '']
+        store[dst] = [store.get(dst, [0])[0] + 1, rewrite[1]]
     match = [f.split('=', 1)[1] for f in flags if f.startswith('--if-generation-match=')]
     if match and int(match[0]) != store.get(dst, [0])[0]:
         done(1, 'ERROR: (gcloud.storage.cp) HTTPError 412: At least one of the pre-conditions you specified did not hold.')
@@ -144,7 +149,7 @@ if args[:2] == ['storage', 'cp']:
     done()
 done(97, 'unexpected: %r' % args)
 `
-  const live = (seed: { objects?: Record<string, string>; fail?: string; race?: [string, string] } = {}) => ({
+  const live = (seed: { objects?: Record<string, string>; fail?: string; race?: [string, string]; rewrite?: [string, string] } = {}) => ({
     dryRun: '0',
     gcloud: `SEED='${JSON.stringify({ objects: {}, ...seed })}' exec python3 -I - "$(dirname "$0")/.." "$@" <<'PY'\n${STORE}PY\n`,
   })
@@ -178,7 +183,17 @@ done(97, 'unexpected: %r' % args)
     expect(uploads[0]).toContain('--cache-control=public, max-age=31536000, immutable')
     const manifest = log(root).split('\n').filter((line) => line.includes('application/json'))
     expect(manifest).toHaveLength(1)
-    expect(manifest[0]).toContain('gs://s3-autonomous-upgrade-3/harness/staging/runtime/metadata.json')
+    expect(manifest[0]).toContain('gs://s3-autonomous-upgrade-3/harness/staging/runtime/metadata.json --if-generation-match=0')
+  })
+
+  // The Mac Node publisher writes this manifest too: when it writes between this run's read and its write, this run
+  // reads the manifest again, keeps the Mac's entries and writes over the new generation (#5421).
+  it('reads, merges and writes again when another publish wrote the manifest meanwhile', () => {
+    const MANIFEST = 'gs://s3-autonomous-upgrade-3/harness/staging/runtime/metadata.json'
+    const { root, result } = fixture(live({ rewrite: [MANIFEST, '{"node":{"darwin-arm64":{"version":"v22.0.0"}}}'] }))
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('changed since it was read (generation 0): reading it again, try 2 of 3')
+    expect(Object.keys(JSON.parse(stored(root)[MANIFEST][1]).node).sort()).toEqual(['darwin-arm64', 'win32-arm64', 'win32-x64'])
   })
 
   // #5413: one check before each versioned upload (scripts/gcs_put_once.py). A zip someone uploads with other bytes
