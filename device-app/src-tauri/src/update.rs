@@ -296,6 +296,30 @@ mod tests {
     }
 
     #[test]
+    fn the_exe_an_update_moved_aside_is_removed_at_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let aside = dir.path().join("harness-device.exe.old");
+        std::fs::write(&aside, b"old").unwrap();
+        std::fs::write(dir.path().join("harness-device.exe"), b"new").unwrap();
+        assert_eq!(remove_moved_aside(dir.path()), None);
+        assert!(!aside.exists());
+        // Only that one file: the app beside it stays.
+        assert!(dir.path().join("harness-device.exe").exists());
+        // None there: nothing to do, nothing said.
+        assert_eq!(remove_moved_aside(dir.path()), None);
+    }
+
+    #[test]
+    fn an_exe_moved_aside_that_stays_is_said_once_in_fixed_words() {
+        // A folder where the file is cannot be removed as a file, as one still in use cannot.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("harness-device.exe.old")).unwrap();
+        let line = remove_moved_aside(dir.path()).unwrap();
+        assert!(line.starts_with("update: harness-device.exe.old not removed ("), "{line}");
+        assert!(!line.contains(&*dir.path().to_string_lossy()), "{line}");
+    }
+
+    #[test]
     fn a_version_is_newer_part_by_part_as_numbers() {
         for (version, than) in [("0.1.4", "0.1.3"), ("0.1.10", "0.1.9"), ("0.2.0", "0.1.99"), ("1.0.0", "0.99.99")] {
             assert!(newer(version, than), "{version} {than}");

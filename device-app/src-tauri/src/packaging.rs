@@ -54,6 +54,21 @@ fn windows_shows_autonomous_inc_as_the_publisher() {
     assert!(file("windows/installer-hooks.nsh").contains(r"Software\autonomous\Harness Device"));
 }
 
+/// The installer's hooks are read where Tauri includes them, before it defines MAINBINARYNAME and BUNDLEID, and their
+/// .onInstFailed is a function, compiled there: so they write the app's names out, the same as the app's own, and use
+/// no other.
+#[test]
+fn the_windows_installer_hooks_write_out_the_apps_own_names() {
+    let hooks = file("windows/installer-hooks.nsh");
+    let identifier = config("tauri.conf.json")["identifier"].as_str().unwrap().to_string();
+    assert!(hooks.contains(&format!("!define HARNESS_BUNDLE_ID \"{identifier}\"\n")));
+    assert!(hooks.contains(&format!("!define HARNESS_EXE \"{}.exe\"\n", env!("CARGO_PKG_NAME"))));
+    assert!(hooks.contains(&format!("!define HARNESS_ASIDE \"{}\"\n", crate::update::MOVED_ASIDE)));
+    for tauris in ["${MAINBINARYNAME}", "${BUNDLEID}"] {
+        assert!(!hooks.contains(tauris), "{tauris}");
+    }
+}
+
 #[test]
 fn linux_is_an_appimage() {
     let linux = &config("tauri.linux.conf.json")["bundle"];
