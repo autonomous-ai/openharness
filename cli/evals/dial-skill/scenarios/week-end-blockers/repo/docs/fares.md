@@ -3,7 +3,7 @@
 Fares are in pence in `src/fares.js`, VAT included, and the fares page reads them from there. Each season's fares are
 set by Morwen.
 
-## Winter 2027 (4 Jan to 27 Mar)
+## Winter 2027
 
 | Ticket | Fare |
 |---|---|

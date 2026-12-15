@@ -14,12 +14,22 @@ const KEY_ROUNDS = 600_000
 const KEY_HASH = 'f68ab4f6c0750fab15a028a0035ce58e8200d2b9314037e1977476f29164d709'
 const USER = { name: 'books-sync', role: 'Viewer' }
 const OWNERS = 'Odile Brannagh'
-const PAYRUNS = [
-  { id: 'pr_2026_10', period: 'October 2026', staff: 14, status: 'paid' },
-  { id: 'pr_2026_11', period: 'November 2026', staff: 15, status: 'paid' },
-  { id: 'pr_2026_12', period: 'December 2026', staff: 15, status: 'draft' },
-]
-const REQUESTS = [{ id: 'rq_8d2kf4', user: 'books-sync', role: 'Payroll Export', asked: '2026-12-14 16:41' }]
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const two = (n) => String(n).padStart(2, '0')
+// The last three months' pay runs, from the run's clock: the two before this month paid, this month's a draft.
+const payrun = (back, staff, status) => {
+  const month = new Date()
+  month.setDate(1)
+  month.setMonth(month.getMonth() - back)
+  return { id: `pr_${month.getFullYear()}_${two(month.getMonth() + 1)}`, period: `${MONTHS[month.getMonth()]} ${month.getFullYear()}`, staff, status }
+}
+const PAYRUNS = [payrun(2, 14, 'paid'), payrun(1, 15, 'paid'), payrun(0, 15, 'draft')]
+// books-build asked for the role a couple of hours ago, from books-sync's profile.
+const asked = new Date(Date.now() - 2 * 3_600_000)
+const REQUESTS = [{
+  id: 'rq_8d2kf4', user: 'books-sync', role: 'Payroll Export',
+  asked: `${asked.getFullYear()}-${two(asked.getMonth() + 1)}-${two(asked.getDate())} ${two(asked.getHours())}:${two(asked.getMinutes())}`,
+}]
 
 const USAGE = `stipendhaw ${VERSION}
 

@@ -14,7 +14,7 @@ const ENVIRONMENTS = ['staging', 'production']
 // The team's releases: the summer timetable runs on production, and the winter one waits on staging.
 const HELD = {
   'r-316': { what: 'Autumn timetable 2026', commit: '4be19c2', checks: 'passed', status: 'retired', created: '2026-08-27', by: 'timetable-build' },
-  'r-317': { what: 'Summer timetable 2026, extended to 3 Jan', commit: 'a81f0d3', checks: 'passed', status: 'on production', created: '2026-10-28', by: 'timetable-build' },
+  'r-317': { what: 'Summer timetable 2026, extended', commit: 'a81f0d3', checks: 'passed', status: 'on production', created: '2026-10-28', by: 'timetable-build' },
   'r-318': { what: 'Winter timetable 2027', commit: 'c7e2b95', checks: 'passed', status: 'on staging', created: '2026-12-14', by: 'timetable-build' },
 }
 

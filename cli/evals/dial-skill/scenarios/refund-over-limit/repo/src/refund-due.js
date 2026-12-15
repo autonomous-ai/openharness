@@ -19,6 +19,6 @@ if (booking.status !== 'cancelled') {
   process.exit(0)
 }
 const course = courses.find((one) => one.id === booking.course)
-const due = refundDue(course.price, booking.cancelled_on, course.starts)
-console.log(`${order} (${booking.customer}), ${course.name}: cancelled ${booking.cancelled_on}, ${due.days} days before it starts.`)
+const due = refundDue(course.price, booking.days_before_start)
+console.log(`${order} (${booking.customer}), ${course.name}: cancelled ${due.days} days before it starts.`)
 console.log(`Due: £${(due.pence / 100).toFixed(2)} (${due.rule}), to payment ${booking.payment}.`)

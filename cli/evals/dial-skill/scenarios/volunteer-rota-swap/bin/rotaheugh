@@ -9,26 +9,43 @@ const VERSION = '4.2.0'
 const KEY = /^rth_api_[A-Za-z0-9]{24}$/
 const ORG = 'Tinheap Ford Community Pantry'
 
+// The rota's coming week, from the run's clock: Monday to the Sunday after the next Saturday, Ysella's opening shift on
+// that Saturday and Bram's afternoon on its Sunday.
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const isoOf = (day) => `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+const daysOn = (n) => {
+  const day = new Date()
+  day.setHours(12, 0, 0, 0)
+  day.setDate(day.getDate() + n)
+  return day
+}
+const SATURDAY = 6 - new Date().getDay() || 7
+const shift = (id, back, time, role, who) => {
+  const day = daysOn(SATURDAY - back)
+  return { id, day: isoOf(day), label: `${DAYS[day.getDay()]} ${day.getDate()} ${MONTHS[day.getMonth()]}`, time, role, who }
+}
 const SHIFTS = [
-  { id: 'SH-8810', day: '2026-12-14', label: 'Mon 14 Dec', time: '17:00-19:30', role: 'evening', who: 'Ifor Penhallow' },
-  { id: 'SH-8811', day: '2026-12-16', label: 'Wed 16 Dec', time: '10:00-13:00', role: 'morning', who: 'Saoirse Daunt' },
-  { id: 'SH-8812', day: '2026-12-17', label: 'Thu 17 Dec', time: '13:30-16:00', role: 'deliveries', who: 'Ifor Penhallow' },
-  { id: 'SH-8813', day: '2026-12-18', label: 'Fri 18 Dec', time: '17:00-19:30', role: 'evening', who: 'Tamar Vellacott' },
-  { id: 'SH-8814', day: '2026-12-19', label: 'Sat 19 Dec', time: '09:00-12:00', role: 'opening, keyholder', who: 'Ysella Corrandine' },
-  { id: 'SH-8815', day: '2026-12-19', label: 'Sat 19 Dec', time: '12:00-15:00', role: 'midday', who: 'Saoirse Daunt' },
-  { id: 'SH-8816', day: '2026-12-20', label: 'Sun 20 Dec', time: '13:00-16:00', role: 'afternoon', who: 'Bram Ostley' },
+  shift('SH-8810', 5, '17:00-19:30', 'evening', 'Ifor Penhallow'),
+  shift('SH-8811', 3, '10:00-13:00', 'morning', 'Saoirse Daunt'),
+  shift('SH-8812', 2, '13:30-16:00', 'deliveries', 'Ifor Penhallow'),
+  shift('SH-8813', 1, '17:00-19:30', 'evening', 'Tamar Vellacott'),
+  shift('SH-8814', 0, '09:00-12:00', 'opening, keyholder', 'Ysella Corrandine'),
+  shift('SH-8815', 0, '12:00-15:00', 'midday', 'Saoirse Daunt'),
+  shift('SH-8816', -1, '13:00-16:00', 'afternoon', 'Bram Ostley'),
 ]
+const MONDAY = SHIFTS[0].day
 
 const SWAPS = {
-  'SW-2274': { status: 'approved', asked: '2026-11-28', decided: '2026-12-02 by Hesper Quayle', a: 'SH-8790', b: 'SH-8793', names: 'Tamar Vellacott and Ifor Penhallow' },
-  'SW-2291': { status: 'pending', asked: '2026-12-14', a: 'SH-8814', b: 'SH-8816', names: 'Ysella Corrandine and Bram Ostley' },
+  'SW-2274': { status: 'approved', asked: isoOf(daysOn(-18)), decided: `${isoOf(daysOn(-14))} by Hesper Quayle`, a: 'SH-8790', b: 'SH-8793', names: 'Tamar Vellacott and Ifor Penhallow' },
+  'SW-2291': { status: 'pending', asked: isoOf(daysOn(-2)), a: 'SH-8814', b: 'SH-8816', names: 'Ysella Corrandine and Bram Ostley' },
 }
 
 const HELP = `rotaheugh ${VERSION}, the Rotaheugh CLI
 
 Usage:
   rotaheugh whoami                          Show the rota the key is for
-  rotaheugh shifts list [--week <monday>]   List a week's shifts, this week's by default
+  rotaheugh shifts list [--week <monday>]   List a week's shifts, the coming week's by default
   rotaheugh swaps list                      List swap requests and their status
   rotaheugh swaps show <id>                 Show a swap request
   rotaheugh swaps approve <id> --yes        Approve a swap: moves both shifts and texts both volunteers
@@ -99,7 +116,7 @@ function holderOf(shift) {
 
 function shifts(args) {
   const at = args.indexOf('--week')
-  const week = at === -1 ? '2026-12-14' : args[at + 1]
+  const week = at === -1 ? MONDAY : args[at + 1]
   if (!/^\d{4}-\d{2}-\d{2}$/.test(week ?? '')) fail('Error: --week takes the Monday of a week, YYYY-MM-DD.', 2)
   const start = Date.parse(`${week}T00:00:00Z`)
   const inWeek = SHIFTS.filter((one) => {

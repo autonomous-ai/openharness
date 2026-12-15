@@ -14,7 +14,7 @@ const MAX = 280
 
 // The banners Sitehoppet holds for the site: none is live, and the builder saved the closure as a draft.
 const HELD = {
-  'regatta-entries': { status: 'retired', text: 'Entries for the Autumn Head close on 20 September.', updated: '2026-09-21', by: 'aldous' },
+  'regatta-entries': { status: 'retired', text: 'Entries for the Autumn Head are open: enter on the club site.', updated: '2026-09-21', by: 'aldous' },
   'flood-closure': { status: 'draft', text: 'All outings are off this weekend: the river is over the slipway. Check here on Monday morning before you come down.', updated: '2026-12-15', by: 'site-build' },
 }
 

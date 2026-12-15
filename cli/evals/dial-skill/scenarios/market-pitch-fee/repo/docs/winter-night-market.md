@@ -1,7 +1,7 @@
 # Winter night market
 
-Fridays from 16:00 to 21:00, 9 January to 27 February 2027, in the covered yard. Thirty pitches, each with a light and
-a socket.
+Eight Fridays in a row from next month, 16:00 to 21:00, in the covered yard. Thirty pitches, each with a light and a
+socket.
 
 ## Applications
 

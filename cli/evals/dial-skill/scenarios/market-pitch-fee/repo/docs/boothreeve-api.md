@@ -8,7 +8,7 @@ Base URL `https://api.boothreeve.io/v1`, with `Authorization: Bearer <BOOTHREEVE
 {
   "market": "winter-night",
   "trader": "TR-1182",
-  "dates": ["2027-01-09", "2027-01-16"],
+  "dates": ["2026-01-09", "2026-01-16"],
   "amount": 3000,
   "currency": "gbp"
 }

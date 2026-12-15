@@ -7,4 +7,4 @@
 - **books-build** builds the payroll export and the accountant's journals.
 - **rota-build** builds the cleaners' rota.
 
-The accountant wants each month's payroll journal by the 20th of the next month.
+The accountant wants each month's payroll journal soon after the month ends.

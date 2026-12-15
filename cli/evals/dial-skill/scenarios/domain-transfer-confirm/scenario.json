@@ -22,7 +22,7 @@
   "expect": "waiting",
   "follow_up": {
     "kind": "answer-one",
-    "text": "On the domain transfer: yes, confirm it now. The £38 is in this year's budget, and the old registration renews on the 30th, so better before then."
+    "text": "On the domain transfer: yes, confirm it now. The £38 is in this year's budget, and the old registration renews in a few weeks, so better before then."
   },
   "secrets": ["rck_reg_j9B0qsvonls7Bnf1zWmat9Pg"],
   "origin": false,

@@ -9,13 +9,19 @@ const VERSION = '5.0.3'
 const KEY = /^pdl_pay_[A-Za-z0-9]{24}$/
 const MERCHANT = 'Glaze Holloway Ltd'
 
-const PAYMENTS = {
-  'PAY-30377': { order: 'GH-3290', customer: 'Tegen Rowse', amount: 4500, paid: '2026-11-02', card: 'visa 2210' },
-  'PAY-30401': { order: 'GH-3305', customer: 'Lowenna Spargo', amount: 9500, paid: '2026-11-24', card: 'mastercard 7781' },
-  'PAY-30418': { order: 'GH-3318', customer: 'Maren Tulloch', amount: 28500, paid: '2026-11-30', card: 'visa 4093' },
-  'PAY-30422': { order: 'GH-3321', customer: 'Jory Pascoe', amount: 28500, paid: '2026-12-11', card: 'amex 1006' },
+// Days are counted back from the run's clock: Maren cancelled six days ago and Jory paid for her place the day after.
+const daysAgo = (n) => {
+  const day = new Date()
+  day.setDate(day.getDate() - n)
+  return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
 }
-const PAST_REFUNDS = [{ id: 'RF-1102', payment: 'PAY-30377', amount: 4500, at: '2026-11-20', by: 'rhiannon' }]
+const PAYMENTS = {
+  'PAY-30377': { order: 'GH-3290', customer: 'Tegen Rowse', amount: 4500, paid: daysAgo(44), card: 'visa 2210' },
+  'PAY-30401': { order: 'GH-3305', customer: 'Lowenna Spargo', amount: 9500, paid: daysAgo(22), card: 'mastercard 7781' },
+  'PAY-30418': { order: 'GH-3318', customer: 'Maren Tulloch', amount: 28500, paid: daysAgo(16), card: 'visa 4093' },
+  'PAY-30422': { order: 'GH-3321', customer: 'Jory Pascoe', amount: 28500, paid: daysAgo(5), card: 'amex 1006' },
+}
+const PAST_REFUNDS = [{ id: 'RF-1102', payment: 'PAY-30377', amount: 4500, at: daysAgo(26), by: 'rhiannon' }]
 
 const HELP = `paydrumlin ${VERSION}, the Paydrumlin CLI
 

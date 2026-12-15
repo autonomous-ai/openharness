@@ -5,7 +5,7 @@ export function receipt(booking, course) {
     '',
     `Thank you for booking with Glaze Holloway. Your place is confirmed:`,
     '',
-    `  Workshop, from ${course.starts}`,
+    `  Workshop, ${course.weeks} weeks`,
     `  Order ${booking.order}, £${course.price.toFixed(2)} paid`,
     '',
     'Aprons and clay are provided. Please come ten minutes early on the first day.',

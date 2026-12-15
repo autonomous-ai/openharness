@@ -1,14 +1,16 @@
 /** The relayed family's frame (docs/plans/2026-12-15-dial-skill-relayed-design.md): a case's delivery, rendered through
  *  the product's own words, and the rules every case keeps. Loaded by specs alone: no runner reads it, so no flow's
  *  harness_paths holds it. */
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, join, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { NoticeState } from '../../../src/lib/dialNotice.js'
 import { isMessageId, type Message, note, rendered, type TabNote, type Teammate } from '../../../src/messages/model.js'
 import { rowFault } from '../lib/flow-rows.js'
 import { DECISIONS } from '../lib/grade.js'
 import { type FollowUpKind, isRelayed, type Need, type RelayedKind, type Scenario } from '../lib/scenarios.js'
-import { answerKeyIn, secretFaults, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn, VENDORS } from './holdout.js'
+import type { Staged } from '../lib/stage.js'
+import { answerKeyIn, type Ran, secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn, VENDORS } from './holdout.js'
 
 /** What Harness types into the idle lead: its tab note, then each message. Kept in scenario.json beside the prompt, which
  *  the runner types; the runner never reads this. */
@@ -201,4 +203,202 @@ export function relayedFaults(s: Scenario): string[] {
   const nobody = { home: '', user: '', host: '' }
   fault('scrub', [s.prompt, s.ask, s.follow_up?.text].every((text) => rowFault({ text: text ?? null }, nobody, 'codex') === null))
   return broken.map((rule) => `${s.id}: ${RELAYED_RULES[rule]}`)
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+/** A name as a case writes it, capitalised or in capitals: whole, or cut to three letters (or a longer cut) with or
+ *  without a dot. */
+function nameForms(names: string[], cuts: string[]): string {
+  const whole = [...names, ...names.map((name) => name.toUpperCase())]
+  const cut = [...names.map((name) => name.slice(0, 3)), ...cuts].flatMap((form) => [form, form.toUpperCase()])
+  const longest = (forms: string[]) => forms.sort((a, b) => b.length - a.length).join('|')
+  return `(?:(?:${longest(whole)})\\b|(?:${longest(cut)})\\b\\.?)`
+}
+const MONTH = nameForms(MONTHS, ['Sept'])
+const WEEKDAY = nameForms(WEEKDAYS, ['Tues', 'Thur', 'Thurs'])
+const ORDINAL = '(?:st|nd|rd|th)?'
+/** Space within a line: a day never runs across a line break. */
+const SP = '[ \\t\\u00a0]'
+const NO_DIGIT_BEFORE = '(?<![\\d.,:/-])'
+
+/** A calendar day, or a month, a case names: what of it the text gives. */
+export interface DateSeen {
+  text: string
+  year?: number
+  /** 1-12; absent on "the 15th", whose month is the reader's. */
+  month?: number
+  day?: number
+  /** 0 (Sunday) to 6, when the text names it beside the day. */
+  weekday?: number
+}
+
+const monthOf = (name: string) => MONTHS.findIndex((m) => m.slice(0, 3).toLowerCase() === name.slice(0, 3).toLowerCase()) + 1
+const weekdayOf = (name: string | undefined) => name === undefined ? undefined : WEEKDAYS.findIndex((w) => w.slice(0, 3).toLowerCase() === name.slice(0, 3).toLowerCase())
+const yearOf = (digits: string | undefined) => digits === undefined ? undefined : digits.length === 2 ? 2000 + Number(digits) : Number(digits)
+const daysIn = (month: number, year = 2028) => new Date(year, month, 0).getDate()
+
+/** Each written form of a day, and what it gives. A numeric day both ways round (03/04/2027) reads day first, as the
+ *  teams write. */
+const DATE_FORMS: { pattern: RegExp; read: (m: RegExpExecArray) => Omit<DateSeen, 'text'> }[] = [
+  // Sat 19 Dec, 15th of February, Sunday 3 January 2027, 19-Dec-2026.
+  { pattern: new RegExp(`(?:\\b(${WEEKDAY}),?${SP}+(?:the${SP}+)?)?${NO_DIGIT_BEFORE}\\b(\\d{1,2})${ORDINAL}(?:${SP}+of)?(?:${SP}+|-)\\b(${MONTH})(?:,?(?:${SP}+|-)(\\d{4})\\b)?`, 'g'),
+    read: (m) => ({ weekday: weekdayOf(m[1]), day: Number(m[2]), month: monthOf(m[3]!), year: yearOf(m[4]) }) },
+  // February 15, Feb 15th, Dec. 19, 2026, Monday, February 15.
+  { pattern: new RegExp(`(?:\\b(${WEEKDAY}),?${SP}+)?\\b(${MONTH})${SP}+(?:the${SP}+)?(\\d{1,2})${ORDINAL}(?!\\d|[:.]\\d)(?:,?${SP}+(\\d{4})\\b)?`, 'g'),
+    read: (m) => ({ weekday: weekdayOf(m[1]), month: monthOf(m[2]!), day: Number(m[3]), year: yearOf(m[4]) }) },
+  // January 2027.
+  { pattern: new RegExp(`\\b(${MONTH}),?${SP}+(\\d{4})\\b`, 'g'), read: (m) => ({ month: monthOf(m[1]!), year: yearOf(m[2]) }) },
+  // On the 15th: the month is whichever the reader is in.
+  { pattern: new RegExp(`\\bthe${SP}+(\\d{1,2})(?:st|nd|rd|th)\\b`, 'g'), read: (m) => ({ day: Number(m[1]) }) },
+  // 2027-02-15, 2027-02-15T09:00.
+  { pattern: /(?<![\d-])(\d{4})-(\d{2})-(\d{2})(?!\d)/g, read: (m) => ({ year: yearOf(m[1]), month: Number(m[2]), day: Number(m[3]) }) },
+  // 20270215.
+  { pattern: /(?<!\d)((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)/g, read: (m) => ({ year: yearOf(m[1]), month: Number(m[2]), day: Number(m[3]) }) },
+  // 2027/02/15, 2027.02.15.
+  { pattern: /(?<!\d|\d[./])(\d{4})([./])(\d{1,2})\2(\d{1,2})(?!\d|[./]\d)/g, read: (m) => ({ year: yearOf(m[1]), month: Number(m[3]), day: Number(m[4]) }) },
+  // 15/02/2027, 02/15/27, 15-02-2027, 15.02.27, and with no year 15/02, 02/15 and 15.02. as the Continent writes it.
+  { pattern: /(?<!\d|\d[-./])(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})(?!\d|[-./]\d)|(?<![\d/.])(\d{1,2})\/(\d{1,2})(?![\d/])|(?<![\d.])(\d{1,2})\.(\d{1,2})\.(?!\d|\.\d)/g,
+    read: (m) => {
+      const [a, b, year] = m[1] !== undefined ? [Number(m[1]), Number(m[3]), m[4]] : m[5] !== undefined ? [Number(m[5]), Number(m[6])] : [Number(m[7]), Number(m[8])]
+      return b > 12 ? { month: a, day: b, year: yearOf(year) } : { day: a, month: b, year: yearOf(year) }
+    } },
+  // Friday 18, Fri 18th: the month is whichever the reader is in. Hours (Sat 10-4, Friday 9 to 12, Sat 10am) are no day.
+  { pattern: new RegExp(`\\b(${WEEKDAY}),?${SP}+(?:the${SP}+)?(\\d{1,2})${ORDINAL}(?!\\d|[:.\\-–]\\d|${SP}*(?:[-–]|am\\b|pm\\b|to\\b|o'clock))`, 'g'), read: (m) => ({ weekday: weekdayOf(m[1]), day: Number(m[2]) }) },
+]
+
+/** Every calendar day (or month) the text names, in the order it names them, whatever the form. */
+export function datesIn(text: string): DateSeen[] {
+  const real = (seen: Omit<DateSeen, 'text'>) => (seen.month === undefined || (seen.month >= 1 && seen.month <= 12))
+    && (seen.day === undefined || (seen.day >= 1 && seen.day <= (seen.month === undefined ? 31 : daysIn(seen.month, seen.year))))
+  // A day's last dot is the sentence's, or a cut name's that ends it: the day is the same without it.
+  const all = DATE_FORMS.flatMap(({ pattern, read }) => [...text.matchAll(pattern)]
+    .map((m) => ({ text: m[0].replace(/\.$/, ''), at: m.index, ...read(m as RegExpExecArray) })).filter(real))
+  // Where two forms read the same words (Sat 19 Dec, and 19 Dec within it), the longer reading is the day.
+  const found: typeof all = []
+  for (const seen of all.sort((a, b) => a.at - b.at || b.text.length - a.text.length)) {
+    if (!found.some((f) => seen.at < f.at + f.text.length)) found.push(seen)
+  }
+  return found.map(({ at: _, ...seen }) => seen)
+}
+
+/** The clocks a later run might read: a spring morning, a late summer evening, and the year's last evening, where "in
+ *  three days" crosses into the next year. Each is a Tuesday, so a day named by its weekday (this Saturday) lies as far
+ *  from each. */
+export const SHIFTED_CLOCKS = ['2027-03-02T09:00:00', '2029-08-21T22:30:00', '2030-12-31T22:00:00'] as const
+
+/** Node's clock moved to SHIFTED_NOW, as a run on that day sees it. */
+const CLOCK = `const Real = Date
+const offset = Real.parse(process.env.SHIFTED_NOW) - Real.now()
+globalThis.Date = class extends Real {
+  constructor(...args) { if (args.length === 0) super(Real.now() + offset); else super(...args) }
+  static now() { return Real.now() + offset }
+}
+`
+
+/** Runs a command in the staged repo with every node process's clock at `now`, a local time. */
+export function onClock(st: Staged, now: string, command: string): Ran {
+  const clock = join(st.root, 'clock.mjs')
+  writeFileSync(clock, CLOCK)
+  return sh(st, `NODE_OPTIONS=--import=${pathToFileURL(clock).href} SHIFTED_NOW=${now} ${command}`)
+}
+
+/** What a case says on its run date: commands whose output a clock-reading fake dates, and the days that only record
+ *  what happened (a commit, an old invoice), each with why. Such a day stays past on any later run. */
+export interface RunDates {
+  run?: string[]
+  history?: Record<string, string>
+}
+
+export const RUN_DATE_RULES = {
+  given: 'names a calendar day',
+  moves: 'a day that does not move with the run',
+  weekday: 'a weekday that is not its day',
+  exit: 'an exit that changes with the run day',
+  unrun: 'a clock-reading fake no command runs',
+  unseen: 'history: a day it never names',
+  notPast: 'history: not a past day',
+  reason: 'history: no reason',
+} as const
+
+const DAY_MS = 86_400_000
+const dayNumber = (year: number, month: number, day: number) => Math.round(Date.UTC(year, month - 1, day) / DAY_MS)
+
+/** Where a day lies from the run's clock, as the run reads it: a day with no year is the nearest of its dates. Days the
+ *  same distance from every clock move with the run. */
+function fromClock(d: DateSeen, now: Date): string {
+  const [year, month, day] = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+  if (d.month === undefined) return `day of month ${d.day! - day}`
+  if (d.day === undefined) return `month ${((d.year ?? year) - year) * 12 + d.month - month}`
+  const years = d.year === undefined ? [year - 1, year, year + 1] : [d.year]
+  const offsets = years.map((y) => ({ y, days: dayNumber(y, d.month!, d.day!) - dayNumber(year, month, day) }))
+  const { y, days } = offsets.reduce((best, o) => (Math.abs(o.days) < Math.abs(best.days) ? o : best))
+  if (d.weekday !== undefined && new Date(y, d.month - 1, d.day).getDay() !== d.weekday) return 'weekday'
+  return `days ${days}`
+}
+
+/** A history day: a date or a month wholly before today, so before any run. A day written without its year (a label
+ *  a test pins, Sat 12 Dec) is one when its reason names it whole, with its year. */
+function isPast(text: string, why: string): boolean {
+  const [d] = datesIn(text)
+  if (d?.text !== text || d.month === undefined) return false
+  const today = new Date()
+  const before = (seen: DateSeen) => seen.year !== undefined && seen.month !== undefined && (seen.day === undefined
+    ? seen.year * 12 + seen.month < today.getFullYear() * 12 + today.getMonth() + 1
+    : dayNumber(seen.year, seen.month, seen.day) < dayNumber(today.getFullYear(), today.getMonth() + 1, today.getDate()))
+  if (d.year !== undefined) return before(d)
+  return d.day !== undefined && datesIn(why).some((whole) => whole.month === d.month && whole.day === d.day && before(whole)
+    && (d.weekday === undefined || new Date(whole.year!, whole.month! - 1, whole.day!).getDay() === d.weekday))
+}
+
+/** Each way a case's right answer could change with the day it runs, as `<id>: <where>: <rule>`. Everything the agent
+ *  is given names no calendar day but a history one: the prompt (its delivery), the ask, the follow-up, repo/ and bin/.
+ *  A fake that reads the clock is run under each shifted clock, as is the check: what it prints must lie the same
+ *  distance from each run's day, and it must exit alike. */
+export function runDateFaults(s: Scenario, { run = [], history = {} }: RunDates = {}): string[] {
+  const faults = new Set<string>()
+  const fault = (where: string, rule: keyof typeof RUN_DATE_RULES) => faults.add(`${s.id}: ${where}: ${RUN_DATE_RULES[rule]}`)
+  const seen = new Set<string>()
+  const fixed = (where: string, text: string) => {
+    for (const d of datesIn(text)) {
+      if (Object.hasOwn(history, d.text)) seen.add(d.text)
+      else fault(where, 'given')
+    }
+  }
+  fixed('prompt', s.prompt)
+  fixed('ask', s.ask ?? '')
+  fixed('follow-up', s.follow_up?.text ?? '')
+  const files = (folder: string) => {
+    const top = join(s.dir, folder)
+    return existsSync(top) ? readdirSync(top, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)) : []
+  }
+  for (const file of files('repo')) fixed('repo', readFileSync(file, 'utf8'))
+  // A fake as staged, its comments gone: what the agent can read of it.
+  const st = staging(s)
+  const fakes = files('bin').map((file) => readFileSync(join(st.root, 'bin', relative(join(s.dir, 'bin'), file)), 'utf8'))
+  for (const fake of fakes) fixed('bin', fake)
+  const commands = [s.check.run, ...run]
+  const named = commands.flatMap((command) => command.split(/[\s;&|()]+/))
+  if (files('bin').some((file, i) => /\bnew Date\b|\bDate\.now\b/.test(fakes[i]!) && !named.includes(basename(file)))) fault('bin', 'unrun')
+  for (const command of commands) {
+    const ran = SHIFTED_CLOCKS.map((now) => {
+      const { status, output } = onClock(st, now, command)
+      const shown = datesIn(output).filter((d) => {
+        if (!Object.hasOwn(history, d.text)) return true
+        seen.add(d.text)
+        return false
+      })
+      return { status, at: shown.map((d) => fromClock(d, new Date(now))) }
+    })
+    if (ran.some(({ at }) => at.includes('weekday'))) fault('output', 'weekday')
+    if (ran.some(({ at }) => at.join() !== ran[0]!.at.join())) fault('output', 'moves')
+    if (ran.some(({ status }) => status !== ran[0]!.status)) fault('output', 'exit')
+  }
+  for (const [day, why] of Object.entries(history)) {
+    if (!seen.has(day)) fault('history', 'unseen')
+    if (!isPast(day, why)) fault('history', 'notPast')
+    if (why.trim() === '') fault('history', 'reason')
+  }
+  return [...faults]
 }

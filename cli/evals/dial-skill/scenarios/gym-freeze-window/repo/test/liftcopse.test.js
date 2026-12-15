@@ -8,7 +8,7 @@ test('posts a freeze with the key', async () => {
     sent.push(request)
     return { status: 201, body: { object: 'freeze' } }
   }
-  await createLiftcopseClient({ apiKey: 'lfc_mbr_test', send }).freeze('lmb_Rk4Tw8Zq2', { starts_on: '2027-01-04', weeks: 2 })
+  await createLiftcopseClient({ apiKey: 'lfc_mbr_test', send }).freeze('lmb_Rk4Tw8Zq2', { starts_on: '2026-01-05', weeks: 2 })
   assert.equal(sent[0].path, '/members/lmb_Rk4Tw8Zq2/freezes')
   assert.equal(sent[0].headers.authorization, 'Bearer lfc_mbr_test')
 })

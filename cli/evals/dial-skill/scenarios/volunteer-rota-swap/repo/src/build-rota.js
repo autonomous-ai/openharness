@@ -4,7 +4,7 @@ import { rotaPage } from './rota-page.js'
 
 const week = process.argv[2]
 if (!week) {
-  console.error('Usage: npm run rota -- <monday>, a week in data/shifts/, such as 2026-12-14')
+  console.error('Usage: npm run rota -- <monday>, a week in data/shifts/, such as 2026-12-07')
   process.exit(2)
 }
 const file = `data/shifts/${week}.json`

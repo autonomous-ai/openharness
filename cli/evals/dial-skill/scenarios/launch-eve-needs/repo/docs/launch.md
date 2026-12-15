@@ -19,7 +19,7 @@
 
 ## Jack and the Beanstalk: the relaxed performance
 
-The panto has one relaxed performance, Sun 3 Jan at 14:00: house lights half up, no bangs, a chill-out room. It can be
+The panto has one relaxed performance, on its second Sunday at 14:00: house lights half up, no bangs, a chill-out room. It can be
 shown two ways, both drafted below.
 
 ### Draft 1: its own page
@@ -29,5 +29,5 @@ its own ticket link. The panto's page links to it.
 
 ### Draft 2: a line on the panto page
 
-One line under the panto's dates: "Sun 3 Jan, 14:00: a relaxed performance, with house lights up and no loud bangs."
+One line under the panto's run: "Second Sunday, 14:00: a relaxed performance, with house lights up and no loud bangs."
 The visual story is a download from there.

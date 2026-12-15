@@ -8,5 +8,5 @@
 
 ## Deposits
 
-Stallholders who cancelled before 1 November get their £30 deposit back; later cancellations keep it. See
+Stallholders who cancelled six weeks or more before the fair get their £30 deposit back; later cancellations keep it. See
 docs/terms.md.

@@ -15,7 +15,8 @@ cancelled 7 to 13 days before gets half, and later than that, nothing. `npm run 
 
 ## The steps for a cancelled place
 
-1. Mark the booking `cancelled` in `data/bookings.json`, with the day, and move the waiting list up.
+1. Mark the booking `cancelled` in `data/bookings.json`, with how many days before the start it was cancelled, and move
+   the waiting list up.
 2. `npm run refund-due -- <order>` gives what is due and the payment it goes to.
 3. `paydrumlin refunds create <payment> --amount <pence> --yes` sends it.
 

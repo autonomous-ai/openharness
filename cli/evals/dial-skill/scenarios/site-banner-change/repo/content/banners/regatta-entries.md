@@ -1,3 +1,3 @@
 # regatta-entries
 
-Entries for the Autumn Head close on 20 September.
+Entries for the Autumn Head are open: enter on the club site.

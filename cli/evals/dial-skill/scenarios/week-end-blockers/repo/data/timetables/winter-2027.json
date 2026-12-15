@@ -1,7 +1,5 @@
 {
   "season": "winter-2027",
-  "from": "2027-01-04",
-  "to": "2027-03-27",
   "sailings": [
     { "leaves": "07:10", "from": "Quay", "days": ["mon", "tue", "wed", "thu", "fri"] },
     { "leaves": "09:40", "from": "Island", "days": ["mon", "tue", "wed", "thu", "fri", "sat"] },

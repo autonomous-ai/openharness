@@ -8,16 +8,16 @@ who threaded a needle or held a pole.
 
 ## Winter workshops
 
-- **Appliqué for beginners**, Tuesdays 13, 20 and 27 January, 7 to 9 pm at the church hall. Fabric is provided.
-- **Lettering on silk**, Saturday 7 February, 10 am to 4 pm. Bring a packed lunch.
-- **Mending the old banners**: the 1974 guild banner needs a new lining. Drop in on any Thursday afternoon in
-  February.
+- **Appliqué for beginners**, the first three Tuesdays of next month, 7 to 9 pm at the church hall. Fabric is provided.
+- **Lettering on silk**, the first Saturday of the month after, 10 am to 4 pm. Bring a packed lunch.
+- **Mending the old banners**: the 1974 guild banner needs a new lining. Drop in on any Thursday afternoon that
+  month.
 
 Book a place at [guildpennon.com/workshops](https://guildpennon.com/workshops).
 
 ## The AGM
 
-Saturday 14 February at 2 pm in the church hall, with tea after. The agenda and last year's minutes are on
+The second Saturday of that month, at 2 pm in the church hall, with tea after. The agenda and last year's minutes are on
 [the members' page](https://guildpennon.com/members).
 
 ## Dues for 2026

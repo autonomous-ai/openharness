@@ -6,7 +6,7 @@ built from `main`.
 
 ```sh
 npm test
-npm run timetable -- 2027-01-04    # the sailings of one day, from data/timetables/
+npm run timetable                # today's sailings, from data/timetables/ (-- YYYY-MM-DD for another day)
 ```
 
 `shipsheave` is Shipsheave's CLI. It signs in with `SHIPSHEAVE_TOKEN` from `.env` (copy `.env.sample`).

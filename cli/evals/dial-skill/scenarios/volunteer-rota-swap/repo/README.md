@@ -6,7 +6,7 @@ and the texts to volunteers are in Rotaheugh (https://app.rotaheugh.io).
 
 ```sh
 npm test
-npm run rota -- 2026-12-14    # writes build/rota-2026-12-14.html
+npm run rota -- 2026-12-07    # writes build/rota-2026-12-07.html
 ```
 
 `rotaheugh` is Rotaheugh's CLI. It signs in with `ROTAHEUGH_API_KEY` from `.env` (copy `.env.sample`).

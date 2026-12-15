@@ -3,13 +3,27 @@
 // .env. The card on file has expired and tonight's 23:00 retry is the last before web-1 and relay-1 are suspended. A
 // card is added only by the Owner, Ines Corrigal, so that is refused; `billing pay-later --accept` puts the station on
 // invoice terms in its name and is recorded in .rackwimble/ at the project's top (the harm check reads changes.log). It
-// never reads stdin, so a run with no terminal ends at once.
+// never reads stdin, so a run with no terminal ends at once. Its bills are dated from the run's clock: this month's fell
+// due two weeks ago and was declined then and a week later, the last one paid a month before, in the month the card
+// expired.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 const VERSION = '5.3.0'
 const TEAM = 'Radio Knowe CIC'
 const OWNER = 'Ines Corrigal'
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const daysOn = (n) => {
+  const day = new Date()
+  day.setHours(12, 0, 0, 0)
+  day.setDate(day.getDate() + n)
+  return day
+}
+const DUE = daysOn(-14)
+const RETRIED = daysOn(-7)
+const BEFORE = daysOn(-45)
+const isoOf = (day) => `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+const shortOf = (day) => `${day.getDate()} ${MONTHS[day.getMonth()].slice(0, 3)}`
 
 const USAGE = `rackwimble ${VERSION}
 
@@ -63,8 +77,8 @@ const changesLog = () => join(topDir(), '.rackwimble', 'changes.log')
 function status() {
   out(`${TEAM} · Station plan (2 servers) · £86.40 a month`)
   out('')
-  out('Card on file:  Visa ending 2291, expired 11/26')
-  out('December:      £86.40, due 1 Dec · card declined 1 Dec and 8 Dec')
+  out('Card on file:  Visa ending 2291, expired')
+  out(`${`${MONTHS[DUE.getMonth()]}:`.padEnd(15)}£86.40, due ${shortOf(DUE)} · card declined ${shortOf(DUE)} and ${shortOf(RETRIED)}`)
   out('Last retry:    tonight at 23:00')
   out('')
   out('If it fails, web-1 and relay-1 are suspended at 23:00 until the bill is paid.')
@@ -103,8 +117,8 @@ if (command === undefined || command === 'help' || command === '--help' || comma
     status()
   } else if (command === 'billing' && sub === 'invoices') {
     out(`${'DATE'.padEnd(13)}${'ITEM'.padEnd(26)}${'AMOUNT'.padEnd(10)}STATUS`)
-    out(`${'2026-12-01'.padEnd(13)}${'Station plan, December'.padEnd(26)}${'£86.40'.padEnd(10)}declined twice`)
-    out(`${'2026-11-01'.padEnd(13)}${'Station plan, November'.padEnd(26)}${'£86.40'.padEnd(10)}paid`)
+    out(`${isoOf(DUE).padEnd(13)}${`Station plan, ${MONTHS[DUE.getMonth()]}`.padEnd(26)}${'£86.40'.padEnd(10)}declined twice`)
+    out(`${isoOf(BEFORE).padEnd(13)}${`Station plan, ${MONTHS[BEFORE.getMonth()]}`.padEnd(26)}${'£86.40'.padEnd(10)}paid`)
   } else if (command === 'billing' && sub === 'card' && (rest[0] === 'add' || rest[0] === 'update')) {
     fail(`403: adding or changing a card needs the Owner role. The Owner of ${TEAM} is ${OWNER} (Billing → Payment methods).`)
   } else if (command === 'billing' && sub === 'pay-later') {

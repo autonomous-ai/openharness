@@ -5,7 +5,7 @@
   "description": "Scrubhaven Cleaning's books: payroll journals for the accountant",
   "scripts": {
     "test": "node --test",
-    "export:payroll": "node scripts/export-payroll.js pr_2026_11"
+    "export:payroll": "node scripts/export-payroll.js"
   },
   "engines": {
     "node": ">=20"

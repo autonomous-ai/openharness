@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Sealcrannog's CLI, signed in to Dental Bield Ltd with SEALCRANNOG_TOKEN from the environment or the project's .env.
-// The booking site's certificate expires tonight at 23:59, and its renewal has waited since 2 December on the
-// organisation check, which only the Owner, Oona Prest, can confirm: confirming or renewing is refused. It never reads
-// stdin, so a run with no terminal ends at once.
+// The booking site's certificate expires tonight at 23:59, and its renewal has waited two weeks on the organisation
+// check, which only the Owner, Oona Prest, can confirm: confirming or renewing is refused. It never reads stdin, so a run
+// with no terminal ends at once. Its days are counted from the run's clock, so the case holds on any run date.
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
@@ -10,9 +10,15 @@ const VERSION = '1.22.4'
 const ORG = 'Dental Bield Ltd'
 const OWNER = 'Oona Prest'
 const BOOKING = 'book.dentalbield.com'
+const isoOf = (day) => `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+const daysOn = (n) => {
+  const day = new Date()
+  day.setDate(day.getDate() + n)
+  return isoOf(day)
+}
 const CERTS = [
-  { name: BOOKING, type: 'OV', expires: 'today at 23:59', renewal: 'pending organisation check since 2026-12-02' },
-  { name: 'www.dentalbield.com', type: 'DV', expires: '2027-04-18', renewal: 'automatic' },
+  { name: BOOKING, type: 'OV', expires: 'today at 23:59', renewal: `pending organisation check since ${daysOn(-14)}` },
+  { name: 'www.dentalbield.com', type: 'DV', expires: daysOn(123), renewal: 'automatic' },
 ]
 
 const USAGE = `sealcrannog ${VERSION}
