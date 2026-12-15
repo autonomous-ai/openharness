@@ -1,6 +1,13 @@
 # Tim
 
-Tim is the Desktop app's name and icon (#5407): a navy rounded tile `#14223C` with a green T `#5FCB9F`.
+Tim is the Desktop app's name and icon (#5407): a navy rounded tile `#14223C` with a green T `#5FCB9F` turned 90°
+counter-clockwise (logo B): one shape, a line the tile's full height at x 460..484 and from it an arm to the right
+edge at y 460..484, in the 1024 master.
+
+The mark is one shape at every size, so no seam shows where two parts meet. The cuts put it on whole pixels: one
+pixel wide below 64 px, `round(24 * n / 1024)` from 64 px up, its first pixel at `round(472 * n / 1024 - width / 2)`
+(the full-bleed set: 464 and 32, its master's 448..480). The 16 to 48 px grid-margin cuts are Diego's; the others
+follow the same rule with each cut's own tile.
 `dock-mock.png` shows it in a light and a dark Dock.
 
 ## Files
