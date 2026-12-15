@@ -110,10 +110,14 @@ Var HarnessLogLine
 ; The processes that run from the installed harness-device.exe: every process K32EnumProcesses lists, its list grown
 ; while it comes back full, up to HARNESS_MAX_PROCESSES, that has not exited and whose image, by
 ; QueryFullProcessImageNameW, is that file by its identity (HARNESS_FILE_ID), never by its name or the text of its path:
-; a program of the same name elsewhere is not ours. Restart Manager is not asked: on the Windows runner it did not
-; report a suspended Harness Device as ours (#5444). $0 is how many run. With _end 1, each is ended (TerminateProcess)
-; and waited on, all within HARNESS_END_WAIT_MS, and $0 is how many still run after. A process that does not open for
-; its image is another account's or the system's, never this install's app. When the list cannot be read, $0 is 0.
+; a program of the same name elsewhere is not ours. Only an image named harness-device.exe, in any case, is opened for
+; its identity: the wait runs this every 250 ms, and opening every process's image file each time is the cost the name
+; saves; the name only rules a process out, the identity still decides. Restart Manager is not asked: on the Windows
+; runner it did not report a suspended Harness Device as ours (#5444). $0 is how many run. With _end 1, each is ended
+; (TerminateProcess) and waited on, all within HARNESS_END_WAIT_MS, and $0 is how many still run after: the handle whose
+; image passed the identity check is the one ended and waited on, so a process id reused after an exit is never ended.
+; A process that does not open for its image is another account's or the system's, never this install's app. When the
+; list cannot be read, $0 is 0.
 !define HARNESS_MAX_PROCESSES 65536
 !define HARNESS_END_WAIT_MS 10000
 !macro HARNESS_OUR_APPS _end
@@ -171,8 +175,21 @@ Var HarnessLogLine
         IntOp $R9 $5 * 4
         IntPtrOp $R9 $R0 + $R9
         System::Call '*$R9(i .r6)'
-        ; PROCESS_QUERY_LIMITED_INFORMATION
-        System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r6) p .r7'
+        ; One handle for the whole look at the process, held until it is ended and waited on, so its id cannot be
+        ; reused in between. $2 is 1 when that handle may end it.
+        !if "${_end}" == "1"
+          ; PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE. One that does not open so is still
+          ; looked at, without them: ours, it is counted as still running.
+          StrCpy $2 1
+          System::Call 'kernel32::OpenProcess(i 0x101001, i 0, i r6) p .r7'
+          ${If} $7 P= 0
+            StrCpy $2 0
+            System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r6) p .r7'
+          ${EndIf}
+        !else
+          ; PROCESS_QUERY_LIMITED_INFORMATION
+          System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r6) p .r7'
+        !endif
         ${If} $7 P<> 0
           StrCpy $1 0
           ; STILL_ACTIVE (259): a process that has exited, still open somewhere, runs nothing.
@@ -181,7 +198,13 @@ Var HarnessLogLine
           ${AndIf} $R9 = 259
             System::Call 'kernel32::QueryFullProcessImageNameW(p r7, i 0, w .r9, *i ${NSIS_MAX_STRLEN}) i .r1'
           ${EndIf}
-          System::Call 'kernel32::CloseHandle(p r7)'
+          ${If} $1 <> 0
+            ; The image's base name, by the last characters of its full path: `==` ignores case, as Windows does.
+            StrLen $3 "\${HARNESS_EXE}"
+            IntOp $3 0 - $3
+            StrCpy $3 $9 "" $3
+            ${IfThen} $3 != "\${HARNESS_EXE}" ${|} StrCpy $1 0 ${|}
+          ${EndIf}
           ${If} $1 <> 0
             !insertmacro HARNESS_FILE_ID $9
             ${If} $R8 = 1
@@ -189,11 +212,10 @@ Var HarnessLogLine
             ${AndIf} $R5 = $R2
             ${AndIf} $R6 = $R3
               !if "${_end}" == "1"
-                ; PROCESS_TERMINATE | SYNCHRONIZE. It still runs unless the wait sees it exit, within what is left of
-                ; HARNESS_END_WAIT_MS since the first.
+                ; It still runs unless the wait sees it exit, within what is left of HARNESS_END_WAIT_MS since the
+                ; first.
                 StrCpy $1 1
-                System::Call 'kernel32::OpenProcess(i 0x100001, i 0, i r6) p .r7'
-                ${If} $7 P<> 0
+                ${If} $2 = 1
                   System::Call 'kernel32::TerminateProcess(p r7, i 1)'
                   System::Call 'kernel32::GetTickCount() i .R9'
                   IntOp $R9 $R9 - $8
@@ -202,7 +224,6 @@ Var HarnessLogLine
                   ; WAIT_OBJECT_0: it has exited.
                   System::Call 'kernel32::WaitForSingleObject(p r7, i R9) i .R9'
                   ${IfThen} $R9 = 0 ${|} StrCpy $1 0 ${|}
-                  System::Call 'kernel32::CloseHandle(p r7)'
                 ${EndIf}
                 IntOp $0 $0 + $1
               !else
@@ -210,6 +231,7 @@ Var HarnessLogLine
               !endif
             ${EndIf}
           ${EndIf}
+          System::Call 'kernel32::CloseHandle(p r7)'
         ${EndIf}
       ${Next}
       System::Free $R0
@@ -328,14 +350,16 @@ Var HarnessHeldArgument
 ;   other error ends the wait, one line gives its code, and the template carries on as before the move.
 ; Past the wait with Harness Device still running from the file, hung or too slow to exit, the hook ends it, and only
 ; it, by the file's identity, waiting HARNESS_END_WAIT_MS at most for it to exit: one line says so, and the file is
-; moved aside as above. Held by anything else, a process that is not ours or one ours that did not end, the update fails
-; with one coded line in the app's log and the old version left working: harness-device.exe is untouched and started
-; again (HARNESS_START_HELD). It quits with no page or dialog, so nothing waits on a person; NSIS runs no .onInstFailed
-; after Quit, and none is needed, as nothing was moved. Every update that waited logs how long, to set the bound from.
+; moved aside as above, a held move tried again for HARNESS_ENDED_MOVE_WAIT_MS at most. Held by anything else, a
+; process that is not ours or one ours that did not end, the update fails with one coded line in the app's log and the
+; old version left working: harness-device.exe is untouched and started again (HARNESS_START_HELD). It quits with no
+; page or dialog, so nothing waits on a person; NSIS runs no .onInstFailed after Quit, and none is needed, as nothing
+; was moved. Every update that waited logs how long, to set the bound from.
 ; The lines hold fixed text and numbers only: no path and no user name. Only an update moves the file: in any other
 ; install a held file is an app that runs, which the template's Restart Manager step offers to end. A fresh install has
 ; no file to move.
 !define HARNESS_RELEASE_WAIT_MS 30000
+!define HARNESS_ENDED_MOVE_WAIT_MS 3000
 ; 1 from the move until the copy is in place (NSIS_HOOK_POSTINSTALL): what .onInstFailed puts back.
 Var HarnessMovedAside
 !macro HARNESS_MOVE_MAIN_BINARY_ASIDE
@@ -376,7 +400,17 @@ Var HarnessMovedAside
       !insertmacro HARNESS_OUR_APPS 1
       ${If} $0 = 0
         !insertmacro HARNESS_LOG "update: ${HARNESS_EXE} still ran after $3 ms; ended it"
-        !insertmacro HARNESS_TRY_MOVE_ASIDE
+        ; An ended process can still hold its exe for a moment as Windows tears it down, so a held move tries again
+        ; every 250 ms, for HARNESS_ENDED_MOVE_WAIT_MS at most; $2 the start, $5 how long since.
+        System::Call 'kernel32::GetTickCount() i .r2'
+        ${Do}
+          !insertmacro HARNESS_TRY_MOVE_ASIDE
+          ${IfThen} $4 <> 0 ${|} ${Break} ${|}
+          System::Call 'kernel32::GetTickCount() i .r5'
+          IntOp $5 $5 - $2
+          ${IfThen} $5 >= ${HARNESS_ENDED_MOVE_WAIT_MS} ${|} ${Break} ${|}
+          Sleep 250
+        ${Loop}
       ${EndIf}
     ${EndIf}
     ; Here, where VERSION is defined, for HARNESS_START_HELD below or in .onInstFailed.
@@ -425,19 +459,20 @@ Var HarnessMovedAside
 !macroend
 
 ; An uninstall removes a harness-device.exe.old an update left that no start of the app has removed yet: before the
-; template's RMDir, which removes only an empty folder, so the install folder goes too.
+; template's RMDir, which removes only an empty folder, so the install folder goes too. One still in use is marked to
+; go at the next restart, so the uninstall goes on without it.
 !macro NSIS_HOOK_PREUNINSTALL
-  Delete "$INSTDIR\${HARNESS_ASIDE}"
+  Delete /REBOOTOK "$INSTDIR\${HARNESS_ASIDE}"
 !macroend
 
 ; An install that fails after the update moved harness-device.exe aside, at the copy or after it, puts the old one back,
 ; so a person is never left without the app. NSIS runs this when a section aborts, as the copy's Cancel and the
 ; template's Abort do: a silent install as it ends, any other once the person closes the page that says it failed. One
 ; MoveFileExW with MOVEFILE_REPLACE_EXISTING puts it back over a new harness-device.exe, whole or partial, when there is
-; one. That one still held, as by whatever failed the copy, it tries again every 250 ms for HARNESS_PUT_BACK_WAIT_MS at
-; most, then says it could not, with a code: a HARNESS_ASIDE gone is such a failure too. Put back, it is started again
-; as after a held update (HARNESS_START_HELD), as the template starts the app only after an install that succeeded.
-!define HARNESS_PUT_BACK_WAIT_MS 5000
+; one. That one still held, as by whatever failed the copy, it tries again every 250 ms for HARNESS_RELEASE_WAIT_MS at
+; most, the bound of the wait before the move, as a virus scanner holding the new file holds it as long as the old one;
+; then it says it could not, with a code: a HARNESS_ASIDE gone is such a failure too. Put back, it is started again as
+; after a held update (HARNESS_START_HELD), as the template starts the app only after an install that succeeded.
 Function .onInstFailed
   ${If} $HarnessMovedAside = 1
     Push $0
@@ -449,7 +484,7 @@ Function .onInstFailed
       ${IfThen} $0 <> 0 ${|} ${Break} ${|}
       System::Call 'kernel32::GetTickCount() i .r2'
       IntOp $2 $2 - $1
-      ${IfThen} $2 >= ${HARNESS_PUT_BACK_WAIT_MS} ${|} ${Break} ${|}
+      ${IfThen} $2 >= ${HARNESS_RELEASE_WAIT_MS} ${|} ${Break} ${|}
       Sleep 250
     ${Loop}
     ${If} $0 <> 0

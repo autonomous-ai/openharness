@@ -40,7 +40,7 @@ $ErrorActionPreference = 'Stop'
 #
 # -Update's time, typical then bound, inside the step's 15 minutes (ci.yml): the tools and 0.0.1's /S install, about
 # 60 s (300 s). The put back over 0.0.1: the grab's start 1 s, the silent installer's start, failure and put back after
-# the 2 s grab 10 s, 0.0.1 started again and stopped 5 s: about 16 s (WAIT, INSTALLER_WAIT, WAIT, WAIT, WAIT, WAIT). The
+# the 8 s grab 16 s, 0.0.1 started again and stopped 5 s: about 22 s (WAIT, INSTALLER_WAIT, WAIT, WAIT, WAIT, WAIT). The
 # main flow, from the launch: the first check and download 15 s, the first installer's wait 30 s, the second 0.0.1's 2
 # checks 120 s, its download and install 15 s, the hold's 10 s, 0.0.2's first check and the next a minute later 70 s:
 # about 262 s, bounded by UPDATE_WAIT (540 s). The hung 0.0.2: the installer's wait 30 s, ending it and the install
@@ -1040,7 +1040,7 @@ function Installed-Version {
 # file args[3] is there, and by itself after args[2] seconds. Writes `<time> holding`, `<time> installer <n> started`
 # and `<time> let go` (or `let go on the signal`, or `let go at the cap`) to args[1].
 # With args[4] `grab` it holds nothing at first: it writes `watching`, and when the hook moves harness-device.exe aside
-# it makes a new harness-device.exe first, so the installer's copy fails, then `grabbed` and, 2 s later, `let go`; or
+# it makes a new harness-device.exe first, so the installer's copy fails, then `grabbed` and, 8 s later, `let go`; or
 # `saw no harness-device.exe.old` at the cap or the signal, or `lost: <why>` when the copy made the file first.
 $holderSource = @'
 using System;
@@ -1117,9 +1117,10 @@ static class ExeHolder {
     Write(told ? "let go on the signal" : letGo < cap ? "let go" : "let go at the cap");
   }
   // The grab: the moment harness-device.exe.old appears, a new harness-device.exe, made sharing nothing, before the
-  // installer's copy can make it; held GRAB_MS, then let go, empty. Polled without a pause, so the copy, which comes
-  // after the hook's log line and Restart Manager's look at the file, is always later.
-  const int GRAB_MS = 2000;
+  // installer's copy can make it; held GRAB_MS, longer than the 5 s the put back once gave up after, within the hook's
+  // 30 s, then let go, empty. Polled without a pause, so the copy, which comes after the hook's log line and Restart
+  // Manager's look at the file, is always later.
+  const int GRAB_MS = 8000;
   static void Grab(string exe, string signal, DateTime cap) {
     string aside = exe + ".old";
     Write("watching");
@@ -1491,7 +1492,7 @@ function Held-Again-Checks([string]$holderExe) {
 
 # An update whose copy fails after the hook moved harness-device.exe aside puts the old one back, so a person is never
 # left without the app (#5444). The test's grab makes a new harness-device.exe, sharing nothing, the moment the old one
-# is moved aside, and holds it 2 s. So the silent installer fails: its copy's file error is answered Cancel, the only
+# is moved aside, and holds it 8 s. So the silent installer fails: its copy's file error is answered Cancel, the only
 # answer AllowSkipFiles off leaves, or before the copy Restart Manager finds the grab, which it cannot end, and the
 # template fails the install. Either way its .onInstFailed puts 0.0.1 back, once the grab lets go, and starts it again
 # as after a held update, so the app runs on and tries again later. Run over 0.0.1, the version from before tells the
@@ -1510,7 +1511,7 @@ function Put-Back-Checks([string]$holderExe) {
   if (-not (Wait-For { $script:holder.HasExited })) { Fail 'the test lets go of the harness-device.exe it made, and ends' }
   $grab = Hold-Lines $grabRecord
   if (($grab -join ', ') -cne 'watching, grabbed, let go') {
-    Fail "the test held the harness-device.exe it made for 2 s, then let go: $($grab -join ', ')"
+    Fail "the test held the harness-device.exe it made for 8 s, then let go: $($grab -join ', ')"
   }
   if ($code -ne 2) { Fail "the silent installer, its copy failed, exits 2, not $code" }
   if ((Times-Logged $ASIDE_LINE) -ne 1) {
