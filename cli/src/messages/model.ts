@@ -7,6 +7,8 @@
 import { randomBytes } from 'node:crypto'
 import { engineLabel } from '../lib/agentNames.js'
 import { shownText } from '../lib/cleanText.js'
+import { codeOf, type Fill, lineOf } from '../lib/knownLine.js'
+import { codeOfKind, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { cleanFileName } from './fileName.js'
 import type { LoggedKey } from './keys.js'
 
@@ -77,13 +79,37 @@ export interface DeliveryStatus {
   at: number
 }
 
+/**
+ * A refusal of the messages area: its line from `MESSAGE_LINES` by its kind, filled with numbers and `Shown` parts, and
+ * the code a program and a log read. The code is the kind's own unless [options] name another, which passes only when
+ * it is a code by the log's rule: another computer's word in it is never a log's or a program's (#5378).
+ * The second shape, a code and its words, is the old one: #5378 moves each site to a kind, then removes it.
+ */
 export class MessageError extends Error {
-  constructor(readonly code: string, message: string) { super(message) }
+  readonly code: string
+  readonly kind?: MessageLineKind
+  readonly fill: Fill
+  constructor(kind: MessageLineKind, options?: Fill & { code?: string })
+  constructor(code: string, message: string)
+  constructor(kindOrCode: string, options: string | (Fill & { code?: string }) = {}) {
+    if (typeof options === 'string') {
+      super(options)
+      this.code = kindOrCode
+      this.fill = {}
+      return
+    }
+    const kind = kindOrCode as MessageLineKind
+    const { code, ...fill } = options
+    super(lineOf(MESSAGE_LINES, kind, fill))
+    this.kind = kind
+    this.fill = fill
+    this.code = code === undefined ? codeOfKind(kind) : codeOf(code, codeOfKind(kind))
+  }
 }
 
 /** The spec's not-yours line (docs/plans/2026-12-10-account-agent-messages-design.md, section 10): one copy for every
  *  path that refuses a request whose named computer is not the one the relay names. */
-export const NOT_FROM_ASKER = 'That request did not come from the computer it names.'
+export const NOT_FROM_ASKER = lineOf(MESSAGE_LINES, 'NOT_YOURS')
 
 const MiB = 1024 * 1024
 const DAY = 24 * 60 * 60_000

@@ -943,6 +943,7 @@ masterProcess.spec.ts
 messages/inbox.spec.ts
 messages/keySend.spec.ts
 messages/keys.spec.ts
+messages/messageLines.spec.ts
 messages/rpc.spec.ts
 messages/service.sharedTabs.spec.ts
 messages/service.spec.ts

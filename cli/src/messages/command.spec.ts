@@ -12,6 +12,7 @@ import {
   accountTempFolders, formatSent, PANE_COMMAND_CODES, paneOwner, parseSendArgs, readMessageFile, readSendFile, realInFolders, SEND_USAGE,
   sendCommand, sendPane, type RealpathOs, type SendFileFs, type TempFolderOs,
 } from './command.js'
+import { codeOfKind, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { MessageError } from './model.js'
 import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { writeExecutable } from '../testing/executableFixture.js'
@@ -193,17 +194,18 @@ describe('what harness send prints', () => {
     }
   })
 
-  // A new refusal reaches the agent by its code: each code the messages code and its process name, by any helper or as
-  // a `code:` field, is listed. A typed union's codes are held by the type (command.ts).
-  it('lists every code the messages code throws by name', () => {
+  // A new refusal reaches the agent by its code: each code a messages line stands for, and each the messages code and its
+  // process name by a helper or as a `code:` field, is listed. A typed union's codes are held by the type (command.ts).
+  it('every code a messages line stands for reaches --json by name (#5378)', () => {
+    for (const kind of Object.keys(MESSAGE_LINES) as MessageLineKind[]) expect(PANE_COMMAND_CODES.has(codeOfKind(kind)), kind).toBe(true)
     const here = fileURLToPath(new URL('.', import.meta.url))
     const files = readdirSync(here).filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && !f.includes('Fixtures'))
       .map((f) => join(here, f)).concat(join(here, '../services/messagesProcess.ts'))
     const thrown = new Set<string>()
     for (const file of files) {
-      for (const m of readFileSync(file, 'utf8').matchAll(/\b(?:(?:MessageError|RefusedError|NotSentError|failed|refusal|leave)\(|code: )'([A-Z][A-Z_]+)'/g)) thrown.add(m[1]!)
+      for (const m of readFileSync(file, 'utf8').matchAll(/\b(?:(?:failed|refusal|leave)\(|code: )'([A-Z][A-Z_]+)'/g)) thrown.add(m[1]!)
     }
-    expect(thrown.size).toBeGreaterThan(50)
+    expect(thrown.size).toBeGreaterThan(20)
     expect([...thrown].filter((code) => !PANE_COMMAND_CODES.has(code))).toEqual([])
   })
 

@@ -55,11 +55,7 @@ const FOLDED = { KnownLine, DeviceLine, BackendLine, AccountLine, LoginLine, Eng
  * it is declared, so a class of the same name elsewhere is another class. Counted on main e2131baf46; a fold lowers its
  * class to 0 and moves it to FOLDED.
  */
-const NOT_FOLDED = {
-  MessageError: { module: 'messages/model.ts', count: 191 },
-  RefusedError: { module: 'messages/rpc.ts', count: 2 },
-  NotSentError: { module: 'messages/rpc.ts', count: 2 },
-}
+const NOT_FOLDED: Readonly<Record<string, { module: string; count: number }>> = {}
 
 const SRC = join(__dirname, '..')
 
