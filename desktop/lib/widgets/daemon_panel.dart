@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:clock/clock.dart';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
@@ -1605,7 +1606,7 @@ class _DaemonPanelState extends State<DaemonPanel> with _PairSections {
     final earn = roster.rules.earn;
     final progress = zoo.progress;
     final into = progress.turns % earn.turnEvery;
-    final today = progress.days[localDayOf(DateTime.now())] ?? 0;
+    final today = progress.days[localDayOf(clock.now())] ?? 0;
     Widget meter(String label, int value, int of) => Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(

@@ -12,6 +12,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -804,7 +805,10 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  final today = localDayOf(DateTime.now());
+  // The panels' clock, fixed: read from the real one, a run that crossed
+  // midnight drew the Today meter at 0 instead of 7 (#5419).
+  const today = '2026-12-14';
+  final panelNow = DateTime(2026, 12, 15, 0, 0, 1);
   final panels = <(String, Zoo, Brightness, DaemonWatch, String?)>[
     (
       'panel-two-tims',
@@ -937,119 +941,135 @@ void main() {
   // The now tab tells what is going on; the rest show the zoo.
   const nowPanels = {'panel-yak-need', 'panel-away-calm'};
   for (final (name, zoo, brightness, watch, tap) in panels) {
-    testWidgets('panel: $name', (tester) async {
-      final face = await _face(tester, zoo);
-      face.sync(watch);
-      face.settings.tab = nowPanels.contains(name) ? 'now' : 'zoo';
-      await _capture(
-        tester,
-        name,
-        name == 'panel-tim-hatchling'
-            ? const Size(360, 760)
-            : const Size(520, 1100),
-        brightness: brightness,
-        act: tap == null
-            ? null
-            : () async {
-                await tester.tap(find.byKey(ValueKey(tap)));
-              },
-        (context) => Align(
-          alignment: Alignment.topRight,
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: SizedBox(
-              width: 480,
-              child: DaemonPanel(
-                face: face,
-                onClose: () {},
-                onHatch: (_) {},
-                onCommand: (_) {},
-                shortcut: (command) => switch (command) {
-                  'agent.new' => '⌘N',
-                  'agent.open' => '⌘O',
-                  'pane.split_right' => '⌘R',
-                  'machines.list' => '⌘M',
-                  'app.store' => '⌃⌘S',
-                  'harnesses.list' => '⌘P',
-                  _ => null,
+    testWidgets(
+      'panel: $name',
+      (tester) => withClock(Clock.fixed(panelNow), () async {
+        final face = await _face(tester, zoo);
+        face.sync(watch);
+        face.settings.tab = nowPanels.contains(name) ? 'now' : 'zoo';
+        await _capture(
+          tester,
+          name,
+          name == 'panel-tim-hatchling'
+              ? const Size(360, 760)
+              : const Size(520, 1100),
+          brightness: brightness,
+          act: tap == null
+              ? null
+              : () async {
+                  await tester.tap(find.byKey(ValueKey(tap)));
                 },
+          (context) => Align(
+            alignment: Alignment.topRight,
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: SizedBox(
+                width: 480,
+                child: DaemonPanel(
+                  face: face,
+                  onClose: () {},
+                  onHatch: (_) {},
+                  onCommand: (_) {},
+                  shortcut: (command) => switch (command) {
+                    'agent.new' => '⌘N',
+                    'agent.open' => '⌘O',
+                    'pane.split_right' => '⌘R',
+                    'machines.list' => '⌘M',
+                    'app.store' => '⌃⌘S',
+                    'harnesses.list' => '⌘P',
+                    _ => null,
+                  },
+                ),
               ),
             ),
           ),
-        ),
-      );
-      expect(find.byKey(const ValueKey('daemon-panel')), findsOneWidget);
-      if (name == 'panel-tim-hatchling') {
-        expect(find.text('Tim · Hatchling'), findsOneWidget);
-        expect(find.text('Collection · 1 of 9 discovered'), findsOneWidget);
-        expect(find.byKey(const ValueKey('daemon-panel-lore')), findsNothing);
-        expect(
-          find.byKey(const ValueKey('daemon-panel-individuals')),
-          findsNothing,
         );
-        await tester.tap(find.byKey(const ValueKey('daemon-details')));
-        await tester.pump();
-        expect(find.byKey(const ValueKey('daemon-panel-lore')), findsOneWidget);
-        expect(face.zoo.zoo.daemons, hasLength(1));
-        expect(face.zoo.paired?.version, '0.1');
-      }
-      if (name == 'panel-two-tims') {
-        expect(find.textContaining('pip the tim'), findsWidgets);
-        expect(find.textContaining('dot the tim'), findsOneWidget);
-        expect(find.textContaining('1 in '), findsWidgets);
-        final second = find.byKey(
-          const ValueKey('daemon-who-000000000000000000000002'),
-        );
-        await tester.ensureVisible(second);
-        await tester.tap(second);
-        await tester.pump();
-        final pair = find.byKey(const ValueKey('daemon-pair'));
-        await tester.ensureVisible(pair);
-        await tester.tap(pair);
-        await tester.pump();
-        expect(face.zoo.paired?.uid, '000000000000000000000002');
-        expect(face.zoo.zoo.daemons, hasLength(2));
-      }
-      if (name == 'panel-card') {
-        expect(find.byKey(const ValueKey('daemon-card-text')), findsOneWidget);
-        expect(
-          find.textContaining('SHINY RARE', findRichText: true),
-          findsWidgets,
-        );
-        expect(find.textContaining('#0042', findRichText: true), findsWidgets);
-      }
-      if (name == 'panel-tim-zoo-box') {
-        expect(find.text('[ ? ]'), findsNWidgets(6));
-        expect(find.text('Young'), findsOneWidget);
-        expect(find.textContaining('28/40'), findsOneWidget);
-        // Drop init only: unix and tty are on hold, so no shelf, silhouette
-        // or count of theirs shows.
-        expect(
-          find.textContaining('Collection · 3 of 9 discovered + secret'),
-          findsOneWidget,
-        );
-        expect(find.textContaining('unix'), findsNothing);
-        expect(find.textContaining('tty'), findsNothing);
-        expect(find.byKey(const ValueKey('daemon-zoo-tmux')), findsNothing);
-        final shown = tester.widget<DaemonIllustration>(
-          find.byKey(const ValueKey('daemon-portrait')),
-        );
-        expect(shown.art.stem, 'tim_adult_idle');
-      }
-      if (name == 'panel-away-calm') {
-        expect(face.mood, DaemonMood.idle, reason: 'asleep is not a failure');
-        expect(find.byKey(const ValueKey('daemon-panel-away')), findsOneWidget);
-      }
-      if (name == 'panel-nest-single-machine') {
-        expect(
-          find.text('all of it can happen on this computer.'),
-          findsOneWidget,
-        );
-      }
-      await tester.pumpWidget(const SizedBox());
-      face.sync(const DaemonWatch());
-      await tester.pump(const Duration(minutes: 3));
-    });
+        expect(find.byKey(const ValueKey('daemon-panel')), findsOneWidget);
+        if (name == 'panel-tim-hatchling') {
+          expect(find.text('Tim · Hatchling'), findsOneWidget);
+          expect(find.text('Collection · 1 of 9 discovered'), findsOneWidget);
+          expect(find.byKey(const ValueKey('daemon-panel-lore')), findsNothing);
+          expect(
+            find.byKey(const ValueKey('daemon-panel-individuals')),
+            findsNothing,
+          );
+          await tester.tap(find.byKey(const ValueKey('daemon-details')));
+          await tester.pump();
+          expect(
+            find.byKey(const ValueKey('daemon-panel-lore')),
+            findsOneWidget,
+          );
+          expect(face.zoo.zoo.daemons, hasLength(1));
+          expect(face.zoo.paired?.version, '0.1');
+        }
+        if (name == 'panel-two-tims') {
+          expect(find.textContaining('pip the tim'), findsWidgets);
+          expect(find.textContaining('dot the tim'), findsOneWidget);
+          expect(find.textContaining('1 in '), findsWidgets);
+          final second = find.byKey(
+            const ValueKey('daemon-who-000000000000000000000002'),
+          );
+          await tester.ensureVisible(second);
+          await tester.tap(second);
+          await tester.pump();
+          final pair = find.byKey(const ValueKey('daemon-pair'));
+          await tester.ensureVisible(pair);
+          await tester.tap(pair);
+          await tester.pump();
+          expect(face.zoo.paired?.uid, '000000000000000000000002');
+          expect(face.zoo.zoo.daemons, hasLength(2));
+        }
+        if (name == 'panel-card') {
+          expect(
+            find.byKey(const ValueKey('daemon-card-text')),
+            findsOneWidget,
+          );
+          expect(
+            find.textContaining('SHINY RARE', findRichText: true),
+            findsWidgets,
+          );
+          expect(
+            find.textContaining('#0042', findRichText: true),
+            findsWidgets,
+          );
+        }
+        if (name == 'panel-tim-zoo-box') {
+          expect(find.text('[ ? ]'), findsNWidgets(6));
+          expect(find.text('Young'), findsOneWidget);
+          expect(find.textContaining('28/40'), findsOneWidget);
+          expect(find.text('Today · 7/20'), findsOneWidget);
+          // Drop init only: unix and tty are on hold, so no shelf, silhouette
+          // or count of theirs shows.
+          expect(
+            find.textContaining('Collection · 3 of 9 discovered + secret'),
+            findsOneWidget,
+          );
+          expect(find.textContaining('unix'), findsNothing);
+          expect(find.textContaining('tty'), findsNothing);
+          expect(find.byKey(const ValueKey('daemon-zoo-tmux')), findsNothing);
+          final shown = tester.widget<DaemonIllustration>(
+            find.byKey(const ValueKey('daemon-portrait')),
+          );
+          expect(shown.art.stem, 'tim_adult_idle');
+        }
+        if (name == 'panel-away-calm') {
+          expect(face.mood, DaemonMood.idle, reason: 'asleep is not a failure');
+          expect(
+            find.byKey(const ValueKey('daemon-panel-away')),
+            findsOneWidget,
+          );
+        }
+        if (name == 'panel-nest-single-machine') {
+          expect(
+            find.text('all of it can happen on this computer.'),
+            findsOneWidget,
+          );
+        }
+        await tester.pumpWidget(const SizedBox());
+        face.sync(const DaemonWatch());
+        await tester.pump(const Duration(minutes: 3));
+      }),
+    );
   }
 
   // ── round 3: the pair brain in the window, and economy v2 ───────────────
@@ -1640,33 +1660,36 @@ void main() {
     await tester.pump(const Duration(minutes: 3));
   });
 
-  testWidgets('panel tab 2: zoo', (tester) async {
-    final (face, brain) = await pairPanel(
-      tester,
-      'zoo',
-      zoo: _paired(
-        'tim',
-        more: ['yak', 'tux'],
-        eggs: const [
-          ZooEgg(id: 'e1', kind: 'turn', grantedAt: ''),
-          ZooEgg(id: 'e2', kind: 'week', grantedAt: ''),
-        ],
-        progress: ZooProgress(turns: 108, days: {today: 7}),
-      ),
-    );
-    await _capture(
-      tester,
-      'panel-tab-2-zoo',
-      const Size(560, 1250),
-      (context) => panelFor(context, face, brain),
-    );
-    expect(find.text('Zoo'), findsOneWidget);
-    expect(find.byKey(const ValueKey('daemon-portrait')), findsOneWidget);
-    expect(find.byKey(const ValueKey('daemon-panel-zoo')), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-    face.sync(const DaemonWatch());
-    await tester.pump(const Duration(minutes: 3));
-  });
+  testWidgets(
+    'panel tab 2: zoo',
+    (tester) => withClock(Clock.fixed(panelNow), () async {
+      final (face, brain) = await pairPanel(
+        tester,
+        'zoo',
+        zoo: _paired(
+          'tim',
+          more: ['yak', 'tux'],
+          eggs: const [
+            ZooEgg(id: 'e1', kind: 'turn', grantedAt: ''),
+            ZooEgg(id: 'e2', kind: 'week', grantedAt: ''),
+          ],
+          progress: ZooProgress(turns: 108, days: {today: 7}),
+        ),
+      );
+      await _capture(
+        tester,
+        'panel-tab-2-zoo',
+        const Size(560, 1250),
+        (context) => panelFor(context, face, brain),
+      );
+      expect(find.text('Zoo'), findsOneWidget);
+      expect(find.byKey(const ValueKey('daemon-portrait')), findsOneWidget);
+      expect(find.byKey(const ValueKey('daemon-panel-zoo')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      face.sync(const DaemonWatch());
+      await tester.pump(const Duration(minutes: 3));
+    }),
+  );
 
   testWidgets('panel tab 3: lessons (the proposed one in full, keys '
       'arming; the rest by terminal)', (tester) async {
