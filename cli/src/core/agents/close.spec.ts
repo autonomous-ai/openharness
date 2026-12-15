@@ -115,6 +115,25 @@ describe('closing agents no window shows', () => {
       expect(inspectCloseActivity).toHaveBeenCalledWith(row(), screenFor('claude').inspect('screen'), false, false)
     })
 
+    it('names the dialog its screen shows, and no dialog otherwise (#5479)', async () => {
+      // The real rule, once a call: the module mock answers 'idle' for every other test here.
+      const { inspectCloseActivity: real } = await vi.importActual<typeof import('../../lib/closeAgentService.js')>('../../lib/closeAgentService.js')
+      const reading = screenFor('claude').inspect('screen')
+      const at = (over: Partial<ClosingDeps>) => {
+        vi.mocked(inspectCloseActivity).mockImplementationOnce(real)
+        return setup(over).close.activity(row())
+      }
+      // A dialog inside an open turn: the turn waits on the person, not on the engine.
+      expect(await at({ readScreen: vi.fn(async () => ({ ...reading, dialog: 'trust' as const })), sessionTurnState: vi.fn(() => true) }))
+        .toEqual({ activity: 'needs_input', dialog: 'trust' })
+      // A question waits on the person too, and is answered as one: no dialog. Nor with no screen read at all.
+      expect(await at({ openQuestions: { has: vi.fn(() => true) } })).toEqual({ activity: 'needs_input', dialog: null })
+      expect(await at({ readScreen: vi.fn(async () => null), openQuestions: { has: vi.fn(() => true) } }))
+        .toEqual({ activity: 'needs_input', dialog: null })
+      expect(await at({ sessionTurnState: vi.fn(() => true) })).toEqual({ activity: 'working', dialog: null })
+      expect(await at({})).toEqual({ activity: 'idle', dialog: null })
+    })
+
     it('with no session yet, has no lines to read', async () => {
       const session = row({ sessionId: '' })
       const { deps, close } = setup({}, [], session)

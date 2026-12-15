@@ -1,7 +1,9 @@
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { screenFor } from '../engines/screens.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CloseAgentService, inspectCloseActivity as inspectCloseReading, type CloseActivity, type CloseAgentServiceDeps, type AgentCloseRequest } from './closeAgentService.js'
+import { CloseAgentService, inspectCloseActivity as inspectCloseReading, type CloseActivity, type CloseAgentServiceDeps, type AgentCloseRequest, type Inspected } from './closeAgentService.js'
+import type { PersonDialog } from '../engines/facets/screen.js'
+import * as TAKEOVER from './__fixtures__/takeoverScreens.js'
 import { registry, type RegisteredSession } from './registry.js'
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -24,6 +26,8 @@ let row: RegisteredSession
 let service: CloseAgentService
 let deps: CloseAgentServiceDeps
 let time: number
+/** What the close's read saw: the activity, and the dialog on screen that waits on the person (#5479). */
+const seen = (activity: CloseActivity, dialog: PersonDialog | null = null): Inspected => ({ activity, dialog })
 const request = (mode: AgentCloseRequest['mode'] = 'idle'): AgentCloseRequest => ({ agentId: row.agentId,
   sessionId: row.sessionId, createdAt: new Date(row.registeredAt).toISOString(), mode })
 beforeEach(async () => {
@@ -406,6 +410,19 @@ it('uses a known empty composer, not inactivity, to establish idle', () => {
   expect(inspectCloseActivity(row, '› A draft\n  100% context left', false, false)).toBe('draft')
   expect(inspectCloseActivity(row, `${screen}\n  ◎ /goal active (41m)`, false, false)).toBe('working')
   expect(inspectCloseActivity({ ...row, engine: 'claude' }, '❯\n  2 background tasks', false, false)).toBe('working')
+})
+
+it('a dialog on screen is the person\'s, even inside an open turn (#5479)', () => {
+  // Claude Code asks which account at a resume or at a turn's API call: the turn stays open, and nothing works until
+  // the person answers in its terminal.
+  expect(inspectCloseActivity({ ...row, engine: 'claude' }, TAKEOVER.CLAUDE_ACCOUNT_PROMPT, true, false)).toBe('needs_input')
+})
+
+it('an inspect of a harness at a dialog names its kind; a close of it is refused as not idle', async () => {
+  vi.mocked(deps.activity).mockResolvedValue(seen('needs_input', 'account'))
+  expect(await service.request(request('inspect'))).toEqual({ activity: 'needs_input', dialog: 'account' })
+  expect(await service.request(request('idle'))).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'needs_input' })
+  expect(deps.stop).not.toHaveBeenCalled()
 })
 
 // #4836: the team hold reads a Claude Code or Codex at work as open to typing, which is how it read `esc to interrupt`
