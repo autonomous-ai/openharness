@@ -2288,11 +2288,13 @@ try {
   # --- 7: the silent uninstall
 
   if ($null -eq (Run-Value)) { Fail 'the Run value is there before the uninstall' }
+  # A harness-device.exe.old an update left, which no start of the app has removed yet, goes too, and with it the folder.
+  [IO.File]::Copy($exe, $aside)
   Start-Process -FilePath (Join-Path $installDir 'uninstall.exe') -ArgumentList '/S' | Out-Null
-  $left = { @($installedItems | Where-Object { Test-Path -LiteralPath $_ }) + @(if ($null -ne (Run-Value)) { "the Run value $RUN_VALUE" }) }
+  $left = { @(@($aside) + $installedItems | Where-Object { Test-Path -LiteralPath $_ }) + @(if ($null -ne (Run-Value)) { "the Run value $RUN_VALUE" }) }
   if (-not (Wait-For { (& $left).Count -eq 0 })) { Fail "uninstall.exe /S removes everything it installed: left $((& $left) -join ', ')" }
   $script:installed = $false
-  Ok 'uninstall.exe /S removes the folder, the Start Menu and desktop shortcuts, the uninstall entry and the Run value'
+  Ok 'uninstall.exe /S removes the folder, a harness-device.exe.old in it, the Start Menu and desktop shortcuts, the uninstall entry and the Run value'
   Write-Host '0 FAILED'
 } catch {
   Report-Failure $_
