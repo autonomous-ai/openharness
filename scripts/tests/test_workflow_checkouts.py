@@ -1,7 +1,10 @@
 """Every workflow job that checks out only part of the repository (sparse-checkout) holds every repository file its
 steps load: the scripts its run steps start, and what those source, import or start in turn. A file left out stops the
 job at "No such file" (#5421: upload-desktop.sh sources cli/scripts/lib/gcs.sh and runs scripts/gcs_manifest.py, which
-the macOS release jobs did not check out). Read from the text; nothing runs.
+the macOS release jobs did not check out). The workflows and scripts are read as text, and none of them runs; the test
+runs `git ls-files` for the tracked paths, and loads scripts/record-ci-validation.py for process-checks' checkout list.
+Every file the walk reaches must be in the checkout it runs in, process-checks' sparse one included
+(SOURCE_INPUTS["process"]).
 
 A path is written "@/<repository path>" once it is resolved, so a load from a variable reads the same as one from a
 literal path."""
@@ -185,7 +188,9 @@ def job_loads(name, job):
     while pending:
         path = pending.pop()
         if not (ROOT / path).is_file():
-            continue  # tracked but not in this checkout (process-checks' is sparse): what it loads is not read here
+            # process-checks runs this in its sparse checkout: a skipped file would leave its loads unchecked there.
+            raise AssertionError(f"{name} loads {path} (through {found[path]}), which this checkout lacks: add it to "
+                                 'SOURCE_INPUTS["process"] in scripts/record-ci-validation.py')
         for loaded in sorted(loads(path) & TRACKED - set(found)):
             if name not in BRANCHES.get((path, loaded), {name}):
                 continue
@@ -259,8 +264,7 @@ class SparseCheckoutTests(unittest.TestCase):
         for (path, loaded), taken in BRANCHES.items():
             with self.subTest(path=path, loaded=loaded):
                 self.assertLessEqual(taken, set(listed))
-                if (ROOT / path).is_file():  # process-checks' sparse checkout has no device-app/
-                    self.assertIn(loaded, loads(path))
+                self.assertIn(loaded, loads(path))
 
 
 class LoadsTests(unittest.TestCase):
