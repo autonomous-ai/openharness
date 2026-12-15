@@ -715,8 +715,28 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
         self.seed({"desktop-macos": {"version": "1.5.0"}, "tim-macos": {"version": "1.5.0"}})
         result = self.write("keys", self.value("old.json", {"desktop-macos": {"version": "1.5.1"}}), "--desktop-shape")
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("the desktop-* keys stay frozen", result.stderr)
+        self.assertIn("after the bridge they stay frozen", result.stderr)
         self.assertEqual(self.stored_json()["desktop-macos"], {"version": "1.5.0"})
+
+    # Only publish-desktop-manifest.py --bridge writes the old keys onto a live manifest. A write with --desktop-shape
+    # puts them only on a document that holds none of them but its own (the bridge's fresh scratch part, or its rerun):
+    # before the bridge, a Harness-shaped package on the live desktop-macos keys would strand every Mac on tim-macos.
+    def test_desktop_shape_puts_the_old_keys_only_on_their_own_part(self):
+        old = {"desktop-macos": {"version": "1.5.1"}, "desktop-macos-dmg": {"version": "1.5.1"}}
+        for seed in ({"desktop-macos": {"version": "1.5.0"}, "desktop-linux-x64": {"version": "1.5.0"}},
+                     {"desktop-linux-x64": {"version": "1.5.0"}}, {"cli": {"version": "0.7.50"}, "tim-linux-x64": {}}):
+            with self.subTest(seed=seed):
+                self.seed(seed)
+                result = self.write("keys", self.value("old.json", old), "--desktop-shape")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("only publish-desktop-manifest.py --bridge writes the desktop-* keys", result.stderr)
+                self.assertEqual(self.stored_json(), seed)
+        for seed in ({}, {"desktop-macos": {"version": "1.5.0"}, "desktop-macos-dmg": {"version": "1.5.0"}}):
+            with self.subTest(seed=seed):
+                self.seed(seed)
+                result = self.write("keys", self.value("old.json", old), "--desktop-shape")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.stored_json(), old)
 
     def test_desktop_shape_holds_on_a_race_re_read(self):
         result = self.write("keys", self.value("tim.json", self.TIM), "--desktop-shape",

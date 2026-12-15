@@ -116,6 +116,9 @@ def require_shape(live, bridge):
 
 
 UPDATE_PAIR = "desktop-update-pair.yml"
+# The run-name desktop-update-pair.yml gives a dispatch with no old_tag: N-1 is then the newest release tag the commit
+# contains, the release installs now run. A pair from a hand-picked older N-1 proves another update.
+UPDATE_PAIR_TITLE = "Desktop update pair from the newest release"
 
 
 def gh_api(path):
@@ -142,10 +145,11 @@ def require_update_pair(repository, sha, api=gh_api):
         # only a dispatch runs the pair as the release commit holds it.
         if (isinstance(found, dict) and found.get("head_sha") == sha and found.get("status") == "completed"
                 and found.get("conclusion") == "success" and found.get("path") == f".github/workflows/{UPDATE_PAIR}"
-                and found.get("event") == "workflow_dispatch"):
+                and found.get("event") == "workflow_dispatch" and found.get("display_title") == UPDATE_PAIR_TITLE):
             return found
-    raise ValueError(f"no successful {UPDATE_PAIR} run for {sha}: the bridge moves every install from before Tim, so it "
-                     "is released only from a commit whose update pair passed; run it on this commit first")
+    raise ValueError(f"no successful {UPDATE_PAIR} run for {sha} titled {UPDATE_PAIR_TITLE!r}: the bridge moves every "
+                     "install from before Tim, so it is released only from a commit whose update pair passed from the "
+                     "newest release; dispatch it on this commit with no old_tag first")
 
 
 def read_parts(directory, version, bridge=False):
@@ -206,7 +210,8 @@ def main(argv=None):
                 print("The bridge's check before a candidate: no update pair asked, as a candidate writes no live key")
             elif args.bridge:
                 passed = require_update_pair(os.environ.get("GITHUB_REPOSITORY", ""), args.update_pair)
-                print(f"The update pair passed for {args.update_pair}: run {passed.get('id')}, {passed.get('html_url')}")
+                print(f"The update pair passed for {args.update_pair}: run {passed.get('id')} "
+                      f"({passed.get('display_title')}), {passed.get('html_url')}")
             print(f"Desktop {args.version} is newer than the live manifest")
         else:
             publish(args.manifest, args.version, args.parts, args.allow_initialize, args.bridge)

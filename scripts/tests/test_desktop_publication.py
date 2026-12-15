@@ -157,7 +157,8 @@ sys.stdout.write(answer.read_text())
     @staticmethod
     def passed_run(**change):
         run = dict(id=4242, head_sha=SHA, status="completed", conclusion="success", path=PAIR_PATH,
-                   event="workflow_dispatch", html_url="https://github.com/owner/project/actions/runs/4242")
+                   event="workflow_dispatch", display_title="Desktop update pair from the newest release",
+                   html_url="https://github.com/owner/project/actions/runs/4242")
         run.update(change)
         return run
 
@@ -175,8 +176,8 @@ sys.stdout.write(answer.read_text())
         self.answer([self.passed_run()])
         result, state = self.bridge_preflight()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("update pair passed for " + SHA + ": run 4242, https://github.com/owner/project/actions/runs/4242",
-                      result.stdout)
+        self.assertIn("update pair passed for " + SHA + ": run 4242 (Desktop update pair from the newest release), "
+                      "https://github.com/owner/project/actions/runs/4242", result.stdout)
         self.assertEqual(self.gh_calls(), [[
             "api", f"repos/owner/project/actions/workflows/desktop-update-pair.yml/runs?head_sha={SHA}&status=success&per_page=10"]])
         self.assertEqual(state["objects"][URI]["generation"], 7)
@@ -187,12 +188,18 @@ sys.stdout.write(answer.read_text())
                      [self.passed_run(path=".github/workflows/other.yml")],
                      # A pull_request run reports the PR head's SHA but runs the base branch's workflow file: only
                      # a dispatch runs the pair as the release commit holds it.
-                     [self.passed_run(event="pull_request")], [self.passed_run(event="pull_request_target")]):
+                     [self.passed_run(event="pull_request")], [self.passed_run(event="pull_request_target")],
+                     # A pass from a hand-picked N-1 (old_tag) proves an update from that release, not from the newest
+                     # one the commit contains, which installs now run.
+                     [self.passed_run(display_title="Desktop update pair from v1.4.10_desktop")],
+                     [self.passed_run(display_title="Desktop update pair from the newest release ")],
+                     [self.passed_run(display_title=None)]):
             with self.subTest(runs=runs):
                 self.answer(runs)
                 result, _ = self.bridge_preflight()
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"no successful desktop-update-pair.yml run for {SHA}", result.stderr)
+                self.assertIn("titled 'Desktop update pair from the newest release'", result.stderr)
         (self.root / "gh-answer.json").unlink()
         result, _ = self.bridge_preflight()
         self.assertNotEqual(result.returncode, 0)

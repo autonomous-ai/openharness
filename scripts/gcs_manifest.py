@@ -26,7 +26,8 @@ usage: gcs_manifest.py [--check] <gs://bucket/…/metadata.json> <change>… [--
   --not-older <version> <path>…   refuse when an entry a path names ("cli", "pty.win32-x64") was published at a newer
                                   release than <version> (a prerelease by its core)
   --desktop-shape                 the Desktop manifest's bridge rule on what was read: no tim-* key onto a manifest with
-                                  desktop-* keys and no tim-* key, no desktop-* key once tim-* keys are there
+                                  desktop-* keys and no tim-* key; desktop-* keys only onto a document holding no other
+                                  desktop-* or tim-* key (the bridge's own part; its live write is the publisher's)
   --check                         read, merge and check as the write would, and write nothing: a release stops before
                                   its uploads when the manifest it would write cannot be read or merged. The one
                                   read of a manifest before a publish (#5434)
@@ -238,8 +239,13 @@ def check(document, checks):
                 any(key.startswith("desktop-") for key in document):
             raise Stop("installs from before Tim read only the desktop-* keys, so the first tim-* keys come from the "
                        "bridge release (release-desktop.yml); nothing was written")
-        if any(name.startswith("desktop-") for name in names) and tim_live:
-            raise Stop("the bridge is already published and the desktop-* keys stay frozen; nothing was written")
+        # The old keys go only onto their own part, fresh or as the same keys again (a rerun): onto a document holding
+        # any other desktop-* or tim-* key, a live manifest, only the bridge's publish-desktop-manifest.py writes them,
+        # behind its update pair; after it they stay frozen.
+        if any(name.startswith("desktop-") for name in names) and (tim_live or any(
+                key.startswith("desktop-") and key not in names for key in document)):
+            raise Stop("only publish-desktop-manifest.py --bridge writes the desktop-* keys onto a Desktop manifest, and "
+                       "after the bridge they stay frozen; nothing was written")
     if "held" in checks:
         path, want = checks["held"]
         held = (entry(document, path) or {}).get("version")

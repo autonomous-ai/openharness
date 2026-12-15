@@ -73,6 +73,17 @@ case "$APP_NAME:$OTA_KEY:$DMG_KEY" in
     echo "error: $APP_NAME.app cannot go on $OTA_KEY and $DMG_KEY: Tim.app takes the tim-macos keys, Harness.app the desktop-macos ones; nothing was packaged" >&2
     exit 1 ;;
 esac
+# Harness.app only into the bridge's own part (build-macos-variants.py --bridge), which publish-desktop-manifest.py
+# --bridge publishes behind its update pair: on the live manifest before the bridge it would move every Mac onto a
+# build nothing vouched for, and strand it on tim-macos.
+if [ "$APP_NAME" = Harness ]; then
+  case "$METADATA_PATH" in
+    */harness-macos-intel.json|*/harness-macos-apple-silicon.json) ;;
+    *)
+      echo "error: Harness.app goes only into the bridge's own part (harness-macos-<variant>.json), not $METADATA_PATH: only publish-desktop-manifest.py --bridge writes the desktop-* keys; nothing was packaged" >&2
+      exit 1 ;;
+  esac
+fi
 
 next_desktop_version() {
   local current="$1" major minor patch

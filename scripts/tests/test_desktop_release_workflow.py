@@ -293,6 +293,15 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
             "publication-test")} | {"desktop-internal-build.yml:build-macos"})
 
 
+class UpdatePairTitleTests(unittest.TestCase):
+    def test_the_gate_asks_for_the_title_a_dispatch_from_the_newest_release_gets(self):
+        # publish-desktop-manifest.py's gate takes a pair only under this title: no old_tag, so N-1 is the newest release.
+        pair = (ROOT / ".github/workflows/desktop-update-pair.yml").read_text()
+        self.assertIn("run-name: Desktop update pair from ${{ inputs.old_tag || 'the newest release' }}\n", pair)
+        publisher = (ROOT / "scripts/publish-desktop-manifest.py").read_text()
+        self.assertIn('UPDATE_PAIR_TITLE = "Desktop update pair from the newest release"', publisher)
+
+
 class ManifestWriteCheckoutTests(unittest.TestCase):
     def test_every_job_that_publishes_macos_checks_out_the_manifest_write(self):
         # upload-desktop.sh writes its keys through scripts/gcs_manifest.py (#5421), checks them with it before it

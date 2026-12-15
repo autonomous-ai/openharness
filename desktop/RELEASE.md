@@ -93,8 +93,11 @@ input, so a candidate has its release's shape. The manifest tools hold the line 
   left behind). `--check-only` says so in preflight, before anything builds.
 - **The update pair gates the bridge.** Its preflight (`--check-only --bridge --update-pair "$GITHUB_SHA"`) refuses
   unless `.github/workflows/desktop-update-pair.yml` has a completed, successful, dispatched (`workflow_dispatch`) run
-  for that exact commit: one GitHub API call (`actions/workflows/desktop-update-pair.yml/runs?head_sha=<sha>&status=success`)
-  with the workflow's own token and its `actions: read`. It logs the run it found (its id and URL) or why it refused. A
+  for that exact commit titled exactly `Desktop update pair from the newest release`: the run-name of a dispatch with
+  no `old_tag`, whose N-1 is the newest release tag the commit contains, the release installs now run. A pass from a
+  hand-picked older N-1 does not count. One GitHub API call
+  (`actions/workflows/desktop-update-pair.yml/runs?head_sha=<sha>&status=success`) with the workflow's own token and
+  its `actions: read`. It logs the run it found (its id, title and URL) or why it refused. A
   candidate (`prepare_only`) is checked with `--candidate` instead and asks for no pair: it writes only under
   `harness/desktop-candidates/`, never a live key. So run the update pair on main's merge commit the bridge's tag names
   before tagging it (and on a candidate's branch head before people test the candidate). Releases after the bridge do
@@ -107,7 +110,8 @@ input, so a candidate has its release's shape. The manifest tools hold the line 
 tools, `BRIDGE_PARTS`, `BRIDGE_KEYS` and the Harness names in `FILES`). The publisher refuses to release until it does.
 
 **No escape hatch for the old keys.** Nothing here writes a `desktop-*` key again once `tim-*` keys are live: not the
-publisher, not `make upload-desktop`, and no flag or input turns that off. Undoing the bridge, or publishing on the
+publisher, not `make upload-desktop` (which never writes them to a live manifest at all), and no flag or input turns
+that off. Undoing the bridge, or publishing on the
 old keys after it, is its own reviewed item.
 
 **Order.** The bridge publishes `tim-*` for the first time, so the website's download routes and install script, which
@@ -118,8 +122,12 @@ before the bridge still installs the app; `upload-install-ps1.sh --app --product
 already published read `desktop-*`, which serve the bridge, and that moves itself.
 
 `make upload-desktop` writes its macOS keys straight into a manifest, so `upload-desktop.sh` holds it to the same shape
-rule before it uploads anything and again at the merge: no `tim-*` key onto a manifest the bridge has not reached, no
-`desktop-*` key once `tim-*` keys are there.
+rule (`gcs_manifest.py --desktop-shape`) before it uploads anything and again on the manifest as read at the write: no
+`tim-*` key onto a manifest the bridge has not reached, and the `desktop-*` keys only into the bridge's own part
+(`harness-macos-<variant>.json`, refused anywhere else before packaging, and refused on a document holding any other
+`desktop-*` or `tim-*` key). Only `publish-desktop-manifest.py --bridge`, behind its update pair, writes the old keys onto
+a live manifest: before the bridge, a Harness-shaped package written there by hand would move every Mac onto a build
+nothing vouched for and strand it on `tim-macos`.
 
 The bridge's release notes add what moves: `Harness.app` becomes `Tim.app` in its folder; Windows moves to
 `Programs\Tim`, and shortcuts and pins whose target is exactly the old `Programs\Harness\Harness.exe` on the Desktop,
@@ -808,6 +816,12 @@ gs://s3-autonomous-upgrade-3/harness/staging/desktop/<version>/harness-desktop-<
 gs://s3-autonomous-upgrade-3/harness/staging/desktop/<version>/harness-desktop-<version>-windows-arm64.zip
 gs://s3-autonomous-upgrade-3/harness/staging/desktop/<version>/harness-install.exe
 ```
+
+**Staging has no bridge.** The publisher writes Tim's keys alone (`tim-windows-x64`, `tim-windows-arm64`,
+`tim-windows-installer`), with Tim-shaped zips. A staging install from before Tim reads only the old
+`desktop-windows-*` keys and takes only a Harness-shaped zip, so it is never offered these: reinstall it from the
+staging `install.ps1` or `harness-install.exe` (which take `tim-*`), and it updates from staging from then on. The
+staging manifest's old keys stay as they were.
 
 The publisher validates both complete zips (`check-windows-zip.py`) and the installer before upload, creates each versioned object only
 when absent, reads the uploaded bytes back, and conditionally writes the manifest so another
