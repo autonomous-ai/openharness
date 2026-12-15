@@ -29,7 +29,7 @@ export class ConnectorError extends KnownLine<ConnectorLineKind> {
   /** For errorKind's log line only, never shown: code-shaped (HTTP_400, NOT_CONNECTED, BUSY). */
   readonly code?: string
   constructor(kind: ConnectorLineKind, { status, code }: { status?: number; code?: string } = {}) {
-    super(CONNECTOR_LINES, kind, status)
+    super(CONNECTOR_LINES, kind, { status })
     this.code = code
     // Each subclass keeps its own name, as errorKind logs it (GatewayError NOT_CONNECTED): KnownLine names itself.
     this.name = new.target.name

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { KEYS_USAGE, keysCommand, parseKeysArgs } from './keysCommand.js'
-import { KEYS_LIST, KEYS_TIMES } from './keys.js'
-import { MessageError } from './model.js'
+import { KEYS_LIMITS, KEYS_LIST, KEYS_TIMES } from './keys.js'
+import { MESSAGE_LINES } from './messageLines.js'
+import { lineOf } from '../lib/knownLine.js'
 import { RefusedError, type Rpc } from './rpc.js'
 
 describe('harness keys arguments', () => {
@@ -11,7 +12,7 @@ describe('harness keys arguments', () => {
     // As typed: the daemon reads any case, and judges every key, so a refused key is counted there.
     expect(parseKeysArgs(['api', 'enter'])).toEqual({ name: 'api', keys: ['enter'], json: false })
     for (const argv of [[], ['api'], ['--help'], ['-h'], ['api', '--nope', 'Enter']]) {
-      expect(() => parseKeysArgs(argv)).toThrow(new MessageError('USAGE', KEYS_USAGE))
+      expect(() => parseKeysArgs(argv)).toThrow(expect.objectContaining({ code: 'USAGE', kind: 'keys_usage', message: KEYS_USAGE }))
     }
   })
 
@@ -25,6 +26,10 @@ describe('harness keys arguments', () => {
     expect(KEYS_USAGE).toContain('From any harness of your account into another, on your own computers.')
     expect(KEYS_USAGE).toContain('Words go with harness send.')
     expect(KEYS_USAGE).toContain('--json')
+  })
+
+  it('KEYS_USAGE is keys_usage\'s line, at most KEYS_LIMITS.perCommand (#5378)', () => {
+    expect(KEYS_USAGE).toBe(lineOf(MESSAGE_LINES, 'keys_usage', { count: KEYS_LIMITS.perCommand }))
   })
 })
 
@@ -55,7 +60,7 @@ describe('harness keys', () => {
   })
 
   it('prints the refusal and exits 1', async () => {
-    const { out, err, io } = setup(async () => { throw new RefusedError('NOT_IN_ACCOUNT', 'Only a harness in your account\'s tabs presses keys.') })
+    const { out, err, io } = setup(async () => { throw new RefusedError('NOT_IN_ACCOUNT') })
     expect(await keysCommand(['api', 'Enter'], io)).toBe(1)
     expect(err).toEqual(['Only a harness in your account\'s tabs presses keys.'])
     expect(await keysCommand(['api', 'Enter', '--json'], io)).toBe(1)

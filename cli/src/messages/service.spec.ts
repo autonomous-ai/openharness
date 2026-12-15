@@ -11,13 +11,17 @@ import { PaneInbox } from './inbox.js'
 import { deliveryKey, FYI_REASON, MAX_BACKOFF_MS, PUMP_MS } from './mailbox.js'
 import { header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, type Message } from './model.js'
 import { RefusedError, type Rpc } from './rpc.js'
-import { HELD_OFF_REASON, HELD_OUTSIDE_MS, MESSAGES_OFF_TEXT, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
+import { HELD_OFF_REASON, HELD_OUTSIDE_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
 import { REMOTE_SAFETY_MS, REMOTE_STATUS_MS } from './statusAsks.js'
 import { MessageStore } from './store.js'
 import { PUSH_BATCH_MS, PUSH_LIMIT, PUSH_MAX, PUSH_REFUSED_MS } from './statusPush.js'
 import { Ledger, ledgerPath } from '../agentClient/ledger.js'
 import { agentSettingsPath } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
+import { lineOf } from '../lib/knownLine.js'
+import { MESSAGE_LINES } from './messageLines.js'
+import { TELL_OFF_TEXT, tellRefusal } from './tell.js'
+import { REPLY_OFF_TEXT, replyRefusal } from './replyLocal.js'
 
 let root: string
 beforeEach(() => {
@@ -104,7 +108,12 @@ function setup(over: Setup = {}) {
     watchSetting: (_path, heard) => { watchers.add(heard); return () => { watchers.delete(heard) } } })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
-  const ask = (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
+  // The answer as another computer hears it: a local asker also hears its line's kind and parts (#5378), which
+  // service.spec.ts's own case reads.
+  const ask = async (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => {
+    const { kind: _kind, fill: _fill, ...answer } = await service.requests.agent_messages!(payload, asker)
+    return answer
+  }
   return {
     service, ask, delivered, quiet, windows, backend, rpcCalls, agents, tabs, directory, changed, watchers,
     inbox: new PaneInbox(join(root, 'inbox-root')),
@@ -188,6 +197,21 @@ describe('harness send', () => {
     expect((lead.recent as Array<Record<string, unknown>>).at(-1)).toMatchObject({ id: twice.id, to: ['api-api'], text: 'once', state: 'queued' })
     const api = await t.ask({ action: 'send', pane: '%2' })
     expect((api.recent as Array<Record<string, unknown>>).at(-1)).toMatchObject({ id: twice.id, from: 'lead-lead', state: 'queued' })
+  })
+
+  it('only this computer\'s own clients hear a refusal\'s kind and parts (#5378)', async () => {
+    const t = setup()
+    // Asked of the service itself: the spec's `ask` drops both, so the other cases read the answer as another computer does.
+    const ask = (payload: Record<string, unknown>, asker: Asker) => t.service.requests.agent_messages!(payload, asker)
+    expect(await ask({ action: 'send', pane: '%1', to: 'api', text: '  ' }, OWNER_LOCAL))
+      .toEqual({ error: 'USAGE', detail: MESSAGE_LINES.send_no_text, kind: 'send_no_text', fill: {} })
+    expect(await ask({ action: 'send', pane: '%1', to: 'nob‮ody', text: 'x' }, OWNER_LOCAL))
+      .toMatchObject({ error: 'UNKNOWN_RECIPIENT', kind: 'unknown_recipient', fill: { name: 'nobody' } })
+    for (const asker of [OWNER_REMOTE, OWNER_LAPTOP]) {
+      expect(await ask({ action: 'send', pane: '%1', to: 'api', text: 'x' }, asker)).toEqual({ error: 'LOCAL_ONLY', detail: MESSAGE_LINES.LOCAL_ONLY })
+      expect(await ask({ action: 'tell' }, asker)).not.toHaveProperty('kind')
+      expect(await ask({ action: 'tell' }, asker)).not.toHaveProperty('fill')
+    }
   })
 
   it('gives an agent that reads its messages itself every one still waiting, whole and once, then its last few', async () => {
@@ -342,8 +366,8 @@ describe('harness send', () => {
   it('refuses while Agent Messages are off on this computer, saying where to turn them on, and when the directory cannot be read', async () => {
     // One switch of the account replaced each tab's chat icon, which the owner hit by mistake (2026-10-12).
     // The agent asks the person, and turns it on only after their yes (lib/agentSettings.ts `askThePersonFirst`).
-    const refused = { error: 'MESSAGES_OFF', detail: MESSAGES_OFF_TEXT }
-    expect(MESSAGES_OFF_TEXT).toMatch(/^Agent Messages are off\. agent-messages is off\. Ask the person, .*"May agents in your account message each other\?" Only if they say yes, run `harness settings agent-messages on --person-said-yes`.* If they say no: work on without messaging your teammates\.$/)
+    const refused = { error: 'MESSAGES_OFF', detail: lineOf(MESSAGE_LINES, 'MESSAGES_OFF') }
+    expect(lineOf(MESSAGE_LINES, 'MESSAGES_OFF')).toMatch(/^Agent Messages are off\. agent-messages is off\. Ask the person, .*"May agents in your account message each other\?" Only if they say yes, run `harness settings agent-messages on --person-said-yes`.* If they say no: work on without messaging your teammates\.$/)
     // An account that never said: off by default, so nothing is sent and no one is told of teammates.
     rmSync(agentSettingsPath(root))
     const fresh = setup()
@@ -354,7 +378,7 @@ describe('harness send', () => {
     off.setting(true)
     off.setting(false)
     expect(await off.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual(refused)
-    expect(MESSAGES_OFF_TEXT).toBe(refused.detail)
+    expect(lineOf(MESSAGE_LINES, 'MESSAGES_OFF')).toBe(refused.detail)
     // Nor does `harness send` alone list anyone.
     expect(await off.ask({ action: 'send', pane: '%1' })).toEqual(refused)
     expect(off.delivered).toEqual([])
@@ -401,7 +425,7 @@ describe('harness send', () => {
 
   it('sends nothing when Agent Messages are turned off while it asks another machine for names', async () => {
     const t = await whileAsking((t) => t.setting(false))
-    expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual({ error: 'MESSAGES_OFF', detail: `${MESSAGES_OFF_TEXT} Nothing was sent.` })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })).toEqual({ error: 'MESSAGES_OFF', detail: `${lineOf(MESSAGE_LINES, 'MESSAGES_OFF')} Nothing was sent.` })
     expect(t.delivered).toEqual([])
     expect((await t.ask({ action: 'history' })).messages).toEqual([])
   })
@@ -433,7 +457,7 @@ describe('harness send', () => {
     const t = setup({ rpc: async (target, payload) => {
       calls.push(String(payload.action))
       if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
-      if (away) throw new MessageError(payload.action === 'deliver' && calls.length > 4 ? 'NO_PEER_LINK' : 'DISCONNECTED', 'away')
+      if (away) throw new MessageError(payload.action === 'deliver' && calls.length > 4 ? 'NO_PEER_LINK' : 'DISCONNECTED')
       if (payload.action === 'deliver') return { statuses: [{ messageId: (payload.message as { id: string }).id, agentId: 'phone', state: 'delivered', via: 'hook' }] }
       return { statuses: [] }
     } })
@@ -1023,7 +1047,7 @@ describe('from the owner\'s other machines', () => {
     const t = setup({ rpc: async (_target, payload) => {
       if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
       // m2 runs a release from before the push.
-      if (payload.action === 'status_changed') throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
+      if (payload.action === 'status_changed') throw new RefusedError('UNKNOWN_ACTION')
       return { statuses: [] }
     } })
     // m2's message here, taken by api: this machine's push of it, which m2 refuses.
@@ -1171,7 +1195,7 @@ describe('from the owner\'s other machines', () => {
       if (payload.action !== 'status_changed') return { statuses: [] }
       pushes.push(payload)
       // m2 runs a release from before the push.
-      throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
+      throw new RefusedError('UNKNOWN_ACTION')
     } })
     /** m2 hands over a message for api, and the core says api took it. */
     const taken = async (id: string) => {
@@ -1449,7 +1473,7 @@ describe('asking other machines what became of this machine\'s messages', () => 
     // m2 is away as this run starts, 7 days on: its wake ask, and every ask after, goes unanswered.
     const t = setup({ rpc: async (_target, payload) => {
       if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
-      throw new MessageError('DAEMON_UNREACHABLE', 'Harness is not running.')
+      throw new MessageError('daemon_not_running')
     } })
     const status = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses[0]
     t.tick(LIMITS.expiry)
@@ -1558,7 +1582,7 @@ describe('a text message waiting 7 days at its sender', () => {
     }
     return { rpc, delivers: () => calls.filter((p) => p.action === 'deliver').length }
   }
-  const away = (): never => { throw new MessageError('DAEMON_UNREACHABLE', 'Harness is not running.') }
+  const away = (): never => { throw new MessageError('daemon_not_running') }
   async function oneTick(t: ReturnType<typeof setup>): Promise<void> {
     t.tick(TICK_MS)
     await vi.advanceTimersByTimeAsync(TICK_MS)
@@ -1588,7 +1612,7 @@ describe('a text message waiting 7 days at its sender', () => {
   it('a message delivered by a push while its hand-over still waits stays delivered at 7 days', async () => {
     vi.useFakeTimers()
     // Every hand-over throws, as one whose answer was lost does: the message stays in the outbox.
-    const m2 = peer(() => { throw new MessageError('DISCONNECTED', 'away') })
+    const m2 = peer(() => { throw new MessageError('DISCONNECTED') })
     const t = setup({ rpc: m2.rpc })
     t.service.start()
     const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
@@ -1843,7 +1867,12 @@ describe('the roster note and the directory', () => {
     const t = setup()
     const broken = startAgentMessages(fakeCore({ dataDir: root, agents: { live: () => { throw new Error('boom') } } }), { stateDir: join(root, 's2'), inboxRoot: join(root, 'i2') })
     onTestFinished(() => broken.stop())
-    expect(await broken.requests.agent_messages!({ action: 'send', pane: '%1', to: 'a', text: 'b' }, OWNER_LOCAL)).toEqual({ error: 'MESSAGES_UNAVAILABLE', detail: expect.any(String) })
+    // Its words are the table's; this computer's own client hears its kind, so it never reads as another's refusal (#5378).
+    expect(await broken.requests.agent_messages!({ action: 'send', pane: '%1', to: 'a', text: 'b' }, OWNER_LOCAL))
+      .toEqual({ error: 'MESSAGES_UNAVAILABLE', detail: MESSAGE_LINES.MESSAGES_UNAVAILABLE, kind: 'MESSAGES_UNAVAILABLE' })
+    expect(MESSAGE_LINES.MESSAGES_UNAVAILABLE).toBe('Agent Messages are unavailable right now. Nothing was sent.')
+    expect(await broken.requests.agent_messages!({ action: 'reply_local', agentId: 'a', text: 'b' }, OWNER_REMOTE))
+      .toEqual({ error: 'MESSAGES_UNAVAILABLE', detail: MESSAGE_LINES.MESSAGES_UNAVAILABLE })
     broken.stop()
     t.service.stop()
   })
@@ -1946,7 +1975,7 @@ describe('off costs nothing', () => {
       if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
       if (payload.action === 'deliver') {
         handed.push((payload.message as { id: string }).id)
-        if (away) throw new MessageError('DISCONNECTED', 'away')
+        if (away) throw new MessageError('DISCONNECTED')
         return { statuses: [{ messageId: (payload.message as { id: string }).id, agentId: 'phone', state: 'queued' }] }
       }
       return { statuses: [] }
@@ -2008,5 +2037,35 @@ describe('a test\'s service', () => {
     onTestFinished(() => { expect(t?.hearing()).toBe(0) })
     t = setup()
     expect(t.hearing()).toBe(1)
+  })
+})
+
+describe('the lines of a tell and a reply (#5378)', () => {
+  it('a tell or reply refused here is told in the table\'s line by its kind, its code kept (#5378)', async () => {
+    const t = setup({ tabs: [], activity: { api: 'working', lead: 'unknown' } })
+    t.setting(false)
+    setAgentSettingsForTest(root, { agentsTellAgents: true, programsReply: true })
+    const lineage = new Ledger(ledgerPath(root))
+    lineage.append({ at: 1, depth: 1, by: { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'codex' }, child: { machineId: 'm1', agentId: 'web', name: 'web' } })
+    expect(await t.ask({ action: 'tell', pane: '%1', agentId: 'api', text: 'x' })).toMatchObject({ error: 'NOT_YOURS', detail: lineOf(MESSAGE_LINES, 'tell_not_yours') })
+    expect(await t.ask({ action: 'reply_local', agentId: 'api', text: 'x' })).toMatchObject({ error: 'NOT_IDLE', detail: lineOf(MESSAGE_LINES, 'not_idle_working') })
+    expect(await t.ask({ action: 'reply_local', agentId: 'lead', text: 'x' })).toMatchObject({ error: 'NOT_IDLE', detail: lineOf(MESSAGE_LINES, 'NOT_IDLE') })
+    expect(await t.ask({ action: 'tell', pane: '%1', agentId: 'web', text: 'x'.repeat(LIMITS.text + 1) }))
+      .toMatchObject({ error: 'TOO_LONG', detail: `A message holds at most ${LIMITS.text} characters.` })
+
+    const lead = { machineId: 'm1', agentId: 'lead' }
+    const check = { on: true, hachi: false, lineage, self: 'm1', live: () => true }
+    expect(tellRefusal({ ...check, on: false }, lead, 'web')).toEqual({ code: 'TELL_OFF', kind: 'TELL_OFF' })
+    expect(tellRefusal(check, { machineId: 'm1', agentId: 'api' }, 'web')).toEqual({ code: 'NOT_YOURS', kind: 'tell_not_yours' })
+    expect(tellRefusal({ ...check, live: () => false }, lead, 'web')).toEqual({ code: 'NOT_RUNNING', kind: 'NOT_RUNNING' })
+    expect(tellRefusal(check, lead, 'web')).toBeNull()
+    expect(replyRefusal({ on: false, live: true, activity: 'idle' })).toEqual({ code: 'REPLY_OFF', kind: 'REPLY_OFF' })
+    expect(replyRefusal({ on: true, live: false, activity: 'idle' })).toEqual({ code: 'NOT_RUNNING', kind: 'NOT_RUNNING' })
+    expect(replyRefusal({ on: true, live: true, activity: 'working' })).toEqual({ code: 'NOT_IDLE', kind: 'not_idle_working' })
+    expect(replyRefusal({ on: true, live: true, activity: 'unknown' })).toEqual({ code: 'NOT_IDLE', kind: 'NOT_IDLE' })
+    expect(replyRefusal({ on: true, live: true, activity: 'idle' })).toBeNull()
+    // agentClient/commands.ts refuses with these before it asks a daemon: the table's own lines.
+    expect(TELL_OFF_TEXT).toBe(lineOf(MESSAGE_LINES, 'TELL_OFF'))
+    expect(REPLY_OFF_TEXT).toBe(lineOf(MESSAGE_LINES, 'REPLY_OFF'))
   })
 })

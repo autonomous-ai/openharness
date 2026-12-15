@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Ledger, ledgerPath } from '../agentClient/ledger.js'
-import { NOT_FROM_ASKER } from '../messages/model.js'
 import { RefusedError } from '../messages/rpc.js'
 import { createHachiHandOver } from './hachiHandOver.js'
 
@@ -57,7 +56,7 @@ describe('handing what Hachi started to the person', () => {
   })
 
   it('a harness its machine refuses as not that Hachi\'s is said once, by its code, and not asked again', async () => {
-    const tell = vi.fn(async () => { throw new RefusedError('NOT_YOURS', NOT_FROM_ASKER) })
+    const tell = vi.fn(async () => { throw new RefusedError('NOT_YOURS') })
     const t = setup(tell)
     start(t.ledger, 'far-away-harness', 'm2', '')
     await t.hand.over('hachi')

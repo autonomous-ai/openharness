@@ -26,8 +26,10 @@
  * answers `DAEMON_TOO_OLD` with `CORE_TOO_OLD_TEXT`, the restart it needs, and the rest of Agent Messages runs on.
  */
 import type { AccountIdentity, BackendNotice, DaemonAddress, TabFrame } from '../core/api.js'
+import { lineOf } from '../lib/knownLine.js'
 import { askTabKey } from '../lib/tabKeyWire.js'
 import { askTabRelay, tabFrameOf } from '../lib/tabRelayWire.js'
+import { MESSAGE_LINES } from '../messages/messageLines.js'
 import { MessageError } from '../messages/model.js'
 import { startAgentMessages } from '../messages/service.js'
 import { runServiceProcess, type CoreConnection, type ServiceProcess } from './process.js'
@@ -48,7 +50,7 @@ export const AGENTS_FRESH_MS = 1_000
 /** What shared tabs say under a core from before them: the person restarts Harness, and core and master both run the
  *  new build. Without it, a share action under such a core said "try again in a moment" or that the backend could not
  *  be reached, neither of which a moment or the network would ever change. */
-export const CORE_TOO_OLD_TEXT = 'This computer runs an older Harness core than its Agent Messages. Quit and reopen Harness, or run harness stop and then harness start, to restart it and share tabs.'
+export const CORE_TOO_OLD_TEXT = lineOf(MESSAGE_LINES, 'DAEMON_TOO_OLD')
 
 export interface MessagesServiceOptions {
   dataDir: string
@@ -125,7 +127,7 @@ export function runMessagesService(options: MessagesServiceOptions): ServiceProc
   // identity first (messages/service.ts `shareAction`), so each one gets it.
   const identity = async (): Promise<AccountIdentity | null> => {
     const answer = await ask('account', {}).catch(() => null)
-    if (answer?.error === 'UNKNOWN_QUERY') throw new MessageError('DAEMON_TOO_OLD', CORE_TOO_OLD_TEXT)
+    if (answer?.error === 'UNKNOWN_QUERY') throw new MessageError('DAEMON_TOO_OLD')
     return typeof answer?.accountId === 'string' && answer.accountId && typeof answer.email === 'string' && answer.email
       ? { accountId: answer.accountId, email: answer.email } : null
   }

@@ -2,18 +2,23 @@ import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync, closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync,
-  readdirSync, statSync, symlinkSync, truncateSync, writeFileSync,
+  statSync, symlinkSync, truncateSync, writeFileSync,
 } from 'node:fs'
+import { createServer } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { WebSocketServer } from 'ws'
 import {
   accountTempFolders, formatSent, PANE_COMMAND_CODES, paneOwner, parseSendArgs, readMessageFile, readSendFile, realInFolders, SEND_USAGE,
   sendCommand, sendPane, type RealpathOs, type SendFileFs, type TempFolderOs,
 } from './command.js'
-import { MessageError } from './model.js'
-import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
+import { codeOfKind, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
+import { LIMITS, MessageError } from './model.js'
+import { lineOf } from '../lib/knownLine.js'
+import { localSocketPath } from '../lib/localSocket.js'
+import { RefusedError, refusalOf, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 
@@ -59,6 +64,30 @@ describe('harness send arguments', () => {
       + '                                        in a tab shared with other accounts, their accounts, machines,\n'
       + '                                        projects and branches, and how tasks go through GitHub')
     expect(SEND_USAGE).toContain('In a tab shared with other people\'s accounts it reaches their harnesses too, in that tab only, each under\nits account\'s prefix (harness send bob/api-9f3c "text").')
+  })
+
+  it('SEND_USAGE says LIMITS.fileBytes, and is send_usage\'s line (#5378)', () => {
+    expect(LIMITS.fileBytes).toBe(20 * 1024 * 1024)
+    expect(SEND_USAGE).toContain('(up to 20 MB)')
+    expect(SEND_USAGE).toBe(lineOf(MESSAGE_LINES, 'send_usage', { count: 20 }))
+    for (const argv of [['--help'], ['--weird'], ['--text-file'], [',', 'text']]) {
+      expect(refusal(() => parseSendArgs(argv, () => 'text')), argv.join(' ')).toEqual({ code: 'USAGE', message: SEND_USAGE })
+      expect(() => parseSendArgs(argv, () => 'text')).toThrow(expect.objectContaining({ kind: 'send_usage' }))
+    }
+  })
+
+  it('refuses a --file or --text-file off this computer by the flag\'s own line, and reads nothing (#5378)', () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    try {
+      const never = (): string => { throw new Error('a path off this computer is never read') }
+      expect(() => parseSendArgs(['api', 'x', '--file', '\\\\h\\s\\a.zip'], never))
+        .toThrow(expect.objectContaining({ code: 'USAGE', kind: 'file_flag_off_computer', message: '--file must be a full path on this computer.' }))
+      expect(() => parseSendArgs(['api', '--text-file', '\\\\h\\s\\n.md'], never))
+        .toThrow(expect.objectContaining({ code: 'USAGE', kind: 'text_file_flag_off_computer', message: '--text-file must be a full path on this computer.' }))
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
   })
 
   it('refuses what it cannot read, with the usage', () => {
@@ -153,7 +182,7 @@ describe('what harness send prints', () => {
     const asked: Array<Record<string, unknown>> = []
     const rpc: Rpc = async (target, payload) => {
       asked.push({ ...payload, port: target.port })
-      if (payload.text === 'fail') throw new MessageError('MESSAGES_OFF', 'Agent Messages are off in this tab.')
+      if (payload.text === 'fail') throw new MessageError('MESSAGES_OFF')
       return { id: 'm1234567', recipients: [{ name: 'api', state: 'queued' }] }
     }
     const io = { rpc, out: (l: string) => out.push(l), err: (l: string) => err.push(l), pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }) }
@@ -163,9 +192,9 @@ describe('what harness send prints', () => {
     expect(await sendCommand(['api', 'hello', '--json'], io)).toBe(0)
     expect(JSON.parse(out.at(-1)!)).toMatchObject({ id: 'm1234567' })
     expect(await sendCommand(['api', 'fail'], io)).toBe(1)
-    expect(err.at(-1)).toBe('Agent Messages are off in this tab.')
+    expect(err.at(-1)).toBe(MESSAGE_LINES.MESSAGES_OFF)
     expect(await sendCommand(['api', 'fail', '--json'], io)).toBe(1)
-    expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'MESSAGES_OFF', detail: 'Agent Messages are off in this tab.' })
+    expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'MESSAGES_OFF', detail: MESSAGE_LINES.MESSAGES_OFF })
     expect(await sendCommand([], { ...io, owner: () => null })).toBe(0)
     expect(asked.at(-1)).toMatchObject({ action: 'send', pane: '%4' })
     expect(asked.at(-1)).not.toHaveProperty('to')
@@ -178,10 +207,10 @@ describe('what harness send prints', () => {
   // code's shape) is still its words, so only a code Harness lists is passed on (#5366).
   it('says an unlisted code as FAILED in --json, and a listed one as it is', async () => {
     const out: string[] = []
-    const refusing = (code: string): Rpc => async () => { throw new RefusedError(code, 'Harness refused it. Try again in a moment.') }
+    const refusing = (code: string): Rpc => async () => { throw refusalOf({ error: code }, false) }
     const io = { out: (l: string) => out.push(l), err: () => {}, pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }) }
     expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: refusing('CALL_18005550100_TO_UNLOCK') })).toBe(1)
-    expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'FAILED', detail: 'Harness refused it. Try again in a moment.' })
+    expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'FAILED', detail: 'That computer refused it.' })
     expect(out.join('\n')).not.toContain('CALL_18005550100')
     expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: refusing('TAB_FULL') })).toBe(1)
     expect(JSON.parse(out.at(-1)!)).toMatchObject({ error: 'TAB_FULL' })
@@ -193,18 +222,85 @@ describe('what harness send prints', () => {
     }
   })
 
-  // A new refusal reaches the agent by its code: each code the messages code and its process name, by any helper or as
-  // a `code:` field, is listed. A typed union's codes are held by the type (command.ts).
-  it('lists every code the messages code throws by name', () => {
-    const here = fileURLToPath(new URL('.', import.meta.url))
-    const files = readdirSync(here).filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && !f.includes('Fixtures'))
-      .map((f) => join(here, f)).concat(join(here, '../services/messagesProcess.ts'))
-    const thrown = new Set<string>()
-    for (const file of files) {
-      for (const m of readFileSync(file, 'utf8').matchAll(/\b(?:(?:MessageError|RefusedError|NotSentError|failed|refusal|leave)\(|code: )'([A-Z][A-Z_]+)'/g)) thrown.add(m[1]!)
+  // A new refusal reaches the agent by its code. A MessageError's code is its kind's (codeOfKind) unless a caller passes
+  // another program's, which is that program's word and FAILED unless listed: so the table holds every code this
+  // computer's own lines stand for. A typed union's codes are held by the type (command.ts).
+  it('every code a messages line stands for reaches --json by name (#5378)', async () => {
+    const kinds = Object.keys(MESSAGE_LINES) as MessageLineKind[]
+    expect(kinds.filter((kind) => !PANE_COMMAND_CODES.has(codeOfKind(kind)))).toEqual([])
+    // As an agent reads it: the code, never the kind of a variant line, and the line itself.
+    const out: string[] = []
+    const io = { out: (l: string) => out.push(l), err: () => {}, pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }) }
+    for (const kind of kinds) {
+      const refusal = new MessageError(kind)
+      expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: async () => { throw refusal } }), kind).toBe(1)
+      expect(JSON.parse(out.at(-1)!), kind).toEqual({ error: codeOfKind(kind), detail: refusal.message })
     }
-    expect(thrown.size).toBeGreaterThan(50)
-    expect([...thrown].filter((code) => !PANE_COMMAND_CODES.has(code))).toEqual([])
+  })
+
+  it('harness send hears its own computer\'s refusal in its own line, its parts made again (#5378)', async () => {
+    const out: string[] = [], err: string[] = [], targets: RpcTarget[] = []
+    const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l), pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }) }
+    // As rpc.ts reads this computer's daemon's answer: its kind and parts only when the target is its own.
+    const answering = (payload: Record<string, unknown>): Rpc => async (target) => { targets.push(target); throw refusalOf(payload, target.own === true) }
+    expect(await sendCommand(['api'], { ...io, rpc: answering({ error: 'USAGE', kind: 'send_no_text', fill: {} }) })).toBe(1)
+    expect(err.at(-1)).toBe('Write the message: harness send <name> "text"')
+    expect(targets.at(-1)).toMatchObject({ own: true })
+    expect(await sendCommand(['ev‮il', 'x', '--json'], { ...io, rpc: answering({ error: 'UNKNOWN_RECIPIENT', kind: 'unknown_recipient', fill: { name: 'ev‮il' } }) })).toBe(1)
+    expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'UNKNOWN_RECIPIENT', detail: 'No harness named "evil" in your account. harness send lists them.' })
+  })
+
+  // Harness's own failures on this computer come with no kind (the service's catch-all, the core's codes when the service
+  // is away) or from an older daemon: each is Harness's line, never "That computer refused it." (#5378).
+  it('harness send says this computer\'s Harness unavailable, restarting or refusing in its own words (#5378)', async () => {
+    const out: string[] = [], err: string[] = []
+    const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l), pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }) }
+    const answering = (payload: Record<string, unknown>): Rpc => async (target) => { throw refusalOf(payload, target.own === true) }
+    for (const [error, line] of [
+      ['MESSAGES_UNAVAILABLE', 'Agent Messages are unavailable right now. Nothing was sent.'],
+      ['SERVICE_UNAVAILABLE', 'Agent Messages are restarting. Try again in a moment.'],
+      ['INTERNAL', 'Harness refused it. Try again in a moment.'],
+      ['UNSUPPORTED', 'Harness refused it. Try again in a moment.'],
+      ['USAGE', 'Harness refused it. Try again in a moment.'],
+    ]) {
+      expect(await sendCommand(['api', 'x'], { ...io, rpc: answering({ error, detail: 'OUTSIDE-WORDS-5378' }) }), error).toBe(1)
+      expect(err.at(-1), error).toBe(line)
+      // An agent reads the code itself: each is one --json passes on.
+      expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: answering({ error }) }), error).toBe(1)
+      expect(JSON.parse(out.at(-1)!), error).toEqual({ error, detail: line })
+    }
+  })
+
+  // A new CLI and this computer's older daemon, which sends a refusal's code with no kind or parts: through the real
+  // line, on this computer's local link as localWsServer.ts answers its own select (#5378).
+  it('harness send hears this computer\'s older daemon\'s refusal with no kind as Harness\'s, never as another computer\'s (#5378)', async () => {
+    const port = 47_000 + Math.floor(Math.random() * 1000)
+    const server = createServer()
+    const wss = new WebSocketServer({ server, path: '/api/local-ws' })
+    let code = ''
+    wss.on('connection', (ws) => ws.on('message', (raw) => {
+      const frame = JSON.parse(raw.toString())
+      if (frame.type === 'machine_select') {
+        ws.send(JSON.stringify({ type: 'connected', payload: { machineId: frame.payload.machineId, transport: 'local', localProtocolVersion: 1, e2ee: false } }))
+      } else ws.send(JSON.stringify({ type: 'agent_messages_result', payload: { requestId: frame.payload.requestId, error: code } }))
+    }))
+    await new Promise<void>((done) => server.listen(localSocketPath(dir, port)!, done))
+    try {
+      const out: string[] = [], err: string[] = []
+      const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l), pane: '%4', owner: () => ({ port, dataDir: dir }) }
+      // send_no_text's code, which an older daemon sends alone, and a code this CLI has never heard of.
+      for (code of ['USAGE', 'CODE_OF_A_LATER_BUILD']) {
+        expect(await sendCommand(['api', 'x'], io), code).toBe(1)
+        expect(err.at(-1), code).toBe('Harness refused it. Try again in a moment.')
+        expect(await sendCommand(['api', 'x', '--json'], io), code).toBe(1)
+        expect(JSON.parse(out.at(-1)!).detail, code).toBe('Harness refused it. Try again in a moment.')
+      }
+      expect([...out, ...err].join('\n')).not.toContain(MESSAGE_LINES.REFUSED)
+    } finally {
+      for (const client of wss.clients) client.terminate()
+      await new Promise((done) => wss.close(done))
+      await new Promise((done) => server.close(done))
+    }
   })
 
   // On Windows a Harness terminal is a pty host pane: it names itself HARNESS_PANE=<instance>:%N and has no TMUX_PANE.
@@ -442,8 +538,8 @@ describe('a file sent with the message', () => {
       [join(temp, 'second-name'), notInTemp(join(temp, 'second-name'))],
       [join(temp, 'build.zip'), notInTemp(join(temp, 'build.zip'))],
       [join(temp, 'folder'), { error: 'NOT_A_FILE', detail: `${join(temp, 'folder')} is not a file. Send one file; zip a folder first.` }],
-      [big, { error: 'FILE_TOO_LARGE', detail: `${big} is 20.0 MB; a file sent holds at most 20 MB.` }],
-      [join(temp, 'missing'), { error: 'FILE_UNREADABLE', detail: `Harness could not read ${join(temp, 'missing')} (ENOENT).` }],
+      [big, { error: 'FILE_TOO_LARGE', detail: `${big} is over 20 MB, the most a file sent holds.` }],
+      [join(temp, 'missing'), { error: 'FILE_UNREADABLE', detail: `Harness could not read ${join(temp, 'missing')}.` }],
     ]
     for (const [path, refused] of cases) {
       const run = await send(['api', 'the build', '--file', path, '--json'])
@@ -455,13 +551,28 @@ describe('a file sent with the message', () => {
     expect([plain.code, plain.err, plain.targets]).toEqual([1, [notInTemp(join(outside, 'secret')).detail], []])
   })
 
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('refuses a file it cannot open, with the OS\'s reason', async () => {
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('refuses a file it cannot open, by its path alone (#5378)', async () => {
     const locked = join(temp, 'locked.bin')
     writeFileSync(locked, 'x')
     chmodSync(locked, 0)
     const run = await send(['api', '--file', locked, '--json'])
-    expect(JSON.parse(run.out.at(-1)!)).toEqual({ error: 'FILE_UNREADABLE', detail: `Harness could not read ${locked} (EACCES).` })
+    expect(JSON.parse(run.out.at(-1)!)).toEqual({ error: 'FILE_UNREADABLE', detail: `Harness could not read ${locked}.` })
     expect(run.targets).toEqual([])
+  })
+
+  it('a path is shown without what could redraw the terminal, and cut at 1024 (#5378)', () => {
+    writeFileSync(join(outside, 'se\u202Ecret'), 'kept from the agent')
+    mkdirSync(join(temp, 'fol\u202Eder'))
+    expect(refusal(() => readSendFile(join(outside, 'se\u202Ecret'), [temp]))).toEqual({ code: 'FILE_NOT_IN_TMP',
+      message: `Copy the file to the temporary folder (${temp}) first; ${join(outside, 'secret')} is not in it.` })
+    expect(refusal(() => readMessageFile(join(outside, 'se\u202Ecret'), [temp]))).toEqual({ code: 'TEXT_FILE',
+      message: `Write the message to a file in the temporary folder (${temp}) first; ${join(outside, 'secret')} is not one.` })
+    expect(refusal(() => readSendFile(join(temp, 'fol\u202Eder'), [temp]))).toEqual({ code: 'NOT_A_FILE',
+      message: `${join(temp, 'folder')} is not a file. Send one file; zip a folder first.` })
+    const long = `/${'a'.repeat(1999)}`
+    const cut = refusal(() => readSendFile(long, [temp]))
+    expect(cut).toEqual({ code: 'FILE_UNREADABLE', message: `Harness could not read ${long.slice(0, 1023)}….` })
+    expect(cut?.message).not.toContain(long.slice(0, 1024))
   })
 
   it('streams the file in 64 KiB chunks on one line, then sends the message naming its transfer, never a path', async () => {
@@ -531,11 +642,11 @@ describe('a file sent with the message', () => {
   })
 
   // The read enters the file's folder and goes back (readInTempFolder). Node's own words for a failed chdir name both
-  // folders, so a folder gone says the OS's code alone. Windows keeps a process's own folder from being deleted.
-  it.skipIf(process.platform === 'win32')('goes back to its own folder after a read, and says only the OS\'s code when that folder is gone', () => {
+  // folders, so a folder gone says the path alone. Windows keeps a process's own folder from being deleted.
+  it.skipIf(process.platform === 'win32')('goes back to its own folder after a read, and names no other folder when that folder is gone', () => {
     const path = join(temp, 'build.zip'), own = join(dir, 'own'), before = process.cwd()
     writeFileSync(path, 'the build')
-    const unreadable = { code: 'FILE_UNREADABLE', message: `Harness could not read ${path} (ENOENT).` }
+    const unreadable = { code: 'FILE_UNREADABLE', message: `Harness could not read ${path}.` }
     try {
       mkdirSync(own)
       process.chdir(own)
@@ -568,9 +679,9 @@ describe('a file sent with the message', () => {
 
   it('stops at the daemon\'s refusal of the file, or an answer with no transfer, and sends no chunk and no message', async () => {
     writeFileSync(join(temp, 'build.zip'), randomBytes(100_000))
-    const budget = 'This harness sent 100 MB of files into this tab in 10 minutes. This file fits again at 14:05 (in 3 min).'
+    const budget = 'This harness sent 100 MB of files into this tab in 10 minutes. This file fits again in 3 min.'
     const refusing = (payload: Record<string, unknown>) => {
-      if (payload.action === 'file_begin') throw new RefusedError('FILE_BUDGET', budget)
+      if (payload.action === 'file_begin') throw new RefusedError('file_budget', { count: 100, wait: 3 })
       return service(payload)
     }
     const run = await send(['api', 'the build', '--file', join(temp, 'build.zip')], refusing)
@@ -597,8 +708,9 @@ describe('a file sent with the message', () => {
 describe('a file read on Windows', () => {
   const PATH = 'C:\\Users\\ken\\AppData\\Local\\Temp\\build.zip'
   const FOLDER = 'C:\\Users\\Đức\\AppData\\Local\\Temp'
-  const readerOld = (cause: string) => ({ code: 'FILE_READER_OLD',
-    message: `This computer's terminal host could not read the file for harness send (${cause}). Update Harness, then send again.` })
+  // The host's cause (not found, exit 2, a bad answer) is no part of the line: the person updates Harness either way.
+  const readerOld = { code: 'FILE_READER_OLD',
+    message: 'This computer\'s terminal host could not read the file for harness send. Update Harness, then send again.' }
   const sha = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
 
   /** What the CLI asked of the file system itself, which on Windows is nothing. */
@@ -650,15 +762,17 @@ describe('a file read on Windows', () => {
     expect(refusals(JSON.stringify({ refused: 'not_a_file', folder: FOLDER }))).toEqual([
       { code: 'NOT_A_FILE', message: `${PATH} is not a file. Send one file; zip a folder first.` }, notIn(` (${FOLDER})`)[1]])
     expect(refusals('{"refused":"missing","code":"ERROR_SHARING_VIOLATION"}')).toEqual([
-      { code: 'FILE_UNREADABLE', message: `Harness could not read ${PATH} (ERROR_SHARING_VIOLATION).` },
+      { code: 'FILE_UNREADABLE', message: `Harness could not read ${PATH}.` },
       { code: 'TEXT_FILE', message: `There is no file at ${PATH}.` }])
     // The host could not name the account's folder: the copy names none.
     expect(refusals('{"refused":"outside"}')).toEqual(notIn(''))
+    // A folder the host names is shown cleaned, as any path (#5378).
+    expect(refusals(JSON.stringify({ refused: 'outside', folder: `C:\\Users\\Đ\u202Ec\\Temp` }))).toEqual(notIn(' (C:\\Users\\Đc\\Temp)'))
     expect(asked).toEqual([])
   })
 
   it('on Windows a missing terminal host, or none, refuses FILE_READER_OLD, and nothing is sent', async () => {
-    const notFound = readerOld('not found')
+    const notFound = readerOld
     for (const binary of [null, join(dir, 'no-such-host')]) {
       expect(refusal(() => readSendFile(PATH, undefined, throwingFs, winOs(binary))), String(binary)).toEqual(notFound)
       expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, winOs(binary))), String(binary)).toEqual(notFound)
@@ -674,14 +788,14 @@ describe('a file read on Windows', () => {
     expect(asked).toEqual([])
   })
 
-  it.skipIf(process.platform === 'win32')('on Windows an older terminal host, which knows no read-file, or one whose answer does not parse, refuses FILE_READER_OLD with its cause', () => {
+  it.skipIf(process.platform === 'win32')('on Windows an older terminal host, which knows no read-file, or one whose answer does not parse, refuses FILE_READER_OLD', () => {
     // An older host answers a command it does not know with its usage on stderr and exit 2.
     const older = winOs(standIn('', 2).binary)
-    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, older))).toEqual(readerOld('exit 2'))
-    expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, older))).toEqual(readerOld('exit 2'))
+    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, older))).toEqual(readerOld)
+    expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, older))).toEqual(readerOld)
     const garbled = winOs(standIn('the build', 0).binary)
-    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, garbled))).toEqual(readerOld('bad answer'))
-    expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, garbled))).toEqual(readerOld('bad answer'))
+    expect(refusal(() => readSendFile(PATH, undefined, throwingFs, garbled))).toEqual(readerOld)
+    expect(refusal(() => readMessageFile(PATH, undefined, throwingFs, garbled))).toEqual(readerOld)
     expect(asked).toEqual([])
   })
 
@@ -693,7 +807,7 @@ describe('a file read on Windows', () => {
     // The host reads one byte past the limit and names the size the file had when it was opened.
     const over = standIn(Buffer.concat([Buffer.from('{"size":26214400}\n'), Buffer.alloc(bytes.length + 1)]))
     expect(refusal(() => readSendFile(PATH, undefined, throwingFs, winOs(over.binary))))
-      .toEqual({ code: 'FILE_TOO_LARGE', message: `${PATH} is 25.0 MB; a file sent holds at most 20 MB.` })
+      .toEqual({ code: 'FILE_TOO_LARGE', message: `${PATH} is over 20 MB, the most a file sent holds.` })
     expect(asked).toEqual([])
   })
 })

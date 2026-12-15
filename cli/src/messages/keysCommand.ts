@@ -5,16 +5,14 @@
  * who is sending, and the daemon that made it judges the command.
  */
 import { paneCommand, type PaneCommandDeps } from './command.js'
-import { KEYS_LIMITS, KEYS_LIST, KEYS_TIMES } from './keys.js'
+import { KEYS_LIMITS, KEYS_TIMES } from './keys.js'
+import { MESSAGE_LINES } from './messageLines.js'
 import { MessageError } from './model.js'
+import { lineOf } from '../lib/knownLine.js'
 
-export const KEYS_USAGE = `harness keys — press keys in another harness of your account
+const KEYS_FILL = { count: KEYS_LIMITS.perCommand }
 
-  harness keys <name> <key> [<key>...]   press them in order
-
-Keys: ${KEYS_LIST}, in any case; at most ${KEYS_LIMITS.perCommand}, one digit.
-From any harness of your account into another, on your own computers. Words go with harness send.
-Use --json for structured output.`
+export const KEYS_USAGE = lineOf(MESSAGE_LINES, 'keys_usage', KEYS_FILL)
 
 export interface KeysArgs { name: string; keys: string[]; json: boolean }
 
@@ -26,11 +24,11 @@ export function parseKeysArgs(argv: readonly string[]): KeysArgs {
   const words: string[] = []
   for (const value of argv) {
     if (value === '--json') json = true
-    else if (value.startsWith('-')) throw new MessageError('USAGE', KEYS_USAGE)
+    else if (value.startsWith('-')) throw new MessageError('keys_usage', KEYS_FILL)
     else words.push(value)
   }
   const [name, ...keys] = words
-  if (!name || !keys.length) throw new MessageError('USAGE', KEYS_USAGE)
+  if (!name || !keys.length) throw new MessageError('keys_usage', KEYS_FILL)
   return { name, keys, json }
 }
 

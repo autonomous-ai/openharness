@@ -3,7 +3,6 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { ghPath } from './gitOnPath.js'
 import { MessageError } from '../messages/model.js'
-import { cleanText } from './cleanText.js'
 export type CiState = 'passing' | 'failing' | 'pending' | 'none'
 export type Run = (args: string[]) => Promise<{ stdout: string }>
 
@@ -17,22 +16,25 @@ const exec = promisify(execFile)
 export const ghRun: Run = async (args) => {
   // Refused under a test runner, whatever the caller: a real `gh` would read the developer's own GitHub login and search
   // public GitHub with it. Tests inject a `Run`; production never has VITEST set.
-  if (process.env.VITEST) throw Object.assign(new Error('The real gh is not run in tests.'), { stderr: 'The real gh is not run in tests.' })
+  if (process.env.VITEST) throw new Error('The real gh is not run in tests.')
   return { stdout: (await exec(await ghPath(), args, { timeout: 8000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024,
   env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' } })).stdout }
 }
 
-/** What a failed run means to the person, as a `MessageError`; the stderr shown is `gh`'s own, cleaned and cut. */
+/** What a failed run means to the person, as a `MessageError` with its line from the messages table. gh's stderr only
+ *  tells the cases apart: its words are another program's, which never reach a line, so an unknown failure names only
+ *  gh's exit code, which the person can see again by running the command (#5378). */
 export function ghError(error: unknown): MessageError {
   const e = (error ?? {}) as { code?: unknown; killed?: unknown; signal?: unknown; stderr?: unknown }
   const stderr = typeof e.stderr === 'string' ? e.stderr : ''
-  if (e.code === 'ENOENT') return new MessageError('GH_MISSING', 'The GitHub CLI (gh) is not installed on this computer.')
-  if (/gh auth login|not logged in|authentication/i.test(stderr)) return new MessageError('GH_SIGNED_OUT', 'gh is not signed in on this computer: run `gh auth login`.')
-  if (/rate limit|secondary rate|HTTP 403|HTTP 429/i.test(stderr)) return new MessageError('RATE_LIMITED', 'GitHub is limiting this computer\'s requests. Try again in a minute.')
+  if (e.code === 'ENOENT') return new MessageError('GH_MISSING')
+  if (/gh auth login|not logged in|authentication/i.test(stderr)) return new MessageError('GH_SIGNED_OUT')
+  if (/rate limit|secondary rate|HTTP 403|HTTP 429/i.test(stderr)) return new MessageError('gh_rate_limited')
   // A search too large for the buffer kills the child too, but it is not a slow GitHub: asking again would fail the same way.
-  if (e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return new MessageError('GH_FAILED', 'GitHub returned too many or too large results.')
-  if (e.killed === true || e.signal === 'SIGKILL') return new MessageError('TIMEOUT', 'GitHub did not answer in time.')
-  return new MessageError('GH_FAILED', cleanText(stderr, 200) || 'gh failed.')
+  if (e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return new MessageError('gh_too_much')
+  if (e.killed === true || e.signal === 'SIGKILL') return new MessageError('gh_timeout')
+  // execFile gives a number only for the exit code; a spawn error's code is a word and a signal's end is null.
+  return typeof e.code === 'number' && Number.isInteger(e.code) ? new MessageError('gh_failed_exit', { count: e.code }) : new MessageError('GH_FAILED')
 }
 
 const failedCheck = (word: string): boolean => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'STARTUP_FAILURE', 'ACTION_REQUIRED'].includes(word)

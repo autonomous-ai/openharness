@@ -18,36 +18,24 @@ import { isAbsolute, join, posix, win32 } from 'node:path'
 import { env } from '../config/env.js'
 import { readAuthSession } from '../lib/authSession.js'
 import { HARNESS_OWNER_OPTION } from '../lib/harnessSessionLabel.js'
-import { hostReadFile, type HostRead, type ReaderOldCause } from '../lib/windows/hostReadFile.js'
+import { hostReadFile, type HostRead } from '../lib/windows/hostReadFile.js'
 import { installedPtyHost } from '../lib/windows/installedHost.js'
 import { cleanFileName } from './fileName.js'
-import { CHUNK_BYTES, chunkCount, fileSizeText, LIMITS, MessageError } from './model.js'
-import { knownCode } from '../lib/knownLine.js'
+import { CHUNK_BYTES, chunkCount, LIMITS, MessageError } from './model.js'
+import { MESSAGE_LINES } from './messageLines.js'
+import { knownCode, lineOf, SHOWN_LONG_MAX, shownPart } from '../lib/knownLine.js'
 import type { KeysCode } from './keys.js'
 import type { ReplyRefusal } from './replyLocal.js'
 import type { TellRefusal } from './tell.js'
 import { SHARED_TAB_LINES } from './sharedTabLines.js'
 import { messagesRpc, openMessagesLine, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { PTY_HOST_PANE } from '../lib/ptyHost/instance.js'
-import { refusedFlag } from '../config/localPath.js'
+import { refusedPath } from '../config/localPath.js'
 
-export const SEND_USAGE = `harness send — message the harnesses of your account
+const MiB = 1024 * 1024
+const SEND_FILL = { count: LIMITS.fileBytes / MiB }
 
-  harness send                          every harness of your account, by tab, and how to work together;
-                                        in a tab shared with other accounts, their accounts, machines,
-                                        projects and branches, and how tasks go through GitHub
-  harness send <name>[,<name>] "text"   message one or more harnesses, by name (api-1a2b)
-  harness send <name> --text-file PATH  a longer message, from a file in the temporary folder
-  harness send <name> "text" --file PATH  a file (up to 20 MB) with the message, from the temporary folder
-  harness send <name> --fyi "text"      news no one must act on now: it arrives at their next tool call
-                                        and never starts a turn of theirs
-
-Run it in your own harness pane. It reaches every harness of your account that is in a tab, on any of
-your computers, while Agent Messages are on (off by default: the person turns them on in Settings ▸ Experimental).
-A name is the harness's name and the start of its id; the bare name works when only one harness has it.
-In a tab shared with other people's accounts it reaches their harnesses too, in that tab only, each under
-its account's prefix (harness send bob/api-9f3c "text").
-Use --json for structured output.`
+export const SEND_USAGE = lineOf(MESSAGE_LINES, 'send_usage', SEND_FILL)
 
 export interface SendArgs { names: string[]; text: string; json: boolean; fyi?: boolean; file?: string }
 
@@ -79,11 +67,11 @@ let accountFolders: string[] | undefined
 /** Asked once a process, and only when a file flag is used. */
 const tempFolders = (): string[] => (accountFolders ??= accountTempFolders())
 
-/** An OS error's code (`ENOENT`, `EACCES`), never its words: those name the real path, which the agent did not type. */
+/** An OS error's code (`ELOOP`), never its words: those name the real path, which the agent did not type. */
 const osCode = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? 'unknown error'
 
-/** Why a file was not read for an agent: the OS's code, or not one regular file of one name in the temporary folder. */
-type Refused = { refused: 'missing'; code: string } | { refused: 'outside' | 'not_a_file' | 'linked' }
+/** Why a file was not read for an agent: the OS could not, or not one regular file of one name in the temporary folder. */
+type Refused = { refused: 'missing' } | { refused: 'outside' | 'not_a_file' | 'linked' }
 
 /** What the folder check asks of the OS, off Windows: a path's real path. */
 export interface RealpathOs { realpath(path: string): string }
@@ -145,21 +133,21 @@ type Read = { bytes: Buffer; size: number }
  * be followed by every later lookup, to one outside file, and O_NOFOLLOW guards only the last name (the final review read
  * a secret through such a swap, 1 time in 53,331). So the CLI, a short-lived process, enters the file's folder, checks
  * that the folder it is in is still inside, opens the file by its one name there and goes back ([readHere]). An OS
- * failure is refused as `missing`, with its code alone: Node's words for a failed `chdir` name both folders.
+ * failure is refused as `missing`, never in Node's words: those for a failed `chdir` name both folders.
  * Windows, where Node cannot do this, reads through the terminal host instead (lib/windows/hostReadFile.ts).
  */
 function readInTempFolder(path: string, folders: readonly string[], fs: SendFileFs, os: RealpathOs): Read | Refused {
   let real: string | null
-  try { real = realInFolders(path, folders, os) } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  try { real = realInFolders(path, folders, os) } catch { return { refused: 'missing' } }
   if (real === null) return { refused: 'outside' }
   let back: string
   try {
     back = process.cwd()
     process.chdir(posix.dirname(real))
-  } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  } catch { return { refused: 'missing' } }
   let read: Read | Refused
   try { read = readHere(posix.basename(real), folders, fs, os) } finally {
-    try { process.chdir(back) } catch (error) { read = { refused: 'missing', code: osCode(error) } }
+    try { process.chdir(back) } catch { read = { refused: 'missing' } }
   }
   return read
 }
@@ -175,13 +163,13 @@ function readHere(name: string, folders: readonly string[], fs: SendFileFs, os: 
   try {
     if (!inFolders(posix.join(os.realpath('.'), name), folders, os)) return { refused: 'outside' }
     named = lstatSync(name, { bigint: true })
-  } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  } catch { return { refused: 'missing' } }
   if (!named.isFile()) return { refused: 'not_a_file' }
   if (named.nlink !== 1n) return { refused: 'linked' }
   let fd: number
   try { fd = fs.openSync(name, READ_FLAGS) } catch (error) {
     // ELOOP: a link put in its place since the check, which O_NOFOLLOW refused to follow.
-    return osCode(error) === 'ELOOP' ? { refused: 'outside' } : { refused: 'missing', code: osCode(error) }
+    return { refused: osCode(error) === 'ELOOP' ? 'outside' : 'missing' }
   }
   try {
     const opened = fs.fstatSync(fd, { bigint: true })
@@ -195,8 +183,8 @@ function readHere(name: string, folders: readonly string[], fs: SendFileFs, os: 
       length += read
     }
     return { bytes: bytes.subarray(0, length), size: Number(opened.size) }
-  } catch (error) {
-    return { refused: 'missing', code: osCode(error) }
+  } catch {
+    return { refused: 'missing' }
   } finally {
     fs.closeSync(fd)
   }
@@ -213,21 +201,23 @@ function readForAgent(path: string, folders: readonly string[] | undefined, fs: 
   return 'refused' in read && read.refused !== 'missing' ? { refused: read.refused, folder: allowed.join(' or ') } : read
 }
 
-/** Where a refusal says to copy the file: the folder, or none when the terminal host could not name the account's. */
-const folderText = (folder: string | null): string => (folder ? ` (${folder})` : '')
+/** A path or folder as a refusal shows it: the agent typed it, or the terminal host named it (#5378). */
+const shownPath = (path: string) => shownPart(path, SHOWN_LONG_MAX)
 
-/** A terminal host that could not do the read, and why: nothing is read another way. */
-const readerOld = (cause: ReaderOldCause): MessageError => new MessageError('FILE_READER_OLD',
-  `This computer's terminal host could not read the file for harness send (${cause}). Update Harness, then send again.`)
+/** A terminal host that could not do the read: nothing is read another way, and the person updates Harness whatever
+ *  the cause. */
+const readerOld = (): MessageError => new MessageError('FILE_READER_OLD')
 
 /** A message file, read only from the temporary folder ([readForAgent]). */
 export function readMessageFile(path: string, folders?: readonly string[], fs: SendFileFs = NODE_FS,
   os: TempFolderOs = NODE_OS): string {
   const read = readForAgent(path, folders, fs, os)
   if ('refused' in read) {
-    if (read.refused === 'reader_old') throw readerOld(read.cause)
-    throw new MessageError('TEXT_FILE', read.refused === 'missing' ? `There is no file at ${path}.`
-      : `Write the message to a file in the temporary folder${folderText(read.folder)} first; ${path} is not one.`)
+    if (read.refused === 'reader_old') throw readerOld()
+    // No folder when the terminal host could not name the account's.
+    throw read.refused === 'missing' ? new MessageError('text_file_missing', { path: shownPath(path) })
+      : read.folder ? new MessageError('text_file_outside', { folder: shownPath(read.folder), path: shownPath(path) })
+        : new MessageError('text_file_outside_unnamed', { path: shownPath(path) })
   }
   // Only the bound is read: a file past it holds more than a message's LIMITS.text characters, which the daemon refuses
   // (TOO_LONG) as it did the whole file.
@@ -245,13 +235,14 @@ export function readSendFile(path: string, folders?: readonly string[], fs: Send
   os: TempFolderOs = NODE_OS): SendFile {
   const read = readForAgent(path, folders, fs, os)
   if ('refused' in read) {
-    if (read.refused === 'reader_old') throw readerOld(read.cause)
-    if (read.refused === 'missing') throw new MessageError('FILE_UNREADABLE', `Harness could not read ${path} (${read.code}).`)
-    throw read.refused === 'not_a_file' ? new MessageError('NOT_A_FILE', `${path} is not a file. Send one file; zip a folder first.`)
-      : new MessageError('FILE_NOT_IN_TMP', `Copy the file to the temporary folder${folderText(read.folder)} first; ${path} is not in it.`)
+    if (read.refused === 'reader_old') throw readerOld()
+    if (read.refused === 'missing') throw new MessageError('file_unreadable', { path: shownPath(path) })
+    throw read.refused === 'not_a_file' ? new MessageError('not_a_file', { path: shownPath(path) })
+      : read.folder ? new MessageError('file_not_in_tmp', { folder: shownPath(read.folder), path: shownPath(path) })
+        : new MessageError('file_not_in_tmp_unnamed', { path: shownPath(path) })
   }
   if (read.bytes.length > LIMITS.fileBytes) {
-    throw new MessageError('FILE_TOO_LARGE', `${path} is ${fileSizeText(Math.max(read.size, read.bytes.length))}; a file sent holds at most 20 MB.`)
+    throw new MessageError('file_too_large_path', { path: shownPath(path), ...SEND_FILL })
   }
   return { name: cleanFileName(path), bytes: read.bytes, sha256: createHash('sha256').update(read.bytes).digest('hex') }
 }
@@ -264,20 +255,21 @@ export function parseSendArgs(argv: readonly string[], read: (path: string) => s
     if (value === '--json') json = true
     else if (value === '--fyi') fyi = true
     else if (value === '--text-file' || value === '--file') {
-      if (argv[i + 1] === undefined) throw new MessageError('USAGE', SEND_USAGE)
+      if (argv[i + 1] === undefined) throw new MessageError('send_usage', SEND_FILL)
       if (value === '--file') file = argv[++i]
       else textFile = argv[++i]
-    } else if (value === '--help' || value === '-h') throw new MessageError('USAGE', SEND_USAGE)
+    } else if (value === '--help' || value === '-h') throw new MessageError('send_usage', SEND_FILL)
     // After the recipients, a word that starts with dashes is the message's own (a Markdown `---`, `--force`).
-    else if (value.startsWith('-') && !words.length) throw new MessageError('USAGE', SEND_USAGE)
+    else if (value.startsWith('-') && !words.length) throw new MessageError('send_usage', SEND_FILL)
     else words.push(value)
   }
-  const offComputer = refusedFlag('--file', file) ?? refusedFlag('--text-file', textFile)
-  if (offComputer) throw new MessageError('USAGE', offComputer)
+  const offComputer = file !== null && refusedPath(file) ? 'file_flag_off_computer'
+    : textFile !== null && refusedPath(textFile) ? 'text_file_flag_off_computer' : null
+  if (offComputer) throw new MessageError(offComputer)
   const [to, ...rest] = words
   const names = to ? to.split(',').map((n) => n.trim()).filter(Boolean) : []
   const text = textFile !== null ? read(textFile) : rest.join(' ')
-  if (!names.length && (text || textFile !== null || file !== null || fyi)) throw new MessageError('USAGE', SEND_USAGE)
+  if (!names.length && (text || textFile !== null || file !== null || fyi)) throw new MessageError('send_usage', SEND_FILL)
   return { names, text, json, ...(fyi ? { fyi } : {}), ...(file !== null ? { file } : {}) }
 }
 
@@ -362,8 +354,8 @@ const TELL_CODES: Record<TellRefusal['code'], true> = { TELL_OFF: true, NOT_YOUR
 const REPLY_CODES: Record<ReplyRefusal['code'], true> = { REPLY_OFF: true, NOT_RUNNING: true, NOT_IDLE: true }
 
 /**
- * The codes `--json` passes on to the agent as its `error`: the ones the messages code and its process name (a spec
- * holds each code named by a helper or a `code:` field to this list), the typed unions' and the shared tabs' lines'
+ * The codes `--json` passes on to the agent as its `error`: the ones the messages lines stand for (a spec holds every
+ * kind's code in MESSAGE_LINES to this list), the typed unions' and the shared tabs' lines'
  * (held by their type), the core's when the service is away, and the relay's select refusals. A refusal can carry a
  * code-shaped word a backend sent (a shared tab's keeps any code that has a code's shape), which is still its words:
  * any code not listed is FAILED (#5366).
@@ -384,7 +376,7 @@ export const PANE_COMMAND_CODES: ReadonlySet<string> = new Set([
   'RECEIVED_UNWRITABLE', 'REFUSED', 'RELAY_TAKEN', 'REMOTE_ONLY', 'REPLY_OFF', 'REQUEST_TOO_LARGE', 'ROSTER_INVALID',
   'ROSTER_TOO_LARGE', 'SELF_INVITE', 'SHARED_ELSEWHERE', 'SHARED_TABS_UNSUPPORTED', 'SHARES_UNAVAILABLE',
   'SHARE_ID_MISMATCH', 'STALE_ROSTER', 'TAB_FULL', 'TASKS_UNAVAILABLE', 'TEAMMATE_OFF', 'TELL_OFF', 'TEXT_FILE',
-  'THEIR_TAB', 'TOO_LARGE', 'TOO_LONG', 'TOO_MANY_KEYS', 'TOO_MANY_RECIPIENTS', 'TOO_OLD', 'UNCONFIRMED', 'UNKNOWN_ACTION',
+  'THEIR_TAB', 'TIMEOUT', 'TOO_LARGE', 'TOO_LONG', 'TOO_MANY_KEYS', 'TOO_MANY_RECIPIENTS', 'TOO_OLD', 'UNCONFIRMED', 'UNKNOWN_ACTION',
   'UNKNOWN_HARNESS', 'UNKNOWN_RECIPIENT', 'UNSUPPORTED', 'USAGE',
   // The core's, when the service did not answer (core/serviceLinks.ts).
   'SERVICE_UNAVAILABLE',
@@ -436,7 +428,8 @@ export async function paneCommand<A extends { json: boolean }>(argv: readonly st
   const owner = (deps.owner ?? paneOwner)(pane)
   let machineId = readAuthSession()?.machineId ?? env.ADAPTER_COMPUTER_ID ?? ''
   if (!machineId) try { machineId = readFileSync(env.ADAPTER_COMPUTER_ID_FILE, 'utf8').trim() } catch { /* asked below */ }
-  const target: RpcTarget = { port: owner?.port ?? env.PORT, dataDir: owner?.dataDir ?? env.ADAPTER_DATA_DIR, machineId }
+  // The pane's own daemon, on this computer: its refusal is told in its own line (rpc.ts `refusalOf`).
+  const target: RpcTarget = { port: owner?.port ?? env.PORT, dataDir: owner?.dataDir ?? env.ADAPTER_DATA_DIR, machineId, own: true }
   try {
     const reply = await (command.exchange?.(args, pane, target)
       ?? (deps.rpc ?? messagesRpc)(target, command.payload(args, pane), command.timeoutMs))
@@ -467,7 +460,7 @@ async function sendWithFile(args: SendArgs, path: string, pane: string, target: 
     const { transfer } = await line.request({ action: 'file_begin', pane, to: args.names, name: file.name, size: file.bytes.length,
       sha256: file.sha256 }, SEND_TIMEOUT_MS)
     // A `send` naming no transfer would deliver the text without its file.
-    if (typeof transfer !== 'string') throw new MessageError('INVALID_RESPONSE', 'The daemon answered something that is not a message reply.')
+    if (typeof transfer !== 'string') throw new MessageError('INVALID_RESPONSE')
     for (let index = 0; index < chunkCount(file.bytes.length); index++) {
       const data = file.bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES).toString('base64')
       await line.request({ action: 'file_chunk', pane, transfer, index, data }, SEND_TIMEOUT_MS)

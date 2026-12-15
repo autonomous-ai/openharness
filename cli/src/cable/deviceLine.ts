@@ -26,7 +26,7 @@ export class DeviceLine extends KnownLine<DeviceLineKind> {
   constructor(kind: 'stt_http', status: number)
   constructor(kind: Exclude<DeviceLineKind, 'stt_http'>)
   constructor(kind: DeviceLineKind, status?: number) {
-    super(DEVICE_LINES, kind, status)
+    super(DEVICE_LINES, kind, { status })
     this.name = 'DeviceLine'
   }
 }
