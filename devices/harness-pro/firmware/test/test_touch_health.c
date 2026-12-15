@@ -10,13 +10,16 @@
 static char s_lines[LINES_MAX][160];
 static int s_line_count;
 
+// Each line as the device prints it, its tag first ("W: " marks a warning).
 void host_esp_logi(const char *tag, const char *fmt, ...)
 {
-    (void)tag;
     assert(s_line_count < LINES_MAX);
+    char *line = s_lines[s_line_count++];
+    const bool warn = strncmp(fmt, "W: ", 3) == 0;
+    const int n = snprintf(line, sizeof s_lines[0], "%s%s: ", warn ? "W: " : "", tag);
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(s_lines[s_line_count++], sizeof s_lines[0], fmt, ap);
+    vsnprintf(line + n, sizeof s_lines[0] - (size_t)n, fmt + (warn ? 3 : 0), ap);
     va_end(ap);
 }
 

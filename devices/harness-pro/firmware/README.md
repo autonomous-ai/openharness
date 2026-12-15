@@ -54,3 +54,10 @@ pro: frames screen=<name> n=<n> s=<s.t> fps=<f.t> raster_avg_us=<us> raster_max_
 - `gap_max_ms` is the longest time between two frames of the window: the jank on an animated screen, idle time on a still
   one.
 - `touch_*`: touch to glass, from a touch that changed the scene to the end of the first frame drawn after it.
+- `touch: i2c stuck · <error> · 8 failed reads`: eight touch reads in a row failed, each bounded at 5 ms; logged once.
+  The controller is closed and reopened every 100 ms, after a bus clear and the INT strap; `touch: i2c back · <n> failed
+  reads over <ms> ms` when a read works again (`main/display/touch_health.c`).
+- `touch: task silent · <ms> ms`: the touch task has not turned for over 2 s; logged once, and `touch: task back ·
+  silent <ms> ms` when it turns again.
+- The `alive` line's `touch_reads`, `touch_read_timeouts` and `touch_read_max_ms`: touch reads since boot, the failed
+  ones, and the longest.

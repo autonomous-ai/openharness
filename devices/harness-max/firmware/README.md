@@ -247,7 +247,9 @@ max: backlight <level>
 ## Log lines
 
 ```
-max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n> ppa=<0|1> ppa_cpu=<n>
+max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> touch_reads=<n> touch_read_timeouts=<n> touch_read_max_ms=<ms> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n> ppa=<0|1> ppa_cpu=<n>
+touch: i2c stuck · <error> · 8 failed reads
+touch: i2c back · <n> failed reads over <ms> ms
 display: PPA turn <w>x<h> at <x>,<y> landed after <ms> ms: the CPU turns from now on
 display: PPA turn <w>x<h> at <x>,<y> not landed in <ms> ms: the CPU turns from now on
 max: open sent

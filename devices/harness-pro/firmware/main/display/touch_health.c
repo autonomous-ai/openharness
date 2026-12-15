@@ -21,7 +21,7 @@ void touch_health_read(esp_err_t err, uint32_t took_ms, uint32_t now_ms)
     if (took_ms > atomic_load(&s_read_max_ms)) atomic_store(&s_read_max_ms, took_ms);
     if (err == ESP_OK) {
         if (atomic_load(&s_stuck)) {
-            ESP_LOGI(TAG, "touch: i2c back · %lu failed reads over %lu ms", (unsigned long)s_streak,
+            ESP_LOGI(TAG, "i2c back · %lu failed reads over %lu ms", (unsigned long)s_streak,
                      (unsigned long)(now_ms - s_first_fail_ms));
             atomic_store(&s_stuck, false);
         }
@@ -31,7 +31,7 @@ void touch_health_read(esp_err_t err, uint32_t took_ms, uint32_t now_ms)
     if (err == ESP_ERR_TIMEOUT) atomic_fetch_add(&s_timeouts, 1);
     if (s_streak++ == 0) s_first_fail_ms = now_ms;
     if (s_streak == TOUCH_STUCK_AFTER) {
-        ESP_LOGW(TAG, "touch: i2c stuck · %s · %lu failed reads", esp_err_to_name(err), (unsigned long)s_streak);
+        ESP_LOGW(TAG, "i2c stuck · %s · %lu failed reads", esp_err_to_name(err), (unsigned long)s_streak);
         atomic_store(&s_stuck, true);
     }
 }
@@ -47,12 +47,12 @@ void touch_health_watch(uint32_t now_ms)
     if (!pass) return;
     if (s_silent_since_ms) {
         if (pass == s_silent_since_ms) return;
-        ESP_LOGI(TAG, "touch: task back · silent %lu ms", (unsigned long)(pass - s_silent_since_ms));
+        ESP_LOGI(TAG, "task back · silent %lu ms", (unsigned long)(pass - s_silent_since_ms));
         s_silent_since_ms = 0;
         return;
     }
     if (now_ms - pass <= TOUCH_SILENT_MS) return;
-    ESP_LOGW(TAG, "touch: task silent · %lu ms", (unsigned long)(now_ms - pass));
+    ESP_LOGW(TAG, "task silent · %lu ms", (unsigned long)(now_ms - pass));
     s_silent_since_ms = pass;
 }
 
