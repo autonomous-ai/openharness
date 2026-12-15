@@ -410,7 +410,7 @@ public GCS release bucket. Release commands stay in this repository:
 
 ```bash
 make upload-desktop           # macOS
-make upload-node-runtime ARGS="24.22.3"
+make upload-node-runtime ARGS="24.22.3"   # needs gpgv (GnuPG)
 ```
 
 See [RELEASE.md](RELEASE.md) for signing, notarization, versioning, managed

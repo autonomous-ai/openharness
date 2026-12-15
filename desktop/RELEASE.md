@@ -63,7 +63,8 @@ behave identically.
 for a terminal install alike. This repo still owns the *publishing*, so the command below is unchanged
 and still has to be run before a release needs a newer Node. Publish macOS and Linux
 archives for both ARM64 and x64 (including machines where `uname -m` reports `amd64`) before
-releasing a desktop build that requires a new Node version:
+releasing a desktop build that requires a new Node version. It runs on your machine and needs `gpgv`
+(GnuPG, e.g. `brew install gnupg`) to check Node's signed `SHASUMS256.txt`:
 
 ```bash
 DRY_RUN=1 make upload-node-runtime ARGS="24.22.3"   # prints the object paths, uploads nothing
@@ -73,8 +74,9 @@ make upload-node-runtime ARGS="24.22.3"             # staging: harness/staging/r
 Publish to staging first, run the E2E against it, and only then publish production with an explicit
 `METADATA_PATH=harness/runtime/metadata.json make upload-node-runtime ARGS="24.22.3"`.
 
-The publisher downloads the official Node archives and `SHASUMS256.txt`, verifies each archive before
-uploading, then atomically merges the manifest (staging unless `METADATA_PATH` says otherwise). The app verifies the manifest's
+The publisher downloads the official Node archives and `SHASUMS256.txt`, checks the list's signature
+against the pinned Node release keyring (`cli/scripts/lib/verify-node-shasums.sh`, shared with the Windows publisher),
+verifies each archive against it before uploading, then atomically merges the manifest (staging unless `METADATA_PATH` says otherwise). The app verifies the manifest's
 size and SHA-256 again before extracting an archive. Fresh installs get the manifest's Node; an existing
 install below the CLI's minimum major (Node 24) moves to it on its next CLI update, on that update's
 probation. Never replace an existing versioned archive in place.
