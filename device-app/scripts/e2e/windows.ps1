@@ -40,6 +40,9 @@ $UPDATE_WAIT = 420
 $HOLD_CAP = 240
 # The hook's line when harness-device.exe is still held at the end of its wait (installer-hooks.nsh).
 $HELD_LINE = 'update: install failed: harness-device.exe held (code update-held)'
+# The hook's line for each wait on harness-device.exe, and the bound of that wait (HARNESS_RELEASE_WAIT_MS).
+$WAITED_LINE = '^update: waited (\d+) ms for harness-device\.exe$'
+$RELEASE_WAIT_MS = 30000
 $PORT = 8765
 # `harness start --if-down` runs in seconds 10 to 19 of a minute, after two downs of the watch.
 $START_WAIT = 150
@@ -802,13 +805,14 @@ function Clean-Up {
     $opened = @(Url-Processes $token | ForEach-Object { [int]$_.ProcessId })
     if ($opened.Count) { Stop-Tree $opened }
   }
+  # The holder denies PROCESS_TERMINATE so that Restart Manager cannot end it, so this clean-up cannot either: it ends
+  # itself, by HOLD_CAP at the latest, and until then the uninstaller cannot remove the file it holds. Waited for before
+  # the evidence is saved, so the hold's record keeps its last line.
+  if ($script:holder) { Wait-For { $script:holder.HasExited } $HOLD_CAP | Out-Null }
   if ($Out) {
     Keep-Fake
     Save-Out
   }
-  # The holder denies PROCESS_TERMINATE so that Restart Manager cannot end it, so this clean-up cannot either: it ends
-  # itself, by HOLD_CAP at the latest, and until then the uninstaller cannot remove the file it holds.
-  if ($script:holder) { Wait-For { $script:holder.HasExited } $HOLD_CAP | Out-Null }
   # The uninstaller copies itself away and returns at once: what it removes is waited for.
   if ($script:installed -and (Test-Path -LiteralPath (Join-Path $installDir 'uninstall.exe'))) {
     Start-Process -FilePath (Join-Path $installDir 'uninstall.exe') -ArgumentList '/S' | Out-Null
@@ -983,7 +987,7 @@ function Hold-Lines { @(Lines-Of $holdRecord | ForEach-Object { $_.Substring($_.
 function Update-Checks {
   if (-not $csc) { Fail 'the .NET Framework compiler (csc.exe) is on this Windows' }
   $server = Build-Tool 'serve' 'winexe' $serverSource @()
-  $holder = Build-Tool 'exe-holder' 'winexe' $holderSource @()
+  $holderExe = Build-Tool 'exe-holder' 'winexe' $holderSource @()
   $started.Add((Start-Process -FilePath $server -ArgumentList "`"$Update`" `"$served`" $PORT" -PassThru))
   if (-not (Wait-For { (Lines-Of $served) -contains 'ready' })) { Fail "the pair is served on 127.0.0.1:$PORT" }
 
@@ -997,7 +1001,7 @@ function Update-Checks {
   Ok '/S installs 0.0.1'
 
   # The race of #5444, made certain: harness-device.exe stays held after 0.0.1 ends, through the first installer's wait.
-  $script:holder = Start-Process -FilePath $holder -ArgumentList "`"$exe`" `"$holdRecord`" $HOLD_CAP" -PassThru
+  $script:holder = Start-Process -FilePath $holderExe -ArgumentList "`"$exe`" `"$holdRecord`" $HOLD_CAP" -PassThru
   if (-not (Wait-For { (Hold-Lines) -contains 'holding' })) { Fail "the test holds harness-device.exe: $(Hold-Lines)" }
 
   # cliSeen and askedSignIn: nothing is installed and no window opens. The login item is the run's to write, so the
@@ -1024,7 +1028,7 @@ function Update-Checks {
   # as it was, and 0.0.1 running again, which finds 0.0.2 again.
   if (-not (Wait-For { Logged $HELD_LINE } (& $left))) { Fail "the first installer logs $HELD_LINE" }
   if (-not (Wait-For { $first.HasExited })) { Fail 'the first installer ends, leaving no window' }
-  if ($first.ExitCode -eq 0) { Fail 'the first installer, which installed nothing, exits non-zero' }
+  if ($first.ExitCode -ne 2) { Fail "the first installer, which installed nothing, exits 2, not $($first.ExitCode)" }
   if ((Installed-Version) -ne '0.0.1') {
     Fail "harness-device.exe stays 0.0.1 when the first installer fails, not $(Installed-Version)"
   }
@@ -1051,7 +1055,18 @@ function Update-Checks {
     Fail "the test held harness-device.exe until 3 s after the second installer started: $($hold -join ', ')"
   }
   Note "the hold on harness-device.exe: $((Lines-Of $holdRecord) -join ', ')"
-  Note "the installers' waits: $((Run-Log | Where-Object { $_.StartsWith('update: waited ') }) -join ', ')"
+  # Both installers waited: the first for all of its bound, the second until the hold let go.
+  $waits = @(Run-Log | ForEach-Object { if ($_ -cmatch $WAITED_LINE) { [int]$Matches[1] } })
+  if ($waits.Count -ne 2) {
+    Fail "each installer logs update: waited <n> ms for harness-device.exe, two in all, not $($waits.Count): $waits"
+  }
+  if ($waits[0] -lt $RELEASE_WAIT_MS) {
+    Fail "the first installer waits $RELEASE_WAIT_MS ms or more for harness-device.exe, not $($waits[0]) ms"
+  }
+  if ($waits[1] -ge $RELEASE_WAIT_MS) {
+    Fail "the second installer waits under $RELEASE_WAIT_MS ms for harness-device.exe, not $($waits[1]) ms"
+  }
+  Ok "the first installer waited $($waits[0]) ms for harness-device.exe and the second $($waits[1]) ms"
   Ok 'the installed harness-device.exe is 0.0.2, although it was held until 3 s after the second installer started'
   # Both 0.0.1 runs have ended by now: the installer writes harness-device.exe only once no process runs it.
   $relaunched = { (Our-Apps).Count -gt 0 }

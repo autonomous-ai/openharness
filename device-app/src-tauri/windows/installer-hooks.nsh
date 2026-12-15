@@ -31,7 +31,8 @@ FunctionEnd
 
 ; One line in the app's own log, as log.rs writes it: `<UTC time> <text>` in the UTC day's `app-YYYYMMDD.log`, in the
 ; folder the app logs to (its identifier's folder in the local app data, then `logs`). A file that cannot be opened
-; loses the line, as the app's own lines are lost.
+; loses the line, as the app's own lines are lost. The installer writes only fixed text and a count of milliseconds, so
+; the log's redaction rule (device-app/AGENTS.md) holds without a redaction here.
 Var HarnessLogLine
 !macro HARNESS_LOG _text
   StrCpy $HarnessLogLine "${_text}"
@@ -109,12 +110,15 @@ Var HarnessLogLine
   Pop $1
 !macroend
 
-; The updater starts this installer (/UPDATE) and then exits the app, so harness-device.exe can still be held, by the app
-; still exiting, when the template copies it: Restart Manager finds no app to end, and the copy's "Error opening file
-; for writing" dialog waits on a person (#5444). So an update first waits, every 250 ms for HARNESS_RELEASE_WAIT_MS at
-; most, until the file opens for writing. "a" asks for read and write access and, on a file that is there, neither
-; makes nor empties it; a file another process holds, or runs, sets the error flag. Only an update waits: in any other install a held file is an app that
-; runs, which Restart Manager offers to end at once. A fresh install has no file to wait on.
+; The updater starts this installer (/UPDATE) and then exits the app, so harness-device.exe can still be held, by the
+; app still exiting, when the template copies it: Restart Manager finds no app to end, and the copy's "Error opening
+; file for writing" dialog waits on a person (#5444). So an update first waits, every 250 ms for HARNESS_RELEASE_WAIT_MS
+; at most, but only while another process has the file open in a way that bars writing: it opens the file for writing,
+; sharing reading, as the copy does, and keeps waiting only on a sharing or lock violation (32, 33), which a process
+; that holds or runs the file causes. Any other failure, such as access denied on a read-only file, which the copy
+; handles by clearing the flag, ends the wait at once and the template carries on as before. Only an update waits: in
+; any other install a held file is an app that runs, which Restart Manager offers to end at once. A fresh install has no
+; file to wait on.
 ; Still held past the wait, the update fails with one coded line in the app's log and the old version left working: the
 ; old harness-device.exe is untouched and started again unless it runs, so the app, which checks for updates as it
 ; starts, tries again. It quits with no page or dialog, so nothing waits on a person, and ends nothing. Every update
@@ -132,14 +136,21 @@ Var HarnessLogLine
     StrCpy $2 0
     StrCpy $4 0
     ${Do}
-      ClearErrors
-      FileOpen $0 "$INSTDIR\${MAINBINARYNAME}.exe" a
-      ${IfNot} ${Errors}
-        FileClose $0
+      ; GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING; ?e pushes GetLastError.
+      System::Call 'kernel32::CreateFileW(w "$INSTDIR\${MAINBINARYNAME}.exe", i 0x40000000, i 1, p 0, i 3, i 0, p 0) p .r0 ?e'
+      Pop $3
+      ${If} $0 P<> -1
+        System::Call 'kernel32::CloseHandle(p r0)'
         StrCpy $4 1
         ${Break}
       ${EndIf}
-      ${IfThen} $2 = 0 ${|} DetailPrint "Waiting for the earlier Harness Device to release ${MAINBINARYNAME}.exe" ${|}
+      ; No sharing or lock violation, so no process holds the file: the copy meets this error as it did before.
+      ${If} $3 <> 32
+      ${AndIf} $3 <> 33
+        StrCpy $4 1
+        ${Break}
+      ${EndIf}
+      ${IfThen} $2 = 0 ${|} DetailPrint "Waiting for Harness Device to close" ${|}
       IntOp $2 $2 + 1
       System::Call 'kernel32::GetTickCount() i .r3'
       IntOp $3 $3 - $1
