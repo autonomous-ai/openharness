@@ -112,14 +112,15 @@ static void test_swipe_starts_on_the_cells(void)
     CHECK(contact(CELLS_X0, CELLS_X1, 1919, 240, 1819, 240, &tx, &ty) == MAX_GESTURE_NEXT);
 }
 
-// A screen whose band starts at x 160 (spec section 6) pages from there.
+// The agent page's band, x 160 to the glass's edge (no next column, #5442), pages from anywhere on it; a contact on the
+// app column left of it only taps, the Overview's way back.
 static void test_page_band(void)
 {
     int tx, ty;
-    CHECK(contact(160, 1744, 160, 240, 260, 240, &tx, &ty) == MAX_GESTURE_PREV);
-    CHECK(contact(160, 1744, 159, 240, 259, 240, &tx, &ty) == MAX_GESTURE_NONE);
-    CHECK(contact(160, 1744, 1743, 240, 1643, 240, &tx, &ty) == MAX_GESTURE_NEXT);
-    CHECK(contact(160, 1744, 1744, 240, 1644, 240, &tx, &ty) == MAX_GESTURE_NONE);
+    CHECK(contact(160, 1920, 160, 240, 260, 240, &tx, &ty) == MAX_GESTURE_PREV);
+    CHECK(contact(160, 1920, 159, 240, 259, 240, &tx, &ty) == MAX_GESTURE_NONE);
+    CHECK(contact(160, 1920, 1919, 240, 1819, 240, &tx, &ty) == MAX_GESTURE_NEXT);
+    CHECK(contact(160, 1920, 80, 240, 82, 241, &tx, &ty) == MAX_GESTURE_TAP && tx == 80 && ty == 240);
 }
 
 // A screen with no band swipes nothing, and still taps.

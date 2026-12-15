@@ -6,7 +6,8 @@ one case: FAKE_FAIL_DESCRIBE (an object whose describe fails with FAKE_DESCRIBE_
 FAKE_DESCRIBE_STDOUT_FOR + FAKE_DESCRIBE_STDOUT (what that object's describe prints instead of its generation),
 FAKE_DESCRIBE_STDERR (a notice after every describe that succeeds), FAKE_RACE_AFTER_DESCRIBE (someone uploads that
 object right after we saw it missing; FAKE_RACE_CONTENT names a file whose bytes they upload) and FAKE_BUMP_AFTER_READ
-(another board publishes right after our read). For scripts/gcs_put_once.py (#5413): describe --format=json and cat. For the
+(another board publishes right after our read, once: on read FAKE_BUMP_AT, the first by default, setting key
+FAKE_BUMP_KEY, "racer" by default, to version 9.9.9). For scripts/gcs_put_once.py (#5413): describe --format=json and cat. For the
 repoint (#5361): FAKE_DESCRIBE_SIZE_FOR + FAKE_DESCRIBE_SIZE (the size that object's describe reports instead of its
 own), FAKE_CORRUPT_WRITE (an object written as {} whatever was sent) and `storage ls`.
 """
@@ -108,9 +109,11 @@ if args[:2] == ['storage', 'cp'] and len(pos) == 2:
         with open(dst, 'wb') as f:
             f.write(data)
         if path == os.environ.get('FAKE_BUMP_AFTER_READ'):
-            other = json.loads(data)
-            other['racer'] = {'version': '9.9.9'}
-            put(path, json.dumps(other).encode())
+            state['reads'] = state.get('reads', 0) + 1
+            if state['reads'] == int(os.environ.get('FAKE_BUMP_AT', '1')):
+                other = json.loads(data)
+                other[os.environ.get('FAKE_BUMP_KEY', 'racer')] = {'version': '9.9.9'}
+                put(path, json.dumps(other).encode())
             save()
         sys.exit(0)
     path, _ = obj(dst)

@@ -55,9 +55,7 @@ CLI_OBJECT="${STAGING_PREFIX}/cli/${VERSION}/cli.js"
 NOTIFY_OBJECT="${STAGING_PREFIX}/cli/${VERSION}/notify.mjs"
 INBOX_OBJECT="${STAGING_PREFIX}/cli/${VERSION}/inbox.mjs"
 METADATA_PATH="${STAGING_PREFIX}/cli/metadata.json"
-if [ "$DRY_RUN" != 1 ]; then
-  command -v python3 >/dev/null 2>&1 || { echo "error: python3 is required" >&2; exit 1; }
-fi
+command -v python3 >/dev/null 2>&1 || { echo "error: python3 is required" >&2; exit 1; }
 
 if [ "$DO_BUILD" = 1 ]; then
   echo ">> bundling $VERSION into $CLI_DIST_DIR"
@@ -78,29 +76,22 @@ node "$ROOT/scripts/check-inbox-bundle.mjs" "$INBOX"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 CLI_SHA="$(sha256_of "$CLI")" NOTIFY_SHA="$(sha256_of "$NOTIFY")" INBOX_SHA="$(sha256_of "$INBOX")"
-# The `cli` entry upload-cli.sh (merge-manifest.mjs) writes: version, then url, sha256 and size per file.
-node -e '
-  const [version, cliUrl, cliSha, cliSize, notifyUrl, notifySha, notifySize, inboxUrl, inboxSha, inboxSize, out] = process.argv.slice(1)
-  const entry = { version, cli: { url: cliUrl, sha256: cliSha, size: Number(cliSize) }, notify: { url: notifyUrl, sha256: notifySha, size: Number(notifySize) }, inbox: { url: inboxUrl, sha256: inboxSha, size: Number(inboxSize) } }
-  require("node:fs").writeFileSync(out, JSON.stringify(entry))
-' "$VERSION" \
+# The `cli` entry as upload-cli.sh writes it (cli-entry.mjs): version, then url, sha256 and size per file.
+node "$ROOT/scripts/cli-entry.mjs" "$WORK/cli.json" "$OTA_KEY" "$VERSION" \
   "${CDN_ASSET_BASE_URL%/}/${CLI_OBJECT}" "$CLI_SHA" "$(wc -c < "$CLI" | tr -d ' ')" \
   "${CDN_ASSET_BASE_URL%/}/${NOTIFY_OBJECT}" "$NOTIFY_SHA" "$(wc -c < "$NOTIFY" | tr -d ' ')" \
-  "${CDN_ASSET_BASE_URL%/}/${INBOX_OBJECT}" "$INBOX_SHA" "$(wc -c < "$INBOX" | tr -d ' ')" \
-  "$WORK/cli-entry.json"
-
-if [ "$DRY_RUN" = 1 ]; then
-  printf '{}' > "$WORK/metadata.json"
-else
+  "${CDN_ASSET_BASE_URL%/}/${INBOX_OBJECT}" "$INBOX_SHA" "$(wc -c < "$INBOX" | tr -d ' ')"
+MANIFEST="$ROOT/../scripts/gcs_manifest.py"
+if [ "$DRY_RUN" != 1 ]; then
+  # The manifest first: a read that fails other than "not there" stops here, before any upload (lib/gcs.sh).
   fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
 fi
-node "$ROOT/scripts/lib/runtimeManifest.mjs" key "$WORK/metadata.json" "$WORK/metadata.next.json" "$OTA_KEY" "$WORK/cli-entry.json"
 
 if [ "$DRY_RUN" = 1 ]; then
   out="${DRY_RUN_OUT:?DRY_RUN=1 needs DRY_RUN_OUT, a folder for the bundle and the manifest}"
   mkdir -p "$out"
   cp "$CLI" "$NOTIFY" "$INBOX" "$out/"
-  cp "$WORK/metadata.next.json" "$out/metadata.json"
+  python3 -I "$MANIFEST" --local /dev/null "$out/metadata.json" keys "$WORK/cli.json"
   echo ">> dry run: cli.js, notify.mjs, inbox.mjs and the manifest in $out"
   exit 0
 fi
@@ -109,6 +100,6 @@ echo ">> uploading cli.js + notify.mjs + inbox.mjs ($VERSION) to gs://${GCS_BUCK
 python3 -I "$ROOT/../scripts/gcs_put_once.py" "$CLI" "gs://${GCS_BUCKET}/${CLI_OBJECT}" --sha256 "$CLI_SHA"
 python3 -I "$ROOT/../scripts/gcs_put_once.py" "$NOTIFY" "gs://${GCS_BUCKET}/${NOTIFY_OBJECT}" --sha256 "$NOTIFY_SHA"
 python3 -I "$ROOT/../scripts/gcs_put_once.py" "$INBOX" "gs://${GCS_BUCKET}/${INBOX_OBJECT}" --sha256 "$INBOX_SHA"
-gcloud storage cp --content-type=application/json --cache-control='no-cache, no-store, must-revalidate' \
-  "$WORK/metadata.next.json" "gs://${GCS_BUCKET}/${METADATA_PATH}"
+# Written over the generation it was read at, and read and merged again when another publish got there first (#5421).
+python3 -I "$MANIFEST" "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$WORK/cli.json"
 echo ">> published the CLI $VERSION to https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}"

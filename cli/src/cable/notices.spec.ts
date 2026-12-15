@@ -2695,4 +2695,13 @@ describe('the limits gate the sound, and the same text is the open card', () => 
     expect(noticeFile(() => []).load()).toStrictEqual(rig.notices.stored())
     expect(logs).toEqual([])
   })
+  // A quota stop's row (#5343) rings under the same limits as the cards: one a minute an agent, twenty an hour.
+  it("sounds() takes from notify's limits", () => {
+    const rig = desk()
+    expect(rig.notices.notify(notice(VPN, 'a1')).card).not.toHaveProperty('quiet')
+    expect(rig.notices.sounds('a1', 'x')).toBe(false)
+    expect(rig.notices.sounds('a2', 'x')).toBe(true)
+    rig.state.at = MIN - 1
+    expect(rig.notices.sounds('a2', 'x')).toBe(false)
+  })
 })

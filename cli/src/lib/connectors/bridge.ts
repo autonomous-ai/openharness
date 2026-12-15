@@ -19,6 +19,7 @@ import { createServer, type IncomingMessage, type RequestListener, type Server, 
 import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { listenLocalSocket, type LocalSocketServer } from '../localSocket.js'
+import { answerLog, reasonOf } from './answered.js'
 import { label } from './catalog.js'
 import { bearer, locked, needsRefresh, refreshable, writePrivate, type Store, type Token } from './store.js'
 import { refresh } from './renew.js'
@@ -33,13 +34,6 @@ const FORWARD = ['accept', 'content-type', 'mcp-session-id', 'mcp-protocol-versi
 const FORWARD_API = ['accept', 'content-type', 'last-event-id']
 const RETURN = ['content-type', 'mcp-session-id', 'mcp-protocol-version', 'cache-control']
 const MAX_BODY = 16 * 1024 * 1024
-
-function fail(response: ServerResponse, status: number, message: string): void {
-  // A JSON-RPC shaped error, so the agent shows the reason. The connection closes: a refused request's
-  // body may be unread, and must never be parsed as the next request.
-  const raw = JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message } })
-  response.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(raw), Connection: 'close' }).end(raw)
-}
 
 function readBody(request: IncomingMessage): Promise<Buffer | null> {
   return new Promise((resolve, reject) => {
@@ -117,6 +111,18 @@ export async function serveBridgePipe(vault: Store, path: string = newPipePath()
 }
 
 function bridgeHandler(vault: Store, options: BridgeOptions): RequestListener {
+  const answered = answerLog('bridge')
+  /** An error answer and its one line (answered.ts): `reason` is a fixed tag or reasonOf(error), never `message`. */
+  const fail = (response: ServerResponse, status: number, message: string, reason: string): void => {
+    answered(status, reason)
+    // A JSON-RPC shaped error, so the agent shows the reason. The connection closes: a refused request's
+    // body may be unread, and must never be parsed as the next request.
+    const raw = JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message } })
+    response.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(raw), Connection: 'close' }).end(raw)
+  }
+  /** A service's own error answer, passed on as it is: logged as the service's, once its head was sent. */
+  const passed = (status: number): void => { if (status >= 400) answered(status, 'the service') }
+
   const target = (url: string): Target | null => {
     const parts = new URL(url, 'http://127.0.0.1').pathname.replace(/^\/|\/$/g, '').split('/')
     const given = Buffer.from(parts[0])
@@ -146,9 +152,9 @@ function bridgeHandler(vault: Store, options: BridgeOptions): RequestListener {
    *  carry the key to another host. A key is never renewed, so a 401 means connect it again. */
   const serveApi = async (name: string, token: Token, path: string, request: IncomingMessage, response: ServerResponse, body: Buffer | null): Promise<void> => {
     const origin = token.api_entry?.origin
-    if (!origin || !token.access_token) { fail(response, 404, `${name} has no API to call.`); return }
+    if (!origin || !token.access_token) { fail(response, 404, `${name} has no API to call.`, 'no api'); return }
     const upstream = new URL(`${origin}${path}`)
-    if (upstream.origin !== origin) { fail(response, 404, 'Unknown connection address.'); return }
+    if (upstream.origin !== origin) { fail(response, 404, 'Unknown connection address.', 'other origin'); return }
     upstream.search = new URL(request.url ?? '/', 'http://127.0.0.1').search
     const headers: Record<string, string> = {}
     for (const header of FORWARD_API) {
@@ -159,10 +165,10 @@ function bridgeHandler(vault: Store, options: BridgeOptions): RequestListener {
     let answer: Response
     try {
       answer = await fetch(upstream, { method: request.method, headers, body: body ?? undefined, redirect: 'manual', signal: AbortSignal.timeout(300_000) })
-    } catch { fail(response, 502, `${name} could not be reached. Try again.`); return }
+    } catch (error) { fail(response, 502, `${name} could not be reached. Try again.`, reasonOf(error)); return }
     if (answer.status === 401) {
       await answer.body?.cancel()
-      fail(response, 401, `${name} needs to be connected again. Open harness connections.`); return
+      fail(response, 401, `${name} needs to be connected again. Open harness connections.`, 'key refused'); return
     }
     const back: Record<string, string> = {}
     for (const header of ['content-type', 'cache-control']) {
@@ -170,6 +176,7 @@ function bridgeHandler(vault: Store, options: BridgeOptions): RequestListener {
       if (value) back[header] = value
     }
     response.writeHead(answer.status, back)
+    passed(answer.status)
     if (!answer.body) { response.end(); return }
     Readable.fromWeb(answer.body as import('node:stream/web').ReadableStream).on('error', () => response.destroy()).pipe(response)
   }
@@ -191,7 +198,7 @@ function bridgeHandler(vault: Store, options: BridgeOptions): RequestListener {
   /** A REST-backed connection: this bridge is its MCP server (rest.ts), reading the store per call. */
   const serveRest = async (code: string, request: IncomingMessage, response: ServerResponse, body: Buffer | null): Promise<void> => {
     // No event stream to offer: 405 is how an MCP server says so (MCP streamable HTTP).
-    if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST', 'Content-Length': 0 }).end(); return }
+    if (request.method !== 'POST') { answered(405, 'not post'); response.writeHead(405, { Allow: 'POST', 'Content-Length': 0 }).end(); return }
     let message: unknown
     try { message = JSON.parse(body?.toString('utf8') ?? '') } catch { message = undefined }
     const reply = message === undefined
@@ -209,7 +216,7 @@ function bridgeHandler(vault: Store, options: BridgeOptions): RequestListener {
   const relay = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     // Only a process on this computer that knows this user's key gets through; never a web page.
     if (request.headers.origin || (!options.socket && !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress ?? ''))) {
-      fail(response, 403, 'Forbidden.'); return
+      fail(response, 403, 'Forbidden.', 'not local'); return
     }
     const address = target(request.url ?? '/')
     // An MCP client can only speak HTTP to the address in its configuration, so it cannot check who holds this port,
@@ -219,40 +226,40 @@ function bridgeHandler(vault: Store, options: BridgeOptions): RequestListener {
     // On the 0600 socket the filesystem has already said who the caller is, and a socket's peer has no port to look up.
     const caller = !address || options.socket ? true : await (options.peerAccount ?? peerIsThisAccount)(request.socket)
     if (!address || caller === false) {
-      fail(response, 404, 'Unknown connection address. Restart this agent, or run harness connections sync.'); return
+      fail(response, 404, 'Unknown connection address. Restart this agent, or run harness connections sync.', 'unknown address'); return
     }
     // No answer in time is not a no: only a caller with the right key gets here, and it is told to ask again.
-    if (caller === 'unanswered') { response.setHeader('Retry-After', '1'); fail(response, 503, PEER_LOOKUP_UNANSWERED_MESSAGE); return }
+    if (caller === 'unanswered') { response.setHeader('Retry-After', '1'); fail(response, 503, PEER_LOOKUP_UNANSWERED_MESSAGE, 'peer lookup unanswered'); return }
     if (address.kind === 'list') { list(response); return }
     const code = address.code
-    if (request.headers['transfer-encoding'] && !request.headers['content-length']) { fail(response, 411, 'Send the request with a Content-Length.'); return }
+    if (request.headers['transfer-encoding'] && !request.headers['content-length']) { fail(response, 411, 'Send the request with a Content-Length.', 'no length'); return }
     let body: Buffer | null
-    try { body = await readBody(request) } catch { fail(response, 413, 'Request is too large.'); return }
+    try { body = await readBody(request) } catch { fail(response, 413, 'Request is too large.', 'too large'); return }
     const name = vault.token(code)?.label || label(code)
     let stored: Token | undefined
-    try { stored = vault.token(code) } catch (error) { fail(response, 401, `${name}: ${(error as Error).message}`); return }
+    try { stored = vault.token(code) } catch (error) { fail(response, 401, `${name}: ${(error as Error).message}`, reasonOf(error)); return }
     if (stored && address.kind === 'api') { await serveApi(name, stored, address.path, request, response, body); return }
     const via = stored ? transport(stored) : 'none'
-    if (!stored || via === 'none') { fail(response, 404, `${name} is not connected. Open harness connections to connect it.`); return }
+    if (!stored || via === 'none') { fail(response, 404, `${name} is not connected. Open harness connections to connect it.`, 'not connected'); return }
     if (via === 'rest') { await serveRest(code, request, response, body); return }
     let token = stored
     try {
       if (needsRefresh(token)) token = await refresh(vault, code)
-    } catch (error) { fail(response, 401, `${name}: ${(error as Error).message}`); return }
+    } catch (error) { fail(response, 401, `${name}: ${(error as Error).message}`, reasonOf(error)); return }
     let answer: Response
     try {
       answer = await forward(token, request, body)
       if (answer.status === 401 && refreshable(token)) {
         // A token the service revoked early: renew once and try again.
         await answer.body?.cancel()
-        try { token = await refresh(vault, code, true) } catch (error) { fail(response, 401, `${name}: ${(error as Error).message}`); return }
+        try { token = await refresh(vault, code, true) } catch (error) { fail(response, 401, `${name}: ${(error as Error).message}`, reasonOf(error)); return }
         answer = await forward(token, request, body)
       }
-    } catch { fail(response, 502, `${name} could not be reached. Try again.`); return }
+    } catch (error) { fail(response, 502, `${name} could not be reached. Try again.`, reasonOf(error)); return }
     if (answer.status === 401) {
       // Never pass the service's own sign-in challenge on: signing in happens in Harness, not in each agent.
       await answer.body?.cancel()
-      fail(response, 401, `${name} needs to be connected again. Open harness connections.`); return
+      fail(response, 401, `${name} needs to be connected again. Open harness connections.`, 'grant refused'); return
     }
     const headers: Record<string, string> = {}
     for (const name of RETURN) {
@@ -260,12 +267,13 @@ function bridgeHandler(vault: Store, options: BridgeOptions): RequestListener {
       if (value) headers[name] = value
     }
     response.writeHead(answer.status, headers)
+    passed(answer.status)
     if (!answer.body) { response.end(); return }
     // The answer as it arrives: MCP replies may be an event stream.
     Readable.fromWeb(answer.body as import('node:stream/web').ReadableStream).on('error', () => response.destroy()).pipe(response)
   }
 
   return (request, response) => {
-    relay(request, response).catch(() => { if (!response.headersSent) fail(response, 500, 'The bridge failed.'); else response.destroy() })
+    relay(request, response).catch((error: unknown) => { if (!response.headersSent) fail(response, 500, 'The bridge failed.', reasonOf(error)); else response.destroy() })
   }
 }

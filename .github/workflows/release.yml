@@ -207,9 +207,9 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          # THE runtime pin — the managed Node the shipped CLI actually executes on (see the same
-          # pin and its full rationale in ci.yml's `pin` step). Bump the two together, never one.
-          node-version: 24.22.2
+          # THE runtime pin, the root .node-version: the managed Node the shipped CLI actually executes on.
+          # test_node_pin.py holds each copy of it (ci.yml's CLI_NODE_VERSION and the rest) to it.
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: cli/package-lock.json
 
@@ -394,7 +394,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.2
+          node-version-file: .node-version
       - uses: actions/download-artifact@v4
         with:
           pattern: harness-pty-windows-*
@@ -417,15 +417,12 @@ jobs:
             const fs = require("node:fs")
             const cli = JSON.parse(fs.readFileSync("released.json", "utf8")).cli
             if (!cli || cli.version !== process.env.VERSION) throw new Error(`the released manifest is not ${process.env.VERSION}`)
-            fs.writeFileSync("cli-entry.json", JSON.stringify(cli))
+            fs.writeFileSync("cli-entry.json", JSON.stringify({ cli }))
           JS
-          # The existing staging manifest, or {} only when it is confirmed absent: any other failure aborts, so the
-          # merge never drops the keys of a manifest it could not read (cli/scripts/lib/gcs.sh).
-          source cli/scripts/lib/gcs.sh
-          fetch_manifest "gs://${GCS_BUCKET}/${STAGING_PREFIX}/cli/metadata.json" staging.json "${STAGING_PREFIX}/cli/metadata.json"
-          node cli/scripts/lib/runtimeManifest.mjs key staging.json staging.next.json cli cli-entry.json
-          gcloud storage cp --cache-control="no-cache, no-store, must-revalidate" --content-type=application/json \
-            staging.next.json "gs://${GCS_BUCKET}/${STAGING_PREFIX}/cli/metadata.json"
+          # The one manifest write (#5421): read at a generation ({} only when gcloud says it is not there), the cli
+          # entry merged, every other key kept, and written over that generation; another publish in between is read
+          # and merged again.
+          python3 -I scripts/gcs_manifest.py "gs://${GCS_BUCKET}/${STAGING_PREFIX}/cli/metadata.json" keys cli-entry.json
       - name: Publish install.ps1 to staging
         run: bash cli/scripts/upload-install-ps1.sh
       - name: Read staging back the way install.ps1 will
@@ -522,7 +519,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.2
+          node-version-file: .node-version
       - name: Authenticate to GCP (workload identity federation)
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:

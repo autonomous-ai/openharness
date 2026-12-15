@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
-import { cardAct, Needs, NeedsDial, type NeedRow } from './needs.js'
+import { cardAct, Needs, NeedsDial, QUOTA_ROW_ID, type NeedRow } from './needs.js'
 import { NOTICE_RULES, type NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
 
@@ -25,6 +25,8 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
     places: { orca: 'Orca', harness: 'Harness' } as Record<string, string>,
     /** The agents no list holds now, or whose session ended. */
     unlisted: new Set<string>(),
+    /** The rows an answer is on its way for (Notices.claimed). */
+    claimed: new Set<string>(),
   }
   const needs = new Needs({
     cards: () => state.cards,
@@ -41,6 +43,7 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
     // An agent on a list is named by where it is, whatever host is said.
     place: (agentId, host) => state.places[agentId] ?? state.places[host] ?? 'Terminal',
     engineOf: (agentId) => agentId === 'a2' ? 'codex' : 'claude',
+    claimed: (id) => state.claimed.has(id),
     now: () => state.now,
     clock: () => state.clock,
     uuid: () => {
@@ -667,6 +670,148 @@ it('the rows are every one of them, oldest first, whatever their kind', () => {
   needs.pane('a2', 'req-1', 'Which scope?')
   state.cards = [card({ at: CLOCK }), ...Array.from({ length: 9 }, (_, n) => card({ id: `late000${n}`, at: CLOCK + 1_500 }))]
   expect(needs.rows().map(({ kind }) => kind)).toEqual(['card', 'wait', ...Array<string>(9).fill('card'), 'pane'])
+})
+
+// An agent stopped on its usage quota (#5343): one row an agent, kind pane, beside its pane's question, rung under the
+// notify limits.
+describe("a quota stop's row (#5343)", () => {
+  const L = 'Usage limit reached · Resets 15:45'
+  const S1 = 'claude:S1'
+  /** A desk whose first dial came at its start. */
+  const plugged = () => {
+    const d = desk()
+    d.needs.attached(true)
+    return d
+  }
+  const ask = (line = L, session?: string, rings = vi.fn(() => true)) =>
+    ({ line, host: 'harness', ...(session !== undefined && { session }), rings })
+
+  it('is a pane row with its line and its place, and no Reply with no session', () => {
+    const { needs } = plugged()
+    expect(needs.quota('a1', { line: L, host: 'harness', rings: () => true })).toBe('rang')
+    expect(needs.rows()).toEqual([{
+      id: expect.stringMatching(QUOTA_ROW_ID), agentId: 'a1', engine: 'claude', text: L, at: CLOCK, kind: 'pane', act: '',
+      where: 'Harness', newAt: 1_000, takes: true,
+    }])
+  })
+
+  it("has Reply where a card's words reach its agent", () => {
+    const { needs } = desk([], ON)
+    needs.attached(true)
+    needs.quota('a1', ask(L, S1))
+    needs.quota('a3', ask(L, 'claude:S3'))
+    expect(needs.rows().map(({ agentId, act }) => [agentId, act])).toEqual([['a1', 'v'], ['a3', '']])
+  })
+
+  it('the same line again is the row already open, and asks no ring', () => {
+    const { needs, row, advance } = plugged()
+    needs.quota('a1', ask())
+    const first = row()
+    advance(5_000)
+    const again = ask()
+    expect(needs.quota('a1', again)).toBe('same')
+    expect(again.rings).not.toHaveBeenCalled()
+    expect(row()).toMatchObject({ id: first.id, newAt: first.newAt, at: CLOCK })
+  })
+
+  it('another line takes its place under a new id', () => {
+    const { needs, row, advance } = plugged()
+    needs.quota('a1', ask())
+    const first = row()
+    advance(5_000)
+    expect(needs.quota('a1', ask('Usage limit reached'))).toBe('rang')
+    expect(needs.rows()).toHaveLength(1)
+    expect(row()).toMatchObject({ text: 'Usage limit reached', at: CLOCK + 5_000, newAt: 6_000 })
+    expect(row().id).not.toBe(first.id)
+    expect(row().id).toMatch(QUOTA_ROW_ID)
+  })
+
+  it('quiet past the limits, and with no dial', () => {
+    const { needs, row } = plugged()
+    expect(needs.quota('a1', ask(L, undefined, vi.fn(() => false)))).toBe('quiet')
+    expect(row().newAt).toBeUndefined()
+    needs.attached(false)
+    const unheard = ask('Usage limit reached')
+    expect(needs.quota('a1', unheard)).toBe('quiet')
+    expect(row()).toMatchObject({ text: 'Usage limit reached' })
+    expect(row().newAt).toBeUndefined()
+    expect(unheard.rings).not.toHaveBeenCalled()
+  })
+
+  it('one row an agent, each agent its own', () => {
+    const { needs } = plugged()
+    needs.quota('a1', ask())
+    needs.quota('a2', ask())
+    needs.quota('a1', ask())
+    expect(needs.rows().map(({ agentId, engine }) => [agentId, engine])).toEqual([['a1', 'claude'], ['a2', 'codex']])
+  })
+
+  it('beside a pane question of the same agent, and its close leaves it', () => {
+    const { needs } = plugged()
+    needs.pane('a1', 'r1', 'Deploy?')
+    needs.quota('a1', ask())
+    expect(needs.rows().map(({ text }) => text)).toEqual(['Deploy?', L])
+    needs.paneClosed('a1')
+    expect(needs.rows().map(({ text }) => text)).toEqual([L])
+  })
+
+  it('quotaClosed takes it; with an id, that row alone', () => {
+    const { needs, row } = plugged()
+    needs.quota('a1', ask())
+    expect(needs.quotaClosed('a1')).toBe(true)
+    expect(needs.rows()).toEqual([])
+    expect(needs.quotaClosed('a1')).toBe(false)
+    needs.quota('a1', ask())
+    const stale = row().id
+    needs.quota('a1', ask('Usage limit reached'))
+    expect(needs.quotaClosed('a1', stale)).toBe(false)
+    expect(row()).toMatchObject({ text: 'Usage limit reached' })
+    expect(needs.quotaClosed('a1', row().id)).toBe(true)
+    expect(needs.rows()).toEqual([])
+  })
+
+  it('quotaPin pins its row', () => {
+    const { needs, row } = plugged()
+    needs.quota('a1', ask(L, S1))
+    const { id } = row()
+    const gone = { ok: false, why: 'gone' }
+    expect(needs.quotaPin(id, 'a1')).toEqual({ ok: true,
+      pin: { id, agentId: 'a1', engine: 'claude', session: S1, line: L, at: CLOCK, quota: true } })
+    expect(needs.quotaPin(id, 'a2')).toEqual(gone)
+    expect(needs.quotaPin('u00000000', 'a1')).toEqual(gone)
+    needs.quota('a2', ask(L, 'codex:T2'))
+    expect(needs.quotaPin(needs.rows()[1].id, 'a2')).toMatchObject({ ok: true, pin: { engine: 'codex', session: 'codex:T2' } })
+    needs.quota('a1', ask('Usage limit reached'))
+    expect(needs.quotaPin(needs.rows().find(({ agentId }) => agentId === 'a1')!.id, 'a1')).toEqual(gone)
+  })
+
+  // As a card's (Notices.pin): a second press while the first's words are on their way is told so as its recording
+  // begins, not after it at the send.
+  it('quotaPin of a row whose answer is on its way says it is sending', () => {
+    const { needs, row, state } = plugged()
+    needs.quota('a1', ask(L, S1))
+    const { id } = row()
+    state.claimed.add(id)
+    expect(needs.quotaPin(id, 'a1')).toEqual({ ok: false, why: 'sending' })
+    expect(needs.quotaPin(id, 'a2')).toEqual({ ok: false, why: 'gone' })
+    state.claimed.delete(id)
+    expect(needs.quotaPin(id, 'a1')).toMatchObject({ ok: true })
+  })
+
+  it('✕ takes it off every dial', () => {
+    const { needs } = plugged()
+    needs.quota('a1', ask())
+    needs.pane('a2', 'r1', 'Deploy?')
+    const of = (agentId: string) => needs.rows().find((each) => each.agentId === agentId)!.id
+    const id = of('a1')
+    expect(needs.ignore(id, 'wait')).toBe(false)
+    // A pane question's ✕ leaves the quota row.
+    expect(needs.ignore(of('a2'), 'pane')).toBe(true)
+    expect(needs.rows().map(({ id }) => id)).toEqual([id])
+    expect(needs.ignore(id, 'pane')).toBe(true)
+    expect(needs.rows()).toEqual([])
+    expect(needs.ignore(id, 'pane')).toBe(false)
+  })
 })
 
 // A card whose session is gone is left out of the rows alone: not closed, as its agent may be listed again (#4829).

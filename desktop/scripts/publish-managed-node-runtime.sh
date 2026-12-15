@@ -5,15 +5,17 @@
 #
 # Publishes to the STAGING manifest (harness/staging/runtime/metadata.json) unless METADATA_PATH says otherwise;
 # production is an explicit METADATA_PATH=harness/runtime/metadata.json, after the staging E2E passes.
+# Before any archive, SHASUMS256.txt's signature is checked against the pinned Node release keyring
+# (cli/scripts/lib/verify-node-shasums.sh, which the Windows publisher shares), so it needs gpgv (GnuPG).
 # DRY_RUN=1 downloads and verifies, prints the object paths and touches no bucket.
 #
-# Usage: bash scripts/publish-managed-node-runtime.sh 24.22.2
+# Usage: bash scripts/publish-managed-node-runtime.sh 24.22.3
 set -euo pipefail
 set +x
 
 VERSION="${1:-}"
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "usage: $0 <Node version, e.g. 24.22.2>" >&2
+  echo "usage: $0 <Node version, e.g. 24.22.3>" >&2
   exit 2
 fi
 
@@ -29,6 +31,10 @@ for command in curl shasum python3; do
     exit 1
   }
 done
+command -v gpgv >/dev/null 2>&1 || {
+  echo "error: gpgv is required to check Node's signed SHASUMS256; install GnuPG" >&2
+  exit 1
+}
 
 # --- GCS client: `gcloud storage`, and only `gcloud storage` ---
 # gsutil was retired from this repo on 2026-09-17. It is a standalone Python tool that only
@@ -43,6 +49,7 @@ fi
 
 # exists and fetch_manifest: the publish scripts' one reading of the bucket. gcs_put_once.py: the one check before every
 # versioned upload (#5382, #5406): the same bytes already there skip, other bytes fail, and nothing is overwritten.
+# gcs_manifest.py: the one manifest write (#5421).
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$REPO/cli/scripts/lib/gcs.sh"
 GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
@@ -51,7 +58,6 @@ METADATA_PATH="${METADATA_PATH:-harness/staging/runtime/metadata.json}"
 NODE_BASE="${NODE_DIST_BASE:-https://nodejs.org/dist}/v${VERSION}"
 WORK_DIR="$(mktemp -d)"
 SRC="$WORK_DIR/metadata.json"
-DST="$WORK_DIR/metadata.next.json"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 # The manifest first: a read that fails other than "not there" stops here, before any upload.
@@ -59,6 +65,8 @@ if [ "$DRY_RUN" != 1 ]; then
   fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" metadata.json
 fi
 curl -fsSL "$NODE_BASE/SHASUMS256.txt" -o "$WORK_DIR/SHASUMS256.txt"
+curl -fsSL "$NODE_BASE/SHASUMS256.txt.sig" -o "$WORK_DIR/SHASUMS256.txt.sig"
+bash "$REPO/cli/scripts/lib/verify-node-shasums.sh" "$WORK_DIR/SHASUMS256.txt" "$WORK_DIR/SHASUMS256.txt.sig"
 
 declare -a ENTRIES=()
 for pair in \
@@ -99,39 +107,19 @@ if [ "$DRY_RUN" = 1 ]; then
 fi
 
 
-python3 - "$SRC" "$DST" "${ENTRIES[@]}" <<'PY'
+python3 -I - "$WORK_DIR/entries.json" "${ENTRIES[@]}" <<'PY'
 import json, sys
-src, dst, *entries = sys.argv[1:]
-# fetch_manifest wrote {} for a manifest that is not there. One that is there but does not read as an object stops:
-# starting from {} would publish a manifest without every other key (#5406).
-with open(src) as f:
-    raw = f.read()
-try:
-    document = json.loads(raw) if raw.strip() else {}
-except json.JSONDecodeError as error:
-    sys.exit(f"error: metadata.json is not a JSON object ({error}); nothing was merged")
-if not isinstance(document, dict):
-    sys.exit("error: metadata.json is not a JSON object; nothing was merged")
-node = document.setdefault("node", {})
-if not isinstance(node, dict):
-    sys.exit("error: metadata.json's node entry is not a JSON object; nothing was merged")
+dst, *entries = sys.argv[1:]
+node = {}
 for entry in entries:
     key, version, url, sha256, size, archive_root = entry.split("|", 5)
-    node[key] = {
-        "version": version,
-        "url": url,
-        "sha256": sha256,
-        "size": int(size),
-        "archiveRoot": archive_root,
-    }
+    node[key] = {"version": version, "url": url, "sha256": sha256, "size": int(size), "archiveRoot": archive_root}
 with open(dst, "w") as f:
-    json.dump(document, f, indent=2)
-    f.write("\n")
+    json.dump(node, f)
 PY
-
-gcloud storage cp --content-type=application/json \
-       --cache-control='no-cache, no-store, must-revalidate' \
-       "$DST" "gs://${GCS_BUCKET}/${METADATA_PATH}"
+# Written over the generation it was read at, and read and merged again when another publish got there first: the
+# Windows Node publisher writes this manifest too (#5421). Every other key and platform stays as read.
+python3 -I "$REPO/scripts/gcs_manifest.py" "gs://${GCS_BUCKET}/${METADATA_PATH}" fields node "$WORK_DIR/entries.json"
 
 echo ">> published managed Node v${VERSION}"
 echo ">> manifest: ${PUBLIC_BASE%/}/${METADATA_PATH}"

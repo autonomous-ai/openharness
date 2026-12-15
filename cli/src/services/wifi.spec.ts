@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { QUOTA_CASES } from '../cable/__fixtures__/quotaStops.js'
 import { emptyPorts, type CoreApi, type RemoteClient, type WifiPort } from '../core/api.js'
+import { deviceErrorText } from '../core/cardText.js'
 import { AutonomousDeviceService } from '../lib/autonomous-device/service.js'
 import { createDeviceStore } from '../lib/autonomous-device/storeRuntime.js'
 import { deriveTurnSummary } from '../lib/deviceRecap.js'
@@ -124,6 +126,17 @@ describe('the Wi-Fi device, with the dials', () => {
     port.delivery({ deliveryId: 'nobody', sessionId: 'agent', state: 'delivered' })
     port.inputStatus({ deliveryId: 'nobody', sessionId: 'agent', mode: 'queued', phase: 'waiting' } as never)
     port.revealed('op', 'agent')
+  })
+
+  // On the cable dials a quota stop is one Needs you row in place of its failed-turn card (services/devices.ts); every
+  // other client keeps the core's card as it is (#5343).
+  it('a Codex quota stop\'s failed-turn card reaches it as the core wrote it', async () => {
+    const { core, port, hello } = started()
+    await hello()
+    vi.mocked(core.wifi.send).mockClear()
+    const text = deviceErrorText(QUOTA_CASES.find((c) => c.engine === 'codex' && c.stop !== null)!.text, 'codex')
+    port.card({ type: 'commander_event', agentId: 'agent', payload: { kind: 'error', text } })
+    expect(sent(core).at(-1)).toMatchObject({ frame: 'autonomous_device_event', kind: 'agent.error', payload: { kind: 'error', text } })
   })
 
   it('moves the window\'s focus in order, against the agents as they are, and tells the core the revision before anything carries it', async () => {

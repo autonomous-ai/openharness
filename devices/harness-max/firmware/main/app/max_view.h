@@ -11,7 +11,7 @@
 #include "max_feed.h"
 #include "terminal.h"
 
-typedef enum { MAX_HIT_CELL, MAX_HIT_BACK, MAX_HIT_PAGE, MAX_HIT_NEXT, MAX_HIT_CLOSE, MAX_HIT_SEND,
+typedef enum { MAX_HIT_CELL, MAX_HIT_BACK, MAX_HIT_PAGE, MAX_HIT_CLOSE, MAX_HIT_SEND,
                MAX_HIT_NEED_OPEN, MAX_HIT_NEED_REPLY, MAX_HIT_NEED_CLARIFY, MAX_HIT_NEED_ASIDE,
                MAX_HIT_TOAST, MAX_HIT_BELL,
                MAX_HIT_NEED_CELL,   // an Overview cell that needs you: its card (decision 11)
@@ -30,8 +30,8 @@ typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
 } max_hits_t;
 #define MAX_BAND_CELLS_X0 340   // the Overview (and Not connected, No agents yet): right of the app column's line, the
 #define MAX_BAND_CELLS_X1 1920  // cells to the glass's edge
-#define MAX_BAND_PAGE_X0 160    // an agent's page: right of Back, left of the next column
-#define MAX_BAND_PAGE_X1 1744
+#define MAX_BAND_PAGE_X0 160    // an agent's page: right of the app column, to the glass's edge
+#define MAX_BAND_PAGE_X1 1920
 #define MAX_BAND_APPS_X0 240    // the Apps page: right of Back's line, the cards to the glass's edge
 #define MAX_BAND_APPS_X1 1920
 #define MAX_BAND_CARD_X0 0      // the card: a sideways swipe anywhere left of ✕ turns k/N
@@ -39,9 +39,9 @@ typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
 
 // Clears s to black and draws the screen; hits gets the zones drawn, the swipe band, the screen's kind and the card's
 // letter lines. Returns the ms (>= 1) until something drawn next changes: a pet's beat (the card's and the toast's
-// too), a working clock's second, a Done/Failed chip's age, a notice's end (on the card's line too) or Talk's next wave
-// sample (100 ms after the last); UINT32_MAX when nothing moves. Call it from one task, the render task: it bakes its
-// strokes (the chevrons, Talk's ✕, the bell) on first use and keeps them.
+// too), a working clock's second, a Done/Failed cell's or page's age, a notice's end (on the card's line too) or Talk's
+// next wave sample (100 ms after the last); UINT32_MAX when nothing moves. Call it from one task, the render task: it
+// bakes its strokes (the Apps page's chevron, Talk's ✕, the bell) on first use and keeps them.
 uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits);
 // The first hit holding (x, y), or NULL: read from the frame drawn, never the list now.
 const max_hit_t *max_view_hit(const max_hits_t *hits, int x, int y);
@@ -53,6 +53,6 @@ typedef struct { const max_hit_t *hit; int16_t band_x0, band_x1; bool drag_ok; }
 max_touch_t max_view_touch(const max_hits_t *hits, int x, int y);
 // The chip's words for the screen's cell at now_ms (spec section 4, Copy), as max_view draws them; declared for the test.
 void max_view_chip_text(const max_screen_t *screen, int cell, uint32_t now_ms, char *out, size_t n);
-// An agent page's chip (frame 07): a Done turn reads "Done · now" under a minute, where its cell reads "Done"; every
-// other case is max_view_chip_text's words for cell 0. Declared for the test.
-void max_view_page_chip_text(const max_screen_t *screen, uint32_t now_ms, char *out, size_t n);
+// An agent page's age at the end of the name's row: a Done or Failed turn's, "now" under a minute and then "<age> ago";
+// "" for any other page or a turn with no time. Declared for the test.
+void max_view_page_age(const max_screen_t *screen, uint32_t now_ms, char *out, size_t n);

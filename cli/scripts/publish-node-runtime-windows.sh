@@ -3,12 +3,12 @@
 # win32-x64 and win32-arm64 keys. install.ps1 and the CLI's ensureManagedRuntime read those keys. The macOS and
 # Linux half is desktop/scripts/publish-managed-node-runtime.sh.
 #
-# This script also checks the signature on SHASUMS256.txt, using the Node release keyring pinned below by commit
-# and digest. A tampered checksum list therefore cannot vouch for a tampered zip.
+# It also checks the signature on SHASUMS256.txt, through lib/verify-node-shasums.sh, which pins the Node release
+# keyring by commit and digest. A tampered checksum list therefore cannot vouch for a tampered zip.
 #
 # It publishes to STAGING by default (harness/staging/runtime/metadata.json). Production is
 # harness/runtime/metadata.json, which every installer and daemon reads, and publishing there is the owner's step:
-#   METADATA_PATH=harness/runtime/metadata.json bash cli/scripts/publish-node-runtime-windows.sh 24.22.2
+#   METADATA_PATH=harness/runtime/metadata.json bash cli/scripts/publish-node-runtime-windows.sh 24.22.3
 # The merge keeps every other key, the Mac's included.
 # DRY_RUN=1 DRY_RUN_OUT=<dir> downloads and verifies, writes the manifest into <dir>, and touches no bucket.
 set -euo pipefail
@@ -16,7 +16,7 @@ set +x
 
 VERSION="${1:-}"
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "usage: $0 <Node version, e.g. 24.22.2>" >&2
+  echo "usage: $0 <Node version, e.g. 24.22.3>" >&2
   exit 2
 fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # cli/
@@ -24,10 +24,6 @@ GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
 PUBLIC_BASE="${GCS_PUBLIC_BASE_URL:-https://storage.googleapis.com/${GCS_BUCKET}}"
 METADATA_PATH="${METADATA_PATH:-harness/staging/runtime/metadata.json}"
 NODE_DIST_BASE="${NODE_DIST_BASE:-https://nodejs.org/dist}"
-# The pinned keyring is nodejs/release-keys at 481637f8 (2026-09-01): the active release keys as a gpg keyring.
-# Moving the pin is a reviewed change, and both lines move together.
-KEYRING_URL="${NODE_RELEASE_KEYRING_URL:-https://raw.githubusercontent.com/nodejs/release-keys/481637f813e912c4aa3622d7964ab426c97b8e8d/gpg-only-active-keys/pubring.kbx}"
-KEYRING_SHA256="${NODE_RELEASE_KEYRING_SHA256:-140f2ad5260fd62773b6243ce8e1d3009645d558f121b8262c55e383dc285932}"
 DRY_RUN="${DRY_RUN:-0}"
 if [ "$DRY_RUN" != 0 ] && [ "$DRY_RUN" != 1 ]; then
   echo "error: DRY_RUN must be 0 or 1, not '$DRY_RUN'; nothing was published." >&2
@@ -36,7 +32,7 @@ fi
 # Only a runtime manifest, production's or a staging prefix's: a typo must never rewrite the cli manifest every daemon polls.
 [[ "$METADATA_PATH" =~ ^harness/(staging[a-z0-9-]*/)?runtime/metadata\.json$ ]] || { echo "error: METADATA_PATH '$METADATA_PATH' is not a runtime manifest (harness/runtime/metadata.json, or one under a staging prefix)" >&2; exit 2; }
 
-for command in curl gpgv node; do
+for command in curl gpgv node python3; do
   command -v "$command" >/dev/null 2>&1 || { echo "error: $command is required" >&2; exit 1; }
 done
 if [ "$DRY_RUN" != 1 ]; then
@@ -49,19 +45,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/gcs.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-curl -fsSL "$KEYRING_URL" -o "$WORK/pubring.kbx"
-[ "$(sha256_of "$WORK/pubring.kbx")" = "$KEYRING_SHA256" ] || {
-  echo "error: the Node release keyring at $KEYRING_URL does not match its pinned sha256" >&2
-  exit 1
-}
 base="${NODE_DIST_BASE%/}/v${VERSION}"
 curl -fsSL "$base/SHASUMS256.txt" -o "$WORK/SHASUMS256.txt"
 curl -fsSL "$base/SHASUMS256.txt.sig" -o "$WORK/SHASUMS256.txt.sig"
-if ! gpgv --keyring "$WORK/pubring.kbx" "$WORK/SHASUMS256.txt.sig" "$WORK/SHASUMS256.txt" 2>"$WORK/gpgv.log"; then
-  cat "$WORK/gpgv.log" >&2
-  echo "error: SHASUMS256.txt for Node v$VERSION does not carry a valid signature from a Node release key" >&2
-  exit 1
-fi
+bash "$ROOT/scripts/lib/verify-node-shasums.sh" "$WORK/SHASUMS256.txt" "$WORK/SHASUMS256.txt.sig"
 
 printf '{}' > "$WORK/entries.json"
 UPLOADS=()
@@ -79,11 +66,8 @@ for arch in x64 arm64; do
   node "$ROOT/scripts/lib/runtimeManifest.mjs" entry "$WORK/entries.json" "win32-$arch" "v$VERSION" "$url" "$actual" "$size" "node-v${VERSION}-win-${arch}"
 done
 
-if [ "$DRY_RUN" = 1 ]; then
-  printf '{}' > "$WORK/metadata.json"
-else
-  # The existing manifest first: start from {} only when it is confirmed absent; any other failure aborts, and nothing
-  # is uploaded.
+if [ "$DRY_RUN" != 1 ]; then
+  # The manifest first: a read that fails other than "not there" stops here, before any upload (lib/gcs.sh).
   fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
   # The one check before each versioned upload (scripts/gcs_put_once.py, #5413): nothing there uploads create-only,
   # these same bytes skip, other bytes stop naming the object and are never replaced. A rerun after one zip went up
@@ -93,15 +77,17 @@ else
     python3 -I "$ROOT/../scripts/gcs_put_once.py" "$WORK/$archive" "gs://${GCS_BUCKET}/${object}" --sha256 "$actual"
   done
 fi
-node "$ROOT/scripts/lib/runtimeManifest.mjs" platforms "$WORK/metadata.json" "$WORK/metadata.next.json" node "$WORK/entries.json"
+MANIFEST="$ROOT/../scripts/gcs_manifest.py"
 
 if [ "$DRY_RUN" = 1 ]; then
   out="${DRY_RUN_OUT:?DRY_RUN=1 needs DRY_RUN_OUT, a folder for the manifest}"
   mkdir -p "$out"
-  cp "$WORK/metadata.next.json" "$out/metadata.json"
+  # A dry run reads no bucket: its manifest is these entries alone.
+  python3 -I "$MANIFEST" --local /dev/null "$out/metadata.json" fields node "$WORK/entries.json"
   echo ">> dry run: manifest in $out/metadata.json"
   exit 0
 fi
-gcloud storage cp --content-type=application/json --cache-control='no-cache, no-store, must-revalidate' \
-  "$WORK/metadata.next.json" "gs://${GCS_BUCKET}/${METADATA_PATH}"
+# Written over the generation it was read at, and read and merged again when another publish got there first: the Mac
+# Node publisher writes this manifest too (#5421).
+python3 -I "$MANIFEST" "gs://${GCS_BUCKET}/${METADATA_PATH}" fields node "$WORK/entries.json"
 echo ">> published Node v${VERSION} for Windows to ${PUBLIC_BASE%/}/${METADATA_PATH}"
