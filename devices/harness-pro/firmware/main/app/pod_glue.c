@@ -1205,9 +1205,9 @@ bool pod_ui_notify_text(pod_ui_t *u, const char *agent_id, pod_tier_t tier, cons
     if (question) pod_model_unread_ask(&u->model, a->id, a->name, text, now_ms);
     else pod_model_unread_add(&u->model, a->id, a->name, text, (int32_t)pod_agent_secs(a, now_ms), now_ms);
     u->dirty = true;
-    if (looking) {   // its own room is on screen: shown in place, read at once, no sound, no wake, no toast
-        pod_model_unread_read(&u->model, a->id);
-        return false;
+    if (looking) {   // its own room is on screen: shown in place, read at once, no toast; it still beeps (#5494: presence
+        pod_model_unread_read(&u->model, a->id);   // never quiets a need)
+        return tier == POD_TIER_ALERT;
     }
     // The toast (alert only): none over the update, nor over the bubble that says the same. It shows only over a room, never for
     // the agent it is, and not over Home, Notices or Talk; a toast raised for the next notice replaces this one.

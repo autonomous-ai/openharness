@@ -43,7 +43,6 @@ import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/terminal/terminal_typography.dart';
 import 'package:harness/widgets/copied_chip.dart';
 import 'package:harness/widgets/desk_sync_snack_bar.dart';
-import 'package:harness/widgets/desktop_workspace_tab.dart';
 import 'package:harness/widgets/engine_identity.dart' show kTerminalEngine;
 import 'package:harness/widgets/device_app_band.dart';
 import 'package:harness/widgets/layout_palette.dart';
@@ -826,33 +825,6 @@ class _Gallery extends StatelessWidget {
               ),
             ],
           ),
-          section('hachi-tab', 'Hachi\'s tab: first, with no ×, beside a tab', [
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Row(
-                children: [
-                  for (final (hachi, label, hint) in [
-                    (true, 'Hachi', '⇧⌘H'),
-                    (false, 'api', '⌘1'),
-                  ])
-                    SizedBox(
-                      width: 180,
-                      height: 34,
-                      child: DesktopWorkspaceTab(
-                        id: label,
-                        label: label,
-                        selected: hachi,
-                        fixed: hachi,
-                        showShortcuts: const AlwaysStoppedAnimation(true),
-                        shortcutHint: hint,
-                        onSelect: () {},
-                        onClose: hachi ? null : () {},
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ]),
           section(
             'desk-sync',
             'The workspace\'s line when the desk refuses a tab change',

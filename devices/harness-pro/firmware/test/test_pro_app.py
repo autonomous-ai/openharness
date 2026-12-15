@@ -2029,18 +2029,33 @@ static void notify_banner_beep_and_expiry(void) {
     // An agent the roster does not hold: nothing.
     pro_app_summary("zz", "t", "ghost", NULL, false, POD_TIER_ALERT);
     CHECK(BEEPS == 0 && U.model.unread_count == 0);
-    // Awake on that agent's own screen: no beep, no wake, the entry is read at once. Dark on it: news, and the glass lights.
+    // Awake on that agent's own screen, presence never quiets a need (#5494, Ken's rule #5489): one beep, no toast, the
+    // entry read at once as it shows in place. Dark on it: news, the glass lights, and it beeps (past the coalescing).
     notif_setup();
     now = 40000;
     pod_ui_focus(&U, "a3", now);
     CHECK(top() == POD_V_AGENT || top() == POD_V_RECAP);
     pro_app_summary("a3", "t", "Looked at.", NULL, false, POD_TIER_ALERT);
     render();
-    CHECK(BEEPS == 0 && banner() == NULL && U.model.unread_count == 0);   // its recap is on screen: no beep, read at once
+    CHECK(BEEPS == 1 && banner() == NULL && U.model.unread_count == 0);   // its recap is on screen: a beep, read at once
+    now += POD_BEEP_COALESCE_MS + 1000;
     pro_app_sleep();
     CHECK(pro_app_asleep());
     pro_app_summary("a3", "t", "In the dark.", NULL, false, POD_TIER_ALERT);
-    CHECK(BEEPS == 1 && U.model.unread_count == 1 && !pro_app_asleep());
+    CHECK(BEEPS == 2 && U.model.unread_count == 1 && !pro_app_asleep());
+    // A question for the agent on screen beeps once; the same one told again (re-sent after a relink) does not, past the
+    // coalescing too; another agent's question still beeps.
+    notif_setup();
+    now = 40000;
+    pod_ui_focus(&U, "a3", now);
+    pro_app_question("a3", "r9", "Ship it?", false);
+    CHECK(BEEPS == 1);
+    now += POD_BEEP_COALESCE_MS + 1000;
+    pro_app_question("a3", "r9", "Ship it?", false);
+    CHECK(BEEPS == 1);
+    now += POD_BEEP_COALESCE_MS + 1000;
+    pro_app_question("a1", "r10", "Merge it?", false);
+    CHECK(BEEPS == 2);
 }
 
 
@@ -2089,12 +2104,12 @@ static void notify_question_and_error(void) {
     now += 40000;
     pro_app_question("a3", "r1", "Again?", false);
     CHECK(!pro_app_asleep() && BEEPS == 2);
-    // Its own room: no beep, nothing filed.
+    // Its own room: a beep (#5494: presence never quiets a need), nothing filed, as it shows in place.
     pro_app_question_close("a3", "r1");
     notif_setup();
     pod_ui_focus(&U, "a3", now);
     pro_app_question("a3", "r1", "Here?", false);
-    CHECK(BEEPS == 0 && U.model.unread_count == 0);
+    CHECK(BEEPS == 1 && U.model.unread_count == 0);
     // turn.error: a failed entry, an alert.
     notif_room();
     pro_app_turn("a3", "error", "Build broke", 0);

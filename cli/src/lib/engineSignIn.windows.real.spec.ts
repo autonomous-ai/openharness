@@ -227,7 +227,8 @@ describe.runIf(process.platform === 'win32')('Codex and Claude Code signed in on
     console.log(`[#5460] Claude Code ${version}, Windows ${process.arch}: ${answer.state === 'page'
       ? `BROWSER ${shape(answer.url)}; printed ${shape(answer.codeUrl)}` : said.join(' | ')}`)
     expect(answer, said.join(' | ')).toMatchObject({ ok: true, state: 'page' })
-    expect(signInPage('claude', String(answer.url), 'browser')).toEqual({ page: answer.url })
+    // A failure names the refusal alone, never the page, whose query this run's CI log would keep.
+    expect(signInPage('claude', String(answer.url), 'browser')).not.toHaveProperty('refused')
     expect(loopbackRedirectOf(String(answer.url))).not.toBeNull()
     expect(typeof answer.codeUrl).toBe('string')
   }, 300_000)

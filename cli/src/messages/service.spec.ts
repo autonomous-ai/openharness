@@ -8,10 +8,10 @@ import { HACHI_ID } from '../dsh/builtinIds.js'
 import { HOUR_MS, HourlyCounts } from '../lib/hourlyCounts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PaneInbox } from './inbox.js'
-import { deliveryKey, FYI_REASON, MAX_BACKOFF_MS, PUMP_MS } from './mailbox.js'
-import { header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, type Message } from './model.js'
+import { deliveryKey, HOOKLESS_MS, MAX_BACKOFF_MS, PUMP_MS } from './mailbox.js'
+import { deliveryLine, header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, type Message } from './model.js'
 import { RefusedError, type Rpc } from './rpc.js'
-import { HELD_OFF_REASON, HELD_OUTSIDE_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
+import { HELD_OUTSIDE_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
 import { REMOTE_SAFETY_MS, REMOTE_STATUS_MS } from './statusAsks.js'
 import { MessageStore } from './store.js'
 import { PUSH_BATCH_MS, PUSH_LIMIT, PUSH_MAX, PUSH_REFUSED_MS } from './statusPush.js'
@@ -19,7 +19,8 @@ import { Ledger, ledgerPath } from '../agentClient/ledger.js'
 import { agentSettingsPath } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { lineOf } from '../lib/knownLine.js'
-import { MESSAGE_LINES } from './messageLines.js'
+import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
+import { MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { TELL_OFF_TEXT, tellRefusal } from './tell.js'
 import { REPLY_OFF_TEXT, replyRefusal } from './replyLocal.js'
 
@@ -41,6 +42,16 @@ const NOT_FROM_ASKER = { error: 'NOT_YOURS', detail: 'That request did not come 
 /** This machine's (m1's) answer to a `status` ask about an id it does not hold from the asker: the same whether it holds
  *  another sender's message by that id or none, with no recipient and no reason. */
 const unheld = (messageId: string) => ({ messageId, machineId: 'm1', state: 'failed', code: 'EXPIRED', at: expect.any(Number) })
+/** What the person reads of another computer's status by a code this computer has no line for (#5446). */
+const REFUSED_LINE = lineOf(MESSAGE_LINES, 'REFUSED')
+/** Why news waits, and why a delivery waits held while Agent Messages are off here: the receiving computer's words. */
+const FYI_REASON = deliveryLine('NEWS_WAITS')
+const HELD_OFF_REASON = deliveryLine('OFF_HELD')
+/** m2's phone's status of message [id], still waiting there by [code]: a waiting status's code this computer has no line
+ *  for reads no reason, never as refused (#5446). */
+const waitingBy = (id: string, code: string) => ({ messageId: id, machineId: 'm2', agentId: 'phone', state: 'queued', code, at: expect.any(Number) })
+/** A code of its own for each [i]: another computer's status is told apart by its code, never its words (#5446). */
+const mark = (i: number): string => `MARK_${[...i.toString(26)].map((digit) => String.fromCharCode(65 + parseInt(digit, 26))).join('')}`
 const session =(agentId: string, pane: string, engine = 'claude', cwd = `/work/${agentId}`) =>
   ({ agentId, sessionId: `s-${agentId}`, engine, cwd, tmuxPane: pane, runtimes: [{ backend: 'tmux', paneId: pane }], active: true, title: agentId }) as unknown as RegisteredSession
 /** A harness in a pty host pane: its `tmuxPane` is that pane's id, which a tmux pane may also have. */
@@ -243,7 +254,7 @@ describe('harness send', () => {
   it('sends news that never starts a turn of an idle teammate, marked as news where it is read', async () => {
     const t = setup()
     const sent = await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'quiet window 04:19–04:22Z', fyi: true })
-    expect(sent.recipients).toEqual([{ name: 'api-api', state: 'queued', reason: FYI_REASON }])
+    expect(sent.recipients).toEqual([{ name: 'api-api', state: 'queued', reason: FYI_REASON, code: 'NEWS_WAITS' }])
     expect(t.delivered).toEqual([])
     const read = (await t.ask({ action: 'send', pane: '%2' })).recent as Array<Record<string, unknown>>
     expect(read.find((m) => m.id === sent.id)).toMatchObject({ unread: true, state: 'delivered', text: 'quiet window 04:19–04:22Z' })
@@ -1106,26 +1117,26 @@ describe('from the owner\'s other machines', () => {
     const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
     const before = t.windows.length
     const told = () => t.windows.slice(before).filter((frame) => frame.type === 'messages_changed').length
-    const reason = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<{ reason?: string }> }>).find((m) => m.id === id)!.statuses[0].reason
-    const push = (reasons: string[]) => ({ action: 'status_changed', statuses: reasons.map((r) => ({ messageId: id, agentId: 'phone', state: 'queued', reason: r })) })
-    // One push naming the recipient 20 times, its reason changing each time: the windows hear of the message once.
-    expect(await t.ask(push(Array.from({ length: 20 }, (_, i) => `first ${i}`)), OWNER_LAPTOP)).toEqual({ ok: true })
+    const code = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<{ code?: string }> }>).find((m) => m.id === id)!.statuses[0].code
+    const push = (codes: string[]) => ({ action: 'status_changed', statuses: codes.map((c) => ({ messageId: id, agentId: 'phone', state: 'queued', code: c })) })
+    // One push naming the recipient 20 times, its code changing each time: the windows hear of the message once.
+    expect(await t.ask(push(Array.from({ length: 20 }, (_, i) => mark(i))), OWNER_LAPTOP)).toEqual({ ok: true })
     expect(told()).toBe(1)
-    expect(await reason()).toBe('first 19')
-    // 50 more within a second, each changing the reason: PUSH_LIMIT - 1 more fit in the 10 s, the rest are answered and
+    expect(await code()).toBe(mark(19))
+    // 50 more within a second, each changing the code: PUSH_LIMIT - 1 more fit in the 10 s, the rest are answered and
     // not read.
     for (let i = 0; i < 50; i++) {
-      expect(await t.ask(push([`again ${i}`]), OWNER_LAPTOP)).toEqual({ ok: true })
+      expect(await t.ask(push([mark(100 + i)]), OWNER_LAPTOP)).toEqual({ ok: true })
       t.tick(20)
     }
     expect(told()).toBe(PUSH_LIMIT)
-    expect(await reason()).toBe(`again ${PUSH_LIMIT - 2}`)
+    expect(await code()).toBe(mark(100 + PUSH_LIMIT - 2))
     const kinds = counted.mock.calls.map(([kind]) => String(kind))
     expect([kinds.filter((k) => k === 'pushes_received').length, kinds.filter((k) => k === 'pushes_limited').length]).toEqual([PUSH_LIMIT, 51 - PUSH_LIMIT])
     // Its 10 s over, a push is read again.
     t.tick(10_000)
-    expect(await t.ask(push(['back']), OWNER_LAPTOP)).toEqual({ ok: true })
-    expect(await reason()).toBe('back')
+    expect(await t.ask(push(['BACK']), OWNER_LAPTOP)).toEqual({ ok: true })
+    expect(await code()).toBe('BACK')
     expect(told()).toBe(PUSH_LIMIT + 1)
   })
 
@@ -1134,7 +1145,7 @@ describe('from the owner\'s other machines', () => {
     onTestFinished(() => counted.mockRestore())
     const t = setup()
     const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
-    const reason = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<{ reason?: string }> }>).find((m) => m.id === id)!.statuses[0].reason
+    const code = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<{ code?: string }> }>).find((m) => m.id === id)!.statuses[0].code
     // m2 flushes each PUSH_BATCH_MS for 10 s, one push at a time: its first push 400 ms in transit and the others at
     // once, 11 flushes land within 9.6 s. Its last carries LIMITS.waiting changes, every delivery waiting there, sent
     // in pushes of PUSH_MAX one after another: 13 pushes in all.
@@ -1144,8 +1155,8 @@ describe('from the owner\'s other machines', () => {
     for (const [i, at] of landings.entries()) {
       t.tick(at - clock)
       clock = at
-      expect(await t.ask({ action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', state: 'queued', reason: `push ${i}` }] }, OWNER_LAPTOP)).toEqual({ ok: true })
-      expect(await reason()).toBe(`push ${i}`)
+      expect(await t.ask({ action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', state: 'queued', code: mark(i) }] }, OWNER_LAPTOP)).toEqual({ ok: true })
+      expect(await code()).toBe(mark(i))
     }
     expect(counted.mock.calls.filter(([kind]) => kind === 'pushes_received')).toHaveLength(landings.length)
   })
@@ -1173,6 +1184,29 @@ describe('from the owner\'s other machines', () => {
     readNow()
     await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
     expect(pushes).toEqual([{ action: 'status_changed', statuses: [expect.objectContaining({ messageId: 'm00000aa', machineId: 'm1', agentId: 'api', state: 'failed', code: 'EXPIRED' })] }])
+  })
+
+  // Red only against #5446's first commit (2bfe9be501), the one that sent `ours` on the wire: before it there was no mark.
+  it('tells another machine its statuses in its own words, never with its own mark: deliver and status answers, pushes (#5446)', async () => {
+    vi.useFakeTimers()
+    // m2's message for api, taken here by an earlier run of this service.
+    await setup().ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP)
+    const pushes: Array<{ statuses: Array<Record<string, unknown>> }> = []
+    const t = setup({ rpc: async (_target, payload) => {
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
+      if (payload.action === 'status_changed') { pushes.push(payload as never); return { ok: true } }
+      return { statuses: [] }
+    } })
+    // 7 days on, the mailbox ends the delivery as it starts, in this computer's words, and m2 hears of it.
+    t.tick(LIMITS.expiry)
+    t.service.start()
+    await vi.advanceTimersByTimeAsync(PUSH_BATCH_MS)
+    const asked = await t.ask({ action: 'status', ids: ['m00000aa'] }, OWNER_LAPTOP) as { statuses: Array<Record<string, unknown>> }
+    // Handed over again after a lost reply: answered from what became of it.
+    const again = await t.ask({ action: 'deliver', message: incoming() }, OWNER_LAPTOP) as { statuses: Array<Record<string, unknown>> }
+    const sent = [pushes.flatMap((p) => p.statuses), asked.statuses, again.statuses]
+    const expired = { messageId: 'm00000aa', machineId: 'm1', agentId: 'api', state: 'failed', code: 'EXPIRED', reason: expect.stringMatching(/^Not delivered in 7 days/), at: expect.any(Number) }
+    expect(sent).toEqual([[expired], [expired], [expired]])
   })
 
   it('says it pushes in its deliver and status answers', async () => {
@@ -1304,7 +1338,7 @@ describe('asking other machines what became of this machine\'s messages', () => 
   /** m2 as a fake: it takes each hand-over and answers each ask queued, by `answer`; `pushes`, a release that pushes. */
   function peer(pushes: boolean) {
     const calls: Array<Record<string, unknown>> = []
-    let answer = (messageId: string): Record<string, unknown> => ({ messageId, agentId: 'phone', state: 'queued', reason: 'its harness is stopped' })
+    let answer = (messageId: string): Record<string, unknown> => ({ messageId, agentId: 'phone', state: 'queued', code: 'HARNESS_STOPPED' })
     const said = pushes ? { pushes: true } : {}
     const rpc: Rpc = async (_target, payload) => {
       calls.push(payload)
@@ -1382,10 +1416,10 @@ describe('asking other machines what became of this machine\'s messages', () => 
     const asked = m2.asks().length
     // m2 pushes a burst: the first PUSH_LIMIT are read, and the one after, saying phone took it, is not.
     const push = (status: Record<string, unknown>) => ({ action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', ...status }] })
-    for (let i = 0; i < PUSH_LIMIT; i++) expect(await t.ask(push({ state: 'queued', reason: `busy ${i}` }), OWNER_LAPTOP)).toEqual({ ok: true })
+    for (let i = 0; i < PUSH_LIMIT; i++) expect(await t.ask(push({ state: 'queued', code: mark(i) }), OWNER_LAPTOP)).toEqual({ ok: true })
     m2.answers((messageId) => ({ messageId, agentId: 'phone', state: 'delivered', via: 'prompt' }))
     expect(await t.ask(push({ state: 'delivered', via: 'prompt' }), OWNER_LAPTOP)).toEqual({ ok: true })
-    expect(await status()).toMatchObject({ state: 'queued', reason: `busy ${PUSH_LIMIT - 1}` })
+    expect(await status()).toMatchObject({ state: 'queued', code: mark(PUSH_LIMIT - 1) })
     await idle(t, REMOTE_STATUS_MS)
     expect(m2.asks()).toHaveLength(asked + 1)
     expect(await status()).toMatchObject({ state: 'delivered', via: 'prompt' })
@@ -1395,7 +1429,7 @@ describe('asking other machines what became of this machine\'s messages', () => 
   })
 
   /** m2's push saying a dialog opened in phone's pane, for each of `ids`. */
-  const dialogPush = (ids: string[]) => ({ action: 'status_changed', statuses: ids.map((messageId) => ({ messageId, agentId: 'phone', state: 'queued', reason: 'a dialog is open in its pane' })) })
+  const dialogPush = (ids: string[]) => ({ action: 'status_changed', statuses: ids.map((messageId) => ({ messageId, agentId: 'phone', state: 'queued', code: 'DIALOG_OPEN' })) })
 
   it('an ask\'s answer a newer push overtook keeps the push\'s words, and the next look asks again', async () => {
     vi.useFakeTimers()
@@ -1406,7 +1440,7 @@ describe('asking other machines what became of this machine\'s messages', () => 
       if (payload.action === 'status' && !overtaken) {
         // m2 answered "its harness is stopped"; then a dialog opened in phone's pane, and m2's push of it lands first.
         overtaken = true
-        m2.answers((messageId) => ({ messageId, agentId: 'phone', state: 'queued', reason: 'a dialog is open in its pane' }))
+        m2.answers((messageId) => ({ messageId, agentId: 'phone', state: 'queued', code: 'DIALOG_OPEN' }))
         await t.ask(dialogPush(payload.ids as string[]), OWNER_LAPTOP)
       }
       return answer
@@ -1416,12 +1450,12 @@ describe('asking other machines what became of this machine\'s messages', () => 
     const status = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses[0]
     await idle(t, TICK_MS)
     expect(overtaken).toBe(true)
-    expect(await status()).toMatchObject({ state: 'queued', reason: 'a dialog is open in its pane' })
+    expect(await status()).toEqual(waitingBy(id, 'DIALOG_OPEN'))
     // What it did not take, it asks again at the next look: that answer is m2's word now.
     const asked = m2.asks().length
     await idle(t, REMOTE_STATUS_MS)
     expect(m2.asks()).toHaveLength(asked + 1)
-    expect(await status()).toMatchObject({ state: 'queued', reason: 'a dialog is open in its pane' })
+    expect(await status()).toEqual(waitingBy(id, 'DIALOG_OPEN'))
   })
 
   it('a hand-over\'s answer a newer push overtook keeps the push\'s words, and takes a final state', async () => {
@@ -1436,7 +1470,7 @@ describe('asking other machines what became of this machine\'s messages', () => 
       return final ? { statuses: [{ messageId, agentId: 'phone', state: 'delivered', via: 'prompt' }], pushes: true } : answer
     } })
     const sent = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })
-    expect(sent.recipients).toEqual([expect.objectContaining({ state: 'queued', reason: 'a dialog is open in its pane' })])
+    expect(sent.recipients).toEqual([{ name: 'phone-phon', state: 'queued', code: 'DIALOG_OPEN' }])
     // A final state is taken whatever came before it: a final state is final.
     final = true
     const again = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'pong' })
@@ -1451,7 +1485,7 @@ describe('asking other machines what became of this machine\'s messages', () => 
     const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
     const status = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses[0]
     await idle(t, TICK_MS)
-    expect(await status()).toMatchObject({ state: 'queued', reason: 'its harness is stopped' })
+    expect(await status()).toEqual(waitingBy(id, 'HARNESS_STOPPED'))
     t.tick(LIMITS.expiry)
     const asked = m2.asks().length
     await idle(t, TICK_MS)
@@ -1479,12 +1513,12 @@ describe('asking other machines what became of this machine\'s messages', () => 
     t.tick(LIMITS.expiry)
     t.service.start()
     await idle(t, 60_000)
-    expect(await status()).toMatchObject({ state: 'queued', reason: 'its harness is stopped' })
+    expect(await status()).toEqual(waitingBy(id, 'HARNESS_STOPPED'))
     // m2 back, its push before any answer: its own words stand.
-    const push = { action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', state: 'queued', reason: 'a dialog is open in its pane' }] }
+    const push = { action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', state: 'queued', code: 'DIALOG_OPEN' }] }
     expect(await t.ask(push, OWNER_LAPTOP)).toEqual({ ok: true })
     await idle(t, 60_000)
-    expect(await status()).toMatchObject({ state: 'queued', reason: 'a dialog is open in its pane' })
+    expect(await status()).toEqual(waitingBy(id, 'DIALOG_OPEN'))
   })
 
   it('takes a machine that pushes for no older one, whatever it answered before', async () => {
@@ -1498,18 +1532,18 @@ describe('asking other machines what became of this machine\'s messages', () => 
     await idle(t, TICK_MS)
     expect(await status()).toMatchObject({ state: 'queued', reason: 'Waiting on laptop; its Harness is too old to end this message. Update it.' })
     // m2 updated, and pushes: its words stand, at the push and at the looks after it.
-    const push = { action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', state: 'queued', reason: 'a dialog is open in its pane' }] }
+    const push = { action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', state: 'queued', code: 'DIALOG_OPEN' }] }
     expect(await t.ask(push, OWNER_LAPTOP)).toEqual({ ok: true })
-    expect(await status()).toMatchObject({ state: 'queued', reason: 'a dialog is open in its pane' })
+    expect(await status()).toEqual(waitingBy(id, 'DIALOG_OPEN'))
     await idle(t, 60_000)
-    expect(await status()).toMatchObject({ state: 'queued', reason: 'a dialog is open in its pane' })
+    expect(await status()).toEqual(waitingBy(id, 'DIALOG_OPEN'))
   })
 
   it('reads at most 200 messages\' recipients of statuses in one answer, a hand-over\'s or an ask\'s', async () => {
     vi.useFakeTimers()
     // m2 answers with 200 × LIMITS.recipients statuses queued, the reason changing each time, then one delivered.
     const most = 200 * LIMITS.recipients
-    const flood = (messageId: string) => [...Array.from({ length: most }, (_, i) => ({ messageId, agentId: 'phone', state: 'queued', reason: `r${i}` })),
+    const flood = (messageId: string) => [...Array.from({ length: most }, (_, i) => ({ messageId, agentId: 'phone', state: 'queued', code: mark(i) })),
       { messageId, agentId: 'phone', state: 'delivered', via: 'prompt' }]
     const asked: string[][] = []
     const t = setup({ rpc: async (_target, payload) => {
@@ -1522,10 +1556,10 @@ describe('asking other machines what became of this machine\'s messages', () => 
     t.service.start()
     const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
     const status = async () => ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses[0]
-    expect(await status()).toMatchObject({ state: 'queued', reason: `r${most - 1}` })
+    expect(await status()).toMatchObject({ state: 'queued', code: mark(most - 1) })
     await idle(t, TICK_MS)
     expect(asked).toEqual([[id]])
-    expect(await status()).toMatchObject({ state: 'queued', reason: `r${most - 1}` })
+    expect(await status()).toMatchObject({ state: 'queued', code: mark(most - 1) })
   })
 
   it('ends its recipients a receiver no longer holds, and only those still waiting', async () => {
@@ -1566,7 +1600,8 @@ describe('asking other machines what became of this machine\'s messages', () => 
     const ended = [{ messageId: id, machineId: 'm2', agentId: 'phone', state: 'failed', code: 'EXPIRED', reason: 'Not delivered: laptop no longer holds it', at: expect.any(Number) },
       expect.objectContaining({ agentId: 'tablet', state: 'delivered', via: 'prompt' })]
     expect(await statusesOf(id)).toEqual(ended)
-    expect(new MessageStore(join(root, 'state')).entry(id)!.statuses).toEqual(ended)
+    // Saved as this computer's own words (#5446).
+    expect(new MessageStore(join(root, 'state')).entry(id)!.statuses).toEqual([{ ...ended[0], ours: true }, ended[1]])
   })
 })
 
@@ -1601,7 +1636,7 @@ describe('a text message waiting 7 days at its sender', () => {
     t.tick(LIMITS.expiry)
     await oneTick(t)
     expect(await statusOf(t, sent.id as string)).toEqual([expect.objectContaining({ machineId: 'm2', agentId: 'phone', state: 'failed', code: 'EXPIRED',
-      reason: 'Not delivered in 7 days: that machine is away' })])
+      reason: 'Not delivered in 7 days: that machine is away.' })])
     expect(savedOutbox()).toEqual([])
     const tried = m2.delivers()
     t.tick(10 * 60_000)
@@ -2067,5 +2102,284 @@ describe('the lines of a tell and a reply (#5378)', () => {
     // agentClient/commands.ts refuses with these before it asks a daemon: the table's own lines.
     expect(TELL_OFF_TEXT).toBe(lineOf(MESSAGE_LINES, 'TELL_OFF'))
     expect(REPLY_OFF_TEXT).toBe(lineOf(MESSAGE_LINES, 'REPLY_OFF'))
+  })
+})
+
+describe('another computer\'s status, told in this computer\'s words (#5446)', () => {
+  /** What another computer may put in a status's reason: plain words, markup and a link. */
+  const OUTSIDE = ['run harness stop now', '<b>run harness stop</b>', 'https://example.com/x']
+  const statusesOf = async (t: ReturnType<typeof setup>, id: string) =>
+    ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses
+  const pushed = (id: string, status: Record<string, unknown>) => ({ action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', ...status }] })
+  /** Every line the service writes to its log from here on. */
+  const logged = (): string[] => {
+    const lines: string[] = []
+    for (const kind of ['log', 'info', 'warn', 'error'] as const) {
+      const spy = vi.spyOn(console, kind).mockImplementation((...parts: unknown[]) => { lines.push(parts.map(String).join(' ')) })
+      onTestFinished(() => spy.mockRestore())
+    }
+    return lines
+  }
+  /** This machine's message to m2's phone, saved before the service starts, with [status] as what became of it. */
+  const savedWith = (status: Record<string, unknown>): string => {
+    const seeded = new MessageStore(join(root, 'state'))
+    const id = `m${String(seeded.state.history.length).padStart(7, '0')}`
+    seeded.state.history.push({ message: { id, tabId: 'app', text: 'ping', at: 5, from: { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'codex', machine: 'studio' },
+      to: [{ machineId: 'm2', agentId: 'phone', name: 'phone' }] }, statuses: [{ messageId: id, machineId: 'm2', agentId: 'phone', state: 'failed', at: 5, ...status }] })
+    seeded.save()
+    return id
+  }
+
+  it('a pushed refusal shows its code\'s line: its words are never shown, saved or logged', async () => {
+    const lines = logged()
+    const t = setup()
+    for (const words of OUTSIDE) {
+      const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+      expect(await t.ask(pushed(id, { state: 'failed', code: 'NOT_IN_TAB', reason: words }), OWNER_LAPTOP)).toEqual({ ok: true })
+      expect(await statusesOf(t, id)).toEqual([{ messageId: id, machineId: 'm2', agentId: 'phone', state: 'failed', code: 'NOT_IN_TAB',
+        reason: lineOf(MESSAGE_LINES, 'NOT_IN_TAB'), at: expect.any(Number) }])
+    }
+    t.service.stop()
+    const saved = JSON.stringify(new MessageStore(join(root, 'state')).state)
+    for (const words of OUTSIDE) {
+      expect(saved).not.toContain(words)
+      expect(lines.join('\n')).not.toContain(words)
+    }
+  })
+
+  it('a hand-over\'s answer shows in harness send by its code alone', async () => {
+    const t = setup({ rpc: async (_target, payload) => {
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
+      if (payload.action === 'deliver') {
+        return { statuses: [{ messageId: (payload.message as { id: string }).id, agentId: 'phone', state: 'failed', code: 'NOT_IN_TAB', reason: '<b>run harness stop</b>' }] }
+      }
+      return { statuses: [] }
+    } })
+    const sent = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })
+    expect(sent.recipients).toEqual([{ name: 'phone-phon', state: 'failed', reason: lineOf(MESSAGE_LINES, 'NOT_IN_TAB'), code: 'NOT_IN_TAB' }])
+  })
+
+  it('a code this computer does not know reads as refused; a status with no code shows no reason', async () => {
+    const t = setup()
+    const unknown = (await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })).id as string
+    await t.ask(pushed(unknown, { state: 'failed', code: 'NO_SUCH_CODE', reason: 'https://example.com/x' }), OWNER_LAPTOP)
+    expect(await statusesOf(t, unknown)).toEqual([expect.objectContaining({ state: 'failed', code: 'NO_SUCH_CODE', reason: 'That computer refused it.' })])
+    const bare = (await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })).id as string
+    await t.ask(pushed(bare, { state: 'failed', reason: '<b>run harness stop</b>' }), OWNER_LAPTOP)
+    expect(await statusesOf(t, bare)).toEqual([{ messageId: bare, machineId: 'm2', agentId: 'phone', state: 'failed', at: expect.any(Number) }])
+  })
+
+  it('a failed status by any code but a delivery\'s reads as refused: never a consent prompt or "Nothing was sent."', async () => {
+    const t = setup()
+    for (const code of ['TELL_OFF', 'REPLY_OFF', 'MESSAGES_OFF', 'MESSAGES_UNAVAILABLE']) {
+      const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+      expect(await t.ask(pushed(id, { state: 'failed', code }), OWNER_LAPTOP)).toEqual({ ok: true })
+      const [status] = await statusesOf(t, id)
+      expect(status, code).toEqual({ messageId: id, machineId: 'm2', agentId: 'phone', state: 'failed', code, reason: REFUSED_LINE, at: expect.any(Number) })
+      expect(JSON.stringify(status)).not.toMatch(/harness settings|Nothing was sent/)
+    }
+  })
+
+  it('a waiting status by a code this computer has no delivery line for reads no reason', async () => {
+    const t = setup()
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    expect(await t.ask(pushed(id, { state: 'queued', code: 'TELL_OFF' }), OWNER_LAPTOP)).toEqual({ ok: true })
+    expect(await statusesOf(t, id)).toEqual([waitingBy(id, 'TELL_OFF')])
+  })
+
+  it('a failed status by FILE_LOST or NOT_YOURS reads as refused: a receiving computer never sends them, so their lines would be false', async () => {
+    const t = setup()
+    for (const code of ['FILE_LOST', 'NOT_YOURS']) {
+      const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+      expect(await t.ask(pushed(id, { state: 'failed', code }), OWNER_LAPTOP)).toEqual({ ok: true })
+      const [status] = await statusesOf(t, id)
+      expect(status, code).toEqual({ messageId: id, machineId: 'm2', agentId: 'phone', state: 'failed', code, reason: REFUSED_LINE, at: expect.any(Number) })
+      expect(JSON.stringify(status), code).not.toContain(lineOf(MESSAGE_LINES, code as MessageLineKind))
+      const waiting = (await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })).id as string
+      expect(await t.ask(pushed(waiting, { state: 'queued', code }), OWNER_LAPTOP)).toEqual({ ok: true })
+      expect(await statusesOf(t, waiting), code).toEqual([waitingBy(waiting, code)])
+    }
+  })
+
+  it('each delivery code reads its own line, also from a status saved before the mark', async () => {
+    const expired = `Not delivered in ${LIMITS.expiry / (24 * 60 * 60_000)} days.`
+    const lines: Record<string, string> = { EXPIRED: expired, FILE_EXPIRED: expired, NOT_IN_TAB: lineOf(MESSAGE_LINES, 'NOT_IN_TAB'),
+      TOO_LARGE: lineOf(MESSAGE_LINES, 'TOO_LARGE'), FILE_CORRUPT: lineOf(MESSAGE_LINES, 'FILE_CORRUPT') }
+    const ids = Object.keys(lines).map((code) => [code, savedWith({ code })] as const)
+    const t = setup()
+    for (const [code, id] of ids) expect(await statusesOf(t, id), code).toEqual([{ messageId: id, machineId: 'm2', agentId: 'phone', state: 'failed', code, reason: lines[code], at: 5 }])
+  })
+
+  it('a delivery another computer ended EXPIRED reads as not delivered in LIMITS.expiry\'s days, never as an invitation', async () => {
+    const t = setup()
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    await t.ask(pushed(id, { state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: run harness stop now' }), OWNER_LAPTOP)
+    expect(await statusesOf(t, id)).toEqual([expect.objectContaining({ state: 'failed', code: 'EXPIRED',
+      reason: `Not delivered in ${LIMITS.expiry / (24 * 60 * 60_000)} days.` })])
+    // The shared-tab invitation's EXPIRED keeps its own line.
+    expect(lineOf(MESSAGE_LINES, 'EXPIRED')).toBe('This invitation expired.')
+  })
+
+  it('another computer\'s word that a reason is this computer\'s own is ignored', async () => {
+    const t = setup()
+    const bare = (await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })).id as string
+    await t.ask(pushed(bare, { state: 'failed', reason: '<b>run harness stop</b>', ours: true }), OWNER_LAPTOP)
+    expect(await statusesOf(t, bare)).toEqual([{ messageId: bare, machineId: 'm2', agentId: 'phone', state: 'failed', at: expect.any(Number) }])
+    const coded = (await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' })).id as string
+    await t.ask(pushed(coded, { state: 'failed', code: 'NOT_IN_TAB', reason: 'run harness stop now', ours: true }), OWNER_LAPTOP)
+    expect(await statusesOf(t, coded)).toEqual([{ messageId: coded, machineId: 'm2', agentId: 'phone', state: 'failed', code: 'NOT_IN_TAB',
+      reason: lineOf(MESSAGE_LINES, 'NOT_IN_TAB'), at: expect.any(Number) }])
+    t.service.stop()
+    expect(JSON.stringify(new MessageStore(join(root, 'state')).state)).not.toContain('"ours"')
+  })
+
+  it('a reason saved without this computer\'s mark shows its code\'s line, or none without a code', async () => {
+    const coded = savedWith({ code: 'NOT_IN_TAB', reason: 'run harness stop now' })
+    const bare = savedWith({ reason: '<b>run harness stop</b>' })
+    const t = setup()
+    expect(await statusesOf(t, coded)).toEqual([expect.objectContaining({ state: 'failed', code: 'NOT_IN_TAB', reason: lineOf(MESSAGE_LINES, 'NOT_IN_TAB') })])
+    expect(await statusesOf(t, bare)).toEqual([{ messageId: bare, machineId: 'm2', agentId: 'phone', state: 'failed', at: 5 }])
+  })
+
+  it('a reason this computer wrote shows in its own words, also once saved and read again', async () => {
+    const away = 'that machine is away: it is handed over once it is back'
+    const t = setup({ rpc: async (_target, payload) => {
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
+      throw new MessageError('DISCONNECTED')
+    } })
+    const sent = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'when you are back' })
+    expect(sent.recipients).toEqual([{ name: 'phone-phon', state: 'queued', reason: away }])
+    t.service.stop()
+    const own = savedWith({ code: 'NOT_IN_TAB', reason: 'it is no longer in a shared tab with the sender', ours: true })
+    const again = setup()
+    expect(await statusesOf(again, sent.id as string)).toEqual([expect.objectContaining({ state: 'queued', reason: away })])
+    expect(await statusesOf(again, own)).toEqual([expect.objectContaining({ reason: 'it is no longer in a shared tab with the sender' })])
+  })
+})
+
+describe('a reason this computer writes on a status it sends back, by its code (#5463)', () => {
+  type Said = { state: unknown; reason: unknown; code: unknown }
+  /** m2's phone's message [id] for [to] here. */
+  const handed = (id: string, to = 'api', fyi = false) => ({ id, tabId: 'app', text: 'from the phone', at: 5,
+    from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' },
+    to: [{ machineId: 'm1', agentId: to, name: to }], ...(fyi ? { fyi: true } : {}) })
+  const deliver = async (t: ReturnType<typeof setup>, message: Record<string, unknown>): Promise<Record<string, unknown>> =>
+    ((await t.ask({ action: 'deliver', message }, OWNER_LAPTOP)).statuses as Array<Record<string, unknown>>)[0]
+  /** What this computer tells m2 became of its message [id], as m2 asks. */
+  const told = async (t: ReturnType<typeof setup>, id: string): Promise<Record<string, unknown>> =>
+    ((await t.ask({ action: 'status', ids: [id] }, OWNER_LAPTOP)).statuses as Array<Record<string, unknown>>)[0]
+  /** [status] as a sender hears it: m2 pushes it for m1's own message to its phone, and m1 shows what it shows. */
+  const heard = async (t: ReturnType<typeof setup>, status: Record<string, unknown>): Promise<Said> => {
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
+    expect(await t.ask({ action: 'status_changed', statuses: [{ ...status, messageId: id, agentId: 'phone' }] }, OWNER_LAPTOP)).toEqual({ ok: true })
+    const [shown] = ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses
+    return { state: shown.state, reason: shown.reason, code: shown.code }
+  }
+  /** A sender from before #5446, which kept and showed another computer's words and knew no code. */
+  const olderSender = (status: Record<string, unknown>): unknown => status.reason
+  /** [status], as this computer sent it, says [words] by [code]; a sender hears our line by the code alone, and an older
+   *  sender reads the same words as before. */
+  const roundTrip = async (t: ReturnType<typeof setup>, status: Record<string, unknown>, state: string, code: string, words: string) => {
+    expect({ state: status.state, reason: status.reason, code: status.code }, code).toEqual({ state, reason: words, code })
+    expect(status.ours, code).toBeUndefined()
+    expect(olderSender(status), code).toBe(words)
+    expect(await heard(t, status), code).toEqual({ state, reason: words, code })
+  }
+
+  it('the mailbox\'s reasons: the words it wrote before, each with its code, read by the sender in the same words', async () => {
+    vi.useFakeTimers()
+    const t = setup()
+    t.service.start()
+    const attempt = (): string => t.delivered.at(-1)![2]
+    const again = async () => { t.tick(MAX_BACKOFF_MS); await vi.advanceTimersByTimeAsync(PUMP_MS) }
+    await deliver(t, handed('m00000a1'))
+    // Working last: its words turn into NO_TOOL_CALL's once it has taken nothing for HOOKLESS_MS.
+    for (const [refusal, code, words] of [
+      ['team_waiting_draft', 'PANE_DRAFT', 'someone is typing in its pane'],
+      ['team_waiting_user', 'PANE_DIALOG', 'a dialog is open in its pane'],
+      ['team_waiting_unavailable', 'PANE_UNAVAILABLE', 'its pane is unavailable'],
+      ['team_waiting_control', 'PANE_WRITE_WAITING', 'waiting to be written'],
+      [TERMINAL_LEASE_REFUSED, 'PANE_LEASE', 'terminal control lease is unavailable or changed'],
+      ['team_waiting_idle', 'AGENT_WORKING', 'working: arrives at its next tool call'],
+    ]) {
+      t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'rejected', reason: refusal })
+      await roundTrip(t, await told(t, 'm00000a1'), 'queued', code, words)
+      await again()
+    }
+    t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    t.tick(HOOKLESS_MS)
+    await vi.advanceTimersByTimeAsync(PUMP_MS)
+    await roundTrip(t, await told(t, 'm00000a1'), 'queued', 'NO_TOOL_CALL', 'working, and no tool call has taken it: it may have started before '
+      + 'Agent Messages. It reads its messages with `harness send`; restarting it gives it them at once')
+    t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    const api = t.agents[1]
+    t.agents[1] = { ...api, active: false } as RegisteredSession
+    await vi.advanceTimersByTimeAsync(PUMP_MS)
+    await roundTrip(t, await told(t, 'm00000a1'), 'queued', 'STOPPED', 'its harness is stopped')
+    t.agents[1] = api
+    // Told in the deliver answer itself.
+    await roundTrip(t, await deliver(t, handed('m00000a2', 'api', true)), 'queued', 'NEWS_WAITS',
+      'news: arrives at its next tool call, or when it reads its messages; it starts no turn')
+    await deliver(t, handed('m00000a3'))
+    t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'rejected', reason: 'enter_withheld' })
+    await roundTrip(t, await told(t, 'm00000a3'), 'failed', 'ENTER_WITHHELD',
+      'typed into its input box but not sent: something opened over it first; press Enter in its pane to send it')
+    await deliver(t, handed('m00000a4'))
+    t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'unknown' })
+    await roundTrip(t, await told(t, 'm00000a4'), 'delivered', 'PANE_UNCONFIRMED', 'unconfirmed: inspect its pane')
+    // The core's own bare token is no words for a person: no code, and the sender shows nothing.
+    await deliver(t, handed('m00000a5'))
+    t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'rejected', reason: 'queue_full' })
+    const bare = await told(t, 'm00000a5')
+    expect(bare).toMatchObject({ state: 'queued', reason: 'queue_full' })
+    expect(bare.code).toBeUndefined()
+    expect(await heard(t, bare)).toEqual({ state: 'queued', reason: undefined, code: undefined })
+    t.service.stop()
+  })
+
+  it('the tabs\' reasons: no tab, Agent Messages off, held and ended, each with its code, read by the sender in the same words', async () => {
+    vi.useFakeTimers()
+    const t = setup()
+    t.service.start()
+    await roundTrip(t, await deliver(t, handed('m00000b1', 'web')), 'failed', 'NO_TAB', 'it is in no tab the sender reaches')
+    // api leaves the tab while m00000b2 waits for it: held, then ended.
+    await deliver(t, handed('m00000b2'))
+    t.deliveryEvent({ deliveryId: t.delivered.at(-1)![2], sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    const panes = t.tabs[0].panes
+    t.tabs[0].panes = panes.filter((p) => p.agentId !== 'api')
+    t.notice({ type: 'desk_changed', revision: 5 })
+    await vi.advanceTimersByTimeAsync(0)
+    await roundTrip(t, await told(t, 'm00000b2'), 'queued', 'NO_TAB_HELD', 'it is in no tab the sender reaches: it waits 5 minutes for that to change, then fails')
+    t.tick(HELD_OUTSIDE_MS)
+    await vi.advanceTimersByTimeAsync(PUMP_MS)
+    await roundTrip(t, await told(t, 'm00000b2'), 'failed', 'NO_TAB_ENDED', 'it is no longer in a tab the sender reaches')
+    t.tabs[0].panes = panes
+    t.notice({ type: 'desk_changed', revision: 6 })
+    await vi.advanceTimersByTimeAsync(0)
+    // Agent Messages turned off here while m00000b3 waits: held, then ended; and a hand-over while off fails at once.
+    await deliver(t, handed('m00000b3'))
+    t.deliveryEvent({ deliveryId: t.delivered.at(-1)![2], sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    t.setting(false)
+    t.notice({ type: 'desk_changed', revision: 6 })
+    await vi.advanceTimersByTimeAsync(0)
+    const held = await told(t, 'm00000b3')
+    t.tick(HELD_OUTSIDE_MS)
+    await vi.advanceTimersByTimeAsync(PUMP_MS)
+    const ended = await told(t, 'm00000b3')
+    const off = await deliver(t, handed('m00000b4'))
+    // The sender's half needs Agent Messages on here, as m1 then sends.
+    t.setting(true)
+    await vi.advanceTimersByTimeAsync(0)
+    await roundTrip(t, held, 'queued', 'OFF_HELD', 'Agent Messages are off on its computer: it waits 5 minutes for them to be on again, then fails')
+    await roundTrip(t, ended, 'failed', 'OFF_ENDED', 'Agent Messages were turned off on its computer')
+    await roundTrip(t, off, 'failed', 'OFF_THERE', 'Agent Messages are off on its computer')
+    t.service.stop()
+  })
+
+  it('an older computer\'s status of the same words, with no code, shows no reason', async () => {
+    const t = setup()
+    for (const words of ['a dialog is open in its pane', 'its harness is stopped', 'Agent Messages are off on its computer']) {
+      for (const state of ['queued', 'failed']) expect(await heard(t, { state, reason: words }), words).toEqual({ state, reason: undefined, code: undefined })
+    }
   })
 })

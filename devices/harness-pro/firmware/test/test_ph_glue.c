@@ -1412,11 +1412,12 @@ static void toast_swipe_up_dismisses(void) {
     CHECK(U.nav.depth == 3 && top()->view == POD_V_RECAP && U.ban_on);
 }
 static void toast_not_here(void) {
-    // not over Home or Notices (covered by no_toast_on_home_pets); not for the agent on screen, awake or not
+    // not over Home or Notices (covered by no_toast_on_home_pets); not for the agent on screen, awake or not. Its alert
+    // still beeps (#5494: presence never quiets a need), and is read at once where it shows.
     fresh();
     calm();
     to_agent(0, 2);
-    CHECK(!pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000) && !U.ban_on);
+    CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000) && !U.ban_on && !pod_model_unread_find(&U.model, "a3"));
     CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, false, 1100) && !U.ban_on);
     CHECK(pod_model_unread_find(&U.model, "a3"));
     // a room over Notices (opened from a notice) shows toasts for the others
@@ -1908,12 +1909,13 @@ static void home_page(void) {
     CHECK(tap_(h->x + h->w / 2, h->y + h->h / 2, 1400).fx == POD_FX_AGENT_OPEN && !strcmp(top()->agent, "a3"));
 }
 
-// A notice for the agent already on screen is shown in place: no beep or wake (false), no toast, and its entry is read at once.
-// Dark (not awake), the same screen is not looked at: the entry stays and the glass is to be lit.
+// A notice for the agent already on screen is shown in place: no toast, and its entry is read at once; its alert still
+// beeps (true: #5494, presence never quiets a need). Dark (not awake), the same screen is not looked at: the entry stays
+// and the glass is to be lit.
 static void notify_while_looking(void) {
     fresh();
     to_agent(0, 2);   // a3, Recap
-    CHECK(!pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000));
+    CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1000));
     CHECK(pod_model_unread_find(&U.model, "a3") == NULL && !U.ban_on);
     CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, false, 1100));
     CHECK(pod_model_unread_find(&U.model, "a3") != NULL);

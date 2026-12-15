@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto'
 import { engineLabel } from '../lib/agentNames.js'
 import { shownText } from '../lib/cleanText.js'
 import { codeOf, type Fill, KnownLine, lineOf } from '../lib/knownLine.js'
-import { codeOfKind, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
+import { codeOfKind, type DeliveryCode, deliveryKindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { cleanFileName } from './fileName.js'
 import type { LoggedKey } from './keys.js'
 
@@ -72,11 +72,57 @@ export interface DeliveryStatus {
   /** How it was delivered: the messages hook at a tool call, a prompt typed into its pane, or the agent read
    *  it itself (`harness send` alone lists what waits for it). */
   via?: 'hook' | 'prompt' | 'read'
+  /** What the person reads, only as `shownReason` gives it. */
   reason?: string
+  /** This computer's own code wrote `reason` (`ownReason`). Another computer's words are never kept, and its word that a
+   *  reason is this computer's is never taken: `applyRemote` builds its status from known fields alone (#5446). */
+  ours?: true
   /** What failed it, for a program to tell apart (`NOT_IN_TAB`, `RATE_LIMITED`, `TOO_LARGE`): set where a limit or a
-   *  shared tab's roster ended it; the reason says it for a person. */
+   *  shared tab's roster ended it, and beside each reason the receiving computer writes (`why`, #5463), by which the
+   *  sender tells it; the reason says it for a person. */
   code?: string
   at: number
+}
+
+/** [reason] as a status keeps one this computer's own code wrote: marked `ours`, the one mark `shownReason` shows. */
+export const ownReason = (reason: string | undefined): Pick<DeliveryStatus, 'reason' | 'ours'> => (reason ? { reason, ours: true } : {})
+
+/** Why a delivery here waits or ended, as this computer writes it on its status: its words, and for words another
+ *  computer may be sent, their code (`why`), by which that computer tells them (#5463). */
+export interface Why { reason: string; code?: DeliveryCode }
+
+/** The line a delivery code is told in, on both computers: the words the receiving computer writes beside it, and the
+ *  sender's for it. Of those lines only delivery_expired names a slot, its days. */
+export const deliveryLine = (code: DeliveryCode): string => lineOf(MESSAGE_LINES, deliveryKindOfCode(code)!, { count: EXPIRY_DAYS })
+
+/** [code]'s words and the code itself, as the receiving computer writes them on a status. */
+export const why = (code: DeliveryCode): Why => ({ reason: deliveryLine(code), code })
+
+/**
+ * What a status tells the person, the one rule wherever one is shown (#5446): a reason this computer wrote, in its own
+ * words; else its code's line as a delivery's code is told (`deliveryLine`); else, failed, the general refusal; else
+ * nothing. So another computer's words, or a reason saved before the `ours` mark, never show, and its code picks no line
+ * outside the delivery codes'.
+ */
+export function shownReason(status: Pick<DeliveryStatus, 'state' | 'reason' | 'ours' | 'code'> | undefined): string | undefined {
+  if (status?.ours) return status.reason
+  if (!status?.code) return undefined
+  if (deliveryKindOfCode(status.code)) return deliveryLine(status.code as DeliveryCode)
+  return status.state === 'failed' ? lineOf(MESSAGE_LINES, 'REFUSED') : undefined
+}
+
+/** [status] as a window or a command is told it: its reason as `shownReason` gives it, and no `ours`. */
+export function shownStatus(status: DeliveryStatus): Omit<DeliveryStatus, 'ours'> {
+  const { reason: _kept, ours: _ours, ...rest } = status
+  const reason = shownReason(status)
+  return { ...rest, ...(reason ? { reason } : {}) }
+}
+
+/** [status] as another machine is told it: its reason as this computer wrote it, and never `ours`, which is this
+ *  computer's mark alone and that machine never takes (`applyRemote`). */
+export function sentStatus<S extends Partial<DeliveryStatus>>(status: S): Omit<S, 'ours'> {
+  const { ours: _ours, ...rest } = status
+  return rest
 }
 
 /**
@@ -135,14 +181,20 @@ export const LIMITS = {
   fileSweep: 60 * 60_000,
 } as const
 
-/** Why a message that waited LIMITS.expiry failed: "Not delivered in 7 days", and the first clause of why it waited
- *  (up to its first ': '), as the person read it then. A clause of one bare token is left out: a refusal or hold the
- *  mailbox keeps as the core gave it (`queue_full`, `permission_open`, `cancelled`), one with no reason (`waiting`), or
- *  news's mark (`news`), which says what the message was, not why it waited. Every other reason a waiting message
- *  carries, the mailbox's and the outbox's, is a phrase. */
+/** LIMITS.expiry in whole days, as delivery_expired counts them. */
+const EXPIRY_DAYS = Math.round(LIMITS.expiry / DAY)
+
+/** Why a message that waited LIMITS.expiry failed: delivery_expired's line ("Not delivered in 7 days."), and the first
+ *  clause of why it waited (up to its first ': '), as the person read it then, after the line's words ("Not delivered in
+ *  7 days: its harness is stopped."). A clause of one bare token is left out: a refusal or hold the mailbox keeps as the
+ *  core gave it (`queue_full`, `permission_open`, `cancelled`), one with no reason (`waiting`), or news's mark (`news`),
+ *  which says what the message was, not why it waited. Every other reason a waiting message carries, the mailbox's and
+ *  the outbox's, is a phrase. */
 export function expiredReason(waited?: string): string {
+  const line = lineOf(MESSAGE_LINES, 'delivery_expired', { count: EXPIRY_DAYS })
   const why = waited?.split(': ')[0]
-  return why && /\s/.test(why) ? `Not delivered in 7 days: ${why}` : 'Not delivered in 7 days'
+  // The why goes between the line's words and its full stop.
+  return why && /\s/.test(why) ? `${line.slice(0, -1)}: ${why}.` : line
 }
 
 /** One chunk of a file, on every path: every chunk but the last is this long. */

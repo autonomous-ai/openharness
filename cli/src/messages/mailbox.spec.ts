@@ -2,10 +2,16 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import { PaneInbox } from './inbox.js'
-import { ATTEMPT_MS, deliveryKey, FINISHED_KEEP_MS, FYI_REASON, HOOKLESS_MS, HOOKLESS_REASON, Mailbox, MAX_BACKOFF_MS, PARK_MS, PARKED_MAX_MS, PUMP_MS, WITHHELD, type MailboxAgent, type MailboxDeps } from './mailbox.js'
-import { LIMITS, NOTICE_TEXT, paneNotice, type DeliveryStatus, type Message } from './model.js'
+import { ATTEMPT_MS, deliveryKey, FINISHED_KEEP_MS, HOOKLESS_MS, Mailbox, MAX_BACKOFF_MS, PARK_MS, PARKED_MAX_MS, PUMP_MS, type MailboxAgent, type MailboxDeps } from './mailbox.js'
+import { deliveryLine, LIMITS, NOTICE_TEXT, paneNotice, type DeliveryStatus, type Message, type Why } from './model.js'
 import { MessageStore } from './store.js'
+
+/** The mailbox's words for news, for a working agent no tool call took it from, and for a message typed but not sent. */
+const FYI_REASON = deliveryLine('NEWS_WAITS')
+const HOOKLESS_REASON = deliveryLine('NO_TOOL_CALL')
+const WITHHELD = deliveryLine('ENTER_WITHHELD')
 
 let root: string
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'mailbox-')) })
@@ -24,8 +30,8 @@ function setup(over: Partial<MailboxDeps> = {}) {
   let agent: MailboxAgent | null = { pane: '%3', session: 's1', available: true }
   const delivered: Array<[string, string, string]> = []
   const statuses: DeliveryStatus[] = []
-  let refused: string | null = null
-  let held: string | null = null
+  let refused: Why | null = null
+  let held: Why | null = null
   let ready = true
   const writable = vi.fn()
   const deps: MailboxDeps = {
@@ -49,8 +55,9 @@ function setup(over: Partial<MailboxDeps> = {}) {
     tick: (ms: number) => { clock += ms },
     now: () => clock,
     setAgent: (next: MailboxAgent | null) => { agent = next },
-    refuse: (why: string | null) => { refused = why },
-    hold: (why: string | null) => { held = why },
+    /** The tabs refuse it for good, or hold it, for [why]: words alone, or words and their code. */
+    refuse: (why: string | Why | null) => { refused = typeof why === 'string' ? { reason: why } : why },
+    hold: (why: string | Why | null) => { held = typeof why === 'string' ? { reason: why } : why },
     setReady: (next: boolean) => { ready = next },
     claim: (pane: string, key: string) => {
       // As the hook does: the rename into claimed/, which it makes.
@@ -201,6 +208,45 @@ describe('Agent Messages\' mailbox', () => {
       expect(delivery).toMatchObject({ state: 'delivered', reason: 'unconfirmed: inspect its pane' })
       expect(t.inbox.waiting('%3', delivery.key)).toBe(false)
     }
+  })
+
+  it('puts each reason\'s code beside its words, which another computer words it by; a core\'s bare token has none (#5463)', () => {
+    const t = setup()
+    /** The last status it wrote: its state, words and code. */
+    const last = () => { const { state, reason, code } = t.statuses.at(-1)!; return { state, reason, code } }
+    const said = (state: DeliveryStatus['state'], code: Parameters<typeof deliveryLine>[0]) => ({ state, reason: deliveryLine(code), code })
+    const waiting = t.accept()
+    // Working last: its words turn into NO_TOOL_CALL's once it has taken nothing for HOOKLESS_MS.
+    const refusals = { team_waiting_draft: 'PANE_DRAFT', team_waiting_user: 'PANE_DIALOG', team_waiting_unavailable: 'PANE_UNAVAILABLE',
+      team_waiting_control: 'PANE_WRITE_WAITING', [TERMINAL_LEASE_REFUSED]: 'PANE_LEASE', team_waiting_idle: 'AGENT_WORKING' } as const
+    for (const [refusal, code] of Object.entries(refusals)) {
+      t.tick(waiting.nextTryAt - t.now())
+      t.mailbox.pump()
+      t.event(waiting.attempt!.id, 'rejected', refusal)
+      expect(last(), refusal).toEqual(said('queued', code))
+    }
+    t.event(t.accept(message('m0000002')).attempt!.id, 'rejected', 'queue_full')
+    expect(last()).toEqual({ state: 'queued', reason: 'queue_full', code: undefined })
+    t.tick(HOOKLESS_MS)
+    t.mailbox.pump()
+    expect(t.statuses.filter((s) => s.messageId === 'm0000001').at(-1)).toMatchObject(said('queued', 'NO_TOOL_CALL'))
+    t.accept({ ...message('m0000003'), fyi: true })
+    expect(last()).toEqual(said('queued', 'NEWS_WAITS'))
+    t.event(t.accept(message('m0000004')).attempt!.id, 'rejected', 'enter_withheld')
+    expect(last()).toEqual(said('failed', 'ENTER_WITHHELD'))
+    t.event(t.accept(message('m0000005')).attempt!.id, 'unknown')
+    expect(last()).toEqual(said('delivered', 'PANE_UNCONFIRMED'))
+    t.setAgent(null)
+    t.accept(message('m0000006'))
+    expect(last()).toEqual(said('queued', 'STOPPED'))
+    // The tabs' hold and refusal: their words and code as the service gave them.
+    t.hold({ reason: deliveryLine('OFF_HELD'), code: 'OFF_HELD' })
+    t.mailbox.refuseAll()
+    expect(last()).toEqual(said('queued', 'OFF_HELD'))
+    t.hold(null)
+    t.refuse({ reason: deliveryLine('OFF_ENDED'), code: 'OFF_ENDED' })
+    t.mailbox.refuseAll()
+    expect(last()).toEqual(said('failed', 'OFF_ENDED'))
   })
 
   // #5112: the store saves once for the changes made together, a microtask on; what the core or the hook is given must be
@@ -417,7 +463,7 @@ describe('Agent Messages\' mailbox', () => {
     t.tick(LIMITS.expiry - 1)
     t.mailbox.pump()
     expect(delivery.state).toBe('failed')
-    expect(t.statuses.at(-1)).toMatchObject({ messageId: 'm0000001', state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane' })
+    expect(t.statuses.at(-1)).toMatchObject({ messageId: 'm0000001', state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane.' })
     expect(t.inbox.waiting('%3', delivery.key)).toBe(false)
     expect(news.state).toBe('queued')
     expect(t.inbox.waiting('%3', news.key)).toBe(true)
@@ -430,7 +476,7 @@ describe('Agent Messages\' mailbox', () => {
     t.tick(LIMITS.expiry)
     t.mailbox.pump()
     expect(delivery.state).toBe('failed')
-    expect(t.statuses.at(-1)).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: its harness is stopped' })
+    expect(t.statuses.at(-1)).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: its harness is stopped.' })
   })
 
   it('never ends a delivery while a typed attempt is in flight', () => {
@@ -448,7 +494,7 @@ describe('Agent Messages\' mailbox', () => {
     t.event(attempt, 'rejected', 'team_waiting_user')
     t.mailbox.pump()
     expect(delivery.state).toBe('failed')
-    expect(t.statuses.at(-1)).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane' })
+    expect(t.statuses.at(-1)).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane.' })
     expect(t.mailbox.canWrite(attempt)).toBe(false)
     expect(t.inbox.waiting('%3', delivery.key)).toBe(false)
   })
@@ -469,7 +515,7 @@ describe('Agent Messages\' mailbox', () => {
     t.claim('%3', taken)
     t.mailbox.start()
     t.mailbox.stop()
-    expect(t.statuses).toEqual([expect.objectContaining({ messageId: 'm0000001', state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane' })])
+    expect(t.statuses).toEqual([expect.objectContaining({ messageId: 'm0000001', state: 'failed', code: 'EXPIRED', reason: 'Not delivered in 7 days: a dialog is open in its pane.' })])
     expect(new MessageStore(join(root, 'state')).state.local.find((d) => d.key === key)).toMatchObject({ state: 'failed' })
     expect(t.inbox.waiting('%3', key)).toBe(false)
     expect(t.delivered).toEqual([])
@@ -489,7 +535,7 @@ describe('Agent Messages\' mailbox', () => {
     // At 7 days to the ms, it ends.
     t.tick(1)
     t.mailbox.pump()
-    expect(delivery).toMatchObject({ state: 'failed', reason: 'Not delivered in 7 days: its harness is stopped' })
+    expect(delivery).toMatchObject({ state: 'failed', reason: 'Not delivered in 7 days: its harness is stopped.' })
   })
 
   it('on start and on a new core: every attempt in flight goes back to the hook; finished deliveries are kept a day', () => {
@@ -538,8 +584,8 @@ describe('Agent Messages\' mailbox', () => {
     t.store.save()
     const statuses: DeliveryStatus[] = []
     // The directory is not read yet (signed out, the backend down): nothing else is refused.
-    const restarted = new Mailbox({ store: new MessageStore(join(root, 'state')), inbox: t.inbox, agent: () => null, deliver: () => {}, refused: () => 'refused', ready: () => false,
-      forbidden: (d) => (d.messageId === 'm0000006' ? 'it was sent outside any tab' : null), text: () => '', changed: (s) => { statuses.push(s) }, now: t.now })
+    const restarted = new Mailbox({ store: new MessageStore(join(root, 'state')), inbox: t.inbox, agent: () => null, deliver: () => {}, refused: () => ({ reason: 'refused' }), ready: () => false,
+      forbidden: (d) => (d.messageId === 'm0000006' ? { reason: 'it was sent outside any tab' } : null), text: () => '', changed: (s) => { statuses.push(s) }, now: t.now })
     restarted.start()
     restarted.stop()
     const state = new MessageStore(join(root, 'state')).state.local

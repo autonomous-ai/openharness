@@ -326,7 +326,9 @@ export class MessageStore {
     const prior = at >= 0 ? entry.statuses[at] : undefined
     // A final state is final: a late "queued" from another machine never undoes a delivery.
     if (prior && prior.state !== 'queued' && status.state === 'queued') return false
-    if (prior && prior.state === status.state && prior.via === status.via && prior.reason === status.reason) return false
+    // Its code and mark too: what the person reads of a status is its own reason, or its code's line (`shownReason`).
+    if (prior && prior.state === status.state && prior.via === status.via && prior.reason === status.reason && prior.ours === status.ours
+      && prior.code === status.code) return false
     if (at >= 0) entry.statuses[at] = status
     else entry.statuses.push(status)
     return true

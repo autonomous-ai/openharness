@@ -126,8 +126,7 @@ static bool on_recap(const pod_nav_t *nav) { return nav->depth && nav->stack[nav
 static pod_scene_t ph_room_scene_of(const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t *a)
 {
     if (on_recap(nav)) {
-        const pod_unread_t *u = pod_model_unread_find(m, a->id);
-        return a->failed || (u && u->kind == POD_UNREAD_FAILED) ? POD_SCENE_REST : POD_SCENE_RELAX;
+        return pod_model_turn_failed(m, a) ? POD_SCENE_REST : POD_SCENE_RELAX;
     }
     return ph_room_scene(m, a);
 }
