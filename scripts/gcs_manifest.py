@@ -11,7 +11,9 @@ says so each time. A manifest, or a named entry, that does not read as a JSON ob
 version newer than the one being written (--not-older): it never writes a merge that drops or moves back an entry.
 
 Usage: gcs_manifest.py <gs://bucket/…/metadata.json> <change>… [--not-older <version> <path>…]
-  key <name> <value.json>         the top-level entry <name>, whole
+       gcs_manifest.py --local <src.json> <dst.json> <change>…   a dry run's merge, file to file: the same merge and
+                                                                  check, no bucket; a missing or empty src is {}
+  keys <doc.json>                 each top-level entry of doc.json, whole
   platforms <name> <entries.json> the given platforms under <name>; its other platforms stay
   --not-older <version> <path>…   refuse when an entry a path names ("cli", "pty.win32-x64") was published at a newer
                                   release than <version> (a prerelease by its core)
@@ -45,32 +47,48 @@ def usage(message):
     sys.exit(2)
 
 
+def load(path):
+    try:
+        with open(path) as source:
+            value = json.load(source)
+    except (OSError, ValueError) as error:
+        usage(f"{path} does not read as JSON ({error})")
+    if not isinstance(value, dict):
+        usage(f"{path} does not hold a JSON object")
+    return value
+
+
 def parse(argv):
-    """The manifest, its changes [(kind, name, value)] and the --not-older check, read in full before any call."""
-    if not argv or not OBJECT.fullmatch(argv[0]) or ".." in argv[0].split("/"):
-        usage("the first argument is the manifest's literal gs://bucket/object path")
-    uri, rest, changes, not_older = argv[0], argv[1:], [], None
+    """The target ((uri,) or (src, dst) with --local), the changes [(kind, name, value)] and the --not-older check,
+    read in full before any call."""
+    if argv[:1] == ["--local"]:
+        if len(argv) < 3:
+            usage("--local takes a source and a destination file")
+        target, rest = (argv[1], argv[2]), argv[3:]
+    elif argv and OBJECT.fullmatch(argv[0]) and ".." not in argv[0].split("/"):
+        target, rest = (argv[0],), argv[1:]
+    else:
+        usage("the first argument is the manifest's literal gs://bucket/object path, or --local")
+    changes, not_older = [], None
     while rest:
         if rest[0] == "--not-older":
             if len(rest) < 3 or not RELEASE.fullmatch(rest[1]):
                 usage("--not-older takes a release version and at least one entry path")
             not_older, rest = (rest[1], rest[2:]), []
-        elif rest[0] in ("key", "platforms") and len(rest) >= 3:
-            try:
-                with open(rest[2]) as source:
-                    value = json.load(source)
-            except (OSError, ValueError) as error:
-                usage(f"{rest[2]} does not read as JSON ({error})")
-            if not isinstance(value, dict):
-                usage(f"{rest[2]} does not hold a JSON object")
-            changes.append((rest[0], rest[1], value))
+        elif rest[0] == "keys" and len(rest) >= 2:
+            changes += [("key", name, value) for name, value in load(rest[1]).items()]
+            rest = rest[2:]
+        elif rest[0] == "platforms" and len(rest) >= 3:
+            changes.append(("platforms", rest[1], load(rest[2])))
             rest = rest[3:]
         else:
             usage(f"no change reads {' '.join(rest[:3])!r}")
     names = [name for _, name, _ in changes]
     if not changes or len(set(names)) != len(names):
         usage("name each entry once, in at least one change")
-    return uri, changes, not_older
+    if any(kind == "key" and not isinstance(value, dict) for kind, _, value in changes):
+        usage("each entry keys names is a JSON object")
+    return target, changes, not_older
 
 
 def generation(run, uri):
@@ -179,10 +197,32 @@ def write(uri, changes, not_older, run=gcloud, log=print):
                "nothing was written: run the publish again")
 
 
-def main(argv=None):
-    uri, changes, not_older = parse(sys.argv[1:] if argv is None else argv)
+def merge_local(src, dst, changes, not_older):
+    """A dry run's merge: src (missing or empty is {}) merged and checked as a bucket write would be, into dst."""
     try:
-        write(uri, changes, not_older)
+        raw = open(src, encoding="utf-8").read()
+    except FileNotFoundError:
+        raw = ""
+    try:
+        document = json.loads(raw) if raw.strip() else {}
+    except ValueError as error:
+        raise Stop(f"{src} is not a JSON object ({error})") from None
+    if not isinstance(document, dict):
+        raise Stop(f"{src} is not a JSON object")
+    if not_older:
+        check_not_older(document, not_older)
+    with open(dst, "w") as out:
+        json.dump(merge(document, changes), out, indent=2)
+        out.write("\n")
+
+
+def main(argv=None):
+    target, changes, not_older = parse(sys.argv[1:] if argv is None else argv)
+    try:
+        if len(target) == 2:
+            merge_local(*target, changes, not_older)
+        else:
+            write(target[0], changes, not_older)
     except (Stop, OSError, subprocess.SubprocessError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

@@ -127,7 +127,25 @@ class FakeStore:
         return int(mark.read_text()) if mark.exists() else 0
 
 
-class CliUploadTests(FakeStore, unittest.TestCase):
+class ConcurrentWriterCase:
+    """Another publisher writing the manifest between this one's read and its write keeps its entry (#5421): the write
+    is generation-checked, read again, merged again and retried. The subclass names KEY, its own entry."""
+
+    def run_publish(self, **env):
+        return (self.upload if hasattr(self, "upload") else self.publish)(**env)
+
+    def test_another_publisher_writing_meanwhile_keeps_its_entry(self):
+        result = self.run_publish(STORE_RACE="1", STORE_RACE_KEY="other-publisher", STORE_RACE_VALUE='{"version": "9.9.9"}')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("changed since it was read", result.stdout)
+        manifest = json.loads(self.stored(self.MANIFEST).read_text())
+        self.assertEqual(manifest["other-publisher"], {"version": "9.9.9"})
+        self.assertIn(self.KEY, manifest)
+
+
+class CliUploadTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
+    KEY = "cli"
+
     """cli/scripts/upload-cli.sh --no-build over a fake dist/: its checks are the bundle's own, stood in for here."""
 
     def setUp(self):
@@ -215,7 +233,9 @@ class CliUploadTests(FakeStore, unittest.TestCase):
         self.assertEqual(self.stored(self.MANIFEST).read_text(), '{"desktop-macos": ')
 
 
-class WindowsStagingTests(FakeStore, unittest.TestCase):
+class WindowsStagingTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
+    KEY = "desktop-windows-x64"
+
     """desktop/scripts/publish-desktop-windows-staging.sh; the zips' shape is check-windows-zip.py's to check, stood in
     for here."""
 
@@ -233,12 +253,12 @@ class WindowsStagingTests(FakeStore, unittest.TestCase):
             (self.files / f"harness-desktop-1.2.3-windows-{arch}.zip").write_text(f"{arch} zip{mark}")
         (self.files / "harness-install.exe").write_text(f"MZ installer{mark}")
 
-    def publish(self):
+    def publish(self, **env):
         return subprocess.run(["bash", str(self.tree / "desktop/scripts/publish-desktop-windows-staging.sh"), "1.2.3",
                                *(str(self.files / name) for name in ("harness-desktop-1.2.3-windows-x64.zip",
                                                                        "harness-desktop-1.2.3-windows-arm64.zip",
                                                                        "harness-install.exe"))],
-                              env=self.env, capture_output=True, text=True, timeout=60)
+                              env=dict(self.env, **env), capture_output=True, text=True, timeout=60)
 
     FILES = tuple(f"harness/staging/desktop/1.2.3/{name}" for name in (
         "harness-desktop-1.2.3-windows-x64.zip", "harness-desktop-1.2.3-windows-arm64.zip", "harness-install.exe"))
@@ -271,7 +291,9 @@ class WindowsStagingTests(FakeStore, unittest.TestCase):
         self.assertEqual(self.generation(self.MANIFEST), 1)
 
 
-class CliStagingTests(FakeStore, unittest.TestCase):
+class CliStagingTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
+    KEY = "cli"
+
     """cli/scripts/publish-cli-staging.sh --no-build over a fake dist/: the bundle checks are stood in for here."""
 
     def setUp(self):
@@ -289,9 +311,9 @@ class CliStagingTests(FakeStore, unittest.TestCase):
         (dist / "notify.mjs").write_text("// notify\n")
         (dist / "inbox.mjs").write_text("// inbox\n")
 
-    def publish(self):
+    def publish(self, **env):
         return subprocess.run(["bash", str(self.tree / "cli/scripts/publish-cli-staging.sh"), "1.2.3-dev.1", "--no-build"],
-                              env=self.env, capture_output=True, text=True, timeout=60)
+                              env=dict(self.env, **env), capture_output=True, text=True, timeout=60)
 
     FILES = tuple(f"harness/staging/cli/1.2.3-dev.1/{name}" for name in ("cli.js", "notify.mjs", "inbox.mjs"))
     MANIFEST = "harness/staging/cli/metadata.json"
@@ -323,7 +345,9 @@ class CliStagingTests(FakeStore, unittest.TestCase):
         self.assertEqual(self.generation(self.MANIFEST), 1)
 
 
-class PtyPayloadTests(FakeStore, unittest.TestCase):
+class PtyPayloadTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
+    KEY = "pty"
+
     """cli/scripts/publish-pty-payload.sh: it zips each payload folder itself, so the same files give the same bytes."""
 
     FILES = ("harness-pty.exe", "harness-launch.exe", "harness.exe", "conpty.dll", "OpenConsole.exe",
@@ -343,10 +367,10 @@ class PtyPayloadTests(FakeStore, unittest.TestCase):
                 (folder / name).write_text(f"{arch} {name}{mark}")
                 os.utime(folder / name, (1_700_000_000, 1_700_000_000))
 
-    def publish(self):
+    def publish(self, **env):
         return subprocess.run(["bash", str(self.tree / "cli/scripts/publish-pty-payload.sh"), "1.2.3",
                                str(self.payloads["x64"]), str(self.payloads["arm64"])],
-                              env=self.env, capture_output=True, text=True, timeout=60)
+                              env=dict(self.env, **env), capture_output=True, text=True, timeout=60)
 
     ZIPS = tuple(f"harness/pty/1.2.3/harness-pty-1.2.3-{key}.zip" for key in ("win32-x64", "win32-arm64"))
     MANIFEST = "harness/staging/pty/metadata.json"
@@ -393,7 +417,7 @@ class PtyPayloadTests(FakeStore, unittest.TestCase):
         self.assertEqual(self.generation(self.MANIFEST), 1)
 
 
-class ManagedRuntimeCases:
+class ManagedRuntimeCases(ConcurrentWriterCase):
     """The cases every managed runtime publisher shares: the subclass names its files, manifest and publish()."""
 
     def test_nothing_there_uploads_each_archive_and_writes_the_manifest_beside_the_other_keys(self):
@@ -542,7 +566,7 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
     def test_a_change_keeps_every_entry_it_does_not_name(self):
         self.seed({"cli": {"version": "0.7.50"}, "pty": {"win32-arm64": {"version": "1.2.2"}}})
         result = self.write("platforms", "pty", self.value("pty.json", self.PTY),
-                            "key", "desktop-macos", self.value("mac.json", {"version": "1.4.80"}))
+                            "keys", self.value("mac.json", {"desktop-macos": {"version": "1.4.80"}}))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.stored_json(), {"cli": {"version": "0.7.50"},
                                               "pty": {"win32-arm64": {"version": "1.2.2"}, **self.PTY},
@@ -568,7 +592,7 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
 
     def test_a_newer_release_landing_in_between_refuses_the_older_one(self):
         self.seed({"cli": {"version": "0.7.50"}})
-        result = self.write("key", "cli", self.value("cli.json", {"version": "0.7.51"}), "--not-older", "0.7.51", "cli",
+        result = self.write("keys", self.value("cli.json", {"cli": {"version": "0.7.51"}}), "--not-older", "0.7.51", "cli",
                             STORE_RACE="1", STORE_RACE_KEY="cli", STORE_RACE_VALUE='{"version": "0.7.52"}')
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("0.7.51 is older than the published 0.7.52 (cli)", result.stderr)
@@ -593,9 +617,22 @@ class ManifestWriteTests(FakeStore, unittest.TestCase):
         self.assertIn("is not a JSON object", result.stderr)
         self.assertEqual(self.stored(self.MANIFEST).read_text(), '{"cli": ')
 
+    # A dry run merges and checks the same way, file to file, and touches no bucket.
+    def test_a_dry_run_merges_file_to_file_with_the_same_merge(self):
+        src, dst = self.values / "src.json", self.values / "dst.json"
+        src.write_text('{"cli": {"version": "0.7.50"}, "pty": {"win32-arm64": {"version": "1.2.2"}}}')
+        result = subprocess.run([sys.executable, "-I", str(self.tree / "scripts/gcs_manifest.py"), "--local", str(src),
+                                 str(dst), "platforms", "pty", self.value("pty.json", self.PTY)],
+                                env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(dst.read_text()), {"cli": {"version": "0.7.50"},
+                                                       "pty": {"win32-arm64": {"version": "1.2.2"}, **self.PTY}})
+        self.assertFalse((self.store / "gcloud.log").exists())
+
     def test_a_change_that_names_nothing_or_reads_as_no_object_is_refused_before_any_read(self):
-        for change in ([], ["key", "cli"], ["platforms", "pty", self.value("list.json", [1])],
-                       ["key", "cli", self.value("cli.json", {"version": "1"}), "--not-older"], ["delete", "cli"]):
+        for change in ([], ["keys"], ["platforms", "pty", self.value("list.json", [1])],
+                       ["keys", self.value("cli.json", {"cli": {"version": "1"}}), "--not-older"], ["delete", "cli"],
+                       ["keys", self.value("flat.json", {"cli": "1.2.3"})]):
             with self.subTest(change=change):
                 result = self.write(*change)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
