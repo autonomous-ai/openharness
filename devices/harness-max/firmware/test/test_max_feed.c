@@ -1109,8 +1109,8 @@ static void test_card_row_gone_closes(void)
 }
 
 // #5508: a needs row and a whole text keep the daemon's cut "…", as the Pro's card does (#5498), not the recap line's
-// " +"; and a whole text at its 959 B of three-byte letters keeps every letter whole.
-static size_t ends_with(const char *s, const char *tail)
+// " +", a whole text at its full 959 B too. (A cut inside a letter: test_card_text_959_bytes.)
+static bool ends_with(const char *s, const char *tail)
 {
     const size_t n = strlen(s), m = strlen(tail);
     return n >= m && !strcmp(s + n - m, tail);
@@ -1133,7 +1133,7 @@ static void test_card_keeps_the_cut_ellipsis(void)
     CHECK(strlen(whole) == 959);
     max_feed_needs_text(&s_feed, "c1", whole);
     const char *held = held_text("c1");
-    CHECK(held && !strcmp(held, whole));   // every letter whole, and its "…"
+    CHECK(held && !strcmp(held, whole));   // every byte kept, and its "…"
 }
 
 // needs_off, welcome_without_needs: the card, the rows and the texts go, and a late frame brings none back.

@@ -7,7 +7,8 @@
 # the send tap (talk-sending). Needs you: the card with Reply and Clarify (card), Reply alone
 # (card-reply-alone), Answer in Orca (card-answer-in), page 2 of 3 (card-kn), Clarify on its way (card-sending), Again
 # after a Reply heard nothing (card-again), Not sent. Try again. after a Clarify (card-not-sent), a Reply's Talk 7 s in
-# with the card quoted (card-reply-talk), a Vietnamese question cut at a whole letter, its "…" kept (card-viet), the toast over the Overview (toast), and the bell at the app column's foot
+# with the card quoted (card-reply-talk), a Vietnamese question cut at a whole letter with its "…" (card-viet), the
+# toast over the Overview (toast), and the bell at the app column's foot
 # with two and twelve waiting (bell-2, bell-12). The Overview of 1, 3 and 7 agents under Harness's real icon with
 # nothing waiting (overview-1, overview-3, overview-7), its count drawn as 99 (overview-99), page 1 under Ghostty
 # (overview-ghostty) and under a name wider than the column (overview-long-name). The
