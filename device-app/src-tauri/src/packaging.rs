@@ -41,6 +41,15 @@ fn windows_installs_per_user_as_harness_device() {
     assert_eq!(windows["windows"]["nsis"]["installMode"], "currentUser");
 }
 
+/// The updater runs the Windows installer quiet (`/S`), not passive (`/P`): a passive install shows NSIS's own boxes, as
+/// its "Error writing file" on a full disk, and waits there for a person; a quiet one answers them itself and fails, and
+/// the hooks put the old app back (#5444). Installed per user, a quiet install asks for no administrator.
+#[test]
+fn the_windows_update_installs_quiet() {
+    assert_eq!(config("tauri.conf.json")["plugins"]["updater"]["windows"]["installMode"], "quiet");
+    assert_eq!(config("tauri.windows.conf.json")["bundle"]["windows"]["nsis"]["installMode"], "currentUser");
+}
+
 /// The publisher is what Windows shows in Settings > Apps and in the exe's details. Up to 0.1.14 it was "autonomous",
 /// the identifier's second part; the identifier stays, so installed apps keep updating. Tauri keeps the install folder
 /// under the publisher's key, so the hooks move it from the old key, and an install over an older one finds it.

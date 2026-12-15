@@ -36,7 +36,7 @@ class UpdateReadsTests(unittest.TestCase):
         # the hold that failed the installer's copy (#5444). So every read waits for the installers first, and none is
         # polled.
         read = function("Installed-Version")
-        self.assertLess(read.index("(Installers).Count -eq 0"), read.index("Get-Item -LiteralPath $exe"))
+        self.assertLess(read.index("(Installers).Count -eq 0"), read.index("Get-Item -LiteralPath $file"))
         self.assertIsNone(re.search(r"Wait-For \{[^}]*Installed-Version", WINDOWS_PS1.read_text()))
 
     def test_a_failure_names_the_holders_of_the_exe_first(self):
@@ -44,6 +44,18 @@ class UpdateReadsTests(unittest.TestCase):
         diagnosis = function("Show-Diagnosis")
         self.assertIn("[E2E.Native]::Holders($exe)", diagnosis)
         self.assertLess(diagnosis.index("--- holders of harness-device.exe"), diagnosis.index("--- the app's log"))
+
+
+class QuietInstallTests(unittest.TestCase):
+    def test_every_installer_run_as_the_updater_runs_it_is_quiet(self):
+        # The updater runs its installer quiet (/S, tauri.conf.json): a passive one (/P) shows NSIS's boxes, which wait
+        # on a person (#5444). So the test runs it as the updater does.
+        calls = re.findall(r"Run-Updated '([^']*)'", WINDOWS_PS1.read_text())
+        self.assertTrue(calls)
+        for arguments in calls:
+            with self.subTest(arguments=arguments):
+                self.assertEqual(arguments.split()[0], "/S")
+                self.assertNotIn("/P", arguments.upper().split())
 
 
 if __name__ == "__main__":

@@ -5,8 +5,10 @@
 #   pwsh device-app/scripts/e2e/windows.ps1 -Update <OUT> [-Out <folder>]
 #   pwsh device-app/scripts/e2e/windows.ps1 -Installer <setup.exe> -Screens <folder> [-Out <folder>]
 #
-# -Update installs update-pair.sh's 0.0.1 from OUT, runs OUT's 0.0.2 installer over it with a copy that fails, which
-# puts 0.0.1 back and starts it again, serves OUT on 127.0.0.1:8765 and checks that 0.0.1 becomes 0.0.2, then runs
+# -Update first installs update-pair.sh's 0.0.1 from OUT on a full virtual disk, where OUT's 0.0.2 installer's copy
+# fails, which puts 0.0.1 back and starts it again (GitHub-hosted runners only). It then installs 0.0.1 in its own
+# folder, runs OUT's 0.0.2 installer over it with a copy that fails, which puts 0.0.1 back and starts it again, serves
+# OUT on 127.0.0.1:8765 and checks that 0.0.1 becomes 0.0.2, quiet (/S) as the updater runs its installer, then runs
 # OUT's 0.0.2 installer over a hung 0.0.2, over a harness-device.exe held as a virus scanner holds it, and over a
 # harness-device.exe another program holds, and checks that the app removes a harness-device.exe.old as it starts.
 # -Screens saves what a person sees as PNGs in the folder, for a person to judge: the shortcuts, the tray icon on a dark
@@ -38,8 +40,10 @@ $ErrorActionPreference = 'Stop'
 # installer waits out the hook's 30 s on harness-device.exe, and the 0.0.1 it starts again waits 2 checks (120 s) before
 # it downloads and installs again: 240 s more than an update that installs at once.
 #
-# -Update's time, typical then bound, inside the step's 15 minutes (ci.yml): the tools and 0.0.1's /S install, about
-# 60 s (300 s). The put back over 0.0.1: the grab's start 1 s, the silent installer's start, failure and put back after
+# -Update's time, typical then bound, inside the step's 15 minutes (ci.yml): the full disk, its making 10 s, 0.0.1's /S
+# install on it 20 s, the quiet installer's failure and put back 10 s, the uninstall and the disk's removal 15 s: about
+# 55 s (WAIT, 300 s, INSTALLER_WAIT, WAIT, WAIT, WAIT). The tools and 0.0.1's /S install, about 60 s (300 s).
+# The put back over 0.0.1: the grab's start 1 s, the silent installer's start, failure and put back after
 # the 8 s grab 16 s, 0.0.1 started again and stopped 5 s: about 22 s (WAIT, INSTALLER_WAIT, WAIT, WAIT, WAIT, WAIT). The
 # main flow, from the launch: the first check and download 15 s, the first installer's wait 30 s, the second 0.0.1's 2
 # checks 120 s, its download and install 15 s, the hold's 10 s, 0.0.2's first check and the next a minute later 70 s:
@@ -49,7 +53,7 @@ $ErrorActionPreference = 'Stop'
 # the new app and the hold's end 5 s: about 25 s (WAIT, INSTALLER_WAIT, WAIT, WAIT, WAIT). The count: stopping the app
 # and a new hold 5 s, the installer's wait 30 s, the app started again 5 s: about 40 s (WAIT, INSTALLER_WAIT, WAIT,
 # WAIT). The .old removed at the app's start, and the app stopped: about 5 s (WAIT, WAIT). The clean-up's uninstall,
-# about 20 s (WAIT). About 8 minutes in all. A wait that runs out stops the run at once, so a failure costs at most its
+# about 20 s (WAIT). About 9 minutes in all. A wait that runs out stops the run at once, so a failure costs at most its
 # own bound and the clean-up.
 $WAIT = 60
 $UPDATE_WAIT = 540
@@ -64,7 +68,7 @@ $HELD_LINE = 'update: install failed: harness-device.exe held (code update-held)
 # nothing holds.
 $ASIDE_LINE = 'update: harness-device.exe moved aside'
 # The hook's line when an install failed after that move, and the old harness-device.exe went back (.onInstFailed).
-$PUT_BACK_LINE = 'update: install failed; harness-device.exe put back'
+$PUT_BACK_LINE = 'update: install failed; harness-device.exe put back (code update-install-failed)'
 # The hook's line for each wait on harness-device.exe, and the bound of that wait (HARNESS_RELEASE_WAIT_MS).
 $WAITED_LINE = '^update: waited (\d+) ms for harness-device\.exe$'
 $RELEASE_WAIT_MS = 30000
@@ -188,6 +192,10 @@ $grabRecord = Join-Path $work 'hold-grab.log'
 $holdRecords = @($grabRecord, $holdRecord, $holdAgainRecord, $scanRecord)
 # The file whose making tells the hold on harness-device.exe to let go.
 $letGo = Join-Path $work 'let-go'
+# The full-disk check's virtual disk while it is there: its file, the folder it is mounted on, and the install on it.
+$script:disk = $null
+$script:diskpartRuns = 0
+$script:diskpartSaid = ''
 
 $script:failure = $null
 $script:app = $null
@@ -568,6 +576,15 @@ namespace E2E {
       return asked ? (inJob ? "yes" : "no") : "unknown";
     }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern bool GetDiskFreeSpaceEx(string folder, out ulong available, out ulong total, out ulong free);
+    // The bytes this account may still write on the volume that `folder` is on, a volume mounted there included; -1
+    // when Windows does not say.
+    public static long FreeBytes(string folder) {
+      ulong available, total, free;
+      return GetDiskFreeSpaceEx(folder, out available, out total, out free) ? (long)available : -1;
+    }
+
     [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr process);
     // Stops every thread of `pid`, as a hung app: 0 when it did, else NtSuspendProcess's status, or -1 when the
     // process does not open (PROCESS_SUSPEND_RESUME).
@@ -722,9 +739,11 @@ function Install-Silently {
   if ($setup.ExitCode -ne 0) { Fail "the installer exits 0, not $($setup.ExitCode)" }
 }
 
-# The harness-device.exe processes of this install: another account's or another copy's are never touched.
+# The harness-device.exe processes of this install, or of the one at `file`: another account's or another copy's are
+# never touched.
 function Our-Apps {
-  @(Get-Process -Name 'harness-device' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -ieq $exe })
+  param([string]$file = $exe)
+  @(Get-Process -Name 'harness-device' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -ieq $file })
 }
 
 function Gone([int]$processId) {
@@ -850,8 +869,8 @@ function Show-Diagnosis {
   Write-Host '--- the processes'
   Get-Process -Name 'harness-device', 'powershell', 'cmd', 'PING' -ErrorAction SilentlyContinue |
     Format-Table Id, ProcessName, SessionId, StartTime -AutoSize | Out-String -Width 200 | Write-Host
-  # The app and the updater's installer (`Harness Device-<version>-installer.exe`): a passive installer that never ends
-  # waits on a window a person would answer (#5444).
+  # The app and the updater's installer (`Harness Device-<version>-installer.exe`): an installer that never ends waits
+  # on a window a person would answer (#5444), which a quiet one never shows.
   Write-Host '--- the Harness Device processes and the windows they show'
   try {
     $ours = @(Get-CimInstance Win32_Process |
@@ -937,6 +956,7 @@ function Clean-Up {
     Keep-Fake
     Save-Out
   }
+  if (-not (Remove-Disk)) { Write-Host "the test's virtual disk stays attached: diskpart said $script:diskpartSaid" }
   # The uninstaller copies itself away and returns at once: what it removes is waited for.
   if ($script:installed -and (Test-Path -LiteralPath (Join-Path $installDir 'uninstall.exe'))) {
     Start-Process -FilePath (Join-Path $installDir 'uninstall.exe') -ArgumentList '/S' | Out-Null
@@ -1021,14 +1041,16 @@ function Checked([int]$count) { (Manifest-Requests) -ge $count }
 # The updater's installer, `Harness Device-<version>-installer.exe` in a folder of its own.
 function Installers { @(Get-Process -Name 'Harness Device-*-installer' -ErrorAction SilentlyContinue) }
 
-# harness-device.exe's version, read once no updater installer runs: the read maps the file, so a read while one runs
-# can be the very hold that fails its copy, and the test would measure itself (#5444). Each caller reads it once.
+# harness-device.exe's version, this install's or the one at `file`, read once no updater installer runs: the read maps
+# the file, so a read while one runs can be the very hold that fails its copy, and the test would measure itself
+# (#5444). Each caller reads it once.
 function Installed-Version {
+  param([string]$file = $exe)
   if (-not (Wait-For { (Installers).Count -eq 0 } $INSTALLER_WAIT)) {
     $ids = @(Installers | ForEach-Object { $_.Id }) -join ', '
     Fail "the updater's installer ends within $INSTALLER_WAIT s, before the test reads harness-device.exe, not: $ids"
   }
-  try { (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion } catch { $null }
+  try { (Get-Item -LiteralPath $file).VersionInfo.ProductVersion } catch { $null }
 }
 
 # Holds harness-device.exe (args[0]) so that nobody may write it, as an earlier Harness Device still exiting does, until
@@ -1213,7 +1235,7 @@ function Waits { @(Run-Log | ForEach-Object { if ($_ -cmatch $WAITED_LINE) { [in
 # This launch's lines of the hook ending Harness Device itself, still running from the file at the end of the wait.
 function Ends { @(Run-Log | Where-Object { $_ -cmatch $ENDS_LINE }) }
 
-# Runs the 0.0.2 installer of the pair as the updater does, passive and in update mode, and waits for its exit code.
+# Runs the 0.0.2 installer of the pair as the updater does, quiet and in update mode, and waits for its exit code.
 # Clean-Up ends it if the run fails first.
 function Run-Updated([string]$arguments) {
   $setup = Start-Process -FilePath $updated -ArgumentList $arguments -PassThru
@@ -1234,6 +1256,7 @@ function Update-Checks {
   $started.Add((Start-Process -FilePath $server -ArgumentList "`"$Update`" `"$served`" $PORT" -PassThru))
   if (-not (Wait-For { (Lines-Of $served) -contains 'ready' })) { Fail "the pair is served on 127.0.0.1:$PORT" }
 
+  Full-Disk-Checks
   Install-Silently
   $running = Our-Apps
   if ($running.Count) {
@@ -1268,6 +1291,14 @@ function Update-Checks {
   $first = (Installers)[0]
   # Held from the start: Windows PowerShell has no exit code for a process whose handle it opened after the exit.
   $null = $first.Handle
+  # The updater runs its installer quiet, as tauri.conf.json says: /S, never /P, whose boxes wait on a person. Read from
+  # Windows' process list while the installer waits on the hold: the installer's file is never opened.
+  $setupLine = Command-Line $first.Id
+  $switches = @($setupLine -split '\s+')
+  if (($switches -cnotcontains '/S') -or ($switches -icontains '/P')) {
+    Fail "the updater runs its installer quiet, with /S and no /P, not: $setupLine"
+  }
+  Ok 'the updater runs its installer quiet: /S, no /P'
   # Still held when its wait ends, the first installer gives up without asking anyone: one coded line, harness-device.exe
   # as it was, and 0.0.1 running again, which finds 0.0.2 again.
   if (-not (Wait-For { Logged $HELD_LINE } (& $left))) { Fail "the first installer logs $HELD_LINE" }
@@ -1371,6 +1402,147 @@ function Update-Checks {
   Aside-Start-Checks
 }
 
+# The full-disk check's virtual disk: its largest size, and what the fill leaves free on it, far less than
+# harness-device.exe needs, so the copy fails part way.
+$DISK_MB = 1024
+$DISK_ROOM_BYTES = 1MB
+
+# Runs diskpart's `commands` from a script file, for WAIT at most: true when it exits 0. What it printed is kept in
+# $script:diskpartSaid for a failure's message.
+function Run-Diskpart([string[]]$commands) {
+  $script:diskpartRuns++
+  $commandFile = Join-Path $work "diskpart-$($script:diskpartRuns).txt"
+  $said = Join-Path $work "diskpart-$($script:diskpartRuns).out"
+  [IO.File]::WriteAllLines($commandFile, $commands)
+  $diskpart = Join-Path $env:SystemRoot 'System32\diskpart.exe'
+  $run = Start-Process -FilePath $diskpart -ArgumentList "/s `"$commandFile`"" -RedirectStandardOutput $said -NoNewWindow -PassThru
+  # Held from the start: Windows PowerShell has no exit code for a process whose handle it opened after the exit.
+  $null = $run.Handle
+  $ended = $run.WaitForExit($WAIT * 1000)
+  if (-not $ended) { Stop-Process -Id $run.Id -Force -ErrorAction SilentlyContinue }
+  $script:diskpartSaid = @(Lines-Of $said | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join ' / '
+  $ended -and ($run.ExitCode -eq 0)
+}
+
+# The full-disk check's disk goes: the 0.0.1 on it ended and uninstalled, the disk detached, then its file and folder
+# removed. True once it is gone. The clean-up runs it too, after a failure.
+function Remove-Disk {
+  $made = $script:disk
+  if (-not $made) { return $true }
+  Our-Apps $made.exe | Stop-Process -Force -ErrorAction SilentlyContinue
+  $null = Wait-For { (Our-Apps $made.exe).Count -eq 0 }
+  $uninstaller = Join-Path $made.dir 'uninstall.exe'
+  if (Test-Path -LiteralPath $uninstaller) {
+    # It copies itself away and returns at once: what it removes is waited for.
+    Start-Process -FilePath $uninstaller -ArgumentList '/S' | Out-Null
+    $null = Wait-For { -not (Test-Path -LiteralPath $made.dir) }
+  }
+  if ($made.attached) {
+    & mountvol "$($made.mount)\" /D | Out-Null
+    if (-not (Run-Diskpart @("select vdisk file=`"$($made.file)`"", 'detach vdisk'))) { return $false }
+    $made.attached = $false
+  }
+  # Only once detached: the folder was the disk's mount point.
+  Remove-Item -LiteralPath $made.file -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $made.mount -Recurse -Force -ErrorAction SilentlyContinue
+  $script:disk = $null
+  -not (Test-Path -LiteralPath $made.file)
+}
+
+# A full disk: the quiet installer's copy of the new harness-device.exe fails part way, after the hook moved the old one
+# aside, as the volume has no room left for it. Quiet (/S), as the updater runs it, NSIS shows no box for the write
+# error, so the install ends by itself, and its .onInstFailed puts 0.0.1 back and starts it again (#5444). The volume is
+# a virtual disk of the test's own, mounted on an empty folder, with 0.0.1 installed on it (/D) and all but
+# DISK_ROOM_BYTES of its free space taken by one file. Attaching a disk changes the machine, so it runs on a
+# GitHub-hosted runner only, where the test runs as an administrator, as diskpart needs. It runs before 0.0.1 is
+# installed in its own folder: until the check ends, the install folder Tauri keeps under the product's key is the
+# disk's.
+function Full-Disk-Checks {
+  if (-not $githubHosted) {
+    Note 'a full disk is checked on a GitHub-hosted runner only: it attaches a virtual disk'
+    return
+  }
+  $script:phase = 'update-full-disk'
+  $script:mark = (Log-Text).Length
+  # In the runner's temp folder, whose path has no short names, unlike the TEMP that holds the test's other files.
+  $base = Join-Path $env:RUNNER_TEMP ('harness-device-full-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+  $dir = Join-Path $base 'Harness Device'
+  $made = @{ file = "$base.vhd"; mount = $base; dir = $dir; exe = (Join-Path $dir 'harness-device.exe'); attached = $true }
+  $script:disk = $made
+  New-Item -ItemType Directory -Force -Path $base | Out-Null
+  $created = Run-Diskpart @(
+    "create vdisk file=`"$($made.file)`" maximum=$DISK_MB type=expandable",
+    "select vdisk file=`"$($made.file)`"",
+    'attach vdisk',
+    'create partition primary',
+    'format fs=ntfs quick',
+    "assign mount=`"$base`"")
+  if (-not $created) { Fail "the test makes a $DISK_MB MB virtual disk and mounts it: diskpart said $script:diskpartSaid" }
+  Save-State $true $true $true
+  $script:ranInstaller = $true
+  $setup = Start-Process -FilePath $Installer -ArgumentList "/S /D=$dir" -PassThru
+  # Held from the start: Windows PowerShell has no exit code for a process whose handle it opened after the exit.
+  $null = $setup.Handle
+  if (-not $setup.WaitForExit(300000)) {
+    Fail "the 0.0.1 installer, /S on the disk, ends within 5 minutes, as the first install may start cold"
+  }
+  if ($setup.ExitCode -ne 0) { Fail "the 0.0.1 installer, /S on the disk, exits 0, not $($setup.ExitCode)" }
+  $running = Our-Apps $made.exe
+  if ($running.Count) {
+    $running | Stop-Process -Force
+    if (-not (Wait-For { (Our-Apps $made.exe).Count -eq 0 })) { Fail 'the app started by the installer on the disk ends' }
+  }
+  $found = Installed-Version $made.exe
+  if ($found -ne '0.0.1') { Fail "/S /D= installs 0.0.1 on the disk, not $found" }
+  $size = (Get-Item -LiteralPath $made.exe).Length
+  $free = [E2E.Native]::FreeBytes("$base\")
+  if ($free -le $DISK_ROOM_BYTES) { Fail "the disk has room left after 0.0.1's install: $free bytes" }
+  # One file, its clusters taken as its length is set: nothing is written.
+  try {
+    $fill = [IO.File]::Open((Join-Path $base 'fill'), 'CreateNew', 'Write', 'None')
+    try { $fill.SetLength($free - $DISK_ROOM_BYTES) } finally { $fill.Dispose() }
+  } catch {
+    Fail "the test fills the disk, all but $DISK_ROOM_BYTES of its $free free bytes: $($_.Exception.Message)"
+  }
+  $free = [E2E.Native]::FreeBytes("$base\")
+  if (($free -lt 0) -or ($free -ge $size)) {
+    Fail "the full disk has less room than harness-device.exe's $size bytes, not $free"
+  }
+  $timer = [Diagnostics.Stopwatch]::StartNew()
+  $code = Run-Updated '/S /UPDATE'
+  $took = $timer.ElapsedMilliseconds
+  if ($code -ne 2) { Fail "the quiet installer, the disk full, ends by itself and exits 2, not $code" }
+  if ((Times-Logged $ASIDE_LINE) -ne 1) {
+    Fail "the installer on the full disk logs $ASIDE_LINE once, not $(Times-Logged $ASIDE_LINE) times"
+  }
+  if ((Times-Logged $PUT_BACK_LINE) -ne 1) {
+    $times = Times-Logged $PUT_BACK_LINE
+    Fail "the installer on the full disk logs $PUT_BACK_LINE once, not $times times: $((Run-Log) -join ' | ')"
+  }
+  if ((Waits).Count -ne 0) { Fail "the installer, nothing holding harness-device.exe, does not wait, not: $(Waits) ms" }
+  $found = Installed-Version $made.exe
+  if ($found -ne '0.0.1') {
+    if (-not $found) { $found = 'no version (no file, or one that cannot be read)' }
+    Fail "harness-device.exe on the full disk is 0.0.1 again, put back, not $found"
+  }
+  if (Test-Path -LiteralPath (Join-Path $dir 'harness-device.exe.old')) {
+    Fail 'no harness-device.exe.old is left on the full disk once 0.0.1 is put back'
+  }
+  if (-not (Wait-For { (Our-Apps $made.exe).Count -gt 0 })) {
+    Fail 'the installer starts the 0.0.1 it put back on the full disk'
+  }
+  $line = Command-Line ((Our-Apps $made.exe)[0].Id)
+  if ($line -cnotmatch '\s--update-held=0\.0\.2,1$') {
+    Fail "the installer starts the 0.0.1 it put back on the full disk with --update-held=0.0.2,1, not: $line"
+  }
+  if (-not (Wait-For { Logged $APP_HELD_1 })) { Fail "0.0.1, put back on the full disk and started again, logs $APP_HELD_1" }
+  Ok "a full disk: the quiet installer ends by itself in $took ms, exits 2, puts 0.0.1 back, logs $PUT_BACK_LINE and starts it again"
+  if (-not (Remove-Disk)) { Fail "the test removes its virtual disk: diskpart said $script:diskpartSaid" }
+  # The uninstall keeps the install folder under the product's key, which is the disk's: 0.0.1 is next installed in its
+  # own folder.
+  Remove-Item -LiteralPath $productKey -Recurse -ErrorAction SilentlyContinue
+}
+
 # A Harness Device that hangs while it is updated: it still runs from harness-device.exe when the hook's wait ends, so
 # the installer ends it itself, moves the file aside and installs (#5444). Restart Manager did not list a suspended
 # Harness Device on the Windows runner. Another program named harness-device.exe, from another folder, runs all along:
@@ -1385,7 +1557,7 @@ function Hung-Checks([string]$sameNameExe) {
   $hung = $running[0]
   $status = [E2E.Native]::Suspend($hung.Id)
   if ($status -ne 0) { Fail "the test suspends 0.0.2, as a hung app: NtSuspendProcess answered $status" }
-  $code = Run-Updated '/P /UPDATE /R'
+  $code = Run-Updated '/S /UPDATE /R'
   $waits = Waits
   if (($waits.Count -ne 1) -or ($waits[0] -lt $RELEASE_WAIT_MS)) {
     Fail "the installer waits $RELEASE_WAIT_MS ms or more for the hung app, in one update: waited line, not: $waits"
@@ -1421,7 +1593,7 @@ function Scanned-Checks([string]$holderExe) {
   Our-Apps | Stop-Process -Force
   if (-not (Wait-For { (Our-Apps).Count -eq 0 })) { Fail '0.0.2 ends before the scanner-like hold' }
   Hold-Exe $holderExe $scanRecord 'read-delete'
-  $code = Run-Updated '/P /UPDATE /R'
+  $code = Run-Updated '/S /UPDATE /R'
   $waits = Waits
   if ($waits.Count -ne 0) { Fail "the installer does not wait on a hold that shares deleting, not: $waits ms" }
   if ((Times-Logged $HELD_LINE) -ne 0) { Fail "the installer, the file held sharing deleting, does not log $HELD_LINE" }
@@ -1459,7 +1631,7 @@ function Held-Again-Checks([string]$holderExe) {
   Hold-Exe $holderExe $holdAgainRecord 'read'
   # The app the installer starts again checks the manifest once it has read its launch argument.
   $asked = Manifest-Requests
-  $code = Run-Updated '/P /UPDATE /R /ARGS --update-held=0.0.2,4'
+  $code = Run-Updated '/S /UPDATE /R /ARGS --update-held=0.0.2,4'
   if ((Times-Logged $HELD_LINE) -ne 1) {
     Fail "the installer, harness-device.exe held, logs $HELD_LINE once, not $(Times-Logged $HELD_LINE) times"
   }
