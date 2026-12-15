@@ -131,12 +131,10 @@ and, if not, who can change that; how many of yours are open, and how many start
 export const EXIT = { ok: 0, failed: 1, usage: 2, needsInput: 3, stopped: 4, refused: 5, timeout: 124 } as const
 
 /** Not a failure: the caller may not do this. It should not retry; it tells the person or does the work itself.
- *  `TELL_OFF` and `NOT_RUNNING` are `harness tell`'s, `REPLY_OFF` is `harness reply`'s, and `NOT_HACHI`, `GOAL_EMPTY`,
- *  `GOAL_LIMIT`, `GOAL_DONE` and `GOAL_FULL` are `harness goal`'s (services/goals.ts): retried, they are refused the
- *  same. `NOT_IDLE` is not among them: once the harness has finished, the reply is taken. */
+ *  `TELL_OFF` and `NOT_RUNNING` are `harness tell`'s and `REPLY_OFF` is `harness reply`'s: retried, they are refused
+ *  the same. `NOT_IDLE` is not among them: once the harness has finished, the reply is taken. */
 export const REFUSED_CODES: ReadonlySet<string> = new Set(['SPAWN_LIMIT', 'TURNED_OFF', 'NOT_YOURS', 'TELL_OFF', 'NOT_RUNNING', 'REPLY_OFF',
-  'NOT_HACHI', 'GOAL_EMPTY', 'GOAL_LIMIT', 'GOAL_DONE', 'GOAL_FULL', 'BAD_TOKEN_FILE', 'NAME_TAKEN',
-  'ENGINE_NOT_READY'])
+  'BAD_TOKEN_FILE', 'NAME_TAKEN', 'ENGINE_NOT_READY'])
 
 /** What a refused caller may do instead: close one of its own when it is at its limit; otherwise the message says. */
 export function refusalNext(env: NodeJS.ProcessEnv, error: AgentClientError): NextStep[] {
@@ -174,8 +172,8 @@ const DEFAULT_INTERVAL_MS = 3_000
 const PUSHED_BACKSTOP_MS = 60_000
 /** How many harnesses `ps` asks what they are about; the rest list without it. */
 const ABOUT_MAX = 40
-/** How long `ps --machines` waits on each other machine (docs/design/2026-11-12-hachi.md): Hachi's read of every
- *  harness, after a restart too, must not hang on one machine that is asleep. */
+/** How long `ps --machines` waits on each other machine: a read of every harness must not hang on one machine that is
+ *  asleep. */
 const PS_MACHINES_ANSWER_MS = 5_000
 /** How many other machines `ps --machines` asks at once: the rest are listed as not asked. */
 const PS_MACHINES_MAX = 32
@@ -853,8 +851,8 @@ interface MachineRows {
 
 /**
  * `ps --machines`: the harnesses of every machine of the account's own (never one shared with it), all asked at once,
- * each for [s.answerMs] at most: Hachi's read of where things are, and of what is still its own after a restart. One
- * that does not answer is listed as unreachable with why, never left out; one that answers late is closed unread.
+ * each for [s.answerMs] at most: the caller's read of where things are, and of what is still its own after a restart.
+ * One that does not answer is listed as unreachable with why, never left out; one that answers late is closed unread.
  */
 async function psMachines(s: Setup, all: boolean, json: boolean): Promise<number> {
   const mine = (await s.machines()).filter((m) => !m.sharedBy && !m.toAdd)
@@ -1887,7 +1885,7 @@ export function watchCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
 
 /**
  * `watch --mine`: one stream of `watch`'s lines for every harness the caller started that is running, on every machine,
- * as they change; what Hachi runs inside a turn while it waits on several at once (docs/design/2026-11-12-hachi.md).
+ * as they change; what an agent runs inside a turn while it waits on several at once.
  * Each machine is listed once a round. This machine's are followed by push, as `watch` follows one here; another
  * machine's are looked at every interval, as `watch --machine` looks at one there. A machine that cannot be reached is
  * said once and left out; the rest are followed. It ends once every one has stopped.
@@ -1937,7 +1935,7 @@ async function watchMine(s: Setup, json: boolean, chars: number, timeoutMs: numb
     for (;;) {
       const listed = new Map<Daemon, Promise<Frame[] | null>>()
       /** A line to another machine that dropped, whatever it was asked (its list, a turn, a stopped row): its harnesses
-       *  are no longer followed and the rest are, so one flaky relay line does not end Hachi's wait on every harness. */
+       *  are no longer followed and the rest are, so one flaky relay line does not end the wait on every harness. */
       const dropped = (f: (typeof followers)[number], error: unknown): null => {
         const { daemon, remote, machine } = f.target
         if (!remote || !(error instanceof AgentClientError)) throw error
@@ -2139,68 +2137,6 @@ export function deleteCommand(argv: readonly string[], deps: ClientDeps = {}): P
       }
       return EXIT.ok
     } finally { if (t?.remote) t.daemon.close(); o.daemon.close() }
-  })
-}
-
-// ── goal ───────────────────────────────────────────────────────────────────────────────────────────
-
-export const GOAL_USAGE = `Usage: harness goal open <title…> [--json]
-       harness goal done <id> [--json]
-       harness goal list [--json]
-
-Hachi's goals. open names one in the person's own words (at most 80 characters) and says its id: start each harness
-for it with harness new --goal <id>. done closes it once its harnesses are done, which tells the person; it is refused
-for a goal no harness was started for. list shows the open ones and those closed this week.
-Only Hachi keeps goals: any other caller exits 5.`
-
-/** A goal as the goals service answers it (services/goals.ts `Goal`). */
-interface GoalRow { id: string; title: string; harnesses: unknown[]; openedAt: number; lastStartAt: number | null; doneAt: number | null }
-
-/** One of Hachi's goal requests to the daemon of the caller's pane, which reads who asks from that pane, never from
- *  what is sent: a refusal is thrown with the service's own words. */
-async function askGoals(s: Setup, type: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const daemon = await s.open(s.where())
-  try {
-    const reply = await daemon.request(type, { ...payload, pane: s.pane ?? '' })
-    if (typeof reply.error === 'string') {
-      throw new AgentClientError(reply.error, typeof reply.message === 'string' && reply.message ? reply.message : `Harness did not keep the goal (${reply.error}).`)
-    }
-    return reply
-  } finally { daemon.close() }
-}
-
-/** `harness goal`: Hachi opens, closes and lists its goals (docs/design/2026-11-12-hachi.md, "Goals"). */
-export function goalCommand(argv: readonly string[], deps: ClientDeps = {}): Promise<number> {
-  return run(GOAL_USAGE, deps, wantsJson, argv, async (s) => {
-    const { names, flags, machine } = words(argv, { '--json': 'flag' })
-    if (machine !== null) throw new UsageError('harness goal takes no --machine: Hachi keeps its goals where it runs.')
-    const [verb, ...rest] = names
-    const json = flags.has('--json')
-    if (verb === 'open') {
-      const title = rest.join(' ').trim()
-      if (!title) throw new UsageError('Give the goal in the person\'s words: harness goal open <title>')
-      const goal = (await askGoals(s, 'goal_open', { title })).goal as GoalRow
-      const next: NextStep[] = [{ run: `harness new <agent> --goal ${goal.id} --name <name> <project> -- <task>`, when: 'for each piece of its work' }]
-      s.out(json ? JSON.stringify({ goal, next }) : `Goal ${goal.id} opened: ${goal.title}.\n${formatNext(next)}`)
-      return EXIT.ok
-    }
-    if (verb === 'done') {
-      if (rest.length !== 1) throw new UsageError('Name one goal by its id.')
-      const goal = (await askGoals(s, 'goal_done', { id: rest[0] })).goal as GoalRow
-      s.out(json ? JSON.stringify({ goal }) : `Goal ${goal.id} done: ${goal.title}.`)
-      return EXIT.ok
-    }
-    if (verb === 'list') {
-      if (rest.length) throw new UsageError('harness goal list takes nothing more.')
-      const goals = (await askGoals(s, 'goal_list', {})).goals as GoalRow[]
-      const count = (n: number) => `${n} harness${n === 1 ? '' : 'es'}`
-      const width = Math.max(0, ...goals.map((g) => count(g.harnesses.length).length))
-      s.out(json ? JSON.stringify({ goals }) : goals.length
-        ? goals.map((g) => `${g.id}  ${g.doneAt === null ? 'open' : 'done'}  ${count(g.harnesses.length).padEnd(width)}  ${g.title}`).join('\n')
-        : 'No goals.')
-      return EXIT.ok
-    }
-    throw new UsageError(verb ? `Unknown goal command ${verb}.` : '')
   })
 }
 
@@ -2435,19 +2371,6 @@ export async function agentOrigin(deps: ClientDeps = {}, record: Rpc = messagesR
       } catch {
         return `${name || 'The harness'} runs on a machine whose Harness did not record who started it: there, its limits start from zero.`
       }
-    },
-    goal: {
-      // Asked of the goals service, which answers Hachi alone: anyone else's check is refused there (NOT_HACHI).
-      check: async (id) => {
-        const goal = ((await askGoals(s, 'goal_list', {})).goals as GoalRow[]).find((g) => g.id === id)
-        if (!goal) throw new AgentClientError('UNKNOWN_GOAL', `No goal ${id}. harness goal list lists them.`)
-        if (goal.doneAt !== null) throw new AgentClientError('GOAL_DONE', `Goal ${id} is done. Open a new one for new work.`)
-      },
-      add: async (id, harness) => {
-        try { await askGoals(s, 'goal_add', { id, ...harness }); return null } catch (error) {
-          return `It was started, but not recorded under goal ${id}: ${(error as Error).message}`
-        }
-      },
     },
     answer: (agent, at) => {
       const name = addressOf({ machineId: '', agentId: String(agent.id ?? ''), name: String(agent.name ?? ''), engine: '' })

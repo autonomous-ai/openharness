@@ -685,7 +685,6 @@ const NEW_USAGE = [
   '  --repo <r>    a cloud coding agent\'s GitHub repository: owner/name or https://github.com/owner/name',
   '                 (Cursor Cloud needs one; Devin Cloud works without)',
   '  --acu-limit <n>  the most ACUs Devin Cloud may spend (1-1000; 5 when left out)',
-  '  --goal <id>    Hachi only: the goal it is started for (harness goal open), recorded under it',
   '  --program-token-file <p>  a program\'s own harness, proven by the token in <p> (0600, yours, 32+ bytes):',
   '                 it replies, resumes and closes it with the same file (harness ensure keeps one by name)',
   '  --json         print the result as one JSON line',
