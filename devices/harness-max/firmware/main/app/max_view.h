@@ -34,8 +34,8 @@ typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
 #define MAX_BAND_PAGE_X1 1920
 #define MAX_BAND_APPS_X0 240    // the Apps page: right of Back's line, the cards to the glass's edge
 #define MAX_BAND_APPS_X1 1920
-#define MAX_BAND_CARD_X0 0      // the card: a sideways swipe anywhere left of ✕ turns k/N
-#define MAX_BAND_CARD_X1 1784
+#define MAX_BAND_CARD_X0 0      // the card: a sideways swipe anywhere turns k/N, on its buttons under ✕ too (#5458);
+#define MAX_BAND_CARD_X1 1920   // a tap on ✕ still sets it aside
 
 // Clears s to black and draws the screen; hits gets the zones drawn, the swipe band, the screen's kind and the card's
 // letter lines. Returns the ms (>= 1) until something drawn next changes: a pet's beat (the card's and the toast's
@@ -46,7 +46,7 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
 // The first hit holding (x, y), or NULL: read from the frame drawn, never the list now.
 const max_hit_t *max_view_hit(const max_hits_t *hits, int x, int y);
 // A contact's touch-down at (x, y) on the frame drawn: its hit (max_view_hit's), the swipe band it may page in (0, 0:
-// none) and whether a vertical drag scrolls (the card's letter, or the text box of a Done recap longer than its four
+// none) and whether a vertical drag scrolls (the card's letter, or the text box of a Done recap longer than its five
 // rows). A contact that starts on the toast belongs to it, as the Pro's toast takes the whole contact: it only taps,
 // and its swipe or drag reaches nothing under it.
 typedef struct { const max_hit_t *hit; int16_t band_x0, band_x1; bool drag_ok; } max_touch_t;

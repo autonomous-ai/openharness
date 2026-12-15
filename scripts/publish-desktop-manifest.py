@@ -24,6 +24,11 @@ atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 spec = importlib.util.spec_from_file_location("desktop_verification", Path(__file__).with_name("verify-desktop-release.py"))
 verification = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verification)
+# The one manifest reader and writer of every release (#5434): its reads pinned at a generation, its write over the
+# generation read alone (--at), so another writer in between fails this publish closed.
+spec = importlib.util.spec_from_file_location("gcs_manifest", Path(__file__).with_name("gcs_manifest.py"))
+manifests = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(manifests)
 
 PARTS = {
     "macos-intel.json": {"desktop-macos", "desktop-macos-dmg"},
@@ -42,30 +47,28 @@ def version_tuple(value):
     return tuple(map(int, value.split(".")))
 
 
-def gcloud(*args):
-    result = subprocess.run(["gcloud", *args], capture_output=True, text=True, timeout=90)
-    if result.returncode:
-        raise RuntimeError(result.stderr.strip() or "gcloud failed")
-    return result.stdout
+def run(*args):
+    """gcloud for the manifest's small calls: bounded well inside the publish job's minutes, so a hung call is reported."""
+    return manifests.gcloud(*args, timeout=90)
 
 
 def read_live(uri, allow_initialize=False):
+    """The live manifest and the generation it was read at. Only gcloud's own not-found is an absent manifest, and only
+    with --allow-initialize; any other failure, and a manifest that moved before its pinned read, fails closed."""
     if not re.fullmatch(r"gs://[a-z0-9._-]+/[A-Za-z0-9._/-]+", uri) or ".." in uri.split("/"):
         raise ValueError("manifest must be a literal gs://bucket/object path")
+    generation = manifests.generation(run, uri)
+    if generation == 0:
+        if allow_initialize:
+            return {}, 0
+        raise ValueError(f"{uri} does not exist; initialization requires --allow-initialize")
     try:
-        description = json.loads(gcloud("storage", "objects", "describe", uri, "--format=json"))
-    except RuntimeError as error:
-        # Permission/transport failures are never treated as an absent manifest.
-        if allow_initialize and re.search(r"\b404\b", str(error)):
-            return {}, "0"
-        raise
-    generation = str(description.get("generation", ""))
-    if not re.fullmatch(r"[1-9][0-9]*", generation):
-        raise ValueError("GCS returned no valid manifest generation")
-    # Read exactly the generation described; a change in between fails closed.
-    live = json.loads(gcloud("storage", "cat", f"{uri}#{generation}"))
-    if not isinstance(live, dict):
-        raise ValueError("live manifest must be an object")
+        live = manifests.read(run, uri, generation)
+    except manifests.Moved:
+        raise ValueError(f"{uri} changed since it was read (generation {generation}); nothing was written") from None
+    # --allow-initialize starts a manifest that is not there; one that is there, empty, is never reset.
+    if not live and allow_initialize:
+        raise ValueError(f"{uri} exists but is empty; --allow-initialize only starts a manifest that is not there")
     return live, generation
 
 
@@ -99,21 +102,13 @@ def read_parts(directory, version):
     return entries
 
 
-def write_manifest(uri, manifest, generation):
-    with tempfile.TemporaryDirectory(prefix="desktop-manifest-") as folder:
-        path = Path(folder) / "metadata.json"
-        path.write_text(json.dumps(manifest, indent=2) + "\n")
-        gcloud("storage", "cp", str(path), uri, f"--if-generation-match={generation}",
-               "--content-type=application/json", "--cache-control=no-cache, no-store, must-revalidate")
-
-
 def publish(uri, version, parts, allow_initialize=False):
     entries = read_parts(parts, version)
     live, generation = read_live(uri, allow_initialize)
     require_new_version(version, live, allow_initialize)
-    merged = dict(live, **entries)
-    write_manifest(uri, merged, generation)
-    return merged
+    # Every entry is checked newer against this read, so the write lands on its generation or not at all.
+    manifests.write(uri, [("key", key, entry) for key, entry in entries.items()], {"at": generation}, run=run)
+    return dict(live, **entries)
 
 
 def main(argv=None):

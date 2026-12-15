@@ -11,6 +11,8 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
 import { DeviceLine } from '../cable/deviceLine.js'
+import { MessageError } from '../messages/model.js'
+import { NotSentError, RefusedError } from '../messages/rpc.js'
 import { answerFailure, KIND_OF_CODE, SHARED_MACHINE_LINES } from '../services/sharedMachines.js'
 import { CORE_FILES, readPathList } from '../testing/coreGate.js'
 import { AccountLine } from './accountLine.js'
@@ -26,12 +28,13 @@ import type { PortFailure } from './sharedMachinesPort.js'
 /** One source file: its path relative to cli/src, `/`-separated, and its text. */
 interface Source { path: string; text: string }
 
-type Rule = 'table' | 'table-uninitialized' | 'table-assigned' | 'table-argument' | 'direct-known-line' | 'known-line-constructor' | 'value-reference' | 'known-line-class' | 'unlisted-subclass' | 'port-failure'
+type Rule = 'table' | 'table-uninitialized' | 'table-assigned' | 'table-argument' | 'direct-known-line' | 'known-line-constructor' | 'value-reference' | 'known-line-class' | 'port-failure'
+  | 'shown-type' | 'logged-line'
 
 /** A rule broken at `'<path>:<line>'`. */
 interface Finding { at: string; rule: Rule }
 
-interface Walked { findings: Finding[]; knownLineClasses: string[]; constructions: Record<string, string[]>; tables: number; tableArguments: number }
+interface Walked { findings: Finding[]; knownLineClasses: string[]; tables: number; tableArguments: number }
 
 /** What each real-tree failure prints. */
 const WHY: Record<Rule, string> = {
@@ -41,24 +44,17 @@ const WHY: Record<Rule, string> = {
   'table-argument': 'Pass a KnownLines table by its name (a const at a module\'s top, typed KnownLines), or to lineOf the function\'s own KnownLines parameter.',
   'direct-known-line': 'A line is always an area\'s: make it through a KnownLine subclass.',
   'known-line-constructor': 'A direct KnownLine subclass has a constructor of its own whose super gives its table: with none, any caller passes its own words as the table.',
-  'value-reference': 'Use KnownLine, lineOf and a class #5378 has not folded only by name: new X(…), lineOf(…), extends X, instanceof X, an import or export, or a type; a namespace that holds one only as ns.x or in a type, and never import() it or export * as it. An alias, a cast, an argument or a property hides a line from this check.',
+  'value-reference': 'Use KnownLine and lineOf only by name: new KnownLine(…), lineOf(…), extends KnownLine, instanceof KnownLine, an import or export, or a type; a namespace that holds one only as ns.x or in a type, and never import() it or export * as it. An alias, a cast, an argument or a property hides a line from this check.',
   'known-line-class': 'Declare a known-line class by name at a module\'s top, so FOLDED can list it.',
-  'unlisted-subclass': 'A subclass of a class #5378 has not folded: declare it by name at a module\'s top and list it in NOT_FOLDED with its count.',
   'port-failure': 'PortFailure carries a status and a code, never words: its line is chosen by the code (services/sharedMachines.ts).',
+  'shown-type': 'Shown is made only by shownPart (lib/knownLine.ts): name Shown or Fill only to type a parameter, a variable, a property or a return, never in a cast, a type argument or a type of your own, each of which would make one of any string.',
+  'logged-line': 'A messages line\'s parts are for the person\'s screen: a log names its code or kind, never .message, .detail, .fill, lineOf(…), shownLine(…) or the caught error itself.',
 }
 
 /** Every known-line class: its prototype reaches KnownLine, and the walk finds no other. */
-const FOLDED = { KnownLine, DeviceLine, BackendLine, AccountLine, LoginLine, EngineSignInLine, ConnectorError, GatewayError, SignInError }
-
-/**
- * Classes #5378 has not folded yet: their free-text constructions, counted, may only go down. Each is named by where
- * it is declared, so a class of the same name elsewhere is another class. Counted on main e2131baf46; a fold lowers its
- * class to 0 and moves it to FOLDED.
- */
-const NOT_FOLDED = {
-  MessageError: { module: 'messages/model.ts', count: 191 },
-  RefusedError: { module: 'messages/rpc.ts', count: 2 },
-  NotSentError: { module: 'messages/rpc.ts', count: 2 },
+const FOLDED = {
+  KnownLine, DeviceLine, BackendLine, AccountLine, LoginLine, EngineSignInLine, ConnectorError, GatewayError, SignInError,
+  MessageError, RefusedError, NotSentError,
 }
 
 const SRC = join(__dirname, '..')
@@ -147,6 +143,13 @@ function bare(expression: ts.Expression): ts.Expression {
   return inner
 }
 
+/** Whether [id] is a name a node declares, a key or a property's name, not a reference. A shorthand is a reference. */
+function isName(id: ts.Identifier): boolean {
+  const parent: ts.Node & { name?: ts.Node; propertyName?: ts.Node } = id.parent
+  if (ts.isShorthandPropertyAssignment(parent)) return false
+  return parent.name === id || parent.propertyName === id || (ts.isQualifiedName(parent) && parent.right === id)
+}
+
 /** [origin] as the lists name it: `'<module>#<name>'`. */
 const keyOf = (origin: Origin): string => `${origin.module}#${origin.name}`
 
@@ -166,10 +169,9 @@ function unwrap(expression: ts.Expression): { inner: ts.Expression; casts: ts.Ex
 /**
  * The known-line check over [sources]: each a path relative to cli/src and its text, so a fixture is a string. Syntax
  * only: a name is matched by where it is declared, through imports, aliases, namespaces and re-exports among
- * [sources]; a module outside them is taken at its word. [notFolded] names each class not folded yet as
- * `'<module>#<name>'`, where it is declared.
+ * [sources]; a module outside them is taken at its word.
  */
-function walk(sources: readonly Source[], notFolded: readonly string[]): Walked {
+function walk(sources: readonly Source[]): Walked {
   const files = new Map(sources.map((source) => [source.path, parse(source)]))
 
   /** [origin] followed through the re-exports of the modules among [sources]. */
@@ -261,25 +263,22 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
   const isKnownCallee = (file: Parsed, callee: ts.Expression, name: string): boolean =>
     isKnown(originOf(file, callee), name) && isKnown(resolve(file, callee), name)
 
-  const notFoldedKeys = new Set(notFolded)
-  const constructions: Record<string, string[]> = {}
   const findings: Finding[] = []
 
-  // KnownLine, lineOf and each class not folded yet are used only by name, where the walk sees them: an alias, a cast,
-  // an argument or a property would make a line, or count none, out of its sight. As architecture.spec.ts's rule for
-  // the global `fetch` (its `named` and `inType`), a reference is any use but a declared name.
+  // KnownLine and lineOf are used only by name, where the walk sees them: an alias, a cast, an argument or a property
+  // would make a line out of its sight. As architecture.spec.ts's rule for the global `fetch` (its `named` and
+  // `inType`), a reference is any use but a declared name.
   const KNOWN_LINE = `${KNOWN_LINE_MODULE}#KnownLine`
   const LINE_OF = `${KNOWN_LINE_MODULE}#lineOf`
-  const guarded = new Set([KNOWN_LINE, LINE_OF, ...notFolded])
+  const guarded = new Set([KNOWN_LINE, LINE_OF])
   /** Whether [module] holds a guarded name: one is declared there, an export of it follows to one, or an `export *`
    *  source of it holds one. A namespace or an import() of it reaches that name by a property the walk cannot follow.
    *  Not cached: an answer found inside a circle of `export *`, cut short where the circle closed, is not the module's. */
-  const guardedModules = new Set([...guarded].map((key) => key.slice(0, key.lastIndexOf('#'))))
   const holds = (module: string, seen = new Set<string>()): boolean => {
     if (seen.has(module)) return false
     seen.add(module)
     const file = files.get(module)
-    return guardedModules.has(module) || (!!file && ([...file.exports.values()].some((origin) => guarded.has(keyOf(follow(origin))))
+    return module === KNOWN_LINE_MODULE || (!!file && ([...file.exports.values()].some((origin) => guarded.has(keyOf(follow(origin))))
       || file.stars.some((star) => holds(star, seen))))
   }
   /** Whether [id] names the local a local export (`export { ns }`, no `from`) exports, which isName takes for a declared name. */
@@ -292,12 +291,6 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
     if (!imported || !('namespace' in imported) || !holds(imported.namespace)) return
     if ((ts.isPropertyAccessExpression(id.parent) && id.parent.expression === id) || inType(id) || bindingOf(file, id) !== null) return
     findings.push({ at: lineAt(file, id), rule: 'value-reference' })
-  }
-  /** Whether [id] is a name a node declares, a key or a property's name, not a reference. A shorthand is a reference. */
-  const isName = (id: ts.Identifier): boolean => {
-    const parent: ts.Node & { name?: ts.Node; propertyName?: ts.Node } = id.parent
-    if (ts.isShorthandPropertyAssignment(parent)) return false
-    return parent.name === id || parent.propertyName === id || (ts.isQualifiedName(parent) && parent.right === id)
   }
   /** Whether [node] is in a type node, or in an interface's `extends`, below its nearest statement. A class's `extends`
    *  and `implements` are not types here: byName takes them by name. */
@@ -332,8 +325,7 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
   // Pass 1: every table site, and the table names: a const at a module's top, annotated KnownLines (a cast or a
   // satisfies is a site, never a name: it holds whatever it casts). A parameter is never a site: a function that takes
   // a table is given one (the named residual, design), and its default is checked as one. The classes with a base, the
-  // calls that make a line and the assignments to a name are kept for the passes after it. Each new of a class not
-  // folded yet is counted under its own name.
+  // calls that make a line and the assignments to a name are kept for the passes after it.
   const sites: Array<{ file: Parsed; node: ts.Node; value: ts.Expression }> = []
   const defaults: Array<{ file: Parsed; node: ts.ParameterDeclaration; value: ts.Expression }> = []
   const tableSites = new Set<string>()
@@ -341,6 +333,8 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
   const classes: Array<{ file: Parsed; node: ts.ClassLikeDeclaration }> = []
   const calls: Array<{ file: Parsed; node: ts.CallExpression | ts.NewExpression }> = []
   const assignments: Array<{ file: Parsed; node: ts.Node; target: ts.Identifier }> = []
+  /** Each type reference and heritage clause's type, with the name it gives, for the Shown pass. */
+  const typeReferences: Array<{ file: Parsed; node: ts.Node; name: ts.Node }> = []
   /** Each name [target] assigns, through array and object patterns, their defaults and rests, each once: a pattern's
    *  default (`[a = b] = c`) is an assignment of its own, which the walk also visits. */
   const assigned = new Set<ts.Identifier>()
@@ -361,6 +355,8 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
   }
   for (const file of files.values()) {
     const visit = (node: ts.Node): void => {
+      if (ts.isTypeReferenceNode(node)) typeReferences.push({ file, node, name: node.typeName })
+      else if (ts.isExpressionWithTypeArguments(node) && ts.isHeritageClause(node.parent)) typeReferences.push({ file, node, name: node.expression })
       if ((ts.isIdentifier(node) && !isName(node)) || (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)))
         checkReference(file, node)
       if (ts.isIdentifier(node) && (!isName(node) || isLocalExportName(node))) checkNamespace(file, node)
@@ -375,16 +371,7 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
           findings.push({ at: lineAt(file, node), rule: 'value-reference' })
         if (callee.kind === ts.SyntaxKind.SuperKeyword || isKnownCallee(file, callee, 'lineOf')) calls.push({ file, node })
       } else if (ts.isNewExpression(node)) {
-        const callee = bare(node.expression)
-        if (isKnownCallee(file, callee, 'KnownLine')) calls.push({ file, node })
-        else {
-          // The file's top first, as walking the scopes of every new is slow; then the nearest binding, so a local class
-          // of the same name is not counted.
-          const top = originOf(file, callee)
-          const key = top && keyOf(top)
-          const origin = key && notFoldedKeys.has(key) ? resolve(file, callee) : null
-          if (origin && keyOf(origin) === key) (constructions[origin.name] ??= []).push(lineAt(file, node))
-        }
+        if (isKnownCallee(file, bare(node.expression), 'KnownLine')) calls.push({ file, node })
       } else if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
         && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
         assign(file, node, node.left)
@@ -419,7 +406,8 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
   }
 
   // Pass 2: a table is an object literal of string literals, and spreads of other tables by name; a KnownLines
-  // parameter's default is one, or a table by name (messages/sharedTabs.ts:165).
+  // parameter's default is one, or a table by name. No file has such a default since #5378 (sharedTabs.ts's `dataOf`
+  // takes kinds now), but one could pass a table no other rule sees.
   const isTableName = (file: Parsed, node: ts.Expression): boolean => {
     const origin = ts.isIdentifier(node) ? bindingOf(file, node)
       : ts.isPropertyAccessExpression(node) && !shadowsNamespace(file, node) ? originOf(file, node) : null
@@ -451,13 +439,6 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
     const origin = base ? resolve(file, base) : null
     return { file, node, base: origin && keyOf(origin) }
   })
-  // A subclass of a class not folded yet is listed in [notFolded] by where it is declared, so its constructions are
-  // counted too; one inside a function never is.
-  for (const { file, node, base } of bases) {
-    const own = node.name && ts.isSourceFile(node.parent) ? `${file.path}#${node.name.text}` : null
-    if (base && notFoldedKeys.has(base) && !(own && notFoldedKeys.has(own)))
-      findings.push({ at: lineAt(file, node), rule: 'unlisted-subclass' })
-  }
   for (let grew = true; grew;) {
     grew = false
     for (const { file, node, base } of bases) {
@@ -510,19 +491,45 @@ function walk(sources: readonly Source[], notFolded: readonly string[]): Walked 
     if (node.name && ts.isSourceFile(node.parent)) knownLineClasses.push(node.name.text)
     else findings.push({ at: lineAt(file, node), rule: 'known-line-class' })
   }
-  return { findings, knownLineClasses: knownLineClasses.sort(), constructions, tables: tableSites.size, tableArguments }
-}
 
-/**
- * What the ratchet says of each class in [recorded], in its order: more constructions than recorded fail with their
- * sites, fewer ask for the lower count, so the count never loosens silently.
- */
-function ratchet(constructions: Record<string, string[]>, recorded: Readonly<Record<string, number>>): string[] {
-  return Object.entries(recorded).flatMap(([name, count]) => {
-    const sites = constructions[name] ?? []
-    if (sites.length > count) return [`${name}: found ${sites.length}, recorded ${count}. Make the new line a known line (lib/knownLine.ts): ${sites.join(', ')}`]
-    return sites.length < count ? [`${name}: found ${sites.length}, recorded ${count}; lower it to ${sites.length}`] : []
+  // Pass 5: Shown is made only by shownPart, its one cast (lib/knownLine.ts). Anywhere else Shown and Fill only type a
+  // parameter, a variable, a property or a return, which take a Shown made already. A cast, a satisfies, a type argument
+  // (`id<Shown>('x')`), a type parameter, a class's heritage, or a type alias or an interface of your own (which a cast
+  // could name in their place) would make one of any string. Out of reach of a syntax check: `as any`, and `as typeof x`
+  // of a Shown x.
+  const shownTypes = new Set([`${KNOWN_LINE_MODULE}#Shown`, `${KNOWN_LINE_MODULE}#Fill`])
+  /** Whether the reference [ref] types a parameter, a variable, a property or a return, climbing through types, type
+   *  literals' members and a function type's parameters. */
+  const typesAValue = (ref: ts.Node): boolean => {
+    let node = ref
+    for (let up = ref.parent; up; node = up, up = up.parent) {
+      if (ts.isTypeNode(up) || (ts.isTypeElement(up) && ts.isTypeLiteralNode(up.parent))) continue
+      if (ts.isParameter(up) && up.type === node) {
+        if (ts.isTypeNode(up.parent) || ts.isTypeElement(up.parent)) continue
+        return true
+      }
+      return (ts.isVariableDeclaration(up) || ts.isPropertyDeclaration(up) || ts.isFunctionLike(up)) && up.type === node
+    }
+    return false
+  }
+  const shownReferences = typeReferences.filter(({ file, name }) => {
+    const origin = originOf(file, name)
+    return !!origin && shownTypes.has(keyOf(origin))
   })
+  const inShownPart = (node: ts.Node): boolean => {
+    for (let up = node.parent; up; up = up.parent) if (ts.isFunctionDeclaration(up) && up.name?.text === 'shownPart') return true
+    return false
+  }
+  for (const { file, node } of shownReferences) {
+    if (file.path === KNOWN_LINE_MODULE) {
+      // There Shown and Fill are declared, made of each other and exported: only its casts are read.
+      let up = node.parent
+      while (ts.isTypeNode(up)) up = up.parent
+      if ((ts.isAsExpression(up) || ts.isTypeAssertionExpression(up) || ts.isSatisfiesExpression(up)) && !inShownPart(up))
+        findings.push({ at: lineAt(file, node), rule: 'shown-type' })
+    } else if (!typesAValue(node)) findings.push({ at: lineAt(file, node), rule: 'shown-type' })
+  }
+  return { findings, knownLineClasses: knownLineClasses.sort(), tables: tableSites.size, tableArguments }
 }
 
 /** Every source file under cli/src but specs, tests, `testing/` and the core's files. */
@@ -568,6 +575,107 @@ function portFailureShape(path: string, text: string): Finding[] {
   return [{ at: `${path}:${line}`, rule: 'port-failure' }]
 }
 
+/** The modules whose importers are in the messages area, besides every file under messages/ (#5378). */
+const MESSAGE_MODULES = new Set(['messages/model.ts', 'messages/rpc.ts', 'messages/messageLines.ts'])
+
+/**
+ * The log rule over [sources] (#5378): a messages line's parts (a harness's name, the person's path) are for the
+ * person's screen, never a log line, which keeps the code. In the messages area (a file under messages/, or one
+ * importing messages/model.ts, rpc.ts or messageLines.ts), a log call (`console.<any>(…)`, `log(…)`, `logger(…)`,
+ * `<x>.log(…)`, `<x>.logger(…)`, `log.<any>(…)`, `logger.<any>(…)`, `process.stderr.write(…)`)
+ * holds none of: a `.message` or `.detail` that ends its chain (`entry.message.id` reads a field of it); a `.fill`; a
+ * call of `lineOf` or `shownLine`; the enclosing catch clause's own error as a value, but to read a field of it or as
+ * the argument of `errorKind` or `codeOrLength`. Area-wide, not tree-wide: 30 CLI screen lines print a `.message` to the
+ * person's own terminal. Out of reach of a syntax check: words put in a variable first, then logged.
+ */
+function loggedLines(sources: readonly Source[]): Finding[] {
+  const findings: Finding[] = []
+  for (const source of sources) {
+    const inArea = source.path.startsWith('messages/')
+    // The text first, as parsing every file is slow: an import of one of the modules names its path.
+    if (!inArea && !/messages\/(?:model|rpc|messageLines)\.js/.test(source.text)) continue
+    const parsed = parse(source)
+    if (!inArea && !parsed.file.statements.some((statement) => ts.isImportDeclaration(statement)
+      && ts.isStringLiteral(statement.moduleSpecifier) && MESSAGE_MODULES.has(moduleOf(source.path, statement.moduleSpecifier.text)))) continue
+    /** The name [callee] calls: an import's own name, so `import { lineOf as L }` is lineOf. */
+    const called = (callee: ts.Expression): string => {
+      const inner = bare(callee)
+      if (ts.isPropertyAccessExpression(inner)) return inner.name.text
+      if (!ts.isIdentifier(inner)) return ''
+      const imported = parsed.imports.get(inner.text)
+      return imported && !('namespace' in imported) ? imported.name : inner.text
+    }
+    /** Whether [node] names a logger: `log` or `logger`, bare or as a field (`deps.log`, `this.logger`). */
+    const isLogger = (node: ts.Expression): boolean => {
+      const inner = bare(node)
+      const name = ts.isIdentifier(inner) ? inner.text : ts.isPropertyAccessExpression(inner) ? inner.name.text : ''
+      return name === 'log' || name === 'logger'
+    }
+    const isLog = (callee: ts.Expression): boolean => {
+      // A logger called straight (`log(…)`, `logger(…)`, `deps.log(…)`, `this.logger(…)`).
+      if (isLogger(callee)) return true
+      const inner = bare(callee)
+      if (!ts.isPropertyAccessExpression(inner)) return false
+      const on = bare(inner.expression)
+      // `console.*`, a logger's every level (`log.warn`, `logger.info`), and the error stream written straight
+      // (`process.stderr.write`), which a daemon's log file takes as it takes console.error.
+      return (ts.isIdentifier(on) && on.text === 'console') || isLogger(on)
+        || (inner.name.text === 'write' && ts.isPropertyAccessExpression(on) && on.name.text === 'stderr'
+          && ts.isIdentifier(bare(on.expression)) && (bare(on.expression) as ts.Identifier).text === 'process')
+    }
+    /** The property [node] reads by name, `x.name` or `x['name']`. */
+    const reads = (node: ts.Node): string | undefined => ts.isPropertyAccessExpression(node) ? node.name.text
+      : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined
+    /** [node] with the parentheses, casts and `!` around it. */
+    const outer = (node: ts.Node): ts.Node => {
+      let top = node
+      while (ts.isParenthesizedExpression(top.parent) || ts.isAsExpression(top.parent) || ts.isTypeAssertionExpression(top.parent)
+        || ts.isNonNullExpression(top.parent) || ts.isSatisfiesExpression(top.parent)) top = top.parent
+      return top
+    }
+    /** Whether [node]'s value is read only for a field of it, `x.message.id`, not called on (`x.message.slice()`). */
+    const fieldRead = (node: ts.Node): boolean => {
+      const top = outer(node)
+      const parent = top.parent
+      return ts.isPropertyAccessExpression(parent) && parent.expression === top
+        && !(ts.isCallExpression(parent.parent) && parent.parent.expression === parent)
+    }
+    /** Whether the caught error [id] is used but for a field, or as errorKind's or codeOrLength's argument. */
+    const errorItself = (id: ts.Identifier): boolean => {
+      const top = outer(id)
+      const parent = top.parent
+      if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === top) return false
+      return !(ts.isCallExpression(parent) && parent.expression !== top && ['errorKind', 'codeOrLength'].includes(called(parent.expression)))
+    }
+    const leaks = (node: ts.Node, caught: ReadonlySet<string>): boolean => {
+      const read = reads(node)
+      if (read === 'fill' || ((read === 'message' || read === 'detail') && !fieldRead(node))) return true
+      if (ts.isCallExpression(node) && ['lineOf', 'shownLine'].includes(called(node.expression))) return true
+      if (ts.isIdentifier(node) && caught.has(node.text) && !isName(node) && errorItself(node)) return true
+      return ts.forEachChild(node, (child) => leaks(child, caught) || undefined) === true
+    }
+    /** The names the catch clauses around [node] bind. */
+    const caughtAt = (node: ts.Node): Set<string> => {
+      const names = new Set<string>()
+      const bind = (name: ts.BindingName): void => {
+        if (ts.isIdentifier(name)) names.add(name.text)
+        else for (const element of name.elements) if (!ts.isOmittedExpression(element)) bind(element.name)
+      }
+      for (let up = node.parent; up; up = up.parent) if (ts.isCatchClause(up) && up.variableDeclaration) bind(up.variableDeclaration.name)
+      return names
+    }
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && isLog(node.expression)) {
+        const caught = caughtAt(node)
+        if (node.arguments.some((argument) => leaks(argument, caught))) findings.push({ at: lineAt(parsed, node), rule: 'logged-line' })
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(parsed.file)
+  }
+  return findings
+}
+
 /** The names in [classes] whose prototype does not reach KnownLine. */
 function outsideKnownLine(classes: Readonly<Record<string, { prototype: unknown }>>): string[] {
   return Object.entries(classes).filter(([, known]) => known !== KnownLine && !(known.prototype instanceof KnownLine)).map(([name]) => name)
@@ -576,23 +684,23 @@ function outsideKnownLine(classes: Readonly<Record<string, { prototype: unknown 
 /**
  * The [sources] the walk must see, by their text alone: parsing the whole of cli/src was most of the real tree's time.
  * Sound, as each file the walk finds something in, and each file a chain it follows passes through, names one of:
- * - a word: `KnownLine` (`KnownLines` too), `lineOf`, a class of [names] (FOLDED's and NOT_FOLDED's, which list every
- *   known-line class and every subclass of a class not folded yet: an unlisted one, found in a file naming its base,
- *   fails), or a name a kept file gives one in an import or export clause (`import { MessageError as ME }`, then
- *   `export { ME as Oops }`, then `import { Oops }`);
+ * - a word: `KnownLine` (`KnownLines` too), `lineOf`, `Shown`, `Fill`, a class of [names] (FOLDED's, which lists every
+ *   known-line class: an unlisted one, found in a file naming its base, fails), or a name a kept file gives one in an
+ *   import or export clause (`import { KnownLine as KL }`, then `export { KL as Oops }`, then `import { Oops }`).
+ *   `Shown` and `Fill` are words, as a named import of lib/knownLine.ts keeps no file by its target alone;
  * - `export *`;
  * - as a relative target (`'./model.js'`, resolved as the walk resolves it) of anything but an import of named bindings
  *   alone, none of them `default`, which reaches a guarded name only by naming it: a namespace, a default import, an
- *   import() or an `export … from`. Its module holds a guarded name or exports a default: each of [guardedModules]
- *   (NOT_FOLDED's) and lib/knownLine.ts, each kept file that names one of these by any target and exports (`export *`,
- *   `export {…} from`, an import exported again), and each kept file that exports a default (`import F from
- *   './model.js'`, `import { default as F }`). A namespace or an import() names no word (`export const load = () =>
- *   import('./model.js')`), so only its module keeps its file.
+ *   import() or an `export … from`. Its module holds a guarded name or exports a default: lib/knownLine.ts, each kept
+ *   file that names one of these by any target and exports (`export *`, `export {…} from`, an import exported again),
+ *   and each kept file that exports a default (`import F from './lines.js'`, `import { default as F }`). A namespace or
+ *   an import() names no word (`export const load = () => import('../lib/knownLine.js')`), so only its module keeps its
+ *   file.
  * The words and modules grow with the files kept, to a fixed point.
  */
-function prefilter(sources: readonly Source[], names: readonly string[], guardedModules: readonly string[]): Source[] {
-  const words = new Set(['KnownLine', 'KnownLines', 'lineOf', ...names])
-  const modules = new Set([KNOWN_LINE_MODULE, ...guardedModules])
+function prefilter(sources: readonly Source[], names: readonly string[]): Source[] {
+  const words = new Set(['KnownLine', 'KnownLines', 'lineOf', 'Shown', 'Fill', ...names])
+  const modules = new Set([KNOWN_LINE_MODULE])
   // Each file's relative targets, once, each marked when an import of named bindings alone takes it. By path, as a
   // module's file name alone matches 7 store.ts and 3 model.ts; and the named imports of the modules are most of their
   // importers (the real tree keeps 112 files with them, 51 without).
@@ -618,8 +726,7 @@ function prefilter(sources: readonly Source[], names: readonly string[], guarded
 let walked: Walked | undefined
 /** The real tree's walk, made once for every case that reads it. */
 function realWalk(): Walked {
-  walked ??= walk(prefilter(realTree(), [...Object.keys(FOLDED), ...Object.keys(NOT_FOLDED)], Object.values(NOT_FOLDED).map(({ module }) => module)),
-    Object.entries(NOT_FOLDED).map(([name, { module }]) => `${module}#${name}`))
+  walked ??= walk(prefilter(realTree(), Object.keys(FOLDED)))
   return walked
 }
 
@@ -629,58 +736,69 @@ describe('the known-line check (#5378)', () => {
       `import type { KnownLines } from '../lib/knownLine.js'\nimport { OTHER, make } from './other.js'\nconst x = 'w'\n` +
       `export const LINES: KnownLines<'a'> = {\n  ${body}\n}` })
     for (const body of ['a: `said ${x}`', 'a: x', 'a: make()', '[x]: \'A.\'', 'a', '...OTHER, a: \'A.\'', '...make(), a: \'A.\''])
-      expect(walk([table(body)], []).findings, body).toEqual([{ at: 'area/lines.ts:4', rule: 'table' }])
+      expect(walk([table(body)]).findings, body).toEqual([{ at: 'area/lines.ts:4', rule: 'table' }])
     // A cast or a satisfies is a table site too, wherever it is.
-    expect(walk([{ path: 'b.ts', text: "import type { KnownLines } from './lib/knownLine.js'\nconst y = 'w'\nexport const B = { a: y } satisfies KnownLines<'a'>" }], []).findings)
+    expect(walk([{ path: 'b.ts', text: "import type { KnownLines } from './lib/knownLine.js'\nconst y = 'w'\nexport const B = { a: y } satisfies KnownLines<'a'>" }]).findings)
       .toEqual([{ at: 'b.ts:3', rule: 'table' }])
   })
 
   it('a table may spread another table by name; a KnownLines parameter, a kind cast and another module\'s KnownLines are not tables (#5378)', () => {
-    // The real messages/sharedTabLines.ts and messages/sharedTabs.ts:165 shapes, the accountLine.ts:64 cast, and a
-    // KnownLines type that is not lib/knownLine.ts's.
+    // The real messages/sharedTabLines.ts spread, a defaulted KnownLines parameter (sharedTabs.ts's `dataOf` before
+    // #5378), the accountLine.ts:64 cast, and a KnownLines type that is not lib/knownLine.ts's.
     const sources: Source[] = [
       { path: 'messages/lines.ts', text: "import type { KnownLines } from '../lib/knownLine.js'\nexport const T: KnownLines<'a' | 'b'> = { a: 'A.', b: `B {status}.` }\nexport const U: KnownLines<'a' | 'b'> = { ...T, a: 'A2.' }" },
       { path: 'messages/use.ts', text: "import { lineOf, type KnownLines } from '../lib/knownLine.js'\nimport { T } from './lines.js'\nconst dataOf = (code: string, lines: KnownLines<'a' | 'b'> = T) => lineOf(lines, code as 'a')" },
       { path: 'other/own.ts', text: "type KnownLines<K extends string> = Record<K, string>\nconst x = 'w'\nexport const V: KnownLines<'a'> = { a: x }" },
     ]
-    expect(walk(sources, []).findings).toEqual([])
+    expect(walk(sources).findings).toEqual([])
   })
 
-  it('the real tree passes the walk, which finds its tables and their arguments (#5378)', () => {
+  it('the real tree passes the walk, which finds its tables and their arguments, and the log rule (#5378)', () => {
     const { findings, tables, tableArguments } = realWalk()
     expect(findings.map(({ at, rule }) => `${at}: ${WHY[rule]}`)).toEqual([])
     // So a change to how it reads (a renamed lineOf, a moved knownLine.ts) cannot quietly find nothing.
     expect(tables, 'the KnownLines tables the walk found').toBeGreaterThanOrEqual(11)
     expect(tableArguments, 'the lineOf calls and KnownLine supers the walk checked').toBeGreaterThanOrEqual(14)
+    expect(loggedLines(realTree()).map(({ at, rule }) => `${at}: ${WHY[rule]}`)).toEqual([])
   })
 
   it('the text prefilter keeps every file a chain to a listed name passes through (#5378)', () => {
     const sources: Source[] = [
       { path: 'messages/model.ts', text: 'export class MessageError extends Error {}\nexport default MessageError' },
       { path: 'messages/rpc.ts', text: "import { MessageError as ME } from './model.js'\nexport { ME }\nexport { ME as Oops }" },
-      { path: 'messages/a.ts', text: "import { ME } from './rpc.js'\nthrow new ME('A', 'one')" },
-      { path: 'messages/b.ts', text: "import { Oops } from './rpc.js'\nthrow new Oops('A', 'two')" },
-      { path: 'messages/c.ts', text: "import Model from './model.js'\nthrow new Model('A', 'three')" },
+      { path: 'messages/a.ts', text: "import { ME } from './rpc.js'\nthrow new ME('A')" },
+      { path: 'messages/b.ts', text: "import { Oops } from './rpc.js'\nthrow new Oops('A')" },
+      { path: 'messages/c.ts', text: "import Model from './model.js'\nthrow new Model('A')" },
       { path: 'messages/d.ts', text: "export { Oops as Twice } from './rpc.js'" },
-      { path: 'messages/e.ts', text: "import { Twice } from './d.js'\nthrow new Twice('A', 'four')" },
-      { path: 'messages/f.ts', text: "import { default as Base } from './model.js'\nthrow new Base('A', 'five')" },
+      { path: 'messages/e.ts', text: "import { Twice } from './d.js'\nthrow new Twice('A')" },
+      { path: 'messages/f.ts', text: "import { default as Base } from './model.js'\nthrow new Base('A')" },
       { path: 'area/lines.ts', text: "import type { KnownLines } from '../lib/knownLine.js'\nexport const T: KnownLines<'a'> = { a: 'A.' }" },
       { path: 'area/star.ts', text: "export * from './lines.js'" },
       { path: 'other/plain.ts', text: "import { join } from 'node:path'\nexport const at = join('a', 'b')\nswitch (at) { default: break }" },
     ]
-    expect(prefilter(sources, ['MessageError'], ['messages/model.ts']).map(({ path }) => path)).toEqual(sources.slice(0, -1).map(({ path }) => path))
+    expect(prefilter(sources, ['MessageError']).map(({ path }) => path)).toEqual(sources.slice(0, -1).map(({ path }) => path))
   })
 
   it('the text prefilter grows its words and modules to a fixed point, whatever the order of the files (#5378)', () => {
     // A names B's X before B makes X a word: the pass that keeps no new file still grows the words, by Y.
     const sources: Source[] = [
-      { path: 'messages/model.ts', text: 'export class MessageError extends Error {}' },
+      { path: 'lib/knownLine.ts', text: 'export class KnownLine extends Error {}' },
       { path: 'messages/a.ts', text: "export * from './z.js'\nexport { X as Y } from './b.js'" },
-      { path: 'messages/b.ts', text: "export { MessageError as X } from './model.js'" },
+      { path: 'messages/b.ts', text: "export { KnownLine as X } from '../lib/knownLine.js'" },
       { path: 'messages/c.ts', text: "import { Y } from './a.js'\nthrow new Y('A', 'one')" },
     ]
-    expect(prefilter(sources, ['MessageError'], ['messages/model.ts']).map(({ path }) => path)).toEqual(sources.map(({ path }) => path))
-    expect(walk(prefilter(sources, ['MessageError'], ['messages/model.ts']), ['messages/model.ts#MessageError']).constructions).toEqual({ MessageError: ['messages/c.ts:2'] })
+    expect(prefilter(sources, []).map(({ path }) => path)).toEqual(sources.map(({ path }) => path))
+    expect(walk(prefilter(sources, [])).findings).toContainEqual({ at: 'messages/c.ts:2', rule: 'direct-known-line' })
+  })
+
+  it('the text prefilter keeps a file that names Shown or Fill, under another name too (#5378)', () => {
+    const sources: Source[] = [
+      { path: 'messages/rpc.ts', text: "import { codeOf, type Fill } from '../lib/knownLine.js'\nexport const o = {} as Fill" },
+      { path: 'area/again.ts', text: "export { type Shown as Part } from '../lib/knownLine.js'" },
+      { path: 'area/use.ts', text: "import type { Part } from './again.js'\nexport const p = 'x' as Part" },
+    ]
+    expect(walk(prefilter(sources, [])).findings).toEqual([
+      { at: 'messages/rpc.ts:2', rule: 'shown-type' }, { at: 'area/use.ts:2', rule: 'shown-type' }])
   })
 
   it('the text prefilter keeps a table typed through an alias of KnownLines (#5378)', () => {
@@ -688,32 +806,32 @@ describe('the known-line check (#5378)', () => {
       { path: 'area/words.ts', text: "export { type KnownLines as Words } from '../lib/knownLine.js'" },
       { path: 'area/lines.ts', text: "import type { Words } from './words.js'\nconst x = 'w'\nexport const T: Words<'a'> = { a: x }" },
     ]
-    expect(walk(prefilter(typed, [], []), []).findings).toEqual([{ at: 'area/lines.ts:3', rule: 'table' }])
+    expect(walk(prefilter(typed, [])).findings).toEqual([{ at: 'area/lines.ts:3', rule: 'table' }])
   })
 
   it('the text prefilter keeps a file that names no guarded word but takes a namespace or an import() of a module that holds one (#5378)', () => {
     const sources: Source[] = [
-      { path: 'messages/model.ts', text: 'export class MessageError extends Error {}' },
+      { path: 'lib/knownLine.ts', text: 'export class KnownLine extends Error {}' },
       // A namespace only, an import() only, and a namespace exported again.
-      { path: 'messages/deps.ts', text: "import * as model from './model.js'\nexport const deps = { model }" },
-      { path: 'messages/hide.ts', text: "export const load = () => import('./model.js')" },
-      { path: 'messages/use.ts', text: "import { load } from './hide.js'\nexport const f = async (text: string) => { const { MessageError: E } = await load(); throw new E(text) }" },
-      { path: 'messages/share.ts', text: "import * as model from './model.js'\nexport { model }" },
+      { path: 'messages/deps.ts', text: "import * as kl from '../lib/knownLine.js'\nexport const deps = { kl }" },
+      { path: 'messages/hide.ts', text: "export const load = () => import('../lib/knownLine.js')" },
+      { path: 'messages/use.ts', text: "import { load } from './hide.js'\nexport const f = async (text: string) => { const { KnownLine: E } = await load(); throw new E(text) }" },
+      { path: 'messages/share.ts', text: "import * as kl from '../lib/knownLine.js'\nexport { kl }" },
       // A module that holds one by `export {…} from`, by an import exported again, or by `export *` of such a module.
-      { path: 'messages/again.ts', text: "export { MessageError as Oops } from './model.js'" },
+      { path: 'messages/again.ts', text: "export { KnownLine as Oops } from '../lib/knownLine.js'" },
       { path: 'messages/far.ts', text: "import * as again from './again.js'\nexport const m = again" },
-      { path: 'messages/local.ts', text: "import { MessageError } from './model.js'\nexport { MessageError }" },
+      { path: 'messages/local.ts', text: "import { KnownLine } from '../lib/knownLine.js'\nexport { KnownLine }" },
       { path: 'messages/near.ts', text: "import * as local from './local.js'\nexport const n = local" },
       { path: 'messages/all.ts', text: "export * from './again.js'" },
       { path: 'messages/wide.ts', text: "export const w = () => import('./all.js')" },
       // Dropped: a namespace of a module that holds none, or of a module of the same file name elsewhere, and a named
       // import of another name of a module that holds one.
       { path: 'other/plain.ts', text: "import * as path from 'node:path'\nexport const p = path" },
-      { path: 'other/same.ts', text: "import * as model from './model.js'\nexport const q = model" },
-      { path: 'messages/named.ts', text: "import { other } from './model.js'\nexport const o = other" },
+      { path: 'other/same.ts', text: "import * as kl from './knownLine.js'\nexport const q = kl" },
+      { path: 'messages/named.ts', text: "import { other } from '../lib/knownLine.js'\nexport const o = other" },
     ]
-    expect(prefilter(sources, ['MessageError'], ['messages/model.ts']).map(({ path }) => path)).toEqual(sources.slice(0, -3).map(({ path }) => path))
-    expect(walk(prefilter(sources, ['MessageError'], ['messages/model.ts']), ['messages/model.ts#MessageError']).findings).toEqual(
+    expect(prefilter(sources, []).map(({ path }) => path)).toEqual(sources.slice(0, -3).map(({ path }) => path))
+    expect(walk(prefilter(sources, [])).findings).toEqual(
       ['deps.ts:2', 'hide.ts:1', 'share.ts:2', 'far.ts:2', 'near.ts:2', 'wide.ts:1'].map((at) => ({ at: `messages/${at}`, rule: 'value-reference' })))
   })
 })
@@ -745,7 +863,7 @@ describe('the known-line check: constructions and known-line classes (#5378)', (
     + "export const T: KnownLines<'a'> = { a: 'A.' }\nexport const S = { a: 'S.' } satisfies KnownLines<'a'>" }
   const KNOWN = "import { KnownLine, lineOf, type KnownLines } from '../lib/knownLine.js'\nimport { T, S, T as U } from './lines.js'\n"
   /** The findings for one line of area/x.ts, which imports lib/knownLine.ts and area/lines.ts's two tables. */
-  const at = (line: string): Finding[] => walk([LINES, { path: 'area/x.ts', text: KNOWN + line }], []).findings
+  const at = (line: string): Finding[] => walk([LINES, { path: 'area/x.ts', text: KNOWN + line }]).findings
 
   it.each([
     ['an object literal', "lineOf({ a: 'A.' }, 'a')"],
@@ -769,17 +887,17 @@ describe('the known-line check: constructions and known-line classes (#5378)', (
 
   it('a table name is a const declared at a module\'s top, typed KnownLines (#5378)', () => {
     const let_: Source = { path: 'area/let.ts', text: "import { lineOf, type KnownLines } from '../lib/knownLine.js'\nexport let T: KnownLines<'a'> = { a: 'A.' }\nlineOf(T, 'a')" }
-    expect(walk([let_], []).findings).toEqual([{ at: 'area/let.ts:3', rule: 'table-argument' }])
+    expect(walk([let_]).findings).toEqual([{ at: 'area/let.ts:3', rule: 'table-argument' }])
     // A table spread under a local name of the same name is not the table.
     expect(at("function f(x: string) { const T = { a: x }; const L: KnownLines<'a'> = { ...T }; return L }")).toEqual([{ at: 'area/x.ts:3', rule: 'table' }])
     // A table reached through a namespace, as an argument and as a spread.
     const ns: Source = { path: 'area/ns.ts', text: "import { lineOf, type KnownLines } from '../lib/knownLine.js'\nimport * as L from './lines.js'\n"
       + "export const M: KnownLines<'a'> = { ...L.T }\nlineOf(L.T, 'a')\nlineOf(M, 'a')" }
-    expect(walk([LINES, ns], []).findings).toEqual([])
+    expect(walk([LINES, ns]).findings).toEqual([])
     // A parameter that shadows the namespace is not it.
     const shadow: Source = { path: 'area/shadow.ts', text: "import { lineOf, type KnownLines } from '../lib/knownLine.js'\nimport * as L from './lines.js'\n"
       + "export function f(L: { T: KnownLines<'a'> }) { return lineOf(L.T, 'a') }" }
-    expect(walk([LINES, shadow], []).findings).toEqual([{ at: 'area/shadow.ts:3', rule: 'table-argument' }])
+    expect(walk([LINES, shadow]).findings).toEqual([{ at: 'area/shadow.ts:3', rule: 'table-argument' }])
   })
 
   it.each([
@@ -811,12 +929,12 @@ describe('the known-line check: constructions and known-line classes (#5378)', (
   it('a table and lineOf are found by where they are declared, not by their names (#5378)', () => {
     // A Record that shares a table's name, in another file.
     const y: Source = { path: 'other/y.ts', text: "import { lineOf } from '../lib/knownLine.js'\nconst T: Record<'a', string> = { a: 'A.' }\nlineOf(T, 'a')" }
-    expect(walk([LINES, y], []).findings).toEqual([{ at: 'other/y.ts:3', rule: 'table-argument' }])
+    expect(walk([LINES, y]).findings).toEqual([{ at: 'other/y.ts:3', rule: 'table-argument' }])
     // A Record cast to KnownLines: the cast is a table site holding a name (Task 1), and no table argument.
     expect(at("const R: Record<'a', string> = { a: 'A.' }; lineOf(R as KnownLines<'a'>, 'a')").map(({ rule }) => rule).sort())
       .toEqual(['table', 'table-argument'])
     // cable/hosts/hcClient.ts's own lineOf, given an object.
-    expect(walk([{ path: 'cable/hc.ts', text: "const lineOf = (id: unknown, method: string, params: object) => ''\nlineOf(1, 'hello', { generation: 1 })" }], []).findings).toEqual([])
+    expect(walk([{ path: 'cable/hc.ts', text: "const lineOf = (id: unknown, method: string, params: object) => ''\nlineOf(1, 'hello', { generation: 1 })" }]).findings).toEqual([])
   })
 
   it.each([
@@ -824,8 +942,8 @@ describe('the known-line check: constructions and known-line classes (#5378)', (
     ['an imported table under another name', "lineOf(U, 'a')"],
     ['a table of the same file', "const L: KnownLines<'a'> = { a: 'L.' }; lineOf(L, 'a')"],
     ['the function\'s own KnownLines parameter', "function f(lines: KnownLines<'a'>) { return lineOf(lines, 'a') }"],
-    ['a defaulted KnownLines parameter (messages/sharedTabs.ts:165)', "const f = (lines: KnownLines<'a'> = T) => lineOf(lines, 'a')"],
-    ['a constructor\'s KnownLines parameter (lib/knownLine.ts:21)', "class Own extends Error { constructor(lines: KnownLines<'a'>) { super(lineOf(lines, 'a')) } }"],
+    ['a defaulted KnownLines parameter', "const f = (lines: KnownLines<'a'> = T) => lineOf(lines, 'a')"],
+    ['a constructor\'s KnownLines parameter (lib/knownLine.ts\'s KnownLine)', "class Own extends Error { constructor(lines: KnownLines<'a'>) { super(lineOf(lines, 'a')) } }"],
     ['a subclass\'s super with a table', "export class AreaLine extends KnownLine<'a'> { constructor() { super(T, 'a') } }"],
   ])('a table argument passes: %s (#5378)', (_shape, line) => {
     expect(at(line)).toEqual([])
@@ -863,10 +981,10 @@ describe('the known-line check: constructions and known-line classes (#5378)', (
     const tab: Source = { path: 'cable/tab.ts', text: "import { DeviceLine } from './deviceLine.js'\nexport class TabLine extends DeviceLine {}" }
     const device: Source = { path: 'cable/deviceLine.ts', text: "import { KnownLine, type KnownLines } from '../lib/knownLine.js'\n"
       + "export const DEVICE_LINES: KnownLines<'a'> = { a: 'A.' }\nexport class DeviceLine extends KnownLine<'a'> { constructor(kind: 'a') { super(DEVICE_LINES, kind) } }" }
-    expect(walk([device, tab], [])).toMatchObject({ findings: [], knownLineClasses: ['DeviceLine', 'TabLine'] })
+    expect(walk([device, tab])).toMatchObject({ findings: [], knownLineClasses: ['DeviceLine', 'TabLine'] })
     // With no constructor of its own, DeviceLine takes any caller's table: new DeviceLine({ a: words }, 'a').
     const bareLine: Source = { path: 'cable/deviceLine.ts', text: "import { KnownLine } from '../lib/knownLine.js'\nexport class DeviceLine extends KnownLine<'a'> {}" }
-    expect(walk([bareLine, tab], [])).toMatchObject({ findings: [{ at: 'cable/deviceLine.ts:2', rule: 'known-line-constructor' }], knownLineClasses: ['DeviceLine', 'TabLine'] })
+    expect(walk([bareLine, tab])).toMatchObject({ findings: [{ at: 'cable/deviceLine.ts:2', rule: 'known-line-constructor' }], knownLineClasses: ['DeviceLine', 'TabLine'] })
   })
 
   it.each([
@@ -882,124 +1000,137 @@ describe('the known-line check: constructions and known-line classes (#5378)', (
         + "export class DeviceLine extends KnownLine<'a'> { constructor(kind: 'a', status?: number) { super(DEVICE_LINES, kind, status) } }" },
       { path: 'cable/tab.ts', text: "import { DeviceLine } from './deviceLine.js'\nexport class TabLine extends DeviceLine { constructor() { super('stt_http', 500) } }" },
     ]
-    expect(walk(sources, []).findings).toEqual([])
+    expect(walk(sources).findings).toEqual([])
   })
 
   it.each([
     ['a class expression', "export const AreaLine = class extends KnownLine<'a'> { constructor() { super(T, 'a') } }"],
     ['a class inside a function', "export function f() { class Inner extends KnownLine<'a'> { constructor() { super(T, 'a') } } return Inner }"],
   ])('a known-line class is declared by name at a module\'s top, where FOLDED can list it: %s fails (#5378)', (_shape, line) => {
-    const walked = walk([LINES, { path: 'area/x.ts', text: KNOWN + line }], [])
+    const walked = walk([LINES, { path: 'area/x.ts', text: KNOWN + line }])
     expect(walked).toMatchObject({ findings: [{ at: 'area/x.ts:3', rule: 'known-line-class' }], knownLineClasses: [] })
   })
 })
 
-describe('the known-line check: classes not folded yet (#5378)', () => {
-  const MODEL: Source = { path: 'messages/model.ts', text: 'export class MessageError extends Error {}' }
-  const ME = 'messages/model.ts#MessageError'
-
-  it('a subclass of a class not folded yet must be listed, by where it is declared, with its count (#5378)', () => {
-    const sources = [MODEL, { path: 'messages/foo.ts', text: "import { MessageError } from './model.js'\nexport class FooError extends MessageError {}" }]
-    expect(walk(sources, [ME]).findings).toEqual([{ at: 'messages/foo.ts:2', rule: 'unlisted-subclass' }])
-    expect(walk(sources, [ME, 'messages/foo.ts#FooError']).findings).toEqual([])
-    // A FooError listed in another module is not this one.
-    expect(walk(sources, [ME, 'messages/bar.ts#FooError']).findings).toEqual([{ at: 'messages/foo.ts:2', rule: 'unlisted-subclass' }])
-    // A subclass inside a function is never listed: its constructions would dodge the count.
-    const inner: Source = { path: 'messages/inner.ts', text: "import { MessageError } from './model.js'\nexport function f() {\n  class Inner extends MessageError {}\n  return new Inner('A', 'b')\n}" }
-    expect(walk([MODEL, inner], [ME]).findings).toEqual([{ at: 'messages/inner.ts:3', rule: 'unlisted-subclass' }])
+describe('the known-line check: Shown, and a line\'s parts never logged (#5378)', () => {
+  it.each([
+    ['a cast', "const s = 'x' as Shown"], ['an angle cast', "const s = <Shown>'x'"], ['a double cast', "const s = 'x' as unknown as Shown"],
+    ['a cast to Fill', "const f = { name: 'x' } as Fill"], ['a cast inside a type', "const f = { name: 'x' } as Partial<Fill>"],
+    ['a literal type naming it', "const f = { name: 'x' } as { name: Shown }"], ['a satisfies', 'const f = { count: 1 } satisfies Fill'],
+    ['a type argument', "const s = id<Shown>('x')"], ['an instantiation expression', 'const make = id<Shown>'],
+    ['a type alias', 'type S = Shown'], ['an interface', 'interface O extends Fill { code?: string }'], ['a member', 'interface O { name: Shown }'],
+    ['a method\'s parameter in an interface', 'interface O { f(s: Shown): void }'],
+    ['a type parameter', 'function g<T extends Fill>(t: T) { return t }'], ['a class\'s heritage', 'class C implements Fill { name = undefined }'],
+    ['through a namespace', "const s = 'x' as kl.Shown"], ['under another name', "const s = 'x' as S2"],
+  ])('Shown is never made outside shownPart: %s fails (#5378)', (_shape, line) => {
+    const file = { path: 'area/x.ts', text: `import { type Shown, type Fill, type Shown as S2 } from '../lib/knownLine.js'\nimport * as kl from '../lib/knownLine.js'\n${line}` }
+    expect(walk([file]).findings).toEqual([{ at: 'area/x.ts:3', rule: 'shown-type' }])
   })
 
-  it('each not-yet-folded class is counted under its own name, through an alias, a namespace and a re-export; never a comment, a string, a type or instanceof (#5378)', () => {
-    const sources: Source[] = [
-      MODEL,
-      { path: 'messages/rpc.ts', text: "import { MessageError } from './model.js'\nexport class RefusedError extends MessageError {}\nexport { MessageError as Oops } from './model.js'" },
-      // lib/connectors/call.ts's shape: an import exported again.
-      { path: 'messages/again.ts', text: "import { MessageError } from './model.js'\nexport { MessageError }" },
-      { path: 'messages/a.ts', text: [
-        "import { MessageError as ME } from './model.js'", "import * as model from './model.js'", "import { Oops, RefusedError } from './rpc.js'",
-        "throw new ME('A', 'one')", "throw new model.MessageError('A', 'two')", "throw new Oops('A', 'three')", "throw new RefusedError('A', 'four')",
-        "// throw new MessageError('A', 'a comment')", "const said = \"new MessageError('a string')\"",
-        'let e: ME | null = null', 'if (e instanceof ME) e = null',
-        "import { MessageError as Again } from './again.js'", "throw new Again('A', 'five')",
-      ].join('\n') },
-    ]
-    expect(walk(sources, [ME, 'messages/rpc.ts#RefusedError']).constructions)
-      .toEqual({ MessageError: ['messages/a.ts:4', 'messages/a.ts:5', 'messages/a.ts:6', 'messages/a.ts:13'], RefusedError: ['messages/a.ts:7'] })
+  it('Shown and Fill type a parameter, a variable, a property and a return; knownLine.ts\'s shownPart casts (#5378)', () => {
+    const text = "import { shownPart, type Shown, type Fill } from '../lib/knownLine.js'\n"
+      + "export const f = (name: Shown, o: Fill & { code?: string }): Fill => ({ name, ...o })\nconst v: { fill: Fill } | null = null\n"
+      + "export class C { fill: Fill = {} }\nexport const g = (cb: (s: Shown) => void) => cb(shownPart('x'))\n"
+      + 'export const h = (o: { make(s: Shown): Fill }) => o'
+    expect(walk([{ path: 'area/x.ts', text }]).findings).toEqual([])
+    const own = "declare const SHOWN: unique symbol\nexport type Shown = string & { readonly [SHOWN]: true }\nexport type Fill = { name?: Shown }\n"
+      + 'export function shownPart(v: string): Shown { return v as Shown }'
+    expect(walk([{ path: 'lib/knownLine.ts', text: own }]).findings).toEqual([])
+    // Only shownPart casts there.
+    expect(walk([{ path: 'lib/knownLine.ts', text: `${own}\nexport const EMPTY = '' as Shown` }]).findings).toEqual([{ at: 'lib/knownLine.ts:5', rule: 'shown-type' }])
+    // Another module's own Shown is not this one.
+    expect(walk([{ path: 'area/y.ts', text: "type Shown = string\nconst s = 'x' as Shown" }]).findings).toEqual([])
   })
 
   it.each([
-    ['an alias', 'const E = MessageError'],
-    ['a base in parentheses', 'export class Foo extends (MessageError) {}'],
-    ['a base cast', 'export class Foo extends (MessageError as typeof Error) {}'],
-    ['its prototype', 'const p = MessageError.prototype'],
-    ['a namespace\'s, as an argument', 'Reflect.construct(model.MessageError, [])'],
-    ['a namespace destructured', 'const { MessageError: E } = model'],
-    ['a namespace by a computed key', "const E = model['MessageError']"],
-    ['a namespace\'s import alias', 'import E = model.MessageError'],
-    ['a namespace as a value', 'const m = model'],
-    ['a namespace exported', 'export { model }'],
-    ['a dynamic import', "const m = import('./model.js')"],
-    ['a namespace re-export', "export * as ns from './model.js'"],
-  ])('a class not folded yet is used only by name: %s fails (#5378)', (_shape, line) => {
-    const use: Source = { path: 'messages/use.ts', text: `import { MessageError } from './model.js'\nimport * as model from './model.js'\n${line}` }
-    expect(walk([MODEL, use], [ME]).findings).toEqual([{ at: 'messages/use.ts:3', rule: 'value-reference' }])
+    ['a message', 'catch (error) { console.log((error as Error).message) }'], ['a message in a template', 'catch (e) { console.warn(`x ${(e as Error).message}`) }'],
+    ['a message by its key', "deps.log(error['message'])"], ['a message cut', 'log(error.message.slice(0, 9))'],
+    ['a detail', 'deps.log(answer.detail)'], ['a fill', 'log(`${error.fill.name}`)'], ['a line', "console.log(lineOf(MESSAGE_LINES, 'NOT_SHARED'))"],
+    ['a shown line', "console.log(shownLine(error, 'x').line)"], ['the error', 'catch (error) { console.error(error) }'],
+    ['the error in a template', 'catch (error) { console.log(`${error}`) }'], ['the error as a string', 'catch (error) { this.log(String(error)) }'],
+    ['a destructured error', 'catch ({ message }) { console.log(message) }'],
+    ['a message warned', 'log.warn(error.message)'], ['a detail as an error', 'log.error(`x ${answer.detail}`)'],
+    ['a line as info', "log.info(lineOf(MESSAGE_LINES, 'NOT_SHARED'))"], ['a logger\'s', 'logger.debug(error.message)'],
+    ['a logger\'s fill', 'this.logger.warn(error.fill)'], ['stderr', 'process.stderr.write(`${error.message}\\n`)'],
+    ['a logger called', 'logger(error.message)'], ['a field logger called', 'deps.logger(answer.detail)'],
+    ['this logger called', 'this.logger(`${error.fill.name}`)'],
+  ])('a messages line never reaches a log: %s fails (#5378)', (_shape, line) => {
+    const file = { path: 'messages/x.ts', text: `import { lineOf, shownLine } from '../lib/knownLine.js'\nimport { MESSAGE_LINES } from './messageLines.js'\nfunction f(deps: any, answer: any, error: any, log: any) { try {} ${line.startsWith('catch') ? line : `finally { ${line} }`} }` }
+    expect(loggedLines([file])).toEqual([{ at: 'messages/x.ts:3', rule: 'logged-line' }])
   })
 
-  it('a namespace or a dynamic import of a module that holds a guarded name, through export * too, is used only as ns.x or in a type (#5378)', () => {
-    const all: Source = { path: 'messages/all.ts', text: "export * from './model.js'" }
+  it('a log of a code, a kind, a number or a field of the error passes; outside the area any log passes (#5378)', () => {
+    const ok = "import { errorKind, codeOrLength } from '../lib/log.js'\nfunction f(this: any, deps: any, answer: any, entry: any) {\n"
+      + "  try {} catch (error) { console.log(`[x] ${answer.error} · ${errorKind(error)} · ${codeOrLength((error as any)?.code)} · ${String((error as any)?.code ?? 'E')}`) }\n"
+      + "  console.log(fileLog({ kind: 'refused', code: answer.error }), entry.message.id, entry.message.length)\n"
+      + "  log.warn(`[x] ${answer.error}`); logger.info(errorKind(entry)); process.stderr.write(`[x] ${answer.error}\\n`); process.stdout.write(entry.message.id)\n"
+      + "  logger(`[x] ${answer.error}`); deps.logger(errorKind(entry)); this.logger(entry.message.id) }"
+    expect(loggedLines([{ path: 'messages/x.ts', text: ok }])).toEqual([])
+    expect(loggedLines([{ path: 'cli.ts', text: 'try {} catch (error) { console.error((error as Error).message) }' }])).toEqual([])
+    expect(loggedLines([{ path: 'lib/y.ts', text: "import { MessageError } from '../messages/model.js'\ntry {} catch (e) { console.log(e) }" }]))
+      .toEqual([{ at: 'lib/y.ts:2', rule: 'logged-line' }])
+  })
+})
+
+describe('the known-line check: KnownLine and lineOf only by name (#5378)', () => {
+  const KL: Source = { path: 'lib/knownLine.ts', text: 'export class KnownLine extends Error {}\nexport function lineOf() {}' }
+  const LINES: Source = { path: 'area/lines.ts', text: "import type { KnownLines } from '../lib/knownLine.js'\nexport const T: KnownLines<'a'> = { a: 'A.' }" }
+
+  it.each([
+    ['an alias', 'const E = KnownLine'],
+    ['a base in parentheses', 'export class Foo extends (KnownLine) {}'],
+    ['a base cast', 'export class Foo extends (KnownLine as typeof Error) {}'],
+    ['its prototype', 'const p = KnownLine.prototype'],
+    ['a namespace\'s, as an argument', 'Reflect.construct(kl.KnownLine, [])'],
+    ['a namespace destructured', 'const { KnownLine: E } = kl'],
+    ['a namespace by a computed key', "const E = kl['KnownLine']"],
+    ['a namespace\'s import alias', 'import E = kl.KnownLine'],
+    ['a namespace as a value', 'const m = kl'],
+    ['a namespace exported', 'export { kl }'],
+    ['a dynamic import', "const m = import('../lib/knownLine.js')"],
+    ['a namespace re-export', "export * as ns from '../lib/knownLine.js'"],
+  ])('KnownLine is used only by name, through a namespace too: %s fails (#5378)', (_shape, line) => {
+    const use: Source = { path: 'area/use.ts', text: `import { KnownLine } from '../lib/knownLine.js'\nimport * as kl from '../lib/knownLine.js'\n${line}` }
+    expect(walk([KL, use]).findings).toEqual([{ at: 'area/use.ts:3', rule: 'value-reference' }])
+  })
+
+  it('a namespace or a dynamic import of a module that holds KnownLine, through export * too, is used only as ns.x or in a type (#5378)', () => {
+    const all: Source = { path: 'messages/all.ts', text: "export * from '../lib/knownLine.js'" }
     const plain: Source = { path: 'messages/plain.ts', text: 'export const x = 1' }
-    const use = (line: string): Finding[] => walk([MODEL, all, plain,
-      { path: 'messages/use.ts', text: `import * as all from './all.js'\nimport * as plain from './plain.js'\n${line}` }], [ME]).findings
-    expect(use('const { MessageError: E } = all')).toEqual([{ at: 'messages/use.ts:3', rule: 'value-reference' }])
+    const use = (line: string): Finding[] => walk([KL, all, plain,
+      { path: 'messages/use.ts', text: `import * as all from './all.js'\nimport * as plain from './plain.js'\n${line}` }]).findings
+    expect(use('const { KnownLine: E } = all')).toEqual([{ at: 'messages/use.ts:3', rule: 'value-reference' }])
     expect(use("const m = import('./all.js')")).toEqual([{ at: 'messages/use.ts:3', rule: 'value-reference' }])
-    expect(use("throw new all.MessageError('A', 'b')\nlet e: all.MessageError | typeof all | null = null\nconst p = plain\nconst q = import('./plain.js')\n"
-      + "function f(all: Record<string, unknown>) { return all['MessageError'] }")).toEqual([])
+    expect(use("let e: all.KnownLine | typeof all | null = null\nif (e instanceof all.KnownLine) e = null\nconst p = plain\nconst q = import('./plain.js')\n"
+      + "function f(all: Record<string, unknown>) { return all['KnownLine'] }")).toEqual([])
   })
 
-  it('a module that holds a guarded name through a circle of export * holds it, whichever end is asked first (#5378)', () => {
-    const a: Source = { path: 'messages/a.ts', text: "export * from './b.js'\nexport * from './model.js'" }
+  it('a module that holds KnownLine through a circle of export * holds it, whichever end is asked first (#5378)', () => {
+    const a: Source = { path: 'messages/a.ts', text: "export * from './b.js'\nexport * from '../lib/knownLine.js'" }
     const b: Source = { path: 'messages/b.ts', text: "export * from './a.js'" }
     const use: Source = { path: 'messages/use.ts', text: "import * as A from './a.js'\nimport * as B from './b.js'\nconst n = A\nconst m = B" }
-    expect(walk([MODEL, a, b, use], [ME]).findings).toEqual([{ at: 'messages/use.ts:3', rule: 'value-reference' }, { at: 'messages/use.ts:4', rule: 'value-reference' }])
+    expect(walk([KL, a, b, use]).findings).toEqual([{ at: 'messages/use.ts:3', rule: 'value-reference' }, { at: 'messages/use.ts:4', rule: 'value-reference' }])
   })
 
-  it('a parameter that shadows a namespace is not it: its new is not counted (#5378)', () => {
-    const shadowed: Source = { path: 'messages/s.ts', text: "import * as model from './model.js'\nexport function f(model: { MessageError: typeof Error }) { return new model.MessageError('x') }" }
-    const { findings, constructions } = walk([MODEL, shadowed], [ME])
-    expect(findings).toEqual([])
-    expect(constructions).toEqual({})
+  it('a parameter that shadows a namespace is not it: its new is no direct KnownLine (#5378)', () => {
+    const shadowed: Source = { path: 'area/s.ts', text: "import * as kl from '../lib/knownLine.js'\nexport function f(kl: { KnownLine: typeof Error }) { return new kl.KnownLine('x') }" }
+    expect(walk([KL, shadowed]).findings).toEqual([])
   })
 
-  it('a class not folded yet is followed through a default export: counted when listed, an unlisted subclass when not (#5378)', () => {
-    const foo: Source = { path: 'messages/foo.ts', text: "import { MessageError } from './model.js'\nexport default class FooError extends MessageError {}" }
-    const use: Source = { path: 'messages/use.ts', text: "import Foo from './foo.js'\nthrow new (Foo)('A', 'b')" }
-    expect(walk([MODEL, foo, use], [ME, 'messages/foo.ts#FooError'])).toMatchObject({ findings: [], constructions: { FooError: ['messages/use.ts:2'] } })
-    const model: Source = { path: 'messages/model.ts', text: 'export class MessageError extends Error {}\nexport default MessageError' }
-    const bar: Source = { path: 'messages/bar.ts', text: "import F from './model.js'\nexport class Bar extends F {}" }
-    expect(walk([model, bar], [ME]).findings).toEqual([{ at: 'messages/bar.ts:2', rule: 'unlisted-subclass' }])
+  it('a known-line class is followed through a default export (#5378)', () => {
+    const foo: Source = { path: 'area/foo.ts', text: "import { KnownLine } from '../lib/knownLine.js'\nimport { T } from './lines.js'\n"
+      + "export default class FooLine extends KnownLine<'a'> { constructor() { super(T, 'a') } }" }
+    const bar: Source = { path: 'area/bar.ts', text: "import F from './foo.js'\nexport class Bar extends F {}" }
+    expect(walk([KL, LINES, foo, bar])).toMatchObject({ findings: [], knownLineClasses: ['Bar', 'FooLine'] })
   })
 
-  it('a class of the same name declared elsewhere is another class: not counted, not a subclass (#5378)', () => {
+  it('a class of the same name declared elsewhere is another class: its new is no direct KnownLine (#5378)', () => {
     const sources: Source[] = [
-      MODEL,
-      { path: 'other/own.ts', text: "class MessageError extends Error {}\nthrow new MessageError('own')" },
-      { path: 'messages/b.ts', text: "import { MessageError } from './model.js'\nfunction f() {\n  class MessageError extends Error {}\n  return new MessageError('local')\n}\nthrow new MessageError('A', 'one')" },
+      KL, LINES,
+      { path: 'other/own.ts', text: "class KnownLine extends Error {}\nthrow new KnownLine('own')" },
+      { path: 'area/b.ts', text: "import { KnownLine } from '../lib/knownLine.js'\nimport { T } from './lines.js'\nfunction f() {\n  class KnownLine extends Error {}\n"
+        + "  return new KnownLine('local')\n}\nthrow new KnownLine(T, 'a')" },
     ]
-    const { findings, constructions } = walk(sources, [ME])
-    expect(constructions).toEqual({ MessageError: ['messages/b.ts:6'] })
-    expect(findings).toEqual([])
-  })
-
-  it('the ratchet only goes down: one more fails with its sites, one fewer asks for the lower count (#5378)', () => {
-    expect(ratchet({ MessageError: ['messages/a.ts:4'] }, { MessageError: 0 })).toEqual([
-      'MessageError: found 1, recorded 0. Make the new line a known line (lib/knownLine.ts): messages/a.ts:4'])
-    expect(ratchet({ MessageError: ['messages/a.ts:4'] }, { MessageError: 2 })).toEqual(['MessageError: found 1, recorded 2; lower it to 1'])
-    expect(ratchet({}, { MessageError: 1 })).toEqual(['MessageError: found 0, recorded 1; lower it to 0'])
-    expect(ratchet({ MessageError: ['messages/a.ts:4'] }, { MessageError: 1 })).toEqual([])
-  })
-
-  it('the recorded counts are the real tree\'s (#5378)', () => {
-    const recorded = Object.fromEntries(Object.entries(NOT_FOLDED).map(([name, { count }]) => [name, count]))
-    expect(ratchet(realWalk().constructions, recorded)).toEqual([])
+    expect(walk(sources)).toMatchObject({ findings: [{ at: 'area/b.ts:7', rule: 'direct-known-line' }], knownLineClasses: [] })
   })
 })

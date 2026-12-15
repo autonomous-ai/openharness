@@ -30,9 +30,9 @@ import { formatNext, type NextStep } from './next.js'
 import { ON_MACHINE, PS_USAGE, SHOW_USAGE, WAIT_USAGE } from './readUsage.js'
 import { AgentClientError, openDaemon, whereFor, type Daemon, type Where } from './daemon.js'
 import { Ledger, ledgerPath, type Pending, type Started, type Told } from './ledger.js'
-import { messagesRpc, type Rpc } from '../messages/rpc.js'
-import { PERSON_AGENT_ID, REPLY_OFF_TEXT } from '../messages/replyLocal.js'
-import { TELL_OFF_TEXT } from '../messages/tell.js'
+import { lineByCode, messagesRpc, refusalOf, type Rpc } from '../messages/rpc.js'
+import { PERSON_AGENT_ID, REPLY_BY_CODE, REPLY_OFF_TEXT } from '../messages/replyLocal.js'
+import { TELL_BY_CODE, TELL_OFF_TEXT } from '../messages/tell.js'
 import { sendPane } from '../messages/command.js'
 import { PROGRAM_TOKEN_FLAG, ProgramRecords, programMay, readProgramToken, sameHash, type ProgramHarness, type ProgramInput } from './program.js'
 import { asSaid, callerOf, clip, cloudMeta, cloudTurn, failureOf, forAgent, isAgent, lastTurn, listedStateOf, matching, namedStateOf, outsideCaller, rowsOf, stateOf, STOPPED_WITHIN_MS, type Caller, type CloudMeta, type Failure, type Frame, type HistoryEvent, type Row, type State } from './model.js'
@@ -480,7 +480,12 @@ async function accountTarget(s: Setup, o: Opened, name: string): Promise<{ targe
   const answer = await o.daemon.request('agent_messages', { action: 'resolve', name })
   if (answer.error === 'MESSAGES_OFF' || answer.error === 'UNKNOWN_ACTION' || answer.error === 'UNKNOWN_RECIPIENT') return null
   if (typeof answer.error === 'string') {
-    if (typeof answer.detail === 'string') throw new AgentClientError(answer.error, answer.detail)
+    // Its daemon's words are never shown as they came: the line is rebuilt from its kind and parts, as rpc.ts reads
+    // every answer. [o.daemon] is opened for this computer's own machine id, so it is this computer's own (#5378).
+    if (typeof answer.detail === 'string') {
+      const refused = refusalOf(answer, true)
+      throw new AgentClientError(refused.code, refused.message)
+    }
     return null
   }
   const { machineId, agentId } = answer
@@ -1267,8 +1272,10 @@ async function replyInPane(s: Setup, o: Opened, t: Target, text: string, at: str
   if (listedStateOf(t.frame) === 'starting') throw new AgentClientError('NOT_IDLE', `${name} is starting: wait for it, then reply.`)
   if (state !== 'idle') throw new AgentClientError('NOT_IDLE', state === 'working' ? `${name} is working. Wait for it to finish (${step(s.env, 'wait', at)}), then reply.` : `${name} is not idle: it may be waiting on a question or a permission, which the person answers, or any harness of your account with harness keys.`)
   let reply: Record<string, unknown>
-  try { reply = await s.record({ port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId }, { action: 'reply_local', machine: o.machine, agentId: t.frame.id, text }, 20_000) } catch (error) {
-    if (error instanceof MessageError) throw new AgentClientError(error.code, error.message)
+  // This computer's own daemon's refusal keeps its line; another computer's is told by its code (rpc.ts `refusalOf`).
+  const own = t.machineId === o.where.machineId
+  try { reply = await s.record({ port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId, own }, { action: 'reply_local', machine: o.machine, agentId: t.frame.id, text }, 20_000) } catch (error) {
+    if (error instanceof MessageError) throw new AgentClientError(error.code, lineByCode(error, REPLY_BY_CODE))
     throw error
   }
   // As a tell's: `wait` and `show` then hold the answer to the work before until it has taken these words, and the
@@ -1387,8 +1394,9 @@ export function tellCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         ? { action: 'tell', pane: s.pane, machine: o.machine, agentId: t.frame.id, text }
         : { action: 'tell', from: { machineId: caller.machineId, agentId: caller.agentId }, machine: o.machine, agentId: t.frame.id, text }
       let reply: Record<string, unknown>
-      try { reply = await s.record({ port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId }, payload, 20_000) } catch (error) {
-        if (error instanceof MessageError) throw new AgentClientError(error.code, error.message)
+      // `here`: this computer's own daemon, whose refusal keeps its line (rpc.ts `refusalOf`).
+      try { reply = await s.record({ port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId, own: here }, payload, 20_000) } catch (error) {
+        if (error instanceof MessageError) throw new AgentClientError(error.code, lineByCode(error, TELL_BY_CODE))
         throw error
       }
       try { o.ledger.append({ at: s.now(), by: { machineId: caller.machineId, agentId: caller.agentId }, told: { machineId: t.machineId, agentId: t.frame.id }, probe: flat(text).slice(0, PROBE_CHARS) }) }

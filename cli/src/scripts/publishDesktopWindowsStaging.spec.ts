@@ -53,18 +53,11 @@ function shim(root: string) {
 printf '%s\\n' "$*" >> "$SHIM_ROOT/gcloud.log"
 [ "$1" = storage ] || exit 91
 case "$2" in
-  ls)
-    case "$SHIM_MODE" in
-      unknown) echo 'ERROR: Reauthentication failed' >&2; exit 1 ;;
-      exists-arm) case "$3" in *arm64.zip) exit 0;; esac ;;
-      missing-metadata) ;;
-      *) case "$3" in *metadata.json) exit 0;; esac ;;
-    esac
-    echo 'One or more URLs matched no objects' >&2; exit 1 ;;
   objects)
     [ "$3" = describe ] || exit 92
     case "$4" in
       *metadata.json)
+        if [ "$SHIM_MODE" = unknown ]; then echo 'ERROR: Reauthentication failed' >&2; exit 1; fi
         if [ "$SHIM_MODE" = generation-error ]; then echo 'ERROR: generation unavailable' >&2; exit 1; fi
         if [ "$SHIM_MODE" = missing-metadata ]; then echo "ERROR: $4 not found: 404." >&2; exit 1; fi
         printf '17\\n'; exit 0 ;;
@@ -210,14 +203,14 @@ describe.skipIf(process.platform === 'win32')('publish-desktop-windows-staging.s
     expect(readFileSync(join(root, 'gcloud.log'), 'utf8')).not.toMatch(/storage cp/)
   })
 
-  // The generation is read where the manifest is written (scripts/gcs_manifest.py, #5421): a generation that cannot be
-  // read writes no manifest, and the uploaded files stay for a rerun to keep.
-  it('writes no manifest when its generation cannot be read', () => {
+  // The one read of the manifest before any upload is gcs_manifest.py --check (#5434): a generation that cannot be read
+  // stops there, so no file goes up and no manifest is written.
+  it('uploads nothing and writes no manifest when its generation cannot be read', () => {
     const root = scratch(), x64 = zip(root, '1.2.90', 'x64'), arm64 = zip(root, '1.2.90', 'arm64'), exe = installer(root)
     const result = run(['1.2.90', x64, arm64, exe], { SHIM_ROOT: root, SHIM_MODE: 'generation-error', PATH: `${shim(root)}:${process.env.PATH}` })
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('generation unavailable')
-    expect(result.stderr).toContain('the manifest was not written')
+    expect(readFileSync(join(root, 'gcloud.log'), 'utf8')).not.toMatch(/storage cp/)
     expect(existsSync(join(root, 'uploaded-metadata.json'))).toBe(false)
   })
 
@@ -226,7 +219,7 @@ describe.skipIf(process.platform === 'win32')('publish-desktop-windows-staging.s
     const result = run(['1.2.90', x64, arm64, exe], { SHIM_ROOT: root, PATH: `${shim(root)}:${process.env.PATH}` })
     expect(result.status, result.stderr).toBe(0)
     const log = readFileSync(join(root, 'gcloud.log'), 'utf8').trim().split('\n')
-    expect(log.filter((line) => line.includes('storage ls'))).toHaveLength(1)
+    expect(log.filter((line) => line.includes('storage ls'))).toHaveLength(0)   // the manifest is read by its generation
     expect(log).toContain('storage objects describe gs://s3-autonomous-upgrade-3/harness/staging/desktop/metadata.json --format=value(generation)')
     expect(log.some((line) => line.includes('gs://s3-autonomous-upgrade-3/harness/staging/desktop/metadata.json#17'))).toBe(true)
     const uploads = log.filter((line) => line.includes('storage cp') && line.includes(' --if-generation-match='))

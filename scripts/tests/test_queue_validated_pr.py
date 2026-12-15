@@ -18,6 +18,8 @@ import unittest
 from unittest import mock
 import zipfile
 
+import git_fixture
+
 spec = importlib.util.spec_from_file_location("queue_merge", Path(__file__).resolve().parents[1] / "queue-validated-pr.py")
 queue = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(queue)
@@ -65,9 +67,7 @@ class PRFixture(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name) / "source"
         self.root.mkdir()
-        self.git("init", "-q")
-        self.git("config", "user.email", "fixture@example.test")
-        self.git("config", "user.name", "Fixture")
+        git_fixture.init(self.root)
         (self.root / "source.txt").write_text("base")
         # main's local checks read the core lists from the head.
         for path, text in {**dict.fromkeys(CORE_LISTS, ""), **self.BASE_FILES}.items():
@@ -90,7 +90,7 @@ class PRFixture(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE, text=True).strip()
+        return git_fixture.git(self.root, *args)
 
     def pr_commit(self, path, text, executable=False):
         """The PR's next commit; the checkout goes back to main."""

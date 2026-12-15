@@ -5,8 +5,10 @@
  * one digit for a dialog's option, an arrow, Tab. No I/O here: the sending and the receiving computer both judge a
  * command by these rules.
  */
+import { type Fill, lineOf, shownPart } from '../lib/knownLine.js'
 import type { LogTab } from './logTabs.js'
-import { isMessageId, NOT_FROM_ASKER, parseMessage, type Message, type Recipient, type Sender } from './model.js'
+import { MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
+import { isMessageId, MessageError, parseMessage, type Message, type Recipient, type Sender } from './model.js'
 
 /** No `C-c`, from any harness (Ken, 2026-12-10, #5104): an older sender's `C-c` is refused here as any key not listed. */
 export const KEY_NAMES = ['Enter', 'Esc', 'Up', 'Down', 'Left', 'Right', 'Tab',
@@ -72,38 +74,56 @@ export function terminalKey(key: KeyName): string {
 export type RefusalSaid<C extends KeysCode> = { name?: string; key?: string; retryIn?: number; computer?: string }
   & ('TOO_OLD' extends C ? { computer: string } : unknown)
 
-/** One line the sender can act on, naming the harness by this computer's name for it, and the computer by its name:
- *  a sentence each, but the usage, which is a command to type. */
-export function keysRefusal<C extends KeysCode>(code: C, said: RefusalSaid<C>): string {
-  const name = said.name ?? 'the teammate'
+/** Each code's line in the messages table (messageLines.ts). Its comments say why the line is what it is. */
+export const KEYS_KIND: Readonly<Record<KeysCode, MessageLineKind>> = {
+  USAGE: 'keys_usage_line',
+  BAD_KEY: 'bad_key',
+  ONE_DIGIT: 'ONE_DIGIT',
+  TOO_MANY_KEYS: 'too_many_keys',
+  RATE_LIMITED: 'keys_rate_limited',
+  // A sender in none of the account's own tabs, one its computer keeps out of the account (a guest's, or one working in
+  // another account's tab), or one on a computer that has not said it judges by the account's rules.
+  NOT_IN_ACCOUNT: 'NOT_IN_ACCOUNT',
+  UNKNOWN_RECIPIENT: 'unknown_recipient',
+  // Another account's harness, or one on a computer another account owns or shares with this one.
+  OTHER_ACCOUNT: 'other_account',
+  // The person's own harness, which a tab another account owns lists.
+  THEIR_TAB: 'their_tab',
+  // The relay's record of the asking computer is not the one the request names: `tell`, `started` and `handed` say it too.
+  NOT_YOURS: 'NOT_YOURS',
+  TOO_OLD: 'too_old',
+  CHANGED: 'changed',
+  OFFLINE: 'offline',
+  // The keys may have gone in before the answer was lost: pressing again could answer the next dialog too.
+  UNCONFIRMED: 'keys_unconfirmed',
+  NOT_RUNNING: 'keys_not_running',
+  // Never a key's name: one named after others went in would invite pressing those again.
+  KEY_NOT_TAKEN: 'key_not_taken',
+  PANE_BUSY: 'pane_busy',
+  TEAMMATE_OFF: 'teammate_off',
+  DIRECTORY_UNAVAILABLE: 'DIRECTORY_UNAVAILABLE',
+}
+
+/** What a refusal's line is filled with: the harness by this computer's name for it, the computer by its name, each
+ *  shown without what could redraw the sender's terminal (#5378). A key that cleans to nothing is named as none was. */
+export function keysFill<C extends KeysCode>(code: C, said: RefusalSaid<C>): Fill {
   switch (code) {
-    case 'USAGE': return 'harness keys <name> <key> [<key>...]'
-    case 'BAD_KEY': return `${said.key || 'That'} is not a key harness keys sends: ${KEYS_LIST}.`
-    case 'ONE_DIGIT': return 'One digit per command.'
-    case 'TOO_MANY_KEYS': return `At most ${KEYS_LIMITS.perCommand} keys.`
-    case 'RATE_LIMITED': return `${KEYS_LIMITS.perMinute} keys a minute: try again in ${said.retryIn ?? 60} s.`
-    // A sender in none of the account's own tabs, one its computer keeps out of the account (a guest's, or one working in
-    // another account's tab), or one on a computer that has not said it judges by the account's rules.
-    case 'NOT_IN_ACCOUNT': return 'Only a harness in your account\'s tabs presses keys.'
-    case 'UNKNOWN_RECIPIENT': return `No harness named "${name}" in your account. harness send lists them.`
-    // Another account's harness, or one on a computer another account owns or shares with this one.
-    case 'OTHER_ACCOUNT': return `${name} is another account's.`
-    // The person's own harness, which a tab another account owns lists.
-    case 'THEIR_TAB': return `${name} is in another account's tab, not yours.`
-    // The relay's record of the asking computer is not the one the request names: `tell`, `started` and `handed` say it too.
-    case 'NOT_YOURS': return NOT_FROM_ASKER
-    case 'TOO_OLD': return `Update Harness on ${said.computer}.`
-    case 'CHANGED': return `${name} changed, ask again.`
-    case 'OFFLINE': return `${name}'s computer is offline.`
-    // The keys may have gone in before the answer was lost: pressing again could answer the next dialog too.
-    case 'UNCONFIRMED': return `${name} may have taken the keys: read it with harness show before pressing again.`
-    case 'NOT_RUNNING': return `${name} is not running.`
-    // Never a key's name: one named after others went in would invite pressing those again.
-    case 'KEY_NOT_TAKEN': return `${name}'s terminal did not take the keys.`
-    case 'PANE_BUSY': return `${name}'s pane is busy: try again.`
-    case 'TEAMMATE_OFF': return `Agent Messages are off on ${name}'s computer.`
-    case 'DIRECTORY_UNAVAILABLE': return 'Harness could not read who is in which tab. Try again in a moment.'
+    case 'BAD_KEY': return { name: shownPart(said.key) || shownPart('That') }
+    case 'TOO_OLD': return { name: shownPart(said.computer) }
+    case 'TOO_MANY_KEYS': return { count: KEYS_LIMITS.perCommand }
+    case 'RATE_LIMITED': return { count: KEYS_LIMITS.perMinute, wait: said.retryIn ?? 60 }
+    default: return { name: shownPart(said.name ?? 'the teammate') }
   }
+}
+
+/** One line the sender can act on: a sentence each, but the usage, which is a command to type. */
+export function keysRefusal<C extends KeysCode>(code: C, said: RefusalSaid<C>): string {
+  return lineOf(MESSAGE_LINES, KEYS_KIND[code], keysFill(code, said))
+}
+
+/** The refusal itself, its code the key code. */
+export function keysError<C extends KeysCode>(code: C, said: RefusalSaid<C>): MessageError {
+  return new MessageError(KEYS_KIND[code], keysFill(code, said))
 }
 
 /** What Show Agent Messages lists for a command: key names are not content. */

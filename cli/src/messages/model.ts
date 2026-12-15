@@ -7,6 +7,8 @@
 import { randomBytes } from 'node:crypto'
 import { engineLabel } from '../lib/agentNames.js'
 import { shownText } from '../lib/cleanText.js'
+import { codeOf, type Fill, KnownLine, lineOf } from '../lib/knownLine.js'
+import { codeOfKind, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { cleanFileName } from './fileName.js'
 import type { LoggedKey } from './keys.js'
 
@@ -77,13 +79,26 @@ export interface DeliveryStatus {
   at: number
 }
 
-export class MessageError extends Error {
-  constructor(readonly code: string, message: string) { super(message) }
+/**
+ * A refusal of the messages area: its line from `MESSAGE_LINES` by its kind, filled with numbers and `Shown` parts, and
+ * the code a program and a log read. The code is the kind's own unless [options] name another, which passes only when
+ * it is a code by the log's rule: another computer's word in it is never a log's or a program's (#5378).
+ */
+export class MessageError extends KnownLine<MessageLineKind> {
+  readonly code: string
+  readonly fill: Fill
+  constructor(kind: MessageLineKind, { code, ...fill }: Fill & { code?: string } = {}) {
+    super(MESSAGE_LINES, kind, fill)
+    this.fill = fill
+    this.code = code === undefined ? codeOfKind(kind) : codeOf(code, codeOfKind(kind))
+    // Each subclass keeps its own name, as errorKind logs it (RefusedError NOT_SHARED): KnownLine names itself.
+    this.name = new.target.name
+  }
 }
 
 /** The spec's not-yours line (docs/plans/2026-12-10-account-agent-messages-design.md, section 10): one copy for every
  *  path that refuses a request whose named computer is not the one the relay names. */
-export const NOT_FROM_ASKER = 'That request did not come from the computer it names.'
+export const NOT_FROM_ASKER = lineOf(MESSAGE_LINES, 'NOT_YOURS')
 
 const MiB = 1024 * 1024
 const DAY = 24 * 60 * 60_000

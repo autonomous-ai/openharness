@@ -18,25 +18,11 @@ export const SHARED_TAB_LINES: KnownLines<SharedTabCode> = {
   ALREADY_MEMBER: 'They are already in this tab.',
   NOT_FOUND: 'This invitation is no longer available.',
   EXPIRED: 'This invitation expired.',
-  // The invite, member, move and delete routes' words; the roster PUT's are its own (ROSTER_LINES).
+  // The invite, member, move and delete routes' words; the roster PUT's are its own (roster_invalid_tab, messageLines.ts).
   INVALID_TAB: 'Choose a shared tab.',
   BACKEND_REFUSED: 'Harness refused it. Try again in a moment.',
   // No answer: the backend's own, an answer with no code, or the gateway's for a call that got none (NO_ANSWER_CODES).
   BACKEND_UNAVAILABLE: 'Harness could not reach the backend. Try again in a moment.',
   // The gateway's (gateway/accountHttp.ts), when the account signed out: no wait changes it.
   NOT_SIGNED_IN: 'Not signed in. Sign in again with harness login.',
-}
-
-/** A move's refusals mean something else than the same codes elsewhere: told in words of their own, as the backend's
- *  move route tells them. */
-export const MOVE_LINES: KnownLines<SharedTabCode> = {
-  ...SHARED_TAB_LINES,
-  FORBIDDEN: 'Only the tab\'s owner can move it, to a computer of theirs that is signed in.',
-  NOT_FOUND: 'This tab is no longer shared.',
-}
-
-/** The roster PUT shares a tab of the desk: its INVALID_TAB names that tab, as the backend's roster route says it. */
-export const ROSTER_LINES: KnownLines<SharedTabCode> = {
-  ...SHARED_TAB_LINES,
-  INVALID_TAB: 'Choose a tab on your desk.',
 }

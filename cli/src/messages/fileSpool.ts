@@ -42,8 +42,8 @@ const MiB = 1024 * 1024
  */
 const ABANDONED_IDLE = 60_000
 
-const chunkRefused = (message: string): MessageError => new MessageError('FILE_CHUNK', message)
-const lost = (): MessageError => new MessageError('FILE_LOST', 'The file is no longer on this computer.')
+const chunkRefused = (kind: 'chunk_out_of_order' | 'chunk_not_whole' | 'chunk_no_transfer'): MessageError => new MessageError(kind)
+const lost = (): MessageError => new MessageError('FILE_LOST')
 
 /** What is at `path`, not following a link; null once it is gone. */
 function statOf(path: string): Stats | null {
@@ -77,8 +77,7 @@ export class FileSpool {
     const reserved = Math.max(1, chunkCount(header.size)) * CHUNK_BYTES
     for (const [id, open] of this.transfers) if (now - open.last > ABANDONED_IDLE) this.drop(id)
     if (this.bytes() + reserved > LIMITS.spoolBytes) {
-      throw new MessageError('FILE_BUDGET',
-        `Too many files are still on their way from this computer (${LIMITS.spoolBytes / MiB} MB). Try again once some are delivered.`)
+      throw new MessageError('spool_full', { count: LIMITS.spoolBytes / MiB })
     }
     mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     chmodSync(this.dir, 0o700)
@@ -94,7 +93,7 @@ export class FileSpool {
     // The CLI sends a chunk again whose answer it lost: written once.
     if (Number.isInteger(index) && index >= 0 && index < open.next) return
     if (index !== open.next || index >= chunkCount(open.header.size) || data.length !== chunkLength(open.header.size, index)) {
-      throw chunkRefused('A chunk of the file came out of order. Nothing was sent.')
+      throw chunkRefused('chunk_out_of_order')
     }
     const fd = openSync(this.part(transfer), 'r+')
     try {
@@ -111,12 +110,12 @@ export class FileSpool {
    *  is deleted, `FILE_CORRUPT`. */
   seal(transfer: string, owner: string, messageId: string): FileHeader {
     const open = this.owned(transfer, owner)
-    if (!isMessageId(messageId)) throw new MessageError('INVALID_REQUEST', 'That is not a message id.')
-    if (open.next !== chunkCount(open.header.size)) throw chunkRefused('The file did not arrive whole. Nothing was sent.')
+    if (!isMessageId(messageId)) throw new MessageError('not_a_message_id')
+    if (open.next !== chunkCount(open.header.size)) throw chunkRefused('chunk_not_whole')
     // A copy of the hash, so a rename that fails leaves the transfer as it was.
     if (open.hash.copy().digest('hex') !== open.header.sha256) {
       this.drop(transfer)
-      throw new MessageError('FILE_CORRUPT', 'The file changed while it was sent. Nothing was sent.')
+      throw new MessageError('file_changed')
     }
     renameSync(this.part(transfer), join(this.dir, messageId))
     this.transfers.delete(transfer)
@@ -179,7 +178,7 @@ export class FileSpool {
 
   private owned(transfer: string, owner: string): Transfer {
     const open = this.transfers.get(transfer)
-    if (!open || open.owner !== owner) throw chunkRefused('No such file transfer from this harness. Nothing was sent.')
+    if (!open || open.owner !== owner) throw chunkRefused('chunk_no_transfer')
     return open
   }
 

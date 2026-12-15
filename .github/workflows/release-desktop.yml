@@ -177,6 +177,7 @@ jobs:
           sparse-checkout: |
             /.github/actions/setup-gcloud/
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
@@ -268,6 +269,8 @@ jobs:
             /scripts/verify-desktop-release.py
             /mobile/pubspec.lock
             /scripts/gcs_put_once.py
+            /scripts/gcs_manifest.py
+            /cli/scripts/lib/gcs.sh
           sparse-checkout-cone-mode: false
 
       # main prepares shared caches. A release only restores: per-tag uploads cannot
@@ -748,6 +751,8 @@ jobs:
           sparse-checkout: |
             /.github/actions/setup-gcloud/
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
+            /scripts/gcs_put_once.py
             /scripts/verify-desktop-release.py
             /device-app/src-tauri/tauri.conf.json
           sparse-checkout-cone-mode: false
@@ -897,6 +902,7 @@ jobs:
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
             /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
@@ -949,6 +955,7 @@ jobs:
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
             /device-app/src-tauri/tauri.conf.json
             /scripts/gcs_put_once.py
@@ -986,6 +993,7 @@ jobs:
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
             /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
@@ -1008,6 +1016,7 @@ jobs:
           sparse-checkout: |
             /.github/actions/setup-gcloud/
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
             /scripts/check-desktop-publication-gcs.py
             /scripts/check-desktop-candidate-gcs.py

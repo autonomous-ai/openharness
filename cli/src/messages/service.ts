@@ -49,23 +49,25 @@ import { basename, join } from 'node:path'
 import { type Asker, SHARED_ACTIVITY_WINDOW_FRAME, SHARED_TABS_WINDOW_FRAME, type CoreApi, type ServiceRequests, type TabFrame, type TurnDelivery } from '../core/api.js'
 import { env } from '../config/env.js'
 import { HourlyCounts } from '../lib/hourlyCounts.js'
+import { lineOf, shownPart } from '../lib/knownLine.js'
 import { agentProject } from '../lib/agentProject.js'
-import { agentSettingsPath, askThePersonFirst, readAgentSettings } from '../lib/agentSettings.js'
+import { agentSettingsPath, readAgentSettings } from '../lib/agentSettings.js'
 import type { AGENT_MESSAGES_REFUSALS } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/terminalRuntime.js'
 import { accountTabsOf, type Directory, type DirectoryTab, HACHI_TAB, inAccount, keysTab, MessageDirectory, type Member, OUTSIDE_ANY_TAB } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, shown, tabLabel, type TabNote, type Teammate } from './model.js'
+import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, parseFileHeader, parseMessage, type Recipient, rendered, tabLabel, type TabNote, type Teammate } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
+import { kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { FileSpool } from './fileSpool.js'
 import { type FileFrom, type FileMessage, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
 import { ByteBudget, FILE_FRAME_WINDOW_MS, FILE_FRAMES, FILE_IN_FLIGHT, FILE_REASONS, fileLog, FilePacer, unsupportedReason } from './files.js'
-import { ambiguousText, idStart, matchNamed, nameAll, type NameEntry, plainName, UNKNOWN_NAME } from './accountNames.js'
-import { createKeyPress, ID_TAKEN, type KeyDoor, localDoor } from './keyPress.js'
+import { ambiguousRecipient, idStart, matchNamed, nameAll, type NameEntry, plainName, UNKNOWN_NAME } from './accountNames.js'
+import { createKeyPress, type KeyDoor, localDoor } from './keyPress.js'
 import { createKeySend } from './keySend.js'
-import { checkKeys, KeyRate, keysLogLine, keysMessage, keysRefusal, parseKeyPress, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
+import { checkKeys, KeyRate, keysError, keysLogLine, keysMessage, keysRefusal, parseKeyPress, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
 import { TOLD_TAB, tellRefusal, toldText } from './tell.js'
 import { PERSON_AGENT_ID, REPLIED_TAB, replyRefusal } from './replyLocal.js'
 import { HACHI_ID } from '../dsh/builtinIds.js'
@@ -170,6 +172,14 @@ const WHO_IDS = 64
 const ANSWER_MAX = 200 * LIMITS.recipients
 /** What another computer said of one of its harnesses in its answer to `who`, and when it was asked. */
 type Told = { name: string; engine: string; project?: string; branch?: string; at: number }
+/** Another account's refusal through a shared tab whose code's line says when to try again, said in the line that says
+ *  it is handed over again by itself (`tabReason`, #5378). */
+const HANDED_LATER = {
+  MAILBOX_FULL: 'mailbox_full_later',
+  DIRECTORY_UNAVAILABLE: 'directory_unavailable_later',
+  FILE_INCOMPLETE: 'FILE_INCOMPLETE',
+} as const satisfies Readonly<Record<string, MessageLineKind>>
+
 /** The refusals of a message across the account (the spec's section 10), each logged by its code alone and counted by
  *  its reason. A key command's are logged and counted with its keys (keySend.ts, keyPress.ts). */
 const ACCOUNT_REFUSALS = new Map<string, typeof AGENT_MESSAGES_REFUSALS[number]>([['UNKNOWN_RECIPIENT', 'unknown'],
@@ -189,8 +199,6 @@ export const LEFT_TAB_REASON = 'it is no longer in a shared tab with the sender'
 /** Why a message already handed over to another account's harness failed once that harness had been outside every
  *  shared tab for HELD_OUTSIDE_MS: its computer can no longer be asked what became of it. */
 export const LEFT_AFTER_HANDOVER_REASON = 'no longer in a shared tab with the sender; whether it was read is not known'
-/** What `harness send` says of a message too large for a shared tab's frame (tabDelivery.ts `fitsRequest`). */
-export const TOO_LARGE_TEXT = 'This message is too large to send to another account\'s harness: shorten the message or send to fewer teammates.'
 /** How long the Agent Messages setting, as this computer keeps it, is taken as read: the mailbox's pump asks
  *  every 2 s (mailbox.ts PUMP_MS), and a send or a hand-over asks too. */
 export const SETTING_FRESH_MS = 2_000
@@ -206,8 +214,6 @@ export const WHO_WAIT_MS = 4_000
 export const TASKS_WAIT_MS = 4_000
 /** Why a wake not typed yet is dropped. */
 export const HACHI_OFF_REASON = 'Hachi was turned off'
-/** What `harness send` says while this computer has Agent Messages off: where the person turns them on again. */
-export const MESSAGES_OFF_TEXT = `Agent Messages are off. ${askThePersonFirst('agent-messages', 'work on without messaging your teammates.')}`
 
 /** How long the windows' `shared_tabs_changed` waits for more of the same change. */
 export const SHARES_COALESCE_MS = 250
@@ -228,7 +234,7 @@ const MiB = 1024 * 1024
  *  receiver (final review). */
 const fileCost = (size: number): number => Math.max(size, CHUNK_BYTES)
 /** The answer to a request this daemon does not know: a daemon from before files gives it to a file's, too. */
-const unknownAction = (): never => { throw new MessageError('UNKNOWN_ACTION', 'Unknown Agent Messages request.') }
+const unknownAction = (): never => { throw new MessageError('UNKNOWN_ACTION') }
 /** The names a request from a pane gives its recipients: a list, or one string split at its commas. */
 const recipientNames = (payload: Record<string, unknown>): string[] =>
   (Array.isArray(payload.to) ? payload.to : typeof payload.to === 'string' ? payload.to.split(',') : []).map((n) => String(n).trim()).filter(Boolean)
@@ -258,7 +264,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
   function notYours(): never {
     core.count?.('agent_messages_refused_not_yours')
-    throw new MessageError('NOT_YOURS', NOT_FROM_ASKER)
+    throw new MessageError('NOT_YOURS')
   }
   /** Whether `machineId` sent the entry's message: the one test of which statuses a machine is told or may set (the
    *  `status` answer, the push, applyRemote). */
@@ -618,7 +624,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // runs was asked as it was told; a harness away for a moment (a restart) waits as a teammate's message does.
     if (entry.message.tabId === TOLD_TAB) {
       const refusal = tellRefusal({ on: tellOn(), hachi: hachiOn(), lineage, self: self(), live: () => true }, entry.message.from, delivery.agentId)
-      return refusal ? { refused: refusal.message } : null
+      return refusal ? { refused: lineOf(MESSAGE_LINES, refusal.kind) } : null
     }
 
     // A program's reply for the person: the switch is looked at again at each look, as a tell's is.
@@ -1037,7 +1043,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /** A tab's tasks for a request or a note, only for a roster this computer holds: `gh` is never run for any other id. */
   function tasksOf(sharedTabId: string): Promise<TaskResult> {
-    if (!/^[a-f0-9]{24}$/.test(sharedTabId) || !rosters?.current(sharedTabId)) return Promise.reject(new MessageError('NOT_SHARED', 'This computer holds no such shared tab.'))
+    if (!/^[a-f0-9]{24}$/.test(sharedTabId) || !rosters?.current(sharedTabId)) return Promise.reject(new MessageError('NOT_SHARED'))
     return tasks(sharedTabId)
   }
 
@@ -1052,7 +1058,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // The listing at hand answers for a tab it has; only a tab it lacks may be new, and asks the backend again.
     if (!onDesk()) await directory.refresh()
     const tab = onDesk()
-    if (!tab) throw new MessageError('NOT_A_TAB', 'That tab is not on your desk.')
+    if (!tab) throw new MessageError('NOT_A_TAB')
     return tasks(key)
   }
 
@@ -1108,9 +1114,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   function started(payload: Record<string, unknown>, asker: Asker): Record<string, unknown> {
     const row = parseStarted(JSON.stringify(payload.row ?? null))
-    if (!row || row.child.machineId !== self() || row.by.machineId === self()) throw new MessageError('INVALID_RECORD', 'That is not a harness another machine started here.')
+    if (!row || row.child.machineId !== self() || row.by.machineId === self()) throw new MessageError('INVALID_RECORD')
     fromAsker(row.by.machineId, asker)
-    if (!core.agents.live().some((s) => s.agentId === row.child.agentId)) throw new MessageError('UNKNOWN_HARNESS', 'No such harness on this machine.')
+    if (!core.agents.live().some((s) => s.agentId === row.child.agentId)) throw new MessageError('UNKNOWN_HARNESS')
     lineage.append(row)
     return { recorded: true }
   }
@@ -1124,12 +1130,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   function handed(payload: Record<string, unknown>, asker: Asker): Record<string, unknown> {
     const row = parseHanded(JSON.stringify(payload.row ?? null))
-    if (!row || row.handed.machineId !== self() || row.from.machineId === self()) throw new MessageError('INVALID_RECORD', 'That is not a harness another machine started here.')
+    if (!row || row.handed.machineId !== self() || row.from.machineId === self()) throw new MessageError('INVALID_RECORD')
     fromAsker(row.from.machineId, asker)
     if (lineage.handedAt(row.handed) !== null) return { handed: true }
     const parent = lineage.parentOf(row.handed)
     if (!parent?.by.hachi || parent.by.machineId !== row.from.machineId || parent.by.agentId !== row.from.agentId) {
-      throw new MessageError('NOT_YOURS', 'That harness was not started by that Hachi, as this machine records it.')
+      throw new MessageError('not_hachis')
     }
     lineage.append({ ...row, at: Math.max(row.at, parent.at) })
     return { handed: true }
@@ -1150,30 +1156,30 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (asker.local) {
       const pane = typeof payload.pane === 'string' ? payload.pane : ''
       const caller = PANE.test(pane) ? sessionForPaneId(live(), pane) : undefined
-      if (!caller) throw new MessageError('NOT_A_HARNESS', 'Run harness tell from the pane of the harness that started it.')
+      if (!caller) throw new MessageError('tell_not_a_pane')
       from = { machineId: self(), agentId: caller.agentId }
     } else {
       const claimed = payload.from as Record<string, unknown> | null | undefined
       if (typeof claimed?.machineId !== 'string' || !claimed.machineId || typeof claimed.agentId !== 'string' || !claimed.agentId) {
-        throw new MessageError('INVALID_REQUEST', 'Say which harness tells it.')
+        throw new MessageError('tell_no_from')
       }
       // This machine's own harnesses tell from their pane.
-      if (claimed.machineId === self()) throw new MessageError('NOT_FROM_THERE', 'A harness on this machine tells from its pane, not over the relay.')
+      if (claimed.machineId === self()) throw new MessageError('tell_from_pane')
       fromAsker(claimed.machineId, asker)
       from = { machineId: claimed.machineId, agentId: claimed.agentId }
     }
     const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
     const text = typeof payload.text === 'string' ? payload.text : ''
-    if (!agentId) throw new MessageError('USAGE', 'Name the harness to tell.')
-    if (!text.trim()) throw new MessageError('USAGE', 'Say what to do: harness tell <name> -- <work>')
-    if (text.length > LIMITS.text) throw new MessageError('TOO_LONG', `A message holds at most ${LIMITS.text} characters.`)
+    if (!agentId) throw new MessageError('tell_no_name')
+    if (!text.trim()) throw new MessageError('tell_no_work')
+    if (text.length > LIMITS.text) throw new MessageError('too_long', { count: LIMITS.text })
     const refusal = tellRefusal({ on: tellOn(), hachi: hachiOn(), lineage, self: self(), live: (id) => !!localAgent(id) }, from, agentId)
-    if (refusal) throw new MessageError(refusal.code, refusal.message)
+    if (refusal) throw new MessageError(refusal.kind)
     const key = `${from.machineId}/${from.agentId}`
     const times = (toldAt.get(key) ?? []).filter((t) => now() - t < LIMITS.window)
-    if (times.length >= LIMITS.perSender) throw new MessageError('RATE_LIMITED', `You told your harnesses ${LIMITS.perSender} times in 10 minutes. Wait for their answers first.`)
+    if (times.length >= LIMITS.perSender) throw new MessageError('tell_rate_limited', { count: LIMITS.perSender })
     if (store.state.local.filter((d) => d.state === 'queued').length >= LIMITS.waiting) {
-      throw new MessageError('MAILBOX_FULL', 'Too many messages are waiting on that machine. Try again once some are delivered.')
+      throw new MessageError('MAILBOX_FULL')
     }
     // Named as it was started: who started it is this machine's record, not the request's.
     const started = lineage.parentOf({ machineId: self(), agentId })!
@@ -1211,17 +1217,17 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   async function replyLocal(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
     const text = typeof payload.text === 'string' ? payload.text : ''
-    if (!agentId) throw new MessageError('USAGE', 'Name the harness to reply to.')
-    if (!text.trim()) throw new MessageError('USAGE', 'Give the words: harness reply <name> -- <words>')
-    if (text.length > LIMITS.text) throw new MessageError('TOO_LONG', `A message holds at most ${LIMITS.text} characters.`)
+    if (!agentId) throw new MessageError('reply_no_name')
+    if (!text.trim()) throw new MessageError('reply_no_words')
+    if (text.length > LIMITS.text) throw new MessageError('too_long', { count: LIMITS.text })
     const session = localAgent(agentId)
     const activity = session ? (await core.agents.activity([agentId]))[agentId] ?? 'unknown' : 'unknown'
     const refusal = replyRefusal({ on: replyOn(), live: !!session, activity })
-    if (refusal) throw new MessageError(refusal.code, refusal.message)
+    if (refusal) throw new MessageError(refusal.kind)
     while (repliedAt.length && now() - repliedAt[0] >= LIMITS.window) repliedAt.shift()
-    if (repliedAt.length >= LIMITS.perSender) throw new MessageError('RATE_LIMITED', `Programs replied to your harnesses ${LIMITS.perSender} times in 10 minutes. Wait for their answers first.`)
+    if (repliedAt.length >= LIMITS.perSender) throw new MessageError('reply_rate_limited', { count: LIMITS.perSender })
     if (store.state.local.filter((d) => d.state === 'queued').length >= LIMITS.waiting) {
-      throw new MessageError('MAILBOX_FULL', 'Too many messages are waiting on that machine. Try again once some are delivered.')
+      throw new MessageError('MAILBOX_FULL')
     }
     const machine = typeof payload.machine === 'string' && payload.machine.trim() ? payload.machine.trim().slice(0, 200) : machineName(self())
     const message: Message = {
@@ -1248,12 +1254,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * pseudo-tab `hachi`, as a tell's are under `told`.
    */
   function wakeHachi(payload: Record<string, unknown>): Record<string, unknown> {
-    if (!hachiOn()) throw new MessageError('HACHI_OFF', 'Hachi is off for this account.')
+    if (!hachiOn()) throw new MessageError('HACHI_OFF')
     const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
     const session = localAgent(agentId)
-    if (session?.dsh !== HACHI_ID) throw new MessageError('NOT_HACHI', 'Only the Hachi harness here is woken.')
+    if (session?.dsh !== HACHI_ID) throw new MessageError('NOT_HACHI')
     const text = wakeLine(wakeItems(payload.items))
-    if (!text) throw new MessageError('USAGE', 'Name a harness, its machine, and a state that wakes Hachi.')
+    if (!text) throw new MessageError('wake_usage')
     const message: Message = {
       id: messageId(), tabId: HACHI_TAB, text, at: now(),
       to: [{ machineId: self(), agentId, name: core.agents.displayName(session) || agentId.slice(0, 8) }],
@@ -1331,10 +1337,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** The harness in the pane a request from this machine names: the sender, whatever else the request says. */
   function paneHarness(payload: Record<string, unknown>): RegisteredSession {
     const pane = typeof payload.pane === 'string' ? payload.pane : ''
-    if (!PANE.test(pane)) throw new MessageError('NOT_A_HARNESS', 'Run harness send from a harness pane.')
+    if (!PANE.test(pane)) throw new MessageError('send_not_a_pane')
     // A bare `%N` is `$TMUX_PANE`, a tmux pane only (`sessionForPaneId`).
     const session = sessionForPaneId(live(), pane)
-    if (!session) throw new MessageError('NOT_A_HARNESS', 'This pane is not a harness Harness knows. Run harness send from an agent\'s pane.')
+    if (!session) throw new MessageError('send_unknown_pane')
     return session
   }
 
@@ -1360,14 +1366,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** The tabs read fresh for a request from this computer, once Agent Messages are on. */
   async function freshDirectory(): Promise<void> {
     // Off is the person's word, answered before the tabs are read: a backend that cannot be reached is not the reason.
-    if (!directory.on()) throw new MessageError('MESSAGES_OFF', MESSAGES_OFF_TEXT)
-    if (!await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. Try again in a moment.')
+    if (!directory.on()) throw new MessageError('MESSAGES_OFF')
+    if (!await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE')
   }
 
   /** The spec's line for a name no harness has (section 10). Not every name it could have meant: the account may hold
    *  1,536 harnesses, and `harness send` alone lists them. */
-  const unknownRecipient = (name: string): MessageError =>
-    new MessageError('UNKNOWN_RECIPIENT', `No harness named "${shown(name)}" in your account. harness send lists them.`)
+  const unknownRecipient = (name: string): MessageError => new MessageError('unknown_recipient', { name: shownPart(name) })
 
   /** The pane's harness and every harness it reaches, once Agent Messages are on and the tabs read. */
   async function caller(payload: Record<string, unknown>): Promise<{ session: RegisteredSession; me: Member; peers: Member[] }> {
@@ -1395,34 +1400,34 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const { session, me, peers } = await caller(payload)
     const names = recipientNames(payload)
     // Alone in the account's tabs, or in none: a name it gives can be no one's, and the person is the one who can change that.
-    if (!peers.length) throw new MessageError('NO_TEAMMATES', `${NOBODY_TEXT} The person puts harnesses in tabs for them to message each other.`)
-    if (!names.length) throw new MessageError('USAGE', 'Name who to message: harness send <name> "text"')
+    if (!peers.length) throw new MessageError('NO_TEAMMATES')
+    if (!names.length) throw new MessageError('send_no_name')
     if (text !== undefined) {
-      if (!text.trim()) throw new MessageError('USAGE', 'Write the message: harness send <name> "text"')
-      if (text.length > LIMITS.text) throw new MessageError('TOO_LONG', `A message holds at most ${LIMITS.text} characters.`)
+      if (!text.trim()) throw new MessageError('send_no_text')
+      if (text.length > LIMITS.text) throw new MessageError('too_long', { count: LIMITS.text })
     }
     const { names: called, mates } = await namedFor(me, peers, names)
     const recipients: Recipient[] = []
     for (const name of names) {
       const found = matchNamed(name, mates)
       if (!found.length) throw unknownRecipient(name)
-      if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', ambiguousText(name, found))
+      if (found.length > 1) throw ambiguousRecipient(name, found)
       if (!recipients.some((r) => r.machineId === found[0].member.machineId && r.agentId === found[0].member.agentId)) {
         recipients.push({ ...found[0].member, name: found[0].name })
       }
     }
-    if (recipients.length > LIMITS.recipients) throw new MessageError('TOO_MANY_RECIPIENTS', `A message goes to at most ${LIMITS.recipients} teammates.`)
+    if (recipients.length > LIMITS.recipients) throw new MessageError('too_many_recipients', { count: LIMITS.recipients })
     // The first recipient's tab names the message's log. The directory and the setting can change while other
     // machines are asked for names: Agent Messages turned off, or the tab left, meanwhile leaves none, and nothing is
     // sent.
     const tab = messageTab(me, recipients[0])
-    if (!tab && !directory.on()) throw new MessageError('MESSAGES_OFF', `${MESSAGES_OFF_TEXT} Nothing was sent.`)
-    if (!tab) throw new MessageError('NOT_IN_TAB', `${recipients[0].name} is no longer in a tab you reach. Nothing was sent.`)
+    if (!tab && !directory.on()) throw new MessageError('messages_off_not_sent')
+    if (!tab) throw new MessageError('not_in_tab_not_sent', { name: shownPart(recipients[0].name) })
     // A machine whose last `who` said nothing of the account's rules judges by its tab rule alone, and would refuse it:
     // the person is told to update it rather than see the message fail. In a tab the two share it goes, as before, and
     // a machine not heard from yet is away, so it waits as before (the spec's section 7).
     const older = recipients.find((r) => r.machineId !== self() && directory.ownMachine(r.machineId) && !directory.shared(me, r) && computerScope(r.machineId) === 'old')
-    if (older) throw new MessageError('TOO_OLD', `${tooOld(older.machineId)} Nothing was sent.`)
+    if (older) throw new MessageError('too_old_not_sent', { name: shownPart(machineName(older.machineId)) })
     return { session, me, myName: called.get(key(me))!, recipients, tab }
   }
 
@@ -1437,7 +1442,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   async function resolve(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const wanted = typeof payload.name === 'string' ? payload.name.trim() : ''
     // A blank name begins every name: it would be refused as any harness of the directory.
-    if (!wanted) throw new MessageError('USAGE', 'Name the harness to show.')
+    if (!wanted) throw new MessageError('show_no_name')
     await freshDirectory()
     const read = () => {
       const listed = new Map<string, Member>()
@@ -1452,14 +1457,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // Read once the names are in: the tabs may have changed while other computers were asked, and Agent Messages turned
     // off meanwhile leave no harness the account's, each of which would read as another account's. So does an account not
     // known yet (`accountKnown`): that is the tabs not read, which no name changes, and no refusal of the name.
-    if (!directory.on()) throw new MessageError('MESSAGES_OFF', MESSAGES_OFF_TEXT)
-    if (!accountKnown()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. Try again in a moment.')
+    if (!directory.on()) throw new MessageError('MESSAGES_OFF')
+    if (!accountKnown()) throw new MessageError('DIRECTORY_UNAVAILABLE')
     const scope = directory.account()
     const found = matchNamed(wanted, learned ? read() : known)
     if (!found.length) throw unknownRecipient(wanted)
-    if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', ambiguousText(wanted, found))
+    if (found.length > 1) throw ambiguousRecipient(wanted, found)
     const [{ member, name }] = found
-    if (!inAccount(scope, member)) throw new MessageError('OTHER_ACCOUNT', keysRefusal('OTHER_ACCOUNT', { name }))
+    if (!inAccount(scope, member)) throw keysError('OTHER_ACCOUNT', { name })
     core.count?.('agent_messages_show_by_name')
     return { machineId: member.machineId, agentId: member.agentId, name, machine: machineName(member.machineId) }
   }
@@ -1508,10 +1513,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const times = (sent.get(session.agentId) ?? []).filter((t) => now() - t < LIMITS.window)
     if (times.length >= LIMITS.perSender) {
       core.clients.windows({ type: 'messages_changed', payload: { limited: { machineId: self(), agentId: session.agentId } } })
-      throw new MessageError('RATE_LIMITED', `This harness sent ${LIMITS.perSender} messages in 10 minutes. Wait, or work on without its teammates for now.`)
+      throw new MessageError('send_rate_limited', { count: LIMITS.perSender })
     }
     if (store.state.local.filter((d) => d.state === 'queued').length >= LIMITS.waiting) {
-      throw new MessageError('MAILBOX_FULL', 'Too many messages are waiting on this machine. Try again once some are delivered.')
+      throw new MessageError('mailbox_full_here')
     }
     const message: Message = {
       id, tabId: tab.id, to: recipients, text, at: now(), ...(payload.fyi === true ? { fyi: true as const } : {}),
@@ -1525,11 +1530,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (way === null || way === 'relay') { ways.set(machineId, undefined); continue }
       const roster = way.tab ? rosters?.current(way.tab)?.roster : undefined
       if (!roster || !carries(roster, message, machineId, account!.accountId)) {
-        throw new MessageError('NOT_IN_TAB', `${recipients.find((r) => r.machineId === machineId)!.name} is no longer in a tab you reach. Nothing was sent.`)
+        throw new MessageError('not_in_tab_not_sent', { name: shownPart(recipients.find((r) => r.machineId === machineId)!.name) })
       }
       // A file's message goes in its `file_begin` too, the larger of its two frames.
       if (!fitsRequest({ action: file ? 'file_begin' : 'deliver', message: wireMessage(message, roster) })) {
-        throw new MessageError('TOO_LARGE', `${TOO_LARGE_TEXT} Nothing was sent.`)
+        throw new MessageError('too_large_not_sent')
       }
       ways.set(machineId, roster.sharedTabId)
     }
@@ -1537,7 +1542,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     for (const sharedTabId of tabs) {
       if (tabSent.room(sharedTabId, LIMITS.perTab, LIMITS.window, now())) continue
       core.clients.windows({ type: 'messages_changed', payload: { limited: { machineId: self(), agentId: session.agentId, sharedTabId } } })
-      throw new MessageError('RATE_LIMITED', `This computer sent ${LIMITS.perTab} messages into that shared tab in 10 minutes. Wait, or work on without those teammates for now.`)
+      throw new MessageError('tab_rate_limited', { count: LIMITS.perTab })
     }
     const budget = `${session.agentId} ${tab.id}`
     if (file) checkFileBudget(budget, file.size)
@@ -1593,8 +1598,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   function checkFileBudget(key: string, size: number): void {
     const at = fileBudget.freeAt(key, fileCost(size), LIMITS.fileBudget, LIMITS.window, now())
     if (at === null) return
-    throw new MessageError('FILE_BUDGET', `This harness sent ${LIMITS.fileBudget / MiB} MB of files into this tab in 10 minutes. `
-      + `This file fits again at ${new Date(at).toTimeString().slice(0, 5)} (in ${Math.ceil((at - now()) / 60_000)} min).`)
+    throw new MessageError('file_budget', { count: LIMITS.fileBudget / MiB, wait: Math.ceil((at - now()) / 60_000) })
   }
 
   /**
@@ -1604,9 +1608,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   async function fileBegin(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const { session, tab } = await address(payload)
-    if (typeof payload.size === 'number' && payload.size > LIMITS.fileBytes) throw new MessageError('FILE_TOO_LARGE', `A file sent holds at most ${LIMITS.fileBytes / MiB} MB.`)
+    if (typeof payload.size === 'number' && payload.size > LIMITS.fileBytes) throw new MessageError('file_too_large', { count: LIMITS.fileBytes / MiB })
     const header = parseFileHeader({ name: payload.name, size: payload.size, sha256: payload.sha256 })
-    if (!header) throw new MessageError('INVALID_FILE', 'That is not a file\'s name, size and SHA-256. Nothing was sent.')
+    if (!header) throw new MessageError('invalid_file_not_sent')
     checkFileBudget(`${session.agentId} ${tab.id}`, header.size)
     return { transfer: spool.open(session.agentId, header, now()) }
   }
@@ -1678,12 +1682,15 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   /** An Agent Messages request to another account's machine through a shared tab (sharedTabs.ts `request`): its answer;
-   *  its refusal as a RefusedError, its words cleaned (they are another account's); a MessageError when it could not be
-   *  asked. */
+   *  its refusal as a RefusedError, told by its code alone in this computer's words, as its own are another account's
+   *  (#5378); a MessageError when it could not be asked. */
   async function askTab(sharedTabId: string, machineId: string, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>> {
-    if (!shared) throw new MessageError('PEER_AWAY', 'Shared tabs are not running on this computer right now.')
+    if (!shared) throw new MessageError('shared_tabs_not_running')
     const answer = await shared.request(sharedTabId, machineId, payload, timeoutMs)
-    if (answer.error !== undefined) throw new RefusedError(statusCode(answer.error) ?? 'REFUSED', cleanText(answer.detail, 300) || 'refused')
+    if (answer.error !== undefined) {
+      const code = statusCode(answer.error) ?? 'REFUSED'
+      throw new RefusedError(kindOfCode(code), { code })
+    }
     return answer
   }
 
@@ -1702,7 +1709,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   async function sharedWho(sharedTabId: string): Promise<Record<string, unknown>> {
     const roster = rosters?.current(sharedTabId)?.roster
-    if (!roster) throw new MessageError('NOT_SHARED', 'This computer holds no shared tab with that id.')
+    if (!roster) throw new MessageError('no_shared_tab_with_id')
     const me = await signedInAs()
     const byMachine = new Map<string, string[]>()
     for (const h of roster.harnesses) byMachine.set(h.machineId, [...(byMachine.get(h.machineId) ?? []), h.agentId])
@@ -1725,15 +1732,22 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     return (accountId && accountsIn(all).get(accountId)?.name) || 'Its owner'
   }
 
-  /** Why a hand-over through a shared tab waits, as the person reads it. */
+  /** Why a hand-over through a shared tab waits, as the person reads it: one sentence or more, ending in one full stop. */
   function tabReason(error: unknown, sharedTabId: string, machineId: string): string {
-    if (error instanceof RefusedError) return `${accountName(machineId)}'s computer did not take it: ${error.message}. It is handed over again later`
+    // Another account's refusal is said by its code (#5378). A code in HANDED_LATER is said in this computer's line that
+    // says it goes again by itself. Any other code is said in the general line: its own may say "Nothing was sent." or
+    // "Try again in a moment.", which this hand-over, going again by itself, contradicts.
+    if (error instanceof RefusedError) {
+      const later = Object.hasOwn(HANDED_LATER, error.code) ? HANDED_LATER[error.code as keyof typeof HANDED_LATER] : undefined
+      const line = later ? lineOf(MESSAGE_LINES, later) : `${lineOf(MESSAGE_LINES, 'REFUSED')} It is handed over again later.`
+      return `${accountName(machineId)}'s computer did not take it: ${line}`
+    }
     if (error instanceof MessageError && error.code === 'RELAY_TAKEN') {
       const roster = rosters?.current(sharedTabId)?.roster
       const owner = (roster && accountsIn([roster]).get(roster.owner.accountId)?.name) || 'The shared'
-      return `${owner}'s tab is connected elsewhere on this computer: it is handed over once this computer has the tab again`
+      return `${owner}'s tab is connected elsewhere on this computer: it is handed over once this computer has the tab again.`
     }
-    return `${accountName(machineId)}'s computer is away: handed over once it is back`
+    return `${accountName(machineId)}'s computer is away: handed over once it is back.`
   }
 
   function setStatuses(entry: Entry, machineId: string, status: Pick<DeliveryStatus, 'state' | 'reason' | 'code'>): void {
@@ -1855,7 +1869,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         // No try changes these, so they fail at once in this computer's words: a frame no relay carries, as `harness
         // send` refuses one now; and a machine's word that the relay names another computer than this one (the plan's
         // call 9), as a pairing record with no machine id does, which was tried again as "away" for good.
-        const final = error instanceof MessageError && error.code === 'TOO_LARGE' ? TOO_LARGE_TEXT
+        const final = error instanceof MessageError && error.code === 'TOO_LARGE' ? lineOf(MESSAGE_LINES, 'TOO_LARGE')
           : error instanceof RefusedError && error.code === 'NOT_YOURS' ? NOT_FROM_ASKER : null
         if (final) {
           endHandOver(outgoing)
@@ -1902,7 +1916,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
      *  opens its own. */
     let line = null as Promise<MessagesLine> | null
     const ask = (payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
-      if (signal.aborted) return Promise.reject(new MessageError('CANCELLED', 'Cancelled.'))
+      if (signal.aborted) return Promise.reject(new MessageError('CANCELLED'))
       if (tab) return askTab(tab, machineId, payload, FILE_REQUEST_MS)
       line ??= openLine({ ...at(machineId), signal }, FILE_REQUEST_MS)
       return line.then((open) => open.request(payload, FILE_REQUEST_MS))
@@ -1945,7 +1959,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           if (got && 'whole' in got) whole = true
           else if (got && got.have > top) { top = got.have; failures = 0; held.clear() }
           // The chunk the machine needed next, answered but not taken: as good as lost.
-          else if (!got || index === top + 1) { if (++failures >= PUSH_FAILURES) failed ??= new MessageError('INVALID_RESPONSE', 'That machine does not take the file.') }
+          else if (!got || index === top + 1) { if (++failures >= PUSH_FAILURES) failed ??= new MessageError('file_not_taken') }
           else held.add(index)
         } catch (error) {
           if (whole) return
@@ -1965,7 +1979,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           if (!flying.has(index) && !held.has(index)) flying.set(index, one(index).finally(() => flying.delete(index)))
         }
         // Nothing left to send and the file not whole: the machine's answers cannot be gone on from.
-        if (!flying.size) { failed = new MessageError('INVALID_RESPONSE', 'That machine does not take the file.'); break }
+        if (!flying.size) { failed = new MessageError('file_not_taken'); break }
         await Promise.race(flying.values())
       }
       await Promise.all(flying.values())
@@ -1974,7 +1988,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (failed) throw failed
       if (damaged) {
         // A file damaged on its way is sent again from its first chunk once (call 4); damaged again, it fails.
-        if (outgoing.resent) throw new MessageError('FILE_CORRUPT', 'The file arrived damaged twice.')
+        if (outgoing.resent) throw new MessageError('file_damaged_twice')
         outgoing.resent = true
         saveQuietly()
       }
@@ -1984,11 +1998,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     try {
       for (let begins = 1; ; begins++) {
         const begun = progressOf(await paced(() => ({ action: 'file_begin', message })), total)
-        if (!begun) throw new MessageError('INVALID_RESPONSE', 'That machine answered something that is not a file\'s progress.')
+        if (!begun) throw new MessageError('not_file_progress')
         holds = 'whole' in begun ? total : begun.have
         began ??= holds
         if ('have' in begun && await chunks(begun.have) === 'again') {
-          if (begins === PUSH_BEGINS) throw new MessageError('FILE_NOT_BEGUN', 'That machine did not keep the file.')
+          if (begins === PUSH_BEGINS) throw new MessageError('file_not_kept')
           continue
         }
         // Not paced: a message never waits behind a file's chunks. Its file not whole there after all (that daemon
@@ -2011,10 +2025,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       const code = error instanceof RefusedError && error.code === 'UNKNOWN_ACTION' ? 'FILE_UNSUPPORTED'
         : error instanceof MessageError && FILE_FINAL.has(error.code) && (error.code !== 'NOT_IN_TAB' || error instanceof RefusedError) ? error.code : null
       if (code) {
-        // This computer's words for each code it knows (call 10); a limit that machine has and this one does not, in its own.
+        // This computer's words for each code it knows (call 10); any other final code in the table's line for that code,
+        // never that machine's words (#5378).
         // Another account's machine by its owner, as `tabReason` names it: its name here would be the start of its id.
         const reason = code === 'FILE_UNSUPPORTED' ? (tab ? `${accountName(machineId)}'s computer's Harness cannot take files` : unsupportedReason(machineName(machineId)))
-          : code === 'NOT_YOURS' ? NOT_FROM_ASKER : FILE_REASONS[code as keyof typeof FILE_REASONS] ?? cleanText((error as Error).message, 300)
+          : code === 'NOT_YOURS' ? NOT_FROM_ASKER : FILE_REASONS[code as keyof typeof FILE_REASONS] ?? lineOf(MESSAGE_LINES, kindOfCode(code))
         setStatuses(entry, machineId, { state: 'failed', code, reason })
         endHandOver(outgoing)
         console.log(fileLog({ kind: 'handed over', bytes: file.size, way: by, ...measure, ms: now() - started, code }))
@@ -2232,7 +2247,6 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     self,
     sender: (pane) => (PANE.test(pane) ? sessionForPaneId(live(), pane) ?? null : null),
     on: () => directory.on(),
-    offText: MESSAGES_OFF_TEXT,
     refresh: keysRead,
     // Every harness the sender reaches, as `harness send` names them, and the sender's own name, from one map of names
     // for the command (the plan's Global Constraints).
@@ -2282,17 +2296,21 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       const checked = checkKeys(payload.keys)
       if (!('keys' in checked) && checked.code === 'BAD_KEY') {
         console.log(keysLogLine('pressed', [], 'BAD_KEY'))
-        throw new MessageError('BAD_KEY', keysRefusal('BAD_KEY', {}))
+        throw keysError('BAD_KEY', {})
       }
-      throw new MessageError('INVALID_REQUEST', 'That is not a key command.')
+      throw new MessageError('not_a_key_command')
     }
     // This machine's own harnesses press with `keys`, named by their pane: never as another machine's.
-    if (request.from.machineId === self()) throw new MessageError('NOT_FROM_THERE', 'A key command from this machine is pressed here, not handed over.')
+    if (request.from.machineId === self()) throw new MessageError('keys_from_here')
     const result = await pressKeys(request, asker.machine?.machineId ?? '')
     if (!('error' in result)) return { state: 'sent' }
     // Counted here, as `fromAsker` counts it for every other request: the asking computer learns only that it failed.
     if (result.error === 'NOT_YOURS') core.count?.('agent_messages_refused_not_yours')
-    throw new MessageError(result.error, keysRefusal(result.error, { name: request.to.name, computer: machineName(self()) }))
+    // Named as this computer names its harness, and only one it has: the name in the request is the asking computer's
+    // word. One with no record here is keysFill's fixed word (#5378).
+    const to = { machineId: self(), agentId: request.to.agentId }
+    const name = localAgent(to.agentId) ? namesOf([to]).get(key(to)) : undefined
+    throw keysError(result.error, { ...(name ? { name } : {}), computer: machineName(self()) })
   }
 
   // ── another machine's requests ───────────────────────────────────────────────────────────────────
@@ -2302,12 +2320,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    *  pass its message for that computer's harness, whatever tab each is in. */
   function handedOver(value: unknown, asker: Asker): Message {
     const parsed = parseMessage(value)
-    if (!parsed) throw new MessageError('INVALID_MESSAGE', 'That is not a message.')
+    if (!parsed) throw new MessageError('INVALID_MESSAGE')
     // This machine's own harnesses send through `send`, which names them by their pane: never as another's.
-    if (parsed.from.machineId === self()) throw new MessageError('NOT_FROM_THERE', 'A message from this machine is sent here, not handed over.')
+    if (parsed.from.machineId === self()) throw new MessageError('message_from_here')
     // Another account's harness speaks only through its shared tab, where the roster says whose it is: over this
     // account's relay it would pass for one of this account's, its header naming whatever account it wrote.
-    if (tabsWith(parsed.from.machineId).length) throw new MessageError('NOT_FROM_THERE', 'A message from another account\'s harness comes through its shared tab.')
+    if (tabsWith(parsed.from.machineId).length) throw new MessageError('message_from_other_account')
     fromAsker(parsed.from.machineId, asker)
     const { accountId: _id, account: _name, ...from } = parsed.from
     return { ...parsed, from }
@@ -2320,7 +2338,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   async function deliver(payload: Record<string, unknown>, asker: Asker): Promise<Record<string, unknown>> {
     const handed = handedOver(payload.message, asker)
     // Off here, it fails below whatever the tabs say: they are not read for it.
-    if (directory.on() && !await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
+    if (directory.on() && !await directory.refresh()) throw new MessageError('directory_unavailable_later')
     const sender = { machineId: handed.from.machineId, agentId: handed.from.agentId }
     await learnNames([sender], true)
     const tabId = handedTab(handed)
@@ -2330,7 +2348,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // none but a tab it shares with a recipient: it is handed over again later, as it may be the account's.
     if (tabId === null && !store.entry(handed.id)) {
       const unsure = !accountKnown() || (!heard(sender) && inAccount(directory.account(), sender))
-      if (directory.on() && unsure) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
+      if (directory.on() && unsure) throw new MessageError('directory_unavailable_later')
       return unreached(handed)
     }
     // Its engine is the sending computer's word: an engine's id alone (`cleanEngine`).
@@ -2383,7 +2401,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (!message.file || store.entry(message.id)) return
     const begun = arriving.get(message.id)
     if (!begun || !sameFile(begun.file, message.file) || !received.whole(message.id, message.from)) {
-      throw new MessageError('FILE_INCOMPLETE', 'That message\'s file is not whole here yet. It is handed over again once it is.')
+      throw new MessageError('FILE_INCOMPLETE')
     }
   }
 
@@ -2395,8 +2413,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   function writeRefusal(error: unknown): unknown {
     if (error instanceof MessageError) return error
     const code = (error as NodeJS.ErrnoException | null)?.code
-    return code === 'ENOSPC' || code === 'EDQUOT' ? new MessageError('DISK_FULL', 'This computer\'s disk is full.')
-      : new MessageError('RECEIVED_UNWRITABLE', 'This computer could not write the file.')
+    return code === 'ENOSPC' || code === 'EDQUOT' ? new MessageError('DISK_FULL')
+      : new MessageError('RECEIVED_UNWRITABLE')
   }
 
   /** A file's `received` line as it ends here, whole or refused (`error`): its bytes, seconds and code alone, since an
@@ -2409,8 +2427,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** The header of a file another machine begins (`file_begin`), refused before anything else of it is read. */
   function checkFileHeader(payload: Record<string, unknown>): void {
     const header = (payload.message as { file?: { size?: unknown } } | null | undefined)?.file
-    if (typeof header?.size === 'number' && header.size > LIMITS.fileBytes) throw new MessageError('FILE_TOO_LARGE', `A file sent holds at most ${LIMITS.fileBytes / MiB} MB.`)
-    if (!parseFileHeader(header)) throw new MessageError('INVALID_FILE', 'That is not a file\'s name, size and SHA-256.')
+    if (typeof header?.size === 'number' && header.size > LIMITS.fileBytes) throw new MessageError('file_too_large', { count: LIMITS.fileBytes / MiB })
+    if (!parseFileHeader(header)) throw new MessageError('INVALID_FILE')
   }
 
   /** A file another of the owner's machines sends with its message, over the paired relay: its sender checked to be a
@@ -2418,7 +2436,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   function receiveFile(payload: Record<string, unknown>, asker: Asker): FileProgress {
     checkFileHeader(payload)
     const message = handedOver(payload.message, asker)
-    if (!message.to.some((r) => r.machineId === self())) throw new MessageError('REFUSED', 'That message is for no harness here.')
+    if (!message.to.some((r) => r.machineId === self())) throw new MessageError('for_no_harness_here')
     return beginFile(message)
   }
 
@@ -2431,9 +2449,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   function receiveTabFile(ctx: TabContext, roster: Roster, accountId: string, payload: Record<string, unknown>): FileProgress {
     checkFileHeader(payload)
     const parsed = parseMessage(payload.message)
-    if (!parsed) throw new MessageError('INVALID_MESSAGE', 'That is not a message.')
+    if (!parsed) throw new MessageError('INVALID_MESSAGE')
     const checked = checkHandedOver(roster, ctx, parsed, { accountId, machineId: self(), machineName, consented: (agentId) => consented(ctx.sharedTabId, agentId) })
-    if ('refused' in checked) throw new MessageError(checked.code ?? 'REFUSED', checked.refused)
+    if ('refused' in checked) throw new MessageError(checked.refused)
     const { from } = checked.message
     return beginFile(checked.message, `${ctx.sharedTabId} ${from.machineId}/${from.agentId}`)
   }
@@ -2451,20 +2469,20 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const file = message.file!
     const way = budget === undefined ? 'relay' : 'tab'
     const from: FileFrom = { machineId: message.from.machineId, agentId: message.from.agentId }
-    if (keptForAnother(message.id, from)) throw new MessageError('REFUSED', ID_TAKEN)
+    if (keptForAnother(message.id, from)) throw new MessageError('id_taken')
     if (store.entry(message.id)) return { whole: true }
     const begun = arriving.get(message.id)
-    if (begun && key(begun.from) !== key(from)) throw new MessageError('REFUSED', 'That message\'s file comes from another harness.')
-    if (begun && !sameFile(begun.file, file)) throw new MessageError('REFUSED', 'That message\'s file was begun as another file.')
+    if (begun && key(begun.from) !== key(from)) throw new MessageError('file_from_other_harness')
+    if (begun && !sameFile(begun.file, file)) throw new MessageError('file_begun_as_other')
     const whole = received.whole(message.id, from)
     let answer: FileProgress
     try {
       if (!begun && [...arriving.values()].filter((a) => key(a.from) === key(from)).length >= LIMITS.perSender) {
-        throw new MessageError('RATE_LIMITED', `This computer has ${LIMITS.perSender} files from that harness arriving at once.`)
+        throw new MessageError('files_arriving_from_harness', { count: LIMITS.perSender })
       }
-      if (!begun && arriving.size >= LIMITS.waiting) throw new MessageError('RATE_LIMITED', `This computer has ${LIMITS.waiting} files arriving at once.`)
+      if (!begun && arriving.size >= LIMITS.waiting) throw new MessageError('files_arriving', { count: LIMITS.waiting })
       if (budget !== undefined && !begun && !tabFiles.take(budget, fileCost(file.size), LIMITS.fileBudget, LIMITS.window, now())) {
-        throw new MessageError('FILE_BUDGET', `This computer took ${LIMITS.fileBudget / MiB} MB of files from that harness in 10 minutes.`)
+        throw new MessageError('file_budget_received', { count: LIMITS.fileBudget / MiB })
       }
       answer = received.begin(message.id, from, file, fileMessage, now())
     } catch (error) {
@@ -2485,9 +2503,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   function receiveChunk(payload: Record<string, unknown>, sender: { asker: Asker } | { stamped: string }): FileProgress {
     const id = typeof payload.messageId === 'string' ? payload.messageId : ''
     const begun = arriving.get(id)
-    if (!begun) throw new MessageError('FILE_NOT_BEGUN', 'That file was not begun here.')
+    if (!begun) throw new MessageError('FILE_NOT_BEGUN')
     if ('asker' in sender) fromAsker(begun.from.machineId, sender.asker)
-    else if (sender.stamped !== begun.from.machineId) throw new MessageError('REFUSED', 'That message\'s file comes from another machine.')
+    else if (sender.stamped !== begun.from.machineId) throw new MessageError('file_from_other_machine')
     const whole = received.whole(id, begun.from)
     const data = Buffer.from(typeof payload.data === 'string' ? payload.data : '', 'base64')
     let answer: FileProgress
@@ -2522,9 +2540,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   function acceptHandedOver(handed: Message, account?: string): Record<string, unknown> {
     // An id kept here for another sender's message, or a key command's, is not this one's: answering would tell what
     // became of that one. Asked after the last wait, so that no entry kept meanwhile is answered either.
-    if (keptForAnother(handed.id, handed.from)) throw new MessageError('REFUSED', ID_TAKEN)
+    if (keptForAnother(handed.id, handed.from)) throw new MessageError('id_taken')
     if (store.state.local.filter((d) => d.state === 'queued').length >= LIMITS.waiting) {
-      throw new MessageError('MAILBOX_FULL', 'Too many messages are waiting on that machine. It is handed over again later.')
+      throw new MessageError('mailbox_full_later')
     }
     // Its recipients as this computer names them, as it names its sender: never as the sending computer wrote them.
     const names = namesOf(handed.to.map(({ machineId, agentId }) => ({ machineId, agentId })))
@@ -2562,7 +2580,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   async function answerTab(ctx: TabContext, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const roster = rosters?.current(ctx.sharedTabId)?.roster
-    if (!roster) throw new MessageError('NOT_SHARED', 'This computer holds no such shared tab.')
+    if (!roster) throw new MessageError('NOT_SHARED')
     const me = await signedInAs()
     switch (payload.action) {
       // Saying this machine pushes what becomes of it, as `statusOf` does.
@@ -2599,7 +2617,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   async function answerFile(sharedTabId: string, answer: () => FileProgress): Promise<Record<string, unknown>> {
     if (tabFrames.load(sharedTabId).waiting >= ANSWERS_WAITING) {
-      throw new MessageError('RATE_LIMITED', 'Too many file frames from that tab wait to be answered here. Send them again later.')
+      throw new MessageError('tab_frames_waiting')
     }
     const answered = ((): { ok: FileProgress } | { error: unknown } => { try { return { ok: answer() } } catch (error) { return { error } } })()
     const end = await tabFrames.turn(sharedTabId, stopping.signal)
@@ -2617,13 +2635,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   async function deliverFromTab(ctx: TabContext, roster: Roster, accountId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const parsed = parseMessage(payload.message)
-    if (!parsed) throw new MessageError('INVALID_MESSAGE', 'That is not a message.')
+    if (!parsed) throw new MessageError('INVALID_MESSAGE')
     const checked = checkHandedOver(roster, ctx, parsed, { accountId, machineId: self(), machineName, consented: (agentId) => consented(ctx.sharedTabId, agentId) })
     // A recipient this machine never put in the tab, or took out of it, is failed for good: the sender's roster may list
     // it for as long as the owner does, and tried again it would be refused every time.
     if ('refused' in checked) {
-      if (checked.code) return failAll(parsed, checked.code, checked.refused)
-      throw new MessageError('REFUSED', checked.refused)
+      if (checked.code) return failAll(parsed, checked.code, lineOf(MESSAGE_LINES, checked.refused))
+      throw new MessageError(checked.refused)
     }
     // The name its header and log give the sender is the one `harness send` lists here (`namesOf`, `<account>/<name>-<id4>`),
     // made from the roster's entry and the agent id alone, never a name the sender wrote (the leader's decision 4: one
@@ -2632,10 +2650,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     let message: Message = { ...checked.message, from: { ...from, name: namesOf([from]).get(key(from))! } }
     if (roster.owner.accountId === accountId) {
       const desk = shared?.deskTab(ctx.sharedTabId)
-      if (!desk) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness has not read which tab this is shared from yet. It is handed over again later.')
+      if (!desk) throw new MessageError('desk_tab_unknown')
       message = { ...message, tabId: desk }
     }
-    if (directory.on() && !await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
+    if (directory.on() && !await directory.refresh()) throw new MessageError('directory_unavailable_later')
     // Before the limits: a hand-over refused until its file is here is tried again, and is not another message.
     fileHere(message)
     // Counted once per message, after the last wait: a hand-over repeated after a lost reply is not another message.
@@ -2750,7 +2768,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    *  2026-12-11); refused, it counts this machine as not heard from (`unheard`, `heard`). */
   async function whoAre(payload: Record<string, unknown>, listed: (agentId: string) => boolean = () => true, ownMachine = true): Promise<Record<string, unknown>> {
     if (ownMachine && !((directory.current() ?? await directory.refresh()) && accountKnown())) {
-      throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. Try again in a moment.')
+      throw new MessageError('DIRECTORY_UNAVAILABLE')
     }
     const ids = Array.isArray(payload.agentIds) ? payload.agentIds.filter((id): id is string => typeof id === 'string').slice(0, WHO_IDS) : []
     const sessions = ids.filter(listed).flatMap((agentId) => { const session = localAgent(agentId); return session ? [session] : [] })
@@ -2782,7 +2800,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * (tabActivity.ts), for a tab shared with them. Nothing here needs shared tabs to be running.
    */
   async function tabActivity(tabId: string): Promise<Record<string, unknown>> {
-    if (!messagingOn()) throw new MessageError('MESSAGES_OFF', MESSAGES_OFF_TEXT)
+    if (!messagingOn()) throw new MessageError('MESSAGES_OFF')
     // The account, which tells another account's harness from its own (`foreign`).
     await signedInAs()
     const onDesk = (): DirectoryTab | undefined => directory.current()?.tabs.find((t) => t.id === tabId)
@@ -2790,7 +2808,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // makes up cannot drive reads of the backend.
     if (!onDesk() && now() - missedTabAt >= MISSED_TAB_READ_MS) { missedTabAt = now(); await directory.refresh() }
     const tab = onDesk()
-    if (!tab) throw new MessageError('NOT_A_TAB', 'That tab is not on your desk.')
+    if (!tab) throw new MessageError('NOT_A_TAB')
     const byMachine = new Map<string, string[]>()
     for (const m of tab.panes.filter((p) => !foreign(p))) byMachine.set(m.machineId, [...(byMachine.get(m.machineId) ?? []), m.agentId])
     const known = new Map<string, ActivityNow & { away?: true }>()
@@ -2902,17 +2920,17 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       // Known at last: the tabs are merged again by it, which rosters are its own and which tabs another account's.
       if (account) directory.rebuild()
     }
-    if (!account) throw new MessageError('ACCOUNT_UNAVAILABLE', 'Harness could not read which account this computer is signed in to. Try again in a moment.')
+    if (!account) throw new MessageError('ACCOUNT_UNAVAILABLE')
     return { machineId: self(), accountId: account.accountId, email: account.email }
   }
 
   /** An `agent_messages` request to another machine of this account, over the paired relay (an authenticated
-   *  channel): its answer; its refusal as `{ error: { code, message } }`, for the person to be told what that machine
-   *  said; null when it cannot be asked. A forwarded add that machine refused was told as a machine away (review of
-   *  A1, 2026-10-15). */
+   *  channel): its answer; its refusal as `{ error: { code } }`, which this computer words by its code alone (#5378);
+   *  null when it cannot be asked. A forwarded add that machine refused was told as a machine away (review of A1,
+   *  2026-10-15). */
   async function askMachine(machineId: string, payload: Record<string, unknown>): Promise<Record<string, unknown> | null> {
     try { return await rpc(at(machineId), payload, 8_000) } catch (error) {
-      return error instanceof RefusedError ? { error: { code: error.code, message: error.message } } : null
+      return error instanceof RefusedError ? { error: { code: error.code } } : null
     }
   }
 
@@ -3037,8 +3055,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /** Shared tabs, for a request: only while awake, and with their file read. */
   function awakeShares(): { shared: SharedTabs; rosters: RosterStore } {
-    if (!messagingOn() || mode !== 'awake') throw new MessageError('MESSAGES_OFF', MESSAGES_OFF_TEXT)
-    if (!shared || !rosters) throw new MessageError('SHARES_UNAVAILABLE', 'The shared tabs file on this computer could not be read.')
+    if (!messagingOn() || mode !== 'awake') throw new MessageError('MESSAGES_OFF')
+    if (!shared || !rosters) throw new MessageError('shares_file_unreadable')
     return { shared, rosters }
   }
 
@@ -3059,7 +3077,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       case 'share_notice_dismiss': {
         const id = String(payload.id ?? '')
         if (shared.dismissNotice(id) || rosters.dismiss(id)) return { ok: true }
-        throw new MessageError('NOT_FOUND', 'That notice is already gone.')
+        throw new MessageError('notice_gone')
       }
       case 'share_leave': return shared.leave(String(payload.sharedTabId)).then(() => ({ ok: true }))
       case 'share_stop': return shared.stop(String(payload.sharedTabId)).then(() => ({ ok: true }))
@@ -3166,12 +3184,12 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   return {
     requests: {
       agent_messages: (payload, asker) => Promise.resolve().then(async () => {
-        if (!asker.owner) throw new MessageError('OWNER_REQUIRED', 'Agent Messages answer only the owner.')
+        if (!asker.owner) throw new MessageError('OWNER_REQUIRED')
         // A pane is only this machine's to name, and `show`'s name only this machine's CLI to resolve; a hand-over, its
         // status and its names are another machine's daemon's to ask, over the relay, never a process here's.
         const fromHere = ['send', 'keys', 'wake', 'resolve'].includes(String(payload.action))
         if (['send', 'keys', 'wake', 'resolve', 'deliver', 'press_keys', 'status', 'status_changed', 'who', 'started', 'handed', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
-          throw new MessageError(fromHere ? 'LOCAL_ONLY' : 'REMOTE_ONLY', fromHere ? 'That is asked on this machine only.' : 'Only another of your machines hands messages over.')
+          throw new MessageError(fromHere ? 'LOCAL_ONLY' : 'REMOTE_ONLY')
         }
         // The person's own windows, here or over the relay, manage shared tabs; another of the owner's machines asks
         // only `share_add` and `share_remove`, for a harness of this one, marked `forwarded` (sharedTabs.ts `addHarness`,
@@ -3216,9 +3234,13 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           default: return unknownAction()
         }
       }).catch((error: unknown) => {
+        // This computer's own clients (`harness send`, `tell`, `reply`) rebuild the line from its kind and parts (rpc.ts
+        // `refusalOf`); another computer hears the code alone, so neither leaves it (#5378).
+        // A failure not foreseen has a line of its own, with its kind for this computer's clients: with none, rpc.ts would
+        // word it as no line of the table (#5378).
         const answer = error instanceof MessageError
-          ? { error: error.code, detail: error.message }
-          : { error: 'MESSAGES_UNAVAILABLE', detail: 'Agent Messages are unavailable right now. Nothing was sent.' }
+          ? { error: error.code, detail: error.message, ...(asker.local ? { kind: error.kind, fill: error.fill } : {}) }
+          : { error: 'MESSAGES_UNAVAILABLE', detail: lineOf(MESSAGE_LINES, 'MESSAGES_UNAVAILABLE'), ...(asker.local ? { kind: 'MESSAGES_UNAVAILABLE' } : {}) }
         // A file a pane here was refused to send: its measure, by its code alone (files.ts `fileLog`).
         const fileRefused = asker.local && (payload.action === 'file_begin' || payload.action === 'file_chunk' || (payload.action === 'send' && payload.transfer !== undefined))
         if (fileRefused) console.log(fileLog({ kind: 'refused', code: answer.error }))

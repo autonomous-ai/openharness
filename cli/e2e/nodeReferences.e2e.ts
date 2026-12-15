@@ -9,31 +9,15 @@
  * launcher as it is: nothing moves its Node, since it gets no updates (core/updateHandoff.ts).
  */
 import { execFileSync } from 'node:child_process'
-import { chmodSync, constants, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { LAUNCHER_UNSET_LINE } from '../src/lib/launchers.js'
-import { refuseRosettaNode } from '../src/testing/placeNode.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
+import { copyNode, nodeCopyRuns } from './harness/nodeCopy.js'
 
-/**
- * Whether a copy of this Node runs by itself. The official builds are one file, as the managed Node is; a Node built
- * against a shared libnode (Homebrew's, some distributions') is not, and its copy dies at start for want of it.
- */
-const copies = ((): boolean => {
-  if (process.platform === 'win32') return false
-  // Outside the try: under Rosetta this copy takes about 15 s to start against its 20 s, and each of the master's links
-  // of the managed copy as long again (testing/placeNode.ts). A skip or a timeout would not name the Node.
-  refuseRosettaNode()
-  const dir = mkdtempSync(join(tmpdir(), 'harnessd-node-copy-'))
-  try {
-    copyFileSync(process.execPath, join(dir, 'node'), constants.COPYFILE_FICLONE)
-    chmodSync(join(dir, 'node'), 0o755)
-    execFileSync(join(dir, 'node'), ['-e', ''], { stdio: 'ignore', timeout: 20_000 })
-    return true
-  } catch { return false } finally { rmSync(dir, { recursive: true, force: true }) }
-})()
+const copies = nodeCopyRuns()
 
 // Not on Windows, which has no launcher file to repoint (lib/nodeReferences.ts), nor on a Node whose copy cannot run.
 describe.skipIf(!copies)('the launcher follows the Node the daemon runs on', { timeout: 240_000 }, () => {
@@ -59,8 +43,7 @@ describe.skipIf(!copies)('the launcher follows the Node the daemon runs on', { t
     copyFileSync(built, join(cli(), 'cli.js'))
     copyFileSync(join(dirname(built), 'notify.mjs'), join(cli(), 'notify.mjs'))
     writeFileSync(join(cli(), 'package.json'), '{"type":"module"}\n')
-    copyFileSync(process.execPath, node(), constants.COPYFILE_FICLONE)
-    chmodSync(node(), 0o755)
+    copyNode(node())
   }, 180_000)
   afterEach(async () => { await daemon?.close(); daemon = undefined })
   afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })

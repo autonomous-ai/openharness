@@ -5,7 +5,7 @@
 //     unlinked: Not connected; empty: linked with the Orca row and no agents; page1, page2: the Overview's two pages;
 //     page-working, page-done, page-needs, page-failed, page-resting: auth-refactor's, flaky-e2e's, fix-login's,
 //     migrate-db's and docs-pass's pages;
-//     recap, recap-scrolled: flaky-e2e's page with frame 07's recap, and with four more lines after a 2-row drag;
+//     recap, recap-scrolled: flaky-e2e's page with frame 07's recap, and with six more lines after a 2-row drag;
 //     talk-listening, talk-sending: Talk from auth-refactor's page, 7 s in, before and after the send tap;
 //     overview-1, overview-3, overview-7: the Overview of 1, 3 and 7 agents under Harness, nothing waiting;
 //     overview-ghostty: page 1 under Ghostty;
@@ -313,7 +313,9 @@ int main(int argc, char **argv)
                            "runs in a row pass on macOS and Linux. The fix is one line in checkout.spec.ts.";
         if (!strcmp(name, "recap-scrolled"))
             strcat(recap, "\nThe other two flaky tests shared the same wait, so they pass now too.\nI left a note in "
-                          "the test plan.\nNothing else changed in checkout.\nThe CI run on main is green.");
+                          "the test plan.\nNothing else changed in checkout.\nThe CI run on main is green.\nThe "
+                          "retry wrapper that hid it is gone, so a flake shows at once.\nNext: the same wait in the "
+                          "signup suite.");
         max_feed_summary(&f, "flaky-e2e", "", recap, "", false, POD_TIER_SILENT, NOW - 120000);
     }
     if (!strcmp(name, "page2") && !max_feed_turn_page(&f, +1)) {

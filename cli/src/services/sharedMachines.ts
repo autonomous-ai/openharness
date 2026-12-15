@@ -201,7 +201,7 @@ export function answerFailure(f: PortFailure, log: (line: string) => void): Reco
   const { status, code } = f.failed
   log(`refused: ${status} ${codeOrLength(code)}`)
   const error = codeOf(code, status === 502 ? 'UNAVAILABLE' : 'REFUSED')
-  return { error, message: lineOf(SHARED_MACHINE_LINES, Object.hasOwn(KIND_OF_CODE, error) ? KIND_OF_CODE[error] : 'refused', status) }
+  return { error, message: lineOf(SHARED_MACHINE_LINES, Object.hasOwn(KIND_OF_CODE, error) ? KIND_OF_CODE[error] : 'refused', { status }) }
 }
 
 /** The real guests: OS accounts through the setup task on Windows, the helper elsewhere, the owner's sign-ins

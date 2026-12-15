@@ -220,17 +220,6 @@ publish() {
   DMG_SHA="$(sha256_of "$DMG")"
   DMG_SIZE="$(wc -c < "$DMG" | tr -d ' ')"
 
-  echo ">> uploading release $VER"
-  # Immutable per-version path — see the CDN_ASSET_BASE_URL note near the top of this script. Long
-  # max-age here is what actually lets the CDN cache these instead of hitting GCS on every install/update.
-  # A path that already holds other bytes fails here and is never overwritten: the CDN keeps the first bytes
-  # it served for a path (1.1.56, 2026-09-18: one path, two zips, self-update broken), so the fix is a new
-  # version. A rerun that finds this build's own bytes there skips them.
-  # --sha256: the file must still be the bytes the manifest below names.
-  python3 -I "$PUT_ONCE" "$ZIP" "gs://${GCS_BUCKET}/${GCS_PATH}" --sha256 "$SHA"
-  python3 -I "$PUT_ONCE" "$DMG" "gs://${GCS_BUCKET}/${DMG_GCS_PATH}" --sha256 "$DMG_SHA"
-
-  echo ">> merging manifest: gs://${GCS_BUCKET}/${METADATA_PATH}  (${OTA_KEY}, ${DMG_KEY})"
   ENTRIES="$(mktemp)"   # removed by cleanup() on EXIT
   # BOTH entries are written in ONE read-modify-write. Merging them in two passes would mean the second read racing the
   # first upload, and whichever landed last would drop the other key. Values go by argv.
@@ -245,6 +234,21 @@ entries = {rest[i]: {"version": rest[i + 1], "url": rest[i + 2], "sha256": rest[
 with open(dst, "w") as f:
     json.dump(entries, f)
 PY
+  # The one read of the manifest before any upload (gcs_manifest.py --check, #5434): one that cannot be read or merged
+  # stops here, before the ZIP and the DMG go up.
+  python3 -I "$MANIFEST_PY" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$ENTRIES"
+
+  echo ">> uploading release $VER"
+  # Immutable per-version path — see the CDN_ASSET_BASE_URL note near the top of this script. Long
+  # max-age here is what actually lets the CDN cache these instead of hitting GCS on every install/update.
+  # A path that already holds other bytes fails here and is never overwritten: the CDN keeps the first bytes
+  # it served for a path (1.1.56, 2026-09-18: one path, two zips, self-update broken), so the fix is a new
+  # version. A rerun that finds this build's own bytes there skips them.
+  # --sha256: the file must still be the bytes the manifest below names.
+  python3 -I "$PUT_ONCE" "$ZIP" "gs://${GCS_BUCKET}/${GCS_PATH}" --sha256 "$SHA"
+  python3 -I "$PUT_ONCE" "$DMG" "gs://${GCS_BUCKET}/${DMG_GCS_PATH}" --sha256 "$DMG_SHA"
+
+  echo ">> merging manifest: gs://${GCS_BUCKET}/${METADATA_PATH}  (${OTA_KEY}, ${DMG_KEY})"
   # Written over the generation it was read at, and read and merged again when another publish got there first: the
   # release workflow's publish-desktop-manifest.py writes this manifest too (#5421). A manifest that is there but does
   # not read as an object stops it, and every other key stays as read.

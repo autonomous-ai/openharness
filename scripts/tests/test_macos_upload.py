@@ -321,6 +321,16 @@ class MacOSUploadTests(unittest.TestCase):
         self.assertEqual(set(json.loads((self.root / "uploads/metadata.json").read_text())),
                          {"desktop-linux", "desktop-macos", "desktop-macos-dmg"})
 
+    # The one read of the manifest before any upload (gcs_manifest.py --check, #5434): one that does not read as a JSON
+    # object stops the upload before the ZIP and the DMG go up.
+    def test_a_manifest_that_does_not_parse_stops_before_any_upload(self):
+        (self.root / "uploads").mkdir()
+        (self.root / "uploads/metadata.json").write_text('{"cli": ')
+        result = self.upload()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("fixture/metadata.json#1 is not a JSON object", result.stderr)
+        self.assertEqual(sorted(path.name for path in (self.root / "uploads").iterdir()), ["metadata.json"])
+
     def test_package_first_then_upload_what_was_packaged_without_packaging_again(self):
         result = self.upload(options=["--no-upload"])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

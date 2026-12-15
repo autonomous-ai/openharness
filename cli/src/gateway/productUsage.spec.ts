@@ -976,17 +976,34 @@ describe('when reports go', () => {
 
 it('counts the daemon\'s Node once a collector day: its major, and why it stays below 24', async () => {
   await usage.stop()
-  let node: NonNullable<ProductUsageDeps['node']> extends () => infer T ? T : never = { version: 'v22.23.2', managed: true, migration: 'rolled-back' }
+  let node: NonNullable<ProductUsageDeps['node']> extends () => infer T ? T : never = { version: 'v22.23.2', managed: true, migration: 'rolled-back', pin: null }
   usage = createProductUsage({ file, now: () => now, request, context: CLI, node: () => node })
   await flush()
   now += 86_400_000
-  node = { version: 'v24.22.2', managed: true, migration: null }
+  node = { version: 'v24.22.2', managed: true, migration: null, pin: null }
   await flush()
   now += 86_400_000
-  node = { version: 'v20.1.0', managed: false, migration: 'unmanaged' }
+  node = { version: 'v20.1.0', managed: false, migration: 'unmanaged', pin: null }
   await flush()
   const counted = Object.fromEntries(Object.entries(totals()).filter(([metric]) => metric.startsWith('health_cli_node_')))
   expect(counted).toEqual({ health_cli_node_22: 1, health_cli_node_held_rolled_back: 1, health_cli_node_24: 1, health_cli_node_other: 1, health_cli_node_held_unmanaged: 1 })
+})
+
+it('counts the daemon\'s Node on the pin the updater last saw, or behind it, once a collector day; neither with no pin seen', async () => {
+  await usage.stop()
+  let node: NonNullable<ProductUsageDeps['node']> extends () => infer T ? T : never = { version: 'v24.22.2', managed: true, migration: 'rolled-back', pin: 'behind' }
+  usage = createProductUsage({ file, now: () => now, request, context: CLI, node: () => node })
+  await flush()
+  now += 86_400_000
+  node = { version: 'v24.22.3', managed: true, migration: null, pin: 'on' }
+  await flush()
+  now += 86_400_000
+  node = { version: 'v24.22.3', managed: true, migration: null, pin: null }
+  await flush()
+  const counted = Object.fromEntries(Object.entries(totals()).filter(([metric]) => metric.startsWith('health_cli_node_')))
+  expect(counted).toEqual({ health_cli_node_24: 3, health_cli_node_held_rolled_back: 1, health_cli_node_behind_pin: 1, health_cli_node_on_pin: 1 })
+  // Counts only: no version leaves the machine.
+  expect(JSON.stringify(sent)).not.toContain('24.22')
 })
 
 it('sends the Node counters alone, so a backend from before them refuses only those', async () => {
@@ -1002,7 +1019,7 @@ it('sends the Node counters alone, so a backend from before them refuses only th
     accepted.push(counters)
     return { status: 200, body: { data: { accepted: true } } }
   })
-  usage = createProductUsage({ file, now: () => now, request, context: CLI, node: () => ({ version: 'v22.23.2', managed: true, migration: 'rolled-back' }) })
+  usage = createProductUsage({ file, now: () => now, request, context: CLI, node: () => ({ version: 'v22.23.2', managed: true, migration: 'rolled-back', pin: null }) })
   await usage.sync(); usage.counter('search_requests')
   await flush()
   for (const report of sent as { counters: Record<string, number> }[]) {
@@ -1132,7 +1149,7 @@ describe('the dial\'s day', () => {
     vi.useFakeTimers({ now }); onTestFinished(() => { vi.useRealTimers() })
     // A synchronous save, as in 'when reports go': the real one's I/O does not settle between fake ticks.
     usage = createProductUsage({ file, now: () => Date.now(), request, random: () => 0.5, dialFile, context: CLI,
-      sample: () => ({ rss: 1, cpuPercent: 1 }), node: () => ({ version: 'v24.22.2', managed: true, migration: null }),
+      sample: () => ({ rss: 1, cpuPercent: 1 }), node: () => ({ version: 'v24.22.2', managed: true, migration: null, pin: null }),
       write: async (target, data) => { writeFileSync(target, data) } })
     await usage.sync(false)
     devices({ [TODAY]: { ...used, dial_open_ok: 2 } }); usage.counter('ui_tui_sign_in_started')

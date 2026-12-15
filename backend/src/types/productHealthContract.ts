@@ -49,9 +49,11 @@ export type ResumeReason = typeof RESUME_REASONS[number]
  *  17 failed resumes were `preparation_failed` and nothing said why. Counted beside `resume_reason_preparation_failed`. */
 export const RESUME_PREPARATION_KINDS = ['invalid_json', 'foreign_session', 'not_owned_file', 'changed_during', 'other'] as const
 export type ResumePreparationKind = typeof RESUME_PREPARATION_KINDS[number]
-/** The daemon's Node, counted once a collector day (cli/src/gateway/productUsage.ts): its major, and while it is below
- *  24, why it stays there (cli/src/lib/nodeMigration.ts). How far the move to Node 24 has gone, and what holds it up. */
+/** The daemon's Node, counted once a collector day (cli/src/gateway/productUsage.ts): its major, whether it is on the
+ *  pin the updater last saw or behind it, and while it is below that pin or 24, why it stays there
+ *  (cli/src/lib/nodeMigration.ts). How far a move to a new Node has gone, and what holds it up. */
 export const NODE_MAJORS = ['22', '24', 'other'] as const
+export const NODE_PIN_STANDINGS = ['on', 'behind'] as const
 export const NODE_HELD_REASONS = ['no_manifest_entry', 'manifest_unreachable', 'download_failed', 'does_not_run', 'unmanaged', 'rolled_back', 'cannot_switch'] as const
 export const PRODUCT_HEALTH_METRICS = [
   ...CLI_REPORT_FAILURES.map(reason => `health_cli_report_failure_${reason}` as const),
@@ -63,6 +65,7 @@ export const PRODUCT_HEALTH_METRICS = [
   // The phone reports only its coverage (the threshold its breakdowns need) and late deliveries.
   'health_phone_collector_days', 'health_phone_report_late',
   ...NODE_MAJORS.map(major => `health_cli_node_${major}` as const),
+  ...NODE_PIN_STANDINGS.map(standing => `health_cli_node_${standing}_pin` as const),
   ...NODE_HELD_REASONS.map(reason => `health_cli_node_held_${reason}` as const),
   ...HEALTH_SOURCES.flatMap(source => HEALTH_ACTIONS.flatMap(action => [
     ...HEALTH_RESULTS.map(result => `request_${source}_${action}_${result}` as const),

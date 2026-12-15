@@ -1,13 +1,17 @@
+import { SHOWN_LONG_MAX, shownPart } from '../lib/knownLine.js'
 import type { Member } from './directory.js'
-import { NAME_MAX, shown } from './model.js'
+import { MessageError, NAME_MAX } from './model.js'
 import { cleanName } from './roster.js'
 
 /** How much of its agent id a harness's name carries (`api-1a2b`), more only where two would read the same. */
 export const NAME_ID_CHARS = 4
 /** The name of a harness whose computer has not told it yet (a computer away, a stopped harness). */
 export const UNKNOWN_NAME = 'harness'
-/** How many harnesses an ambiguous name's refusal names; one line an agent reads, not the whole account. */
-export const AMBIGUOUS_SHOWN = 6
+/** How many harnesses an ambiguous name's refusal names, and the most of each name it shows: one line an agent reads,
+ *  not the whole account. Ten names of 80 and their tail fit in `SHOWN_LONG_MAX`, so the list is never cut there and
+ *  `…and N more` always reaches the line (#5378). */
+export const AMBIGUOUS_SHOWN = 10
+export const AMBIGUOUS_NAME_MAX = 80
 
 /** `name`: the display name, '' when not known; `account`: another account's label (`bob`), set for another account's
  *  harness only. */
@@ -188,10 +192,11 @@ function byName<M extends { member: Member; name: string; bare?: string; account
 }
 
 /** The refusal of a name more than one harness could be: `"x" could be A-1a2b or A-9f3c.`, naming at most
- *  `AMBIGUOUS_SHOWN`. `wanted` is shown without what could redraw the asking agent's terminal. */
-export function ambiguousText(wanted: string, found: ReadonlyArray<{ name: string }>): string {
-  const names = found.slice(0, AMBIGUOUS_SHOWN).map((f) => f.name)
+ *  `AMBIGUOUS_SHOWN`, each name cut at `AMBIGUOUS_NAME_MAX`. Every name is shown without what could redraw the asking
+ *  agent's terminal: a candidate's is another computer's word (#5378). */
+export function ambiguousRecipient(wanted: string, found: ReadonlyArray<{ name: string }>): MessageError {
+  const names = found.slice(0, AMBIGUOUS_SHOWN).map((f) => shownPart(f.name, AMBIGUOUS_NAME_MAX))
   const more = found.length - names.length
-  const list = more ? `${names.join(', ')} or ${more} more` : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
-  return `"${shown(wanted)}" could be ${list}.`
+  const list = more ? `${names.join(', ')} …and ${more} more` : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
+  return new MessageError('ambiguous_recipient', { name: shownPart(wanted), names: shownPart(list, SHOWN_LONG_MAX) })
 }

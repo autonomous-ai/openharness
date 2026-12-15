@@ -24,9 +24,9 @@ import { dirname, join, sep } from 'path'
 import { env } from '../config/env.js'
 import { SpawnLockBusyError, describeSpawnLockOwner } from './daemonSpawnLock.js'
 import { errorKind } from './log.js'
-import { MINIMUM_NODE_MAJOR, managedNodePath, nodeMajorOf } from './nodeRuntime.js'
+import { MINIMUM_NODE_MAJOR, managedNodePath, nodeMajorOf, nodeVersionOf } from './nodeRuntime.js'
 import { atomicWriteFile, jsonArray, readState, requireState } from './secureState.js'
-import { failedNode, recordNodeMigration, type NodeMigration } from './nodeMigration.js'
+import { NODE_TRIES, failedNode, nodeTries, recordNodeMigration, recordNodePin, type NodeMigration } from './nodeMigration.js'
 import type { NodeMigrationReason } from './runtimeInstall.js'
 import { patientDeadline } from './patientExec.js'
 import { removeQuietly } from './removePath.js'
@@ -599,10 +599,11 @@ function nameNode(node: string, platform: NodeJS.Platform): void {
  * `current-node` back on [previous], the Node the daemon ran on before it was moved to the one named now, which what
  * starts the daemon next reads (the master's re-execution onto the build put back; on Windows, harness-launch.exe):
  * a rolled-back update ('rolled-back'), or a master whose lean bundle did not answer on the new Node ('does-not-run',
- * ../masterProcess.ts). The Node it moves off is recorded beside [reason], and not moved to again (`startSelfUpdater`);
+ * ../masterProcess.ts). The Node it moves off is recorded beside [reason], and moved to again only after a rollback,
+ * once (`startSelfUpdater`, NODE_TRIES);
  * except for 'cannot-switch' (a master that cannot re-execute at all), which blames no Node. Only a Node inside the
  * managed runtime, as `managedNodePath` trusts; nothing when it is already the one named. Returns [previous] once
- * named, else null.
+ * named, else null, and says so in one line with [reason].
  */
 export function putNodeBack(dir: string, previous: string | null, reason: NodeMigration, platform: NodeJS.Platform = process.platform): string | null {
   const moved = managedNodePath()
@@ -615,6 +616,8 @@ export function putNodeBack(dir: string, previous: string | null, reason: NodeMi
   }
   // 'cannot-switch' keeps the Node recorded before (left out, recordNodeMigration reads it).
   recordNodeMigration(dir, reason, reason === 'cannot-switch' ? undefined : moved)
+  // One line with the code, and no path: the log leaves the machine with an export.
+  console.error(`[update] ✗ Node back on the one before: ${reason}`)
   return previous
 }
 
@@ -774,17 +777,18 @@ export function startSelfUpdater(opts: {
   readyPtyProtocol?: () => number | null
   /**
    * The Node the next daemon moves to, laid down once per build before its canary (lib/runtimeInstall.ts
-   * `ensureNodeMeetsMinimum`, which leaves `current-node` alone), and the build's canary runs on it. `current-node`
+   * `ensureNodeFollowsPin`, which leaves `current-node` alone), and the build's canary runs on it. `current-node`
    * names it only once the build is staged, on that build's probation: the handover after the stage starts the master
    * on it (on macOS and Linux `startMasterFromBundle`, ../masterProcess.ts, re-executes onto `current-node`; on Windows
    * harness-launch.exe reads it), and a rollback puts it back (`restore`). A build that is not staged leaves the next
    * start on the Node the daemon runs on. A build that runs on that Node and not on the new one is staged without the
-   * switch, which is recorded as 'does-not-run'; a Node that did not hold up here before is not moved to again
-   * (`failedNode`). Why the Node stays is recorded (`nodeMigration`), and the build is staged either way.
+   * switch, which is recorded as 'does-not-run'; a Node that did not hold up here before is not moved to again,
+   * but for one more try after a rollback (`failedNode`, `nodeTries`). Why the Node stays is recorded (`nodeMigration`), and the build is staged either way. The pin it
+   * saw is recorded for every outcome (`nodePin`).
    * `running`: the Node this daemon runs on, which the pending note names for a rollback to go back to.
    * Left out, the Node is left as it is.
    */
-  node?: { ensure(): Promise<{ node: string | null; reason: NodeMigrationReason | null }>; running: string }
+  node?: { ensure(): Promise<{ node: string | null; reason: NodeMigrationReason | null; pin: string | null }>; running: string }
 }): Poller {
   let checking = false
   let done = false
@@ -794,7 +798,8 @@ export function startSelfUpdater(opts: {
   // they passed their canary: when the lock was busy (a `harness start` or `harness update`
   // mid-flight), or the canary could not be written, the next tick should try again from there, not
   // from the whole download.
-  let verified: (CliBuild & { entry: string; version: string; canaried: boolean; ptyProtocol: number; node: string | null }) | null = null
+  // `node`: the Node the build moves the daemon to, null to stay, undefined until asked.
+  let verified: (CliBuild & { entry: string; version: string; canaried: boolean; ptyProtocol: number; node: string | null | undefined }) | null = null
   // The manifest's build, when it failed in a way it would fail again, and when it may be tried again.
   let refused: { entry: string; tries: number; until: number } | null = null
   // Said once per version: the check repeats every interval.
@@ -812,17 +817,39 @@ export function startSelfUpdater(opts: {
     if (toldProtocol !== version) console.log(`[update] ${version} needs pty protocol ${needs}; this machine's host speaks ${host} — waiting for its payload`)
     toldProtocol = version
   }
-  /** The Node [version] moves the daemon to, or null to stay: one at the minimum that has not failed here before. */
-  const nodeToMoveTo = async (ensure: NonNullable<typeof opts.node>['ensure'], version: string): Promise<string | null> => {
+  /**
+   * The Node the build moves the daemon to, or null to stay: one at the minimum that has not failed here before, or one
+   * a rollback moved the daemon off fewer than [NODE_TRIES] times. A rollback cannot tell whether the build or the Node
+   * failed, and the release that moves the Node may be rolled back for its own fault. Each try and each hold is one
+   * line: the pin and the try, nothing else (the log leaves the machine with an export).
+   */
+  const nodeToMoveTo = async ({ ensure, running }: NonNullable<typeof opts.node>): Promise<string | null> => {
     const ensured = await ensure()
+    // Whatever comes of it: what `harness status` and the counts compare the daemon's Node with.
+    if (ensured.pin !== null) recordNodePin(opts.dir, ensured.pin)
+    const pin = ensured.pin ?? (ensured.node === null ? null : nodeVersionOf(ensured.node))
     const failed = failedNode(opts.dir)
-    if (ensured.node !== null && ensured.node === failed) {
-      // The record stands, reason and all, until the manifest offers another Node.
-      console.log(`[update] ${failed} did not hold up here before — ${version} stays on the Node the daemon runs on`)
-      return null
+    // A record that still names the Node the daemon runs on is one its core has not settled yet: no move, no try.
+    if (ensured.node !== null && ensured.node === failed && ensured.node !== running) {
+      const tries = nodeTries(opts.dir, failed)
+      // No rollback counts for a Node the build did not run on: it is held at once. The count, not the reason, says
+      // so: a build checked while the manifest could not be read records its own reason over the rollback's.
+      if (tries === 0 || tries >= NODE_TRIES) {
+        // The record stands, reason and all, until the manifest offers another Node.
+        console.log(`[update] node-held: ${pin}, after try ${Math.max(tries, 1)} of ${NODE_TRIES}`)
+        return null
+      }
+      // The record stands too: the next rollback counts against this Node.
+      console.log(`[update] node-try: ${pin}, try ${tries + 1} of ${NODE_TRIES}`)
+      return ensured.node
     }
     recordNodeMigration(opts.dir, ensured.reason)
-    return ensured.node !== null && (nodeMajorOf(ensured.node) ?? 0) >= MINIMUM_NODE_MAJOR ? ensured.node : null
+    const next = ensured.node !== null && (nodeMajorOf(ensured.node) ?? 0) >= MINIMUM_NODE_MAJOR ? ensured.node : null
+    if (next !== null && next !== running) {
+      const tries = nodeTries(opts.dir, next)
+      console.log(`[update] node-try: ${pin}, try ${tries + 1} of ${NODE_TRIES}`)
+    }
+    return next
   }
 
   const now = opts.now ?? Date.now
@@ -890,11 +917,14 @@ export function startSelfUpdater(opts: {
           refuse(`does not match its manifest (${errorKind(error)})`)
           return
         }
-        verified = { ...build, entry: key, version: entry.version, canaried: false, ptyProtocol: PLAIN_VERSION_PTY_PROTOCOL, node: null }
+        verified = { ...build, entry: key, version: entry.version, canaried: false, ptyProtocol: PLAIN_VERSION_PTY_PROTOCOL, node: undefined }
       }
       if (halted) return
       if (!verified.canaried) {
-        let next = opts.node ? await nodeToMoveTo(opts.node.ensure, entry.version) : null
+        // Asked once a build. A canary that could not be written (a full disk) is tried again at the next check, and
+        // the Node asked again there fetched its archive each minute while the disk had no room for it.
+        if (verified.node === undefined) verified.node = opts.node ? await nodeToMoveTo(opts.node) : null
+        let next = verified.node
         if (halted) return
         let result = await runCanary(verified.cliBuf, opts.dir, entry.version, CANARY_TIMEOUT_MS, next ?? managedNodePath(), verified.inboxBuf)
         if (halted) return
