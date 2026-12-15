@@ -54,6 +54,7 @@ typedef struct {
     uint8_t wave[MAX_TALK_WAVE]; int wave_head; uint32_t wave_ms;   // levels, 0..MAX_TALK_LEVELS - 1
     uint32_t level_n, level_min, level_max;        // this session's samples, kept after it ends for its log line
     uint16_t level_bins[MAX_TALK_LEVEL_BINS];
+    bool levels_taken;                             // its log line written (max_talk_levels_take)
     char notice[MAX_TALK_NOTICE_BYTES]; uint32_t notice_until; bool notice_on;
     uint32_t talks, sent, cancels, silent, vfail;  // the heartbeat's, from boot (spec section 8)
 } max_talk_t;   // zero-initialised: idle
@@ -88,6 +89,8 @@ void max_talk_drop(max_talk_t *t);
 uint32_t max_talk_clock_s(const max_talk_t *t, uint32_t now_ms);
 unsigned max_talk_bar(const max_talk_t *t, int i);                  // 0..15; i 0 = the newest sample
 unsigned max_talk_level_of(uint32_t envelope);                      // the envelope's level, 0..MAX_TALK_LEVELS - 1
-// The last session's envelope numbers (they start again at the next Talk); false before its first sample.
-bool max_talk_levels(const max_talk_t *t, max_talk_levels_t *out);
+// The last session's envelope numbers, once it has left listening: true once a session (send, cancel, the silence
+// rule, the cap, a lost link, a drop or a reply alike), false while listening, again, or for a session with no
+// sample. Its next mic opening starts them again, so the caller takes them before the step that may open it.
+bool max_talk_levels_take(max_talk_t *t, max_talk_levels_t *out);
 const char *max_talk_notice_now(const max_talk_t *t, uint32_t now_ms);   // NULL when none, or after its 3 s

@@ -150,7 +150,11 @@ static int audio_capture_read(uint8_t *out, int capacity) {
         if (atomic_load(&s_stop)) return 0;
         sched_yield();
     }
-    memset(out, 0, (size_t)capacity);
+    // A steady tone, 2,000 peak to peak: the meter's envelope (pro_rec_envelope) reads it while the mic is open.
+    for (int i = 0; i + 1 < capacity; i += 2) {
+        const int16_t v = (i / 2) % 2 ? 1000 : -1000;
+        memcpy(out + i, &v, sizeof v);
+    }
     reads++; atomic_store(&first_read, true);
     if (mode == HEALTHY && reads == 64) atomic_store(&s_stop, true);
     sched_yield();
@@ -185,9 +189,15 @@ int main(void) {
         char recorded[24], ended[24], next[24];
         const unsigned base = atomic_load(&cancels);
         // Before the sender decides end or abort, its own voice.abort is the one: no "discarded" follows.
-        start(HELD, recorded); atomic_store(&start_gate, true);
+        // The envelope (#5448): none at the start, the tone's while the mic reads it, none once the clip is over.
+        start(HELD, recorded);
+        assert(pro_rec_envelope() == 0);
+        atomic_store(&start_gate, true);
         while (!atomic_load(&first_read)) sched_yield();
+        while (pro_rec_envelope() == 0) sched_yield();
+        assert(pro_rec_envelope() >= 1900 && pro_rec_envelope() <= 2000);
         pro_rec_cancel(recorded); wait_idle();
+        assert(pro_rec_envelope() == 0);
         assert(begins == 1 && aborts == 1 && !ends && atomic_load(&cancels) == base);
         // After voice.end, one voice.abort "discarded". The sender is parked so the cancel is still pending when the
         // next clip starts: it goes out before that clip's voice.begin. Repeats, an older clip and none send nothing.
@@ -224,7 +234,7 @@ int main(void) {
         assert(atomic_load(&cancels) == base + 3 && !strcmp(cancelled, next));
     }
     vTaskDelete(s_capture_task); vTaskDelete(s_sender_task); free(s_storage);
-    puts("Pro recorder: 600 offline clips; one voice.abort per discard, before the next voice.begin or alone, none for a closed, older or missing clip or a dead cable; each voice.begin names its own reply or none PASS");
+    puts("Pro recorder: 600 offline clips; one voice.abort per discard, before the next voice.begin or alone, none for a closed, older or missing clip or a dead cable; each voice.begin names its own reply or none; the envelope none at the start, the tone's while read, none after PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-pro-recorder-') as d:

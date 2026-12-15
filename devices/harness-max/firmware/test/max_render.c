@@ -25,6 +25,7 @@
 #include "max_feed.h"
 #include "max_talk.h"
 #include "max_view.h"
+#include "talk_trace.h"
 
 // A fixed clock, so the working clock and the ages read the same on every run.
 #define NOW 1000000u
@@ -36,13 +37,14 @@ static max_hits_t hits;
 static ht_scene_t s;
 static uint16_t px[HT_WIDTH * HT_HEIGHT];
 
-// A fixed speech trace, the meter's envelope every 100 ms (numbers only): syllables, the gaps between them and the
-// release, so the wave reads as a voice and the same on every run.
+// The speech trace (talk_trace.h) through the Pro's meter: the envelope every 100 ms, so the wave reads as a voice and
+// the same on every run. Numbers only.
 static uint32_t speech(unsigned k)
 {
-    static const uint32_t trace[] = {80,   420,  1900, 4200, 3100, 1200, 300,  140, 900,  2600, 5200, 6100, 2400, 700,
-                                     220,  110,  1600, 3800, 7400, 4500, 1300, 480, 150, 2100, 4800, 3300, 950,  260};
-    return trace[k % (sizeof trace / sizeof trace[0])];
+    static uint32_t env[200];
+    static unsigned n;
+    if (!n) n = talk_envelopes(TALK_SPEECH, sizeof TALK_SPEECH / sizeof TALK_SPEECH[0], env, 200);
+    return env[k % n];
 }
 
 // The row the daemon sends while the app's window is shown: Orca's, or overview-ghostty's Ghostty.

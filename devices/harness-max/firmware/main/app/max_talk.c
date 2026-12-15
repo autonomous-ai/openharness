@@ -35,8 +35,6 @@ static max_talk_do_t start(max_talk_t *t, const char *agent, const char *name, c
     t->voice_gone = false;
     memset(t->wave, 0, sizeof t->wave);
     t->wave_head = 0;
-    t->level_n = t->level_min = t->level_max = 0;
-    memset(t->level_bins, 0, sizeof t->level_bins);
     t->notice_on = false;
     t->talks++;
     return MAX_TALK_DO_BEGIN;
@@ -99,7 +97,7 @@ unsigned max_talk_level_of(uint32_t envelope)
 }
 
 // 2^(j/4) in ten-thousandths: a quarter octave's steps.
-static const uint32_t QUARTER[4] = {10000, 11892, 14142, 16818};
+static const uint32_t QUARTER[4] = {10000, 11892, 14142, 16817};   // rounded down, as floor(4 log2) wants
 
 // The envelope's quarter-octave bin, floor(4 log2 envelope), the top one for anything past 2^16.
 static unsigned bin_of(uint32_t envelope)
@@ -147,6 +145,10 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
     if (t->phase == MAX_TALK_STARTING && !t->begin_pending && v->open && !v->waiting && !v->start_pending) {
         t->phase = MAX_TALK_LISTENING;
         t->mic_ms = t->wave_ms = now_ms;
+        // A session's numbers start with its mic: the last one's are gone, taken or not (max_talk_levels_take).
+        t->level_n = t->level_min = t->level_max = 0;
+        memset(t->level_bins, 0, sizeof t->level_bins);
+        t->levels_taken = false;
     }
     if (t->phase != MAX_TALK_LISTENING) return MAX_TALK_DO_NOTHING;
     if (v->waiting) {   // pro_voice_tick's 600 s cap sent the clip
@@ -215,15 +217,20 @@ uint32_t max_talk_clock_s(const max_talk_t *t, uint32_t now_ms)
     return s < MAX_TALK_CAP_S ? s : MAX_TALK_CAP_S;
 }
 
-bool max_talk_levels(const max_talk_t *t, max_talk_levels_t *out)
+bool max_talk_levels_take(max_talk_t *t, max_talk_levels_t *out)
 {
-    if (!t->level_n) return false;
+    if (t->phase == MAX_TALK_LISTENING || !t->level_n || t->levels_taken) return false;
+    t->levels_taken = true;
     uint32_t seen = 0;
     unsigned b = 0;
     for (; b < MAX_TALK_LEVEL_BINS - 1; b++)
         if ((seen += t->level_bins[b]) >= (t->level_n + 1) / 2) break;
     const uint32_t edge = ((uint32_t)1 << (b / 4)) * QUARTER[b % 4];   // the bin's lower edge, in ten-thousandths
-    *out = (max_talk_levels_t){t->level_n, t->level_min, (edge + 5000) / 10000, t->level_max};
+    // Within the least and greatest seen: bin 0 holds 0 and 1, so a dead mic's median reads 0, not its edge's 1.
+    uint32_t median = (edge + 5000) / 10000;
+    if (median < t->level_min) median = t->level_min;
+    if (median > t->level_max) median = t->level_max;
+    *out = (max_talk_levels_t){t->level_n, t->level_min, median, t->level_max};
     return true;
 }
 

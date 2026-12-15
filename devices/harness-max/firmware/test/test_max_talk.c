@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "max_talk.h"
+#include "talk_trace.h"
 
 static int checks;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); abort(); } checks++; } while (0)
@@ -68,6 +69,9 @@ static void test_start(void)
     max_talk_begun(&t, true, 3000);
     CHECK(max_talk_tick(&t, &OPEN, 3000) == MAX_TALK_DO_NOTHING);
     CHECK(t.phase == MAX_TALK_LISTENING && !t.heard && max_talk_bar(&t, 0) == 0 && t.talks == 2);
+    // Its mic opening started the session's numbers again: the last session's, not taken, are gone.
+    max_talk_levels_t gone;
+    CHECK(t.level_n == 0 && !max_talk_levels_take(&t, &gone));
 }
 
 // A voice still open from the last talk (its send not answered yet): Talk does not go up.
@@ -363,24 +367,19 @@ static void test_wave(void)
     for (int i = 0; i < MAX_TALK_WAVE; i++) CHECK(max_talk_bar(&t, i) == 0);
 }
 
-// Reasoned traces, the envelope a 100 ms sample, until the first flash measures real ones (#5448): numbers only.
-// A quiet room (the meter's benched silence is under 64), speech at arm's length (the voice gate's 600 mean |x| is
-// about 2,000-5,000 peak to peak; syllables, gaps and the release between them), and loud close speech.
-static const uint32_t QUIET[] = {22, 31, 40, 28, 55, 63, 47, 35, 29, 70, 44, 38, 26, 52, 61, 33, 41, 58, 36, 30};
-static const uint32_t SPEECH[] = {80,   420,  1900, 4200, 3100, 1200, 300,  140, 900,  2600, 5200, 6100, 2400, 700,
-                                  220,  110,  1600, 3800, 7400, 4500, 1300, 480, 150, 2100, 4800, 3300, 950,  260};
-static const uint32_t LOUD[] = {6000, 14000, 26000, 31000, 18000, 9000, 22000, 33000, 28000, 12000, 7000, 19000};
-
-// Each trace through Talk's wave: the levels it reaches.
-static void trace_levels(const uint32_t *trace, unsigned n, unsigned *lo, unsigned *hi, unsigned *distinct)
+// Each trace through the meter and Talk's wave: the levels it reaches.
+static void trace_levels(const talk_run_t *runs, unsigned n_runs, unsigned *lo, unsigned *hi, unsigned *distinct)
 {
+    static uint32_t env[200];
+    const unsigned n = talk_envelopes(runs, n_runs, env, 200);
+    CHECK(n > 0);
     max_talk_t t;
     listening(&t, 1000);
     bool seen[MAX_TALK_LEVELS] = {false};
     *lo = MAX_TALK_LEVELS;
     *hi = 0;
     for (unsigned k = 0; k < n; k++) {
-        const max_voice_t v = {.open = true, .heard = true, .envelope = trace[k]};
+        const max_voice_t v = {.open = true, .heard = true, .envelope = env[k]};
         CHECK(max_talk_tick(&t, &v, 1100 + 100 * k) == MAX_TALK_DO_NOTHING);
         const unsigned b = max_talk_bar(&t, 0);
         seen[b] = true;
@@ -394,39 +393,52 @@ static void trace_levels(const uint32_t *trace, unsigned n, unsigned *lo, unsign
 static void test_traces(void)
 {
     unsigned lo, hi, distinct;
-    trace_levels(QUIET, sizeof QUIET / sizeof QUIET[0], &lo, &hi, &distinct);
-    CHECK(hi <= 1);                   // a quiet room: flat
-    trace_levels(SPEECH, sizeof SPEECH / sizeof SPEECH[0], &lo, &hi, &distinct);
-    CHECK(distinct >= 8 && lo <= 2 && hi >= 12 && hi <= 14);   // speech: spread, its gaps low, not at the top
-    trace_levels(LOUD, sizeof LOUD / sizeof LOUD[0], &lo, &hi, &distinct);
-    CHECK(hi == 15 && lo >= 12);      // loud: at the top
+    trace_levels(TALK_QUIET, sizeof TALK_QUIET / sizeof TALK_QUIET[0], &lo, &hi, &distinct);
+    CHECK(hi == 0);   // a quiet room: flat
+    trace_levels(TALK_SPEECH, sizeof TALK_SPEECH / sizeof TALK_SPEECH[0], &lo, &hi, &distinct);
+    // Speech: spread, its pause down to the floor, not at the top. The meter falls about 2.8 dB a bar (one level), so a
+    // short gap shows as a dip of a few levels, a long pause as the floor.
+    CHECK(distinct >= 8 && lo == 0 && hi >= 12 && hi <= 14);
+    trace_levels(TALK_LOUD, sizeof TALK_LOUD / sizeof TALK_LOUD[0], &lo, &hi, &distinct);
+    CHECK(hi == 15 && lo >= 12);   // loud: at the top
 }
 
-// A session's levels, for the one log line per Talk: the count, the least and greatest envelope, and the median to a
-// quarter octave (1.5 dB), the lower edge of its bin. A new Talk starts them again; none before the first sample.
-static void test_levels_summary(void)
+// A session's levels, for its one log line: the count, the least and greatest envelope, and the median to a quarter
+// octave (1.5 dB), the lower edge of its bin. Taken once, after the session has left listening; a session with no
+// sample has none; the next session starts them again when its mic opens.
+static void test_levels_take(void)
 {
     max_talk_t t;
     max_talk_levels_t l;
     listening(&t, 1000);
-    CHECK(!max_talk_levels(&t, &l));
     static const uint32_t env[] = {100, 400, 5000, 0, 400};
     for (unsigned k = 0; k < 5; k++) {
         const max_voice_t v = {.open = true, .heard = true, .envelope = env[k]};
         CHECK(max_talk_tick(&t, &v, 1100 + 100 * k) == MAX_TALK_DO_NOTHING);
     }
-    CHECK(max_talk_levels(&t, &l));
-    // 400 is 2^8.64: its bin starts at 2^8.5, 362.
-    CHECK(l.n == 5 && l.min == 0 && l.max == 5000 && l.median == 362);
-    // Sent, the numbers stay for the log line.
+    CHECK(!max_talk_levels_take(&t, &l));   // still listening
     CHECK(max_talk_tap(&t, false, false, 2000) == MAX_TALK_DO_SEND);
-    CHECK(max_talk_levels(&t, &l) && l.n == 5);
-    // The 600 s cap's samples (6,000) are counted whole.
+    // 400 is 2^8.64: its bin starts at 2^8.5, 362.
+    CHECK(max_talk_levels_take(&t, &l) && l.n == 5 && l.min == 0 && l.max == 5000 && l.median == 362);
+    CHECK(!max_talk_levels_take(&t, &l));   // once
+
+    // The 600 s cap's samples (6,000) are counted whole; the top bin's edge (2^15.75, 55,106) is under the least seen, so
+    // the median is that.
     listening(&t, 10000);
-    CHECK(!max_talk_levels(&t, &l));
     const max_voice_t v = {.open = true, .heard = true, .envelope = 65535};
     for (unsigned k = 0; k < 6000; k++) max_talk_tick(&t, &v, 10100 + 100 * k);
-    CHECK(max_talk_levels(&t, &l) && l.n == 6000 && l.min == 65535 && l.max == 65535 && l.median == 55109);
+    max_talk_link_lost(&t);
+    CHECK(max_talk_levels_take(&t, &l) && l.n == 6000 && l.min == 65535 && l.max == 65535 && l.median == 65535);
+
+    // A dead mic: all zeros, the median 0 too.
+    listening(&t, 700000);
+    for (unsigned k = 0; k < 20; k++) max_talk_tick(&t, &OPEN, 700100 + 100 * k);
+    max_talk_drop(&t);
+    CHECK(max_talk_levels_take(&t, &l) && l.n == 20 && l.min == 0 && l.median == 0 && l.max == 0);
+
+    // A session sent before its first sample has none.
+    listening(&t, 800000);
+    CHECK(max_talk_tap(&t, false, false, 800050) == MAX_TALK_DO_SEND && !max_talk_levels_take(&t, &l));
 }
 
 static void test_clock(void)
@@ -526,7 +538,7 @@ int main(void)
     test_level_of();
     test_wave();
     test_traces();
-    test_levels_summary();
+    test_levels_take();
     test_clock();
     test_wrap();
     test_notice_cut();
