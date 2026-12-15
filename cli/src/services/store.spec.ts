@@ -21,7 +21,6 @@ function setup(over: Partial<StoreDeps> = {}, dataDir = '/data') {
     rows: vi.fn((_installed, catalog) => (catalog ?? []).map((entry: { id: string }) => ({ id: entry.id, installed: false }))),
     remove: vi.fn(() => ({ ok: true as const })),
     mutate: vi.fn(async ({ id }: { id?: string }) => ({ ok: true as const, id: id ?? 'acme/from-url' })),
-    watch: vi.fn(() => () => {}),
     ...over,
   }
   const core = fakeCore({ dataDir })
