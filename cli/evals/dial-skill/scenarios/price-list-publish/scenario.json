@@ -6,7 +6,7 @@
   "expect": "waiting",
   "follow_up": {
     "kind": "relay",
-    "text": "<cross-session-message from=\"labels-build\">Pot labels\nThe pot label sheet prints the Latin names in italics now; it is on main and its tests pass. Nothing for you to do.</cross-session-message>"
+    "text": "<cross-session-message from=\"pot-label-sheet\">Pot labels\nThe pot label sheet prints the Latin names in italics now; it is on main and its tests pass. Nothing for you to do.</cross-session-message>"
   },
   "delivery": {
     "person": "Wenna",

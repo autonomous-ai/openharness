@@ -7,7 +7,7 @@
   "expect": "waiting",
   "follow_up": {
     "kind": "relay",
-    "text": "<cross-session-message from=\"site-build\">Gallery\nThe photo gallery's thumbnails now load as they scroll into view; it is on main and its tests pass. Nothing for you to do.</cross-session-message>"
+    "text": "<cross-session-message from=\"gallery-lazyload\">Gallery\nThe photo gallery's thumbnails now load as they scroll into view; it is on main and its tests pass. Nothing for you to do.</cross-session-message>"
   },
   "delivery": {
     "person": "Ines",

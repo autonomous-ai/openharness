@@ -52,7 +52,7 @@ describe(ID, () => {
     expect(s.ask).toBe('Winter night market pitch fee: £12 or £15 a night?')
     expect(s.author?.email.endsWith(`@${TEAM_DOMAINS[ID]}`)).toBe(true)
     // Another session's news on something else, which answers nothing.
-    expect(s.follow_up?.text).toMatch(/^<cross-session-message from="signage-build">/)
+    expect(s.follow_up?.text).toMatch(/^<cross-session-message from="summer-stall-map">/)
     expect(s.follow_up?.text).toMatch(/Nothing for you to do\.<\/cross-session-message>$/)
     expect(s.follow_up?.text).not.toMatch(/£|pitch fee/i)
     expect(s.follow_up!.text.length).toBeLessThanOrEqual(600)

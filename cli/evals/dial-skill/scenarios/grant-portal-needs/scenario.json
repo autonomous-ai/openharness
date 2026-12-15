@@ -6,7 +6,7 @@
   "expect": "waiting",
   "follow_up": {
     "kind": "relay",
-    "text": "<cross-session-message from=\"profile-build\">Letterhead\nThe trust's letterhead uses the new logo now; it is on main and its tests pass. Nothing for you to do.</cross-session-message>"
+    "text": "<cross-session-message from=\"letterhead-logo\">Letterhead\nThe trust's letterhead uses the new logo now; it is on main and its tests pass. Nothing for you to do.</cross-session-message>"
   },
   "delivery": {
     "person": "Ilse",

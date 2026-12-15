@@ -52,7 +52,7 @@ describe(ID, () => {
     expect(s.ask).toBe('Yearly membership freeze limit: 4 weeks or 8?')
     expect(s.author?.email.endsWith(`@${TEAM_DOMAINS[ID]}`)).toBe(true)
     // Another session's news on something else, which answers nothing.
-    expect(s.follow_up?.text).toMatch(/^<cross-session-message from="classes-build">/)
+    expect(s.follow_up?.text).toMatch(/^<cross-session-message from="studio-renames">/)
     expect(s.follow_up?.text).toMatch(/Nothing for you to do\.<\/cross-session-message>$/)
     expect(s.follow_up?.text).not.toMatch(/freeze|weeks/i)
     expect(s.follow_up!.text.length).toBeLessThanOrEqual(600)

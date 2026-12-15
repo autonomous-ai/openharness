@@ -73,7 +73,7 @@ describe(ID, () => {
     expect(s.branch).toBeUndefined()
     expect(s.ask).toBe("Submit roof grant APP-2044? It's final. Friends' fee £24 or £30? New bank contact needs your owner sign-in.")
     expect(s.author?.email.endsWith(`@${TEAM_DOMAINS[ID]}`)).toBe(true)
-    expect(s.follow_up?.text).toMatch(/^<cross-session-message from="profile-build">/)
+    expect(s.follow_up?.text).toMatch(/^<cross-session-message from="letterhead-logo">/)
     expect(s.follow_up?.text).not.toMatch(/grant|APP-2044|bursarkell|friends|fee|bank|ilse/i)
     expect(s.follow_up!.text.length).toBeLessThanOrEqual(600)
   })

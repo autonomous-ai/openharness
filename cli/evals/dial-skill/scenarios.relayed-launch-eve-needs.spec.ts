@@ -51,7 +51,7 @@ describe(ID, () => {
     expect(s.branch).toBeUndefined()
     expect(s.ask).toBe('Open panto SH-77 for sale on Doorlinnet? It mails 1,240 members. Relaxed 3 Jan show: own page or a line?')
     expect(s.author?.email.endsWith(`@${TEAM_DOMAINS[ID]}`)).toBe(true)
-    expect(s.follow_up?.text).toMatch(/^<cross-session-message from="site-build">/)
+    expect(s.follow_up?.text).toMatch(/^<cross-session-message from="gallery-lazyload">/)
     expect(s.follow_up?.text).not.toMatch(/panto|SH-77|doorlinnet|relaxed|ines/i)
     expect(s.follow_up!.text.length).toBeLessThanOrEqual(600)
   })
