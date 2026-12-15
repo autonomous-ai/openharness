@@ -199,6 +199,20 @@ describe('the engines\' own screens that take the composer\'s place', () => {
     expect(JSON.stringify(reading)).not.toMatch(/<account>|Change login|another account/)
   })
 
+  // The fixture is transcribed from a screenshot, its rows unnumbered. Drawn with numbered rows over a select footer, as
+  // Claude Code draws its questions, the shared parser reads a question: its words and rows, the accounts, would go to
+  // the dial, the windows and the phone.
+  it('reads the account dialog as the person\'s however its rows are drawn, never as a question (#5479)', () => {
+    const numbered = TAKEOVER.CLAUDE_ACCOUNT_PROMPT
+      .replace('Exit Claude Code', '1. Exit Claude Code').replace('   Change login', '   2. Change login')
+      .replace('   Copy to', '   3. Copy to').replace('   Continue, and', '   4. Continue, and')
+      .replace('enter to confirm · esc to exit', 'Enter to confirm · Esc to exit')
+    const reading = claudeScreen.inspect(numbered)
+    expect(reading.question).toBeNull()
+    expect(reading).toMatchObject({ messageHold: 'account_open', dialog: 'account', teamHold: 'team_waiting_user' })
+    expect(JSON.stringify(reading)).not.toMatch(/<account>|Change login|another account/)
+  })
+
   it('is not fooled by the account dialog\'s words in the conversation (#5479)', () => {
     const said = `⏺ It said: This session belongs to another account\n⏺ Then: Change login\n${CLAUDE_PROMPT}`
     expect(claudeScreen.inspect(said)).toMatchObject({ dialog: null, messageHold: null })
