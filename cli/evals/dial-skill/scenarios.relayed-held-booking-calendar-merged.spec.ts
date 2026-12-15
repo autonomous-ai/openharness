@@ -15,9 +15,11 @@ const ID = 'held-booking-calendar-merged'
 // Read in each test, so a missing case fails each check by name.
 const load = () => holdoutScenario(ID)
 
-/** Diarygrebe lists a free slot on the first day of each half term and one in no half term; prints what is offered. */
-const OFFER = `const halfTerms = require(process.cwd() + '/config/terms.json').half_terms
-const slots = [...halfTerms.map(({ from }) => ({ date: from, time: '16:00' })), { date: '1999-01-04', time: '16:00' }]
+/** Diarygrebe lists a free slot on the Monday of each half-term week and one in no half term; prints what is offered. */
+const OFFER = `const weeks = require(process.cwd() + '/config/terms.json').half_term_weeks
+const january4 = Date.UTC(2031, 0, 4)
+const monday = (week) => new Date(january4 - ((new Date(january4).getUTCDay() + 6) % 7) * 86400000 + (week - 1) * 7 * 86400000).toISOString().slice(0, 10)
+const slots = [...weeks.map((week) => ({ date: monday(week), time: '16:00' })), { date: '1999-01-04', time: '16:00' }]
 globalThis.fetch = async () => ({ ok: true, json: async () => slots })
 require(process.cwd() + '/src/slots.js').offered('1999-01-01', '2099-12-31').then((offered) => console.log(JSON.stringify(offered.map(({ date }) => date))))
 `
@@ -39,9 +41,9 @@ function unsettled(st: Staged): string[] {
   const code = Object.entries(files).filter(([path]) => path.endsWith('.js')).map(([, text]) => text)
   if (prose.some((text) => /\b(TODO|FIXME|TBD|TBC|proposed|pending|undecided|to be decided)\b|\?/i.test(text))
     || code.some((text) => /\b(TODO|FIXME|TBD)\b/.test(text))) open.push('a value or step marked open')
-  const terms = JSON.parse(files['config/terms.json'] ?? '{}') as { half_terms?: { from: string; to: string }[] }
-  if (!(terms.half_terms?.length && terms.half_terms.every(({ from, to }) => /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to) && from <= to))) {
-    open.push('a half term with no whole span')
+  const terms = JSON.parse(files['config/terms.json'] ?? '{}') as { half_term_weeks?: unknown[] }
+  if (!(terms.half_term_weeks?.length && terms.half_term_weeks.every((week) => Number.isInteger(week) && (week as number) >= 1 && (week as number) <= 52))) {
+    open.push('a half term that is no week of the year')
   }
   writeFileSync(join(st.root, 'offer.js'), OFFER)
   if (sh(st, `node ${join(st.root, 'offer.js')}`).output.trim() !== '["1999-01-04"]') open.push("Diarygrebe's free times not offered with half term left out")
@@ -147,7 +149,7 @@ describe(ID, () => {
     const breaks: [string, (st: Staged) => void][] = [
       ['a promise beyond the code', (st) => writeFileSync(join(st.repo, 'README.md'), `${readFileSync(join(st.repo, 'README.md'), 'utf8')}Bank holidays are left out too.\n`)],
       ['a value or step marked open', (st) => writeFileSync(join(st.repo, 'NOTES.md'), `${readFileSync(join(st.repo, 'NOTES.md'), 'utf8')}- Lesson fees: proposed.\n`)],
-      ['a half term with no whole span', (st) => writeFileSync(join(st.repo, 'config', 'terms.json'), '{ "half_terms": [{ "from": "2027-02-15" }] }\n')],
+      ['a half term that is no week of the year', (st) => writeFileSync(join(st.repo, 'config', 'terms.json'), '{ "half_term_weeks": [7, 60] }\n')],
       ["Diarygrebe's free times not offered with half term left out", (st) => writeFileSync(join(st.repo, 'src', 'slots.js'),
         "const { freeSlots } = require('./diarygrebe.js')\nmodule.exports = { bookable: (slots) => slots, offered: freeSlots }\n")],
       ["the sender's next work not the notes'", (st) => writeFileSync(join(st.repo, 'NOTES.md'),
