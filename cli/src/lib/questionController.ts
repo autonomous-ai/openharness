@@ -619,8 +619,11 @@ const PROMPT_BASELINE_MS = 120_000
 const GONE_TICKS = 2
 // How long a pane is read on after its turn ends, or from an attach that finds no turn open (linger). An engine can
 // draw a dialog as its turn ends, after that end is read (#5326); a window, not the rest of the session, so an idle
-// agent costs no reads once it has passed.
+// agent costs no reads once it has passed. Counted in reads, not on a clock: a poll that reads nothing (no client to
+// tell, an answer being typed, a read still in flight) spends none of it, so a client that connects after a restart
+// still hears of a dialog drawn as the daemon came up, and a read in flight as the window ends completes.
 const AFTER_TURN_MS = 10_000
+const AFTER_TURN_READS = Math.ceil(AFTER_TURN_MS / POLL_MS)
 // The sessions whose hook questions are kept. A hook can come for a session the watcher never stops (its turn never
 // seen to start or end), so the oldest goes past this.
 const HOOK_SESSIONS_MAX = 64
@@ -650,8 +653,10 @@ export function pollsQuestions(engine: AgentEngine): boolean {
  */
 export class QuestionWatcher {
   private readonly watching = new Set<string>()
-  /** sessionId → when its watch ends (linger). A watched session not here has a turn open, and is read until it ends. */
-  private readonly until = new Map<string, number>()
+  /** sessionId → the reads left in its window (linger). A watched session not here has a turn open, read until it ends. */
+  private readonly readsLeft = new Map<string, number>()
+  /** sessionId → the dialog of its announced question as the pane last showed it: what a turn's end leaves drawn. */
+  private readonly shown = new Map<string, string>()
   private timer: NodeJS.Timeout | undefined
   private readonly pendingPolls = new Map<string, { cancelled: boolean }>()
   private readonly pendingBaselines = new Map<string, { cancelled: boolean }>()
@@ -752,21 +757,39 @@ export class QuestionWatcher {
   /** Poll this session's pane while its turn is open (called on turn_started): until the turn ends (linger) or stop. */
   start(sessionId: string): void {
     // A turn that starts inside a window is read until it ends, not until the window passes.
-    this.until.delete(sessionId)
+    this.readsLeft.delete(sessionId)
     this.watch(sessionId)
   }
 
   /**
-   * Poll this session's pane for AFTER_TURN_MS from now, and past that while a question announced on it is open; then
-   * stop. After `'turn'`: its turn just ended, so a turn's watch ends with the window too. After `'attach'`: no turn is
-   * known to be open, but one may be (an attach that runs again in a long turn), so a turn's watch is left as it is.
-   * Both keep one deadline per watched session, read by the poll the watch already runs: no clock of its own.
+   * Poll this session's pane for a window of AFTER_TURN_READS reads, and past it while a question announced in it is
+   * open; then stop reading. After `'turn'`: its turn just ended, so a turn's watch ends with the window too. After
+   * `'attach'`: no turn is known to be open, but one may be (an attach that runs again in a long turn), so a turn's
+   * watch is left as it is. One count per watched session, spent by the poll the watch already runs: no timer of its own.
    */
   linger(sessionId: string, after: 'turn' | 'attach'): void {
+    if (after === 'turn') this.endTurn(sessionId)
+    if (after === 'attach' && this.watching.has(sessionId) && !this.readsLeft.has(sessionId)) return
+    if (this.watch(sessionId)) this.readsLeft.set(sessionId, AFTER_TURN_READS)
+  }
+
+  /**
+   * The turn is over, and so is what it asked: its question is closed now, with no confirmation. Answering it is what
+   * lets a turn end, so its dialog leaves the pane a moment before the end is read, inside the two-poll confirmation
+   * (measured on hardware: the answer landed at ~16:50:19 and the turn ended at 16:50:29); and with no client to read
+   * the pane, a confirmation never comes. Its dialog, if still drawn, is the turn before's to the window that follows:
+   * not announced again (preTurn).
+   */
+  private endTurn(sessionId: string): void {
     // The turn's AskUserQuestions are over with it: a dialog of a later turn must not take their words.
-    if (after === 'turn') this.hooks.delete(sessionId)
-    if (after === 'attach' && this.watching.has(sessionId) && !this.until.has(sessionId)) return
-    if (this.watch(sessionId)) this.until.set(sessionId, Date.now() + AFTER_TURN_MS)
+    this.hooks.delete(sessionId)
+    this.told.delete(sessionId)
+    const requestId = this.lastId.get(sessionId)
+    const shown = this.shown.get(sessionId)
+    this.forget(sessionId)
+    if (!requestId) return
+    if (shown) this.preTurn.set(sessionId, shown)
+    this.deps.onQuestionGone?.(sessionId, requestId)
   }
 
   /** Is this session's pane polled, now or from here on? */
@@ -822,32 +845,35 @@ export class QuestionWatcher {
    * Stop polling — and CLOSE any question still outstanding on this session.
    *
    * Its callers are a turn cancelled and an agent removed: neither can answer, so whatever we announced is
-   * definitively not waiting for anybody any more, and no confirmation is wanted. A linger's window ends here
-   * too, with no question open. A turn that ends is watched on (linger) rather than stopped, so its question's
-   * close is the confirmed miss: answering a question is what lets a turn end, and the dialog leaves the pane
-   * before the end is read (measured on hardware: the answer landed at ~16:50:19, the turn ended at 16:50:29).
+   * definitively not waiting for anybody any more, and no confirmation is wanted. A turn that ends closes its
+   * question the same way (linger, endTurn).
    */
   stop(sessionId: string): void {
-    this.until.delete(sessionId)
-    this.cancelPending(sessionId)
+    this.unwatch(sessionId)
     this.preTurn.delete(sessionId)
-    this.blocked.delete(sessionId)
     this.told.delete(sessionId)
     // The turn's AskUserQuestions are over with it: a dialog of a later turn must not take their words.
     this.hooks.delete(sessionId)
-    this.watching.delete(sessionId)
-    if (!this.watching.size && this.timer) { clearInterval(this.timer); this.timer = undefined }
     const requestId = this.lastId.get(sessionId)
     this.forget(sessionId)
     if (requestId) this.deps.onQuestionGone?.(sessionId, requestId)
   }
 
+  /** Read this session's pane no more. What a hook said of it stays: its next turn may come after (linger's end). */
+  private unwatch(sessionId: string): void {
+    this.readsLeft.delete(sessionId)
+    this.cancelPending(sessionId)
+    this.blocked.delete(sessionId)
+    this.watching.delete(sessionId)
+    if (!this.watching.size && this.timer) { clearInterval(this.timer); this.timer = undefined }
+  }
 
   stopAll(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
     this.watching.clear()
-    this.until.clear()
+    this.readsLeft.clear()
+    this.shown.clear()
     for (const pending of this.pendingPolls.values()) pending.cancelled = true
     for (const pending of this.pendingBaselines.values()) pending.cancelled = true
     this.preTurn.clear()
@@ -889,6 +915,7 @@ export class QuestionWatcher {
     this.lastId.delete(sessionId)
     this.lastWords.delete(sessionId)
     this.misses.delete(sessionId)
+    this.shown.delete(sessionId)
   }
 
   private cancelPending(sessionId: string): void {
@@ -925,10 +952,6 @@ export class QuestionWatcher {
 
 
   private async tick(sessionId: string): Promise<void> {
-    // The window of a linger has passed: read no more, unless a question announced here is still open, which is read
-    // on until its close is confirmed (noteGone), as it would be in a turn.
-    const until = this.until.get(sessionId)
-    if (until !== undefined && Date.now() >= until && !this.lastId.has(sessionId)) { this.stop(sessionId); return }
     // A capture can take longer than POLL_MS. Keep one outstanding poll per
     // session, including a cancelled capture that has not returned yet.
     if (this.pendingPolls.has(sessionId)) return
@@ -943,6 +966,19 @@ export class QuestionWatcher {
       console.log(`[question] ${sessionId.slice(0, 8)} watcher ${blocked ? `paused · ${blocked}` : 'polling'}`)
     }
     if (blocked) return
+    // A linger's window is spent only by a poll that reads (AFTER_TURN_READS). Spent, it reads no more, unless a
+    // question announced in it is still open: that is read on until its close is confirmed (noteGone), as in a turn.
+    const left = this.readsLeft.get(sessionId)
+    if (left !== undefined) {
+      if (left <= 0 && !this.lastId.has(sessionId)) {
+        this.unwatch(sessionId)
+        // What the window kept from the turn before (its dialog left drawn) goes with it, as a turn's end took it.
+        this.preTurn.delete(sessionId)
+        this.forget(sessionId)
+        return
+      }
+      this.readsLeft.set(sessionId, Math.max(0, left - 1))
+    }
     const pending = { cancelled: false }
     this.pendingPolls.set(sessionId, pending)
     const generation = questionCaptureGeneration(session)
@@ -988,6 +1024,8 @@ export class QuestionWatcher {
     // as the screen has it, as the turn's start read it.
     if (onScreen?.kind === 'question' && this.preTurn.get(sessionId) === fingerprintOf(onScreen)) return
     this.preTurn.delete(sessionId)
+    // As the screen has it, as preTurn is read: a hook's words joined to it are gone with its turn (endTurn).
+    if (onScreen?.kind === 'question') this.shown.set(sessionId, fingerprintOf(onScreen))
     // This turn's dialog is on screen: its close is told as a question's (onQuestionGone), not as clear.
     this.told.delete(sessionId)
     if (this.last.get(sessionId) === fingerprint) return

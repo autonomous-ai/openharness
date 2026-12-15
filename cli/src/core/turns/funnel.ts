@@ -187,8 +187,8 @@ export function funnelFor({
           deviceInput.onTurnEnded(agentId)
         }
         input.onTurnEnded(agentIdFor(sessionId))
-        // An engine can draw a dialog as its turn ends, after this end is read (#5326): the pane is read on for a
-        // while, and on while a question found there is open, not stopped at once.
+        // The turn's question closes with it, and the pane is read on for a while, not stopped at once: an engine
+        // can draw a dialog as its turn ends, after this end is read (#5326).
         // Command Code asks AFTER the turn: `ask_user_question` ends the turn (its Stop hook fires), the
         // dialog goes up, and the answer opens a NEW turn. Stopping the watcher here is what left the
         // terminal sitting on a question the device never showed. Its watcher, started with its turn, runs
