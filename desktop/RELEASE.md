@@ -92,11 +92,13 @@ input, so a candidate has its release's shape. The manifest tools hold the line 
   release without it while the live manifest has `desktop-*` keys and no `tim-*` key (installs from before Tim would be
   left behind). `--check-only` says so in preflight, before anything builds.
 - **The update pair gates the bridge.** Its preflight (`--check-only --bridge --update-pair "$GITHUB_SHA"`) refuses
-  unless `.github/workflows/desktop-update-pair.yml` has a completed, successful run for that exact commit: one GitHub
-  API call (`actions/workflows/desktop-update-pair.yml/runs?head_sha=<sha>&status=success`) with the workflow's own
-  token and its `actions: read`. It logs the run it found (its id and URL) or why it refused. So run the update pair on
-  the commit the bridge releases (a candidate's branch head, then main's merge commit the tag names) before preparing or
-  tagging it. Releases after the bridge do not ask.
+  unless `.github/workflows/desktop-update-pair.yml` has a completed, successful, dispatched (`workflow_dispatch`) run
+  for that exact commit: one GitHub API call (`actions/workflows/desktop-update-pair.yml/runs?head_sha=<sha>&status=success`)
+  with the workflow's own token and its `actions: read`. It logs the run it found (its id and URL) or why it refused. A
+  candidate (`prepare_only`) is checked with `--candidate` instead and asks for no pair: it writes only under
+  `harness/desktop-candidates/`, never a live key. So run the update pair on main's merge commit the bridge's tag names
+  before tagging it (and on a candidate's branch head before people test the candidate). Releases after the bridge do
+  not ask.
 - Every release must be newer than every `desktop-*` and `tim-*` version live, and `make release-desktop` bumps from the
   highest of them.
 - The bridge's parts are twelve (`harness-*.json` beside Tim's six) and its verification checks eighteen downloads.

@@ -135,8 +135,11 @@ def require_update_pair(repository, sha, api=gh_api):
     if not isinstance(runs, list):
         raise ValueError("GitHub's answer about the update pair holds no workflow_runs")
     for run in runs:
+        # A dispatch alone: a pull_request run reports the PR head's SHA but runs the base branch's workflow file, so
+        # only a dispatch runs the pair as the release commit holds it.
         if (isinstance(run, dict) and run.get("head_sha") == sha and run.get("status") == "completed"
-                and run.get("conclusion") == "success" and run.get("path") == f".github/workflows/{UPDATE_PAIR}"):
+                and run.get("conclusion") == "success" and run.get("path") == f".github/workflows/{UPDATE_PAIR}"
+                and run.get("event") == "workflow_dispatch"):
             return run
     raise ValueError(f"no successful {UPDATE_PAIR} run for {sha}: the bridge moves every install from before Tim, so it "
                      "is released only from a commit whose update pair passed; run it on this commit first")
@@ -186,18 +189,26 @@ def main(argv=None):
     parser.add_argument("--bridge", action="store_true", help="the bridge release: Tim's keys and, once, the old ones")
     parser.add_argument("--update-pair", metavar="SHA",
                         help="with --bridge --check-only: the release commit, which a passed update pair must name")
+    # A candidate (--prepare) writes only under harness/desktop-candidates/, never a live key: the update pair guards
+    # the step that can't be undone, the bridge's own publication, which promotes or builds from the merge commit.
+    parser.add_argument("--candidate", action="store_true",
+                        help="with --bridge --check-only: the check before a candidate, which asks for no update pair")
     args = parser.parse_args(argv)
     if not args.check_only and args.parts is None:
         parser.error("publication requires --parts")
-    if args.check_only and args.bridge and not args.update_pair:
-        parser.error("--bridge --check-only needs --update-pair <the release commit>")
+    if args.candidate and not args.check_only:
+        parser.error("--candidate is only a check: a publication always writes the live manifest")
+    if args.check_only and args.bridge and not args.update_pair and not args.candidate:
+        parser.error("--bridge --check-only needs --update-pair <the release commit>, or --candidate")
     try:
         version_tuple(args.version)
         if args.check_only:
             live, _ = read_live(args.manifest, args.allow_initialize)
             require_new_version(args.version, live, args.allow_initialize)
             require_shape(live, args.bridge)
-            if args.bridge:
+            if args.bridge and args.candidate and not args.update_pair:
+                print("The bridge's check before a candidate: no update pair asked, as a candidate writes no live key")
+            elif args.bridge:
                 run = require_update_pair(os.environ.get("GITHUB_REPOSITORY", ""), args.update_pair)
                 print(f"The update pair passed for {args.update_pair}: run {run.get('id')}, {run.get('html_url')}")
             print(f"Desktop {args.version} is newer than the live manifest")

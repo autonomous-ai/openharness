@@ -195,7 +195,10 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
     def test_the_bridges_preflight_asks_for_a_passed_update_pair_of_the_release_commit(self):
         job = self.job("preflight")
         check = steps(job)[self.step(job, "--check-only")]
-        self.assertIn('[[ -z "${DESKTOP_BRIDGE:-}" ]] || args+=(--update-pair "$GITHUB_SHA")', check)
+        # The bridge's publication needs the pair; a candidate, which writes no live key, asks for none.
+        self.assertIn('if [[ "$PREPARE_ONLY" == true ]]; then args+=(--candidate); '
+                      'else args+=(--update-pair "$GITHUB_SHA"); fi', check)
+        self.assertIn("PREPARE_ONLY: ${{ inputs.prepare_only }}\n", check)
         self.assertIn("GH_TOKEN: ${{ github.token }}\n", check)
         # The token reads runs: the workflow grants actions: read, and the job narrows nothing.
         text = (ROOT / ".github/workflows/release-desktop.yml").read_text()

@@ -99,7 +99,7 @@ def main(argv):
     source, target = argv
     try:
         harness_shaped_zip(source, target)
-    except (Refused, OSError, zipfile.BadZipFile) as error:
+    except (Refused, OSError, zipfile.BadZipFile, struct.error, ValueError, NotImplementedError) as error:
         # A half-written zip must not reach an upload.
         try:
             os.remove(target)

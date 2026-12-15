@@ -145,7 +145,7 @@ sys.stdout.write(answer.read_text())
     @staticmethod
     def passed_run(**change):
         run = dict(id=4242, head_sha=SHA, status="completed", conclusion="success", path=PAIR_PATH,
-                   html_url="https://github.com/owner/project/actions/runs/4242")
+                   event="workflow_dispatch", html_url="https://github.com/owner/project/actions/runs/4242")
         run.update(change)
         return run
 
@@ -172,7 +172,10 @@ sys.stdout.write(answer.read_text())
     def test_the_bridges_preflight_refuses_without_a_passed_update_pair_saying_why(self):
         for runs in ([], [self.passed_run(head_sha="b" * 40)], [self.passed_run(conclusion="failure")],
                      [self.passed_run(status="in_progress", conclusion=None)],
-                     [self.passed_run(path=".github/workflows/other.yml")]):
+                     [self.passed_run(path=".github/workflows/other.yml")],
+                     # A pull_request run reports the PR head's SHA but runs the base branch's workflow file: only
+                     # a dispatch runs the pair as the release commit holds it.
+                     [self.passed_run(event="pull_request")], [self.passed_run(event="pull_request_target")]):
             with self.subTest(runs=runs):
                 self.answer(runs)
                 result, _ = self.bridge_preflight()
@@ -184,11 +187,23 @@ sys.stdout.write(answer.read_text())
         self.assertIn("could not ask GitHub for the update pair's runs", result.stderr)
         self.assertIn("HTTP 403", result.stderr)
 
+    # A candidate (--prepare) writes only under harness/desktop-candidates/, never a live key: its bridge preflight
+    # asks GitHub nothing. The update pair guards the step that can't be undone, the bridge's own publication.
+    def test_a_candidates_bridge_preflight_asks_for_no_update_pair(self):
+        self.seed_live(self.harness_only())
+        result, _ = self.run_publisher(flags=("--check-only", "--bridge", "--candidate"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.gh_calls(), [])
+        self.assertIn("a candidate", result.stdout)
+        result, _ = self.run_publisher(flags=("--bridge", "--candidate"))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--candidate is only a check", result.stderr)
+
     def test_the_bridges_preflight_needs_the_commit_and_no_other_release_asks(self):
         self.seed_live(self.harness_only())
         result, _ = self.run_publisher(flags=("--check-only", "--bridge"))
         self.assertEqual(result.returncode, 2)
-        self.assertIn("--bridge --check-only needs --update-pair", result.stderr)
+        self.assertIn("--bridge --check-only needs --update-pair <the release commit>, or --candidate", result.stderr)
         for sha in ("a" * 39, "A" * 40, "main"):
             result, _ = self.run_publisher(flags=("--check-only", "--bridge", "--update-pair", sha))
             self.assertNotEqual(result.returncode, 0)
