@@ -14,16 +14,20 @@ import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
 
 import 'pane_list_column_test.dart' show paneListActivityInk, paneListLineInks;
+import 'support/resource_picker.dart' show resourceSearch;
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
 
-/// The Layout chord on this platform, pressed with its modifiers held.
-Future<void> _pressLayout(WidgetTester tester) async {
+/// [action]'s chord on this platform, pressed with its modifiers held.
+Future<void> _press(
+  WidgetTester tester,
+  ShortcutAction action,
+  LogicalKeyboardKey trigger,
+) async {
   final chord = appShortcuts()
       .singleWhere(
         (shortcut) =>
-            shortcut.action == ShortcutAction.showLayout &&
-            shortcut.activator.trigger == LogicalKeyboardKey.keyL,
+            shortcut.action == action && shortcut.activator.trigger == trigger,
       )
       .activator;
   final modifiers = [
@@ -39,6 +43,12 @@ Future<void> _pressLayout(WidgetTester tester) async {
   for (final modifier in modifiers.reversed) {
     await tester.sendKeyUpEvent(modifier);
   }
+  await tester.pump();
+}
+
+/// The Layout chord on this platform, pressed with its modifiers held.
+Future<void> _pressLayout(WidgetTester tester) async {
+  await _press(tester, ShortcutAction.showLayout, LogicalKeyboardKey.keyL);
   await tester.pumpAndSettle();
 }
 
@@ -130,6 +140,66 @@ void main() {
         tabActivity(app, app.activeSwarm),
         isNot(HarnessActivity.needsInput),
       );
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+      TargetPlatform.windows,
+    }),
+  );
+
+  // A dialog's wait has no words, so its row in the harnesses that need input
+  // says its state alone: never the state and a separator with nothing after,
+  // which the picker's row and its screen reader line both show.
+  testWidgets(
+    'a dialog in the harnesses needing input reads its state, with no bare '
+    'separator (#5479)',
+    (tester) async {
+      final app = createApp(connected: true);
+      final pane = app.adoptSessionForTest(terminal('a0', []));
+      final asking = app.adoptSessionForTest(terminal('a1', []));
+      await mount(tester, app);
+      await app.handleMachineEventForTest('m', {
+        'type': 'commander_question',
+        'agentId': pane.agentId,
+        'payload': {
+          'requestId': 'd_x',
+          'questions': <dynamic>[],
+          'dialog': 'account',
+        },
+      });
+      await app.handleMachineEventForTest('m', {
+        'type': 'commander_question',
+        'agentId': asking.agentId,
+        'payload': {
+          'requestId': 'q_x',
+          'questions': [
+            {
+              'q': 'Which folder?',
+              'options': ['A', 'B'],
+            },
+          ],
+        },
+      });
+      await tester.pump();
+
+      await _press(
+        tester,
+        ShortcutAction.showAttention,
+        LogicalKeyboardKey.keyI,
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      String detailOf(TerminalPane of) =>
+          resourceSearch(tester).rows
+              .singleWhere((row) => row.agentId == of.agentId)
+              .detail;
+      expect(detailOf(pane), 'Needs input');
+      // A question keeps its words after its state.
+      expect(detailOf(asking), 'Needs input · Which folder?');
 
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
