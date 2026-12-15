@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computerSleeps } from '../testing/computerSleep.js'
-import { EngineSignIns, finishFirstRun, loopbackRedirectOf, printedSignInPageOf, SIGN_IN_PINS, signInPage, trustHarnessFolder, type EngineLogin,
-  type SignInEngine } from './engineSignIn.js'
+import { browserPageOf, EngineSignIns, finishFirstRun, loopbackRedirectOf, printedSignInPageOf, SIGN_IN_PINS, signInPage, trustHarnessFolder,
+  type EngineLogin, type SignInEngine } from './engineSignIn.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
@@ -39,6 +39,12 @@ const OLD_PAGE = CODE_PAGE.replace('https://claude.com/cai/', 'https://claude.ai
 const localPageAt = (host: string) => CODE_PAGE.replace(CODE_REDIRECT, `redirect_uri=${encodeURIComponent(`http://${host}/callback`)}`)
 const LOCAL_PAGE = localPageAt('localhost:57823')
 const OUTPUT = `Opening browser to sign in…\nIf the browser didn't open, visit: ${CODE_PAGE}\nPaste code here if prompted > `
+// Claude Code 2.1.347 online prints an opaque page instead: claude.ai's, one key of its own (`z-` and 43 characters, a
+// made-up one here), no client and no redirect; the page it hands BROWSER is still the whole one (#5460).
+const OPAQUE_PAGE = `https://claude.ai/oauth/authorize?z-${'aB3_-xYz9Q'.repeat(4)}k7M`
+const OPAQUE_OUTPUT = OUTPUT.replace(CODE_PAGE, OPAQUE_PAGE)
+/** How cross-spawn (execa's, which Claude Code's npm builds run BROWSER by) escapes an argument for cmd.exe. */
+const caretEscaped = (text: string) => text.replace(/([()\][%!^"`<>&|;, *?])/g, '^$1')
 
 /** A login that prints its page and waits. BROWSER's page is Claude Code's on Linux alone: [local] is the one it handed
  *  BROWSER (null: none yet), and `false` gives a login with no BROWSER page, as Codex's everywhere and Claude Code's on
@@ -309,6 +315,105 @@ describe('Claude Code signed in from Chat UI', () => {
     f.child.stdout.write(OUTPUT)
     await tick()
     expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: CODE_PAGE, codeUrl: CODE_PAGE })
+  })
+
+  // #5460: the opaque page names no client and no redirect, so it is sent only beside the page BROWSER was handed, once
+  // that one passed the pins; the phone opens that one.
+  it("sends today's opaque printed page once the page BROWSER was handed passes", async () => {
+    const f = fakeLogin()
+    const signIns = signInsOf(() => f.login, vi.fn(), () => 0)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(OPAQUE_OUTPUT)
+    await tick()
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: LOCAL_PAGE, codeUrl: OPAQUE_PAGE })
+    expect(f.end).not.toHaveBeenCalled()
+  })
+
+  it('refuses the opaque page when BROWSER was handed nothing, naming neither page', async () => {
+    logged.length = 0
+    const f = fakeLogin(null)
+    let now = 0
+    const signIns = signInsOf(() => f.login, vi.fn(), () => now)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(OPAQUE_OUTPUT)
+    await tick()
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toMatchObject({ state: 'starting' })
+    now = 5_000
+    const answer = await signIns.read({ operationId: 'op1', engine: 'claude' })
+    expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' })
+    expect(f.end).toHaveBeenCalledTimes(1)
+    expect(logged).toEqual(['[engine-sign-in] claude · page refused · unconfirmed'])
+  })
+
+  it('refuses the opaque page at once from a login whose BROWSER is not read', async () => {
+    logged.length = 0
+    const f = fakeLogin(false)
+    const signIns = signInsOf(() => f.login, vi.fn(), () => 0)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(OPAQUE_OUTPUT)
+    await tick()
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toMatchObject({ error: 'SIGN_IN_FAILED' })
+    expect(logged).toEqual(['[engine-sign-in] claude · page refused · unconfirmed'])
+  })
+
+  it.each([
+    ['unconfirmed', CODE_PAGE],
+    ['client', LOCAL_PAGE.replace(CLAUDE_CLIENT, '00000000-0000-4000-8000-000000000000')],
+    ['host', LOCAL_PAGE.replace('https://claude.com/', 'https://evil.example/')],
+  ])('refuses the opaque page beside a page BROWSER was handed that fails: %s', async (reason, local) => {
+    logged.length = 0
+    const f = fakeLogin(local)
+    const signIns = signInsOf(() => f.login, vi.fn(), () => 0)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(OPAQUE_OUTPUT)
+    await tick()
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toMatchObject({ error: 'SIGN_IN_FAILED' })
+    expect(logged).toEqual([`[engine-sign-in] claude · page refused · ${reason}`])
+  })
+
+  // Its exact host, path and one key alone: any other page without a client is refused as before, whatever BROWSER had.
+  it.each([
+    ['client', OPAQUE_PAGE.replace('https://claude.ai/', 'https://claude.com/')],
+    ['client', OPAQUE_PAGE.replace('https://claude.ai/', 'https://platform.claude.com/')],
+    ['path', OPAQUE_PAGE.replace('/oauth/authorize', '/oauth/other')],
+    ['scheme', OPAQUE_PAGE.replace('https:', 'http:')],
+    ['client', `${OPAQUE_PAGE}&x=1`],
+    ['client', `${OPAQUE_PAGE}=v`],
+    ['client', OPAQUE_PAGE.replace('k7M', 'k7')],
+    ['client', OPAQUE_PAGE.replace('k7M', 'k7MM')],
+    ['client', OPAQUE_PAGE.replace('?z-', '?Z-')],
+    ['client', OPAQUE_PAGE.replace('k7M', 'k7.')],
+    ['fragment', `${OPAQUE_PAGE}#x`],
+    ['host', OPAQUE_PAGE.replace('https://claude.ai/', 'https://claude.ai:444/')],
+  ])('refuses a printed page that is not the exact opaque form: %s, %s', async (reason, printed) => {
+    logged.length = 0
+    const f = fakeLogin()
+    const signIns = signInsOf(() => f.login, vi.fn(), () => 0)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(OPAQUE_OUTPUT.replace(OPAQUE_PAGE, printed))
+    await tick()
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toMatchObject({ error: 'SIGN_IN_FAILED' })
+    expect(logged).toEqual([`[engine-sign-in] claude · page refused · ${reason}`])
+  })
+
+  // #5460: on Windows BROWSER is a `.cmd` that writes the command line cmd.exe ran it by, as no batch reads a page with
+  // `&` and `%` from its arguments safely: the page is the one URL in it, however its caller quoted and escaped it.
+  it.each([
+    ['a shell', String.raw`C:\WINDOWS\system32\cmd.exe /d /s /c ""C:\T\browser.cmd" "${LOCAL_PAGE}""`],
+    ['its argument quoted', String.raw`C:\WINDOWS\system32\cmd.exe /d /s /c ""C:\T\browser.cmd" "\"${LOCAL_PAGE}\"""`],
+    ['cross-spawn', String.raw`C:\WINDOWS\system32\cmd.exe /d /s /c "^"C:\T\browser.cmd^" ^"\^"${caretEscaped(LOCAL_PAGE)}\^"^""`],
+    ['bare', String.raw`C:\WINDOWS\system32\cmd.exe /c C:\T\browser.cmd ${LOCAL_PAGE.replaceAll('&', '^&')}`],
+  ])('reads the page from the command line a Windows BROWSER was run by: %s', (_, line) => {
+    expect(browserPageOf(`${line}\r\n`, 'win32')).toBe(LOCAL_PAGE)
+  })
+
+  it('reads no page from a Windows command line with none, or with two', () => {
+    expect(browserPageOf(String.raw`C:\WINDOWS\system32\cmd.exe /c C:\T\browser.cmd` + '\r\n', 'win32')).toBeNull()
+    expect(browserPageOf(`cmd.exe /c b.cmd ${LOCAL_PAGE} ${CODE_PAGE}`, 'win32')).toBeNull()
+    expect(browserPageOf('', 'win32')).toBeNull()
+    expect(browserPageOf(`${LOCAL_PAGE}\n`, 'linux')).toBe(LOCAL_PAGE)
+    expect(browserPageOf(`${LOCAL_PAGE}\n`, 'darwin')).toBe(LOCAL_PAGE)
+    expect(browserPageOf('\n', 'darwin')).toBeNull()
   })
 
   it('says Claude refused in a fixed line; a new id stops the sign-in before it', async () => {
