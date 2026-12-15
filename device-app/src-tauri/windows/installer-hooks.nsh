@@ -15,7 +15,9 @@
 
 ; A file the installer cannot write fails the install, never skipped: its error box offers Retry and Cancel, and a
 ; silent install answers Cancel, where the default, Ignore, went on without the file. So an update that moved
-; harness-device.exe aside either writes the new one or fails, and .onInstFailed puts the old one back.
+; harness-device.exe aside either writes the new one or fails, and .onInstFailed puts the old one back. The updater runs
+; this installer silent (/S, its quiet mode in tauri.conf.json), so that box, and the one for a write that fails part
+; way, as on a full disk, are answered by the installer itself: a passive one (/P) showed them and waited on a person.
 AllowSkipFiles off
 
 !macro HARNESS_MOVE_INSTALL_FOLDER
@@ -30,8 +32,8 @@ AllowSkipFiles off
   Pop $0
 !macroend
 
-; A GUI or passive (/P, the updater's) install: after .onInit has read the key, before the reinstall page runs the
-; old uninstaller on the folder the key holds.
+; A GUI or passive (/P) install: after .onInit has read the key, before the reinstall page runs the old uninstaller on
+; the folder the key holds.
 !define MUI_CUSTOMFUNCTION_GUIINIT HarnessMoveInstallFolder
 Function HarnessMoveInstallFolder
   !insertmacro HARNESS_MOVE_INSTALL_FOLDER
@@ -489,7 +491,7 @@ Function .onInstFailed
     ${Loop}
     ${If} $0 <> 0
       StrCpy $HarnessMovedAside 0
-      !insertmacro HARNESS_LOG "update: install failed; ${HARNESS_EXE} put back"
+      !insertmacro HARNESS_LOG "update: install failed; ${HARNESS_EXE} put back (code update-install-failed)"
       !insertmacro HARNESS_START_HELD
     ${Else}
       !insertmacro HARNESS_LOG "update: install failed: ${HARNESS_EXE} not put back (code update-put-back)"

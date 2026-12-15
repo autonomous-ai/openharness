@@ -46,7 +46,7 @@ fn windows_installs_per_user_as_harness_device() {
 /// the hooks put the old app back (#5444). Installed per user, a quiet install asks for no administrator.
 #[test]
 fn the_windows_update_installs_quiet() {
-    assert_eq!(config("tauri.conf.json")["plugins"]["updater"]["windows"]["installMode"], "quiet");
+    assert_eq!(config("tauri.conf.json")["plugins"]["updater"]["windows"], json!({ "installMode": "quiet" }));
     assert_eq!(config("tauri.windows.conf.json")["bundle"]["windows"]["nsis"]["installMode"], "currentUser");
 }
 
