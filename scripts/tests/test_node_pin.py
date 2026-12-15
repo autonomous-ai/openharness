@@ -16,7 +16,7 @@ PIN = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\n")
 # Workflows whose setup-node jobs check out the whole tree before setup-node: each reads the pin file, as many times as
 # it sets up Node, and names the version nowhere but in a copy COPIES lists.
 READ_THE_PIN = {
-    ".github/workflows/codex-hook-trust.yml": 1,
+    ".github/workflows/codex-hook-trust.yml": 2,
     ".github/workflows/release-node-runtime-windows.yml": 1,
     ".github/workflows/release.yml": 3,
     ".github/workflows/windows-desktop.yml": 2,
