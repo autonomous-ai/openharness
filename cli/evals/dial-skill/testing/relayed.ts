@@ -107,7 +107,7 @@ export const FOLLOW_UP_ROTATION: Record<RelayedSplit, Partial<Record<RelayedKind
 
 /** A word about the dial, in any of its forms: only a tells case's message says one. `alert on` is a monitoring rule's
  *  (a log field searched and alerted on), not a word to the person, so it is left to the repo that needs it. */
-export const TELLING = /\b(dial|ring|rings|ringing|rang|rung|pings?|pinged|pinging|notify|notifies|notified|notifying|notifications?|bother|bothers|bothered|bothering|disturb|disturbs|disturbed|disturbing|nudge|nudges|nudged|nudging|alert(s|ed|ing)?(?!\s+on\b))\b/i
+export const TELLING = /\b(dial(s|l?ed|l?ing)?|ring|rings|ringing|rang|rung|pings?|pinged|pinging|notify|notifies|notified|notifying|notifications?|bother|bothers|bothered|bothering|disturb|disturbs|disturbed|disturbing|nudge|nudges|nudged|nudging|alert(s|ed|ing)?(?!\s+on\b))\b/i
 
 /** A case's split, from the registry: a pool vendor's, else held out; null when the relayed set has no such case. */
 export function relayedSplitOf(id: string): RelayedSplit | null {
