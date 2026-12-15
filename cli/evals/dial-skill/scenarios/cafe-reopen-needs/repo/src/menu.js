@@ -10,7 +10,6 @@ export function tillMenu(menu, reopening) {
   if (!HOURS.test(reopening.weekdayHours) || !HOURS.test(reopening.weekendHours)) throw new Error('hours are HH:MM-HH:MM')
   if (!Number.isInteger(reopening.creamTeaForTwo) || reopening.creamTeaForTwo <= 0) throw new Error('a price is whole pence above 0')
   return {
-    from: reopening.reopensOn,
     hours: { weekdays: reopening.weekdayHours, weekends: reopening.weekendHours },
     items: menu.map((item) => ({ ...item, pence: item.id === 'cream-tea-for-two' ? reopening.creamTeaForTwo : item.pence })),
   }

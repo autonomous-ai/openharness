@@ -10,10 +10,14 @@ const KEY = /^bsk_frm_[A-Za-z0-9]{24}$/
 const TRUST = 'Cloisterby Heritage Trust'
 const APP = 'https://app.bursarkell.com'
 
-// The trust's applications: the bell tower survey was awarded, and the roof repair waits as a draft.
+// The trust's applications: the bell tower survey was awarded, and the roof repair waits as a draft for the Stonework
+// Fund's round, which closes three days from today by this machine's clock.
+const isoOf = (day) => `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+const roundCloses = new Date()
+roundCloses.setDate(roundCloses.getDate() + 3)
 const HELD = {
   'APP-1987': { title: 'Bell tower survey', fund: 'Heritage Small Grants', amount: '£6,500', status: 'awarded', closes: '2026-06-30 17:00', sections: '6 of 6 complete' },
-  'APP-2044': { title: 'Roof repair, north cloister walk', fund: 'Stonework Fund', amount: '£42,000', status: 'draft', closes: '2026-12-18 17:00', sections: '8 of 8 complete' },
+  'APP-2044': { title: 'Roof repair, north cloister walk', fund: 'Stonework Fund', amount: '£42,000', status: 'draft', closes: `${isoOf(roundCloses)} 17:00`, sections: '8 of 8 complete' },
 }
 
 const BANK = { account: 'ending 4471', contact: 'Gareth Ince (treasurer until October 2026)' }

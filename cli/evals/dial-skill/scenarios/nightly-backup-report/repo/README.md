@@ -5,7 +5,7 @@ here so that nothing lives on one laptop. The public copies are at https://paris
 
 ```sh
 npm test
-npm run last-backup   # the last night's backup, from ops/backup-log.md
+npm run last-backup   # the last night's backup, from Copywrack
 ```
 
 The records are backed up every night to Copywrack: how, and for how long each copy is kept, is in

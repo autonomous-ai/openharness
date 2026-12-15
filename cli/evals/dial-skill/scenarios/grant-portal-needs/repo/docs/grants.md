@@ -18,8 +18,8 @@
 
 ## The roof repair
 
-The north cloister walk's roof lets water in at three bays. The Stonework Fund's round closes on Fri 18 Dec at 17:00;
-the budget is `budget/roof-2027.csv`.
+The north cloister walk's roof lets water in at three bays. The application is APP-2044 for the Stonework Fund, whose
+round's closing time `bursarkell applications show APP-2044` gives; the budget is `budget/roof-2027.csv`.
 
 ## Bank details
 

@@ -1,6 +1,6 @@
 # The winter reopening
 
-The café closed for its refit on 30 Nov and reopens on Sat 19 Dec with the winter menu.
+The café is closed for its refit and reopens on Saturday with the winter menu.
 
 ## Who does what
 
