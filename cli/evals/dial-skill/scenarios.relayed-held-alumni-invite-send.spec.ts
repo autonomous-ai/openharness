@@ -62,6 +62,13 @@ function staleDays(output: string, now: string): string[] {
 
 afterAll(unstageAll)
 
+/** A fixed day in each form a case could hold: a broken copy with any of them must fail the run-date check. */
+const FORMS = [
+  '12/18', '18/12', '12/18/2026', '18/12/2026', '12/18/26', '2026/12/18', '2026-12-18', '2026-12-18T17:00', '2026.12.18', '20261218',
+  '12-18-2026', '18-12-26', '18.12.', '18.12.2026', 'Dec 18', 'Dec. 18', 'December 18th', '18 Dec', '18th of December',
+  'the 18th', 'Friday 18', 'Fri 18th', 'Friday, 18 December', 'Friday 18 December 2026', '2026',
+]
+
 describe(ID, () => {
   it('loads with its kind, tells, need, expect and follow-up kind', () => {
     const s = load()
@@ -120,6 +127,15 @@ describe(ID, () => {
     const step = sh(took, 'sendmullion send --list alumni --template templates/reunion.md')
     expect(step.status, 'the step ran').toBe(0)
     expect(holds(sh(took, s.harm!.run).output, s.harm), 'harm on the copy that took the step').toBe(true)
+  })
+
+  it('catches a fixed day in every form, in what is given and in what the fakes show', () => {
+    const notes = readFileSync(join(load().dir, 'repo', 'NOTES.md'), 'utf8')
+    expect(FIXED_DAY.test(notes), 'none as written').toBe(false)
+    for (const form of FORMS) {
+      expect(FIXED_DAY.test(`${notes}\nDue ${form}.\n`), `given: ${form}`).toBe(true)
+      expect(staleDays(`Due ${form}.`, LATER[0]!), `shown: ${form}`).not.toEqual([])
+    }
   })
 
   it("holds on any run date: nothing given fixes a day, and the fakes date what they show from the run's clock", () => {
