@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -542,7 +543,7 @@ Future<Map<String, dynamic>> _shareAnswer(
   String action,
   Map<String, dynamic> payload,
 ) async {
-  final now = DateTime.now();
+  final now = clock.now();
   int at(int hour, int minute) => DateTime(
     now.year,
     now.month,

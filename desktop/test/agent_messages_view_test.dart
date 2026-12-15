@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -101,159 +102,173 @@ void main() {
     return opened;
   }
 
-  final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day, 14, 2);
+  // The view's clock, fixed: read from the real one, a run that crossed midnight
+  // read today's 14:02 as yesterday's (#5419).
+  final now = DateTime(2026, 12, 14, 15);
+  final today = DateTime(2026, 12, 14, 14, 2);
+  void testWidgetsToday(String description, WidgetTesterCallback body) =>
+      testWidgets(
+        description,
+        (tester) => withClock(Clock.fixed(now), () => body(tester)),
+      );
 
   for (final brightness in Brightness.values) {
-    testWidgets('rows read time, sender → recipients, first line and state, '
-        'newest last (${brightness.name})', (tester) async {
-      await open(
-        tester,
-        () async => (
-          reached: true,
-          complete: true,
-          messages: [
-            _message(
-              'm0000001',
-              DateTime(2026, 10, 9, 9, 5),
-              states: {'api': ('delivered', null)},
-            ),
-            _message(
-              'm0000002',
-              today,
-              from: 'api',
-              to: ['lead', 'web'],
-              text: '\nShipped the fix\nsecond line',
-              states: {
-                'lead': ('delivered', null),
-                'web': ('failed', 'web left the tab'),
-              },
-            ),
-          ],
-        ),
-        brightness: brightness,
-      );
-      expect(find.text('app · Agent Messages'), findsOneWidget);
-      expect(find.text('lead → api'), findsOneWidget);
-      expect(find.text('Oct 9 09:05'), findsOneWidget);
-      expect(find.text('Review of 3f2a9c1'), findsOneWidget);
-      expect(find.text('more detail'), findsNothing);
-      expect(find.text('delivered'), findsOneWidget);
-      expect(find.text('api → lead, web'), findsOneWidget);
-      expect(find.text('14:02'), findsOneWidget);
-      expect(find.text('Shipped the fix'), findsOneWidget);
-      expect(find.text('lead delivered · web failed'), findsOneWidget);
-      expect(find.text('web: web left the tab'), findsOneWidget);
-      expect(
-        tester.getTopLeft(find.text('lead → api')).dy,
-        lessThan(tester.getTopLeft(find.text('api → lead, web')).dy),
-        reason: 'newest last',
-      );
-      expect(tester.takeException(), isNull);
-    });
-  }
-
-  for (final brightness in Brightness.values) {
-    testWidgets('a key command\'s row reads route, keys and sent; a refused '
-        'one its reason (${brightness.name})', (tester) async {
-      await open(
-        tester,
-        () async => (
-          reached: true,
-          complete: true,
-          messages: [
-            _message(
-              'k0000001',
-              today,
-              text: 'keys: 2 Enter',
-              keys: ['2', 'Enter'],
-              states: {'api': ('delivered', null)},
-            ),
-            _message(
-              'k0000002',
-              today,
-              text: 'keys: Esc',
-              keys: ['Esc'],
-              states: {
-                'api': (
-                  'failed',
-                  'Only a harness in your account\'s tabs presses keys.',
-                ),
-              },
-            ),
-          ],
-        ),
-        brightness: brightness,
-      );
-      expect(find.text('lead → api'), findsNWidgets(2));
-      expect(find.text('keys: 2 Enter'), findsOneWidget);
-      expect(find.text('sent'), findsOneWidget);
-      expect(find.text('delivered'), findsNothing);
-      expect(find.text('failed'), findsNothing);
-      // As a failed message: a short state, and the refusal on its own line.
-      final error = Theme.of(tester.element(find.text('sent')))
-          .colorScheme
-          .error;
-      final state = find.text('not sent');
-      expect(state, findsOneWidget);
-      expect(
-        tester.widget<Text>(state).key,
-        const ValueKey('agent-message-state'),
-      );
-      expect(tester.widget<Text>(state).style?.color, error);
-      final refused = find.text(
-        'Only a harness in your account\'s tabs presses keys.',
-      );
-      expect(refused, findsOneWidget);
-      expect(tester.widget<Text>(refused).style?.color, error);
-      expect(
-        tester.getTopLeft(refused).dy,
-        greaterThan(tester.getTopLeft(find.text('keys: Esc')).dy),
-      );
-      expect(
-        find.bySemanticsLabel('14:02, lead → api, keys: 2 Enter, sent'),
-        findsOneWidget,
-      );
-      expect(
-        find.bySemanticsLabel(
-          '14:02, lead → api, keys: Esc, not sent, Only a harness in your account\'s tabs presses keys.',
-        ),
-        findsOneWidget,
-      );
-      expect(tester.takeException(), isNull);
-    });
-  }
-
-  testWidgets('Enter opens the recipient of the focused row; arrows move', (
-    tester,
-  ) async {
-    final opened = await open(
-      tester,
-      () async => (
-        reached: true,
-        complete: true,
-        messages: [
-          _message('m0000001', today, to: ['api']),
-          _message('m0000002', today, from: 'api', to: ['lead']),
-        ],
-      ),
+    testWidgetsToday(
+      'rows read time, sender → recipients, first line and state, '
+      'newest last (${brightness.name})',
+      (tester) async {
+        await open(
+          tester,
+          () async => (
+            reached: true,
+            complete: true,
+            messages: [
+              _message(
+                'm0000001',
+                DateTime(2026, 10, 9, 9, 5),
+                states: {'api': ('delivered', null)},
+              ),
+              _message(
+                'm0000002',
+                today,
+                from: 'api',
+                to: ['lead', 'web'],
+                text: '\nShipped the fix\nsecond line',
+                states: {
+                  'lead': ('delivered', null),
+                  'web': ('failed', 'web left the tab'),
+                },
+              ),
+            ],
+          ),
+          brightness: brightness,
+        );
+        expect(find.text('app · Agent Messages'), findsOneWidget);
+        expect(find.text('lead → api'), findsOneWidget);
+        expect(find.text('Oct 9 09:05'), findsOneWidget);
+        expect(find.text('Review of 3f2a9c1'), findsOneWidget);
+        expect(find.text('more detail'), findsNothing);
+        expect(find.text('delivered'), findsOneWidget);
+        expect(find.text('api → lead, web'), findsOneWidget);
+        expect(find.text('14:02'), findsOneWidget);
+        expect(find.text('Shipped the fix'), findsOneWidget);
+        expect(find.text('lead delivered · web failed'), findsOneWidget);
+        expect(find.text('web: web left the tab'), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.text('lead → api')).dy,
+          lessThan(tester.getTopLeft(find.text('api → lead, web')).dy),
+          reason: 'newest last',
+        );
+        expect(tester.takeException(), isNull);
+      },
     );
-    // The newest row has the keyboard when the log opens.
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pumpAndSettle();
-    expect(opened.map((r) => r.agentId), ['lead']);
-    expect(find.text('app · Agent Messages'), findsNothing);
+  }
 
-    await tester.tap(find.byKey(const ValueKey('open')));
-    await tester.pumpAndSettle();
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-    await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pumpAndSettle();
-    expect(opened.map((r) => r.agentId), ['lead', 'api']);
-  });
+  for (final brightness in Brightness.values) {
+    testWidgetsToday(
+      'a key command\'s row reads route, keys and sent; a refused '
+      'one its reason (${brightness.name})',
+      (tester) async {
+        await open(
+          tester,
+          () async => (
+            reached: true,
+            complete: true,
+            messages: [
+              _message(
+                'k0000001',
+                today,
+                text: 'keys: 2 Enter',
+                keys: ['2', 'Enter'],
+                states: {'api': ('delivered', null)},
+              ),
+              _message(
+                'k0000002',
+                today,
+                text: 'keys: Esc',
+                keys: ['Esc'],
+                states: {
+                  'api': (
+                    'failed',
+                    'Only a harness in your account\'s tabs presses keys.',
+                  ),
+                },
+              ),
+            ],
+          ),
+          brightness: brightness,
+        );
+        expect(find.text('lead → api'), findsNWidgets(2));
+        expect(find.text('keys: 2 Enter'), findsOneWidget);
+        expect(find.text('sent'), findsOneWidget);
+        expect(find.text('delivered'), findsNothing);
+        expect(find.text('failed'), findsNothing);
+        // As a failed message: a short state, and the refusal on its own line.
+        final error = Theme.of(tester.element(find.text('sent')))
+            .colorScheme
+            .error;
+        final state = find.text('not sent');
+        expect(state, findsOneWidget);
+        expect(
+          tester.widget<Text>(state).key,
+          const ValueKey('agent-message-state'),
+        );
+        expect(tester.widget<Text>(state).style?.color, error);
+        final refused = find.text(
+          'Only a harness in your account\'s tabs presses keys.',
+        );
+        expect(refused, findsOneWidget);
+        expect(tester.widget<Text>(refused).style?.color, error);
+        expect(
+          tester.getTopLeft(refused).dy,
+          greaterThan(tester.getTopLeft(find.text('keys: Esc')).dy),
+        );
+        expect(
+          find.bySemanticsLabel('14:02, lead → api, keys: 2 Enter, sent'),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel(
+            '14:02, lead → api, keys: Esc, not sent, Only a harness in your account\'s tabs presses keys.',
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
-  testWidgets('a message with a file shows its name and size after its first '
+  testWidgetsToday(
+    'Enter opens the recipient of the focused row; arrows move',
+    (tester) async {
+      final opened = await open(
+        tester,
+        () async => (
+          reached: true,
+          complete: true,
+          messages: [
+            _message('m0000001', today, to: ['api']),
+            _message('m0000002', today, from: 'api', to: ['lead']),
+          ],
+        ),
+      );
+      // The newest row has the keyboard when the log opens.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(opened.map((r) => r.agentId), ['lead']);
+      expect(find.text('app · Agent Messages'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('open')));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(opened.map((r) => r.agentId), ['lead', 'api']);
+    },
+  );
+
+  testWidgetsToday('a message with a file shows its name and size after its first '
       'line; clicking the row opens its recipient', (tester) async {
     final opened = await open(
       tester,
@@ -305,7 +320,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a right-to-left file name draws before its size', (
+  testWidgetsToday('a right-to-left file name draws before its size', (
     tester,
   ) async {
     // Unisolated, `דוח · 18.4 MB` draws as `18.4 · דוח MB`.
@@ -335,7 +350,7 @@ void main() {
     );
   });
 
-  testWidgets('a long file name is cut, never its size', (tester) async {
+  testWidgetsToday('a long file name is cut, never its size', (tester) async {
     await open(
       tester,
       () async => (
@@ -360,7 +375,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a message from another tab says which beside its route; a '
+  testWidgetsToday('a message from another tab says which beside its route; a '
       'click on it opens its recipient', (tester) async {
     final opened = await open(
       tester,
@@ -416,7 +431,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a route and its tab mark that fit the line are not cut', (
+  testWidgetsToday('a route and its tab mark that fit the line are not cut', (
     tester,
   ) async {
     await open(
@@ -464,7 +479,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Esc closes', (tester) async {
+  testWidgetsToday('Esc closes', (tester) async {
     final opened = await open(
       tester,
       () async => (reached: true, complete: true, messages: <AgentMessage>[]),
@@ -476,31 +491,37 @@ void main() {
     expect(opened, isEmpty);
   });
 
-  testWidgets('an empty log says how messages come; an unreachable one says '
-      'so', (tester) async {
-    await open(
-      tester,
-      () async => (reached: true, complete: true, messages: <AgentMessage>[]),
-    );
-    expect(
-      find.text(
-        'No messages yet. Agents in this tab send them with `harness send`.',
-      ),
-      findsOneWidget,
-    );
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    await open(
-      tester,
-      () async => (reached: false, complete: false, messages: <AgentMessage>[]),
-    );
-    expect(
-      find.textContaining('Could not read this tab’s messages'),
-      findsOneWidget,
-    );
-  });
+  testWidgetsToday(
+    'an empty log says how messages come; an unreachable one says '
+    'so',
+    (tester) async {
+      await open(
+        tester,
+        () async => (reached: true, complete: true, messages: <AgentMessage>[]),
+      );
+      expect(
+        find.text(
+          'No messages yet. Agents in this tab send them with `harness send`.',
+        ),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await open(
+        tester,
+        () async =>
+            (reached: false, complete: false, messages: <AgentMessage>[]),
+      );
+      expect(
+        find.textContaining('Could not read this tab’s messages'),
+        findsOneWidget,
+      );
+    },
+  );
 
-  testWidgets('a machine that did not answer is said, once', (tester) async {
+  testWidgetsToday('a machine that did not answer is said, once', (
+    tester,
+  ) async {
     await open(
       tester,
       () async => (
@@ -530,7 +551,7 @@ void main() {
     );
   });
 
-  testWidgets('many recipients each with a state never overflow a row', (
+  testWidgetsToday('many recipients each with a state never overflow a row', (
     tester,
   ) async {
     final recipients = [for (var i = 0; i < 8; i++) 'worker-$i'];
@@ -560,7 +581,7 @@ void main() {
     expect(state.data, contains('worker-0 delivered · worker-1 queued'));
   });
 
-  testWidgets('the log has no switch: nothing here turns anything on', (
+  testWidgetsToday('the log has no switch: nothing here turns anything on', (
     tester,
   ) async {
     await open(
@@ -571,7 +592,7 @@ void main() {
     expect(find.byKey(const ValueKey('agent-messages-switch')), findsNothing);
   });
 
-  testWidgets('traffic in this tab reads the log again', (tester) async {
+  testWidgetsToday('traffic in this tab reads the log again', (tester) async {
     var reads = 0;
     await open(tester, () async {
       reads++;
@@ -602,38 +623,39 @@ void main() {
       await (FontLoader(AppType.sansFamily)..addFont(mono)).load();
     });
 
-    testWidgets('a long key refusal reads whole on the row\'s reason line', (
-      tester,
-    ) async {
-      const unconfirmed =
-          'API worker\'s computer did not answer: read it with harness show '
-          'before pressing again';
-      await open(
-        tester,
-        () async => (
-          reached: true,
-          complete: true,
-          messages: [
-            _message(
-              'k0000001',
-              today,
-              text: 'keys: Enter',
-              keys: ['Enter'],
-              states: {'api': ('failed', unconfirmed)},
-            ),
-          ],
-        ),
-      );
-      expect(find.text('not sent'), findsOneWidget);
-      final reason = find.text(unconfirmed);
-      expect(reason, findsOneWidget);
-      expect(
-        tester.renderObject<RenderParagraph>(reason).didExceedMaxLines,
-        isFalse,
-        reason: 'the whole refusal is shown',
-      );
-      expect(tester.takeException(), isNull);
-    });
+    testWidgetsToday(
+      'a long key refusal reads whole on the row\'s reason line',
+      (tester) async {
+        const unconfirmed =
+            'API worker\'s computer did not answer: read it with harness show '
+            'before pressing again';
+        await open(
+          tester,
+          () async => (
+            reached: true,
+            complete: true,
+            messages: [
+              _message(
+                'k0000001',
+                today,
+                text: 'keys: Enter',
+                keys: ['Enter'],
+                states: {'api': ('failed', unconfirmed)},
+              ),
+            ],
+          ),
+        );
+        expect(find.text('not sent'), findsOneWidget);
+        final reason = find.text(unconfirmed);
+        expect(reason, findsOneWidget);
+        expect(
+          tester.renderObject<RenderParagraph>(reason).didExceedMaxLines,
+          isFalse,
+          reason: 'the whole refusal is shown',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 
   test('times read as a clock today and with the day before', () {
