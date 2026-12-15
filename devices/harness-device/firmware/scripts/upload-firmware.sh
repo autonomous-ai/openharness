@@ -99,6 +99,8 @@ while [ $# -gt 0 ]; do
 done
 # The one helper both boards' tools share for the repoint and for the highest version published in a board's bin/.
 REPOINT_PY="$HERE/../../firmware-release/repoint.py"
+# The one check before each versioned upload (#5413): the same bytes already there skip, other bytes stop.
+PUT_ONCE="$HERE/../../../scripts/gcs_put_once.py"
 if [ -z "$REPOINT" ] && [ ${#REPOINT_ARGS[@]} -gt 0 ]; then
   echo "error: --dry-run and --sha256 go with --repoint" >&2; exit 1
 fi
@@ -133,7 +135,7 @@ fi
 # It gets back the exact bytes it held before the run (#5110), not the published version bumped from: a stale
 # local one stays stale, and its newline or CRLF stay as they were. One the run created is removed.
 # Every name it reads is set here first: one exported in the caller's shell is not the run's to restore or delete.
-VER_SAVED=""; VER_SNAP=""; PUBLISHED=0; SRC=""; DST=""; REMOTE_BIN=""; DESCRIBE_ERR=""; BUILD_LOG=""
+VER_SAVED=""; VER_SNAP=""; PUBLISHED=0; SRC=""; DST=""; DESCRIBE_ERR=""; BUILD_LOG=""
 cleanup() {
   local rc=$?
   # Only a change is undone: a stop before the bump's write, or a write refused (a read-only version.txt, whose
@@ -149,7 +151,7 @@ cleanup() {
       echo ">> restored version.txt as it was before the run (release did not complete)" >&2
     fi
   fi
-  rm -f "${VER_SNAP:-}" "${SRC:-}" "${DST:-}" "${REMOTE_BIN:-}" "${DESCRIBE_ERR:-}" "${BUILD_LOG:-}"
+  rm -f "${VER_SNAP:-}" "${SRC:-}" "${DST:-}" "${DESCRIBE_ERR:-}" "${BUILD_LOG:-}"
   return $rc
 }
 trap cleanup EXIT
@@ -390,18 +392,7 @@ gcs_generation() {
 
 echo ">> uploading firmware $VER ($SIZE bytes, sha256=$SHA)"
 echo "   dest: $BIN_GS"
-SRC="$(mktemp)"; DST="$(mktemp)"; REMOTE_BIN="$(mktemp)"; DESCRIBE_ERR="$(mktemp)"   # removed by cleanup() on EXIT
-BIN_GEN="$(gcs_generation "$BIN_GS")" || exit 1
-if [ "$BIN_GEN" != 0 ]; then
-  gcloud storage cp "$BIN_GS#$BIN_GEN" "$REMOTE_BIN" || { echo "abort: cannot fetch $BIN_GS#$BIN_GEN to compare" >&2; exit 1; }
-  REMOTE_SHA="$(shasum -a 256 "$REMOTE_BIN" | awk '{print $1}')"
-  REMOTE_SIZE="$(wc -c < "$REMOTE_BIN" | tr -d ' ')"
-  if [ "$REMOTE_SIZE" != "$SIZE" ] || [ "$REMOTE_SHA" != "$SHA" ]; then
-    echo "abort: $BIN_GS already exists with different bytes (bucket: $REMOTE_SIZE bytes, sha256=$REMOTE_SHA; local: $SIZE bytes, sha256=$SHA); a published image is never overwritten" >&2
-    exit 1
-  fi
-  echo "   $BIN_GS already exists with the same size and sha256: accepted, nothing uploaded"
-fi
+SRC="$(mktemp)"; DST="$(mktemp)"; DESCRIBE_ERR="$(mktemp)"   # removed by cleanup() on EXIT
 
 echo ">> merging manifest: $META_GS  (${OTA_KEY} = {version,url,sha256,size})"
 GEN="$(gcs_generation "$META_GS")" || exit 1
@@ -414,12 +405,12 @@ fi
 python3 -I -c "$MERGE_PY" "$SRC" "$DST" "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" || exit 1
 python3 -I -c "$CHECK_PY" "$SRC" "$DST" "$OTA_KEY" || exit 1
 python3 -I -c "$SAME_PY" "$SRC" "$OTA_KEY" "$PREV" || exit 1   # after MERGE_PY has checked SRC is a JSON object
-if [ "$BIN_GEN" = 0 ]; then
-  # Generation 0 = create only. Not --no-clobber: it skips an object someone uploaded since our check and
-  # exits 0, and the manifest would then name their bytes with our sha256 (gcloud refuses both together).
-  gcloud storage cp --if-generation-match=0 "$NOCACHE" "$BIN" "$BIN_GS" \
-    || { echo "abort: cannot upload $BIN_GS (another upload may have created it since it was checked); the manifest is unchanged. Re-run with --no-build: identical bytes are accepted, different bytes stop the upload." >&2; exit 1; }
-fi
+# A published <ver>.bin is never overwritten (#5051), through the one check (scripts/gcs_put_once.py): nothing there
+# uploads create-only; the same bytes already there are accepted, so a --no-build rerun after a lost manifest race
+# finishes, and so does a lost race on the image itself; other bytes stop the upload. The manifest names only bytes the
+# bucket holds.
+python3 -I "$PUT_ONCE" "$BIN" "$BIN_GS" --sha256 "$SHA" "$NOCACHE" \
+  || { echo "abort: cannot upload $BIN_GS (the reason is above); the manifest is unchanged. After a lost race, re-run with --no-build: the same bytes are accepted. Other bytes there need a new version." >&2; exit 1; }
 gcloud storage cp --if-generation-match="$GEN" --content-type=application/json "$NOCACHE" "$DST" "$META_GS" \
   || { echo "abort: manifest changed since it was read (generation $GEN); someone else published. Re-run with --no-build: the uploaded image stays and is accepted." >&2; exit 1; }
 PUBLISHED=1   # release completed — cleanup() must NOT revert version.txt

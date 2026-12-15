@@ -361,6 +361,8 @@ fresh() {
     # The helper both boards' tools share for the highest version in bin/ (#5361), where the tool finds it.
     mkdir -p "$W/devices/firmware-release"
     cp "$(dirname "$S")/../../../firmware-release/repoint.py" "$W/devices/firmware-release/repoint.py"
+    # And the one check before each versioned upload (#5413), at the repository's root.
+    mkdir -p "$W/scripts"; cp "$(dirname "$S")/../../../../scripts/gcs_put_once.py" "$W/scripts/gcs_put_once.py"
     cp ../../../website/src/app/flash-circle.sh/flash-circle.sh "$W/website/src/app/flash-circle.sh/"
     echo 'target_compile_definitions(${COMPONENT_LIB} PRIVATE CABLE_HELLO_OTA=1)' > "$W/devices/harness-max/firmware/main/CMakeLists.txt"
     echo '{"counter": 100, "gens": {}, "headers": {}}' > "$W/state.json"
@@ -382,14 +384,17 @@ seed() {
         "$W/state.json" "$1"
 }
 gen() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["gens"].get(sys.argv[2],"none"))' "$W/state.json" "$1"; }
-# writes OBJECT: the gcloud calls that wrote OBJECT (its URL last), one per line; fails when there is none.
-writes() { grep -F "\"gs://test-bucket/$1\"]" "$W/gcloud.log"; }
+# writes OBJECT: the gcloud copies that wrote OBJECT, one per line, their flags before or after its URL
+# (scripts/gcs_put_once.py puts them last); fails when there is none.
+writes() { grep -F '["storage", "cp", ' "$W/gcloud.log" | grep -F "\"gs://test-bucket/$1\""; }
 sha() { shasum -a 256 "$1" | awk '{print $1}'; }
 # pub ARGS...: runs the copy with the fakes and sets out and rc.
+# From the root, by the path the Makefile's upload-pro and upload-max use: the tool cds to the firmware folder, so a
+# helper it names by a path relative to that must already be absolute (#5413).
 pub() {
     out="$(cd "$W" && PATH="$FAKES:$PATH" GCS_PUBLIC_BASE_URL="file://$W/bucket" FAKE_GCS_ROOT="$W/bucket" \
         FAKE_GCS_STATE="$W/state.json" FAKE_GCS_LOG="$W/gcloud.log" FAKE_IDF_LOG="$W/idf.log" FAKE_SCRATCH="$W/scratch" \
-        MKAPP="$T/mkapp.py" bash "$W/devices/harness-pro/firmware/scripts/upload-firmware.sh" "$@" 2>&1)"; rc=$?
+        MKAPP="$T/mkapp.py" bash devices/harness-pro/firmware/scripts/upload-firmware.sh "$@" 2>&1)"; rc=$?
     [ -z "$(ls -A "$W/scratch")" ] || out="$out
 LEFTOVER temp files: $(ls "$W/scratch")"
 }
@@ -437,7 +442,7 @@ for board in pro max; do
     mkdir -p "$(dirname "$BUILT")"; cp "$T/same.bin" "$BUILT"
     pub --board "$board" --no-build
     need "exit 0" [ "$rc" -eq 0 ]
-    need "accepted" has "already exists with the same size and sha256: accepted, nothing uploaded"
+    need "accepted" has "already uploaded: gs://test-bucket/$OBJ (sha256=$(sha "$T/same.bin")); skipped"
     need "no image write" not writes "$OBJ"
     need "image generation unchanged" [ "$(gen "$OBJ")" = "$g" ]
     need "only $KEY set" manifest_is "$T/same.bin"
@@ -449,9 +454,9 @@ for board in pro max; do
     mkdir -p "$(dirname "$BUILT")"; app "$BUILT" "$PROJ" "$NEXT" 7
     pub --board "$board" --no-build
     need "exit 1" [ "$rc" -eq 1 ]
-    need "abort names the object" has "abort: gs://test-bucket/$OBJ already exists with different bytes"
-    need "bucket's size and sha256" has "bucket: 257 bytes, sha256=$(sha "$T/other.bin")"
-    need "local size and sha256" has "local: 256 bytes, sha256=$(sha "$BUILT")"
+    need "names the object" has "error: gs://test-bucket/$OBJ already holds different bytes"
+    need "bucket's size" has "(257 bytes; this upload: sha256=$(sha "$BUILT"), 256 bytes)"
+    need "abort" has "abort: cannot upload gs://test-bucket/$OBJ"
     need "image unchanged" cmp -s "$W/bucket/$OBJ" "$T/other.bin"
     need "image generation unchanged" [ "$(gen "$OBJ")" = "$g" ]
     untouched "$mg"
@@ -482,6 +487,17 @@ for board in pro max; do
     need "no manifest write" not writes "$META"
     verdict "$board: an image uploaded by someone else after the check stops the upload"
 
+    # 13d2. An image someone uploads after our check with our very bytes is ours: it is read back and accepted, and the
+    # release goes on (#5413, scripts/gcs_put_once.py). Before, a lost race stopped it to be run again with --no-build.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"
+    mkdir -p "$(dirname "$BUILT")"; app "$BUILT" "$PROJ" "$NEXT" 7
+    FAKE_RACE_AFTER_DESCRIBE="$OBJ" FAKE_RACE_CONTENT="$BUILT" pub --board "$board" --no-build
+    need "exit 0" [ "$rc" -eq 0 ]
+    need "says it was there" has "already uploaded: gs://test-bucket/$OBJ"
+    need "published" has ">> published $KEY $NEXT"
+    need "only $KEY set" manifest_is "$BUILT"
+    verdict "$board: an image uploaded by someone else after the check with the same bytes is accepted"
+
     # 13e. Only gcloud's own 404 means absent: another describe error that says "not found" or holds 404 stops.
     for what in "$OBJ" "$META"; do
         for err in "ERROR: (gcloud.storage.objects.describe) Unable to read file [/creds/wif.json]: file not found" \
@@ -489,7 +505,13 @@ for board in pro max; do
             fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
             FAKE_FAIL_DESCRIBE="$what" FAKE_DESCRIBE_ERROR="$err" pub --board "$board"
             need "exit 1" [ "$rc" -eq 1 ]
-            need "abort names the describe" has "abort: cannot describe gs://test-bucket/$what: $err"
+            if [ "$what" = "$META" ]; then
+                need "abort names the describe" has "abort: cannot describe gs://test-bucket/$what: $err"
+            else
+                # The image is described by the one check (#5413), which stops on the error and names it.
+                need "the check names the error" has "error: $err"
+                need "abort names the upload" has "abort: cannot upload gs://test-bucket/$what"
+            fi
             untouched "$mg"
             verdict "$board: describe of $what failing with '${err#*) }' stops"
         done
@@ -568,7 +590,7 @@ for board in pro max; do
     pub --dry-run --no-build --board "$board"
     need "exit 0" [ "$rc" -eq 0 ]
     need "a plan" has ">> DRY RUN: nothing is uploaded"
-    need "image at generation 0" has "gcloud storage cp --if-generation-match=0 "
+    need "image through the one check" has "python3 -I scripts/gcs_put_once.py "
     need "no --no-clobber" not has "--no-clobber"
     need "no idf.py" not test -s "$W/idf.log"
     need "no gcloud" not test -s "$W/gcloud.log"
@@ -584,7 +606,7 @@ for board in pro max; do
     cp "$BUILT" "$T/first.bin"
     pub --board "$board" --no-build
     need "exit 0" [ "$rc" -eq 0 ]
-    need "accepted" has "accepted, nothing uploaded"
+    need "accepted" has "already uploaded: gs://test-bucket/$OBJ"
     need "only $KEY set beside the racer's key" manifest_is "$T/first.bin" "$T/manifest-racer.json"
     verdict "$board: the --no-build re-run after a lost race publishes"
 

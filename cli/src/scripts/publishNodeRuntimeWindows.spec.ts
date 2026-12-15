@@ -103,38 +103,91 @@ describe.skipIf(process.platform === 'win32')('publish-node-runtime-windows.sh, 
     expect(result.stderr).toContain('has no checksum for node-v22.0.0-win-arm64.zip')
   })
 
-  // The real upload path, against a gcloud shim that logs its arguments. $2 is the subcommand, $3 the first operand.
-  // A `cp` from gs:// writes PUBLISHED (default: the bytes the signed list has) to the destination.
-  const live = (ls: string, published = 'zip x64') => ({
+  // The real upload path, against a bucket on disk (store/) that logs each call. Seeded objects hold their bytes; a
+  // `fail` answers every lookup with that error; a `race` object appears, with its bytes, as our create-only copy lands.
+  const ZIP = (arch: string) => `gs://s3-autonomous-upgrade-3/harness/runtime/node/v22.0.0/node-v22.0.0-win-${arch}.zip`
+  const STORE = String.raw`import json, os, sys
+root, args = sys.argv[1], sys.argv[2:]
+seed = json.loads(os.environ.get('SEED', '{}'))
+state_path = os.path.join(root, 'store.json')
+store = json.load(open(state_path)) if os.path.exists(state_path) else {k: [1, v] for k, v in seed['objects'].items()}
+def done(code=0, err=''):
+    json.dump(store, open(state_path, 'w'))
+    if err: sys.stderr.write(err + '\n')
+    sys.exit(code)
+flags = [a for a in args[2:] if a.startswith('--')]
+pos = [a for a in args[2:] if not a.startswith('--')]
+if seed.get('fail') and args[1] in ('ls', 'objects'):
+    done(1, seed['fail'])
+if args[:3] == ['storage', 'objects', 'describe']:
+    url = args[3]
+    if url not in store: done(1, 'ERROR: (gcloud.storage.objects.describe) %s not found: 404.' % url)
+    print(json.dumps({'generation': str(store[url][0]), 'size': len(store[url][1].encode())}))
+    done()
+if args[:2] == ['storage', 'ls']:
+    if pos[0] not in store: done(1, 'ERROR: (gcloud.storage.ls) One or more URLs matched no objects.')
+    print(pos[0]); done()
+if args[:2] == ['storage', 'cat']:
+    url, gen = pos[0].split('#')
+    sys.stdout.write(store[url][1]); done()
+if args[:2] == ['storage', 'cp']:
+    src, dst = pos
+    if src.startswith('gs://'):
+        open(dst, 'w').write(store[src.split('#')[0]][1]); done()
+    race = seed.get('race')
+    if race and dst == race[0] and dst not in store:
+        store[dst] = [5, race[1]]
+    match = [f.split('=', 1)[1] for f in flags if f.startswith('--if-generation-match=')]
+    if match and int(match[0]) != store.get(dst, [0])[0]:
+        done(1, 'ERROR: (gcloud.storage.cp) HTTPError 412: At least one of the pre-conditions you specified did not hold.')
+    store[dst] = [store.get(dst, [0])[0] + 1, open(src).read()]
+    done()
+done(97, 'unexpected: %r' % args)
+`
+  const live = (seed: { objects?: Record<string, string>; fail?: string; race?: [string, string] } = {}) => ({
     dryRun: '0',
-    gcloud: `if [ "$2" = ls ]; then ${ls}; fi\nif [ "$2" = cp ]; then case "$3" in gs://*) printf '%s' '${published}' > "$4";; esac; fi\nexit 0\n`,
+    gcloud: `SEED='${JSON.stringify({ objects: {}, ...seed })}' exec python3 -I - "$(dirname "$0")/.." "$@" <<'PY'\n${STORE}PY\n`,
   })
   const log = (root: string) => readFileSync(join(root, 'gcloud.log'), 'utf8')
+  const stored = (root: string) => JSON.parse(readFileSync(join(root, 'store.json'), 'utf8')) as Record<string, [number, string]>
+  const copiesTo = (root: string) => log(root).split('\n').filter((line) => / cp /.test(line) && / gs:\/\/\S+ --/.test(` ${line} --`) && !line.includes(' cp gs://'))
 
   it('aborts before any upload when a lookup fails for a reason other than not found', () => {
-    const { root, result } = fixture(live('echo "ERROR: Reauthentication failed" >&2; exit 1'))
+    const { root, result } = fixture(live({ fail: 'ERROR: Reauthentication failed' }))
     expect(result.status).toBe(1)
-    expect(result.stderr).toContain('could not check')
-    expect(log(root)).not.toContain(' cp ')
+    expect(result.stderr).toContain('Reauthentication failed')
+    expect(copiesTo(root)).toEqual([])
   })
 
   it('aborts with nothing uploaded when a zip object already exists with other bytes', () => {
-    const { root, result } = fixture(live('exit 0', 'different bytes'))
+    const { root, result } = fixture(live({ objects: { [ZIP('x64')]: 'different bytes' } }))
     expect(result.status).toBe(1)
-    expect(result.stderr).toContain('exists with other bytes')
-    expect(log(root)).not.toMatch(/cp .*--cache-control/)
+    expect(result.stderr).toContain(`${ZIP('x64')} already holds different bytes`)
+    expect(copiesTo(root)).toEqual([])
+    expect(stored(root)[ZIP('x64')][1]).toBe('different bytes')
   })
 
-  it('skips an object already published with the same bytes, uploads the missing one, and writes the manifest', () => {
-    // x64 is there (same bytes); arm64 and the manifest are confirmed absent.
-    const { root, result } = fixture(live('case "$3" in *win-x64.zip) exit 0;; *) echo "One or more URLs matched no objects" >&2; exit 1;; esac'))
+  it('skips an object already published with the same bytes, uploads the missing one create-only, and writes the manifest', () => {
+    const { root, result } = fixture(live({ objects: { [ZIP('x64')]: 'zip x64' } }))
     expect(result.status, result.stderr).toBe(0)
-    expect(result.stdout).toContain('node-v22.0.0-win-x64.zip is already published with these bytes')
-    const uploads = log(root).split('\n').filter((line) => line.includes('--cache-control') && line.includes('.zip'))
+    expect(result.stdout).toContain(`already uploaded: ${ZIP('x64')}`)
+    const uploads = copiesTo(root).filter((line) => line.includes('.zip'))
     expect(uploads).toHaveLength(1)
     expect(uploads[0]).toContain('win-arm64.zip')
+    expect(uploads[0]).toContain('--if-generation-match=0')
+    expect(uploads[0]).toContain('--cache-control=public, max-age=31536000, immutable')
     const manifest = log(root).split('\n').filter((line) => line.includes('application/json'))
     expect(manifest).toHaveLength(1)
     expect(manifest[0]).toContain('gs://s3-autonomous-upgrade-3/harness/staging/runtime/metadata.json')
+  })
+
+  // #5413: one check before each versioned upload (scripts/gcs_put_once.py). A zip someone uploads with other bytes
+  // between the check and the upload is never overwritten: the upload is create-only, and the bytes there are read.
+  it('never overwrites a zip that appeared with other bytes after it was checked', () => {
+    const { root, result } = fixture(live({ race: [ZIP('arm64'), 'their arm64'] }))
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(`${ZIP('arm64')} already holds different bytes`)
+    expect(stored(root)[ZIP('arm64')][1]).toBe('their arm64')
+    expect(log(root)).not.toContain('application/json')
   })
 })

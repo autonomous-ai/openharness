@@ -933,6 +933,10 @@ class CoreListTests(unittest.TestCase):
         for name, patterns in expected.items():
             with self.subTest(job=name):
                 job = re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow).group(1)
+                if name == "process-checks":
+                    # It checks out what the head's own SOURCE_INPUTS["process"] declares (#5424).
+                    self.assertIn("          sparse-checkout: ${{ steps.declared.outputs.paths }}\n", job)
+                    continue
                 listed_patterns = re.search(r"(?m)^          sparse-checkout: \|\n((?:            .+\n)+)", job).group(1)
                 self.assertEqual({line.strip() for line in listed_patterns.splitlines()}, patterns)
                 self.assertIn("          sparse-checkout-cone-mode: false\n", job)

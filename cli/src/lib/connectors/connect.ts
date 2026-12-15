@@ -8,6 +8,7 @@ import { cleanHeaders, cleanUrl, CODE, ConnectorError, text, validateCode, type 
 import * as gateway from './gateway.js'
 import { LocalSignIn, type SignIn } from './oauth.js'
 import { sync } from './agents.js'
+import { errorKind } from '../log.js'
 
 /** The sign-in that connects CODE: the gateway's or this computer's own. */
 export function signInFor(vault: Store, code: string, items: Record<string, CatalogItem>): SignIn {
@@ -49,14 +50,28 @@ export class Flows {
     // One sign-in per service: a newer one replaces a forgotten tab.
     for (const other of this.items.values()) if (other.connector === code && other.state === 'pending') other.cancel = true
     this.items.set(flow, record)
-    signIn.wait(() => record.cancel).then(async token => {
+    // Every failure, the save's too, ends the flow failed: a pending one keeps the page up for good.
+    void this.settle(record, signIn, code, label)
+    return { flow, authorize_url: authorize }
+  }
+
+  private async settle(record: Flow, signIn: SignIn, code: string, label?: string): Promise<void> {
+    let token: Token
+    try {
+      token = await signIn.wait(() => record.cancel)
+    } catch (error) { return this.fail(record, error) }
+    try {
       await finish(this.vault, code, token, label, this.env)
       record.state = 'connected'
-    }, (error: Error) => {
-      record.state = 'failed'
-      record.error = error instanceof ConnectorError ? error.message : 'The sign-in did not finish. Try again.'
-    })
-    return { flow, authorize_url: authorize }
+    } catch (error) {
+      console.warn(`[connections] a sign-in could not be saved: ${errorKind(error)}`)
+      this.fail(record, error)
+    }
+  }
+
+  private fail(record: Flow, error: unknown): void {
+    record.state = 'failed'
+    record.error = error instanceof ConnectorError ? error.message : 'The sign-in did not finish. Try again.'
   }
 
   get(flow: string): { connector: string, state: string, error: string } {

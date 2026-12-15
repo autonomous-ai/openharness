@@ -635,15 +635,17 @@ short:
 
 | CI scope | Input boundary |
 | --- | --- |
-| `process` | `.github/`, `scripts/`, `cli/src/architecture.coreFiles.txt`, `cli/src/architecture.coreSpecs.txt`, `desktop/scripts/`, the CLI's and the backend's release commands, `device-app/src-tauri/tauri.conf.json`, root Git configuration files and `Makefile` |
+| `process` | `.github/`, `scripts/`, `cli/src/architecture.coreFiles.txt`, `cli/src/architecture.coreSpecs.txt`, `desktop/scripts/`, the CLI's and the backend's release commands, the CLI publish scripts and helpers the release uploads' tests run, `device-app/src-tauri/tauri.conf.json`, root Git configuration files and `Makefile` |
 | `desktop` | `.github/`, `scripts/`, `desktop/`, `cli/`, `tests/`, `daemons/`, `store/`, `docs/images/`, `mobile/pubspec.lock`, the backend's Hub contracts and the phone's P2P/E2EE sources Desktop's tests compare with, `device-app/src-tauri/tauri.conf.json`, root Git configuration files and `Makefile` |
 
 The root Git files are `.gitattributes`, `.gitignore` and `.gitmodules`. Directory
 objects include every tracked descendant; file modes, additions and removals are
 covered. Desktop's tests read CLI protocol definitions, shared layout fixtures,
 daemon metadata and catalog artwork, so those are inputs too. The workflow/action
-trees include toolchain pins and cache recipes. Extend both the checkout and
-`SOURCE_INPUTS` in `scripts/record-ci-validation.py` before using a new dependency.
+trees include toolchain pins and cache recipes. Before using a new dependency, extend
+`SOURCE_INPUTS` in `scripts/record-ci-validation.py`, and for `desktop` its checkouts in the workflows too.
+`process-checks` checks out what the PR head's own `SOURCE_INPUTS["process"]` declares, read as data by the
+workflow's parser and never run (#5424), so a head from before a widened boundary keeps passing.
 CI verifies that the checkout agrees with that contract and exposes no tracked
 files outside it; the Desktop aggregate uses a smaller subset of the same inputs.
 
