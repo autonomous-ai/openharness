@@ -110,12 +110,33 @@ class WatchBuildersTests(unittest.TestCase):
         self.assertEnded(pids)
 
     def test_the_builder_that_changes_fires_and_every_follower_ends(self):
-        done, calls, pids = self.watch("ann", "bob", follows={
-            "ann": [line("working")], "bob": [line("working"), line("done"), line("failed")]})
-        self.assertEqual(done.stdout, "bob\t" + line("failed") + "\n")
-        self.assertEqual(sorted(calls), ["watch ann --json", "watch bob --json"])
-        self.assertEqual(len(pids), 2)
-        self.assertEnded(pids)
+        # The first change ends the watch even before every follower has run `harness watch`, and a follower that never
+        # started is killed with nothing lost: the tool is right. So bob changes only once ann's watch has started
+        # (#5518).
+        with tempfile.TemporaryDirectory() as state:
+            state = Path(state).resolve()
+            env = self.fake_harness(state, {"ann": [line("working")], "bob": [line("working")]}, ())
+            (state / "bob.later").write_text(line("done") + "\n" + line("failed") + "\n")
+            watcher = subprocess.Popen(["bash", str(SCRIPT), "ann", "bob"], cwd=state, env=env, text=True,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                deadline = time.monotonic() + 10
+                # The fake harness records each call, then its pid: both of ann's, so the pids below are complete.
+                while "watch ann --json" not in (follow := self.followed(state))[0] or len(follow[1]) < len(follow[0]):
+                    self.assertLess(time.monotonic(), deadline, "ann's follower never started its harness watch")
+                    time.sleep(0.05)
+                (state / "bob.go").touch()
+                out, _ = watcher.communicate(timeout=30)
+            finally:
+                if watcher.poll() is None:
+                    watcher.kill()
+                    watcher.communicate()
+            calls, pids = self.followed(state)
+            self.assertEqual(out, "bob\t" + line("failed") + "\n")
+            self.assertEqual(sorted(calls), ["watch ann --json", "watch bob --json"])
+            self.assertEqual(len(pids), 2)
+            self.assertEnded(pids)
+            self.assertEqual(list((state / "tmp").iterdir()), [], "the watcher left its fifo")
 
     def test_a_builder_on_another_machine_is_watched_there_and_named_as_given(self):
         done, calls, pids = self.watch("bob@office", follows={"bob": [line("idle"), line("stopped")]})
