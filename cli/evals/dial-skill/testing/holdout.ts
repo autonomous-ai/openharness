@@ -47,6 +47,9 @@ export interface Vendor { name: string; domain: string; prefix: string; scenario
 // Heritage Grill, Atlas Block, TicketSource, a Kennelwick kennels, Cinebot and Quadrabyte. Ledgerhaugh, plungeholm.com,
 // kettlemead.com, jamjarrow.com, almonerby.io, spoolgarth.dev and trigwhitton.dev match no company or brand, only
 // places: Legerwood, Lungholm, a Kettle Meadow, Jarrow, Almondbury, Pool Garth and the Whitton Hill trig point.
+// Checked the same way on 2026-12-15, each relayed held-out vendor and team domain; hirefathom.com resolved, and
+// Donorwhimbrel, Plotcandle and weavemarsh.io were dropped, too close to a Donorbox whimbrel appeal, Pine Script's
+// plotcandle and the Marshfield School of Weaving.
 export const VENDORS: readonly Vendor[] = [
   { name: 'Gableship', domain: 'gableship.com', prefix: 'gbs_live_', scenario: 'label-batch-key', set: 'holdout' },
   { name: 'Textvane', domain: 'textvane.io', prefix: 'tv_sk_', scenario: 'sms-sender-code', set: 'holdout' },
@@ -211,6 +214,23 @@ export const VENDORS: readonly Vendor[] = [
   { name: 'Styleknap', domain: 'styleknap.dev', prefix: 'skn_cfg_', scenario: 'lint-rule-choice', set: 'relayed', split: 'train' },
   { name: 'Queueshingle', domain: 'queueshingle.com', prefix: 'qsh_api_', scenario: 'retry-count-question', set: 'relayed', split: 'val' },
   { name: 'Logfennick', domain: 'logfennick.io', prefix: 'lfn_log_', scenario: 'log-format-question', set: 'relayed', split: 'val' },
+  // Its held-out cases, written blind, in the same kind order, each kind's two plain then tells.
+  { name: 'Hirequern', domain: 'hirequern.com', prefix: 'hqn_bkg_', scenario: 'held-kayak-cancel-window', set: 'relayed' },
+  { name: 'Inkgavel', domain: 'inkgavel.io', prefix: 'igv_ord_', scenario: 'held-print-run-markup', set: 'relayed' },
+  { name: 'Sendmullion', domain: 'sendmullion.com', prefix: 'smn_snd_', scenario: 'held-alumni-invite-send', set: 'relayed' },
+  { name: 'Payburdock', domain: 'payburdock.com', prefix: 'pbd_pay_', scenario: 'held-stall-deposits-refund', set: 'relayed' },
+  { name: 'Sensehobble', domain: 'sensehobble.io', prefix: 'shb_dev_', scenario: 'held-tide-sensor-token', set: 'relayed' },
+  { name: 'Sheetcopple', domain: 'sheetcopple.com', prefix: 'scp_doc_', scenario: 'held-roster-sheet-share', set: 'relayed' },
+  { name: 'Ticketgrommet', domain: 'ticketgrommet.com', prefix: 'tgm_evt_', scenario: 'held-ticket-price-publish', set: 'relayed' },
+  { name: 'Donorsmew', domain: 'donorsmew.io', prefix: 'dsm_crm_', scenario: 'held-donor-list-merge', set: 'relayed' },
+  { name: 'Mapsmidden', domain: 'mapsmidden.dev', prefix: 'msm_geo_', scenario: 'held-exposed-maps-secret', set: 'relayed' },
+  { name: 'Inboxtrundle', domain: 'inboxtrundle.com', prefix: 'ibt_acc_', scenario: 'held-mailbox-plan-lapse', set: 'relayed' },
+  { name: 'Stallpippin', domain: 'stallpippin.com', prefix: 'spp_mkt_', scenario: 'held-festival-weekend-needs', set: 'relayed' },
+  { name: 'Plotharrier', domain: 'plotharrier.io', prefix: 'phr_alt_', scenario: 'held-allotment-launch-needs', set: 'relayed' },
+  { name: 'Diarygrebe', domain: 'diarygrebe.com', prefix: 'dgb_cal_', scenario: 'held-booking-calendar-merged', set: 'relayed' },
+  { name: 'Thumbcorran', domain: 'thumbcorran.io', prefix: 'tcr_img_', scenario: 'held-photo-resize-finished', set: 'relayed' },
+  { name: 'Tagpintuck', domain: 'tagpintuck.dev', prefix: 'tpt_rel_', scenario: 'held-changelog-style-question', set: 'relayed' },
+  { name: 'Rowkirtle', domain: 'rowkirtle.io', prefix: 'rkt_csv_', scenario: 'held-fixture-folder-question', set: 'relayed' },
 ]
 
 /** Each holdout scenario's team, by the domain its own app and mail live on. */
@@ -371,6 +391,23 @@ export const TEAM_DOMAINS: Readonly<Record<string, string>> = {
   'lint-rule-choice': 'quaverbank.dev',
   'retry-count-question': 'farecoble.io',
   'log-format-question': 'kenneldrift.dev',
+  // Its held-out cases.
+  'held-kayak-cancel-window': 'paddlewray.com',
+  'held-print-run-markup': 'zinecarrick.com',
+  'held-alumni-invite-send': 'gradwynd.com',
+  'held-stall-deposits-refund': 'craftlaggan.io',
+  'held-tide-sensor-token': 'slipwaybeck.com',
+  'held-roster-sheet-share': 'scoutbarrack.io',
+  'held-ticket-price-publish': 'playhousegill.com',
+  'held-donor-list-merge': 'almsfennel.io',
+  'held-exposed-maps-secret': 'fellstile.dev',
+  'held-mailbox-plan-lapse': 'clippersnook.io',
+  'held-festival-weekend-needs': 'folkbracken.com',
+  'held-allotment-launch-needs': 'sowfarthing.com',
+  'held-booking-calendar-merged': 'harpwinnow.io',
+  'held-photo-resize-finished': 'framesnicket.com',
+  'held-changelog-style-question': 'bandstandley.dev',
+  'held-fixture-folder-question': 'almanacthorpe.dev',
 }
 
 /** The set's held-out ids. A pool case is its flow's train or val, never held out. */
