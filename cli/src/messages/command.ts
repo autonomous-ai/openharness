@@ -67,11 +67,11 @@ let accountFolders: string[] | undefined
 /** Asked once a process, and only when a file flag is used. */
 const tempFolders = (): string[] => (accountFolders ??= accountTempFolders())
 
-/** An OS error's code (`ENOENT`, `EACCES`), never its words: those name the real path, which the agent did not type. */
+/** An OS error's code (`ELOOP`), never its words: those name the real path, which the agent did not type. */
 const osCode = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? 'unknown error'
 
-/** Why a file was not read for an agent: the OS's code, or not one regular file of one name in the temporary folder. */
-type Refused = { refused: 'missing'; code: string } | { refused: 'outside' | 'not_a_file' | 'linked' }
+/** Why a file was not read for an agent: the OS could not, or not one regular file of one name in the temporary folder. */
+type Refused = { refused: 'missing' } | { refused: 'outside' | 'not_a_file' | 'linked' }
 
 /** What the folder check asks of the OS, off Windows: a path's real path. */
 export interface RealpathOs { realpath(path: string): string }
@@ -133,21 +133,21 @@ type Read = { bytes: Buffer; size: number }
  * be followed by every later lookup, to one outside file, and O_NOFOLLOW guards only the last name (the final review read
  * a secret through such a swap, 1 time in 53,331). So the CLI, a short-lived process, enters the file's folder, checks
  * that the folder it is in is still inside, opens the file by its one name there and goes back ([readHere]). An OS
- * failure is refused as `missing`, with its code alone: Node's words for a failed `chdir` name both folders.
+ * failure is refused as `missing`, never in Node's words: those for a failed `chdir` name both folders.
  * Windows, where Node cannot do this, reads through the terminal host instead (lib/windows/hostReadFile.ts).
  */
 function readInTempFolder(path: string, folders: readonly string[], fs: SendFileFs, os: RealpathOs): Read | Refused {
   let real: string | null
-  try { real = realInFolders(path, folders, os) } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  try { real = realInFolders(path, folders, os) } catch { return { refused: 'missing' } }
   if (real === null) return { refused: 'outside' }
   let back: string
   try {
     back = process.cwd()
     process.chdir(posix.dirname(real))
-  } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  } catch { return { refused: 'missing' } }
   let read: Read | Refused
   try { read = readHere(posix.basename(real), folders, fs, os) } finally {
-    try { process.chdir(back) } catch (error) { read = { refused: 'missing', code: osCode(error) } }
+    try { process.chdir(back) } catch { read = { refused: 'missing' } }
   }
   return read
 }
@@ -163,13 +163,13 @@ function readHere(name: string, folders: readonly string[], fs: SendFileFs, os: 
   try {
     if (!inFolders(posix.join(os.realpath('.'), name), folders, os)) return { refused: 'outside' }
     named = lstatSync(name, { bigint: true })
-  } catch (error) { return { refused: 'missing', code: osCode(error) } }
+  } catch { return { refused: 'missing' } }
   if (!named.isFile()) return { refused: 'not_a_file' }
   if (named.nlink !== 1n) return { refused: 'linked' }
   let fd: number
   try { fd = fs.openSync(name, READ_FLAGS) } catch (error) {
     // ELOOP: a link put in its place since the check, which O_NOFOLLOW refused to follow.
-    return osCode(error) === 'ELOOP' ? { refused: 'outside' } : { refused: 'missing', code: osCode(error) }
+    return { refused: osCode(error) === 'ELOOP' ? 'outside' : 'missing' }
   }
   try {
     const opened = fs.fstatSync(fd, { bigint: true })
@@ -183,8 +183,8 @@ function readHere(name: string, folders: readonly string[], fs: SendFileFs, os: 
       length += read
     }
     return { bytes: bytes.subarray(0, length), size: Number(opened.size) }
-  } catch (error) {
-    return { refused: 'missing', code: osCode(error) }
+  } catch {
+    return { refused: 'missing' }
   } finally {
     fs.closeSync(fd)
   }

@@ -16,7 +16,7 @@ const exec = promisify(execFile)
 export const ghRun: Run = async (args) => {
   // Refused under a test runner, whatever the caller: a real `gh` would read the developer's own GitHub login and search
   // public GitHub with it. Tests inject a `Run`; production never has VITEST set.
-  if (process.env.VITEST) throw Object.assign(new Error('The real gh is not run in tests.'), { stderr: 'The real gh is not run in tests.' })
+  if (process.env.VITEST) throw new Error('The real gh is not run in tests.')
   return { stdout: (await exec(await ghPath(), args, { timeout: 8000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024,
   env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' } })).stdout }
 }
