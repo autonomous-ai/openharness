@@ -941,6 +941,7 @@ lib/wsLiveness.spec.ts
 localWsServer.spec.ts
 loginForceRace.spec.ts
 masterProcess.spec.ts
+messages/command.spec.ts
 messages/inbox.spec.ts
 messages/keySend.spec.ts
 messages/keys.spec.ts
