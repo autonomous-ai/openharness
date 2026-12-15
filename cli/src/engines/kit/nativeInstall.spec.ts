@@ -563,6 +563,25 @@ it('holds an installation record added in the same tick as the history listing',
   expect(added).toBe(true)
 })
 
+// #5423: another test's file in the shared temporary folder above `root` moves the claims' route during the listing.
+it('proves a history older than the racy window with its one listing while other tests write in the shared folder', async () => {
+  await controller().ensure('opencode', recipe, environment, 'request', () => true)
+  complete()
+  const past = new Date(Date.now() - 60_000), opened: string[] = []
+  utimesSync(directory, past, past)
+  const busy = join(realpathSync(tmpdir()), `native-install-busy-${process.pid}`)
+  fixture.onDirectoryOpen = path => {
+    if (path === directory && opened.length === 0) writeFileSync(busy, '')
+    opened.push(path)
+  }
+  try {
+    expect(await controller().status('opencode', 'request', () => true)).toEqual({ complete: true })
+    expect(opened.filter(path => path === directory)).toHaveLength(1)
+  } finally {
+    rmSync(busy, { force: true })
+  }
+})
+
 it('proves a history older than the racy window with its one listing', async () => {
   await controller().ensure('opencode', recipe, environment, 'request', () => true)
   complete()
