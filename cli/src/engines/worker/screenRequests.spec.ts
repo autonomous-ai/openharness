@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screenFor } from '../screens.js'
+import { CLAUDE_ACCOUNT_PROMPT } from '../../lib/__fixtures__/takeoverScreens.js'
 import { engineScreenRequests } from './screenRequests.js'
 import { screenReading, SCREEN_CAPABILITIES, SCREEN_CAPTURE_BYTES, SCREEN_IN_FLIGHT, SCREEN_READ, SCREEN_REPLY_BYTES, SCREEN_WAIT_MS } from './screenProtocol.js'
 
@@ -76,5 +77,13 @@ describe('read-only engine screen workers', () => {
       { ...answer, question: { kind: 'question', rows: [], question: 'approve?', multi: false, typeRow: null } },
       { ...answer, messageHold: 'unknown' }, { ...answer, execute: 'Enter' }]) expect(screenReading(value)).toBe(false)
     expect(screenReading({ ...answer, question: { kind: 'review', submitRow: '1' }, messageHold: 'question_open' })).toBe(true)
+  })
+  it('accepts a dialog that waits on the person only as a known kind, drawn, held, and with no question (#5479)', () => {
+    const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
+    expect(screenReading(account)).toBe(true)
+    const question = { kind: 'question', question: 'Deploy?', rows: [{ number: '1', label: 'Yes', checked: false }], multi: false, typeRow: null }
+    for (const value of [{ ...account, dialog: 'rewind' }, { ...account, dialog: undefined }, { ...account, pane: { ...account.pane, dialog: false } },
+      { ...account, messageHold: null }, { ...account, question, messageHold: 'question_open' }]) expect(screenReading(value)).toBe(false)
+    expect(screenReading({ ...account, question, messageHold: 'question_open', dialog: null })).toBe(true)
   })
 })
