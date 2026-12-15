@@ -9,6 +9,7 @@
 
 #include "audio/audio_capture.h"
 #include "audio/voice_buffer.h"
+#include "cable/cable_frame.h"
 #include "cable/cable_types.h"
 #include "cable/pro_cable.h"
 #include "esp_heap_caps.h"
@@ -22,7 +23,12 @@
 
 #define CAPTURE_SAMPLES 160       // 10 ms at 16 kHz
 #define BUFFER_BYTES 32768        // the same ring as the round firmware: a power of two, in PSRAM
-#define VOICE_CHUNK 1024          // one cable frame of PCM
+// One cable frame of PCM, 32 ms. The sender waits for a whole one (or the clip's end): ~31 frames a second, not one per
+// 10 ms capture, so the port is taken a third as often (#5475). The daemon appends any chunk up to CABLE_MAX_PAYLOAD.
+#define VOICE_CHUNK 1024
+_Static_assert(VOICE_CHUNK + CABLE_HEADER_BYTES + CABLE_CRC_BYTES <= CABLE_MAX_FRAME, "a PCM frame fits the cable's limit");
+// The tail moves in whole chunks until the clip's last, so a chunk never wraps the ring: a peek sees it whole.
+_Static_assert(BUFFER_BYTES % VOICE_CHUNK == 0, "whole chunks tile the ring");
 
 static const char *TAG = "pro_rec";
 static TaskHandle_t s_capture_task, s_sender_task;
@@ -82,7 +88,8 @@ static void capture(void *unused)
                 s_produced += (uint32_t)n;
                 const uint32_t used = voice_buffer_used(&s_buffer);
                 if (used > s_high_water) s_high_water = used;
-                xTaskNotifyGive(s_sender_task);
+                if (used >= VOICE_CHUNK) xTaskNotifyGive(s_sender_task);   // it sends whole chunks only: no wake before
+
             }
             audio_capture_stop();
         }
@@ -123,14 +130,13 @@ static void sender(void *unused)
         uint32_t delivered = 0, send_max_us = 0;
         for (;;) {
             if (atomic_load(&s_abort)) break;
+            // Acquire done before the peek: a capture that has finished has published its last bytes, which go out
+            // whatever their size; until then only whole chunks do.
+            const bool done = atomic_load_explicit(&s_capture_done, memory_order_acquire);
             const uint8_t *data;
             const size_t n = voice_buffer_peek(&s_buffer, &data, VOICE_CHUNK);
-            if (!n) {
-                if (atomic_load_explicit(&s_capture_done, memory_order_acquire)) {
-                    // Acquire done before the final head check: do not lose the producer's last chunk.
-                    if (!voice_buffer_peek(&s_buffer, &data, VOICE_CHUNK)) break;
-                    continue;
-                }
+            if (!n && done) break;
+            if (n < VOICE_CHUNK && !done) {
                 ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
                 continue;
             }

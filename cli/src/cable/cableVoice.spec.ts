@@ -662,6 +662,20 @@ describe('each voice turn reports one end', () => {
   })
 })
 
+// #5475: the Pro and the Max send a clip in 1024 B frames, ~31 a second, and the rest at the end: each is taken whole.
+describe('PCM frames of the Pro and the Max', () => {
+  it('1024 B frames between voice.begin and voice.end, then a 320 B rest, are decoded and counted whole', async () => {
+    const heard: number[] = []
+    const { port, voiceEnded, answered } = await talk({ transcribe: async (pcm) => { heard.push(pcm.length); return 'fix the login screen' } })
+    port.say({ t: 'voice.begin', uploadId: 'u1', agentId: 'a1' })
+    for (let i = 0; i < 32; i++) port.pcm(Buffer.alloc(1024, 7))
+    port.pcm(Buffer.alloc(320, 7))
+    port.say({ t: 'voice.end' }); await answered()
+    expect(heard).toEqual([32 * 1024 + 320])
+    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'a1', since: expect.any(Number), spoken: expect.any(Number) }]])
+  })
+})
+
 // #5352: any error's message can hold another program's words (a provider's, a proxy's page), so the two voice
 // catch-alls show only a line this daemon wrote, a DeviceLine, and otherwise a fixed one; the log names only the kind.
 describe('a voice failure shows a known line, never outside words (#5352)', () => {

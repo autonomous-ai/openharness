@@ -170,21 +170,21 @@ static void alert_locked(void)
     }
 }
 
-static void perform(const pod_out_t *o)
+// False: a send the link was too busy to take (#5475), which leave() shows as "Not sent". Voice and Clarify say their own.
+static bool perform(const pod_out_t *o)
 {
     switch (o->fx) {
-    case POD_FX_AGENT_OPEN:   // agent.open, as the desktop's button (P3)
-        pro_cable_send_open(o->agent, o->row, o->swipe);
-        break;
+    case POD_FX_AGENT_OPEN: return pro_cable_send_open(o->agent, o->row, o->swipe);   // agent.open, as the desktop's button (P3)
     case POD_FX_VOICE_BEGIN: voice_begin_effect(o->agent, o->row); break;
     case POD_FX_VOICE_END: voice_end_effect(); break;
     case POD_FX_VOICE_ABORT: voice_abort(); break;
-    case POD_FX_APP_PICK: pro_cable_send_app_pick(o->agent); break;
+    case POD_FX_APP_PICK: return pro_cable_send_app_pick(o->agent);
     case POD_FX_CLARIFY: clarify_effect(o->agent, o->row); break;
-    // One that does not go changes nothing more: the row stays gone on this Pro until the next frame.
-    case POD_FX_NEEDS_IGNORE: pro_cable_needs_ignore(o->row); break;
+    // One that does not go changes nothing more than the notice: the row stays gone on this Pro until the next frame.
+    case POD_FX_NEEDS_IGNORE: return pro_cable_needs_ignore(o->row);
     case POD_FX_NONE: break;
     }
+    return true;
 }
 
 // Release the lock, then do what the feeds asked for. Every entry that took the lock ends here.
@@ -206,9 +206,12 @@ static void leave(void)
     char asks[2][16];
     const int ask_n = pod_ui_take_text_asks(&s_pod, ms(), asks);
     pro_app_unlock();
-    for (int i = 0; i < n; i++) perform(&q[i]);
-    for (int i = 0; i < read_n; i++) pro_cable_send_notif_read(reads[i].agent, reads[i].token);
-    for (int i = 0; i < ask_n; i++) pro_cable_needs_text(asks[i]);
+    bool sent = true;
+    for (int i = 0; i < n; i++) sent &= perform(&q[i]);
+    if (!sent) pro_app_notice("Not sent");   // never a person's action lost quietly (#5475)
+    // Read receipts and whole-text asks are no action: a full queue drops them (the text is asked again), unsaid.
+    for (int i = 0; i < read_n; i++) (void)pro_cable_send_notif_read(reads[i].agent, reads[i].token);
+    for (int i = 0; i < ask_n; i++) (void)pro_cable_needs_text(asks[i]);
     if (wake) pro_app_wake();   // an alert: light a dark glass so its banner is seen
     // And chime, unless muted, or while this boot runs a new image not confirmed yet: the first beep after an update
     // once hung the V3 Pro until the LP watchdog reset it, which rolled the image back (#4851).
@@ -1168,10 +1171,12 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
     pro_touch_stats_t touch;
     pro_touch_stats(&touch);
     const cable_link_stats_t link = cable_link_stats();
+    uint32_t send_max_us[CABLE_SENDERS];   // the longest send call per task since the last line (#5475)
+    cable_link_send_max_take(send_max_us);
     uint32_t bad = 0, unknown = 0;
     pro_cable_counters(&bad, &unknown);
     // The host watches this line while the renderer is alive, including while asleep.
-    ESP_LOGI(TAG, "alive up=%lus heap=%u/%u psram=%u touches=%lu read_fails=%lu frames=%lu raster_max_us=%lu frame_max_us=%lu stack_free=%u muted=%d isr_rx=%lu ring_drop=%lu seq_gaps=%lu link_rx=%lu link_frames=%lu link_corrupt=%lu link_discarded=%lu link_dropped_logs=%lu link_expired=%lu link_expired_late=%lu link_tx_shed=%lu link_tx_dropped=%lu link_away_max_ms=%lu msg_bad=%lu msg_unknown=%lu%s%s",
+    ESP_LOGI(TAG, "alive up=%lus heap=%u/%u psram=%u touches=%lu read_fails=%lu frames=%lu raster_max_us=%lu frame_max_us=%lu stack_free=%u muted=%d isr_rx=%lu ring_drop=%lu seq_gaps=%lu link_rx=%lu link_frames=%lu link_corrupt=%lu link_discarded=%lu link_dropped_logs=%lu link_expired=%lu link_expired_late=%lu link_tx_shed=%lu link_tx_dropped=%lu link_away_max_ms=%lu touch_send_max_us=%lu render_send_max_us=%lu button_send_max_us=%lu voice_send_max_us=%lu tx_send_max_us=%lu msg_bad=%lu msg_unknown=%lu%s%s",
              (unsigned long)(now / 1000), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
              (unsigned long)touch.presses, (unsigned long)touch.read_failures, (unsigned long)frames,
@@ -1181,7 +1186,10 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
              (unsigned long)link.rx_bytes, (unsigned long)link.frames_ok, (unsigned long)link.corrupt_frames,
              (unsigned long)link.discarded_bytes, (unsigned long)link.dropped_logs, (unsigned long)link.expired,
              (unsigned long)link.expired_late, (unsigned long)link.tx_shed, (unsigned long)link.tx_dropped,
-             (unsigned long)link.away_max_ms, (unsigned long)bad, (unsigned long)unknown,
+             (unsigned long)link.away_max_ms, (unsigned long)send_max_us[CABLE_SENDER_TOUCH],
+             (unsigned long)send_max_us[CABLE_SENDER_RENDER], (unsigned long)send_max_us[CABLE_SENDER_BUTTON],
+             (unsigned long)send_max_us[CABLE_SENDER_VOICE], (unsigned long)send_max_us[CABLE_SENDER_TX],
+             (unsigned long)bad, (unsigned long)unknown,
              touch.controller_ok ? "" : " TOUCH-DEAD", pro_app_asleep() ? " asleep" : "");
     ram_telemetry_periodic("alive");   // the heap checkpoint, and every tenth time the long-lived tasks' stack marks
     frame_stats_t done;
@@ -1194,6 +1202,7 @@ static void render_task(void *arg)
     // Under the task watchdog: a render task that stops turning (a blocked panel call) is a reboot whose reason and
     // last log lines come back over the cable (last_words.c), not a frozen glass.
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
+    cable_link_sender(CABLE_SENDER_RENDER);
     int front = 0;
     bool painted = false, panel_on = true;
     uint32_t frames = 0, raster_max_us = 0, frame_max_us = 0;

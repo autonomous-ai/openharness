@@ -84,15 +84,20 @@ static const char *TAG = "cable";
 // clang-18 with sanitizers; the failure the margin is against is real — the OTA path on this board's own earlier
 // firmware overflowed an 8 KiB stack and shipped devices that could not update themselves.
 
-// The reader's own sends go through a queue that the cable_tx task writes (#5472): a write waits for the port (a
+// Every JSON send goes through a queue that the cable_tx task writes (#5472, #5475): a write waits for the port (a
 // recording holds it up to 100 ms a chunk, a host not reading fills it), and a reader parked there leaves the 32 KB
-// ring filling and its partial frame aging. Bounded in entries and bytes, from BSS. Updates (re-asks the device makes
-// again) may fill TX_UPDATE_SLOTS of it; the rest is kept for replies the daemon waits on (pong, settings.state, fw.*),
-// which are never shed: one with no room waits at most AWAITED_WAIT_MS for the sender, then is dropped and counted.
+// ring filling and its partial frame aging, a touch task parked there freezes the finger, a render task the glass.
+// Bounded in entries and bytes, from BSS. Updates and lossy messages may fill TX_UPDATE_SLOTS of it; the rest is kept
+// for replies the daemon waits on (pong, settings.state, fw.*) and a person's actions (agent.open, app.pick, ...), which
+// are never shed: one with no room waits at most TX_ACTION_ROOM_WAIT_MS for the sender, then fails and is counted.
 #define TX_QUEUE_SLOTS 16
 #define TX_UPDATE_SLOTS 8
 #define TX_QUEUE_BYTES 4096
-#define AWAITED_WAIT_MS 200
+#define TX_ACTION_ROOM_WAIT_MS 200
+// The voice sender's wait for the port while another task writes (the sender's one frame, a log line): past it the
+// clip is aborted. cable_tx holds the port at most WRITE_WAIT_MS a frame but may take it again at once (it outranks the
+// voice task), so without a bound the voice task could wait out a whole queue.
+#define VOICE_LOCK_WAIT_MS 200
 // A drop is named in the log at most once a minute: a host that stopped reading would otherwise write a wall of them.
 #define TX_DROP_LOG_US INT64_C(60000000)
 // The reader's longest time away from reading is reported per minute.
@@ -118,11 +123,11 @@ static atomic_uint     s_expired, s_expired_late;
 // the far end can resync out of — both halves have valid magic and neither has a valid CRC.
 static SemaphoreHandle_t s_tx_lock;
 
-// The reader's send queue (#5472). s_tx_queue_lock guards it; it is held only to copy, never across a write. Entries
-// are packed in order in s_tx_bytes, so shedding one from the middle is a memmove of at most TX_QUEUE_BYTES.
+// The send queue (#5472). s_tx_queue_lock guards it; it is held only to copy, never across a write. Entries are packed
+// in order in s_tx_bytes, so shedding one from the middle is a memmove of at most TX_QUEUE_BYTES.
 typedef struct {
     uint8_t  type;
-    bool     update;
+    bool     update;   // sheddable: an update or a lossy message
     uint16_t len;
 } tx_entry_t;
 static SemaphoreHandle_t s_tx_queue_lock;
@@ -130,9 +135,12 @@ static SemaphoreHandle_t s_tx_room;   // given by the sender each time it takes 
 static tx_entry_t s_tx_q[TX_QUEUE_SLOTS];
 static uint8_t    s_tx_bytes[TX_QUEUE_BYTES];
 static size_t     s_tx_count, s_tx_used;
-static TaskHandle_t s_reader, s_tx;
+static TaskHandle_t s_tx;
 static atomic_uint s_tx_shed, s_tx_dropped;
 static atomic_uint s_away_max_ms;   // the reader's longest time away from reading in the last whole minute
+// The timed senders (cable_link_sender) and each one's longest send call since the heartbeat last took them.
+static _Atomic(TaskHandle_t) s_senders[CABLE_SENDERS];
+static atomic_uint s_send_max_us[CABLE_SENDERS];
 
 // 8.2 KB of BSS rather than a stack array (it would not fit) or a malloc (a failed allocation mid-session
 // on a microcontroller is a worse outcome than a known, always-paid 8 KB).
@@ -267,13 +275,29 @@ static void reader_turn(uint8_t chunk[READ_CHUNK])
 static void reader_task(void *arg)
 {
     (void)arg;
-    s_reader = xTaskGetCurrentTaskHandle();   // from here on this task's sends are queued
     s_away_window_us = esp_timer_get_time();
     uint8_t chunk[READ_CHUNK];
     while (1) reader_turn(chunk);
 }
 
-// ── the reader's send queue ─────────────────────────────────────────────────────────────────────────
+// ── the send queue ──────────────────────────────────────────────────────────────────────────────────
+
+// The longest send call per timed task. Any task; a lost race between two maxima keeps the larger.
+static void note_send(cable_sender_t who, int64_t since_us)
+{
+    const int64_t took = esp_timer_get_time() - since_us;
+    const unsigned us = took < 0 ? 0 : took > UINT32_MAX ? UINT32_MAX : (unsigned)took;
+    unsigned seen = atomic_load_explicit(&s_send_max_us[who], memory_order_relaxed);
+    while (us > seen && !atomic_compare_exchange_weak_explicit(&s_send_max_us[who], &seen, us, memory_order_relaxed,
+                                                                memory_order_relaxed)) {}
+}
+
+static void note_caller(int64_t since_us)
+{
+    const TaskHandle_t self = xTaskGetCurrentTaskHandle();
+    for (int i = 0; i < CABLE_SENDERS; i++)
+        if (atomic_load_explicit(&s_senders[i], memory_order_relaxed) == self) note_send((cable_sender_t)i, since_us);
+}
 
 static void tx_remove(size_t i, size_t offset)
 {
@@ -301,9 +325,10 @@ typedef enum { TX_QUEUED, TX_FULL, TX_SHED } tx_put_t;
 
 // Queue lock held. An update fills at most TX_UPDATE_SLOTS of the queue and makes room by shedding the oldest
 // update; an awaited reply may fill all of it and makes room the same way, never by shedding another awaited reply.
-static tx_put_t tx_put(uint8_t type, const uint8_t *payload, size_t len, bool update)
+// `same_covers`: an equal update already queued stands for this one.
+static tx_put_t tx_put(uint8_t type, const uint8_t *payload, size_t len, bool update, bool same_covers)
 {
-    if (update) {
+    if (same_covers) {
         // The same re-ask already waiting covers this one: its answer is newer than what prompted both.
         size_t offset = 0;
         for (size_t i = 0; i < s_tx_count; offset += s_tx_q[i].len, i++)
@@ -330,35 +355,45 @@ static tx_put_t tx_put(uint8_t type, const uint8_t *payload, size_t len, bool up
     return TX_QUEUED;
 }
 
-static bool tx_enqueue(uint8_t type, const uint8_t *payload, size_t len, bool update)
+// What a send is when the queue is full: awaited (a reply, a person's action) waits for room; an update or a lossy
+// message never waits and goes.
+typedef enum { SEND_AWAITED, SEND_UPDATE, SEND_LOSSY } send_kind_t;
+
+static bool tx_enqueue(uint8_t type, const uint8_t *payload, size_t len, send_kind_t kind)
 {
+    if (!s_running) return false;
     if (len > TX_QUEUE_BYTES) {
         ESP_LOGE(TAG, "refusing to queue %u-byte payload (max %d)", (unsigned)len, TX_QUEUE_BYTES);
         return false;
     }
-    const int64_t deadline = esp_timer_get_time() + AWAITED_WAIT_MS * INT64_C(1000);
+    const int64_t deadline = esp_timer_get_time() + TX_ACTION_ROOM_WAIT_MS * INT64_C(1000);
     for (;;) {
         xSemaphoreTake(s_tx_queue_lock, portMAX_DELAY);
-        const tx_put_t put = tx_put(type, payload, len, update);
+        const tx_put_t put = tx_put(type, payload, len, kind != SEND_AWAITED, kind == SEND_UPDATE);
         xSemaphoreGive(s_tx_queue_lock);
-        if (put == TX_QUEUED) { xTaskNotifyGive(s_tx); return true; }
+        if (put == TX_QUEUED) {
+            if (s_tx) xTaskNotifyGive(s_tx);   // none yet: the sender drains the queue when it starts
+            return true;
+        }
         if (put == TX_SHED) return false;
-        // An awaited reply and a queue of them: wait for the sender to take one, but never past the deadline.
+        // An awaited send and a queue of them: wait for the sender to take one, but never past the deadline. Room that
+        // came just as the wait ran out is tried once more.
         const int64_t left_us = deadline - esp_timer_get_time();
-        if (left_us <= 0 || xSemaphoreTake(s_tx_room, pdMS_TO_TICKS(left_us / 1000)) != pdTRUE) break;
+        if (left_us <= 0) break;
+        xSemaphoreTake(s_tx_room, pdMS_TO_TICKS((left_us + 999) / 1000));
     }
     atomic_fetch_add_explicit(&s_tx_dropped, 1, memory_order_relaxed);
     static int64_t logged_us = -TX_DROP_LOG_US;
     const int64_t now = esp_timer_get_time();
     if (now - logged_us >= TX_DROP_LOG_US) {
         logged_us = now;
-        ESP_LOGW(TAG, "reply dropped: the send queue stayed full %d ms (tx_dropped=%u)", AWAITED_WAIT_MS,
+        ESP_LOGW(TAG, "send dropped: the send queue stayed full %d ms (tx_dropped=%u)", TX_ACTION_ROOM_WAIT_MS,
                  atomic_load_explicit(&s_tx_dropped, memory_order_relaxed));
     }
     return false;
 }
 
-// Write the oldest queued frame, as cable_link_send would. False when the queue is empty.
+// Write the oldest queued frame. False when the queue is empty.
 static bool tx_send_one(void)
 {
     if (xSemaphoreTake(s_tx_lock, portMAX_DELAY) != pdTRUE) return false;
@@ -373,8 +408,10 @@ static bool tx_send_one(void)
     tx_remove(0, 0);
     xSemaphoreGive(s_tx_queue_lock);
     xSemaphoreGive(s_tx_room);
-    // A short write is the host not reading, as for any send: the reply is lost, like one sent directly.
+    // A short write is the host not reading, as for any send: the message is lost, like one sent directly.
+    const int64_t start = esp_timer_get_time();
     if (len > 0) usb_serial_jtag_write_bytes(s_tx_frame, (size_t)len, pdMS_TO_TICKS(WRITE_WAIT_MS));
+    note_send(CABLE_SENDER_TX, start);
     xSemaphoreGive(s_tx_lock);
     return true;
 }
@@ -383,8 +420,8 @@ static void tx_task(void *arg)
 {
     (void)arg;
     for (;;) {
+        while (tx_send_one()) {}   // first: sends queued before this task had a handle woke nobody
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        while (tx_send_one()) {}
     }
 }
 
@@ -457,15 +494,41 @@ bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx)
     return true;
 }
 
-// `lock_wait`: how long to wait for another sender to finish; `write_wait`: how long the FIFO may stay full.
-static bool send_waiting(uint8_t type, const uint8_t *payload, size_t payload_len, TickType_t lock_wait, TickType_t write_wait)
+static bool send_kind(uint8_t type, const uint8_t *payload, size_t payload_len, send_kind_t kind)
+{
+    const int64_t start = esp_timer_get_time();
+    const bool queued = tx_enqueue(type, payload, payload_len, kind);
+    note_caller(start);
+    return queued;
+}
+
+bool cable_link_send(uint8_t type, const uint8_t *payload, size_t payload_len)
+{
+    return send_kind(type, payload, payload_len, SEND_AWAITED);
+}
+
+bool cable_link_send_update(uint8_t type, const uint8_t *payload, size_t payload_len)
+{
+    return send_kind(type, payload, payload_len, SEND_UPDATE);
+}
+
+bool cable_link_send_nowait(uint8_t type, const uint8_t *payload, size_t payload_len)
+{
+    return send_kind(type, payload, payload_len, SEND_LOSSY);
+}
+
+bool cable_link_send_voice(uint8_t type, const uint8_t *payload, size_t payload_len)
 {
     if (!s_running) return false;
-
-    if (xSemaphoreTake(s_tx_lock, lock_wait) != pdTRUE) return false;   // busy: only the no-wait caller gives up here
-    const bool ok = send_locked(type, payload, payload_len, write_wait);
+    const int64_t start = esp_timer_get_time();
+    if (xSemaphoreTake(s_tx_lock, pdMS_TO_TICKS(VOICE_LOCK_WAIT_MS)) != pdTRUE) {
+        note_send(CABLE_SENDER_VOICE, start);
+        return false;
+    }
+    const bool ok = send_locked(type, payload, payload_len, pdMS_TO_TICKS(WRITE_WAIT_MS));
     const bool too_big = payload_len > CABLE_MAX_PAYLOAD;
     xSemaphoreGive(s_tx_lock);
+    note_send(CABLE_SENDER_VOICE, start);
 
     if (ok) return true;
     if (too_big) {
@@ -481,28 +544,14 @@ static bool send_waiting(uint8_t type, const uint8_t *payload, size_t payload_le
     return false;
 }
 
-// On the reader every send is queued (#5472): it must get back to reading.
-static bool on_reader(void) { return s_reader && xTaskGetCurrentTaskHandle() == s_reader; }
-
-bool cable_link_send(uint8_t type, const uint8_t *payload, size_t payload_len)
+void cable_link_sender(cable_sender_t who)
 {
-    if (s_running && on_reader()) return tx_enqueue(type, payload, payload_len, false);
-    return send_waiting(type, payload, payload_len, portMAX_DELAY, pdMS_TO_TICKS(WRITE_WAIT_MS));
+    atomic_store_explicit(&s_senders[who], xTaskGetCurrentTaskHandle(), memory_order_relaxed);
 }
 
-bool cable_link_send_update(uint8_t type, const uint8_t *payload, size_t payload_len)
+void cable_link_send_max_take(uint32_t max_us[CABLE_SENDERS])
 {
-    if (s_running && on_reader()) return tx_enqueue(type, payload, payload_len, true);
-    return send_waiting(type, payload, payload_len, portMAX_DELAY, pdMS_TO_TICKS(WRITE_WAIT_MS));
-}
-
-bool cable_link_send_nowait(uint8_t type, const uint8_t *payload, size_t payload_len)
-{
-    if (s_running && on_reader()) return tx_enqueue(type, payload, payload_len, true);
-    // No wait for the lock, but a short one for the write: a zero write wait can put half a frame on the
-    // wire, and the far end's resync then costs the next, whole frame too. 10 ms drains a frame to a host
-    // that is reading and still bounds the caller when it is not.
-    return send_waiting(type, payload, payload_len, 0, pdMS_TO_TICKS(10));
+    for (int i = 0; i < CABLE_SENDERS; i++) max_us[i] = atomic_exchange_explicit(&s_send_max_us[i], 0, memory_order_relaxed);
 }
 
 bool cable_link_host_present(void)

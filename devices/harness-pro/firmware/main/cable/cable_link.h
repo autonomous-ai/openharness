@@ -47,31 +47,42 @@
 typedef void (*cable_tick_cb)(void *ctx);
 bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx);
 
-// Frame `payload` and write it to the port. Returns true when the whole frame went out.
+// Queue `payload` for the port; the cable_tx task frames and writes it. Returns true when it is queued.
 //
-// A false return means the host is not draining the port (an unopened or unplugged CDC endpoint fills
-// the FIFO and the write times out). That is a normal state for this device, not an error condition —
-// the dial sits unplugged or in front of a machine with no daemon for most of its life. Callers should
-// treat it as "not connected", never retry in a tight loop.
+// No task but cable_tx writes JSON to the port (#5472, #5475): a write waits for the host (a recording holds the port up
+// to 100 ms a chunk, a host not reading fills it), and the reader, touch, render and button tasks must not wait there.
+// Each task's sends go out in its order. A message that is queued may still be lost to a host not reading, as one
+// written directly was; that is the device's resting state (unplugged, or no daemon), not an error.
 //
-// If a write is cut short mid-frame the peer sees a truncated frame, which its decoder resyncs past on
-// the next magic — that recovery is exactly what the CRC-plus-magic-scan exists for, so a bad moment
-// costs one message rather than the link.
+// This one is for a message that must not be lost quietly: a reply the daemon waits on, or a person's action (a tap's
+// agent.open, app.pick, needs.ignore, Clarify). It is never shed for room: with the queue full it waits at most
+// 200 ms for the sender to make room, then returns false and is counted (tx_dropped). The caller shows that it did not
+// go, never retries in a loop.
 bool cable_link_send(uint8_t type, const uint8_t *payload, size_t payload_len);
 
-// On the reader task (the frame and tick callbacks) both are queued instead, so the reader goes back to reading at once
-// (#5472); the cable_tx task writes them in order. true there means queued. A reply the daemon waits on is never shed:
-// with the queue full of them it waits at most 200 ms for room, then is dropped and counted (tx_dropped).
-
-// The same for an update: a re-ask the device makes again (agents.list on agent.updated). On the reader it may be shed
-// for room, oldest first (tx_shed), and one already queued with the same payload stands for it. Elsewhere it is
-// cable_link_send.
+// The same for an update: a re-ask the device makes again (agents.list on agent.updated, needs.text) or a read receipt
+// (notif.read). It never waits: with no room
+// it is dropped and counted (tx_shed), and it is shed for a message above, oldest first. One already queued with the
+// same payload stands for it.
 bool cable_link_send_update(uint8_t type, const uint8_t *payload, size_t payload_len);
 
-// The same, for a sender that must not stall (the render and touch tasks): it gives up at once when another task is
-// sending, and waits at most 10 ms for the port's buffer, then returns false; the caller treats that as a lost
-// message (a scroll echo, a library request that the sweep asks for again), never retries in a loop.
+// The same for a message that may be lost (a scroll echo, a library request the sweep asks for again): it never waits,
+// is dropped and counted (tx_shed) with no room and shed like an update, but a queued one never stands for another (two
+// equal scroll moves are two moves). False: it did not go.
 bool cable_link_send_nowait(uint8_t type, const uint8_t *payload, size_t payload_len);
+
+// The voice sender's own path (pro_recorder.c's voice_send task, alone): its voice.begin, PCM frames and voice.end or
+// abort, written by that task in its order, not queued. It waits at most 200 ms for another writer and 100 ms for the
+// host, then returns false, and the recorder aborts the clip as it shows: no frame of a clip is ever lost quietly.
+bool cable_link_send_voice(uint8_t type, const uint8_t *payload, size_t payload_len);
+
+// The tasks whose send calls are timed (#5475): the longest call per task, per heartbeat, is on the alive line. A task
+// names itself once with cable_link_sender; the voice path and cable_tx are known without it.
+typedef enum { CABLE_SENDER_TOUCH, CABLE_SENDER_RENDER, CABLE_SENDER_BUTTON, CABLE_SENDER_VOICE, CABLE_SENDER_TX,
+               CABLE_SENDERS } cable_sender_t;
+void cable_link_sender(cable_sender_t who);
+// The longest send call per task since the last take, in µs, into max_us; each restarts at 0. The heartbeat's alone.
+void cable_link_send_max_take(uint32_t max_us[CABLE_SENDERS]);
 
 // Route ESP_LOG through the link as CABLE_TYPE_LOG frames (true), or back to the plain console (false).
 //
@@ -116,8 +127,8 @@ typedef struct {
     uint32_t dropped_logs;      // logs skipped because the transport was busy or stalled
     uint32_t expired;           // partial frames dropped after 300 ms of reads with no bytes (counted in corrupt_frames too)
     uint32_t expired_late;      // of those, dropped as a read brought bytes: the host paused 300 ms mid-frame
-    uint32_t tx_shed;           // updates the reader's send queue shed for room
-    uint32_t tx_dropped;        // awaited replies dropped after 200 ms with the queue full of them
+    uint32_t tx_shed;           // updates and lossy messages the send queue shed or had no room for
+    uint32_t tx_dropped;        // awaited replies and actions dropped after 200 ms with the queue full of them
     uint32_t away_max_ms;       // the reader's longest time away from reading in the last whole minute
 } cable_link_stats_t;
 cable_link_stats_t cable_link_stats(void);

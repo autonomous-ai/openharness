@@ -99,9 +99,12 @@ bool config_load_muted(void) { return true; }
 static bool MUTED = false;   // the Sound setting the beep reads
 static int BEEPS, READS;
 static char READ_AGENT[ID_MAX], READ_TOKEN[64];
+// The link stayed too busy to take a person's action (cable_link_send's 200 ms, #5475): open, pick, ✕, read and
+// needs.text return false.
+static bool UNSENT;
 bool pro_settings_muted(void) { return MUTED; }
 void audio_beep(void) { CHECK(LOCK_DEPTH == 0); BEEPS++; }
-bool pro_cable_send_notif_read(const char *a, const char *t) { CHECK(LOCK_DEPTH == 0); READS++; snprintf(READ_AGENT, sizeof READ_AGENT, "%s", a); snprintf(READ_TOKEN, sizeof READ_TOKEN, "%s", t); return true; }
+bool pro_cable_send_notif_read(const char *a, const char *t) { CHECK(LOCK_DEPTH == 0); READS++; snprintf(READ_AGENT, sizeof READ_AGENT, "%s", a); snprintf(READ_TOKEN, sizeof READ_TOKEN, "%s", t); return !UNSENT; }
 static bool WAS_UPDATED;   // fw_was_updated: this boot is the first of an update
 bool fw_was_updated(char *version, size_t cap) { if (WAS_UPDATED) snprintf(version, cap, "0.1.0"); return WAS_UPDATED; }
 static bool UNCONFIRMED;   // fw_update_unconfirmed: a fresh install, not confirmed yet
@@ -122,8 +125,8 @@ static struct { bool open, pending, waiting, hold_pending, refuse; int lost; cha
 static struct { int n, offset[64]; uint32_t request[64]; bool ok, supported; } LIB = {.ok = true, .supported = true};
 static struct { int n; ht_scroll_phase_t phase[64]; int dy[64], v[64]; } SC;
 
-bool pro_cable_send_open(const char *id, const char *row, bool swipe) { CHECK(LOCK_DEPTH == 0); (void)row; R.opens++; R.open_swipe = swipe; snprintf(R.open_id, sizeof R.open_id, "%s", id); return true; }
-bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); R.picks++; snprintf(R.pick_app, sizeof R.pick_app, "%s", app); return true; }
+bool pro_cable_send_open(const char *id, const char *row, bool swipe) { CHECK(LOCK_DEPTH == 0); (void)row; R.opens++; R.open_swipe = swipe; snprintf(R.open_id, sizeof R.open_id, "%s", id); return !UNSENT; }
+bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); R.picks++; snprintf(R.pick_app, sizeof R.pick_app, "%s", app); return !UNSENT; }
 bool pro_cable_send_scroll(pro_scroll_phase_t phase, int dy, int velocity) {
     CHECK(LOCK_DEPTH == 0);
     if (SC.n < 64) { SC.phase[SC.n] = (ht_scroll_phase_t)phase; SC.dy[SC.n] = dy; SC.v[SC.n] = velocity; SC.n++; }
@@ -140,7 +143,7 @@ bool pro_cable_needs_text(const char *id) {
     CHECK(LOCK_DEPTH == 0);
     if (NT.n < 8) snprintf(NT.id[NT.n], sizeof NT.id[0], "%s", id);
     NT.n++;
-    return true;
+    return !UNSENT;
 }
 // needs.ignore: whether the welcome named it, and the sends in order.
 static struct { bool supported; int n; char id[8][16]; } IG;
@@ -149,7 +152,7 @@ bool pro_cable_needs_ignore(const char *id) {
     CHECK(LOCK_DEPTH == 0);
     if (IG.n < 8) snprintf(IG.id[IG.n], sizeof IG.id[0], "%s", id);
     IG.n++;
-    return true;
+    return !UNSENT;
 }
 // The clarify sends; `fail`: the next does not go; `answer`: the daemon's ok lands before the send returns (the cable_link
 // task against the touch task).
@@ -164,6 +167,8 @@ bool pro_cable_clarify(const char *id, const char *request) {
 }
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
+void cable_link_sender(cable_sender_t who) { (void)who; }
+void cable_link_send_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us, 0, CABLE_SENDERS * sizeof max_us[0]); }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 static bool GATE_IN_BEGIN;   // the race: an offer's gate lands while a voice start is between its gate check and its begin
 void pro_voice_begin(const char *agent, const char *reply) {
@@ -3463,6 +3468,66 @@ static void boot_lands_on_pets_home(void) {
     CHECK(LOCK_DEPTH == 0 && top() == POD_V_TABS && U.nav.depth == 1);
 }
 
+// #5475: a person's action the link was too busy to take (its send returned false) says "Not sent", never goes quietly:
+// a tap's agent.open, an app's pick, the card's ✕. A card's whole text asked and a notice's read receipt are no action:
+// the queue drops them when full (the text is asked again), and nothing is said.
+static bool not_sent(void) {
+    const bool shown = LOCK_DEPTH == 0 && U.notice_on && !strcmp(U.notice, "Not sent");
+    U.notice_on = false;
+    return shown;
+}
+static void actions_not_sent_say_so(void) {
+    setup();
+    now += 5000;
+    UNSENT = true;
+    tap(POD_A_ENTER_TAB, 0);
+    CHECK(R.opens == 1 && not_sent());
+    UNSENT = false;
+    setup();
+    pro_app_apps_switch(true);
+    pro_app_apps(APP_ROWS, 3, "harness");
+    render();
+    swipe_next();
+    UNSENT = true;
+    tap(POD_A_PICK_APP, 1);
+    CHECK(R.picks == 1 && not_sent());
+    UNSENT = false;
+    card_c1();
+    IG.supported = true;
+    pro_app_needs_on(true, true);
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
+    ht_need_t c3 = need_row("c3", "a3", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs((ht_need_t[]){c1, c3}, 2, 2);
+    now += HT_NEEDS_DEAD_MS;
+    render();
+    UNSENT = true;
+    const int ignores = IG.n;
+    tap(POD_A_NEED_IGNORE, 0);
+    CHECK(IG.n == ignores + 1 && not_sent());
+    UNSENT = false;
+    needs_setup();
+    UNSENT = true;
+    pro_app_needs((ht_need_t[]){need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false)}, 1, 1);
+    CHECK(pod_ui_card_up(&U) && NT.n == 1 && !U.notice_on);
+    UNSENT = false;
+    notif_setup();
+    pro_notif_row_t rows[] = {{"nobody", "Ghost", "Gone.", "tok_g"}};
+    pro_app_notif_replace(rows, 1);
+    pod_nav_act(&U.nav, &U.model, POD_A_SCROLL, POD_HOME_NOTICES, now);
+    render();
+    tap(POD_A_INBOX, 0);
+    UNSENT = true;
+    const int reads = READS;
+    tap_notif("nobody");
+    CHECK(READS == reads + 1 && !U.notice_on);
+    UNSENT = false;
+    // One that went says nothing.
+    setup();
+    now += 5000;
+    tap(POD_A_ENTER_TAB, 0);
+    CHECK(R.opens == 1 && !U.notice_on);
+}
+
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
         {"journey", journey}, {"tabs_button_from_everywhere", tabs_button_from_everywhere}, 
@@ -3531,6 +3596,7 @@ int main(int argc, char **argv) {
         {"reply_error_over_a_gap_tick", reply_error_over_a_gap_tick},
         {"wall_runs_on_while_asleep", wall_runs_on_while_asleep},
         {"boot_lands_on_pets_home", boot_lands_on_pets_home},
+        {"actions_not_sent_say_so", actions_not_sent_say_so},
         {"toast_lines_fit", toast_lines_fit},   // last: it reads the CLI's fixture, so every replay above runs without it
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first

@@ -332,6 +332,10 @@ void pro_app_toast(const char *text)
     unlock_redraw(revision);
 }
 
+// A person's action the link stayed too busy to take (cable_link_send's 200 ms, #5475): the Pro's "Not sent", in the
+// notice's pill as a toast is, never lost quietly. No lock held.
+static void not_sent(void) { pro_app_toast("Not sent"); }
+
 // ---- the Pro's other hooks -------------------------------------------------------------------------------------
 
 // The hello's hw (pro_cable.c reads only the name).
@@ -389,6 +393,8 @@ static void present(const ht_scene_t *prev, const ht_scene_t *next, max_beat_t *
 static void heartbeat(max_beat_t *beat)
 {
     const cable_link_stats_t link = cable_link_stats();
+    uint32_t send_max_us[CABLE_SENDERS];
+    cable_link_send_max_take(send_max_us);
     max_vitals_t vitals = {
         .up_s = (uint32_t)(esp_timer_get_time() / 1000000),
         .heap_kb = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
@@ -404,6 +410,11 @@ static void heartbeat(max_beat_t *beat)
         .ring_drop = link.ring_drop,
         .ppa = max_display_ppa(),
         .ppa_cpu = max_display_ppa_cpu(),
+        .dropped_logs = link.dropped_logs,
+        .touch_send_max_us = send_max_us[CABLE_SENDER_TOUCH],
+        .render_send_max_us = send_max_us[CABLE_SENDER_RENDER],
+        .voice_send_max_us = send_max_us[CABLE_SENDER_VOICE],
+        .tx_send_max_us = send_max_us[CABLE_SENDER_TX],
     };
     lock();   // Talk's counters move on the touch and cable_link tasks too
     vitals.talk = s_feed.talk.talks;
@@ -422,6 +433,7 @@ static void render_task(void *arg)
     (void)arg;
     // Under the task watchdog: a render task that stops turning (a blocked panel call) reboots, not a frozen glass.
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
+    cable_link_sender(CABLE_SENDER_RENDER);   // its send calls are timed on the alive line (#5475)
     max_beat_t beat = {0};
     int front = 0;
     bool painted = false;
@@ -552,6 +564,7 @@ static void send_open(const char *id, const char *row)
 {
     if (!pro_cable_send_open(id, row, false)) {
         ESP_LOGW(TAG, "open not sent (link busy)");
+        not_sent();
         return;
     }
     ESP_LOGI(TAG, "open sent");
@@ -580,6 +593,7 @@ static void open_swiped(const char *id)
 {
     if (!pro_cable_send_open(id, NULL, true)) {
         ESP_LOGW(TAG, "swipe not sent (link busy)");
+        not_sent();
         return;
     }
     ESP_LOGI(TAG, "swipe sent");
@@ -728,6 +742,7 @@ static void app_pick(const char *id)
     xTaskNotifyGive(s_render);
     if (!pro_cable_send_app_pick(id)) {
         ESP_LOGW(TAG, "app pick not sent (link busy)");
+        not_sent();
         return;
     }
     ESP_LOGI(TAG, "app pick sent");
@@ -816,6 +831,7 @@ static void touch_task(void *arg)
 {
     (void)arg;
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
+    cable_link_sender(CABLE_SENDER_TOUCH);
     max_gesture_state_t contact = {0};
     touch_t touch = {0};
     for (;;) {

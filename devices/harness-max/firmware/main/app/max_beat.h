@@ -24,9 +24,12 @@ typedef struct {
     uint32_t talk, sent, cancel, silent, vfail;
     bool ppa;           // max_display_ppa(): the PPA turns the strips; false once the CPU does
     uint32_t ppa_cpu;   // max_display_ppa_cpu(): strips from boot the CPU turned; the PPA could not turn them safely
+    uint32_t dropped_logs;   // cable_link_stats(): log lines the busy port dropped, from boot
+    // cable_link_send_max_take(): the longest send call per task since the last line, µs (#5475). The Max has no button.
+    uint32_t touch_send_max_us, render_send_max_us, voice_send_max_us, tx_send_max_us;
 } max_vitals_t;
 // The caller's line buffer: every number at UINT32_MAX fits.
-#define MAX_BEAT_LINE 448
+#define MAX_BEAT_LINE 544
 // A present that pushed pixels: its raster and whole-frame times.
 void max_beat_frame(max_beat_t *b, uint32_t raster_us, uint32_t frame_us);
 // The first call starts the clock; true when MAX_BEAT_MS have passed, which restarts it at now_ms.

@@ -1,4 +1,4 @@
-// The heartbeat (main/app/max_beat.c): its 10 s window, the frame maxima and the `alive` line with the cable and talk numbers,
+// The heartbeat (main/app/max_beat.c): its 10 s window, the frame maxima and the `alive` line with the cable, talk and send numbers,
 // who turns the strips and how many strips the CPU turned for the PPA.
 // Built alone: cc ... -I main/app main/app/max_beat.c this.
 #include <stdint.h>
@@ -51,11 +51,14 @@ static void test_line(void)
         .touch_addr = 0x14, .session = true,
         .seq_gaps = 0, .corrupt = 2, .discarded = 17, .isr_rx = 123456, .ring_drop = 0,
         .talk = 3, .sent = 2, .cancel = 1, .silent = 1, .vfail = 4, .ppa = true, .ppa_cpu = 5,
+        .dropped_logs = 6, .touch_send_max_us = 40, .render_send_max_us = 200000, .voice_send_max_us = 1200,
+        .tx_send_max_us = 100000,
     };
     CHECK(max_beat_line(&b, &v, line, sizeof line));
     CHECK(strcmp(line, "alive up=13 frames=3 raster_max_us=7600 frame_max_us=9100 heap=312 heap_min=300 psram=31000 "
                        "psram_min=30900 touch=0x14 session=1 seq_gaps=0 corrupt=2 discarded=17 isr_rx=123456 "
-                       "ring_drop=0 talk=3 sent=2 cancel=1 silent=1 vfail=4 ppa=1 ppa_cpu=5") == 0);
+                       "ring_drop=0 talk=3 sent=2 cancel=1 silent=1 vfail=4 ppa=1 ppa_cpu=5 link_dropped_logs=6 "
+                       "touch_send_max_us=40 render_send_max_us=200000 voice_send_max_us=1200 tx_send_max_us=100000") == 0);
 
     // Frames count from boot, the maxima from the last line; no touch controller, no session, and the CPU turns.
     max_vitals_t none = v;
@@ -65,12 +68,14 @@ static void test_line(void)
     CHECK(max_beat_line(&b, &none, line, sizeof line));
     CHECK(strcmp(line, "alive up=13 frames=3 raster_max_us=0 frame_max_us=0 heap=312 heap_min=300 psram=31000 "
                        "psram_min=30900 touch=none session=0 seq_gaps=0 corrupt=2 discarded=17 isr_rx=123456 "
-                       "ring_drop=0 talk=3 sent=2 cancel=1 silent=1 vfail=4 ppa=0 ppa_cpu=5") == 0);
+                       "ring_drop=0 talk=3 sent=2 cancel=1 silent=1 vfail=4 ppa=0 ppa_cpu=5 link_dropped_logs=6 "
+                       "touch_send_max_us=40 render_send_max_us=200000 voice_send_max_us=1200 tx_send_max_us=100000") == 0);
 
-    // No talk yet: the five talk numbers still show, at zero.
+    // No talk and no send yet: the talk numbers and the send times still show, at zero.
     const max_vitals_t empty = {.touch_addr = -1};
     CHECK(max_beat_line(&b, &empty, line, sizeof line));
-    const char *tail = " ring_drop=0 talk=0 sent=0 cancel=0 silent=0 vfail=0 ppa=0 ppa_cpu=0";
+    const char *tail = " ring_drop=0 talk=0 sent=0 cancel=0 silent=0 vfail=0 ppa=0 ppa_cpu=0 link_dropped_logs=0 "
+                       "touch_send_max_us=0 render_send_max_us=0 voice_send_max_us=0 tx_send_max_us=0";
     CHECK(strlen(line) > strlen(tail) && strcmp(line + strlen(line) - strlen(tail), tail) == 0);
 
     // A buffer too small for the line: cut and NUL-terminated, nothing written past it, and the maxima restart.
@@ -93,13 +98,15 @@ static void test_longest(void)
         .psram_min_kb = UINT32_MAX, .touch_addr = 0x5D, .session = true, .seq_gaps = UINT32_MAX,
         .corrupt = UINT32_MAX, .discarded = UINT32_MAX, .isr_rx = UINT32_MAX, .ring_drop = UINT32_MAX,
         .talk = UINT32_MAX, .sent = UINT32_MAX, .cancel = UINT32_MAX, .silent = UINT32_MAX, .vfail = UINT32_MAX,
-        .ppa = true, .ppa_cpu = UINT32_MAX,
+        .ppa = true, .ppa_cpu = UINT32_MAX, .dropped_logs = UINT32_MAX, .touch_send_max_us = UINT32_MAX,
+        .render_send_max_us = UINT32_MAX, .voice_send_max_us = UINT32_MAX, .tx_send_max_us = UINT32_MAX,
     };
     char line[MAX_BEAT_LINE];
     CHECK(max_beat_line(&b, &v, line, sizeof line));
     CHECK(strstr(line, " touch=0x5D session=1 seq_gaps=4294967295 ") != NULL);
     CHECK(strstr(line, " ring_drop=4294967295 ") != NULL);
-    CHECK(strstr(line, " vfail=4294967295 ppa=1 ppa_cpu=4294967295") != NULL);
+    CHECK(strstr(line, " vfail=4294967295 ppa=1 ppa_cpu=4294967295 ") != NULL);
+    CHECK(strstr(line, " voice_send_max_us=4294967295 tx_send_max_us=4294967295") != NULL);
     CHECK(strlen(line) < MAX_BEAT_LINE);
 }
 
