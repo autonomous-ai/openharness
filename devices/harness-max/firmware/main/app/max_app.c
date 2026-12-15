@@ -566,7 +566,7 @@ static void back(void)
     xTaskNotifyGive(s_render);
 }
 
-// The page moved to another agent (a swipe, or the next column's tap): it is opened on the computer as a swipe.
+// The page moved to another agent by a swipe: it is opened on the computer as a swipe.
 static void open_swiped(const char *id)
 {
     if (!pro_cable_send_open(id, NULL, true)) {
@@ -574,17 +574,6 @@ static void open_swiped(const char *id)
         return;
     }
     ESP_LOGI(TAG, "swipe sent");
-}
-
-// The next column's tap: the agent drawn there, if the page still walks to it.
-static void next_tap(const char *id)
-{
-    lock();
-    const bool moved = max_feed_goto(&s_feed, id);
-    unlock();
-    if (!moved) return;
-    xTaskNotifyGive(s_render);
-    open_swiped(id);
 }
 
 // MAX_TALK_DO_BEGIN, with Talk (reply "") or a card's Reply already on the glass: the begin reads NVS and starts the
@@ -754,7 +743,6 @@ static void tap(const max_hit_t *hit)
     case MAX_HIT_CELL: open_page(hit->agent); break;
     case MAX_HIT_BACK: back(); break;
     case MAX_HIT_PAGE: start_talk(hit->agent); break;
-    case MAX_HIT_NEXT: next_tap(hit->agent); break;
     case MAX_HIT_CLOSE: talk_tap(true); break;
     case MAX_HIT_SEND: talk_tap(false); break;
     case MAX_HIT_NEED_OPEN: card_act(POD_A_NEED_OPEN, hit->agent); break;

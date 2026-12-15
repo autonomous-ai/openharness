@@ -48,8 +48,8 @@ typedef struct {
 typedef enum { MAX_SCREEN_UNLINKED, MAX_SCREEN_EMPTY, MAX_SCREEN_OVERVIEW, MAX_SCREEN_AGENT, MAX_SCREEN_TALK,
                MAX_SCREEN_CARD, MAX_SCREEN_UPDATE, MAX_SCREEN_APPS } max_screen_kind_t;
 // What max_view draws: filled by max_feed_screen (M4), or by hand in the view tests.
-// AGENT: cell[0]/cell_state[0] is the agent shown, cell[1]/cell_state[1] the next one (cells == 1: it is alone);
-// app_id and app_name as the Overview's (the Back column's icon).
+// AGENT: cell[0]/cell_state[0] is the agent shown (cells == 1); app_id and app_name as the Overview's (the app column's
+// icon and name, whose tap is Back).
 // CARD reads model->needs (page, index, total, again, sending, line), model->texts and talk (its notice, decision 10);
 // TALK with talk->reply[0] is a card's Reply. UPDATE reads only update.
 // APPS reads the app cards and the toast alone.
@@ -231,8 +231,6 @@ bool max_feed_open(max_feed_t *f, const char *id);        // a listed agent's pa
 void max_feed_back(max_feed_t *f);                         // the Overview on the page holding page_agent; frozen dropped
 const char *max_feed_step(max_feed_t *f, int dir);         // +1 next (finger left), -1 previous, wrapping; the new id,
                                                            // NULL with one agent, no page or Talk up
-bool max_feed_goto(max_feed_t *f, const char *id);         // the next column's tap: to the drawn agent if it is still
-                                                           // on the walked list; false (no change) otherwise
 // A swipe, by the frame drawn at its touch-down (page_drawn: an agent's page): a page's steps (max_feed_step), an
 // Overview's turns its page (max_feed_turn_page). True when it moved: the page to f->page_agent, or the Overview to
 // f->page.

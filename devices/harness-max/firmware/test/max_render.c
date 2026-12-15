@@ -3,7 +3,8 @@
 // main/app/max_view.c.
 //   max_render <screen> <out.ppm>
 //     unlinked: Not connected; empty: linked with the Orca row and no agents; page1, page2: the Overview's two pages;
-//     page-working, page-done, page-needs: auth-refactor's, flaky-e2e's and fix-login's pages;
+//     page-working, page-done, page-needs, page-failed, page-resting: auth-refactor's, flaky-e2e's, fix-login's,
+//     migrate-db's and docs-pass's pages;
 //     recap, recap-scrolled: flaky-e2e's page with frame 07's recap, and with four more lines after a 2-row drag;
 //     talk-listening, talk-sending: Talk from auth-refactor's page, 7 s in, before and after the send tap;
 //     overview-1, overview-3, overview-7: the Overview of 1, 3 and 7 agents under Harness, nothing waiting;
@@ -249,6 +250,7 @@ int main(int argc, char **argv)
     static const struct { const char *name, *page; } screens[] = {
         {"unlinked", NULL}, {"empty", NULL}, {"page1", NULL}, {"page2", NULL},
         {"page-working", "auth-refactor"}, {"page-done", "flaky-e2e"}, {"page-needs", "fix-login"},
+        {"page-failed", "migrate-db"}, {"page-resting", "docs-pass"},
         {"recap", "flaky-e2e"}, {"recap-scrolled", "flaky-e2e"},
         {"talk-listening", "auth-refactor"}, {"talk-sending", "auth-refactor"},
         {"card", NULL}, {"card-reply-alone", NULL}, {"card-answer-in", NULL}, {"card-kn", NULL},
@@ -344,6 +346,16 @@ int main(int argc, char **argv)
         fprintf(stderr, "max_render: %s is not on the glass\n", name);
         return 1;
     }
+    // Each page in the state its name says, so the golden never records another.
+    static const struct { const char *name; max_state_t state; } states[] = {
+        {"page-working", MAX_STATE_WORKING}, {"page-done", MAX_STATE_DONE}, {"page-needs", MAX_STATE_NEEDS},
+        {"page-failed", MAX_STATE_FAILED},   {"page-resting", MAX_STATE_RESTING},
+    };
+    for (unsigned i = 0; i < sizeof states / sizeof states[0]; i++)
+        if (!strcmp(name, states[i].name) && screen.cell_state[0] != states[i].state) {
+            fprintf(stderr, "max_render: %s is not in its state\n", name);
+            return 1;
+        }
     if (!strcmp(name, "overview-bell-done") && (screen.kind != MAX_SCREEN_OVERVIEW || screen.waiting != 1)) {
         fprintf(stderr, "max_render: the bell does not count flaky-e2e's entry\n");
         return 1;
