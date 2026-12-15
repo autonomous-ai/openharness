@@ -162,5 +162,19 @@ describe('the node migration record', () => {
     fresh()
     writeFileSync(join(dir, NODE_MIGRATION_FILE), JSON.stringify({ reason: 'rolled-back', at: 1, node: '/h/runtime/node-v24.22.3-darwin-arm64/bin/node' }))
     expect(nodeTries(dir, '/h/runtime/node-v24.22.3-darwin-arm64/bin/node')).toBe(1)
+    // Kept when the record is written again: a core on that Node settles it while the second try is on probation.
+    settleNodeMigration(dir, '24.22.3')
+    expect(nodeTries(dir, '/h/runtime/node-v24.22.3-darwin-arm64/bin/node')).toBe(1)
+  })
+
+  // The updater holds a Node no rollback counts for (lib/selfUpdate.ts `nodeToMoveTo`): the reason recorded after it
+  // (a manifest it could not read) must not make one the build did not run on look like a rollback's.
+  it('leaves no count for a Node the build did not run on, whatever is recorded after it', () => {
+    fresh()
+    const v3 = '/h/runtime/node-v24.22.3-darwin-arm64/bin/node'
+    recordNodeMigration(dir, 'rolled-back', v3)
+    recordNodeMigration(dir, 'does-not-run', v3)
+    recordNodeMigration(dir, 'manifest-unreachable')
+    expect({ failed: failedNode(dir), tries: nodeTries(dir, v3) }).toEqual({ failed: v3, tries: 0 })
   })
 })

@@ -1841,6 +1841,61 @@ console.log(process.execPath.includes('node-v24.') ? (named.includes('node-v24.'
     expect(lines.filter((line) => line.startsWith('[update] node-'))).toEqual(['[update] node-held: 24.22.2, after try 1 of 2'])
   })
 
+  // A build checked while the manifest could not be read records that reason over the rollback's, and keeps the Node.
+  it('still gives a rolled-back Node its second try after a build that could not read the manifest', async () => {
+    serveUpdate(Buffer.from('console.log("9.9.9")\n'))
+    const dir = tempDir()
+    const lines: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(String(line)) })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    writeFileSync(currentNode, `${v24}\n`)
+    expect(putNodeBack(dir, v22, 'rolled-back')).toBe(v22)
+    const run = async (ensure: () => Promise<{ node: string | null; reason: 'manifest-unreachable' | null; pin: string | null }>, events: string[]) => {
+      const poller = startSelfUpdater({
+        currentVersion: '1.0.0', url: 'https://updates.test/metadata.json', key: 'adapter', dir, intervalMs: 20,
+        node: { ensure, running: v22 },
+        onStaged: () => { events.push(`staged with ${managedNodePath()}`) },
+      })
+      try {
+        await vi.waitFor(() => expect(events).toHaveLength(2), { timeout: 10_000 })
+      } finally { poller.stop() }
+      confirm(dir)
+      return events
+    }
+    const unreachable: string[] = []
+    expect(await run(async () => {
+      unreachable.push(`ensure on ${managedNodePath()}`)
+      return { node: v22, reason: 'manifest-unreachable', pin: null }
+    }, unreachable)).toEqual([`ensure on ${v22}`, `staged with ${v22}`])
+    writeFileSync(currentNode, `${v22}\n`)
+    const events: string[] = []
+    expect(await run(installs24(events), events)).toEqual([`ensure on ${v22}`, `staged with ${v24}`])
+    expect(lines.filter((line) => line.startsWith('[update] node-'))).toEqual(['[update] node-try: 24.22.2, try 2 of 2'])
+  })
+
+  // The record can still name the Node the daemon now runs on: its core has not settled it yet, or could not write.
+  it('says no try for the Node the daemon already runs on', async () => {
+    serveUpdate(Buffer.from('console.log("9.9.9")\n'))
+    const dir = tempDir()
+    const lines: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(String(line)) })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    writeFileSync(currentNode, `${v24}\n`)
+    expect(putNodeBack(dir, v22, 'rolled-back')).toBe(v22)
+    writeFileSync(currentNode, `${v24}\n`)
+    const events: string[] = []
+    const poller = startSelfUpdater({
+      currentVersion: '1.0.0', url: 'https://updates.test/metadata.json', key: 'adapter', dir, intervalMs: 20,
+      node: { ensure: installs24(events), running: v24 },
+      onStaged: () => { events.push(`staged with ${managedNodePath()}`) },
+    })
+    try {
+      await vi.waitFor(() => expect(events).toHaveLength(2), { timeout: 10_000 })
+    } finally { poller.stop() }
+    expect(events).toEqual([`ensure on ${v24}`, `staged with ${v24}`])
+    expect(lines.filter((line) => line.startsWith('[update] node-'))).toEqual([])
+  })
+
   it('stages on the Node the daemon runs on when current-node cannot be named, and says it cannot switch', async () => {
     serveUpdate(Buffer.from('console.log("9.9.9")\n'))
     const dir = tempDir()
