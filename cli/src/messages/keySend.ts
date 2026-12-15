@@ -10,14 +10,13 @@
  */
 import type { AGENT_KEYS_REFUSALS, ProductUsageMetric } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'
-import { ambiguousText } from './accountNames.js'
+import { ambiguousRecipient } from './accountNames.js'
 import type { Directory, Member } from './directory.js'
 import {
-  checkKeys, KEYS_TIMES, keysLogLine, keysRefusal, type KeyPressRequest, type KeyPressResult, type KeyRate, type KeysCode, type KeysEntry,
-  type RefusalSaid,
+  checkKeys, KEYS_TIMES, keysError, keysLogLine, type KeyPressRequest, type KeyPressResult, type KeyRate, type KeysCode, type KeysEntry,
 } from './keys.js'
 import type { LogTab } from './logTabs.js'
-import { MessageError, shown } from './model.js'
+import { MessageError } from './model.js'
 import { NotSentError, RefusedError } from './rpc.js'
 
 /** A harness as `harness send` names it: `name` its one name (`api-1a2b`), `bare` its display name in lower case, which
@@ -30,7 +29,6 @@ export interface KeySendDeps {
   /** The pane's harness, as `harness send` finds it; null for a pane that is not one. */
   sender(pane: string): RegisteredSession | null
   on(): boolean
-  offText: string
   refresh(): Promise<Directory | null>
   /** The account's harnesses and the sender's shared-tab teammates, named by their machines and told apart, and the
    *  sender's own name, which the teammate's history and its `⌨` mark show: from one map of names for the command,
@@ -99,8 +97,6 @@ function relayCode(error: unknown): KeysCode {
   return code === 'UNKNOWN_ACTION' || code === 'UNSUPPORTED' || code === 'NOT_IN_TAB' ? 'TOO_OLD' : 'UNCONFIRMED'
 }
 
-const refusal = <C extends KeysCode>(code: C, said: RefusalSaid<C>): MessageError => new MessageError(code, keysRefusal(code, said))
-
 export function createKeySend(deps: KeySendDeps): (payload: Record<string, unknown>) => Promise<{ id: string; state: 'sent' }> {
   /** The command, refused in the order the sender can act on: its own pane and setting, the keys, then the teammate.
    *  `seen.across`, whether the teammate shares no tab with the sender, for the measure. */
@@ -108,30 +104,30 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     const started = deps.now()
     const pane = typeof payload.pane === 'string' ? payload.pane : ''
     const session = pane ? deps.sender(pane) : null
-    if (!session) throw new MessageError('NOT_A_HARNESS', 'This pane is not a harness Harness knows. Run harness keys from an agent\'s pane.')
+    if (!session) throw new MessageError('keys_unknown_pane')
     // Off is the person's word, answered before the tabs are read, as `harness send` answers it.
-    if (!deps.on()) throw new MessageError('MESSAGES_OFF', deps.offText)
-    // What was typed is said back without what could redraw the agent's terminal, as `harness send` says a name.
-    if (!('keys' in checked)) throw refusal(checked.code, { key: checked.key && shown(checked.key) })
+    if (!deps.on()) throw new MessageError('MESSAGES_OFF')
+    // What was typed is said back without what could redraw the agent's terminal (keys.ts `keysFill`).
+    if (!('keys' in checked)) throw keysError(checked.code, { key: checked.key })
     const name = typeof payload.to === 'string' ? payload.to.trim() : ''
-    if (!name) throw refusal('USAGE', {})
-    if (!await deps.refresh()) throw refusal('DIRECTORY_UNAVAILABLE', {})
+    if (!name) throw keysError('USAGE', {})
+    if (!await deps.refresh()) throw keysError('DIRECTORY_UNAVAILABLE', {})
     const me: Member = { machineId: deps.self(), agentId: session.agentId }
     const { mates, myName } = await deps.mates(me, name)
     const found = deps.match(name, mates)
-    if (!found.length) throw refusal('UNKNOWN_RECIPIENT', { name: shown(name) })
-    if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', ambiguousText(name, found))
+    if (!found.length) throw keysError('UNKNOWN_RECIPIENT', { name })
+    if (found.length > 1) throw ambiguousRecipient(name, found)
     const mate = found[0]!
     const way = deps.way(mate.member)
     // Keys go only into the person's own harnesses on the person's own computers: a computer shared with this one is
     // its owner's, as another account's harness is (the spec's section 4).
-    if (way === 'shared' || way === 'foreign') throw refusal('OTHER_ACCOUNT', { name: mate.name })
+    if (way === 'shared' || way === 'foreign') throw keysError('OTHER_ACCOUNT', { name: mate.name })
     const placed = deps.logTabs(me, mate.member)
     if (typeof placed === 'string') {
       // Agent Messages turned off while the teammates' machines were asked for names leaves no tab either: said as
       // `harness send` says it, not as a sender outside the account or another account's tab.
-      if (!deps.on()) throw new MessageError('MESSAGES_OFF', deps.offText)
-      throw refusal(placed, { name: mate.name })
+      if (!deps.on()) throw new MessageError('MESSAGES_OFF')
+      throw keysError(placed, { name: mate.name })
     }
     // The sender is here, so each of its tabs is listed, marked `to` where the teammate is not in it (logTabs.ts); none
     // listed is the one tab both are in.
@@ -141,13 +137,13 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
       // included (the spec's section 7). Refused in a tab too, before the rate is taken: nothing is sent. One that
       // answered no `who` is offline, never asked.
       const scope = deps.scope(mate.member.machineId)
-      if (scope === 'old') throw refusal('TOO_OLD', { name: mate.name, computer: deps.computer(mate.member.machineId) })
-      if (scope === 'unknown') throw refusal('OFFLINE', { name: mate.name })
+      if (scope === 'old') throw keysError('TOO_OLD', { name: mate.name, computer: deps.computer(mate.member.machineId) })
+      if (scope === 'unknown') throw keysError('OFFLINE', { name: mate.name })
     }
     const at = deps.now()
     // The tabs and the names read: the teammate's computer is asked only while its whole time is left of this command's,
     // so the command line never gives up while a press may still happen. Nothing is sent, and nothing taken of the rate.
-    if (at - started > KEYS_TIMES.send - KEYS_TIMES.ask) throw refusal('DIRECTORY_UNAVAILABLE', {})
+    if (at - started > KEYS_TIMES.send - KEYS_TIMES.ask) throw keysError('DIRECTORY_UNAVAILABLE', {})
     const request: KeyPressRequest = {
       id: deps.newId(), keys: checked.keys,
       from: { ...me, name: myName, engine: session.engine, machine: deps.computer(me.machineId) },
@@ -156,11 +152,11 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
       ...(mate.known ? { engine: mate.engine } : {}),
     }
     const retryIn = deps.rate.wait(session.agentId, checked.keys.length, at)
-    if (retryIn > 0) throw refusal('RATE_LIMITED', { retryIn })
+    if (retryIn > 0) throw keysError('RATE_LIMITED', { retryIn })
     deps.rate.take(session.agentId, checked.keys.length, at)
     if (way === 'here') {
       const result = await deps.pressHere(request, me.machineId)
-      if ('error' in result) throw refusal(result.error, { name: mate.name, computer: deps.computer(mate.member.machineId) })
+      if ('error' in result) throw keysError(result.error, { name: mate.name, computer: deps.computer(mate.member.machineId) })
       return request.id
     }
     const entry: KeysEntry = { id: request.id, tabId: placed.tabId, from: request.from, to: request.to, keys: checked.keys, at, tabs: placed.tabs }
@@ -177,9 +173,9 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     }
     if (result.error === 'CHANGED') deps.forget(mate.member)
     // Said again here by this computer's name for the teammate: the other machine names it by its own.
-    const text = keysRefusal(result.error, { name: mate.name, computer: deps.computer(mate.member.machineId) })
-    deps.record(entry, result, text)
-    throw new MessageError(result.error, text)
+    const error = keysError(result.error, { name: mate.name, computer: deps.computer(mate.member.machineId) })
+    deps.record(entry, result, error.message)
+    throw error
   }
 
   return async (payload) => {

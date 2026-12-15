@@ -317,10 +317,11 @@ export function createProductUsage(deps: ProductUsageDeps) {
   function dirty(): void {
     if (!persistTimer) { persistTimer = setTimeout(() => { void persist() }, 1000); persistTimer.unref() }
   }
-  /** Enums only: the major's bucket, and the reason's name. No version, path or machine. */
+  /** Enums only: the major's bucket, on the pin or behind it, and the reason's name. No version, path or machine. */
   function countNode(node: NodeStatus): void {
     const major = node.version.replace(/^v/, '').split('.')[0]
     add(`health_cli_node_${major === '22' || major === '24' ? major : 'other'}`)
+    if (node.pin) add(`health_cli_node_${node.pin}_pin`)
     if (node.migration) add(`health_cli_node_held_${node.migration.replaceAll('-', '_') as typeof NODE_HELD_REASONS[number]}`)
   }
   /** Adds [value] to [metric] on [day]: 1 for an event here, what the devices' file holds over what was sent for the dial. */

@@ -24,7 +24,7 @@ from unittest.loader import VALID_MODULE_NAME
 
 HERE = os.path.realpath(os.path.dirname(os.path.abspath(__file__)))
 RULE = "these tests import only the standard library and their own named modules"
-FIXTURES = ("desktop_vm_fixture.py",)
+FIXTURES = ("desktop_vm_fixture.py", "git_fixture.py")
 # The files Python imports a module from.
 IMPORTABLE = (".py", ".pyw", ".pyc", ".pyo", ".so", ".pyd")
 

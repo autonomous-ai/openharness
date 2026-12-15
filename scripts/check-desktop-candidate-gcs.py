@@ -37,7 +37,7 @@ def main():
     scratch = f'harness/desktop/.ci/{run}'
     version = '0.0.1'
     uri = f'gs://{bucket}/harness/desktop/.candidate-check/{run}/metadata.json'
-    gcloud = candidate.publisher.gcloud
+    gcloud = candidate.gcloud
     try:
         with tempfile.TemporaryDirectory(prefix='candidate-gcs-check-') as folder:
             root = Path(folder)

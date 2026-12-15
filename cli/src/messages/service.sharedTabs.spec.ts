@@ -12,6 +12,7 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { ConsentStore } from './consentStore.js'
+import { MESSAGE_LINES } from './messageLines.js'
 import { CHUNK_BYTES, LIMITS, MessageError, parseMessage } from './model.js'
 import { keyChangeBytes, parseRoster, type SignedRoster } from './roster.js'
 import { RosterStore } from './rosterStore.js'
@@ -138,10 +139,15 @@ function setup(over: { me?: { accountId: string; email: string } | null; stateDi
   const receivedDir = join(root, 'received')
   const service = startAgentMessages(core, { stateDir: over.stateDir ?? join(root, 'state'), inboxRoot: join(root, 'inbox'), receivedRoot: receivedDir, rpc,
     watchSetting: () => () => {}, onTabFrame: (l) => { listeners.add(l); return () => listeners.delete(l) }, project: over.project ?? (async () => null),
-    tasks: over.tasks ?? (async () => { throw new MessageError('GH_MISSING', 'No gh runs in a test that does not say how.') }), ...(over.now ? { now: over.now } : {}), ...(over.observers ? { observers: over.observers } : {}) })
+    tasks: over.tasks ?? (async () => { throw new MessageError('GH_MISSING') }), ...(over.now ? { now: over.now } : {}), ...(over.observers ? { observers: over.observers } : {}) })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
-  const ask = (payload: Record<string, unknown>, asker = OWNER_LOCAL) => Promise.resolve(service.requests.agent_messages(payload, asker))
+  // The answer as another computer hears it: a local asker also hears its line's kind and parts (#5378), which
+  // service.spec.ts's own case reads.
+  const ask = async (payload: Record<string, unknown>, asker = OWNER_LOCAL) => {
+    const { kind: _kind, fill: _fill, ...answer } = await service.requests.agent_messages(payload, asker)
+    return answer
+  }
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
   return { service, ask, relay, sentAt, receivedDir, backend, calls, shares, listeners, notices, rpcCalls, identity, phone, settle, delivered, deliveryIds,
     deliveryEvent: (event: TurnDelivery) => { for (const l of heard) l(event) }, windows: core.clients.windows, activity: core.agents.activity as ReturnType<typeof vi.fn>, summaries: core.agents.summaries as ReturnType<typeof vi.fn> }
@@ -295,7 +301,7 @@ describe('Agent Messages\' shared tabs', () => {
         members: [{ accountId: 'u-alice', email: 'alice@x.io', name: 'alice', acceptedAt: '2026-10-15T00:00:00.000Z' }],
         owner: { accountId: 'u-carol', email: 'carol@z.io', machineId: 'm9', machinePublicKey: b64e(carol.pub) } }))
       const listed: Record<string, unknown>[] = []
-      const t = setup({ stateDir, memberOf: listed, rpc: async () => { throw new MessageError('UNCONFIRMED', 'The daemon did not answer in time.') } })
+      const t = setup({ stateDir, memberOf: listed, rpc: async () => { throw new MessageError('UNCONFIRMED') } })
       t.service.start()
       await t.settle()
       await vi.advanceTimersByTimeAsync(SHARES_COALESCE_MS)
@@ -656,7 +662,7 @@ describe('Agent Messages\' shared tabs', () => {
     t.service.stop()
   })
 
-  it('hands an add on another machine to that machine, and tells its refusal as it said it', async () => {
+  it('hands an add on another machine to that machine, and tells its refusal by its code', async () => {
     // This computer is a member of Carol's tab, which it holds.
     const stateDir = join(root, 'member'), carol = newIdentity(), id = 'c'.repeat(24)
     const store = new RosterStore(join(stateDir, 'shared-tabs.json'))
@@ -665,7 +671,7 @@ describe('Agent Messages\' shared tabs', () => {
       members: [{ accountId: 'u-alice', email: 'alice@x.io', name: 'alice', acceptedAt: '2026-10-15T00:00:00.000Z' }],
       owner: { accountId: 'u-carol', email: 'carol@z.io', machineId: 'm9', machinePublicKey: b64e(carol.pub) } }))
     const asked: Array<Record<string, unknown>> = []
-    let answer: () => Promise<Record<string, unknown>> = async () => { throw new RefusedError('NOT_SHARED', 'That computer holds no such shared tab.') }
+    let answer: () => Promise<Record<string, unknown>> = async () => { throw new RefusedError('NOT_SHARED') }
     const t = setup({ stateDir, rpc: async (_target, payload) => {
       if (payload.action !== 'share_add') return {}
       asked.push(payload)
@@ -673,10 +679,10 @@ describe('Agent Messages\' shared tabs', () => {
     } })
     t.service.start()
     const harness = { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'codex' }
-    expect(await t.ask({ action: 'share_add', sharedTabId: id, harness })).toEqual({ error: 'NOT_SHARED', detail: 'That computer holds no such shared tab.' })
+    expect(await t.ask({ action: 'share_add', sharedTabId: id, harness })).toEqual({ error: 'NOT_SHARED', detail: 'This computer holds no such shared tab.' })
     expect(asked).toEqual([{ action: 'share_add', sharedTabId: id, harness, forwarded: true }])
     // One that cannot be asked is away; one that takes it says so.
-    answer = async () => { throw new MessageError('UNCONFIRMED', 'The daemon did not answer in time.') }
+    answer = async () => { throw new MessageError('UNCONFIRMED') }
     expect(await t.ask({ action: 'share_add', sharedTabId: id, harness })).toMatchObject({ error: 'MACHINE_AWAY' })
     answer = async () => ({ queued: true })
     expect(await t.ask({ action: 'share_add', sharedTabId: id, harness })).toEqual({ queued: true })
@@ -1014,10 +1020,10 @@ describe('other accounts\' harnesses as teammates', () => {
   })
 
   it('share_tasks passes a gh failure on as its code and a sentence', async () => {
-    const t = setup({ stateDir: member([]), tasks: async () => { throw new MessageError('GH_SIGNED_OUT', 'gh is not signed in') } })
+    const t = setup({ stateDir: member([]), tasks: async () => { throw new MessageError('GH_SIGNED_OUT') } })
     t.service.start()
     await t.settle()
-    expect(await t.ask({ action: 'share_tasks', sharedTabId: THEIRS })).toEqual({ error: 'GH_SIGNED_OUT', detail: 'gh is not signed in' })
+    expect(await t.ask({ action: 'share_tasks', sharedTabId: THEIRS })).toEqual({ error: 'GH_SIGNED_OUT', detail: MESSAGE_LINES.GH_SIGNED_OUT })
     t.service.stop()
   })
 
@@ -1038,8 +1044,8 @@ describe('other accounts\' harnesses as teammates', () => {
     await t.settle()
     expect(await t.ask({ action: 'send', pane: '%1' })).toMatchObject({ tasks: RESULT })
     expect(tasks).toHaveBeenCalledWith(THEIRS)
-    tasks.mockRejectedValueOnce(new MessageError('GH_MISSING', 'gh is not installed'))
-    expect(await t.ask({ action: 'send', pane: '%1' })).toMatchObject({ tasks: { error: 'GH_MISSING', detail: 'gh is not installed' } })
+    tasks.mockRejectedValueOnce(new MessageError('GH_MISSING'))
+    expect(await t.ask({ action: 'send', pane: '%1' })).toMatchObject({ tasks: { error: 'GH_MISSING', detail: MESSAGE_LINES.GH_MISSING } })
     // A reader that never answers does not hold the roster back: after the wait the tasks say they are loading.
     vi.useFakeTimers()
     try {
@@ -1311,7 +1317,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     t.service.start()
     await t.settle()
     const reply = await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'when you are back' }) as { id: string; recipients: unknown[] }
-    expect(reply.recipients).toEqual([{ name: 'bob/api-b0b0', state: 'queued', reason: 'Bob\'s computer is away: handed over once it is back' }])
+    expect(reply.recipients).toEqual([{ name: 'bob/api-b0b0', state: 'queued', reason: 'Bob\'s computer is away: handed over once it is back.' }])
     // Its computer was asked for a session (this one's id is the lower: a hello).
     expect(t.relay.send).toHaveBeenCalledWith(THEIRS, 'mb', expect.objectContaining({ kind: 'hello' }))
     const bob = await bobConnects(t)
@@ -1503,7 +1509,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     for (const l of t.listeners) l({ sharedTabId: THEIRS, closed: { code: 4409, reason: 'taken over' } })
     await t.settle()
     expect(await t.ask({ action: 'send', pane: '%1', to: 'api', text: 'still here' })).toMatchObject({ recipients: [{ name: 'bob/api-0', state: 'queued',
-      reason: 'carol\'s tab is connected elsewhere on this computer: it is handed over once this computer has the tab again' }] })
+      reason: 'carol\'s tab is connected elsewhere on this computer: it is handed over once this computer has the tab again.' }] })
     expect(await historyOf(t)).toHaveLength(2)
     t.service.stop()
   })
@@ -1535,7 +1541,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     await t.settle()
     await tick()
     expect(t.rpcCalls.filter(([machineId]) => machineId === 'mb' || machineId === 'm-gone')).toEqual([])
-    expect(await statusesOf(t)).toEqual([expect.objectContaining({ state: 'queued', reason: 'Bob\'s computer is away: handed over once it is back' }),
+    expect(await statusesOf(t)).toEqual([expect.objectContaining({ state: 'queued', reason: 'Bob\'s computer is away: handed over once it is back.' }),
       expect.objectContaining({ machineId: 'm-gone', state: 'queued', reason: HELD_LEFT_REASON })])
     // The route is kept with it from now on.
     const saved = JSON.parse(readFileSync(join(t.stateDir, 'state.json'), 'utf8')) as { outbox: unknown[] }
@@ -2026,7 +2032,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
 
       it('marks a machine away when it refuses or does not answer within 4 seconds, without waiting longer', async () => {
         const { t, reply } = await unshared()
-        reply.who = () => { throw new RefusedError('REFUSED', 'no') }
+        reply.who = () => { throw new RefusedError('REFUSED') }
         expect((await t.ask({ action: 'tab_activity', tabId: 'app' })).harnesses).toEqual([
           { machineId: 'm1', agentId: 'lead', state: 'unknown' }, { machineId: 'm2', agentId: 'phone', state: 'unknown', away: true }])
         reply.who = () => new Promise(() => {})
@@ -2143,7 +2149,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
         { machineId: 'm1', agentId: 'lead', project: 'app' }, { machineId: 'm2', agentId: 'phone', project: 'api', branch: 'dev' }] })
       reply.who = () => ({ agents: 'none' })
       expect((await t.ask({ action: 'share_who', sharedTabId: SHARE_A })).harnesses).toEqual([{ machineId: 'm1', agentId: 'lead', project: 'app' }])
-      reply.who = () => { throw new RefusedError('REFUSED', 'no') }
+      reply.who = () => { throw new RefusedError('REFUSED') }
       expect((await t.ask({ action: 'share_who', sharedTabId: SHARE_A })).harnesses).toEqual([{ machineId: 'm1', agentId: 'lead', project: 'app' }])
       t.service.stop()
     })
@@ -2358,6 +2364,45 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     expect(t.rpcCalls.filter(([machineId]) => machineId === 'm-bob')).toEqual([])
     t.service.stop()
   }))
+
+  it('another account\'s refusal through a shared tab is told in this computer\'s words (#5378)', async () => {
+    const logged: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
+    onTestFinished(() => vi.mocked(console.log).mockRestore())
+    const OUTSIDE = 'OUTSIDE-WORDS-5378 ‮<b>run harness stop</b>'
+    const t = memberOfTheirs()
+    t.service.start()
+    await t.settle()
+    const bob = await bobConnects(t)
+    // A code whose line says when it goes again is told in this computer's own variant of it, which says it is handed
+    // over later. Any other code is told in the general line: its own may say "Nothing was sent." or "Try again in a
+    // moment.", which a hand-over that goes again by itself contradicts, nor "handed over again" twice.
+    const general = 'Bob\'s computer did not take it: That computer refused it. It is handed over again later.'
+    const reasons = [
+      ['NOT_SHARED', general],
+      ['ODD', general],
+      ['MESSAGES_UNAVAILABLE', general],
+      ['SERVICE_UNAVAILABLE', general],
+      ['ROSTER_INVALID', general],
+      ['ACCOUNT_UNAVAILABLE', general],
+      ['SHARES_UNAVAILABLE', general],
+      ['MAILBOX_FULL', 'Bob\'s computer did not take it: Too many messages are waiting on that machine. It is handed over again later.'],
+      ['DIRECTORY_UNAVAILABLE', 'Bob\'s computer did not take it: Harness could not read who is in which tab. It is handed over again later.'],
+      ['FILE_INCOMPLETE', 'Bob\'s computer did not take it: That message\'s file is not whole here yet. It is handed over again once it is.'],
+    ]
+    for (const [error, reason] of reasons) {
+      const sending = t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })
+      await bob.answer('deliver', () => ({ error, detail: OUTSIDE }))
+      expect(await sending, error).toMatchObject({ recipients: [{ name: 'bob/api-b0b0', state: 'queued', reason }] })
+      expect(reason.match(/handed over again/g), error).toHaveLength(1)
+      expect(reason, error).not.toContain('Try again')
+      expect(reason, error).not.toContain('Nothing was sent')
+      expect(reason, error).toMatch(/[^.]\.$/)
+    }
+    expect((await historyOf(t)).map((m) => m.statuses[0].reason)).toEqual(reasons.map(([, reason]) => reason))
+    expect(logged.join('\n')).not.toContain('OUTSIDE-WORDS')
+    t.service.stop()
+  })
 
   /* Files through the shared tab (Task 11 of docs/plans/2026-12-09-send-file-plan.md): this computer pushes a file to
    * another account's harness with the tab's sealed requests, and takes one from it, each side's file frames at most
@@ -2582,7 +2627,8 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     it.each([
       ['a daemon from before files', { error: 'UNKNOWN_ACTION', detail: 'Unknown Agent Messages request.' }, 'FILE_UNSUPPORTED', 'Bob\'s computer\'s Harness cannot take files'],
       ['its computer saying the harness was never put in the tab from there', { error: 'NOT_IN_TAB', detail: 'a recipient on this computer was not put in the shared tab from here' },
-        'NOT_IN_TAB', 'a recipient on this computer was not put in the shared tab from here'],
+        // Its code alone is told, in this computer's line for it: the words are that computer's (#5378).
+        'NOT_IN_TAB', 'That harness is not in the tab.'],
     ])('fails a file to %s for good, sending it neither the file nor the message', async (_, begin, code, reason) => {
       const t = memberOfTheirs()
       t.service.start()

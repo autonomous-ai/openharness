@@ -14,7 +14,7 @@ import type { Member } from './directory.js'
 import { KEYS_TIMES, keysLogLine } from './keys.js'
 import { MessageError } from './model.js'
 import { RosterStore } from './rosterStore.js'
-import { RefusedError, type Rpc } from './rpc.js'
+import { RefusedError, refusalOf, type Rpc } from './rpc.js'
 import { FRESH_MS } from './directory.js'
 import { startAgentMessages, WHO_MS } from './service.js'
 import { MessageStore } from './store.js'
@@ -178,10 +178,15 @@ function setup(over: Setup = {}) {
     clients: { windows: (frame) => { windows.push(frame as { type: string; payload: Record<string, unknown> }) } },
   })
   const service = startAgentMessages(core, { stateDir, inboxRoot: join(root, `inbox-${machineId}`), rpc, pressKeys, now: () => clock,
-    watchSetting: () => () => {}, project: async () => null, tasks: async () => { throw new MessageError('GH_MISSING', 'No gh runs in a test.') } })
+    watchSetting: () => () => {}, project: async () => null, tasks: async () => { throw new MessageError('GH_MISSING') } })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
-  const ask = (payload: Record<string, unknown>, asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
+  // The answer as another computer hears it: a local asker also hears its line's kind and parts (#5378), which
+  // service.spec.ts's own case reads.
+  const ask = async (payload: Record<string, unknown>, asker = OWNER_LOCAL) => {
+    const { kind: _kind, fill: _fill, ...answer } = await service.requests.agent_messages!(payload, asker)
+    return answer
+  }
   const history = async (tabId = 'app') => (await ask({ action: 'history', tabId })).messages as Array<Record<string, unknown>>
   const frames = () => windows.filter((f) => f.type === 'messages_changed').map((f) => f.payload)
   return { service, ask, history, frames, pressKeys, count, rpcCalls, pressTimes, tabs, stateDir, tick: (ms: number) => { clock += ms } }
@@ -193,7 +198,7 @@ function pair(over: Setup = {}) {
   const m2 = setup({ ...over, machineId: 'm2', agents: M2_AGENTS })
   const m1 = setup({ ...over, rpc: async (_target, payload) => {
     const answer = await m2.ask(payload, STUDIO)
-    if (answer.error !== undefined) throw new RefusedError(String(answer.error), String(answer.detail))
+    if (answer.error !== undefined) throw refusalOf(answer, false)
     return answer
   } })
   return { m1, m2 }
@@ -277,7 +282,7 @@ describe('harness keys, on the sender\'s computer', () => {
     // m2's Harness is from before the account's rules: its `who` answer carries no mark, and it would judge keys by its tab
     // rule alone, C-c included. phone shares the sender's tab; builder is in `web`.
     const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone] }, ACROSS[1]!], rpc: async (_target, payload) => {
-      if (payload.action === 'press_keys') throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
+      if (payload.action === 'press_keys') throw new RefusedError('UNKNOWN_ACTION')
       return { agents: M2_AGENTS.map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })) }
     } })
     for (const to of ['phone', 'builder']) {
@@ -291,7 +296,7 @@ describe('harness keys, on the sender\'s computer', () => {
     let engine = 'claude'
     const t = setup({ rpc: async (_target, payload) => {
       if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine, project: 'app' }], accountScope: true }
-      if (payload.action === 'press_keys' && payload.engine !== engine) throw new RefusedError('CHANGED', 'phone-phon changed, ask again.')
+      if (payload.action === 'press_keys' && payload.engine !== engine) throw new RefusedError('REFUSED', { code: 'CHANGED' })
       return { state: 'sent' }
     } })
     const esc = () => t.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Esc'] })
@@ -448,10 +453,15 @@ describe('harness keys, on the teammate\'s computer', () => {
   it('names the target in its log as this computer names it, never as the command does', async () => {
     const t = setup()
     expect(await t.ask(pressOf({ to: { ...api, name: 'lead-lead' } }), LAPTOP)).toEqual({ state: 'sent' })
-    // A refusal's line too: the pane now runs another engine than the command says.
-    await t.ask(pressOf({ id: 'm0000002', to: { ...api, name: 'lead-lead' }, engine: 'codex' }), LAPTOP)
+    // A refusal's line too: the pane now runs another engine than the command says. Its answer names the harness as this
+    // computer does, never by the name the asking computer sent (#5378).
+    expect(await t.ask(pressOf({ id: 'm0000002', to: { ...api, name: 'lead-lead' }, engine: 'codex' }), LAPTOP))
+      .toEqual({ error: 'CHANGED', detail: 'api-api changed, ask again.' })
     expect(await t.history()).toEqual([expect.objectContaining({ id: 'm0000001', to: [toApi] }),
       expect.objectContaining({ id: 'm0000002', to: [toApi], statuses: [expect.objectContaining({ code: 'CHANGED', reason: 'api-api changed, ask again.' })] })])
+    // A harness this computer has no record of has no name here: a fixed word, never the one the request says.
+    expect(await t.ask(pressOf({ id: 'm0000003', to: { machineId: 'm1', agentId: 'gone', name: 'PEER-WORDS' } }), LAPTOP))
+      .toEqual({ error: 'OTHER_ACCOUNT', detail: 'the teammate is another account\'s.' })
   })
 
   it('answers a command again from what became of it, and never under an id another sender or a message holds', async () => {
@@ -637,7 +647,7 @@ describe('harness keys across the account', () => {
     const t = setup({ tabs: ACROSS, rpc: async (_target, payload) => {
       if (payload.action === 'who') return { agents: M2_AGENTS.map((s) => ({ agentId: s.agentId, name: s.agentId, engine: s.engine })), accountScope: true }
       if (payload.action === 'press' || payload.action === 'press_account') return { state: 'sent' }
-      throw new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')
+      throw new RefusedError('UNKNOWN_ACTION')
     } })
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'builder', keys: ['Enter'] })).toEqual({ error: 'TOO_OLD', detail: 'Update Harness on laptop.' })
     expect(t.rpcCalls.filter(([, p]) => p.action === 'press' || p.action === 'press_account')).toEqual([])

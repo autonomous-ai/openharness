@@ -14,7 +14,7 @@ export class BackendLine extends KnownLine<BackendLineKind> {
   constructor(kind: 'answered', status: number)
   constructor(kind: 'unreachable')
   constructor(kind: BackendLineKind, status?: number) {
-    super(BACKEND_LINES, kind, status)
+    super(BACKEND_LINES, kind, { status })
     this.name = 'BackendLine'
   }
 }

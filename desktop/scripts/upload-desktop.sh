@@ -247,10 +247,11 @@ entries = {rest[i]: {"version": rest[i + 1], "url": rest[i + 2], "sha256": rest[
 with open(dst, "w") as f:
     json.dump(entries, f)
 PY
-  # --desktop-shape: publish-desktop-manifest.py's bridge rule, which a write straight to the manifest would otherwise
-  # pass by (desktop/RELEASE.md, "Tim: the bridge release"): no tim-* key onto a manifest the bridge has not reached,
-  # no desktop-* key once tim-* keys are there. Checked here first, so a refusal uploads nothing, and again on the
-  # manifest as read at the write, a race's re-read included.
+  # The one read of the manifest before any upload (gcs_manifest.py --check, #5434): one that cannot be read or merged
+  # stops here, before the ZIP and the DMG go up. --desktop-shape: publish-desktop-manifest.py's bridge rule, which a
+  # write straight to the manifest would otherwise pass by (desktop/RELEASE.md, "Tim: the bridge release"): no tim-* key
+  # onto a manifest the bridge has not reached, no desktop-* key once tim-* keys are there. Held here, so a refusal
+  # uploads nothing, and again on the manifest as read at the write, a race's re-read included.
   python3 -I "$MANIFEST_PY" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$ENTRIES" --desktop-shape \
     || { echo "error: $OTA_KEY and $DMG_KEY cannot go on gs://${GCS_BUCKET}/${METADATA_PATH}; nothing was uploaded" >&2; exit 1; }
 

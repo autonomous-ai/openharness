@@ -92,7 +92,7 @@ describe.skipIf(process.platform === 'win32')('promote-pty-payload.sh', () => {
     expect(result.status, result.stderr).toBe(0)
     expect(w.production()).toEqual({ pty: { ...w.pty, 'linux-x64': { keep: 1 } }, extra: 1 })
     // The manifest is the one thing written, and each zip was fetched to be checked.
-    expect(uploads(w.calls())).toEqual([expect.stringMatching(/ gs:\/\/test-bucket\/harness\/pty\/metadata\.json --if-generation-match=1 /)])
+    expect(uploads(w.calls())).toEqual([expect.stringMatching(/ --if-generation-match=1 .* gs:\/\/test-bucket\/harness\/pty\/metadata\.json$/)])
     expect(w.calls()).toMatch(/curl .*harness-pty-1\.2\.3-win32-x64\.zip/)
     expect(w.calls()).toMatch(/curl .*harness-pty-1\.2\.3-win32-arm64\.zip/)
     expect(result.stdout).toContain('promoted the pty payload 1.2.3')

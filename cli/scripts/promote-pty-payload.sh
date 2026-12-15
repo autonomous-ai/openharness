@@ -67,14 +67,21 @@ if ! exists "gs://${GCS_BUCKET}/${STAGING_METADATA_PATH}"; then
   exit 1
 fi
 gcloud storage cp "gs://${GCS_BUCKET}/${STAGING_METADATA_PATH}" "$WORK/staging.json" >/dev/null
-# The existing target manifest: {} only when it is confirmed absent; any other failure aborts.
-fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
+MANIFEST="$ROOT/../scripts/gcs_manifest.py"
 # Never back to an older payload by mistake: a production entry newer than <version> needs --allow-downgrade.
-if [ "$ALLOW_DOWNGRADE" != 1 ]; then
-  node "$ROOT/scripts/lib/runtimeManifest.mjs" newer "$WORK/metadata.json" "$VERSION" pty.win32-x64 pty.win32-arm64 || {
-    echo "error: to go back to $VERSION, run again with --allow-downgrade. Nothing was promoted." >&2
-    exit 1
-  }
+NOT_OLDER=(--not-older "$VERSION" pty.win32-x64 pty.win32-arm64)
+[ "$ALLOW_DOWNGRADE" != 1 ] || NOT_OLDER=()
+# The one read of the target manifest before the zips are checked (gcs_manifest.py --check, #5434): one that cannot be
+# read stops here ({} only when it is confirmed absent), and so does an older payload without --allow-downgrade.
+printf '{}' > "$WORK/none.json"
+if ! checked="$(python3 -I "$MANIFEST" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" fields pty "$WORK/none.json" \
+                  ${NOT_OLDER[@]+"${NOT_OLDER[@]}"} 2>&1)"; then
+  printf '%s\n' "$checked" >&2
+  case "$checked" in
+    *"is older than the published"*) echo "error: to go back to $VERSION, run again with --allow-downgrade. Nothing was promoted." >&2 ;;
+    *) echo "error: nothing was promoted (the reason is above)." >&2 ;;
+  esac
+  exit 1
 fi
 
 printf '{}' > "$WORK/entries.json"
@@ -114,18 +121,17 @@ JS
   # The same checks every publish makes on an entry (https, a hex sha256, a real size).
   node "$ROOT/scripts/lib/runtimeManifest.mjs" entry "$WORK/entries.json" "$key" "$version" "$url" "$sha" "$size"
 done
-MANIFEST="$ROOT/../scripts/gcs_manifest.py"
 
 if [ "$DRY_RUN" = 1 ]; then
   out="${DRY_RUN_OUT:?DRY_RUN=1 needs DRY_RUN_OUT, a folder for the manifest}"
   mkdir -p "$out"
-  python3 -I "$MANIFEST" --local "$WORK/metadata.json" "$out/metadata.json" fields pty "$WORK/entries.json"
+  # The manifest the write would make, from the bucket's own (gcs_manifest.py --check --preview).
+  python3 -I "$MANIFEST" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" fields pty "$WORK/entries.json" \
+    --preview "$out/metadata.json" ${NOT_OLDER[@]+"${NOT_OLDER[@]}"}
   echo ">> dry run: the manifest for gs://${GCS_BUCKET}/${METADATA_PATH} is in $out/metadata.json; nothing was promoted"
   exit 0
 fi
 # Written over the generation it was read at, read and merged again when another publish got there first, and never
 # over a newer payload published meanwhile unless --allow-downgrade (#5421).
-NOT_OLDER=(--not-older "$VERSION" pty.win32-x64 pty.win32-arm64)
-[ "$ALLOW_DOWNGRADE" != 1 ] || NOT_OLDER=()
 python3 -I "$MANIFEST" "gs://${GCS_BUCKET}/${METADATA_PATH}" fields pty "$WORK/entries.json" ${NOT_OLDER[@]+"${NOT_OLDER[@]}"}
 echo ">> promoted the pty payload $VERSION to https://storage.googleapis.com/${GCS_BUCKET}/${METADATA_PATH}"

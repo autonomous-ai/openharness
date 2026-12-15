@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { addressOf, agentOrigin, AGENTS_START_AGENTS_OFF, closeCommand, deleteCommand, DEPTH_REFUSAL, EXIT, GOAL_USAGE, goalCommand, parseDuration, psCommand, refusalNext, replyCommand, resumeCommand, routeCommand, showCommand, spawnCheck, spawnCount, spawnRefusal, SPAWN_LIMITS, STARTING_MS, step, tellCommand, waitCommand, watchCommand, whoamiCommand, type ClientDeps } from './commands.js'
-import { RefusedError, type Rpc } from '../messages/rpc.js'
+import { LIMITS } from '../messages/model.js'
+import { MESSAGE_LINES } from '../messages/messageLines.js'
+import { refusalOf, type Rpc } from '../messages/rpc.js'
 import { AgentClientError, type Daemon, type PushedEvent, type Where } from './daemon.js'
 import { Ledger, ledgerPath } from './ledger.js'
 import { agentSettingsPath } from '../lib/agentSettings.js'
@@ -647,14 +649,21 @@ describe('harness show by an account name (Agent Messages, the spec\'s section 5
     }
   })
 
+  // As this computer's daemon answers its own client: the code, its line's kind and parts, and a detail never shown as
+  // it came, but rebuilt here by rpc.ts `refusalOf` (#5378).
   it('another account\'s harness is refused with its line', async () => {
-    const { laptop, h } = account(() => ({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' }))
+    const other = () => ({ error: 'OTHER_ACCOUNT', detail: 'OUTSIDE-WORDS-5378', kind: 'other_account', fill: { name: 'bob/web‮-b0b0' } })
+    const { laptop, h } = account(other)
     expect(await showCommand(['bob/web-b0b0'], h.deps)).toBe(EXIT.failed)
     expect(h.err).toEqual(['bob/web-b0b0 is another account\'s.'])
-    const json = account(() => ({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' }))
+    const json = account(other)
     expect(await showCommand(['bob/web-b0b0', '--json'], json.h.deps)).toBe(EXIT.failed)
     expect(JSON.parse(json.h.out.join('\n'))).toEqual({ error: 'OTHER_ACCOUNT', detail: 'bob/web-b0b0 is another account\'s.' })
     expect(laptop.requests).toEqual([])
+    // An older daemon of this computer, which sends its words with no kind: Harness's own line, never its words.
+    const older = account(() => ({ error: 'OTHER_ACCOUNT', detail: 'OUTSIDE-WORDS-5378' }))
+    expect(await showCommand(['bob/web-b0b0'], older.h.deps)).toBe(EXIT.failed)
+    expect(older.h.err).toEqual([MESSAGE_LINES.own_refused])
   })
 
   it('--machine reads as before', async () => {
@@ -2538,11 +2547,12 @@ describe('a cloud harness (#1444)', () => {
 })
 
 describe('harness tell', () => {
-  const told = (over: { state?: string; error?: [string, string] } = {}) => {
+  const told = (over: { state?: string; error?: string; kind?: string } = {}) => {
     const calls: Array<[string, Record<string, unknown>]> = []
     const record: Rpc = async (target, payload) => {
       calls.push([target.machineId, payload])
-      if (over.error) throw new RefusedError(over.error[0], over.error[1])
+      // As rpc.ts reads the answer: the daemon's kind and parts only from this computer's own.
+      if (over.error) throw refusalOf({ error: over.error, kind: over.kind }, target.own === true)
       return { id: 'm0000001', state: over.state ?? 'queued' }
     }
     return { calls, record }
@@ -2625,12 +2635,37 @@ describe('harness tell', () => {
   it('says the machine\'s refusal as it said it, as a refusal not to retry', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('lead', { engine: 'claude' }), frame('kid')]
-    const r = told({ error: ['NOT_YOURS', 'You did not start that harness, as its machine records it, so you may not tell it. Only the person can.'] })
+    const r = told({ error: 'NOT_YOURS' })
     const h = harness(d, { record: r.record })
     started(h.ledger, 'lead', 'kid')
     expect(await tellCommand(['kid', '--json', '--', 'x'], h.deps)).toBe(EXIT.refused)
     expect(JSON.parse(h.out.join('\n'))).toMatchObject({ error: 'NOT_YOURS', code: 'NOT_YOURS' })
     expect(h.ledger.toldBy({ machineId: 'm', agentId: 'lead' }, { machineId: 'm', agentId: 'kid' })).toBeNull()
+  })
+
+  it('says this computer\'s refusal in its own line, another computer\'s by its code alone (#5378)', async () => {
+    const d = new FakeDaemon(), far = new FakeDaemon('m2')
+    d.frames = [frame('lead', { engine: 'claude' }), frame('kid')]
+    far.frames = [frame('far')]
+    const r = told({ error: 'NOT_YOURS', kind: 'tell_not_yours' })
+    let h = harness(d, { record: r.record, others: { m2: far } })
+    started(h.ledger, 'lead', 'kid')
+    started(h.ledger, 'lead', 'far', 'm2')
+    expect(await tellCommand(['kid', '--', 'x'], h.deps)).toBe(EXIT.refused)
+    expect(h.err.join('\n')).toBe(MESSAGE_LINES.tell_not_yours)
+    // Another computer's code alone, said in a tell's own words as keySend says a key command's (#5378): never its kind,
+    // parts or words, and a code a tell has no line of in the code's own.
+    for (const [error, line] of [
+      ['NOT_YOURS', MESSAGE_LINES.tell_not_yours],
+      ['RATE_LIMITED', `You told your harnesses ${LIMITS.perSender} times in 10 minutes. Wait for their answers first.`],
+      ['TOO_LONG', `A message holds at most ${LIMITS.text} characters.`],
+      ['MAILBOX_FULL', MESSAGE_LINES.MAILBOX_FULL],
+      ['ODD_CODE', MESSAGE_LINES.REFUSED],
+    ]) {
+      h = harness(d, { record: told({ error, kind: 'too_long' }).record, others: { m2: far } })
+      expect(await tellCommand(['far', '--', 'x'], h.deps), error).not.toBe(EXIT.ok)
+      expect(h.err.join('\n'), error).toBe(line)
+    }
   })
 
   it('wait does not return on the answer to the work before, until the harness takes the new work', async () => {
@@ -3129,11 +3164,12 @@ describe('the tell and reply of an agent another agent started, with no starter 
 })
 
 describe('harness reply to a harness in a pane (a program acting for the person)', () => {
-  const replied = (over: { state?: string; error?: [string, string] } = {}) => {
+  const replied = (over: { state?: string; error?: string; kind?: string } = {}) => {
     const calls: Array<[string, Record<string, unknown>]> = []
     const record: Rpc = async (target, payload) => {
       calls.push([target.machineId, payload])
-      if (over.error) throw new RefusedError(over.error[0], over.error[1])
+      // As rpc.ts reads the answer: the daemon's kind and parts only from this computer's own.
+      if (over.error) throw refusalOf({ error: over.error, kind: over.kind }, target.own === true)
       return { id: 'm0000001', state: over.state ?? 'queued' }
     }
     return { calls, record }
@@ -3203,11 +3239,31 @@ describe('harness reply to a harness in a pane (a program acting for the person)
     const d = new FakeDaemon()
     d.frames = [frame('kid')]
     // Its machine reads the switch as off: the account's experiment had not reached it yet.
-    const r = replied({ error: ['REPLY_OFF', 'Programs may not give more work to your harnesses yet.'] })
+    const r = replied({ error: 'REPLY_OFF' })
     const h = program(d, { record: r.record })
     expect(await replyCommand(['kid', '--', 'x'], h.deps)).toBe(EXIT.refused)
     expect(h.err.join('\n')).toContain('Programs may not give more work')
     expect(h.ledger.toldBy({ machineId: 'm', agentId: 'person' }, { machineId: 'm', agentId: 'kid' })).toBeNull()
+    // This computer's own daemon's line, rebuilt from its kind (#5378).
+    const working = program(d, { record: replied({ error: 'NOT_IDLE', kind: 'not_idle_working' }).record })
+    expect(await replyCommand(['kid', '--', 'x'], working.deps)).toBe(EXIT.failed)
+    expect(working.err.join('\n')).toBe(MESSAGE_LINES.not_idle_working)
+  })
+
+  it('says another computer\'s refusal by its code alone, in a reply\'s own words (#5378)', async () => {
+    const d = new FakeDaemon(), office = new FakeDaemon('m2')
+    office.frames = [frame('lamp-skill', { engine: 'claude' })]
+    for (const [error, line] of [
+      ['RATE_LIMITED', `Programs replied to your harnesses ${LIMITS.perSender} times in 10 minutes. Wait for their answers first.`],
+      ['TOO_LONG', `A message holds at most ${LIMITS.text} characters.`],
+      ['NOT_IDLE', MESSAGE_LINES.NOT_IDLE],
+      ['ODD_CODE', MESSAGE_LINES.REFUSED],
+    ]) {
+      const h = program(d, { record: replied({ error, kind: 'too_long' }).record, others: { m2: office } })
+      h.deps.machines = async () => [{ machineId: 'm', label: 'studio', current: true }, { machineId: 'm2', label: 'office', current: false }] as never
+      expect(await replyCommand(['--machine', 'office', 'lamp-skill', '--', 'x'], h.deps), error).not.toBe(EXIT.ok)
+      expect(h.err.join('\n'), error).toBe(line)
+    }
   })
 
   it('wait holds the answer to the work before until the harness takes the words', async () => {

@@ -7,7 +7,7 @@
  *
  * It fails closed: whatever is not one of the host's answers is `reader_old`, and nothing is read another way. An
  * older host answers the unknown command with its usage and exit 2, and a rolled-back one is an older one; no host, a
- * timeout and output that does not parse are the same. Each names its cause, which the refusal's copy says.
+ * timeout and output that does not parse are the same: the person updates Harness whatever the cause.
  */
 import { spawnSync } from 'node:child_process'
 import { dirname } from 'node:path'
@@ -22,14 +22,11 @@ export const HOST_READ_HEADER_BYTES = 64
  */
 export const HOST_READ_REFUSAL_BYTES = 64 + 6 * 32_767
 
-/** Why the host gave no answer: it exited 2 (an older host), ran past its time, is not there, or answered otherwise. */
-export type ReaderOldCause = 'exit 2' | 'timed out' | 'not found' | 'bad answer'
-
 export type HostRead =
   | { bytes: Buffer; size: number }
   | { refused: 'outside' | 'not_a_file' | 'linked'; folder: string | null }
-  | { refused: 'missing'; code: string }
-  | { refused: 'reader_old'; cause: ReaderOldCause }
+  | { refused: 'missing' }
+  | { refused: 'reader_old' }
 
 /** What `spawnSync` gives back, as much as the read uses. */
 export interface HostRunResult { status: number | null; stdout: Buffer; error?: Error }
@@ -37,8 +34,7 @@ export type HostRun = (file: string, args: readonly string[],
   options: { cwd: string; env: Record<string, string>; timeout: number; maxBuffer: number; windowsHide: boolean }) => HostRunResult
 export interface HostReadOptions { binary?: () => string | null; run?: HostRun }
 
-const readerOld = (cause: ReaderOldCause): HostRead => ({ refused: 'reader_old', cause })
-const BAD_ANSWER = readerOld('bad answer')
+const READER_OLD: HostRead = { refused: 'reader_old' }
 const HEADER = /^\{"size":(0|[1-9]\d*)\}$/
 const CODE = /^(ERROR_[A-Z_]+|\d+)$/
 
@@ -55,9 +51,9 @@ export function hostReadFile(path: string, max: number, options: HostReadOptions
   try {
     binary = (options.binary ?? installedPtyHost)()
   } catch {
-    return readerOld('not found')
+    return READER_OLD
   }
-  if (!binary) return readerOld('not found')
+  if (!binary) return READER_OLD
   let result: HostRunResult
   try {
     // The host runs from its own folder.
@@ -74,51 +70,45 @@ export function hostReadFile(path: string, max: number, options: HostReadOptions
     result = (options.run ?? defaultRun)(binary, ['read-file', '--max', String(max), '--', path],
       { cwd: dirname(binary), env, timeout: HOST_READ_TIMEOUT_MS, maxBuffer, windowsHide: true })
   } catch {
-    return BAD_ANSWER
+    return READER_OLD
   }
   // An error is a host that did not run, did not finish in time or wrote more than any answer holds: what it wrote
   // is not an answer.
-  if (result.error) return readerOld(errorCause(result.error))
+  if (result.error) return READER_OLD
   if (result.status === 0) return readAnswer(result.stdout, max)
-  if (result.status === 1) return refusalAnswer(result.stdout)
-  return result.status === 2 ? readerOld('exit 2') : BAD_ANSWER
-}
-
-/** The cause of a run Node could not finish, by its error's code. */
-function errorCause(error: Error): ReaderOldCause {
-  const code = (error as NodeJS.ErrnoException).code
-  return code === 'ENOENT' ? 'not found' : code === 'ETIMEDOUT' ? 'timed out' : 'bad answer'
+  return result.status === 1 ? refusalAnswer(result.stdout) : READER_OLD
 }
 
 /** Exit 0: exactly `{"size":<n>}` and a newline, then at most [max] bytes. */
 function readAnswer(stdout: Buffer, max: number): HostRead {
   const end = stdout.indexOf(0x0a)
   const header = end < 0 ? null : HEADER.exec(stdout.subarray(0, end).toString('utf8'))
-  if (!header) return BAD_ANSWER
+  if (!header) return READER_OLD
   const size = Number(header[1])
   const bytes = stdout.subarray(end + 1)
-  return Number.isSafeInteger(size) && bytes.length <= max ? { bytes, size } : BAD_ANSWER
+  return Number.isSafeInteger(size) && bytes.length <= max ? { bytes, size } : READER_OLD
 }
 
-/** Exit 1: exactly one line, one of the host's refusals with its own keys and no other. */
+/** Exit 1: exactly one line, one of the host's refusals with its own keys and no other. A missing file's OS code is
+ *  checked as part of that shape, never kept: no line shows it. */
 function refusalAnswer(stdout: Buffer): HostRead {
   const text = stdout.toString('utf8')
   // Its one newline ends it. JSON.parse would take a blank line after it, or a line broken inside it.
-  if (text.indexOf('\n') !== text.length - 1) return BAD_ANSWER
+  if (text.indexOf('\n') !== text.length - 1) return READER_OLD
   let answer: unknown
   try {
     answer = JSON.parse(text)
   } catch {
-    return BAD_ANSWER
+    return READER_OLD
   }
-  if (!answer || typeof answer !== 'object' || Array.isArray(answer)) return BAD_ANSWER
+  if (!answer || typeof answer !== 'object' || Array.isArray(answer)) return READER_OLD
   const keys = Object.keys(answer).length
   const { refused, folder, code } = answer as Record<string, unknown>
-  if (refused === 'missing') return keys === 2 && typeof code === 'string' && CODE.test(code) ? { refused, code } : BAD_ANSWER
+  if (refused === 'missing') return keys === 2 && typeof code === 'string' && CODE.test(code) ? { refused } : READER_OLD
   if (refused === 'outside' || refused === 'not_a_file' || refused === 'linked') {
     // The host names no folder when it could not find the account's; the CLI's copy then names none.
     if (folder === undefined && keys === 1) return { refused, folder: null }
     if (typeof folder === 'string' && folder && keys === 2) return { refused, folder }
   }
-  return BAD_ANSWER
+  return READER_OLD
 }

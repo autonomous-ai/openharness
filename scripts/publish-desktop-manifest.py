@@ -25,6 +25,11 @@ atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 spec = importlib.util.spec_from_file_location("desktop_verification", Path(__file__).with_name("verify-desktop-release.py"))
 verification = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verification)
+# The one manifest reader and writer of every release (#5434): its reads pinned at a generation, its write over the
+# generation read alone (--at), so another writer in between fails this publish closed.
+spec = importlib.util.spec_from_file_location("gcs_manifest", Path(__file__).with_name("gcs_manifest.py"))
+manifests = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(manifests)
 
 PARTS = {
     "macos-intel.json": {"tim-macos", "tim-macos-dmg"},
@@ -57,30 +62,28 @@ def version_tuple(value):
     return tuple(map(int, value.split(".")))
 
 
-def gcloud(*args):
-    result = subprocess.run(["gcloud", *args], capture_output=True, text=True, timeout=90)
-    if result.returncode:
-        raise RuntimeError(result.stderr.strip() or "gcloud failed")
-    return result.stdout
+def run(*args):
+    """gcloud for the manifest's small calls: bounded well inside the publish job's minutes, so a hung call is reported."""
+    return manifests.gcloud(*args, timeout=90)
 
 
 def read_live(uri, allow_initialize=False):
+    """The live manifest and the generation it was read at. Only gcloud's own not-found is an absent manifest, and only
+    with --allow-initialize; any other failure, and a manifest that moved before its pinned read, fails closed."""
     if not re.fullmatch(r"gs://[a-z0-9._-]+/[A-Za-z0-9._/-]+", uri) or ".." in uri.split("/"):
         raise ValueError("manifest must be a literal gs://bucket/object path")
+    generation = manifests.generation(run, uri)
+    if generation == 0:
+        if allow_initialize:
+            return {}, 0
+        raise ValueError(f"{uri} does not exist; initialization requires --allow-initialize")
     try:
-        description = json.loads(gcloud("storage", "objects", "describe", uri, "--format=json"))
-    except RuntimeError as error:
-        # Permission/transport failures are never treated as an absent manifest.
-        if allow_initialize and re.search(r"\b404\b", str(error)):
-            return {}, "0"
-        raise
-    generation = str(description.get("generation", ""))
-    if not re.fullmatch(r"[1-9][0-9]*", generation):
-        raise ValueError("GCS returned no valid manifest generation")
-    # Read exactly the generation described; a change in between fails closed.
-    live = json.loads(gcloud("storage", "cat", f"{uri}#{generation}"))
-    if not isinstance(live, dict):
-        raise ValueError("live manifest must be an object")
+        live = manifests.read(run, uri, generation)
+    except manifests.Moved:
+        raise ValueError(f"{uri} changed since it was read (generation {generation}); nothing was written") from None
+    # --allow-initialize starts a manifest that is not there; one that is there, empty, is never reset.
+    if not live and allow_initialize:
+        raise ValueError(f"{uri} exists but is empty; --allow-initialize only starts a manifest that is not there")
     return live, generation
 
 
@@ -134,13 +137,13 @@ def require_update_pair(repository, sha, api=gh_api):
     runs = answer.get("workflow_runs") if isinstance(answer, dict) else None
     if not isinstance(runs, list):
         raise ValueError("GitHub's answer about the update pair holds no workflow_runs")
-    for run in runs:
+    for found in runs:
         # A dispatch alone: a pull_request run reports the PR head's SHA but runs the base branch's workflow file, so
         # only a dispatch runs the pair as the release commit holds it.
-        if (isinstance(run, dict) and run.get("head_sha") == sha and run.get("status") == "completed"
-                and run.get("conclusion") == "success" and run.get("path") == f".github/workflows/{UPDATE_PAIR}"
-                and run.get("event") == "workflow_dispatch"):
-            return run
+        if (isinstance(found, dict) and found.get("head_sha") == sha and found.get("status") == "completed"
+                and found.get("conclusion") == "success" and found.get("path") == f".github/workflows/{UPDATE_PAIR}"
+                and found.get("event") == "workflow_dispatch"):
+            return found
     raise ValueError(f"no successful {UPDATE_PAIR} run for {sha}: the bridge moves every install from before Tim, so it "
                      "is released only from a commit whose update pair passed; run it on this commit first")
 
@@ -161,22 +164,15 @@ def read_parts(directory, version, bridge=False):
     return entries
 
 
-def write_manifest(uri, manifest, generation):
-    with tempfile.TemporaryDirectory(prefix="desktop-manifest-") as folder:
-        path = Path(folder) / "metadata.json"
-        path.write_text(json.dumps(manifest, indent=2) + "\n")
-        gcloud("storage", "cp", str(path), uri, f"--if-generation-match={generation}",
-               "--content-type=application/json", "--cache-control=no-cache, no-store, must-revalidate")
-
-
 def publish(uri, version, parts, allow_initialize=False, bridge=False):
     entries = read_parts(parts, version, bridge)
     live, generation = read_live(uri, allow_initialize)
     require_new_version(version, live, allow_initialize)
     require_shape(live, bridge)
-    merged = dict(live, **entries)
-    write_manifest(uri, merged, generation)
-    return merged
+    # Every entry, and the bridge's shape, is checked against this read, so the write lands on its generation or not
+    # at all.
+    manifests.write(uri, [("key", key, entry) for key, entry in entries.items()], {"at": generation}, run=run)
+    return dict(live, **entries)
 
 
 def main(argv=None):
@@ -209,8 +205,8 @@ def main(argv=None):
             if args.bridge and args.candidate and not args.update_pair:
                 print("The bridge's check before a candidate: no update pair asked, as a candidate writes no live key")
             elif args.bridge:
-                run = require_update_pair(os.environ.get("GITHUB_REPOSITORY", ""), args.update_pair)
-                print(f"The update pair passed for {args.update_pair}: run {run.get('id')}, {run.get('html_url')}")
+                passed = require_update_pair(os.environ.get("GITHUB_REPOSITORY", ""), args.update_pair)
+                print(f"The update pair passed for {args.update_pair}: run {passed.get('id')}, {passed.get('html_url')}")
             print(f"Desktop {args.version} is newer than the live manifest")
         else:
             publish(args.manifest, args.version, args.parts, args.allow_initialize, args.bridge)

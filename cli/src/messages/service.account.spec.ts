@@ -6,17 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { Asker, BackendNotice } from '../core/api.js'
 import { TabSessions } from '../gateway/tabKey.js'
 import { b64e, newIdentity } from '../lib/e2ee/core.js'
+import { lineOf } from '../lib/knownLine.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { ConsentStore } from './consentStore.js'
 import { FRESH_MS, type Member } from './directory.js'
 import { PaneInbox } from './inbox.js'
+import { MESSAGE_LINES } from './messageLines.js'
 import { deliveryKey, PUMP_MS } from './mailbox.js'
 import { type Message, MessageError } from './model.js'
 import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { RosterStore } from './rosterStore.js'
-import { HELD_LEFT_REASON, HELD_OUTSIDE_MS, MESSAGES_OFF_TEXT, SETTING_FRESH_MS, startAgentMessages, TASKS_WAIT_MS, TICK_MS, WHO_MS } from './service.js'
+import { HELD_LEFT_REASON, HELD_OUTSIDE_MS, SETTING_FRESH_MS, startAgentMessages, TASKS_WAIT_MS, TICK_MS, WHO_MS } from './service.js'
 import { resign, shareIdOf } from './sharedTabsFixtures.js'
 
 /* Agent Messages across the whole account (docs/plans/2026-12-10-account-agent-messages-design.md, sections 3 and 7):
@@ -206,10 +208,15 @@ function setup(over: Setup = {}) {
   /** The core's door for keys pressed here. */
   const door = vi.fn(async (_agentId: string, _keys: string[], _by: { engine: string; deadlineMs: number }): Promise<Record<string, unknown>> => ({ ok: true }))
   const service = startAgentMessages(core, { stateDir, inboxRoot, receivedRoot: join(root, `received-${machineId}`), rpc, openLine, pressKeys: door, now: () => clock,
-    watchSetting: () => () => {}, project: async () => null, tasks: async () => { throw new MessageError('GH_MISSING', 'No gh runs in a test.') } })
+    watchSetting: () => () => {}, project: async () => null, tasks: async () => { throw new MessageError('GH_MISSING') } })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
-  const ask = (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
+  // The answer as another computer hears it: a local asker also hears its line's kind and parts (#5378), which
+  // service.spec.ts's own case reads.
+  const ask = async (payload: Record<string, unknown>, asker: Asker = OWNER_LOCAL) => {
+    const { kind: _kind, fill: _fill, ...answer } = await service.requests.agent_messages!(payload, asker)
+    return answer
+  }
   /** What became of a message for one recipient, as this computer's log keeps it. */
   const status = async (messageId: string, agentId: string) => ((await ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>)
     .find((m) => m.id === messageId)?.statuses.find((s) => s.agentId === agentId)
@@ -325,7 +332,7 @@ describe('harness send across the account', () => {
     // The person sees why on the message, rather than a hand-over tried again as "away" for good (Review Focus 1).
     vi.useFakeTimers()
     const t = setup({ answer: (_machineId, payload) => {
-      if (payload.action === 'deliver' || payload.action === 'file_begin') throw new RefusedError('NOT_YOURS', NOT_FROM_ASKER)
+      if (payload.action === 'deliver' || payload.action === 'file_begin') throw new RefusedError('NOT_YOURS')
       return undefined
     } })
     t.service.start()
@@ -799,7 +806,7 @@ describe('an older computer', () => {
     // Its `who` was not answered as the message was sent, so nothing said it is older: it takes the hand-over, and
     // refuses it by its tab rule, with no code.
     const t = setup({ tabs: [{ id: 'app', name: 'app', panes: [lead, api, phone] }, { id: 'web', name: 'web', panes: [builder, pm] }], answer: (_machineId, payload) => {
-      if (payload.action === 'who') throw new MessageError('DISCONNECTED', 'away')
+      if (payload.action === 'who') throw new MessageError('DISCONNECTED')
       if (payload.action !== 'deliver') return undefined
       const message = payload.message as Message
       return { statuses: message.to.map((r) => ({ messageId: message.id, agentId: r.agentId, state: 'failed',
@@ -815,7 +822,7 @@ describe('an older computer', () => {
   it('an updated computer that has not said so keeps its own refusal', async () => {
     // Its `who` was not answered either, but it refused by the account's rule, in its own words: no update changes that.
     const t = setup({ answer: (_machineId, payload) => {
-      if (payload.action === 'who') throw new MessageError('DISCONNECTED', 'away')
+      if (payload.action === 'who') throw new MessageError('DISCONNECTED')
       if (payload.action !== 'deliver') return undefined
       const message = payload.message as Message
       return { statuses: message.to.map((r) => ({ messageId: message.id, agentId: r.agentId, state: 'failed', reason: 'it is in no tab the sender reaches' })) }
@@ -892,7 +899,7 @@ describe('who, and the names it learns', () => {
     // A bare name is one harness's only while no other has it: it waits for every computer, until m3 fails as away.
     const bare = t.ask({ action: 'send', pane: '%1', to: 'pm', text: 'three' })
     expect(await settled(bare)).toBeNull()
-    away(new MessageError('DISCONNECTED', 'away'))
+    away(new MessageError('DISCONNECTED'))
     expect(await bare).toMatchObject({ recipients: [{ name: 'pm-pm', state: 'queued' }] })
   })
 
@@ -930,7 +937,7 @@ describe('who, and the names it learns', () => {
   it('keeps the names of harnesses that left the directory while their computer is away', async () => {
     let away = false
     const t = setup({ answer: (_machineId, payload) => {
-      if (away && (payload.action === 'who' || payload.action === 'deliver')) throw new MessageError('DISCONNECTED', 'away')
+      if (away && (payload.action === 'who' || payload.action === 'deliver')) throw new MessageError('DISCONNECTED')
       return undefined
     } })
     expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ recipients: [{ name: 'builder-buil' }] })
@@ -948,7 +955,7 @@ describe('who, and the names it learns', () => {
   it('forgets the mark of a computer that left the directory', async () => {
     let away = false
     const t = setup({ old: ['m2'], answer: (_machineId, payload) => {
-      if (away && (payload.action === 'who' || payload.action === 'deliver')) throw new MessageError('DISCONNECTED', 'away')
+      if (away && (payload.action === 'who' || payload.action === 'deliver')) throw new MessageError('DISCONNECTED')
       return undefined
     } })
     expect(await t.ask({ action: 'send', pane: '%1', to: 'builder', text: 'x' })).toMatchObject({ error: 'TOO_OLD' })
@@ -1008,7 +1015,7 @@ describe('harness show by an account name (`resolve`, the spec\'s section 5)', (
     // m2 does not answer who: builder or pm could be called `web` there.
     let quiet = true
     const t = setup({ bob: true, answer: (machineId, payload) => {
-      if (quiet && machineId === 'm2' && payload.action === 'who') throw new MessageError('DISCONNECTED', 'away')
+      if (quiet && machineId === 'm2' && payload.action === 'who') throw new MessageError('DISCONNECTED')
       return undefined
     } })
     t.service.start()
@@ -1072,7 +1079,7 @@ describe('harness show by an account name (`resolve`, the spec\'s section 5)', (
   it('off, it says Agent Messages are off', async () => {
     setAgentSettingsForTest(root, { agentMessages: false })
     const t = setup()
-    expect(await t.ask({ action: 'resolve', name: 'builder-buil' })).toEqual({ error: 'MESSAGES_OFF', detail: MESSAGES_OFF_TEXT })
+    expect(await t.ask({ action: 'resolve', name: 'builder-buil' })).toEqual({ error: 'MESSAGES_OFF', detail: lineOf(MESSAGE_LINES, 'MESSAGES_OFF') })
     expect(t.rpcCalls).toEqual([])
   })
 
@@ -1081,7 +1088,7 @@ describe('harness show by an account name (`resolve`, the spec\'s section 5)', (
     let off = (): void => {}
     const t = setup({ answer: (_machineId, payload) => { if (payload.action === 'who') off(); return undefined } })
     off = () => { setAgentSettingsForTest(root, { agentMessages: false }); t.tick(SETTING_FRESH_MS) }
-    expect(await t.ask({ action: 'resolve', name: 'builder-buil' })).toEqual({ error: 'MESSAGES_OFF', detail: MESSAGES_OFF_TEXT })
+    expect(await t.ask({ action: 'resolve', name: 'builder-buil' })).toEqual({ error: 'MESSAGES_OFF', detail: lineOf(MESSAGE_LINES, 'MESSAGES_OFF') })
   })
 
   it('refuses a request that names no harness', async () => {
@@ -1196,7 +1203,7 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
   interface M2 { quiet?: boolean; agents?: Array<Record<string, unknown>> }
   const m2Says = (m2: M2) => (machineId: string, payload: Record<string, unknown>) => {
     if (payload.action !== 'who' || machineId !== 'm2') return undefined
-    if (m2.quiet) throw new MessageError('DISCONNECTED', 'away')
+    if (m2.quiet) throw new MessageError('DISCONNECTED')
     return m2.agents ? { agents: m2.agents, accountScope: true } : undefined
   }
   /** lead and api here and builder on m2, all in `app`, each noted; then m2 goes quiet (#5166): builder leaves one
@@ -1292,7 +1299,7 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
 
     // Again, and m2's ask fails: the note goes as it is, placeholders and all, then, not at the next tick.
     let fail!: () => void
-    const failing = new Promise<undefined>((_, reject) => { fail = () => reject(new MessageError('DISCONNECTED', 'away')) })
+    const failing = new Promise<undefined>((_, reject) => { fail = () => reject(new MessageError('DISCONNECTED')) })
     const away = setup({ signedIn: true, tabs: tabs(), answer: (machineId, payload) => (payload.action === 'who' && machineId === 'm2' ? failing : undefined) })
     away.service.start()
     await look(away)
@@ -1330,7 +1337,7 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
   it('a computer that leaves the account while it is asked is asked again once back: that ask, ending after it left, lets no note go', async () => {
     vi.useFakeTimers()
     let fail!: () => void
-    const first = new Promise<undefined>((_, reject) => { fail = () => reject(new MessageError('DISCONNECTED', 'away')) })
+    const first = new Promise<undefined>((_, reject) => { fail = () => reject(new MessageError('DISCONNECTED')) })
     let asks = 0
     const t = setup({ signedIn: true, tabs: [{ id: 'app', name: 'app', panes: [lead, api, builder] }],
       answer: (machineId, payload) => (payload.action === 'who' && machineId === 'm2' && asks++ === 0 ? first : undefined) })
@@ -1389,7 +1396,7 @@ describe('the note and harness send\'s list (the spec\'s section 8)', () => {
     expect(roster).not.toContain('more in other tabs')
     expect(roster).not.toContain(LIST)
     // m2 never answers: counted and listed as before.
-    const away = setup({ tabs: tabs(), answer: (_machineId, payload) => { if (payload.action === 'who') throw new MessageError('DISCONNECTED', 'away'); return undefined } })
+    const away = setup({ tabs: tabs(), answer: (_machineId, payload) => { if (payload.action === 'who') throw new MessageError('DISCONNECTED'); return undefined } })
     expect(String((await away.ask({ action: 'send', pane: '%1' })).roster)).toContain('\n2 more in other tabs: `harness send` lists them.\n')
   })
 
@@ -1477,6 +1484,16 @@ describe('refusals', () => {
     expect(await there.ask({ action: 'deliver', message: handed() }, DESK)).toMatchObject({ error: 'NOT_YOURS' })
     expect(logged.filter((line) => line.startsWith('[agent-messages] refused'))).toEqual(['[agent-messages] refused · UNKNOWN_RECIPIENT', '[agent-messages] refused · NOT_YOURS'])
     expect(logged.filter((line) => line.includes('nobody'))).toEqual([])
+  })
+
+  it('a name with a bidi override reaches the refusal without it, and one over 200 is cut (#5378)', async () => {
+    const t = setup()
+    const unknown = (name: string) => ({ error: 'UNKNOWN_RECIPIENT', detail: `No harness named "${name}" in your account. harness send lists them.` })
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'ghost‮exe', text: 'x' })).toEqual(unknown('ghostexe'))
+    expect(await t.ask({ action: 'send', pane: '%1', to: 'x'.repeat(300), text: 'x' })).toEqual(unknown(`${'x'.repeat(199)}…`))
+    expect(await t.ask({ action: 'resolve', name: 'x'.repeat(300) })).toEqual(unknown(`${'x'.repeat(199)}…`))
+    // A name that cleans to nothing reads as nothing, as before, never as a slot not filled.
+    expect(await t.ask({ action: 'send', pane: '%1', to: '‮​', text: 'x' })).toEqual(unknown(''))
   })
 })
 

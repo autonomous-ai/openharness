@@ -26,10 +26,6 @@ export const REFUSALS_KEPT = 200
  *  minute is the most a press trusts. */
 export const DIRECTORY_STALE_MS = 60_000
 
-/** Said for a command under an id this computer keeps for another: answered as the same command, it would tell another
- *  sender what became of that one. */
-export const ID_TAKEN = 'that message id is another message\'s'
-
 export interface KeyPressDeps {
   self(): string
   /** Agent Messages are on here. */
@@ -212,12 +208,12 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
       return Promise.resolve(result)
     }
     // Answered as the same command, an id kept for anything else would tell what became of that one.
-    if (deps.taken(request)) return Promise.reject(new MessageError('REFUSED', ID_TAKEN))
+    if (deps.taken(request)) return Promise.reject(new MessageError('id_taken'))
     const known = deps.recorded(request.id)
     if (known) return Promise.resolve(known)
     const before = pressing.get(request.id) ?? refused.get(request.id)
     if (before) {
-      return before.sender === senderOf(request) ? Promise.resolve(before.result) : Promise.reject(new MessageError('REFUSED', ID_TAKEN))
+      return before.sender === senderOf(request) ? Promise.resolve(before.result) : Promise.reject(new MessageError('id_taken'))
     }
     const result = press(request, asker).finally(() => pressing.delete(request.id))
     pressing.set(request.id, { sender: senderOf(request), result })

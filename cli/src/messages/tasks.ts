@@ -39,8 +39,8 @@ const ISSUE_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/
 
 const rowsOf = (stdout: string): Record<string, unknown>[] => {
   let parsed: unknown
-  try { parsed = JSON.parse(stdout) } catch { throw new MessageError('GH_FAILED', 'gh answered with something Harness cannot read.') }
-  if (!Array.isArray(parsed)) throw new MessageError('GH_FAILED', 'gh answered with something Harness cannot read.')
+  try { parsed = JSON.parse(stdout) } catch { throw new MessageError('gh_unreadable') }
+  if (!Array.isArray(parsed)) throw new MessageError('gh_unreadable')
   return parsed.filter((row): row is Record<string, unknown> => !!row && typeof row === 'object')
 }
 
@@ -123,7 +123,7 @@ export function createTaskReader(run: Run = ghRun, now: () => number = Date.now)
 
   return (sharedTabId) => {
     // Only a tab id as the backend derives one (24 hex) is ever put on a command line.
-    if (!/^[a-f0-9]{24}$/.test(sharedTabId)) return Promise.reject(new MessageError('NOT_SHARED', 'That is not a shared tab.'))
+    if (!/^[a-f0-9]{24}$/.test(sharedTabId)) return Promise.reject(new MessageError('not_a_shared_tab'))
     const kept = cache.get(sharedTabId)
     if (kept && kept.until > now()) return kept.value
     // One flight per tab: callers that arrive while it runs share it, and the answer is kept from when it ends.

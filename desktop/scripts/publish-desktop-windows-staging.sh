@@ -98,8 +98,8 @@ fi
 
 METADATA_PATH="${STAGING_PREFIX}/desktop/metadata.json"
 METADATA_URI="gs://${GCS_BUCKET}/${METADATA_PATH}"
-# The manifest first: a read that fails other than "not there" stops here, before any upload (lib/gcs.sh).
-fetch_manifest "$METADATA_URI" "$WORK/metadata.json" metadata.json
+# The one read of the manifest before any upload (#5434): one that cannot be read or merged stops here.
+python3 -I "$REPO/scripts/gcs_manifest.py" --check "$METADATA_URI" keys "$WORK/entries.json"
 
 for i in 0 1 2; do
   arch="${ARCHES[$i]}"

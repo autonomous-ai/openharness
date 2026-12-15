@@ -57,7 +57,7 @@ def main():
                     (parts / name).unlink(missing_ok=True)
                 entries = make_parts(parts, version, f"https://storage.googleapis.com/{bucket}/{prefix}/{version}", signer, bridge)
                 files = [str(parts / key) for key in entries]
-                publisher.gcloud("storage", "cp", *files, f"{base}/{version}/", "--if-generation-match=0")
+                publisher.manifests.gcloud("storage", "cp", *files, f"{base}/{version}/", "--if-generation-match=0")
                 publisher.publish(uri, version, parts, allow_initialize=True, bridge=bridge)
                 receipt = publisher.verification.verify(version, f"https://storage.googleapis.com/{bucket}/{prefix}/metadata.json",
                                                         public_key=signer.public_key, bridge=bridge)
@@ -87,10 +87,12 @@ def main():
 
             # An external writer wins after the publisher reads. The stale writer
             # must get a real GCS precondition failure and preserve those changes.
-            concurrent = dict(live, fixture_concurrent_write=True)
-            publisher.write_manifest(uri, concurrent, generation)
-            must_reject(lambda: publisher.write_manifest(uri, live, generation))
-            assert publisher.read_live(uri)[0] == concurrent
+            # The publisher writes with --at the generation it checked (gcs_manifest.py, #5434): the first write over
+            # it lands, and a second one over the same generation is refused by GCS itself.
+            mark = {"written": True}
+            publisher.manifests.write(uri, [("key", "fixture_concurrent_write", mark)], {"at": int(generation)})
+            must_reject(lambda: publisher.manifests.write(uri, [("key", "fixture_stale_write", mark)], {"at": int(generation)}))
+            assert publisher.read_live(uri)[0] == dict(live, fixture_concurrent_write=mark)
             print("PASS: stale generation cannot overwrite a concurrent writer", flush=True)
 
             # Each actual upload call site and the check it runs before the upload (#5382): the same bytes again
@@ -108,7 +110,7 @@ def main():
                 payload.write_text("replacement fixture bytes")
                 result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=90)
                 assert result.returncode != 0, result.stdout
-                assert publisher.gcloud("storage", "cat", f"gs://{bucket}/{path}") == "original fixture bytes"
+                assert publisher.manifests.gcloud("storage", "cat", f"gs://{bucket}/{path}") == "original fixture bytes"
             print("PASS: macOS ZIP/DMG, Linux and Windows upload commands skip the same bytes and refuse other bytes", flush=True)
         if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(summary, "a") as stream:
@@ -116,7 +118,7 @@ def main():
     finally:
         # The prefix is constructed above from numeric run/attempt IDs, never user
         # input or the production metadata_path. An empty/root cleanup is impossible.
-        publisher.gcloud("storage", "rm", "--recursive", base + "/")
+        publisher.manifests.gcloud("storage", "rm", "--recursive", base + "/")
     return 0
 
 

@@ -152,14 +152,27 @@ Publish to staging first, run the E2E against it, and only then publish producti
 
 The publisher downloads the official Node archives and `SHASUMS256.txt`, checks the list's signature
 against the pinned Node release keyring (`cli/scripts/lib/verify-node-shasums.sh`, shared with the Windows publisher),
-verifies each archive against it before uploading, then atomically merges the manifest (staging unless `METADATA_PATH` says otherwise). The app verifies the manifest's
-size and SHA-256 again before extracting an archive. Fresh installs get the manifest's Node; an existing
-install below the CLI's minimum major (Node 24) moves to it on its next CLI update, on that update's
-probation. Never replace an existing versioned archive in place.
+verifies each archive against it before uploading, then atomically merges the manifest (staging unless
+`METADATA_PATH` says otherwise). The installers and the CLI's updater check each archive's SHA-256 against the
+manifest again before unpacking it; the updater checks its size too. Never replace an existing versioned archive in
+place.
 
-Until that managed manifest covers a platform, the desktop build falls back to its checksum-pinned
-official Node 22 archive for it. The fallback keeps first-run setup functional but is intentionally
-not a replacement for publishing the managed runtime channel before release.
+- **A fresh install** gets the manifest's Node.
+- **An existing install** moves to it on its next CLI update, when its managed Node is below the pin
+  (`ensureNodeFollowsPin`, `cli/src/lib/runtimeInstall.ts`). The new Node is unpacked beside the old one, the
+  build's canary runs on it, and the build comes up on it on that update's probation. A daemon that does not
+  come up there goes back to the old Node and build (`rolled-back`). A rollback cannot tell the build from the
+  Node, so that Node gets one more try with the next CLI release; after a second rollback it is held until the
+  pin moves. A Node the build does not run on (`does-not-run`) is held at once. The log says each try and hold in
+  one line, `[update] node-try: <pin>, try <n> of 2` or `node-held`. It never moves down, and never touches a Node outside `~/.harness/runtime`.
+- **So publish the runtime first, then the CLI.** A Node pin with no CLI release after it waits for the next one.
+
+`harness status` names why a daemon is still below the pin, and the product health counts say how many are on
+it (`health_cli_node_on_pin`, `health_cli_node_behind_pin`). Deploy the backend before a CLI that sends a new
+`health_cli_node_*` name: an older backend drops the names it does not know, and keeps the rest of the report.
+
+A platform Harness publishes no runtime for runs on a Node in the CLI's range from PATH; the installer stops
+when there is none.
 
 **tmux** is a separate step and unrelated to Node: on macOS from the managed runtime below (a tmux Homebrew already installed is found, and Homebrew is never run); on Linux from `apt` — and only when tmux is missing; a computer that already runs it is never asked about any of them.
 

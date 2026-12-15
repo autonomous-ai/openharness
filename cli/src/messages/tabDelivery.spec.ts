@@ -45,37 +45,37 @@ describe('checkHandedOver: a message another account\'s machine hands over throu
   })
 
   it('refuses a sender on another machine than the one the relay stamped', () => {
-    expect(checkHandedOver(roster, { ...ctx, from: { machineId: 'carol-pc', userId: 'u-alice' } }, message(), bob)).toEqual({ refused: expect.stringContaining('machine') })
+    expect(checkHandedOver(roster, { ...ctx, from: { machineId: 'carol-pc', userId: 'u-alice' } }, message(), bob)).toEqual({ refused: 'tab_sender_machine' })
   })
 
   it('refuses a sender the roster does not list (a forged `from`)', () => {
-    expect(checkHandedOver(roster, ctx, message({}, { agentId: 'ghost' }), bob)).toEqual({ refused: expect.stringContaining('not in the shared tab') })
+    expect(checkHandedOver(roster, ctx, message({}, { agentId: 'ghost' }), bob)).toEqual({ refused: 'tab_sender_not_in_tab' })
   })
 
   it('refuses a sender the roster lists under another account than the one the relay stamped', () => {
     // Carol's machine relabelled as Alice's harness: the roster lists `web` as Carol's, the relay says Alice sent it.
     const forged = message({}, { machineId: 'carol-pc', agentId: 'web' })
-    expect(checkHandedOver(roster, { ...ctx, from: { machineId: 'carol-pc', userId: 'u-alice' } }, forged, bob)).toEqual({ refused: expect.stringContaining('another account') })
+    expect(checkHandedOver(roster, { ...ctx, from: { machineId: 'carol-pc', userId: 'u-alice' } }, forged, bob)).toEqual({ refused: 'tab_sender_other_account' })
   })
 
   it('refuses a frame from this account itself, whose machines hand messages over through their own relay', () => {
     const own = message({}, { machineId: 'bob-mini', agentId: 'db' })
-    expect(checkHandedOver(roster, { ...ctx, from: { machineId: 'bob-mini', userId: 'u-bob' } }, own, at_('u-bob', 'bob-laptop'))).toEqual({ refused: expect.stringContaining('this account') })
+    expect(checkHandedOver(roster, { ...ctx, from: { machineId: 'bob-mini', userId: 'u-bob' } }, own, at_('u-bob', 'bob-laptop'))).toEqual({ refused: 'tab_own_account' })
   })
 
   it('refuses a message that names another tab than the one it came through, or a roster of another tab', () => {
-    expect(checkHandedOver(roster, ctx, message({ tabId: 'b'.repeat(24) }), bob)).toEqual({ refused: expect.stringContaining('another tab') })
-    expect(checkHandedOver(roster, { ...ctx, sharedTabId: 'b'.repeat(24) }, message({ tabId: 'b'.repeat(24) }), bob)).toEqual({ refused: expect.stringContaining('another tab') })
+    expect(checkHandedOver(roster, ctx, message({ tabId: 'b'.repeat(24) }), bob)).toEqual({ refused: 'tab_other_tab' })
+    expect(checkHandedOver(roster, { ...ctx, sharedTabId: 'b'.repeat(24) }, message({ tabId: 'b'.repeat(24) }), bob)).toEqual({ refused: 'tab_other_tab' })
   })
 
   it('refuses a recipient on this machine the roster does not list under this account, and a message with none here', () => {
-    expect(checkHandedOver(roster, ctx, message({ to: [{ machineId: 'bob-mini', agentId: 'secret', name: 'secret' }] }), bob)).toEqual({ refused: expect.stringContaining('recipient') })
+    expect(checkHandedOver(roster, ctx, message({ to: [{ machineId: 'bob-mini', agentId: 'secret', name: 'secret' }] }), bob)).toEqual({ refused: 'tab_recipient_other_account' })
     // An unshared harness of Bob's that the owner listed under Carol's account (review of B1): not Bob's in this tab.
     const listedAsCarol = { ...roster, harnesses: [...roster.harnesses, { accountId: 'u-carol', machineId: 'bob-mini', machinePublicKey: KEY, agentId: 'private', name: 'private', engine: 'claude' }] }
-    expect(checkHandedOver(listedAsCarol, ctx, message({ to: [{ machineId: 'bob-mini', agentId: 'private', name: 'private' }] }), bob)).toEqual({ refused: expect.stringContaining('recipient') })
+    expect(checkHandedOver(listedAsCarol, ctx, message({ to: [{ machineId: 'bob-mini', agentId: 'private', name: 'private' }] }), bob)).toEqual({ refused: 'tab_recipient_other_account' })
     // Every recipient here must be listed: one listed beside one that is not is still refused.
-    expect(checkHandedOver(roster, ctx, message({ to: [{ machineId: 'bob-mini', agentId: 'api', name: 'api' }, { machineId: 'bob-mini', agentId: 'secret', name: 's' }] }), bob)).toEqual({ refused: expect.stringContaining('recipient') })
-    expect(checkHandedOver(roster, ctx, message({ to: [{ machineId: 'carol-pc', agentId: 'web', name: 'web' }] }), bob)).toEqual({ refused: expect.stringContaining('no harness on this computer') })
+    expect(checkHandedOver(roster, ctx, message({ to: [{ machineId: 'bob-mini', agentId: 'api', name: 'api' }, { machineId: 'bob-mini', agentId: 'secret', name: 's' }] }), bob)).toEqual({ refused: 'tab_recipient_other_account' })
+    expect(checkHandedOver(roster, ctx, message({ to: [{ machineId: 'carol-pc', agentId: 'web', name: 'web' }] }), bob)).toEqual({ refused: 'tab_no_harness_here' })
   })
 
   it('overwrites the account the sender wrote with the stamped account and the roster\'s name for it, never merging the two', () => {
@@ -109,7 +109,7 @@ describe('checkHandedOver: a message another account\'s machine hands over throu
     const asked = at_('u-bob', 'bob-mini', (agentId) => agentId === 'api')
     expect(checkHandedOver(roster, ctx, message(), asked)).toMatchObject({ ok: true })
     const toDb = message({ to: [{ machineId: 'bob-mini', agentId: 'db', name: 'db' }] })
-    expect(checkHandedOver(roster, ctx, toDb, asked)).toEqual({ refused: expect.stringContaining('not put in the shared tab from here'), code: 'NOT_IN_TAB' })
+    expect(checkHandedOver(roster, ctx, toDb, asked)).toEqual({ refused: 'tab_recipient_not_put', code: 'NOT_IN_TAB' })
     // One asked for beside one that is not: refused whole, as an unlisted recipient is.
     expect(checkHandedOver(roster, ctx, message({ to: [{ machineId: 'bob-mini', agentId: 'api', name: 'api' }, { machineId: 'bob-mini', agentId: 'db', name: 'db' }] }), asked))
       .toMatchObject({ code: 'NOT_IN_TAB' })

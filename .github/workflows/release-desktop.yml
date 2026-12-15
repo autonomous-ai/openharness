@@ -188,6 +188,7 @@ jobs:
           sparse-checkout: |
             /.github/actions/setup-gcloud/
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
@@ -774,6 +775,8 @@ jobs:
           sparse-checkout: |
             /.github/actions/setup-gcloud/
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
+            /scripts/gcs_put_once.py
             /scripts/verify-desktop-release.py
             /device-app/src-tauri/tauri.conf.json
           sparse-checkout-cone-mode: false
@@ -938,6 +941,7 @@ jobs:
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
             /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
@@ -990,6 +994,7 @@ jobs:
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
             /device-app/src-tauri/tauri.conf.json
             /scripts/gcs_put_once.py
@@ -1027,6 +1032,7 @@ jobs:
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
             /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
@@ -1049,6 +1055,7 @@ jobs:
           sparse-checkout: |
             /.github/actions/setup-gcloud/
             /scripts/publish-desktop-manifest.py
+            /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
             /scripts/check-desktop-publication-gcs.py
             /scripts/check-desktop-candidate-gcs.py

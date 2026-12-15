@@ -47,22 +47,21 @@ if [ "$DRY_RUN" != 1 ]; then
   gcloud storage --help >/dev/null 2>&1 || { echo "error: this gcloud is too old for 'gcloud storage' — update the gcloud SDK" >&2; exit 1; }
 fi
 
-# exists and fetch_manifest: the publish scripts' one reading of the bucket. gcs_put_once.py: the one check before every
-# versioned upload (#5382, #5406): the same bytes already there skip, other bytes fail, and nothing is overwritten.
-# gcs_manifest.py: the one manifest write (#5421).
+# gcs_put_once.py: the one check before every versioned upload (#5382, #5406): the same bytes already there skip, other
+# bytes fail, and nothing is overwritten. gcs_manifest.py: the one read and write of the manifest (#5421, #5434).
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-source "$REPO/cli/scripts/lib/gcs.sh"
 GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
 PUBLIC_BASE="${GCS_PUBLIC_BASE_URL:-https://storage.googleapis.com/${GCS_BUCKET}}"
 METADATA_PATH="${METADATA_PATH:-harness/staging/runtime/metadata.json}"
 NODE_BASE="${NODE_DIST_BASE:-https://nodejs.org/dist}/v${VERSION}"
 WORK_DIR="$(mktemp -d)"
-SRC="$WORK_DIR/metadata.json"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-# The manifest first: a read that fails other than "not there" stops here, before any upload.
+# The one read of the manifest before any upload (#5434): one that cannot be read, or whose node entry is no object,
+# stops here. Each archive goes up as it is fetched, so the change it checks is the node entry alone.
 if [ "$DRY_RUN" != 1 ]; then
-  fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" metadata.json
+  printf '{}' > "$WORK_DIR/none.json"
+  python3 -I "$REPO/scripts/gcs_manifest.py" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" fields node "$WORK_DIR/none.json"
 fi
 curl -fsSL "$NODE_BASE/SHASUMS256.txt" -o "$WORK_DIR/SHASUMS256.txt"
 curl -fsSL "$NODE_BASE/SHASUMS256.txt.sig" -o "$WORK_DIR/SHASUMS256.txt.sig"

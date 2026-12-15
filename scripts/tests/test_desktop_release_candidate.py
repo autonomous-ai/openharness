@@ -561,7 +561,7 @@ class CandidatePromotionTests(unittest.TestCase):
         def read_sha256(uri):
             self.assertTrue(uri.endswith('#1'), uri)
             return hashlib.sha256(objects[uri[:-2]]).hexdigest()
-        with patch.object(candidate.publisher, 'gcloud', side_effect=gcloud), \
+        with patch.object(candidate, 'gcloud', side_effect=gcloud), \
                 patch.object(candidate.put, 'read_sha256', side_effect=read_sha256):
             candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1', bridge)
             before, copied = copy.deepcopy(objects), len(calls)
@@ -595,14 +595,14 @@ class CandidatePromotionTests(unittest.TestCase):
     def test_promotion_refuses_a_receipt_whose_linux_entry_has_no_signature_before_any_write(self):
         receipt = make_receipt()
         del receipt['artifacts']['tim-linux-arm64']['signature']
-        with patch.object(candidate.publisher, 'gcloud') as gcloud:
+        with patch.object(candidate, 'gcloud') as gcloud:
             with self.assertRaisesRegex(ValueError, r'tim-linux-arm64: signature refused \(missing\)'):
                 candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1')
             gcloud.assert_not_called()
 
     def test_destinations_and_source_generations_are_checked_before_writes(self):
         receipt = make_receipt()
-        with patch.object(candidate.publisher, 'gcloud') as gcloud:
+        with patch.object(candidate, 'gcloud') as gcloud:
             for destination in ['harness/desktop/1.2.54', 'harness/desktop', '../anything', PREFIX]:
                 with self.subTest(destination=destination), self.assertRaises(ValueError):
                     candidate.promote(receipt, destination, 'harness/desktop/.ci/456-1')
@@ -631,7 +631,7 @@ class CandidatePromotionTests(unittest.TestCase):
             for name, keys in candidate.publisher.PARTS.items():
                 part = {key: dict(receipt['artifacts'][key], url='https://example.com/unverified') for key in keys}
                 (path / name).write_text(json.dumps(part))
-            with patch.object(candidate.publisher, 'gcloud') as gcloud:
+            with patch.object(candidate, 'gcloud') as gcloud:
                 with self.assertRaisesRegex(ValueError, 'owned object'):
                     candidate.seal(VERSION, BUCKET, PREFIX, path, identity)
                 gcloud.assert_not_called()
@@ -659,7 +659,7 @@ class CandidatePromotionTests(unittest.TestCase):
                 part = {key: dict(receipt['artifacts'][key], url=f'https://storage.googleapis.com/{BUCKET}/{PREFIX}/{candidate.FILES[key]}')
                         for key in keys}
                 (path / name).write_text(json.dumps(part))
-            with patch.object(candidate.publisher, 'gcloud'), patch.object(candidate, 'describe', side_effect=describe), \
+            with patch.object(candidate, 'gcloud'), patch.object(candidate, 'describe', side_effect=describe), \
                     patch.object(candidate.verification, 'download', side_effect=download), contextlib.redirect_stdout(io.StringIO()):
                 sealed = candidate.seal(VERSION, BUCKET, PREFIX, path, identity, public_key=SIGNER.public_key)
                 with self.assertRaisesRegex(ValueError, 'failed verification'):

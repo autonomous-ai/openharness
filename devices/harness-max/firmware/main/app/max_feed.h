@@ -236,11 +236,11 @@ const char *max_feed_step(max_feed_t *f, int dir);         // +1 next (finger le
 // f->page.
 bool max_feed_swipe(max_feed_t *f, bool page_drawn, int dir);
 // A drag on a Done recap's text box (frame 07): the scroll is recap_from + travel / 48 (px, a finger moving up is
-// positive), in whole rows, held to 0..max(rows - 4, 0); `rows` is the recap's rows as last drawn, and `first` records
+// positive), in whole rows, held to 0..max(rows - MAX_RECAP_ROWS, 0); `rows` is the recap's rows as last drawn, and `first` records
 // recap_from. False (no change) when `agent` is not the open page's or the scroll stays.
 bool max_feed_recap_drag(max_feed_t *f, const char *agent, bool first, int travel, int rows);
-#define MAX_RECAP_PITCH 48   // the Done recap's rows, as max_view draws them: 48 px apart, four in the box
-#define MAX_RECAP_ROWS 4
+#define MAX_RECAP_PITCH 48   // the Done recap's rows, as max_view draws them: 48 px apart, five in the box (#5455)
+#define MAX_RECAP_ROWS 5
 const char *max_feed_why_not_talk(const max_feed_t *f, const pod_agent_t *a);   // a literal, or NULL
 
 #define MAX_SWEEP_MS 30000u        // a sweep at link-up and every 30 s from its start; one running longer starts over (POD_SWEEP_MS)

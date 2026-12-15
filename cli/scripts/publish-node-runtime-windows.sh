@@ -67,8 +67,8 @@ for arch in x64 arm64; do
 done
 
 if [ "$DRY_RUN" != 1 ]; then
-  # The manifest first: a read that fails other than "not there" stops here, before any upload (lib/gcs.sh).
-  fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$WORK/metadata.json" "$METADATA_PATH"
+  # The one read of the manifest before any upload (#5434): one that cannot be read or merged stops here.
+  python3 -I "$ROOT/../scripts/gcs_manifest.py" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" fields node "$WORK/entries.json"
   # The one check before each versioned upload (scripts/gcs_put_once.py, #5413): nothing there uploads create-only,
   # these same bytes skip, other bytes stop naming the object and are never replaced. A rerun after one zip went up
   # skips it and goes on.
