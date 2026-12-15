@@ -296,13 +296,9 @@ if [ "$DRY" -eq 0 ] || [ "$NO_BUILD" -eq 0 ]; then
     python3 -I "$RECORD_PY" clean || exit 1
 fi
 if [ "$NO_BUILD" -eq 0 ]; then
-    # ESP-IDF 5.5.4 (IDF_DIR) only: one commit builds one image only with one toolchain, so an idf.py that happens to
-    # be on PATH never builds a release.
-    [ -f "$IDF_DIR/export.sh" ] || {
-        echo "error: no ESP-IDF 5.5.4 at $IDF_DIR: $IDF_DIR/export.sh is missing. Install it there (or set IDF_DIR)," \
-             "or pass --no-build" >&2
-        exit 1
-    }
+    # ESP-IDF 5.5.4 (IDF_DIR) only, by its own version file: one commit builds one image only with one toolchain, so
+    # an idf.py that happens to be on PATH, or another release at IDF_DIR, never builds a release.
+    python3 -I "$RECORD_PY" idf "$IDF_DIR" || exit 1
     # shellcheck disable=SC1091
     . "$IDF_DIR/export.sh" >/dev/null
     # The builds are reproducible (sdkconfig.defaults); a tool that reads it stamps the commit's time, not the clock's.
@@ -312,6 +308,9 @@ if [ "$NO_BUILD" -eq 0 ]; then
     # throwaway sdkconfig: only sdkconfig.defaults applies, never the local project-root sdkconfig
     idf.py -B "$FW_DIR/$BUILD_DIR" -DSDKCONFIG="$FW_DIR/$BUILD_DIR/sdkconfig.release" -DPROJECT_VER="$VER" \
         -DPRO_PYTHON="$BAKE_PY" build
+    # Clean again: a file edited while it built may be in the image, and a restore after it leaves no reflog entry for
+    # the publish's check to see, so its record would pass a --no-build publish.
+    python3 -I "$RECORD_PY" built || exit 1
 fi
 BIN="$FW_DIR/$BUILD_DIR/$PROJECT.bin"
 check_image "$BIN" || exit 1

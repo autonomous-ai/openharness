@@ -7,18 +7,21 @@ board, version and commit, made since HEAD last moved, and names the same sha256
 
     dry_run_record.py lock BOARD PID                 take BOARD's release lock for the tool's process PID
     dry_run_record.py unlock BOARD PID               give it back, only when PID holds it
+    dry_run_record.py idf DIR                        refuse a build with any ESP-IDF but 5.5.4 at DIR
     dry_run_record.py clean                          refuse while git status shows a change
+    dry_run_record.py built [FILE]                   the same after the build, FILE (one the tool changes for it) aside
     dry_run_record.py write BOARD PID X.Y.Z SHA256   record a build dry run, under PID's lock
     dry_run_record.py check BOARD X.Y.Z SHA256       refuse unless the publish's build matches the record
 
 The record is per user and outside git: $XDG_STATE_HOME/harness/firmware-dryrun/BOARD.json (~/.local/state when
 XDG_STATE_HOME is unset), {board, version, commit, sha256, at}, written to a temp file and renamed into place. The
-lock is the folder BOARD.lock beside it, made with mkdir and holding the tool's pid: neither tool had a lock before. A
-dry run that builds and a publish of one board take it first, before the clean tree check and the build, and hold it
-to their exit, so a record is never written while another run of that board builds or publishes. The lock notes HEAD
-and the time it was taken, and the record keeps those: a commit or checkout during the build makes a record the
-publish refuses. A lock whose process is gone is taken over. The repository is the one this file is in, the tools'
-own checkout.
+lock is the folder BOARD.lock beside it, made with mkdir and holding the tool's pid. A dry run that builds and a
+publish of one board take it first, before the clean tree check and the build, and hold it to their exit, so a record
+is never written while another run of that board builds or publishes. The lock notes HEAD and the time it was taken,
+and the record keeps those: a commit or checkout during the build makes a record the publish refuses. The tree is
+checked clean again after the build: an edit made while it built, then restored, leaves no reflog entry, so only that
+check keeps its image out of a record. A lock whose process is gone is taken over. The repository is the one this file
+is in, the tools' own checkout.
 """
 import datetime
 import json
@@ -30,6 +33,7 @@ import tempfile
 import time
 
 BOARDS = ('circle', 'pro', 'max')
+IDF = '5.5.4'
 REPO = os.path.dirname(os.path.realpath(__file__))
 AGAIN = 'Run a build dry run first (--dry-run, without --no-build), then publish.'
 
@@ -126,7 +130,9 @@ def lock(board, pid):
                 try:
                     os.rename(gone, path)
                 except OSError:
-                    pass
+                    # A third run made the lock meanwhile: the taken-over one stays aside, named for a person to clear.
+                    refuse(f'another release of {board} took its lock over meanwhile, and that lock could not be put '
+                           f'back: it is at {gone}. If no release of {board} is running, remove {gone} and {path}.')
                 refuse(f'another release of {board} is running (lock {path}).')
             try:
                 remove_lock(gone)
@@ -151,12 +157,59 @@ def unlock(board, pid):
         pass
 
 
-def clean():
+def idf(path):
+    """Refuses a build with any ESP-IDF but IDF at PATH: one commit builds one image only with one toolchain.
+
+    The version is IDF's own tools/cmake/version.cmake, which a git checkout and a release archive of it both hold, read
+    offline; `git describe` needs the tags, and version.txt is in the archives only.
+    """
+    if not os.path.isfile(os.path.join(path, 'export.sh')):
+        refuse(f'no ESP-IDF {IDF} at {path}: {path}/export.sh is missing. Install it there (or set IDF_DIR), or pass '
+               '--no-build.')
+    cmake = os.path.join(path, 'tools', 'cmake', 'version.cmake')
+    try:
+        with open(cmake) as f:
+            text = f.read()
+    except OSError:
+        text = ''
+    parts = [re.search(rf'^\s*set\(IDF_VERSION_{part}\s+([0-9]+)\s*\)', text, re.M)
+             for part in ('MAJOR', 'MINOR', 'PATCH')]
+    if not all(parts):
+        refuse(f'no ESP-IDF version in {cmake}. Install ESP-IDF {IDF} at {path} (or set IDF_DIR), or pass --no-build.')
+    found = '.'.join(m[1] for m in parts)
+    if found != IDF:
+        refuse(f'the ESP-IDF at {path} is {found}, not {IDF}. One commit builds one image only with one toolchain: '
+               f'install {IDF} there (or set IDF_DIR), or pass --no-build.')
+
+
+def changes(spare=None):
+    """git status's changes, as '<n> uncommitted change(s) (<the first five>)', or '' with none; SPARE's aside."""
     changed = git('status', '--porcelain').splitlines()
+    if spare:
+        # Porcelain paths are from the repository's top, whatever the folder git runs in.
+        top = os.path.realpath(git('rev-parse', '--show-toplevel').strip())
+        spare = os.path.relpath(os.path.realpath(spare), top)
+        changed = [line for line in changed if line[3:] != spare]
+    if not changed:
+        return ''
+    first = ', '.join(line[3:] for line in changed[:5])
+    return f'{len(changed)} uncommitted change(s) ({first}{", ..." if len(changed) > 5 else ""})'
+
+
+def clean():
+    changed = changes()
     if changed:
-        first = ', '.join(line[3:] for line in changed[:5])
-        refuse(f'the tree has {len(changed)} uncommitted change(s) ({first}{", ..." if len(changed) > 5 else ""}). '
-               'Commit or stash them, then dry-run and publish.')
+        refuse(f'the tree has {changed}. Commit or stash them, then dry-run and publish.')
+
+
+def built(spare=None):
+    """The clean tree check again, after the build: a file edited while it built may be in the image, which then is no
+    commit's build, and a restore after it leaves no reflog entry for the publish's check to see. SPARE is a file the
+    tool itself changes for the build (the dial's version.txt)."""
+    changed = changes(spare)
+    if changed:
+        refuse(f'the tree changed during the build: it has {changed}, which the image may hold; nothing is recorded '
+               'or published. Commit or stash them, then dry-run and publish.')
 
 
 def write(board, pid, version, sha256):
@@ -217,11 +270,15 @@ def check(board, version, sha256):
 
 
 def main(argv):
-    usage = ('usage: dry_run_record.py lock|unlock BOARD PID | clean | write BOARD PID X.Y.Z SHA256 '
-             '| check BOARD X.Y.Z SHA256')
+    usage = ('usage: dry_run_record.py lock|unlock BOARD PID | idf DIR | clean | built [FILE] '
+             '| write BOARD PID X.Y.Z SHA256 | check BOARD X.Y.Z SHA256')
     command, rest = (argv[0], argv[1:]) if argv else ('', [])
+    if command == 'idf' and len(rest) == 1:
+        return idf(rest[0])
     if command == 'clean' and not rest:
         return clean()
+    if command == 'built' and len(rest) <= 1:
+        return built(*rest)
     if not rest or rest[0] not in BOARDS:
         sys.exit(usage)
     board, rest = rest[0], rest[1:]
@@ -235,6 +292,7 @@ def main(argv):
             and re.fullmatch(r'[0-9a-f]{64}', rest[1]):
         return (write if pid else check)(board, *pid, *rest)
     sys.exit(usage)
+
 
 if __name__ == '__main__':
     main(sys.argv[1:])

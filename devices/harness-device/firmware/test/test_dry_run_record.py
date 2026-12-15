@@ -116,6 +116,88 @@ class DryRunRecord(unittest.TestCase):
         self.assertEqual((self.lockdir / 'pid').read_text(), winner)
         self.assertEqual(self.leftovers(), ['circle.lock'])
 
+    def test_a_lock_that_cannot_be_put_back_is_named_for_a_person_to_clear(self):
+        # As above, and a third run's mkdir makes the lock again before the winner's goes back: the winner's lock is
+        # left aside, and the refusal names where, so a person can clear it.
+        self.helper.lock('circle', dead_pid())
+        winner = str(os.getpid())
+        aside = Path(f'{self.lockdir}.gone.4242')
+        holder_of = self.helper.holder_of
+
+        def gone_but_taken_over(pid):
+            (self.lockdir / 'pid').write_text(winner)
+            return False
+
+        def third_run_starts(path):
+            if Path(path) == aside and not self.lockdir.exists():
+                self.lockdir.mkdir()
+                (self.lockdir / 'pid').write_text('4343')
+            return holder_of(path)
+        self.helper.alive = gone_but_taken_over
+        self.helper.holder_of = third_run_starts
+        why = self.refused(self.helper.lock, 'circle', 4242)
+        self.assertIn(f'refused: another release of circle took its lock over meanwhile, and that lock could not be put '
+                      f'back: it is at {aside}. If no release of circle is running, remove {aside} and {self.lockdir}.',
+                      why)
+        self.assertEqual((aside / 'pid').read_text(), winner)
+        self.assertEqual(self.leftovers(), ['circle.lock', 'circle.lock.gone.4242'])
+
+    # A CLEAN TREE: before the build, and again after it, so an edit made while it built is never in a record.
+    def test_a_change_during_the_build_is_refused_but_the_file_the_tool_bumps(self):
+        (self.repo / 'version.txt').write_text('1.2.2\n')
+        (self.repo / 'main.c').write_text('int x;\n')
+        self.git('add', '-A')
+        self.git('commit', '-q', '--no-verify', '-m', 'tree')
+        self.helper.built()
+        # The tool's own bump is spared, by any spelling of its path.
+        (self.repo / 'version.txt').write_text('1.2.3\n')
+        self.helper.built(str(self.repo / 'sub/../version.txt'))
+        why = self.refused(self.helper.built)
+        self.assertIn('refused: the tree changed during the build: it has 1 uncommitted change(s) (version.txt)', why)
+        (self.repo / 'main.c').write_text('int y;\n')
+        why = self.refused(self.helper.built, str(self.repo / 'version.txt'))
+        self.assertIn('refused: the tree changed during the build: it has 1 uncommitted change(s) (main.c), which the '
+                      'image may hold; nothing is recorded or published. Commit or stash them, then dry-run and publish.',
+                      why)
+
+    # ESP-IDF 5.5.4 ONLY, by its own tools/cmake/version.cmake.
+    def fake_idf(self, *version, export=True):
+        idf = self.tmp / ('idf-' + '.'.join(map(str, version)))
+        (idf / 'tools/cmake').mkdir(parents=True)
+        if export:
+            (idf / 'export.sh').write_text('# a fake ESP-IDF\n')
+        if version:
+            (idf / 'tools/cmake/version.cmake').write_text(
+                ''.join(f'set(IDF_VERSION_{part} {n})\n' for part, n in zip(('MAJOR', 'MINOR', 'PATCH'), version))
+                + 'set(ENV{IDF_VERSION} "${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}.${IDF_VERSION_PATCH}")\n')
+        return str(idf)
+
+    def test_esp_idf_5_5_4_builds(self):
+        r = self.cli('idf', self.fake_idf(5, 5, 4))
+        self.assertEqual((r.returncode, r.stderr), (0, ''))
+
+    def test_another_esp_idf_is_refused(self):
+        for version in ((5, 5, 3), (5, 4, 4), (6, 0, 0), (5, 5, 40)):
+            with self.subTest(version=version):
+                idf = self.fake_idf(*version)
+                r = self.cli('idf', idf)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn(f"refused: the ESP-IDF at {idf} is {'.'.join(map(str, version))}, not 5.5.4. One commit "
+                              'builds one image only with one toolchain: install 5.5.4 there (or set IDF_DIR), or pass '
+                              '--no-build.', r.stderr)
+
+    def test_an_esp_idf_with_no_export_or_no_version_is_refused(self):
+        idf = self.fake_idf(5, 5, 4, export=False)
+        r = self.cli('idf', idf)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn(f'refused: no ESP-IDF 5.5.4 at {idf}: {idf}/export.sh is missing. Install it there (or set '
+                      'IDF_DIR), or pass --no-build.', r.stderr)
+        idf = self.fake_idf()
+        r = self.cli('idf', idf)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn(f'refused: no ESP-IDF version in {idf}/tools/cmake/version.cmake. Install ESP-IDF 5.5.4 at {idf} '
+                      '(or set IDF_DIR), or pass --no-build.', r.stderr)
+
     # THE RECORD: of the commit and the time the lock was taken, before the build.
     def test_the_record_keeps_the_commit_and_time_of_the_lock_not_of_the_write(self):
         before = int(time.time())

@@ -340,6 +340,9 @@ if [ "$DO_BUILD" -eq 1 ]; then
   fi
   rm -f "$BUILD_LOG"
   BUILD_LOG=""
+  # Clean again, but the version.txt step 1 bumped: a file edited while it built may be in the image, and a restore
+  # after it leaves no reflog entry for the publish's check to see, so its record would pass a --no-build publish.
+  python3 -I "$RECORD_PY" built "$VER_FILE" || exit 1
 fi
 
 [ -f "$BIN" ] || { echo "error: $BIN not found — build first (drop --no-build)" >&2; exit 1; }

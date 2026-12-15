@@ -14,9 +14,15 @@ mkdir "$T/bin"
 printf '#!/bin/sh\necho "test_upload_checks: $(basename "$0") must not run" >&2; exit 99\n' > "$T/bin/stub"
 chmod +x "$T/bin/stub"
 for tool in curl gcloud gsutil idf.py; do ln -s stub "$T/bin/$tool"; done
-# ESP-IDF 5.5.4, as the tool requires it at IDF_DIR (#5524): a fake one, whose export.sh does nothing; the cases that
-# build put the fake idf.py first on PATH.
-mkdir "$T/idf"; echo '# a fake ESP-IDF 5.5.4' > "$T/idf/export.sh"
+# ESP-IDF 5.5.4, as the tool requires it at IDF_DIR (#5524): a fake one, whose export.sh does nothing and whose
+# tools/cmake/version.cmake says 5.5.4 as IDF's own does; the cases that build put the fake idf.py first on PATH.
+# fake_idf DIR X Y Z: a fake ESP-IDF X.Y.Z at DIR.
+fake_idf() {
+    mkdir -p "$1/tools/cmake"; echo "# a fake ESP-IDF $2.$3.$4" > "$1/export.sh"
+    printf 'set(IDF_VERSION_MAJOR %s)\nset(IDF_VERSION_MINOR %s)\nset(IDF_VERSION_PATCH %s)\n' "$2" "$3" "$4" \
+        > "$1/tools/cmake/version.cmake"
+}
+fake_idf "$T/idf" 5 5 4
 export PATH="$T/bin:$PATH" IDF_DIR="$T/idf" GCS_BUCKET="test-bucket" GCS_PUBLIC_BASE_URL="http://127.0.0.1:9/test"
 # The dry run records and the release lock (#5524) live under XDG_STATE_HOME: a temp folder, never the real
 # ~/.local/state (each publish case below gets its own). No git config of this machine's reaches the temp trees.
@@ -331,9 +337,11 @@ SH
 # for a build that differs from its dry run's.
 # FAKE_BUILD_VERSION, when set, stamps that version instead of the one asked for, as a PROJECT_VER cached in the build
 # folder would. FAKE_BUILD_COMMIT, when set, is a commit someone makes in the checkout while it builds: HEAD moves.
+# FAKE_BUILD_EDIT, when set, is a tracked file someone edits while it builds.
 cat > "$FAKES/idf.py" <<'SH'
 #!/bin/sh
 echo "PWD=$PWD $*" >> "$FAKE_IDF_LOG"
+[ -z "${FAKE_BUILD_EDIT:-}" ] || echo '# during the build' >> "$FAKE_BUILD_EDIT"
 [ -z "${FAKE_BUILD_COMMIT:-}" ] || GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
     git commit -q --no-verify --allow-empty -m 'during the build' || exit 1
 dir=""; ver=""; prev=""
@@ -818,6 +826,22 @@ for board in pro max; do
     untouched "$mg"
     verdict "$board: a dirty dry run, a restore, then a --no-build publish is refused"
 
+    # 13r4. A tree changed during the dry run's build is refused after it: the image may hold the change, and a
+    # restore then writes no reflog entry, so the record would pass a --no-build publish. Nothing is recorded.
+    fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
+    FAKE_BUILD_EDIT="$W/devices/harness-max/firmware/main/CMakeLists.txt" pub --dry-run --board "$board"
+    need "exit 1" [ "$rc" -eq 1 ]
+    need "built" test -s "$W/idf.log"
+    need "says the tree changed during the build" \
+        has "refused: the tree changed during the build: it has 1 uncommitted change(s) (devices/harness-max/firmware/main/CMakeLists.txt)"
+    need "no record" not test -e "$RECORD/$board.json"
+    gitw restore .
+    pub --no-build --board "$board"
+    need "the --no-build publish after a restore is refused" \
+        has "refused: no build dry run of $board is recorded ($RECORD/$board.json)"
+    untouched "$mg"
+    verdict "$board: a tree changed during the dry run's build is refused, and nothing is recorded"
+
     # 13s. The record is of the commit and time from before the build: a commit during the dry run's build gives a
     # record the publish refuses.
     fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
@@ -849,18 +873,29 @@ for board in pro max; do
     done
     python3 -I "$W/devices/firmware-release/dry_run_record.py" unlock "$board" $$
 
-    # 13u. ESP-IDF 5.5.4 only: with no export.sh at IDF_DIR a run that builds is refused, never built by an idf.py on
-    # PATH.
+    # 13u. ESP-IDF 5.5.4 only: with no export.sh at IDF_DIR, or another release there (its tools/cmake/version.cmake),
+    # a run that builds is refused, never built by an idf.py on PATH or by another toolchain.
     for args in "--dry-run --board $board" "--board $board"; do
         fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
         # shellcheck disable=SC2086 # the cases are word lists
         IDF_DIR="$T/no-idf" pub $args
         need "exit 1" [ "$rc" -eq 1 ]
-        need "names it" has "error: no ESP-IDF 5.5.4 at $T/no-idf: $T/no-idf/export.sh is missing."
+        need "names it" has "refused: no ESP-IDF 5.5.4 at $T/no-idf: $T/no-idf/export.sh is missing."
         need "no build" not test -s "$W/idf.log"
         need "no record" not test -e "$RECORD/$board.json"
         untouched "$mg"
         verdict "$board: $args with no ESP-IDF at IDF_DIR is refused"
+
+        fresh; board_row "$board"; seed "$META" "$T/manifest.json"; mg="$(gen "$META")"
+        [ -d "$T/idf-5.5.3" ] || fake_idf "$T/idf-5.5.3" 5 5 3
+        # shellcheck disable=SC2086 # the cases are word lists
+        IDF_DIR="$T/idf-5.5.3" pub $args
+        need "exit 1" [ "$rc" -eq 1 ]
+        need "names both versions" has "refused: the ESP-IDF at $T/idf-5.5.3 is 5.5.3, not 5.5.4."
+        need "no build" not test -s "$W/idf.log"
+        need "no record" not test -e "$RECORD/$board.json"
+        untouched "$mg"
+        verdict "$board: $args with ESP-IDF 5.5.3 at IDF_DIR is refused"
     done
 
     # 13v. A checkout reached through a symlink (macOS's /tmp is one) builds at its real paths: IDF maps only the build

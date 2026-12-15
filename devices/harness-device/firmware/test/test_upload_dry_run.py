@@ -18,7 +18,7 @@ import tempfile
 import time
 import unittest
 
-from test_upload_manifest import BIN_OBJ, IMAGE, META, VER, UploadTree, destination
+from test_upload_manifest import BIN_OBJ, FAKE_IDF, IMAGE, META, VER, UploadTree, destination
 
 
 class DryRunGate(UploadTree):
@@ -131,6 +131,23 @@ class DryRunGate(UploadTree):
         with open(self.fw / '.gitignore', 'a') as f:
             f.write('# uncommitted\n')
         self.assertNotEqual(self.run_upload('--dry-run', VER), 0, self.out)
+        self.git('restore', '.')
+        self.assert_publish_refused(f'refused: no build dry run of circle is recorded ({self.record})', self.FIRST,
+                                    args=('--no-build', VER))
+
+    # A tree changed during the dry run's build is refused after it: the image may hold the change, and a restore then
+    # writes no reflog entry, so the record would pass a --no-build publish. The version.txt the run bumps is its own.
+    def test_a_tree_changed_during_the_dry_run_build_is_refused_and_nothing_is_recorded(self):
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}, 'commander': {'version': '1.2.2'}})
+        # The fixture's fake idf.py, after someone edits a tracked file while it builds.
+        edit = ('import os\nwith open(os.environ["FAKE_BUILD_EDIT"], "a") as f:\n'
+                '    f.write("# during the build\\n")\n')
+        (self.tmp / 'bin/idf.py').write_text('#!' + sys.executable + ' -I\n' + edit + FAKE_IDF)
+        self.assert_publish_refused('refused: the tree changed during the build: it has 1 uncommitted change(s) '
+                                    '(devices/harness-device/firmware/.gitignore)', args=('--dry-run', VER),
+                                    FAKE_BUILD_EDIT=str(self.fw / '.gitignore'))
+        self.assertIn(f'fake idf.py: built {VER}', self.out)
+        self.assertFalse(self.record.exists())
         self.git('restore', '.')
         self.assert_publish_refused(f'refused: no build dry run of circle is recorded ({self.record})', self.FIRST,
                                     args=('--no-build', VER))

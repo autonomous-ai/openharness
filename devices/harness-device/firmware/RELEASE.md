@@ -56,8 +56,8 @@ make upload-circle ARGS="--no-commit" # deprecated no-op: a release never commit
 `make upload-circle` just runs `devices/harness-device/firmware/scripts/upload-firmware.sh` (a full pipeline: write the
 next version to `version.txt` → `idf.py -C devices/harness-device/firmware build` → upload `.bin` + merge
 `metadata.json` to GCS). The upload sends only what its build dry run built (#5524): builds are reproducible
-(`CONFIG_APP_REPRODUCIBLE_BUILD`), the dry run, from a clean tree, records the version, sha256 and the commit from
-before its build in `~/.local/state/harness/firmware-dryrun/circle.json`, and the upload, from a clean tree, rebuilds
+(`CONFIG_APP_REPRODUCIBLE_BUILD`), the dry run, from a tree clean before and after its build (`version.txt` aside),
+records the version, sha256 and the commit from before its build in `~/.local/state/harness/firmware-dryrun/circle.json`, and the upload, from a clean tree, rebuilds
 and refuses unless that record is of the same version and commit, made since HEAD last moved, with the same sha256 (a
 build that changed names both sha256s: dry-run again). No flag skips it; `--dry-run --no-build` records nothing. The published version
 lives in `metadata.json`; the script never commits or pushes `version.txt`, and puts it back after every run. When

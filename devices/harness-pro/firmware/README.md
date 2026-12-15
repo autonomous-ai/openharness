@@ -2,13 +2,15 @@
 
 ## Release runbook (OTA)
 
-Maintainer only; needs ESP-IDF 5.5.4 at `~/esp/esp-idf-5.5.4` and an authenticated `gcloud`.
+Maintainer only; needs ESP-IDF 5.5.4 at `~/esp/esp-idf-5.5.4` (`IDF_DIR`; a build refuses any other version, read
+from its `tools/cmake/version.cmake`) and an authenticated `gcloud`.
 
 1. Preview: `make upload-pro ARGS="--dry-run"`, from a clean tree. It reads the `harness-pro` key of the shared
    manifest (`harness/esp32/ota/metadata.json`), picks one patch above the higher of it and the highest image in
    `harness/esp32-pro/bin/` (0.1.0 if there is neither), builds
-   into `build-release/` with a throwaway sdkconfig, checks the image, prints the gcloud commands, and records the
-   build (board, version, commit, sha256) in `~/.local/state/harness/firmware-dryrun/pro.json` (#5524).
+   into `build-release/` with a throwaway sdkconfig, checks the image, prints the gcloud commands, and, when the tree is
+   still clean after the build, records the build (board, version, commit, sha256) in
+   `~/.local/state/harness/firmware-dryrun/pro.json` (#5524).
 2. Publish: `make upload-pro`, from a clean tree. It rebuilds (builds are reproducible, `CONFIG_APP_REPRODUCIBLE_BUILD`)
    and refuses unless the dry run's record is of this version and commit, made since HEAD last moved, with the same
    sha256: a build that changed says so, with both sha256s; dry-run again. No flag skips it.
