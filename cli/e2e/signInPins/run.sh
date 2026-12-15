@@ -28,11 +28,14 @@ checkout=$(cd "$2" && pwd)
 out=$(cd "$3" && pwd)
 
 name="sign-in-pins-$$"
+context=""
+copied=""
+
+# Set before anything is made. A folder the container's archive left with no permissions is opened first, so it goes.
+trap '"$engine" rm -f "$name" >/dev/null 2>&1 || true; "$engine" rmi -f "$name" >/dev/null 2>&1 || true; [ -z "$copied" ] || chmod -R u+rwx "$copied" 2>/dev/null; rm -rf ${context:+"$context"} ${copied:+"$copied"}' EXIT
+trap 'exit 1' INT TERM HUP
 context=$(mktemp -d)
 copied=$(mktemp -d)
-
-trap '"$engine" rm -f "$name" >/dev/null 2>&1 || true; "$engine" rmi -f "$name" >/dev/null 2>&1 || true; rm -rf "${context:?}" "${copied:?}"' EXIT
-trap 'exit 1' INT TERM HUP
 
 # No last run's result stands for this one, whatever fails below.
 rm -rf "$out/result.json"
@@ -55,12 +58,16 @@ echo "::stop-commands::$stop"
 # Its stderr into its stdout: one ordered stream, so no line of it can come after the token that resumes commands.
 "$engine" run --name "$name" --network none --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 \
   --memory 2g -v "$checkout:/repo:ro" "$name" 2>&1 || status=$?
-echo "::$stop::"
+# On a line of its own, whatever the container's last line ended with.
+printf '\n::%s::\n' "$stop"
 # Only result.json comes out, and only as a small regular file: the container controls what /out holds (a link comes
-# out as a link, to be read through here). It comes as an archive cut at 128 KiB, so no size of it fills this disk.
-if "$engine" cp "$name:/out/result.json" - 2>/dev/null | head -c 131072 | tar -x -C "$copied" 2>/dev/null \
+# out as a link, to be read through here). It comes as an archive cut at 128 KiB, so no size of it fills this disk. The
+# copy's and the archive's own words are not printed: the container names what is in it, after the resume token.
+if "$engine" cp "$name:/out/result.json" - 2>/dev/null | head -c 131072 | tar -xf - -C "$copied" 2>/dev/null \
   && [ -f "$copied/result.json" ] && [ ! -L "$copied/result.json" ] \
   && [ "$(wc -c < "$copied/result.json")" -le 65536 ]; then
   mv "$copied/result.json" "$out/result.json"
+else
+  echo "run.sh: no result.json came out (none, not a small regular file, or not copied)" >&2
 fi
 exit "$status"

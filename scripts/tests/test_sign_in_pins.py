@@ -130,6 +130,16 @@ class ResultTests(unittest.TestCase):
             self.assertEqual(code, 1, page)
             self.assertIn("| printed | client changed | (not shown) |", summary, page)
 
+    def test_a_result_that_is_no_regular_file_is_refused_without_waiting(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        fifo = Path(folder.name) / "result.json"
+        os.mkfifo(fifo)
+        run = subprocess.run([sys.executable, "-I", str(SCRIPT), str(fifo), "--claude", "1.2.3", "--codex", "1.2.3"],
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("No result", run.stdout)
+
     def test_a_version_not_x_y_z_is_red(self):
         for version in ("2.1", "2.1.347 extra", "$(id)", "", "2.1.347\n"):
             code, _, _ = self.verdict(checks(), claude=version)
@@ -277,13 +287,13 @@ class RunShTests(unittest.TestCase):
             #!/bin/sh
             case "$1" in
               run) echo "::error::from the package"; echo "::warning::late, on stderr" >&2; exit {status} ;;
-              cp) made=$(mktemp -d); dest=$made/result.json; {copy}; tar -cf - -C "$made" result.json ;;
+              cp) made={folder.name}/made; mkdir -p "$made"; dest=$made/result.json; {copy}; tar -cf - -C "$made" result.json ;;
             esac
             exit 0
             """))
         docker.chmod(0o755)
         run = subprocess.run(["sh", str(RUN_SH), "docker", str(ROOT), str(out), "1.2.3", "4.5.6"], capture_output=True,
-                             text=True, env={"PATH": f"{bin_dir}:/usr/bin:/bin"})
+                             text=True, env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, timeout=60)
         return run, out / "result.json"
 
     def test_a_small_regular_result_comes_out_and_the_runs_output_names_no_command(self):
@@ -322,6 +332,36 @@ class RunShTests(unittest.TestCase):
             run, result = self.run_sh(copy)
             self.assertEqual(run.returncode, 0, copy)
             self.assertFalse(result.exists() or result.is_symlink(), copy)
+
+    def test_a_huge_copy_is_cut_and_comes_to_nothing(self):
+        # An archive of a 20 MB result.json: the cut closes the pipe after 128 KiB, and the copy notes that it was cut.
+        # Uncut, tar reads it all (bounded here at 20 MB), the copy is never cut, and this fails.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        bin_dir, out, cut = Path(folder.name) / "bin", Path(folder.name) / "out", Path(folder.name) / "cut"
+        bin_dir.mkdir()
+        writer = Path(folder.name) / "copy.py"
+        writer.write_text(textwrap.dedent(f"""\
+            import sys, tarfile
+            info = tarfile.TarInfo("result.json")
+            info.size = 20 << 20
+            try:
+                sys.stdout.buffer.write(info.tobuf())
+                for _ in range(info.size >> 16):
+                    sys.stdout.buffer.write(bytes(1 << 16))
+                sys.stdout.buffer.flush()
+            except BrokenPipeError:
+                open({str(cut)!r}, "w").close()
+            """))
+        docker = bin_dir / "docker"
+        docker.write_text(f"#!/bin/sh\ncase \"$1\" in cp) exec {sys.executable} -I {writer} 2>/dev/null ;; esac\nexit 0\n")
+        docker.chmod(0o755)
+        run = subprocess.run(["sh", str(RUN_SH), "docker", str(ROOT), str(out), "1.2.3", "4.5.6"], capture_output=True,
+                             text=True, env={"PATH": f"{bin_dir}:/usr/bin:/bin"}, timeout=60)
+        self.assertEqual(run.returncode, 0)
+        self.assertTrue(cut.exists())
+        self.assertFalse((out / "result.json").exists())
+        self.assertIn("no result.json came out", run.stderr)
 
     def test_the_containers_status_is_the_scripts(self):
         run, _ = self.run_sh("""printf '[]' > "$dest" """, status=3)
