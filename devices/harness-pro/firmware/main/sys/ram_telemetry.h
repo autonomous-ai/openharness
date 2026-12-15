@@ -1,9 +1,12 @@
 #pragma once
 
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+
+#include "die_temp.h"
 
 // Install the global PSRAM-first cJSON allocator and initialize RAM counters.
 // Call once at the very start of app_main(), before any cJSON use.
@@ -35,6 +38,8 @@ typedef struct {
 typedef struct {
     uint32_t lock_wait_max_us, lock_hold_max_us, scene_max_us, send_max_us;
     uint32_t awake_s, asleep_s, wakes_touch, wakes_button, wakes_alert, wakes_update, wakes_timed;
+    bool die_ok;          // the die temperature read (#5473): die= on the line, else none
+    int32_t die_tenths;   // tenths of a degree; ram_telemetry_periodic fills both
 } field_measures_t;
 
 static inline uint32_t field_cap(uint32_t v, uint32_t cap) { return v < cap ? v : cap; }
@@ -65,7 +70,11 @@ static inline int ram_line(char *out, size_t cap, const char *tag, const ram_val
                               (unsigned)field_cap(m->wakes_alert, FIELD_COUNT_CAP),
                               (unsigned)field_cap(m->wakes_update, FIELD_COUNT_CAP),
                               (unsigned)field_cap(m->wakes_timed, FIELD_COUNT_CAP));
-    return more < 0 ? more : n + more;
+    if (more < 0 || !m->die_ok || (size_t)(n + more) >= cap) return more < 0 ? more : n + more;
+    char die[8];
+    die_text(die, sizeof die, m->die_tenths);
+    const int temp = snprintf(out + n + more, cap - (size_t)(n + more), " die=%s", die);
+    return temp < 0 ? temp : n + more + temp;
 }
 
 // A minute's longest time (#5478): noted by any task with a compare-and-swap, no lock and no log, so it costs a timer
@@ -89,6 +98,9 @@ static inline uint32_t meter_take(meter_t *m) { return atomic_exchange_explicit(
 // Periodic checkpoint, with the field measures after it (#5478). Every tenth call also records the known long-lived
 // task stack high-water marks.
 void ram_telemetry_periodic(const char *tag, const field_measures_t *measures);
+// The chip's die temperature now, in tenths of a degree (#5473); false while the sensor gives none. The sensor is set up
+// at the first call and tried again at the next if that fails. Both boards' minute lines call it.
+bool ram_telemetry_die_tenths(int32_t *tenths);
 
 // A PSRAM-only application allocation. It never silently consumes internal RAM
 // and records a failure in the telemetry counters.

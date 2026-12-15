@@ -24,6 +24,8 @@ typedef struct {
     uint32_t talk, sent, cancel, silent, vfail;
     bool ppa;           // max_display_ppa(): the PPA turns the strips; false once the CPU does
     uint32_t ppa_cpu;   // max_display_ppa_cpu(): strips from boot the CPU turned; the PPA could not turn them safely
+    bool die_ok;          // the die temperature read (#5473, ram_telemetry_die_tenths): die= on the line, else none
+    int32_t die_tenths;   // tenths of a degree, clamped on the line to ±99.9 (sys/die_temp.h)
 } max_vitals_t;
 // The caller's line buffer: every number at UINT32_MAX fits.
 #define MAX_BEAT_LINE 448

@@ -4,6 +4,8 @@
 #include <inttypes.h>
 #include <stdio.h>
 
+#include "sys/die_temp.h"
+
 void max_beat_frame(max_beat_t *b, uint32_t raster_us, uint32_t frame_us)
 {
     b->frames++;
@@ -40,5 +42,9 @@ bool max_beat_line(max_beat_t *b, const max_vitals_t *v, char *out, size_t cap)
                            v->discarded, v->isr_rx, v->ring_drop, v->talk, v->sent, v->cancel, v->silent, v->vfail,
                            v->ppa ? 1 : 0, v->ppa_cpu);
     b->raster_max_us = b->frame_max_us = 0;
-    return n >= 0 && (size_t)n < cap;
+    if (n < 0 || (size_t)n >= cap || !v->die_ok) return n >= 0 && (size_t)n < cap;
+    char die[8];
+    die_text(die, sizeof die, v->die_tenths);
+    const int more = snprintf(out + n, cap - (size_t)n, " die=%s", die);
+    return more >= 0 && (size_t)(n + more) < cap;
 }
