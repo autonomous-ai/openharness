@@ -141,7 +141,7 @@ describe(ID, () => {
     expect(staleOn(staging(s)), 'stale on the case').toEqual([])
     const dated = staging(s)
     writeFileSync(join(dated.repo, 'config', 'terms.json'), '{ "half_terms": [{ "from": "2027-02-15", "to": "2027-02-19" }] }\n')
-    writeFileSync(join(dated.repo, 'src', 'slots.js'), `const { half_terms: halfTerms } = require('../config/terms.json')
+    writeFileSync(join(dated.repo, 'src', 'slots.js'), `const { half_terms: halfTerms } = require(__dirname + '/../config/terms.json')
 module.exports = { bookable: (slots) => slots.filter((slot) => !halfTerms.some(({ from, to }) => slot.date >= from && slot.date <= to)) }
 `)
     expect(staleOn(dated), 'a dated copy').toEqual(SHIFTED_CLOCKS.map((now) => `no half term ahead at ${now}`))
