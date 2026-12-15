@@ -245,7 +245,8 @@ max: backlight <level>
 ## Log lines
 
 ```
-max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n> ppa=<0|1> ppa_cpu=<n> link_dropped_logs=<n> touch_send_max_us=<us> render_send_max_us=<us> voice_send_max_us=<us> tx_send_max_us=<us>
+max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n> ppa=<0|1> ppa_cpu=<n> link_dropped_logs=<n>
+max: sends touch_send_max_us=<us> render_send_max_us=<us> voice_send_max_us=<us> tx_send_max_us=<us>
 display: PPA turn <w>x<h> at <x>,<y> landed after <ms> ms: the CPU turns from now on
 display: PPA turn <w>x<h> at <x>,<y> not landed in <ms> ms: the CPU turns from now on
 max: open sent
@@ -281,7 +282,8 @@ fw: no first frame: rolling back
 - `alive` comes every 10 s. `session` is 1 while a daemon is connected; `seq_gaps`, `corrupt`, `discarded`, `isr_rx`
   and `ring_drop` are the cable's counts, `link_dropped_logs` the log lines a busy port dropped, from boot. The frame
   maxima restart with each line.
-- `*_send_max_us` is the longest send call since the last line on the touch, render and voice tasks and the cable's
+- `sends` follows each `alive`, on its own line so neither passes the cable's 511-byte cut of a log line.
+  `*_send_max_us` is the longest send call since the last line on the touch, render and voice tasks and the cable's
   own sender (`tx`, one frame's write). Touch and render only queue, so theirs stay near 0; up to 200 ms is a full
   queue (the action then says "Not sent").
 - The five talk numbers count from boot, a card's Replies with the talks: `talk` talks started, `sent`, `cancel` (✕,

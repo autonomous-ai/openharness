@@ -84,7 +84,9 @@ static const char *TAG = "cable";
 // clang-18 with sanitizers; the failure the margin is against is real — the OTA path on this board's own earlier
 // firmware overflowed an 8 KiB stack and shipped devices that could not update themselves.
 
-// Every JSON send goes through a queue that the cable_tx task writes (#5472, #5475): a write waits for the port (a
+// Every JSON send goes through a queue that the cable_tx task writes (#5472, #5475); the voice sender alone writes its
+// own clip, and every task, touch and render too, still writes its log lines itself (log_vprintf: at most 5 ms for the
+// port and 5 ms for the host, then the line is dropped). A write waits for the port (a
 // recording holds it up to 100 ms a chunk, a host not reading fills it), and a reader parked there leaves the 32 KB
 // ring filling and its partial frame aging, a touch task parked there freezes the finger, a render task the glass.
 // Bounded in entries and bytes, from BSS. Updates and lossy messages may fill TX_UPDATE_SLOTS of it; the rest is kept
@@ -99,14 +101,13 @@ static const char *TAG = "cable";
 // voice task), so without a bound the voice task could wait out a whole queue.
 #define VOICE_LOCK_WAIT_MS 200
 // A drop is named in the log at most once a minute: a host that stopped reading would otherwise write a wall of them.
-#define TX_DROP_LOG_US INT64_C(60000000)
+#define TX_DROP_LOG_MS 60000u
 // The reader's longest time away from reading is reported per minute.
 #define AWAY_WINDOW_US INT64_C(60000000)
 
-// One log line's worth of formatted text. Anything longer is truncated rather than split: a log line is
-// diagnostic, and half of one that arrives is worth more than a mechanism that could deadlock producing
-// the other half.
-#define LOG_LINE_MAX 512
+// One log line's worth of formatted text: CABLE_LOG_LINE_MAX (cable_link.h). Anything longer is truncated rather than
+// split: a log line is diagnostic, and half of one that arrives is worth more than a mechanism that could deadlock
+// producing the other half.
 
 static cable_decoder_t s_decoder;
 static cable_frame_cb  s_cb;
@@ -131,7 +132,7 @@ typedef struct {
     uint16_t len;
 } tx_entry_t;
 static SemaphoreHandle_t s_tx_queue_lock;
-static SemaphoreHandle_t s_tx_room;   // given by the sender each time it takes an entry
+static SemaphoreHandle_t s_tx_room;   // counting: given by the sender each time it takes an entry
 static tx_entry_t s_tx_q[TX_QUEUE_SLOTS];
 static uint8_t    s_tx_bytes[TX_QUEUE_BYTES];
 static size_t     s_tx_count, s_tx_used;
@@ -172,7 +173,7 @@ static int log_vprintf(const char *fmt, va_list args)
     if (xPortInIsrContext()) return 0;
     if (!atomic_load(&s_log_framing)) return atomic_load(&s_prev_vprintf)(fmt, args);
 
-    static char line[LOG_LINE_MAX];   // guarded by s_tx_lock, like s_tx_frame
+    static char line[CABLE_LOG_LINE_MAX];   // guarded by s_tx_lock, like s_tx_frame
     if (!s_running || xSemaphoreGetMutexHolder(s_tx_lock) == xTaskGetCurrentTaskHandle() ||
         xSemaphoreTake(s_tx_lock, pdMS_TO_TICKS(LOG_WRITE_WAIT_MS)) != pdTRUE) {
         // Recursion or congestion costs one diagnostic, never a raw console
@@ -383,10 +384,13 @@ static bool tx_enqueue(uint8_t type, const uint8_t *payload, size_t len, send_ki
         xSemaphoreTake(s_tx_room, pdMS_TO_TICKS((left_us + 999) / 1000));
     }
     atomic_fetch_add_explicit(&s_tx_dropped, 1, memory_order_relaxed);
-    static int64_t logged_us = -TX_DROP_LOG_US;
-    const int64_t now = esp_timer_get_time();
-    if (now - logged_us >= TX_DROP_LOG_US) {
-        logged_us = now;
+    // Any task drops here: the one that wins the exchange names it. Milliseconds in 32 bits, compared wrap-safe; 0 is
+    // "never named".
+    static atomic_uint logged_ms;
+    const unsigned now_ms = (unsigned)(esp_timer_get_time() / 1000) | 1u;
+    unsigned seen = atomic_load_explicit(&logged_ms, memory_order_relaxed);
+    if ((!seen || now_ms - seen >= TX_DROP_LOG_MS) &&
+        atomic_compare_exchange_strong_explicit(&logged_ms, &seen, now_ms, memory_order_relaxed, memory_order_relaxed)) {
         ESP_LOGW(TAG, "send dropped: the send queue stayed full %d ms (tx_dropped=%u)", TX_ACTION_ROOM_WAIT_MS,
                  atomic_load_explicit(&s_tx_dropped, memory_order_relaxed));
     }
@@ -448,7 +452,9 @@ bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx)
 
     s_tx_lock = xSemaphoreCreateMutex();
     s_tx_queue_lock = xSemaphoreCreateMutex();
-    s_tx_room = xSemaphoreCreateBinary();
+    // Counting, one give per freed slot: two tasks waiting for room both wake when two slots free before either runs,
+    // where a binary semaphore would keep one give and leave the other asleep for its whole wait.
+    s_tx_room = xSemaphoreCreateCounting(TX_QUEUE_SLOTS, 0);
     if (!s_tx_lock || !s_tx_queue_lock || !s_tx_room) {
         ESP_LOGE(TAG, "no memory for the tx locks — link disabled");
         start_undo();

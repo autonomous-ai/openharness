@@ -333,8 +333,13 @@ void pro_app_toast(const char *text)
 }
 
 // A person's action the link stayed too busy to take (cable_link_send's 200 ms, #5475): the Pro's "Not sent", in the
-// notice's pill as a toast is, never lost quietly. No lock held.
-static void not_sent(void) { pro_app_toast("Not sent"); }
+// notice's pill at once, over the card too, never lost quietly. No lock held.
+static void not_sent(void)
+{
+    const uint32_t revision = lock_feed();
+    max_feed_notice(&s_feed, "Not sent", now_ms());
+    unlock_redraw(revision);
+}
 
 // ---- the Pro's other hooks -------------------------------------------------------------------------------------
 
@@ -425,6 +430,8 @@ static void heartbeat(max_beat_t *beat)
     unlock();
     char line[MAX_BEAT_LINE];   // the longest line, every number at UINT32_MAX, fits (max_beat.h)
     max_beat_line(beat, &vitals, line, sizeof line);
+    ESP_LOGI(TAG, "%s", line);
+    max_beat_sends(&vitals, line, sizeof line);
     ESP_LOGI(TAG, "%s", line);
 }
 
@@ -683,6 +690,7 @@ static void clarify(const char *agent, const char *row)
     max_feed_clarify_unsent(&s_feed, row, request);
     unlock();
     xTaskNotifyGive(s_render);
+    not_sent();   // the buttons are back; the pill says why (#5475)
 }
 
 // The card's letter, ✕ and Clarify. Their effect goes after the unlock: the letter opens the row's agent on the

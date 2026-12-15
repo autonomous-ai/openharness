@@ -114,7 +114,9 @@ static void sender(void *unused)
         s_discarded[0] = 0;
         const bool started = atomic_load(&s_active);
         portEXIT_CRITICAL(&s_mux);
-        if (cancel[0]) (void)pro_cable_voice_cancel(cancel);
+        // Not taken (the port held past its wait, #5475): once more, or the daemon delivers a clip the person discarded.
+        if (cancel[0] && !pro_cable_voice_cancel(cancel) && !pro_cable_voice_cancel(cancel))
+            ESP_LOGE(TAG, "discard not sent: the cable did not take it twice");
         if (!started) continue;
         char agent[ID_MAX], upload[24], reply[sizeof s_reply], lang[CFG_VLANG_MAX];
         portENTER_CRITICAL(&s_mux);
@@ -151,15 +153,21 @@ static void sender(void *unused)
         atomic_store(&s_stop, true);
         while (!atomic_load_explicit(&s_capture_done, memory_order_acquire)) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
         portENTER_CRITICAL(&s_mux);
-        const bool aborted = atomic_load(&s_abort);
+        bool aborted = atomic_load(&s_abort);
         s_phase = aborted ? UPLOAD_CLOSED : UPLOAD_ENDED;
         portEXIT_CRITICAL(&s_mux);
-        // A dead cable (pro_rec_abort(quiet)) is sent nothing.
-        if (aborted) {
-            if (!atomic_load(&s_quiet)) (void)pro_cable_voice_abort(upload, "capture or cable interrupted");
-        } else {
-            (void)pro_cable_voice_end(upload);
+        // A voice.end the cable did not take (the port held past its wait, #5475) is tried once more; taken by neither,
+        // the clip ends as a refused frame ends it, with voice.abort, which a cancel meanwhile needs no second of.
+        if (!aborted && !pro_cable_voice_end(upload) && !pro_cable_voice_end(upload)) {
+            portENTER_CRITICAL(&s_mux);
+            s_phase = UPLOAD_CLOSED;
+            s_discarded[0] = 0;
+            portEXIT_CRITICAL(&s_mux);
+            atomic_store(&s_abort, true);
+            aborted = true;
         }
+        // A dead cable (pro_rec_abort(quiet)) is sent nothing.
+        if (aborted && !atomic_load(&s_quiet)) (void)pro_cable_voice_abort(upload, "capture or cable interrupted");
         ESP_LOGI(TAG,
                  "voice_ms=%lu produced=%lu delivered=%lu ring_peak=%lu read_max_us=%lu send_max_us=%lu "
                  "rx_overruns=%lu aborted=%d heard=%d stack_rx=%u stack_tx=%u",

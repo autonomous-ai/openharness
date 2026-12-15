@@ -214,10 +214,10 @@ void max_feed_link(max_feed_t *f, bool up)
         pod_card_link_down(m, &f->card, m->clock_ms, &r);
         card_apply(f, &r);
         f->toast[0] = 0;   // the resync's rows come back quiet: nothing announces them again
-        // The daemon's toast, waiting or in the pill, was that session's words, as the Pro's drop ends its pill; an
-        // update's notice stays for the relink.
+        // The daemon's toast, waiting or in the pill, was that session's words, as the Pro's drop ends its pill, and so
+        // was an action's "Not sent"; an update's notice stays for the relink.
         f->toast_wait[0] = 0;
-        if (f->notice.kind == MAX_NOTICE_TOAST) f->notice.text[0] = 0;
+        if (f->notice.kind != MAX_NOTICE_UPDATE) f->notice.text[0] = 0;
         // A drop forgets every agent and need (spec "Failures"); the daemon says them again on the next link. The hint
         // is the cable's, not the daemon's. The revision goes on rather than back to 0, so max_app.c, which wakes the
         // render task only when the revision moves, always sees a drop move it.
@@ -496,7 +496,9 @@ static bool toast_held(const max_feed_t *f) { return f->card.up || f->talk.phase
 // stale one is gone, not shown.
 static bool toast_due(max_feed_t *f, uint32_t now_ms)
 {
-    if (!f->toast_wait[0] || toast_held(f)) return false;
+    // An action's "Not sent" keeps its 3 s: the toast waits it out (PRO_TOAST_WAIT_MS is longer).
+    const bool said = f->notice.text[0] && f->notice.kind == MAX_NOTICE_SAID;
+    if (!f->toast_wait[0] || toast_held(f) || said) return false;
     const bool fresh = since(now_ms, f->toast_wait_ms) <= PRO_TOAST_WAIT_MS;
     if (fresh) notice_show(f, MAX_NOTICE_TOAST, f->toast_wait, false, now_ms);
     f->toast_wait[0] = 0;
@@ -508,6 +510,11 @@ void max_feed_toast(max_feed_t *f, const char *text, uint32_t now_ms)
     pod_copy_str(f->toast_wait, sizeof f->toast_wait, text);
     f->toast_wait_ms = now_ms;
     (void)toast_due(f, now_ms);
+}
+
+void max_feed_notice(max_feed_t *f, const char *text, uint32_t now_ms)
+{
+    notice_show(f, MAX_NOTICE_SAID, text, false, now_ms);
 }
 
 // pod_glue.c pod_ui_clock_tick's Clarify end, then pro_app.c's take after every lock.

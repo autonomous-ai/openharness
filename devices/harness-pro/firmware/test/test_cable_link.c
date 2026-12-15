@@ -62,8 +62,12 @@ struct host_mutex { int unused; };
 static struct host_mutex tx_mutex, queue_mutex, a_binary;
 static TaskHandle_t tx_holder, queue_holder;
 SemaphoreHandle_t xSemaphoreCreateMutex(void) { return &tx_mutex; }
-SemaphoreHandle_t xSemaphoreCreateBinary(void) { return &a_binary; }
-// Room for an awaited reply: none comes unless a test drains the queue meanwhile; a wait passes its time on the clock.
+// The room semaphore as FreeRTOS keeps it: each give adds one up to its max (a binary one holds one), each take takes one.
+static unsigned room_count, room_max;
+SemaphoreHandle_t xSemaphoreCreateBinary(void) { room_max = 1; return &a_binary; }
+SemaphoreHandle_t xSemaphoreCreateCounting(unsigned max, unsigned initial) { room_max = max; room_count = initial; return &a_binary; }
+// Room for an awaited reply: none comes unless a test drains the queue meanwhile (`while_waiting`, run as the waiter
+// sleeps); with no give by then, the wait passes its time on the clock.
 static int room_waits;
 static void (*while_waiting)(void);
 static int checks;
@@ -76,8 +80,10 @@ BaseType_t xSemaphoreTake(SemaphoreHandle_t m, TickType_t w)
     if (m == &tx_mutex) { CHECK(!tx_holder && !queue_holder); tx_holder = current; return pdTRUE; }   // one order
     if (m == &queue_mutex) { CHECK(!queue_holder); queue_holder = current; return pdTRUE; }
     CHECK(!queue_holder);   // never wait for room holding the queue
+    if (room_count) { room_count--; return pdTRUE; }
     room_waits++;
-    if (while_waiting) { while_waiting(); while_waiting = NULL; return pdTRUE; }
+    if (while_waiting) { void (*during)(void) = while_waiting; while_waiting = NULL; during(); }
+    if (room_count) { room_count--; return pdTRUE; }
     now_us += (int64_t)w * 1000;
     return pdFALSE;
 }
@@ -85,6 +91,7 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t m)
 {
     if (m == &tx_mutex) { CHECK(tx_holder == current); tx_holder = NULL; }
     if (m == &queue_mutex) { CHECK(queue_holder == current); queue_holder = NULL; }
+    if (m == &a_binary && room_count < room_max) room_count++;   // a give past the max is lost, as FreeRTOS loses it
     return pdTRUE;
 }
 static int tx_wakes;
@@ -260,14 +267,15 @@ static void other_tasks_never_wait_on_a_send(void)
     CHECK(nowait_text("{\"t\":\"scroll\",\"dy\":-5}"));
     current = &render_handle;
     CHECK(nowait_text("{\"t\":\"player.library.get\"}"));
-    CHECK(send_text("{\"t\":\"needs.text\"}"));
-    CHECK(update_text("{\"t\":\"agents.list\"}"));
+    CHECK(update_text("{\"t\":\"needs.text\"}"));       // a card's whole text: a re-ask, the update kind
+    CHECK(send_text("{\"t\":\"needs.ignore\"}"));       // the tick's ✕ effect: an action
     CHECK(now_us == before && written == 0);           // not one of them waited
     // The host reads again: the sender writes them all, in order.
     write_stall_us = 0;
     drain();
     CHECK(written == 6 && !strcmp(written_text[0], "{\"t\":\"agent.open\"}") &&
-          !strcmp(written_text[2], "{\"t\":\"scroll\",\"dy\":-5}") && !strcmp(written_text[4], "{\"t\":\"needs.text\"}"));
+          !strcmp(written_text[2], "{\"t\":\"scroll\",\"dy\":-5}") && !strcmp(written_text[4], "{\"t\":\"needs.text\"}") &&
+          !strcmp(written_text[5], "{\"t\":\"needs.ignore\"}"));
     current = &other_handle;
 }
 
@@ -297,6 +305,36 @@ static void full_queue_from_other_tasks(void)
     CHECK(send_text("{\"t\":\"app.pick\"}"));
     drain();
     CHECK(written == TX_QUEUE_SLOTS + 1 && !strcmp(written_text[TX_QUEUE_SLOTS], "{\"t\":\"app.pick\"}"));
+    current = &other_handle;
+}
+
+// Two tasks wait for room in a full queue, and the sender frees two slots before either runs: each wakes, neither sleeps
+// out its wait while room is there (review of #5475: a binary semaphore keeps one of two gives).
+static void other_waiter_takes_its_room(void)
+{
+    TaskHandle_t was = current;
+    drain_one();
+    drain_one();
+    current = &touch_handle;   // the first waiter, woken by the first give
+    CHECK(room_count > 0);
+    room_count--;
+    CHECK(send_text("{\"t\":\"agent.open\"}"));
+    current = was;
+}
+static void second_waiter_wakes_for_room(void)
+{
+    current = &touch_handle;
+    written = 0;
+    drain();
+    room_count = 0;   // no give left from before: both wait
+    for (int i = 0; i < TX_QUEUE_SLOTS; i++) CHECK(send_text("{\"t\":\"settings.state\"}"));
+    current = &render_handle;
+    while_waiting = other_waiter_takes_its_room;
+    const int64_t before = now_us;
+    CHECK(send_text("{\"t\":\"needs.ignore\"}"));
+    CHECK(now_us == before);
+    drain();
+    CHECK(written == TX_QUEUE_SLOTS + 2);
     current = &other_handle;
 }
 
@@ -331,8 +369,8 @@ static void send_times_measured(void)
     CHECK(cable_link_send_voice(CABLE_TYPE_PCM, (const uint8_t *)"ab", 2));   // written: 50 ms
     drain();                                             // the sender's write: 50 ms
     current = &render_handle;
-    for (int i = 0; i < TX_QUEUE_SLOTS; i++) CHECK(send_text("{\"t\":\"needs.text\"}"));
-    CHECK(!send_text("{\"t\":\"needs.text\"}"));        // waited for room: 200 ms
+    for (int i = 0; i < TX_QUEUE_SLOTS; i++) CHECK(send_text("{\"t\":\"needs.ignore\"}"));
+    CHECK(!send_text("{\"t\":\"needs.ignore\"}"));      // an action, waited for room: 200 ms
     write_stall_us = 0;
     drain();
     cable_link_send_max_take(max_us);
@@ -491,13 +529,10 @@ static void away_measure(void)
 
 int main(void)
 {
-    s_cb = on_frame;
+    // The link as it starts, its room semaphore what cable_link_start makes; the queue's lock told from the port's.
+    CHECK(cable_link_start(on_frame, NULL, NULL) && s_running && s_tx_room == &a_binary);
     s_tx = &tx_handle;
-    s_tx_lock = &tx_mutex;
     s_tx_queue_lock = &queue_mutex;
-    s_tx_room = &a_binary;
-    s_running = true;
-    cable_decoder_init(&s_decoder);
 
     reader_timeout();
     reader_never_waits_on_a_send();
@@ -507,6 +542,7 @@ int main(void)
     away_measure();
     other_tasks_never_wait_on_a_send();
     full_queue_from_other_tasks();
+    second_waiter_wakes_for_room();
     voice_keeps_its_own_path();
     send_times_measured();
 

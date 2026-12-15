@@ -52,7 +52,9 @@ bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx);
 // No task but cable_tx writes JSON to the port (#5472, #5475): a write waits for the host (a recording holds the port up
 // to 100 ms a chunk, a host not reading fills it), and the reader, touch, render and button tasks must not wait there.
 // Each task's sends go out in its order. A message that is queued may still be lost to a host not reading, as one
-// written directly was; that is the device's resting state (unplugged, or no daemon), not an error.
+// written directly was; that is the device's resting state (unplugged, or no daemon), not an error. Log lines are not
+// JSON and are not queued: every task, touch and render included, still writes its own ESP_LOG line, waiting at most
+// 5 ms for the port and 5 ms for the host before the line is dropped (dropped_logs).
 //
 // This one is for a message that must not be lost quietly: a reply the daemon waits on, or a person's action (a tap's
 // agent.open, app.pick, needs.ignore, Clarify). It is never shed for room: with the queue full it waits at most
@@ -61,28 +63,35 @@ bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx);
 bool cable_link_send(uint8_t type, const uint8_t *payload, size_t payload_len);
 
 // The same for an update: a re-ask the device makes again (agents.list on agent.updated, needs.text) or a read receipt
-// (notif.read). It never waits: with no room
-// it is dropped and counted (tx_shed), and it is shed for a message above, oldest first. One already queued with the
-// same payload stands for it.
+// (notif.read). It never waits: with no room it is dropped and counted (tx_shed), and it is shed for a message above,
+// oldest first. One already queued with the same payload stands for it. True means queued, not sent: a queued one may
+// still be shed later (tx_shed) when a reply or an action needs its room. False: dropped now.
 bool cable_link_send_update(uint8_t type, const uint8_t *payload, size_t payload_len);
 
 // The same for a message that may be lost (a scroll echo, a library request the sweep asks for again): it never waits,
 // is dropped and counted (tx_shed) with no room and shed like an update, but a queued one never stands for another (two
-// equal scroll moves are two moves). False: it did not go.
+// equal scroll moves are two moves). True means queued and may still be shed later, as an update; false: dropped now.
+// A library request shed after it was queued counts as asked, so the sweep asks again after its 3 s stall rather than
+// its 1 s: that takes a queue full of replies and actions, the rare case the stall bound is there for.
 bool cable_link_send_nowait(uint8_t type, const uint8_t *payload, size_t payload_len);
 
 // The voice sender's own path (pro_recorder.c's voice_send task, alone): its voice.begin, PCM frames and voice.end or
 // abort, written by that task in its order, not queued. It waits at most 200 ms for another writer and 100 ms for the
-// host, then returns false, and the recorder aborts the clip as it shows: no frame of a clip is ever lost quietly.
+// host, then returns false: the recorder aborts the clip on a refused frame and tries a refused voice.end or discard
+// once more; no frame of a clip is ever lost quietly.
 bool cable_link_send_voice(uint8_t type, const uint8_t *payload, size_t payload_len);
 
-// The tasks whose send calls are timed (#5475): the longest call per task, per heartbeat, is on the alive line. A task
+// The tasks whose send calls are timed (#5475): the longest call per task, per heartbeat, is on the `sends` line. A task
 // names itself once with cable_link_sender; the voice path and cable_tx are known without it.
 typedef enum { CABLE_SENDER_TOUCH, CABLE_SENDER_RENDER, CABLE_SENDER_BUTTON, CABLE_SENDER_VOICE, CABLE_SENDER_TX,
                CABLE_SENDERS } cable_sender_t;
 void cable_link_sender(cable_sender_t who);
 // The longest send call per task since the last take, in µs, into max_us; each restarts at 0. The heartbeat's alone.
 void cable_link_send_max_take(uint32_t max_us[CABLE_SENDERS]);
+
+// One log line's room, its NUL included: a framed log line is cut at CABLE_LOG_LINE_MAX - 1 bytes, the log's own
+// "I (<ms>) <tag>: " prefix counted. A line the host must read whole (a heartbeat) stays under it at its widest.
+#define CABLE_LOG_LINE_MAX 512
 
 // Route ESP_LOG through the link as CABLE_TYPE_LOG frames (true), or back to the plain console (false).
 //

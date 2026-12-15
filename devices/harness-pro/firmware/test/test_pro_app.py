@@ -3505,6 +3505,13 @@ static void actions_not_sent_say_so(void) {
     tap(POD_A_NEED_IGNORE, 0);
     CHECK(IG.n == ignores + 1 && not_sent());
     UNSENT = false;
+    // A Clarify that did not go: its buttons come back, and it says so.
+    card_c1();
+    now += HT_NEEDS_DEAD_MS;
+    CL.fail = true;
+    tap(POD_A_NEED_CLARIFY, 0);
+    CHECK(CL.n == 1 && !U.nav.card.clarify_request[0] && not_sent());
+    CL.fail = false;
     needs_setup();
     UNSENT = true;
     pro_app_needs((ht_need_t[]){need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false)}, 1, 1);
@@ -3627,6 +3634,29 @@ def test_no_turn():
 
 
 test_no_turn()
+
+
+def widest(fmt, flags=" TOUCH-DEAD asleep"):
+    """The format at its widest: every number at its longest, the two flags on."""
+    return len(fmt.replace("%lu", "4294967295").replace("%u", "4294967295").replace("%d", "-2147483648")
+               .replace("%s%s", flags))
+
+
+def test_heartbeat_lines_fit():
+    """#5475: the send times go on their own `sends` line beside `alive`, which keeps its width from before them (584 at its
+    widest), and the `sends` line fits the cable's cut of a log line (cable_link.h) with the log's prefix."""
+    app = (APP / "pro_app.c").read_text()
+    cut = int(re.search(r"#define CABLE_LOG_LINE_MAX (\d+)", (MAIN / "cable" / "cable_link.h").read_text()).group(1))
+    prefix = len("I (4294967295) pro: ")
+    alive = re.search(r'ESP_LOGI\(TAG, "(alive [^"]*)"', app).group(1)
+    sends = re.search(r'ESP_LOGI\(TAG, "(sends [^"]*)"', app)
+    assert "send_max_us" not in alive and widest(alive) <= 584, f"the alive line grew: {widest(alive)} at its widest"
+    assert sends and prefix + widest(sends.group(1)) < cut, "the sends line is missing or passes the cable's cut"
+    for task in ("touch", "render", "button", "voice", "tx"):
+        assert f" {task}_send_max_us=%lu" in sends.group(1), f"the sends line has no {task} time"
+
+
+test_heartbeat_lines_fit()
 
 cc = os.environ.get("CC", "cc")
 sanitize = "-fsanitize=" + os.environ.get("SANITIZERS", "undefined,bounds")
