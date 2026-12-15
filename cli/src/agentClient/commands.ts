@@ -804,8 +804,8 @@ const screenRead = (frame: Frame): boolean => !['held', 'starting', 'failed', 's
 
 /**
  * What the screens of [rows]' live harnesses show, filled in place: `show`'s state, so a dialog or an open question
- * reads needs-input and not the frame's idle (#5479). Only the first INSPECT_MAX, each within 3 s: a read that fails
- * or does not come keeps the frame's state.
+ * reads needs-input and not the frame's idle (#5479). Only the first INSPECT_MAX in [rows]' order, the order they are
+ * shown in, each within 3 s: a read that fails or does not come keeps the frame's state.
  */
 async function inspectRows(daemon: Daemon, rows: Row[], frames: readonly Frame[]): Promise<void> {
   const byId = new Map(frames.map((f) => [f.id, f]))
@@ -855,7 +855,9 @@ export function psCommand(argv: readonly string[], deps: ClientDeps = {}): Promi
         : { daemon: o.daemon, machineId: o.where.machineId, machine: o.machine }
       const frames = line ? await list(line, all, true) : o.frames
       const rows = rowsOf(frames, { machineId: on.machineId, machine: on.machine, caller: o.caller, ledger: o.ledger, now: s.now(), all })
-      await Promise.all([describeRows(on.daemon, rows), inspectRows(on.daemon, rows, frames)])
+      const agent = !!o.caller || o.orphan
+      // An agent's own come first (forAgent): their screens are read first, so none of its own is past the cap.
+      await Promise.all([describeRows(on.daemon, rows), inspectRows(on.daemon, agent ? forAgent(rows, rows.length).shown : rows, frames)])
       // Asked for and not started yet: listed by the name it was given, and what it waits for.
       rows.unshift(...o.asked.filter((a) => !away || a.row.creation.machineId === away.machineId).map((a): Row => ({
         name: askedName(a), id: a.row.creation.creationId, agent: engineName(a.row.creation.engine),
@@ -864,7 +866,6 @@ export function psCommand(argv: readonly string[], deps: ClientDeps = {}): Promi
       })))
       // An agent is told where it is and what it may do before the list, and what to do next after it; a person's ps is
       // as it was.
-      const agent = !!o.caller || o.orphan
       const context = contextFor(s, o)
       const next = o.caller ? psNext(s.env, rows, !!context.canStart?.ok) : []
       // An agent reads its own first and at most AGENT_ROWS, unless it asked for all; programs and the person get every row.
