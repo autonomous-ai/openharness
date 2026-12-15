@@ -65,8 +65,17 @@ class UpdateReadsTests(unittest.TestCase):
     def test_a_failure_names_the_holders_of_the_exe_first(self):
         # Each failed update run says which processes held harness-device.exe as it failed, by image name only.
         diagnosis = function("Show-Diagnosis")
-        self.assertIn("[E2E.Native]::Holders($exe)", diagnosis)
+        self.assertIn("[E2E.Native]::Holders($exe, [ref]$holders)", diagnosis)
         self.assertLess(diagnosis.index("--- holders of harness-device.exe"), diagnosis.index("--- the app's log"))
+
+    def test_holders_restart_manager_cannot_list_are_one_plain_line(self):
+        # Restart Manager answers access denied (5) on a file whose ACL denies Everyone deleting it (Refused-Checks):
+        # its error is one plain line with the code, never an exception's text.
+        text = WINDOWS_PS1.read_text()
+        holders = text[text.index("public static int Holders(string path, out int[] ids) {") :]
+        holders = holders[: holders.index("\n    }\n")]
+        self.assertNotIn("throw", holders)
+        self.assertIn('Write-Host "holders: unknown (error $rmError)"', function("Show-Diagnosis"))
 
 
 class WaitForScopeTests(unittest.TestCase):

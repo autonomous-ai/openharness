@@ -640,15 +640,17 @@ namespace E2E {
       ref uint reasons);
     const int ERROR_MORE_DATA = 234;
 
-    // The ids of the processes that hold `path` now, as Restart Manager lists them. One query at a failure, not a
-    // watch; it reads none of the file. A Restart Manager error is thrown, its code in the message.
-    public static int[] Holders(string path) {
+    // The ids of the processes that hold `path` now, as Restart Manager lists them, in `ids`; it returns 0, or
+    // Restart Manager's error with no ids, as access denied (5) on a file whose ACL denies Everyone deleting it
+    // (Refused-Checks). One query at a failure, not a watch; it reads none of the file.
+    public static int Holders(string path, out int[] ids) {
+      ids = new int[0];
       uint session;
       int error = RmStartSession(out session, 0, new StringBuilder(33));
-      if (error != 0) throw new InvalidOperationException("RmStartSession failed: " + error);
+      if (error != 0) return error;
       try {
         error = RmRegisterResources(session, 1, new string[] { path }, 0, null, 0, null);
-        if (error != 0) throw new InvalidOperationException("RmRegisterResources failed: " + error);
+        if (error != 0) return error;
         RM_PROCESS_INFO[] list = new RM_PROCESS_INFO[0];
         uint count = 0;
         // The list can grow between the call that sizes it and the one that fills it: a few tries, then the error.
@@ -660,10 +662,10 @@ namespace E2E {
           if (error != ERROR_MORE_DATA) break;
           list = new RM_PROCESS_INFO[needed + 4];
         }
-        if (error != 0) throw new InvalidOperationException("RmGetList failed: " + error);
-        int[] ids = new int[count];
+        if (error != 0) return error;
+        ids = new int[count];
         for (int i = 0; i < ids.Length; i++) ids[i] = list[i].Process.dwProcessId;
-        return ids;
+        return 0;
       } finally {
         RmEndSession(session);
       }
@@ -861,13 +863,18 @@ function Show-Diagnosis {
   # First, as near the failure as can be: who holds the app's file now, so each failed run names its holder (#5444).
   Write-Host '--- holders of harness-device.exe'
   try {
-    $holders = @([E2E.Native]::Holders($exe))
-    # The image name only, never its path or the account that runs it.
-    foreach ($id in $holders) {
-      $process = Get-Process -Id $id -ErrorAction SilentlyContinue
-      Write-Host "pid $id $(if ($process) { $process.ProcessName } else { 'gone' })"
+    $holders = $null
+    $rmError = [E2E.Native]::Holders($exe, [ref]$holders)
+    if ($rmError -ne 0) {
+      Write-Host "holders: unknown (error $rmError)"
+    } else {
+      # The image name only, never its path or the account that runs it.
+      foreach ($id in $holders) {
+        $process = Get-Process -Id $id -ErrorAction SilentlyContinue
+        Write-Host "pid $id $(if ($process) { $process.ProcessName } else { 'gone' })"
+      }
+      if (-not $holders.Count) { Write-Host 'none' }
     }
-    if (-not $holders.Count) { Write-Host 'none' }
   } catch { Write-Host $_ }
   Write-Host "--- the app's log"
   try { (Log-Text) -split "`n" | Select-Object -Last 60 | ForEach-Object { Write-Host $_ } } catch { Write-Host $_ }
