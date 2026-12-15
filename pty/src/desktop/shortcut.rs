@@ -82,8 +82,8 @@ mod com {
         set_description: unsafe extern "system" fn(*mut c_void, PCWSTR) -> HRESULT,
         get_working_directory: unsafe extern "system" fn(*mut c_void, PWSTR, i32) -> HRESULT,
         set_working_directory: unsafe extern "system" fn(*mut c_void, PCWSTR) -> HRESULT,
-        get_arguments: Slot,
-        set_arguments: Slot,
+        get_arguments: unsafe extern "system" fn(*mut c_void, PWSTR, i32) -> HRESULT,
+        set_arguments: unsafe extern "system" fn(*mut c_void, PCWSTR) -> HRESULT,
         get_hotkey: Slot,
         set_hotkey: Slot,
         get_show_cmd: Slot,
@@ -342,6 +342,27 @@ mod com {
         }
         let link = dir.path().join("desktop/My Harness.lnk");
         create(&link, &old.join("Harness.exe"), &old.join("Harness.ico"), &old, "Autonomous.Harness").unwrap();
+        // The person's own arguments, as a shortcut they edited would hold.
+        let arguments = OsStr::new("--profile \"Nguyễn Văn A\" harness://x");
+        let arguments_of = |link: &Path| {
+            let _apartment = Apartment::enter().unwrap();
+            let (object, _file) = loaded(link, STGM_READ).unwrap();
+            text(|buffer, size| unsafe {
+                (object.table::<ShellLinkW>().get_arguments)(object.0, buffer, size)
+            })
+            .unwrap()
+        };
+        {
+            let _apartment = Apartment::enter().unwrap();
+            let (object, file) = loaded(&link, STGM_READWRITE).unwrap();
+            check(unsafe {
+                (object.table::<ShellLinkW>().set_arguments)(object.0, wide(arguments).as_ptr())
+            })
+            .unwrap();
+            check(unsafe { (file.table::<PersistFile>().save)(file.0, std::ptr::null(), 1) })
+                .unwrap();
+        }
+        assert_eq!(arguments_of(&link).as_os_str(), arguments);
         let before = read_link(&link).unwrap();
         assert!(super::super::same_folder(before.dir.as_path(), &old));
         write_link(
@@ -358,6 +379,11 @@ mod com {
         assert_eq!(after.target.file_name().unwrap(), "Tim.exe");
         assert_eq!(after.icon.file_name().unwrap(), "Tim.ico");
         assert!(super::super::same_folder(&after.dir, &new));
+        assert_eq!(
+            arguments_of(&link).as_os_str(),
+            arguments,
+            "the person's arguments stay"
+        );
         let (_, aumid) = read(&link).unwrap();
         assert_eq!(aumid, "Autonomous.Harness", "the rest of the shortcut stays");
     }

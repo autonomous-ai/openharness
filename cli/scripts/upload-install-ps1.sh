@@ -77,8 +77,11 @@ if [ "$MODE" = production ]; then
     }
     if (process.env.APP === "1") {
       const desktop = read("DESKTOP_JSON")
-      // The Tim zips, the keys install.ps1 -App reads; the old desktop-windows-* keys stay frozen at the bridge release.
-      for (const key of ["tim-windows-x64", "tim-windows-arm64"]) if (!desktop[key]) missing.push(`desktop/metadata.json has no ${key}`)
+      // The zips install.ps1 -App reads: the tim-* pair, or before the bridge release the old pair, whose Harness package
+      // moves itself to Tim (desktop/RELEASE.md). One pair whole, so both PCs find theirs.
+      const pairs = [["tim-windows-x64", "tim-windows-arm64"], ["desktop-windows-x64", "desktop-windows-arm64"]]
+      if (!pairs.some((pair) => pair.every((key) => desktop[key])))
+        missing.push("desktop/metadata.json has neither tim-windows-x64 and tim-windows-arm64 nor, before the bridge, desktop-windows-x64 and desktop-windows-arm64")
     }
     if (missing.length) {
       console.error(`error: production is not ready for Windows:\n  ${missing.join("\n  ")}`)

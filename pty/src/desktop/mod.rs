@@ -103,7 +103,7 @@ pub const EXIT_USAGE: i32 = 2;
 pub const EXIT_BROKEN: i32 = 3;
 pub const EXIT_SPAWN: i32 = 4;
 
-pub const USAGE: &str = "usage: Tim.exe [--wait-pid <pid>] [<harness:// link>...] | --install [--wait-pid <pid>] | --uninstall | --version";
+pub const USAGE: &str = "usage: Tim.exe [--wait-pid <pid>] [<harness:// link>...] | --install [--wait-pid <pid>] | --finish-move | --uninstall | --version";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -114,6 +114,9 @@ pub enum Command {
     Install {
         wait_pid: Option<u32>,
     },
+    /// The app, once it has drawn a window from the Tim install, has the legacy install beside it handed over
+    /// (legacy.rs).
+    FinishMove,
     Uninstall,
     Version,
 }
@@ -132,6 +135,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
     match args.first().and_then(|first| first.to_str()) {
         Some("--version") if args.len() == 1 => Ok(Command::Version),
         Some("--uninstall") if args.len() == 1 => Ok(Command::Uninstall),
+        Some("--finish-move") if args.len() == 1 => Ok(Command::FinishMove),
         Some("--install") => match args.len() {
             1 => Ok(Command::Install { wait_pid: None }),
             3 if args[1] == "--wait-pid" => Ok(Command::Install {
@@ -139,7 +143,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
             }),
             _ => Err(format!("unexpected arguments after --install\n{USAGE}")),
         },
-        Some("--version" | "--uninstall") => {
+        Some("--version" | "--uninstall" | "--finish-move") => {
             Err(format!("unexpected arguments after {:?}\n{USAGE}", args[0]))
         }
         Some("--wait-pid") => Ok(Command::Launch {
@@ -191,8 +195,9 @@ pub struct Paths {
     /// `FOLDERID_Profile` (`HOME` off Windows).
     pub profile: PathBuf,
     /// Besides [programs](Paths::programs), where a person keeps shortcuts a move repoints (legacy.rs): the
-    /// Desktop, and the taskbar's and Start's pinned folders. None with the tests' overrides.
-    pub places: Vec<PathBuf>,
+    /// taskbar's and Start's pinned folders, and the Desktop. None with the tests' overrides.
+    pub pinned: Vec<PathBuf>,
+    pub desktop: Option<PathBuf>,
 }
 
 /// The known folders [Paths] asks for.
@@ -247,17 +252,15 @@ impl Paths {
                 .join(NAMES.folder),
         };
         // A folder Windows does not name is one fewer place to look in, never a failure.
-        let places = if set(INSTALL_ROOT_ENV).is_some() {
-            Vec::new()
-        } else {
-            let mut places: Vec<PathBuf> = known(KnownFolder::Desktop).into_iter().collect();
-            if let Some(roaming) = known(KnownFolder::RoamingAppData) {
+        let tests = set(INSTALL_ROOT_ENV).is_some();
+        let pinned = known(KnownFolder::RoamingAppData)
+            .filter(|roaming| !tests && roaming.is_absolute())
+            .map(|roaming| {
                 let pinned = PINNED.split('\\').fold(roaming, |path, part| path.join(part));
-                places.extend([pinned.join("TaskBar"), pinned.join("StartMenu")]);
-            }
-            places.retain(|place| place.is_absolute());
-            places
-        };
+                vec![pinned.join("TaskBar"), pinned.join("StartMenu")]
+            })
+            .unwrap_or_default();
+        let desktop = known(KnownFolder::Desktop).filter(|desktop| !tests && desktop.is_absolute());
         let programs = match set(PROGRAMS_DIR_ENV) {
             Some(dir) => PathBuf::from(dir),
             None => {
@@ -298,7 +301,8 @@ impl Paths {
             programs,
             registry,
             profile,
-            places,
+            pinned,
+            desktop,
         })
     }
 
@@ -349,7 +353,8 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
     plain(a) == plain(b)
 }
 
-/// Dispatch only after waiting, and only an actual installed launcher owns its protocol.
+/// Dispatch only after waiting, and only the launcher of the install that owns the entry points heals its protocol:
+/// the Tim install's, or a legacy install's that never moved (legacy.rs).
 fn launch_from(
     root: &Path,
     paths: Option<&Paths>,
@@ -360,7 +365,9 @@ fn launch_from(
     if !launch::wait_before_launch(root, wait_pid, system) {
         return EXIT_FAILED;
     }
-    let heal = paths.filter(|p| p.running_installed() && same_folder(root, &p.install));
+    let heal = paths.filter(|p| {
+        legacy::entry_points(p).is_some_and(|owner| same_folder(&p.own, &owner) && same_folder(root, &owner))
+    });
     launch::run_after_wait(root, args, heal.map(|p| p.registry.as_str()), system)
 }
 
@@ -418,6 +425,11 @@ pub fn run(args: Vec<OsString>) -> i32 {
                 EXIT_FAILED
             }
         },
+        // In the background, from the app: what goes wrong goes to launch.log, and the next start tries again.
+        Command::FinishMove => match Paths::current() {
+            Ok(paths) => legacy::finish(&paths, &mut system::Real::default()),
+            Err(_) => EXIT_FAILED,
+        },
         Command::Uninstall => match Paths::current() {
             Ok(paths) => uninstall::main(&paths, &mut system::Real::default()),
             Err(err) => {
@@ -469,6 +481,11 @@ mod tests {
         );
         assert_eq!(parse(&os(&["--uninstall"])).unwrap(), Command::Uninstall);
         assert_eq!(parse(&os(&["--version"])).unwrap(), Command::Version);
+        assert_eq!(
+            parse(&os(&["--finish-move"])).unwrap(),
+            Command::FinishMove
+        );
+        assert!(parse(&os(&["--finish-move", "x"])).is_err());
     }
 
     #[test]
@@ -566,11 +583,8 @@ mod tests {
                 programs: at("K/Start Menu/Programs"),
                 registry: "Software".to_owned(),
                 profile: at("K/Profile"),
-                places: vec![
-                    at("K/Desktop"),
-                    pinned.join("TaskBar"),
-                    pinned.join("StartMenu")
-                ],
+                pinned: vec![pinned.join("TaskBar"), pinned.join("StartMenu")],
+                desktop: Some(at("K/Desktop")),
             }
         );
         assert_eq!(
@@ -600,7 +614,7 @@ mod tests {
         let paths = Paths::resolve(&at("zip/Harness.exe"), env, known).unwrap();
         assert_eq!(paths.legacy(), None);
         assert!(
-            paths.places.is_empty(),
+            paths.pinned.is_empty() && paths.desktop.is_none(),
             "a test's install never reaches the person's Desktop or taskbar"
         );
         let paths = Paths {
@@ -733,7 +747,8 @@ mod tests {
             programs: dir.path().join("programs"),
             registry: r"Software\HarnessTest\dispatch".into(),
             profile: dir.path().to_owned(),
-            places: Vec::new(),
+            pinned: Vec::new(),
+            desktop: None,
         };
         let mut system = system::Fake::default();
         assert_eq!(
@@ -814,7 +829,8 @@ mod tests {
             programs: dir.path().join("programs"),
             registry: r"Software\HarnessTest\update".into(),
             profile: dir.path().to_owned(),
-            places: Vec::new(),
+            pinned: Vec::new(),
+            desktop: None,
         };
         let display_version = (
             paths.registry.clone(),
@@ -847,5 +863,58 @@ mod tests {
             system.values.get(&uninstall_string),
             Some(&OsString::from("keep existing uninstall command"))
         );
+    }
+
+    /// An install of ours at [root]: its launcher, `current` and the version's app.
+    fn our_install(root: &Path, launcher: &str) {
+        std::fs::create_dir_all(root.join("app/1.0.0")).unwrap();
+        std::fs::write(root.join("app/1.0.0").join(APP_EXE), b"app").unwrap();
+        std::fs::write(root.join(launcher), b"launcher").unwrap();
+        pointer::write(&root.join("current"), "1.0.0").unwrap();
+    }
+
+    #[test]
+    fn the_scheme_heals_to_whichever_install_owns_the_entry_points() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("Programs").join("Harness");
+        let tim = dir.path().join("Programs").join("Tim");
+        our_install(&legacy, LEGACY.launcher);
+        let paths = Paths {
+            own: legacy.clone(),
+            install: tim.clone(),
+            programs: dir.path().join("programs"),
+            registry: r"Software\HarnessTest\legacy".into(),
+            profile: dir.path().to_owned(),
+            pinned: Vec::new(),
+            desktop: None,
+        };
+        let command = |system: &system::Fake| {
+            system
+                .values
+                .get(&(
+                    paths.registry.clone(),
+                    r"Classes\harness\shell\open\command".into(),
+                    String::new(),
+                ))
+                .cloned()
+        };
+        // An install that never moved keeps its links working.
+        let mut system = system::Fake::default();
+        assert_eq!(launch_from(&legacy, Some(&paths), None, &[], &mut system), EXIT_OK);
+        assert_eq!(
+            command(&system),
+            Some(registry::open_command(&legacy.join("Harness.exe")))
+        );
+        // Mid-move, until Tim has started from its new folder, neither takes them from the other.
+        our_install(&tim, NAMES.launcher);
+        for own in [&legacy, &tim] {
+            let paths = Paths {
+                own: own.clone(),
+                ..paths.clone()
+            };
+            let mut system = system::Fake::default();
+            assert_eq!(launch_from(own, Some(&paths), None, &[], &mut system), EXIT_OK);
+            assert_eq!(system.writes, 0, "{}", own.display());
+        }
     }
 }

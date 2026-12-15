@@ -1,19 +1,20 @@
 //! The move of an install made before the app was Tim (#5407): `<FOLDERID_UserProgramFiles>\Harness`, with
 //! `Harness.exe`, `Harness.ico` and the Start Menu's `Harness.lnk`, becomes `<FOLDERID_UserProgramFiles>\Tim`.
 //!
-//! The app hands such an install to its own launcher once per version (desktop/lib/update/install_move.dart):
-//! `Harness.exe --install --wait-pid <app>`, run from the legacy install as from a zip. install.rs copies it into the
-//! Tim install, writes `Tim.exe`, `Tim.ico` and `Tim.lnk` (the same AUMID, so notification settings and the
-//! taskbar's grouping carry over), points the `harness://` key and the uninstall entry there and starts `Tim.exe`.
-//! Then [finish]:
-//! 1. removes the Start Menu's `Harness.lnk`;
-//! 2. repoints the person's own shortcuts that start exactly the legacy `Harness.exe`, and only in the places a
-//!    person keeps them: the Desktop, the Start Menu's Programs folder (within it, [DEPTH_LIMIT] deep) and the
-//!    taskbar's and Start's pinned folders ([repoint]);
-//! 3. removes the legacy folder with uninstall's deferred step, once this launcher has exited and the Tim install's
-//!    version has drawn its first window (`app\<ver>\.started`): the old copy goes only after Tim has started from
-//!    its new place.
+//! 1. The app hands such an install to its own launcher once per version
+//!    (desktop/lib/bootstrap/windows_self_install.dart): `Harness.exe --install --wait-pid <app>`, run from the
+//!    legacy install as from a zip. install.rs copies it into the Tim install as `Tim.exe` and `Tim.ico` and starts
+//!    `Tim.exe`, but leaves the entry points (the Start Menu shortcut, `harness://`, Settings ▸ Apps) on the legacy
+//!    launcher, which works, until Tim has proved it starts from its new folder.
+//! 2. Once the app has drawn a window from the Tim install (`app\<ver>\.started`), it runs `Tim.exe --finish-move`,
+//!    and [finish] switches the entry points to Tim (`Tim.lnk` with the same AUMID, so notification settings and the
+//!    taskbar's grouping carry over), removes the legacy `Harness.lnk`, repoints the person's own shortcuts to the
+//!    legacy launcher ([repoint]), quits a legacy app still open, and removes the legacy folder with uninstall's
+//!    deferred step once this launcher has exited.
+//! 3. The app runs `--finish-move` at every start while the legacy folder is there, so a step that failed (a legacy
+//!    app that would not quit, a file still open) is tried again.
 //!
+//! Only an install of ours counts ([legacy_install]): a `Programs\Harness` another program made is never touched.
 //! A move that fails before Tim is installed leaves everything as it was and opens the legacy install again
 //! ([stay]); the app recorded the attempt, so it does not hand over again for that version.
 
@@ -21,12 +22,15 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::install::linked;
+use super::install::{QUIT_WAIT, linked, register};
 use super::launch;
+use super::pointer::{self, CURRENT};
 use super::shortcut::Link;
 use super::system::System;
 use super::uninstall::{self, ScriptPlace};
-use super::{APP_DIR, LEGACY, NAMES, Paths, STARTED_MARKER, same_folder};
+use super::{
+    APP_DIR, APP_EXE, EXIT_FAILED, EXIT_OK, LEGACY, NAMES, Paths, STARTED_MARKER, same_folder,
+};
 
 /// The most folder entries one move looks at, across every place, so a Desktop with a hundred thousand files costs a
 /// bounded scan.
@@ -34,15 +38,29 @@ pub const SCAN_LIMIT: usize = 4096;
 /// How many folders deep a move looks within the Start Menu's Programs folder.
 pub const DEPTH_LIMIT: usize = 4;
 
-/// The legacy install beside the Tim install: a folder, not a link, that holds the legacy launcher.
+/// The legacy install beside the Tim install, when it is ours: a folder, not a link, with the legacy launcher and a
+/// `current` that names a version folder holding the app. A `Programs\Harness` of another program has not.
 pub fn legacy_install(paths: &Paths) -> Option<PathBuf> {
     let legacy = paths.legacy()?;
     let folder = fs::symlink_metadata(&legacy).ok()?;
     if !folder.is_dir() || linked(&folder) || same_folder(&legacy, &paths.install) {
         return None;
     }
-    let launcher = fs::symlink_metadata(legacy.join(LEGACY.launcher)).ok()?;
-    (launcher.is_file() && !linked(&launcher)).then_some(legacy)
+    let file = |path: &Path| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && !linked(&meta));
+    let ours = file(&legacy.join(LEGACY.launcher))
+        && pointer::read(&legacy.join(CURRENT))
+            .is_ok_and(|version| file(&legacy.join(APP_DIR).join(version).join(APP_EXE)));
+    ours.then_some(legacy)
+}
+
+/// The install whose launcher may heal `harness://` (launch.rs): the Tim install with no legacy install beside it,
+/// or a legacy install with no Tim install beside it (one that never moved). Mid-move, neither: [finish] switches.
+pub fn entry_points(paths: &Paths) -> Option<PathBuf> {
+    match legacy_install(paths) {
+        None => Some(paths.install.clone()),
+        Some(legacy) if !paths.launcher().is_file() => Some(legacy),
+        Some(_) => None,
+    }
 }
 
 /// Whether this `--install` is the legacy install handing itself over: it runs from there.
@@ -69,55 +87,92 @@ pub fn stay(paths: &Paths, reason: &str, system: &mut impl System) {
     }
 }
 
-/// After `--install` started the Tim install's [version]: the legacy install beside it, if any, goes (the module
-/// comment's steps). Each step that fails is logged in the Tim install's `launch.log` and leaves the rest to go on.
-pub fn finish(paths: &Paths, version: &str, place: &ScriptPlace, system: &mut impl System) {
+/// `Tim.exe --finish-move`: the module comment's step 2, run by the app from the Tim install. Every outcome goes to
+/// the Tim install's `launch.log`; nothing is said, since the person did not ask for it.
+pub fn finish(paths: &Paths, system: &mut impl System) -> i32 {
+    finish_at(paths, &ScriptPlace::current(), system)
+}
+
+pub(super) fn finish_at(paths: &Paths, place: &ScriptPlace, system: &mut impl System) -> i32 {
+    if !paths.running_installed() {
+        return EXIT_FAILED;
+    }
     let Some(legacy) = legacy_install(paths) else {
-        return;
+        return EXIT_OK;
     };
+    let log = |message: &str| launch::log(&paths.install, message);
+    let started = pointer::read(&paths.install.join(CURRENT)).ok().filter(|version| {
+        paths
+            .install
+            .join(APP_DIR)
+            .join(version)
+            .join(STARTED_MARKER)
+            .is_file()
+    });
+    let Some(version) = started else {
+        log("Tim has not started from its new folder yet; the move finishes on a later start");
+        return EXIT_FAILED;
+    };
+    if let Err(error) = register(paths, &version, system) {
+        log(&format!("could not finish the move: {error}"));
+        return EXIT_FAILED;
+    }
     let mut problems = Vec::new();
+    // The legacy install's own Start Menu shortcut goes; a Harness.lnk that opens something else is not ours.
     let old_link = paths.programs.join(LEGACY.link);
-    match fs::remove_file(&old_link) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            problems.push(format!("{} stayed ({error})", old_link.display()))
+    let old_launcher = legacy.join(LEGACY.launcher);
+    if system
+        .read_link(&old_link)
+        .is_ok_and(|found| same_path(&found.target, &old_launcher))
+    {
+        match fs::remove_file(&old_link) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                problems.push(format!("{} stayed ({error})", old_link.display()))
+            }
+            _ => {}
         }
-        _ => {}
     }
     problems.extend(repoint(paths, &legacy, system));
-    let started = paths
-        .install
-        .join(APP_DIR)
-        .join(version)
-        .join(STARTED_MARKER);
-    let removal = uninstall::check_install(&legacy, &paths.profile).and_then(|()| {
-        uninstall::schedule_final_removal(&legacy, place, system, Some(&started))
-    });
+    let removal = system
+        .quit_app(&legacy, QUIT_WAIT)
+        .map_err(|error| format!("could not quit the Tim running from it: {error}"))
+        .and_then(|_| uninstall::check_install(&legacy, &paths.profile))
+        .and_then(|()| uninstall::schedule_final_removal(&legacy, place, system));
     if let Err(error) = removal {
-        problems.push(format!("{} stays: {error}", legacy.display()));
+        problems.push(format!(
+            "{} stays until a later start: {error}",
+            legacy.display()
+        ));
     }
-    launch::log(
-        &paths.install,
-        &format!("moved from {}", legacy.display()),
-    );
-    for problem in problems {
-        launch::log(&paths.install, &problem);
+    log(&format!("moved from {}", legacy.display()));
+    for problem in &problems {
+        log(problem);
+    }
+    if problems.is_empty() {
+        EXIT_OK
+    } else {
+        EXIT_FAILED
     }
 }
 
 /// The person's shortcuts whose target is exactly the legacy launcher (as Windows compares a path: without case)
 /// now start the Tim install's: an icon that was the legacy `Harness.ico` becomes `Tim.ico`, and a starting folder
 /// that was the legacy install becomes the Tim install. Their names, arguments, icon index and anything else stay.
-/// Looks only in the Desktop and the pinned folders ([Paths::places]) and in the Start Menu's Programs folder,
-/// follows no link, and reads at most [SCAN_LIMIT] entries. What it could not rewrite, for the log.
+/// Looks only in the taskbar's and Start's pinned folders, the Start Menu's Programs folder ([DEPTH_LIMIT] deep) and
+/// the Desktop, in that order, so a crowded Desktop cannot use up the [SCAN_LIMIT] entries it reads. Follows no
+/// link. What it could not rewrite, for the log.
 pub fn repoint(paths: &Paths, legacy: &Path, system: &mut impl System) -> Vec<String> {
     let old_launcher = legacy.join(LEGACY.launcher);
     let old_icon = legacy.join(LEGACY.icon);
     let mut budget = SCAN_LIMIT;
     let mut links = Vec::new();
-    for place in &paths.places {
+    for place in &paths.pinned {
         collect(place, 0, &mut budget, &mut links);
     }
     collect(&paths.programs, DEPTH_LIMIT, &mut budget, &mut links);
+    if let Some(desktop) = &paths.desktop {
+        collect(desktop, 0, &mut budget, &mut links);
+    }
     let mut problems = Vec::new();
     for link in links {
         // A shortcut Windows cannot read is not one this move made or can judge.
@@ -201,7 +256,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desktop::install::main_at;
+    use crate::desktop::install::main as install;
     use crate::desktop::pointer::{self, CURRENT};
     use crate::desktop::system::Fake;
     use crate::desktop::{APP_EXE, EXIT_FAILED, EXIT_OK, registry};
@@ -218,8 +273,8 @@ mod tests {
     /// install would go beside it.
     fn world() -> World {
         let dir = tempfile::tempdir().unwrap();
-        // Review Focus 1: a profile with a space, an apostrophe, `&`, `%`, `!` and letters outside ASCII.
-        // Physical and without Windows' `\\?\`, as the removal step writes it.
+        // Review Focus 1: a profile with a space, an apostrophe, `&`, `%`, `!` and letters outside ASCII. Physical
+        // and without Windows' `\\?\`, as the removal step writes it.
         let base = uninstall::batch_path(&fs::canonicalize(dir.path()).unwrap())
             .unwrap()
             .join("Nguyễn Văn A' & 100% !x");
@@ -236,10 +291,11 @@ mod tests {
         fs::write(programs.join(LEGACY.link), b"").unwrap();
         let temp = base.join("Temp");
         fs::create_dir_all(&temp).unwrap();
-        let places = ["Desktop", "Pinned/TaskBar", "Pinned/StartMenu"]
+        let pinned = ["Pinned/TaskBar", "Pinned/StartMenu"]
             .map(|place| base.join(place))
             .to_vec();
-        for place in &places {
+        let desktop = base.join("Desktop");
+        for place in pinned.iter().chain([&desktop]) {
             fs::create_dir_all(place).unwrap();
         }
         let paths = Paths {
@@ -248,7 +304,8 @@ mod tests {
             programs,
             registry: r"Software\HarnessTest".to_owned(),
             profile: base.clone(),
-            places,
+            pinned,
+            desktop: Some(desktop),
         };
         World {
             _dir: dir,
@@ -277,17 +334,61 @@ mod tests {
         system.links.insert(path.to_owned(), value);
     }
 
+    /// The legacy install's own Start Menu shortcut, as its `--install` made it.
+    fn start_menu_link(system: &mut Fake, paths: &Paths, legacy: &Path) {
+        let launcher = legacy.join(LEGACY.launcher);
+        person_link(
+            system,
+            &paths.programs.join(LEGACY.link),
+            link(&launcher, &legacy.join(LEGACY.icon), 0, legacy),
+        );
+    }
+
+    /// The hand-over done, and Tim's first window drawn from its new folder: the paths of the Tim install's
+    /// launcher, which the app runs with `--finish-move`.
+    fn moved(paths: &Paths) -> Paths {
+        assert_eq!(install(paths, Some(9), &mut Fake::default()), EXIT_OK);
+        fs::write(
+            paths.install.join(APP_DIR).join("1.4.0").join(STARTED_MARKER),
+            b"",
+        )
+        .unwrap();
+        Paths {
+            own: paths.install.clone(),
+            ..paths.clone()
+        }
+    }
+
+    fn value(system: &Fake, paths: &Paths, key: &str, name: &str) -> Option<OsString> {
+        system
+            .values
+            .get(&(paths.registry.clone(), key.to_owned(), name.to_owned()))
+            .cloned()
+    }
+
+    fn quoted(path: &Path, after: &str) -> OsString {
+        let mut text = OsString::from("\"");
+        text.push(path);
+        text.push(after);
+        text
+    }
+
+    fn percent(path: &Path) -> String {
+        path.display().to_string().replace('%', "%%")
+    }
+
     #[test]
-    fn a_legacy_install_hands_over_and_goes_once_tim_has_started() {
+    fn a_legacy_install_hands_over_and_keeps_its_entry_points_until_tim_has_started() {
         let World {
             _dir,
             paths,
             legacy,
-            place,
+            place: _,
         } = world();
         assert!(moving(&paths));
         let mut system = Fake::default();
-        assert_eq!(main_at(&paths, Some(9), &place, &mut system), EXIT_OK);
+        start_menu_link(&mut system, &paths, &legacy);
+        assert_eq!(install(&paths, Some(9), &mut system), EXIT_OK);
         assert_eq!(system.waited, vec![9]);
         let app = paths.install.join(APP_DIR).join("1.4.0");
         assert_eq!(fs::read(app.join(APP_EXE)).unwrap(), b"1.4.0");
@@ -300,7 +401,61 @@ mod tests {
             b"launcher 1.4.0"
         );
         assert_eq!(fs::read(paths.install.join("Tim.ico")).unwrap(), b"ico");
-        assert!(!paths.install.join("Harness.exe").exists());
+        assert_eq!(
+            system.started,
+            vec![(paths.install.join("Tim.exe"), paths.install.clone(), vec![])]
+        );
+        // Nothing points at Tim yet: the shortcut, `harness://` and Settings still open the legacy launcher, which
+        // works, until Tim has drawn a window from its new folder.
+        assert!(system.shortcuts.is_empty() && system.rewritten.is_empty());
+        assert_eq!(system.writes, 0);
+        assert!(paths.programs.join("Harness.lnk").exists());
+        assert!(system.scripts.is_empty() && system.quit.iter().all(|root| root != &legacy));
+        assert!(legacy.join("Harness.exe").exists());
+    }
+
+    #[test]
+    fn finishing_waits_for_tims_first_window_from_its_new_folder() {
+        let World {
+            _dir,
+            paths,
+            legacy,
+            place,
+        } = world();
+        let tim = moved(&paths);
+        fs::remove_file(tim.install.join(APP_DIR).join("1.4.0").join(STARTED_MARKER)).unwrap();
+        let mut system = Fake::default();
+        start_menu_link(&mut system, &paths, &legacy);
+        assert_eq!(finish_at(&tim, &place, &mut system), EXIT_FAILED);
+        assert!(system.shortcuts.is_empty() && system.scripts.is_empty() && system.quit.is_empty());
+        assert_eq!(system.writes, 0);
+        assert!(paths.programs.join("Harness.lnk").exists());
+        assert!(
+            fs::read_to_string(tim.install.join(launch::LOG))
+                .unwrap()
+                .contains("has not started from")
+        );
+        // Run from anywhere but the Tim install, it does nothing either.
+        let mut system = Fake::default();
+        assert_eq!(finish_at(&paths, &place, &mut system), EXIT_FAILED);
+        assert_eq!(system.writes, 0);
+    }
+
+    #[test]
+    fn finishing_switches_the_entry_points_then_quits_and_removes_the_legacy_install() {
+        let World {
+            _dir,
+            paths,
+            legacy,
+            place,
+        } = world();
+        let tim = moved(&paths);
+        let mut system = Fake::default();
+        start_menu_link(&mut system, &paths, &legacy);
+        let pinned = paths.pinned[0].join("Harness.lnk");
+        let old = legacy.join("Harness.exe");
+        person_link(&mut system, &pinned, link(&old, &old, 0, &legacy));
+        assert_eq!(finish_at(&tim, &place, &mut system), EXIT_OK);
         assert_eq!(
             system.shortcuts,
             vec![(
@@ -310,53 +465,135 @@ mod tests {
                 paths.install.clone()
             )]
         );
-        let value = |key: &str, name: &str| {
-            system
-                .values
-                .get(&(paths.registry.clone(), key.to_owned(), name.to_owned()))
-                .cloned()
-        };
-        let mut command = OsString::from("\"");
-        command.push(paths.install.join("Tim.exe"));
-        command.push("\" \"%1\"");
+        let tim_exe = paths.install.join("Tim.exe");
         assert_eq!(
-            value(r"Classes\harness\shell\open\command", ""),
-            Some(command)
-        );
-        let mut uninstall = OsString::from("\"");
-        uninstall.push(paths.install.join("Tim.exe"));
-        uninstall.push("\" --uninstall");
-        assert_eq!(
-            value(registry::UNINSTALL_KEY, "UninstallString"),
-            Some(uninstall)
+            value(&system, &paths, r"Classes\harness\shell\open\command", ""),
+            Some(quoted(&tim_exe, "\" \"%1\""))
         );
         assert_eq!(
-            value(registry::UNINSTALL_KEY, "InstallLocation"),
+            value(&system, &paths, registry::UNINSTALL_KEY, "UninstallString"),
+            Some(quoted(&tim_exe, "\" --uninstall"))
+        );
+        assert_eq!(
+            value(&system, &paths, registry::UNINSTALL_KEY, "InstallLocation"),
             Some(paths.install.clone().into_os_string())
         );
         let mut icon = paths.install.join("Tim.ico").into_os_string();
         icon.push(",0");
-        assert_eq!(value(registry::UNINSTALL_KEY, "DisplayIcon"), Some(icon));
         assert_eq!(
-            system.started,
-            vec![(paths.install.join("Tim.exe"), paths.install.clone(), vec![])]
+            value(&system, &paths, registry::UNINSTALL_KEY, "DisplayIcon"),
+            Some(icon)
         );
         assert!(!paths.programs.join("Harness.lnk").exists());
-        // The legacy folder goes later, from the deferred step, once Tim has drawn its first window.
-        assert!(legacy.join("Harness.exe").exists());
+        assert_eq!(system.links[&pinned].target, tim_exe);
+        // A legacy app still open goes before its folder does.
+        assert_eq!(system.quit, vec![legacy.clone()]);
         assert_eq!(system.scripts.len(), 1);
         let script = &system.scripts[0].1;
-        let percent = |path: &Path| path.display().to_string().replace('%', "%%");
+        assert!(script.contains(r#"/FI "PID eq 4242""#));
         assert!(script.contains(&format!("rmdir /s /q \"{}\"", percent(&legacy))));
-        assert!(script.contains(&format!(
-            "if exist \"{}\" goto remove",
-            percent(&app.join(STARTED_MARKER))
-        )));
         assert!(
             fs::read_to_string(paths.install.join(launch::LOG))
                 .unwrap()
                 .contains(&format!("moved from {}", legacy.display()))
         );
+    }
+
+    #[test]
+    fn a_legacy_app_that_will_not_quit_keeps_its_folder_until_a_later_start() {
+        let World {
+            _dir,
+            paths,
+            legacy,
+            place,
+        } = world();
+        let tim = moved(&paths);
+        let mut system = Fake {
+            fail_quit: true,
+            ..Fake::default()
+        };
+        assert_eq!(finish_at(&tim, &place, &mut system), EXIT_FAILED);
+        assert!(system.scripts.is_empty());
+        assert!(
+            fs::read_to_string(paths.install.join(launch::LOG))
+                .unwrap()
+                .contains("could not quit")
+        );
+        // Each later start of Tim tries again, while the folder is there.
+        system.fail_quit = false;
+        assert_eq!(finish_at(&tim, &place, &mut system), EXIT_OK);
+        assert_eq!(finish_at(&tim, &place, &mut system), EXIT_OK);
+        assert_eq!(system.scripts.len(), 2);
+        fs::remove_dir_all(&legacy).unwrap();
+        assert_eq!(finish_at(&tim, &place, &mut system), EXIT_OK);
+        assert_eq!(system.scripts.len(), 2, "nothing left to remove");
+    }
+
+    #[test]
+    fn another_vendors_harness_folder_is_never_touched() {
+        let World {
+            _dir,
+            mut paths,
+            legacy,
+            place,
+        } = world();
+        // A Harness.exe beside Tim's install, but not our layout: no `current` naming an app of ours.
+        fs::remove_file(legacy.join(CURRENT)).unwrap();
+        let zip = paths.profile.join("zip");
+        crate::desktop::install::copy_tree(
+            &legacy.join(APP_DIR).join("1.4.0"),
+            &{
+                fs::create_dir_all(zip.join(APP_DIR)).unwrap();
+                zip.join(APP_DIR).join("1.5.0")
+            },
+        )
+        .unwrap();
+        fs::write(zip.join("Tim.exe"), b"zip launcher").unwrap();
+        pointer::write(&zip.join(CURRENT), "1.5.0").unwrap();
+        paths.own = zip;
+        let mut system = Fake::default();
+        start_menu_link(&mut system, &paths, &legacy);
+        let pinned = paths.pinned[0].join("Theirs.lnk");
+        let theirs = legacy.join("Harness.exe");
+        person_link(&mut system, &pinned, link(&theirs, &theirs, 0, &legacy));
+        assert_eq!(install(&paths, None, &mut system), EXIT_OK);
+        // Tim installs and registers as on any computer.
+        assert_eq!(system.shortcuts.len(), 1);
+        assert!(system.writes > 0);
+        let tim = Paths {
+            own: paths.install.clone(),
+            ..paths.clone()
+        };
+        fs::write(tim.install.join(APP_DIR).join("1.5.0").join(STARTED_MARKER), b"").unwrap();
+        assert_eq!(finish_at(&tim, &place, &mut system), EXIT_OK);
+        assert!(paths.programs.join("Harness.lnk").exists());
+        assert_eq!(system.links[&pinned].target, theirs);
+        assert!(system.rewritten.is_empty() && system.scripts.is_empty());
+        assert!(system.quit.iter().all(|root| !same_folder(root, &legacy)));
+        assert_eq!(uninstall::target(&tim).install, tim.install);
+    }
+
+    #[test]
+    fn someone_elses_harness_lnk_in_the_start_menu_stays() {
+        let World {
+            _dir,
+            paths,
+            legacy,
+            place,
+        } = world();
+        let tim = moved(&paths);
+        let mut system = Fake::default();
+        let elsewhere = paths.profile.join("Other").join("Harness.exe");
+        person_link(
+            &mut system,
+            &paths.programs.join("Harness.lnk"),
+            link(&elsewhere, &elsewhere, 0, &paths.profile),
+        );
+        assert_eq!(finish_at(&tim, &place, &mut system), EXIT_OK);
+        assert!(paths.programs.join("Harness.lnk").exists());
+        assert!(system.rewritten.is_empty());
+        assert_eq!(system.scripts.len(), 1, "the legacy folder still goes");
+        let _ = legacy;
     }
 
     #[test]
@@ -370,34 +607,28 @@ mod tests {
         let old = legacy.join("Harness.exe");
         let old_icon = legacy.join("Harness.ico");
         let tim = paths.install.join("Tim.exe");
+        let tim_icon = paths.install.join("Tim.ico");
         let mut system = Fake::default();
-        let desktop = &paths.places[0];
-        let (taskbar, start) = (&paths.places[1], &paths.places[2]);
+        let desktop = paths.desktop.clone().unwrap();
+        let (taskbar, start) = (&paths.pinned[0], &paths.pinned[1]);
         let elsewhere = Path::new("/elsewhere");
         let upper = PathBuf::from(old.to_string_lossy().to_uppercase());
+        let moved = || Some(link(&tim, &tim_icon, 0, &paths.install));
         let cases = [
             // (where, as found, as rewritten: None when untouched)
-            (
-                desktop.join("Harness.lnk"),
-                link(&old, &old_icon, 0, &legacy),
-                Some(link(&tim, &paths.install.join("Tim.ico"), 0, &paths.install)),
-            ),
+            (desktop.join("Harness.lnk"), link(&old, &old_icon, 0, &legacy), moved()),
             (
                 desktop.join("My agents.lnk"),
                 link(&old, &elsewhere.join("mine.ico"), 3, elsewhere),
                 Some(link(&tim, &elsewhere.join("mine.ico"), 3, elsewhere)),
             ),
-            (
-                desktop.join("Case.LNK"),
-                link(&upper, &old_icon, 0, &legacy),
-                Some(link(&tim, &paths.install.join("Tim.ico"), 0, &paths.install)),
-            ),
-            (taskbar.join("Tim.lnk"), link(&old, &old_icon, 0, &legacy), Some(link(&tim, &paths.install.join("Tim.ico"), 0, &paths.install))),
-            (start.join("Harness.lnk"), link(&old, &old_icon, 0, &legacy), Some(link(&tim, &paths.install.join("Tim.ico"), 0, &paths.install))),
+            (desktop.join("Case.LNK"), link(&upper, &old_icon, 0, &legacy), moved()),
+            (taskbar.join("Tim.lnk"), link(&old, &old_icon, 0, &legacy), moved()),
+            (start.join("Harness.lnk"), link(&old, &old_icon, 0, &legacy), moved()),
             (
                 paths.programs.join("Mine").join("Deep").join("Harness.lnk"),
                 link(&old, &old_icon, 0, &legacy),
-                Some(link(&tim, &paths.install.join("Tim.ico"), 0, &paths.install)),
+                moved(),
             ),
             // Not exactly the old launcher.
             (
@@ -452,6 +683,33 @@ mod tests {
         assert_eq!(fs::read(desktop.join("notes.txt")).unwrap(), b"mine");
     }
 
+    #[test]
+    fn a_full_desktop_cannot_starve_the_pins_or_the_start_menu() {
+        let World {
+            _dir,
+            paths,
+            legacy,
+            place: _,
+        } = world();
+        let mut system = Fake::default();
+        let old = legacy.join("Harness.exe");
+        let desktop = paths.desktop.clone().unwrap();
+        for index in 0..SCAN_LIMIT + 10 {
+            fs::write(desktop.join(format!("{index}.txt")), b"").unwrap();
+        }
+        let pinned = paths.pinned[0].join("Harness.lnk");
+        let start_menu = paths.programs.join("Mine").join("Harness copy.lnk");
+        for link_path in [&pinned, &start_menu] {
+            person_link(&mut system, link_path, link(&old, &old, 0, &legacy));
+        }
+        repoint(&paths, &legacy, &mut system);
+        let mut rewritten = system.rewritten.clone();
+        rewritten.sort();
+        let mut expected = vec![pinned, start_menu];
+        expected.sort();
+        assert_eq!(rewritten, expected);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_linked_place_or_folder_is_never_followed() {
@@ -482,45 +740,22 @@ mod tests {
             legacy,
             place,
         } = world();
+        let tim = moved(&paths);
         let mut system = Fake {
             fail_link_write: true,
             ..Fake::default()
         };
         let old = legacy.join("Harness.exe");
+        let desktop = paths.desktop.clone().unwrap();
         person_link(
             &mut system,
-            &paths.places[0].join("Harness.lnk"),
+            &desktop.join("Harness.lnk"),
             link(&old, &old, 0, &legacy),
         );
-        assert_eq!(main_at(&paths, None, &place, &mut system), EXIT_OK);
+        assert_eq!(finish_at(&tim, &place, &mut system), EXIT_FAILED);
         assert_eq!(system.scripts.len(), 1, "the folder still goes");
         let log = fs::read_to_string(paths.install.join(launch::LOG)).unwrap();
         assert!(log.contains("still opens"), "{log}");
-    }
-
-    #[test]
-    fn a_scan_reads_a_bounded_number_of_entries() {
-        let World {
-            _dir,
-            paths,
-            legacy,
-            place: _,
-        } = world();
-        let mut system = Fake::default();
-        let old = legacy.join("Harness.exe");
-        for index in 0..SCAN_LIMIT + 10 {
-            fs::write(paths.places[0].join(format!("{index}.txt")), b"").unwrap();
-        }
-        person_link(
-            &mut system,
-            &paths.programs.join("Harness copy.lnk"),
-            link(&old, &old, 0, &legacy),
-        );
-        repoint(&paths, &legacy, &mut system);
-        assert!(
-            system.rewritten.is_empty(),
-            "the Start Menu was past the budget the Desktop used"
-        );
     }
 
     #[test]
@@ -529,12 +764,12 @@ mod tests {
             _dir,
             paths,
             legacy,
-            place,
+            place: _,
         } = world();
         // A file where the Tim install's folder would go.
         fs::write(&paths.install, b"in the way").unwrap();
         let mut system = Fake::default();
-        assert_eq!(main_at(&paths, Some(9), &place, &mut system), EXIT_FAILED);
+        assert_eq!(install(&paths, Some(9), &mut system), EXIT_FAILED);
         assert_eq!(
             system.started,
             vec![(legacy.join("Harness.exe"), legacy.clone(), vec![])]
@@ -552,7 +787,7 @@ mod tests {
             fail_start: true,
             ..Fake::default()
         };
-        main_at(&paths, None, &place, &mut broken);
+        install(&paths, None, &mut broken);
         assert!(
             broken.said[0].contains("Open it from the Start Menu"),
             "{:?}",
@@ -561,65 +796,16 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_without_the_legacy_launcher_is_not_moved() {
-        let World {
-            _dir,
-            mut paths,
-            legacy,
-            place,
-        } = world();
-        // The zip installs as usual; a Harness folder beside the install is not a legacy install without its launcher.
-        let zip = paths.profile.join("zip");
-        fs::create_dir_all(zip.join(APP_DIR)).unwrap();
-        crate::desktop::install::copy_tree(&legacy.join(APP_DIR).join("1.4.0"), &zip.join(APP_DIR).join("1.4.0"))
-            .unwrap();
-        fs::write(zip.join("Tim.exe"), b"zip launcher").unwrap();
-        pointer::write(&zip.join(CURRENT), "1.4.0").unwrap();
-        fs::remove_file(legacy.join("Harness.exe")).unwrap();
-        paths.own = zip;
-        let mut system = Fake::default();
-        assert!(!moving(&paths));
-        assert_eq!(main_at(&paths, None, &place, &mut system), EXIT_OK);
-        assert!(system.scripts.is_empty());
-        assert!(paths.programs.join("Harness.lnk").exists());
-        assert_eq!(
-            fs::read(paths.install.join("Tim.exe")).unwrap(),
-            b"zip launcher"
-        );
-    }
-
-    #[test]
-    fn a_zip_installed_beside_a_legacy_install_moves_it_too() {
-        let World {
-            _dir,
-            mut paths,
-            legacy,
-            place,
-        } = world();
-        let zip = paths.profile.join("zip");
-        fs::create_dir_all(zip.join(APP_DIR)).unwrap();
-        crate::desktop::install::copy_tree(&legacy.join(APP_DIR).join("1.4.0"), &zip.join(APP_DIR).join("1.5.0"))
-            .unwrap();
-        fs::write(zip.join("Tim.exe"), b"zip launcher").unwrap();
-        fs::write(zip.join("Tim.ico"), b"tim ico").unwrap();
-        pointer::write(&zip.join(CURRENT), "1.5.0").unwrap();
-        paths.own = zip;
-        let mut system = Fake::default();
-        assert!(!moving(&paths));
-        assert_eq!(main_at(&paths, None, &place, &mut system), EXIT_OK);
-        assert!(!paths.programs.join("Harness.lnk").exists());
-        assert_eq!(system.scripts.len(), 1);
-        assert!(system.scripts[0].1.contains(&format!(
-            "{}\" goto remove",
-            paths.install.join(APP_DIR).join("1.5.0").join(STARTED_MARKER).display().to_string().replace('%', "%%")
-        )));
-    }
-
-    #[test]
     fn paths_compare_without_case_but_otherwise_exactly() {
-        assert!(same_path(Path::new(r"C:\P\Harness\Harness.exe"), Path::new(r"c:\p\harness\HARNESS.EXE")));
+        assert!(same_path(
+            Path::new(r"C:\P\Harness\Harness.exe"),
+            Path::new(r"c:\p\harness\HARNESS.EXE")
+        ));
         assert!(same_path(Path::new(r"C:\P\Harness\"), Path::new(r"C:\P\Harness")));
-        assert!(!same_path(Path::new(r"C:\P\Harness\Harness.exe "), Path::new(r"C:\P\Harness\Harness.exe")));
+        assert!(!same_path(
+            Path::new(r"C:\P\Harness\Harness.exe "),
+            Path::new(r"C:\P\Harness\Harness.exe")
+        ));
         assert!(!same_path(Path::new(""), Path::new("")));
     }
 }

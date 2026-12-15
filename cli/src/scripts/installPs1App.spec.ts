@@ -66,19 +66,21 @@ afterAll(() => {
 // The six-call malformed-entry case took 137 seconds with slow ARM PowerShell startup.
 // One set of answers for both installers: installer/src/model.rs runs the same vectors against select_entry.
 const vectors = JSON.parse(readFileSync(join(process.cwd(), '..', 'installer', 'tests', 'entry-vectors.json'), 'utf8')) as
-  { name: string; platform: string; document: object; expect: string }[]
+  { name: string; platform: string; document: object; expect: string; launcher?: string }[]
 
 // The fourteen-call vector case took about 140 seconds with slow ARM PowerShell startup, so it is one PowerShell.
 describe.runIf(windows)('install.ps1 -App selects the desktop zip', { timeout: 240_000 }, () => {
   it('chooses what harness-install.exe chooses, for every shared vector', () => {
     const script = `$ErrorActionPreference = 'Stop'; . ${quote(installer)}; ` +
       `foreach ($v in (${quote(JSON.stringify(vectors))} | ConvertFrom-Json)) { ` +
-      `try { $e = Select-HarnessAppEntry -Document $v.document -Platform $v.platform; "$($e.version) $($e.url)" } catch { $_.Exception.Message } }`
+      `try { $e = Select-HarnessAppEntry -Document $v.document -Platform $v.platform; "$($e.version) $($e.url) $($e.launcher)" } catch { $_.Exception.Message } }`
     const result = powershell(script, { HARNESS_INSTALL_LIBRARY: '1' })
     expect(result.status, result.stderr).toBe(0)
     const got = result.stdout.split(/\r?\n/)
     expect(got).toHaveLength(vectors.length)
-    vectors.forEach((vector, index) => expect(got[index], vector.name).toBe(vector.expect))
+    // An entry also names its zip's launcher: Tim.exe, or Harness.exe on the old keys before the bridge.
+    vectors.forEach((vector, index) => expect(got[index], vector.name).toBe(
+      /^\d/.test(vector.expect) ? `${vector.expect} ${vector.launcher ?? 'Tim.exe'}` : vector.expect))
   })
 })
 

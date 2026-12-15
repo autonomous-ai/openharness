@@ -21,6 +21,9 @@ class FakeHost implements MoveHost {
   /// Paths that go when waited for (the old helper removing its backup).
   final goneOnWait = <String>{};
   final waited = <String>[];
+
+  /// How long ago each path changed; a fresh backup when not given.
+  final ages = <String, Duration>{};
   final renamed = <(String, String)>[];
   final trashed = <String>[];
   final helpers = <String>[];
@@ -35,6 +38,10 @@ class FakeHost implements MoveHost {
 
   @override
   Future<BundleFacts?> bundle(String app) async => bundles[app];
+
+  @override
+  Duration? age(String path) =>
+      paths.contains(path) ? ages[path] ?? Duration.zero : null;
 
   @override
   Future<bool> waitGone(String path, Duration limit) async {
@@ -66,6 +73,13 @@ class FakeHost implements MoveHost {
 }
 
 const ours = 'ai.autonomous.harness';
+
+/// A record whose writes are lost, as FileSnapshotStore's are on a full or
+/// read-only disk: it swallows the error.
+class _Unwritable extends MemorySnapshotStore {
+  @override
+  Future<void> write(String value) async {}
+}
 
 void main() {
   late FakeHost host;
@@ -127,13 +141,15 @@ void main() {
     test('rolls the name back when Tim does not start from Tim.app', () async {
       await move().mac(running: harness, version: '1.5.0');
       final helper = host.helpers.single;
-      // A bounded wait for the process, then the rename undone and the app
+      // Not running 3 s after it was opened: the rename undone and the app
       // opened where it was.
       expect(
         helper,
-        contains(r"/usr/bin/pgrep -f '/Applications/Tim\.app/Contents/MacOS/'"),
+        contains(
+          "/bin/sleep 3\n"
+          r"if ! /usr/bin/pgrep -f '/Applications/Tim\.app/Contents/MacOS/' >/dev/null; then",
+        ),
       );
-      expect(helper, contains(r'if [ "$tries" -ge 50 ]; then'));
       expect(
         helper,
         contains(
@@ -179,6 +195,38 @@ void main() {
       expect(await move().mac(running: harness, version: '1.5.1'), isTrue);
       expect(host.renamed, [(harness, tim)]);
     });
+
+    test('a move already tried does not wait for a backup again', () async {
+      await record.write(jsonEncode({'from': harness, 'version': '1.5.0'}));
+      host.paths.add('$harness.prev');
+      expect(await move().mac(running: harness, version: '1.5.0'), isFalse);
+      expect(host.waited, isEmpty);
+    });
+
+    test('a backup left by an update long ago is not waited for', () async {
+      host.paths.add('$harness.prev');
+      host.ages['$harness.prev'] = const Duration(days: 3);
+      expect(await move().mac(running: harness, version: '1.5.0'), isTrue);
+      expect(host.waited, isEmpty);
+      expect(host.renamed, [(harness, tim)]);
+    });
+
+    test(
+      'an attempt it cannot record is not made, so it cannot loop',
+      () async {
+        final unwritable = _Unwritable();
+        final move = InstallMove(
+          host: host,
+          record: unwritable,
+          pid: 4242,
+          log: logged.add,
+        );
+        expect(await move.mac(running: harness, version: '1.5.0'), isFalse);
+        expect(host.renamed, isEmpty);
+        expect(host.helpers, isEmpty);
+        expect(logged.single, contains('could not record'));
+      },
+    );
 
     test('a folder it cannot write is left as it is', () async {
       host.unwritable.add('/Applications');
@@ -372,8 +420,12 @@ void main() {
     test('records one attempt per version and install', () async {
       final moves = MoveRecord(record);
       expect(await moves.tried(r'C:\P\Harness', '1.5.0'), isFalse);
-      await moves.remember(r'C:\P\Harness', '1.5.0');
+      expect(await moves.remember(r'C:\P\Harness', '1.5.0'), isTrue);
       expect(await moves.tried(r'C:\P\Harness', '1.5.0'), isTrue);
+      expect(
+        await MoveRecord(_Unwritable()).remember(r'C:\P\Harness', '1.5.0'),
+        isFalse,
+      );
       expect(await moves.tried(r'C:\P\Harness', '1.5.1'), isFalse);
       expect(await moves.tried(r'C:\Q\Harness', '1.5.0'), isFalse);
       await record.write('not json');
@@ -385,6 +437,78 @@ void main() {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('install-move-'));
     tearDown(() => dir.deleteSync(recursive: true));
+
+    group('the Linux helper, as sh and pgrep run it', () {
+      /// An executable sh script standing in for an AppImage.
+      void appImage(String path, String body) {
+        File(path).writeAsStringSync('#!/bin/sh\n$body\n');
+        Process.runSync('/bin/chmod', ['+x', path]);
+      }
+
+      /// A process id that is already gone: the helper's wait for this app
+      /// is over at once.
+      Future<int> gonePid() async {
+        final process = await Process.start('/usr/bin/true', []);
+        await process.exitCode;
+        return process.pid;
+      }
+
+      /// The helper the move starts for [harness], run to its end as the app
+      /// runs it.
+      Future<ProcessResult> runHelper(String harness) async {
+        final fake = FakeHost()..paths.add(harness);
+        await InstallMove(
+          host: fake,
+          record: MemorySnapshotStore(),
+          pid: await gonePid(),
+          log: (_) {},
+          settleSeconds: 1,
+        ).linux(appImage: harness, version: '1.5.0');
+        final command = IoMoveHost.helperCommand(fake.helpers.single);
+        // Linux's pgrep, unlike macOS's, finds its own ancestors: a helper
+        // whose command line named the new copy would always find it running.
+        expect(command.join(' '), isNot(contains('Tim.AppImage')));
+        return Process.run(command.first, command.sublist(1));
+      }
+
+      Future<void> eventually(bool Function() condition) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (!condition()) {
+          if (DateTime.now().isAfter(deadline)) fail('timed out');
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+
+      test(
+        'renames back and opens the old name when Tim does not start',
+        () async {
+          final harness = p.join(dir.path, 'Harness.AppImage');
+          final tim = p.join(dir.path, 'Tim.AppImage');
+          // The renamed copy ends at once; opened under its old name again, it
+          // says so.
+          appImage(
+            tim,
+            r'case "$0" in *Harness.AppImage) touch "$0.reopened";; esac',
+          );
+          final result = await runHelper(harness);
+          expect(result.exitCode, 0, reason: '${result.stderr}');
+          expect(File(tim).existsSync(), isFalse);
+          expect(File(harness).existsSync(), isTrue);
+          await eventually(() => File('$harness.reopened').existsSync());
+        },
+      );
+
+      test('keeps Tim\'s name when Tim runs from it', () async {
+        final harness = p.join(dir.path, 'Harness.AppImage');
+        final tim = p.join(dir.path, 'Tim.AppImage');
+        appImage(tim, 'sleep 5');
+        addTearDown(() => Process.runSync('pkill', ['-f', tim]));
+        final result = await runHelper(harness);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(File(tim).existsSync(), isTrue);
+        expect(File(harness).existsSync(), isFalse);
+      });
+    }, skip: Platform.isWindows ? 'sh and pgrep are macOS and Linux' : null);
 
     test('waits for a backup to go by the folder\'s events, bounded', () async {
       final real = IoMoveHost();

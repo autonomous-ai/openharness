@@ -258,9 +258,9 @@ fn steps(
     enter(report, step, Step::Unpack)?;
     let folder = dir.join("zip");
     host.unpack(&tar, &zip, &folder).map_err(Stop::Failed)?;
-    let launcher = folder.join(model::LAUNCHER);
+    let launcher = folder.join(entry.launcher);
     if !host.is_file(&launcher) {
-        return Err(Stop::Failed(model::no_launcher()));
+        return Err(Stop::Failed(model::no_launcher(entry.launcher)));
     }
 
     // The last point a cancel is taken: Tim.exe --install stages and renames, and is not stopped halfway.
@@ -313,6 +313,8 @@ mod tests {
         downloads: VecDeque<Result<Vec<u8>, String>>,
         download_calls: u32,
         launcher: bool,
+        /// The launcher the fake zip holds: Tim.exe in Tim's package, Harness.exe in the old keys' one.
+        launcher_name: &'static str,
         unpack: Result<(), String>,
         exit: Result<i32, String>,
         installed: Vec<PathBuf>,
@@ -331,6 +333,7 @@ mod tests {
                 downloads: VecDeque::from([Ok(BODY.to_vec())]),
                 download_calls: 0,
                 launcher: true,
+                launcher_name: "Tim.exe",
                 unpack: Ok(()),
                 exit: Ok(0),
                 installed: Vec::new(),
@@ -385,7 +388,7 @@ mod tests {
             fs::create_dir_all(into).unwrap();
             fs::remove_file(archive).unwrap();
             if self.launcher {
-                fs::write(into.join("Tim.exe"), b"MZ").unwrap();
+                fs::write(into.join(self.launcher_name), b"MZ").unwrap();
             }
             Ok(())
         }
@@ -607,8 +610,31 @@ mod tests {
         let (mut fake, mut seen) = (Fake::new(), Seen::default());
         fake.launcher = false;
         let finished = go(&mut fake, &mut seen);
-        assert_eq!(failed(&finished), (Step::Unpack, model::no_launcher().as_str()));
+        assert_eq!(failed(&finished), (Step::Unpack, model::no_launcher("Tim.exe").as_str()));
         assert!(fake.installed.is_empty());
+
+        // Tim's key promises Tim's package: a Harness.exe in it is no launcher for it.
+        let (mut fake, mut seen) = (Fake::new(), Seen::default());
+        fake.launcher_name = "Harness.exe";
+        assert_eq!(failed(&go(&mut fake, &mut seen)), (Step::Unpack, model::no_launcher("Tim.exe").as_str()));
+        assert!(fake.installed.is_empty());
+    }
+
+    // Before the bridge release the manifest has only the old keys: their Harness-shaped package installs, then moves
+    // itself to Tim, so an installer published before the bridge still installs.
+    #[test]
+    fn before_the_bridge_it_installs_the_old_keys_package_with_its_harness_launcher() {
+        let (mut fake, mut seen) = (Fake::new(), Seen::default());
+        fake.manifest = VecDeque::from([Ok(serde_json::json!({ "desktop-windows-x64": {
+            "version": "1.4.0", "url": URL.replace("Tim-windows", "Harness-windows"), "sha256": sha(BODY), "size": BODY.len()
+        } })
+        .to_string()
+        .into_bytes())]);
+        fake.launcher_name = "Harness.exe";
+        let finished = go(&mut fake, &mut seen);
+        assert_eq!(finished.outcome, Outcome::Installed { version: "1.4.0".into() });
+        assert!(fake.installed[0].ends_with(Path::new("zip").join("Harness.exe")));
+        assert!(seen.log.contains(&"Installing Tim 1.4.0 for win32-x64 (desktop-windows-x64)".to_owned()));
     }
 
     // Cancel can land just as the worker enters Installing Harness, before the window has heard of it.

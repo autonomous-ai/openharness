@@ -229,7 +229,7 @@
     "expect": "1.2.0 https://cdn.example/x64.zip"
   },
   {
-    "name": "the old desktop keys, frozen at the bridge release, are never read",
+    "name": "before the bridge, the old keys: Harness's package, which moves itself to Tim",
     "platform": "win32-arm64",
     "document": {
       "desktop-windows-x64": {
@@ -245,7 +245,48 @@
         "size": 1
       }
     },
-    "expect": "The desktop manifest has no Tim app for this computer (win32-arm64) yet."
+    "expect": "1.9.0 https://cdn.example/arm64.zip",
+    "launcher": "Harness.exe"
+  },
+  {
+    "name": "x64 before the bridge takes the old x64 key, never arm64",
+    "platform": "win32-x64",
+    "document": {
+      "desktop-windows-x64": {
+        "version": "1.8.0",
+        "url": "https://cdn.example/x64.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "size": 1
+      },
+      "desktop-windows-arm64": {
+        "version": "1.9.0",
+        "url": "https://cdn.example/arm64.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "size": 1
+      }
+    },
+    "expect": "1.8.0 https://cdn.example/x64.zip",
+    "launcher": "Harness.exe"
+  },
+  {
+    "name": "Tim's keys whenever this computer has one, however new the frozen old keys",
+    "platform": "win32-arm64",
+    "document": {
+      "tim-windows-x64": {
+        "version": "1.2.0",
+        "url": "https://cdn.example/tim-x64.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "size": 1
+      },
+      "desktop-windows-arm64": {
+        "version": "1.9.0",
+        "url": "https://cdn.example/arm64.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "size": 1
+      }
+    },
+    "expect": "1.2.0 https://cdn.example/tim-x64.zip",
+    "launcher": "Tim.exe"
   },
   {
     "name": "an empty manifest has none",

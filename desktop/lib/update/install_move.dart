@@ -39,6 +39,11 @@ const _timPrefix = 'Tim';
 /// It does so about 3 s after it relaunched this app.
 const previousBackupWait = Duration(seconds: 20);
 
+/// A backup younger than this is the one the update that started this app
+/// made; an older one, a failed update's leftover, is not waited for. By the
+/// next start a backup is this old, so a wait is never repeated.
+const freshBackup = Duration(minutes: 2);
+
 /// What the move found wrong; its message goes to the log.
 class MoveFailed implements Exception {
   const MoveFailed(this.message);
@@ -64,6 +69,10 @@ abstract interface class MoveHost {
 
   /// Null when [app] has no readable Info.plist.
   Future<BundleFacts?> bundle(String app);
+
+  /// How long ago [path] last changed (a rename counts); null when it is not
+  /// there.
+  Duration? age(String path);
 
   /// True once [path] is gone, within [limit].
   Future<bool> waitGone(String path, Duration limit);
@@ -92,8 +101,13 @@ class MoveRecord {
     }
   }
 
-  Future<void> remember(String from, String version) =>
-      _store.write(jsonEncode({'from': from, 'version': version}));
+  /// Records the attempt, and reads it back: a store that could not write it
+  /// says nothing, and an attempt nobody remembers would repeat at every
+  /// start. False then, and the move is not made.
+  Future<bool> remember(String from, String version) async {
+    await _store.write(jsonEncode({'from': from, 'version': version}));
+    return tried(from, version);
+  }
 }
 
 /// `1.2.59+412` against `1.2.60+1`: their numbers in order, a longer one
@@ -118,11 +132,15 @@ class InstallMove {
     required SnapshotStore record,
     required this.pid,
     required this.log,
+    this.settleSeconds = 3,
   }) : _record = MoveRecord(record);
 
   final MoveHost host;
   final MoveRecord _record;
   final int pid;
+
+  /// How long after opening the renamed copy the helper checks it still runs.
+  final int settleSeconds;
 
   /// One line per outcome. Never a folder: it can hold the person's name.
   final void Function(String line) log;
@@ -209,20 +227,28 @@ class InstallMove {
     return true;
   }
 
-  /// The checks before a move from [from]: the old updater done, and this
-  /// version not tried yet (then recorded), with a folder this app can write.
+  /// The checks before a move from [from]: this version not tried yet, the
+  /// old updater done with a backup it has just made, and the attempt
+  /// recorded, with a folder this app can write.
   Future<bool> _ready(String from, String version) async {
-    final backup = '$from.prev';
-    if (host.exists(backup) &&
-        !await host.waitGone(backup, previousBackupWait)) {
-      log("the update's backup is still there; moving on a later start");
-      return false;
-    }
     if (await _record.tried(from, version)) {
       log('already tried moving for $version; staying');
       return false;
     }
-    await _record.remember(from, version);
+    // Only a backup this update made: one a failed update left long ago is
+    // never removed, and waiting for it would hold every start.
+    final backup = '$from.prev';
+    final age = host.age(backup);
+    if (age != null &&
+        age < freshBackup &&
+        !await host.waitGone(backup, previousBackupWait)) {
+      log("the update's backup is still there; moving on a later start");
+      return false;
+    }
+    if (!await _record.remember(from, version)) {
+      log('could not record the attempt; staying');
+      return false;
+    }
     if (!host.canWriteIn(_posix.dirname(from))) {
       log('cannot write in its folder; staying');
       return false;
@@ -275,6 +301,22 @@ class InstallMove {
     ),
     ?after,
   ].join('\n');
+
+  /// [rollback] unless [check] still finds the new copy running
+  /// [settleSeconds] after it was opened: one that ends at once, or crashes
+  /// while starting, is not running then. The old updater's helper judges a
+  /// relaunch the same way.
+  List<String> _untilRunning(
+    String check,
+    String rollback, {
+    required String sleep,
+  }) => [
+    '$sleep $settleSeconds',
+    'if ! $check >/dev/null; then',
+    '  $rollback',
+    '  exit 0',
+    'fi',
+  ];
 }
 
 /// macOS and Linux paths, whichever host the tests run on.
@@ -285,24 +327,6 @@ const _lsregister =
     'LaunchServices.framework/Support/lsregister';
 
 String _open(String app) => '/usr/bin/open -n ${_quote(app)}';
-
-/// Waits up to 10 s for [check] to find the new copy running; [rollback]
-/// otherwise.
-List<String> _untilRunning(
-  String check,
-  String rollback, {
-  required String sleep,
-}) => [
-  'tries=0',
-  'until $check >/dev/null; do',
-  r'  tries=$((tries + 1))',
-  r'  if [ "$tries" -ge 50 ]; then',
-  '    $rollback',
-  '    exit 0',
-  '  fi',
-  '  $sleep 0.2',
-  'done',
-];
 
 String _quote(String value) => "'${value.replaceAll("'", "'\\''")}'";
 
@@ -386,11 +410,37 @@ class IoMoveHost implements MoveHost {
   }
 
   @override
+  Duration? age(String path) {
+    final stat = FileStat.statSync(path);
+    if (stat.type == FileSystemEntityType.notFound) return null;
+    // `changed` is the inode's change time, which a rename sets (APFS and
+    // Linux's file systems alike): when the updater made the backup.
+    return DateTime.now().difference(stat.changed);
+  }
+
+  @override
   Future<void> startHelper(String script) async {
-    await Process.start('/bin/sh', [
-      '-c',
-      script,
-    ], mode: ProcessStartMode.detached);
+    final command = helperCommand(script);
+    await Process.start(
+      command.first,
+      command.sublist(1),
+      mode: ProcessStartMode.detached,
+    );
+  }
+
+  /// The command that runs [script]: from a file of its own, which removes
+  /// itself. As `sh -c`, the script's own text, which names the new copy,
+  /// would be the process `pgrep -f` finds, and the helper would never
+  /// roll back.
+  @visibleForTesting
+  static List<String> helperCommand(String script) {
+    final folder = Directory.systemTemp.createTempSync('tim-move-');
+    final file = File(p.join(folder.path, 'helper.sh'))
+      ..writeAsStringSync(
+        "trap 'rm -rf ${_quote(folder.path)}' EXIT\n$script\n",
+        flush: true,
+      );
+    return ['/bin/sh', file.path];
   }
 }
 

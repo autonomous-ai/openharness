@@ -83,7 +83,7 @@ enum MoveToApplications {
 
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
-    // The app's name is Tim; its bundle, and the lookup of an installed copy, stay Harness.app.
+    // An installed copy is Tim.app, or Harness.app from before the app was Tim ([installedNames]).
     let quitsFirst = others.isEmpty ? "" : " The Tim that is open now quits first."
     if installed == nil {
       alert.messageText = "Move Tim to Applications?"

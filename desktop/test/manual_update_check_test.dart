@@ -568,12 +568,12 @@ void main() {
       ),
     );
     expect(await install, isFalse);
-    // The app is Tim; its launcher file keeps its name until the install moves.
+    // An install's launcher is Tim.exe, or Harness.exe in one from before Tim.
     expect(
       app.updateError,
       'Tim changed update files but could not finish. Close Tim, rename '
-      'Harness.exe.old to Harness.exe in the install folder, then open Tim '
-      'again.',
+      'Tim.exe.old (or Harness.exe.old) in the install folder without ".old", '
+      'then open Tim again.',
     );
     expect(app.updateError, isNot(contains('retry')));
     await tester.binding.setSurfaceSize(const Size(360, 600));

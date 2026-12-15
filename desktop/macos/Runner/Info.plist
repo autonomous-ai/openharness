@@ -20,10 +20,11 @@
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
-	<!-- People see Tim; the bundle, its executable, its identifier and every path the updater and
-	     the scripts rely on stay Harness (Harness.app) until the install moves (#5407). The Dock and
-	     Finder honour a name other than the file name only as a LOCALIZED display name, so Tim comes
-	     from en.lproj/InfoPlist.strings, never from these keys. -->
+	<!-- People see Tim. The bundle is Tim.app: Xcode builds Harness.app (PRODUCT_NAME) and the package
+	     ships it as Tim.app (scripts/upload-desktop.sh), and an install from before is renamed to Tim.app
+	     in place (lib/update/install_move.dart, #5407). Its executable (Contents/MacOS/Harness) and its
+	     identifier stay. The Dock and Finder honour a name other than the file name only as a LOCALIZED
+	     display name, so Tim comes from en.lproj/InfoPlist.strings, never from these keys. -->
 	<key>CFBundleDisplayName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>LSHasLocalizedDisplayName</key>

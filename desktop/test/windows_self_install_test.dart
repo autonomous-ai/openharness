@@ -6,6 +6,13 @@ import 'package:harness/bootstrap/windows_self_install.dart';
 import 'package:harness/core/snapshot_store.dart';
 import 'package:path/path.dart' as p;
 
+/// A record whose writes are lost, as FileSnapshotStore's are on a full or
+/// read-only disk: it swallows the error.
+class _Unwritable extends MemorySnapshotStore {
+  @override
+  Future<void> write(String value) async {}
+}
+
 void main() {
   late Directory dir;
   late String zip;
@@ -13,7 +20,7 @@ void main() {
   late String legacy;
   late List<(String, List<String>)> started;
   late List<String> cleaned;
-  late MemorySnapshotStore moves;
+  late SnapshotStore moves;
 
   String layout(String root, String version, {String launcher = 'Tim.exe'}) {
     final folder = Directory(p.join(root, 'app', version))
@@ -115,6 +122,64 @@ void main() {
       SelfInstallOutcome.relaunching,
     );
     expect(started, hasLength(2));
+  });
+
+  test('a hand-over that fails leaves the legacy install as it was', () async {
+    final exe = layout(legacy, '1.2.3', launcher: 'Harness.exe');
+    final result = await subject(
+      exe,
+      failStart: const ProcessException('Harness.exe', [], 'denied', 5),
+    ).ensureInstalled();
+    // Not a failure that turns updates off for the run: it is an install, as
+    // it was before.
+    expect(result, SelfInstallOutcome.alreadyInstalled);
+    expect(cleaned, [legacy]);
+  });
+
+  test('a hand-over it cannot record is not made, so it cannot loop', () async {
+    moves = _Unwritable();
+    final exe = layout(legacy, '1.2.3', launcher: 'Harness.exe');
+    expect(
+      await subject(exe).ensureInstalled(),
+      SelfInstallOutcome.alreadyInstalled,
+    );
+    expect(started, isEmpty);
+    expect(cleaned, [legacy]);
+  });
+
+  group('once Tim has drawn a window from its new folder', () {
+    String started_(String root, String version) {
+      final marker = File(p.join(root, 'app', version, '.started'))
+        ..writeAsStringSync('');
+      return marker.path;
+    }
+
+    test(
+      'its launcher finishes the move while the legacy install is there',
+      () async {
+        final exe = layout(install, '1.2.3');
+        layout(legacy, '1.2.2', launcher: 'Harness.exe');
+        started_(install, '1.2.3');
+        expect(await subject(exe).finishMove(), isTrue);
+        expect(started.single.$1, p.join(install, 'Tim.exe'));
+        expect(started.single.$2, ['--finish-move']);
+      },
+    );
+
+    test('nothing to finish before its first window, without a legacy install, '
+        'or away from the Tim install', () async {
+      final exe = layout(install, '1.2.3');
+      layout(legacy, '1.2.2', launcher: 'Harness.exe');
+      expect(await subject(exe).finishMove(), isFalse, reason: 'no window yet');
+      started_(install, '1.2.3');
+      final fromLegacy = layout(legacy, '1.2.2', launcher: 'Harness.exe');
+      started_(legacy, '1.2.2');
+      expect(await subject(fromLegacy).finishMove(), isFalse);
+      File(p.join(legacy, 'Harness.exe')).deleteSync();
+      expect(await subject(exe).finishMove(), isFalse, reason: 'none beside');
+      expect(await subject(exe, releaseMode: false).finishMove(), isFalse);
+      expect(started, isEmpty);
+    });
   });
 
   test('installed copy schedules cleanup without waiting for it', () async {

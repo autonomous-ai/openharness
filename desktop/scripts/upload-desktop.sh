@@ -228,6 +228,51 @@ PACKAGED="$OUTPUT_DIR/$APP_NAME-macos-$VER.packaged"
 NOTARIZATION="notarization: $([ "$DO_NOTARIZE" -eq 1 ] && echo on || echo off)"
 [ "$UPLOAD_PACKAGED" -eq 1 ] || rm -f "$PACKAGED"
 
+# merge_manifest <manifest read> <manifest to write, or - to check only>: this build's two entries into the manifest,
+# held to publish-desktop-manifest.py's shape rule (desktop/RELEASE.md, "Tim: the bridge release"), which a write
+# straight to a manifest would otherwise pass by: tim-* keys appear first in the bridge, beside the old ones, so an
+# install from before Tim is never left behind; the desktop-* keys never move once tim-* keys are there.
+# NOTE: pass paths/values via argv, NEVER pipe the existing JSON into this heredoc — the heredoc
+# claims stdin, so the pipe is silently dropped and every upload would blank metadata.json.
+# BOTH entries are written in ONE read-modify-write. Merging them in two passes would mean the
+# second read racing the first upload, and whichever landed last would drop the other key.
+merge_manifest() {
+  python3 - "$1" "$2" \
+    "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" \
+    "$DMG_KEY" "$VER" "$DMG_URL" "$DMG_SHA" "$DMG_SIZE" <<'PY'
+import json, sys
+src, dst = sys.argv[1:3]
+rest = sys.argv[3:]
+stopped = "nothing was uploaded" if dst == "-" else "nothing was merged"
+# fetch_manifest wrote {} for a manifest that is not there. One that is there but does not read as an object stops:
+# starting from {} would publish a manifest without every other key (#5406).
+with open(src) as f:
+    raw = f.read()
+try:
+    data = json.loads(raw) if raw.strip() else {}
+except json.JSONDecodeError as error:
+    sys.exit(f"error: metadata.json is not a JSON object ({error}); {stopped}")
+if not isinstance(data, dict):
+    sys.exit(f"error: metadata.json is not a JSON object; {stopped}")
+keys = rest[0::5]
+tim_live = any(key.startswith("tim-") for key in data)
+if any(key.startswith("tim-") for key in keys) and not tim_live and any(key.startswith("desktop-") for key in data):
+    sys.exit("error: installs from before Tim read only the desktop-* keys, so the first tim-* keys come from the bridge "
+             f"release (release-desktop.yml); {stopped}")
+if any(key.startswith("desktop-") for key in keys) and tim_live:
+    sys.exit(f"error: the bridge is already published and the desktop-* keys stay frozen; {stopped}")
+if dst == "-":
+    sys.exit(0)
+# Remaining argv is groups of five: key, version, url, sha256, size.
+for i in range(0, len(rest), 5):
+    key, version, url, sha, size = rest[i:i + 5]
+    data[key] = {"version": version, "url": url, "sha256": sha, "size": int(size)}
+with open(dst, "w") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+PY
+}
+
 # --- Step 4: upload the artifacts + merge the manifest (run last, or alone by --upload-packaged) ---
 publish() {
   GCS_PATH="${GCS_PATH:-harness/desktop/${VER}/${APP_NAME}-macos.zip}"
@@ -240,6 +285,12 @@ publish() {
   DMG_SHA="$(sha256_of "$DMG")"
   DMG_SIZE="$(wc -c < "$DMG" | tr -d ' ')"
 
+  # The manifest's shape rule first, so a refusal uploads nothing; the merge below holds the manifest it reads then to
+  # it again.
+  SRC="$(mktemp)"; DST="$(mktemp)"   # removed by cleanup() on EXIT
+  fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" metadata.json
+  merge_manifest "$SRC" -
+
   echo ">> uploading release $VER"
   # Immutable per-version path — see the CDN_ASSET_BASE_URL note near the top of this script. Long
   # max-age here is what actually lets the CDN cache these instead of hitting GCS on every install/update.
@@ -251,36 +302,8 @@ publish() {
   python3 -I "$PUT_ONCE" "$DMG" "gs://${GCS_BUCKET}/${DMG_GCS_PATH}" --sha256 "$DMG_SHA"
 
   echo ">> merging manifest: gs://${GCS_BUCKET}/${METADATA_PATH}  (${OTA_KEY}, ${DMG_KEY})"
-  SRC="$(mktemp)"; DST="$(mktemp)"   # removed by cleanup() on EXIT
   fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" metadata.json
-  # NOTE: pass paths/values via argv, NEVER pipe the existing JSON into this heredoc — the heredoc
-  # claims stdin, so the pipe is silently dropped and every upload would blank metadata.json.
-  # BOTH entries are written in ONE read-modify-write. Merging them in two passes would mean the
-  # second read racing the first upload, and whichever landed last would drop the other key.
-  python3 - "$SRC" "$DST" \
-    "$OTA_KEY" "$VER" "$URL" "$SHA" "$SIZE" \
-    "$DMG_KEY" "$VER" "$DMG_URL" "$DMG_SHA" "$DMG_SIZE" <<'PY'
-import json, sys
-src, dst = sys.argv[1:3]
-rest = sys.argv[3:]
-# fetch_manifest wrote {} for a manifest that is not there. One that is there but does not read as an object stops:
-# starting from {} would publish a manifest without every other key (#5406).
-with open(src) as f:
-    raw = f.read()
-try:
-    data = json.loads(raw) if raw.strip() else {}
-except json.JSONDecodeError as error:
-    sys.exit(f"error: metadata.json is not a JSON object ({error}); nothing was merged")
-if not isinstance(data, dict):
-    sys.exit("error: metadata.json is not a JSON object; nothing was merged")
-# Remaining argv is groups of five: key, version, url, sha256, size.
-for i in range(0, len(rest), 5):
-    key, version, url, sha, size = rest[i:i + 5]
-    data[key] = {"version": version, "url": url, "sha256": sha, "size": int(size)}
-with open(dst, "w") as f:
-    json.dump(data, f, indent=2)
-    f.write("\n")
-PY
+  merge_manifest "$SRC" "$DST"
   gcs_cp "$DST" "gs://${GCS_BUCKET}/${METADATA_PATH}" \
          "no-cache, no-store, must-revalidate" "application/json"
 

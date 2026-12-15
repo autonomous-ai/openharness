@@ -7,6 +7,7 @@ import '../core/runtime_platform.dart';
 import '../core/snapshot_store.dart';
 import '../logging/app_log.dart';
 import '../update/install_move.dart' show MoveRecord;
+import '../update/started_marker.dart' show startedMarkerName;
 import '../update/windows_update_swap.dart';
 import 'windows_user_program_files_native.dart'
     if (dart.library.js_interop) 'windows_user_program_files_web.dart'
@@ -160,14 +161,7 @@ class WindowsSelfInstall {
       final legacy = legacyRoot();
       final moving = legacy != null && sameFolder(here, legacy);
       if (sameFolder(here, install) || (moving && !await _firstMoveOf(here))) {
-        try {
-          lastCleanUp = _cleanUp(here).catchError((Object error) {
-            debugPrint('WindowsSelfInstall: cleanup failed: $error');
-          });
-        } catch (error) {
-          debugPrint('WindowsSelfInstall: cleanup failed: $error');
-        }
-        return SelfInstallOutcome.alreadyInstalled;
+        return _installedAt(here);
       }
       try {
         await _start(launcher, ['--install', '--wait-pid', '${_pid ?? pid}']);
@@ -175,6 +169,11 @@ class WindowsSelfInstall {
         // install failures are explained by its own message box and log.
         return SelfInstallOutcome.relaunching;
       } catch (error) {
+        if (moving) {
+          // The legacy install still works, updates included: it stays.
+          appLog.warn('setup', 'install move: its launcher did not start');
+          return _installedAt(here);
+        }
         return SelfInstallOutcome.failed(
           'Tim could not start its installer ($error), so it is running from this folder.',
         );
@@ -186,19 +185,80 @@ class WindowsSelfInstall {
     }
   }
 
+  /// An installed copy at [here]: its update cleanup goes on in the
+  /// background.
+  SelfInstallOutcome _installedAt(String here) {
+    try {
+      lastCleanUp = _cleanUp(here).catchError((Object error) {
+        debugPrint('WindowsSelfInstall: cleanup failed: $error');
+      });
+    } catch (error) {
+      debugPrint('WindowsSelfInstall: cleanup failed: $error');
+    }
+    return SelfInstallOutcome.alreadyInstalled;
+  }
+
+  /// Once this copy, in the Tim install, has drawn its first window: a legacy
+  /// install still beside it is finished with by the Tim launcher
+  /// (`Tim.exe --finish-move`, pty/src/desktop/legacy.rs), which switches the
+  /// Start Menu shortcut, `harness://` and Settings ▸ Apps to Tim and removes
+  /// the legacy folder. Every start tries again while the folder is there.
+  /// True when the launcher was started.
+  Future<bool> finishMove() async {
+    if (!_isWindows || !_releaseMode) return false;
+    try {
+      final exe = _executablePath ?? RuntimePlatform.resolvedExecutable;
+      final here = layoutRootOf(exe);
+      final install = installRoot();
+      final legacy = legacyRoot();
+      if (here == null ||
+          install == null ||
+          legacy == null ||
+          !sameFolder(here, install) ||
+          !File(p.join(legacy, legacyWindowsLauncher)).existsSync()) {
+        return false;
+      }
+      final version = readPointer(p.join(here, 'current'));
+      if (version == null ||
+          !File(p.join(here, 'app', version, startedMarkerName)).existsSync()) {
+        return false;
+      }
+      await _start(p.join(here, windowsLauncherNamesIn(here).launcher), [
+        '--finish-move',
+      ]);
+      return true;
+    } catch (error) {
+      appLog.warn(
+        'setup',
+        'install move: could not finish (${error.runtimeType})',
+      );
+      return false;
+    }
+  }
+
   /// Whether the legacy install at [here] has not tried to move for its
-  /// version yet; then it is recorded as tried.
+  /// version yet; then it is recorded as tried. An attempt that cannot be
+  /// recorded is not made: nothing would stop it repeating at every start.
   Future<bool> _firstMoveOf(String here) async {
     final version = readPointer(p.join(here, 'current'))!;
     if (await _moves.tried(here, version)) {
       appLog.info('setup', 'install move: already tried for $version; staying');
       return false;
     }
-    await _moves.remember(here, version);
+    if (!await _moves.remember(here, version)) {
+      appLog.warn(
+        'setup',
+        'install move: could not record the attempt; staying',
+      );
+      return false;
+    }
     appLog.info('setup', 'install move: handing over to its launcher');
     return true;
   }
 }
+
+/// The launcher of an install from before the app was Tim.
+const legacyWindowsLauncher = 'Harness.exe';
 
 /// The install folder under the user's programs, and the one an install from
 /// before the app was Tim has (pty/src/desktop/mod.rs, `NAMES.folder` and

@@ -849,24 +849,36 @@ function ConvertTo-HarnessVersionKey([string]$Version) {
 }
 
 function Select-HarnessAppEntry {
-  # Native x64 uses x64. Native arm64 takes the newer arm64 or x64 entry, with arm64 winning a tie. Only Tim's keys:
-  # the old desktop keys stay frozen at the bridge release, for the updaters that read nothing else.
+  # Native x64 uses x64. Native arm64 takes the newer arm64 or x64 entry, with arm64 winning a tie. Tim's keys, with
+  # Tim.exe at the zip's root; a manifest with none of them for this PC is from before the bridge release
+  # (desktop/RELEASE.md), whose old keys hold Harness's package: its Harness.exe installs an app that moves itself
+  # to Tim. The entry names its launcher. harness-install.exe chooses the same (installer/src/model.rs).
   param($Document, [string]$Platform)
-  $keys = if ($Platform -eq 'win32-arm64') { @('tim-windows-arm64', 'tim-windows-x64') } else { @('tim-windows-x64') }
-  $best = $null
-  foreach ($key in $keys) {
-    $entry = Get-HarnessProperty $Document $key
-    $value = Get-HarnessProperty $entry 'version'
-    $url = Get-HarnessProperty $entry 'url'
-    $sha256 = Get-HarnessProperty $entry 'sha256'
-    $size = Get-HarnessProperty $entry 'size'
-    if ($value -isnot [string] -or $url -isnot [string] -or $sha256 -isnot [string] -or
-        ($size -isnot [int] -and $size -isnot [long])) { continue }
-    $version = ConvertTo-HarnessVersionKey $value
-    if ($version -and (-not $best -or $version -gt $best.version)) { $best = @{ entry = $entry; version = $version } }
+  $shapes = if ($Platform -eq 'win32-arm64') {
+    @(@(@('tim-windows-arm64', 'tim-windows-x64'), 'Tim.exe'), @(@('desktop-windows-arm64', 'desktop-windows-x64'), 'Harness.exe'))
+  } else {
+    @(@(@('tim-windows-x64'), 'Tim.exe'), @(@('desktop-windows-x64'), 'Harness.exe'))
   }
-  if (-not $best) { throw "The desktop manifest has no Tim app for this computer ($Platform) yet." }
-  return $best.entry
+  foreach ($shape in $shapes) {
+    $keys, $launcher = $shape
+    $best = $null
+    foreach ($key in $keys) {
+      $entry = Get-HarnessProperty $Document $key
+      $value = Get-HarnessProperty $entry 'version'
+      $url = Get-HarnessProperty $entry 'url'
+      $sha256 = Get-HarnessProperty $entry 'sha256'
+      $size = Get-HarnessProperty $entry 'size'
+      if ($value -isnot [string] -or $url -isnot [string] -or $sha256 -isnot [string] -or
+          ($size -isnot [int] -and $size -isnot [long])) { continue }
+      $version = ConvertTo-HarnessVersionKey $value
+      if ($version -and (-not $best -or $version -gt $best.version)) {
+        $best = @{ version = $version; entry = [pscustomobject]@{
+          version = $value; url = $url; sha256 = $sha256; size = $size; launcher = $launcher } }
+      }
+    }
+    if ($best) { return $best.entry }
+  }
+  throw "The desktop manifest has no Tim app for this computer ($Platform) yet."
 }
 
 function Start-HarnessAppInstall {
@@ -916,8 +928,8 @@ function Install-HarnessApp {
     $step = 'Unpacking Tim'
     $folder = Join-Path $staging 'zip'
     Expand-HarnessZip -Tar $tar -Archive $zip -Destination $folder
-    $launcher = Join-Path $folder 'Tim.exe'
-    if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'The download has no Tim.exe, so it is not the Tim app.' }
+    $launcher = Join-Path $folder $entry.launcher
+    if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw "The download has no $($entry.launcher), so it is not the Tim app." }
 
     $step = 'Installing Tim'
     $code = Start-HarnessAppInstall -Launcher $launcher

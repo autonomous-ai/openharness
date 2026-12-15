@@ -213,6 +213,39 @@ class MacOSUploadTests(unittest.TestCase):
         self.assertEqual(set(json.loads((self.root / "uploads/metadata.json").read_text())),
                          {"desktop-macos-arm64", "desktop-macos-arm64-dmg"})
 
+    def live(self, keys):
+        uploads = self.root / "uploads"
+        uploads.mkdir(exist_ok=True)
+        manifest = {key: {"version": "1.2.2"} for key in keys}
+        (uploads / "metadata.json").write_text(json.dumps(manifest))
+        return manifest
+
+    # publish-desktop-manifest.py's shape rule, on the path that writes a manifest itself (make upload-desktop): Tim's
+    # keys appear first in the bridge, beside the old ones, and the old ones never move after it.
+    def test_tims_keys_are_refused_on_a_manifest_the_bridge_has_not_reached_and_nothing_uploads(self):
+        before = self.live(["desktop-macos", "desktop-linux-x64"])
+        result = self.upload()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the first tim-* keys come from the bridge release", result.stderr)
+        self.assertIn("nothing was uploaded", result.stderr)
+        self.assertEqual(sorted(path.name for path in (self.root / "uploads").iterdir()), ["metadata.json"])
+        self.assertEqual(json.loads((self.root / "uploads/metadata.json").read_text()), before)
+
+    def test_the_old_keys_are_refused_once_tims_are_live(self):
+        before = self.live(["desktop-macos", "tim-macos"])
+        result = self.upload(APP_NAME="Harness", OTA_KEY="desktop-macos", DMG_KEY="desktop-macos-dmg")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the desktop-* keys stay frozen", result.stderr)
+        self.assertEqual(json.loads((self.root / "uploads/metadata.json").read_text()), before)
+
+    def test_tims_keys_go_on_a_manifest_after_the_bridge(self):
+        self.live(["desktop-macos", "tim-macos"])
+        result = self.upload()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        manifest = json.loads((self.root / "uploads/metadata.json").read_text())
+        self.assertEqual(manifest["tim-macos"]["version"], "1.2.3")
+        self.assertEqual(manifest["desktop-macos"], {"version": "1.2.2"})
+
     def test_a_shape_on_the_other_shapes_keys_is_refused_before_packaging(self):
         # An old install takes whatever its key names and can only use Harness.app; Tim's updater only Tim.app.
         for env in (dict(APP_NAME="Tim", OTA_KEY="desktop-macos", DMG_KEY="desktop-macos-dmg"),

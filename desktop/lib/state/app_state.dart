@@ -7889,7 +7889,7 @@ class AppNotifier extends ChangeNotifier {
       productRuntimeHealth?.cancelUpdate();
       windowsUpdatePartiallyPublished = true;
       updateError = error.launcherNeedsRepair
-          ? 'Tim changed update files but could not finish. Close Tim, rename Harness.exe.old to Harness.exe in the install folder, then open Tim again.'
+          ? 'Tim changed update files but could not finish. Close Tim, rename Tim.exe.old (or Harness.exe.old) in the install folder without ".old", then open Tim again.'
           : error.publicationIncomplete
           ? 'Tim changed update files but could not finish. Close Tim and open it again. The update may not be installed.'
           : 'Tim installed update files but could not open. Close Tim and open it again.';

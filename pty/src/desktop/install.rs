@@ -6,7 +6,10 @@
 //! 3. `previous` (the version installed before, if any) and `current` written;
 //! 4. the Start Menu shortcut, `<FOLDERID_Programs>\Tim.lnk`, with the AUMID;
 //! 5. the `harness://` key and the Settings ▸ Apps entry;
-//! 6. the installed `Tim.exe` started, then a legacy install beside it moved out of the way (legacy.rs).
+//! 6. the installed `Tim.exe` started.
+//!
+//! Beside a legacy install, 4 and 5 wait: they still name its launcher until Tim has drawn a window from its new
+//! folder (legacy.rs).
 //!
 //! With the same version installed it only does 4 to 6 (which also repairs them) and opens it. With a newer one
 //! installed it says so and opens that one. Before it changes an install it waits for `--wait-pid` (the app that
@@ -148,7 +151,11 @@ fn installed_version(install: &Path) -> Option<String> {
 }
 
 /// Steps 4 and 5: everything outside the install folder. Every value names the install, never the zip.
-fn register(paths: &Paths, version: &str, system: &mut impl System) -> Result<(), String> {
+pub(super) fn register(
+    paths: &Paths,
+    version: &str,
+    system: &mut impl System,
+) -> Result<(), String> {
     let launcher = paths.launcher();
     let icon = if paths.install.join(NAMES.icon).is_file() {
         paths.install.join(NAMES.icon)
@@ -304,22 +311,17 @@ pub fn run(
         Outcome::NewerInstalled { installed, .. } => installed.clone(),
         Outcome::Installed { version } | Outcome::AlreadyInstalled { version } => version.clone(),
     };
-    register(paths, &registered, system)?;
+    // Beside a legacy install, the entry points stay on its launcher, which works, until Tim has drawn a window from
+    // its new folder; then `--finish-move` switches them (legacy.rs).
+    if super::legacy::legacy_install(paths).is_none() {
+        register(paths, &registered, system)?;
+    }
     Ok(outcome)
 }
 
 /// The program's `--install`: [run], then the installed Tim started, and every failure said. A legacy install that
 /// handed itself over (legacy.rs) is not told of a failure: it opens again where it was, and its log says why.
 pub fn main(paths: &Paths, wait_pid: Option<u32>, system: &mut impl System) -> i32 {
-    main_at(paths, wait_pid, &super::uninstall::ScriptPlace::current(), system)
-}
-
-pub(super) fn main_at(
-    paths: &Paths,
-    wait_pid: Option<u32>,
-    place: &super::uninstall::ScriptPlace,
-    system: &mut impl System,
-) -> i32 {
     let outcome = match run(paths, wait_pid, system) {
         Ok(outcome) => outcome,
         Err(err) if super::legacy::moving(paths) => {
@@ -344,15 +346,8 @@ pub(super) fn main_at(
             "This copy of Tim is version {zip}, older than the Tim {installed} already on this PC. The installed Tim opens instead."
         )),
     }
-    let opened = match &outcome {
-        Outcome::NewerInstalled { installed, .. } => installed,
-        Outcome::Installed { version } | Outcome::AlreadyInstalled { version } => version,
-    };
     match system.start_app(&paths.launcher(), &paths.install, &[]) {
-        Ok(_) => {
-            super::legacy::finish(paths, opened, place, system);
-            EXIT_OK
-        }
+        Ok(_) => EXIT_OK,
         Err(err) => {
             launch::log(
                 &paths.install,
@@ -389,7 +384,8 @@ mod tests {
             programs: base.join("Start Menu").join("Programs"),
             registry: r"Software\HarnessTest".to_owned(),
             profile: base.clone(),
-            places: Vec::new(),
+            pinned: Vec::new(),
+            desktop: None,
         };
         World { _dir: dir, paths }
     }

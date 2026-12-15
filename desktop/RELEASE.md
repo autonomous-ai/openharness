@@ -98,8 +98,14 @@ tools, `BRIDGE_PARTS`, `BRIDGE_KEYS` and the Harness names in `FILES`). The publ
 
 **Order.** The bridge publishes `tim-*` for the first time, so the website's download routes and install script, which
 read only `tim-*`, answer 503 until it is live: release the website after the bridge. `install.ps1 -App` and
-`harness-install.exe` read `tim-*` too; the copies already published read `desktop-*`, which serve the bridge, and that
-moves itself.
+`harness-install.exe` take `tim-*` (Tim's zip, `Tim.exe`) and, on a manifest with none of Tim's keys for the PC, the old
+`desktop-windows-*` (Harness's zip, `Harness.exe`, whose app moves itself once the bridge reaches it), so a CLI release
+before the bridge still installs the app; `upload-install-ps1.sh --app --production` takes either pair whole. The copies
+already published read `desktop-*`, which serve the bridge, and that moves itself.
+
+`make upload-desktop` writes its macOS keys straight into a manifest, so `upload-desktop.sh` holds it to the same shape
+rule before it uploads anything and again at the merge: no `tim-*` key onto a manifest the bridge has not reached, no
+`desktop-*` key once `tim-*` keys are there.
 
 The bridge's release notes add what moves: `Harness.app` becomes `Tim.app` in its folder; Windows moves to
 `Programs\Tim`, and shortcuts and pins whose target is exactly the old `Programs\Harness\Harness.exe` on the Desktop,

@@ -50,8 +50,8 @@ const MAX_PID = 0xffff_ffff
 
 /**
  * The desktop app's launcher, `%LOCALAPPDATA%\Programs\Tim\Tim.exe`, where its installer puts it
- * (pty/src/desktop/mod.rs: `FOLDERID_UserProgramFiles` and `INSTALL_FOLDER`), or `Programs\Harness\Harness.exe` for an
- * install that has not moved to Tim yet (#5407); null when neither is there or `LOCALAPPDATA` is no absolute path,
+ * (pty/src/desktop/mod.rs: `FOLDERID_UserProgramFiles` and `NAMES`), or `Programs\Harness\Harness.exe` (`LEGACY`) for
+ * an install that has not moved to Tim yet (#5407); null when neither is there or `LOCALAPPDATA` is no absolute path,
  * which a relative one would make one under this process's working folder.
  */
 export function harnessDesktopLauncher(env: NodeJS.ProcessEnv = process.env, exists: (file: string) => boolean = existsSync): string | null {
