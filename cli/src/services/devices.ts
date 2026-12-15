@@ -1553,8 +1553,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     else if (route !== 'nowhere' && !stopped) toPane(route, phase, dy)
   }
 
-  // A Harness pane's card words, and plain words to a Harness agent with a card on the dials, by the core's delivery, which
-  // tells whether they reached it as `turns.send` does not (cable/paneDelivery.ts, #4829). Stopped with the devices.
+  // A Harness pane's card words, and plain words to a Harness agent, by the core's delivery, which tells whether they
+  // reached it as `turns.send` does not (cable/paneDelivery.ts, #4829, #5497). Stopped with the devices.
   const paneDelivery = new PaneDelivery({ turns: core.turns, uuid: randomUUID, after: timerIn('dial'), log })
   /** The name a pane's sentences give its agent: the one the dial lists it by (services/fleetRouter.ts `localAgents`). */
   const paneName = (own: AgentView): string => maskSecrets(core.agents.displayName(own)).text
@@ -1620,11 +1620,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A card's words to a Harness agent in its pane, and plain words to one with a card on the dials, by the core's
     // delivery: it says whether they reached the pane, so a card goes on "reached" alone (#4829). Plain words that reached it
     // are the person's prompt to it, as an outside agent's are at `spoke`, told here as the delivery says so: a `turn.send`
-    // frame is told no `spoke`, so nothing kept for a later one could be taken for other words. Every other voice keeps
-    // `sendTurn`, which answers ok whatever came of the words.
-    paneSend: (agentId, text, what) => {
+    // frame is told no `spoke`, so nothing kept for a later one could be taken for other words. Plain words to one with no
+    // card go by the delivery too, answered at once as `turns.send` answered them, and the device told later only when they
+    // did not reach the pane (#5497).
+    paneSend: (agentId, text, what, tell) => {
       const own = paneAgent(core.agents, agentId)
-      if (!own || (what === 'plain' && notices.shown(agentId) === undefined)) return undefined
+      if (!own) return undefined
+      if (what === 'plain' && notices.shown(agentId) === undefined) return paneDelivery.sendTold(agentId, text, paneName(own), tell)
       const sent = paneDelivery.send(agentId, text, paneName(own))
       return what === 'plain' ? sent.then((outcome) => {
         if (outcome.ok) part.call('notices', () => notices.prompted({ agentId, keys: noticeKeys(own) }, 'dial'))

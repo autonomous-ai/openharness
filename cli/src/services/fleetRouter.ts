@@ -540,12 +540,12 @@ export class FleetRouter implements FleetRouting {
   /**
    * Remember who this person is talking to.
    *
-   * Recorded HERE because every path that actually delivers a turn passes through sendTurn — the
-   * window's palette, the dial naming a tile, and the router's own fallback — so there is one fact and
-   * one place it is written. Recorded only on a delivery that was accepted: a turn refused because its
+   * Recorded here, one fact in one place: by sendTurn, which the window's palette, the dial naming a tile and the
+   * router's own fallback deliver through, and told by the devices for plain words they deliver by the core's own
+   * delivery (cableHost.ts sendTurn, #5497). Recorded only on a delivery that was accepted: a turn refused because its
    * machine went deaf is not a conversation anybody is in the middle of.
    */
-  private spokeTo(agentId: string): void {
+  spokeTo(agentId: string): void {
     if (agentId) this.lastTurn = { agentId, at: Date.now() }
   }
 
