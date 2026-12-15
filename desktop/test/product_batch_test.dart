@@ -87,10 +87,11 @@ const _batchDelay = Duration(minutes: 15);
 const _maxReports = 8;
 const _perReport = 32;
 
-/// Where every test's fake clock starts. collector_days is counted once per
-/// UTC day, so a test that starts at the real now fails when its span crosses
-/// midnight.
-final _start = DateTime.utc(2026, 12, 13, 23, 50);
+/// Where every test's fake clock starts: noon UTC, so no test's span (3 hours
+/// at most) crosses midnight. collector_days is counted once per UTC day, so a
+/// test that started at the real now failed near 00:00; a test that crosses
+/// midnight says so with its own start.
+final _start = DateTime.utc(2026, 12, 14, 12);
 
 void _fakeAsync(void Function(FakeAsync async) body) =>
     fakeAsync(body, initialTime: _start);
@@ -147,6 +148,41 @@ void main() {
       });
     },
   );
+
+  test('a batch whose 15 minutes cross midnight sends one report a day', () {
+    fakeAsync((async) {
+      final backend = _Backend();
+      final usage = _signIn(backend);
+      async.flushMicrotasks();
+      // The runtime sample from 23:55, every minute.
+      usage.health(ProductHealthMeasure.rssUnder256m);
+      final sample = Timer.periodic(
+        const Duration(minutes: 1),
+        (_) => usage.health(ProductHealthMeasure.rssUnder256m),
+      );
+      async.elapse(const Duration(minutes: 14, seconds: 59));
+      expect(backend.asked, (1, 0));
+      async.elapse(const Duration(seconds: 1));
+      // One batch, one report for each day, each with its collector_days.
+      expect(backend.asked, (2, 2));
+      expect(backend.reports.map((r) => r['day']), [
+        '2026-12-13',
+        '2026-12-14',
+      ]);
+      expect(backend.reports.map((r) => r['counters']), [
+        {
+          'health_desktop_collector_days': 1,
+          'health_desktop_rss_under_256m': 5,
+        },
+        {
+          'health_desktop_collector_days': 1,
+          'health_desktop_rss_under_256m': 10,
+        },
+      ]);
+      sample.cancel();
+      usage.dispose();
+    }, initialTime: DateTime.utc(2026, 12, 13, 23, 55));
+  });
 
   test('one batch sends report after report until the queue is empty', () {
     fakeAsync((async) {
