@@ -446,7 +446,8 @@ class ManagedNodeRuntimeTests(ManagedRuntimeCases, FakeStore, unittest.TestCase)
 
     def setUp(self):
         super().setUp()
-        self.copy("desktop/scripts/publish-managed-node-runtime.sh", "cli/scripts/lib/gcs.sh", "scripts/gcs_put_once.py")
+        self.copy("desktop/scripts/publish-managed-node-runtime.sh", "cli/scripts/lib/gcs.sh",
+                  "cli/scripts/lib/verify-node-shasums.sh", "scripts/gcs_put_once.py")
         self.dist = self.root / "dist" / "v24.0.1"
         self.dist.mkdir(parents=True)
         self.build(b"")

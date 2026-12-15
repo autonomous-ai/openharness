@@ -3,8 +3,8 @@
 # win32-x64 and win32-arm64 keys. install.ps1 and the CLI's ensureManagedRuntime read those keys. The macOS and
 # Linux half is desktop/scripts/publish-managed-node-runtime.sh.
 #
-# This script also checks the signature on SHASUMS256.txt, using the Node release keyring pinned below by commit
-# and digest. A tampered checksum list therefore cannot vouch for a tampered zip.
+# It also checks the signature on SHASUMS256.txt, through lib/verify-node-shasums.sh, which pins the Node release
+# keyring by commit and digest. A tampered checksum list therefore cannot vouch for a tampered zip.
 #
 # It publishes to STAGING by default (harness/staging/runtime/metadata.json). Production is
 # harness/runtime/metadata.json, which every installer and daemon reads, and publishing there is the owner's step:
@@ -24,10 +24,6 @@ GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
 PUBLIC_BASE="${GCS_PUBLIC_BASE_URL:-https://storage.googleapis.com/${GCS_BUCKET}}"
 METADATA_PATH="${METADATA_PATH:-harness/staging/runtime/metadata.json}"
 NODE_DIST_BASE="${NODE_DIST_BASE:-https://nodejs.org/dist}"
-# The pinned keyring is nodejs/release-keys at 481637f8 (2026-09-01): the active release keys as a gpg keyring.
-# Moving the pin is a reviewed change, and both lines move together.
-KEYRING_URL="${NODE_RELEASE_KEYRING_URL:-https://raw.githubusercontent.com/nodejs/release-keys/481637f813e912c4aa3622d7964ab426c97b8e8d/gpg-only-active-keys/pubring.kbx}"
-KEYRING_SHA256="${NODE_RELEASE_KEYRING_SHA256:-140f2ad5260fd62773b6243ce8e1d3009645d558f121b8262c55e383dc285932}"
 DRY_RUN="${DRY_RUN:-0}"
 if [ "$DRY_RUN" != 0 ] && [ "$DRY_RUN" != 1 ]; then
   echo "error: DRY_RUN must be 0 or 1, not '$DRY_RUN'; nothing was published." >&2
@@ -49,19 +45,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/gcs.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-curl -fsSL "$KEYRING_URL" -o "$WORK/pubring.kbx"
-[ "$(sha256_of "$WORK/pubring.kbx")" = "$KEYRING_SHA256" ] || {
-  echo "error: the Node release keyring at $KEYRING_URL does not match its pinned sha256" >&2
-  exit 1
-}
 base="${NODE_DIST_BASE%/}/v${VERSION}"
 curl -fsSL "$base/SHASUMS256.txt" -o "$WORK/SHASUMS256.txt"
 curl -fsSL "$base/SHASUMS256.txt.sig" -o "$WORK/SHASUMS256.txt.sig"
-if ! gpgv --keyring "$WORK/pubring.kbx" "$WORK/SHASUMS256.txt.sig" "$WORK/SHASUMS256.txt" 2>"$WORK/gpgv.log"; then
-  cat "$WORK/gpgv.log" >&2
-  echo "error: SHASUMS256.txt for Node v$VERSION does not carry a valid signature from a Node release key" >&2
-  exit 1
-fi
+bash "$ROOT/scripts/lib/verify-node-shasums.sh" "$WORK/SHASUMS256.txt" "$WORK/SHASUMS256.txt.sig"
 
 printf '{}' > "$WORK/entries.json"
 UPLOADS=()

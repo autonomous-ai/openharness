@@ -5,6 +5,8 @@
 #
 # Publishes to the STAGING manifest (harness/staging/runtime/metadata.json) unless METADATA_PATH says otherwise;
 # production is an explicit METADATA_PATH=harness/runtime/metadata.json, after the staging E2E passes.
+# Before any archive, SHASUMS256.txt's signature is checked against the pinned Node release keyring
+# (cli/scripts/lib/verify-node-shasums.sh, which the Windows publisher shares), so it needs gpgv (GnuPG).
 # DRY_RUN=1 downloads and verifies, prints the object paths and touches no bucket.
 #
 # Usage: bash scripts/publish-managed-node-runtime.sh 24.22.3
@@ -29,6 +31,10 @@ for command in curl shasum python3; do
     exit 1
   }
 done
+command -v gpgv >/dev/null 2>&1 || {
+  echo "error: gpgv is required to check Node's signed SHASUMS256; install GnuPG" >&2
+  exit 1
+}
 
 # --- GCS client: `gcloud storage`, and only `gcloud storage` ---
 # gsutil was retired from this repo on 2026-09-17. It is a standalone Python tool that only
@@ -59,6 +65,8 @@ if [ "$DRY_RUN" != 1 ]; then
   fetch_manifest "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" metadata.json
 fi
 curl -fsSL "$NODE_BASE/SHASUMS256.txt" -o "$WORK_DIR/SHASUMS256.txt"
+curl -fsSL "$NODE_BASE/SHASUMS256.txt.sig" -o "$WORK_DIR/SHASUMS256.txt.sig"
+bash "$REPO/cli/scripts/lib/verify-node-shasums.sh" "$WORK_DIR/SHASUMS256.txt" "$WORK_DIR/SHASUMS256.txt.sig"
 
 declare -a ENTRIES=()
 for pair in \
