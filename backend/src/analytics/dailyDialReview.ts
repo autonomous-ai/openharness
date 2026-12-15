@@ -144,8 +144,6 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
         ...line('Any notice (computer-days)', noticed),
         ...DIAL_NOTICE_RESULTS.flatMap(r => line(`Reach: ${r.replace('_', ' ')}`, noticed, sum(`dial_notice_${r}`))),
         ...DIAL_NOTICE_KINDS.flatMap(k => line(`Rule: ${k}`, noticed, sum(`dial_notice_${k}`))),
-        ...line('Quiet: the person was with that agent', noticed, sum('dial_notice_present')),
-        ...line("Quiet, rung: the person had gone by its turn's end", noticed, sum('dial_notice_present_roused')),
         // The stops heard show with their engine's flag, even at 0, as 0 asks is the signal. With no flag they have no
         // row: a report of 64 names can carry the asks and not the flag.
         // The second look asks only where Harness's skill is on, so its computers are the skill's. Those show before any

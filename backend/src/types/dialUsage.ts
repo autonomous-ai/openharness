@@ -54,7 +54,8 @@ export const DIAL_WAITING_CLARIFIED = ['claude'] as const
 export const DIAL_WAITING_TIMES = ['under_30s', '30s_to_2m', '2m_to_10m', '10m_to_1h', 'over_1h'] as const
 /** Counted by older CLIs alone: the backend's report route takes them; this CLI sends none, no review reads one. */
 export const DIAL_RETIRED_METRICS = ['dial_notice_answered_10m', 'dial_notice_present_answered_10m',
-  'dial_stop_claude_no_nudge_present', 'dial_stop_codex_no_nudge_present'] as const
+  'dial_stop_claude_no_nudge_present', 'dial_stop_codex_no_nudge_present', 'dial_notice_present',
+  'dial_notice_present_roused'] as const
 /** What a setup pass left a served Codex home's plugin in (docs/plans/2026-12-07-codex-plugin-daemon-design.md). */
 export const DIAL_CODEX_PLUGIN_STATES = ['on_trusted', 'too_old', 'no_codex', 'own_marketplace', 'update_waiting',
   'not_trusted', 'absent', 'failed'] as const
@@ -125,7 +126,6 @@ export const DIAL_DEVICE_METRICS = [
   ...DIAL_NOTICE_ENGINES.map(e => `dial_notice_${e}_installation_days` as const),
   ...DIAL_NOTICE_RESULTS.map(r => `dial_notice_${r}` as const),
   ...DIAL_NOTICE_KINDS.map(k => `dial_notice_${k}` as const),
-  'dial_notice_present', 'dial_notice_present_roused',
   // The open cards an agent keeps (docs/plans/2026-12-08-dial-needs-list-design.md, "Measures"): the reminders of them
   // at its stops, the cards it closed and rang in the turn after one, each agent once a day in each open bucket it
   // reached, and the cards refused at a full limit.
